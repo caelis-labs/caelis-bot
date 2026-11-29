@@ -101,9 +101,8 @@ With `session-profile-tool-sets-v1`, Bot selects `fs`, `web`, `shell` and
 `artifacts` on its resident Caelis profile. This limits its native collaboration
 tool exposure and keeps private MCP and Skills available. Creation, reattachment,
 configuration updates and rotation use the same selection. Earlier Hosts keep
-their defaults. The generated protocol and packaged binary stay pinned together
-to the formal Core release. Shipping the restricted catalog by default requires
-a Core release with this capability and the corresponding Bot pin.
+their defaults. The bundled Core v0.90.0 supports this selection. The generated
+protocol and packaged binary stay pinned together to the formal Core release.
 
 On upgrade, Bot asks Core to cancel an active resident turn before clearing a
 non-empty legacy application tool catalog on the same Session. Bot preserves the

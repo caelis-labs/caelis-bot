@@ -28,6 +28,11 @@ for(const field of ['mcp_servers','skill_dirs','skill_roots']){
   assert.ok(patch.properties[field],`Caelis configuration patch lacks ${field}`);
   assert.equal(patch.properties[field]['x-go-omitzero'],true,`Caelis patch cannot distinguish omitted from [] for ${field}`);
 }
+assert.equal(profile.properties.tool_sets['x-go-omitzero'],true,'Caelis creation cannot distinguish omitted tool sets from []');
+assert.equal(patch.properties.tool_sets['x-go-omitzero'],true,'Caelis patch cannot distinguish omitted tool sets from []');
+for(const toolSet of ['fs','web','shell','artifacts']){
+  assert.ok(schemas.SessionProfileToolSet.enum.includes(toolSet),`Caelis tool set ${toolSet} is missing`);
+}
 assert.equal(schemas.CreateSessionRequest.allOf[1].properties.profile.$ref,'#/components/schemas/SessionProfile');
 assert.equal(schemas.SessionConfiguration.properties.profile.$ref,'#/components/schemas/SessionProfile');
 assert.ok(!schemas.SessionConfiguration.required.includes('profile'),'Native Worker readback must not require a Profile');

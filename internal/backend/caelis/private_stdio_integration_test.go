@@ -321,13 +321,16 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	restricted := slices.Contains(s.info.Capabilities, residentToolSetsCapability)
 	assertResidentToolSets := func(session *Session, id string) {
 		t.Helper()
-		current, err := session.readConfiguration(ctx, id)
+		current, err := session.configuration(ctx, id)
 		if err != nil {
 			t.Fatal("read resident tool sets", err)
 		}
-		want := []string(nil)
+		var want []wire.SessionProfileToolSet
 		if restricted {
-			want = []string{"fs", "web", "shell", "artifacts"}
+			want = []wire.SessionProfileToolSet{
+				wire.SessionProfileToolSetFs, wire.SessionProfileToolSetWeb,
+				wire.SessionProfileToolSetShell, wire.SessionProfileToolSetArtifacts,
+			}
 		}
 		if !slices.Equal(want, current.Profile.ToolSets) || (current.Profile.ToolSets == nil) != (want == nil) {
 			t.Fatal("resident tool sets differ", current.Profile.ToolSets, want)
@@ -376,6 +379,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 		!strings.Contains(string(firstSkill), residentStyle) {
 		t.Fatal("bot-core body was not loaded progressively")
 	}
+	waitForTaskMCP(s)
 	if restricted {
 		names := providerToolNames(skillRequests[0])
 		for _, name := range []string{"Read", "WebSearch", "WebFetch", "RunCommand", "PublishArtifact", "Skill", "Task", "js_exec"} {
@@ -383,13 +387,68 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 				t.Fatal("provider catalog omitted", name, names)
 			}
 		}
-		for _, name := range []string{"Plan", "ListThreads", "StartThread", "ReadThread", "SendMessage", "WaitThread"} {
+		for _, name := range []string{"Plan", "ListThreads", "StartThread", "ReadThread", "ReadMessages", "SendMessage", "WaitThread"} {
 			if slices.Contains(names, name) {
 				t.Fatal("unselected tool reached resident provider", name, names)
 			}
 		}
+		for _, name := range names {
+			if strings.HasPrefix(name, privateTasksPrefix) || strings.HasPrefix(name, "bot_") {
+				t.Fatal("private MCP tool was sent inline instead of deferred", name)
+			}
+		}
+		const scopeCase = "CASE_RESIDENT_COLLABORATION_SCOPE"
+		model.set(scopeCase, modelStep{Name: "js_exec", Args: map[string]any{"code": `
+const found = await tools.search({names: ['StartThread', 'ListThreads', 'caelis_tasks__bot_delegate']});
+if (typeof tools.native.StartThread !== 'undefined' ||
+    found.tools[0].error_code !== 'not_found' || found.tools[1].error_code !== 'not_found' ||
+    !found.tools[2].entry) throw new Error('unexpected resident Code Mode tool scope');
+return 'RESIDENT_SCOPE_OK';
+`}})
+		submitAcceptance(t, ctx, s, scopeCase)
+		if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen(scopeCase))), "RESIDENT_SCOPE_OK") {
+			t.Fatal("Code Mode did not isolate collaboration while discovering private MCP")
+		}
+		const nativeCase = "CASE_RESIDENT_NATIVE_TOOL_SETS"
+		contents := []byte("RESIDENT_FILE_SAMPLE\n")
+		if err := os.WriteFile(filepath.Join(notebook, "scope-input.txt"), contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+		model.set(nativeCase,
+			modelStep{Name: "Read", Args: map[string]any{"path": "scope-input.txt"}},
+			modelStep{Name: "RunCommand", Args: map[string]any{"command": "/bin/cat scope-input.txt > scope-output.txt && printf 'RESIDENT_SHELL_OK\\n'"}},
+			modelStep{Name: "PublishArtifact", Args: map[string]any{"path": "scope-output.txt", "name": "scope-output.txt", "media_type": "text/plain"}},
+			modelStep{Name: "WebSearch", Args: map[string]any{"query": "Caelis tool selection fixture"}},
+		)
+		submitAcceptance(t, ctx, s, nativeCase)
+		requests := model.seen(nativeCase)
+		if len(requests) != 5 ||
+			!strings.Contains(fmt.Sprint(dtwLastToolOutput(requests[:2])), "RESIDENT_FILE_SAMPLE") ||
+			!strings.Contains(fmt.Sprint(dtwLastToolOutput(requests[:3])), "RESIDENT_SHELL_OK") ||
+			!strings.Contains(fmt.Sprint(dtwLastToolOutput(requests)), "unavailable") {
+			t.Fatal("selected resident file, shell or web tool did not return the expected result")
+		}
+		var artifactID string
+		for _, item := range s.Snapshot().Items {
+			for _, artifact := range item.Artifacts {
+				if artifact.Name == "scope-output.txt" {
+					artifactID = artifact.ID
+				}
+			}
+		}
+		if artifactID == "" {
+			t.Fatal("selected artifact tool did not publish the output to Bot")
+		}
+		local, err := s.Artifact(artifactID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(local)
+		if err != nil || string(body) != string(contents) {
+			t.Fatal("published resident artifact bytes differ", err)
+		}
+		t.Log("restricted resident executed native file and shell tools, downloaded its published artifact, and WebSearch returned unavailable for the synthetic model")
 	}
-	waitForTaskMCP(s)
 	run := func(key, tool string, args map[string]any, files []api.InputFile) {
 		t.Helper()
 		waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })

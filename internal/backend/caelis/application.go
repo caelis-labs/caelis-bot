@@ -128,6 +128,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 				return errors.New("请先连接并选择一个 Caelis 模型")
 			}
 			s.configureApproval(&profile)
+			profile.ToolSets = s.residentToolSets()
 			// Persist identity before dispatch, independently of Host generations.
 			if op == "" {
 				op = "create-" + rand.Text()
@@ -135,7 +136,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			s.mu.Lock()
 			s.state.CreateID = op
 			s.mu.Unlock()
-			out, e := s.command(ctx, op, "/sessions", s.residentCreateRequest(op, profile))
+			out, e := s.command(ctx, op, "/sessions", wire.CreateSessionRequest{OperationId: &op, Profile: &profile})
 			if e != nil {
 				s.mu.Lock()
 				if _, persisted := s.state.Operations[op]; !persisted {
@@ -173,7 +174,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	if e := s.checkReviewer(ctx, b); e != nil {
 		return e
 	}
-	desired, e := s.readConfiguration(ctx, b.SessionId)
+	desired, e := s.configuration(ctx, b.SessionId)
 	if e != nil {
 		return e
 	}
@@ -187,7 +188,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 		if err := s.recoverConfigurations(ctx); err != nil {
 			return err
 		}
-		desired, e = s.readConfiguration(ctx, b.SessionId)
+		desired, e = s.configuration(ctx, b.SessionId)
 		if e != nil {
 			return e
 		}
@@ -204,11 +205,11 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	}
 	profile := s.profile
 	servers := profile.McpServers
-	if !pendingPlugin && (s.residentToolSetsDiffer(desired) || len(desired.Profile.Tools) != 0 || desired.Profile.Instructions != profile.Instructions ||
+	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 || desired.Profile.Instructions != profile.Instructions ||
 		!slices.EqualFunc(desired.Profile.McpServers, servers, sameMCPServer) || !slices.Equal(desired.Profile.SkillRoots, profile.SkillRoots) ||
 		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
 		patch := map[string]any{"instructions": profile.Instructions, "mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
-		clearLegacyCatalog(patch, &desired.Profile.SessionProfile, profile.ToolsVersion)
+		clearLegacyCatalog(patch, desired.Profile, profile.ToolsVersion)
 		s.applyResidentToolSets(patch)
 		// Operation IDs share the Host principal namespace. Include the Session
 		// and the exact structured intent; never rewrite retained receipt IDs.
