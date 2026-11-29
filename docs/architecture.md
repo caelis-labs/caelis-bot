@@ -260,6 +260,11 @@ Runtime changes and context rotation. Both adapters supply it to new resident
 turns as private context and omit it from the displayed user message. For older
 records, Bot can recover the name from the exact accepted introduction in its
 chat log. `chat.sqlite` owns the IM transcript and accepted user activity.
+Native Session provenance stays private in each observed row. The transcript
+scopes local IDs by Session and updates existing bubbles in place. A card or
+quote references its displayed row, and the host resolves that row to its
+original Session before dispatch. Unavailable or unproven sources receive a
+local refusal. Ordinary input keeps the selected ingress route.
 The app projects settled user and Bot text into read-only `ChatHistory/YYYY/MM/DD.log`
 files by local date, with `baseline.log` for undated history. The archive keeps
 display order and the original multiline text. Controls, host activity, task

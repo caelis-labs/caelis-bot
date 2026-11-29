@@ -1,4 +1,5 @@
 {
+  "originalChatUnavailable": "The original conversation is unavailable. Your reply was not sent.",
   "a2uiExpressionDepth": "The expression has too many nested calculations.",
   "a2uiGraphCycle": "Components link back to one another.",
   "a2uiCardLimit": "The card exceeds a display limit.",

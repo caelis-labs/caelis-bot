@@ -159,6 +159,7 @@ func (e *engine) SurfaceTaskConversation(_ context.Context, id string) (api.Task
 }
 
 func main() {
+	chatFusion := flag.Bool("chat-fusion", false, "ordered multi-session chat acceptance")
 	interactions := flag.Bool("interactions", false, "controlled Runtime receipt acceptance")
 	root := flag.String("data-dir", "", "dedicated fixture profile")
 	assets := flag.String("assets", "frontend/dist", "compiled shared assets")
@@ -170,6 +171,12 @@ func main() {
 	}
 	if err := os.MkdirAll(*root, 0700); err != nil {
 		log.Fatal(err)
+	}
+	if *chatFusion {
+		if err := serveChatFusion(*root, *assets, *listen); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	e := &engine{root: *root, state: api.Snapshot{Revision: 1, Connection: "ready", CanSend: true, Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}}
 	if b, err := os.ReadFile(filepath.Join(*root, "fixture-state.json")); err == nil {

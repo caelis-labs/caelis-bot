@@ -30,7 +30,7 @@ func TestComposerPluginReferencesResolveOnlyFromCurrentCatalog(t *testing.T) {
 		return plugins.Snapshot{Items: []plugins.Item{{ID: "owned", Title: "Owned Plugin", Installed: true, Enabled: true, Status: "enabled"}, {ID: "off", Title: "Disabled", Installed: true, Status: "disabled"}}}, nil
 	})
 	original := api.Submission{ID: "request", Text: "Please help", ReferenceIDs: []string{"bot-plugin:owned", "codex-plugin:native", "existing-skill"}}
-	projected, err := service.resolvePluginReferences(t.Context(), original)
+	projected, err := service.resolvePluginReferences(t.Context(), service.currentEngine(), original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestComposerPluginReferencesResolveOnlyFromCurrentCatalog(t *testing.T) {
 		t.Fatal("plugin selection should render as visible user content")
 	}
 	for _, id := range []string{"bot-plugin:off", "bot-plugin:removed", "codex-plugin:removed"} {
-		_, err = service.resolvePluginReferences(t.Context(), api.Submission{ReferenceIDs: []string{id}})
+		_, err = service.resolvePluginReferences(t.Context(), service.currentEngine(), api.Submission{ReferenceIDs: []string{id}})
 		if err == nil {
 			t.Fatalf("stale or disabled plugin %q was accepted", id)
 		}

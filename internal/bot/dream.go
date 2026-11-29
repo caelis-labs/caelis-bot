@@ -120,6 +120,11 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 		rejected.Message = "应用正在更新，请稍后发送"
 		return reject()
 	}
+	if in.SystemOwner != "" {
+		// A chat interaction has already bound a native Session. Continuity
+		// work can run on ordinary input without replacing this target.
+		return r.engine.Submit(ctx, in, files)
+	}
 	if r.idle != nil {
 		return r.submitIdleConversation(ctx, in, files)
 	}

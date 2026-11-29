@@ -173,7 +173,11 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				if len(item.AsyncQuestions) == 0 {
 					continue
 				}
-				card, cardErr := a.textControl.AsyncCard(item, snapshot.RuntimeOwner)
+				owner := item.ChatOwner
+				if owner == "" {
+					owner = snapshot.RuntimeOwner
+				}
+				card, cardErr := a.textControl.AsyncCard(item, owner)
 				if cardErr != nil {
 					if a.host.ReportError != nil {
 						a.host.ReportError(cardErr)
@@ -345,4 +349,15 @@ func (a *Application) residentSnapshot(owner string) (api.Snapshot, bool) {
 		}
 	}
 	return api.Snapshot{}, false
+}
+
+func (a *Application) residentSubmitter(engine api.Engine) func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error) {
+	a.residentMu.RLock()
+	defer a.residentMu.RUnlock()
+	for _, entry := range a.residents {
+		if entry.engine == engine {
+			return entry.bot.SubmitUser
+		}
+	}
+	return nil
 }

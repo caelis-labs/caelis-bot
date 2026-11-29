@@ -24,33 +24,12 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 	}
 	submit := s.submit
 	if in.SystemOwner != "" {
-		// An answer belongs to the original question's Session. The adapter
-		// rechecks the owner fence before native dispatch.
-		found := false
-		owners := []api.Engine{s.currentEngine()}
-		if s.residentEngines != nil {
-			owners = s.residentEngines()
+		target, err := s.originalResident(&in)
+		if err != nil {
+			return api.Receipt{}, err
 		}
-		for _, engine := range owners {
-			snapshot := engine.Snapshot()
-			if snapshot.RuntimeOwner != in.SystemOwner {
-				continue
-			}
-			if found || snapshot.Connection != "ready" {
-				return api.Receipt{}, api.ErrRecoveryPending
-			}
-			if source, ok := engine.(api.RecoverySource); ok {
-				recovery := source.RecoveryState()
-				if recovery.Automatic || recovery.InProgress {
-					return api.Receipt{}, api.ErrRecoveryPending
-				}
-				in.NativeIngressFence = recovery.Fence
-			}
-			found = true
-			submit = engine.Submit
-		}
-		if !found {
-			return api.Receipt{}, api.ErrRecoveryPending
+		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+			return s.submitOriginal(ctx, target, in, files)
 		}
 	} else {
 		// Read the Control generation and native owner in one recovery
@@ -88,6 +67,9 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		return api.Receipt{}, err
 	}
 	s.finishOutgoing(in.ID, r)
+	if in.SystemOwner == "" {
+		in.SystemOwner = s.currentEngine().Snapshot().RuntimeOwner
+	}
 	s.recordInput(in, files, r)
 	return r, err
 }

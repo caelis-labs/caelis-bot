@@ -28,6 +28,7 @@ type routingEngine struct {
 	execution   api.ExecutionSettings
 	work        api.WorkExecutionSettings
 	inputs      []routedInput
+	deliveries  []api.Submission
 	tasks       map[string]api.WorkState
 	workModels  map[string]string
 	changed     chan struct{}
@@ -108,9 +109,10 @@ func (e *routingEngine) WaitSnapshot(ctx context.Context, revision uint64) (api.
 func (e *routingEngine) Submit(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.view.CanSend {
+	if !e.view.CanSend || (in.SystemOwner != "" && in.SystemOwner != e.session) {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, nil
 	}
+	e.deliveries = append(e.deliveries, in)
 	e.inputs = append(e.inputs, routedInput{in.ID, e.session, e.execution.Model})
 	e.view.Phase, e.view.CanSend, e.view.CanInterrupt = "working", false, true
 	e.view.CurrentTurn = e.session + ":" + in.ID
@@ -291,7 +293,7 @@ func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
 	}
 	codex.finish(first.ID)
 	caelis.finish(telegram.ID)
-	waitRuntimeItems(t, a, "reply:"+first.ID, "reply:"+telegram.ID)
+	waitRuntimeItems(t, a, api.ChatID(codex.session, "reply:"+first.ID), api.ChatID(caelis.session, "reply:"+telegram.ID))
 	if got := codex.Snapshot(); got.Phase != "idle" || got.RuntimeOwner != codex.session {
 		t.Fatal("outgoing turn did not finish on its original session", got.Phase)
 	}

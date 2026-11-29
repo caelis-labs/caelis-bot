@@ -2,7 +2,7 @@ import {createContext, useContext, useLayoutEffect, useState, type ReactNode} fr
 import type {ReactCatalogComponent} from '@a2ui/react';
 import type {ActionPayload, SurfaceModel} from '@a2ui/web_core';
 import {applyChatState, fillChatTemplate} from './chat-a2ui-actions';
-import {ChatA2uiSubmission} from './chat-a2ui-submit';
+import {ChatA2uiReply, ChatA2uiSubmission} from './chat-a2ui-submit';
 import {useI18n} from './i18n';
 
 export const ChatA2uiSubmitEnabled = createContext(false);
@@ -12,9 +12,10 @@ export function ChatA2uiActions({view, replyKey, receiving, visible, children}: 
 }) {
  const {t} = useI18n();
  const submission = useContext(ChatA2uiSubmission);
+ const source = useContext(ChatA2uiReply);
  const [problem, setProblem] = useState<'invalid' | 'tooLong'>();
  const outcome = replyKey ? submission?.outcome(replyKey, true) : undefined;
- const enabled = !!(replyKey && visible && !receiving && submission?.available && outcome !== 'sending' && outcome !== 'unknown');
+ const enabled = !!(source && replyKey && visible && !receiving && submission?.available && outcome !== 'sending' && outcome !== 'unknown');
 
  useLayoutEffect(() => {
   const subscription = view.onAction.subscribe(async ({name, context, userMessage}: ActionPayload) => {
@@ -23,7 +24,7 @@ export function ChatA2uiActions({view, replyKey, receiving, visible, children}: 
     if (applyChatState(view.dataModel, context)) setProblem(undefined);
     return;
    }
-   if (name !== 'submit' || !userMessage || !enabled || !replyKey || !submission) return;
+   if (name !== 'submit' || !userMessage || !enabled || !source || !replyKey || !submission) return;
    const text = fillChatTemplate(userMessage, context);
    if (!text) {
     setProblem('invalid');
@@ -34,10 +35,10 @@ export function ChatA2uiActions({view, replyKey, receiving, visible, children}: 
     return;
    }
    setProblem(undefined);
-   await submission.send(replyKey, text, true);
+   await submission.send(source, replyKey, text, true);
   });
   return () => subscription.unsubscribe();
- }, [view, visible, enabled, replyKey, submission]);
+ }, [view, visible, enabled, source, replyKey, submission]);
  const status = problem === 'invalid' ? t('chat.a2uiInvalid') :
   problem === 'tooLong' ? t('chat.a2uiTooLong') :
   outcome === 'sending' ? t('chat.statusSending') :

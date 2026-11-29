@@ -274,7 +274,7 @@ function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:num
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null};
+type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null};
 let flushVisibleComposer=async()=>{};
 const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget}:ComposerProps) {
  const {t,locale} = useI18n();
@@ -499,7 +499,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   }catch{if(generation===lifetime.current){setSendBlocked(true);setError(t(syncReadFailed||cleanupPending||pending.current?.progress.outcome==='accepted'?'chat.sentDraftSyncFailed':'chat.fileSelectionReadFailed'));}}
  };
  const submit=async()=>{
-  if(working.current||busy||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!canSubmit(snapshot)||(!draft.current.trim()&&!files.length))return;
+  if(working.current||busy||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!(quotedRef.current?.localId?!!snapshot:canSubmit(snapshot))||(!draft.current.trim()&&!files.length))return;
   working.current=true;setBusy(true);setError('');setExpanded(false);
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
   const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:[draft.current,...files.filter(f=>f.image).map(f=>f.name)].filter(Boolean).join('\n'),status:'sending',details:'',activity:null,artifacts:files.filter(f=>!f.image).map(f=>({id:'',name:f.name})),quoted:request.quoted};
@@ -520,9 +520,10 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    catch{receipt={id:request.id,outcome:'unknown',message:t('chat.sendPendingChat')};}
    if(lifetime.current!==attempt.generation)return;
    const outcome=attempt.progress.observe(receipt.outcome);
-   onOutgoing?.({...outgoing,status:outcome});
+   const originalUnavailable=outcome==='rejected'&&!!request.quoted?.localId&&!!receipt.deferred;
+   onOutgoing?.({...outgoing,status:outcome},originalUnavailable);
    if(outcome==='accepted')await accepted(attempt);
-   else {restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');setError(outcome==='rejected'?'':t('chat.sendPending'));}
+   else {restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');setError(outcome==='rejected'?(originalUnavailable?t('chat.originalChatUnavailable'):''):t('chat.sendPending'));}
   }finally{
    // Keep the disabled state until the authoritative send/stop action is fresh.
    try{await refresh();}catch{/* A read failure does not change the send receipt. */}
@@ -554,7 +555,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  // Background draft cleanup does not add a second progress row or obscure Stop.
  // When preparation really blocks a send, show progress in that fixed-size action.
  const preparingSend=primaryAction==='send'&&!showRecovery&&(busy||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0));
- const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!sendBlocked&&!(cleanupPending&&files.length>0)&&canSubmit(snapshot)&&!!(hasText||files.length));
+ const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!sendBlocked&&!(cleanupPending&&files.length>0)&&(quoted?.localId?!!snapshot:canSubmit(snapshot))&&!!(hasText||files.length));
  const interrupt=async()=>{
   if(busy||!loaded||!snapshot?.canInterrupt||stopping)return;
   setBusy(true);setError('');
@@ -631,7 +632,7 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
  const quoteConsumed=useCallback(()=>setQuoteRequest(null),[]);
  const showQuotePreview=useCallback((quote:QuotedMessage)=>setQuotePreview(quote),[]);
  useEffect(()=>{if(!active){setMenu(null);setQuotePreview(null);}},[active]);
- const stage=useCallback((item:Item)=>{if(item.status==='sending'){position.current?.latest();setUnread(false);}setOutgoing(previous=>{const prior=previous.find(p=>p.requestId===item.requestId);return [...previous.filter(p=>p.requestId!==item.requestId),prior?.status==='accepted'?prior:item];});},[]);
+ const stage=useCallback((item:Item,remove=false)=>{if(item.status==='sending'){position.current?.latest();setUnread(false);}setOutgoing(previous=>{const prior=previous.find(p=>p.requestId===item.requestId);const remaining=previous.filter(p=>p.requestId!==item.requestId);return remove?remaining:[...remaining,prior?.status==='accepted'?prior:item];});},[]);
  const a2uiSubmission=useChatA2uiSubmission(snapshot,refresh,stage);
  useEffect(()=>{const known=new Set(snapshot?.items.map(i=>i.requestId).filter(Boolean));setOutgoing(previous=>previous.filter(i=>!known.has(i.requestId)));},[snapshot]);
  const [earlierBusy,setEarlierBusy]=useState(false);

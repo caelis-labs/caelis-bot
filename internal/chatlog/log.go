@@ -8,7 +8,6 @@ package chatlog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -140,7 +139,11 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 	found := false
 	for n, old := range l.items {
 		if key(old) != key(item) {
-			continue
+			if old.ChatOwner == "" || old.ChatOwner != item.ChatOwner || api.ChatID(old.ChatOwner, old.ID) != item.ID {
+				continue
+			}
+			// A repaired legacy row retains its display ID and SQLite position.
+			item.ID = old.ID
 		}
 		found = true
 		if _, waiting := l.pendingInputs[key(item)]; !waiting {
@@ -163,7 +166,7 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 			}
 			l.pendingInputs[k] = item
 			// Reserve observation order without publishing the unchecked body.
-			l.items = append(l.items, api.Item{ID: item.ID, Kind: item.Kind, RequestID: item.RequestID, SeenAt: item.SeenAt})
+			l.items = append(l.items, api.Item{ID: item.ID, Kind: item.Kind, RequestID: item.RequestID, SeenAt: item.SeenAt, ChatOwner: item.ChatOwner})
 			return
 		}
 		if item.SeenAt == 0 && item.Kind != "controlNotice" {
@@ -176,6 +179,12 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 }
 
 func mergeObservedItem(item, old api.Item) api.Item {
+	if item.ChatOwner == "" {
+		item.ChatOwner = old.ChatOwner
+	}
+	if item.Kind == "assistant" && (old.Status == "completed" || old.Status == "incomplete") && item.Status == "inProgress" {
+		return old // A late partial frame cannot reopen a settled bubble.
+	}
 	if item.Kind == "assistant" && item.ChatText == "" && (item.Text == old.Text || item.Text == old.ChatText) {
 		item.ChatText, item.Links = old.ChatText, old.Links
 	}
@@ -208,8 +217,7 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	return item
 }
 func same(a, b api.Item) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
+	x, y := encodeItem(a), encodeItem(b)
 	return string(x) == string(y)
 }
 func (l *Log) Snapshot() ([]api.Item, bool) {
@@ -261,7 +269,7 @@ func (l *Log) load(ctx context.Context, db *sql.DB, before int64) error {
 			return err
 		}
 		var item api.Item
-		if json.Unmarshal(b, &item) != nil || !visibleItem(item) {
+		if decodeItem(b, &item) != nil || !visibleItem(item) {
 			continue
 		}
 		older = append(older, copyItem(item))
@@ -286,11 +294,14 @@ func (l *Log) load(ctx context.Context, db *sql.DB, before int64) error {
 		known[key(i)] = n
 	}
 	prefix := make([]api.Item, 0, len(older))
+	placed := make(map[string]bool, len(older))
 	for n := len(older) - 1; n >= 0; n-- {
 		previous := older[n]
 		if pos, exists := known[key(previous)]; exists {
 			if _, waiting := l.pendingInputs[key(previous)]; waiting {
-				continue // The point read merges the complete original input.
+				prefix = append(prefix, l.items[pos])
+				placed[key(previous)] = true
+				continue // The point read merges the complete original row.
 			}
 			// An observed current item may arrive before the disk cache loads.
 			// Keep its original presentation position. For user input, the
@@ -330,11 +341,18 @@ func (l *Log) load(ctx context.Context, db *sql.DB, before int64) error {
 				l.dirty[key(previous)] = l.items[pos]
 				l.revision++
 			}
+			prefix = append(prefix, l.items[pos])
+			placed[key(previous)] = true
 		} else {
 			prefix = append(prefix, previous)
 		}
 	}
-	l.items = append(prefix, l.items...)
+	for _, item := range l.items {
+		if !placed[key(item)] {
+			prefix = append(prefix, item)
+		}
+	}
+	l.items = prefix
 	l.repairAssistantLinksLocked()
 	l.before = earliest
 	l.earlier = more
@@ -401,18 +419,26 @@ func (l *Log) flush(ctx context.Context) error {
 	defer tx.Rollback()
 	// Preserve observed order, rather than map iteration, for newly accepted IM messages.
 	l.mu.Lock()
-	order := append([]api.Item(nil), l.items...)
+	var order []api.Item
+	for _, item := range l.items {
+		if _, waiting := l.pendingInputs[key(item)]; waiting {
+			break // The earlier reservation must reach SQLite first.
+		}
+		order = append(order, item)
+	}
 	l.mu.Unlock()
+	written := make(map[string]api.Item, len(dirty))
 	for _, item := range order {
 		k := key(item)
 		value, ok := dirty[k]
 		if !ok {
 			continue
 		}
-		b, _ := json.Marshal(value)
+		b := encodeItem(value)
 		if _, err = tx.ExecContext(ctx, `INSERT INTO messages(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`, k, b); err != nil {
 			return err
 		}
+		written[k] = value
 	}
 	l.mu.Lock()
 	outcomes := make(map[string]questionOutcome, len(l.questionOutcomes))
@@ -437,7 +463,7 @@ func (l *Log) flush(ctx context.Context) error {
 			delete(l.questionOutcomes, k)
 		}
 	}
-	for k, v := range dirty {
+	for k, v := range written {
 		if current, ok := l.dirty[k]; ok && same(current, v) {
 			delete(l.dirty, k)
 		}

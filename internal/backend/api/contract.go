@@ -98,6 +98,9 @@ type Review struct {
 	Rationale string `json:"rationale"`
 }
 type Item struct {
+	// ChatOwner is opaque provenance from the native adapter. Only the host's
+	// persisted transcript can authoritatively resolve it for a chat action.
+	ChatOwner string `json:"-"`
 	// HistoryID joins Worker live output to its original native transcript.
 	// It is a presentation key, not a request/decision or execution target.
 	HistoryID string `json:"historyId,omitempty"`

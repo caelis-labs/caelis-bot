@@ -189,7 +189,27 @@ func asyncReplyTitle(title string) string {
 // AsyncCard replaces only the display text of a real async agent item. Short
 // references and their ordered options are durable before the card is shown.
 func (s *Store) AsyncCard(item api.Item, owner string) (api.Item, error) {
-	return s.asyncCard(item, owner, "")
+	id := item.ID
+	if item.ChatOwner != "" {
+		item.ID = api.ChatID(owner, id)
+		// Preserve the original short reference and receipt for an exact
+		// pre-upgrade question. Another Session with the same ID stays scoped.
+		s.mu.Lock()
+		for _, records := range []map[string]asyncQuestion{s.state.AsyncQuestions, s.state.AsyncClosed} {
+			for _, q := range records {
+				if q.ItemID == id && q.Owner == owner && q.WorkID == "" {
+					item.ID = id
+					break
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+	card, err := s.asyncCard(item, owner, "")
+	if card.ID != "" {
+		card.ID = id
+	}
+	return card, err
 }
 
 // AsyncWorkCard binds a native question to its original Worker. Only its

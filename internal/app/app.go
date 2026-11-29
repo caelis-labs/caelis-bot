@@ -208,6 +208,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	cancelRestore()
 	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, initialization: initialization, residents: make(map[string]*residentRuntime)}
 	service.SetResidentEngines(app.residentEngines)
+	service.SetResidentSubmitter(app.residentSubmitter)
 	service.SetGuardianNoticeAccepted(func(id string) bool { return app.workerInteractionNoticeAccepted("approval", id) })
 	app.plugins, err = plugins.OpenWorkspace(root)
 	if err != nil && host.ReportError != nil {

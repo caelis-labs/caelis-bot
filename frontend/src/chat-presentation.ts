@@ -35,6 +35,7 @@ export function withOutgoing(items: Item[], outgoing: Item[]): Item[] {
 export function incompleteAssistant(item: Item, snapshot: Snapshot | null): boolean {
  if(item.kind !== 'assistant' || !snapshot) return false;
  if(item.status === 'incomplete') return true;
+ if(item.id.startsWith('chat:')) return false;
  return item.status === 'inProgress' && !!item.turnKey && item.turnKey !== snapshot.currentTurn &&
   (!!snapshot.currentTurn || ['completed','failed','interrupted','idle'].includes(snapshot.phase));
 }

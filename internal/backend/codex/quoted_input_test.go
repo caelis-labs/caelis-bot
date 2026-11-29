@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -53,5 +54,32 @@ func TestAsyncReplyCodexInputUsesOnlyEnvelopeAndKeepsVisibleCommand(t *testing.T
 	visible := s.state.Items[s.items[opaque("turn", "user")]].Text
 	if visible != "" {
 		t.Fatalf("structured reply leaked into runtime display item: %q", visible)
+	}
+}
+
+func TestOriginalChatFenceReachesOneNativeCodexThread(t *testing.T) {
+	s, fixture := sessionPair(t, "early-terminal")
+	in := api.Submission{ID: "original-chat-quote", Text: "reply", SystemOwner: "other-session",
+		Quoted: &api.QuotedMessage{Text: "original <text>", Role: "assistant"}}
+	if got, err := s.Submit(t.Context(), in, nil); err != nil || got.Outcome != "rejected" || !got.Deferred {
+		t.Fatal("foreign Session was not fenced", got, err)
+	}
+	in.SystemOwner = s.Snapshot().RuntimeOwner
+	if in.SystemOwner == "" {
+		t.Fatal("fixture has no native thread")
+	}
+	for range 2 {
+		if got, err := s.Submit(t.Context(), in, nil); err != nil || got.Outcome != "accepted" {
+			t.Fatal("original receipt", got, err)
+		}
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	var thread string
+	var input []nativeInput
+	_ = json.Unmarshal(fixture.lastParams["threadId"], &thread)
+	_ = json.Unmarshal(fixture.lastParams["input"], &input)
+	if fixture.starts != 1 || thread != "thread-native" || len(input) != 1 || input[0].Text != in.ModelInputText() {
+		t.Fatal("native original route", fixture.starts, thread, input)
 	}
 }

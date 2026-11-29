@@ -1,5 +1,5 @@
 import {createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {chatReplyHash, ChatA2uiSubmission} from './chat-a2ui-submit';
+import {chatReplyHash, ChatA2uiReply, ChatA2uiSubmission} from './chat-a2ui-submit';
 import {useI18n} from './i18n';
 
 type Answer = {label: string; value: string; invalid: boolean};
@@ -23,6 +23,7 @@ export function useAnswer(label: string, value: string, invalid: boolean) {
 export function ChatA2uiForm({title, children}: {title: string; children: ReactNode}) {
  const {t} = useI18n();
  const id = useId();
+ const source = useContext(ChatA2uiReply);
  const {replyKey, receiving} = useContext(ChatA2uiFormOrigin);
  const submission = useContext(ChatA2uiSubmission);
  const key = useChatA2uiOrigin(replyKey);
@@ -45,9 +46,9 @@ export function ChatA2uiForm({title, children}: {title: string; children: ReactN
 
  const outcome = key ? submission?.outcome(key) : undefined;
  const frozen = outcome === 'sending' || outcome === 'unknown';
- const enabled = !!(key && submission?.available && !receiving && !frozen && outcome !== 'accepted' && progress.total);
+ const enabled = !!(source && key && submission?.available && !receiving && !frozen && outcome !== 'accepted' && progress.total);
  const submit = () => {
-  if (!enabled || !key || !submission) return;
+  if (!enabled || !source || !key || !submission) return;
   // Only mounted controls are included. DOM order matches the questions the
   // person sees, including groups and repeated data-model templates.
   const visible = [...root.current!.querySelectorAll<HTMLElement>('[data-a2ui-answer]')]
@@ -68,7 +69,7 @@ export function ChatA2uiForm({title, children}: {title: string; children: ReactN
    return;
   }
   setTooLong(false);
-  void submission.send(key, text);
+  void submission.send(source, key, text);
  };
  const status = outcome === 'sending' ? t('chat.statusSending') : outcome === 'accepted' ? t('chat.a2uiSubmitted') :
   outcome === 'unknown' ? t('chat.a2uiSendUnknown') : outcome === 'rejected' ? t('chat.a2uiSendRejected') :

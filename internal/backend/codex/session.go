@@ -439,6 +439,7 @@ func (s *Session) publishSnapshot() {
 		out.RuntimeOwner = opaque("codex", s.binding.ThreadID)
 	}
 	for i := range out.Items {
+		out.Items[i].ChatOwner = s.state.Items[i].ChatOwner
 		out.Items[i].AsyncCallID = s.state.Items[i].AsyncCallID
 		out.Items[i].AsyncQuestions = s.state.Items[i].AsyncQuestions
 		out.Items[i].AsyncExpiresAt = s.state.Items[i].AsyncExpiresAt
@@ -495,6 +496,7 @@ func (s *Session) Snapshot() api.Snapshot {
 		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
 		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
 		for i := range out.Items {
+			out.Items[i].ChatOwner = snapshot.Items[i].ChatOwner
 			out.Items[i].AsyncCallID = snapshot.Items[i].AsyncCallID
 			out.Items[i].AsyncQuestions = snapshot.Items[i].AsyncQuestions
 			out.Items[i].AsyncExpiresAt = snapshot.Items[i].AsyncExpiresAt

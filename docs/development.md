@@ -97,10 +97,23 @@ Desktop assistant replies can include A2UI Express blocks. The chat panel render
 complete blocks offline. Markdown, inline media, copy and channel text projections
 keep their original behavior. Buttons can update bounded local bindings or, after
 an explicit click, fill the template with the current field values and submit it
-as an ordinary user message. The composer draft remains independent. The card
-stays editable after sending, and reopening history renders its initial values
+as a user message to the Session that produced the card. A quoted reply uses
+the original message's Session. An unavailable original shows refusal in its
+own interaction. Local control updates and reading history make no deliveries.
+The composer draft remains independent. The card stays editable after sending, and reopening history renders its initial values
 without sending anything. Saved root `Form` replies continue to work. The pet bubble,
 Telegram and Weixin show the prose. Unavailable cards offer an expandable source and validation details when available.
+
+The desktop chat fusion browser fixture uses the built React frontend and an
+isolated loopback transport to the Go chat service. Build with
+`GOWORK=off go build -tags webfixture ./cmd/web-fixture` and run the fixture with
+`-chat-fusion -data-dir <temp-dir> -assets frontend/dist -listen 127.0.0.1:0`.
+Read its URL from `<temp-dir>/origin`, open `/?surface=history`, and run
+`playwright-cli run-code --filename script/chat-fusion-browser.cjs`. Restart
+the fixture against the same data directory. Run the same script with
+`&verify=restart` on the chat URL to check persisted history, then use
+`&verify=restored-action` to exercise a quote from that history. Native receipt
+fixtures and `fixture-chat.sqlite` are written under the temporary directory.
 
 For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
 
