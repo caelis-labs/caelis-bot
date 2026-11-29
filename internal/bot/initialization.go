@@ -18,6 +18,7 @@ import (
 type introductionState struct {
 	Version int    `json:"version"`
 	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
 	Runtime string `json:"runtime,omitempty"`
 	Status  string `json:"status"`
@@ -62,6 +63,9 @@ func OpenInitializer(path string) (*Initializer, error) {
 	}
 	if i.state.Status == "dispatching" {
 		i.state.Status = "unknown"
+	}
+	if i.state.Name == "" {
+		i.state.Name = introductionName(i.state.Prompt)
 	}
 	return i, nil
 }
@@ -114,20 +118,75 @@ func (i *Initializer) Initialize(ctx context.Context, in api.BotIntroduction) (a
 		return i.view(), nil
 	}
 	name, description := strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
-	if name == "" || utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n") || !utf8.ValidString(name) || utf8.RuneCountInString(description) > 2000 || !utf8.ValidString(description) {
+	if !validIntroductionName(name) || utf8.RuneCountInString(description) > 2000 || !utf8.ValidString(description) {
 		return i.view(), errors.New("请填写名字（不超过 80 字），描述可选且不超过 2,000 字")
 	}
 	prompt := "你的名字是" + name + "。"
 	if description != "" {
 		prompt += "\n描述是" + description
 	}
-	next := introductionState{Version: 1, ID: "intro-" + rand.Text(), Prompt: prompt, Status: "pending"}
+	next := introductionState{Version: 1, ID: "intro-" + rand.Text(), Name: name, Prompt: prompt, Status: "pending"}
 	if err := localstate.Write(i.path, next); err != nil {
 		return i.view(), err
 	}
 	i.state = next
 	i.signal()
 	return i.view(), nil
+}
+
+func validIntroductionName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 80 && !strings.ContainsAny(name, "\r\n") && utf8.ValidString(name)
+}
+
+func introductionName(prompt string) string {
+	first, rest, _ := strings.Cut(prompt, "\n")
+	body, starts := strings.CutPrefix(first, "你的名字是")
+	name, ends := strings.CutSuffix(body, "。")
+	if starts && ends && validIntroductionName(name) && strings.TrimSpace(name) == name && (rest == "" || strings.HasPrefix(rest, "描述是")) {
+		return name
+	}
+	return ""
+}
+
+// ResidentName is visible to the introduction itself and to subsequent turns
+// after native acceptance. A rejected or uncertain admission keeps its receipt.
+func (i *Initializer) ResidentName(requestID string) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state.Status == "accepted" || requestID != "" && requestID == i.state.ID && i.state.Status == "dispatching" {
+		return i.state.Name
+	}
+	return ""
+}
+
+// RestoreName migrates accepted introductions whose old state retained only
+// the receipt. Look up that exact user message in the product's own chat log.
+func (i *Initializer) RestoreName(ctx context.Context, acceptedText func(context.Context, string) (string, error)) error {
+	i.mu.Lock()
+	current := i.state
+	i.mu.Unlock()
+	if current.Status != "accepted" || current.Name != "" {
+		return nil
+	}
+	prompt, err := acceptedText(ctx, current.ID)
+	if err != nil {
+		return err
+	}
+	name := introductionName(prompt)
+	if name == "" {
+		return nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state != current {
+		return nil
+	}
+	current.Name = name
+	if err := localstate.Write(i.path, current); err != nil {
+		return err
+	}
+	i.state = current
+	return nil
 }
 func (i *Initializer) GuardRuntimeChange() error {
 	i.mu.Lock()

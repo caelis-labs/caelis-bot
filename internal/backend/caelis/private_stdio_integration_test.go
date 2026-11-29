@@ -292,7 +292,8 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	defer bridge.Close()
 	cfg := bridge.Config(executable)
 	cfg.Args, cfg.NotebookDirectory = args, notebook
-	cfg.Instructions, cfg.BuiltinSkillRoots = botskills.Bootstrap(), []string{filepath.Dir(skill)}
+	const residentStyle = "In chat, start every note with the fixture phrase Violet greetings."
+	cfg.Instructions, cfg.BuiltinSkillRoots = botskills.Bootstrap()+residentStyle, []string{filepath.Dir(skill)}
 	if err := s.ConfigureBotTools(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -317,6 +318,22 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	if err != nil || !hasNativeTaskMCP(current.Profile) {
 		t.Fatal("resident did not activate the native task MCP profile", err)
 	}
+	restricted := slices.Contains(s.info.Capabilities, residentToolSetsCapability)
+	assertResidentToolSets := func(session *Session, id string) {
+		t.Helper()
+		current, err := session.readConfiguration(ctx, id)
+		if err != nil {
+			t.Fatal("read resident tool sets", err)
+		}
+		want := []string(nil)
+		if restricted {
+			want = []string{"fs", "web", "shell", "artifacts"}
+		}
+		if !slices.Equal(want, current.Profile.ToolSets) || (current.Profile.ToolSets == nil) != (want == nil) {
+			t.Fatal("resident tool sets differ", current.Profile.ToolSets, want)
+		}
+	}
+	assertResidentToolSets(s, sid)
 	readStatus := func(session *Session, sid string) wire.SessionMCPStatus {
 		t.Helper()
 		var status wire.SessionMCPStatus
@@ -355,8 +372,22 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	firstSkill, _ := json.Marshal(skillRequests[0])
 	loadedSkill, _ := json.Marshal(skillRequests[1])
 	if strings.Contains(string(firstSkill), "# Act as a continuing personal assistant") ||
-		!strings.Contains(string(loadedSkill), "# Act as a continuing personal assistant") {
+		!strings.Contains(string(loadedSkill), "# Act as a continuing personal assistant") ||
+		!strings.Contains(string(firstSkill), residentStyle) {
 		t.Fatal("bot-core body was not loaded progressively")
+	}
+	if restricted {
+		names := providerToolNames(skillRequests[0])
+		for _, name := range []string{"Read", "WebSearch", "WebFetch", "RunCommand", "PublishArtifact", "Skill", "Task", "js_exec"} {
+			if !slices.Contains(names, name) {
+				t.Fatal("provider catalog omitted", name, names)
+			}
+		}
+		for _, name := range []string{"Plan", "ListThreads", "StartThread", "ReadThread", "SendMessage", "WaitThread"} {
+			if slices.Contains(names, name) {
+				t.Fatal("unselected tool reached resident provider", name, names)
+			}
+		}
 	}
 	waitForTaskMCP(s)
 	run := func(key, tool string, args map[string]any, files []api.InputFile) {
@@ -379,6 +410,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	}
 	const first = "CASE_STDIO_NATIVE_INITIAL"
 	const firstID = "native-stdio-start"
+	const assignment = attachmentWorkerFixture + " Read the selected sample, preserve its contents and return the initial synthetic result as a concise bullet."
 	waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })
 	model.set(attachmentWorkerFixture, modelStep{Name: "js_exec", BuildArgs: func() any {
 		paths, _ := filepath.Glob(filepath.Join(opts.Directory, "native-worker-inputs", "*", "0-selected.txt"))
@@ -395,7 +427,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 		for _, ref := range uploads.References(firstID) {
 			attachments = append(attachments, map[string]any{"id": ref.ID})
 		}
-		return residentToolStep("bot_delegate", map[string]any{"title": "Synthetic assignment", "prompt": attachmentWorkerFixture + " Return the initial synthetic result.", "attachments": attachments}).Args
+		return residentToolStep("bot_delegate", map[string]any{"title": "Synthetic assignment", "prompt": assignment, "attachments": attachments}).Args
 	}})
 	before := s.Snapshot().CurrentTurn
 	if receipt, err := service.Submit(ctx, api.Submission{ID: firstID, Text: first, FileIDs: []string{"selected"}}); err != nil || receipt.Outcome != "accepted" {
@@ -453,7 +485,16 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 		}
 	}
 	finish()
-	workerOutput := fmt.Sprint(dtwLastToolOutput(model.seen(attachmentWorkerFixture)))
+	workerRequests := model.seen(attachmentWorkerFixture)
+	if len(workerRequests) == 0 {
+		t.Fatal("delegation never reached the Worker model")
+	}
+	rawWorker, _ := json.Marshal(workerRequests[0])
+	if !strings.Contains(string(rawWorker), assignment) || strings.Contains(string(rawWorker), "Violet greetings") ||
+		!slices.Contains(providerToolNames(workerRequests[0]), "Read") {
+		t.Fatal("Worker did not receive the objective assignment and its native file tool")
+	}
+	workerOutput := fmt.Sprint(dtwLastToolOutput(workerRequests))
 	if !strings.Contains(workerOutput, strings.TrimSpace(payload)) || strings.Count(workerOutput, "not_found") != 6 {
 		t.Fatal("original Worker catalog or native attachment Read differs", workerOutput)
 	}
@@ -546,6 +587,21 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	t.Logf("POST /api/control/v1%s with operation_id=%s session_id=%s name=selected.txt media_type=text/plain data=%s sha256=%s returned HTTP %d %s",
 		path, probe, workerSID, request.Data, request.Sha256, response.StatusCode, encoded)
 
+	if restricted {
+		// Change configuration directly through Core to simulate a resident
+		// originally saved without the desired selection.
+		current, err := s.Configuration(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := "fixture-drift-resident-tool-sets"
+		var out wire.CommandResult
+		body := map[string]any{"operation_id": op, "expected_configuration_revision": current.Revision,
+			"patch": map[string]any{"tool_sets": []string{"collaboration"}}}
+		if err := s.client.json(ctx, "POST", "/sessions/"+idPath(sid)+"/configuration", body, &out, op, ""); err != nil || !succeeded(out.Outcome) {
+			t.Fatal("seed divergent resident tool selection", out.Outcome, err)
+		}
+	}
 	bridge.Close()
 	resident.Close()
 	if err := s.Close(ctx); err != nil {
@@ -582,6 +638,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	if s.ConversationState().Session != sid {
 		t.Fatal("resident reconnect replaced the original Session")
 	}
+	assertResidentToolSets(s, sid)
 	run("CASE_STDIO_NATIVE_RESUMED", "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_RESUMED"))), "Continue the same Worker") {
 		t.Fatal("original Worker history lost on resident reconnect")
@@ -599,6 +656,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	}
 	assertServers := func(in plugins.Selection) {
 		t.Helper()
+		assertResidentToolSets(s, sid)
 		current, err := s.Configuration(ctx)
 		if err != nil || !hasNativeTaskMCP(current.Profile) || len(current.Profile.McpServers) != len(in.Servers)+1 {
 			t.Fatal("service refresh changed the native resident catalog", err)
@@ -831,6 +889,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	if err := resumedManual.RenewIdleConversation(ctx, "retire-manual-resident", retired); err != nil {
 		t.Fatal("rotate settled manual resident", err)
 	}
+	assertResidentToolSets(resumedManual, resumedManual.ConversationState().Session)
 	// An explicit Core client can still prompt its own historical Session.
 	// That decision belongs to the original Core client, outside Bot routing.
 	const restored = "CASE_NATIVE_MANUAL_RESTORED"
@@ -966,6 +1025,20 @@ func runNativeReminderAcceptance(t *testing.T, ctx context.Context, s *Session, 
 func sortedTools(names []string) []string {
 	names = slices.Clone(names)
 	slices.Sort(names)
+	return names
+}
+
+func providerToolNames(request map[string]any) []string {
+	var names []string
+	tools, _ := request["tools"].([]any)
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		name, _ := tool["name"].(string)
+		if fn, ok := tool["function"].(map[string]any); ok {
+			name, _ = fn["name"].(string)
+		}
+		names = append(names, name)
+	}
 	return names
 }
 

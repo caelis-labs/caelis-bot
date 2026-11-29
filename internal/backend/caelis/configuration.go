@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 
@@ -115,10 +116,15 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 	return e
 }
 func (s *Session) configuration(ctx context.Context, sid string) (wire.SessionConfiguration, error) {
+	v, err := s.readConfiguration(ctx, sid)
+	return v.SessionConfiguration, err
+}
+
+func (s *Session) readConfiguration(ctx context.Context, sid string) (configurationWithToolSets, error) {
 	s.mu.Lock()
 	c := s.client
 	s.mu.Unlock()
-	var v wire.SessionConfiguration
+	var v configurationWithToolSets
 	if c == nil {
 		return v, errors.New("Caelis 尚未连接")
 	}
@@ -126,7 +132,10 @@ func (s *Session) configuration(ctx context.Context, sid string) (wire.SessionCo
 	if e != nil {
 		return v, e
 	}
-	return v, s.acceptConfiguration(sid, v)
+	if v.Profile != nil {
+		v.SessionConfiguration.Profile = &v.Profile.SessionProfile
+	}
+	return v, s.acceptConfiguration(sid, v.SessionConfiguration)
 }
 func (s *Session) acceptConfiguration(sid string, v wire.SessionConfiguration) error {
 	if v.SessionId != sid || v.Revision == "" || v.Profile == nil {
@@ -159,6 +168,10 @@ func (s *Session) UpdateConfiguration(ctx context.Context, op, revision string, 
 	return s.updateConfiguration(ctx, sid, op, revision, patch)
 }
 func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision string, patch map[string]any) (wire.SessionConfiguration, error) {
+	if sets := s.residentToolSets(); sets != nil {
+		patch = maps.Clone(patch)
+		patch["tool_sets"] = sets
+	}
 	if _, changesModel := patch["model"]; changesModel {
 		s.mu.Lock()
 		if view := s.state.Views[sid]; view != nil {
@@ -179,7 +192,10 @@ func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision str
 	}
 	// Operation receipts are immutable historical values. A replay must not roll
 	// the cached desired configuration backward after later committed updates.
-	_, e = s.configuration(ctx, sid)
+	actual, e := s.readConfiguration(ctx, sid)
+	if e == nil && s.residentToolSetsDiffer(actual) {
+		e = errors.New("Caelis resident tool selection was not applied")
+	}
 	return v, e
 }
 func (s *Session) recoverConfigurations(ctx context.Context) error {

@@ -17,6 +17,9 @@ type dreamRecord struct {
 func (s *Session) prepareContextLocked(ctx context.Context, id string, input []map[string]any) ([]map[string]any, error) {
 	s.cleanupContextLocked()
 	text, err := s.binding.Context.Prepare(ctx, s.opts.BotTools, id)
+	if s.run == "" {
+		text = s.opts.BotTools.ResidentIdentityContext(id) + text
+	}
 	if err != nil || text == "" {
 		return input, err
 	}

@@ -11,6 +11,14 @@ func (s *Service) ConfigureInitialization(i api.BotInitializer) {
 	s.initializer = i
 	s.mu.Unlock()
 }
+
+func (s *Service) AcceptedIntroductionText(ctx context.Context, request string) (string, error) {
+	if s.chat == nil {
+		return "", nil
+	}
+	return s.chat.AcceptedUserText(ctx, request)
+}
+
 func (s *Service) BotInitialization() api.BotInitialization {
 	s.mu.Lock()
 	i := s.initializer

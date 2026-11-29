@@ -203,6 +203,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 			host.ReportError(err)
 		}
 	}
+	restoreCtx, cancelRestore := context.WithTimeout(context.Background(), time.Second)
+	if err := initialization.RestoreName(restoreCtx, service.AcceptedIntroductionText); err != nil && host.ReportError != nil {
+		host.ReportError(err)
+	}
+	cancelRestore()
 	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, initialization: initialization}
 	service.SetGuardianNoticeAccepted(func(id string) bool { return app.workerInteractionNoticeAccepted("approval", id) })
 	app.plugins, err = plugins.OpenWorkspace(root)
@@ -594,8 +599,10 @@ func (a *Application) startRuntime() error {
 		if err == nil {
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
+			config.ResidentName = a.initialization.ResidentName
+			config.Instructions = botskills.Bootstrap()
 			if a.skillPath != "" {
-				config.Instructions = botskills.Bootstrap()
+				config.Instructions += botskills.LoadCore()
 				config.SkillInstructions = botskills.Instructions(a.skillPath)
 				config.BuiltinSkillRoots = []string{filepath.Dir(a.skillPath)}
 			}
