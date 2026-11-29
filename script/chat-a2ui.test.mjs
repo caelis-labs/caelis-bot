@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -262,7 +263,9 @@ test('packaged checker accepts and diagnoses the same files', () => {
 
  const bundle = new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url);
  for (const [file, status] of [['calculator-original', 1], ['calculator-revised', 0]]) {
-  const result = spawnSync(process.execPath, [bundle.pathname, calculatorFile(file).pathname], {encoding: 'utf8'});
+  const result = spawnSync(process.execPath, [fileURLToPath(bundle), fileURLToPath(calculatorFile(file))], {encoding: 'utf8'});
+  assert.ifError(result.error);
+  assert.ok(result.stdout.trim(), `Checker returned no JSON for ${file} (exit ${result.status}): ${result.stderr}`);
   assert.equal(result.status, status, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, status === 0);
