@@ -1,94 +1,214 @@
 import {ExpressParser} from '@a2ui/agent';
-import {getComponentReferences, STRICT_VALIDATION} from '@a2ui/web_core';
+import {getComponentReferences, MessageProcessor, STRICT_VALIDATION} from '@a2ui/web_core';
+import {MAX_FUNC_CALL_DEPTH, MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
+export const maxChatSourceBytes = 8192;
 const maxItems = 12;
 const maxNodes = 160;
-export const chatValidation = { ...STRICT_VALIDATION, targetVersion: 'v1.0' } as const;
+export const chatValidation = {...STRICT_VALIDATION, targetVersion: 'v1.0'} as const;
 const forbidden = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype', 'surface', 'deleteSurface']);
 
-function acceptsSource(body: string) {
- if (body.length > 8192) return false;
- // Screen paths and keys before the upstream compiler materializes data. The
- // official Express compiler still owns syntax and schema interpretation.
- let valid = true;
+export type ChatA2uiDiagnostic = {
+ code: string; reason: string; component?: string; componentType?: string;
+ property?: string; line?: number; column?: number; limit?: number;
+};
+type Result = {message: CreateSurfaceMessage; diagnostic?: never} | {message?: never; diagnostic: ChatA2uiDiagnostic};
+type ChatComponent = NonNullable<CreateSurfaceMessage['createSurface']['components']>[number];
+
+function sourceIssue(body: string): ChatA2uiDiagnostic | undefined {
+ if (new TextEncoder().encode(body).length > maxChatSourceBytes) {
+  return {code: 'source-size', reason: 'Express source is too large.', limit: maxChatSourceBytes};
+ }
+ // Screen keys before Express materializes data. This also guards the parser's
+ // own stack, independently of the SDK's wire and function recursion checks.
+ let unsafeKey: string | undefined;
+ let invalidString = false;
  const shape = body.replace(/"(?:\\[^\r\n]|[^"\\\r\n])*"([ \t\r\n]*:)?/g, (token, key: string | undefined) => {
   try {
    const literal = JSON.parse(key ? token.slice(0, -key.length) : token);
-   if (key && forbidden.has(literal)) valid = false;
-  }
-  catch { valid = false; }
-  return ' ';
+   if (key && forbidden.has(literal)) unsafeKey = literal;
+  } catch { invalidString = true; }
+  return token.replace(/[^\r\n]/g, ' ');
  });
- if (!valid || !/^[\w\s=,()[\]{}:/$.?@-]*$/u.test(shape)) return false;
- if ((shape.match(/[a-z_]\w*/gi) ?? []).some(word => forbidden.has(word))) return false;
+ if (invalidString || !/^[\w\s=,()[\]{}:/$.?@-]*$/u.test(shape)) return {code: 'source-syntax', reason: 'Use Express syntax and double-quoted strings.'};
+ unsafeKey ??= (shape.match(/[a-z_]\w*/gi) ?? []).find(word => forbidden.has(word));
+ if (unsafeKey) return {code: 'source-key', property: unsafeKey, reason: 'This key or directive is reserved.'};
  for (const path of shape.match(/\$\/?[\w./~-]+/g) ?? []) {
-  if (path.split('/').some(segment => /^\d+$/.test(segment) && Number(segment) >= maxItems)) return false;
+  if (path.split('/').length > MAX_GLOBAL_DEPTH) {
+   return {code: 'source-path', property: path, reason: 'Data path has too many segments.', limit: MAX_GLOBAL_DEPTH};
+  }
+  if (path.split('/').some(segment => /^\d+$/.test(segment) && Number(segment) >= maxItems)) {
+   return {code: 'source-list', property: path, reason: 'Data index exceeds the supported list size.', limit: maxItems};
+  }
  }
  let depth = 0;
  for (const char of shape) {
-  if ('([{'.includes(char) && ++depth > 12) return false;
-  if (')]}'.includes(char)) depth--;
+  if ('([{'.includes(char) && ++depth > 64) return {code: 'source-nesting', reason: 'Express delimiter nesting exceeds the parser budget.', limit: 64};
+  if (')]}'.includes(char) && depth > 0) depth--;
  }
- return true;
 }
 
-function boundedData(value: unknown, limit: number, depth = 0): boolean {
- if (depth > limit) return false;
- if (Array.isArray(value)) return value.length <= maxItems && value.every(item => boundedData(item, limit, depth + 1));
- if (value && typeof value === 'object') {
-  const entries = Object.entries(value);
-  return entries.length <= 40 && entries.every(([key, item]) => !forbidden.has(key) && boundedData(item, limit, depth + 1));
+function dataIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
+ if (!value || typeof value !== 'object') return;
+ const limit = Array.isArray(value) ? maxItems : 40;
+ const entries = Object.entries(value);
+ if (entries.length > limit) return {code: 'data-width', property, reason: 'This list or object has too many entries.', limit};
+ for (const [key, item] of entries) {
+  const path = `${property}.${key}`;
+  if (forbidden.has(key)) return {code: 'source-key', property: path, reason: 'This key is reserved.'};
+  const issue = dataIssue(item, path);
+  if (issue) return issue;
  }
- return true;
 }
 
-// Use the Catalog's reference fields. Each template can expand to the
-// maximum array length, including after a local edit. Reject bad graphs
-// before the SDK constructs any reactive nodes.
-function withinRenderBudget(components: NonNullable<CreateSurfaceMessage['createSurface']['components']>) {
+function sdkIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
+ try { validateRecursionAndPaths(value); }
+ catch (error) {
+  // The SDK reports the cause, without a field path. Walk down to the smallest
+  // property whose value still triggers that same validator.
+  if (value && typeof value === 'object') {
+   for (const [key, child] of Object.entries(value)) {
+    const issue = sdkIssue(child, `${property}.${key}`);
+    if (issue) return issue;
+   }
+  }
+  const reason = error instanceof Error ? error.message : 'Invalid A2UI value.';
+  return reason.includes('functionCall depth')
+   ? {code: 'expression-depth', property, reason: `Use at most ${MAX_FUNC_CALL_DEPTH} nested function calls. Simplify this expression or derive intermediate values.`, limit: MAX_FUNC_CALL_DEPTH}
+   : {code: 'sdk-value', property, reason};
+ }
+}
+
+function location(body: string, id?: string, type?: string, key?: string) {
+ if (!id && !type) return {};
+ const matches = [...body.matchAll(/^\s*([\w-]+)\s*=\s*([\w-]+)\s*\(/gm)]
+  .filter(match => id ? match[1] === id : match[2] === type);
+ const withKey = key === undefined ? matches : matches.filter(match => {
+  const end = body.indexOf('\n', match.index + match[0].length);
+  return new RegExp(`\\b${key.replace(/[^\w-]/g, '\\$&')}\\s*=`).test(body.slice(match.index, end === -1 ? undefined : end));
+ });
+ const match = (withKey.length === 1 ? withKey : matches.length === 1 ? matches : [])[0];
+ if (!match) return {};
+ const offset = match.index + match[0].indexOf(match[1]);
+ const indent = offset - body.lastIndexOf('\n', offset - 1) - 1;
+ return {component: match[1], line: body.slice(0, offset).split('\n').length, column: indent + 1};
+}
+
+function compilationIssue(body: string, error: unknown): ChatA2uiDiagnostic {
+ const failure = error as {message?: string; line?: number; column?: number;
+  cause?: {compName?: string; propName?: string; childId?: string}};
+ const {compName, propName, childId} = failure.cause ?? {};
+ return {code: 'express', reason: failure.message ?? 'Express compilation failed.', componentType: compName, property: propName,
+  ...location(body, childId, compName, propName),
+  ...(failure.line === undefined ? {} : {line: failure.line, column: (failure.column ?? 0) + 1})};
+}
+
+function componentIssue(body: string, component: ChatComponent, issue: ChatA2uiDiagnostic) {
+ // Inline components get IDs based on their owning assignment.
+ const id = component.id;
+ const at = [id, ...[...id.matchAll(/_/g)].reverse().map(match => id.slice(0, match.index))]
+  .map(candidate => location(body, candidate)).find(candidate => candidate.line !== undefined);
+ return {...issue, ...at, component: id, componentType: component.component};
+}
+
+function gridIssue(body: string, components: ChatComponent[]) {
+ const cells = new Map(components.filter(component => component.component === 'Cell').map(component => [component.id, component]));
+ for (const grid of components.filter(component => component.component === 'Grid')) {
+  for (const [child] of getComponentReferences(grid, chatCatalog.componentRefMap)) {
+   const cell = cells.get(child);
+   if (cell && Number(cell.span) > Number(grid.columns)) {
+    return componentIssue(body, cell, {code: 'grid-span', property: 'span',
+     reason: `Cell span exceeds the ${grid.columns} columns of Grid '${grid.id}'.`, limit: Number(grid.columns)});
+   }
+  }
+ }
+}
+
+// The strict processor has already checked graph integrity. Use catalog refs
+// to count rendered instances, allowing for a template reaching the list cap.
+function renderBudget(components: ChatComponent[]) {
  const byID = new Map(components.map(component => [component.id, component]));
- if (byID.size !== components.length) return false;
- const active = new Set<string>();
  const costs = new Map<string, number>();
  function cost(id: string): number {
   const known = costs.get(id);
   if (known !== undefined) return known;
   const component = byID.get(id);
-  if (!component || active.has(id)) return Infinity;
-  active.add(id);
+  if (!component) return Infinity;
   let nodes = 1;
   for (const [child, path] of getComponentReferences(component, chatCatalog.componentRefMap)) {
    nodes += cost(child) * (path.endsWith('.componentId') ? maxItems : 1);
    if (nodes > maxNodes) break;
   }
-  active.delete(id);
   costs.set(id, nodes);
   return nodes;
  }
  return cost('root') <= maxNodes;
 }
 
-export function compileChatSurface(body: string) {
- if (!acceptsSource(body)) return;
- const [create, ...extra] = parser.compile(body);
- if (extra.length || !create || create.version !== '1.0' || !('createSurface' in create)) return;
+export function inspectChatSurface(body: string): Result {
+ const screened = sourceIssue(body);
+ if (screened) return {diagnostic: screened};
+ let create;
+ try {
+  const [first, ...extra] = parser.compile(body);
+  if (extra.length || !first || first.version !== '1.0' || !('createSurface' in first)) {
+   return {diagnostic: {code: 'surface', reason: 'Use one Express root and its initial data.'}};
+  }
+  create = first;
+ } catch (error) { return {diagnostic: compilationIssue(body, error)}; }
+
  const opening = create.createSurface;
- if (opening.catalogId !== chatCatalog.id || opening.surfaceId !== chatSurfaceId || !opening.components?.length || opening.components.length > 40) return;
- if (Object.keys(opening).some(key => !['catalogId', 'surfaceId', 'components', 'dataModel'].includes(key))) return;
- if (!boundedData(opening.dataModel, 8) || opening.components.some(component => !boundedData(component, 16))) return;
- const buttons = opening.components.filter(component => component.component === 'Button');
- if (buttons.some(component => !chatEvent(component.action))) return;
- if (buttons.some(component => chatEvent(component.action) === 'submit') &&
-  opening.components.some(component => component.component === 'TextField' && component.variant === 'obscured')) return;
- if (!withinRenderBudget(opening.components)) return;
- const rootForm = opening.components.some(component => component.id === 'root' && component.component === 'Form');
- if (opening.components.some(component => component.component === 'Form' && component.id !== 'root')) return;
- if (rootForm && (!opening.components.some(component => formComponents.includes(component.component)) ||
-  opening.components.some(component => component.component === 'TextField' && component.variant === 'obscured'))) return;
- return create;
+ const {components} = opening;
+ if (opening.catalogId !== chatCatalog.id || opening.surfaceId !== chatSurfaceId ||
+  Object.keys(opening).some(key => !['catalogId', 'surfaceId', 'components', 'dataModel'].includes(key))) {
+  return {diagnostic: {code: 'surface', reason: 'Use the desktop chat catalog without surface directives.'}};
+ }
+ if (!components?.length || components.length > 40) {
+  return {diagnostic: {code: 'component-count', reason: 'Use a root tree with up to 40 components.', limit: 40}};
+ }
+ const initial = dataIssue(opening.dataModel, 'dataModel');
+ if (initial) return {diagnostic: initial};
+ const rootForm = components.some(component => component.id === 'root' && component.component === 'Form');
+ const sends = rootForm || components.some(component => chatEvent(component.action) === 'submit');
+ for (const component of components) {
+  for (const [key, value] of Object.entries(component)) {
+   const issue = dataIssue(value, key) ?? sdkIssue(value, key);
+   if (issue) return {diagnostic: componentIssue(body, component, issue)};
+  }
+  const issue = component.component === 'Button' && !chatEvent(component.action)
+   ? {property: 'action', reason: 'Use a valid set or submit event.'}
+   : component.component === 'TextField' && component.variant === 'obscured' && sends
+    ? {property: 'variant', reason: 'Password fields cannot appear on cards that send answers.'}
+    : component.component === 'Form' && (component.id !== 'root' || !components.some(child => formComponents.includes(child.component)))
+     ? {reason: 'Legacy Form must be the root and contain an answer field.'}
+     : undefined;
+  if (issue) return {diagnostic: componentIssue(body, component, {code: 'chat-catalog', ...issue})};
+ }
+ const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
+ try {
+  processor.processMessages(create);
+ } catch (error) {
+  const failure = error as {message?: string; path?: string};
+  const reason = failure.message ?? 'Strict validation failed.';
+  const path = /^\/components\/(\d+)(?:\/(.*))?$/.exec(failure.path ?? '');
+  const component = path ? components[Number(path[1])] : components.find(({id}) => reason.includes(`'${id}'`));
+  const issue = {code: reason.includes('Circular reference') ? 'graph-cycle' : 'strict', reason,
+   property: path ? path[2] : failure.path};
+  return {diagnostic: component ? componentIssue(body, component, issue) : issue};
+ } finally { processor.dispose(); }
+ const grid = gridIssue(body, components);
+ if (grid) return {diagnostic: grid};
+ if (!renderBudget(components)) {
+  return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxNodes}};
+ }
+ return {message: create};
+}
+
+export function compileChatSurface(body: string) {
+ return inspectChatSurface(body).message;
 }

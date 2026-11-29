@@ -6,7 +6,7 @@ import type { Artifact,TaskFileCopy } from './backend/contract';
 import { useI18n } from './i18n';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 
-const textFile = (name: string) => /\.(txt|md|markdown|json|jsonl|sql|log|csv|tsv|ya?ml|xml|toml|ini|sh|py|go|swift|js|ts|tsx|css|html)$/i.test(name);
+const textFile = (name: string) => /\.(a2ui|txt|md|markdown|json|jsonl|sql|log|csv|tsv|ya?ml|xml|toml|ini|sh|py|go|swift|js|ts|tsx|css|html)$/i.test(name);
 const fileLabel = (value: string) => {
  const name = value.replaceAll('\\','/').split('/').at(-1) || 'artifact';
  return name.length > 255 || /[\u0000-\u001f\u007f]/.test(name) ? 'artifact' : name;

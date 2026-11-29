@@ -239,6 +239,7 @@ func (i Item) HasToolResult() bool {
 type Artifact struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	A2UI bool   `json:"a2ui,omitempty"`
 }
 type Choice struct {
 	ID string `json:"id"`

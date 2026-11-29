@@ -146,6 +146,10 @@ func (s *Session) Artifact(id string) (string, error) {
 	s.mu.Lock()
 	path, ok := s.artifacts[id]
 	directory := s.opts.Directory
+	if strings.HasPrefix(id, chatA2uiPrefix) {
+		s.mu.Unlock()
+		return verifiedChatA2ui(path)
+	}
 	if citation, cited := s.artifacts[citationPrefix+id]; cited {
 		file, _, valid := s.citationFile(citation)
 		s.mu.Unlock()

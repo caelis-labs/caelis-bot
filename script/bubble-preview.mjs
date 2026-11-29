@@ -529,6 +529,7 @@ window.fixtureSendRegression=async(modes=['accepted','attachments-accepted','att
 };
 export const Call={ByName:async(name,...args)=>{
  const method=name.split('.').at(-1);
+ if(method==='PreviewArtifact'&&window.fixtureA2uiFileRead)return window.fixtureA2uiFileRead(args[0]);
  if(method==='LanguagePreferences')return {preference:previewParams.get('lang')==='en'?'en':'zh-CN',locale:previewParams.get('lang')==='en'?'en':'zh-CN',revision:1};
  if(method==='Appearance')return {revision:1,selection:{character:'builtin:caelis',avatar:'follow'},model:'',avatar:'',basic:false,key:'builtin:caelis'};
  if(method==='CharacterActivity')return petState;

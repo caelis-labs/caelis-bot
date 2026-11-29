@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
@@ -51,7 +52,7 @@ func (s *Session) projectChatLinks(view *api.Item) {
 		value := markdownfile.Decode(destination)
 		admitted, visited := seen[value]
 		if !visited {
-			link, ok := s.chatLink(destination, name)
+			link, ok := s.chatLink(view.ID, destination, name)
 			admitted = ok
 			seen[value] = ok
 			if admitted {
@@ -82,13 +83,22 @@ func (s *Session) projectChatLinks(view *api.Item) {
 	})
 }
 
-func (s *Session) chatLink(destination, name string) (api.ChatLink, bool) {
+func (s *Session) chatLink(messageID, destination, name string) (api.ChatLink, bool) {
+	a2uiName, digest, versioned := strings.Cut(name, "#sha256=")
+	versioned = versioned && strings.EqualFold(filepath.Ext(markdownfile.Path(a2uiName)), ".a2ui") &&
+		len(digest) == 64 && strings.ToLower(digest) == digest
+	if versioned {
+		if _, err := hex.DecodeString(digest); err != nil {
+			return api.ChatLink{}, false
+		}
+		name = a2uiName
+	}
 	path := markdownfile.Path(name)
 	if path == "" || strings.HasPrefix(destination, "#") {
 		return api.ChatLink{}, false
 	}
 	if !filepath.IsAbs(path) {
-		u, err := url.Parse(destination)
+		u, err := url.Parse(name)
 		if err != nil || u.Scheme != "" || u.Host != "" || filepath.VolumeName(path) != "" {
 			return api.ChatLink{}, false
 		}
@@ -101,6 +111,9 @@ func (s *Session) chatLink(destination, name string) (api.ChatLink, bool) {
 	if scope == "" || privateChatAttachment(s.opts.Directory, scope) ||
 		!notebookRelative(s.opts.Directory, scope) && !s.boundTempArtifact(path) {
 		return api.ChatLink{}, false
+	}
+	if versioned {
+		return s.chatA2uiLink(messageID, destination, path, digest)
 	}
 	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: filepath.Base(path)}}
 	file, root, ok := s.citationFile(path)

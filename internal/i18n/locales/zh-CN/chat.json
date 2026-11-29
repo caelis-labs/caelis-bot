@@ -1,4 +1,11 @@
 {
+  "a2uiExpressionDepth": "表达式嵌套过深。",
+  "a2uiGraphCycle": "组件相互引用，形成了循环。",
+  "a2uiCardLimit": "卡片超出了展示限制。",
+  "a2uiFileUnavailable": "无法读取已保存的卡片文件。",
+  "a2uiInvalidDefinition": "无法解析卡片定义。",
+  "a2uiUnavailable": "此卡片未能显示。",
+  "a2uiDetails": "查看详情",
   "a2uiLocalDraft": "本地草稿 · 编辑内容仅在此处显示",
   "a2uiFilter": "筛选选项",
   "a2uiInvalid": "请检查此处的回答。",

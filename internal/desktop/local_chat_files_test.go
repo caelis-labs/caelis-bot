@@ -186,6 +186,17 @@ func TestLocalChatReplacesAnAbsoluteCitationInPlace(t *testing.T) {
 	}
 }
 
+func TestLocalChatPreservesVersionedA2uiHandle(t *testing.T) {
+	destination := filepath.ToSlash(filepath.Join(t.TempDir(), "Calculator.a2ui")) + "#sha256=" + strings.Repeat("a", 64)
+	retained := api.ChatLink{Destination: destination, File: api.Artifact{ID: "retained", Name: "Calculator.a2ui", A2UI: true}}
+	item := api.Item{Kind: "assistant", Status: "completed", Text: markdownFile("Calculator", destination), Links: []api.ChatLink{retained}}
+	files := map[string]localChatFile{}
+	projectLocalChatFiles(&item, files)
+	if len(item.Links) != 1 || item.Links[0] != retained || len(files) != 0 {
+		t.Fatalf("versioned link was replaced by an on-disk reference: %+v", item.Links)
+	}
+}
+
 func writeLocalChatTestPNG(t *testing.T, path string, width int) {
 	t.Helper()
 	file, err := os.Create(path)

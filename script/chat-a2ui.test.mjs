@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {readableChatReply, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
-import {chatValidation, compileChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
+import {chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
 import {DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
 import {canRenderChatA2ui} from '../frontend/src/chat-a2ui-capabilities.ts';
@@ -83,12 +85,8 @@ test('button labels reject controls and layouts before rendering', () => {
  const action = 'action=Event("set",{"/value":"next"})';
  for (const label of ['TextField("Field",$/value)', `Button(Text("Inner"),${action})`, 'Card(Text("Wrapped"))']) {
   const body = `$/value = "initial"\nroot = Button(${label},${action})`;
-  const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
-  try {
-   const message = compileChatSurface(body);
-   assert.ok(message, body);
-   assert.throws(() => processor.processMessages(message), /Allowed children: \["Text"\]/);
-  } finally { processor.dispose(); }
+  const {diagnostic} = inspectChatSurface(body);
+  assert.match(diagnostic?.reason ?? '', /Allowed children: \["Text"\]/);
  }
 });
 
@@ -227,6 +225,52 @@ test('the desktop feature gate checks the primitives required by the pinned WebV
  assert.equal(canRenderChatA2ui({...capable, ShadowRoot: class {}}), false);
 });
 
+const calculatorFile = name => new URL(`./fixtures/a2ui/${name}.a2ui`, import.meta.url);
+const fileSource = name => readFileSync(calculatorFile(name), 'utf8');
+
+test('authoring and inline chat diagnose the original digit write and retain strict SDK validation', () => {
+ const original = fileSource('calculator-original');
+ const revised = fileSource('calculator-revised');
+ const {diagnostic} = inspectChatSurface(original);
+ assert.deepEqual(
+  [diagnostic.code, diagnostic.component, diagnostic.componentType, diagnostic.property, diagnostic.line, diagnostic.limit],
+  ['expression-depth', 'digit', 'Button', 'action.event.context./c/n', 25, 5],
+ );
+ const badKey = revised.replace('digit = Button(Text(display($,"0")),weight=', 'digit = Button(Text(display($,"0")),badKey =');
+ assert.deepEqual(
+  (({component, componentType, property, line}) => [component, componentType, property, line])(inspectChatSurface(badKey).diagnostic),
+  ['digit', 'Button', 'badKey', 25],
+ );
+ assert.ok(compileChatSurface(revised));
+ const wide = inspectChatSurface('root = Grid([Text("a")],columns=8)').diagnostic;
+ assert.deepEqual([wide.code, wide.component, wide.property], ['strict', 'root', 'columns']);
+ const span = inspectChatSurface('root = Grid([wide],columns=2)\nwide = Cell(Text("a"),span=3)').diagnostic;
+ assert.deepEqual([span.code, span.component, span.property, span.limit], ['grid-span', 'wide', 'span', 2]);
+
+ const inline = render('<a2ui>\n' + original + '</a2ui>').blocks[0];
+ assert.deepEqual(inspectChatSurface(inline.body).diagnostic, diagnostic);
+ const data = '{a:'.repeat(24) + '1' + '}'.repeat(24);
+ assert.ok(compileChatSurface(`$/nested = ${data}\nroot = Text("deep data")`));
+ const nested = 'Card('.repeat(20) + 'Text("deep layout")' + ')'.repeat(20);
+ assert.equal(compileChatSurface('root = ' + nested)?.createSurface.components.length, 21);
+ assert.equal(inspectChatSurface('root = Column([other])\nother = Row([root])').diagnostic?.code, 'graph-cycle');
+});
+
+test('packaged checker accepts and diagnoses the same files', () => {
+ const offline = readFileSync(new URL('../frontend/dist/a2ui-authoring/a2ui-preview.html', import.meta.url), 'utf8');
+ assert.doesNotMatch(offline, /process\.env\.NODE_ENV/, 'React browser bundle needs a build-time mode');
+
+ const bundle = new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url);
+ for (const [file, status] of [['calculator-original', 1], ['calculator-revised', 0]]) {
+  const result = spawnSync(process.execPath, [bundle.pathname, calculatorFile(file).pathname], {encoding: 'utf8'});
+  assert.equal(result.status, status, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.ok, status === 0);
+  assert.deepEqual(output.diagnostic, JSON.parse(JSON.stringify(inspectChatSurface(fileSource(file)))).diagnostic);
+  if (!status) assert.match(output.fragment, /^#sha256=[0-9a-f]{64}$/);
+ }
+});
+
 function findNode(node, componentId, path) {
  if (node.componentId === componentId && (!path || path === node.dataPath)) return node;
  for (const value of Object.values(node.props.value)) {
@@ -296,6 +340,32 @@ test('local calculator actions are scoped, compose, recover from division by zer
   assert.equal(data.get('/calc/entry'), 0);
   assert.deepEqual(sent, []);
  });
+});
+
+test('the revised conversation calculator preserves digits, visible operands and chained operations', async () => {
+ for (const version of ['calculator-revised', 'calculator']) {
+  await withCard(fileSource(version), async ({press, data, sent}) => {
+   await press('digit', '/high/1');
+   await press('operation', '/ops/1');
+   assert.equal(data.get('/c/mark'), '×');
+   assert.equal(data.get('/c/left'), 8);
+   await press('digit', '/high/2');
+   await press('equals');
+   assert.equal(data.get('/c/n'), 72);
+   assert.equal(data.get('/c/right'), 9);
+   await press('operation', '/ops/0');
+   await press('digit', '/low/1');
+   await press('operation', '/ops/3');
+   await press('digit', '/low/2');
+   await press('equals');
+   assert.equal(data.get('/c/n'), 39);
+   await press('clear');
+   await press('dot');
+   await press('digit', '/mid/1');
+   assert.equal(data.get('/c/n'), 0.5);
+   assert.deepEqual(sent, []);
+  });
+ }
 });
 
 test('budget reacts to text input and reports validation and arithmetic errors locally', async () => {

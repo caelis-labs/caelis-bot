@@ -2,7 +2,7 @@ import {Fragment, useContext, useId, useState, type CSSProperties, type ReactNod
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CardApi, CheckBoxApi, ChoicePickerApi, ColumnApi, DividerApi, ListApi, RowApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {chatButton, chatForm, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
+import {chatButton, chatCell, chatForm, chatGrid, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
 import {chatEvent} from './chat-a2ui-actions';
 import {fieldText} from './chat-a2ui-functions';
@@ -22,11 +22,18 @@ const justifyContent = {start: 'flex-start', end: 'flex-end', center: 'center', 
 const alignItems = {start: 'flex-start', end: 'flex-end', center: 'center', stretch: 'stretch'};
 
 const text = createComponentImplementation(chatText, ({props}) => {
- const style = {flex: props.weight};
+ const style: CSSProperties = {flex: props.weight, textAlign: props.align, fontVariantNumeric: props.digits ? 'tabular-nums' : undefined};
  if (props.variant === 'title') return <strong className="chat-a2ui-title" style={style}>{props.text}</strong>;
  if (props.variant === 'caption') return <small className="chat-a2ui-caption" style={style}>{props.text}</small>;
  return <span style={style}>{props.text}</span>;
 });
+const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
+ <div className="chat-a2ui-grid" data-gap={props.gap} data-accent={props.accent}
+  style={{'--grid-columns': props.columns, maxWidth: props.maxWidth} as CSSProperties}>
+  {childrenOf(props.children, buildChild)}
+ </div>);
+const cell = createComponentImplementation(chatCell, ({props, buildChild}) =>
+ <div className="chat-a2ui-cell" style={{'--cell-span': props.span} as CSSProperties}>{buildChild(props.child)}</div>);
 const row = createComponentImplementation(RowApi, ({props, buildChild}) =>
  <div className="chat-a2ui-row" style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'], alignItems: alignItems[props.align ?? 'stretch']}}>
   {childrenOf(props.children, buildChild)}
@@ -51,7 +58,8 @@ const button = createComponentImplementation(chatButton, ({props, context, build
  const submits = chatEvent(context.componentModel.properties.action) === 'submit';
  const invalid = checked && props.isValid === false;
  return <div className="chat-a2ui-action" style={{flex: props.weight}}>
-  <button ref={accessibilityRef} className="chat-a2ui-button" data-variant={props.variant}
+  <button ref={accessibilityRef} className="chat-a2ui-button" data-variant={props.variant} data-shape={props.shape} data-tone={props.tone}
+   aria-pressed={props.selected}
    type="button" disabled={props.enabled === false || submits && !canSubmit}
    aria-describedby={invalid ? `${id}-error` : undefined} onClick={() => {
     setChecked(true);
@@ -196,4 +204,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, show, table];
+export const chatControls = [text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table];

@@ -284,3 +284,59 @@ button.chat-a2ui-submit:disabled {
   flex-direction: column;
  }
 }
+
+.chat-a2ui-grid {
+ display: grid;
+ grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
+ gap: 8px;
+ width: 100%;
+ min-width: 0;
+}
+.chat-a2ui-grid[data-gap="tight"] { gap: 5px; }
+.chat-a2ui-grid > *, .chat-a2ui-cell { min-width: 0; }
+.chat-a2ui-cell { grid-column: span var(--cell-span); }
+.chat-a2ui-grid .chat-a2ui-action > .chat-a2ui-button {
+ width: 100%;
+ box-sizing: border-box;
+ min-height: 38px;
+ padding-inline: 4px;
+ white-space: nowrap;
+}
+.chat-a2ui-grid[data-accent="orange"] {
+ --a2ui-accent: #a9450d;
+ --a2ui-on-accent: #fff;
+}
+:root[data-mode="dark"] .chat-a2ui-grid[data-accent="orange"] {
+ --a2ui-accent: #ffac72;
+ --a2ui-on-accent: #301204;
+}
+.chat-a2ui-button[data-shape="rounded"] { border-radius: 11px; }
+.chat-a2ui-button[data-shape="round"] { border-radius: 999px; }
+.chat-a2ui-button[data-shape="round"]:only-child { min-inline-size: min(100%, 38px); }
+.chat-a2ui-grid .chat-a2ui-action > .chat-a2ui-button[data-shape="round"] {
+ width: min(100%, 46px);
+ aspect-ratio: 1;
+ min-height: 0;
+}
+.chat-a2ui-button[data-tone="neutral"] { color: var(--ink); background: var(--surface); border-color: var(--a2ui-control-border); }
+.chat-a2ui-button[data-tone="muted"] { color: var(--ink); background: var(--wash); border-color: transparent; }
+.chat-a2ui-button[data-tone="accent"],
+.chat-a2ui-button[data-tone="accent"]:hover:not(:disabled) {
+ color: var(--a2ui-on-accent, var(--on-accent));
+ background: var(--a2ui-accent, var(--accent));
+ border-color: transparent;
+}
+.chat-a2ui-button[data-tone]:hover:not(:disabled) { filter: brightness(.91); }
+.chat-a2ui-button:active:not(:disabled) { filter: brightness(.82); }
+.chat-a2ui-button[aria-pressed="true"] {
+ outline: 2px solid var(--a2ui-accent, var(--accent));
+ outline-offset: 1px;
+}
+.chat-a2ui-button:focus-visible {
+ outline: 2px solid var(--caelis-focus);
+ outline-offset: 3px;
+}
+.chat-a2ui-file { max-width: 100%; width: 320px; }
+.chat-a2ui-failure { margin-block: .65em; overflow-wrap: anywhere; }
+.chat-a2ui-failure summary { cursor: pointer; }
+.chat-a2ui-failure pre { white-space: pre-wrap; }

@@ -58,8 +58,12 @@ func Run(assets fs.FS) error {
 	if err = localstate.EnsurePrivateDirectory(root); err != nil {
 		return err
 	}
+	authoring, err := fs.Sub(assets, "frontend/dist/a2ui-authoring")
+	if err != nil {
+		return err
+	}
 	assembly, err := newProductAssembly(root, windowsPreferredLanguages(), func(*Service, *diagnosticlog.Logger) app.Host {
-		return app.Host{OpenURL: windowsOpenURL, RevealFile: windowsRevealFile, TrashFile: windowsTrashFile}
+		return app.Host{SkillAuthoring: authoring, OpenURL: windowsOpenURL, RevealFile: windowsRevealFile, TrashFile: windowsTrashFile}
 	})
 	if err != nil {
 		return err

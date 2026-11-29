@@ -100,7 +100,11 @@ an explicit click, fill the template with the current field values and submit it
 as an ordinary user message. The composer draft remains independent. The card
 stays editable after sending, and reopening history renders its initial values
 without sending anything. Saved root `Form` replies continue to work. The pet bubble,
-Telegram and Weixin show the prose. Unsupported WebViews display the exact block source.
+Telegram and Weixin show the prose. Unavailable cards offer an expandable source and validation details when available.
+
+For file authoring, run `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. A packaged desktop installs the same checker and standalone preview under the Bot-owned `app-skills/bot-core/assets` directory. The checker requires Node.js 24 or later. The HTML preview runs locally in a compatible browser and has no connection to the resident chat. It can open an existing UTF-8 file or show the exact bytes the checker embedded. Both paths run the production Express compiler, catalog and strict processor.
+
+A standalone Codex Markdown link to a Notebook `.a2ui` file with the checker's `#sha256=…` fragment pins that version at its original paragraph. Caelis uses the native `PublishArtifact` resource in its attachment row. The retained definition survives later draft edits and history reload. Current button, input and tab state is temporary. The raw SDK limits structural serialization to 50 and nested calls to five. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
 
 The catalog drives compilation, rendering and the bundled bot-core reference.
 After updating it, run `node script/generate-chat-a2ui-reference.mjs` using the
@@ -108,7 +112,7 @@ pinned Node toolchain. `make check` verifies the generated reference and tests
 the A2UI Markdown and interaction contract. For native Mac panel coverage, run
 `BOT_PREVIEW_FIXTURE=a2ui BOT_PREVIEW_A2UI_CASE=interactive BOT_PREVIEW_AUTO_CAPTURE=1 bash script/build_and_run.sh --chat-preview`.
 The `comparison`, `collection`, `draft`, `exam` and `exam-error` cases cover
-saved read-only and form behavior. The `responsive` case runs native resizes
+saved read-only and form behavior. The `calculator-file` case checks file placement, local operations and history reopen. The `responsive` case runs native resizes
 from 1340 to 360 CSS pixels and checks the shared composer boundary, reading
 measure, individual block scrolling and multi-column card reflow.
 
