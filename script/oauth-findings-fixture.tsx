@@ -18,7 +18,6 @@ const invoke:any=async(method:string,...args:any[])=>{
  case 'CopyText':copied=args[0];return;
  case 'OpenMessageLink':return; // Never open a real issuer page.
  case 'SetupOverview':return {active:'caelis',hasRuntimeChoice:true,pending:'',onboarding:false};
- case 'ModelSelections':return [];
  case 'SetupProfile':return {...profile,runtime:args[0]};
  case 'RuntimeSettings':return profile;
  case 'InspectSetup':return structuredClone(args[0].runtime==='codex'?native:{...base.setup,installation:{...base.setup.installation,version:'fixture'},state:'ready'});

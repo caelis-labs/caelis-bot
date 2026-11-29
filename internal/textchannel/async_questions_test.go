@@ -33,13 +33,24 @@ func TestAsyncQuestionCardAnswerMapsExactOptionAndSurvivesRestart(t *testing.T) 
 		sent, prefix = in, modelPrefix
 		return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 	})
-	snapshot := api.Snapshot{RuntimeOwner: "runtime-owner-1", Connection: "ready"}
+	original := api.Snapshot{RuntimeOwner: "runtime-owner-1", Connection: "ready"}
+	snapshot := api.Snapshot{RuntimeOwner: "runtime-owner-2", Connection: "ready"}
+	readOriginal := func(owner string) (api.Snapshot, bool) {
+		return original, owner == original.RuntimeOwner
+	}
+	s.SetResidentSnapshot(func(string) (api.Snapshot, bool) { return api.Snapshot{}, false })
+	if err := s.ReconcileAsync(snapshot, nil); err != nil || s.state.AsyncQuestions["Q1"].State != "" {
+		t.Fatal("active session superseded an attaching original owner", err)
+	}
+	s.SetResidentSnapshot(readOriginal)
 	command := "/answer " + card.QuestionCards[0].ShortID + " 2"
 	in := Inbound{Channel: "telegram", Conversation: "paired", ID: "tg-1", Text: command}
 	if feedback := s.Handle(t.Context(), in, snapshot); !strings.Contains(feedback, "已提交") {
 		t.Fatal(feedback)
 	}
-	if sent != in || !strings.Contains(prefix, `"answer":"乙"`) || !strings.Contains(prefix, `"questionItemId":"[\"request_user_input_async\",\"call_native_17\",0]"`) {
+	expected := in
+	expected.RuntimeOwner = original.RuntimeOwner
+	if sent != expected || !strings.Contains(prefix, `"answer":"乙"`) || !strings.Contains(prefix, `"questionItemId":"[\"request_user_input_async\",\"call_native_17\",0]"`) {
 		t.Fatalf("wrong exact answer binding: %#v %q", sent, prefix)
 	}
 	var payload []struct {
@@ -54,6 +65,7 @@ func TestAsyncQuestionCardAnswerMapsExactOptionAndSurvivesRestart(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	reopened.SetResidentSnapshot(readOriginal)
 	reopened.SetAsyncAnswerer(func(context.Context, Inbound, string) (api.Receipt, error) {
 		t.Fatal("duplicate dispatched")
 		return api.Receipt{}, nil

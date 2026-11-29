@@ -25,7 +25,7 @@ func (e *movingRecoveryEngine) Submit(context.Context, api.Submission, []api.Inp
 
 func TestRemoteIngressRecoveryDuringPredispatchRejectionRemainsDeferred(t *testing.T) {
 	e := &movingRecoveryEngine{}
-	r := &Runtime{engine: e, paused: true}
+	r := &Runtime{residentState: &residentState{}, engine: e, paused: true}
 	_, err := r.SubmitUser(t.Context(), api.Submission{ID: "telegram:123:1", Text: "queued", NativeIngressFence: "owner:9"}, nil)
 	if !errors.Is(err, api.ErrRecoveryPending) || e.calls != 2 || e.input != 0 {
 		t.Fatal("handoff rejection consumed the original queued input after recovery began", err, e.calls, e.input)

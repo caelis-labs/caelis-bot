@@ -62,17 +62,20 @@ func TestRuntimeSwitchDoesNotWaitForOrStopWorkersInEitherProvider(t *testing.T) 
 			a.localWork.mu.Lock()
 			a.localWork.owners["caelis"] = target
 			a.localWork.routes[original.task.ID] = "codex"
-			a.localWork.mu.Unlock()
 			a.localWork.open = func(id string) (retainedWorker, error) {
 				return &workerSwitchEngine{switchEngine: &switchEngine{testEngine: newTestEngine(), id: id}, task: original.task}, nil
 			}
+			a.localWork.mu.Unlock()
 			if err = a.activateRuntime(t.Context(), api.RuntimeSettings{Runtime: "caelis"}, false); err != nil {
 				t.Fatal(err)
 			}
-			if original.detaches.Load() != 1 || target.detaches.Load() != 1 || original.closed != 0 || target.closed != 0 || original.stops.Load() != 0 || target.stops.Load() != 0 {
+			if original.detaches.Load() != 0 || target.detaches.Load() != 1 || original.closed != 0 || target.closed != 0 || original.stops.Load() != 0 || target.stops.Load() != 0 {
 				t.Fatal("switch stopped native work or did not hand off observers")
 			}
-			if a.localWork.routes[original.task.ID] != "codex" || a.Backend.ProviderInfo().ID != "caelis" {
+			a.localWork.mu.Lock()
+			route, owner := a.localWork.routes[original.task.ID], a.localWork.owners["codex"]
+			a.localWork.mu.Unlock()
+			if route != "codex" || a.Backend.ProviderInfo().ID != "caelis" || owner != original {
 				t.Fatal("original task moved")
 			}
 		})
@@ -98,7 +101,7 @@ func TestWorkerDetachFailureKeepsOwnerAndDoesNotBlockSettingsRead(t *testing.T) 
 	owner := &slowDetachWorker{workerSwitchEngine: &workerSwitchEngine{switchEngine: &switchEngine{testEngine: newTestEngine(), id: "codex"}}, entered: make(chan struct{}), release: make(chan struct{})}
 	pool := &localWorkers{active: "caelis", owners: map[string]retainedWorker{"codex": owner}}
 	done := make(chan error, 1)
-	go func() { done <- pool.RetireResident(t.Context(), "codex") }()
+	go func() { done <- pool.DetachTarget(t.Context(), "codex") }()
 	<-owner.entered
 	read := make(chan struct{})
 	go func() { pool.RetainedApprovals(); close(read) }()
@@ -111,7 +114,7 @@ func TestWorkerDetachFailureKeepsOwnerAndDoesNotBlockSettingsRead(t *testing.T) 
 	if <-done == nil {
 		t.Fatal("lost detach failure")
 	}
-	if pool.owners["codex"] != owner || !pool.retiring["codex"] {
+	if pool.owners["codex"] != owner {
 		t.Fatal("failed detach lost original owner")
 	}
 }

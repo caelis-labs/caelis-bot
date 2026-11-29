@@ -96,7 +96,7 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	}
 	out := call("start-once", `{"title":"Review","prompt":"Review assigned project"}`)
 	firstID := f.start.RequestID
-	if out.IsError || f.start.RequestID != toolSubmissionID(api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "start-once"}) || !f.start.LocalRuntime {
+	if out.IsError || f.start.RequestID != toolSubmissionID(api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "start-once"}) {
 		t.Fatal("native invocation did not own start", out, f.start)
 	}
 	if retry := call("start-once", `{"title":"Review","prompt":"Review assigned project"}`); retry.IsError || f.start.RequestID == "" {

@@ -85,8 +85,10 @@ Diagnose repeated failures; do not switch models or bypass a stop, denial or bud
 
 ## Select an environment
 
-Default to `local`, the Runtime hosting this Bot. For requested remote work, list
-`environments` and use the exact connected key. The workspace belongs to that
+Default to `local`. New local Workers use the user's Worker Runtime and model
+selection. Continue existing work by its original task handle. If the selected
+Worker is unavailable, report the blocker and preserve the original receipt.
+For requested remote work, list `environments` and use the exact connected key. The workspace belongs to that
 machine; local files do not transfer automatically. Each machine's user manages
 its Runtime, account and model. A preference change does not move existing tasks.
 

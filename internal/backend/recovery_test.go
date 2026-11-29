@@ -199,3 +199,32 @@ func TestExplicitObservationRecoveryJoinsExistingConnectionFlight(t *testing.T) 
 		t.Fatal("joined explicit recovery lost or repeated", joined, e.calls, e.observations)
 	}
 }
+
+func TestRuntimeCommitLeavesOriginalRecoveryOnItsOwner(t *testing.T) {
+	original := &recoveryEngineFixture{state: api.RecoveryState{Fence: "codex:1", Manual: true}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	target := &recoveryEngineFixture{state: api.RecoveryState{Fence: "caelis:1"}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	s := NewService(original, nil, nil, nil, nil)
+	oldFence := s.RecoveryState().Fence
+	done := make(chan error, 1)
+	go func() { done <- s.RecoverIfCurrent(t.Context(), oldFence) }()
+	select {
+	case <-original.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("original recovery did not enter native adapter")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.CommitRuntime(ctx, RuntimeBinding{Engine: target}, false, func() error { return nil }, nil, nil); err != nil {
+		t.Fatal("outgoing recovery blocked the selected route", err)
+	}
+	if state := s.RecoveryState(); state.InProgress || state.Fence == oldFence {
+		t.Fatal("original recovery leaked into selected route", state)
+	}
+	close(original.release)
+	if err := <-done; err != nil {
+		t.Fatal("selection canceled original recovery", err)
+	}
+	if err := s.RecoverIfCurrent(t.Context(), oldFence); err == nil {
+		t.Fatal("original recovery control reached the new owner")
+	}
+}

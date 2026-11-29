@@ -42,13 +42,12 @@ type Service struct {
 	machines                    api.MachineController
 	admission                   sync.RWMutex
 	recoveryMu                  sync.Mutex
-	recoveryFlight              *recoveryFlight
+	recoveryFlight              *recoveryFlight // current route; superseded flights finish on their original owner
 	recoveryGeneration          uint64
 	restarting                  bool
 	setupRequired               bool
 	setup                       api.SetupController
 	providers                   []api.ProviderInfo
-	probeRuntime                func(context.Context, api.RuntimeSettings) error
 	manageRuntime               func(context.Context, string, api.RuntimeSettings) (api.RuntimeStatus, error)
 	switchGuard                 func() error
 	executionFile               string
@@ -77,6 +76,8 @@ type Service struct {
 	initializer                 api.BotInitializer
 	engine                      api.Engine
 	engineMu                    sync.RWMutex
+	residentSubmitter           func(api.Engine) func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
+	residentEngines             func() []api.Engine
 	botPlugins                  func(context.Context) (plugins.Snapshot, error)
 	submitUser                  func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 	files                       func([]string) ([]api.InputFile, error)
@@ -166,7 +167,7 @@ func (s *Service) SetBotPluginSource(source func(context.Context) (plugins.Snaps
 // A composer plugin reference is a visible per-turn request, not an execution
 // grant. Resolve it against the host catalog at admission while retaining the
 // original draft/receipt identity. Ordinary Skill references reach the adapter.
-func (s *Service) resolvePluginReferences(ctx context.Context, input api.Submission) (api.Submission, error) {
+func (s *Service) resolvePluginReferences(ctx context.Context, engine api.Engine, input api.Submission) (api.Submission, error) {
 	var botIDs, nativeIDs []string
 	seen := map[string]bool{}
 	remaining := make([]string, 0, len(input.ReferenceIDs))
@@ -217,7 +218,7 @@ func (s *Service) resolvePluginReferences(ctx context.Context, input api.Submiss
 		}
 	}
 	if len(nativeIDs) > 0 {
-		provider, ok := s.currentEngine().(api.NativePluginSource)
+		provider, ok := engine.(api.NativePluginSource)
 		if !ok {
 			return input, errors.New("当前运行时没有原生插件目录")
 		}
@@ -552,17 +553,21 @@ func (s *Service) ConfigureLegacyRemoteCommand(classify func(api.Item) bool) {
 	s.legacyRemoteCommand = classify
 }
 
+func (s *Service) SetResidentEngines(engines func() []api.Engine) {
+	s.residentEngines = engines
+}
+
 func (s *Service) ObserveChat(v api.Snapshot) {
 	if s.chat != nil {
 		items := make([]api.Item, 0, len(v.Items))
 		for _, item := range v.Items {
-			items = append(items, s.retainChatImages(item))
+			items = append(items, s.observeChatItem(v.RuntimeOwner, item))
 		}
 		s.chat.Observe(items)
 		if len(v.ChatLinkRepairs) > 0 {
 			repairs := make([]api.Item, 0, len(v.ChatLinkRepairs))
 			for _, item := range v.ChatLinkRepairs {
-				repairs = append(repairs, s.retainChatImages(item))
+				repairs = append(repairs, s.observeChatItem(v.RuntimeOwner, item))
 			}
 			s.chat.RepairAssistantLinks(repairs)
 		}
@@ -649,7 +654,12 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	if err := lockwait.RLock(ctx, &s.admission); err != nil {
 		return err
 	}
-	defer s.admission.RUnlock()
+	engine, epoch := s.engineObservation()
+	blocked := s.restarting || s.setupRequired
+	s.admission.RUnlock()
+	if blocked {
+		return errors.New("请先完成运行时设置")
+	}
 	if err := lockwait.Lock(ctx, &s.configurationMu); err != nil {
 		return err
 	}
@@ -664,10 +674,11 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	if configErr != nil {
 		return configErr
 	}
-	if s.restarting || s.setupRequired {
-		return errors.New("请先完成运行时设置")
-	}
 	s.recoveryMu.Lock()
+	if !s.observationCurrent(epoch) {
+		s.recoveryMu.Unlock()
+		return errors.New("recovery_target_changed")
+	}
 	state := s.recoveryStateLocked()
 	if fence != "" && (!state.Manual || state.Fence != fence) {
 		s.recoveryMu.Unlock()
@@ -692,7 +703,6 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	s.recoveryFlight = flight
 	s.recoveryGeneration++
 	s.recoveryMu.Unlock()
-	engine := s.currentEngine()
 	var err error
 	if fence != "" {
 		if recovery, ok := engine.(interface {
@@ -719,7 +729,9 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 		}
 	}
 	flight.err = err
-	s.recoveryFlight = nil
+	if s.recoveryFlight == flight {
+		s.recoveryFlight = nil
+	}
 	close(flight.done)
 	s.recoveryMu.Unlock()
 	return err
@@ -741,14 +753,17 @@ func (s *Service) OpenMessageLink(value string) error {
 	return s.openURL(u.String())
 }
 func (s *Service) Submit(ctx context.Context, input api.Submission) (api.Receipt, error) {
-	return s.submitChat(ctx, input, true)
+	return s.submitChat(ctx, input, true, "")
 }
 
 // SubmitChatAnswers shares ordinary user admission and transcript delivery.
 // These answers originate outside the composer and own none of its draft state.
-func (s *Service) SubmitChatAnswers(ctx context.Context, id, text string) (api.Receipt, error) {
+func (s *Service) SubmitChatAnswers(ctx context.Context, id, text, source string) (api.Receipt, error) {
 	input := api.Submission{ID: id, Text: text}
-	receipt, err := s.submitChat(ctx, input, false)
+	if source == "" {
+		return originalChatRefusal(id), nil
+	}
+	receipt, err := s.submitChat(ctx, input, false, source)
 	if errors.Is(err, api.ErrRecoveryPending) {
 		return api.Receipt{ID: id, Outcome: "rejected"}, nil
 	}
@@ -758,16 +773,21 @@ func (s *Service) SubmitChatAnswers(ctx context.Context, id, text string) (api.R
 	return receipt, err
 }
 
-func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComposer bool) (api.Receipt, error) {
-	defer s.beginUserActivity()()
+func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComposer bool, source string) (api.Receipt, error) {
 	input.Quoted = api.BoundQuote(input.Quoted)
+	if fromComposer && input.Quoted != nil {
+		source = input.Quoted.LocalID
+	}
+	if source == "" {
+		defer s.beginUserActivity()()
+	}
 	s.mu.Lock()
 	commandHandler := s.commandHandler
 	draftRevision := s.draft.Revision
 	s.mu.Unlock()
 	// An explicit command in the new body stays a command. Quoted text is only
 	// model context and is never parsed as a decision.
-	if fromComposer && commandHandler != nil && len(input.FileIDs) == 0 && len(input.ReferenceIDs) == 0 {
+	if fromComposer && source == "" && commandHandler != nil && len(input.FileIDs) == 0 && len(input.ReferenceIDs) == 0 {
 		if receipt, handled, err := commandHandler(ctx, input); handled {
 			if err == nil && receipt.Outcome == "accepted" {
 				s.clearDraftAtRevision(input, draftRevision)
@@ -776,12 +796,37 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		}
 	}
 	s.admission.RLock()
-	defer s.admission.RUnlock()
+	routeLocked := true
+	defer func() {
+		if routeLocked {
+			s.admission.RUnlock()
+		}
+	}()
 	if s.restarting || s.setupRequired {
 		if !fromComposer {
 			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
 		}
 		return api.Receipt{}, errors.New("请先完成运行时设置")
+	}
+
+	target := s.currentEngine()
+	submit := s.submit
+	if source != "" {
+		if prior := s.chatReceipt(ctx, input.ID); prior.ID != "" {
+			return prior, nil
+		}
+		item, err := s.chatActionOwner(ctx, source, !fromComposer)
+		if err != nil {
+			return originalChatRefusal(input.ID), nil
+		}
+		input.SystemOwner = item.ChatOwner
+		target, err = s.originalResident(&input)
+		if err != nil {
+			return originalChatRefusal(input.ID), nil
+		}
+		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+			return s.submitOriginal(ctx, target, in, files)
+		}
 	}
 
 	s.mu.Lock()
@@ -805,7 +850,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
 	}
-	projected, err := s.resolvePluginReferences(ctx, input)
+	projected, err := s.resolvePluginReferences(ctx, target, input)
 	if err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 	}
@@ -828,9 +873,20 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		s.pendingDraftRevision = s.draft.Revision
 	}
 	s.mu.Unlock()
-	s.stageOutgoing(projected, files)
-	receipt, err := s.submit(ctx, projected, files)
-	if errors.Is(err, api.ErrRecoveryPending) {
+	if !s.stageOutgoing(projected, files) && source != "" {
+		return api.Receipt{ID: input.ID, Outcome: "unknown"}, nil
+	}
+	if source != "" {
+		// The target and native fence are fixed. Its response must not delay a
+		// selection change or another user input to the newly selected Session.
+		s.admission.RUnlock()
+		routeLocked = false
+	}
+	receipt, err := submit(ctx, projected, files)
+	if source != "" && receipt.ID == "" && !errors.Is(err, api.ErrRecoveryPending) {
+		receipt = api.Receipt{ID: input.ID, Outcome: "unknown"}
+	}
+	if errors.Is(err, api.ErrRecoveryPending) || source != "" && receipt.Outcome == "rejected" && receipt.Deferred {
 		s.discardOutgoing(input.ID)
 		if len(input.FileIDs) > 0 {
 			s.reconcileDraftReceipt(api.Receipt{ID: input.ID, Outcome: "rejected"})
@@ -841,9 +897,15 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			}
 			s.mu.Unlock()
 		}
+		if source != "" {
+			return originalChatRefusal(input.ID), nil
+		}
 		return receipt, err
 	}
 	s.finishOutgoing(input.ID, receipt)
+	if source == "" {
+		input.SystemOwner = target.Snapshot().RuntimeOwner
+	}
 	s.recordInput(input, files, receipt)
 	if len(input.FileIDs) > 0 {
 		s.reconcileDraftReceipt(receipt)
@@ -918,15 +980,18 @@ func (s *Service) beginUserActivity() func() {
 func (s *Service) submit(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	s.mu.Lock()
 	submit := s.submitUser
+	s.mu.Unlock()
+	if submit == nil {
+		submit = s.currentEngine().Submit
+	}
+	return s.submitAndObserve(ctx, submit, in, files)
+}
+
+func (s *Service) submitAndObserve(ctx context.Context, submit chatSubmitter, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+	s.mu.Lock()
 	observer := s.submissionObserver
 	s.mu.Unlock()
-	var receipt api.Receipt
-	var err error
-	if submit != nil {
-		receipt, err = submit(ctx, in, files)
-	} else {
-		receipt, err = s.currentEngine().Submit(ctx, in, files)
-	}
+	receipt, err := submit(ctx, in, files)
 	if observer != nil && receipt.Outcome == "accepted" {
 		observer(in, files, receipt)
 	}
@@ -956,6 +1021,8 @@ func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) erro
 }
 
 func (s *Service) decide(ctx context.Context, d api.Decision) error {
+	s.admission.RLock()
+	defer s.admission.RUnlock()
 	if owner, ok := s.workerInteractionOwner().(interface {
 		DecideRetainedApproval(context.Context, api.Decision) (bool, error)
 	}); ok {
@@ -983,28 +1050,11 @@ func (s *Service) CancelLogin(ctx context.Context) error {
 	return errors.New("当前后端没有登录流程")
 }
 func (s *Service) RevealArtifact(id string) error {
-	if workerfiles.IsInputReference(id) {
-		value, err := ResolveRemoteArtifactCopy(s, id)
-		if err != nil {
-			return errors.New("文件已不可用")
-		}
-		return s.reveal(value.Path)
-	}
-	if path, ok, err := s.taskArtifact(id); ok {
-		if err != nil {
-			return err
-		}
-		return s.reveal(path)
-	}
-	resolver, ok := s.currentEngine().(api.ArtifactResolver)
-	if !ok {
-		return errors.New("当前后端不支持打开产物")
-	}
-	p, err := resolver.Artifact(id)
+	value, err := ResolveRemoteArtifactCopy(s, id)
 	if err != nil {
-		return errors.New("文件已不可用")
+		return err
 	}
-	return s.reveal(p)
+	return s.reveal(value.Path)
 }
 
 // ApprovalURL reads the original native request through its retained Worker

@@ -75,16 +75,21 @@ func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) erro
 		}
 	}
 	for id, q := range s.state.AsyncQuestions {
-		if q.State == "unknown" && q.WorkID == "" && snapshot.RuntimeOwner == q.Owner && snapshot.LastReceipt.ID == q.ReplyID {
-			if snapshot.LastReceipt.Outcome == "accepted" || snapshot.LastReceipt.Outcome == "rejected" {
-				replies = append(replies, struct{ request, binding, outcome string }{q.ReplyID, q.Fingerprint, snapshot.LastReceipt.Outcome})
+		original := snapshot
+		if q.WorkID == "" && s.residentSnapshot != nil && snapshot.RuntimeOwner != q.Owner {
+			// During startup the original resident may still be attaching.
+			original, _ = s.residentSnapshot(q.Owner)
+		}
+		if q.State == "unknown" && q.WorkID == "" && original.RuntimeOwner == q.Owner && original.LastReceipt.ID == q.ReplyID {
+			if original.LastReceipt.Outcome == "accepted" || original.LastReceipt.Outcome == "rejected" {
+				replies = append(replies, struct{ request, binding, outcome string }{q.ReplyID, q.Fingerprint, original.LastReceipt.Outcome})
 			}
-			if snapshot.LastReceipt.Outcome == "accepted" {
+			if original.LastReceipt.Outcome == "accepted" {
 				q.State = "answered"
 				q.ClosedAt = time.Now().Unix()
 				s.state.AsyncClosed[asyncKey(q)] = q
 				changed = true
-			} else if snapshot.LastReceipt.Outcome == "rejected" {
+			} else if original.LastReceipt.Outcome == "rejected" {
 				q = s.rejectedAsyncLocked(q)
 				if q.State != "" {
 					s.state.AsyncClosed[asyncKey(q)] = q
@@ -100,7 +105,7 @@ func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) erro
 		if asyncExpired(q) {
 			state, reason = "expired", "deadline"
 		}
-		if q.WorkID == "" && snapshot.RuntimeOwner != "" && snapshot.RuntimeOwner != q.Owner && (snapshot.Connection == "ready" || snapshot.Connection == "connected") {
+		if q.WorkID == "" && original.RuntimeOwner != "" && original.RuntimeOwner != q.Owner && (original.Connection == "ready" || original.Connection == "connected") {
 			state, reason = "superseded", "owner_replaced"
 		}
 		for _, w := range work {

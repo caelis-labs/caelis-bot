@@ -65,7 +65,16 @@ type Engine interface {
 	Snapshot() api.Snapshot
 	Submit(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 }
+
+// residentState is shared by all provider Sessions of this Bot. In particular,
+// a tool completing on an outgoing Session still writes the same Bot records.
+type residentState struct {
+	mu    sync.Mutex
+	state State
+}
+
 type Runtime struct {
+	*residentState
 	review          *reviewController // guarded by step
 	diagnostics     *diagnosticlog.Logger
 	deliveries      *systemDeliveryLog
@@ -74,34 +83,33 @@ type Runtime struct {
 	eventWarning    sync.Once
 	wakeup          chan struct{}
 
-	userWaiting    atomic.Int32
-	events         *eventplan.Engine
-	eventsErr      error
-	shellObserver  ShellObserver
-	dream          *dreamController  // guarded by step
-	idle           *idleConversation // guarded by step
-	handoff        *handoffStore     // application-private context seed
-	nativeErr      error
-	stopped        bool
-	mu             sync.Mutex
-	step           sync.Mutex
-	toolAdmission  sync.Mutex // serializes resident Bot tool entry through a context handoff
-	handoffRenewal sync.Mutex // one native renewal attempt per original call
-	paused         bool       // guarded by step; fences update shutdown against wakeups
-	path           string
-	state          State
-	persistState   func(State) error
-	now            func() time.Time
-	engine         Engine
-	provider       string
-	personal       api.PersonalTools
-	initialization *Initializer
-	tasks          api.TaskProvider
-	interactions   api.WorkerInteractionPort
-	reports        api.TaskReporter
-	action         func(string) error
-	done           chan struct{}
-	cancel         context.CancelFunc
+	userWaiting          atomic.Int32
+	events               *eventplan.Engine
+	eventsErr            error
+	shellObserver        ShellObserver
+	dream                *dreamController  // guarded by step
+	idle                 *idleConversation // guarded by step
+	handoff              *handoffStore     // application-private context seed
+	nativeErr            error
+	stopped              bool
+	step                 sync.Mutex
+	toolAdmission        sync.Mutex // serializes resident Bot tool entry through a context handoff
+	handoffRenewal       sync.Mutex // one native renewal attempt per original call
+	paused               bool       // guarded by step; fences update shutdown against wakeups
+	path                 string
+	persistState         func(State) error
+	now                  func() time.Time
+	engine               Engine
+	provider             string
+	personal             api.PersonalTools
+	initialization       *Initializer
+	initializationActive func() bool
+	tasks                api.TaskProvider
+	interactions         api.WorkerInteractionPort
+	reports              api.TaskReporter
+	action               func(string) error
+	done                 chan struct{}
+	cancel               context.CancelFunc
 
 	continuity      sync.Mutex            // human ingress and final binding adoption; no native reads
 	userGeneration  uint64                // guarded by continuity
@@ -124,7 +132,7 @@ func NewForRuntime(path, provider string, action func(string) error) (*Runtime, 
 	if provider == "" {
 		return nil, errors.New("提醒需要明确的运行时")
 	}
-	r := &Runtime{path: path, provider: provider, now: time.Now, action: action, wakeup: make(chan struct{}, 1), state: State{Version: 1, PersonalVersion: 1, ID: rand.Text(), Schedules: []Schedule{}}}
+	r := &Runtime{path: path, provider: provider, now: time.Now, action: action, wakeup: make(chan struct{}, 1), residentState: &residentState{state: State{Version: 1, PersonalVersion: 1, ID: rand.Text(), Schedules: []Schedule{}}}}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		r.state = State{} // Existing files must supply identity; never fill missing fields with new defaults.
@@ -167,10 +175,33 @@ func NewForRuntime(path, provider string, action func(string) error) (*Runtime, 
 		return nil, e
 	}
 	r.deliveries, r.deliveryErr = openSystemDeliveries(filepath.Dir(path))
-	r.review = openReview(filepath.Dir(path), provider)
-	r.initEvents()
+	r.loadProviderState()
 	return r, nil
 }
+
+// ForProvider binds the same Bot identity and ledgers to another native
+// Session, with that provider's own context, schedule and tool transport.
+func (r *Runtime) ForProvider(provider string) *Runtime {
+	peer := &Runtime{residentState: r.residentState, path: r.path, provider: provider,
+		now: r.now, action: r.action, wakeup: make(chan struct{}, 1),
+		deliveries: r.deliveries, deliveryErr: r.deliveryErr}
+	peer.loadProviderState()
+	return peer
+}
+
+func (r *Runtime) loadProviderState() {
+	r.review = openReview(filepath.Dir(r.path), r.provider)
+	r.initEvents()
+}
+
+// BindEngine makes the tool bridge available during the native handshake.
+// Start enables the resident loop after the route has committed.
+func (r *Runtime) BindEngine(engine Engine) {
+	r.mu.Lock()
+	r.engine = engine
+	r.mu.Unlock()
+}
+
 func (r *Runtime) State() State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -319,7 +350,9 @@ func (r *Runtime) Start(engine Engine) {
 	if r.cancel != nil || r.stopped {
 		return
 	}
-	r.engine = engine
+	if r.engine == nil {
+		r.engine = engine
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	r.done = make(chan struct{})
@@ -407,7 +440,7 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 		}
 	}
 	if r.initialization != nil {
-		if err := r.initialization.Deliver(ctx, r.engine, r.provider); err != nil {
+		if err := r.initialization.deliver(ctx, r.engine, r.provider, r.initializationActive); err != nil {
 			return err
 		}
 		if r.initialization.Initialization().Status != "accepted" {

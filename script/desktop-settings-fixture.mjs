@@ -8,7 +8,8 @@ let section=params.get('section')||'connections',draft={revision:1,referenceIds:
 const experiments={supported:true,revision:'1',features:['async_compact','idle_compact'].map(id=>({id,enabled:false})),saveState:'',operationId:''};
 const files=[{id:'fixture-file',name:'fixture-notes.txt',size:32,type:'text/plain',image:false,unavailable:false}];
 const option={model:'fixture/model',name:'Saved Model',efforts:['low','high'],defaultEffort:'high',serviceTiers:[],default:false,imageInput:false};
-const selections=[];
+let chatRuntime='codex',chatModel={model:'fixture/model',effort:'high',serviceTier:''};
+let workerRuntime='conversation',workerModel={model:'',effort:'',serviceTier:''};
 const remote=['list','pending','unknown','unsent'].includes(params.get('machines'))?[{id:'bot-fixture',name:'Fedora',address:'http://fedora.test:9317',connectionType:'bot',pairingStatus:'approved',state:'ready',checkedAt:Date.now(),issue:''},{id:'bot-pending',name:'Build server',address:'http://build.test:9317',connectionType:'bot',pairingStatus:'pending',state:'authorization',checkedAt:Date.now(),issue:'peer_pairing_pending'},{id:'bot-revoked',name:'Mac Studio',address:'http://studio.test:9317',connectionType:'bot',pairingStatus:'revoked',state:'offline',checkedAt:Date.now(),issue:'peer_authorization_revoked'}]:[];
 if(params.get('machines')==='legacy')remote.push({id:'legacy-fixture',name:'Legacy Fedora',address:'fedora',state:'legacy',issue:'machine_legacy'});
 if(['unknown','unsent'].includes(params.get('machines')))remote.splice(0,remote.length,{...remote[1],id:'bot-unknown',pairingStatus:'unknown'});
@@ -106,11 +107,14 @@ export const Call={ByName:async(name,...args)=>{
   const item=plugins.items.find(p=>p.id===args[0]);item.installed=true;item.enabled=true;item.status='pending';plugins.revision++;plugins.syncState='pending';
   setTimeout(()=>{item.status='enabled';plugins.syncState='';plugins.revision++},2000);return structuredClone(plugins);
  }
- case 'SetupOverview':return {active:'codex',hasRuntimeChoice:true,onboarding:false,pending:''};
- case 'ExecutionSettings':return {model:'fixture/model',effort:'high',serviceTier:'',approvalMode:'auto'};
- case 'LocalWorkerSelection':return {runtime:'conversation',work:{model:'',effort:'',serviceTier:''}};
- case 'ModelSelections':return structuredClone(selections);
- case 'SaveSelectedModel':selections.splice(0,selections.length,{scope:args[0],runtime:args[1],selection:args[2],revision:++revision,state:'pending'});return;
+ case 'SetupOverview':return {active:chatRuntime,hasRuntimeChoice:true,onboarding:false,pending:''};
+ case 'ExecutionSettings':return {...chatModel,approvalMode:'auto'};
+ case 'LocalWorkerSelection':return {runtime:workerRuntime,work:workerModel};
+ case 'SaveSelectedModel':
+  if(window.fixtureRuntimeFailure===args[1])throw Error('The selected Runtime is unavailable');
+  if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
+  else{workerRuntime=args[1];workerModel=args[2];}
+  return;
  case 'SetupProfile':return {runtime:args[0],cliPath:'',caelisStore:''};
  case 'InspectSetup':{
   await sleep(window.fixtureRefreshDelay||800);

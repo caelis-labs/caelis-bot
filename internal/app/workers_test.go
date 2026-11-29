@@ -119,7 +119,7 @@ func (w *workerFixture) SubmitSystem(_ context.Context, in api.SystemMessage) (a
 	return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 }
 func workPool(root, active string, owners map[string]*workerFixture) *localWorkers {
-	return &localWorkers{root: root, path: filepath.Join(root, "worker-runtime.json"), defaultRuntime: active, active: active, resident: owners[active], owners: map[string]retainedWorker{}, routes: map[string]string{}, open: func(runtime string) (retainedWorker, error) { return owners[runtime], nil }}
+	return &localWorkers{root: root, path: filepath.Join(root, "worker-runtime.json"), defaultRuntime: active, active: active, initialProvider: active, resident: owners[active], owners: map[string]retainedWorker{}, routes: map[string]string{}, open: func(runtime string) (retainedWorker, error) { return owners[runtime], nil }}
 }
 
 func TestUpdateClosesRetainedOwnersByOriginalDetachCapability(t *testing.T) {

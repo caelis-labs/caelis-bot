@@ -1,0 +1,111 @@
+package backend
+
+import (
+	"context"
+	"errors"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+type chatSubmitter = func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
+
+func (s *Service) SetResidentSubmitter(find func(api.Engine) chatSubmitter) {
+	s.residentSubmitter = find
+}
+
+func (s *Service) observeChatItem(owner string, item api.Item) api.Item {
+	if item.ChatOwner == "" {
+		item.ChatOwner = owner
+	}
+	item.ID = api.ChatID(item.ChatOwner, item.ID)
+	item.BeforeItem = api.ChatID(item.ChatOwner, item.BeforeItem)
+	return s.retainChatImages(item)
+}
+
+// The displayed ID is a reference to a host record. Renderer-supplied quote
+// text, a card key, and the currently selected Runtime carry no authority.
+func (s *Service) chatActionOwner(ctx context.Context, source string, card bool) (api.Item, error) {
+	if s.chat == nil || source == "" {
+		return api.Item{}, errors.New("original chat message unavailable")
+	}
+	item, err := s.chat.Find(ctx, source)
+	if err != nil || item.ChatOwner == "" || (card && (item.Kind != "assistant" || item.Status != "completed")) {
+		return api.Item{}, errors.New("original chat message unavailable")
+	}
+	if !card && item.Kind != "user" && item.Kind != "assistant" {
+		return api.Item{}, errors.New("original chat message unavailable")
+	}
+	return item, nil
+}
+
+// A native adapter rechecks the owner under its ingress lock. Lookup and
+// target preparation never migrate a reply to a successor Session.
+func (s *Service) originalResident(in *api.Submission) (api.Engine, error) {
+	owners := []api.Engine{s.currentEngine()}
+	if s.residentEngines != nil {
+		owners = s.residentEngines()
+	}
+	var target api.Engine
+	for _, engine := range owners {
+		snapshot := engine.Snapshot()
+		if snapshot.RuntimeOwner != in.SystemOwner {
+			continue
+		}
+		if target != nil || snapshot.Connection != "ready" || !(snapshot.CanSend || snapshot.CanSteer) {
+			return nil, api.ErrRecoveryPending
+		}
+		if source, ok := engine.(api.RecoverySource); ok {
+			recovery := source.RecoveryState()
+			if recovery.Automatic || recovery.InProgress {
+				return nil, api.ErrRecoveryPending
+			}
+			in.NativeIngressFence = recovery.Fence
+		}
+		target = engine
+	}
+	if target == nil {
+		return nil, api.ErrRecoveryPending
+	}
+	return target, nil
+}
+
+func (s *Service) submitOriginal(ctx context.Context, target api.Engine, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+	if s.residentSubmitter != nil {
+		if submit := s.residentSubmitter(target); submit != nil {
+			return s.submitAndObserve(ctx, submit, in, files)
+		}
+	}
+	return s.submitAndObserve(ctx, target.Submit, in, files)
+}
+
+func originalChatRefusal(id string) api.Receipt {
+	return api.Receipt{ID: id, Outcome: "rejected", Deferred: true}
+}
+
+func (s *Service) chatReceipt(ctx context.Context, id string) api.Receipt {
+	s.mu.Lock()
+	for _, pending := range s.outbox {
+		if pending.item.RequestID == id {
+			s.mu.Unlock()
+			return recordedChatReceipt(id, pending.item.Status)
+		}
+	}
+	s.mu.Unlock()
+	if s.chat != nil {
+		if prior, err := s.chat.Find(ctx, "outgoing:"+id); err == nil && prior.RequestID == id {
+			return recordedChatReceipt(id, prior.Status)
+		}
+	}
+	return api.Receipt{}
+}
+
+func recordedChatReceipt(id, status string) api.Receipt {
+	switch status {
+	case "received", "completed", "accepted":
+		return api.Receipt{ID: id, Outcome: "accepted"}
+	case "rejected":
+		return api.Receipt{ID: id, Outcome: "rejected"}
+	default:
+		return api.Receipt{ID: id, Outcome: "unknown"}
+	}
+}

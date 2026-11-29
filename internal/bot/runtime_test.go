@@ -141,9 +141,10 @@ func TestPersistenceBeforeDispatchAndStableIdentity(t *testing.T) {
 	f := &fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"}
 	f.onSubmit = func() { savedAtSubmit = saved }
 	r := &Runtime{
-		provider: "codex",
-		now:      func() time.Time { return now },
-		engine:   f,
+		residentState: &residentState{},
+		provider:      "codex",
+		now:           func() time.Time { return now },
+		engine:        f,
 		// Exercise system delivery with its normal in-memory ledger and no file path.
 		deliveries: &systemDeliveryLog{state: systemDeliveryState{Records: map[string]systemDeliveryRecord{}}},
 		persistState: func(s State) error {

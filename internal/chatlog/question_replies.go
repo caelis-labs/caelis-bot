@@ -3,7 +3,6 @@ package chatlog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -71,10 +70,10 @@ func persistQuestionOutcomes(ctx context.Context, tx *sql.Tx, values map[string]
 			return err
 		}
 		var item api.Item
-		if json.Unmarshal(body, &item) != nil || !applyQuestionOutcome(&item, value) {
+		if decodeItem(body, &item) != nil || !applyQuestionOutcome(&item, value) {
 			continue
 		}
-		body, _ = json.Marshal(item)
+		body = encodeItem(item)
 		if _, err = tx.ExecContext(ctx, `UPDATE messages SET body=? WHERE id=?`, body, "input:"+request); err != nil {
 			return err
 		}

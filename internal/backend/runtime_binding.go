@@ -10,6 +10,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 // RuntimeBinding is prepared without changing the resident service. A corrupt
@@ -76,54 +77,45 @@ func (s *Service) CurrentRuntimeBinding() RuntimeBinding {
 	return b
 }
 
-// BeginRuntimeSwitch fences new submissions and recovery before the old owner
-// is paused. The caller must finish or cancel this transaction.
-func (s *Service) BeginRuntimeSwitch(guard func() error) error {
-	s.admission.Lock()
+// CommitRuntime fences dispatch only for the local write and route change.
+// The outgoing Engine and its independent observation stay alive.
+func (s *Service) CommitRuntime(ctx context.Context, b RuntimeBinding, first bool, commit func() error,
+	status func() string, submit func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)) error {
+	if err := lockwait.WriteLock(ctx, &s.admission); err != nil {
+		return err
+	}
 	defer s.admission.Unlock()
 	if s.restarting {
-		return errors.New("请先完成当前连接操作")
+		return errors.New("runtime operation in progress")
 	}
-	if err := guard(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	unsafeDraft := s.draftSend != nil || s.pendingDraft != nil
-	for _, item := range s.outbox {
-		if item.item.Status == "sending" || item.item.Status == "unknown" {
-			unsafeDraft = true
+	if first && b.DraftFile != s.draftFile && b.Draft.Text == "" && b.Draft.Quoted == nil &&
+		len(b.Draft.ReferenceIDs) == 0 && b.DraftSend == nil && s.draftSend == nil {
+		b.Draft = s.draft
+		if err := localstate.Write(b.DraftFile, draftDocument{Version: 2, Draft: b.Draft}); err != nil {
+			s.mu.Unlock()
+			return err
 		}
 	}
 	s.mu.Unlock()
-	if unsafeDraft {
-		return errors.New("上一条消息的结果还未确认，请先核对后切换")
+	if err := commit(); err != nil {
+		return err
 	}
-	s.recoveryMu.Lock()
-	recovering := s.recoveryFlight != nil
-	s.recoveryMu.Unlock()
-	if recovering {
-		return errors.New("当前连接正在恢复，请稍后切换")
+	s.configurationMu.Lock()
+	s.mu.Lock()
+	if b.DraftFile == s.draftFile {
+		b.Draft, b.DraftSend = s.draft, s.draftSend
 	}
-	s.restarting = true
+	s.bindRuntimeLocked(b)
+	s.botStatus, s.submitUser = status, submit
+	s.setupRequired = false
+	s.mu.Unlock()
+	s.configurationMu.Unlock()
+	s.finishRuntimeBinding()
 	return nil
-}
-
-func (s *Service) EndRuntimeSwitch() {
-	s.admission.Lock()
-	s.restarting = false
-	s.admission.Unlock()
-}
-
-// ConnectPreparedRuntime is used only while admission is fenced. It performs
-// the normal adapter handshake without admitting a user turn before commit.
-func (s *Service) ConnectPreparedRuntime(ctx context.Context) error {
-	s.admission.RLock()
-	fenced := s.restarting || s.setupRequired
-	s.admission.RUnlock()
-	if !fenced {
-		return errors.New("连接切换未准备好")
-	}
-	return s.currentEngine().Connect(ctx)
 }
 
 // BindRuntime changes only this Bot client's adapter and provider-scoped
@@ -135,35 +127,6 @@ func (s *Service) BindRuntime(b RuntimeBinding) {
 	s.mu.Unlock()
 	s.configurationMu.Unlock()
 	s.finishRuntimeBinding()
-}
-
-// RestoreRuntimeBinding reloads the old draft while SaveDraft is serialized by
-// s.mu. Input saved during preparation or after target binding survives a
-// failed handshake; its revision remains monotonic and no send is replayed.
-func (s *Service) RestoreRuntimeBinding(b RuntimeBinding, targetDraftRevision uint64) error {
-	s.configurationMu.Lock()
-	s.mu.Lock()
-	latest, send, err := readBindingDraft(b.DraftFile)
-	if err == nil {
-		b.Draft, b.DraftSend = latest, send
-		if s.draftFile != b.DraftFile && s.draft.Revision > targetDraftRevision && s.draftSend == nil && send == nil {
-			latest = s.draft
-			if latest.Revision <= b.Draft.Revision {
-				latest.Revision = b.Draft.Revision + 1
-			}
-			latest.ReferenceIDs = slices.Clone(latest.ReferenceIDs)
-			latest.ReferencePositions = slices.Clone(latest.ReferencePositions)
-			b.Draft = latest // Keep visible input even if the disk write fails.
-			if writeErr := localstate.Write(b.DraftFile, draftDocument{Version: 2, Draft: latest}); writeErr != nil {
-				err = writeErr
-			}
-		}
-	}
-	s.bindRuntimeLocked(b)
-	s.mu.Unlock()
-	s.configurationMu.Unlock()
-	s.finishRuntimeBinding()
-	return err
 }
 
 func (s *Service) bindRuntimeLocked(b RuntimeBinding) {
@@ -182,5 +145,6 @@ func (s *Service) bindRuntimeLocked(b RuntimeBinding) {
 func (s *Service) finishRuntimeBinding() {
 	s.recoveryMu.Lock()
 	s.recoveryGeneration++
+	s.recoveryFlight = nil
 	s.recoveryMu.Unlock()
 }

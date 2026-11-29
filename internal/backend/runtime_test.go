@@ -93,39 +93,20 @@ func TestRuntimeDocumentsAreVersionedAndProviderNeutral(t *testing.T) {
 type providerRuntimeFake struct{ runtimeFake }
 
 func (*providerRuntimeFake) ProviderInfo() api.ProviderInfo { return api.ProviderInfo{ID: "codex"} }
-func TestPendingProviderSettingsNeverReachActiveAdapter(t *testing.T) {
+func TestRuntimeSettingsCannotScheduleProviderChangeOnRestart(t *testing.T) {
 	e := &providerRuntimeFake{}
-	e.change = func(context.Context, api.RuntimeSettings, func() error) (api.RuntimeCheck, error) {
-		t.Fatal("pending Caelis settings reached Codex")
-		return api.RuntimeCheck{}, nil
-	}
 	s := NewService(e, nil, nil, nil, nil)
-	path := filepath.Join(t.TempDir(), "runtime.json")
-	initial := api.RuntimeSettings{Runtime: "codex"}
-	s.ConfigureRuntime(path, initial)
-	blocked := true
-	probes := 0
-	s.ConfigureRuntimeManagement(nil, func(context.Context, api.RuntimeSettings) error { probes++; return nil }, nil, func() error {
-		if blocked {
-			return errors.New("busy")
-		}
-		return nil
-	})
-	pending := api.RuntimeSettings{Runtime: "caelis", CaelisStore: "/isolated/store"}
-	if _, err := s.SaveRuntimeSettings(t.Context(), pending); err == nil || probes != 0 || s.RuntimeSettings() != initial {
-		t.Fatal("busy owner replaced")
+	root := t.TempDir()
+	path := filepath.Join(root, "runtime.json")
+	active := api.RuntimeSettings{Runtime: "codex"}
+	if err := SaveActiveRuntimeSettings(root, active); err != nil {
+		t.Fatal(err)
 	}
-	blocked = false
-	for range 2 {
-		if _, err := s.SaveRuntimeSettings(t.Context(), pending); err != nil {
-			t.Fatal(err)
-		}
+	s.ConfigureRuntime(path, active)
+	if _, err := s.SaveRuntimeSettings(t.Context(), api.RuntimeSettings{Runtime: "caelis"}); err == nil {
+		t.Fatal("configuration edit allowed deferred provider switch")
 	}
-	if probes != 2 {
-		t.Fatal("second pending save skipped its provider probe")
-	}
-	loaded, err := LoadRuntimeSettings(path, "codex")
-	if err != nil || loaded != pending {
-		t.Fatal("next-start configuration missing")
+	if saved, err := LoadRuntimeSettings(path, ""); err != nil || saved != active || s.RuntimeSettings() != active {
+		t.Fatal("cross-provider edit changed effective settings", saved, err)
 	}
 }

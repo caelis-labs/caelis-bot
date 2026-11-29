@@ -187,7 +187,7 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 		}
 	}
 	s.nativeItems[key] = item
-	view := api.Item{TurnKey: opaque(run), ID: key, Status: item.Status, Artifacts: []api.Artifact{}}
+	view := api.Item{ChatOwner: opaque("codex", thread), TurnKey: opaque(run), ID: key, Status: item.Status, Artifacts: []api.Artifact{}}
 	view.Activity = itemActivity(item)
 	if view.Activity != nil && view.Status == "" {
 		view.Status = "inProgress"

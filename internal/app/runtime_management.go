@@ -10,29 +10,7 @@ import (
 )
 
 func (a *Application) configureRuntimeManagement() {
-	a.Backend.ConfigureRuntimeManagement([]api.ProviderInfo{(&codex.Session{}).ProviderInfo(), (&caelis.Session{}).ProviderInfo()}, func(ctx context.Context, v api.RuntimeSettings) error {
-		switch v.Runtime {
-		case "caelis":
-			dir, err := providerDirectory(a.root, v.Runtime)
-			if err != nil {
-				return err
-			}
-			return caelis.ProbeBinding(ctx, v, dir)
-		case "codex":
-			if e := codex.ValidateSettings(v, api.ExecutionSettings{}); e != nil {
-				return e
-			}
-			probe, err := codex.Start(ctx, codex.Options{Binary: v.CLIPath, CLIOnly: v.CLIPath != ""})
-			if err != nil {
-				return err
-			}
-			defer probe.Close()
-			_, err = probe.ReadAuthStatus(ctx)
-			return err
-		default:
-			return errors.New(a.text("unsupportedRuntime", nil))
-		}
-	}, func(ctx context.Context, action string, v api.RuntimeSettings) (api.RuntimeStatus, error) {
+	a.Backend.ConfigureRuntimeManagement([]api.ProviderInfo{(&codex.Session{}).ProviderInfo(), (&caelis.Session{}).ProviderInfo()}, func(ctx context.Context, action string, v api.RuntimeSettings) (api.RuntimeStatus, error) {
 		if v.Runtime != "caelis" {
 			return api.RuntimeStatus{}, errors.New(a.text("autoInstallOnlyForCaelis", nil))
 		}

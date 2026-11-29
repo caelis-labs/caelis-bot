@@ -42,6 +42,9 @@ func (r *Runtime) ConfigureDream(vault *notebook.Vault, _ string) error {
 		return errors.New("Dream receipt recovery waits for current work")
 	}
 	defer r.step.Unlock()
+	if r.dream != nil {
+		return nil
+	}
 	if vault == nil {
 		return errors.New("Dream receipt recovery needs the Notebook")
 	}
@@ -116,6 +119,11 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 	if r.paused {
 		rejected.Message = "应用正在更新，请稍后发送"
 		return reject()
+	}
+	if in.SystemOwner != "" {
+		// A chat interaction has already bound a native Session. Continuity
+		// work can run on ordinary input without replacing this target.
+		return r.engine.Submit(ctx, in, files)
 	}
 	if r.idle != nil {
 		return r.submitIdleConversation(ctx, in, files)

@@ -86,10 +86,6 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/connections/setup-install-progress",
   "read": true
  },
- "backend.ModelSelections": {
-  "path": "/api/v1/connections/model-selections",
-  "read": true
- },
  "backend.SetupModels": {
   "path": "/api/v1/connections/setup-models",
   "read": true

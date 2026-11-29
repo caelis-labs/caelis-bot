@@ -31,6 +31,12 @@ func (s *Session) Snapshot() api.Snapshot {
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
 		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
 		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
+		for i := range out.Items {
+			out.Items[i].ChatOwner = snapshot.Items[i].ChatOwner
+			out.Items[i].AsyncCallID = snapshot.Items[i].AsyncCallID
+			out.Items[i].AsyncExpiresAt = snapshot.Items[i].AsyncExpiresAt
+			out.Items[i].AsyncQuestions = snapshot.Items[i].AsyncQuestions
+		}
 		for i := range out.Approvals {
 			out.Approvals[i].TaskID = snapshot.Approvals[i].TaskID
 			out.Approvals[i].NativeID = snapshot.Approvals[i].NativeID
@@ -299,6 +305,7 @@ func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 	}
 	for index := range out.Items {
 		item := &out.Items[index]
+		item.ChatOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: sid}).owner()
 		if item.Kind == "user" || item.Kind == "hostNotice" {
 			if n := s.state.ContextInputs[item.RequestID]; n > 0 {
 				if len(item.Text) >= n {

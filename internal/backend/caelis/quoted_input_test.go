@@ -11,19 +11,33 @@ import (
 )
 
 func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
-	var modelText string
+	var modelText, target string
+	calls := 0
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		var request wire.PromptRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 		}
-		modelText = value(request.Input)
+		modelText, target = value(request.Input), r.URL.Path
+		calls++
 		writeFixture(w, wire.CommandResult{OperationId: "quoted-caelis", Outcome: "accepted"})
 	})
 	s.tools = &api.ToolConnection{PrepareContext: func(context.Context) (api.ContextSeed, error) { return api.ContextSeed{Text: "[private seed]\n"}, nil }}
 	in := api.Submission{ID: "quoted-caelis", Text: "本次正文", Quoted: &api.QuotedMessage{Role: "user", Text: "旧问题", Excerpt: true}}
+	foreign := in
+	foreign.SystemOwner = "unrelated-session"
+	if receipt, err := s.Submit(t.Context(), foreign, nil); err != nil || !receipt.Deferred || calls != 0 {
+		t.Fatal("unrelated owner reached native HTTP", receipt, err, calls)
+	}
+	in.SystemOwner = s.Snapshot().RuntimeOwner
+	if in.SystemOwner == "" {
+		t.Fatal("native Session fixture has no owner")
+	}
 	if receipt, err := s.Submit(t.Context(), in, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)
+	}
+	if calls != 1 || target != "/api/control/v1/sessions/"+idPath(string(s.state.Session.SessionId))+"/prompt" {
+		t.Fatal("native Session did not receive exactly one original input", target, calls)
 	}
 	if modelText != "[private seed]\n<reference>\n旧问题\n</reference>\n\n本次正文" {
 		t.Fatal(modelText)

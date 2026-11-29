@@ -54,8 +54,7 @@ func (s *Service) RuntimeSettings() api.RuntimeSettings {
 func (s *Service) SaveRuntimeSettings(ctx context.Context, value api.RuntimeSettings) (api.RuntimeCheck, error) {
 	s.configurationMu.Lock()
 	defer s.configurationMu.Unlock()
-	// Live provider replacement needs a separate ownership/migration transaction.
-	// Never reuse the active engine's bindings for a different provider.
+	// Connection edits are scoped to the selected provider.
 	activeProvider := s.runtimeSettings.Runtime
 	if p, ok := s.currentEngine().(api.Provider); ok {
 		activeProvider = p.ProviderInfo().ID
@@ -66,25 +65,7 @@ func (s *Service) SaveRuntimeSettings(ctx context.Context, value api.RuntimeSett
 		}
 	}
 	if value.Runtime != activeProvider {
-		if s.probeRuntime == nil {
-			return api.RuntimeCheck{}, errors.New("当前连接不支持切换后端")
-		}
-
-		if err := s.probeRuntime(ctx, value); err != nil {
-			return api.RuntimeCheck{}, err
-		}
-		if err := SaveRuntimeProfile(filepath.Dir(s.runtimeFile), s.runtimeSettings); err != nil {
-			return api.RuntimeCheck{}, err
-		}
-		if err := SaveRuntimeProfile(filepath.Dir(s.runtimeFile), value); err != nil {
-			return api.RuntimeCheck{}, err
-		}
-		if err := saveRuntimeSettings(s.runtimeFile, runtimeDocument{Version: 1, RuntimeSettings: value}); err != nil {
-			return api.RuntimeCheck{}, err
-		}
-		s.runtimeSettings = value
-		s.runtimeLoadError = nil
-		return api.RuntimeCheck{Saved: true, Message: "已检测并保存，下次启动切换运行时；当前对话保持原连接。"}, nil
+		return api.RuntimeCheck{}, errors.New("select a model to change Runtime")
 	}
 	e, ok := s.currentEngine().(api.RuntimeConfigurator)
 	if !ok {

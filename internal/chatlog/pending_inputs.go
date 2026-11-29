@@ -3,7 +3,6 @@ package chatlog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -36,7 +35,7 @@ func (l *Log) resolvePendingInputs(ctx context.Context, db *sql.DB) error {
 		}
 		var previous api.Item
 		if err == nil {
-			if err := json.Unmarshal(body, &previous); err != nil {
+			if err := decodeItem(body, &previous); err != nil {
 				return err
 			}
 		}

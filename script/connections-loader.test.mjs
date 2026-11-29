@@ -43,34 +43,20 @@ test('selection failures remain explicit and an older adapter gets a catalog fal
  assert.deepEqual(runtime.find(([id])=>id==='caelis')[1].models,[option]);
 });
 
-test('legacy empty Worker models use the named follow-conversation choice for both runtimes',()=>{
- for(const runtime of ['caelis','codex']) {
-  const value=workerPickerValue(runtime,{model:'',effort:'high',serviceTier:'priority'},{});
-  assert.deepEqual(value,followingWorkerModel);
-  assert.notEqual(value.model,encodeModel(runtime,''));
- }
-});
-
-test('confirmed unavailable Worker choices fall back without treating loading or offline as removal',()=>{
- const saved={model:'removed',effort:'high',serviceTier:''};
- const view={state:ready,models:[option]};
- assert.deepEqual(workerPickerValue('caelis',saved,{caelis:view}),followingWorkerModel);
- assert.equal(workerPickerValue('caelis',saved,{}).model,encodeModel('caelis','removed'));
- assert.equal(workerPickerValue('caelis',saved,{caelis:{...view,state:{state:'offline'}}}).model,encodeModel('caelis','removed'));
- assert.equal(workerPickerValue('caelis',{...saved,model:'test'},{caelis:view}).model,encodeModel('caelis','test'));
- assert.deepEqual(workerPickerValue('caelis',{...saved,model:'test',effort:'unsupported'},{caelis:view}),followingWorkerModel);
-});
-
-test('settings reads back a repaired Worker default after catalog inspection',async()=>{
- let inspected=false;
+test('explicit Worker preferences are read once and survive an empty catalog',async()=>{
+ const saved={runtime:'codex',work:{model:'removed',effort:'high',serviceTier:''}};
  const choices=[];
+ let reads=0;
  await loadConnections(async(method,id)=>{
-  if(method==='LocalWorkerSelection')return inspected?{runtime:'conversation',work:{model:''}}:{runtime:'codex',work:{model:'removed'}};
+  if(method==='LocalWorkerSelection'){reads++;return saved;}
   if(method==='SetupProfile')return {runtime:id};
-  if(method==='InspectSetup'){inspected=true;return ready;}
+  if(method==='InspectSetup')return {...ready,models:[]};
   return {};
  },values=>values[2]&&choices.push(values[2].value.runtime),()=>{});
- assert.deepEqual(choices,['codex','conversation']);
+ assert.equal(reads,1);
+ assert.deepEqual(choices,['codex']);
+ assert.deepEqual(workerPickerValue(saved.runtime,saved.work),{...saved.work,model:encodeModel('codex','removed')});
+ assert.deepEqual(workerPickerValue('conversation',saved.work),followingWorkerModel);
 });
 
 test('one slow preference cannot hide the other saved selections',async()=>{

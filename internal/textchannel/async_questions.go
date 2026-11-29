@@ -125,6 +125,12 @@ func (s *Store) AsyncButtonQuestions(itemID string) []AsyncButtonQuestion {
 	return s.asyncButtonQuestionsLocked(itemID, fingerprint)
 }
 
+func (s *Store) SetResidentSnapshot(read func(string) (api.Snapshot, bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.residentSnapshot = read
+}
+
 func (s *Store) SetAsyncAnswerer(answer func(context.Context, Inbound, string) (api.Receipt, error)) {
 	s.mu.Lock()
 	s.answerAsync = answer
@@ -183,7 +189,27 @@ func asyncReplyTitle(title string) string {
 // AsyncCard replaces only the display text of a real async agent item. Short
 // references and their ordered options are durable before the card is shown.
 func (s *Store) AsyncCard(item api.Item, owner string) (api.Item, error) {
-	return s.asyncCard(item, owner, "")
+	id := item.ID
+	if item.ChatOwner != "" {
+		item.ID = api.ChatID(owner, id)
+		// Preserve the original short reference and receipt for an exact
+		// pre-upgrade question. Another Session with the same ID stays scoped.
+		s.mu.Lock()
+		for _, records := range []map[string]asyncQuestion{s.state.AsyncQuestions, s.state.AsyncClosed} {
+			for _, q := range records {
+				if q.ItemID == id && q.Owner == owner && q.WorkID == "" {
+					item.ID = id
+					break
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+	card, err := s.asyncCard(item, owner, "")
+	if card.ID != "" {
+		card.ID = id
+	}
+	return card, err
 }
 
 // AsyncWorkCard binds a native question to its original Worker. Only its
@@ -454,6 +480,11 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	active := s.state.AsyncActive[q.ItemID]
 	answer := s.answerAsync
 	answerWork := s.answerAsyncWork
+	if q.WorkID == "" && s.residentSnapshot != nil {
+		if original, ok := s.residentSnapshot(q.Owner); ok {
+			snapshot = original
+		}
+	}
 	if active != q.Fingerprint || q.WorkID == "" && (snapshot.RuntimeOwner != q.Owner || snapshot.Connection != "ready" && snapshot.Connection != "connected") {
 		s.mu.Unlock()
 		return s.reply(key, "问题已失效或 Runtime 尚未就绪，请查看最新消息。")
@@ -532,6 +563,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	if q.WorkID != "" {
 		receipt, err = answerWork(ctx, in, q.WorkID, q.Owner, q.ItemID, modelInput)
 	} else {
+		in.RuntimeOwner = q.Owner
 		receipt, err = answer(ctx, in, modelInput)
 	}
 

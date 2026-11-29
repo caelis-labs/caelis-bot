@@ -7,11 +7,10 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func (s *Service) ConfigureRuntimeManagement(providers []api.ProviderInfo, probe func(context.Context, api.RuntimeSettings) error, manage func(context.Context, string, api.RuntimeSettings) (api.RuntimeStatus, error), guard func() error) {
+func (s *Service) ConfigureRuntimeManagement(providers []api.ProviderInfo, manage func(context.Context, string, api.RuntimeSettings) (api.RuntimeStatus, error), guard func() error) {
 	s.configurationMu.Lock()
 	defer s.configurationMu.Unlock()
 	s.providers = providers
-	s.probeRuntime = probe
 	s.manageRuntime = manage
 	s.switchGuard = guard
 }

@@ -135,12 +135,19 @@ Codex reaps only an owned process and exact owned work; PID fallback also checks
 identity, never a global process-name kill. Bot detaches from the shared Caelis Host
 without stopping it or cancelling shared native Workers.
 
-Runtime/model selection first enters a durable last-choice journal. A cancellable
-coordinator applies it; settings distinguish saved from applied and remain responsive.
-Activation commits after a successful handshake, otherwise restores the old adapter and
-draft. Existing tasks, execution snapshots and approvals keep their original adapter;
-Worker-default changes affect new work. Preference changes do not cancel outgoing work.
+An explicit conversation choice checks the destination and commits the route
+before reporting success. Desktop and channel ingress then share the selected
+resident. Each provider's existing Session, observer, tool bridge and native
+receipts continue through a switch. Results enter the shared IM and approvals
+and answers retain their original targets. Both Sessions use the same Bot
+identity, task manager and Notebook. Startup reads the effective preferences.
+Legacy pending model selection records remain inert.
 Only first activation transfers unsent attachments to an empty target.
+
+Worker preferences are saved independently. New tasks bind the selected model
+and execution owner before dispatch. Existing tasks, continuations and receipts
+keep the original owner and execution settings. An unavailable explicit model
+refuses new work on that route. Following the conversation is a separate choice.
 
 Codex settings connect to the public App Server for the local Codex home. Account
 reads, device and API-key login, logout and model discovery use one settings
@@ -253,6 +260,11 @@ Runtime changes and context rotation. Both adapters supply it to new resident
 turns as private context and omit it from the displayed user message. For older
 records, Bot can recover the name from the exact accepted introduction in its
 chat log. `chat.sqlite` owns the IM transcript and accepted user activity.
+Native Session provenance stays private in each observed row. The transcript
+scopes local IDs by Session and updates existing bubbles in place. A card or
+quote references its displayed row, and the host resolves that row to its
+original Session before dispatch. Unavailable or unproven sources receive a
+local refusal. Ordinary input keeps the selected ingress route.
 The app projects settled user and Bot text into read-only `ChatHistory/YYYY/MM/DD.log`
 files by local date, with `baseline.log` for undated history. The archive keeps
 display order and the original multiline text. Controls, host activity, task

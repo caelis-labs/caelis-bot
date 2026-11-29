@@ -627,6 +627,10 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if e := m.work.WorkAdmission(ctx); e != nil {
 		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", e)
 	}
+	provider := m.provider
+	if source, ok := m.reports.(interface{ ReportRuntime(context.Context) string }); ok {
+		provider = source.ReportRuntime(ctx)
+	}
 	runtime := ""
 	if router, ok := m.work.(api.WorkRouter); ok {
 		var err error
@@ -680,7 +684,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	nativeIntent.Machine = ""
 	m.mu.Lock()
 	pinned := true
-	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: m.now().UnixMilli(), ActiveAt: m.now().UnixMilli(), Pinned: &pinned, Provider: m.provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Status: "unknown", Outcome: "unknown"}}
+	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: m.now().UnixMilli(), ActiveAt: m.now().UnixMilli(), Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Status: "unknown", Outcome: "unknown"}}
 	r.FileStorageVersion = 1
 	r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 	m.state.Sequence++
@@ -1175,7 +1179,11 @@ func (m *Manager) prepareTaskReport() (string, api.SystemMessage, error) {
 	if e := m.refresh(); e != nil {
 		return "", api.SystemMessage{}, e
 	}
-	s := m.snapshot()
+	current := m.snapshot().CanSend
+	ready := func(string) bool { return current }
+	if source, ok := m.reports.(interface{ ReportReady(string) bool }); ok {
+		ready = source.ReportReady
+	}
 	m.mu.Lock()
 	changed := false
 	var selected *record
@@ -1197,8 +1205,8 @@ func (m *Manager) prepareTaskReport() (string, api.SystemMessage, error) {
 				changed = changed || previous.State != "dispatching"
 			}
 		}
-		if s.CanSend && terminal(r.View.Status) && r.ReportState == "pending" && r.ReportID != "" &&
-			(selected == nil || r.View.ID < selected.View.ID) {
+		if terminal(r.View.Status) && r.ReportState == "pending" && r.ReportID != "" &&
+			(selected == nil || r.View.ID < selected.View.ID) && ready(r.Provider) {
 			selected = r
 		}
 	}
@@ -1234,7 +1242,7 @@ func (m *Manager) prepareTaskReport() (string, api.SystemMessage, error) {
 		return "", api.SystemMessage{}, e
 	}
 	m.mu.Unlock()
-	return selected.View.ID, api.SystemMessage{ID: id, Text: text, Source: api.SystemWorkerResult}, nil
+	return selected.View.ID, api.SystemMessage{ID: id, Text: text, Source: api.SystemWorkerResult, ReportRuntime: selected.Provider}, nil
 }
 
 var _ api.TaskProvider = (*Manager)(nil)

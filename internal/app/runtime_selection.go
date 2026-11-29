@@ -2,19 +2,18 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"path/filepath"
+	"time"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
-	"github.com/caelis-labs/caelis-bot/internal/lockwait"
-	"os"
-	"path/filepath"
 )
 
-// Catalog inspection never selects a conversation. A confirmed obsolete Worker
-// default may fall back to following that conversation.
+// Catalog inspection does not change either selection.
 func (s *runtimeSetup) SetupModels(ctx context.Context, id string) ([]api.ModelOption, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -54,110 +53,51 @@ func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings)
 		return models, nil
 	}
 	config, e := caelis.ReadRuntimeConfiguration(ctx, p)
-	if e == nil {
-		s.reconcileWorkerModels(p.Runtime, config.Models)
-	}
 	return config.Models, e
 }
 
-func (s *runtimeSetup) reconcileWorkerModels(runtime string, models []api.ModelOption) {
-	if s.app.localWork != nil {
-		if err := s.app.localWork.reconcileModelCatalog(runtime, models); err != nil && s.app.host.ReportError != nil {
-			s.app.host.ReportError(err)
-		}
-	}
-}
 func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) error {
-	return s.app.modelSelections.Save(scope, id, v)
-}
-
-func (s *runtimeSetup) applySelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) error {
-	if err := lockwait.Lock(ctx, &s.mu); err != nil {
-		return err
-	}
-	defer s.mu.Unlock()
-	if scope != "conversation" && scope != "work" {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	switch scope {
+	case "work":
+		if id != "conversation" && id != "caelis" && id != "codex" {
+			return errors.New("invalid worker runtime")
+		}
+		if id == "conversation" {
+			if v != (api.WorkExecutionSettings{}) {
+				return errors.New("follow conversation requires empty model parameters")
+			}
+			return s.app.localWork.SelectFirstRuntime(id)
+		}
+		if err := s.app.localWork.saveSelectedModel(ctx, id, v); err != nil {
+			s.app.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: "worker_model_unavailable"})
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New(s.app.text("selectAvailableModel"))
+		}
+		return nil
+	case "conversation":
+		return s.applySelectedModel(ctx, scope, id, v)
+	default:
 		return errors.New("invalid model scope")
 	}
-	if scope == "work" && id == "conversation" {
-		if v != (api.WorkExecutionSettings{}) {
-			return errors.New("follow conversation requires empty model parameters")
-		}
-		return s.app.localWork.SelectFirstRuntime("conversation")
-	}
-	p, e := s.Profile(id)
-	if e != nil {
-		return e
-	}
-	var models []api.ModelOption
-	if s.app.HasRuntimeChoice() && s.app.Backend.RuntimeSettings() == p {
-		models, e = s.app.Backend.Models(ctx)
-	} else {
-		models, e = s.profileModels(ctx, p)
-	}
-	if e != nil {
-		return e
-	}
-	if v.Model == "" && scope == "conversation" {
+}
+
+func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id string, v api.WorkExecutionSettings) error {
+	if v.Model == "" {
 		return errors.New("select a model")
 	}
-	if len(models) == 0 {
-		return errors.New("runtime models unavailable")
+	p, err := s.Profile(id)
+	if err != nil {
+		return err
 	}
-	if e = api.ValidateWorkExecution(v, models); e != nil {
-		return e
-	}
-	if scope == "work" {
-		return s.app.localWork.saveSelectedModel(ctx, id, v)
-	}
-	if s.app.HasRuntimeChoice() && s.app.Backend.RuntimeSettings() == p {
-		prefs, err := s.app.Backend.ExecutionSettings()
-		if err != nil {
-			return err
-		}
-		prefs.Model = v.Model
-		prefs.Effort = v.Effort
-		prefs.ServiceTier = v.ServiceTier
-		return s.app.Backend.SaveExecutionSettings(ctx, prefs)
-	}
-	if e = s.app.guardConversationChange(); e != nil {
-		return e
-	}
-	dir, e := providerDirectory(s.app.root, id)
-	if e != nil {
-		return e
-	}
-	path := filepath.Join(dir, "execution.json")
-	original, readErr := os.ReadFile(path)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return readErr
-	}
-	mode := "workspace-write"
-	if id == "codex" {
-		mode = "auto"
-	}
-	prefs, e := backend.LoadExecutionSettings(path, api.ExecutionSettings{ApprovalMode: mode})
-	if e != nil {
-		return e
-	}
-	prefs.Model = v.Model
-	prefs.Effort = v.Effort
-	prefs.ServiceTier = v.ServiceTier
-	if e = localstate.Write(path, prefs); e != nil {
-		return e
-	}
-	if e = s.app.activateRuntime(ctx, p, !s.app.HasRuntimeChoice()); e != nil {
-		var restore error
-		if os.IsNotExist(readErr) {
-			restore = os.Remove(path)
-		} else {
-			restore = localstate.Write(path, json.RawMessage(original))
-		}
-		return errors.Join(e, restore)
+	if err := s.app.activateRuntime(ctx, p, !s.app.HasRuntimeChoice(), v); err != nil {
+		return err
 	}
 	s.metadataMu.Lock()
-	s.pending = ""
-	s.fresh = false
+	s.pending, s.fresh = "", false
 	s.metadataMu.Unlock()
 	return nil
 }

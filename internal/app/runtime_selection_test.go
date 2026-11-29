@@ -163,7 +163,7 @@ func TestWorkerFollowConversationUsesCurrentModelAndKeepsOldRoutes(t *testing.T)
 	if _, err := pool.StartWork(t.Context(), api.WorkStart{ID: "explicit"}); err != nil {
 		t.Fatal(err)
 	}
-	if next.execution != nil {
+	if next.execution == nil || next.execution.Model != "caelis-model" {
 		t.Fatal("explicit worker choice was overridden")
 	}
 }

@@ -197,6 +197,10 @@ func (i *Initializer) GuardRuntimeChange() error {
 	return nil
 }
 func (i *Initializer) Deliver(ctx context.Context, engine Engine, provider string) error {
+	return i.deliver(ctx, engine, provider, nil)
+}
+
+func (i *Initializer) deliver(ctx context.Context, engine Engine, provider string, active func() bool) error {
 	i.step.Lock()
 	defer i.step.Unlock()
 	i.mu.Lock()
@@ -224,7 +228,7 @@ func (i *Initializer) Deliver(ctx context.Context, engine Engine, provider strin
 		i.mu.Unlock()
 		return nil
 	}
-	if !engine.Snapshot().CanSend {
+	if (active != nil && !active()) || !engine.Snapshot().CanSend {
 		i.mu.Unlock()
 		return nil
 	}
@@ -256,12 +260,21 @@ func (i *Initializer) Deliver(ctx context.Context, engine Engine, provider strin
 	return err
 }
 
+type InitializationRoute struct {
+	Active func() bool
+	Wake   func()
+}
+
 // ConfigureInitialization is called by the product host before Start.
-func (r *Runtime) ConfigureInitialization(i *Initializer) {
+func (r *Runtime) ConfigureInitialization(i *Initializer, route ...InitializationRoute) {
 	r.initialization = i
 	if i != nil {
 		i.mu.Lock()
 		i.wake = r.RequestTick
+		if len(route) > 0 {
+			r.initializationActive = route[0].Active
+			i.wake = route[0].Wake
+		}
 		i.mu.Unlock()
 	}
 }

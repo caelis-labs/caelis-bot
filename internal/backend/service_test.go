@@ -87,13 +87,13 @@ func (e *imReceiptEngine) Submit(_ context.Context, in api.Submission, _ []api.I
 }
 
 func TestDesktopQuotedDraftReachesModelWithoutChangingVisibleBody(t *testing.T) {
-	e := &imReceiptEngine{}
+	e := &imReceiptEngine{value: api.Snapshot{Connection: "ready", CanSend: true, RuntimeOwner: "card-owner"}}
 	draftPath := filepath.Join(t.TempDir(), "draft.json")
 	s := NewService(e, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
 	if err := s.ConfigureDraft(draftPath); err != nil {
 		t.Fatal(err)
 	}
-	quote := &api.QuotedMessage{LocalID: "assistant-1", Role: "assistant", Text: "原文 <reference> 😀"}
+	quote := &api.QuotedMessage{LocalID: api.ChatID("card-owner", "original-card"), Role: "assistant", Text: "原文 <reference> 😀"}
 	d, err := s.SaveDraft(api.Draft{Text: "本次正文", Quoted: quote})
 	if err != nil || d.Quoted == nil || d.Quoted.Text != quote.Text {
 		t.Fatal("quote not saved in draft", err)
@@ -108,6 +108,7 @@ func TestDesktopQuotedDraftReachesModelWithoutChangingVisibleBody(t *testing.T) 
 	}
 	s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
 	defer s.chat.Close()
+	seedAnswerSource(t, s)
 	input := api.Submission{ID: "desktop-quoted", Text: d.Text, Quoted: d.Quoted}
 	receipt, err := s.Submit(t.Context(), input)
 	if err != nil || receipt.Outcome != "accepted" {
@@ -117,7 +118,7 @@ func TestDesktopQuotedDraftReachesModelWithoutChangingVisibleBody(t *testing.T) 
 		t.Fatalf("native model input = %q", got)
 	}
 	items := s.ChatSnapshot(0, "", "").Snapshot.Items
-	if len(items) != 1 || items[0].Text != "本次正文" || items[0].RequestID != input.ID || items[0].Quoted == nil || items[0].Quoted.Text != quote.Text {
+	if len(items) != 2 || items[1].Text != "本次正文" || items[1].RequestID != input.ID || items[1].Quoted == nil || items[1].Quoted.Text != quote.Text {
 		t.Fatalf("visible transcript = %+v", items)
 	}
 	if next := s.Draft(); next.Text != "" || next.Quoted != nil {

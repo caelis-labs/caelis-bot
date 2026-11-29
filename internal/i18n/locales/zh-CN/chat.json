@@ -1,4 +1,5 @@
 {
+  "originalChatUnavailable": "原会话暂不可用，引用回复未发送。",
   "a2uiExpressionDepth": "表达式嵌套过深。",
   "a2uiGraphCycle": "组件相互引用，形成了循环。",
   "a2uiCardLimit": "卡片超出了展示限制。",

@@ -79,8 +79,9 @@ func positionChatResults(items []api.Item) []api.Item {
 	}
 	found := make(map[string]api.Item)
 	for _, item := range items {
-		if item.Kind == "assistant" && len(positions[item.ID]) > 0 {
-			found[item.ID] = item
+		id := api.ChatID(item.ChatOwner, item.ID)
+		if item.Kind == "assistant" && len(positions[id]) > 0 {
+			found[id] = item
 		}
 	}
 	ordered := make([]api.Item, 0, len(items))
@@ -88,7 +89,7 @@ func positionChatResults(items []api.Item) []api.Item {
 		if reply, ok := found[item.BeforeItem]; ok && item.TurnKey == reply.TurnKey && item.HasToolResult() {
 			continue
 		}
-		for _, result := range positions[item.ID] {
+		for _, result := range positions[api.ChatID(item.ChatOwner, item.ID)] {
 			if item.Kind == "assistant" && item.TurnKey == result.TurnKey {
 				result.SeenAt = item.SeenAt
 				ordered = append(ordered, result)
