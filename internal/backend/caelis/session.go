@@ -98,6 +98,14 @@ func New(opts Options) *Session {
 	s.bumpLocked()
 	return s
 }
+
+// HasResidentBinding excludes a Worker-only ledger from automatic chat
+// attachment on startup.
+func HasResidentBinding(directory string) bool {
+	saved, err := loadBinding(filepath.Join(directory, "application.json"))
+	return err != nil || saved.Session.SessionId != "" || saved.CreateID != ""
+}
+
 func (*Session) ProviderInfo() api.ProviderInfo {
 	return api.ProviderInfo{ID: "caelis", Name: "Caelis", ConnectionKind: "local-host", HelpURL: "https://caelis.dev", ConnectionHint: "使用本机 Caelis；安装与模型凭据由运行时管理。"}
 }

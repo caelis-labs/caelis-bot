@@ -1,12 +1,11 @@
 import {useCodexInstallation} from './CodexInstallation';
 import {Recovery} from '../../SurfaceBoundary';
-import {ModelSelectionDelivery} from './model-selection';
 import {ProviderLogo} from './OnboardingProviders';
 import {useSettingsTrail,type SettingsCrumb} from '../SettingsToolbar';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {backend} from '../../desktop';
 import {useI18n} from '../../i18n';
-import type {ModelSelectionState,ModelOption,RuntimeSettings,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
+import type {ModelOption,RuntimeSettings,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
 import {SettingGroup,SettingRow} from '../../SettingsUI';
 import {CaretUpDownIcon,SettingsChevron} from '../../SettingsIcons';
 import {BuiltinRuntimePanel} from './BuiltinRuntimePanel';
@@ -26,14 +25,12 @@ type ID='caelis'|'codex';
 type Route={page:'home'}|{page:'runtime'|'providers'|'team';id:ID}|{page:'connect';id:ID;kind:ConnectionKind;choice:string}|{page:'provider';id:ID;group:string};
 type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};
 const providerName=(id:string,label:string)=>({codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama',custom:'Custom'}[id]||label||id);
-const decode=(value:string):[ID,string]=>JSON.parse(value);
-const modelDelivery=new ModelSelectionDelivery(backend);
+const decode=(value:string):[ID|'conversation',string]=>JSON.parse(value);
 const emptyModel={model:'',effort:'',serviceTier:''};
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const name=(id:string)=>id==='caelis'?t('runtime.builtinOnboardingTitle'):'Codex';
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,string>>>({});
- const [selections,setSelections]=useState<ModelSelectionState[]>([]);
  const [bot,setBot]=useState<WorkExecutionSettings>(emptyModel),[worker,setWorker]=useState<WorkExecutionSettings>(emptyModel),[botID,setBotID]=useState(''),[workerID,setWorkerID]=useState('');
  const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
 
@@ -43,8 +40,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  const [removing,setRemoving]=useState<{id:string;name:string;action:string}|null>(null),[removeError,setRemoveError]=useState('');
  const [notice,setNotice]=useState(''),[operation,setOperation]=useState(''),[operationError,setOperationError]=useState('');
  const [codexAuthError,setCodexAuthError]=useState(false);
- const appliedRead=useRef<Record<string,number>>({});
- const selectionOverride=(scope:string)=>selections.find(v=>v.scope===scope&&(v.state!=='applied'||(appliedRead.current[scope]??-1)<v.revision));
  const generation=useRef(0),action=useRef(false),root=useRef<HTMLElement>(null),anchor=useRef<HTMLElement|null>(null);
  const id=route.page==='home'?'caelis':route.id,view=views[id];
  const client=useMemo(()=>createRuntimeSettingsClient(backend,view?.profile??{runtime:id,cliPath:'',caelisStore:''}),[view?.profile.cliPath,view?.profile.caelisStore,id]);
@@ -54,12 +49,10 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  const refresh=async(force=true,target?:ID)=>{
   if(refreshing.current&&!force)return refreshing.current;
   const inspect=force||Date.now()-lastRefresh.current>30000;
-  const confirmed=selections.filter(v=>v.state==='applied');
-  const seq=++generation.current,selectionVersion=modelDelivery.version();setLoading(true);
+  const seq=++generation.current;setLoading(true);
   if(inspect)setRefreshingIDs(target?[target]:['caelis','codex']);
   const pending=loadConnections(backend,current=>{
-  if(seq!==generation.current||selectionVersion!==modelDelivery.version())return;
-  for(const v of confirmed){const fields=v.scope==='conversation'?[0,1]:[2];if(fields.every(i=>current[i]?.status==='fulfilled'))appliedRead.current[v.scope]=v.revision;}
+  if(seq!==generation.current)return;
   setSelectionFields(old=>[...new Set([...old,...current.flatMap((r,i)=>r?.status==='fulfilled'?[i]:[])])]);
   setSelectionErrors(current.flatMap((r,i)=>r?.status==='rejected'?[i]:[]));
   if(current[0]?.status==='fulfilled')setBotID(current[0].value.hasRuntimeChoice?current[0].value.active:'');
@@ -76,7 +69,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  };
  useEffect(()=>()=>{generation.current++;refreshing.current=null},[]);
  useEffect(()=>{let live=true;queueMicrotask(()=>{if(live&&active)void refresh(false);});return()=>{live=false}},[active,refreshKey]);
- useEffect(()=>{if(!active)return;let alive=true,reading=false;const read=async()=>{if(reading)return;reading=true;try{const version=modelDelivery.version();const saved=await backend<ModelSelectionState[]>('ModelSelections');if(alive&&version===modelDelivery.version())setSelections([...saved.filter(v=>!modelDelivery.snapshot().some(p=>p.scope===v.scope)),...modelDelivery.snapshot()]);}catch{if(alive)setSelections(old=>[...old.filter(v=>!modelDelivery.snapshot().some(p=>p.scope===v.scope)),...modelDelivery.snapshot()]);}finally{reading=false}};void read();const timer=setInterval(()=>void read(),1000);return()=>{alive=false;clearInterval(timer)}},[active]);
  useEffect(()=>{
   if(!active||loading)return;
   const retry=Object.values(failures).some(Boolean)||(['caelis','codex'] as const).some(runtime=>!views[runtime]||views[runtime]!.state.state!=='ready');
@@ -84,8 +76,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const timer=setTimeout(()=>void refresh(),10000);
   return()=>clearTimeout(timer);
  },[active,loading,views,failures]);
- const appliedSignature=selections.filter(v=>v.state==='applied').map(v=>`${v.scope}:${v.revision}`).join(',');
- useEffect(()=>{if(active&&appliedSignature)void refresh(false);},[active,appliedSignature]);
  useEffect(()=>{root.current?.closest('.settings-content')?.scrollTo(0,0)},[route.page]);
  useEffect(()=>{
   if(route.page==='home')return;
@@ -113,11 +103,41 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   }
  });};
  useEffect(()=>{if(!active||route.page!=='runtime'||!view?.state.loginPending)return;const timer=setInterval(()=>{if(!action.current)void refresh()},2500);return()=>clearInterval(timer)},[active,route.page,view?.state.loginPending]);
- const models=Object.entries(views).flatMap(([runtime,v])=>(v?.models??[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),description:`${name(runtime)}${m.description?' · '+m.description:''}`})));
+ const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'&&!failures[runtime as ID]?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),description:`${name(runtime)}${m.description?' · '+m.description:''}`})));
  const followModel=followConversationModel;
  const pickerModels:ModelOption[]=editing==='work'?[{model:followModel,name:t('runtime.followConversationModel'),description:'',default:false,defaultEffort:'',efforts:[],serviceTiers:[],imageInput:null},...models]:models;
- const modelValue=(scope:'conversation'|'work')=>{const selected=selectionOverride(scope);if(!selected&&scope==='work')return workerPickerValue(workerID,worker,views);const saved=selected?.selection??(scope==='conversation'?bot:worker),runtime=selected?.runtime??(scope==='conversation'?botID:workerID);const effective=saved.model||(scope==='conversation'?views[runtime as ID]?.state.selectedModel:'');return {...saved,...(scope==='work'&&!effective?{effort:'',serviceTier:''}:{}),model:runtime&&(effective||scope==='work')?encode(runtime,effective||''):''}};
- const summary=(scope:'conversation'|'work')=>{const required=scope==='conversation'?[0,1]:[2],selectionLoaded=required.every(i=>selectionFields.includes(i)),selectionFailed=required.some(i=>selectionErrors.includes(i));const v=modelValue(scope),found=models.find(m=>m.model===v.model),selected=selectionOverride(scope),runtime=selected?.runtime??(scope==='conversation'?botID:workerID),saved=selected?.selection??(scope==='conversation'?bot:worker);return <button className="runtime-model-summary" aria-busy={!selectionLoaded} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}><span><strong>{(!selectionLoaded&&!selected?t(selectionFailed?'settings.runtimeStatusFailed':'common.loading'):runtime==='conversation'?t('runtime.followConversationModel'):found?.name||saved.model||t(runtime?'runtime.default':'runtime.selectModel'))}</strong>{runtime==='codex'&&<small className="settings-source-badge">Codex</small>}{runtime&&runtime!=='conversation'&&views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'&&<small>{t('runtime.notConnected')}</small>}{selectionFailed&&(selectionLoaded||!!selected)&&<small role="alert">{t('settings.runtimeStatusFailed')}</small>}{selectionLoaded&&!runtime&&<small>{t('settings.connectionPrepareFirst')}</small>}{selected&&selected.state!=='applied'&&<small role="status">{t(selected.state==='saving'?'settings.modelSelectionSaving':selected.state==='recovering'?'settings.modelSelectionRecovering':'settings.modelSelectionPending')}</small>}</span><CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/></button>};
+ const modelValue=(scope:'conversation'|'work')=>{
+  if(scope==='work')return workerPickerValue(workerID,worker);
+  const model=bot.model||views[botID as ID]?.state.selectedModel;
+  return {...bot,model:botID&&model?encode(botID,model):''};
+ };
+ const summary=(scope:'conversation'|'work')=>{
+  const required=scope==='conversation'?[0,1]:[2];
+  const loaded=required.every(i=>selectionFields.includes(i)),failed=required.some(i=>selectionErrors.includes(i));
+  const runtime=scope==='conversation'?botID:workerID;
+  const value=modelValue(scope), found=models.find(m=>m.model===value.model);
+  const explicitModel=scope==='conversation'?value.model:worker.model;
+  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
+  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}>
+   <span><strong>{runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading')}</strong>
+   {runtime&&runtime!=='conversation'&&<small>{name(runtime)}{views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?' · '+t('runtime.modelUnavailable'):views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'?' · '+t('runtime.notConnected'):''}</small>}</span>
+   <CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/>
+  </button>;
+ };
+ const saveModel=async(scope:'conversation'|'work',value:WorkExecutionSettings)=>{
+  const [runtime,model]=decode(value.model), selection={...value,model};
+  await backend('SaveSelectedModel',scope,runtime,selection);
+  // Discard reads started before the confirmed choice.
+  generation.current++;
+  refreshing.current=null;
+  setLoading(false);
+  setRefreshingIDs([]);
+  const fields=scope==='conversation'?[0,1]:[2];
+  setSelectionFields(prior=>[...new Set([...prior,...fields])]);
+  setSelectionErrors(prior=>prior.filter(i=>!fields.includes(i)));
+  if(scope==='conversation'){setBotID(runtime);setBot(selection);}
+  else{setWorkerID(runtime);setWorker(selection);}
+ };
  const stateKind=(runtime:ID):'ready'|'pending'|'error'=>failures[runtime]?'error':views[runtime]?.state.state==='ready'?'ready':'pending';
  const stateText=(runtime:ID)=>failures[runtime]?t('settings.runtimeStatusFailed'):views[runtime]?`${t(setupStatusKey(views[runtime]!.state))}${refreshingIDs.includes(runtime)?' · '+t('settings.runtimeLastChecked'):''}`:t('runtime.detecting');
  const topError=<>{error&&<Recovery message={error}/>}{notice&&<p className="settings-note" role="status">{notice}</p>}</>;
@@ -150,6 +170,12 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    {operationError&&<div className="setup-end"><button onClick={()=>{setOperation('');setOperationError('')}}>{t('common.close')}</button><button className="primary" onClick={()=>void apply(operation)}>{t('settings.runtimeTryAgain')}</button></div>}
   </SettingsDialog>}
   {removing&&<SettingsDialog title={t('runtime.removeModelPrompt',{name:removing.name})} busy={busy} onClose={()=>setRemoving(null)}><p className="settings-note">{t('runtime.removeModelNote')}</p>{removeError&&<Recovery message={removeError}/>}<div className="setup-end"><button disabled={busy} onClick={()=>setRemoving(null)}>{t('common.cancel')}</button><button disabled={busy||!!removeError} onClick={()=>void run(async()=>{try{const result=await backend<import('../../backend/contract').RuntimeMutationResult>('ChangeProfileConfiguration',id,{action:removing.action,id:removing.id,expectedRevision:config?.revision});if(result.outcome!=='committed')throw new ConfigurationError(result);setRemoving(null);await refresh()}catch(e){setRemoveError(textError(e))}})}>{t('runtime.remove')}</button></div></SettingsDialog>}
-  {editing&&<ModelPicker unavailableLabel={modelValue(editing).model?(decode(modelValue(editing).model)[1]||t('runtime.default')):t('runtime.default')} catalogPending={!modelValue(editing).model||views[decode(modelValue(editing).model)[0]]?.state.state!=='ready'||Boolean(failures[decode(modelValue(editing).model)[0]])} showSources sourceLabels={Object.fromEntries(pickerModels.filter(m=>decode(m.model)[0]==='codex').map(m=>[m.model,'Codex']))} anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')} value={modelValue(editing)} models={pickerModels} onReload={refresh} onClose={()=>setEditing(null)} onSave={async value=>{const [runtime,model]=decode(value.model);generation.current++;refreshing.current=null;setLoading(false);setRefreshingIDs([]);modelDelivery.save(editing,runtime,{...value,model});setSelections(old=>[...old.filter(v=>v.scope!==editing),{scope:editing,runtime,selection:{...value,model},revision:0,state:'saving'}])}}/>}
+  {editing&&<ModelPicker
+   anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
+   value={modelValue(editing)} models={pickerModels}
+   sourceLabels={Object.fromEntries(models.map(m=>[m.model,name(decode(m.model)[0])]))}
+   unavailableLabel={modelValue(editing).model?decode(modelValue(editing).model)[1]:undefined}
+   onClose={()=>setEditing(null)} onSave={value=>saveModel(editing,value)}
+  /> }
  </section>
 }

@@ -297,6 +297,25 @@ func (s *Session) ImportHostReportIDs(ids []string) error {
 	}
 	return nil
 }
+
+// HasResidentBinding distinguishes a saved resident conversation from a
+// Worker-only ledger in the same provider namespace.
+func HasResidentBinding(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist) // preserve unreadable evidence
+	}
+	var saved struct {
+		Version  int
+		ThreadID string
+		Pending  json.RawMessage
+	}
+	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 {
+		return true // the selected adapter reports damaged state
+	}
+	return saved.ThreadID != "" || len(saved.Pending) > 0 && string(saved.Pending) != "null"
+}
+
 func (s *Session) resetProjection() {
 	s.usage, s.usageTurn, s.usageTotal = api.ContextUsage{}, "", 0
 	s.usageReason = "restore_requires_live_usage"

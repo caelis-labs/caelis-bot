@@ -13,6 +13,10 @@ import (
 // The originating app must check its native invocation before every mutation.
 type WorkOwner struct{ engine *Session }
 
+// WorkerExecutionOwner reuses this Session's ledger for host-admitted work
+// from the other local resident. The facade does not create a Session or client.
+func (s *Session) WorkerExecutionOwner() api.WorkRuntime { return &WorkOwner{s} }
+
 func NewWorkOwner(opts SessionOptions) (*WorkOwner, error) {
 	if opts.BotTools != nil {
 		return nil, errors.New("remote workers cannot inherit Bot tools")
@@ -81,10 +85,19 @@ func (w *WorkOwner) ConnectedForStop() bool {
 	defer w.engine.mu.Unlock()
 	return w.engine.client != nil && w.engine.state.Connection == "ready"
 }
-func (w *WorkOwner) WorkAdmission(ctx context.Context) error { return w.engine.WorkAdmission(ctx) }
-func (w *WorkOwner) WorkStates() []api.WorkState             { return w.engine.WorkStates() }
+
+type workOwnerKey struct{}
+
+func (w *WorkOwner) ownedContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workOwnerKey{}, w.engine)
+}
+
+func (w *WorkOwner) WorkAdmission(ctx context.Context) error {
+	return w.engine.WorkAdmission(w.ownedContext(ctx))
+}
+func (w *WorkOwner) WorkStates() []api.WorkState { return w.engine.WorkStates() }
 func (w *WorkOwner) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
-	return w.engine.StartWork(ctx, in)
+	return w.engine.StartWork(w.ownedContext(ctx), in)
 }
 func (w *WorkOwner) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	return w.engine.ReadWork(ctx, id)
@@ -93,10 +106,10 @@ func (w *WorkOwner) ReadWorkConversation(ctx context.Context, id string) ([]api.
 	return w.engine.ReadWorkConversation(ctx, id)
 }
 func (w *WorkOwner) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	return w.engine.SendWork(ctx, in)
+	return w.engine.SendWork(w.ownedContext(ctx), in)
 }
 func (w *WorkOwner) StopWork(ctx context.Context, id string) (api.Task, error) {
-	return w.engine.StopWork(ctx, id)
+	return w.engine.StopWork(w.ownedContext(ctx), id)
 }
 func (w *WorkOwner) WorkTerminal(ctx context.Context, id string) (api.TerminalTarget, error) {
 	return w.engine.WorkTerminal(ctx, id)

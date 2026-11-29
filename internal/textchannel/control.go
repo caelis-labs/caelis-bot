@@ -33,6 +33,7 @@ type Reference struct{ Conversation, MessageID string }
 type Inbound struct {
 	Channel, Conversation, ID, Text string
 	Reference                       *Reference // transport supplied; quoted text is never authority
+	RuntimeOwner                    string     // set by the original async question, after validating its binding
 	ControlCommand                  bool       // recognized from the original transport input
 	observed                        bool
 	expectedQuestionBinding         string // immutable desktop card generation; never inferred from prose
@@ -95,6 +96,7 @@ type Store struct {
 	onQuestionReply        func(api.Item)
 	onQuestionReplyOutcome func(string, string, string)
 	onAsyncUpdate          func(api.Item)
+	residentSnapshot       func(string) (api.Snapshot, bool)
 	answerAsync            func(context.Context, Inbound, string) (api.Receipt, error)
 }
 

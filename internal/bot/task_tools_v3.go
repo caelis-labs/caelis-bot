@@ -129,7 +129,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	bounded, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	if taskID == "" {
-		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, LocalRuntime: machine == "", Attachments: attachments})
+		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, Attachments: attachments})
 	} else {
 		task, err = provider.SendTask(bounded, api.TaskMessage{ID: taskID, RequestID: requestID, Prompt: str(q, "prompt"), Attachments: attachments})
 	}
@@ -192,7 +192,7 @@ func taskEnvironments(provider api.TaskProvider, localStatus string) []map[strin
 	if localStatus == "" {
 		localStatus = "unavailable"
 	}
-	out := []map[string]string{{"key": "local", "name": "This Bot Runtime", "status": localStatus}}
+	out := []map[string]string{{"key": "local", "name": "This machine", "status": localStatus}}
 	if machines, ok := provider.(api.TaskMachineProvider); ok {
 		for _, target := range machines.TaskMachines() {
 			if target.ID == "" || target.ID == "local" {

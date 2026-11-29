@@ -74,16 +74,12 @@ type Task struct {
 type TaskStart struct {
 	Attachments []TaskFileReference `json:"attachments,omitempty"`
 	Machine     string              `json:"machine,omitempty"`
-	// LocalRuntime pins the model-facing "local" choice to the Runtime
-	// currently hosting the Bot. Legacy native entry points keep their saved
-	// user-configured default; this is never accepted from tool JSON.
-	LocalRuntime bool        `json:"-"`
-	RequestID    string      `json:"requestId"`
-	Title        string      `json:"title"`
-	Prompt       string      `json:"prompt"`
-	Workspace    string      `json:"workspace,omitempty"`
-	Files        []InputFile `json:"-"`
-	FileDigests  []string    `json:"fileDigests,omitempty"`
+	RequestID   string              `json:"requestId"`
+	Title       string              `json:"title"`
+	Prompt      string              `json:"prompt"`
+	Workspace   string              `json:"workspace,omitempty"`
+	Files       []InputFile         `json:"-"`
+	FileDigests []string            `json:"fileDigests,omitempty"`
 }
 type TaskMessage struct {
 	Attachments []TaskFileReference `json:"attachments,omitempty"`

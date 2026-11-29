@@ -97,7 +97,7 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 	if _, poll := r.reportWork(reports); poll {
 		offer(retry)
 	}
-	if introduction == "pending" {
+	if introduction == "pending" && (r.initializationActive == nil || r.initializationActive()) {
 		offer(retry)
 	}
 	if r.review != nil && r.review.err == nil && r.review.state.Pending != nil {

@@ -346,7 +346,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		}
 		return v, nil
 	}
-	if err := s.taskAdmission(); err != nil {
+	if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
 		return api.Task{}, err
 	}
@@ -365,7 +365,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return api.Task{}, err
 	}
 	s.mu.Lock()
-	if err := s.taskAdmission(); err != nil {
+	if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
 		return api.Task{}, err
 	}
@@ -492,7 +492,7 @@ func (s *Session) WorkAdmission(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.taskAdmission()
+	return s.taskAdmission(ctx)
 }
 func (s *Session) taskRejected(t *taskRecord, err error) (api.Task, error) {
 	s.mu.Lock()
@@ -521,8 +521,9 @@ func definiteTaskRejection(err error) bool {
 	var request *RequestError
 	return errors.As(err, &native) || (errors.As(err, &request) && !request.OutcomeUnknown)
 }
-func (s *Session) taskAdmission() error {
-	if s.workerOnly && !s.closed && !s.closing && s.client != nil && s.client.Err() == nil && s.state.Connection == "ready" {
+func (s *Session) taskAdmission(ctx context.Context) error {
+	owner, _ := ctx.Value(workOwnerKey{}).(*Session)
+	if (s.workerOnly || owner == s) && !s.closed && !s.closing && s.client != nil && s.client.Err() == nil && s.state.Connection == "ready" {
 		return nil
 	}
 	if s.closed || s.closing || s.client == nil || s.state.Connection != "ready" || s.run == "" || s.binding.DelegationText == "" {
@@ -583,7 +584,7 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 			s.mu.Unlock()
 			return api.Task{}, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: api.ErrRecoveryPending}
 		}
-	} else if err := s.taskAdmission(); err != nil {
+	} else if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
 		return api.Task{}, &api.WorkMessageRejection{Code: "activation_required", Cause: err}
 	}
@@ -1128,7 +1129,7 @@ func (s *Session) stopWork(ctx context.Context, id string, guarded *api.WorkStop
 		}
 		return v, errors.New("停止请求已保留；原生中断或结果尚未确认")
 	}
-	if err := s.taskAdmission(); err != nil {
+	if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
 		return api.Task{}, err
 	}

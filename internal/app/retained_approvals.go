@@ -14,7 +14,7 @@ type approvalObserver interface {
 	Decide(context.Context, api.Decision) error
 }
 
-// Only independently owned Worker approvals cross the resident boundary.
+// Inactive native owners retain decisions for their original work.
 // Native IDs and choices are passed unchanged to the exact original adapter.
 func (w *localWorkers) RetainedApprovals() []api.Approval {
 	v, _ := w.RetainedApprovalState()
@@ -31,7 +31,7 @@ func (w *localWorkers) RetainedApprovalState() ([]api.Approval, uint64) {
 		}
 		if source, ok := owner.(approvalObserver); ok {
 			for _, v := range source.Snapshot().Approvals {
-				if v.Owner == "task" {
+				if v.Owner == "task" || w.residentOwners[id] {
 					out = append(out, v)
 				}
 			}
@@ -50,21 +50,21 @@ func (w *localWorkers) DecideRetainedApproval(ctx context.Context, d api.Decisio
 	w.mu.Lock()
 	var target approvalObserver
 	taskID := ""
-	sources := []approvalObserver{}
+	sources := map[approvalObserver]bool{}
 	if source, ok := w.resident.(approvalObserver); ok {
-		sources = append(sources, source)
+		sources[source] = true
 	}
 	for id, owner := range w.owners {
 		if id == w.active {
 			continue
 		}
 		if source, ok := owner.(approvalObserver); ok {
-			sources = append(sources, source)
+			sources[source] = w.residentOwners[id]
 		}
 	}
-	for _, source := range sources {
+	for source, resident := range sources {
 		for _, v := range source.Snapshot().Approvals {
-			if v.Owner == "task" && v.ID == d.ID {
+			if v.ID == d.ID && (v.Owner == "task" || resident) {
 				if target != nil {
 					w.mu.Unlock()
 					return true, errors.New("ambiguous original approval owner")
@@ -106,7 +106,7 @@ func (w *localWorkers) RetainedApprovalURL(id string) (string, bool, error) {
 			continue
 		}
 		for _, approval := range source.Snapshot().Approvals {
-			if approval.ID != id || approval.Owner != "task" {
+			if approval.ID != id || approval.Owner != "task" && !w.residentOwners[runtime] {
 				continue
 			}
 			if target != nil {

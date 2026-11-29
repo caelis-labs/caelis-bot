@@ -125,6 +125,12 @@ func (s *Store) AsyncButtonQuestions(itemID string) []AsyncButtonQuestion {
 	return s.asyncButtonQuestionsLocked(itemID, fingerprint)
 }
 
+func (s *Store) SetResidentSnapshot(read func(string) (api.Snapshot, bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.residentSnapshot = read
+}
+
 func (s *Store) SetAsyncAnswerer(answer func(context.Context, Inbound, string) (api.Receipt, error)) {
 	s.mu.Lock()
 	s.answerAsync = answer
@@ -454,6 +460,11 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	active := s.state.AsyncActive[q.ItemID]
 	answer := s.answerAsync
 	answerWork := s.answerAsyncWork
+	if q.WorkID == "" && s.residentSnapshot != nil {
+		if original, ok := s.residentSnapshot(q.Owner); ok {
+			snapshot = original
+		}
+	}
 	if active != q.Fingerprint || q.WorkID == "" && (snapshot.RuntimeOwner != q.Owner || snapshot.Connection != "ready" && snapshot.Connection != "connected") {
 		s.mu.Unlock()
 		return s.reply(key, "问题已失效或 Runtime 尚未就绪，请查看最新消息。")
@@ -532,6 +543,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	if q.WorkID != "" {
 		receipt, err = answerWork(ctx, in, q.WorkID, q.Owner, q.ItemID, modelInput)
 	} else {
+		in.RuntimeOwner = q.Owner
 		receipt, err = answer(ctx, in, modelInput)
 	}
 

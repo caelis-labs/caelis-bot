@@ -64,7 +64,7 @@ func (a *Application) repairFeaturesLocked() error {
 		return err
 	}
 	if a.tasks == nil {
-		manager, err := tasks.Open(filepath.Join(a.root, "tasks.json"), filepath.Join(a.root, "Tasks"), a.currentEngine().(api.Provider).ProviderInfo().ID, a.machines, a.companion, a.currentEngine().Snapshot)
+		manager, err := tasks.Open(filepath.Join(a.root, "tasks.json"), filepath.Join(a.root, "Tasks"), a.currentEngine().(api.Provider).ProviderInfo().ID, a.machines, a, func() api.Snapshot { return a.currentEngine().Snapshot() })
 		if err != nil {
 			return err
 		}
@@ -82,7 +82,7 @@ func (a *Application) repairFeaturesLocked() error {
 			}
 		}
 		a.configureInteractionLifecycle(manager)
-		if err := a.companion.ConfigureTasks(manager, manager); err != nil {
+		if err := a.companion.ConfigureTasks(manager, residentReports{a, a.currentEngine(), manager}); err != nil {
 			return err
 		}
 		a.tasks = manager

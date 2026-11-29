@@ -92,8 +92,8 @@ func TestFirstRuntimeActivationKeepsAppAndService(t *testing.T) {
 	if draft := a.Backend.Draft(); draft.Text != "unsent greeting" {
 		t.Fatalf("unsent text lost: %+v", draft)
 	}
-	if (*engines)[0].closed != 1 {
-		t.Fatal("old idle client not detached")
+	if (*engines)[0].closed != 0 {
+		t.Fatal("bootstrap owner was closed during route change")
 	}
 	if _, err := os.Stat(filepath.Join(root, "runtime.json")); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestFailedRuntimeActivationRestoresOriginalClient(t *testing.T) {
 	if a.Backend != service || a.Backend.ProviderInfo().ID != "codex" {
 		t.Fatal("old resident not restored")
 	}
-	if (*engines)[0].closed != 0 || (*engines)[1].closed != 1 {
+	if (*engines)[0].closed != 0 || (*engines)[1].closed != 0 {
 		t.Fatal("wrong owner detached")
 	}
 	b, err := os.ReadFile(filepath.Join(root, "runtime.json"))
@@ -196,8 +196,8 @@ func TestRuntimeActivationKeepsExistingTaskRoute(t *testing.T) {
 	if a.Backend != service || a.Backend.ProviderInfo().ID != "caelis" || a.localWork.routes["already-dispatched"] != "codex" || a.localWork.DefaultRuntime() != "codex" {
 		t.Fatal("switch changed app, original task route, or existing worker default")
 	}
-	if (*engines)[0].closed != 1 {
-		t.Fatal("old resident client was not detached")
+	if (*engines)[0].closed != 0 {
+		t.Fatal("old resident client was closed")
 	}
 	if saved, err := backend.LoadRuntimeSettings(filepath.Join(root, "runtime.json"), "codex"); err != nil || saved.Runtime != "caelis" {
 		t.Fatal("target not committed", saved, err)

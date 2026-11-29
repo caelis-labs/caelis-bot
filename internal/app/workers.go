@@ -35,18 +35,20 @@ type localWorkers struct {
 	loadErr             error
 	mu                  sync.Mutex
 	active              string
+	initialProvider     string
 	switching           string
 	resident            api.WorkRuntime
 	owners              map[string]retainedWorker
-	retiring            map[string]bool
+	residentOwners      map[string]bool
 	routes              map[string]string
 	followRoutes        map[string]bool // frozen when a new request is bound
+	workModels          map[string]api.WorkExecutionSettings
 	open                func(string) (retainedWorker, error)
 }
 
 func (a *Application) configureWorkers() error {
 	active := a.currentEngine().(api.Provider).ProviderInfo().ID
-	a.localWork = &localWorkers{active: active, resident: a.currentEngine().(api.WorkRuntime), routes: map[string]string{}, owners: map[string]retainedWorker{}}
+	a.localWork = &localWorkers{active: active, initialProvider: active, resident: a.currentEngine().(api.WorkRuntime), routes: map[string]string{}, owners: map[string]retainedWorker{}}
 	a.localWork.root = a.root
 	a.localWork.path = filepath.Join(a.root, "worker-runtime.json")
 	a.localWork.defaultRuntime = "conversation"
@@ -100,29 +102,48 @@ func (a *Application) configureWorkers() error {
 }
 
 func (w *localWorkers) OwnsWork(id string) bool {
-	return id == w.active || id == "codex" || id == "caelis"
+	return id == "codex" || id == "caelis" || id == w.initialProvider
 }
 
-// SwitchResident keeps task routes and the user's independent Worker default.
-// Historical work for the outgoing provider is reopened through its original
-// retained adapter on demand; no task is moved to the incoming provider.
-func (w *localWorkers) SwitchResident(id string, engine api.Engine) retainedWorker {
+func connectWorkerOwner(ctx context.Context, owner retainedWorker) error {
+	if source, ok := owner.(interface{ Snapshot() api.Snapshot }); ok && source.Snapshot().Connection == "ready" {
+		return nil
+	}
+	if source, ok := owner.(api.RecoverySource); ok && source.RecoveryState().Automatic {
+		return api.ErrRecoveryPending
+	}
+	return owner.Connect(ctx)
+}
+
+// SwitchResident changes ingress while preserving the outgoing owner and routes.
+func (w *localWorkers) SwitchResident(id string, engine api.Engine) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	retained := w.owners[id]
+	if id != w.active {
+		if owner, ok := w.resident.(retainedWorker); ok {
+			w.retainResidentLocked(w.active, owner)
+		}
+	}
 	delete(w.owners, id)
-	delete(w.retiring, id)
+	delete(w.residentOwners, id)
 	w.active = id
 	w.resident = engine.(api.WorkRuntime)
-	return retained
 }
 
 func (w *localWorkers) RetainResident(id string, engine api.Engine) {
 	if owner, ok := engine.(retainedWorker); ok {
 		w.mu.Lock()
-		w.owners[id] = owner
+		w.retainResidentLocked(id, owner)
 		w.mu.Unlock()
 	}
+}
+
+func (w *localWorkers) retainResidentLocked(id string, owner retainedWorker) {
+	if w.residentOwners == nil {
+		w.residentOwners = make(map[string]bool)
+	}
+	w.owners[id] = owner
+	w.residentOwners[id] = true
 }
 
 // DetachTarget serializes ledger handoffs without holding the UI routing lock
@@ -139,7 +160,6 @@ func (w *localWorkers) DetachTarget(ctx context.Context, id string) error {
 	}
 	owner := w.owners[id]
 	if owner == nil {
-		delete(w.retiring, id)
 		w.mu.Unlock()
 		return nil
 	}
@@ -151,19 +171,9 @@ func (w *localWorkers) DetachTarget(ctx context.Context, id string) error {
 	defer w.mu.Unlock()
 	if w.owners[id] == owner {
 		delete(w.owners, id)
-		delete(w.retiring, id)
+		delete(w.residentOwners, id)
 	}
 	return nil
-}
-
-func (w *localWorkers) RetireResident(ctx context.Context, id string) error {
-	w.mu.Lock()
-	if w.retiring == nil {
-		w.retiring = map[string]bool{}
-	}
-	w.retiring[id] = true
-	w.mu.Unlock()
-	return w.DetachTarget(ctx, id)
 }
 
 func (w *localWorkers) BeginResidentSwitch(ctx context.Context, id string) error {
@@ -207,7 +217,7 @@ func (w *localWorkers) SelectFirstRuntime(id string) error {
 	}{1, id}); err != nil {
 		return err
 	}
-	w.defaultRuntime = id
+	w.defaultRuntime, w.loadErr = id, nil
 	return nil
 }
 
@@ -220,31 +230,33 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	w.settingsMu.Lock()
 	defer w.settingsMu.Unlock()
 	w.mu.Lock()
-	newDefault := runtime == "" && w.routes[id] == ""
+	w.reloadSettingsLocked()
+	newDefault := runtime == "" && w.routes[id] == "" && w.defaultRuntime != "conversation"
 	w.mu.Unlock()
+	var workModel api.WorkExecutionSettings
 	if newDefault {
-		if err := w.prepareDefaultModel(ctx); err != nil {
+		var err error
+		workModel, err = w.validateDefaultModel(ctx)
+		if err != nil {
 			return "", err
 		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.reloadSettingsLocked()
-	if runtime == "" && w.loadErr != nil {
-		return "", w.loadErr
-	}
 	if old := w.routes[id]; old != "" {
 		if runtime != "" && old != runtime {
 			return "", errors.New("task_target_conflict")
 		}
 		return old, nil
 	}
+	if runtime == "" && w.loadErr != nil {
+		return "", w.loadErr
+	}
 	follow := runtime == "" && w.defaultRuntime == "conversation"
 	if runtime == "" {
 		runtime = w.defaultRuntime
-		if in.LocalRuntime || runtime == "conversation" {
-			// The model-facing local target is the Runtime hosting this Bot.
-			runtime = w.active
+		if runtime == "conversation" {
+			runtime, _ = w.admissionOwnerLocked(ctx)
 		}
 	}
 	if !w.OwnsWork(runtime) {
@@ -263,13 +275,42 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 		w.followRoutes = map[string]bool{}
 	}
 	w.followRoutes[id] = follow
+	if workModel.Model != "" {
+		if w.workModels == nil {
+			w.workModels = make(map[string]api.WorkExecutionSettings)
+		}
+		w.workModels[id] = workModel
+	}
 	return runtime, nil
 }
+func (w *localWorkers) admissionOwnerLocked(ctx context.Context) (string, api.WorkRuntime) {
+	call, ok := api.ToolInvocationFromContext(ctx)
+	if ok && call.Provider != w.active && w.residentOwners[call.Provider] {
+		return call.Provider, w.owners[call.Provider]
+	}
+	return w.active, w.resident
+}
+
 func (w *localWorkers) WorkAdmission(ctx context.Context) error {
 	w.mu.Lock()
-	owner := w.resident
+	_, owner := w.admissionOwnerLocked(ctx)
 	w.mu.Unlock()
 	return owner.WorkAdmission(ctx)
+}
+
+// The source admits the request. A different local target uses the same
+// Worker-only entry point as an inactive provider, on its existing adapter.
+func (w *localWorkers) executionOwner(ctx context.Context, id string, owner api.WorkRuntime) api.WorkRuntime {
+	w.mu.Lock()
+	source, _ := w.admissionOwnerLocked(ctx)
+	crossRuntime := w.routes[id] != source
+	w.mu.Unlock()
+	if crossRuntime {
+		if port, ok := owner.(interface{ WorkerExecutionOwner() api.WorkRuntime }); ok {
+			return port.WorkerExecutionOwner()
+		}
+	}
+	return owner
 }
 func (w *localWorkers) WorkStates() []api.WorkState {
 	w.mu.Lock()
@@ -281,7 +322,9 @@ func (w *localWorkers) WorkStates() []api.WorkState {
 			if old := w.routes[state.Task.ID]; old != "" && old != runtime {
 				continue
 			}
-			w.routes[state.Task.ID] = runtime
+			if w.routes[state.Task.ID] == "" {
+				w.routes[state.Task.ID] = runtime
+			}
 			out = append(out, state)
 		}
 	}
@@ -328,7 +371,7 @@ func (w *localWorkers) target(ctx context.Context, id string) (api.WorkRuntime, 
 		return nil, err
 	}
 	if retained {
-		if err := owner.(retainedWorker).Connect(ctx); err != nil {
+		if err := connectWorkerOwner(ctx, owner.(retainedWorker)); err != nil {
 			return nil, err
 		}
 	}
@@ -346,8 +389,11 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 		return api.Task{}, err
 	}
 	w.mu.Lock()
-	follow := w.followRoutes[in.ID]
+	follow, model := w.followRoutes[in.ID], w.workModels[in.ID]
 	w.mu.Unlock()
+	if model.Model != "" {
+		in.ExecutionOverride = &model
+	}
 	if follow {
 		source, ok := owner.(interface {
 			ConversationExecution(context.Context) (api.WorkExecutionSettings, error)
@@ -364,7 +410,7 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 		}
 		in.ExecutionOverride = &execution
 	}
-	return owner.StartWork(ctx, in)
+	return w.executionOwner(ctx, in.ID, owner).StartWork(ctx, in)
 }
 func (w *localWorkers) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	owner, err := w.target(ctx, id)
@@ -397,7 +443,7 @@ func (w *localWorkers) SendWork(ctx context.Context, in api.TaskMessage) (api.Ta
 	if err != nil {
 		return api.Task{}, &api.WorkMessageRejection{Cause: err}
 	}
-	return owner.SendWork(ctx, in)
+	return w.executionOwner(ctx, in.ID, owner).SendWork(ctx, in)
 }
 func (w *localWorkers) StopWork(ctx context.Context, id string) (api.Task, error) {
 	w.mu.Lock()
@@ -415,6 +461,9 @@ func (w *localWorkers) StopWork(ctx context.Context, id string) (api.Task, error
 	owner, err := w.target(ctx, id)
 	if err != nil {
 		return api.Task{}, err
+	}
+	if port, ok := owner.(interface{ WorkerExecutionOwner() api.WorkRuntime }); ok {
+		owner = port.WorkerExecutionOwner()
 	}
 	return owner.StopWork(ctx, id)
 }
@@ -445,19 +494,10 @@ func (w *localWorkers) Observe(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		w.mu.Lock()
-		retiring := []string{}
-		for id := range w.retiring {
-			retiring = append(retiring, id)
-		}
-		w.mu.Unlock()
-		for _, id := range retiring {
-			_ = w.DetachTarget(ctx, id)
-		}
-		w.mu.Lock()
 		w.reloadSettingsLocked()
 		owners := []retainedWorker{}
 		for id, owner := range w.owners {
-			if w.retiring[id] {
+			if w.residentOwners[id] {
 				continue
 			}
 			owners = append(owners, owner)

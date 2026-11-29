@@ -42,13 +42,12 @@ type Service struct {
 	machines                    api.MachineController
 	admission                   sync.RWMutex
 	recoveryMu                  sync.Mutex
-	recoveryFlight              *recoveryFlight
+	recoveryFlight              *recoveryFlight // current route; superseded flights finish on their original owner
 	recoveryGeneration          uint64
 	restarting                  bool
 	setupRequired               bool
 	setup                       api.SetupController
 	providers                   []api.ProviderInfo
-	probeRuntime                func(context.Context, api.RuntimeSettings) error
 	manageRuntime               func(context.Context, string, api.RuntimeSettings) (api.RuntimeStatus, error)
 	switchGuard                 func() error
 	executionFile               string
@@ -77,6 +76,7 @@ type Service struct {
 	initializer                 api.BotInitializer
 	engine                      api.Engine
 	engineMu                    sync.RWMutex
+	residentEngines             func() []api.Engine
 	botPlugins                  func(context.Context) (plugins.Snapshot, error)
 	submitUser                  func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 	files                       func([]string) ([]api.InputFile, error)
@@ -552,6 +552,10 @@ func (s *Service) ConfigureLegacyRemoteCommand(classify func(api.Item) bool) {
 	s.legacyRemoteCommand = classify
 }
 
+func (s *Service) SetResidentEngines(engines func() []api.Engine) {
+	s.residentEngines = engines
+}
+
 func (s *Service) ObserveChat(v api.Snapshot) {
 	if s.chat != nil {
 		items := make([]api.Item, 0, len(v.Items))
@@ -649,7 +653,12 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	if err := lockwait.RLock(ctx, &s.admission); err != nil {
 		return err
 	}
-	defer s.admission.RUnlock()
+	engine, epoch := s.engineObservation()
+	blocked := s.restarting || s.setupRequired
+	s.admission.RUnlock()
+	if blocked {
+		return errors.New("请先完成运行时设置")
+	}
 	if err := lockwait.Lock(ctx, &s.configurationMu); err != nil {
 		return err
 	}
@@ -664,10 +673,11 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	if configErr != nil {
 		return configErr
 	}
-	if s.restarting || s.setupRequired {
-		return errors.New("请先完成运行时设置")
-	}
 	s.recoveryMu.Lock()
+	if !s.observationCurrent(epoch) {
+		s.recoveryMu.Unlock()
+		return errors.New("recovery_target_changed")
+	}
 	state := s.recoveryStateLocked()
 	if fence != "" && (!state.Manual || state.Fence != fence) {
 		s.recoveryMu.Unlock()
@@ -692,7 +702,6 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	s.recoveryFlight = flight
 	s.recoveryGeneration++
 	s.recoveryMu.Unlock()
-	engine := s.currentEngine()
 	var err error
 	if fence != "" {
 		if recovery, ok := engine.(interface {
@@ -719,7 +728,9 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 		}
 	}
 	flight.err = err
-	s.recoveryFlight = nil
+	if s.recoveryFlight == flight {
+		s.recoveryFlight = nil
+	}
 	close(flight.done)
 	s.recoveryMu.Unlock()
 	return err
@@ -983,28 +994,11 @@ func (s *Service) CancelLogin(ctx context.Context) error {
 	return errors.New("当前后端没有登录流程")
 }
 func (s *Service) RevealArtifact(id string) error {
-	if workerfiles.IsInputReference(id) {
-		value, err := ResolveRemoteArtifactCopy(s, id)
-		if err != nil {
-			return errors.New("文件已不可用")
-		}
-		return s.reveal(value.Path)
-	}
-	if path, ok, err := s.taskArtifact(id); ok {
-		if err != nil {
-			return err
-		}
-		return s.reveal(path)
-	}
-	resolver, ok := s.currentEngine().(api.ArtifactResolver)
-	if !ok {
-		return errors.New("当前后端不支持打开产物")
-	}
-	p, err := resolver.Artifact(id)
+	value, err := ResolveRemoteArtifactCopy(s, id)
 	if err != nil {
-		return errors.New("文件已不可用")
+		return err
 	}
-	return s.reveal(p)
+	return s.reveal(value.Path)
 }
 
 // ApprovalURL reads the original native request through its retained Worker

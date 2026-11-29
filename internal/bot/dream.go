@@ -42,6 +42,9 @@ func (r *Runtime) ConfigureDream(vault *notebook.Vault, _ string) error {
 		return errors.New("Dream receipt recovery waits for current work")
 	}
 	defer r.step.Unlock()
+	if r.dream != nil {
+		return nil
+	}
 	if vault == nil {
 		return errors.New("Dream receipt recovery needs the Notebook")
 	}

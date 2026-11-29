@@ -142,13 +142,6 @@ func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out 
 	defer func() {
 		if err == nil {
 			s.rememberPreparation(ctx, out)
-			// Reuse the successful inspection; settings must not launch another
-			// probe just to reconcile the default worker model.
-			if out.State == "ready" && s.app.localWork != nil {
-				if models, ok := setupModelOptions(out.Models); ok {
-					s.reconcileWorkerModels(v.Runtime, models)
-				}
-			}
 		}
 	}()
 	out = api.SetupState{Settings: v, State: "missing", Models: []api.SetupChoice{}}
@@ -408,7 +401,7 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.app.guardRuntimeActivation(v.Runtime); e != nil {
+	if e := s.app.initialization.GuardRuntimeChange(); e != nil && !s.app.HasRuntimeChoice() {
 		return &api.SetupBlockedError{Code: "runtime_recovery_required", Message: "原连接还有工作需要核对，尚未切换连接。你的输入已保留"}
 	}
 	out, e := s.preparedState(ctx, v)
@@ -454,10 +447,11 @@ func (s *runtimeSetup) Dismiss() error {
 }
 
 func (a *Application) HasRuntimeChoice() bool {
-	for _, name := range []string{"runtime.json", "conversation.json"} {
-		if _, e := os.Stat(filepath.Join(a.root, name)); !os.IsNotExist(e) {
-			return true
-		}
+	if _, err := os.Stat(filepath.Join(a.root, "runtime.json")); !os.IsNotExist(err) {
+		return true
+	}
+	if codex.HasResidentBinding(filepath.Join(a.root, "conversation.json")) {
+		return true
 	}
 	// Only pre-Notebook identities imply the historical Codex default. Creating
 	// personal data offline must not silently choose a Runtime on next launch.

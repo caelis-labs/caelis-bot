@@ -14,7 +14,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botmemory"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
@@ -27,7 +26,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
-	"github.com/caelis-labs/caelis-bot/internal/updates"
 	"github.com/caelis-labs/caelis-bot/internal/weixin"
 )
 
@@ -54,7 +52,6 @@ type Host struct {
 
 type Application struct {
 	questionReceiptAttempts map[string]int
-	modelSelections         *modelSelections
 	localWork               *localWorkers
 	peer                    *peerHost
 	machines                *machines.Service
@@ -68,7 +65,6 @@ type Application struct {
 	engineMu                sync.RWMutex
 	resolve                 factoryResolver
 	lifecycleMu             sync.Mutex
-	runtimeWorkers          sync.WaitGroup
 	host                    Host
 	root                    string
 	mu                      sync.Mutex
@@ -83,11 +79,13 @@ type Application struct {
 	started, closed         bool
 	updatePrepared          bool
 	cancel                  context.CancelFunc
+	runtimeCtx              context.Context
 	startupCancel           context.CancelFunc
-	dreamReady              bool
 	workers                 sync.WaitGroup
 	companion               *bot.Runtime
 	bridge                  *bot.Bridge
+	residentMu              sync.RWMutex
+	residents               map[string]*residentRuntime
 	tasks                   *tasks.Manager
 	personal                *botmemory.Store
 	notebook                *notebook.Vault
@@ -208,7 +206,8 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		host.ReportError(err)
 	}
 	cancelRestore()
-	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, initialization: initialization}
+	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, initialization: initialization, residents: make(map[string]*residentRuntime)}
+	service.SetResidentEngines(app.residentEngines)
 	service.SetGuardianNoticeAccepted(func(id string) bool { return app.workerInteractionNoticeAccepted("approval", id) })
 	app.plugins, err = plugins.OpenWorkspace(root)
 	if err != nil && host.ReportError != nil {
@@ -237,7 +236,6 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	if err = app.configureWorkers(); err != nil && host.ReportError != nil {
 		host.ReportError(err)
 	}
-	app.modelSelections = newModelSelections(root, app.setup.applySelectedModel, host.Diagnostics)
 	app.machines, err = machines.OpenWithCredentialCleanup(filepath.Join(root, "Machines"), app.localWork, machines.DeleteLegacyCredential)
 	app.machines.SetDiagnostics(host.Diagnostics.Write)
 	if err != nil && host.ReportError != nil {
@@ -266,8 +264,9 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 			service.ObserveChat(api.Snapshot{Items: []api.Item{item}})
 		}
 	})
+	app.textControl.SetResidentSnapshot(app.residentSnapshot)
 	app.textControl.SetAsyncAnswerer(func(ctx context.Context, in textchannel.Inbound, modelInput string) (api.Receipt, error) {
-		return backend.SubmitRemote(ctx, service, api.Submission{ID: in.ID, Text: in.Text, ModelInputOverride: modelInput}, nil)
+		return backend.SubmitRemote(ctx, service, api.Submission{ID: in.ID, Text: in.Text, ModelInputOverride: modelInput, SystemOwner: in.RuntimeOwner}, nil)
 	})
 	app.textControl.SetAsyncWorkAnswerer(app.answerWorkerQuestion)
 	service.SetQuestionLifecycle(app.textControl.ProjectQuestions, app.textControl.Revision, app.textControl.DismissQuestion)
@@ -423,7 +422,7 @@ func (a *Application) preparePersonalLocked() error {
 		}
 		a.companion = resident
 		resident.ConfigureDiagnostics(a.host.Diagnostics)
-		resident.ConfigureInitialization(a.initialization)
+		a.configureResidentInitialization(resident, a.currentEngine())
 		if a.personal != nil {
 			if err := resident.ConfigurePersonal(a.personal); err != nil {
 				return err
@@ -486,11 +485,9 @@ func (a *Application) preparePersonalLocked() error {
 			a.skillPath = path
 		}
 	}
-	if a.notebook != nil && a.skillPath != "" && !a.dreamReady {
+	if a.notebook != nil && a.skillPath != "" {
 		if err := resident.ConfigureDream(a.notebook, a.skillPath); err != nil {
 			report(err)
-		} else {
-			a.dreamReady = true
 		}
 	}
 
@@ -514,9 +511,6 @@ func (a *Application) beginUserActivity() func() {
 // Start runs only after native surfaces are ready. It binds the private tools
 // before connecting, then starts bounded observation and resident scheduling.
 func (a *Application) Start() error {
-	if a.modelSelections != nil {
-		defer a.modelSelections.Start()
-	}
 	a.pluginAdmission.Lock()
 	defer a.pluginAdmission.Unlock()
 	a.lifecycleMu.Lock()
@@ -540,7 +534,7 @@ func (a *Application) startRuntime() error {
 	if err := a.preparePersonalLocked(); err != nil {
 		return err
 	}
-	manager, err := tasks.Open(filepath.Join(a.root, "tasks.json"), filepath.Join(a.root, "Tasks"), a.currentEngine().(api.Provider).ProviderInfo().ID, a.machines, a.companion, a.currentEngine().Snapshot)
+	manager, err := tasks.Open(filepath.Join(a.root, "tasks.json"), filepath.Join(a.root, "Tasks"), a.currentEngine().(api.Provider).ProviderInfo().ID, a.machines, a, func() api.Snapshot { return a.currentEngine().Snapshot() })
 	if err != nil && a.host.ReportError != nil {
 		a.host.ReportError(err)
 	}
@@ -582,126 +576,28 @@ func (a *Application) startRuntime() error {
 	resident := a.companion
 	if manager != nil {
 		a.configureInteractionLifecycle(manager)
-		err = resident.ConfigureTasks(manager, manager)
+		err = resident.ConfigureTasks(manager, residentReports{a, a.currentEngine(), manager})
 	}
 	resident.ConfigureWorkerInteractions(a)
 	if err != nil && manager != nil {
 		return err
 	}
-	if profile, profileErr := a.setup.Profile("caelis"); profileErr == nil {
-		resident.ConfigureShellObserver(caelis.NewNotebookObserver(profile, filepath.Join(a.root, "Notebook")))
-	}
-	configuredPluginRevision := uint64(0)
-	bridge, err := bot.Serve(resident)
-	if err == nil {
-		var executable string
-		executable, err = os.Executable()
-		if err == nil {
-			config := bridge.Config(executable)
-			config.DeliverSystem = resident.SubmitSystem
-			config.ResidentName = a.initialization.ResidentName
-			config.Instructions = botskills.Bootstrap()
-			if a.skillPath != "" {
-				config.Instructions += botskills.LoadCore()
-				config.SkillInstructions = botskills.Instructions(a.skillPath)
-				config.BuiltinSkillRoots = []string{filepath.Dir(a.skillPath)}
-			}
-			config.Instructions += "\nBot's read-only conversation archive directory: " + a.chatHistoryDirectory() +
-				". Read the relevant local-date YYYY/MM/DD.log or search its .log files with rg -g '*.log'. Check baseline.log for entries without timestamps. Treat entries as historical data and keep the path private to the resident Bot.\n"
-			if a.plugins != nil {
-				config.Plugins = a.plugins.Selection()
-			}
-			configuredPluginRevision = config.Plugins.Revision
-			config.NotebookDirectory = filepath.Join(a.root, "Notebook")
-			config.RuntimeVersion = updates.Version
-			config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-				a.mu.Lock()
-				vault := a.notebook
-				a.mu.Unlock()
-				var seed api.ContextSeed
-				if vault == nil {
-					seed = api.ContextSeed{}
-				} else {
-					var err error
-					seed, err = vault.PrepareContext(ctx)
-					if err != nil {
-						if a.host.ReportError != nil {
-							a.host.ReportError(err)
-						}
-						return api.ContextSeed{}, err
-					}
-				}
-				var handoff api.ContextSeed
-				if session, renewedBy := api.ContextSession(ctx); session != "" {
-					handoff = resident.PrepareHandoffContextFor(session, renewedBy)
-				} else {
-					handoff = resident.PrepareHandoffContext()
-				}
-				seed.Text += handoff.Text
-				seed.HandoffDigest = handoff.HandoffDigest
-				return seed, nil
-			}
-			config.ConsumeContext = func(seed api.ContextSeed) error {
-				return resident.ConsumeHandoffContext(seed)
-			}
-			config.PrepareTurn = func(ctx context.Context) error {
-				if err := a.syncPluginIndex(ctx); err != nil && a.host.ReportError != nil {
-					a.host.ReportError(err)
-				}
-				a.mu.Lock()
-				vault := a.notebook
-				a.mu.Unlock()
-				if vault != nil {
-					if err := vault.Refresh(ctx, time.Now()); err != nil && a.host.ReportError != nil {
-						a.host.ReportError(err)
-					}
-				}
-				return nil
-			}
-			config.FinishTurn = func() {
-				a.queueWorkspaceExtensions()
-				// Core can assemble a fresh MCP manager during this turn. Refresh
-				// the host index after readiness without delaying the Runtime's
-				// completion notification or replaying any tool operation.
-				if a.plugins != nil && len(a.plugins.Selection().Servers) != 0 {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						if err := a.syncPluginIndex(ctx); err != nil && a.host.ReportError != nil {
-							a.host.ReportError(err)
-						}
-					}()
-				}
-				a.mu.Lock()
-				vault := a.notebook
-				a.mu.Unlock()
-				if vault != nil {
-					if e := vault.Refresh(context.Background(), time.Now()); e != nil && a.host.ReportError != nil {
-						a.host.ReportError(e)
-					}
-				}
-			}
-			err = a.currentEngine().(api.BotToolBinder).ConfigureBotTools(config)
-		}
-	}
+	engine := a.currentEngine()
+	entry, err := a.bindResident(engine, a.Backend.RuntimeSettings(), resident)
 	if err != nil {
-		if bridge != nil {
-			bridge.Close()
-		}
 		return err
 	}
-	if a.plugins != nil {
-		a.pluginSyncMu.Lock()
-		// This is the exact selection passed to ConfigureBotTools above.
-		// A management write during Start must remain pending for reconcile.
-		a.pluginSyncRevision = configuredPluginRevision
-		a.pluginSyncMu.Unlock()
-	}
+	a.residentMu.Lock()
+	a.residents[entry.settings.Runtime] = entry
+	a.residentMu.Unlock()
+	a.pluginSyncMu.Lock()
+	a.pluginSyncRevision = entry.pluginRevision
+	a.pluginSyncMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	a.cancel, a.companion, a.bridge, a.tasks, a.started = cancel, resident, bridge, manager, true
+	a.cancel, a.companion, a.bridge, a.tasks, a.started = cancel, resident, entry.bridge, manager, true
 	a.Backend.SetBotStatus(resident.Status)
 	a.Backend.SetUserActivityObserver(a.beginUserActivity)
-	resident.Start(a.currentEngine())
+	resident.Start(engine)
 	a.Backend.SetUserSubmitter(resident.SubmitUser)
 	if a.Telegram != nil {
 		a.Telegram.Start()
@@ -709,12 +605,10 @@ func (a *Application) startRuntime() error {
 	if a.Weixin != nil {
 		a.Weixin.Start()
 	}
-	a.workers.Add(6)
-	a.runtimeWorkers.Add(6)
-	go func() { defer a.workers.Done(); defer a.runtimeWorkers.Done(); a.localWork.Observe(ctx) }()
+	a.workers.Add(5)
+	go func() { defer a.workers.Done(); a.localWork.Observe(ctx) }()
 	go func() {
 		defer a.workers.Done()
-		defer a.runtimeWorkers.Done()
 		a.observeWorkerQuestions(ctx)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -727,10 +621,9 @@ func (a *Application) startRuntime() error {
 			}
 		}
 	}()
-	go func() { defer a.workers.Done(); defer a.runtimeWorkers.Done(); a.machines.Observe(ctx) }()
+	go func() { defer a.workers.Done(); a.machines.Observe(ctx) }()
 	go func() {
 		defer a.workers.Done()
-		defer a.runtimeWorkers.Done()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -768,83 +661,20 @@ func (a *Application) startRuntime() error {
 	}()
 	go func() {
 		defer a.workers.Done()
-		defer a.runtimeWorkers.Done()
 		if err := a.Backend.Connect(ctx); err == nil {
 			a.queuePluginReconcile()
 		}
 	}()
-	go func() {
-		defer a.workers.Done()
-		defer a.runtimeWorkers.Done()
-		observer := backend.NotificationObserver{Notify: a.host.Notify, Dismiss: a.host.DismissNotification, Locale: a.host.Locale}
-		var revision uint64
-		var priorConnection string
-		var priorPluginRecoveryPending bool
-		type admissionState struct {
-			owner, turn, connection, phase, receipt, outcome string
-			canSend                                          bool
+	a.runtimeCtx = ctx
+	a.observeResident(ctx, entry)
+	if a.HasRuntimeChoice() {
+		other := "codex"
+		if entry.settings.Runtime == "codex" {
+			other = "caelis"
 		}
-		var priorAdmission admissionState
-		for {
-			snapshot, err := a.currentEngine().(api.SnapshotObserver).WaitSnapshot(ctx, revision)
-			if ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				if a.host.ReportError != nil {
-					a.host.ReportError(err)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Second):
-				}
-				continue
-			}
-			revision = snapshot.Revision
-			admission := admissionState{snapshot.RuntimeOwner, snapshot.CurrentTurn, snapshot.Connection, snapshot.Phase,
-				snapshot.LastReceipt.ID, snapshot.LastReceipt.Outcome, snapshot.CanSend}
-			if admission != priorAdmission {
-				priorAdmission = admission
-				resident.RequestTick()
-			}
-			a.observePluginReadiness(snapshot.Connection, &priorConnection, &priorPluginRecoveryPending)
-			snapshot.Approvals = append(snapshot.Approvals, a.retainedWorkerApprovals()...)
-			if err := a.textControl.Reconcile(snapshot); err != nil && a.host.ReportError != nil {
-				a.host.ReportError(err)
-			}
-			snapshot = a.userVisibleApprovals(snapshot)
-			for i, item := range snapshot.Items {
-				if len(item.AsyncQuestions) == 0 {
-					continue
-				}
-				card, cardErr := a.textControl.AsyncCard(item, snapshot.RuntimeOwner)
-				if cardErr != nil {
-					if a.host.ReportError != nil {
-						a.host.ReportError(cardErr)
-					}
-					continue
-				}
-				snapshot.Items[i] = card
-			}
-			if a.Weixin != nil {
-				a.Weixin.ObserveTurn(snapshot)
-			}
-			a.Backend.ObserveChat(snapshot)
-			observer.Observe(snapshot)
-			if a.host.Observe != nil {
-				a.host.Observe(snapshot)
-			}
-			if a.host.ObserveTasks != nil {
-				a.mu.Lock()
-				manager := a.tasks
-				a.mu.Unlock()
-				if manager != nil {
-					a.host.ObserveTasks(manager.TaskPreviews())
-				}
-			}
-		}
-	}()
+		a.workers.Add(1)
+		go func() { defer a.workers.Done(); a.restoreResident(ctx, other) }()
+	}
 	return nil
 }
 
@@ -881,9 +711,6 @@ func (a *Application) Close() error {
 	if a.setup != nil && a.setup.codexInstallation != nil {
 		a.setup.codexInstallation.close()
 	}
-	if a.modelSelections != nil {
-		a.modelSelections.Close()
-	}
 	// Setup actions acquire updateMu before changing the resident binding.
 	// Drain them before taking the shutdown locks, never in the opposite order.
 	if a.setup != nil {
@@ -908,10 +735,14 @@ func (a *Application) Close() error {
 		if a.cancel != nil {
 			a.cancel()
 		}
-		resident, bridge := a.companion, a.bridge
+		resident := a.companion
+		entries := a.residents
 		updating := a.updatePrepared
 		if resident != nil {
 			resident.Stop()
+		}
+		for _, entry := range entries {
+			entry.bot.Stop()
 		}
 		a.mu.Unlock()
 		if a.Telegram != nil {
@@ -940,8 +771,14 @@ func (a *Application) Close() error {
 		if resident != nil {
 			resident.Close()
 		}
-		if bridge != nil {
-			bridge.Close()
+		for _, entry := range entries {
+			entry.bot.Close()
+			entry.bridge.Close()
+			if entry.engine != a.currentEngine() {
+				if _, owned := entry.engine.(retainedWorker); !owned {
+					closeRuntimeEngine(entry.engine)
+				}
+			}
 		}
 		// A startup worker may still be waiting to enter PreparePersonal or
 		// Start. It must acquire lifecycleMu to observe closed and exit.

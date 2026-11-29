@@ -20,6 +20,8 @@ type SystemMessage struct {
 	Grants []string `json:"grants,omitempty"`
 	// RuntimeOwner fences notices produced by a specific native conversation.
 	RuntimeOwner string `json:"runtimeOwner,omitempty"`
+	// ReportRuntime is the original resident provider of a Worker report.
+	ReportRuntime string `json:"-"`
 }
 
 type SystemSource string

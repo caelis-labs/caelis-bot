@@ -13,23 +13,56 @@ import (
 // composer. Files are supplied by a native owner, never by a renderer. A second
 // client must not consume or clear the desktop's unfinished draft.
 func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []api.InputFile) (api.Receipt, error) {
-	defer s.beginUserActivity()()
+	if in.SystemOwner == "" {
+		defer s.beginUserActivity()()
+	}
 	s.admission.RLock()
 	defer s.admission.RUnlock()
 	r := api.Receipt{ID: in.ID, Outcome: "rejected"}
 	if s.restarting || s.setupRequired {
 		return r, errors.New("runtime setup required")
 	}
-	// Read the Control generation and native owner in one recovery observation.
-	// The adapter rechecks NativeIngressFence under its submission lock, closing
-	// the race between this preflight and native dispatch.
-	s.recoveryMu.Lock()
-	state, nativeFence := s.recoveryStateWithNativeLocked()
-	s.recoveryMu.Unlock()
-	if state.Automatic || state.InProgress || in.IngressFence != "" && in.IngressFence != state.Fence {
-		return api.Receipt{}, api.ErrRecoveryPending
+	submit := s.submit
+	if in.SystemOwner != "" {
+		// An answer belongs to the original question's Session. The adapter
+		// rechecks the owner fence before native dispatch.
+		found := false
+		owners := []api.Engine{s.currentEngine()}
+		if s.residentEngines != nil {
+			owners = s.residentEngines()
+		}
+		for _, engine := range owners {
+			snapshot := engine.Snapshot()
+			if snapshot.RuntimeOwner != in.SystemOwner {
+				continue
+			}
+			if found || snapshot.Connection != "ready" {
+				return api.Receipt{}, api.ErrRecoveryPending
+			}
+			if source, ok := engine.(api.RecoverySource); ok {
+				recovery := source.RecoveryState()
+				if recovery.Automatic || recovery.InProgress {
+					return api.Receipt{}, api.ErrRecoveryPending
+				}
+				in.NativeIngressFence = recovery.Fence
+			}
+			found = true
+			submit = engine.Submit
+		}
+		if !found {
+			return api.Receipt{}, api.ErrRecoveryPending
+		}
+	} else {
+		// Read the Control generation and native owner in one recovery
+		// observation; native admission rechecks its own fence.
+		s.recoveryMu.Lock()
+		state, nativeFence := s.recoveryStateWithNativeLocked()
+		s.recoveryMu.Unlock()
+		if state.Automatic || state.InProgress || in.IngressFence != "" && in.IngressFence != state.Fence {
+			return api.Receipt{}, api.ErrRecoveryPending
+		}
+		in.NativeIngressFence = nativeFence
 	}
-	in.NativeIngressFence = nativeFence
 	s.mu.Lock()
 	initializer := s.initializer
 	s.mu.Unlock()
@@ -47,7 +80,7 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		return r, nil
 	}
 	staged := s.stageOutgoing(in, files)
-	r, err := s.submit(ctx, in, files)
+	r, err := submit(ctx, in, files)
 	if errors.Is(err, api.ErrRecoveryPending) {
 		if staged {
 			s.discardOutgoing(in.ID)
@@ -83,9 +116,31 @@ func ResolveRemoteArtifactCopy(s *Service, id string) (api.TaskFileCopy, error) 
 	}
 	s.admission.RLock()
 	defer s.admission.RUnlock()
-	if resolver, ok := s.currentEngine().(api.ArtifactResolver); ok && !s.restarting && !s.setupRequired {
+	if s.restarting || s.setupRequired {
+		return api.TaskFileCopy{}, errors.New("artifact unavailable")
+	}
+	active := s.currentEngine()
+	owners := []api.Engine{active}
+	if s.residentEngines != nil {
+		owners = s.residentEngines()
+	}
+	var result api.TaskFileCopy
+	for _, engine := range owners {
+		resolver, ok := engine.(api.ArtifactResolver)
+		if !ok {
+			continue
+		}
 		path, err := resolver.Artifact(id)
-		return api.TaskFileCopy{ID: id, Name: filepath.Base(path), Path: path}, err
+		if err != nil {
+			continue
+		}
+		if result.ID != "" {
+			return api.TaskFileCopy{}, errors.New("ambiguous original artifact owner")
+		}
+		result = api.TaskFileCopy{ID: id, Name: filepath.Base(path), Path: path}
+	}
+	if result.ID != "" {
+		return result, nil
 	}
 	return api.TaskFileCopy{}, errors.New("artifact unavailable")
 }

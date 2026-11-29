@@ -12,6 +12,10 @@ import (
 // authenticated peer factory), never a caller-supplied native source assertion.
 type WorkOwner struct{ engine *Session }
 
+// WorkerExecutionOwner reuses this Session's ledger for host-admitted work
+// from the other local resident. The facade does not create a Session or client.
+func (s *Session) WorkerExecutionOwner() api.WorkRuntime { return &WorkOwner{s} }
+
 func NewWorkOwner(opts Options) (*WorkOwner, error) {
 	s := New(opts)
 	if s.loadErr != nil {
