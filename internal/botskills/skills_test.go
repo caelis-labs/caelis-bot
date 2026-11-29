@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -73,6 +74,31 @@ func TestInstallProjectsReviewedPluginCatalog(t *testing.T) {
 	want, err := plugins.ReviewedCatalog()
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("installed plugin catalog differs from the reviewed projection: %v", err)
+	}
+}
+
+func TestInstallIncludesDesktopA2uiAuthoringAssets(t *testing.T) {
+	root := t.TempDir()
+	wanted := fstest.MapFS{
+		"a2ui-check.mjs":    {Data: []byte("console.log('packaged checker')")},
+		"a2ui-preview.html": {Data: []byte("<main>packaged preview</main>")},
+	}
+	skill, err := InstallWithAuthoring(root, wanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, file := range wanted {
+		body, err := os.ReadFile(filepath.Join(filepath.Dir(skill), "assets", name))
+		if err != nil || !reflect.DeepEqual(body, file.Data) {
+			t.Fatalf("installed authoring asset %s differs: %v", name, err)
+		}
+	}
+	delete(wanted, "a2ui-preview.html")
+	if _, err := InstallWithAuthoring(root, wanted); err == nil {
+		t.Fatal("accepted an incomplete authoring bundle")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(skill), "assets", "a2ui-preview.html")); err != nil {
+		t.Fatalf("failed asset staging disturbed the installed skill: %v", err)
 	}
 }
 

@@ -103,7 +103,7 @@ func (s *Service) CurrentArtifactPreview() (ArtifactPreviewSelection, error) {
 
 func textArtifact(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".txt", ".md", ".markdown", ".json", ".jsonl", ".sql", ".log", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".toml", ".ini", ".sh", ".py", ".go", ".swift", ".js", ".ts", ".tsx", ".css", ".html":
+	case ".a2ui", ".txt", ".md", ".markdown", ".json", ".jsonl", ".sql", ".log", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".toml", ".ini", ".sh", ".py", ".go", ".swift", ".js", ".ts", ".tsx", ".css", ".html":
 		return true
 	}
 	return false
@@ -172,7 +172,11 @@ func (s *Service) PreviewArtifact(id string) (ArtifactPreview, error) {
 	if err != nil {
 		return ArtifactPreview{}, err
 	}
-	return readArtifactText(path, artifactPreviewLimit, true)
+	limit := int64(artifactPreviewLimit)
+	if strings.EqualFold(filepath.Ext(path), ".a2ui") {
+		limit = 8192
+	}
+	return readArtifactText(path, limit, true)
 }
 
 func (s *Service) OpenArtifact(id string) error {

@@ -1,3 +1,5 @@
+import {A2uiFailure, ChatA2uiBlock} from './ChatA2uiBlock';
+import type {ArtifactPreview as Preview} from './ChatA2uiAttachment';
 import {Recovery} from './SurfaceBoundary';
 import {recoverRead} from './read-recovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -7,7 +9,6 @@ import { backend, desktop } from './desktop';
 import { useI18n } from './i18n';
 
 type Selection = { id: string; name: string };
-type Preview = { text: string; truncated: boolean };
 
 export function ArtifactPreviewWindow() {
  const { t } = useI18n();
@@ -58,6 +59,7 @@ export function ArtifactPreviewWindow() {
   return()=>window.removeEventListener('artifact-preview-toolbar-action',action);
  },[t]);
  const isMarkdown=/\.(md|markdown)$/i.test(selection?.name??'');
+ const isA2ui=/\.a2ui$/i.test(selection?.name??'');
  return <main className="artifact-preview-window">
   {webChrome&&<nav className="artifact-preview-web-toolbar" aria-label={t('chat.previewArtifact')}>
    {(['open','save','path','content','reveal'] as const).map(action=><button key={action} disabled={!selection} onClick={()=>{
@@ -67,8 +69,10 @@ export function ArtifactPreviewWindow() {
   {actionError&&!error&&<Recovery message={actionError}/>}
   <section className="artifact-preview-scroll" aria-label={selection?.name??t('chat.previewArtifact')}>
    {error?<Recovery message={error} onRetry={load}/>:preview?
-    <article className={isMarkdown?'artifact-preview-markdown markdown-body':'artifact-preview-plain'}>
-     {isMarkdown?<Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+    <article className={isMarkdown||isA2ui?'artifact-preview-markdown markdown-body':'artifact-preview-plain'}>
+     {isA2ui ? preview.truncated ? <A2uiFailure attachment/> :
+      <ChatA2uiBlock key={selection?.id} source={preview.text} body={preview.text} permitted closed receiving={false}/>
+     : isMarkdown?<Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
       a:({children})=><span>{children}</span>,
       img:({alt})=><span>{alt??''}</span>,
      }}>{preview.text}</Markdown>:<pre>{preview.text}</pre>}

@@ -2,7 +2,8 @@ import {useEffect, useId, useMemo, useState, type ReactNode} from 'react';
 import {A2uiSurface, type ReactCatalogComponent} from '@a2ui/react';
 import {MessageProcessor, type SurfaceModel} from '@a2ui/web_core';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog';
-import {chatValidation, compileChatSurface} from './chat-a2ui-compile';
+import {chatValidation, inspectChatSurface} from './chat-a2ui-compile';
+import {A2uiFailure} from './ChatA2uiBlock';
 import {ChatA2uiFormOrigin} from './ChatA2uiForm';
 import {ChatA2uiActions} from './ChatA2uiActions';
 import {chatControls} from './ChatA2uiControls';
@@ -14,14 +15,11 @@ const catalog = chatCatalog.withEntries<ReactCatalogComponent>(
  [...chatCatalog.functions.values()],
 );
 
-export default function ExpressChatSurface({body, fallback, replyKey, receiving, visible}: {
- body: string; fallback: ReactNode; replyKey?: string; receiving: boolean; visible: boolean;
+export default function ExpressChatSurface({body, source, fallback, replyKey, receiving, visible, authoring}: {
+ body: string; source: string; authoring?: boolean; fallback: ReactNode; replyKey?: string; receiving: boolean; visible: boolean;
 }) {
- const message = useMemo(() => {
-  try { return compileChatSurface(body); }
-  catch { return undefined; }
- }, [body]);
- if (!message) return visible ? fallback : null;
+ const {message, diagnostic} = useMemo(() => inspectChatSurface(body), [body]);
+ if (!message) return visible ? <A2uiFailure source={source} diagnostic={diagnostic} authoring={authoring}/> : null;
  const components = message.createSurface.components ?? [];
  const submitForm = components.some(component => component.component === 'Form');
  const hasActions = components.some(component => component.component === 'Button');
@@ -31,7 +29,7 @@ export default function ExpressChatSurface({body, fallback, replyKey, receiving,
 }
 
 function ResolvedSurface({message, fallback, replyKey, receiving, visible, localForm}: {
- message: NonNullable<ReturnType<typeof compileChatSurface>>; fallback: ReactNode; replyKey?: string;
+ message: NonNullable<ReturnType<typeof inspectChatSurface>['message']>; fallback: ReactNode; replyKey?: string;
  receiving: boolean; visible: boolean; localForm: boolean;
 }) {
  const {t} = useI18n();

@@ -20,6 +20,10 @@ var files embed.FS
 // Install replaces the host-managed core skill directory. Other entries
 // under app-skills, Notebook, plugin packages, and custom skills are untouched.
 func Install(root string) (string, error) {
+	return InstallWithAuthoring(root, nil)
+}
+
+func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	appRoot := filepath.Join(root, "app-skills")
 	if err := os.MkdirAll(appRoot, 0700); err != nil {
 		return "", err
@@ -48,6 +52,17 @@ func Install(root string) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	if authoring != nil {
+		for _, name := range []string{"a2ui-check.mjs", "a2ui-preview.html"} {
+			body, err := fs.ReadFile(authoring, name)
+			if err != nil {
+				return "", err
+			}
+			if err := installFile(filepath.Join(stage, "bot-core", "assets", name), body); err != nil {
+				return "", err
+			}
+		}
 	}
 	catalog, err := plugins.ReviewedCatalog()
 	if err != nil {

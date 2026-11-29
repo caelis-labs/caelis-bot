@@ -38,8 +38,9 @@ func projectPublishedArtifact(v *view, turn string, raw json.RawMessage) {
 	if slices.ContainsFunc(v.Items, func(item api.Item) bool { return item.ID == id }) {
 		return
 	}
+	name := artifactName(resource.Name)
 	v.Items = append(v.Items, api.Item{ID: id, TurnKey: turn, Kind: "tool", Text: "文件已生成", Status: "completed",
-		Artifacts: []api.Artifact{{ID: id, Name: artifactName(resource.Name)}}})
+		Artifacts: []api.Artifact{{ID: id, Name: name, A2UI: strings.EqualFold(filepath.Ext(name), ".a2ui")}}})
 }
 
 func artifactName(name string) string {

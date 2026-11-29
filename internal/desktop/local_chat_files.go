@@ -81,12 +81,15 @@ func projectLocalChatFiles(item *api.Item, files map[string]localChatFile) {
 			return ast.WalkContinue, nil
 		}
 		destination, name := markdownfile.LinkTarget(target)
+		key := markdownfile.Decode(destination)
+		index, bound := indices[key]
+		if bound && item.Links[index].File.A2UI {
+			return ast.WalkContinue, nil
+		}
 		path := localChatPath(name)
 		if path == "" {
 			return ast.WalkContinue, nil
 		}
-		key := markdownfile.Decode(destination)
-		index, bound := indices[key]
 		if seen[key] {
 			if link := &item.Links[index]; image && link.Image == nil && link.File.ID != "" {
 				link.Image = &api.MediaImage{ID: link.File.ID, Name: link.File.Name}

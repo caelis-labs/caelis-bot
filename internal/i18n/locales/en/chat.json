@@ -1,4 +1,11 @@
 {
+  "a2uiExpressionDepth": "The expression has too many nested calculations.",
+  "a2uiGraphCycle": "Components link back to one another.",
+  "a2uiCardLimit": "The card exceeds a display limit.",
+  "a2uiFileUnavailable": "The saved card file is unavailable.",
+  "a2uiInvalidDefinition": "The card definition could not be read.",
+  "a2uiUnavailable": "This card couldn’t be displayed.",
+  "a2uiDetails": "Show details",
   "a2uiLocalDraft": "Local draft · Edits stay here",
   "a2uiFilter": "Filter options",
   "a2uiInvalid": "Check this answer.",

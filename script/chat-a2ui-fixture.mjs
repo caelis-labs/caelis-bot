@@ -1,13 +1,15 @@
+import {a2uiFileFixture} from './chat-a2ui-file-fixture.mjs';
 import {chatResponsiveFixture} from './chat-responsive-fixture.mjs';
 import {a2uiInteractiveFixture} from './chat-a2ui-interactive-fixture.mjs';
 import {comparison, collection, draft, exam} from './a2ui-chat-examples.mjs';
 
 // Synthetic snapshots for the existing native chat preview. The panel, Markdown
 // parser, Express compiler and renderer are the production build.
-export const a2uiFixture = a2uiInteractiveFixture + chatResponsiveFixture + String.raw`
+export const a2uiFixture = a2uiInteractiveFixture + a2uiFileFixture + chatResponsiveFixture + String.raw`
 window.fixtureA2ui = async () => {
  let id = 'chat-a2ui-fixture';
  const screenshot = ${JSON.stringify(process.env.BOT_PREVIEW_A2UI_CASE ?? 'draft')};
+ if (screenshot === 'calculator-file') return window.fixtureA2uiFile();
  if (screenshot === 'responsive') return window.fixtureResponsiveChat();
  if (screenshot.startsWith('interactive')) return window.fixtureInteractiveCards();
  const first = '<a2ui>\nroot = Card(summary)\nsummary = Column([Text("Review summary", "title"), Divider(), results])\nresults = Row([Text("2 ready"), Text("1 waiting", "caption")])\n</a2ui>';
@@ -64,7 +66,11 @@ window.fixtureA2ui = async () => {
   await wait('complete message and fallbacks', () => cards().length === 2 && fallbacks().length === 2);
   if (original !== cards()[0]) throw Error('completed update replaced an existing card');
   if (fallbacks()[0].textContent !== invalid || fallbacks()[1].textContent !== truncated) throw Error('fallback source lost');
+  const disclosure = fallbacks()[0].closest('details');
+  if (!disclosure || disclosure.open) throw Error('diagnostic was not collapsed');
+  disclosure.open = true;
   if (row().scrollWidth > row().clientWidth+1 || fallbacks()[0].scrollWidth > fallbacks()[0].clientWidth+1) throw Error('long fallback widened the panel');
+  disclosure.open = false;
   if (row().querySelectorAll('.code-block').length !== 1 || !row().querySelector('p code')?.textContent.includes('<a2ui>')) throw Error('literal code was interpreted');
   if (!row().textContent.match(/Review update\.[\s\S]+Review summary[\s\S]+Feedback is still due[\s\S]+Pending · Architecture/)) throw Error('incorrect reply order');
   if (document.querySelector('[data-message-id="a2ui-user-literal"] .chat-a2ui-surface')) throw Error('user source was interpreted');

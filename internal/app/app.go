@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ import (
 // Host provides native effects. None of these callbacks select a backend or own
 // a conversation. Closing a window must not call Application.Close.
 type Host struct {
+	SkillAuthoring fs.FS
 	// Locale is read when presenting host-generated UI, never during model execution.
 	Locale              func() i18n.Locale
 	Diagnostics         *diagnosticlog.Logger
@@ -472,7 +474,7 @@ func (a *Application) preparePersonalLocked() error {
 		}
 	}
 	if a.skillPath == "" {
-		path, err := botskills.Install(a.root)
+		path, err := botskills.InstallWithAuthoring(a.root, a.host.SkillAuthoring)
 		if err != nil {
 			report(err)
 		} else {

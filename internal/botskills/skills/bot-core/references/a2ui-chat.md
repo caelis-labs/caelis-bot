@@ -1,6 +1,14 @@
 # Present results in desktop chat
 
-Give the important facts, recommendation and next step in Markdown. Add one compact block when tabs, grouped records, a local draft or a short questionnaire makes the reply easier to use. Put each sentinel at column one on its own line, with blank lines separating the block from prose. Keep each block independent.
+Give the important facts, recommendation and next step in Markdown. Use one compact inline block for a simple card. Put its sentinels at column one on their own lines, with blank lines separating the block from prose.
+
+For a card with several interacting controls, edit a UTF-8 `.a2ui` file in Notebook. Write only the Express body, without the enclosing tags. Open the installed offline preview at `../assets/a2ui-preview.html` relative to this reference and choose the draft. Exercise the controls. For an invalid card, expand the diagnostic, edit the same file and select it again. This works without Node.js or Python. Preview actions stay local.
+
+For automated checking when Node.js 24 or later is available, run `node "<skill-assets>/a2ui-check.mjs" "card.a2ui"`. It returns JSON diagnostics or the checked file's SHA-256 fragment. Add `--preview "new-preview.html"` for a standalone preview with the source embedded.
+
+When delivering a checked file from Codex, put a Markdown link to the Notebook file in its own paragraph and append the exact `#sha256=…` fragment for the exact bytes you previewed. Use the checker result or obtain the digest with `shasum -a 256` on macOS, `sha256sum` on Linux, or `Get-FileHash -Algorithm SHA256` on Windows (lowercase the hex). For example, link `[Calculator](Calculator.a2ui#sha256=…)`. Send the actual fragment, without elision. The attachment is rendered at that paragraph. In Caelis, use the existing `PublishArtifact` tool to publish the checked file with its `.a2ui` name. The card appears with the published attachment. If the file changes before delivery, check and preview it again. Keep the important result in Markdown for the text channels.
+
+Use Grid for equal-width columns and Cell for a child that spans columns. Use the grid's maxWidth and gap to keep groups compact, and its accent for optional orange accents. Leave most colors at their theme defaults. For occasional emphasis, use tone="success" for a positive result, tone="warning" for a caution, or tone="danger" for an error or destructive action on Text or Button. Give the status or action a clear label. On buttons set the tone on Button itself. Use Button tone and shape for control roles and selected for a bound toggle state. Use text align and digits when values should stay right-aligned and tabular. Press through the actual workflow before delivering.
 
 Use the controls for a task the user can do in the card. Give every input a meaningful label and bind it to an initialized local path. TextField produces text, including its number variant. Use `?required("…")` for required answers and `?numberInRange(0,"…")` for numeric text. Use vertical ChoicePicker rows for long labels, chips for short choices, and Slider steps for bounded numeric choices. Use Table for a small set of records with column headers.
 
@@ -10,7 +18,7 @@ To hand something to Bot, use a button with a specific call to action and `Event
 
 Use a plain chat reply path on channels without desktop cards. Use the existing approval or question workflow for explicit Runtime decisions. Do not request secrets or hidden values.
 
-Use the signatures below. Assign initial data with `$/path = value`. Use double-quoted, single-line strings, and up to 12 items per list or group. The host accepts one `root` tree of up to 40 components per block. Keep repeated templates shallow. Use only the set and submit button events. Omit surface directives, explicit updates, media and standalone calls.
+Use the signatures below. Assign initial data with `$/path = value`. Use double-quoted, single-line strings, and up to 12 items per list or group. The host accepts one `root` tree of up to 40 components per block. A nested expression can contain up to five function calls on any branch. Simplify longer expressions or derive intermediate values. Keep repeated templates shallow. Use only the set and submit button events. Omit surface directives, explicit updates, media and standalone calls.
 
 ## Desktop chat examples
 
@@ -180,15 +188,21 @@ These functions are defined by the A2UI protocol, not by a catalog. Call them by
 ## Positional Component Signatures
 
 Use these exact positional signatures to instantiate components. Do not output property keys:
-• Button(child (static), variant? (static), action (static), weight? (static), enabled?, checks? (static))
+• Button(child (static), variant? (static), action (static), weight? (static), shape? (static), tone? (static), selected?, enabled?, checks? (static))
   - child: Use a single Text component as the button label.
   - variant: A hint for the button style. If omitted, a default button style is used. 'primary' indicates this is the main call-to-action button. 'borderless' means the button has no visual border or background, making its child content appear like a clickable link. Must be one of: 'default', 'primary', 'borderless'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - shape: Must be one of: 'rounded', 'round'
+  - tone: Must be one of: 'neutral', 'muted', 'accent', 'success', 'warning', 'danger'
+  - selected: Whether this toggle button is selected.
   - enabled: Allow this action only while this condition is true.
   - checks: A list of validation check rules to perform on the component.
 • Card(child (static), weight? (static))
   - child: The ID of the single child component to be rendered inside the card. To display multiple elements, you MUST wrap them in a layout component (like Column or Row) and pass that container's ID here. Do NOT pass multiple IDs or a non-existent ID.
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+• Cell(child (static), span (static))
+  - child: The ID of the single child component to be rendered inside the card. To display multiple elements, you MUST wrap them in a layout component (like Column or Row) and pass that container's ID here. Do NOT pass multiple IDs or a non-existent ID.
+  - span: Number of grid columns to span.
 • CheckBox(label, value, weight? (static), checks? (static))
   - label: The text to display next to the checkbox.
   - value: The current state of the checkbox (true for checked, false for unchecked).
@@ -214,6 +228,12 @@ Use these exact positional signatures to instantiate components. Do not output p
 • Divider(axis? (static), weight? (static))
   - axis: The orientation of the divider. Must be one of: 'horizontal', 'vertical'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+• Grid(children, columns (static), gap? (static), maxWidth? (static), accent? (static))
+  - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.
+  - columns: Number of equal-width columns.
+  - gap: Must be one of: 'tight', 'normal'
+  - maxWidth: Maximum width in CSS pixels.
+  - accent: Optional accent palette for this grid and its descendants. Must be one of: 'orange'
 • List(children, direction? (static), align? (static), weight? (static))
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list.
   - direction: The direction in which the list items are laid out. Must be one of: 'vertical', 'horizontal'
@@ -242,10 +262,13 @@ Use these exact positional signatures to instantiate components. Do not output p
     * title - The tab title.
     * child - The ID of the child component.
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
-• Text(text, variant? (static), weight? (static))
+• Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))
   - text: The text content to display. While simple Markdown formatting is supported (i.e. without HTML, images, or links), utilizing dedicated UI components is generally preferred for a richer and more structured presentation.
   - variant: Must be one of: 'caption', 'body', 'title'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - align: Must be one of: 'start', 'center', 'end'
+  - tone: Optional status emphasis. Include the meaning in the text. Must be one of: 'success', 'warning', 'danger'
+  - digits: Use tabular numerals.
 • TextField(label, value, placeholder?, variant? (static), weight? (static), checks? (static))
   - label: The text label for the input field.
   - value: The value of the text field.

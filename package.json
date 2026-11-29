@@ -9,7 +9,7 @@
   "scripts": {
     "check:a2ui-reference": "node script/generate-chat-a2ui-reference.mjs --check",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node script/build-a2ui-authoring.mjs",
     "check": "tsc --noEmit",
     "check:portability": "node script/check-portability.mjs",
     "preview": "vite preview",
