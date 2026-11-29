@@ -23,9 +23,9 @@ const alignItems = {start: 'flex-start', end: 'flex-end', center: 'center', stre
 
 const text = createComponentImplementation(chatText, ({props}) => {
  const style: CSSProperties = {flex: props.weight, textAlign: props.align, fontVariantNumeric: props.digits ? 'tabular-nums' : undefined};
- if (props.variant === 'title') return <strong className="chat-a2ui-title" style={style}>{props.text}</strong>;
- if (props.variant === 'caption') return <small className="chat-a2ui-caption" style={style}>{props.text}</small>;
- return <span style={style}>{props.text}</span>;
+ if (props.variant === 'title') return <strong className="chat-a2ui-title" data-tone={props.tone} style={style}>{props.text}</strong>;
+ if (props.variant === 'caption') return <small className="chat-a2ui-caption" data-tone={props.tone} style={style}>{props.text}</small>;
+ return <span data-tone={props.tone} style={style}>{props.text}</span>;
 });
 const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
  <div className="chat-a2ui-grid" data-gap={props.gap} data-accent={props.accent}

@@ -318,6 +318,15 @@ button.chat-a2ui-submit:disabled {
  aspect-ratio: 1;
  min-height: 0;
 }
+.chat-a2ui-surface [data-tone="success"] { --status-ink: var(--caelis-success); }
+.chat-a2ui-surface [data-tone="warning"] { --status-ink: var(--caelis-warning); }
+.chat-a2ui-surface [data-tone="danger"] { --status-ink: var(--caelis-error); }
+.chat-a2ui-surface :is([data-tone="success"], [data-tone="warning"], [data-tone="danger"]) { color: var(--status-ink); }
+.chat-a2ui-surface .chat-a2ui-button[data-variant="primary"]:is([data-tone="success"], [data-tone="warning"], [data-tone="danger"]) {
+ background: var(--status-ink);
+ color: var(--surface);
+}
+.chat-a2ui-surface .chat-a2ui-button > :is(span, strong, small) { color: inherit; }
 .chat-a2ui-button[data-tone="neutral"] { color: var(--ink); background: var(--surface); border-color: var(--a2ui-control-border); }
 .chat-a2ui-button[data-tone="muted"] { color: var(--ink); background: var(--wash); border-color: transparent; }
 .chat-a2ui-button[data-tone="accent"],

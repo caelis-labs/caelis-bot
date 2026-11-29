@@ -3,12 +3,15 @@ import {ChildSchema, DynamicBooleanSchema, DynamicValueSchema} from '@a2ui/web_c
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
 
+const statusTones = ['success', 'warning', 'danger'] as const;
+
 // Keep the first POC's title variant so saved replies still render.
 export const chatText = {
  ...TextApi,
  schema: TextApi.schema.extend({
   variant: z.enum([...TextApi.schema.shape.variant.unwrap().removeDefault().options, 'title']).optional(),
   align: z.enum(['start', 'center', 'end']).optional(),
+  tone: z.enum(statusTones).describe('Optional status emphasis. Include the meaning in the text.').optional(),
   digits: z.boolean().describe('Use tabular numerals.').optional(),
  }),
 };
@@ -27,7 +30,7 @@ export const chatButton = {
  schema: ButtonApi.schema.extend({
   child: ChildSchema.describe('REF:#/$defs/Child|Use a single Text component as the button label.'),
   shape: z.enum(['rounded', 'round']).optional(),
-  tone: z.enum(['neutral', 'muted', 'accent']).optional(),
+  tone: z.enum(['neutral', 'muted', 'accent', ...statusTones]).optional(),
   selected: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Whether this toggle button is selected.').optional(),
   enabled: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Allow this action only while this condition is true.').optional(),
  }),
