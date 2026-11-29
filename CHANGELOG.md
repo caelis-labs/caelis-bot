@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.0](https://github.com/caelis-labs/caelis-bot/compare/v0.26.0...v0.27.0) (2026-11-29)
+
+
+### Features
+
+* **bot:** persist identity and scope resident Caelis tools ([#330](https://github.com/caelis-labs/caelis-bot/issues/330)) ([c0e4095](https://github.com/caelis-labs/caelis-bot/commit/c0e4095144d5807ff808a76e585bdcabb43fffc7))
+* **chat:** author, preview and deliver A2UI cards from files ([#328](https://github.com/caelis-labs/caelis-bot/issues/328)) ([2e4e36f](https://github.com/caelis-labs/caelis-bot/commit/2e4e36f774e3465b0a29d0673d662fe68c83daf1))
+
+
+### Bug Fixes
+
+* **chat:** preserve original Sessions across Runtime switches ([#331](https://github.com/caelis-labs/caelis-bot/issues/331)) ([87675b8](https://github.com/caelis-labs/caelis-bot/commit/87675b818031842b5f3990e4e8ca292402389909))
+
 ## [0.26.0](https://github.com/caelis-labs/caelis-bot/compare/v0.25.0...v0.26.0) (2026-11-28)
 
 
