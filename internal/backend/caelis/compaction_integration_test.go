@@ -44,6 +44,13 @@ func (m *compactionHTTPModel) observed() []compactionHTTPCall {
 	defer m.mu.Unlock()
 	return append([]compactionHTTPCall(nil), m.calls...)
 }
+
+func isCompactionFixtureRequest(body []byte) bool {
+	return bytes.Contains(body, []byte("Internal compaction. Return a dense Markdown handoff only.")) ||
+		bytes.Contains(body, []byte("Internal compaction for this ongoing task.")) ||
+		bytes.Contains(body, []byte("internal CONTEXT COMPACTION SUMMARY"))
+}
+
 func (m *compactionHTTPModel) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
@@ -51,7 +58,7 @@ func (m *compactionHTTPModel) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fixture body", 400)
 		return
 	}
-	summary := strings.Contains(string(raw), "Internal compaction for this ongoing task.")
+	summary := isCompactionFixtureRequest(raw)
 	m.mu.Lock()
 	n := len(m.calls)
 	m.calls = append(m.calls, compactionHTTPCall{Body: body, Started: time.Now(), Summary: summary})
