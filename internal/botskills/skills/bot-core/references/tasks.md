@@ -11,10 +11,13 @@ approval flow for individual calls. In Caelis, use the task entries from native
 MCP discovery. If a decision is pending, wait for its outcome before taking
 another action on that request.
 
-Write a focused assignment in the user's language: task goal, necessary context
-and acceptance criteria. Include relevant file ownership; give concurrent Workers
-distinct ownership and preserve each other's changes. Do not copy permission
-boilerplate, generic prompting or unrelated internal mechanisms into the prompt.
+Write a focused, objective assignment on the user's behalf in their language.
+Include the task goal, necessary context, constraints and acceptance criteria.
+Include styles required by the assignment itself, such as a requested voice
+for a draft. Keep your conversational persona and catchphrases in your own
+replies. Give concurrent Workers distinct file ownership and preserve each
+other's changes. Limit the assignment to the authorization and mechanisms
+needed for the work.
 
 | Request | Purpose |
 | --- | --- |

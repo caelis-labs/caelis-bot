@@ -15,7 +15,7 @@ import (
 func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	var consumed atomic.Bool
-	s.opts.BotTools = &api.ToolConnection{RuntimeVersion: "new-version", PrepareContext: func(context.Context) (api.ContextSeed, error) {
+	s.opts.BotTools = &api.ToolConnection{RuntimeVersion: "new-version", ResidentName: func(string) string { return "Test assistant" }, PrepareContext: func(context.Context) (api.ContextSeed, error) {
 		return api.ContextSeed{Text: "[private handoff] old handoff\n", HandoffDigest: "original-digest"}, nil
 	}, ConsumeContext: func(api.ContextSeed) error { consumed.Store(true); return nil }}
 	var starts atomic.Int32
@@ -35,15 +35,16 @@ func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 				Input  []nativeInput `json:"input"`
 			}
 			json.Unmarshal(m.Params, &p)
+			const identity = "Resident assistant name: \"Test assistant\".\n\n"
 			if p.ID == "first-user" {
-				if len(p.Input) != 1 || !strings.Contains(p.Input[0].Text, "old handoff") || !strings.HasSuffix(p.Input[0].Text, "hello") {
+				if len(p.Input) != 1 || !strings.HasPrefix(p.Input[0].Text, identity) || !strings.Contains(p.Input[0].Text, "old handoff") || !strings.HasSuffix(p.Input[0].Text, "hello") {
 					t.Error("context missing")
 				}
 				if consumed.Load() {
 					t.Error("consumed before native acceptance")
 				}
-			} else if p.ID == "second-user" && (len(p.Input) != 1 || p.Input[0].Text != "hello") {
-				t.Error("same session reinjected memory")
+			} else if p.ID == "second-user" && (len(p.Input) != 1 || p.Input[0].Text != identity+"hello") {
+				t.Error("name missing or same session reinjected memory")
 			}
 			return map[string]any{"turn": nativeTurn{ID: p.ID + "-turn", Status: "completed", Items: []nativeItem{{ID: "input", Type: "userMessage", ClientID: p.ID, Content: p.Input}, {ID: "reply", Type: "agentMessage", Phase: "final_answer", Text: "Completed; no pending work."}}}}, true
 		}

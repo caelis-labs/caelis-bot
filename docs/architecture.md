@@ -97,6 +97,13 @@ submission recovery and carry no native Session, Turn, or input channel identity
 Core owns discovery, manual approvals and Guardian auto-review. Worker Sessions
 keep their native configuration and tools.
 
+With `session-profile-tool-sets-v1`, Bot selects `fs`, `web`, `shell` and
+`artifacts` on its resident Caelis profile. This limits its native collaboration
+tool exposure and keeps private MCP and Skills available. Creation, reattachment,
+configuration updates and rotation use the same selection. Earlier Hosts keep
+their defaults. The bundled Core v0.90.0 supports this selection. The generated
+protocol and packaged binary stay pinned together to the formal Core release.
+
 On upgrade, Bot asks Core to cancel an active resident turn before clearing a
 non-empty legacy application tool catalog on the same Session. Bot preserves the
 journal and Worker bindings without claiming or replaying callbacks. Starting
@@ -241,7 +248,11 @@ service is selected on the resident profile. Workers in their own workspaces
 retain their native defaults.
 
 Each resident Session begins with the current `MEMORY.md`. Bot reads Notebook
-paths on demand. `chat.sqlite` owns the IM transcript and accepted user activity.
+paths on demand. The onboarding receipt keeps the assigned assistant name across
+Runtime changes and context rotation. Both adapters supply it to new resident
+turns as private context and omit it from the displayed user message. For older
+records, Bot can recover the name from the exact accepted introduction in its
+chat log. `chat.sqlite` owns the IM transcript and accepted user activity.
 The app projects settled user and Bot text into read-only `ChatHistory/YYYY/MM/DD.log`
 files by local date, with `baseline.log` for undated history. The archive keeps
 display order and the original multiline text. Controls, host activity, task

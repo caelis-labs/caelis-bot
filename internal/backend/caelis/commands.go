@@ -350,6 +350,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		var seed string
 		s.cleanupContextLocked()
 		seed, e = s.state.Context.Prepare(api.WithContextSession(ctx, sid, s.state.RenewedBy), s.tools, in.ID)
+		seed = s.tools.ResidentIdentityContext(in.ID) + seed
 		if e == nil && seed != "" {
 			if s.state.ContextInputs == nil {
 				s.state.ContextInputs = map[string]int{}

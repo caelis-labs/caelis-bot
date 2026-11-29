@@ -68,7 +68,7 @@ func (m *acceptanceModel) serveCase(w http.ResponseWriter, r *http.Request, key 
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
-	if strings.Contains(string(raw), "Internal compaction for this ongoing task.") || strings.Contains(string(raw), "internal CONTEXT COMPACTION SUMMARY") {
+	if isCompactionFixtureRequest(raw) {
 		summary := compactionHTTPModel{}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		summary.serve(w, r)
