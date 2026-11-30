@@ -99,10 +99,14 @@ keep their native configuration and tools.
 
 With `session-profile-tool-sets-v1`, Bot selects `fs`, `web`, `shell` and
 `artifacts` on its resident Caelis profile. This limits its native collaboration
-tool exposure and keeps private MCP and Skills available. Creation, reattachment,
-configuration updates and rotation use the same selection. Earlier Hosts keep
-their defaults. The bundled Core v0.90.0 supports this selection. The generated
-protocol and packaged binary stay pinned together to the formal Core release.
+tool exposure and keeps private MCP and Skills available. A Host advertising
+`session-profile-computer-use-v1` also receives `computer_use`, selecting Core's
+paired Desktop World Skill and tools for the resident Session. Creation,
+reattachment, configuration updates and rotation use the same negotiated
+selection. The bundled Core v0.90.0 receives the original four groups and keeps
+its existing Desktop World behavior. Hosts without the tool-set selector keep
+their defaults. The generated protocol and packaged binary stay pinned
+together to the formal Core release.
 
 On upgrade, Bot asks Core to cancel an active resident turn before clearing a
 non-empty legacy application tool catalog on the same Session. Bot preserves the
