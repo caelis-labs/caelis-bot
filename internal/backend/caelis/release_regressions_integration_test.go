@@ -18,7 +18,6 @@ func TestCoreStatusReadPreservesIdle(t *testing.T) {
 			name = "diagnostics"
 		}
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
 			defer cancel()
 			model := &compactionHTTPModel{summaryStarted: make(chan struct{}, 1)}
@@ -28,6 +27,7 @@ func TestCoreStatusReadPreservesIdle(t *testing.T) {
 			h.experiments(t, ctx, false, true)
 			s := h.session(t, ctx, compactionModelSelector(t, ctx, h.host, "native-fixture"))
 			seedCompactionTurns(t, ctx, s, h.root, false)
+			model.expectSummary()
 			path := "/sessions/" + idPath(s.ConversationState().Session) + "/status"
 			if diagnostics {
 				path += "?diagnostics=true"
