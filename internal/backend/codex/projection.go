@@ -22,6 +22,7 @@ type nativeThread struct {
 	Status         struct {
 		Type string `json:"type"`
 	} `json:"status"`
+	readState json.RawMessage // Sidecar of thread/read, absent on older peers.
 }
 type nativeTurn struct {
 	ID     string       `json:"id"`

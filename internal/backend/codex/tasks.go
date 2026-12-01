@@ -1015,6 +1015,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		return s.taskView(t), err
 	}
 	s.update()
+	s.captureWorkerReadState(ctx, id, t, c, epoch, thread.readState)
 	return s.taskView(t), nil
 }
 

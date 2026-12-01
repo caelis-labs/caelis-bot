@@ -40,7 +40,8 @@ func (s *Session) LoadEarlier(context.Context) error { return nil }
 // Bot never reloads tool history or uses a worker's payload size as admission.
 func readThreadState(ctx context.Context, c *Client, id string) (nativeThread, error) {
 	var response struct {
-		Thread nativeThread `json:"thread"`
+		Thread    nativeThread    `json:"thread"`
+		ReadState json.RawMessage `json:"readState"`
 	}
 	if err := callDecode(ctx, c, "thread/read", map[string]any{"threadId": id, "includeTurns": false}, &response); err != nil {
 		return nativeThread{}, err
@@ -48,6 +49,7 @@ func readThreadState(ctx context.Context, c *Client, id string) (nativeThread, e
 	if response.Thread.ID != id {
 		return nativeThread{}, ErrProtocol
 	}
+	response.Thread.readState = response.ReadState
 	// Compatibility peers may still include turns despite the explicit request.
 	if len(response.Thread.Turns) > 1 {
 		response.Thread.Turns = response.Thread.Turns[len(response.Thread.Turns)-1:]

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -9,6 +10,14 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
+
+type nativeThreadReadState struct {
+	Revision    string `json:"revision"`
+	FirstUnread *struct {
+		Type   string `json:"type"`
+		TurnID string `json:"turnId"`
+	} `json:"firstUnread"`
+}
 
 // ReadWorkConversation pages the original native thread in FIFO order. The
 // resident chat projection and completion notification are not consumed.
@@ -47,6 +56,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
 	cursor := ""
+	read := api.WorkerResultReadFromContext(ctx)
+	var covered []api.TaskConversationMessage
+	inUnreadRange := false
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
 		params := map[string]any{"threadId": thread, "limit": 20, "sortDirection": "asc", "itemsView": "full"}
 		if cursor != "" {
@@ -71,6 +83,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				return nil, ErrProtocol
 			}
 			turns[turn.ID] = true
+			firstUnread := read != nil && turn.ID == read.FirstUnreadTurn
+			inUnreadRange = inUnreadRange || firstUnread
+			var result api.TaskConversationMessage
 			for index, item := range turn.Items {
 				role := ""
 				switch item.Type {
@@ -110,12 +125,30 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 				seen[key] = true
 				artifacts, _ := workArtifacts(t.View.Workspace, text)
-				messages = append(messages, api.TaskConversationMessage{Artifacts: artifacts, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text})
+				message := api.TaskConversationMessage{Artifacts: artifacts, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text}
+				messages = append(messages, message)
+				if inUnreadRange && role == "assistant" && (item.Phase == "" || item.Phase == "final_answer") && item.Delivery != "async" {
+					result = message
+				}
+			}
+			if inUnreadRange && (turn.Status != "inProgress" || firstUnread) {
+				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" {
+					// An unread terminal turn whose result we cannot identify
+					// makes it unsafe to clear the whole unread range.
+					read = nil
+					inUnreadRange = false
+					covered = nil
+				} else {
+					covered = append(covered, result)
+				}
 			}
 		}
 		if page.NextCursor == "" {
 			if archived && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun]) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
+			}
+			if read != nil && !archived {
+				read.Results = covered
 			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil
@@ -129,6 +162,37 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		cursor = page.NextCursor
 	}
 	return nil, errors.New("native Worker transcript exceeds the bounded page traversal")
+}
+
+// Called with s.mu held after the original state read. Capture the revision
+// before loading the transcript so a later native result or mark conflicts
+// even if it arrives before the last history page is returned.
+func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *taskRecord, client *Client, epoch uint64, raw json.RawMessage) {
+	read := api.WorkerResultReadFromContext(ctx)
+	if read == nil || len(raw) == 0 {
+		return
+	}
+	var state nativeThreadReadState
+	if json.Unmarshal(raw, &state) != nil || state.Revision == "" || state.FirstUnread == nil || state.FirstUnread.Type != "turn" || state.FirstUnread.TurnID == "" {
+		return // Includes explicit user marks at threadStart.
+	}
+	thread := task.Thread
+	read.FirstUnreadTurn = state.FirstUnread.TurnID
+	read.MarkRead = func() {
+		go func() {
+			ctx, cancel := s.operation(context.Background(), time.Second)
+			defer cancel()
+			s.mu.Lock()
+			same := s.client == client && s.epoch == epoch && !s.closed && s.state.Connection == "ready" &&
+				s.binding.Tasks[id] == task && task.Thread == thread && !s.binding.LostOwnerTasks[id]
+			s.mu.Unlock()
+			if same {
+				_, _ = client.rpc.call(ctx, "thread/readState/update", map[string]any{
+					"threadId": thread, "expectedRevision": state.Revision, "operation": map[string]string{"type": "read"},
+				})
+			}
+		}()
+	}
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)

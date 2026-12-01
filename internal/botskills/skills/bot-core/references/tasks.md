@@ -67,6 +67,9 @@ Undated old records stay undated. Refresh offset pages if tasks arrived meanwhil
 with `offset`/`limit` paging. Use `messageId` for one full folded message. `observe`
 returns bounded current output. A failed read is not an empty conversation or
 proof of failed execution; reading neither continues work nor consumes its notice.
+When you need the exact result, read the full Assistant message or finish its
+chunks. The host may mark a supported local Codex Worker read after you retrieve
+its full unread results. Explicit unread marks are preserved.
 
 For `data.encoding:"json-chunk"`, repeat the same read and target with
 `data.nextCursor`. Assemble `data.json` in offset order through `complete:true`,
