@@ -295,20 +295,23 @@ func Run(assets fs.FS) error {
 		}
 	}
 	showHistory := func() {
+		// A hidden WKWebView may defer its first layout acknowledgement.
+		// Order chat in before retiring the welcome window so AppKit keeps
+		// the application active through the transition.
+		syncDock(true)
+		history.UnMinimise()
+		history.Show()
+		history.Focus()
 		if setupMode.Swap(false) {
 			presentation.cancel("settings")
 			settingsMode.Store(false)
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
-		// A hidden WKWebView may defer its first layout acknowledgement.
-		// Present the retained native window now. Its renderer can show loading
-		// or recovery while the snapshot is fetched.
-		syncDock(true)
-		history.UnMinimise()
-		history.Show()
-		history.Focus()
 		prepare(history, "chat", "")
+		if os.Getenv("CAELIS_BOT_DESKTOP_TRACE") != "" {
+			log.Printf("Chat presentation visible=%t focused=%t", macWindowVisible(history), history.IsFocused())
+		}
 	}
 	s.openHistory = func() {
 		if s.prepareWindowRecall() {
