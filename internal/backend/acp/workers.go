@@ -268,7 +268,10 @@ func (e *Engine) ReadWorkConversation(_ context.Context, id string) ([]api.TaskC
 	}
 	out := []api.TaskConversationMessage{}
 	for _, item := range s.Items {
-		if (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed" {
+		switch {
+		case item.Kind == "tool" && item.HasToolResult():
+			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: "assistant", Artifacts: item.Artifacts})
+		case (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed":
 			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: item.Kind, Text: item.Text, Artifacts: item.Artifacts})
 		}
 	}

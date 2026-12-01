@@ -15,13 +15,18 @@ import (
 const caelisMCPBridgeVersion = 3
 
 type residentMCPConnection struct {
+	Scope    string               `json:"scope,omitempty"`
 	Endpoint string               `json:"endpoint"`
 	Token    string               `json:"token"`
 	Catalog  []api.ToolDefinition `json:"catalog"`
 }
 
 func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
-	if !filepath.IsAbs(notebook) {
+	return b.publishScopedMCP(notebook, "")
+}
+
+func (b *Bridge) publishScopedMCP(notebook, scope string) (string, error) {
+	if !filepath.IsAbs(notebook) || scope != "" && (!filepath.IsLocal(scope) || filepath.Base(scope) != scope) {
 		return "", errors.New("Resident MCP requires the private Notebook directory")
 	}
 	dir := filepath.Join(notebook, ".bot-runtime")
@@ -32,8 +37,11 @@ func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
 	if b.runtime.provider != "caelis" {
 		name = b.runtime.provider + "-resident-mcp.json"
 	}
+	if scope != "" {
+		name = scope + ".json"
+	}
 	path := filepath.Join(dir, name)
-	if err := localstate.Write(path, residentMCPConnection{Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
+	if err := localstate.Write(path, residentMCPConnection{Scope: scope, Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -67,7 +75,7 @@ func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 			return compactError("runtime_unavailable", err)
 		}
 		call.ID, _ = json.Marshal(instance + ":" + string(call.ID))
-		call.Token, call.Version = connection.Token, caelisMCPBridgeVersion
+		call.Token, call.Version, call.Scope = connection.Token, caelisMCPBridgeVersion, connection.Scope
 		return forward(connection.Endpoint, call)
 	})
 }

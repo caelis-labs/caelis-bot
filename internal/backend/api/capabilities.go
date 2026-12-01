@@ -140,7 +140,9 @@ type ToolConnection struct {
 	// Names are protocol identities, never user-facing plugin titles.
 	Services []ToolService
 	// PublishCaelisMCP writes the local bridge connection in the resident Notebook.
-	PublishCaelisMCP  func(string) (string, error)
+	PublishCaelisMCP func(string) (string, error)
+	// PublishScopedMCP binds a private stdio child to its original ACP connection.
+	PublishScopedMCP  func(notebook, scope string) (string, error)
 	Plugins           plugins.Selection
 	BuiltinSkillRoots []string
 }

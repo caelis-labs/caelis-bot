@@ -32,7 +32,7 @@ type ToolInvocation struct {
 // ResidentMCPInvocation binds a private, session-scoped stdio call to the live
 // resident turn before a host mutation can be admitted.
 type ResidentMCPInvocation interface {
-	ResidentMCPInvocation(string) (ToolInvocation, bool)
+	ResidentMCPInvocation(scope, callID string) (ToolInvocation, bool)
 }
 
 type toolInvocationKey struct{}

@@ -3,18 +3,16 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
-	"github.com/caelis-labs/acp-go-sdk/transport/stdio"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/runtimeenv"
 )
 
 const Antigravity = "antigravity"
@@ -51,71 +49,50 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 	if err != nil {
 		return nil, err
 	}
-	client := &connection{engine: e, session: s}
-	child, err := stdio.StartClient(context.Background(), client, stdio.Command{
-		Executable: binary, Args: e.options.Agent.Args, Dir: cwd, Env: runtimeenv.Clean(os.Environ()), WaitDelay: 2 * time.Second,
-	}, wire.ConnectionOptions{})
-	if err != nil {
+	var tools *api.ToolConnection
+	if resident {
+		e.mu.Lock()
+		tools = e.tools
+		e.mu.Unlock()
+	}
+	client := &connection{engine: e, session: s, id: wire.SessionId(id), tools: tools}
+	if err := client.start(ctx, binary, e.options.Agent.Args, cwd); err != nil {
 		return nil, err
 	}
-	client.child = child
 	ok := false
 	defer func() {
 		if !ok {
-			_ = child.Close()
+			_ = client.close()
 		}
 	}()
-	native := child.Connection
-	init, err := native.Initialize(ctx, wire.InitializeRequest{
-		ProtocolVersion: wire.WireProtocolVersion, ClientCapabilities: wire.ClientCapabilities{Elicitation: &wire.ElicitationCapabilities{Form: &wire.ElicitationFormCapabilities{}}}, ClientInfo: &wire.Implementation{Name: "Caelis Bot"},
-	})
-	if err != nil {
-		return nil, err
-	}
-	if init.ProtocolVersion != wire.WireProtocolVersion {
-		return nil, &api.SetupBlockedError{Code: "runtime_protocol", Message: fmt.Sprintf("The agent selected ACP version %d. This Bot supports stable ACP version %d.", init.ProtocolVersion, wire.WireProtocolVersion)}
-	}
-	client.capabilities = init.AgentCapabilities
-	if init.AgentInfo != nil {
-		client.build = init.AgentInfo.Version
-	}
-	if client.build == "" {
-		client.build = "ACP " + wire.SchemaTag
-	}
 	servers := []wire.McpServer{}
 	var system *wire.SystemPrompt
-	if resident && e.tools != nil {
-		if e.tools.PublishCaelisMCP == nil {
+	if resident && tools != nil {
+		if tools.PublishCaelisMCP == nil {
 			return nil, errors.New("private resident MCP is unavailable")
 		}
-		path, err := e.tools.PublishCaelisMCP(cwd)
+		var path string
+		var err error
+		if tools.PublishScopedMCP != nil {
+			client.scope = "acp-" + rand.Text()
+			path, err = tools.PublishScopedMCP(cwd, client.scope)
+			client.scopePath = path
+		} else {
+			path, err = tools.PublishCaelisMCP(cwd)
+		}
 		if err != nil {
 			return nil, err
 		}
-		servers = append(servers, wire.McpServer{Stdio: &wire.McpServerStdio{Name: "caelis_tasks", Command: e.tools.Command, Args: append(append([]string{}, e.tools.Args...), path), Env: []wire.EnvVariable{}}})
-		if init.AgentCapabilities.SessionCapabilities.SystemPrompt != nil {
-			system = &wire.SystemPrompt{Mode: wire.SystemPromptModeAppend, Content: []wire.ContentBlock{wire.TextBlock(e.tools.Instructions + "\n" + e.tools.SkillInstructions)}}
+		servers = append(servers, wire.McpServer{Stdio: &wire.McpServerStdio{Name: "caelis_tasks", Command: tools.Command, Args: append(append([]string{}, tools.Args...), path), Env: []wire.EnvVariable{}}})
+		selected, _ := client.pluginServers()
+		servers = append(servers, selected...)
+		if client.capabilities.SessionCapabilities.SystemPrompt != nil {
+			system = &wire.SystemPrompt{Mode: wire.SystemPromptModeAppend, Content: []wire.ContentBlock{wire.TextBlock(residentInstructions(tools))}}
 			client.systemPrompt = true
 		}
 	}
-	if id == "" {
-		v, err := native.NewSession(ctx, wire.NewSessionRequest{Cwd: cwd, McpServers: servers, SystemPrompt: system})
-		if err != nil {
-			return nil, err
-		}
-		if v.SessionId == "" {
-			return nil, errors.New("ACP agent omitted the session ID")
-		}
-		client.id, client.config = v.SessionId, v.ConfigOptions
-	} else {
-		if !init.AgentCapabilities.LoadSession {
-			return nil, errors.New("The agent cannot reopen the original ACP session. The saved conversation is still available.")
-		}
-		v, err := native.LoadSession(ctx, wire.LoadSessionRequest{SessionId: wire.SessionId(id), Cwd: cwd, McpServers: servers, SystemPrompt: system})
-		if err != nil {
-			return nil, err
-		}
-		client.id, client.config = wire.SessionId(id), v.ConfigOptions
+	if err := client.openSession(ctx, cwd, id, servers, system); err != nil {
+		return nil, err
 	}
 	ok = true
 	return client, nil
@@ -223,16 +200,16 @@ func (c *connection) selectExecution(ctx context.Context, want api.WorkExecution
 		if string(option.CurrentValue) == entry.value {
 			continue
 		}
-		resp, err := c.child.Connection.SetSessionConfigOption(ctx, wire.SetSessionConfigOptionRequest{ValueId: &wire.SetSessionConfigOptionValueId{SessionId: c.id, ConfigId: option.Id, Value: wire.SessionConfigValueId(entry.value)}})
+		config, err := c.setOption(ctx, option.Id, wire.SessionConfigValueId(entry.value))
 		if err != nil {
 			return api.WorkExecutionSettings{}, err
 		}
-		actual := configOption(resp.ConfigOptions, entry.category)
+		actual := configOption(config, entry.category)
 		if actual == nil || actual.Id != option.Id || string(actual.CurrentValue) != entry.value {
 			return api.WorkExecutionSettings{}, errors.New("The ACP agent did not confirm the requested setting.")
 		}
 		c.configMu.Lock()
-		c.config = resp.ConfigOptions
+		c.config = config
 		c.configMu.Unlock()
 	}
 	actual := c.current()
@@ -304,5 +281,5 @@ func (e *Engine) probe(ctx context.Context) (*connection, func(), error) {
 		_ = os.RemoveAll(dir)
 		return nil, nil, err
 	}
-	return c, func() { _ = c.child.Close(); _ = os.RemoveAll(dir) }, nil
+	return c, func() { _ = c.close(); _ = os.RemoveAll(dir) }, nil
 }

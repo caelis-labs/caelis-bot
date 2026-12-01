@@ -1,0 +1,233 @@
+package acp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+type draftFixture struct {
+	v2.Agent  // This fixture does not advertise authentication.
+	peer      *v2.AgentSideConnection
+	cancelled chan struct{}
+}
+
+func runDraftFixture() {
+	a := &draftFixture{cancelled: make(chan struct{}, 1)}
+	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, os.Stdout, os.Stdin, wire.ConnectionOptions{})
+	if err != nil || c.V2 == nil {
+		os.Exit(1)
+	}
+	a.peer = c.V2
+	_ = c.V2.Wait(context.Background())
+}
+
+func (a *draftFixture) Initialize(context.Context, v2.InitializeRequest) (v2.InitializeResponse, error) {
+	return v2.InitializeResponse{
+		ProtocolVersion: v2.ProtocolVersionNumber, Info: v2.Implementation{Name: "fixture", Version: "1"},
+		Capabilities: v2.AgentCapabilities{Session: &v2.SessionCapabilities{Prompt: &v2.PromptCapabilities{Image: &v2.PromptImageCapabilities{}}}},
+	}, nil
+}
+
+func (a *draftFixture) NewSession(context.Context, v2.NewSessionRequest) (v2.NewSessionResponse, error) {
+	return v2.NewSessionResponse{SessionId: v2.SessionId(rand.Text())}, nil
+}
+
+func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionRequest) (v2.ResumeSessionResponse, error) {
+	if in.ReplayFrom != nil {
+		return v2.ResumeSessionResponse{}, wire.NewInvalidParams(nil)
+	}
+	return v2.ResumeSessionResponse{}, nil
+}
+
+func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.PromptResponse, error) {
+	inputID := v2.MessageId(rand.Text())
+	var text string
+	var image *v2.ContentBlockImage
+	for _, block := range in.Prompt {
+		if block.Text != nil {
+			text += block.Text.Text
+		}
+		if block.Image != nil {
+			image = block.Image
+		}
+	}
+	update := func(u v2.SessionUpdate) error {
+		return a.peer.SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId, Update: u})
+	}
+	echo := func(id v2.MessageId) error {
+		return update(v2.SessionUpdate{UserMessage: &v2.SessionUpdateUserMessage{SessionUpdate: "user_message", MessageId: id}})
+	}
+	idle := func(value v2.IdleStateUpdate) error {
+		state := v2.StateUpdate{Idle: &v2.StateUpdateIdle{State: "idle", IdleStateUpdate: value}}
+		return update(v2.SessionUpdate{StateUpdate: &v2.SessionStateUpdate{SessionUpdate: "state_update", StateUpdate: state}})
+	}
+	output := func(block v2.ContentBlock) error {
+		return update(v2.SessionUpdate{AgentMessageChunk: &v2.SessionUpdateAgentMessageChunk{SessionUpdate: "agent_message_chunk", MessageId: "answer", Content: block}})
+	}
+	end := v2.IdleStateUpdate{EndTurn: &v2.IdleStateUpdateEndTurn{StopReason: "end_turn"}}
+	if text == "early-completion" {
+		if err := errors.Join(echo(inputID), output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "before ACK"}}), idle(end)); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		return v2.PromptResponse{MessageId: inputID}, nil
+	}
+	written := make(chan bool, 1)
+	if err := wire.OnResponseWrite(ctx, func() {}, func(ok bool) { written <- ok }); err != nil {
+		return v2.PromptResponse{}, err
+	}
+	go func() {
+		if !<-written {
+			return
+		}
+		if text == "held" {
+			// A foreign echo and idle arrive after our ACK. They cannot
+			// terminate our foreground Activity.
+			_ = echo("foreign")
+			_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "foreign output"}})
+			_ = idle(end)
+		}
+		_ = echo(inputID)
+		if text == "requires-input" && !a.reverseRequests(in.SessionId) {
+			_ = idle(v2.IdleStateUpdate{Refusal: &v2.IdleStateUpdateRefusal{StopReason: "refusal"}})
+			return
+		}
+		if image != nil {
+			_ = output(v2.ContentBlock{Image: image})
+		}
+		if text == "held" {
+			<-a.cancelled
+			_ = idle(v2.IdleStateUpdate{Cancelled: &v2.IdleStateUpdateCancelled{StopReason: "cancelled"}})
+			return
+		}
+		_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "new reply"}})
+		_ = idle(end)
+	}()
+	return v2.PromptResponse{MessageId: inputID}, nil
+}
+
+func (a *draftFixture) reverseRequests(session v2.SessionId) bool {
+	ctx := context.Background()
+	permission, err := a.peer.RequestPermission(ctx, v2.RequestPermissionRequest{
+		SessionId: session, Title: "Allow the original fixture operation?",
+		Options: []v2.PermissionOption{{OptionId: "original-once", Name: "Allow once", Kind: "allow_once"}, {OptionId: "original-deny", Name: "Reject", Kind: "reject_once"}},
+	})
+	if err != nil || permission.Outcome.Selected == nil || permission.Outcome.Selected.OptionId != "original-once" {
+		return false
+	}
+	form, err := a.peer.CreateElicitation(ctx, v2.CreateElicitationRequest{Form: &v2.CreateElicitationForm{
+		Mode: "form", SessionId: &session, Message: "Choose an original fixture value",
+		RequestedSchema: v2.ElicitationSchema{Type: "object", Properties: map[string]any{"answer": map[string]any{"type": "string", "enum": []string{"one", "two"}}}, Required: []string{"answer"}},
+	}})
+	return err == nil && form.Accept != nil && form.Accept.Content["answer"] == "two"
+}
+
+func (a *draftFixture) Cancel(context.Context, v2.CancelSessionNotification) error {
+	a.cancelled <- struct{}{}
+	return nil
+}
+
+func TestACPDraftInsertionWaitsForMatchingTerminalAndRetainsImages(t *testing.T) {
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !e.resident.connection.usingV2() {
+		t.Fatal("fixture selected stable protocol")
+	}
+	image := filepath.Join(options.Notebook, "image.png")
+	data, err := base64.StdEncoding.DecodeString(pngFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(image, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	submit := func(id, text string, files ...api.InputFile) {
+		t.Helper()
+		if r, err := e.Submit(t.Context(), api.Submission{ID: id, Text: text}, files); err != nil || r.Outcome == "rejected" {
+			t.Fatalf("submit: %+v %v", r, err)
+		}
+	}
+	submit("prompt-held", "held", api.InputFile{Name: "image.png", Path: image})
+	view := waitFor(t, e, func(v api.Snapshot) bool {
+		return slices.ContainsFunc(v.Items, func(i api.Item) bool { return len(i.Artifacts) == 1 })
+	})
+	if view.LastReceipt.Outcome != "accepted" || view.Phase != "working" || view.CanSend || view.CanSteer {
+		t.Fatalf("insertion claimed completion: %+v", view)
+	}
+	if slices.ContainsFunc(view.Items, func(i api.Item) bool { return i.Text == "foreign output" }) {
+		t.Fatal("projected unowned output")
+	}
+	if err := e.Interrupt(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "interrupted" })
+	submit("prompt-early", "early-completion")
+	view = waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
+	if !slices.ContainsFunc(view.Items, func(i api.Item) bool { return i.Text == "before ACK" }) {
+		t.Fatal("terminal before insertion response was lost")
+	}
+	owner := view.RuntimeOwner
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := fixtureEngine(t, options, false)
+	if err := reopened.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view = reopened.Snapshot()
+	if view.RuntimeOwner != owner || !slices.ContainsFunc(view.Items, func(i api.Item) bool { return len(i.Links) > 0 && i.Links[0].Source != nil }) {
+		t.Fatal("reopen changed the native owner or lost the media handle")
+	}
+}
+
+func TestACPDraftWorkerReturnsOriginalImageFileWithoutTerminal(t *testing.T) {
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, true)
+	image := blueImage(t, options.Directory)
+	work := api.WorkStart{ID: "image-worker", Workspace: filepath.Join(options.Directory, "Worker"),
+		TaskStart: api.TaskStart{RequestID: "image-request", Title: "Image fixture", Prompt: "echo image", Files: []api.InputFile{image}}}
+	if _, err := e.StartWork(t.Context(), work); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		task, _ := e.ReadWork(t.Context(), work.ID)
+		return task.Status == "completed"
+	})
+	caps, err := e.WorkCapabilities(t.Context(), work.ID)
+	if err != nil || !caps.Interactions || !caps.Files {
+		t.Fatalf("worker capability = %+v %v", caps, err)
+	}
+	if _, err := e.WorkTerminal(t.Context(), work.ID); err == nil {
+		t.Fatal("ACP worker offered a terminal")
+	}
+	history, err := e.ReadWorkConversation(t.Context(), work.ID)
+	if err != nil || len(history) != 2 || len(history[1].Artifacts) != 1 {
+		t.Fatalf("worker media history = %+v %v", history, err)
+	}
+	id := history[1].Artifacts[0].ID
+	got, err := e.ReadWorkFile(t.Context(), work.ID, id)
+	if err != nil || got.MediaType != "image/png" {
+		t.Fatalf("worker image: type %q %v", got.MediaType, err)
+	}
+	want, err := os.ReadFile(image.Path)
+	if err != nil || !slices.Equal(got.Data, want) {
+		t.Fatal("Worker did not retain the original image bytes", err)
+	}
+	if _, err := e.ReadWorkFile(t.Context(), "different-worker", id); err == nil {
+		t.Fatal("file handle acquired a new Worker owner")
+	}
+}

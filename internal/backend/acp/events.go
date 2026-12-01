@@ -21,7 +21,13 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 	}
 	e, s := c.engine, c.session
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	var consume bool
+	defer func() {
+		e.mu.Unlock()
+		if consume {
+			e.consumeSeed(s, c.tools)
+		}
+	}()
 	// Load can replay history before its response. Only a live, loaded owner
 	// with an admitted turn may project output into this transcript.
 	if s.connection != c || in.SessionId != c.id {
@@ -39,39 +45,26 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 	if t == nil {
 		return nil
 	}
-	confirmed := s.LastReceipt.Outcome == "accepted"
 	switch {
-	case u.UserMessageChunk != nil:
-		e.accept(s, t)
-	case u.AgentMessageChunk != nil:
-		e.accept(s, t)
-		if b := u.AgentMessageChunk.Content.Text; b != nil {
-			e.appendText(s, t, b.Text)
-		}
-	case u.ToolCall != nil || u.ToolCallUpdate != nil || u.Plan != nil || u.AgentThoughtChunk != nil:
-		e.accept(s, t)
+	case u.UserMessageChunk != nil, u.AgentMessageChunk != nil, u.ToolCall != nil,
+		u.ToolCallUpdate != nil, u.Plan != nil, u.AgentThoughtChunk != nil:
 	default:
 		return nil
 	}
-	if !confirmed {
-		if err := s.save(); err != nil {
-			return err
-		}
+	if err := e.confirm(s, t); err != nil {
+		return err
+	}
+	consume = s.PendingSeed != nil
+	switch {
+	case u.AgentMessageChunk != nil:
+		e.appendContent(s, t, t.id+"/assistant", "assistant", u.AgentMessageChunk.Content, false)
+	case u.ToolCall != nil && len(u.ToolCall.Content) > 0:
+		e.replaceToolContent(s, t, string(u.ToolCall.ToolCallId), u.ToolCall.Content)
+	case u.ToolCallUpdate != nil && u.ToolCallUpdate.Content != nil:
+		e.replaceToolContent(s, t, string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Content)
 	}
 	e.signal()
 	return nil
-}
-
-func (e *Engine) appendText(s *session, t *turn, text string) {
-	id := t.id + "/assistant"
-	if n := len(s.Items); n > 0 && s.Items[n-1].ID == id {
-		s.Items[n-1].Text += text
-	} else {
-		s.Items = append(s.Items, api.Item{ID: id, TurnKey: t.id, Kind: "assistant", Status: "running", Text: text})
-	}
-	if s.Task.ID != "" {
-		s.Task.Result += text
-	}
 }
 
 type interaction struct {
@@ -120,9 +113,8 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	}
 	answer := i.answer
 	s.approvals[i.card.ID] = i
-	if s.LastReceipt.Outcome != "accepted" {
-		e.accept(s, i.turn)
-		_ = s.save()
+	if !c.usingV2() {
+		_ = e.confirm(s, i.turn)
 	}
 	e.signal()
 	e.mu.Unlock()
@@ -229,9 +221,16 @@ func (e *Engine) Decide(ctx context.Context, d api.Decision) error {
 }
 func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) error {
 	e.mu.Lock()
-	s := e.resident
+	var s *session
 	if taskID != "" {
 		s = e.workers[taskID]
+	} else {
+		for _, owner := range e.residents() {
+			if owner.approvals[d.ID] != nil {
+				s = owner
+				break
+			}
+		}
 	}
 	if s == nil {
 		e.mu.Unlock()
@@ -242,7 +241,7 @@ func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) erro
 		e.mu.Unlock()
 		return err
 	}
-	disconnected := s.connection.child.Connection.Done()
+	disconnected := s.connection.rpc.Done()
 	e.mu.Unlock()
 	select {
 	case written := <-i.written:

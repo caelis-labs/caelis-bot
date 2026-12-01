@@ -3,28 +3,24 @@ package acp
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
-	"unicode/utf8"
+	"time"
 
+	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	mdtext "github.com/yuin/goldmark/text"
 )
 
 const maxInputBytes = 4 << 20
-
-var markdownLink = regexp.MustCompile(`!?\[([^\]]+)\]\(([^)]+)\)`)
 
 func (e *Engine) ValidateWorkFiles(ctx context.Context, _ string, files []api.InputFile) error {
 	metadata, err := api.WorkFileMetadataFor(files)
@@ -52,136 +48,196 @@ func (e *Engine) retainInputs(ctx context.Context, s *session, request, text str
 	return kept, err
 }
 
-// Only a parsed link to an existing file within the original visible workspace
-// can acquire a handle. Retained bytes keep earlier cards stable after edits.
-func (e *Engine) publishLinks(s *session, item *api.Item) {
-	if s.Workspace == "" || item.Text == "" {
+// Only bytes carried by typed ACP content can create a new artifact. Resource
+// URIs and Markdown remain display data even when they name an existing file.
+func (e *Engine) appendContent(s *session, t *turn, id, kind string, block wire.ContentBlock, replace bool) {
+	if replace {
+		e.replaceContent(s, id)
+	}
+	var item *api.Item
+	for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
+		if s.Items[i].ID == id {
+			item = &s.Items[i]
+			break
+		}
+	}
+	if item == nil {
+		s.Items = append(s.Items, api.Item{ID: id, TurnKey: t.id, Kind: kind, Status: "running", SeenAt: time.Now().UnixMicro()})
+		item = &s.Items[len(s.Items)-1]
+	}
+	if block.Text != nil {
+		item.Text += block.Text.Text
+		if item.ChatText != "" {
+			item.ChatText += block.Text.Text
+		}
+		if s.Task.ID != "" && kind == "assistant" {
+			s.Task.Result += block.Text.Text
+		}
 		return
 	}
-	root, err := os.OpenRoot(s.Workspace)
-	if err != nil {
+	if len(item.Artifacts) >= 16 {
 		return
 	}
-	defer root.Close()
-	seen := map[string]bool{}
-	admitted := map[string]bool{}
-	input := []byte(item.Text)
-	doc := goldmark.DefaultParser().Parse(mdtext.NewReader(input))
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering || len(item.Links) >= 16 {
-			return ast.WalkContinue, nil
+	name, image, data := contentBytes(block)
+	if len(data) == 0 || t.artifactBytes+len(data) > 32<<20 {
+		return
+	}
+	sum := sha256.Sum256(data)
+	artifact := api.Artifact{
+		ID:   "acp-file-" + api.WorkFingerprint([]string{e.owner(s), id, name, fmt.Sprint(len(item.Artifacts)), hex.EncodeToString(sum[:])}),
+		Name: name,
+	}
+	path := e.artifactPath(artifact)
+	if localstate.EnsurePrivateDirectory(filepath.Dir(path)) != nil || os.WriteFile(path, data, 0600) != nil {
+		return
+	}
+	t.artifactBytes += len(data)
+	item.Artifacts = append(item.Artifacts, artifact)
+	if image && s.Task.ID == "" {
+		destination := "acp-attachment:" + artifact.ID
+		item.Links = append(item.Links, api.ChatLink{Destination: destination, File: artifact})
+		if item.ChatText == "" {
+			item.ChatText = item.Text
 		}
-		var raw []byte
-		switch v := n.(type) {
-		case *ast.Link:
-			raw = v.Destination
-		case *ast.Image:
-			raw = v.Destination
-		default:
-			return ast.WalkContinue, nil
-		}
-		destination, name := markdownfile.LinkTarget(raw)
-		if seen[destination] {
-			return ast.WalkContinue, nil
-		}
-		seen[destination] = true
-		file, digest, _ := strings.Cut(name, "#sha256=")
-		parsed, err := url.Parse(file)
-		if err != nil || parsed.Host != "" || parsed.Scheme != "" && parsed.Scheme != "file" {
-			return ast.WalkContinue, nil
-		}
-		p := markdownfile.ScopePath(markdownfile.Path(file))
-		if filepath.IsAbs(p) {
-			p, err = filepath.Rel(s.Workspace, p)
-		}
-		if err != nil || !visiblePath(p) {
-			return ast.WalkContinue, nil
-		}
-		real, err := filepath.EvalSymlinks(filepath.Join(s.Workspace, p))
-		if err != nil {
-			return ast.WalkContinue, nil
-		}
-		base, err := filepath.EvalSymlinks(s.Workspace)
-		if err != nil {
-			return ast.WalkContinue, nil
-		}
-		rel, err := filepath.Rel(base, real)
-		if err != nil || !visiblePath(rel) {
-			return ast.WalkContinue, nil
-		}
-		info, err := root.Stat(rel)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > api.MaxWorkFileBytes {
-			return ast.WalkContinue, nil
-		}
-		f, err := root.Open(rel)
-		if err != nil {
-			return ast.WalkContinue, nil
-		}
-		data, err := io.ReadAll(io.LimitReader(f, api.MaxWorkFileBytes+1))
-		_ = f.Close()
-		if err != nil || len(data) > api.MaxWorkFileBytes {
-			return ast.WalkContinue, nil
-		}
-		a2ui := strings.EqualFold(filepath.Ext(p), ".a2ui")
-		sum := sha256.Sum256(data)
-		if a2ui && (len(data) > 8192 || !utf8.Valid(data) || digest != hex.EncodeToString(sum[:])) {
-			return ast.WalkContinue, nil
-		}
-		id := "acp-file-" + api.WorkFingerprint([]string{e.owner(s), item.ID, destination, hex.EncodeToString(sum[:])})
-		artifact := api.Artifact{ID: id, Name: filepath.Base(p), A2UI: a2ui}
-		dir := filepath.Join(e.options.Directory, "acp-artifacts", id)
-		if err = os.MkdirAll(dir, 0700); err != nil {
-			return ast.WalkContinue, nil
-		}
-		target := filepath.Join(dir, artifact.Name)
-		if err = os.WriteFile(target, data, 0600); err != nil {
-			return ast.WalkContinue, nil
-		}
-		item.Artifacts = append(item.Artifacts, artifact)
-		link := api.ChatLink{Destination: destination, File: artifact}
-		switch strings.ToLower(filepath.Ext(p)) {
-		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-			link.Source = &api.ChatImageSource{Name: artifact.Name, Open: func() (*os.File, error) { return os.Open(target) }}
-		}
-		item.Links = append(item.Links, link)
-		admitted[string(raw)] = true
-		return ast.WalkContinue, nil
-	})
-	if len(item.Links) > 0 {
-		item.ChatText = item.Text
-		item.Text = markdownLink.ReplaceAllStringFunc(item.Text, func(match string) string {
-			parts := markdownLink.FindStringSubmatch(match)
-			if admitted[strings.Trim(parts[2], "<>")] {
-				return parts[1]
-			}
-			return match
-		})
+		item.ChatText += fmt.Sprintf("\n\n![%s](%s)\n\n", name, destination)
 	}
 }
 
-func visiblePath(path string) bool {
-	if !filepath.IsLocal(path) || path == "." {
-		return false
-	}
-	for _, part := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
-		if strings.HasPrefix(part, ".") {
-			return false
+func (e *Engine) replaceContent(s *session, id string) {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		item := &s.Items[i]
+		if item.ID == id {
+			item.Text, item.ChatText = "", ""
+			item.Artifacts, item.Links = nil, nil
+			if s.Task.ID != "" && item.Kind == "assistant" {
+				rebuildWorkerResult(s, item.TurnKey)
+			}
+			return
 		}
 	}
-	return true
+}
+
+func rebuildWorkerResult(s *session, turnKey string) {
+	var text strings.Builder
+	for _, item := range s.Items {
+		if item.TurnKey == turnKey && item.Kind == "assistant" {
+			text.WriteString(item.Text)
+		}
+	}
+	s.Task.Result = text.String()
+}
+
+func (e *Engine) replaceToolContent(s *session, t *turn, toolID string, blocks []wire.ToolCallContent) {
+	id := t.id + "/tool/" + toolID
+	e.replaceContent(s, id)
+	for _, block := range blocks {
+		if block.Content != nil && block.Content.Content.Text == nil {
+			e.appendContent(s, t, id, "tool", block.Content.Content, false)
+		}
+	}
+}
+
+func contentBytes(block wire.ContentBlock) (name string, image bool, data []byte) {
+	var encoded, mime string
+	switch {
+	case block.Image != nil:
+		encoded, mime = block.Image.Data, block.Image.MimeType
+	case block.Audio != nil:
+		encoded, mime = block.Audio.Data, block.Audio.MimeType
+	case block.Resource != nil:
+		r := block.Resource.Resource
+		if r.TextResourceContents != nil && len(r.TextResourceContents.Text) <= maxInputBytes {
+			return "resource.txt", false, []byte(r.TextResourceContents.Text)
+		}
+		if r.BlobResourceContents != nil {
+			encoded = r.BlobResourceContents.Blob
+			if r.BlobResourceContents.MimeType != nil {
+				mime = *r.BlobResourceContents.MimeType
+			}
+		}
+	}
+	if len(encoded) == 0 || len(encoded) > base64.StdEncoding.EncodedLen(maxInputBytes) {
+		return "", false, nil
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(data) > maxInputBytes {
+		return "", false, nil
+	}
+	if suffix := imageExtension(mime); suffix != "" && http.DetectContentType(data) == mime {
+		return "image" + suffix, true, data
+	}
+	if block.Image != nil {
+		return "", false, nil
+	}
+	extension := ".bin"
+	switch mime {
+	case "audio/wav", "audio/wave", "audio/x-wav":
+		extension = ".wav"
+	case "audio/mpeg":
+		extension = ".mp3"
+	case "audio/ogg":
+		extension = ".ogg"
+	case "application/pdf":
+		extension = ".pdf"
+	}
+	return "attachment" + extension, false, data
+}
+
+func imageExtension(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	default:
+		return ""
+	}
+}
+
+func (e *Engine) artifactPath(file api.Artifact) string {
+	return filepath.Join(e.options.Directory, "acp-artifacts", file.ID, file.Name)
+}
+
+// Rebuild host-only openers from saved artifact handles after restart.
+func (e *Engine) chatItem(s *session, item api.Item) api.Item {
+	item.ChatOwner = e.owner(s)
+	if len(item.Links) == 0 {
+		return item
+	}
+	item.Links = slices.Clone(item.Links)
+	for i := range item.Links {
+		link := &item.Links[i]
+		if !strings.HasPrefix(link.Destination, "acp-attachment:") {
+			continue
+		}
+		path, err := e.artifact(s, link.File.ID)
+		if err == nil {
+			link.Source = &api.ChatImageSource{Name: link.File.Name, Open: func() (*os.File, error) { return os.Open(path) }}
+		}
+	}
+	return item
 }
 
 func (e *Engine) Artifact(id string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.artifact(e.resident, id)
+	for _, s := range e.residents() {
+		if path, err := e.artifact(s, id); err == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("ACP attachment is unavailable from its original session.")
 }
 func (e *Engine) artifact(s *session, id string) (string, error) {
 	if s != nil && strings.HasPrefix(id, "acp-file-") && filepath.IsLocal(id) && filepath.Base(id) == id {
 		for _, item := range s.Items {
 			for _, file := range item.Artifacts {
 				if file.ID == id && filepath.IsLocal(file.Name) && filepath.Base(file.Name) == file.Name {
-					path := filepath.Join(e.options.Directory, "acp-artifacts", id, file.Name)
+					path := e.artifactPath(file)
 					info, err := os.Lstat(path)
 					if err == nil && info.Mode().IsRegular() {
 						return path, nil

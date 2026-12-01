@@ -25,7 +25,7 @@ func (r *Runtime) BeginUserActivity() (func(), error) {
 	engine := r.engine
 	r.mu.Unlock()
 	var state api.ConversationState
-	if native, ok := engine.(api.ConversationRuntime); ok {
+	if native, ok := engine.(api.ConversationStateSource); ok {
 		state = native.ConversationState()
 	}
 	r.continuity.Lock()
@@ -64,7 +64,7 @@ func (r *Runtime) handoffBlocksTool(ctx context.Context, name string) bool {
 		r.mu.Lock()
 		engine := r.engine
 		r.mu.Unlock()
-		if native, ok := engine.(api.ConversationRuntime); ok {
+		if native, ok := engine.(api.ConversationStateSource); ok {
 			if session := native.ConversationState().Session; session != "" && session != invocation.Session {
 				return true
 			}

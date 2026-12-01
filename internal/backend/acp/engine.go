@@ -13,7 +13,9 @@ import (
 	"time"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/acp-go-sdk/transport/stdio"
+	"github.com/caelis-labs/caelis-bot/internal/backend/activation"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
@@ -28,10 +30,15 @@ type Options struct {
 
 type operation struct {
 	Kind, Fingerprint, Outcome string
+	Source                     api.SystemSource
+	Turn, Terminal             string
 }
 
 type savedSession struct {
 	Version                                 int
+	RenewedBy                               string
+	Renewals                                map[string]renewal
+	PendingSeed                             *api.ContextSeed
 	Session, Workspace, Prompt, Turn, Phase string
 	Task                                    api.Task
 	Execution                               api.WorkExecutionSettings
@@ -62,18 +69,31 @@ type turn struct {
 	cancelPermission    chan struct{}
 	stopSent            bool
 	stopRequest         string
+	inserted, echo      v2.MessageId
+	terminal            wire.StopReason
+	draftDone           chan struct{}
+	beforeInsertion     []draftContent
+	unconfirmedBytes    int
+	artifactBytes       int
+	seed                api.ContextSeed
+	tools               *api.ToolConnection
 }
 
 type connection struct {
-	engine       *Engine
-	session      *session
-	child        *stdio.ClientProcess
-	id           wire.SessionId
-	capabilities wire.AgentCapabilities
-	systemPrompt bool
-	build        string
-	configMu     sync.Mutex
-	config       []wire.SessionConfigOption
+	scope, scopePath string
+	engine           *Engine
+	session          *session
+	process          *stdio.Process
+	rpc              *wire.Connection
+	draft            *v2.ClientSideConnection
+	draftState       string // guarded by engine.mu
+	tools            *api.ToolConnection
+	id               wire.SessionId
+	capabilities     wire.AgentCapabilities
+	systemPrompt     bool
+	build            string
+	configMu         sync.Mutex
+	config           []wire.SessionConfigOption
 }
 
 type Engine struct {
@@ -81,6 +101,7 @@ type Engine struct {
 	op                sync.Mutex // native admission, load, configuration and cancel
 	mu                sync.Mutex // projection, receipt commits and callback ownership
 	resident          *session
+	past              []*session
 	workers           map[string]*session
 	unreadableWorkers map[string]error
 	tools             *api.ToolConnection
@@ -116,6 +137,10 @@ func New(options Options, retained bool) (*Engine, error) {
 	var err error
 	if !retained {
 		e.resident, err = readSession(filepath.Join(options.Directory, "acp-resident.json"))
+		if err != nil {
+			return nil, err
+		}
+		e.past, err = e.readPast(e.resident)
 		if err != nil {
 			return nil, err
 		}
@@ -211,6 +236,9 @@ func (e *Engine) Connect(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	err := e.open(ctx, s, e.options.Notebook, api.WorkModel(e.options.Execution), true)
+	if errors.Is(err, errSessionNotRestorable) && s.Session != "" {
+		_, err = e.rotate(ctx, "restore:"+api.WorkFingerprint(s.Session), s.Session, "", true)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err == nil {
@@ -244,7 +272,7 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 	}
 	actual, err := c.selectExecution(ctx, want)
 	if err != nil {
-		_ = c.child.Close()
+		_ = c.close()
 		return err
 	}
 	e.mu.Lock()
@@ -253,7 +281,7 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 	if err = s.save(); err != nil {
 		s.savedSession = previous
 		e.mu.Unlock()
-		_ = c.child.Close()
+		_ = c.close()
 		return err
 	}
 	s.connection = c
@@ -264,26 +292,28 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 }
 
 func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
-	<-c.child.Connection.Done()
+	<-c.rpc.Done()
+	_ = c.rpc.Wait(context.Background())
 	e.mu.Lock()
 	if s.connection != c {
 		e.mu.Unlock()
-		_ = c.child.Close()
+		_ = c.close()
 		return
 	}
 	s.connection = nil
 	// Wait owns prompt settlement, including responses already buffered by SDK.
 	active := s.active
-	if resident {
+	current := resident && s == e.resident
+	if current {
 		e.state, e.issue = "unavailable", "runtime_unavailable"
 	}
 	e.signal()
 	e.mu.Unlock()
-	_ = c.child.Close()
+	_ = c.close()
 	if active != nil {
 		<-active.done
 	}
-	if resident {
+	if current {
 		e.RequestReconnectProbe()
 	}
 }
@@ -337,13 +367,15 @@ func (e *Engine) Close(ctx context.Context) error {
 	e.closed = true
 	e.cancel()
 	e.state = "disconnected"
-	var children []*stdio.ClientProcess
+	var children []*connection
 	prepend := func(s *session) {
 		if s != nil && s.connection != nil {
-			children = append(children, s.connection.child)
+			children = append(children, s.connection)
 		}
 	}
-	prepend(e.resident)
+	for _, s := range e.residents() {
+		prepend(s)
+	}
 	for _, s := range e.workers {
 		prepend(s)
 	}
@@ -351,7 +383,7 @@ func (e *Engine) Close(ctx context.Context) error {
 	e.mu.Unlock()
 	var err error
 	for _, c := range children {
-		err = errors.Join(err, c.Shutdown(ctx))
+		err = errors.Join(err, c.shutdown(ctx))
 	}
 	return err
 }
@@ -362,23 +394,33 @@ func (e *Engine) snapshot() api.Snapshot {
 	if s := e.resident; s != nil {
 		v.RuntimeOwner = e.owner(s)
 		v.Phase = s.Phase
-		v.Items = slices.Clone(s.Items)
-		v.InputSources = slices.Clone(s.Inputs)
-		v.ReportSources = slices.Clone(s.Reports)
-		v.ScheduledSources = slices.Clone(s.Schedules)
 		v.LastReceipt = s.LastReceipt
-		v.CanSend = e.state == "ready" && s.active == nil
+		v.CanSend = e.canSend(s)
 		v.CanInterrupt = s.active != nil && s.connection != nil && !s.active.stopSent
 		if s.active != nil {
 			v.CurrentTurn = s.active.id
 			v.BotStatus = "working"
 		}
-		v.Approvals = publicApprovals(s)
+	}
+	scheduled := map[string]string{}
+	for _, s := range e.residents() {
+		for _, op := range s.Operations {
+			if scheduledInput(op.Source) && op.Turn != "" {
+				scheduled[op.Turn] = op.Terminal
+			}
+		}
+		for _, item := range s.Items {
+			v.Items = append(v.Items, e.chatItem(s, item))
+		}
+		v.InputSources = append(v.InputSources, s.Inputs...)
+		v.ReportSources = append(v.ReportSources, s.Reports...)
+		v.ScheduledSources = append(v.ScheduledSources, s.Schedules...)
+		v.Approvals = append(v.Approvals, publicApprovals(s)...)
 	}
 	for _, worker := range e.workers {
 		v.Approvals = append(v.Approvals, publicApprovals(worker)...)
 	}
-	return v
+	return activation.Present(v, scheduled, false)
 }
 func (e *Engine) WaitSnapshot(ctx context.Context, rev uint64) (api.Snapshot, error) {
 	for {
@@ -452,7 +494,7 @@ func (e *Engine) ChangeExecution(ctx context.Context, want api.ExecutionSettings
 	}
 	defer e.op.Unlock()
 	e.mu.Lock()
-	if e.resident == nil || e.resident.active != nil || e.resident.connection == nil {
+	if e.resident == nil || !e.canSend(e.resident) {
 		e.mu.Unlock()
 		return errors.New("Wait until the ACP conversation is ready and idle.")
 	}
@@ -467,7 +509,7 @@ func (e *Engine) ChangeExecution(ctx context.Context, want api.ExecutionSettings
 		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, restoreErr := c.selectExecution(rollback, old); restoreErr != nil {
-			_ = c.child.Close()
+			_ = c.close()
 			return errors.Join(err, restoreErr)
 		}
 		return err
@@ -504,14 +546,18 @@ func HasResidentBinding(directory string) bool {
 	return err == nil && s.Session != ""
 }
 
-func (e *Engine) ResidentMCPInvocation(id string) (api.ToolInvocation, bool) {
+func (e *Engine) ResidentMCPInvocation(scope, id string) (api.ToolInvocation, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := e.resident
-	if id == "" || s == nil || s.connection == nil || s.active == nil || s.active.stopSent {
+	if id == "" {
 		return api.ToolInvocation{}, false
 	}
-	return api.ToolInvocation{Provider: e.options.Agent.ID, CallID: id, Session: s.Session, Turn: s.active.id, TurnKey: s.active.id}, true
+	for _, s := range e.residents() {
+		if s != nil && s.connection != nil && s.connection.scope == scope && s.active != nil && !s.active.stopSent {
+			return api.ToolInvocation{Provider: e.options.Agent.ID, CallID: id, Session: s.Session, Turn: s.active.id, TurnKey: s.active.id}, true
+		}
+	}
+	return api.ToolInvocation{}, false
 }
 
 // EnableResident attaches a resident to the existing local Worker owner.
@@ -530,7 +576,11 @@ func (e *Engine) EnableResident(ctx context.Context, agent Agent, execution api.
 	if err != nil {
 		return err
 	}
-	e.resident, e.retained, e.options.Execution = s, false, execution
+	past, err := e.readPast(s)
+	if err != nil {
+		return err
+	}
+	e.resident, e.past, e.retained, e.options.Execution = s, past, false, execution
 	e.state, e.issue = "disconnected", ""
 	e.signal()
 	return nil

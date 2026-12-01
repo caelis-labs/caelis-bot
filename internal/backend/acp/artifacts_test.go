@@ -1,57 +1,56 @@
 package acp
 
 import (
-	"crypto/sha256"
-	"fmt"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	wire "github.com/caelis-labs/acp-go-sdk"
 )
 
-func TestACPOriginalNotebookCardRemainsBoundToVerifiedBytes(t *testing.T) {
+const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1E4AAAAASUVORK5CYII="
+
+func TestACPArtifactsRequireTypedContentAndRetainOriginalBytes(t *testing.T) {
 	options := fixtureOptions(t, "")
 	e := fixtureEngine(t, options, false)
 	if err := os.MkdirAll(options.Notebook, 0700); err != nil {
 		t.Fatal(err)
 	}
-	source := filepath.Join(options.Notebook, "original.a2ui")
-	body := []byte(`{"synthetic":"original"}`)
-	if err := os.WriteFile(source, body, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(options.Notebook, "local.png"), []byte("local marker"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	hidden := filepath.Join(options.Notebook, ".bot-runtime")
-	if err := os.Mkdir(hidden, 0700); err != nil {
-		t.Fatal(err)
+	s := e.resident
+	s.Session, s.Workspace = "original-session", options.Notebook
+	turn := &turn{id: "original-turn"}
+	e.appendContent(s, turn, "assistant", "assistant", wire.TextBlock("![local](local.png)"), false)
+	e.appendContent(s, turn, "assistant", "assistant", wire.ContentBlock{ResourceLink: &wire.ContentBlockResourceLink{
+		Type: "resource_link", Name: "referenced", Uri: "file://" + filepath.Join(options.Notebook, "local.png"),
+	}}, false)
+	if item := s.Items[0]; len(item.Artifacts) != 0 || len(item.Links) != 0 {
+		t.Fatalf("local path granted access: %+v", item)
 	}
-	if err := os.WriteFile(filepath.Join(hidden, "fixture.json"), []byte("private marker"), 0600); err != nil {
-		t.Fatal(err)
+	e.appendContent(s, turn, "assistant", "assistant", wire.ContentBlock{Image: &wire.ContentBlockImage{
+		Type: "image", MimeType: "image/png", Data: pngFixture,
+	}}, false)
+	item := s.Items[0]
+	if len(item.Links) != 1 || len(item.Artifacts) != 1 || item.Text != "![local](local.png)" {
+		t.Fatalf("typed content = %+v", item)
 	}
-	item := api.Item{ID: "original-assistant", Kind: "assistant", Status: "completed", Text: fmt.Sprintf("[Card](original.a2ui#sha256=%x) [Wrong](original.a2ui#sha256=%064d) [Private](.bot-runtime/fixture.json)", sha256.Sum256(body), 0)}
-	e.resident.Session = "original-session"
-	e.resident.Workspace = options.Notebook
-	e.publishLinks(e.resident, &item)
-	if len(item.Links) != 1 || len(item.Artifacts) != 1 || !item.Artifacts[0].A2UI {
-		t.Fatalf("unexpected scoped links: %+v", item.Links)
-	}
-	e.resident.Items = []api.Item{item}
-	if err := e.resident.save(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(source, []byte("changed"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Close(t.Context()); err != nil {
+	if err := s.save(); err != nil {
 		t.Fatal(err)
 	}
 	restored := fixtureEngine(t, options, false)
+	item = restored.Snapshot().Items[0]
+	if item.Links[0].Source == nil {
+		t.Fatal("reopened item lost its media source")
+	}
 	path, err := restored.Artifact(item.Artifacts[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(path)
-	if err != nil || string(content) != string(body) {
-		t.Fatalf("retained card = %q %v", content, err)
+	if err != nil || base64.StdEncoding.EncodeToString(content) != pngFixture {
+		t.Fatalf("retained image length = %d, error = %v", len(content), err)
 	}
 }

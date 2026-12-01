@@ -18,6 +18,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "--acp-draft-fixture" {
+		runDraftFixture()
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--acp-fixture" {
 		a := &fixtureAgent{cancelled: make(chan struct{}, 1), mode: os.Args[2], model: "alpha", effort: "medium"}
 		c, err := stdio.NewAgentConnection(a, wire.ConnectionOptions{})
@@ -37,10 +41,10 @@ type fixtureAgent struct {
 	mode, model, effort string
 }
 
-func (a *fixtureAgent) Initialize(_ context.Context, in wire.InitializeRequest) (wire.InitializeResponse, error) {
-	version := in.ProtocolVersion
+func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (wire.InitializeResponse, error) {
+	version := wire.ProtocolVersion(wire.WireProtocolVersion)
 	if a.mode == "version" {
-		version++
+		version += 2
 	}
 	return wire.InitializeResponse{ProtocolVersion: version, AgentCapabilities: wire.AgentCapabilities{LoadSession: a.mode != "no-load"}}, nil
 }
@@ -214,7 +218,7 @@ func TestStableACPOriginalReceiptAndReconnect(t *testing.T) {
 	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "failed" })
 	submit("lost", "hold-unconfirmed")
 	e.mu.Lock()
-	child := e.resident.connection.child
+	child := e.resident.connection.process
 	e.mu.Unlock()
 	_ = child.Close()
 	ready := waitFor(t, e, func(v api.Snapshot) bool { return v.CanSend && v.Phase == "unknown" })
@@ -375,21 +379,71 @@ func TestACPResidentPromotionKeepsRunningWorkerAndToolIsolation(t *testing.T) {
 	}
 }
 
-func TestACPReopenDoesNotReplaceUnsupportedOriginalSession(t *testing.T) {
+func TestACPReopenWithoutLoadKeepsHistoryUnderOriginalOwner(t *testing.T) {
 	options := fixtureOptions(t, "no-load")
 	initial := fixtureEngine(t, options, false)
 	if err := initial.Connect(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	owner := initial.Snapshot().RuntimeOwner
+	if _, err := initial.Submit(t.Context(), api.Submission{ID: "before-restart", Text: "hello"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, initial, func(v api.Snapshot) bool { return v.Phase == "completed" })
 	if err := initial.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	restored := fixtureEngine(t, options, false)
-	if err := restored.Connect(t.Context()); err == nil {
-		t.Fatal("unsupported session load allocated a new session")
+	if err := restored.Connect(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if v := restored.Snapshot(); v.RuntimeOwner != owner || v.CanSend {
+	if v := restored.Snapshot(); v.RuntimeOwner == owner || !v.CanSend || len(v.Items) != 3 || v.Items[0].ChatOwner != owner || v.Items[2].Kind != "controlNotice" || v.LastReceipt.ID != "" {
 		t.Fatalf("original identity drifted: %+v", v)
+	}
+}
+
+func TestACPSystemEventKeepsOriginalReceiptAcrossBusyExpiryAndDuplicate(t *testing.T) {
+	e := fixtureEngine(t, fixtureOptions(t, ""), false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Submit(t.Context(), api.Submission{ID: "native-busy", Text: "cancel-me"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.LastReceipt.Outcome == "accepted" })
+	callback := api.SystemMessage{Source: api.SystemCallback, ID: "callback-original", Text: "Synthetic callback",
+		OriginRequests: []string{"previous-user"}, Grants: []string{"schedule:previous-registration"}}
+	if r, err := e.SubmitSystem(t.Context(), callback); err != nil || r.Outcome != "rejected" || !r.Deferred {
+		t.Fatalf("busy result %+v %v", r, err)
+	}
+	if err := e.Interrupt(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.CanSend })
+	deadline := time.Now()
+	expired := api.WithSystemDispatchDeadline(t.Context(), deadline, func() time.Time { return deadline })
+	if r, err := e.SubmitSystem(expired, callback); !errors.Is(err, api.ErrSystemDispatchExpired) || !r.Deferred {
+		t.Fatalf("expired dispatch result %+v %v", r, err)
+	}
+	if r := e.SystemReceipt(callback.ID); r.Outcome != "unknown" {
+		t.Fatalf("pre-dispatch expiry wrote a terminal receipt: %+v", r)
+	}
+	for _, emission := range []api.SystemMessage{
+		callback,
+		{Source: api.SystemReminder, ID: "reminder-original", Text: "Synthetic reminder", Grants: []string{"legacy-grant"}},
+	} {
+		if r, err := e.SubmitSystem(t.Context(), emission); err != nil || r.Outcome == "rejected" {
+			t.Fatalf("idle submission: %+v %v", r, err)
+		}
+		waitFor(t, e, func(v api.Snapshot) bool {
+			return v.CanSend && v.Phase == "completed" && v.LastReceipt.ID == emission.ID
+		})
+		prior := e.Snapshot().Revision
+		if r, err := e.SubmitSystem(t.Context(), emission); err != nil || r.Outcome != "accepted" || prior != e.Snapshot().Revision {
+			t.Fatalf("repeat delivery wrote a second prompt: %+v %v", r, err)
+		}
+		if e.SystemReceipt(emission.ID).Outcome != "accepted" {
+			t.Fatal("saved receipt disappeared")
+		}
 	}
 }

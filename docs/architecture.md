@@ -68,20 +68,37 @@ Bot and TUI share the Host principal; Bot configures only its explicit resident 
 Native Team settings select reviewer models; existing work keeps its execution snapshot.
 
 
-Antigravity launches the official `agy acp` over stdio through the published ACP
-Go SDK v1.10.0. The adapter requests and checks stable wire v1
-(`schema-v1.35.0`). The module also contains an experimental draft package.
-Agent login and native tools belong to the Agent. The resident starts in the
-Notebook with Bot's private stdio MCP server and Notebook-local bot-core files.
-Workers receive their own workspace and the Agent's native configuration.
-ACP session options supply model and reasoning choices. Worker catalog discovery
-uses a native session independent of the resident conversation. The adapter validates
-requested values against the session and reads each selected value back before
-sending input. A prompt write is an unconfirmed receipt until native evidence
-arrives. Only the native terminal response determines completion, interruption
-or failure. The adapter loads the saved Session when supported and never replays
-an unconfirmed prompt. Permission choices and supported form requests are bound
-to the original live connection. A lost process retires those pending decisions.
+Antigravity launches the official `agy acp` over stdio. The adapter uses the
+published Go SDK v1.10.0 to offer draft wire v2 (`schema-v2.0.0-beta.4`) and
+accept stable wire v1 (`schema-v1.35.0`). Each protocol uses its typed
+session, configuration, prompt, cancellation and reverse-request payloads.
+V1 resolves the turn from its prompt response. V2 records the insertion
+receipt and waits for the matching user message and terminal foreground state.
+A transport loss preserves original request and outcome evidence.
+
+The resident starts in the Notebook with Bot's scoped stdio MCP and selected
+Skills. Worker Sessions use their own workspace and the Agent's native
+configuration. Agent login belongs to the CLI. Bot-owned MCP and Skill
+selection is captured on the next session open. ACP session options provide
+model and reasoning choices. Worker catalog discovery uses an independent
+session, and selection requires native readback before input is sent.
+
+V1 uses `loadSession` when advertised. V2 requests `session/resume` without
+history replay. Bot retains the local conversation and preserves the original
+identity and receipts. When a resident session cannot be reopened definitively,
+its messages are kept under the old owner and a fresh context receives new
+inputs. The original Worker binding stays available for history and receipts.
+A Dream uses the existing Bot handoff journal and rotates native admission
+once. Old in-flight output, permission choices and form requests retain their
+original connection. Bot consumes the handoff after durable acceptance in the
+successor.
+
+Clock and conditional wakes use Bot's existing delivery ledger. Registration
+references remain provenance. ACP admits wakes while idle and checks
+deadlines and duplicates at the original receipt boundary. Prompt modality
+capabilities select inline images, audio or embedded data. Assistant and tool
+attachments come from typed payload bytes and use the existing chat media,
+history and Worker file handles. Markdown and resource URIs carry display data.
 
 Worker model profiles use a target-owned catalog. A profile ID selects one
 harness and model. ACP uses the Caelis ACP profile ID convention with the native

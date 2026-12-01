@@ -36,7 +36,8 @@ func (r *Runtime) callDreamTool(ctx context.Context, args map[string]any) api.To
 		return compactError("handoff_unavailable", err)
 	}
 	out := compactValue(map[string]any{"ok": true, "data": map[string]any{"callId": invocation.CallID, "sourceSession": invocation.Session, "turn": invocation.Turn, "status": "accepted"}}, false)
-	out.TurnComplete = invocation.Provider == "codex"
+	_, acp := r.engine.(api.ResidentMCPInvocation)
+	out.TurnComplete = invocation.Provider == "codex" || acp
 	out.CheckTurnComplete = func() error { return r.checkDreamCompletion(invocation) }
 	return out
 }

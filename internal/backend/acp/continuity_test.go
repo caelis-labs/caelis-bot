@@ -1,0 +1,87 @@
+package acp
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/plugins"
+)
+
+func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *testing.T) {
+	options := fixtureOptions(t, "bridge")
+	e := fixtureEngine(t, options, false)
+	tools := &api.ToolConnection{
+		NotebookDirectory: options.Notebook, Command: options.Agent.Command,
+		PublishCaelisMCP: func(dir string) (string, error) { return filepath.Join(dir, "unused.json"), nil },
+		PublishScopedMCP: func(dir, scope string) (string, error) { return filepath.Join(dir, scope+".json"), nil },
+	}
+	if err := e.ConfigureBotTools(tools); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	old := e.resident
+	oldConnection := old.connection
+	oldOwner := e.Snapshot().RuntimeOwner
+	input := api.Submission{ID: "old-user", Text: "needs-permission needs-answer"}
+	if _, err := e.Submit(t.Context(), input, nil); err != nil {
+		t.Fatal(err)
+	}
+	oldApproval := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
+	call, ok := e.ResidentMCPInvocation(oldConnection.scope, "dream-call")
+	if !ok {
+		t.Fatal("original stdio owner missing")
+	}
+	if err := e.UpdateBotPlugins(t.Context(), plugins.Selection{Revision: 7, SkillRoots: []string{filepath.Join(options.Notebook, "plugin")}}); err != nil {
+		t.Fatal(err)
+	}
+	commits := 0
+	ctx := api.WithRenewalCommit(t.Context(), func(_ string, adopt func() error) error {
+		commits++
+		return adopt()
+	})
+	id, err := e.RenewAfterTool(ctx, call)
+	if err != nil || id == old.Session {
+		t.Fatalf("renewal = %q %v", id, err)
+	}
+	again, err := e.RenewAfterTool(ctx, call)
+	if err != nil || again != id || commits != 1 {
+		t.Fatalf("original renewal replay: %s %v, commits=%d", again, err, commits)
+	}
+	view := e.Snapshot()
+	if !view.CanSend || view.RuntimeOwner == oldOwner || len(view.Approvals) != 1 || view.Approvals[0].ID != oldApproval.ID {
+		t.Fatalf("handoff lost original approval or new ingress: %+v", view)
+	}
+	if got, ok := e.ResidentMCPInvocation(oldConnection.scope, "old-followup"); !ok || got.Session != old.Session || got.Turn != call.Turn {
+		t.Fatal("old stdio call moved to the successor")
+	}
+	if oldConnection.tools.Plugins.Revision != 0 || e.resident.connection.tools.Plugins.Revision != 7 {
+		t.Fatal("Bot selection changed old running configuration or was lost on rotation")
+	}
+	if _, err := e.Submit(t.Context(), api.Submission{ID: "new-user", Text: "new request"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
+	if err := e.Decide(t.Context(), api.Decision{ID: oldApproval.ID, Choice: "allow-original"}); err != nil {
+		t.Fatal(err)
+	}
+	oldQuestion := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 && v.Approvals[0].Action == "question" }).Approvals[0]
+	if err := e.Decide(t.Context(), api.Decision{ID: oldQuestion.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool {
+		return slices.ContainsFunc(v.Items, func(i api.Item) bool {
+			return i.Kind == "assistant" && i.ChatOwner == oldOwner && i.Status == "completed"
+		})
+	})
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := fixtureEngine(t, options, false)
+	if got, err := reopened.RenewAfterTool(t.Context(), call); err != nil || got != id {
+		t.Fatalf("restart lost the original handoff receipt: %q %v", got, err)
+	}
+}
