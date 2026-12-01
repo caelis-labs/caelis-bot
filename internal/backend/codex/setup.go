@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 // Setup subscribes to the public daemon on its own connection for login notifications.
@@ -84,10 +85,12 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 	return s.client, nil
 }
 func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error) {
-	s.op.Lock()
-	defer s.op.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		return api.SetupState{}, err
+	}
+	defer s.op.Unlock()
 	v := api.SetupState{State: "login", Models: []api.SetupChoice{}}
 	c, e := s.clientFor(ctx, path)
 	if e != nil {

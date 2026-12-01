@@ -63,7 +63,12 @@ body[data-surface="history"] {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 14px var(--chat-gutter) 28px;
+}
+
+.chat-scroll[data-following] {
+  overflow-anchor: none;
 }
 
 .history-surface:has(.chat-settings-entry) .chat-scroll {
@@ -113,9 +118,17 @@ body[data-surface="history"] {
   text-align: center;
 }
 
+.new-messages-anchor {
+  position: relative;
+  flex: 0 0 0;
+  display: grid;
+  justify-items: center;
+}
+
 .new-messages {
-  align-self: center;
-  margin-bottom: 6px;
+  position: absolute;
+  z-index: 2;
+  bottom: 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--caelis-popover);

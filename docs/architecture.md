@@ -311,7 +311,12 @@ turns as private context and omit it from the displayed user message. For older
 records, Bot can recover the name from the exact accepted introduction in its
 chat log. `chat.sqlite` owns the IM transcript and accepted user activity.
 Native Session provenance stays private in each observed row. The transcript
-scopes local IDs by Session and updates existing bubbles in place. A card or
+scopes local IDs by Session and updates existing bubbles in place. For Caelis,
+the Store, principal and Session identify a chat row across Host restarts. The
+live Host instance still fences native receipts and input sources. Upgrade
+reconciles older copies using native item identities, retains the first
+display ID and time, and preserves references through the former display IDs.
+A native observation can restore an older row's durable Session provenance. A card or
 quote references its displayed row, and the host resolves that row to its
 original Session before dispatch. Unavailable or unproven sources receive a
 local refusal. Ordinary input keeps the selected ingress route.

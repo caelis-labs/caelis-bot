@@ -25,6 +25,15 @@ func (s *Service) InspectSetup(ctx context.Context, v api.RuntimeSettings) (api.
 	}
 	return s.setup.Inspect(ctx, v)
 }
+
+// InspectSavedSetup is a read-only status probe of the current saved profile.
+func (s *Service) InspectSavedSetup(ctx context.Context, runtime string) (api.SetupState, error) {
+	if s.setup == nil {
+		return api.SetupState{}, errors.New("运行时管理不可用")
+	}
+	return s.setup.InspectSaved(ctx, runtime)
+}
+
 func (s *Service) SetupCatalog(ctx context.Context, v api.SetupRequest) ([]api.SetupChoice, error) {
 	if s.setup == nil {
 		return nil, errors.New("运行时管理不可用")

@@ -28,3 +28,14 @@ func NativeChatID(owner, id string) string {
 	prefix := strings.TrimSuffix(ChatID(owner, "item"), "item")
 	return strings.TrimPrefix(id, prefix)
 }
+
+// CaelisChatOwner scopes transcript identities to the durable native binding.
+func CaelisChatOwner(store, principal, session string) string {
+	if store == "" || principal == "" || session == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(store + "\x00" + principal + "\x00" + session))
+	return "caelis:" + hex.EncodeToString(sum[:16])
+}
+
+func IsCaelisChatOwner(owner string) bool { return strings.HasPrefix(owner, "caelis:") }

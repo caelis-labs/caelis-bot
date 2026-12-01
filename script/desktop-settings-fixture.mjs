@@ -116,10 +116,12 @@ export const Call={ByName:async(name,...args)=>{
   else{workerRuntime=args[1];workerModel=args[2];}
   return;
  case 'SetupProfile':return {runtime:args[0],cliPath:'',caelisStore:''};
+ case 'InspectSavedSetup':
  case 'InspectSetup':{
+  const settings=typeof args[0]==='string'?{runtime:args[0],cliPath:'',caelisStore:''}:args[0];
   await sleep(window.fixtureRefreshDelay||800);
-  if(window.fixtureRuntimeFailure===args[0].runtime)throw Error('Synthetic Runtime read failure');
-  return {settings:args[0],installation:{installed:true,version:'fixture',path:'',updateState:''},state:'ready',models:[{value:option.model,label:option.name,parameters:option,current:true,noAuth:false}],selectedModel:option.model,accountType:'chatgpt',loginPending:false};
+  if(window.fixtureRuntimeFailure===settings.runtime)throw Error('Synthetic Runtime read failure');
+  return {settings,installation:{installed:true,version:'fixture',path:'',updateState:''},state:'ready',models:[{value:option.model,label:option.name,parameters:option,current:true,noAuth:false}],selectedModel:option.model,accountType:'chatgpt',loginPending:false};
  }
  case 'RuntimeExperiments':if(window.fixtureExperimentalInFlight)await window.fixtureExperimentalInFlight;if(window.fixtureExperimentalReadFailure)throw Error('synthetic read failure');return structuredClone(experiments);
  case 'ChangeRuntimeExperiments':{

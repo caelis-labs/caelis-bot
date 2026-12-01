@@ -13,6 +13,13 @@ func (s *Service) SetResidentSubmitter(find func(api.Engine) chatSubmitter) {
 	s.residentSubmitter = find
 }
 
+func chatSnapshotOwner(v api.Snapshot) string {
+	if v.ChatOwner != "" {
+		return v.ChatOwner
+	}
+	return v.RuntimeOwner
+}
+
 func (s *Service) observeChatItem(owner string, item api.Item) api.Item {
 	if item.ChatOwner == "" {
 		item.ChatOwner = owner
@@ -48,7 +55,7 @@ func (s *Service) originalResident(in *api.Submission) (api.Engine, error) {
 	var target api.Engine
 	for _, engine := range owners {
 		snapshot := engine.Snapshot()
-		if snapshot.RuntimeOwner != in.SystemOwner {
+		if snapshot.RuntimeOwner != in.SystemOwner && snapshot.ChatOwner != in.SystemOwner {
 			continue
 		}
 		if target != nil || snapshot.Connection != "ready" || !(snapshot.CanSend || snapshot.CanSteer) {

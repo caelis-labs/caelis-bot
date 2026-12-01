@@ -52,6 +52,20 @@ window.fixtureSet=kind=>{
 
 };
 window.fixtureSet('short');
+if(previewParams.get('fixture')==='stream-layout'){
+ const history=Array.from({length:24},(_,i)=>({id:'history-'+i,kind:i%2?'assistant':'user',turnKey:'old-'+i,text:'Earlier message '+i,status:'completed',artifacts:[]}));
+ Object.assign(snapshot,{currentTurn:'first',items:[...history,{id:'first-input',kind:'user',turnKey:'first',text:'A new question',status:'completed',artifacts:[]}],phase:'working',activity:null});
+ window.fixtureStreamFrame=(frame,text='')=>{
+  let reply=snapshot.items.find(item=>item.id==='fixture-stream');
+  if(frame==='next'){Object.assign(snapshot,{currentTurn:'second',phase:'working',canInterrupt:true});snapshot.items.push({id:'second-input',kind:'user',turnKey:'second',text:'A follow-up',status:'completed',artifacts:[]});}
+  else if(frame==='turn-complete'){Object.assign(snapshot,{phase:'completed',canInterrupt:false});}
+  else{
+   if(!reply){reply={id:'fixture-stream',kind:'assistant',turnKey:'first',artifacts:[]};snapshot.items.push(reply);}
+   Object.assign(reply,{text,status:frame==='item-complete'?'completed':'inProgress'});
+  }
+  revision++;
+ };
+}
 window.fixtureReviewApproval=()=>{fixtureSet('approval');snapshot.items[0].text='需要读取 README.md，继续前请确认访问权限。';revision++;};
 if(previewParams.get('fixture')==='approval'){
  window.fixtureSet('approval');
@@ -573,6 +587,7 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='HistoryVisible')return true;
  if(window.fixtureMediaActions&&['CloseHistory','OpenArtifact','ShowArtifactPreview','OpenMessageLink'].includes(method)){window.fixtureMediaActions.push([method,...args]);return;}
  if(method==='CopyText'){window.fixtureCopiedText=args[0];return;}
+ if(window.fixtureBubbleCalls&&['OpenHistory','OpenMessageLink','DismissPreview','Interrupt'].includes(method))window.fixtureBubbleCalls.push(method);
  if(method==='Interrupt')window.fixtureSet('stop');
  if(method==='DismissPreview')snapshot.previewDismissed=true;
  if(method==='Decide'){const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
@@ -595,7 +610,7 @@ export const Call={ByName:async(name,...args)=>{
  window.webkit?.messageHandlers.preview?.postMessage({method,args});
 }};
 `;
-const root=resolve('frontend/dist');
+const root=resolve(process.env.BOT_PREVIEW_ASSETS||'frontend/dist');
 const localFiles=process.env.BOT_PREVIEW_FIXTURE==='chat-local-files'
  ? '\nwindow.localChatFileData='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_CHAT_FILE_CAPTURE_INPUT,'utf8')))+';\n'+localChatFilesFixture
  : '';

@@ -62,6 +62,9 @@ func (a *fixtureAgent) options() []wire.SessionConfigOption {
 	return config
 }
 func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) (wire.NewSessionResponse, error) {
+	if a.mode == "auth-required" {
+		return wire.NewSessionResponse{}, wire.NewAuthRequired(nil)
+	}
 	if filepath.Base(in.Cwd) == "Notebook" && a.mode == "bridge" && (len(in.McpServers) != 1 || in.McpServers[0].Stdio == nil || in.McpServers[0].Stdio.Name != "caelis_tasks") {
 		return wire.NewSessionResponse{}, wire.NewInvalidParams(nil)
 	}
@@ -471,5 +474,32 @@ func TestACPModelWithoutOptionalControlsUsesEmptyArrays(t *testing.T) {
 	catalog := models(config, false)
 	if len(catalog) != 1 || catalog[0].Efforts == nil || catalog[0].ServiceTiers == nil {
 		t.Fatalf("picker needs empty option arrays: %+v", catalog)
+	}
+}
+
+func TestInspectOptionalAgentDistinguishesMissingStartupAndAuth(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, command string
+		args          []string
+		installed     bool
+		state         string
+	}{
+		{name: "missing", command: filepath.Join(t.TempDir(), "absent-agy"), state: "missing"},
+		{name: "startup failure", command: binary, args: []string{"-not-a-fixture"}, installed: true, state: "unavailable"},
+		{name: "authentication", command: binary, args: []string{"--acp-fixture", "auth-required"}, installed: true, state: "login"},
+		{name: "ready", command: binary, args: []string{"--acp-fixture", "normal"}, installed: true, state: "ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)
+			defer stop()
+			state, err := Inspect(ctx, Agent{ID: Antigravity, Command: tc.command, Args: tc.args}, t.TempDir())
+			if err != nil || state.Installation.Installed != tc.installed || state.State != tc.state {
+				t.Fatalf("optional Runtime inspection: installed=%v state=%s error=%v", state.Installation.Installed, state.State, err)
+			}
+		})
 	}
 }

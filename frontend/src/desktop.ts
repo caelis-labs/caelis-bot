@@ -9,7 +9,15 @@ export async function desktop<T = void>(method: string, ...args: unknown[]): Pro
 export async function backend<T = void>(method: string, ...args: unknown[]): Promise<T> {
 	const start=performance.now();
 	try{return await host<T>('backend',method,...args);}
-	finally{if(navigator.platform.toLowerCase().startsWith('win')&&['SetupProfile','InspectSetup','SetupModels','SetupOverview','ExecutionSettings','LocalWorkerSelection'].includes(method))void desktop('WindowsUIPerformance',method,performance.now()-start).catch(()=>{});}
+	finally{if(navigator.platform.toLowerCase().startsWith('win')&&['SetupProfile','InspectSavedSetup','InspectSetup','SetupModels','SetupOverview','ExecutionSettings','LocalWorkerSelection'].includes(method))void desktop('WindowsUIPerformance',method,performance.now()-start).catch(()=>{});}
+}
+// Web reads can cancel their HTTP request. Wails owns its native invocation.
+export async function backendRead<T>(signal:AbortSignal, method:string, ...args:unknown[]):Promise<T> {
+  signal.throwIfAborted();
+  const selected=productTransport();
+  const value=await (selected?selected<T>('backend',method,args,signal):backend<T>(method,...args));
+  signal.throwIfAborted();
+  return value;
 }
 async function host<T>(service: string,method: string,...args: unknown[]): Promise<T> {
   const selected=productTransport();

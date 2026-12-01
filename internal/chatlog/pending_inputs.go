@@ -44,7 +44,11 @@ func (l *Log) resolvePendingInputs(ctx context.Context, db *sql.DB) error {
 			if previous.ID != "" {
 				item = mergeObservedItem(item, previous)
 			}
-			l.observeLocked(item, false)
+			if l.earlier && previous.ID != "" && api.IsCaelisChatOwner(item.ChatOwner) {
+				l.updateEvictedCaelis(k, item, previous)
+			} else {
+				l.observeLocked(item, false)
+			}
 			delete(l.pendingInputs, k)
 		}
 		l.mu.Unlock()

@@ -62,13 +62,18 @@ test('worker and historical reviews never animate the current conversation',()=>
  assert.equal(chatActivity({...active,phase:'completed',currentTurn:''}),null);
 });
 
-test('streaming reply takes the place of dots; empty, earlier or completed messages do not hide tool waiting', () => {
+test('the same turn does not return to first-response dots after any visible reply', () => {
  const item={id:'answer',kind:'assistant',turnKey:'current',text:'正在回复',status:'inProgress'};
  assert.equal(chatActivity({...running,items:[item]}),null);
  assert.equal(chatActivity({...running,items:[{...item,status:'inProgress'}]}),null);
- for(const change of [{text:''},{turnKey:'previous'},{status:''},{status:'completed'},{kind:'activity'}]) {
+ for(const change of [{text:''},{turnKey:'previous'},{kind:'activity'}]) {
   assert.equal(chatActivity({...running,items:[{...item,...change}]}),'thinking');
  }
+ for(const status of ['completed','']) {
+  assert.equal(chatActivity({...running,items:[{...item,status}]}),null);
+ }
+ assert.equal(chatActivity({...running,phase:'completed',items:[item]}),null);
+ assert.equal(chatActivity({...running,currentTurn:'next',items:[item]}),'thinking');
 });
 
 test('only the latest streaming reply owns reply animation; control states and quiet work preempt it',()=>{

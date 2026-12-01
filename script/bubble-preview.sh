@@ -15,4 +15,6 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 PLIST
 codesign --force --sign - "$bundle"
 for ((attempt=0;attempt<50;attempt++)); do [[ -s "$directory/url" ]] && break; sleep .1; done
-/usr/bin/open -W -n "$bundle" --args "$(cat "$directory/url")" "$BOT_ROOT/.cache/bubble-preview.png"
+args=("$(cat "$directory/url")" "${BOT_PREVIEW_CAPTURE:-$BOT_ROOT/.cache/bubble-preview.png}")
+if [[ "${BOT_PREVIEW_AUTO_CAPTURE:-}" == 1 ]]; then args+=(auto); fi
+/usr/bin/open -W -n "$bundle" --args "${args[@]}"

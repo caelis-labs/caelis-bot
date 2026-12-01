@@ -9,7 +9,7 @@ import (
 // Durations only: never collect model names, file paths, image bytes or prompts.
 func (s *Service) WindowsUIPerformance(phase string, milliseconds float64) {
 	switch phase {
-	case "SetupProfile", "InspectSetup", "SetupModels", "SetupOverview", "ExecutionSettings", "LocalWorkerSelection":
+	case "SetupProfile", "InspectSavedSetup", "InspectSetup", "SetupModels", "SetupOverview", "ExecutionSettings", "LocalWorkerSelection":
 	default:
 		return
 	}

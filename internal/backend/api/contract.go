@@ -24,6 +24,8 @@ type Snapshot struct {
 	CurrentTurn string `json:"currentTurn"`
 	// RuntimeOwner is a host-only fence for replies to completed async items.
 	RuntimeOwner string `json:"-"`
+	// ChatOwner identifies the durable Session independently of a live connection.
+	ChatOwner string `json:"-"`
 	// InputSources is adapter-owned native request/turn/scope evidence. Neither
 	// retained adapter history nor local chat may infer it from RuntimeOwner.
 	InputSources []InputSource `json:"-"`

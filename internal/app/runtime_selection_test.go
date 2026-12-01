@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -196,5 +197,37 @@ func TestWorkerFollowConversationResolvesUnsavedDefault(t *testing.T) {
 				t.Fatal("failed read started work", err)
 			}
 		})
+	}
+}
+
+func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) {
+	a, err := New(t.TempDir(), Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	path := filepath.Join(t.TempDir(), "agy-absent")
+	profile := api.RuntimeSettings{Runtime: "antigravity", CLIPath: path}
+	if err := a.setup.saveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	directory, _ := providerDirectory(a.root, profile.Runtime)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "execution.json"), []byte("invalid preference fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	a.setup.mu.Lock()
+	state, err := a.Backend.InspectSavedSetup(ctx, profile.Runtime)
+	a.setup.mu.Unlock()
+	if err != nil || state.State != "missing" || state.Installation.Installed || state.Settings != profile {
+		t.Fatalf("missing optional agent: state=%s installed=%v err=%v", state.State, state.Installation.Installed, err)
+	}
+	saved, err := a.setup.Profile(profile.Runtime)
+	if err != nil || saved != profile {
+		t.Fatal("status inspection changed the saved profile", err)
 	}
 }

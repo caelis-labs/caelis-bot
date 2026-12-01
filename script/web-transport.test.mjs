@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {webReadDeadline,withinWebDeadline} from '../frontend/src/web-deadline.ts';
 import {webRoutes} from '../frontend/src/web-routes.ts';
 import {createNavigationGuard,parseWebRoute,webRouteHash,taskToggleRoute} from '../frontend/src/web-navigation.ts';
 import {feedbackSummary,decodeDiagnostic} from '../frontend/src/feedback.ts';
@@ -61,4 +62,16 @@ test('task bubble opens, toggles the same task closed and switches original task
  assert.deepEqual(open,{view:'task',task:'original-one'});
  assert.deepEqual(taskToggleRoute(open,'original-one'),{view:'chat'});
  assert.deepEqual(taskToggleRoute(open,'original-two'),{view:'task',task:'original-two'});
+});
+
+test('setup probe deadline outlives ordinary reads; caller cancellation and timeout have different causes',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ assert.equal(webReadDeadline('backend.SetupOverview'),8000);
+ assert.equal(webReadDeadline('backend.InspectSavedSetup'),45000);
+ const wait=signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+ const timeout=assert.rejects(withinWebDeadline(wait,45000),{name:'TimeoutError'});
+ t.mock.timers.tick(45000);await timeout;
+ const caller=new AbortController();
+ const cancelled=assert.rejects(withinWebDeadline(wait,45000,caller.signal),{name:'AbortError'});
+ caller.abort();await cancelled;
 });

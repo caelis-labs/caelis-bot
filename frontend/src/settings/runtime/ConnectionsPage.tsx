@@ -3,9 +3,9 @@ import {Recovery} from '../../SurfaceBoundary';
 import {ProviderLogo} from './OnboardingProviders';
 import {useSettingsTrail,type SettingsCrumb} from '../SettingsToolbar';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {backend} from '../../desktop';
+import {backend,backendRead} from '../../desktop';
 import {useI18n} from '../../i18n';
-import type {ModelOption,RuntimeSettings,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
+import type {ModelOption,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
 import {SettingGroup,SettingRow} from '../../SettingsUI';
 import {CaretUpDownIcon,SettingsChevron} from '../../SettingsIcons';
 import {AntigravitySetup} from './AntigravitySetup';
@@ -19,74 +19,95 @@ import {ConnectionWizard} from './ConnectionWizard';
 import {TeamSettings} from './TeamSettings';
 import {createRuntimeSettingsClient,ConfigurationError} from './client';
 import {setupStatusKey} from './setup-status';
-import {loadConnections,encodeModel as encode,followConversationModel,workerPickerValue,runtimeIDs,type RuntimeID} from './connections-loader';
+import {refreshConnection,readSelections,encodeModel as encode,followConversationModel,workerPickerValue,runtimeIDs,type RuntimeID,type RuntimeView} from './connections-loader';
 import type {ConnectionKind,ConnectChoice} from './types';
 
 type ID=RuntimeID;
 type Route={page:'home'}|{page:'runtime'|'providers'|'team';id:ID}|{page:'connect';id:ID;kind:ConnectionKind;choice:string}|{page:'provider';id:ID;group:string};
-type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};
 const providerName=(id:string,label:string)=>({codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama',custom:'Custom'}[id]||label||id);
 const decode=(value:string):[ID|'conversation',string]=>JSON.parse(value);
 const emptyModel={model:'',effort:'',serviceTier:''};
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const name=(id:string)=>id==='caelis'?t('runtime.builtinOnboardingTitle'):id==='antigravity'?'Antigravity':'Codex';
- const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,string>>>({});
+ const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,boolean>>>({});
  const [bot,setBot]=useState<WorkExecutionSettings>(emptyModel),[worker,setWorker]=useState<WorkExecutionSettings>(emptyModel),[botID,setBotID]=useState(''),[workerID,setWorkerID]=useState('');
- const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+ const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
 
  const [selectionFields,setSelectionFields]=useState<number[]>([]),[selectionErrors,setSelectionErrors]=useState<number[]>([]),[refreshingIDs,setRefreshingIDs]=useState<ID[]>([]);
- const lastRefresh=useRef(0),refreshing=useRef<Promise<void>|null>(null);
+ type Read={controller:AbortController;pending:Promise<unknown>};
+ const lastRefresh=useRef<Partial<Record<ID,number>>>({}), probes=useRef(new Map<ID,Read>()), selections=useRef<Read|null>(null);
  const [editing,setEditing]=useState<'conversation'|'work'|null>(null),[providerList,setProviderList]=useState<Array<ConnectChoice&{kind:ConnectionKind}>>([]),[providerError,setProviderError]=useState('');
  const [removing,setRemoving]=useState<{id:string;name:string;action:string}|null>(null),[removeError,setRemoveError]=useState('');
  const [notice,setNotice]=useState(''),[operation,setOperation]=useState(''),[operationError,setOperationError]=useState('');
  const [codexAuthError,setCodexAuthError]=useState(false);
- const generation=useRef(0),action=useRef(false),root=useRef<HTMLElement>(null),anchor=useRef<HTMLElement|null>(null);
+ const action=useRef(false),root=useRef<HTMLElement>(null),anchor=useRef<HTMLElement|null>(null);
  const id=route.page==='home'?'caelis':route.id,view=views[id];
  const client=useMemo(()=>createRuntimeSettingsClient(backend,view?.profile??{runtime:id,cliPath:'',caelisStore:''}),[view?.profile.cliPath,view?.profile.caelisStore,id]);
  const textError=(e:unknown)=>e instanceof Error?e.message:t('runtime.actionFailed');
  const go=(next:Route)=>{if(action.current)return;setError('');setNotice('');setRoute(next);};
  const back=()=>go(route.page==='runtime'?{page:'home'}:route.page==='connect'||route.page==='provider'?{page:'providers',id}:{page:'runtime',id});
- const refresh=async(force=true,targets:readonly ID[]=runtimeIDs)=>{
-  if(refreshing.current&&!force)return refreshing.current;
-  const inspect=force||Date.now()-lastRefresh.current>30000;
-  const seq=++generation.current;setLoading(true);
-  if(inspect)setRefreshingIDs([...targets]);
-  const pending=loadConnections(backend,current=>{
-  if(seq!==generation.current)return;
-  setSelectionFields(old=>[...new Set([...old,...current.flatMap((r,i)=>r?.status==='fulfilled'?[i]:[])])]);
-  setSelectionErrors(current.flatMap((r,i)=>r?.status==='rejected'?[i]:[]));
-  if(current[0]?.status==='fulfilled')setBotID(current[0].value.hasRuntimeChoice?current[0].value.active:'');
-  if(current[1]?.status==='fulfilled')setBot(current[1].value);
-  if(current[2]?.status==='fulfilled'){setWorkerID(current[2].value.runtime);setWorker(current[2].value.work);}
-
-  },(runtime,result)=>{
-   if(seq!==generation.current)return;
-   setRefreshingIDs(ids=>ids.filter(id=>id!==runtime));
-   if(result instanceof Error){setFailures(v=>({...v,[runtime]:textError(result)}));}
-   else{setViews(v=>({...v,[runtime]:{...result,models:result.state.state!=='ready'&&v[runtime]?.models.length?v[runtime]!.models:result.models}}));setFailures(v=>({...v,[runtime]:undefined}));}
-  },inspect?targets:false).finally(()=>{if(seq===generation.current){setLoading(false);if(inspect)lastRefresh.current=Date.now();}if(seq===generation.current)refreshing.current=null;});
-  refreshing.current=pending;return pending;
+ const cancelReads=()=>{
+  selections.current?.controller.abort();selections.current=null;
+  for(const read of probes.current.values())read.controller.abort();
+  probes.current.clear();
  };
- useEffect(()=>()=>{generation.current++;refreshing.current=null},[]);
- useEffect(()=>{let live=true;queueMicrotask(()=>{if(live&&active)void refresh(false);});return()=>{live=false}},[active,refreshKey]);
+ const refresh=async(force=true,targets:readonly ID[]=runtimeIDs)=>{
+  if(!selections.current){
+   const controller=new AbortController(),{signal}=controller;
+   const pending=readSelections((method,...args)=>backendRead(signal,method,...args),current=>{
+    if(signal.aborted)return;
+    setSelectionFields(old=>[...new Set([...old,...current.flatMap((r,i)=>r?.status==='fulfilled'?[i]:[])])]);
+    setSelectionErrors(current.flatMap((r,i)=>r?.status==='rejected'?[i]:[]));
+    if(current[0]?.status==='fulfilled')setBotID(current[0].value.hasRuntimeChoice?current[0].value.active:'');
+    if(current[1]?.status==='fulfilled')setBot(current[1].value);
+    if(current[2]?.status==='fulfilled'){setWorkerID(current[2].value.runtime);setWorker(current[2].value.work);}
+   }).finally(()=>{if(selections.current?.controller===controller)selections.current=null;});
+   selections.current={controller,pending};
+  }
+  await Promise.all([selections.current.pending,...targets.map(runtime=>{
+   const prior=probes.current.get(runtime);
+   if(prior)return prior.pending;
+   if(!force&&Date.now()-(lastRefresh.current[runtime]??0)<=30000)return;
+   const controller=new AbortController(),{signal}=controller;
+   setRefreshingIDs(ids=>[...ids,runtime]);
+   const pending=refreshConnection((method,...args)=>backendRead(signal,method,...args),runtime,signal).then(result=>{
+    if(signal.aborted)return;
+    setViews(v=>({...v,[runtime]:{...result,models:result.state.state!=='ready'&&v[runtime]?.models.length?v[runtime]!.models:result.models}}));
+    setFailures(v=>({...v,[runtime]:false}));
+   },()=>{
+    if(!signal.aborted)setFailures(v=>({...v,[runtime]:true}));
+   }).finally(()=>{
+    if(probes.current.get(runtime)?.controller!==controller)return;
+    probes.current.delete(runtime);
+    setRefreshingIDs(ids=>ids.filter(id=>id!==runtime));
+    if(!signal.aborted)lastRefresh.current[runtime]=Date.now();
+   });
+   probes.current.set(runtime,{controller,pending});
+   return pending;
+  })]);
+ };
+ useEffect(()=>()=>cancelReads(),[]);
  useEffect(()=>{
-  if(!active||loading)return;
-  const retry=runtimeIDs.filter(runtime=>runtime!=='antigravity'&&(failures[runtime]||views[runtime]?.state.state!=='ready'));
-  if(!retry.length)return;
-  const timer=setTimeout(()=>void refresh(true,retry),10000);
-  return()=>clearTimeout(timer);
- },[active,loading,views,failures]);
+  if(!active){
+   cancelReads();setRefreshingIDs([]);
+   return;
+  }
+  let live=true;
+  queueMicrotask(()=>{if(live&&!action.current)void refresh(false);});
+  return()=>{live=false};
+ },[active,refreshKey]);
  useEffect(()=>{root.current?.closest('.settings-content')?.scrollTo(0,0)},[route.page]);
  useEffect(()=>{
-  if(route.page==='home')return;
-  let valid=true;
-  if(id==='caelis'&&view&&['ready','models'].includes(view.state.state))
-   void backend<RuntimeConfiguration>('ProfileConfiguration',id).then(v=>{if(valid)setConfig(v)}).catch(e=>{if(valid)setError(textError(e))});
-  return()=>{valid=false};
- },[route.page,id,view]);
+  if(!active||route.page==='home'||id!=='caelis'||!view||!['ready','models'].includes(view.state.state))return;
+  const controller=new AbortController(),{signal}=controller;
+  void backendRead<RuntimeConfiguration>(signal,'ProfileConfiguration',id)
+   .then(v=>{if(!signal.aborted)setConfig(v)})
+   .catch(()=>{if(!signal.aborted)setError(t('settings.runtimeStatusFailed'))});
+  return()=>controller.abort();
+ },[active,route.page,id,view,t]);
  useEffect(()=>{if(route.page!=='providers')return;let valid=true;setProviderList([]);setProviderError('');void Promise.allSettled([client.catalog('account'),client.catalog('api-key')]).then(results=>{if(!valid)return;const list:Array<ConnectChoice&{kind:ConnectionKind}>=[];const errors:string[]=[];results.forEach((r,i)=>{if(r.status==='fulfilled'){if(r.value.unavailable)errors.push(r.value.unavailable);r.value.choices.forEach(c=>list.push({...c,kind:i===0?'account':'api-key'}));}else errors.push(textError(r.reason));});setProviderList(list);setProviderError(errors.join(' '));});return()=>{valid=false}},[route.page,client]);
- const run=async(fn:()=>Promise<void>)=>{if(action.current)return;action.current=true;generation.current++;refreshing.current=null;setLoading(false);setRefreshingIDs([]);setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(textError(e))}finally{action.current=false;setBusy(false)}};
+ const run=async(fn:()=>Promise<void>)=>{if(action.current)return;action.current=true;cancelReads();setRefreshingIDs([]);setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(textError(e))}finally{action.current=false;setBusy(false)}};
  const codexInstall=useCodexInstallation(active&&route.page==='runtime'&&id==='codex',view?.profile??{runtime:'codex',cliPath:'',caelisStore:''},backend,()=>refresh(true,['codex']));
  const apply=async(act:string,fields:Partial<SetupRequest>={})=>{
   if(id==='codex'&&['install','update'].includes(act)){await codexInstall.start(act);return;}
@@ -103,8 +124,8 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    else if(['install','update'].includes(act)){setOperationError(textError(e));}else{setOperation('');throw e;}
   }
  });};
- useEffect(()=>{if(!active||route.page!=='runtime'||!view?.state.loginPending)return;const timer=setInterval(()=>{if(!action.current)void refresh()},2500);return()=>clearInterval(timer)},[active,route.page,view?.state.loginPending]);
- const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'&&!failures[runtime as ID]?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),description:`${name(runtime)}${m.description?' · '+m.description:''}`})));
+ useEffect(()=>{if(!active||route.page!=='runtime'||!view?.state.loginPending)return;const timer=setInterval(()=>{if(!action.current)void refresh(true,[id])},2500);return()=>clearInterval(timer)},[active,route.page,id,view?.state.loginPending]);
+ const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),description:`${name(runtime)}${m.description?' · '+m.description:''}`})));
  const followModel=followConversationModel;
  const workerModels=models.map(model=>({...model,model:model.profile||model.model}));
  const pickerModels:ModelOption[]=editing==='work'?[{model:followModel,name:t('runtime.followConversationModel'),description:'',default:false,defaultEffort:'',efforts:[],serviceTiers:[],imageInput:null},...workerModels]:models;
@@ -132,18 +153,26 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const selection={...value,model,profile:found?.profile};
   await backend('SaveSelectedModel',scope,runtime,selection);
   // Discard reads started before the confirmed choice.
-  generation.current++;
-  refreshing.current=null;
-  setLoading(false);
-  setRefreshingIDs([]);
+  selections.current?.controller.abort();
+  selections.current=null;
   const fields=scope==='conversation'?[0,1]:[2];
   setSelectionFields(prior=>[...new Set([...prior,...fields])]);
   setSelectionErrors(prior=>prior.filter(i=>!fields.includes(i)));
   if(scope==='conversation'){setBotID(runtime);setBot(selection);}
   else{setWorkerID(runtime);setWorker(selection);}
  };
- const stateKind=(runtime:ID):'ready'|'pending'|'error'=>failures[runtime]||runtime==='antigravity'&&['unavailable','incompatible'].includes(views[runtime]?.state.state??'')?'error':views[runtime]?.state.state==='ready'?'ready':'pending';
- const stateText=(runtime:ID)=>failures[runtime]?t(runtime==='antigravity'?'runtime.antigravityCheckFailed':'settings.runtimeStatusFailed'):views[runtime]?`${t(setupStatusKey(views[runtime]!.state))}${refreshingIDs.includes(runtime)?' · '+t('settings.runtimeLastChecked'):''}`:t('runtime.detecting');
+ const stateKind=(runtime:ID):'ready'|'pending'|'error'=>{
+  const state=views[runtime]?.state.state;
+  if(state==='missing')return 'pending';
+  if((!state&&failures[runtime]&&!refreshingIDs.includes(runtime))||['unavailable','incompatible'].includes(state??''))return 'error';
+  return state==='ready'?'ready':'pending';
+ };
+ const stateText=(runtime:ID)=>{
+  const state=views[runtime]?.state;
+  if(state)return t(setupStatusKey(state));
+  if(failures[runtime]&&!refreshingIDs.includes(runtime))return t(runtime==='antigravity'?'runtime.antigravityCheckFailed':'settings.runtimeStatusFailed');
+  return t('runtime.detecting');
+ };
  const topError=<>{error&&<Recovery message={error}/>}{notice&&<p className="settings-note" role="status">{notice}</p>}</>;
  const trail:SettingsCrumb[]=[{label:t('settings.connections'),open:()=>go({page:'home'})}];
  if(route.page!=='home')trail.push({label:name(id),open:()=>go({page:'runtime',id})});
@@ -156,12 +185,12 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
 
   {route.page==='home'?<>
    <SettingGroup title={t('settings.connectionBasics')}><SettingRow label={t('settings.connectionBotModel')}>{summary('conversation')}</SettingRow><SettingRow label={t('settings.connectionWorkModel')}>{summary('work')}</SettingRow></SettingGroup>
-   <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=><div key={runtime}><button className="connection-navigation-row" onClick={()=>go({page:'runtime',id:runtime})}><span><strong>{name(runtime)}</strong><small>{t(runtime==='caelis'?'settings.connectionBuiltinHint':runtime==='antigravity'?'runtime.antigravitySetupHint':'settings.connectionCodexHint')}</small></span><span className="connection-navigation-value"><span className="connection-status-pill" data-status={stateKind(runtime)}><span className="connection-status-dot" aria-hidden="true"/>{stateText(runtime)}</span><SettingsChevron/></span></button>{failures[runtime]&&runtime!=='antigravity'&&<p className="settings-note" role="alert">{failures[runtime]} <button disabled={refreshingIDs.includes(runtime)} onClick={()=>void refresh(true,[runtime])}>{t('settings.runtimeTryAgain')}</button></p>}</div>)}</SettingGroup>
+   <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=><div key={runtime}><button className="connection-navigation-row" onClick={()=>go({page:'runtime',id:runtime})}><span><strong>{name(runtime)}</strong><small>{t(runtime==='caelis'?'settings.connectionBuiltinHint':runtime==='antigravity'?'runtime.antigravitySetupHint':'settings.connectionCodexHint')}</small></span><span className="connection-navigation-value"><span className="connection-status-pill" data-status={stateKind(runtime)}><span className="connection-status-dot" aria-hidden="true"/>{stateText(runtime)}</span><SettingsChevron/></span></button>{failures[runtime]&&!refreshingIDs.includes(runtime)&&runtime!=='antigravity'&&<p className="settings-note" role="status">{t('settings.runtimeStatusFailed')} <button disabled={refreshingIDs.includes(runtime)} onClick={()=>void refresh(true,[runtime])}>{t('settings.runtimeTryAgain')}</button></p>}</div>)}</SettingGroup>
   </>:route.page==='connect'?<ConnectionWizard inline onBusyChange={value=>{action.current=value;setBusy(value)}} hideHeader={!!toolbar} initialKind={route.kind} initialChoice={route.choice} client={client} active={active} onClose={()=>{action.current=false;setBusy(false);go({page:'providers',id})}} onConnected={async()=>{await refresh()}}/>:route.page==='team'&&config?<TeamSettings inline hideHeader={!!toolbar} onBack={back} team={config.team} models={config.team.models} client={{...client,changeTeam:async(change,revision)=>{const r=await backend<import('../../backend/contract').RuntimeMutationResult>('ChangeProfileConfiguration',id,{...change,expectedRevision:revision});if(r.outcome!=='committed')throw new ConfigurationError(r)}}} onRefresh={async()=>setConfig(await backend<RuntimeConfiguration>('ProfileConfiguration',id))}/>:<SettingsPage hideHeader={!!toolbar&&['runtime','team','providers','provider','connect'].includes(route.page)} title={route.page==='runtime'?name(id):t(route.page==='providers'?'runtime.modelConnections':route.page==='team'?'runtime.teamSettings':'settings.connectionModels')} busy={busy} onClose={back}>
    {topError}
-   {failures[id]&&id!=='antigravity'&&<p className="inline-error" role="alert">{failures[id]} <button disabled={refreshingIDs.includes(id)} onClick={()=>void refresh(true,[id])}>{t('settings.runtimeTryAgain')}</button></p>}
+   {failures[id]&&!refreshingIDs.includes(id)&&id!=='antigravity'&&<p className="settings-note" role="status">{t('settings.runtimeStatusFailed')} <button disabled={refreshingIDs.includes(id)} onClick={()=>void refresh(true,[id])}>{t('settings.runtimeTryAgain')}</button></p>}
    {route.page==='team'&&!config&&!error&&<p role="status" className="settings-note">{t('common.loading')}</p>}
-   {route.page==='runtime'&&id==='antigravity'&&<AntigravitySetup state={view?.state} failed={!!failures[id]} checking={refreshingIDs.includes(id)} disabled={busy} onCheck={()=>void refresh(true,[id])}/>}
+   {route.page==='runtime'&&id==='antigravity'&&<AntigravitySetup state={view?.state} failed={!!failures[id]&&!view} checking={refreshingIDs.includes(id)} disabled={busy} onCheck={()=>void refresh(true,[id])}/>}
    {route.page==='runtime'&&id==='codex'&&view&&<CodexRuntimePanel state={view.state} busy={busy||codexInstall.running} error={codexAuthError} checking={operation==='check-update'} onAction={(act,fields)=>apply(act,fields)} onDetect={()=>void refresh(true,[id])}/> }
    {route.page==='runtime'&&id==='codex'&&!view&&<p role="status" className="settings-note">{t('runtime.detecting')}</p>}
    {route.page==='runtime'&&id==='caelis'&&(view?<BuiltinRuntimePanel state={view.state} busy={busy} checking={operation==='check-update'} count={config?.models.length} onAction={act=>void apply(act)} onConnect={()=>go({page:'providers',id})} onTeam={()=>go({page:'team',id})} onDetect={()=>void refresh(true,[id])}/>:<p role="status" className="settings-note">{t('runtime.detecting')}</p>)}
