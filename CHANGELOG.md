@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.28.0](https://github.com/caelis-labs/caelis-bot/compare/v0.27.0...v0.28.0) (2026-12-01)
+
+
+### Features
+
+* **caelis:** negotiate the resident computer-use tool set ([#332](https://github.com/caelis-labs/caelis-bot/issues/332)) ([a8d838d](https://github.com/caelis-labs/caelis-bot/commit/a8d838d853b0f94bc8965f2b41acb099600facb1))
+* support ACP runtimes and per-Worker model profiles ([#336](https://github.com/caelis-labs/caelis-bot/issues/336)) ([bb16723](https://github.com/caelis-labs/caelis-bot/commit/bb167231e95189cbccfab68e97356e01fb2b4413))
+
+
+### Bug Fixes
+
+* bundle Caelis v0.91.0 ([#334](https://github.com/caelis-labs/caelis-bot/issues/334)) ([ead3034](https://github.com/caelis-labs/caelis-bot/commit/ead30347d3267523babaeec5929ff6e5633b7fb7))
+* bundle Caelis v0.91.1 ([#337](https://github.com/caelis-labs/caelis-bot/issues/337)) ([7caca51](https://github.com/caelis-labs/caelis-bot/commit/7caca51c276d00b3a963e30a18199def5fbb7e40))
+* mark retrieved Codex Worker results as read ([#335](https://github.com/caelis-labs/caelis-bot/issues/335)) ([93fbf7f](https://github.com/caelis-labs/caelis-bot/commit/93fbf7f25b931886fb733aec731a792efbb7941c))
+
 ## [0.27.0](https://github.com/caelis-labs/caelis-bot/compare/v0.26.0...v0.27.0) (2026-11-29)
 
 
