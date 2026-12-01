@@ -298,6 +298,7 @@
   "workbenchContinue": "Continue",
   "workbenchStop": "Stop",
   "workbenchStopRequested": "Stop requested",
+  "workbenchCheckReceipt": "Check receipt",
   "workbenchSent": "Follow-up sent",
   "taskPanel": "Worker task",
   "taskChoose": "Choose task",

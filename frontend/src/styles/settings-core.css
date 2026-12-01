@@ -887,8 +887,16 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
   background-color: rgb(12 14 20 / 24%);
 }
 
+.settings-window .runtime-model-compact .runtime-model-actions button.primary:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: transparent;
+}
+
 .settings-window .runtime-model-compact .runtime-model-actions button.primary:disabled {
   color: var(--muted);
+  background: transparent;
+  border-color: var(--caelis-border-subtle);
   opacity: 1;
 }
 

@@ -21,6 +21,11 @@
   color: var(--ink);
 }
 
+.worker-workbench .worker-chat-title .worker-chat-status[data-state="failed"] {
+  color: var(--error);
+  background: color-mix(in oklab, var(--error) 10%, var(--caelis-panel));
+}
+
 .worker-workbench .worker-chat-machine {
   display: block;
   text-align: left;
@@ -190,6 +195,15 @@ details[open] > summary > .worker-caret {
   background: var(--caelis-content);
 }
 
+.worker-log-frame:focus-within {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: 1px;
+}
+
+.worker-tool-payload .worker-tool-output:focus-visible {
+  outline: none;
+}
+
 .worker-tool-payload .worker-tool-output {
   max-height: 12lh;
   white-space: pre-wrap;
@@ -218,6 +232,15 @@ details[open] > summary > .worker-caret {
 .worker-interactions button:focus-visible {
   outline: 2px solid var(--caelis-focus);
   outline-offset: 1px;
+}
+
+.worker-workbench .worker-chat-body[data-reading-history]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 12px;
+  background: linear-gradient(transparent, var(--caelis-content));
+  pointer-events: none;
 }
 
 .worker-latest-row {
@@ -346,7 +369,16 @@ details[open] > summary > .worker-caret {
 }
 
 .worker-control-button:disabled {
-  opacity: .55;
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--caelis-border-subtle);
+  cursor: default;
+}
+
+.worker-control-button:focus-visible,
+.worker-receipt-check:focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: 1px;
 }
 
 .worker-action-feedback {
@@ -356,6 +388,24 @@ details[open] > summary > .worker-caret {
   gap: 8px;
   color: var(--muted);
   padding-bottom: 6px;
+}
+
+.worker-receipt-check {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  min-height: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding-inline: 8px;
+  background: var(--caelis-raised);
+  color: var(--ink);
+  font: inherit;
+}
+
+.worker-receipt-check:hover {
+  background: var(--caelis-hover);
 }
 
 @media (max-width: 440px) {

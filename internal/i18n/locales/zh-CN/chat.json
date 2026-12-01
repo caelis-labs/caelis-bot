@@ -298,6 +298,7 @@
   "workbenchContinue": "继续",
   "workbenchStop": "停止",
   "workbenchStopRequested": "已请求停止",
+  "workbenchCheckReceipt": "检查回执",
   "workbenchSent": "已发送后续要求",
   "taskPanel": "工作任务",
   "taskChoose": "选择任务",

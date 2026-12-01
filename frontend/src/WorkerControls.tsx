@@ -1,5 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {PaperPlaneTiltIcon} from '@phosphor-icons/react/dist/csr/PaperPlaneTilt';
+import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {StopIcon} from '@phosphor-icons/react/dist/csr/Stop';
 import type {Receipt,WorkerTaskObservation} from './backend/contract';
 import {backend} from './desktop';
@@ -74,7 +75,7 @@ export function WorkerControls({id,value,unavailable,refresh}:{id:string;value?:
   {(value?.canContinue||token||feedback||stopState)&&<footer className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
-    {feedback==='unknown'&&<button type="button" className="text-action" onClick={()=>void send(true)}>{t('chat.taskRetryRead')}</button>}
+    {feedback==='unknown'&&<button type="button" className="worker-receipt-check" onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
    <form onSubmit={event=>{event.preventDefault();void send(false);}}>
     <textarea rows={1} value={draft} onChange={event=>setDraft(event.target.value)} aria-label={t('chat.workbenchFollowup')} placeholder={t(needsDecision?'chat.workbenchResolveFirst':token?'chat.workbenchWaitForRun':'chat.workbenchFollowup')} readOnly={needsDecision||!canContinue} maxLength={16000}
