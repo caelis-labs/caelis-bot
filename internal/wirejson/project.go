@@ -18,8 +18,9 @@ var ErrInvalid = errors.New("invalid JSON")
 const maxWireFrame = 8 * 1024 * 1024
 
 type Header struct {
-	ID     json.RawMessage
-	Method string
+	ID       json.RawMessage
+	Method   string
+	ThreadID string
 }
 
 type wireReader struct {
@@ -49,8 +50,8 @@ func ReadLine(r *bufio.Reader) ([]byte, Header, error) {
 	return read(r, true, projection{})
 }
 
-// ReadCommandResult permits small aggregated command output only in an
-// explicitly authorized RPC response. JSON property order is unrestricted.
+// ReadCommandResult permits bounded aggregated command output when allowed
+// by the caller for this envelope. JSON property order is unrestricted.
 func ReadCommandResult(r *bufio.Reader, line bool, allow func(Header) bool) ([]byte, Header, error) {
 	return read(r, line, projection{commandOutput: allow})
 }
@@ -239,7 +240,8 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				}
 				p.write(':', true)
 			}
-			if depth == 0 && (name == "id" || name == "method") {
+			threadTarget := p.options.commandOutput != nil && depth == 1 && len(p.path) == 1 && p.path[0] == "params" && name == "threadId"
+			if depth == 0 && (name == "id" || name == "method") || threadTarget {
 				header := &wireReader{r: p.r, line: p.line, started: true}
 				if err = header.value(true, false, depth+1); err != nil {
 					return err
@@ -248,11 +250,14 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 					return ErrInvalid
 				}
 				raw := header.out.Bytes()
-				if name == "id" {
+				switch name {
+				case "id":
 					p.header.ID = append(json.RawMessage(nil), raw...)
-				}
-				if name == "method" {
+				case "method":
 					_ = json.Unmarshal(raw, &p.header.Method)
+				case "threadId":
+					p.header.ThreadID = ""
+					_ = json.Unmarshal(raw, &p.header.ThreadID)
 				}
 				for _, c := range raw {
 					p.write(c, retain)

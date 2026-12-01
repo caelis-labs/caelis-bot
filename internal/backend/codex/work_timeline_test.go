@@ -58,11 +58,14 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 		message("report-two", "commentary", "格式器已切换到 UTC，接下来运行跨时区测试。"),
 		{ID: "patch", Type: "fileChange", Changes: []nativeChange{{Path: "src/report.ts", Diff: "@@ -14,2 +14,2 @@\n-const time = date.toLocaleString();\n+const time = date.toISOString();"}}},
 		command("test", "npm test -- timezone"),
+		command("check", "test -f src/report.ts"),
 		message("answer", "final_answer", "报告现在统一输出 UTC，跨时区测试已通过。"),
 	}
 	rows[3].CommandActions = []commandAction{{Type: "read", Path: "src/report.ts"}}
 	rows[3].Output = "export function formatReport(date: Date) { … }"
 	rows[4].CommandActions = []commandAction{{Type: "search", Path: "tests/timezone.spec.ts"}}
+	exitOK := 0
+	rows[9].ExitCode = &exitOK
 	emit := func(method string, params map[string]any) {
 		params["threadId"], params["turnId"] = thread, run
 		f.emit(wireMessage{Method: method, Params: raw(params)})
@@ -81,8 +84,9 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 			emit("item/reasoning/textDelta", map[string]any{"itemId": item.ID, "delta": "REDACTED_RAW_REASONING"})
 			emit("item/reasoning/summaryTextDelta", map[string]any{"itemId": item.ID, "summaryIndex": 0, "delta": item.Summary[0]})
 		case "commandExecution", "fileChange":
+			seen.Output = "" // This fixture sends aggregate output only on completion.
 			emit("item/started", map[string]any{"item": seen})
-			if item.Type == "fileChange" {
+			if item.Type == "fileChange" || item.ID == "check" {
 				seen.Status = "completed"
 				emit("item/completed", map[string]any{"item": seen})
 			}
@@ -107,10 +111,16 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 	initial := " RUN  tests/timezone.spec.ts\n"
 	emit("item/commandExecution/outputDelta", map[string]any{"itemId": "test", "delta": initial})
 	waitForOutput("test", initial)
+	waitForOutput("read", rows[3].Output)
 	running := observe()
 	late := "已找到 3 个时区用例"
 	emit("item/commandExecution/outputDelta", map[string]any{"itemId": "find", "delta": late})
 	waitForOutput("find", late)
+	rows[8].Output = initial + " ✓ UTC\n ✓ Asia/Shanghai\n ✓ America/Los_Angeles\n\n Test Files  1 passed\n      Tests  3 passed"
+	testDone := rows[8]
+	testDone.Status = "completed"
+	emit("item/completed", map[string]any{"item": testDone})
+	waitForOutput("test", testDone.Output)
 	updated := observe()
 
 	order := func(got api.WorkObservation, want []nativeItem) {
@@ -128,8 +138,8 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 			t.Fatalf("native order changed: %v != %v", actual, ids)
 		}
 	}
-	order(running, rows[:9])
-	order(updated, rows[:9])
+	order(running, rows[:len(rows)-1])
+	order(updated, rows[:len(rows)-1])
 	if running.Items[3].Text != rows[1].Summary[0] || running.Items[7].Text != rows[5].Summary[0] {
 		t.Fatal("public summaries were missing from the live ordered observation")
 	}
@@ -143,12 +153,7 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 			rows[i].Status = "completed"
 		}
 	}
-	rows[4].Output = late
-	rows[8].Output = initial + " ✓ UTC\n ✓ Asia/Shanghai\n ✓ America/Los_Angeles\n\n Test Files  1 passed\n      Tests  3 passed"
-	var decoded nativeItem
-	if err := json.Unmarshal(raw(rows[4]), &decoded); err != nil || decoded.Output != late {
-		t.Fatalf("native output decoded as %q, %v", decoded.Output, err)
-	}
+	rows[4].Output = late + "\n已扫描 1 个文件" // Canonical output arrives with the turn completion.
 	finalTurn := nativeTurn{ID: run, Status: "completed", Items: rows}
 	publish(finalTurn, []nativeTurn{firstTurn, finalTurn})
 	finished := observe()
@@ -165,10 +170,24 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 	}
 	reopened := observe()
 	order(reopened, rows)
-	if len(reopened.Items) != 12 || reopened.Items[3].Kind != "reasoningSummary" ||
-		reopened.Items[3].Text != rows[1].Summary[0] || reopened.Items[6].Text != late ||
+	if len(reopened.Items) != len(firstTurn.Items)+len(rows) || reopened.Items[3].Kind != "reasoningSummary" ||
+		reopened.Items[3].Text != rows[1].Summary[0] ||
 		reopened.Items[len(reopened.Items)-1].WorkerPhase != "final_answer" {
-		t.Fatalf("reopened output=%q finished=%q native=%q", reopened.Items[6].Text, finished.Items[6].Text, rows[4].Output)
+		t.Fatal("reopened timeline lost the public summary or final answer")
+	}
+	checkOutput := func(stage string, state api.WorkObservation, row nativeItem) {
+		t.Helper()
+		index := slices.IndexFunc(state.Items, func(item api.Item) bool { return item.ID == opaque(thread, run, row.ID) })
+		if index < 0 || state.Items[index].Text != row.Output || state.Items[index].Status != "completed" {
+			t.Errorf("%s %s did not retain exactly the completed command output %q (row %d)", stage, row.ID, row.Output, index)
+		}
+	}
+	checkOutput("running", running, rows[3])
+	checkOutput("running", running, rows[9])
+	checkOutput("updated", updated, rows[8])
+	for _, row := range []nativeItem{rows[3], rows[4], rows[8], rows[9]} {
+		checkOutput("finished", finished, row)
+		checkOutput("reopened", reopened, row)
 	}
 	if slices.ContainsFunc(updated.Items, func(item api.Item) bool { return item.Text == "REDACTED_RAW_REASONING" }) {
 		t.Fatal("private reasoning reached Worker observation")

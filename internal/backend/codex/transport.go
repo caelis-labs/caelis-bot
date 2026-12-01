@@ -112,6 +112,7 @@ type transport struct {
 	next           uint64
 	pending        map[string]chan response
 	commandResults map[string]bool
+	workerThreads  map[string]bool
 	terminal       error
 	done           chan struct{}
 	stopped        chan struct{}
@@ -440,6 +441,28 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 		return nil, &RequestError{method, true, err}
 	}
 }
+func (t *transport) trackWorkerThread(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.workerThreads == nil {
+		t.workerThreads = make(map[string]bool)
+	}
+	t.workerThreads[id] = true
+}
+
+func (t *transport) allowCommandOutput(header wirejson.Header) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch header.Method {
+	case "":
+		return t.commandResults[string(header.ID)]
+	case "item/completed", "turn/completed":
+		return len(header.ID) == 0 && t.workerThreads[header.ThreadID]
+	default:
+		return false
+	}
+}
+
 func (t *transport) read() {
 	defer close(t.readDone)
 	reader := bufio.NewReaderSize(t.conn, 64*1024)
@@ -460,16 +483,12 @@ func (t *transport) read() {
 		}
 		deadline := time.AfterFunc(15*time.Second, func() { t.failWith(ErrIO, "frame_timeout", 0) })
 		t.mu.Lock()
-		workerRead := len(t.commandResults) > 0
+		workerRead := len(t.commandResults) > 0 || len(t.workerThreads) > 0
 		t.mu.Unlock()
 		var m wireMessage
 		var err error
 		if workerRead {
-			m, err = readProjectedWire(reader, framed, func(header wirejson.Header) bool {
-				t.mu.Lock()
-				defer t.mu.Unlock()
-				return header.Method == "" && t.commandResults[string(header.ID)]
-			})
+			m, err = readProjectedWire(reader, framed, t.allowCommandOutput)
 		} else {
 			m, err = readProjectedWire(reader, framed)
 		}
