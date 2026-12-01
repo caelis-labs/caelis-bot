@@ -475,6 +475,10 @@ html[data-native-material="solid"] .context-window .settings-window aside {
   line-height: 1.45;
 }
 
+.settings-window .setting-label:only-child {
+  grid-column: 1 / -1;
+}
+
 .settings-window .setting-label :is(span, label) {
   font-size: 13.5px;
   font-weight: 550;

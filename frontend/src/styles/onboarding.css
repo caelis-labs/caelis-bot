@@ -164,6 +164,19 @@
   animation: setup-spin 0.8s linear infinite;
 }
 
+.setup-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-status-inline .setup-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
 .setup-button {
   position: relative;
 }

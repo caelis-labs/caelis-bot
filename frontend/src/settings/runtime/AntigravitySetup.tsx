@@ -3,7 +3,6 @@ import type {SetupState} from '../../backend/contract';
 import {backend} from '../../desktop';
 import {useI18n} from '../../i18n';
 import {SettingGroup, SettingRow} from '../../SettingsUI';
-import {SetupButton} from '../../SetupLoading';
 import {isWebSurface} from '../../transport';
 import {setupStatusKey} from './setup-status';
 
@@ -20,7 +19,13 @@ export function AntigravitySetup({state, failed, checking, disabled, onCheck, op
 }) {
  const {t} = useI18n();
  const [linkError, setLinkError] = useState(false);
- const status = failed ? 'runtime.antigravityCheckFailed' : state ? setupStatusKey(state) : 'runtime.detecting';
+ if (checking || (!state && !failed)) return <SettingGroup>
+  <SettingRow label={<span className="setup-status-inline" role="status">
+   <span className="setup-spinner" aria-hidden="true"/>{t('runtime.detecting')}
+  </span>}>{null}</SettingRow>
+ </SettingGroup>;
+
+ const status = state && !failed ? setupStatusKey(state) : 'runtime.antigravityCheckFailed';
  const missing = !failed && state?.state === 'missing';
  const login = !failed && state?.state === 'login';
  const web = isWebSurface();
@@ -41,9 +46,9 @@ export function AntigravitySetup({state, failed, checking, disabled, onCheck, op
    {(missing || login) && <button type="button" disabled={disabled} onClick={() => void openGuide()}>
     {t(missing ? 'runtime.antigravityInstallGuide' : 'runtime.antigravityLoginGuide')}
    </button>}
-   <SetupButton type="button" busy={checking} disabled={disabled || !state && !failed} onClick={() => {setLinkError(false); onCheck();}}>
+   <button type="button" disabled={disabled} onClick={() => {setLinkError(false); onCheck();}}>
     {t('runtime.recheck')}
-   </SetupButton>
+   </button>
   </SettingRow>
   {linkError && <div className="setting-row" role="alert">{t('chat.openLinkFailed')}</div>}
   {state?.installation.path && <SettingRow label={t(web ? 'runtime.antigravityServerProgramLocation' : 'runtime.programLocation')} description={state.installation.path}>{null}</SettingRow>}
