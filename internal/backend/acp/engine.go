@@ -296,6 +296,12 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 	<-c.rpc.Done()
 	_ = c.rpc.Wait(context.Background())
 	e.mu.Lock()
+	if e.closed {
+		// Close owns all remaining connections once it sets closed. A second
+		// process-tree close would race graceful shutdown and child reaping.
+		e.mu.Unlock()
+		return
+	}
 	if s.connection != c {
 		e.mu.Unlock()
 		_ = c.close()

@@ -41,14 +41,12 @@ func (c *connection) start(ctx context.Context, binary string, args []string, cw
 }
 
 func (c *connection) close() error {
-	err := errors.Join(c.rpc.Close(), c.process.Close())
-	if c.scopePath != "" {
-		_ = os.Remove(c.scopePath)
-	}
-	return err
+	defer c.removeScope()
+	return errors.Join(c.rpc.Close(), c.process.Close())
 }
 
 func (c *connection) shutdown(ctx context.Context) error {
+	defer c.removeScope()
 	closeErr := c.rpc.Close()
 	processErr := c.process.Shutdown(ctx)
 	waitErr := c.rpc.Wait(context.WithoutCancel(ctx))
@@ -56,6 +54,12 @@ func (c *connection) shutdown(ctx context.Context) error {
 		waitErr = nil
 	}
 	return errors.Join(closeErr, processErr, waitErr)
+}
+
+func (c *connection) removeScope() {
+	if c.scopePath != "" {
+		_ = os.Remove(c.scopePath)
+	}
 }
 
 func (c *connection) usingV2() bool { return c.draft.ProtocolVersion() == v2.ProtocolVersionNumber }

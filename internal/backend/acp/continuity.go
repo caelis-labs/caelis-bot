@@ -69,7 +69,16 @@ func (e *Engine) ConversationState() api.ConversationState {
 }
 
 func (e *Engine) canSend(s *session) bool {
-	return e.state == "ready" && s.active == nil && s.connection != nil && s.connection.draftState != "busy"
+	if e.state != "ready" || s.active != nil || s.connection == nil || s.connection.draftState == "busy" {
+		return false
+	}
+	select {
+	case <-s.connection.rpc.Done():
+		// A turn can settle before the disconnect observer detaches the peer.
+		return false
+	default:
+		return true
+	}
 }
 
 func (e *Engine) RenewAfterTool(ctx context.Context, call api.ToolInvocation) (string, error) {

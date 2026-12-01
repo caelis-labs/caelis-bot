@@ -23,12 +23,13 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--acp-fixture" {
-		a := &fixtureAgent{cancelled: make(chan struct{}, 1), mode: os.Args[2], model: "alpha", effort: "medium"}
+		a := &fixtureAgent{ready: make(chan struct{}), cancelled: make(chan struct{}, 1), mode: os.Args[2], model: "alpha", effort: "medium"}
 		c, err := stdio.NewAgentConnection(a, wire.ConnectionOptions{})
 		if err != nil {
 			os.Exit(1)
 		}
 		a.connection = c
+		close(a.ready)
 		_ = c.Wait(context.Background())
 		os.Exit(0)
 	}
@@ -36,6 +37,7 @@ func TestMain(m *testing.M) {
 }
 
 type fixtureAgent struct {
+	ready               chan struct{}
 	connection          *wire.AgentSideConnection
 	cancelled           chan struct{}
 	mode, model, effort string
@@ -88,8 +90,13 @@ func (a *fixtureAgent) SetSessionConfigOption(_ context.Context, in wire.SetSess
 	}
 	return wire.SetSessionConfigOptionResponse{ConfigOptions: a.options()}, nil
 }
+func (a *fixtureAgent) rpc() *wire.AgentSideConnection {
+	<-a.ready
+	return a.connection
+}
+
 func (a *fixtureAgent) update(ctx context.Context, id wire.SessionId, body string) error {
-	return a.connection.SessionUpdate(ctx, wire.SessionNotification{SessionId: id, Update: wire.UpdateAgentMessageText(body)})
+	return a.rpc().SessionUpdate(ctx, wire.SessionNotification{SessionId: id, Update: wire.UpdateAgentMessageText(body)})
 }
 func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.PromptResponse, error) {
 	text := ""
@@ -109,7 +116,7 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 		return wire.PromptResponse{}, err
 	}
 	if strings.Contains(text, "needs-permission") {
-		response, err := a.connection.RequestPermission(ctx, wire.RequestPermissionRequest{SessionId: in.SessionId, ToolCall: wire.ToolCallUpdate{ToolCallId: "tool-1"}, Options: []wire.PermissionOption{
+		response, err := a.rpc().RequestPermission(ctx, wire.RequestPermissionRequest{SessionId: in.SessionId, ToolCall: wire.ToolCallUpdate{ToolCallId: "tool-1"}, Options: []wire.PermissionOption{
 			{OptionId: "allow-original", Name: "Allow this operation", Kind: wire.PermissionOptionKindAllowOnce},
 			{OptionId: "reject-original", Name: "Reject this operation", Kind: wire.PermissionOptionKindRejectOnce},
 		}})
@@ -121,7 +128,7 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 		}
 	}
 	if strings.Contains(text, "needs-answer") {
-		response, err := a.connection.CreateElicitation(ctx, wire.CreateElicitationRequest{Form: &wire.CreateElicitationForm{
+		response, err := a.rpc().CreateElicitation(ctx, wire.CreateElicitationRequest{Form: &wire.CreateElicitationForm{
 			Mode: "form", Message: "Choose the synthetic value", SessionId: &in.SessionId,
 			RequestedSchema: wire.ElicitationSchema{Properties: map[string]any{"value": map[string]any{"type": "string", "enum": []string{"one", "two"}}}, Required: []string{"value"}},
 		}})

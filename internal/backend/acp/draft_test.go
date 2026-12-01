@@ -18,16 +18,18 @@ import (
 type draftFixture struct {
 	v2.Agent  // This fixture does not advertise authentication.
 	peer      *v2.AgentSideConnection
+	ready     chan struct{}
 	cancelled chan struct{}
 }
 
 func runDraftFixture() {
-	a := &draftFixture{cancelled: make(chan struct{}, 1)}
+	a := &draftFixture{ready: make(chan struct{}), cancelled: make(chan struct{}, 1)}
 	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, os.Stdout, os.Stdin, wire.ConnectionOptions{})
 	if err != nil || c.V2 == nil {
 		os.Exit(1)
 	}
 	a.peer = c.V2
+	close(a.ready)
 	_ = c.V2.Wait(context.Background())
 }
 
@@ -49,6 +51,11 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 	return v2.ResumeSessionResponse{}, nil
 }
 
+func (a *draftFixture) rpc() *v2.AgentSideConnection {
+	<-a.ready
+	return a.peer
+}
+
 func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.PromptResponse, error) {
 	inputID := v2.MessageId(rand.Text())
 	var text string
@@ -62,7 +69,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 		}
 	}
 	update := func(u v2.SessionUpdate) error {
-		return a.peer.SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId, Update: u})
+		return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId, Update: u})
 	}
 	echo := func(id v2.MessageId) error {
 		return update(v2.SessionUpdate{UserMessage: &v2.SessionUpdateUserMessage{SessionUpdate: "user_message", MessageId: id}})
@@ -117,14 +124,14 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 
 func (a *draftFixture) reverseRequests(session v2.SessionId) bool {
 	ctx := context.Background()
-	permission, err := a.peer.RequestPermission(ctx, v2.RequestPermissionRequest{
+	permission, err := a.rpc().RequestPermission(ctx, v2.RequestPermissionRequest{
 		SessionId: session, Title: "Allow the original fixture operation?",
 		Options: []v2.PermissionOption{{OptionId: "original-once", Name: "Allow once", Kind: "allow_once"}, {OptionId: "original-deny", Name: "Reject", Kind: "reject_once"}},
 	})
 	if err != nil || permission.Outcome.Selected == nil || permission.Outcome.Selected.OptionId != "original-once" {
 		return false
 	}
-	form, err := a.peer.CreateElicitation(ctx, v2.CreateElicitationRequest{Form: &v2.CreateElicitationForm{
+	form, err := a.rpc().CreateElicitation(ctx, v2.CreateElicitationRequest{Form: &v2.CreateElicitationForm{
 		Mode: "form", SessionId: &session, Message: "Choose an original fixture value",
 		RequestedSchema: v2.ElicitationSchema{Type: "object", Properties: map[string]any{"answer": map[string]any{"type": "string", "enum": []string{"one", "two"}}}, Required: []string{"answer"}},
 	}})
