@@ -21,6 +21,7 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
  const pendingApproval=workbench&&output.observation?.approvals?.some(approval=>approval.status==='pending');
  const pendingQuestion=workbench&&output.observation?.questions?.some(card=>!card.state);
+ const pendingReceipt=workbench&&!!output.observation?.pendingFollowup;
  // A loading render is not a history baseline; wait for the first observation.
  const observed=!!output.observation;
  const previous=useRef<{id:string;active:boolean;observed:boolean;messages:typeof messages;live:Set<string>}>(undefined);
@@ -59,7 +60,7 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
 
  const failed=output.historyFailed||output.observationFailed;
  return <section className={`worker-chat${workbench?' worker-workbench':''}`} data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
-  {!hideHeading&&<header className="worker-chat-heading"><div className="worker-chat-title"><div className="worker-chat-title-line">{heading??<h2>{task?.title||t('chat.taskTitle')}</h2>}<span className="worker-chat-status" data-state={workbench&&status==='failed'?'failed':undefined} role="status">{output.observationFailed&&<>{t('chat.taskLastStatus')} </>}{pendingQuestion?t('chat.statusAttention'):<WorkerTaskStatus status={pendingApproval?'approval':status}/>}</span></div><span className="worker-chat-machine">{task?(task.machineName||t('chat.taskLocalMachine')):''}</span></div>{onClose&&<button className="worker-chat-close" onClick={onClose} aria-label={t('chat.closeTaskPanel')}>{closeLabel??t('chat.taskReturn')}</button>}</header>}
+  {!hideHeading&&<header className="worker-chat-heading"><div className="worker-chat-title"><div className="worker-chat-title-line">{heading??<h2>{task?.title||t('chat.taskTitle')}</h2>}<span className="worker-chat-status" data-state={workbench&&status==='failed'&&!pendingReceipt?'failed':undefined} role="status">{output.observationFailed&&<>{t('chat.taskLastStatus')} </>}{(pendingQuestion||pendingReceipt)?t('chat.statusAttention'):<WorkerTaskStatus status={pendingApproval?'approval':status}/>}</span></div><span className="worker-chat-machine">{task?(task.machineName||t('chat.taskLocalMachine')):''}</span></div>{onClose&&<button className="worker-chat-close" onClick={onClose} aria-label={t('chat.closeTaskPanel')}>{closeLabel??t('chat.taskReturn')}</button>}</header>}
   {failed&&<div className="worker-chat-notice" role="status"><span>{t(output.environmentUnavailable?'chat.taskEnvironmentDeleted':'chat.taskUpdateUnavailable')}</span>{!output.environmentUnavailable&&<button className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}
   <div className="worker-chat-body" data-reading-history={workbench&&!following||undefined}><div className="worker-chat-scroll" ref={viewport} onScroll={()=>{if(active&&scroll.current&&viewport.current){const follows=scroll.current.scrolled(),anchor=follows?undefined:messages[start]?.id;setFollowing(follows);setStartID(anchor);reading.current.set(id,{top:viewport.current.scrollTop,following:follows,limit,startID:anchor})}}}>
    <div ref={content} className="worker-chat-content">

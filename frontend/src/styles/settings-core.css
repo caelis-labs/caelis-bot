@@ -895,9 +895,13 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
 
 .settings-window .runtime-model-compact .runtime-model-actions button.primary:disabled {
   color: var(--muted);
-  background: transparent;
-  border-color: var(--caelis-border-subtle);
+  background: var(--caelis-hover);
+  border-color: transparent;
   opacity: 1;
+}
+
+.settings-window .runtime-model-compact .runtime-dialog-heading .runtime-close:focus-visible {
+  outline-offset: -2px;
 }
 
 /* --- Responsive Adjustments --- */

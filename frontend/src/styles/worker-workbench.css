@@ -151,9 +151,15 @@ details[open] > summary > .worker-caret {
 }
 
 .worker-run-failed {
+  width: min(calc(100% - 2 * var(--worker-gutter)), calc(var(--worker-measure) - 2 * var(--worker-gutter)));
   margin-block: 0;
-  padding: 8px var(--worker-gutter);
+  padding-block: 8px;
   border-top: 1px solid var(--caelis-border-subtle);
+}
+
+.worker-run-failed + .worker-controls {
+  border-top: 0;
+  padding-top: 2px;
 }
 
 .worker-tool-payload {
