@@ -45,7 +45,7 @@ func (w *localWorkers) settingsOwner(ctx context.Context, runtime string) (api.W
 }
 func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWorkerSettings, error) {
 	v := api.LocalWorkerSettings{Runtime: runtime, Models: []api.ModelOption{}}
-	if runtime != "codex" && runtime != "caelis" {
+	if !api.SupportedWorkerHarness(runtime) {
 		return v, errors.New("unsupported_runtime")
 	}
 	owner, err := w.settingsOwner(ctx, runtime)
@@ -53,13 +53,12 @@ func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWo
 		return v, err
 	}
 	catalog, ok := owner.(interface {
-		Models(context.Context) ([]api.ModelOption, error)
 		RuntimeDefault(context.Context) (api.WorkExecutionSettings, error)
 	})
 	if !ok {
 		return v, errors.New("worker models unavailable")
 	}
-	v.Models, err = catalog.Models(ctx)
+	v.Models, err = workerModels(ctx, owner)
 	if err != nil {
 		return v, &workerModelCatalogError{err}
 	}
@@ -70,6 +69,9 @@ func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWo
 	}
 	if d, e := catalog.RuntimeDefault(ctx); e == nil {
 		v.RuntimeDefault = &d
+	}
+	for i := range v.Models {
+		v.Models[i].Profile = api.WorkerProfileID(runtime, v.Models[i].Model)
 	}
 	v.Ready = len(v.Models) > 0
 	if s, ok := owner.(api.Engine); ok {
@@ -253,6 +255,23 @@ func (w *localWorkers) SaveLocalWorkerModel(ctx context.Context, value api.WorkE
 	return w.inspect(ctx, runtime)
 }
 func (w *localWorkers) saveModel(ctx context.Context, runtime string, value api.WorkExecutionSettings) error {
+	if value.Model != "" {
+		expected := api.WorkerProfileID(runtime, value.Model)
+		if value.Profile != "" && value.Profile != expected {
+			return profileUnavailable()
+		}
+		value.Profile = expected
+	} else if value.Profile != "" {
+		selected, resolved, err := w.ResolveWorkerProfile(ctx, value.Profile)
+		if err != nil {
+			return err
+		}
+		if selected != runtime {
+			return profileUnavailable()
+		}
+		resolved.Effort, resolved.ServiceTier = value.Effort, value.ServiceTier
+		value = resolved
+	}
 	owner, err := w.settingsOwner(ctx, runtime)
 	if err != nil {
 		return err
@@ -279,7 +298,7 @@ func (w *localWorkers) saveSelectedModel(ctx context.Context, runtime string, va
 		return err
 	}
 	defer w.settingsMu.Unlock()
-	if value.Model == "" {
+	if value.Model == "" && value.Profile == "" {
 		return errors.New("select a worker model")
 	}
 	if err := w.saveModel(ctx, runtime, value); err != nil {
@@ -321,6 +340,12 @@ func (w *localWorkers) selectionLocked() (api.LocalWorkerSettings, error) {
 		return selection, err
 	}
 	selection.Work, err = backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+	if selection.Work.Profile == "" && selection.Work.Model != "" {
+		selection.Work.Profile = api.WorkerProfileID(runtime, selection.Work.Model)
+	}
+	if selection.Work.Profile != "" && selection.Work.Profile != api.WorkerProfileID(runtime, selection.Work.Model) {
+		return selection, profileUnavailable()
+	}
 	return selection, err
 }
 
@@ -335,15 +360,24 @@ func (w *localWorkers) validateDefaultModel(ctx context.Context) (api.WorkExecut
 	if err != nil {
 		return api.WorkExecutionSettings{}, err
 	}
-	catalog, ok := owner.(interface {
-		Models(context.Context) ([]api.ModelOption, error)
-	})
-	if !ok {
-		return api.WorkExecutionSettings{}, errors.New("worker models unavailable")
-	}
-	models, err := catalog.Models(ctx)
+	models, err := workerModels(ctx, owner)
 	if err != nil {
 		return api.WorkExecutionSettings{}, err
 	}
 	return selection.Work, api.ValidateWorkExecution(selection.Work, models)
+}
+
+// A native Worker catalog can differ from an already configured conversation.
+func workerModels(ctx context.Context, owner api.WorkRuntime) ([]api.ModelOption, error) {
+	if catalog, ok := owner.(interface {
+		WorkerModels(context.Context) ([]api.ModelOption, error)
+	}); ok {
+		return catalog.WorkerModels(ctx)
+	}
+	if catalog, ok := owner.(interface {
+		Models(context.Context) ([]api.ModelOption, error)
+	}); ok {
+		return catalog.Models(ctx)
+	}
+	return nil, errors.New("worker models unavailable")
 }

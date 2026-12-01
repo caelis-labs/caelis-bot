@@ -46,7 +46,7 @@ export function createPreviewClient(sessionConnection?:string,selected=true,dupl
   },
   async removeModel(group,model){state.connections=state.connections.map(g=>g.id===group.id?{...g,models:g.models.filter(m=>m.id!==model.id)}:g).filter(g=>g.models.length);},
   async catalog(kind){return {unavailable:'',choices:kind==='account'?[{id:'openai-codex',name:'GPT / Codex',description:'ChatGPT 账号 · 浏览器授权'},{id:'grok',name:'Grok',description:'Grok 账号 · 支持授权码'}]:kind==='api-key'?[{id:'openai-compatible',name:'OpenAI Compatible',description:'API Key 与自定义服务地址'},{id:'xiaomi',name:'小米',description:'MiMo 系列模型'}]:[
-   {id:'codex',name:'Codex',description:'内置 · 本机 Codex'}, {id:'antigravity',name:'Antigravity',description:'内置 · 官方 ACP 运行时'},
+   {id:'codex',name:'Codex',description:'内置 · 本机 Codex'},
    ...[['grok','Grok'],['kimi','Kimi'],['opencode','OpenCode'],['copilot','GitHub Copilot'],['gemini','Gemini CLI'],['qwen-code','Qwen Code']].map(([id,name])=>({id,name,description:'内置 · ACP Agent'})),
    {id:'custom',name:'自定义 Agent',description:'使用已安装的 ACP 程序',custom:true},
   ]};},
@@ -54,13 +54,11 @@ export function createPreviewClient(sessionConnection?:string,selected=true,dupl
   async startConnection(input,signal){
    signal.throwIfAborted();const id=String(++serial);
    if(input.kind==='api-key')return flow(id,'complete',{title:'连接已添加',message:'预览操作已完成，不会保存密钥或连接。'});
-   if(input.choice==='antigravity')return flow(id,'installation',{title:'准备 Antigravity',message:'需要完整的官方 ACP 运行时；仅安装 agy 命令还不足以连接。',installation:{destination:'~/.local/share/antigravity-acp',source:'https://example.invalid/official-antigravity-acp.zip',platform:'macOS · Apple Silicon',instructions:'下载官方运行时完整压缩包，解压到新目录。\n保留整个目录，确认 agy_acp_server.par 可执行，然后检查安装。',canInstall:true}});
    if(input.kind==='agent')return flow(id,'auth-method',{methods});
    accounts.set(id,input.choice); return flow(id,'models',{title:'选择账号模型',models:models.filter(m=>m.model.startsWith(input.choice+'/')).map(m=>({id:m.model,name:m.name,description:m.description}))});
   },
   async advanceConnection(current,action,_input,signal){
    signal.throwIfAborted();
-   if(action==='install'||action==='check-installation')return flow(current.id,'auth-method',{title:'连接 Antigravity',methods});
    if(action==='authenticate')return flow(current.id,'authorization',{title:'浏览器授权',authorization:{url:'https://example.invalid/agent-auth',canSubmit:false}});
    if(action==='connect' && accounts.has(current.id)) return flow(current.id,'authorization',{title:'完成浏览器授权',authorization:{url:'https://example.invalid/oauth-preview',inputLabel:accounts.get(current.id)==='grok'?'授权码或回调地址':undefined,userCode:accounts.get(current.id)==='openai-codex'?'CAEL-1234':undefined,expiresAt:new Date(Date.now()+300000).toISOString(),canSubmit:true}});
    if(action==='submit-code' || action==='refresh' && current.stage==='authorization' && accounts.has(current.id))return flow(current.id,'complete',{title:'连接已添加'});

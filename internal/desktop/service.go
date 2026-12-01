@@ -408,18 +408,22 @@ func (s *Service) RecallWindows() {
 	}
 }
 
-func (s *Service) OpenHistory() {
+// OpenHistory returns false when opening chat is redirected to setup or the
+// desktop is unavailable. Onboarding keeps its current route in those cases.
+func (s *Service) OpenHistory() bool {
 	if s.needsIntroduction != nil && s.needsIntroduction() {
 		s.showSettings("setup")
-		return
+		return false
 	}
 	s.mu.Lock()
 	f := s.openHistory
 	ready := s.started && !s.stopped
 	s.mu.Unlock()
-	if ready && f != nil {
-		f()
+	if !ready || f == nil {
+		return false
 	}
+	f()
+	return true
 }
 
 // The global shortcut toggles a foreground chat. Menus and notifications

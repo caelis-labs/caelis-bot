@@ -706,8 +706,10 @@ void bot_apply(void *pointer, double x, double y, double scale, int visible) {
 }
 void bot_bubble(void *pointer, int visible) {
     BotHost *host = (__bridge BotHost *)pointer;
+    BOOL changed = host.bubbleWanted != (visible != 0);
     host.bubbleWanted = visible;
     [host updateBubble];
+    if (changed && host.tracePath.length) [host trace:visible ? @"bubble-wanted" : @"bubble-cleared"];
 }
 int bot_prepare_window_recall(void *pointer) {
     BotHost *host = (__bridge BotHost *)pointer;

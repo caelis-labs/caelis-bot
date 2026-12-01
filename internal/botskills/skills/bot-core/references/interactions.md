@@ -10,8 +10,10 @@ A denial is not permission to retry through another route.
 
 On a private Worker interaction notice, inspect the original task and
 `bot_interactions`. Answer from the known goal, facts and authorization when
-sufficient. For approvals, decide only an offered option whose operation, target
-and scope are inspectable. Marked-secret, URL and opaque requests keep their
+sufficient. A Worker permission may supply only a title and choices. Use the
+original request together with the task context and the user's authorization.
+Choose an offered option only when you can determine what it authorizes. If you
+cannot, ask the user to choose on the original approval card and leave it pending. Marked-secret, URL and opaque requests keep their
 original direct user card. Do not use the Worker route for your own approval.
 
 When user input is needed, use `present` with the original question ID. Do not

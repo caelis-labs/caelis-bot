@@ -7,8 +7,8 @@ is unavailable, follow [Recovery](recovery.md) instead of continuing the old bin
 
 Use the exact tool names and schemas returned by native discovery. Discover
 `bot_delegate` and `bot_tasks` when coordinating work. Follow the Runtime's
-approval flow for individual calls. In Caelis, use the task entries from native
-MCP discovery. If a decision is pending, wait for its outcome before taking
+approval flow for individual calls. In Caelis and Antigravity, use the task
+entries from native MCP discovery. If a decision is pending, wait for its outcome before taking
 another action on that request.
 
 Write a focused, objective assignment on the user's behalf in their language.
@@ -21,15 +21,26 @@ needed for the work.
 
 | Request | Purpose |
 | --- | --- |
-| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment` are creation-only. |
+| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment` and `profile` are creation-only. |
 | `bot_delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
 | `bot_tasks` `environments` | Select an available execution environment. |
+| `bot_tasks` `profiles` | Discover model profiles on the selected environment. Omit environment for local. |
 | `bot_tasks` `list`, `read`, `observe` | Find retained work, read completed messages or inspect current output. |
 | `bot_tasks` `reconcile` | Check a delegation's returned original `requestId`. |
 | `bot_tasks` `stop` | Stop the exact task's active work while retaining history. |
 | `bot_tasks` `finish` | Close verified work with the current `finishToken`. |
 | `bot_tasks` `pin` | Change card visibility without changing execution. |
 | `bot_interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
+
+
+Omit `profile` to use the target's saved Worker choice, including when it follows
+its resident model. For a requested model, find its display name in that target's
+`profiles` catalog, then pass the exact returned ID as `profile`. For example,
+Gemini 4 Neon (Antigravity) is one profile. Use `environment` separately to choose
+a machine only when the user directs remote execution. A profile applies to one
+new Worker. Continue the original task without a profile. If the target rejects
+a profile, refresh its catalog and report the unavailable choice if it is still
+absent.
 
 Each `bot_delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and

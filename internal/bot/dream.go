@@ -140,7 +140,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 		pending := r.handoff.pending()
 		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
 			if err := r.renewToolHandoff(ctx); err != nil {
-				native, ok := r.engine.(api.ConversationRuntime)
+				native, ok := r.engine.(api.ConversationStateSource)
 				if !ok || native.ConversationState().Session != pending.Source {
 					rejected.Deferred = true
 					rejected.Message = "交接状态尚未确认，消息未提交，请重试"

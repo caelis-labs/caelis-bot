@@ -288,6 +288,21 @@ update English Bot-facing guidance if capabilities, tools or workflows changed;
 otherwise record why no skill update is needed. Keep documentation factual and
 current; source tests and contracts carry detailed regression cases.
 
+### ACP process checks
+
+Run the adapter fixtures with `go test ./internal/backend/acp`. To exercise
+the installed agents, set `CAELIS_BOT_TEST_AGY` to an isolated launcher for
+official `agy acp` and `CAELIS_BOT_TEST_CORE_ACP` to an isolated Core launcher
+with standard v2 negotiation, as in Core v0.91.0. Then run
+`TestLiveNegotiatedAgentSessions` in that package.
+The Antigravity case sends a synthetic image to its selected model.
+
+`TestCoreACPBotWaitsForRealV2ForegroundSettlement` uses
+`CAELIS_BOT_TEST_BINARY` and a synthetic provider on an isolated Core Host.
+With the isolated agy launcher and `CAELIS_BOT_TEST_SHELL_BINARY`,
+`TestLiveACPReminderAndNotebookCallback` exercises both Bot schedule
+producers and the real ACP receipt path.
+
 ### Private Caelis Host fixtures
 
 Run the focused macOS lifecycle checks with a released CLI that includes Desktop World.

@@ -289,7 +289,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		}
 	}
 	profile := wire.SessionProfile{Model: execution.Model, ReasoningEffort: pointer(execution.Effort), ServiceTier: pointer(execution.ServiceTier)}
-	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
+	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
 	if s.workSourceIdentity != "" {
 		w.NativeScope = digest([]byte(s.workSourceIdentity + "\x00" + rand.Text()))
 	}
@@ -372,6 +372,22 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return w.Task, errors.New("独立任务状态不匹配")
 			}
 			w.Binding = wire.SessionBinding{SessionId: sid, PrincipalId: principal}
+			if w.Task.Profile != "" {
+				config, err := s.configuration(ctx, sid)
+				if err != nil {
+					return w.Task, err
+				}
+				if config.Profile == nil {
+					return w.Task, errors.New("Caelis did not return the selected model profile.")
+				}
+				actual := api.WorkExecutionSettings{Model: config.Profile.Model, Effort: value(config.Profile.ReasoningEffort), ServiceTier: value(config.Profile.ServiceTier)}
+				actual.Profile = api.WorkerProfileID("caelis", actual.Model)
+				if actual.Profile != w.Task.Profile || value(w.Start.Profile.ReasoningEffort) != "" && value(w.Start.Profile.ReasoningEffort) != actual.Effort || value(w.Start.Profile.ServiceTier) != actual.ServiceTier {
+					w.Task.Status, w.Task.Outcome, w.Start = "failed", "rejected", nil
+					return w.Task, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.Join(errors.New("Caelis did not confirm the selected model profile."), s.saveWorker(w))}
+				}
+				w.Task.Execution = &actual
+			}
 		} else if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &w.Binding, "", ""); e != nil {
 			return w.Task, e
 		}

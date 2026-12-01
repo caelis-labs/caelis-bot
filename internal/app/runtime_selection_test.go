@@ -80,6 +80,7 @@ func TestWorkerModelSelectionCommitsOnlyAfterModelSave(t *testing.T) {
 	}
 	dir, _ := providerDirectory(root, "caelis")
 	stored, err := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+	value.Profile = api.WorkerProfileID("caelis", value.Model)
 	if err != nil || stored != value {
 		t.Fatal(stored, err)
 	}
@@ -104,6 +105,7 @@ func TestWorkerSelectionReadPreservesOfflineSavedChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := pool.LocalWorkerSelection()
+	value.Profile = api.WorkerProfileID("codex", value.Model)
 	if err != nil || got.Runtime != "codex" || got.Work != value {
 		t.Fatal(got, err)
 	}

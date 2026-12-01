@@ -1,0 +1,445 @@
+package acp
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+)
+
+func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
+	}
+	defer e.op.Unlock()
+	e.mu.Lock()
+	s := e.resident
+	if s == nil || e.closed || in.SystemOwner != "" && in.SystemOwner != e.owner(s) {
+		e.mu.Unlock()
+		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("Original ACP conversation is unavailable.")
+	}
+	if in.NativeIngressFence != "" && (in.NativeIngressFence != e.epoch || e.reconnecting) {
+		e.mu.Unlock()
+		return api.Receipt{}, api.ErrRecoveryPending
+	}
+	fp := api.WorkFingerprint(struct {
+		Input  api.Submission
+		Source api.SystemSource
+		Files  []api.InputFile
+	}{in, in.SystemSource, files})
+	for _, owner := range e.residents() {
+		if old, ok := owner.Operations[in.ID]; ok {
+			e.mu.Unlock()
+			return existingReceipt(in.ID, fp, old)
+		}
+	}
+	if !e.canSend(s) {
+		e.mu.Unlock()
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
+	}
+	c, tools := s.connection, s.connection.tools
+	e.mu.Unlock()
+	if in.ID == "" || in.Text == "" && len(files) == 0 {
+		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("ACP input requires a request ID and content.")
+	}
+	text := in.Text
+	if in.ModelInputOverride != "" {
+		text = in.ModelInputOverride
+	}
+	if in.Quoted != nil {
+		text = in.ModelQuotePrefix() + text
+	}
+	var seed api.ContextSeed
+	if tools != nil {
+		e.consumeSeed(s, tools)
+		if tools.PrepareTurn != nil {
+			if err := tools.PrepareTurn(ctx); err != nil {
+				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
+			}
+		}
+		if tools.PrepareContext != nil {
+			var err error
+			seed, err = tools.PrepareContext(api.WithContextSession(ctx, s.Session, s.RenewedBy))
+			if err != nil {
+				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
+			}
+		}
+		instructions := ""
+		if !c.systemPrompt {
+			instructions = residentInstructions(tools) + "\n"
+		}
+		text = instructions + tools.ResidentIdentityContext(in.ID) + seed.Text + "\n" + text
+	}
+	blocks, err := promptContent(c, text, files)
+	if err != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
+	}
+	kind := "user"
+	if in.HostNotice {
+		kind = "hostNotice"
+	}
+	item := api.Item{ID: in.ID, RequestID: in.ID, Kind: kind, Text: in.Text, Quoted: in.Quoted}
+	return e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+}
+
+func existingReceipt(id, fp string, old operation) (api.Receipt, error) {
+	if old.Fingerprint != fp {
+		return api.Receipt{ID: id, Outcome: "rejected"}, errors.New("The same request ID has different input.")
+	}
+	return api.Receipt{ID: id, Outcome: old.Outcome}, nil
+}
+
+func promptContent(c *connection, text string, files []api.InputFile) ([]wire.ContentBlock, error) {
+	blocks := []wire.ContentBlock{wire.TextBlock(text)}
+	for _, file := range files {
+		if !filepath.IsAbs(file.Path) {
+			return nil, errors.New("Invalid attachment path.")
+		}
+		block, err := inputBlock(c, file)
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks, nil
+}
+
+func inputBlock(c *connection, file api.InputFile) (wire.ContentBlock, error) {
+	f, err := os.Open(file.Path)
+	if err != nil {
+		return wire.ContentBlock{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxInputBytes {
+		return wire.ContentBlock{}, errors.New("ACP attachment is unavailable or too large.")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxInputBytes+1))
+	if err != nil || len(data) > maxInputBytes {
+		return wire.ContentBlock{}, errors.New("ACP attachment is unavailable or too large.")
+	}
+	media, _, _ := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(filepath.Ext(file.Name))))
+	if media == "" {
+		media, _, _ = mime.ParseMediaType(http.DetectContentType(data))
+	}
+	caps := c.capabilities.PromptCapabilities
+	switch {
+	case imageExtension(media) != "":
+		if !caps.Image || http.DetectContentType(data) != media {
+			return wire.ContentBlock{}, errors.New("The current ACP agent cannot accept this image.")
+		}
+		return wire.ContentBlock{Image: &wire.ContentBlockImage{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: media}}, nil
+	case caps.Audio && strings.HasPrefix(media, "audio/"):
+		return wire.ContentBlock{Audio: &wire.ContentBlockAudio{Type: "audio", Data: base64.StdEncoding.EncodeToString(data), MimeType: media}}, nil
+	}
+	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(file.Path)}).String()
+	if caps.EmbeddedContext {
+		resource := wire.EmbeddedResourceResource{}
+		if strings.HasPrefix(media, "text/") && utf8.Valid(data) {
+			resource.TextResourceContents = &wire.TextResourceContents{Text: string(data), MimeType: &media, Uri: uri}
+		} else {
+			resource.BlobResourceContents = &wire.BlobResourceContents{Blob: base64.StdEncoding.EncodeToString(data), MimeType: &media, Uri: uri}
+		}
+		return wire.ContentBlock{Resource: &wire.ContentBlockResource{Type: "resource", Resource: resource}}, nil
+	}
+	return wire.ContentBlock{ResourceLink: &wire.ContentBlockResourceLink{Type: "resource_link", Name: file.Name, Uri: uri, MimeType: &media}}, nil
+}
+
+func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, seeds ...api.ContextSeed) (api.Receipt, error) {
+	rejected := api.Receipt{ID: id, Outcome: "rejected"}
+	if ctx.Err() != nil {
+		return rejected, ctx.Err()
+	}
+	if api.SystemDispatchExpired(ctx) {
+		rejected.Deferred = true
+		return rejected, api.ErrSystemDispatchExpired
+	}
+	req, err := c.preparePrompt(blocks)
+	if err != nil {
+		return rejected, err
+	}
+	defer func() {
+		if err != nil {
+			req.Abandon()
+		}
+	}()
+	e.mu.Lock()
+	if s.connection != c || s.active != nil || c.draftState == "busy" || e.closed {
+		e.mu.Unlock()
+		req.Abandon()
+		rejected.Deferred = true
+		return rejected, nil
+	}
+	prev, wasLost := s.savedSession, s.lost
+	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelPermission: make(chan struct{}), draftDone: make(chan struct{})}
+	if len(seeds) > 0 {
+		t.seed = seeds[0]
+	}
+	t.tools = c.tools
+	s.active = t
+	s.Turn, s.Phase, s.IdleConfirmed = t.id, "working", false
+	s.StopResolution, s.StopConfirmed = "", false
+	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
+	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id}
+	s.Operations[id] = record
+	if s.Task.ID != "" {
+		s.Task.Status, s.Task.Outcome, s.Task.Result = "running", "unknown", ""
+		s.Task.Failure = nil
+	}
+	if err = s.save(); err != nil {
+		delete(s.Operations, id)
+		s.savedSession = prev
+		s.active = nil
+		e.mu.Unlock()
+		return rejected, err
+	}
+	s.lost = false
+	e.signal()
+	e.mu.Unlock()
+	if api.SystemDispatchExpired(ctx) {
+		req.Abandon()
+		e.mu.Lock()
+		delete(s.Operations, id)
+		s.savedSession, s.lost = prev, wasLost
+		s.active = nil
+		err = s.save()
+		if err != nil {
+			s.Operations[id] = record
+		}
+		e.signal()
+		e.mu.Unlock()
+		if err != nil {
+			return api.Receipt{ID: id, Outcome: "unknown"}, err
+		}
+		rejected.Deferred = true
+		return rejected, api.ErrSystemDispatchExpired
+	}
+	dispatchCtx := ctx
+	if remaining, ok := api.SystemDispatchTimeLeft(ctx); ok {
+		var cancel context.CancelFunc
+		dispatchCtx, cancel = context.WithTimeout(ctx, remaining)
+		defer cancel()
+	}
+	err = req.Dispatch(dispatchCtx, wire.DispatchOptions{Abort: func(error) error { return c.close() }})
+	if err != nil {
+		preWrite := req.Abandon() == wire.RequestSubmissionNotStarted
+		e.settle(s, t, "", err, preWrite)
+		e.mu.Lock()
+		out := s.LastReceipt
+		e.mu.Unlock()
+		return out, err
+	}
+	go func() {
+		reason, err := req.wait(e.life, c, t)
+		e.settle(s, t, reason, err, false)
+		if kind == "start" || kind == "send" {
+			e.trimAfterWorkerTurn()
+		}
+	}()
+	e.mu.Lock()
+	out := s.LastReceipt
+	e.mu.Unlock()
+	return out, nil
+}
+
+func (e *Engine) accept(s *session, t *turn) {
+	if s.LastReceipt.Outcome == "accepted" {
+		return
+	}
+	s.LastReceipt.Outcome = "accepted"
+	if t.seed.HandoffDigest != "" {
+		s.PendingSeed = &t.seed
+	}
+	op := s.Operations[t.request]
+	op.Outcome = "accepted"
+	s.Operations[t.request] = op
+	item := t.user
+	item.TurnKey = t.id
+	item.Status = "completed"
+	item.SeenAt = time.Now().UnixMicro()
+	s.Items = append(s.Items, item)
+	owner := e.owner(s)
+	if t.source == "" {
+		s.Inputs = append(s.Inputs, api.InputSource{RuntimeOwner: owner, TurnKey: t.id, RequestID: t.request})
+	}
+	if api.SystemSource(t.source) == api.SystemWorkerResult {
+		s.Reports = append(s.Reports, api.ReportSource{RuntimeOwner: owner, TurnKey: t.id, ReportID: t.request, Phase: "working"})
+	}
+	if scheduledInput(api.SystemSource(t.source)) {
+		for _, id := range t.origins {
+			s.Schedules = append(s.Schedules, api.ScheduledSource{RuntimeOwner: owner, TurnKey: t.id, RequestID: id, Phase: "working"})
+		}
+	}
+	if s.Task.ID != "" {
+		s.Task.Status, s.Task.Outcome = "running", "accepted"
+	}
+}
+
+// Keep a receipt unconfirmed if the native acceptance cannot be persisted.
+func (e *Engine) confirm(s *session, t *turn) error {
+	if s.LastReceipt.Outcome == "accepted" {
+		return nil
+	}
+	previous, operation := s.savedSession, s.Operations[t.request]
+	e.accept(s, t)
+	if err := s.save(); err != nil {
+		s.savedSession = previous
+		s.Operations[t.request] = operation
+		return err
+	}
+	return nil
+}
+
+func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, preWrite bool) {
+	e.mu.Lock()
+	if s.active != t {
+		e.mu.Unlock()
+		return
+	}
+	defer close(t.done)
+	// A cancellation can be confirmed before the agent emitted any evidence
+	// that it inserted the user message.
+	if err == nil && reason != wire.StopReasonCancelled {
+		err = e.confirm(s, t)
+	}
+	switch {
+	case err != nil:
+		var rpc *wire.RequestError
+		if s.LastReceipt.Outcome == "unknown" && (preWrite || errors.As(err, &rpc) && (rpc.Code == wire.NewInvalidParams(nil).Code || rpc.Code == wire.NewAuthRequired(nil).Code)) {
+			s.LastReceipt.Outcome = "rejected"
+			op := s.Operations[t.request]
+			op.Outcome = "rejected"
+			s.Operations[t.request] = op
+			s.Phase = "failed"
+		} else {
+			s.Phase = "unknown"
+			s.lost = true
+		}
+	case reason == unknownStopReason:
+		s.Phase, s.IdleConfirmed = "unknown", true
+	case reason == wire.StopReasonEndTurn:
+		s.Phase = "completed"
+	case reason == wire.StopReasonCancelled:
+		s.Phase = "interrupted"
+	default:
+		s.Phase = "failed"
+	}
+	for i := range s.Items {
+		if s.Items[i].TurnKey == t.id && s.Items[i].Status == "running" {
+			s.Items[i].Status = s.Phase
+
+		}
+	}
+	for i := range s.Reports {
+		if s.Reports[i].TurnKey == t.id {
+			s.Reports[i].Phase = s.Phase
+		}
+	}
+	for i := range s.Schedules {
+		if s.Schedules[i].TurnKey == t.id {
+			s.Schedules[i].Phase = s.Phase
+		}
+	}
+	if t.stopRequest != "" && err == nil {
+		op := s.Operations[t.stopRequest]
+		switch {
+		case reason == wire.StopReasonCancelled && t.stopSent:
+			op.Outcome = "accepted"
+			s.StopConfirmed = true
+		case !t.stopSent:
+			op.Outcome = "rejected"
+		default:
+			s.StopResolution = s.Phase
+		}
+		s.Operations[t.stopRequest] = op
+	}
+	s.active = nil
+	for id, v := range s.approvals {
+		if v.turn == t {
+			delete(s.approvals, id)
+		}
+	}
+	if s.Task.ID != "" {
+		s.Task.Status, s.Task.Outcome = s.Phase, s.LastReceipt.Outcome
+		if s.Phase == "failed" && reason != "" {
+			s.Task.Failure = &api.TaskFailure{Code: string(reason)}
+		}
+	}
+	op := s.Operations[t.request]
+	op.Terminal = s.Phase
+	s.Operations[t.request] = op
+	if saveErr := s.save(); saveErr != nil {
+		s.Phase = "unknown"
+		s.lost = true
+		if s.Task.ID != "" {
+			s.Task.Status = "unknown"
+		}
+	}
+	e.signal()
+	tools := t.tools
+	e.mu.Unlock()
+	e.consumeSeed(s, tools)
+	if tools != nil && tools.FinishTurn != nil {
+		tools.FinishTurn()
+	}
+}
+func scheduledInput(source api.SystemSource) bool {
+	return source == api.SystemReminder || source == api.SystemCallback
+}
+
+func (e *Engine) SubmitSystem(ctx context.Context, in api.SystemMessage) (api.Receipt, error) {
+	if !in.Valid() {
+		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("Unsupported ACP system activation.")
+	}
+	return e.Submit(ctx, in.NativeInput(), nil)
+}
+func (e *Engine) SystemReceipt(id string) api.Receipt {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.residents() {
+		if op, ok := s.Operations[id]; ok {
+			return api.Receipt{ID: id, Outcome: op.Outcome}
+		}
+	}
+	return api.Receipt{ID: id, Outcome: "unknown"}
+}
+func (e *Engine) Interrupt(ctx context.Context) error {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return err
+	}
+	defer e.op.Unlock()
+	return e.interrupt(ctx, e.resident, "")
+}
+func (e *Engine) interrupt(ctx context.Context, s *session, key string) error {
+	e.mu.Lock()
+	if s == nil || s.active == nil || s.connection == nil || key != "" && s.active.id != key {
+		e.mu.Unlock()
+		return errors.New("The original ACP turn is no longer active.")
+	}
+	t, c := s.active, s.connection
+	if t.stopSent {
+		e.mu.Unlock()
+		return nil
+	}
+	// A failed notification write can still reach the peer. Do not replay it.
+	t.stopSent = true
+	e.signal()
+	e.mu.Unlock()
+	err := c.cancelPrompt(ctx)
+	if err == nil {
+		close(t.cancelPermission)
+	}
+	return err
+}

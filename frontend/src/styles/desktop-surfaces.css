@@ -144,7 +144,7 @@
 
 .message-bubble.reading .bubble-message {
   grid-row: 2;
-  max-height: calc(var(--bubble-max-height, 480px) - 68px);
+  max-height: calc(var(--bubble-max-height, 480px) - 114px);
 }
 
 .message-bubble.reading .message-table {
@@ -274,6 +274,11 @@
   overscroll-behavior: contain;
   padding: 0 20px 15px;
   border-top: 1px solid var(--caelis-border-subtle);
+}
+
+.bubble-chat-action {
+  flex: none;
+  padding: 0 16px 8px;
 }
 
 .event-pagination {

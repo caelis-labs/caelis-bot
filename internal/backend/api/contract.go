@@ -327,6 +327,12 @@ func (a Approval) GuardianEligible() bool {
 	return true
 }
 
+// A title-only permission can be decided with task context. Keep the same
+// native card available for the user when the resident needs their judgment.
+func (a Approval) GuardianCanHideCard() bool {
+	return a.GuardianEligible() && !(a.Action == "permission" && a.Target == "")
+}
+
 type Reference struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -444,11 +450,13 @@ type ExecutionSettings struct {
 // WorkExecutionSettings selects only the model for newly delegated work.
 // Empty Model means Runtime default, then Bot fallback. Permissions are separate.
 type WorkExecutionSettings struct {
+	Profile     string `json:"profile,omitempty"`
 	Model       string `json:"model"`
 	Effort      string `json:"effort"`
 	ServiceTier string `json:"serviceTier"`
 }
 type ModelOption struct {
+	Profile       string        `json:"profile,omitempty"`
 	ImageInput    *bool         `json:"imageInput"`
 	Model         string        `json:"model"`
 	Name          string        `json:"name"`

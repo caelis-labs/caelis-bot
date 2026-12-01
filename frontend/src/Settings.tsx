@@ -77,7 +77,7 @@ export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) 
  },[section]);
  useEffect(()=>{if(visible&&opened)surfaceReady('settings');},[visible,opened,section]);
  const [actionsHost,setActionsHost]=useState<HTMLDivElement|null>(null);
- if(section==='setup')return <main className="settings-window setup-window"><div className="setup-page"><BotSetup active={visible} focusVersion={focusVersion} onDone={()=>{setSection('connections');void desktop('CloseSettings');}}/></div></main>;
+ if(section==='setup')return <main className="settings-window setup-window"><div className="setup-page"><BotSetup active={visible} focusVersion={focusVersion} onDone={()=>setSection('connections')}/></div></main>;
  const channel=section==='telegram'||section==='weixin';
  const crumbs=[{label:t('settings.windowTitle'),open:()=>navigate('general')},...(trail.length?trail:channel?[{label:t('settings.chatConnections'),open:()=>navigate('chatConnections')},{label:section==='telegram'?'Telegram':t('settings.weixinTitle')}]:[{label:t(`settings.${section}`)}])];
  return <SettingsToolbarContext.Provider value={setTrail}><SettingsActionsContext.Provider value={actionsHost}><main className="settings-window">

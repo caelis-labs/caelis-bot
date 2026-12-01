@@ -1,5 +1,5 @@
 import {isWebSurface} from './transport';
-import {SetupButton} from './SetupLoading';
+import {SetupButton,SetupLoading} from './SetupLoading';
 import {QuestionPrompt} from './QuestionPrompt';
 import {ApprovalPage} from './ApprovalPage';
 import {questionIdentity,visibleQuestionMessages} from './question-presentation';
@@ -149,13 +149,13 @@ export function Prompt({ value, refresh }: { value: Approval; refresh: () => voi
     {value.taskTitle && <p>{t('chat.approvalTask',{name:value.taskTitle})}</p>}
     {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
     {value.description && <p>{value.description}</p>}
-    {value.action && value.action !== title && <pre className="approval-action">{value.action}</pre>}
+    {value.action && value.action !== title && value.action !== 'permission' && value.titleKey !== 'chat.approveAgentRead' && <pre className="approval-action">{value.action}</pre>}
     {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
     {value.details && <details open={!value.action}><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
     {value.sections?.map((section,index)=><details key={index} open={!value.action}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
     {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {if(String(cause).includes('remote_native_url_not_reachable'))window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));else setError(t('chat.urlPageUnavailable'))})}>{t('chat.approvalOpenUrl')}</button>}
     {(value.questions ?? []).map(q => {
-      const options = q.options.length>0?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
+      const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
       const current = answers[q.id]??[];
       const freeText = q.type==='text' || options.length===0;
       const custom = current.find(answer=>!options.some(option=>option.id===answer))??'';
@@ -621,7 +621,7 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
  const composerMounted=useRef(false);if(active)composerMounted.current=true;
  const [activation,setActivation]=useState(0),[presentation,setPresentation]=useState(0);
  const {snapshot,liveReplies,refresh}=useConversation(active,false,true);
- useEffect(()=>{if(active&&snapshot)surfaceReady('chat');},[active,snapshot,presentation]);
+ useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
  const [menu,setMenu]=useState<{item:Item;x:number;y:number}|null>(null);
  const [quoteRequest,setQuoteRequest]=useState<{item:Item}|null>(null);
@@ -719,7 +719,7 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
   {settingsEntry&&<div className="chat-settings-entry">{settingsEntry}</div>}
   <div className="chat-scroll" ref={scroll} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
-   {!messages.length&&!connection&&!awaitingRecovery&&!activity&&!interactions.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
+   {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!interactions.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.flatMap(({key,item:i,dividerAt},index)=>[<div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}

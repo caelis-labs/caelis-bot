@@ -36,7 +36,10 @@ func TestOnboardingGuardsAllContextualEntryPoints(t *testing.T) {
 	s.openHistory = func() { chats++ }
 	s.recallWindows = func() { chats++ }
 	s.openSettings = func() { settings++ }
-	for _, open := range []func(){s.OpenHistory, s.OpenSettings, s.OpenRuntimeSettings, s.RecallWindows} {
+	if s.OpenHistory() {
+		t.Fatal("onboarding redirect was reported as an open chat")
+	}
+	for _, open := range []func(){s.OpenSettings, s.OpenRuntimeSettings, s.RecallWindows} {
 		open()
 		if s.SettingsSection() != "setup" || chats != 0 {
 			t.Fatal("setup bypassed", s.SettingsSection(), chats)
@@ -46,7 +49,9 @@ func TestOnboardingGuardsAllContextualEntryPoints(t *testing.T) {
 		t.Fatal("onboarding not recalled", settings)
 	}
 	required = false
-	s.OpenHistory()
+	if !s.OpenHistory() {
+		t.Fatal("an available chat was not acknowledged")
+	}
 	s.OpenSettings()
 	if chats != 1 || s.SettingsSection() != "general" {
 		t.Fatal("completed introduction still blocked")

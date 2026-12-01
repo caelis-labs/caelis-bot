@@ -28,14 +28,14 @@ test('selection renders before runtime inspection; each runtime completes indepe
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(calls.slice(0,3),['SetupOverview','ExecutionSettings','LocalWorkerSelection']);
  assert.equal(events[0],'selection');assert.equal(events.filter(e=>Array.isArray(e))[0][0],'caelis');
- release(ready);await pending;assert.equal(events.filter(e=>Array.isArray(e))[1][0],'codex');assert.ok(!calls.includes('SetupModels'));
+ release(ready);await pending;assert.equal(events.filter(e=>Array.isArray(e)).at(-1)[0],'codex');assert.ok(!calls.includes('SetupModels'));
 });
 test('selection failures remain explicit and an older adapter gets a catalog fallback',async()=>{
  let values;const runtime=[];let fallbacks=0;
  await loadConnections(async(method,id)=>{
   if(method==='ExecutionSettings')throw Error('offline');
   if(method==='SetupProfile')return {runtime:id};
-  if(method==='InspectSetup'){if(id.runtime==='codex')throw Error('probe failed');return {...ready,models:[{value:'old',noAuth:false}]};}
+  if(method==='InspectSetup'){if(id.runtime==='codex')throw Error('probe failed');if(id.runtime==='antigravity')return {state:'missing',models:[]};return {...ready,models:[{value:'old',noAuth:false}]};}
   if(method==='SetupModels'){fallbacks++;return [option];}return {};
  },v=>{values=v;},(id,result)=>runtime.push([id,result]));
  assert.equal(values[1].status,'rejected');assert.equal(fallbacks,1);
@@ -67,9 +67,9 @@ test('one slow preference cannot hide the other saved selections',async()=>{
  release({runtime:'conversation',work:{model:''}});await work;
  assert.equal(seen.at(-1)[2].value.runtime,'conversation');
 });
-test('retry inspects only the failing runtime and never activates or reconnects',async()=>{
+test('retry inspects only the requested runtimes and never activates or reconnects',async()=>{
  const calls=[],updates=[];
- await loadConnections(async(method,id)=>{calls.push([method,id]);if(method==='SetupProfile')return {runtime:id};if(method==='InspectSetup')return ready;return {};},()=>{},id=>updates.push(id),'codex');
- assert.deepEqual(updates,['codex']);assert.deepEqual(calls.filter(([m])=>m==='SetupProfile'),[['SetupProfile','codex']]);
+ await loadConnections(async(method,id)=>{calls.push([method,id]);if(method==='SetupProfile')return {runtime:id};if(method==='InspectSetup')return ready;return {};},()=>{},id=>updates.push(id),['caelis','codex']);
+ assert.deepEqual(updates,['caelis','codex']);assert.deepEqual(calls.filter(([m])=>m==='SetupProfile'),[['SetupProfile','caelis'],['SetupProfile','codex']]);
  assert.ok(calls.every(([m])=>!['Reconnect','ActivateRuntime','ApplySetup'].includes(m)));
 });

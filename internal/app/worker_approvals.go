@@ -90,7 +90,7 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 func (a *Application) userVisibleApprovals(snapshot api.Snapshot) api.Snapshot {
 	visible := make([]api.Approval, 0, len(snapshot.Approvals))
 	for _, approval := range snapshot.Approvals {
-		if !approval.GuardianEligible() || !a.workerInteractionNoticeAccepted("approval", approval.ID) {
+		if !approval.GuardianCanHideCard() || !a.workerInteractionNoticeAccepted("approval", approval.ID) {
 			visible = append(visible, approval)
 		}
 	}

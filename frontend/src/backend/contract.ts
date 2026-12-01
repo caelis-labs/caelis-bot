@@ -187,6 +187,7 @@ export interface MediaPresentation {
   caption?: string;
 }
 export interface ModelOption {
+  profile?: string;
   imageInput: boolean | null;
   model: string;
   name: string;
@@ -573,6 +574,8 @@ export interface Submission {
   quoted?: QuotedMessage | null;
 }
 export interface Task {
+  profile?: string;
+  execution?: WorkExecutionSettings | null;
   failure?: TaskFailure | null;
   createdAt?: string;
   machineName?: string;
@@ -619,6 +622,7 @@ export interface TaskPresentation {
   status: string;
 }
 export interface WorkExecutionSettings {
+  profile?: string;
   model: string;
   effort: string;
   serviceTier: string;

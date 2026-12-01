@@ -79,7 +79,11 @@ function BotIntroductionSetup({ initialRuntime,runtimeInitiallyReady,onDone,acti
     void selectedSetupReady(backend,selectedRuntime.current).then(async ready => {
       if (!live || !ready || opening.current) return;
       opening.current = true;
-      try { await desktop('OpenHistory'); if (live) latestDone.current(); }
+      try {
+        const opened=await desktop<boolean|void>('OpenHistory');
+        if(opened===false)opening.current=false;
+        else if(live)latestDone.current();
+      }
       catch (e) { opening.current = false; if (live) setError(e instanceof Error ? e.message : t('chat.setupLoadFailed')); }
     }).catch(() => {});
     return () => { live = false; };
@@ -89,7 +93,11 @@ function BotIntroductionSetup({ initialRuntime,runtimeInitiallyReady,onDone,acti
     if (opening.current) return;
     if(!await selectedSetupReady(backend,selectedRuntime.current)){setNeedsConnection(true);setError(t('settings.setupActivationFailed'));return;}
     opening.current = true;
-    try { await desktop('OpenHistory'); latestDone.current(); }
+    try {
+      const opened=await desktop<boolean|void>('OpenHistory');
+      if(opened===false)opening.current=false;
+      else latestDone.current();
+    }
     catch (e) { opening.current = false; setError(e instanceof Error ? e.message : t('chat.setupLoadFailed')); }
   };
   const continueWhenReady = async () => {

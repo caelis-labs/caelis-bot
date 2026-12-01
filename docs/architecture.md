@@ -17,7 +17,7 @@ renderer / browser → typed product operations and snapshots
 | `internal/desktop` | Native windows, menu bar/tray, focus, geometry, permissions, capture, input and notifications |
 | `internal/app` | One application, configuration, admission, start/quit and service assembly |
 | `internal/backend/api` | Product DTOs and explicit capability ports; private host tool connections |
-| `internal/backend/{codex,caelis}` | Native protocol projection, execution bindings, policy, receipts and recovery |
+| `internal/backend/{codex,caelis,acp}` | Native protocol projection, execution bindings, policy, receipts and recovery |
 | `internal/bot`, `tasks`, `eventplan`, `scheduledata` | Identity, introduction, delegation, follow-ups, schedules and durable occurrences |
 | `internal/notebook`, `botskills` | Editable Markdown and application-scoped skill installation |
 | `internal/machines`, `taskterminal` | Peer routing and owned external task-observation lifecycles |
@@ -66,6 +66,50 @@ overridden; Bot does not overwrite a global CLI or create a second Store, creden
 model authority. Required native Guardian/Agent Team capabilities gate execution.
 Bot and TUI share the Host principal; Bot configures only its explicit resident profile.
 Native Team settings select reviewer models; existing work keeps its execution snapshot.
+
+
+Antigravity launches the official `agy acp` over stdio. The adapter uses the
+published Go SDK v1.10.0 to offer draft wire v2 (`schema-v2.0.0-beta.4`) and
+accept stable wire v1 (`schema-v1.35.0`). Each protocol uses its typed
+session, configuration, prompt, cancellation and reverse-request payloads.
+V1 resolves the turn from its prompt response. V2 records the insertion
+receipt and waits for the matching user message and terminal foreground state.
+A transport loss preserves original request and outcome evidence.
+
+The resident starts in the Notebook with Bot's scoped stdio MCP and selected
+Skills. Worker Sessions use their own workspace and the Agent's native
+configuration. Agent login belongs to the CLI. Bot-owned MCP and Skill
+selection is captured on the next session open. ACP session options provide
+model and reasoning choices. Worker catalog discovery uses an independent
+session, and selection requires native readback before input is sent.
+
+V1 uses `loadSession` when advertised. V2 requests `session/resume` without
+history replay. Bot retains the local conversation and preserves the original
+identity and receipts. When a resident session cannot be reopened definitively,
+its messages are kept under the old owner and a fresh context receives new
+inputs. The original Worker binding stays available for history and receipts.
+Bot keeps up to two idle Worker processes warm, preferring sessions that cannot
+reload. Under pressure it releases older idle processes. Continuation reopens
+only the original native session and requires its original workspace.
+A Dream uses the existing Bot handoff journal and rotates native admission
+once. Old in-flight output, permission choices and form requests retain their
+original connection. Bot consumes the handoff after durable acceptance in the
+successor.
+
+Clock and conditional wakes use Bot's existing delivery ledger. Registration
+references remain provenance. ACP admits wakes while idle and checks
+deadlines and duplicates at the original receipt boundary. Prompt modality
+capabilities select inline images, audio or embedded data. Assistant and tool
+attachments come from typed payload bytes and use the existing chat media,
+history and Worker file handles. Markdown and resource URIs carry display data.
+
+Worker model profiles use a target-owned catalog. A profile ID selects one
+harness and model. ACP uses the Caelis ACP profile ID convention with the native
+Agent ID and a digest of its exact model ID. Worker settings and a single new-task
+override share the catalog, while the machine selection stays independent. An
+explicit peer override has its own preparation and start operations. The target
+saves the resolved selection with the original binding before it accepts start.
+Peers without those operations reject the override before execution.
 
 When a real user message arrives after at least 48 hours of inactivity, Bot may
 create a fresh resident Session through the native runtime. It checks the observed
@@ -126,8 +170,10 @@ Native Worker attachments use typed images or private Bot-owned file copies
 readable through the Worker's native file tool. Application Sessions continue
 to use Core resource uploads.
 
-Only safely typed, inspectable independent Worker requests can be coordinated by Bot;
-marked-secret, URL and opaque requests retain the user path. Uncertain private reports
+Bot coordinates independent Worker requests using the original choices and task context.
+A permission with only a title and options keeps its native user card even when Bot
+receives the notice, so either can resolve the same request. Marked-secret, URL and
+opaque payloads retain the direct user path. Uncertain private reports
 cannot hide it. Resident approvals remain under native review/user decision; historical
 decided reviews are display facts and cannot become actionable cards.
 

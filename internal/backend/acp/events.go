@@ -1,0 +1,420 @@
+package acp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotification) error {
+	if c.session == nil {
+		return nil
+	}
+	e, s := c.engine, c.session
+	e.mu.Lock()
+	var consume bool
+	defer func() {
+		e.mu.Unlock()
+		if consume {
+			e.consumeSeed(s, c.tools)
+		}
+	}()
+	// Load can replay history before its response. Only a live, loaded owner
+	// with an admitted turn may project output into this transcript.
+	if s.connection != c || in.SessionId != c.id {
+		return nil
+	}
+	u := in.Update
+	if u.ConfigOptionUpdate != nil {
+		c.configMu.Lock()
+		c.config = u.ConfigOptionUpdate.ConfigOptions
+		c.configMu.Unlock()
+		e.signal()
+		return nil
+	}
+	t := s.active
+	if t == nil {
+		return nil
+	}
+	switch {
+	case u.UserMessageChunk != nil, u.AgentMessageChunk != nil, u.ToolCall != nil,
+		u.ToolCallUpdate != nil, u.Plan != nil, u.AgentThoughtChunk != nil:
+	default:
+		return nil
+	}
+	if err := e.confirm(s, t); err != nil {
+		return err
+	}
+	consume = s.PendingSeed != nil
+	switch {
+	case u.AgentMessageChunk != nil:
+		id := t.id + "/assistant"
+		if native := u.AgentMessageChunk.MessageId; native != nil && *native != "" {
+			id += "/" + string(*native)
+		}
+		e.appendContent(s, t, id, "assistant", u.AgentMessageChunk.Content, false)
+	case u.ToolCall != nil && len(u.ToolCall.Content) > 0:
+		e.replaceToolContent(s, t, string(u.ToolCall.ToolCallId), u.ToolCall.Content)
+	case u.ToolCallUpdate != nil && u.ToolCallUpdate.Content != nil:
+		e.replaceToolContent(s, t, string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Content)
+	}
+	e.signal()
+	return nil
+}
+
+type interaction struct {
+	tool      *wire.ToolCallUpdate
+	turn      *turn
+	card      api.Approval
+	fields    map[string]wire.ElicitationPropertySchemaString
+	answer    chan api.Decision
+	written   chan bool
+	requestID string
+	selected  bool
+}
+
+func publicApprovals(s *session) []api.Approval {
+	out := make([]api.Approval, 0, len(s.approvals))
+	for _, p := range s.approvals {
+		if p.answer != nil {
+			out = append(out, p.card)
+		}
+	}
+	slices.SortFunc(out, func(a, b api.Approval) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *interaction) (api.Decision, bool) {
+	if c.session == nil || id != c.id {
+		return api.Decision{}, false
+	}
+	e, s := c.engine, c.session
+	target := ""
+	if slices.IndexFunc(i.card.Choices, func(choice api.Choice) bool {
+		return choice.Scope != "allow_once" && choice.Scope != "reject_once"
+	}) == -1 {
+		target = workerReadTarget(c.directory, i.tool)
+	}
+	e.mu.Lock()
+	if s.connection != c || s.active == nil || s.active.stopSent {
+		e.mu.Unlock()
+		return api.Decision{}, false
+	}
+	i.turn = s.active
+	i.card.ID = e.options.Agent.ID + "-decision-" + rand.Text()
+	i.card.Status, i.card.TurnKey = "pending", i.turn.id
+	if s.Task.ID != "" {
+		i.card.Owner, i.card.TaskID, i.card.TaskTitle = "task", s.Task.ID, s.Task.Title
+		if target != "" {
+			i.card.Action, i.card.Target, i.card.Details = "read", target, ""
+			i.card.Title, i.card.TitleKey = target, "chat.approveAgentRead"
+		}
+	} else {
+		i.card.Owner = "conversation"
+	}
+	if s.approvals == nil {
+		s.approvals = map[string]*interaction{}
+	}
+	i.answer = make(chan api.Decision, 1)
+	i.written = make(chan bool, 1)
+	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) {
+		e.mu.Lock()
+		accepted := written && i.selected
+		if accepted && i.requestID != "" {
+			op := s.Operations[i.requestID]
+			op.Outcome = "accepted"
+			s.Operations[i.requestID] = op
+			if s.save() != nil {
+				op.Outcome = "unknown"
+				s.Operations[i.requestID] = op
+				accepted = false
+			}
+		}
+		e.mu.Unlock()
+		i.written <- accepted
+	}); err != nil {
+		e.mu.Unlock()
+		return api.Decision{}, false
+	}
+	answer := i.answer
+	s.approvals[i.card.ID] = i
+	if !c.usingV2() {
+		_ = e.confirm(s, i.turn)
+	}
+	e.signal()
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(s.approvals, i.card.ID)
+		e.signal()
+	}()
+	select {
+	case <-ctx.Done():
+		return api.Decision{}, false
+	case <-i.turn.done:
+		return api.Decision{}, false
+	case <-i.turn.cancelPermission:
+		return api.Decision{}, false
+	case d := <-answer:
+		e.mu.Lock()
+		i.selected = true
+		e.mu.Unlock()
+		return d, true
+	}
+}
+
+func (c *connection) RequestPermission(ctx context.Context, in wire.RequestPermissionRequest) (wire.RequestPermissionResponse, error) {
+	title := "Agent permission request"
+	if in.ToolCall.Title != nil {
+		title = *in.ToolCall.Title
+	}
+	details, err := json.Marshal(in.ToolCall)
+	if err != nil {
+		return wire.RequestPermissionResponse{}, err
+	}
+	card := api.Approval{Title: title, Action: "permission", Details: string(details)}
+	for _, opt := range in.Options {
+		if opt.OptionId == "" {
+			return wire.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
+		}
+		card.Choices = append(card.Choices, permissionChoice(string(opt.OptionId), opt.Name, string(opt.Kind)))
+	}
+	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card, tool: &in.ToolCall})
+	if !ok {
+		return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeCancelled()}, nil
+	}
+	return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeSelected(wire.PermissionOptionId(selected.Choice))}, nil
+}
+
+// Only a fully represented workspace file read reaches the resident approval
+// service. Opaque inputs, commands and sensitive data retain the original card.
+func workerReadTarget(workspace string, tool *wire.ToolCallUpdate) string {
+	if workspace == "" || tool == nil || tool.Kind == nil || *tool.Kind != wire.ToolKindRead ||
+		len(tool.Locations) != 1 || len(tool.Meta) != 0 || tool.RawInput != nil || tool.RawOutput != nil || len(tool.Content) != 0 {
+		return ""
+	}
+	path := tool.Locations[0].Path
+	relative, err := filepath.Rel(workspace, path)
+	if err != nil || !filepath.IsAbs(path) || relative == "." || !filepath.IsLocal(relative) {
+		return ""
+	}
+	// A symlink can lead to a credential or outside the declared workspace.
+	// Keep those requests for direct review rather than obscuring their target.
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	actual, err := filepath.EvalSymlinks(path)
+	root, rootErr := filepath.EvalSymlinks(workspace)
+	if err != nil || rootErr != nil || filepath.Join(root, relative) != actual {
+		return ""
+	}
+	return relative
+}
+
+func permissionChoice(id, label, scope string) api.Choice {
+	choice := api.Choice{ID: id, Label: label, Scope: scope}
+	switch scope {
+	case "allow_once":
+		choice.LabelKey = "chat.allowOnce"
+	case "allow_always":
+		choice.LabelKey = "chat.allowAlways"
+	case "reject_once":
+		choice.LabelKey = "chat.decline"
+	case "reject_always":
+		choice.LabelKey = "chat.declineAlways"
+	}
+	return choice
+}
+
+func (c *connection) CreateElicitation(ctx context.Context, in wire.CreateElicitationRequest) (wire.CreateElicitationResponse, error) {
+	declined := wire.CreateElicitationResponse{Decline: &wire.CreateElicitationDecline{Action: "decline"}}
+	f := in.Form
+	if f == nil || f.SessionId == nil || f.RequestId != nil {
+		return declined, nil
+	}
+	i := &interaction{fields: map[string]wire.ElicitationPropertySchemaString{}, card: api.Approval{Title: f.Message, Action: "question", Choices: []api.Choice{{ID: "accept", Label: "Submit"}, {ID: "decline", Label: "Decline"}}}}
+	for _, key := range slices.Sorted(maps.Keys(f.RequestedSchema.Properties)) {
+		raw, err := json.Marshal(f.RequestedSchema.Properties[key])
+		if err != nil {
+			return declined, nil
+		}
+		var spec wire.ElicitationPropertySchema
+		if json.Unmarshal(raw, &spec) != nil || spec.String == nil {
+			return declined, nil
+		}
+		v := *spec.String
+		if v.Format != nil {
+			return declined, nil
+		}
+		if v.Pattern != nil {
+			if _, err := regexp.Compile(*v.Pattern); err != nil {
+				return declined, nil
+			}
+		}
+		q := api.Question{ID: key, Title: key, Required: slices.Contains(f.RequestedSchema.Required, key), Type: "text"}
+		if v.Title != nil {
+			q.Title = *v.Title
+		}
+		if v.Description != nil {
+			q.Title += "\n" + *v.Description
+		}
+		for _, value := range v.Enum {
+			q.Options = append(q.Options, api.Choice{ID: value, Label: value})
+		}
+		for _, value := range v.OneOf {
+			q.Options = append(q.Options, api.Choice{ID: value.Const, Label: value.Title})
+		}
+		i.card.Questions = append(i.card.Questions, q)
+		i.fields[key] = v
+	}
+	d, ok := c.waitDecision(ctx, *f.SessionId, i)
+	if !ok {
+		return wire.CreateElicitationResponse{Cancel: &wire.CreateElicitationCancel{Action: "cancel"}}, nil
+	}
+	if d.Choice == "decline" {
+		return declined, nil
+	}
+	answer := map[string]any{}
+	for id, values := range d.Answers {
+		if len(values) > 0 {
+			answer[id] = values[0]
+		}
+	}
+	return wire.CreateElicitationResponse{Accept: &wire.CreateElicitationAccept{Action: "accept", Content: answer}}, nil
+}
+
+func (e *Engine) Decide(ctx context.Context, d api.Decision) error {
+	return e.decide(ctx, d, nil)
+}
+func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecision) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	var s *session
+	if work != nil {
+		s = e.workers[work.TaskID]
+	} else {
+		for _, owner := range e.residents() {
+			if owner.approvals[d.ID] != nil {
+				s = owner
+				break
+			}
+		}
+	}
+	if s == nil {
+		e.mu.Unlock()
+		return api.DecisionValidationError{Message: "The original ACP session is unavailable."}
+	}
+	i, err := pendingDecision(s, d)
+	if work != nil {
+		if done, recordErr := s.recordDecision(*work, err); done || recordErr != nil {
+			e.mu.Unlock()
+			return recordErr
+		}
+		i.requestID = work.RequestID
+	}
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	i.answer <- d
+	i.answer = nil
+	e.signal()
+	disconnected := s.connection.rpc.Done()
+	e.mu.Unlock()
+	select {
+	case written := <-i.written:
+		if written {
+			return nil
+		}
+	case <-ctx.Done():
+	case <-disconnected:
+	case <-i.turn.done:
+	}
+	select {
+	case written := <-i.written:
+		if written {
+			return nil
+		}
+	default:
+	}
+	return errors.New("Delivery of the original ACP response could not be confirmed.")
+}
+
+// Called under the engine lock before the answer leaves the pending card.
+// Only the write callback can advance a dispatched decision to accepted.
+func (s *session) recordDecision(in api.WorkDecision, validation error) (existing bool, err error) {
+	fp := api.WorkFingerprint(in)
+	if prior, ok := s.Operations[in.RequestID]; ok {
+		switch {
+		case prior.Kind != "decision" || prior.Fingerprint != fp:
+			return true, api.DecisionValidationError{Message: "This request ID belongs to another operation."}
+		case prior.Outcome == "accepted":
+			return true, nil
+		case prior.Outcome == "rejected":
+			return true, api.DecisionValidationError{Message: "The original ACP decision was rejected."}
+		default:
+			return true, errors.New("Delivery of the original ACP response could not be confirmed.")
+		}
+	}
+	outcome := "unknown"
+	if validation != nil {
+		outcome = "rejected"
+	}
+	s.Operations[in.RequestID] = operation{Kind: "decision", Fingerprint: fp, Outcome: outcome}
+	if err := s.save(); err != nil {
+		delete(s.Operations, in.RequestID)
+		return false, err
+	}
+	return false, validation
+}
+
+func pendingDecision(s *session, d api.Decision) (*interaction, error) {
+	i := s.approvals[d.ID]
+	if i == nil || i.answer == nil || s.active != i.turn || s.connection == nil {
+		return nil, api.DecisionValidationError{Message: "The original ACP request is no longer pending."}
+	}
+	if !slices.ContainsFunc(i.card.Choices, func(choice api.Choice) bool { return choice.ID == d.Choice }) {
+		return nil, api.DecisionValidationError{Message: "Choose an option from the original ACP request."}
+	}
+	if i.fields != nil && d.Choice == "accept" {
+		for _, q := range i.card.Questions {
+			values := d.Answers[q.ID]
+			if len(values) == 0 && !q.Required {
+				continue
+			}
+			if len(values) != 1 || !validAnswer(values[0], q, i.fields[q.ID]) {
+				return nil, api.DecisionValidationError{Message: "Enter a valid answer for each required field."}
+			}
+		}
+	} else if len(d.Answers) != 0 {
+		return nil, api.DecisionValidationError{Message: "This ACP choice does not take answers."}
+	}
+	for key := range d.Answers {
+		if _, ok := i.fields[key]; !ok {
+			return nil, api.DecisionValidationError{Message: "The original ACP form does not contain that field."}
+		}
+	}
+	return i, nil
+}
+func validAnswer(value string, q api.Question, spec wire.ElicitationPropertySchemaString) bool {
+	if len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(v api.Choice) bool { return v.ID == value }) {
+		return false
+	}
+	length := uint32(utf8.RuneCountInString(value))
+	return (spec.MinLength == nil || length >= *spec.MinLength) && (spec.MaxLength == nil || length <= *spec.MaxLength) && (spec.Pattern == nil || regexp.MustCompile(*spec.Pattern).MatchString(value))
+}

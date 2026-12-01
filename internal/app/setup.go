@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
@@ -92,7 +93,7 @@ func (s *runtimeSetup) Overview() api.SetupOverview {
 	return api.SetupOverview{Active: s.app.currentEngine().(api.Provider).ProviderInfo().ID, HasRuntimeChoice: s.app.HasRuntimeChoice(), Pending: s.pending, Onboarding: s.fresh}
 }
 func (s *runtimeSetup) Profile(id string) (api.RuntimeSettings, error) {
-	if id != "codex" && id != "caelis" {
+	if !api.SupportedWorkerHarness(id) {
 		return api.RuntimeSettings{}, errors.New(s.app.text("unsupportedRuntime", nil))
 	}
 	path := filepath.Join(s.app.root, "runtime-profiles", id+".json")
@@ -116,7 +117,7 @@ func validSetup(v api.RuntimeSettings, locale ...i18n.Locale) error {
 	if len(locale) > 0 {
 		loc = locale[0]
 	}
-	if v.Runtime != "codex" && v.Runtime != "caelis" {
+	if !api.SupportedWorkerHarness(v.Runtime) {
 		return errors.New(i18n.Text(loc, "host.unsupportedRuntime", nil))
 	}
 	if v.CLIPath != "" && !filepath.IsAbs(v.CLIPath) {
@@ -141,12 +142,35 @@ func (s *runtimeSetup) Inspect(ctx context.Context, v api.RuntimeSettings) (api.
 func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out api.SetupState, err error) {
 	defer func() {
 		if err == nil {
+			for i := range out.Models {
+				if m := out.Models[i].Parameters; m != nil && m.Model != "" {
+					m.Profile = api.WorkerProfileID(v.Runtime, m.Model)
+				}
+			}
 			s.rememberPreparation(ctx, out)
 		}
 	}()
 	out = api.SetupState{Settings: v, State: "missing", Models: []api.SetupChoice{}}
 	if e := validSetup(v); e != nil {
 		return out, e
+	}
+	if v.Runtime == acp.Antigravity {
+		out, err = acp.Inspect(ctx, acp.AntigravityAgent(v.CLIPath), filepath.Join(s.app.root, "providers", v.Runtime, "discovery"))
+		out.Settings = v
+		directory, _ := providerDirectory(s.app.root, v.Runtime)
+		preferences, e := backend.LoadExecutionSettings(filepath.Join(directory, "execution.json"), api.ExecutionSettings{})
+		if e != nil {
+			return out, e
+		}
+		for _, model := range out.Models {
+			if model.Value == preferences.Model || model.Current && out.SelectedModel == "" {
+				out.SelectedModel = model.Value
+			}
+		}
+		if err == nil && out.State == "ready" {
+			err = s.saveProfile(v)
+		}
+		return out, err
 	}
 	var installation api.RuntimeStatus
 	var e error
@@ -254,6 +278,9 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 	}
 	if r.Action == "prepare" {
 		return s.prepare(ctx, r.Settings)
+	}
+	if r.Settings.Runtime == acp.Antigravity && r.Action != "use-model" {
+		return api.SetupState{}, errors.New("Manage installation and sign-in through the Antigravity CLI.")
 	}
 	// Installation and credentials may affect an active shared runtime. Do not
 	// discard work or unresolved receipts merely because settings is open.

@@ -15,28 +15,40 @@ import (
 const caelisMCPBridgeVersion = 3
 
 type residentMCPConnection struct {
+	Scope    string               `json:"scope,omitempty"`
 	Endpoint string               `json:"endpoint"`
 	Token    string               `json:"token"`
 	Catalog  []api.ToolDefinition `json:"catalog"`
 }
 
 func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
-	if !filepath.IsAbs(notebook) {
-		return "", errors.New("Caelis resident MCP requires the private Notebook directory")
+	return b.publishScopedMCP(notebook, "")
+}
+
+func (b *Bridge) publishScopedMCP(notebook, scope string) (string, error) {
+	if !filepath.IsAbs(notebook) || scope != "" && (!filepath.IsLocal(scope) || filepath.Base(scope) != scope) {
+		return "", errors.New("Resident MCP requires the private Notebook directory")
 	}
 	dir := filepath.Join(notebook, ".bot-runtime")
 	if err := localstate.EnsurePrivateDirectory(dir); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "resident-mcp.json")
-	if err := localstate.Write(path, residentMCPConnection{Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
+	name := "resident-mcp.json"
+	if b.runtime.provider != "caelis" {
+		name = b.runtime.provider + "-resident-mcp.json"
+	}
+	if scope != "" {
+		name = scope + ".json"
+	}
+	path := filepath.Join(dir, name)
+	if err := localstate.Write(path, residentMCPConnection{Scope: scope, Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
 // RunStdioArgs uses the environment for Codex and the resident Notebook
-// connection file for the Caelis stdio child.
+// connection file for the standard stdio child.
 func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return RunStdio(in, out)
@@ -63,7 +75,7 @@ func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 			return compactError("runtime_unavailable", err)
 		}
 		call.ID, _ = json.Marshal(instance + ":" + string(call.ID))
-		call.Token, call.Version = connection.Token, caelisMCPBridgeVersion
+		call.Token, call.Version, call.Scope = connection.Token, caelisMCPBridgeVersion, connection.Scope
 		return forward(connection.Endpoint, call)
 	})
 }

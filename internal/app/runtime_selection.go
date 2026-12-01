@@ -45,7 +45,7 @@ func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings)
 	if state.State != "ready" {
 		return []api.ModelOption{}, nil
 	}
-	if p.Runtime == "codex" {
+	if p.Runtime != "caelis" {
 		models, ok := setupModelOptions(state.Models)
 		if !ok {
 			return nil, errors.New("runtime models unavailable")
@@ -53,6 +53,9 @@ func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings)
 		return models, nil
 	}
 	config, e := caelis.ReadRuntimeConfiguration(ctx, p)
+	for i := range config.Models {
+		config.Models[i].Profile = api.WorkerProfileID(p.Runtime, config.Models[i].Model)
+	}
 	return config.Models, e
 }
 
@@ -61,7 +64,7 @@ func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, 
 	defer cancel()
 	switch scope {
 	case "work":
-		if id != "conversation" && id != "caelis" && id != "codex" {
+		if id != "conversation" && !api.SupportedWorkerHarness(id) {
 			return errors.New("invalid worker runtime")
 		}
 		if id == "conversation" {

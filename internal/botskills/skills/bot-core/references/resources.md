@@ -47,3 +47,8 @@ cleanup within the authorized task needs no new question for every path. When a
 PR, dependency or delivery requires retention, record path, reason, cleanup owner
 and next step in Notebook. Arrange a later check when useful and reclaim after
 the dependency ends. Keep lightweight links, not bulky backups, in notes.
+
+On an ACP connection, use the Agent's attachment capability to deliver image
+or file bytes. A local path in your reply serves as a reference. Check the
+actual attachment or Worker file handle before telling the user a preview or
+download is available.

@@ -587,6 +587,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			fp = hash(in.Title, in.Prompt, in.Workspace, in.Machine)
 		}
 	}
+	if in.Profile != "" {
+		fp = hash(fp, in.Profile)
+	}
 	if len(in.FileDigests) > 0 || len(in.Attachments) > 0 {
 		fp = hash(fp, api.WorkFingerprint(in.FileDigests), api.WorkFingerprint(in.Attachments))
 	}
@@ -594,7 +597,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if _, ok := m.work.(api.WorkRouter); ok && in.Machine == "" {
 		// Stable requests survive a default/secretary switch. Legacy provider IDs
 		// remain recognizable; a retry cannot allocate a second native Worker.
-		for _, provider := range []string{"codex", "caelis", m.provider} {
+		for _, provider := range []string{"codex", "caelis", "antigravity", m.provider} {
 			candidate := "task-" + hash(provider, in.RequestID)
 			if r := m.state.Records[candidate]; r != nil && m.owns(r) {
 				id = candidate
@@ -636,6 +639,10 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		var err error
 		runtime, err = router.BindWork(ctx, in, id, "")
 		if err != nil {
+			var rejected *api.WorkMessageRejection
+			if errors.As(err, &rejected) {
+				return api.Task{Outcome: "rejected"}, err
+			}
 			return api.Task{}, err
 		}
 	}
@@ -658,6 +665,10 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		var err error
 		workspace, err = workerIO(m, in.Machine, func() (string, error) { return p.PrepareRemoteWork(ctx, in, id) })
 		if err != nil {
+			var rejected *api.WorkMessageRejection
+			if errors.As(err, &rejected) {
+				return api.Task{Outcome: "rejected"}, err
+			}
 			return api.Task{}, err
 		}
 		if router, ok := m.work.(api.WorkRouter); ok {
@@ -684,7 +695,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	nativeIntent.Machine = ""
 	m.mu.Lock()
 	pinned := true
-	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: m.now().UnixMilli(), ActiveAt: m.now().UnixMilli(), Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Status: "unknown", Outcome: "unknown"}}
+	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: m.now().UnixMilli(), ActiveAt: m.now().UnixMilli(), Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
 	r.FileStorageVersion = 1
 	r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 	m.state.Sequence++
@@ -781,6 +792,10 @@ func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error
 	r := m.state.Records[id]
 	if v.ID != "" && v.ID != id {
 		return r.View, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
+	}
+	var rejection *api.WorkMessageRejection
+	if r.View.Status == "unknown" && errors.As(callErr, &rejection) && rejection.Code == "profile_unavailable" {
+		r.View.Status, r.View.Outcome = "failed", "rejected"
 	}
 	if e := m.write(); e != nil {
 		callErr = errors.Join(callErr, e)
@@ -1264,4 +1279,11 @@ func (m *Manager) SSHConfiguration() (api.SSHConfiguration, error) {
 		return api.SSHConfiguration{}, errors.New("ssh_unavailable")
 	}
 	return p.SSHConfiguration()
+}
+
+func (m *Manager) WorkerModelProfiles(ctx context.Context, environment string) ([]api.ModelProfile, error) {
+	if catalog, ok := m.work.(api.WorkerModelProfileCatalog); ok {
+		return catalog.WorkerModelProfiles(ctx, environment)
+	}
+	return nil, errors.New("Worker model profiles are unavailable")
 }

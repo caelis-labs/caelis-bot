@@ -59,8 +59,14 @@ func (s *Service) bindLocked(in api.TaskStart, id, runtime string) (string, erro
 	reservation := runtime == ""
 	if runtime == "" {
 		runtime = p.View.Runtime
+		if in.Profile != "" {
+			runtime = api.WorkerProfileHarness(in.Profile)
+			if runtime == "" {
+				return "", profileRejected()
+			}
+		}
 	}
-	if runtime != "codex" && runtime != "caelis" {
+	if !api.SupportedWorkerHarness(runtime) {
 		return "", errors.New("original_task_runtime_unavailable")
 	}
 	s.state.Routes[id], s.state.Runtimes[id] = in.Machine, runtime

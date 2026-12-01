@@ -10,7 +10,7 @@ import (
 )
 
 func (a *Application) configureRuntimeManagement() {
-	a.Backend.ConfigureRuntimeManagement([]api.ProviderInfo{(&codex.Session{}).ProviderInfo(), (&caelis.Session{}).ProviderInfo()}, func(ctx context.Context, action string, v api.RuntimeSettings) (api.RuntimeStatus, error) {
+	a.Backend.ConfigureRuntimeManagement([]api.ProviderInfo{(&codex.Session{}).ProviderInfo(), (&caelis.Session{}).ProviderInfo(), {ID: "antigravity", Name: "Antigravity", ConnectionKind: "local"}}, func(ctx context.Context, action string, v api.RuntimeSettings) (api.RuntimeStatus, error) {
 		if v.Runtime != "caelis" {
 			return api.RuntimeStatus{}, errors.New(a.text("autoInstallOnlyForCaelis", nil))
 		}

@@ -669,12 +669,13 @@ func (a *Application) startRuntime() error {
 	a.runtimeCtx = ctx
 	a.observeResident(ctx, entry)
 	if a.HasRuntimeChoice() {
-		other := "codex"
-		if entry.settings.Runtime == "codex" {
-			other = "caelis"
+		for _, other := range api.WorkerHarnesses {
+			if other == entry.settings.Runtime {
+				continue
+			}
+			a.workers.Add(1)
+			go func() { defer a.workers.Done(); a.restoreResident(ctx, other) }()
 		}
-		a.workers.Add(1)
-		go func() { defer a.workers.Done(); a.restoreResident(ctx, other) }()
 	}
 	return nil
 }

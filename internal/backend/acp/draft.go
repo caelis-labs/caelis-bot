@@ -1,0 +1,372 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+type draftClient struct{ connection *connection }
+
+func (c *connection) openDraftSession(ctx context.Context, cwd, id string, servers []wire.McpServer, system *wire.SystemPrompt) error {
+	var mcp []v2.McpServer
+	for _, server := range servers {
+		switch {
+		case server.Stdio != nil:
+			stdio := server.Stdio
+			mcp = append(mcp, v2.McpServer{Stdio: &v2.McpServerStdioInline{
+				Type: "stdio", Name: stdio.Name, Command: v2.AbsolutePath(stdio.Command), Args: stdio.Args,
+			}})
+		case server.Http != nil:
+			mcp = append(mcp, v2.McpServer{Http: &v2.McpServerHttpInline{
+				Type: "http", Name: server.Http.Name, Url: server.Http.Url,
+			}})
+		}
+	}
+	prompt, err := convertProtocol[*v2.SystemPrompt](system)
+	if err != nil {
+		return err
+	}
+	var options []v2.SessionConfigOption
+	if id == "" {
+		result, err := c.draft.NewSession(ctx, v2.NewSessionRequest{Cwd: v2.AbsolutePath(cwd), McpServers: mcp, SystemPrompt: prompt})
+		if err != nil {
+			return err
+		}
+		if result.SessionId == "" {
+			return errors.New("ACP agent omitted the session ID")
+		}
+		c.engine.mu.Lock()
+		c.id = wire.SessionId(result.SessionId)
+		c.engine.mu.Unlock()
+		options = result.ConfigOptions
+	} else {
+		// Bot already owns the display transcript. Resume the native context
+		// without requesting replay of the Agent's history.
+		result, err := c.draft.ResumeSession(ctx, v2.ResumeSessionRequest{SessionId: v2.SessionId(id), Cwd: v2.AbsolutePath(cwd), McpServers: mcp, SystemPrompt: prompt})
+		if err != nil {
+			return sessionLoadError(err)
+		}
+		options = result.ConfigOptions
+	}
+	c.config, err = draftConfigOptions(options)
+	return err
+}
+
+func draftConfigOptions(options []v2.SessionConfigOption) ([]wire.SessionConfigOption, error) {
+	var out []wire.SessionConfigOption
+	for _, option := range options {
+		if option.Select == nil {
+			continue
+		}
+		selectOption := option.Select
+		values, err := convertProtocol[wire.SessionConfigSelectOptions](selectOption.Options)
+		if err != nil {
+			return nil, err
+		}
+		var category *wire.SessionConfigOptionCategory
+		if selectOption.Category != nil {
+			v := wire.SessionConfigOptionCategory(*selectOption.Category)
+			category = &v
+		}
+		out = append(out, wire.SessionConfigOption{Select: &wire.SessionConfigOptionSelect{
+			Type: selectOption.Type, Id: wire.SessionConfigId(selectOption.ConfigId), Category: category,
+			Name: selectOption.Name, Description: selectOption.Description,
+			CurrentValue: wire.SessionConfigValueId(selectOption.CurrentValue), Options: values,
+		}})
+	}
+	return out, nil
+}
+
+type dispatchedPrompt interface {
+	Dispatch(context.Context, wire.DispatchOptions) error
+	Abandon() wire.RequestSubmissionState
+}
+
+type promptRequest struct {
+	dispatchedPrompt
+	stable *wire.PreparedRequest[wire.PromptResponse]
+	draft  *wire.PreparedRequest[v2.PromptResponse]
+}
+
+func (c *connection) preparePrompt(blocks []wire.ContentBlock) (promptRequest, error) {
+	if !c.usingV2() {
+		req, err := wire.PrepareRequest[wire.PromptResponse](c.rpc, wire.AgentMethodSessionPrompt, wire.PromptRequest{SessionId: c.id, Prompt: blocks})
+		return promptRequest{dispatchedPrompt: req, stable: req}, err
+	}
+	content, err := convertProtocol[[]v2.ContentBlock](blocks)
+	if err != nil {
+		return promptRequest{}, err
+	}
+	req, err := c.draft.PreparePrompt(v2.PromptRequest{SessionId: v2.SessionId(c.id), Prompt: content})
+	if err != nil {
+		return promptRequest{}, err
+	}
+	if err := req.ObserveResponse(c.observeInsertion); err != nil {
+		req.Abandon()
+		return promptRequest{}, err
+	}
+	return promptRequest{dispatchedPrompt: req, draft: req}, nil
+}
+
+func (c *connection) observeInsertion(_ context.Context, reply wire.RPCResponse) error {
+	if reply.Error != nil {
+		return nil
+	}
+	var result v2.PromptResponse
+	if err := json.Unmarshal(reply.Result, &result); err != nil {
+		return err
+	}
+	if result.MessageId == "" {
+		return errors.New("ACP prompt response omitted the inserted message ID")
+	}
+	e, s := c.engine, c.session
+	defer e.consumeSeed(s, c.tools)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := s.active
+	if t == nil || s.connection != c {
+		return nil
+	}
+	t.inserted = result.MessageId
+	if err := e.confirm(s, t); err != nil {
+		return err
+	}
+	if t.echo == t.inserted {
+		for _, event := range t.beforeInsertion {
+			c.projectDraftContent(s, t, event)
+		}
+		if t.terminal != "" {
+			close(t.draftDone)
+		}
+	} else {
+		t.terminal = ""
+	}
+	t.beforeInsertion = nil
+	e.signal()
+	return nil
+}
+
+func (r promptRequest) wait(ctx context.Context, c *connection, t *turn) (wire.StopReason, error) {
+	if r.stable != nil {
+		result, err := r.stable.Wait(ctx)
+		return result.StopReason, err
+	}
+	if _, err := r.draft.Wait(ctx); err != nil {
+		return "", err
+	}
+	// Connection.Wait drains the SDK's ordered notification worker. A final
+	// idle already read from the stream can settle even when the peer exits.
+	select {
+	case <-t.draftDone:
+	case <-ctx.Done():
+	case <-c.rpc.Done():
+		_ = c.rpc.Wait(context.WithoutCancel(ctx))
+	}
+	c.engine.mu.Lock()
+	reason := t.terminal
+	c.engine.mu.Unlock()
+	if reason != "" {
+		return reason, nil
+	}
+	return "", wire.ErrConnectionClosed
+}
+
+type draftContent struct {
+	id      string
+	kind    string
+	blocks  []v2.ContentBlock
+	replace bool
+}
+
+func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotification) error {
+	c := d.connection
+	e, s := c.engine, c.session
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if in.SessionId != v2.SessionId(c.id) {
+		return nil
+	}
+	u := in.Update
+	if state := u.StateUpdate; state != nil {
+		if idle := state.StateUpdate.Idle; idle != nil {
+			wasBusy := c.draftState == "busy" || c.draftState == "idle_background"
+			c.draftState = "idle"
+			if _, background := draftIdle(idle.IdleStateUpdate); background {
+				c.draftState = "idle_background"
+			} else if wasBusy && s != nil && s.connection == c && s.Task.ID != "" && s.active == nil {
+				go e.trimAfterWorkerTurn()
+			}
+		} else {
+			c.draftState = "busy"
+		}
+	}
+	if s == nil || s.connection != c {
+		return nil
+	}
+	if u.ConfigOptionUpdate != nil {
+		options, err := draftConfigOptions(u.ConfigOptionUpdate.ConfigOptions)
+		if err != nil {
+			return err
+		}
+		c.configMu.Lock()
+		c.config = options
+		c.configMu.Unlock()
+	}
+	t := s.active
+	if t != nil && (t.terminal == "" || t.inserted == "") {
+		switch {
+		case u.UserMessage != nil:
+			t.observeEcho(u.UserMessage.MessageId)
+		case u.UserMessageChunk != nil:
+			t.observeEcho(u.UserMessageChunk.MessageId)
+		case u.AgentMessage != nil && u.AgentMessage.ContentState() != v2.NullableFieldAbsent:
+			c.observeDraftContent(s, t, draftContent{id: string(u.AgentMessage.MessageId), kind: "assistant", blocks: u.AgentMessage.Content, replace: true})
+		case u.AgentMessageChunk != nil:
+			c.observeDraftContent(s, t, draftContent{id: string(u.AgentMessageChunk.MessageId), kind: "assistant", blocks: []v2.ContentBlock{u.AgentMessageChunk.Content}})
+		case u.ToolCallUpdate != nil && u.ToolCallUpdate.ContentState() != v2.NullableFieldAbsent:
+			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallUpdate.ToolCallId), kind: "tool", blocks: draftToolMedia(u.ToolCallUpdate.Content), replace: true})
+		case u.ToolCallContentChunk != nil:
+			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallContentChunk.ToolCallId), kind: "tool", blocks: draftToolMedia([]v2.ToolCallContent{u.ToolCallContentChunk.Content})})
+		case u.StateUpdate != nil && u.StateUpdate.StateUpdate.Idle != nil && t.echo != "" && (t.inserted == "" || t.inserted == t.echo):
+			if t.terminal == "" {
+				t.terminal, _ = draftIdle(u.StateUpdate.StateUpdate.Idle.IdleStateUpdate)
+				if t.inserted != "" {
+					close(t.draftDone)
+				}
+			}
+		}
+	}
+	e.signal()
+	return nil
+}
+
+func (t *turn) observeEcho(id v2.MessageId) {
+	if id == "" || t.echo == id {
+		return
+	}
+	// An idle observed before the response only belongs to its echoed input.
+	if t.inserted == "" {
+		t.terminal = ""
+		t.beforeInsertion = nil
+		t.unconfirmedBytes = 0
+	}
+	t.echo = id
+}
+
+func (c *connection) observeDraftContent(s *session, t *turn, content draftContent) {
+	switch {
+	case t.echo == "":
+	case t.inserted == "":
+		// A slow ACK can follow the entire turn. Bound the tentative projection.
+		size := 0
+		for _, block := range content.blocks {
+			raw, err := json.Marshal(block)
+			if err != nil {
+				return
+			}
+			size += len(raw)
+		}
+		if len(t.beforeInsertion) < 128 && t.unconfirmedBytes+size <= 32<<20 {
+			t.beforeInsertion = append(t.beforeInsertion, content)
+			t.unconfirmedBytes += size
+		}
+	case t.inserted == t.echo:
+		c.projectDraftContent(s, t, content)
+	}
+}
+
+func (c *connection) projectDraftContent(s *session, t *turn, content draftContent) {
+	itemID := t.id + "/" + content.kind + "/" + content.id
+	for _, block := range content.blocks {
+		v, err := convertProtocol[wire.ContentBlock](block)
+		if err == nil {
+			c.engine.appendContent(s, t, itemID, content.kind, v, content.replace)
+			content.replace = false
+		}
+	}
+	if content.replace {
+		c.engine.replaceContent(s, itemID)
+	}
+}
+
+func draftToolMedia(content []v2.ToolCallContent) []v2.ContentBlock {
+	var blocks []v2.ContentBlock
+	for _, block := range content {
+		if block.Content != nil && block.Content.Content.Text == nil {
+			blocks = append(blocks, block.Content.Content)
+		}
+	}
+	return blocks
+}
+
+// ACP permits idle with an omitted or implementation-specific stop reason.
+const unknownStopReason wire.StopReason = "unknown_stop_reason"
+
+func draftIdle(idle v2.IdleStateUpdate) (wire.StopReason, bool) {
+	switch {
+	case idle.EndTurn != nil:
+		return wire.StopReasonEndTurn, len(idle.EndTurn.Background) != 0
+	case idle.Cancelled != nil:
+		return wire.StopReasonCancelled, len(idle.Cancelled.Background) != 0
+	case idle.MaxTokens != nil:
+		return wire.StopReasonMaxTokens, len(idle.MaxTokens.Background) != 0
+	case idle.MaxTurnRequests != nil:
+		return wire.StopReasonMaxTurnRequests, len(idle.MaxTurnRequests.Background) != 0
+	case idle.Refusal != nil:
+		return wire.StopReasonRefusal, len(idle.Refusal.Background) != 0
+	case idle.Error != nil:
+		return "error", len(idle.Error.Background) != 0
+	case idle.Other != nil:
+		var extension struct {
+			Background []json.RawMessage `json:"background"`
+		}
+		err := json.Unmarshal(*idle.Other, &extension)
+		return unknownStopReason, err != nil || len(extension.Background) != 0
+	default:
+		return unknownStopReason, idle.None != nil && len(idle.None.Background) != 0
+	}
+}
+
+func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermissionRequest) (v2.RequestPermissionResponse, error) {
+	card := api.Approval{Title: in.Title, Action: "permission"}
+	var details string
+	if in.Description != nil {
+		details = *in.Description
+	}
+	if in.Subject != nil {
+		if raw, err := json.Marshal(in.Subject); err == nil {
+			details += "\n" + string(raw)
+		}
+	}
+	card.Details = details
+	for _, option := range in.Options {
+		if option.OptionId == "" {
+			return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
+		}
+		card.Choices = append(card.Choices, permissionChoice(string(option.OptionId), option.Name, string(option.Kind)))
+	}
+	selected, ok := d.connection.waitDecision(ctx, wire.SessionId(in.SessionId), &interaction{card: card})
+	if !ok {
+		return v2.RequestPermissionResponse{Outcome: v2.RequestPermissionOutcome{Cancelled: &v2.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}, nil
+	}
+	return v2.RequestPermissionResponse{Outcome: v2.RequestPermissionOutcome{Selected: &v2.RequestPermissionOutcomeSelected{
+		Outcome: "selected", OptionId: v2.PermissionOptionId(selected.Choice),
+	}}}, nil
+}
+
+func (d draftClient) CreateElicitation(ctx context.Context, in v2.CreateElicitationRequest) (v2.CreateElicitationResponse, error) {
+	stable, err := convertProtocol[wire.CreateElicitationRequest](in)
+	if err != nil {
+		return v2.CreateElicitationResponse{Decline: &v2.CreateElicitationDecline{Action: "decline"}}, nil
+	}
+	result, err := d.connection.CreateElicitation(ctx, stable)
+	if err != nil {
+		return v2.CreateElicitationResponse{}, err
+	}
+	return convertProtocol[v2.CreateElicitationResponse](result)
+}

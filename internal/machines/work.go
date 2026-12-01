@@ -72,9 +72,19 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 	if e != nil {
 		return "", e
 	}
-	r, e := s.call(ctx, p, workerpeer.Request{Action: "prepare", Runtime: runtime, ID: id, Start: api.WorkStart{TaskStart: in}})
+	action := "prepare"
+	if in.Profile != "" {
+		action = workerpeer.PrepareProfile
+	}
+	r, e := s.call(ctx, p, workerpeer.Request{Action: action, Runtime: runtime, ID: id, Start: api.WorkStart{TaskStart: in}})
 	if e != nil {
+		if in.Profile != "" {
+			e = profileRejected()
+		}
 		return "", errors.Join(e, s.ReleaseWorkPreparation(id))
+	}
+	if in.Profile != "" && (r.Task.Profile != in.Profile || r.Runtime != runtime) {
+		return "", errors.Join(profileRejected(), s.ReleaseWorkPreparation(id))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -83,7 +93,7 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 	}
 	if reserved && r.Runtime != "" {
 		selected := r.Runtime
-		if selected != "codex" && selected != "caelis" {
+		if !api.SupportedWorkerHarness(selected) {
 			return "", errors.New("original_task_runtime_unavailable")
 		}
 		s.state.Runtimes[id] = selected
@@ -129,7 +139,11 @@ func (s *Service) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	p := s.state.Profiles[in.Machine]
 	s.mu.Unlock()
-	return s.callWork(ctx, in.Machine, runtime, p, workerpeer.Request{Action: "start", Runtime: runtime, Start: in})
+	action := "start"
+	if in.Profile != "" {
+		action = workerpeer.StartProfile
+	}
+	return s.callWork(ctx, in.Machine, runtime, p, workerpeer.Request{Action: action, Runtime: runtime, Start: in})
 }
 
 type workPoll struct {

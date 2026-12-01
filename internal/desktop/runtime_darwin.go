@@ -209,14 +209,13 @@ func Run(assets fs.FS) error {
 			if !presentation.accept(surface, token) {
 				return
 			}
-			target := history
-			if surface == "settings" {
-				target = settings
+			if surface != "settings" {
+				return // Chat is already shown by its native open request.
 			}
 			syncDock(true)
-			target.UnMinimise()
-			target.Show()
-			target.Focus()
+			settings.UnMinimise()
+			settings.Show()
+			settings.Focus()
 		})
 	}
 	for _, window := range []*application.WebviewWindow{bubble, history} {
@@ -296,6 +295,13 @@ func Run(assets fs.FS) error {
 		}
 	}
 	showHistory := func() {
+		// A hidden WKWebView may defer its first layout acknowledgement.
+		// Order chat in before retiring the welcome window so AppKit keeps
+		// the application active through the transition.
+		syncDock(true)
+		history.UnMinimise()
+		history.Show()
+		history.Focus()
 		if setupMode.Swap(false) {
 			presentation.cancel("settings")
 			settingsMode.Store(false)
@@ -303,6 +309,9 @@ func Run(assets fs.FS) error {
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
 		prepare(history, "chat", "")
+		if os.Getenv("CAELIS_BOT_DESKTOP_TRACE") != "" {
+			log.Printf("Chat presentation visible=%t focused=%t", macWindowVisible(history), history.IsFocused())
+		}
 	}
 	s.openHistory = func() {
 		if s.prepareWindowRecall() {

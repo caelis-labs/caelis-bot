@@ -167,7 +167,7 @@ func (s *Service) reloadLocked() {
 		if restored.Runtimes[id] == "" {
 			restored.Runtimes[id] = restored.Profiles[machine].View.Runtime
 		}
-		if restored.Runtimes[id] != "codex" && restored.Runtimes[id] != "caelis" {
+		if !api.SupportedWorkerHarness(restored.Runtimes[id]) {
 			return
 		}
 	}

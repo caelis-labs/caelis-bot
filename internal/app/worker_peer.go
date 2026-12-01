@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
@@ -93,6 +94,7 @@ func (a *Application) configureWorkerPeer() error {
 	}
 	p.server = server
 	server.ConfigureReadiness(a.localWork.workerReadiness)
+	server.ConfigureModelProfiles(a.localWork)
 	a.Backend.ConfigureWorkerSharing(a)
 	a.Backend.ConfigureWorkerInteractions(a.machines)
 	return nil
@@ -164,6 +166,8 @@ func (a *Application) openForeignWorker(ctx context.Context, source, runtime, ro
 	}
 	var owner workerpeer.Owner
 	switch runtime {
+	case acp.Antigravity:
+		owner, err = acp.New(acp.Options{Agent: acp.AntigravityAgent(settings.CLIPath), Directory: private, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(root, "tasks"), WorkExecution: work}, true)
 	case "codex":
 		endpointPath := filepath.Join(private, "native-endpoint.json")
 		var endpoint struct {
@@ -388,6 +392,7 @@ func (a *Application) RefreshWorkerSharing(ctx context.Context) api.WorkerSharin
 			return a.WorkerSharing()
 		}
 		server.ConfigureReadiness(a.localWork.workerReadiness)
+		server.ConfigureModelProfiles(a.localWork)
 		p.server = server
 		p.stateIssue = ""
 	}

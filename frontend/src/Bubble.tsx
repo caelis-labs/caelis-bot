@@ -86,7 +86,7 @@ export function Bubble() {
    try{await refresh();}catch{presentationWarning('background_read_failed');}
   }finally{setBusy(false);}
  };
- const actionText=showNotice?t('chat.bubbleOpenTasks'):prompt?t('chat.bubbleReviewAndDecide'):t('chat.bubbleOpenChat');
+ const actionText=showNotice?t('chat.bubbleOpenTasks'):t('chat.bubbleReviewAndDecide');
  return <div ref={surface} className="bubble-shell" onMouseEnter={()=>{if(nativeHover.current===null)read();}} onMouseLeave={()=>{if(nativeHover.current===null)unread();}} onFocusCapture={read} onBlurCapture={e=>{if(!nativeHover.current&&!e.currentTarget.contains(e.relatedTarget))unread();}}><main className={`message-bubble ${expanded&&prompt?'expanded':''} ${readingMessage?'reading':''}`} aria-label={t('chat.bubbleAriaLabel')} title={dreaming?t('chat.dreamHint'):undefined}>
   <div className="bubble-summary">
    <div className="bubble-message" onClick={e=>{
@@ -103,13 +103,13 @@ export function Bubble() {
    <div className="bubble-actions">
     {!showNotice&&working&&<button className="bubble-action" disabled={busy} onClick={()=>void action('Interrupt')} aria-label={t('chat.stopWork')}><span className="stop-symbol"/></button>}
     {(showNotice||(!working&&!attention&&snapshot?.previewKey))&&<button className="bubble-action" disabled={!showNotice&&busy} onClick={()=>showNotice&&notice?dispatchNotice({type:'dismiss',id:notice.id}):void action('DismissPreview',snapshot!.previewKey)} aria-label={t('chat.dismissPreview')}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg></button>}
-    <button className="bubble-action" onClick={open} aria-label={actionText}><svg viewBox="0 0 20 20" aria-hidden="true"><path d={prompt?'M4 10h12m-5-5 5 5-5 5':'M5 15 15 5M6 5h9v9'}/></svg></button>
+    {(showNotice||prompt&&!expanded)&&<button className="bubble-action" onClick={open} aria-label={actionText}><svg viewBox="0 0 20 20" aria-hidden="true"><path d={prompt?'M4 10h12m-5-5 5 5-5 5':'M5 15 15 5M6 5h9v9'}/></svg></button>}
    </div>
   </div>
   {expanded&&prompt&&<div className="bubble-decision">
    {prompts.length>1&&<div className="event-pagination"><span>{Math.min(index+1,prompts.length)} / {prompts.length}</span><button className="text-action" onClick={()=>setIndex((index+1)%prompts.length)}>{t('chat.nextApproval')}</button></div>}
    <Prompt key={prompt.id} value={prompt} refresh={()=>void refresh()}/>
-   <button className="text-action" onClick={()=>void desktop('OpenHistory')}>{t('chat.viewInChat')}</button>
   </div>}
+  {!showNotice&&<div className="bubble-chat-action"><button className="text-action" onClick={()=>void desktop('OpenHistory')}>{t('chat.viewInChat')}</button></div>}
  </main></div>;
 }

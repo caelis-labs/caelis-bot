@@ -113,8 +113,10 @@ type ContextUsage struct {
 
 // ConversationRuntime performs ordinary native session/turn operations. It has
 // no provider-compaction operation; the Bot owns when to dream and rotate.
+type ConversationStateSource interface{ ConversationState() ConversationState }
+
 type ConversationRuntime interface {
-	ConversationState() ConversationState
+	ConversationStateSource
 	SubmitDream(context.Context, Submission) (Receipt, error)
 	DreamResult(string) (Receipt, ConversationState)
 	CancelDream(context.Context, string) error

@@ -8,6 +8,7 @@ import {useI18n} from '../../i18n';
 import type {ModelOption,RuntimeSettings,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
 import {SettingGroup,SettingRow} from '../../SettingsUI';
 import {CaretUpDownIcon,SettingsChevron} from '../../SettingsIcons';
+import {AntigravitySetup} from './AntigravitySetup';
 import {BuiltinRuntimePanel} from './BuiltinRuntimePanel';
 import {CodexRuntimePanel} from './CodexRuntimePanel';
 import {ModelPicker} from './ModelPicker';
@@ -18,10 +19,10 @@ import {ConnectionWizard} from './ConnectionWizard';
 import {TeamSettings} from './TeamSettings';
 import {createRuntimeSettingsClient,ConfigurationError} from './client';
 import {setupStatusKey} from './setup-status';
-import {loadConnections,encodeModel as encode,followConversationModel,workerPickerValue} from './connections-loader';
+import {loadConnections,encodeModel as encode,followConversationModel,workerPickerValue,runtimeIDs,type RuntimeID} from './connections-loader';
 import type {ConnectionKind,ConnectChoice} from './types';
 
-type ID='caelis'|'codex';
+type ID=RuntimeID;
 type Route={page:'home'}|{page:'runtime'|'providers'|'team';id:ID}|{page:'connect';id:ID;kind:ConnectionKind;choice:string}|{page:'provider';id:ID;group:string};
 type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};
 const providerName=(id:string,label:string)=>({codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama',custom:'Custom'}[id]||label||id);
@@ -29,7 +30,7 @@ const decode=(value:string):[ID|'conversation',string]=>JSON.parse(value);
 const emptyModel={model:'',effort:'',serviceTier:''};
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
- const name=(id:string)=>id==='caelis'?t('runtime.builtinOnboardingTitle'):'Codex';
+ const name=(id:string)=>id==='caelis'?t('runtime.builtinOnboardingTitle'):id==='antigravity'?'Antigravity':'Codex';
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,string>>>({});
  const [bot,setBot]=useState<WorkExecutionSettings>(emptyModel),[worker,setWorker]=useState<WorkExecutionSettings>(emptyModel),[botID,setBotID]=useState(''),[workerID,setWorkerID]=useState('');
  const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
@@ -46,11 +47,11 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  const textError=(e:unknown)=>e instanceof Error?e.message:t('runtime.actionFailed');
  const go=(next:Route)=>{if(action.current)return;setError('');setNotice('');setRoute(next);};
  const back=()=>go(route.page==='runtime'?{page:'home'}:route.page==='connect'||route.page==='provider'?{page:'providers',id}:{page:'runtime',id});
- const refresh=async(force=true,target?:ID)=>{
+ const refresh=async(force=true,targets:readonly ID[]=runtimeIDs)=>{
   if(refreshing.current&&!force)return refreshing.current;
   const inspect=force||Date.now()-lastRefresh.current>30000;
   const seq=++generation.current;setLoading(true);
-  if(inspect)setRefreshingIDs(target?[target]:['caelis','codex']);
+  if(inspect)setRefreshingIDs([...targets]);
   const pending=loadConnections(backend,current=>{
   if(seq!==generation.current)return;
   setSelectionFields(old=>[...new Set([...old,...current.flatMap((r,i)=>r?.status==='fulfilled'?[i]:[])])]);
@@ -64,16 +65,16 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    setRefreshingIDs(ids=>ids.filter(id=>id!==runtime));
    if(result instanceof Error){setFailures(v=>({...v,[runtime]:textError(result)}));}
    else{setViews(v=>({...v,[runtime]:{...result,models:result.state.state!=='ready'&&v[runtime]?.models.length?v[runtime]!.models:result.models}}));setFailures(v=>({...v,[runtime]:undefined}));}
-  },inspect?(target??true):false).finally(()=>{if(seq===generation.current){setLoading(false);if(inspect)lastRefresh.current=Date.now();}if(seq===generation.current)refreshing.current=null;});
+  },inspect?targets:false).finally(()=>{if(seq===generation.current){setLoading(false);if(inspect)lastRefresh.current=Date.now();}if(seq===generation.current)refreshing.current=null;});
   refreshing.current=pending;return pending;
  };
  useEffect(()=>()=>{generation.current++;refreshing.current=null},[]);
  useEffect(()=>{let live=true;queueMicrotask(()=>{if(live&&active)void refresh(false);});return()=>{live=false}},[active,refreshKey]);
  useEffect(()=>{
   if(!active||loading)return;
-  const retry=Object.values(failures).some(Boolean)||(['caelis','codex'] as const).some(runtime=>!views[runtime]||views[runtime]!.state.state!=='ready');
-  if(!retry)return;
-  const timer=setTimeout(()=>void refresh(),10000);
+  const retry=runtimeIDs.filter(runtime=>runtime!=='antigravity'&&(failures[runtime]||views[runtime]?.state.state!=='ready'));
+  if(!retry.length)return;
+  const timer=setTimeout(()=>void refresh(true,retry),10000);
   return()=>clearTimeout(timer);
  },[active,loading,views,failures]);
  useEffect(()=>{root.current?.closest('.settings-content')?.scrollTo(0,0)},[route.page]);
@@ -86,7 +87,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  },[route.page,id,view]);
  useEffect(()=>{if(route.page!=='providers')return;let valid=true;setProviderList([]);setProviderError('');void Promise.allSettled([client.catalog('account'),client.catalog('api-key')]).then(results=>{if(!valid)return;const list:Array<ConnectChoice&{kind:ConnectionKind}>=[];const errors:string[]=[];results.forEach((r,i)=>{if(r.status==='fulfilled'){if(r.value.unavailable)errors.push(r.value.unavailable);r.value.choices.forEach(c=>list.push({...c,kind:i===0?'account':'api-key'}));}else errors.push(textError(r.reason));});setProviderList(list);setProviderError(errors.join(' '));});return()=>{valid=false}},[route.page,client]);
  const run=async(fn:()=>Promise<void>)=>{if(action.current)return;action.current=true;generation.current++;refreshing.current=null;setLoading(false);setRefreshingIDs([]);setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(textError(e))}finally{action.current=false;setBusy(false)}};
- const codexInstall=useCodexInstallation(active&&route.page==='runtime'&&id==='codex',view?.profile??{runtime:'codex',cliPath:'',caelisStore:''},backend,()=>refresh(true,'codex'));
+ const codexInstall=useCodexInstallation(active&&route.page==='runtime'&&id==='codex',view?.profile??{runtime:'codex',cliPath:'',caelisStore:''},backend,()=>refresh(true,['codex']));
  const apply=async(act:string,fields:Partial<SetupRequest>={})=>{
   if(id==='codex'&&['install','update'].includes(act)){await codexInstall.start(act);return;}
   return run(async()=>{
@@ -105,7 +106,8 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  useEffect(()=>{if(!active||route.page!=='runtime'||!view?.state.loginPending)return;const timer=setInterval(()=>{if(!action.current)void refresh()},2500);return()=>clearInterval(timer)},[active,route.page,view?.state.loginPending]);
  const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'&&!failures[runtime as ID]?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),description:`${name(runtime)}${m.description?' · '+m.description:''}`})));
  const followModel=followConversationModel;
- const pickerModels:ModelOption[]=editing==='work'?[{model:followModel,name:t('runtime.followConversationModel'),description:'',default:false,defaultEffort:'',efforts:[],serviceTiers:[],imageInput:null},...models]:models;
+ const workerModels=models.map(model=>({...model,model:model.profile||model.model}));
+ const pickerModels:ModelOption[]=editing==='work'?[{model:followModel,name:t('runtime.followConversationModel'),description:'',default:false,defaultEffort:'',efforts:[],serviceTiers:[],imageInput:null},...workerModels]:models;
  const modelValue=(scope:'conversation'|'work')=>{
   if(scope==='work')return workerPickerValue(workerID,worker);
   const model=bot.model||views[botID as ID]?.state.selectedModel;
@@ -115,7 +117,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const required=scope==='conversation'?[0,1]:[2];
   const loaded=required.every(i=>selectionFields.includes(i)),failed=required.some(i=>selectionErrors.includes(i));
   const runtime=scope==='conversation'?botID:workerID;
-  const value=modelValue(scope), found=models.find(m=>m.model===value.model);
+  const value=modelValue(scope), found=(scope==='work'?workerModels:models).find(m=>m.model===value.model);
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
   return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}>
@@ -125,7 +127,9 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   </button>;
  };
  const saveModel=async(scope:'conversation'|'work',value:WorkExecutionSettings)=>{
-  const [runtime,model]=decode(value.model), selection={...value,model};
+  const found=scope==='work'?models.find(model=>model.profile===value.model):undefined;
+  const [runtime,model]=decode(found?.model||value.model);
+  const selection={...value,model,profile:found?.profile};
   await backend('SaveSelectedModel',scope,runtime,selection);
   // Discard reads started before the confirmed choice.
   generation.current++;
@@ -138,8 +142,8 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   if(scope==='conversation'){setBotID(runtime);setBot(selection);}
   else{setWorkerID(runtime);setWorker(selection);}
  };
- const stateKind=(runtime:ID):'ready'|'pending'|'error'=>failures[runtime]?'error':views[runtime]?.state.state==='ready'?'ready':'pending';
- const stateText=(runtime:ID)=>failures[runtime]?t('settings.runtimeStatusFailed'):views[runtime]?`${t(setupStatusKey(views[runtime]!.state))}${refreshingIDs.includes(runtime)?' · '+t('settings.runtimeLastChecked'):''}`:t('runtime.detecting');
+ const stateKind=(runtime:ID):'ready'|'pending'|'error'=>failures[runtime]||runtime==='antigravity'&&['unavailable','incompatible'].includes(views[runtime]?.state.state??'')?'error':views[runtime]?.state.state==='ready'?'ready':'pending';
+ const stateText=(runtime:ID)=>failures[runtime]?t(runtime==='antigravity'?'runtime.antigravityCheckFailed':'settings.runtimeStatusFailed'):views[runtime]?`${t(setupStatusKey(views[runtime]!.state))}${refreshingIDs.includes(runtime)?' · '+t('settings.runtimeLastChecked'):''}`:t('runtime.detecting');
  const topError=<>{error&&<Recovery message={error}/>}{notice&&<p className="settings-note" role="status">{notice}</p>}</>;
  const trail:SettingsCrumb[]=[{label:t('settings.connections'),open:()=>go({page:'home'})}];
  if(route.page!=='home')trail.push({label:name(id),open:()=>go({page:'runtime',id})});
@@ -152,14 +156,15 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
 
   {route.page==='home'?<>
    <SettingGroup title={t('settings.connectionBasics')}><SettingRow label={t('settings.connectionBotModel')}>{summary('conversation')}</SettingRow><SettingRow label={t('settings.connectionWorkModel')}>{summary('work')}</SettingRow></SettingGroup>
-   <SettingGroup title={t('settings.connectionRuntimes')}>{(['caelis','codex'] as const).map(runtime=><div key={runtime}><button className="connection-navigation-row" onClick={()=>go({page:'runtime',id:runtime})}><span><strong>{name(runtime)}</strong><small>{t(runtime==='caelis'?'settings.connectionBuiltinHint':'settings.connectionCodexHint')}</small></span><span className="connection-navigation-value"><span className="connection-status-pill" data-status={stateKind(runtime)}><span className="connection-status-dot" aria-hidden="true"/>{stateText(runtime)}</span><SettingsChevron/></span></button>{failures[runtime]&&<p className="settings-note" role="alert">{failures[runtime]} <button disabled={refreshingIDs.includes(runtime)} onClick={()=>void refresh(true,runtime)}>{t('settings.runtimeTryAgain')}</button></p>}</div>)}</SettingGroup>
+   <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=><div key={runtime}><button className="connection-navigation-row" onClick={()=>go({page:'runtime',id:runtime})}><span><strong>{name(runtime)}</strong><small>{t(runtime==='caelis'?'settings.connectionBuiltinHint':runtime==='antigravity'?'runtime.antigravitySetupHint':'settings.connectionCodexHint')}</small></span><span className="connection-navigation-value"><span className="connection-status-pill" data-status={stateKind(runtime)}><span className="connection-status-dot" aria-hidden="true"/>{stateText(runtime)}</span><SettingsChevron/></span></button>{failures[runtime]&&runtime!=='antigravity'&&<p className="settings-note" role="alert">{failures[runtime]} <button disabled={refreshingIDs.includes(runtime)} onClick={()=>void refresh(true,[runtime])}>{t('settings.runtimeTryAgain')}</button></p>}</div>)}</SettingGroup>
   </>:route.page==='connect'?<ConnectionWizard inline onBusyChange={value=>{action.current=value;setBusy(value)}} hideHeader={!!toolbar} initialKind={route.kind} initialChoice={route.choice} client={client} active={active} onClose={()=>{action.current=false;setBusy(false);go({page:'providers',id})}} onConnected={async()=>{await refresh()}}/>:route.page==='team'&&config?<TeamSettings inline hideHeader={!!toolbar} onBack={back} team={config.team} models={config.team.models} client={{...client,changeTeam:async(change,revision)=>{const r=await backend<import('../../backend/contract').RuntimeMutationResult>('ChangeProfileConfiguration',id,{...change,expectedRevision:revision});if(r.outcome!=='committed')throw new ConfigurationError(r)}}} onRefresh={async()=>setConfig(await backend<RuntimeConfiguration>('ProfileConfiguration',id))}/>:<SettingsPage hideHeader={!!toolbar&&['runtime','team','providers','provider','connect'].includes(route.page)} title={route.page==='runtime'?name(id):t(route.page==='providers'?'runtime.modelConnections':route.page==='team'?'runtime.teamSettings':'settings.connectionModels')} busy={busy} onClose={back}>
    {topError}
-   {failures[id]&&<p className="inline-error" role="alert">{failures[id]} <button disabled={refreshingIDs.includes(id)} onClick={()=>void refresh(true,id)}>{t('settings.runtimeTryAgain')}</button></p>}
+   {failures[id]&&id!=='antigravity'&&<p className="inline-error" role="alert">{failures[id]} <button disabled={refreshingIDs.includes(id)} onClick={()=>void refresh(true,[id])}>{t('settings.runtimeTryAgain')}</button></p>}
    {route.page==='team'&&!config&&!error&&<p role="status" className="settings-note">{t('common.loading')}</p>}
-   {route.page==='runtime'&&id==='codex'&&view&&<CodexRuntimePanel state={view.state} busy={busy||codexInstall.running} error={codexAuthError} checking={operation==='check-update'} onAction={(act,fields)=>apply(act,fields)} onDetect={()=>void refresh(true,id)}/> }
+   {route.page==='runtime'&&id==='antigravity'&&<AntigravitySetup state={view?.state} failed={!!failures[id]} checking={refreshingIDs.includes(id)} disabled={busy} onCheck={()=>void refresh(true,[id])}/>}
+   {route.page==='runtime'&&id==='codex'&&view&&<CodexRuntimePanel state={view.state} busy={busy||codexInstall.running} error={codexAuthError} checking={operation==='check-update'} onAction={(act,fields)=>apply(act,fields)} onDetect={()=>void refresh(true,[id])}/> }
    {route.page==='runtime'&&id==='codex'&&!view&&<p role="status" className="settings-note">{t('runtime.detecting')}</p>}
-   {route.page==='runtime'&&id==='caelis'&&(view?<BuiltinRuntimePanel state={view.state} busy={busy} checking={operation==='check-update'} count={config?.models.length} onAction={act=>void apply(act)} onConnect={()=>go({page:'providers',id})} onTeam={()=>go({page:'team',id})} onDetect={()=>void refresh(true,id)}/>:<p role="status" className="settings-note">{t('runtime.detecting')}</p>)}
+   {route.page==='runtime'&&id==='caelis'&&(view?<BuiltinRuntimePanel state={view.state} busy={busy} checking={operation==='check-update'} count={config?.models.length} onAction={act=>void apply(act)} onConnect={()=>go({page:'providers',id})} onTeam={()=>go({page:'team',id})} onDetect={()=>void refresh(true,[id])}/>:<p role="status" className="settings-note">{t('runtime.detecting')}</p>)}
    {route.page==='providers'&&<><div className="connection-page-heading"><p>{t('settings.connectionProviderHint')}</p></div>{config&&config.connections.length>0&&<SettingGroup title={t('settings.connectionAdded')}>{config.connections.map(g=><button className="connection-navigation-row" key={g.id} onClick={()=>go({page:'provider',id,group:g.id})}><span className="provider-brand"><ProviderLogo id={g.id}/><span><strong>{g.name}</strong><small>{t('runtime.modelCount',{count:g.models.length})}</small></span></span><SettingsChevron/></button>)}</SettingGroup>}<SettingGroup title={t('connections.addConnection')}>{providerList.map(p=><button className="connection-navigation-row" key={p.kind+p.id} onClick={()=>go({page:'connect',id,kind:p.kind,choice:p.id})}><span className="provider-brand"><ProviderLogo id={p.id}/><strong>{providerName(p.id,p.name)}</strong></span><SettingsChevron/></button>)}</SettingGroup>{providerError&&<Recovery message={providerError}/>}</>}
    {route.page==='provider'&&config&&<SettingGroup title={config.connections.find(g=>g.id===route.group)?.name}>{config.connections.find(g=>g.id===route.group)?.models.map(m=><SettingRow key={m.id} label={m.name} description={m.unavailable?t('runtime.reauthNeeded'):<span className="model-usage-tags">{m.uses.length>0&&<span>{t('settings.modelInUse')}</span>}{[...new Set(m.uses.map(modelUseLabel))].map(u=><span className="model-usage-tag" key={u}>{u}</span>)}</span>}><button disabled={!!m.uses.length||busy} onClick={()=>{const group=config.connections.find(g=>g.id===route.group)!;setRemoveError('');setRemoving({id:group.kind==='agent'?group.id:m.id,name:m.name,action:group.kind==='agent'?'disconnect-agent':'remove-model'})}}>{t('runtime.remove')}</button></SettingRow>)}</SettingGroup>}
    {busy&&!['install','update'].includes(operation)&&<p role="status" className="settings-note">{t('runtime.processing')}</p>}
@@ -173,8 +178,9 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   {editing&&<ModelPicker
    anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
    value={modelValue(editing)} models={pickerModels}
-   sourceLabels={Object.fromEntries(models.map(m=>[m.model,name(decode(m.model)[0])]))}
-   unavailableLabel={modelValue(editing).model?decode(modelValue(editing).model)[1]:undefined}
+   sourceLabels={Object.fromEntries(models.map(m=>[editing==='work'?m.profile||m.model:m.model,name(decode(m.model)[0])]))}
+   unavailableLabel={editing==='work'?worker.model:bot.model}
+   catalogPending={refreshingIDs.includes((editing==='work'?workerID:botID) as ID)}
    onClose={()=>setEditing(null)} onSave={value=>saveModel(editing,value)}
   /> }
  </section>

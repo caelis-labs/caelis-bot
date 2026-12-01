@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
@@ -90,6 +91,8 @@ func (a *Application) configureWorkers() error {
 			return nil, err
 		}
 		switch id {
+		case acp.Antigravity:
+			return acp.New(acp.Options{Agent: acp.AntigravityAgent(settings.CLIPath), Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
 		case "codex":
 			return codex.NewRetainedWorkOwner(codex.SessionOptions{Diagnostics: a.host.Diagnostics, Binary: settings.CLIPath, WorkExecution: work, Directory: filepath.Join(dir, "Work"), WorkRoot: filepath.Join(a.root, "Tasks"), StateFile: filepath.Join(dir, "conversation.json")})
 		case "caelis":
@@ -102,7 +105,7 @@ func (a *Application) configureWorkers() error {
 }
 
 func (w *localWorkers) OwnsWork(id string) bool {
-	return id == "codex" || id == "caelis" || id == w.initialProvider
+	return api.SupportedWorkerHarness(id) || id == w.initialProvider
 }
 
 func connectWorkerOwner(ctx context.Context, owner retainedWorker) error {
@@ -231,9 +234,24 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	defer w.settingsMu.Unlock()
 	w.mu.Lock()
 	w.reloadSettingsLocked()
-	newDefault := runtime == "" && w.routes[id] == "" && w.defaultRuntime != "conversation"
+	if old := w.routes[id]; old != "" {
+		profile := w.workModels[id].Profile
+		w.mu.Unlock()
+		if runtime != "" && old != runtime || in.Profile != "" && profile != in.Profile {
+			return "", errors.New("task_target_conflict")
+		}
+		return old, nil
+	}
+	newDefault := in.Profile == "" && runtime == "" && w.routes[id] == "" && w.defaultRuntime != "conversation"
 	w.mu.Unlock()
 	var workModel api.WorkExecutionSettings
+	if runtime == "" && in.Profile != "" {
+		var err error
+		runtime, workModel, err = w.ResolveWorkerProfile(ctx, in.Profile)
+		if err != nil {
+			return "", err
+		}
+	}
 	if newDefault {
 		var err error
 		workModel, err = w.validateDefaultModel(ctx)
