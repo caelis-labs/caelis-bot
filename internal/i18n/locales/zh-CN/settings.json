@@ -555,7 +555,7 @@
   "providerConnectedModels": "已连接：{models}",
   "setupStartChat": "开始聊天",
   "setupReturnToConnection": "返回连接设置",
-  "setupRuntimeLead": "先选择一种方式，之后也可在设置中添加另一种。",
+  "setupRuntimeLead": "先选择一种方式。之后可以在设置中配置其他运行环境。",
   "runtimeVerifying": "下载完成，正在校验文件…",
   "runtimeFinishing": "正在安装并检查运行环境…",
   "runtimeInstallCancelled": "安装已取消",

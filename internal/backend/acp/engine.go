@@ -80,6 +80,7 @@ type turn struct {
 }
 
 type connection struct {
+	directory        string
 	scope, scopePath string
 	engine           *Engine
 	session          *session

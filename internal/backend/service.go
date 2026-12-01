@@ -316,6 +316,17 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 	}
 	v.Revision += localRevision
 	s.projectIntroduction(&v)
+	// These collections are required arrays on the renderer contract. Adapters
+	// may leave them nil while starting, idle, or after the last approval ends.
+	if v.Items == nil {
+		v.Items = []api.Item{}
+	}
+	if v.Approvals == nil {
+		v.Approvals = []api.Approval{}
+	}
+	if v.References == nil {
+		v.References = []api.Reference{}
+	}
 	return v
 }
 func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {

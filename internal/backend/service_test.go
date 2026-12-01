@@ -421,3 +421,11 @@ func TestHumanPriorityPrecedesCommandHandling(t *testing.T) {
 		t.Fatal(receipt, err, active)
 	}
 }
+
+func TestIdleRuntimeChatSnapshotProvidesRequiredCollections(t *testing.T) {
+	s := NewService(&imReceiptEngine{value: api.Snapshot{Connection: "ready"}}, nil, nil, nil, nil)
+	got := s.ChatSnapshot(0, "", "").Snapshot
+	if got.Items == nil || got.Approvals == nil || got.References == nil {
+		t.Fatal("chat snapshot would serialize a required collection as null")
+	}
+}

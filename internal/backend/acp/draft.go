@@ -333,7 +333,7 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		if option.OptionId == "" {
 			return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
 		}
-		card.Choices = append(card.Choices, api.Choice{ID: string(option.OptionId), Label: option.Name, Scope: string(option.Kind)})
+		card.Choices = append(card.Choices, permissionChoice(string(option.OptionId), option.Name, string(option.Kind)))
 	}
 	selected, ok := d.connection.waitDecision(ctx, wire.SessionId(in.SessionId), &interaction{card: card})
 	if !ok {

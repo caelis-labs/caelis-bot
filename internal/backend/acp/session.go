@@ -5,9 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
@@ -34,7 +37,11 @@ func AntigravityAgent(binary string) Agent {
 func (a Agent) binary() (string, error) {
 	path, err := exec.LookPath(a.Command)
 	if err != nil && a.Command == "agy" {
-		if home, e := os.UserHomeDir(); e == nil {
+		if runtime.GOOS == "windows" {
+			if dir, e := os.UserCacheDir(); e == nil && filepath.IsAbs(dir) {
+				path, err = exec.LookPath(filepath.Join(dir, "agy", "bin", "agy.exe"))
+			}
+		} else if home, e := os.UserHomeDir(); e == nil {
 			path, err = exec.LookPath(filepath.Join(home, ".local", "bin", "agy"))
 		}
 	}
@@ -55,7 +62,7 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		tools = e.tools
 		e.mu.Unlock()
 	}
-	client := &connection{engine: e, session: s, id: wire.SessionId(id), tools: tools}
+	client := &connection{directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools}
 	if err := client.start(ctx, binary, e.options.Agent.Args, cwd); err != nil {
 		return nil, err
 	}
@@ -94,8 +101,37 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 	if err := client.openSession(ctx, cwd, id, servers, system); err != nil {
 		return nil, err
 	}
+	if s != nil && e.options.Agent.ID == Antigravity {
+		client.configureAutoMode(ctx, resident)
+	}
 	ok = true
 	return client, nil
+}
+
+func (c *connection) configureAutoMode(ctx context.Context, resident bool) {
+	const mode = wire.SessionConfigOptionCategoryMode
+	const auto = wire.SessionConfigValueId("auto")
+	option := configOption(c.config, mode)
+	if option == nil || !slices.ContainsFunc(optionValues(option), func(value wire.SessionConfigSelectOption) bool {
+		return value.Value == auto
+	}) {
+		slog.Info("Antigravity session Auto mode unavailable", "resident", resident)
+		return
+	}
+	if option.CurrentValue != auto {
+		config, err := c.setOption(ctx, option.Id, auto)
+		if err != nil {
+			slog.Warn("Antigravity session Auto mode was not confirmed", "resident", resident)
+			return
+		}
+		c.config = config
+		actual := configOption(config, mode)
+		if actual == nil || actual.Id != option.Id || actual.CurrentValue != auto {
+			slog.Warn("Antigravity session Auto mode was not confirmed", "resident", resident)
+			return
+		}
+	}
+	slog.Info("Antigravity session mode confirmed", "resident", resident, "mode", string(auto))
 }
 
 func configOption(options []wire.SessionConfigOption, category wire.SessionConfigOptionCategory) *wire.SessionConfigOptionSelect {

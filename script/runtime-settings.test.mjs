@@ -41,6 +41,15 @@ test('setup and session facts stay distinct when model or observation services f
  assert.equal(setupStatusKey({...setup,installation:{installed:false}}),'runtime.notInstalled');
 });
 
+test('Antigravity setup separates CLI sign-in, empty catalog and retryable failure',()=>{
+ const setup={settings:{runtime:'antigravity'},installation:{installed:true}};
+ for(const [state,key] of Object.entries({
+  login:'runtime.antigravitySignedOut', models:'runtime.antigravityEmptyCatalog',
+  ready:'runtime.setupReady', unavailable:'runtime.antigravityCheckFailed', incompatible:'runtime.antigravityCheckFailed',
+ })) assert.equal(setupStatusKey({...setup,state}),key);
+ assert.equal(setupStatusKey({...setup,state:'missing',installation:{installed:false}}),'runtime.notInstalled');
+});
+
 test('default Codex provider remains unselected when the session read fails',async()=>{
  const setup={state:'ready',installation:{installed:true},models:[],selectedModel:''};
  const calls=[];
@@ -125,12 +134,10 @@ test('OAuth progress cannot rewind completion or newer ordered status',()=>{
  const models={...complete,stage:'models'};assert.equal(acceptConnectionProgress(models,{...models,sequence:2,stage:'authorization'}),models);
  assert.equal(safeWebURL('javascript:alert(1)'),false);assert.equal(safeWebURL('https://user:key@example.invalid'),false);assert.equal(safeWebURL('https://example.invalid/auth?state=example'),true);
 });
-test('preview covers built-in/custom, Antigravity preparation, terminal capability and Grok code auth',async()=>{
+test('preview covers built-in/custom, terminal capability and Grok code auth',async()=>{
  const client=createPreviewClient(),signal=new AbortController().signal;
- const catalog=await client.catalog('agent');assert.ok(catalog.choices.some(c=>c.id==='custom'&&c.custom));assert.ok(catalog.choices.some(c=>c.id==='antigravity'&&!c.custom));
- let flow=await client.startConnection({kind:'agent',choice:'antigravity'},signal,()=>{});
- assert.equal(flow.stage,'installation');assert.ok(flow.installation.source);
- flow=await client.advanceConnection(flow,'check-installation',{},signal,()=>{});assert.equal(flow.methods.find(m=>m.id==='terminal').available,false);
+ const catalog=await client.catalog('agent');assert.ok(catalog.choices.some(c=>c.id==='custom'&&c.custom));assert.ok(catalog.choices.some(c=>c.id==='codex'&&!c.custom));
+ let flow=await client.startConnection({kind:'agent',choice:'codex'},signal,()=>{});assert.equal(flow.methods.find(m=>m.id==='terminal').available,false);
  flow=await client.startConnection({kind:'account',choice:'grok'},signal,()=>{});assert.equal(flow.stage,'models');
  flow=await client.advanceConnection(flow,'connect',{model:flow.models[0].id},signal,()=>{});assert.ok(flow.authorization.inputLabel);
  flow=await client.advanceConnection(flow,'submit-code',{code:'fixture'},signal,()=>{});assert.equal(flow.stage,'complete');

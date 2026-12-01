@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	wire "github.com/caelis-labs/acp-go-sdk"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -138,4 +140,53 @@ func blueImage(t *testing.T, root string) api.InputFile {
 		t.Fatal(err)
 	}
 	return api.InputFile{Name: "synthetic.png", Path: path}
+}
+
+func TestLiveAntigravitySeparateApprovalModes(t *testing.T) {
+	binary := os.Getenv("CAELIS_BOT_TEST_AGY")
+	if binary == "" {
+		t.Skip("requires the isolated official agy launcher")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	e, err := New(Options{Agent: AntigravityAgent(binary), Directory: root, Notebook: filepath.Join(root, "Notebook")}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close(context.Background())
+	if err := e.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	worker := &session{path: filepath.Join(root, "worker-test.json")}
+	if err := e.open(ctx, worker, filepath.Join(root, "worker"), api.WorkExecutionSettings{}, false); err != nil {
+		t.Fatal(err)
+	}
+	defer worker.connection.close()
+	const mode = wire.SessionConfigOptionCategoryMode
+	read := func(c *connection) *wire.SessionConfigOptionSelect {
+		c.configMu.Lock()
+		defer c.configMu.Unlock()
+		return configOption(c.config, mode)
+	}
+	residentMode, workerMode := read(e.resident.connection), read(worker.connection)
+	if residentMode == nil || workerMode == nil || residentMode.CurrentValue != "auto" || workerMode.CurrentValue != "auto" {
+		t.Fatal("Auto not confirmed in both original sessions")
+	}
+	config, err := worker.connection.setOption(ctx, workerMode.Id, "plan")
+	changed := configOption(config, mode)
+	if err != nil || changed == nil || changed.CurrentValue != "plan" {
+		t.Fatalf("worker didn't confirm independent Plan: %v", err)
+	}
+	config, err = e.resident.connection.setOption(ctx, residentMode.Id, "auto")
+	still := configOption(config, mode)
+	if err != nil || still == nil || still.CurrentValue != "auto" {
+		t.Fatalf("resident didn't independently confirm Auto: %v", err)
+	}
+	config, err = worker.connection.setOption(ctx, workerMode.Id, "plan")
+	still = configOption(config, mode)
+	if err != nil || still == nil || still.CurrentValue != "plan" {
+		t.Fatalf("worker didn't independently confirm Plan: %v", err)
+	}
+	t.Log("official agy confirmed resident Auto and Worker Auto, then simultaneous resident Auto and Worker Plan")
 }

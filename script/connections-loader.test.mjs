@@ -67,9 +67,9 @@ test('one slow preference cannot hide the other saved selections',async()=>{
  release({runtime:'conversation',work:{model:''}});await work;
  assert.equal(seen.at(-1)[2].value.runtime,'conversation');
 });
-test('retry inspects only the failing runtime and never activates or reconnects',async()=>{
+test('retry inspects only the requested runtimes and never activates or reconnects',async()=>{
  const calls=[],updates=[];
- await loadConnections(async(method,id)=>{calls.push([method,id]);if(method==='SetupProfile')return {runtime:id};if(method==='InspectSetup')return ready;return {};},()=>{},id=>updates.push(id),'codex');
- assert.deepEqual(updates,['codex']);assert.deepEqual(calls.filter(([m])=>m==='SetupProfile'),[['SetupProfile','codex']]);
+ await loadConnections(async(method,id)=>{calls.push([method,id]);if(method==='SetupProfile')return {runtime:id};if(method==='InspectSetup')return ready;return {};},()=>{},id=>updates.push(id),['caelis','codex']);
+ assert.deepEqual(updates,['caelis','codex']);assert.deepEqual(calls.filter(([m])=>m==='SetupProfile'),[['SetupProfile','caelis'],['SetupProfile','codex']]);
  assert.ok(calls.every(([m])=>!['Reconnect','ActivateRuntime','ApplySetup'].includes(m)));
 });

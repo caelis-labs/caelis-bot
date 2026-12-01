@@ -220,6 +220,8 @@
   "cancelOperation": "Cancel operation",
   "allowCommandRule": "Allow and save command rule",
   "applyNetworkRule": "Apply network rule",
+  "approveAgentRead": "Allow reading {name}?",
+  "declineAlways": "Always decline",
   "approveFiles": "Allow changes to these files?",
   "grantDirectory": "Authorized directory",
   "approvePermissions": "Allow these additional permissions?",

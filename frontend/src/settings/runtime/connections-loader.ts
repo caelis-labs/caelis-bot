@@ -21,12 +21,12 @@ export function inspectedModels(state:SetupState):ModelOption[]|null {
  return available.every(m=>m.parameters)?available.map(m=>m.parameters!):null;
 }
 
-export async function loadConnections(call:Call, selections:(values:Awaited<ReturnType<typeof readSelections>>)=>void, runtime:(id:RuntimeID,result:RuntimeView|Error)=>void, inspect:boolean|RuntimeID=true) {
+export async function loadConnections(call:Call, selections:(values:Awaited<ReturnType<typeof readSelections>>)=>void, runtime:(id:RuntimeID,result:RuntimeView|Error)=>void, inspect:boolean|readonly RuntimeID[]=true) {
  // Publish each saved local selection before inspecting external Runtimes.
  // A slow preference or probe cannot hide another already-confirmed field.
  await readSelections(call,selections);
  if(!inspect)return;
- await Promise.all((typeof inspect==='string'?[inspect]:runtimeIDs).map(async id=>{
+ await Promise.all((inspect===true?runtimeIDs:inspect).map(async id=>{
   try {
    const profile=await call<RuntimeSettings>('SetupProfile',id);
    const state=await call<SetupState>('InspectSetup',profile);

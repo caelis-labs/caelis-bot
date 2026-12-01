@@ -1,6 +1,8 @@
 import React from 'react';
 import {isWebSurface} from './transport';
 import { useI18n } from './i18n';
+import {useEffect} from 'react';
+import {surfaceReady} from './surface-ready';
 import { presentationWarning } from './presentation-warning';
 import { ArrowClockwiseIcon } from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 
@@ -13,6 +15,11 @@ export function Recovery({message,onRetry}:{message:string;onRetry?:()=>void}) {
 
 function SurfaceRecovery() {
   const { t } = useI18n();
+  useEffect(()=>{
+    const surface=document.body.dataset.surface;
+    if(surface==='context'||surface==='history')surfaceReady('chat');
+    else if(surface==='settings')surfaceReady('settings');
+  },[]);
   return <section className="surface-recovery is-fullscreen" role="alert">
     <span className="surface-recovery-icon" aria-hidden="true"><ArrowClockwiseIcon size={20}/></span>
     <div className="surface-recovery-content">

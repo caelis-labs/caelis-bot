@@ -556,7 +556,7 @@
   "providerConnectedModels": "Connected: {models}",
   "setupStartChat": "Start chatting",
   "setupReturnToConnection": "Return to connection setup",
-  "setupRuntimeLead": "Start with one option. You can add the other in Settings later.",
+  "setupRuntimeLead": "Choose a runtime to get started. You can set up more in Settings later.",
   "runtimeVerifying": "Download complete. Verifying files…",
   "runtimeFinishing": "Installing and checking the runtime…",
   "runtimeInstallCancelled": "Installation cancelled",

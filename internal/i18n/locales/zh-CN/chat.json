@@ -220,6 +220,8 @@
   "cancelOperation": "取消此操作",
   "allowCommandRule": "允许并保存命令规则",
   "applyNetworkRule": "应用网络规则",
+  "approveAgentRead": "允许读取 {name}？",
+  "declineAlways": "始终拒绝",
   "approveFiles": "允许修改这些文件？",
   "grantDirectory": "授权目录",
   "approvePermissions": "允许这些额外权限？",

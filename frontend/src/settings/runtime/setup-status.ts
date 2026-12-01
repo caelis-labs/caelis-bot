@@ -8,11 +8,11 @@ export function setupStatusKey(state:SetupState):MessageKey {
  if(state.loginPending)return 'runtime.waitingBrowserLogin';
  switch(state.state){
   case 'ready':return 'runtime.setupReady';
-  case 'login':return 'runtime.loginCodex';
-  case 'models':return 'runtime.noModelsConnected';
+  case 'login':return state.settings?.runtime==='antigravity'?'runtime.antigravitySignedOut':'runtime.loginCodex';
+  case 'models':return state.settings?.runtime==='antigravity'?'runtime.antigravityEmptyCatalog':'runtime.noModelsConnected';
   case 'service':return 'runtime.notStarted';
-  case 'incompatible':return 'runtime.incompatibleConnection';
-  default:return 'runtime.unavailableConnection';
+  case 'incompatible':return state.settings?.runtime==='antigravity'?'runtime.antigravityCheckFailed':'runtime.incompatibleConnection';
+  default:return state.settings?.runtime==='antigravity'?'runtime.antigravityCheckFailed':'runtime.unavailableConnection';
  }
 }
 
