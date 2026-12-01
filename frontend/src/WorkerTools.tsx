@@ -24,7 +24,10 @@ export function WorkerDisclosure({label,children,className,defaultOpen=false,onI
    onClick={()=>{onInteract();setManual(!open)}}>
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>
   </button>
-  <div id={id} hidden={!open}>{(!lazy||manual!==undefined)&&children}</div>
+  <div id={id} hidden={!open} onClickCapture={event=>{
+   // Opening a nested output keeps its ancestors visible when work completes.
+   if(event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))setManual(true);
+  }}>{(!lazy||manual!==undefined)&&children}</div>
  </div>;
 }
 
