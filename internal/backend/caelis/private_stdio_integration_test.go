@@ -331,10 +331,14 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 				wire.SessionProfileToolSetFs, wire.SessionProfileToolSetWeb,
 				wire.SessionProfileToolSetShell, wire.SessionProfileToolSetArtifacts,
 			}
+			if slices.Contains(session.info.Capabilities, computerUseToolSetCapability) {
+				want = append(want, wire.SessionProfileToolSet("computer_use"))
+			}
 		}
 		if !slices.Equal(want, current.Profile.ToolSets) || (current.Profile.ToolSets == nil) != (want == nil) {
 			t.Fatal("resident tool sets differ", current.Profile.ToolSets, want)
 		}
+		t.Logf("resident tool sets confirmed by Core: %v", current.Profile.ToolSets)
 	}
 	assertResidentToolSets(s, sid)
 	readStatus := func(session *Session, sid string) wire.SessionMCPStatus {
