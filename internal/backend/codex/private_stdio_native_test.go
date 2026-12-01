@@ -105,6 +105,8 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		case strings.Contains(body, "FIXTURE_WORKER_FOLLOWUP"):
 			role = "worker-followup"
 			workerFollowup = strings.Contains(body, "FIXTURE_FIRST_RESULT")
+		case strings.Contains(body, "FIXTURE_PEER_WORKER_INPUT"):
+			role = "peer-worker"
 		case strings.Contains(body, "FIXTURE_WORKER_INPUT"):
 			role = "worker"
 			workerInput = strings.Contains(body, "selected.txt")
@@ -120,7 +122,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		}
 		mu.Unlock()
 		id := fmt.Sprintf("%s-%d", role, n)
-		reply := map[string]string{"worker": "FIXTURE_FIRST_RESULT", "worker-followup": "FIXTURE_SECOND_RESULT"}[role]
+		reply := map[string]string{"worker": "FIXTURE_FIRST_RESULT", "worker-followup": "FIXTURE_SECOND_RESULT", "peer-worker": "FIXTURE_PEER_RESULT"}[role]
 		if role == "guardian" {
 			reply = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"Only a synthetic file and a local fixture Worker are involved."}`
 		}
@@ -300,6 +302,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			t.Fatal("original result is not readable after the update", err)
 		}
 		t.Log("isolated Codex Worker firstUnread changed from its original completed turn to null after the real stdio bot_tasks read. The revision changed and the original history remained readable.")
+		checkNativePeerResultRead(t, ctx, root, binary)
 	}
 	submit("mcp-followup", "FIXTURE_USER_FOLLOWUP")
 	second := waitWorker()

@@ -9,6 +9,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 type nativeThreadReadState struct {
@@ -17,6 +18,15 @@ type nativeThreadReadState struct {
 		Type   string `json:"type"`
 		TurnID string `json:"turnId"`
 	} `json:"firstUnread"`
+}
+
+type workerReadObservation struct {
+	task        *taskRecord
+	client      *Client
+	epoch       uint64
+	thread      string
+	firstUnread string
+	markRead    func()
 }
 
 // ReadWorkConversation pages the original native thread in FIFO order. The
@@ -56,7 +66,14 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
 	cursor := ""
-	read := api.WorkerResultReadFromContext(ctx)
+	read := workerread.FromContext(ctx)
+	var observation workerReadObservation
+	if read != nil && !archived {
+		observation, _ = read.Snapshot.(workerReadObservation)
+		if observation.task != t || observation.client != c || observation.epoch != epoch || observation.thread != thread {
+			observation = workerReadObservation{}
+		}
+	}
 	var covered []api.TaskConversationMessage
 	inUnreadRange := false
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
@@ -83,7 +100,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				return nil, ErrProtocol
 			}
 			turns[turn.ID] = true
-			firstUnread := read != nil && turn.ID == read.FirstUnreadTurn
+			firstUnread := turn.ID == observation.firstUnread
 			inUnreadRange = inUnreadRange || firstUnread
 			var result api.TaskConversationMessage
 			for index, item := range turn.Items {
@@ -132,10 +149,10 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 			if inUnreadRange && (turn.Status != "inProgress" || firstUnread) {
-				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" {
+				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" || len(covered) == workerread.MessageLimit {
 					// An unread terminal turn whose result we cannot identify
 					// makes it unsafe to clear the whole unread range.
-					read = nil
+					observation = workerReadObservation{}
 					inUnreadRange = false
 					covered = nil
 				} else {
@@ -147,8 +164,13 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			if archived && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun]) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
 			}
-			if read != nil && !archived {
-				read.Results = covered
+			if observation.markRead != nil && len(covered) > 0 {
+				required := workerread.Delivered(covered)
+				read.Confirm = func(delivered workerread.Proof) {
+					if required.CoveredBy(delivered) {
+						observation.markRead()
+					}
+				}
 			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil
@@ -168,7 +190,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 // before loading the transcript so a later native result or mark conflicts
 // even if it arrives before the last history page is returned.
 func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *taskRecord, client *Client, epoch uint64, raw json.RawMessage) {
-	read := api.WorkerResultReadFromContext(ctx)
+	read := workerread.FromContext(ctx)
 	if read == nil || len(raw) == 0 {
 		return
 	}
@@ -177,8 +199,7 @@ func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *t
 		return // Includes explicit user marks at threadStart.
 	}
 	thread := task.Thread
-	read.FirstUnreadTurn = state.FirstUnread.TurnID
-	read.MarkRead = func() {
+	markRead := func() {
 		go func() {
 			ctx, cancel := s.operation(context.Background(), time.Second)
 			defer cancel()
@@ -193,6 +214,8 @@ func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *t
 			}
 		}()
 	}
+	read.Snapshot = workerReadObservation{task: task, client: client, epoch: epoch, thread: thread,
+		firstUnread: state.FirstUnread.TurnID, markRead: markRead}
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)

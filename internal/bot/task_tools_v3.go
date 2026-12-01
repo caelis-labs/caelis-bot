@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"time"
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func (r *Runtime) taskPort() (api.TaskProvider, error) {
@@ -302,8 +302,8 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			}
 		}
 
-		readCtx, receipt := api.WithWorkerResultRead(bounded)
-		conversation, err := reader.ReadTaskConversation(readCtx, str(q, "task"))
+		read := &workerread.Scope{}
+		conversation, err := reader.ReadTaskConversation(workerread.WithScope(bounded, read), str(q, "task"))
 		if err != nil {
 			return compactError("native_history_unreadable", errors.New("original Worker messages could not be read; retry this same task after the Runtime reconnects"))
 		}
@@ -311,7 +311,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			for _, message := range conversation.Messages {
 				if message.ID == id {
 					data := map[string]any{"status": conversation.Status, "message": message}
-					return workerResultValue(bounded, receipt, []api.TaskConversationMessage{message}, taskReadValue(data, conversation.Failure, q))
+					return workerResultValue(bounded, read, []api.TaskConversationMessage{message}, taskReadValue(data, conversation.Failure, q))
 				}
 			}
 			return compactError("message_not_found", errors.New("messageId is not a completed User or Assistant message in this task"))
@@ -331,7 +331,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			messages[i].Text = collapsedTaskText(messages[i].Text)
 		}
 		data := map[string]any{"status": conversation.Status, "messages": messages}
-		return workerResultValue(bounded, receipt, messages, taskReadValue(data, conversation.Failure, q))
+		return workerResultValue(bounded, read, messages, taskReadValue(data, conversation.Failure, q))
 	case "observe":
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
@@ -415,22 +415,17 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
-func workerResultValue(ctx context.Context, receipt *api.WorkerResultRead, messages []api.TaskConversationMessage, out api.ToolResult) api.ToolResult {
-	if out.IsError || ctx.Err() != nil || receipt.MarkRead == nil || len(receipt.Results) == 0 {
+func workerResultValue(ctx context.Context, read *workerread.Scope, messages []api.TaskConversationMessage, out api.ToolResult) api.ToolResult {
+	if out.IsError || ctx.Err() != nil || read.Confirm == nil {
 		return out
 	}
 	if data, ok := out.StructuredContent["data"].(map[string]any); ok && data["encoding"] == "json-chunk" &&
 		(data["complete"] != true || data["json"] == "") {
 		return out
 	}
-	for _, result := range receipt.Results {
-		if !slices.ContainsFunc(messages, func(message api.TaskConversationMessage) bool {
-			return message.ID == result.ID && message.Text == result.Text
-		}) {
-			return out
-		}
+	if delivered := workerread.Delivered(messages); len(delivered) > 0 {
+		read.Confirm(delivered)
 	}
-	receipt.MarkRead()
 	return out
 }
 

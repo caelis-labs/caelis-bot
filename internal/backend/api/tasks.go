@@ -124,27 +124,6 @@ type TaskConversationMessage struct {
 	Artifacts []Artifact `json:"artifacts,omitempty"`
 }
 
-// WorkerResultRead belongs to one Bot tool call. The native adapter can bind an
-// optional read-state update to its observed transcript and the results it covers.
-// Keep it in process, outside the tool response and the task ledger.
-type WorkerResultRead struct {
-	FirstUnreadTurn string
-	Results         []TaskConversationMessage
-	MarkRead        func()
-}
-
-type workerResultReadKey struct{}
-
-func WithWorkerResultRead(ctx context.Context) (context.Context, *WorkerResultRead) {
-	read := &WorkerResultRead{}
-	return context.WithValue(ctx, workerResultReadKey{}, read), read
-}
-
-func WorkerResultReadFromContext(ctx context.Context) *WorkerResultRead {
-	read, _ := ctx.Value(workerResultReadKey{}).(*WorkerResultRead)
-	return read
-}
-
 // TaskHistoryCatalog is the model-facing, creation-time ordered view of all
 // retained tasks. It is separate from the desktop watchlist catalog.
 type TaskHistoryCatalog interface {

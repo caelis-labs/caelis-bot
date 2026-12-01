@@ -2,9 +2,13 @@
 // connection identities and isolated execution bindings, never product tasks.
 package workerpeer
 
-import "github.com/caelis-labs/caelis-bot/internal/backend/api"
+import (
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
+)
 
 const Prefix = "/worker/v1/"
+const ResultReceived = "result-received"
 
 type Item struct {
 	api.Item
@@ -72,20 +76,23 @@ func decodeObservation(v Observation) api.WorkObservation {
 }
 
 type Request struct {
-	URLSubmission api.WorkURLSubmission  `json:"urlSubmission,omitempty"`
-	Contract      int                    `json:"contract"`
-	Action        string                 `json:"action"`
-	ID            string                 `json:"id,omitempty"`
-	Runtime       string                 `json:"runtime,omitempty"`
-	Start         api.WorkStart          `json:"start,omitempty"`
-	Message       api.TaskMessage        `json:"message,omitempty"`
-	Stop          api.WorkStop           `json:"stop,omitempty"`
-	Decision      api.WorkDecision       `json:"decision,omitempty"`
-	Query         api.WorkOperationQuery `json:"query,omitempty"`
-	Closure       api.QuestionClosure    `json:"closure,omitempty"`
-	Files         []api.WorkFileContent  `json:"files,omitempty"`
-	InputMetadata []api.WorkFileMetadata `json:"inputMetadata,omitempty"`
-	Ref           string                 `json:"ref,omitempty"`
+	URLSubmission     api.WorkURLSubmission  `json:"urlSubmission,omitempty"`
+	Contract          int                    `json:"contract"`
+	Action            string                 `json:"action"`
+	ID                string                 `json:"id,omitempty"`
+	Runtime           string                 `json:"runtime,omitempty"`
+	Start             api.WorkStart          `json:"start,omitempty"`
+	Message           api.TaskMessage        `json:"message,omitempty"`
+	Stop              api.WorkStop           `json:"stop,omitempty"`
+	Decision          api.WorkDecision       `json:"decision,omitempty"`
+	Query             api.WorkOperationQuery `json:"query,omitempty"`
+	Closure           api.QuestionClosure    `json:"closure,omitempty"`
+	Files             []api.WorkFileContent  `json:"files,omitempty"`
+	InputMetadata     []api.WorkFileMetadata `json:"inputMetadata,omitempty"`
+	Ref               string                 `json:"ref,omitempty"`
+	WantResultReceipt bool                   `json:"wantResultReceipt,omitempty"`
+	ResultReceipt     string                 `json:"resultReceipt,omitempty"`
+	DeliveredResults  workerread.Proof       `json:"deliveredResults,omitempty"`
 }
 type Response struct {
 	Name            string                        `json:"name,omitempty"`
@@ -100,6 +107,7 @@ type Response struct {
 	Observation     Observation                   `json:"observation"`
 	Capabilities    api.WorkCapabilities          `json:"capabilities"`
 	Messages        []api.TaskConversationMessage `json:"messages,omitempty"`
+	ResultReceipt   string                        `json:"resultReceipt,omitempty"`
 	Operation       api.WorkOperation             `json:"operation"`
 	File            api.WorkFileContent           `json:"file"`
 	URL             string                        `json:"url,omitempty"`

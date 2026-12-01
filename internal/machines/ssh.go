@@ -48,11 +48,31 @@ func (s *Service) peerCall(ctx context.Context, c workerpeer.Connection, in work
 		return workerpeer.Response{}, err
 	}
 	defer release()
-	resolved, e := s.peerConnection(ctx, c)
+	resolve := s.peerConnection
+	if in.Action == workerpeer.ResultReceived {
+		resolve = s.readyPeerConnection
+	}
+	resolved, e := resolve(ctx, c)
 	if e != nil {
 		return workerpeer.Response{}, e
 	}
 	return workerpeer.Call(ctx, resolved, in)
+}
+
+func (s *Service) readyPeerConnection(ctx context.Context, c workerpeer.Connection) (workerpeer.Connection, error) {
+	target, ssh := sshtransport.Target(c.Address)
+	if !ssh {
+		return c, nil
+	}
+	address, ready := s.ssh.ReadyAddress(target)
+	if !ready {
+		return c, errors.New("ssh_reconnect_required")
+	}
+	if err := checkPeerIdentity(ctx, address, c.Peer); err != nil {
+		return c, err
+	}
+	c.Address = address
+	return c, nil
 }
 func (s *Service) peerAddress(ctx context.Context, address string) (string, error) {
 	return s.ssh.Resolve(ctx, address)
@@ -109,15 +129,22 @@ func (s *Service) checkedSSHAddress(ctx context.Context, address, peer string) (
 		return "", e
 	}
 	if _, ssh := sshtransport.Target(address); ssh && peer != "" {
-		v, e := workerpeer.PeerIdentity(ctx, a)
-		if e != nil {
+		if e = checkPeerIdentity(ctx, a, peer); e != nil {
 			return "", e
-		}
-		if v.Peer != peer {
-			return "", errors.New("bot_peer_identity_changed")
 		}
 	}
 	return a, nil
+}
+
+func checkPeerIdentity(ctx context.Context, address, peer string) error {
+	v, err := workerpeer.PeerIdentity(ctx, address)
+	if err != nil {
+		return err
+	}
+	if v.Peer != peer {
+		return errors.New("bot_peer_identity_changed")
+	}
+	return nil
 }
 
 func sshChannelAddress(address string, legacy bool) string {

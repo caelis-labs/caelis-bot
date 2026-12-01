@@ -21,6 +21,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 type Owner interface {
@@ -62,13 +63,14 @@ type registry struct {
 	Preparations map[string]map[string]bool   `json:"preparations,omitempty"` // no native start attempted
 }
 type Server struct {
-	stageMu sync.RWMutex
-	mu      sync.Mutex
-	root    string
-	state   registry
-	factory Factory
-	ready   func(context.Context) error
-	owners  map[string]Owner
+	stageMu     sync.RWMutex
+	mu          sync.Mutex
+	root        string
+	state       registry
+	factory     Factory
+	ready       func(context.Context) error
+	owners      map[string]Owner
+	resultReads map[string]resultReadReceipt
 }
 type Sharing struct {
 	Address  string                     `json:"address"`
@@ -453,6 +455,14 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 	if !validID(id) {
 		return fail(errors.New("invalid_worker_id"))
 	}
+	if in.Action == ResultReceived {
+		if len(in.DeliveredResults) > 0 && len(in.DeliveredResults) <= workerread.MessageLimit {
+			if read := s.takeResultRead(ctx, peer, in, true); read != nil {
+				read.Confirm(in.DeliveredResults)
+			}
+		}
+		return
+	}
 	if in.Action == "release_preparation" {
 		if err := s.releasePreparation(peer, id); err != nil {
 			return fail(err)
@@ -602,7 +612,15 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		s.mu.Unlock()
 		out.Task, err = owner.StartWork(ctx, in.Start)
 	case "read":
+		var read *workerread.Scope
+		if in.WantResultReceipt {
+			read = &workerread.Scope{}
+			ctx = workerread.WithScope(ctx, read)
+		}
 		out.Task, err = owner.ReadWork(ctx, id)
+		if err == nil && read != nil && read.Snapshot != nil {
+			out.ResultReceipt = s.keepResultRead(ctx, peer, in, read)
+		}
 	case "send":
 		out.Task, err = owner.SendWork(ctx, in.Message)
 	case "stop":
@@ -638,7 +656,15 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if !ok {
 			return fail(errors.New("worker_history_unsupported"))
 		}
+		read := s.takeResultRead(ctx, peer, in, false)
+		if read != nil {
+			ctx = workerread.WithScope(ctx, read)
+		}
 		out.Messages, err = p.ReadWorkConversation(ctx, id)
+		if err == nil && read != nil && read.Confirm != nil {
+			read.Snapshot = nil
+			out.ResultReceipt = s.keepResultRead(ctx, peer, in, read)
+		}
 	case "decision":
 		p, ok := owner.(api.WorkDecider)
 		if !ok {
@@ -803,6 +829,7 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	owners := s.owners
 	s.owners = map[string]Owner{}
+	s.resultReads = nil
 	s.mu.Unlock()
 	var err error
 	for _, owner := range owners {
