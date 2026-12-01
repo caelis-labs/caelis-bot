@@ -5,6 +5,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	tc "github.com/caelis-labs/caelis-bot/internal/toolcontract"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func requestID() tc.Schema {
@@ -16,7 +17,7 @@ func taskDefinitions() []api.ToolDefinition {
 	return []api.ToolDefinition{
 		tc.Definition("bot_tasks", "List all retained Bot-owned tasks by creation time (newest first; follow nextOffset with unchanged filters), list connected execution environments, read completed User/Assistant Worker messages, stop an exact task without deleting it, explicitly finish a confirmed idle task after verifying its result to close its remaining temporary questions, or pin an expired card for the user. The file operation returns a checked A-local copy with SHA-256 and cache freshness; read it with native file/image tools. Cached bytes are not proof of remote latest content. Reads never consume messages or continue work. Missing native history is an error. Local is the Runtime hosting this Bot; remote selection requires the user's direction.", tc.Request(
 			tc.Branch("environments", tc.Schema{"cursor": tc.String("Opaque nextCursor for original JSON")}), tc.Branch("ssh_hosts", tc.Schema{"cursor": tc.String("Opaque nextCursor for original JSON")}), tc.Branch("list", query),
-			tc.Branch("read", tc.Schema{"task": text(256), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, 20), "messageId": text(512), "cursor": tc.String("Opaque nextCursor for original message-page JSON; repeat task, offset/limit or messageId")}, "task"),
+			tc.Branch("read", tc.Schema{"task": text(256), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, workerread.MessageLimit), "messageId": text(512), "cursor": tc.String("Opaque nextCursor for original message-page JSON; repeat task, offset/limit or messageId")}, "task"),
 			tc.Branch("observe", tc.Schema{"task": text(256), "cursor": tc.String("Opaque nextCursor for original observation JSON")}, "task"),
 			tc.Branch("reconcile", tc.Schema{"task": text(256), "requestId": requestID()}, "task", "requestId"),
 			tc.Branch("file", tc.Schema{"task": text(256), "file": text(2048)}, "task", "file"),

@@ -6,6 +6,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/sharedruntime"
 	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 	"reflect"
 	"sync"
 	"time"
@@ -248,7 +249,12 @@ func (s *Service) callWork(ctx context.Context, machine, runtime string, p profi
 	s.cacheMu.RLock()
 	revision := s.cacheRevision[machine+"\x00"+runtime]
 	s.cacheMu.RUnlock()
+	read := workerread.FromContext(ctx)
+	request.WantResultReceipt = request.Action == "read" && read != nil
 	r, err := s.call(ctx, p, request)
+	if err == nil && request.WantResultReceipt && r.ResultReceipt != "" {
+		read.Snapshot = peerResultRead{machine: machine, runtime: runtime, connection: p.Peer, token: r.ResultReceipt}
+	}
 	r.Task.Machine, r.Task.MachineName = machine, machineView(p).Name
 	s.pollWork(ctx, workPoll{id: machine, runtime: runtime, profile: p, revision: revision})
 	return r.Task, err
@@ -280,11 +286,44 @@ func (s *Service) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	if !ok || runtime == "" {
 		return nil, errors.New("original remote task environment unavailable")
 	}
-	response, err := s.call(ctx, profile, workerpeer.Request{Action: "messages", Runtime: runtime, ID: id})
+	in := workerpeer.Request{Action: "messages", Runtime: runtime, ID: id}
+	read := workerread.FromContext(ctx)
+	if read != nil {
+		receipt, ok := read.Snapshot.(peerResultRead)
+		if ok && receipt.machine == machine && receipt.runtime == runtime && receipt.connection == profile.Peer {
+			in.ResultReceipt = receipt.token
+		}
+	}
+	response, err := s.call(ctx, profile, in)
 	if err != nil {
 		return nil, err
 	}
+	if in.ResultReceipt != "" && response.ResultReceipt != "" {
+		receipt := peerResultRead{machine: machine, runtime: runtime, connection: profile.Peer, token: response.ResultReceipt}
+		read.Confirm = func(delivered workerread.Proof) { go s.confirmPeerResultRead(id, receipt, delivered) }
+	}
 	return response.Messages, nil
+}
+
+type peerResultRead struct {
+	machine, runtime string
+	connection       workerpeer.Connection
+	token            string
+}
+
+func (s *Service) confirmPeerResultRead(id string, receipt peerResultRead, delivered workerread.Proof) {
+	s.mu.Lock()
+	original := s.state.Routes[id] == receipt.machine && s.state.Runtimes[id] == receipt.runtime &&
+		s.state.Profiles[receipt.machine].Peer == receipt.connection
+	s.mu.Unlock()
+	if !original {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = s.peerCall(ctx, receipt.connection, workerpeer.Request{
+		Action: workerpeer.ResultReceived, ID: id, Runtime: receipt.runtime, ResultReceipt: receipt.token, DeliveredResults: delivered,
+	})
 }
 func (s *Service) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
 	if s.route(in.ID) == "" {

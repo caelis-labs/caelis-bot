@@ -105,6 +105,8 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		case strings.Contains(body, "FIXTURE_WORKER_FOLLOWUP"):
 			role = "worker-followup"
 			workerFollowup = strings.Contains(body, "FIXTURE_FIRST_RESULT")
+		case strings.Contains(body, "FIXTURE_PEER_WORKER_INPUT"):
+			role = "peer-worker"
 		case strings.Contains(body, "FIXTURE_WORKER_INPUT"):
 			role = "worker"
 			workerInput = strings.Contains(body, "selected.txt")
@@ -120,7 +122,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		}
 		mu.Unlock()
 		id := fmt.Sprintf("%s-%d", role, n)
-		reply := map[string]string{"worker": "FIXTURE_FIRST_RESULT", "worker-followup": "FIXTURE_SECOND_RESULT"}[role]
+		reply := map[string]string{"worker": "FIXTURE_FIRST_RESULT", "worker-followup": "FIXTURE_SECOND_RESULT", "peer-worker": "FIXTURE_PEER_RESULT"}[role]
 		if role == "guardian" {
 			reply = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"Only a synthetic file and a local fixture Worker are involved."}`
 		}
@@ -260,7 +262,25 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	}
 	s.mu.Lock()
 	originalThread := s.binding.Tasks[first.ID].Thread
+	originalRun := s.binding.Tasks[first.ID].Run
+	socket := strings.TrimPrefix(s.client.retainedSocket(), "unix://")
 	s.mu.Unlock()
+	var observer *Client
+	var beforeRead nativeThreadReadState
+	if os.Getenv("CAELIS_BOT_TEST_CODEX_READ_STATE") == "1" {
+		if socket == "" {
+			t.Fatal("isolated Worker server has no observer endpoint")
+		}
+		observer, err = Start(ctx, Options{Socket: socket, RequiredSocket: true, Experimental: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer observer.Close()
+		beforeRead = readFixtureWorkerReadState(t, ctx, observer, originalThread)
+		if beforeRead.Revision == "" || beforeRead.FirstUnread == nil || beforeRead.FirstUnread.Type != "turn" || beforeRead.FirstUnread.TurnID != originalRun {
+			t.Fatal("isolated Worker did not expose its own completed result as firstUnread")
+		}
+	}
 	mu.Lock()
 	taskID = first.ID
 	mu.Unlock()
@@ -271,6 +291,19 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	awaitState(t, s, func(v api.Snapshot) bool {
 		return s.ConversationState().TurnKey != before && v.CanSend && v.Phase == "completed"
 	})
+	if observer != nil {
+		waitForFixtureWorkerRead(t, ctx, observer, originalThread)
+		afterRead := readFixtureWorkerReadState(t, ctx, observer, originalThread)
+		if afterRead.FirstUnread != nil || afterRead.Revision == "" || afterRead.Revision == beforeRead.Revision {
+			t.Fatal("Bot result retrieval did not advance the original Worker to read")
+		}
+		messages, err := manager.ReadTaskConversation(ctx, first.ID)
+		if err != nil || len(messages.Messages) != 2 || messages.Messages[1].Text != "FIXTURE_FIRST_RESULT" {
+			t.Fatal("original result is not readable after the update", err)
+		}
+		t.Log("isolated Codex Worker firstUnread changed from its original completed turn to null after the real stdio bot_tasks read. The revision changed and the original history remained readable.")
+		checkNativePeerResultRead(t, ctx, root, binary)
+	}
 	submit("mcp-followup", "FIXTURE_USER_FOLLOWUP")
 	second := waitWorker()
 	s.mu.Lock()
@@ -351,4 +384,41 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	t.Log("resident stdio MCP delegated twice through Guardian, read the completion via its direct tool, and continued the same Worker; restart retained both results")
 	t.Log("native MCP registered reminders from Worker material, triggered one and suppressed the revoked one past its due time")
 	t.Log("native idle thread loaded shared memory and queried SQLite-projected history with rg; original Worker history survived")
+}
+
+func readFixtureWorkerReadState(t *testing.T, ctx context.Context, client *Client, threadID string) nativeThreadReadState {
+	t.Helper()
+	var response struct {
+		Thread    nativeThread           `json:"thread"`
+		ReadState *nativeThreadReadState `json:"readState"`
+	}
+	if err := callDecode(ctx, client, "thread/read", map[string]any{"threadId": threadID, "includeTurns": false}, &response); err != nil ||
+		response.Thread.ID != threadID || response.ReadState == nil {
+		t.Fatal("isolated native thread read state unavailable", err)
+	}
+	return *response.ReadState
+}
+
+func waitForFixtureWorkerRead(t *testing.T, ctx context.Context, client *Client, threadID string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		select {
+		case event, ok := <-client.Notifications():
+			if !ok {
+				t.Fatal("isolated read state observer disconnected", client.Err())
+			}
+			var changed struct {
+				ThreadID  string                `json:"threadId"`
+				ReadState nativeThreadReadState `json:"readState"`
+			}
+			if event.Method == "thread/readState/changed" && json.Unmarshal(event.Params, &changed) == nil &&
+				changed.ThreadID == threadID && changed.ReadState.Revision != "" && changed.ReadState.FirstUnread == nil {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("isolated observer did not see the Worker become read", ctx.Err())
+		}
+	}
 }

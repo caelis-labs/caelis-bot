@@ -74,12 +74,13 @@ func (s *Service) observeMachineProfiles(ctx context.Context) {
 }
 
 type peerWorkResponse struct {
-	Task         api.Task
-	Messages     []api.TaskConversationMessage
-	States       []api.WorkState
-	Runtime      string
-	Capabilities api.WorkCapabilities
-	Peer         string
+	Task          api.Task
+	Messages      []api.TaskConversationMessage
+	States        []api.WorkState
+	Runtime       string
+	Capabilities  api.WorkCapabilities
+	Peer          string
+	ResultReceipt string
 }
 
 func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (peerWorkResponse, error) {
@@ -99,7 +100,7 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	if err != nil {
 		return peerWorkResponse{}, err
 	}
-	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer}
+	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt}
 	if in.Action == "info" && !workerpeer.Compatible(out.Capabilities) {
 		return result, errors.New("bot_worker_contract_incompatible")
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/testsupport/sshd"
 	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 // Real OpenSSH + production connection service/peer handler. Only the native
@@ -35,7 +36,7 @@ func TestNativeSSHReconnectRevalidatesOriginalAuthorityAndRuntime(t *testing.T) 
 	peer := newDualPeerTarget(t)
 	var destination atomic.Pointer[workerpeer.Server]
 	destination.Store(peer.peer)
-	var pairWrites, recoverWrites atomic.Int32
+	var pairWrites, recoverWrites, resultWrites atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			b, _ := io.ReadAll(r.Body)
@@ -52,6 +53,9 @@ func TestNativeSSHReconnectRevalidatesOriginalAuthorityAndRuntime(t *testing.T) 
 				_ = json.Unmarshal(b, &in)
 				if in.Action == "recover" {
 					recoverWrites.Add(1)
+				}
+				if in.Action == workerpeer.ResultReceived {
+					resultWrites.Add(1)
 				}
 			}
 		}
@@ -112,6 +116,10 @@ func TestNativeSSHReconnectRevalidatesOriginalAuthorityAndRuntime(t *testing.T) 
 	if err != nil {
 		t.Fatal("create original fixture task", err)
 	}
+	confirm := workerpeer.Request{Action: workerpeer.ResultReceived, ID: task.ID, Runtime: "codex", ResultReceipt: "expired-fixture-receipt", DeliveredResults: workerread.Proof{"result": "fixture"}}
+	if _, err := s.peerCall(t.Context(), before.Peer, confirm); err != nil || resultWrites.Load() != 1 {
+		t.Fatal("optional confirmation did not reach the original peer over its ready SSH tunnel", err)
+	}
 	owner := peer.ownerFor(s, "codex")
 	owner.connectFailure.Store(true)
 	p, _ := os.FindProcess(int(pid.Load()))
@@ -119,6 +127,9 @@ func TestNativeSSHReconnectRevalidatesOriginalAuthorityAndRuntime(t *testing.T) 
 		t.Fatal("kill only the fixture channel")
 	}
 	waitPeerTest(t, func() bool { return s.SSHConnectionStatus(target).State == "failed" })
+	if _, err := s.peerCall(t.Context(), before.Peer, confirm); err == nil || pid.Load() != int64(p.Pid) || resultWrites.Load() != 1 {
+		t.Fatal("optional confirmation tried to restore the failed SSH tunnel", err)
+	}
 	// The real background health loop (normal 30s cadence) must rebuild the
 	// original transport, then report Runtime unavailability rather than ready.
 	s.mu.Lock()

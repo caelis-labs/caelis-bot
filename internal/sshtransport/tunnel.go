@@ -47,6 +47,21 @@ func (t *Transport) Status(v api.SSHTarget) api.SSHConnectionStatus {
 	defer t.mu.Unlock()
 	return t.status(t.tunnels[key])
 }
+
+// ReadyAddress checks the existing tunnel without opening or recovering one.
+func (t *Transport) ReadyAddress(v api.SSHTarget) (string, bool) {
+	key, err := targetKey(v)
+	if err != nil {
+		return "", false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.tunnels[key]
+	if t.closed || c == nil || c.stopped || c.state != "ready" {
+		return "", false
+	}
+	return c.address, true
+}
 func (t *Transport) status(c *tunnel) api.SSHConnectionStatus {
 	if c == nil {
 		return api.SSHConnectionStatus{State: "idle"}

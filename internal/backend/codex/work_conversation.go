@@ -2,13 +2,32 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
+
+type nativeThreadReadState struct {
+	Revision    string `json:"revision"`
+	FirstUnread *struct {
+		Type   string `json:"type"`
+		TurnID string `json:"turnId"`
+	} `json:"firstUnread"`
+}
+
+type workerReadObservation struct {
+	task        *taskRecord
+	client      *Client
+	epoch       uint64
+	thread      string
+	firstUnread string
+	markRead    func()
+}
 
 // ReadWorkConversation pages the original native thread in FIFO order. The
 // resident chat projection and completion notification are not consumed.
@@ -47,6 +66,16 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
 	cursor := ""
+	read := workerread.FromContext(ctx)
+	var observation workerReadObservation
+	if read != nil && !archived {
+		observation, _ = read.Snapshot.(workerReadObservation)
+		if observation.task != t || observation.client != c || observation.epoch != epoch || observation.thread != thread {
+			observation = workerReadObservation{}
+		}
+	}
+	var covered []api.TaskConversationMessage
+	inUnreadRange := false
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
 		params := map[string]any{"threadId": thread, "limit": 20, "sortDirection": "asc", "itemsView": "full"}
 		if cursor != "" {
@@ -71,6 +100,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				return nil, ErrProtocol
 			}
 			turns[turn.ID] = true
+			firstUnread := turn.ID == observation.firstUnread
+			inUnreadRange = inUnreadRange || firstUnread
+			var result api.TaskConversationMessage
 			for index, item := range turn.Items {
 				role := ""
 				switch item.Type {
@@ -110,12 +142,35 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 				seen[key] = true
 				artifacts, _ := workArtifacts(t.View.Workspace, text)
-				messages = append(messages, api.TaskConversationMessage{Artifacts: artifacts, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text})
+				message := api.TaskConversationMessage{Artifacts: artifacts, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text}
+				messages = append(messages, message)
+				if inUnreadRange && role == "assistant" && (item.Phase == "" || item.Phase == "final_answer") && item.Delivery != "async" {
+					result = message
+				}
+			}
+			if inUnreadRange && (turn.Status != "inProgress" || firstUnread) {
+				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" || len(covered) == workerread.MessageLimit {
+					// An unread terminal turn whose result we cannot identify
+					// makes it unsafe to clear the whole unread range.
+					observation = workerReadObservation{}
+					inUnreadRange = false
+					covered = nil
+				} else {
+					covered = append(covered, result)
+				}
 			}
 		}
 		if page.NextCursor == "" {
 			if archived && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun]) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
+			}
+			if observation.markRead != nil && len(covered) > 0 {
+				required := workerread.Delivered(covered)
+				read.Confirm = func(delivered workerread.Proof) {
+					if required.CoveredBy(delivered) {
+						observation.markRead()
+					}
+				}
 			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil
@@ -129,6 +184,38 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		cursor = page.NextCursor
 	}
 	return nil, errors.New("native Worker transcript exceeds the bounded page traversal")
+}
+
+// Called with s.mu held after the original state read. Capture the revision
+// before loading the transcript so a later native result or mark conflicts
+// even if it arrives before the last history page is returned.
+func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *taskRecord, client *Client, epoch uint64, raw json.RawMessage) {
+	read := workerread.FromContext(ctx)
+	if read == nil || len(raw) == 0 {
+		return
+	}
+	var state nativeThreadReadState
+	if json.Unmarshal(raw, &state) != nil || state.Revision == "" || state.FirstUnread == nil || state.FirstUnread.Type != "turn" || state.FirstUnread.TurnID == "" {
+		return // Includes explicit user marks at threadStart.
+	}
+	thread := task.Thread
+	markRead := func() {
+		go func() {
+			ctx, cancel := s.operation(context.Background(), time.Second)
+			defer cancel()
+			s.mu.Lock()
+			same := s.client == client && s.epoch == epoch && !s.closed && s.state.Connection == "ready" &&
+				s.binding.Tasks[id] == task && task.Thread == thread && !s.binding.LostOwnerTasks[id]
+			s.mu.Unlock()
+			if same {
+				_, _ = client.rpc.call(ctx, "thread/readState/update", map[string]any{
+					"threadId": thread, "expectedRevision": state.Revision, "operation": map[string]string{"type": "read"},
+				})
+			}
+		}()
+	}
+	read.Snapshot = workerReadObservation{task: task, client: client, epoch: epoch, thread: thread,
+		firstUnread: state.FirstUnread.TurnID, markRead: markRead}
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)
