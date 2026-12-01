@@ -39,12 +39,13 @@ type modelStep struct {
 	Entered   chan<- struct{}
 }
 type acceptanceModel struct {
-	mu       sync.Mutex
-	plans    map[string][]modelStep
-	counts   map[string]int
-	requests map[string][]map[string]any
-	sequence int
-	failure  string
+	mu        sync.Mutex
+	plans     map[string][]modelStep
+	nextReply string
+	counts    map[string]int
+	requests  map[string][]map[string]any
+	sequence  int
+	failure   string
 }
 
 var casePattern = regexp.MustCompile(`CASE_[A-Z_]+`)
@@ -68,26 +69,25 @@ func (m *acceptanceModel) serveCase(w http.ResponseWriter, r *http.Request, key 
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
-	if isCompactionFixtureRequest(raw) {
-		summary := compactionHTTPModel{}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		summary.serve(w, r)
-		return
-	}
 	cases := casePattern.FindAllString(string(raw), -1)
 	if key == "" && len(cases) > 0 {
 		key = cases[len(cases)-1]
 	}
 	m.mu.Lock()
-	index := m.counts[key]
-	m.counts[key]++
-	m.requests[key] = append(m.requests[key], body)
+	var step modelStep
+	if m.nextReply != "" {
+		step.Reply = m.nextReply
+		m.nextReply = ""
+	} else {
+		index := m.counts[key]
+		m.counts[key]++
+		m.requests[key] = append(m.requests[key], body)
+		if index < len(m.plans[key]) {
+			step = m.plans[key][index]
+		}
+	}
 	m.sequence++
 	seq := m.sequence
-	var step modelStep
-	if index < len(m.plans[key]) {
-		step = m.plans[key][index]
-	}
 	m.mu.Unlock()
 	if step.Entered != nil {
 		select {
@@ -149,6 +149,11 @@ func (m *acceptanceModel) set(key string, steps ...modelStep) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.plans[key] = steps
+}
+func (m *acceptanceModel) replyNext(text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextReply = text
 }
 func (m *acceptanceModel) seen(key string) []map[string]any {
 	m.mu.Lock()
@@ -510,13 +515,18 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		op := "fixture-compact-skills"
 		var compact wire.CommandResult
-		if err := host.json(ctx, "POST", "/sessions/"+idPath(sid)+"/compact", wire.CompactSessionRequest{OperationId: &op, ExpectedRevision: &head.Revision, ExpectedControllerEpoch: head.Controller.EpochId}, &compact, op, string(head.Revision)); err != nil || !succeeded(compact.Outcome) {
+		model.replyNext(syntheticHandoff)
+		if err := host.json(ctx, "POST", "/sessions/"+idPath(sid)+"/compact", wire.CompactSessionRequest{OperationId: &op, ExpectedRevision: &head.Revision, ExpectedControllerEpoch: head.Controller.EpochId}, &compact, op, string(head.Revision)); err != nil || compact.Outcome != "committed" {
 			t.Fatal("Skill summary adoption", compact.Outcome, compact.ErrorCode, value(compact.Detail), err)
 		}
 		submitAcceptance(t, ctx, s, "CASE_SKILLS_AFTER_COMPACT")
 		after := model.seen("CASE_SKILLS_AFTER_COMPACT")
-		if len(after) != 1 || !strings.Contains(fmt.Sprint(after[0]["instructions"]), privateSkillDescription) && !strings.Contains(fmt.Sprint(after[0]["messages"]), privateSkillDescription) {
-			t.Fatal("adopted summary did not refresh Skill descriptions")
+		if len(after) != 1 {
+			t.Fatalf("expected one resumed model request, got %d", len(after))
+		}
+		request, err := json.Marshal(after[0])
+		if err != nil || !strings.Contains(string(request), privateSkillDescription) || !strings.Contains(string(request), syntheticPendingCheck) {
+			t.Fatal("resumed request omitted the adopted handoff or refreshed Skill metadata", err)
 		}
 		var status wire.SessionMCPStatus
 		if err = s.client.json(ctx, "GET", "/sessions/"+idPath(sid)+"/mcp-status", nil, &status, "", ""); err != nil {

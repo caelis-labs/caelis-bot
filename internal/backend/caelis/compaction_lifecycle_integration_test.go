@@ -11,7 +11,6 @@ import (
 func TestCoreIdleForegroundAndRestart(t *testing.T) {
 	for _, phase := range []string{"timer", "generation", "close_restart"} {
 		t.Run(phase, func(t *testing.T) {
-			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
 			release := make(chan struct{})
@@ -30,6 +29,7 @@ func TestCoreIdleForegroundAndRestart(t *testing.T) {
 					t.Fatal(ctx.Err())
 				}
 				submitCompactionText(t, ctx, s, "foreground", "Foreground takes priority; retain the original goal.")
+				model.expectSummary()
 				select {
 				case <-model.summaryStarted:
 					t.Fatal("old idle timer survived foreground")
@@ -38,6 +38,7 @@ func TestCoreIdleForegroundAndRestart(t *testing.T) {
 					t.Fatal(ctx.Err())
 				}
 			} else {
+				model.expectSummary()
 				select {
 				case <-model.summaryStarted:
 				case <-ctx.Done():
