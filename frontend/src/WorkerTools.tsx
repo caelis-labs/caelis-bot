@@ -1,29 +1,67 @@
-import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
+import {CircleNotchIcon} from '@phosphor-icons/react/dist/csr/CircleNotch';
+import {FileTextIcon} from '@phosphor-icons/react/dist/csr/FileText';
+import {FolderOpenIcon} from '@phosphor-icons/react/dist/csr/FolderOpen';
+import {ListChecksIcon} from '@phosphor-icons/react/dist/csr/ListChecks';
+import {MagnifyingGlassIcon} from '@phosphor-icons/react/dist/csr/MagnifyingGlass';
+import {PencilSimpleIcon} from '@phosphor-icons/react/dist/csr/PencilSimple';
+import {TerminalWindowIcon} from '@phosphor-icons/react/dist/csr/TerminalWindow';
+import {WrenchIcon} from '@phosphor-icons/react/dist/csr/Wrench';
 import {useI18n} from './i18n';
 import {ArtifactLink} from './ArtifactLink';
-import type {WorkerMessage} from './worker-messages';
+import {workerItemActive,type WorkerMessage} from './worker-messages';
 
-function Disclosure({label,children,className}:{label:ReactNode;children:ReactNode;className:string}){
- const [open,setOpen]=useState(false);
- return <details className={className} onToggle={event=>setOpen(event.currentTarget.open)}>
-  <summary><CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{label}</summary>
-  {open&&children}
- </details>;
+export function WorkerDisclosure({label,children,className,defaultOpen=false,onInteract,name,title,lazy=false}:{
+ label:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;onInteract:()=>void;
+ name?:string;title?:string;lazy?:boolean;
+}){
+ const id=useId();
+ const [manual,setManual]=useState<boolean>();
+ const open=manual??defaultOpen;
+ return <div className={className} data-open={open||undefined}>
+  <button type="button" className="worker-disclosure" aria-label={name} title={title} aria-expanded={open} aria-controls={id}
+   onClick={()=>{onInteract();setManual(!open)}}>
+   {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>
+  </button>
+  <div id={id} hidden={!open}>{(!lazy||manual!==undefined)&&children}</div>
+ </div>;
 }
 
-const kindLabel=(kind?:string)=>({
- read:'chat.workbenchRead',edit:'chat.workbenchEdit',delete:'chat.workbenchEdit',move:'chat.workbenchEdit',
- execute:'chat.workbenchExecute',terminal:'chat.workbenchTerminal',search:'chat.workbenchSearch',plan:'chat.workbenchPlan',
-}[kind??''] as 'chat.workbenchRead'|'chat.workbenchEdit'|'chat.workbenchExecute'|'chat.workbenchSearch'|'chat.workbenchPlan'|'chat.workbenchTerminal'|undefined)??'chat.workbenchTool';
+const kinds={
+ read:{label:'chat.workbenchRead',Icon:FileTextIcon},
+ edit:{label:'chat.workbenchEdit',Icon:PencilSimpleIcon},
+ execute:{label:'chat.workbenchExecute',Icon:TerminalWindowIcon},
+ terminal:{label:'chat.workbenchTerminal',Icon:TerminalWindowIcon},
+ search:{label:'chat.workbenchSearch',Icon:MagnifyingGlassIcon},
+ list:{label:'chat.workbenchList',Icon:FolderOpenIcon},
+ plan:{label:'chat.workbenchPlan',Icon:ListChecksIcon},
+ other:{label:'chat.workbenchTool',Icon:WrenchIcon},
+} as const;
+
+function toolPresentation(row:WorkerMessage){
+ const item=row.tool!,data=item.workerTool;
+ const native=data?.kind==='execute'?item.activity?.kind||data.kind:data?.kind||item.activity?.kind;
+ const kind=native==='move'||native==='delete'?'edit':native??'other';
+ const presentation=kinds[kind as keyof typeof kinds]??kinds.other;
+ const path=kind==='edit'&&data?.diffs?.length===1?data.diffs[0].path:undefined;
+ const name=path?.split(/[/\\]/).at(-1);
+ const title=(kind==='read'||kind==='edit'||kind==='list'||kind==='search'?item.activity?.target||name:undefined)
+  ||data?.title||item.activity?.target;
+ return {...presentation,kind,title,detail:path||data?.title||title};
+}
+
+export function WorkerSpinner(){
+ const {t}=useI18n();
+ return <span className="worker-spinner" role="img" aria-label={t('chat.statusInProgress')}>
+  <CircleNotchIcon size={14} weight="bold" aria-hidden="true"/>
+ </span>;
+}
 
 function ToolStatus({status}:{status?:string}){
  const {t}=useI18n();
+ if(workerItemActive(status))return <WorkerSpinner/>;
  switch(status){
-  case 'in_progress':case 'inProgress':case 'running':case 'working':
-   return <span className="worker-tool-state" data-state="working">{t('chat.statusInProgress')}</span>;
-  case 'completed':return <span className="worker-tool-state" data-state="complete">{t('chat.statusCompleted')}</span>;
-  case 'pending':return <span className="worker-tool-state">{t('native.taskIdle')}</span>;
   case 'failed':return <span className="worker-tool-state" data-state="failed">{t('chat.statusFailed')}</span>;
   case 'cancelled':case 'canceled':case 'interrupted':
    return <span className="worker-tool-state">{t('chat.statusInterrupted')}</span>;
@@ -50,20 +88,28 @@ function ToolOutput({output,label}:{output:string;label:string}){
  </div>;
 }
 
-export function WorkerTools({rows,report}:{rows:WorkerMessage[];report:(value:string)=>void}){
+export function WorkerTools({rows,report,onInteract}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void}){
  const {t}=useI18n();
- const running=rows.some(row=>['working','running','inProgress','in_progress'].includes(row.status??''));
+ const running=rows.some(row=>workerItemActive(row.status));
  const failed=rows.some(row=>row.status==='failed');
- return <Disclosure className="worker-tool-group" label={<><span>{t(rows.some(row=>row.tool?.workerTool?.kind==='terminal')?'chat.workbenchActivityCount':'chat.workbenchToolCount',{count:rows.length})}</span>{failed&&<ToolStatus status="failed"/>}{running&&<ToolStatus status="running"/>}</>}>
+ const labels=[...new Set(rows.map(row=>t(toolPresentation(row).label)))];
+ const heading=labels.length>2?t('chat.workbenchActivityCount',{count:rows.length}):labels.join(' · ');
+ const GroupIcon=labels.length===1?toolPresentation(rows[0]).Icon:FolderOpenIcon;
+ return <WorkerDisclosure className="worker-tool-group" defaultOpen={running} onInteract={onInteract}
+  label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-disclosure-label">{heading}</span>
+  {failed&&<ToolStatus status="failed"/>}{running&&<WorkerSpinner/>}</>}>
   <div className="worker-tool-rows">{rows.map(row=>{
-   const item=row.tool!,data=item.workerTool;
-   const kind=data?.kind||item.activity?.kind;
-   const title=data?.title||item.activity?.target;
+   const item=row.tool!,data=item.workerTool,{kind,title,detail,label,Icon}=toolPresentation(row);
    const output=data?.output||item.details||item.text;
-   const description=<><span className="worker-tool-kind">{t(kindLabel(kind))}</span>{title&&<span className="worker-tool-title" title={title}>{title}</span>}<ToolStatus status={row.status}/></>;
-   if(!output&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&data?.exitCode==null)
-    return <div className="worker-tool-summary" key={row.id}>{description}</div>;
-   return <Disclosure key={row.id} label={description} className="worker-tool-details">
+   const name=title?`${t(label)} · ${title}`:t(label);
+   const description=<><Icon size={15} aria-hidden="true"/>
+    <span className="worker-tool-title" data-code={kind==='execute'||kind==='terminal'||undefined}>{title||t(label)}</span>
+    {title&&<span className="worker-sr-only">{t(label)}</span>}<ToolStatus status={row.status}/></>;
+   const tooltip=detail&&detail!==title?`${t(label)} · ${detail}`:name;
+   if(!output&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&!data?.exitCode)
+    return <div className="worker-tool-summary" title={tooltip} key={row.id}>{description}</div>;
+   return <WorkerDisclosure key={row.id} title={tooltip} label={description}
+    className="worker-tool-details" lazy onInteract={onInteract}>
     <div className="worker-tool-payload">
      {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status}/></div>)}
      {data?.diffs?.map((diff,index)=><figure className="worker-diff" key={index}>
@@ -75,10 +121,10 @@ export function WorkerTools({rows,report}:{rows:WorkerMessage[];report:(value:st
        </pre>}
      </figure>)}
      {output&&<ToolOutput output={output} label={t(kind==='execute'||kind==='terminal'?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
-     {data?.exitCode!=null&&<p className="worker-exit-code">{t('chat.workbenchExitCode',{code:data.exitCode})}</p>}
+     {!!data?.exitCode&&<p className="worker-exit-code">{t('chat.workbenchExitCode',{code:data.exitCode})}</p>}
      {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
     </div>
-   </Disclosure>;
+   </WorkerDisclosure>;
   })}</div>
- </Disclosure>;
+ </WorkerDisclosure>;
 }

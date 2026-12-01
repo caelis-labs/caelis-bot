@@ -106,6 +106,8 @@ type Item struct {
 	// HistoryID joins Worker live output to its original native transcript.
 	// It is a presentation key, not a request/decision or execution target.
 	HistoryID string `json:"historyId,omitempty"`
+	// WorkerPhase is a provider-proven presentation phase for assistant text.
+	WorkerPhase string `json:"workerPhase,omitempty"`
 	// RequestID correlates a local submission with an authoritative native input.
 	RequestID string `json:"requestId"`
 	// SeenAt is local presentation order in Unix microseconds, not Runtime authority.

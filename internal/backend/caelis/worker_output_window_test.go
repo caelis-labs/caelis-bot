@@ -224,3 +224,36 @@ func itemIDs(items []api.Item) []string {
 	}
 	return out
 }
+
+func TestWorkerTranscriptFinalAndLateStructuredToolAcrossReopen(t *testing.T) {
+	s := workerOutputUnavailableHistoryFixture(t)
+	first := workerOutputMessage("narrating-first", "first", "I will read the report.", false)
+	middle := workerOutputMessage("narrating-second", "second", "I will run the checks.", false)
+	patch := workerOutputTool("editing", "edit")
+	final := workerOutputMessage("reply", "message", "Checks passed.", true)
+	complete := wire.Envelope{Kind: "caelis/lifecycle", SessionId: pointer("work"), TurnId: pointer("turn"), EventId: pointer("completed"), Lifecycle: &wire.LifecycleEvent{State: "completed"}}
+	late := workerOutputTool("late-read", "read")
+	late.Update = pointer(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"original read output"}}]}`))
+	feedWorkerOutput(s, []wire.Envelope{first, workerOutputTool("reading", "read"), workerOutputTool("searching", "parallel"), middle, patch, final, complete, late})
+	assert := func(s *Session) {
+		t.Helper()
+		got, err := s.ObserveWork(t.Context(), "task")
+		if err != nil || len(got.Items) != 6 {
+			t.Fatal("unexpected ordered Worker projection", got.Items, err)
+		}
+		if got.Items[1].ID != "turn/activity/read" || got.Items[1].WorkerTool.Output != "original read output" ||
+			got.Items[3].Text != "I will run the checks." || got.Items[5].WorkerPhase != "final_answer" {
+			t.Fatal("late result updated another position or final reply evidence was lost", got.Items)
+		}
+	}
+	assert(s)
+	s.mu.Lock()
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(Options{Directory: filepath.Dir(s.path)})
+	reopened.client, reopened.connected = s.client, true
+	assert(reopened)
+}

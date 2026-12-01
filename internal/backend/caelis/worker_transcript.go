@@ -22,6 +22,7 @@ type workerTranscript struct {
 	Active   map[string]string             `json:"active,omitempty"`
 	Complete map[string]bool               `json:"complete,omitempty"`
 	Turns    map[string]string             `json:"turns,omitempty"`
+	Final    map[string]bool               `json:"final,omitempty"`
 	// These retain only the bounded display window. Legacy rows have no
 	// invented native history identity; Order is first presentation, not a
 	// native sequence or execution receipt. Covered records exact resident
@@ -72,6 +73,9 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 					p.Complete[item.ID] = true
 				}
 			}
+			if e.Lifecycle.State == "completed" && turn != "" {
+				p.markFinal(turn)
+			}
 		}
 	}
 	if e.Update == nil {
@@ -79,6 +83,8 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 	}
 	var update struct {
 		Kind      string          `json:"sessionUpdate"`
+		ToolID    string          `json:"toolCallId"`
+		Replace   bool            `json:"replacement"`
 		MessageID string          `json:"messageId"`
 		Content   json.RawMessage `json:"content"`
 		Name      string          `json:"name"`
@@ -87,6 +93,13 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 	}
 	if err := json.Unmarshal(*e.Update, &update); err != nil {
 		return errors.New("native Worker message update is invalid")
+	}
+	if (update.Kind == "tool_call" || update.Kind == "tool_call_update") && update.ToolID != "" && turn != "" && e.ParentTool == nil {
+		id := turn + "/activity/" + update.ToolID
+		if !slices.Contains(p.Order, id) {
+			p.finish(turn)
+			p.rememberOrder(id)
+		}
 	}
 	if update.Kind == "tool_call_update" && update.Name == "PublishArtifact" && update.Status == "completed" {
 		var raw struct {
@@ -111,7 +124,7 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		}
 		return nil
 	}
-	if update.Kind == "agent_thought_chunk" || update.Kind == "tool_call" {
+	if update.Kind == "agent_thought_chunk" {
 		p.finish(turn)
 		return nil
 	}
@@ -128,7 +141,7 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		return nil
 	}
 	var content struct{ Type, Text string }
-	if json.Unmarshal(update.Content, &content) != nil || content.Type != "text" || content.Text == "" || turn == "" {
+	if json.Unmarshal(update.Content, &content) != nil || content.Type != "text" || content.Text == "" && !update.Replace || turn == "" {
 		return nil
 	}
 	activeKey := turn + "\x00" + role
@@ -145,7 +158,11 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		}
 	}
 	if index, exists := p.index[id]; exists {
-		p.Items[index].Text += content.Text
+		if update.Replace {
+			p.Items[index].Text = content.Text
+		} else {
+			p.Items[index].Text += content.Text
+		}
 	} else {
 		p.index[id] = len(p.Items)
 		p.Items = append(p.Items, api.TaskConversationMessage{ID: id, Role: role, Text: content.Text})
@@ -169,6 +186,24 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		delete(p.Active, activeKey)
 	}
 	return nil
+}
+
+func (p *workerTranscript) markFinal(turn string) {
+	for i := len(p.Order) - 1; i >= 0; i-- {
+		id := p.Order[i]
+		if strings.HasPrefix(id, turn+"/activity/") {
+			return
+		}
+		native := strings.TrimPrefix(id, "worker-live:")
+		if p.Turns[native] != turn {
+			continue
+		}
+		message := p.Items[p.index[native]]
+		if message.Role == "assistant" && message.Text != "" {
+			p.Final[native] = true
+		}
+		return
+	}
 }
 
 func (p *workerTranscript) completed() []api.TaskConversationMessage {
@@ -198,6 +233,9 @@ func (p *workerTranscript) initialize() {
 	}
 	if p.Turns == nil {
 		p.Turns = map[string]string{}
+	}
+	if p.Final == nil {
+		p.Final = map[string]bool{}
 	}
 	if p.Covered == nil {
 		p.Covered = map[string]bool{}
@@ -330,6 +368,11 @@ func (p *workerTranscript) bound() {
 			delete(p.Turns, id)
 		}
 	}
+	for id := range p.Final {
+		if _, ok := p.index[id]; !ok {
+			delete(p.Final, id)
+		}
+	}
 	for key, id := range p.Active {
 		if _, ok := p.index[id]; !ok {
 			delete(p.Active, key)
@@ -345,7 +388,11 @@ func (p *workerTranscript) current() []api.Item {
 		if p.Complete[message.ID] {
 			status = "completed"
 		}
-		out = append(out, api.Item{ID: "worker-live:" + message.ID, HistoryID: message.ID, TurnKey: p.Turns[message.ID], Kind: message.Role, Text: message.Text, Status: status, Artifacts: clone(message.Artifacts)})
+		phase := ""
+		if p.Final[message.ID] {
+			phase = "final_answer"
+		}
+		out = append(out, api.Item{WorkerPhase: phase, ID: "worker-live:" + message.ID, HistoryID: message.ID, TurnKey: p.Turns[message.ID], Kind: message.Role, Text: message.Text, Status: status, Artifacts: clone(message.Artifacts)})
 	}
 	p.sortItems(out)
 	return out
@@ -396,6 +443,9 @@ func (p *workerTranscript) retainMissing(old *workerTranscript) {
 	}
 	prefix := []api.TaskConversationMessage{}
 	for _, item := range old.Items {
+		if old.Final[item.ID] {
+			p.Final[item.ID] = true
+		}
 		if index, exists := p.index[item.ID]; exists {
 			// A partial replay cannot undo an already observed native final.
 			if old.Complete[item.ID] && !p.Complete[item.ID] {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/wirejson"
 )
 
 var (
@@ -102,12 +103,15 @@ type connection interface {
 	SetWriteDeadline(time.Time) error
 }
 
+type workerCommandResultKey struct{}
+
 type transport struct {
 	diagnostics    *diagnosticlog.Logger
 	conn           connection
 	mu             sync.Mutex
 	next           uint64
 	pending        map[string]chan response
+	commandResults map[string]bool
 	terminal       error
 	done           chan struct{}
 	stopped        chan struct{}
@@ -398,8 +402,19 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 	id := strconv.FormatUint(t.next, 10)
 	ch := make(chan response, 1)
 	t.pending[id] = ch
+	if method == "thread/turns/list" && ctx.Value(workerCommandResultKey{}) != nil {
+		if t.commandResults == nil {
+			t.commandResults = map[string]bool{}
+		}
+		t.commandResults[id] = true
+	}
 	t.mu.Unlock()
-	defer func() { t.mu.Lock(); delete(t.pending, id); t.mu.Unlock() }()
+	defer func() {
+		t.mu.Lock()
+		delete(t.pending, id)
+		delete(t.commandResults, id)
+		t.mu.Unlock()
+	}()
 	sent, err := t.sendFrame(ctx, wireMessage{ID: json.RawMessage(id), Method: method, Params: b}, finishFrame)
 	if err != nil {
 		return nil, &RequestError{method, sent, err}
@@ -444,7 +459,20 @@ func (t *transport) read() {
 			_, _ = reader.Discard(1)
 		}
 		deadline := time.AfterFunc(15*time.Second, func() { t.failWith(ErrIO, "frame_timeout", 0) })
-		m, err := readProjectedWire(reader, framed)
+		t.mu.Lock()
+		workerRead := len(t.commandResults) > 0
+		t.mu.Unlock()
+		var m wireMessage
+		var err error
+		if workerRead {
+			m, err = readProjectedWire(reader, framed, func(header wirejson.Header) bool {
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				return header.Method == "" && t.commandResults[string(header.ID)]
+			})
+		} else {
+			m, err = readProjectedWire(reader, framed)
+		}
 		deadline.Stop()
 		if errors.Is(err, ErrFrameTooLarge) && (len(m.ID) > 0 || m.Method != "") {
 			// A fully drained oversized display/RPC payload is local to that

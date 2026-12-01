@@ -39,14 +39,15 @@ func applyToolActivity(v *view, e wire.Envelope) {
 		}
 	}
 	if index < 0 {
-		if call.SessionUpdate != "tool_call" && !final {
+		if call.SessionUpdate != "tool_call" && !final && v.WorkerOutput == nil {
 			return
 		}
 		v.Items = append(v.Items, api.Item{ID: id, TurnKey: value(e.TurnId), Kind: "activity", Status: "inProgress"})
 		index = len(v.Items) - 1
 	}
 	item := &v.Items[index]
-	if item.Status == "completed" || item.Status == "failed" {
+	settled := item.Status == "completed" || item.Status == "failed"
+	if settled && v.WorkerOutput == nil {
 		return
 	}
 	if call.Kind != nil || call.Name != nil || call.Locations != nil || item.Activity == nil {
@@ -89,7 +90,7 @@ func applyToolActivity(v *view, e wire.Envelope) {
 	if v.WorkerOutput != nil {
 		projectWorkerTool(item, call)
 	}
-	if final {
+	if final && !settled {
 		item.Status = "completed"
 	}
 	if value(call.Status) == "failed" {

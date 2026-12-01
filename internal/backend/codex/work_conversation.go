@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,11 +63,15 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		return nil, errors.New("original native Worker transcript is not readable; retain the task handle and retry after reconnect")
 	}
 	var messages []api.TaskConversationMessage
+	var timeline []api.Item
 	seen := map[string]bool{}
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
 	cursor := ""
 	read := workerread.FromContext(ctx)
+	if read == nil {
+		ctx = context.WithValue(ctx, workerCommandResultKey{}, true)
+	}
 	var observation workerReadObservation
 	if read != nil && !archived {
 		observation, _ = read.Snapshot.(workerReadObservation)
@@ -104,6 +109,13 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			inUnreadRange = inUnreadRange || firstUnread
 			var result api.TaskConversationMessage
 			for index, item := range turn.Items {
+				// The same full native history read reconstructs the recent
+				// process after a host restart, without another RPC per poll.
+				if read == nil && terminal(turn.Status) && item.ID != "" {
+					if row := projectWorkerItem(t, turn.ID, item, true); row.ID != "" {
+						timeline = append(timeline, row)
+					}
+				}
 				role := ""
 				switch item.Type {
 				case "userMessage":
@@ -160,7 +172,17 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 		}
+		if len(timeline) > workerTimelineLimit {
+			timeline = slices.Clone(timeline[len(timeline)-workerTimelineLimit:])
+		}
 		if page.NextCursor == "" {
+			if len(timeline) > 0 {
+				s.mu.Lock()
+				if s.client == c && s.epoch == epoch && !s.closed && s.binding.Tasks[id] == t && t.Thread == thread {
+					s.hydrateWorkerTimelineLocked(id, timeline)
+				}
+				s.mu.Unlock()
+			}
 			if archived && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun]) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
 			}

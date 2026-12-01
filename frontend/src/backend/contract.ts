@@ -116,6 +116,7 @@ export interface ExecutionSettings {
 }
 export interface Item {
   historyId?: string;
+  workerPhase?: string;
   requestId: string;
   seenAt?: number;
   turnKey: string;
@@ -694,6 +695,7 @@ export interface WorkerTaskObservation {
   task: Task;
   items: Array<Item>;
   revision: string;
+  activeTurnKey?: string;
   approvals?: Array<Approval>;
   questions?: Array<QuestionCard>;
   canContinue?: boolean;

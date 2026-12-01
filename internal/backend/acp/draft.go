@@ -222,6 +222,19 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 		c.configMu.Unlock()
 	}
 	t := s.active
+	var late draftContent
+	switch {
+	case u.ToolCallUpdate != nil:
+		late.id, late.tool = string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate
+		late.replace = u.ToolCallUpdate.ContentState() != v2.NullableFieldAbsent
+	case u.ToolCallContentChunk != nil:
+		late.id, late.chunk = string(u.ToolCallContentChunk.ToolCallId), &u.ToolCallContentChunk.Content
+	}
+	if original := lateWorkerToolTurn(s, t, late.id); original != nil {
+		c.projectDraftWorkerTool(s, original, late)
+		e.signal()
+		return s.save()
+	}
 	if t != nil && (t.terminal == "" || t.inserted == "") {
 		switch {
 		case u.UserMessage != nil:
@@ -311,19 +324,7 @@ func (c *connection) projectDraftContent(s *session, t *turn, content draftConte
 				}
 			}
 		}
-		switch {
-		case content.tool != nil:
-			call := content.tool
-			title := call.Title
-			if call.TitleState() == v2.NullableFieldNull {
-				empty := ""
-				title = &empty
-			}
-			kind, status := draftToolString(call.Kind, call.KindState(), "other"), draftToolString(call.Status, call.StatusState(), "pending")
-			c.engine.workerTool(s, t, content.id, title, kind, status, draftWorkerContent(call.Content), content.replace, false)
-		case content.chunk != nil:
-			c.engine.workerTool(s, t, content.id, nil, nil, nil, draftWorkerContent([]v2.ToolCallContent{*content.chunk}), false, true)
-		}
+		c.projectDraftWorkerTool(s, t, content)
 		content.replace = false
 	}
 	for _, block := range content.blocks {
@@ -335,6 +336,22 @@ func (c *connection) projectDraftContent(s *session, t *turn, content draftConte
 	}
 	if content.replace {
 		c.engine.replaceContent(s, itemID)
+	}
+}
+
+func (c *connection) projectDraftWorkerTool(s *session, t *turn, content draftContent) {
+	switch {
+	case content.tool != nil:
+		call := content.tool
+		title := call.Title
+		if call.TitleState() == v2.NullableFieldNull {
+			empty := ""
+			title = &empty
+		}
+		kind, status := draftToolString(call.Kind, call.KindState(), "other"), draftToolString(call.Status, call.StatusState(), "pending")
+		c.engine.workerTool(s, t, content.id, title, kind, status, draftWorkerContent(call.Content), content.replace, false)
+	case content.chunk != nil:
+		c.engine.workerTool(s, t, content.id, nil, nil, nil, draftWorkerContent([]v2.ToolCallContent{*content.chunk}), false, true)
 	}
 }
 

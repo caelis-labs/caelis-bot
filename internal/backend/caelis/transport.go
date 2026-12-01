@@ -238,7 +238,7 @@ func readFrame(scan *bufio.Scanner) (frame, error) {
 
 // Stream JSON data without retaining native tool images or output. Lifecycle,
 // cursor, approval and command evidence stay in the canonical envelope.
-func readThinFrame(r *bufio.Reader) (frame, error) {
+func readThinFrame(r *bufio.Reader, worker ...bool) (frame, error) {
 	var f frame
 	for {
 		peek, err := r.Peek(1)
@@ -263,7 +263,11 @@ func readThinFrame(r *bufio.Reader) (frame, error) {
 		}
 		field := strings.TrimSpace(string(line[:len(line)-1]))
 		if field == "data" {
-			data, _, err := wirejson.Read(r)
+			read := wirejson.Read
+			if len(worker) > 0 && worker[0] {
+				read = wirejson.ReadWorkerFeed
+			}
+			data, _, err := read(r)
 			if err != nil {
 				return f, err
 			}
@@ -296,7 +300,7 @@ func readThinFrame(r *bufio.Reader) (frame, error) {
 		}
 	}
 }
-func (c *client) stream(ctx context.Context, path, cursor string, apply func(frame) error) error {
+func (c *client) stream(ctx context.Context, path, cursor string, apply func(frame) error, worker ...bool) error {
 	// Reconnect prepares an atomic history snapshot before sending headers. Large
 	// existing conversations can exceed the ordinary JSON request's header wait.
 	// Give this observation its own bounded wait without changing the shared
@@ -314,7 +318,7 @@ func (c *client) stream(ctx context.Context, path, cursor string, apply func(fra
 	}
 	reader := bufio.NewReaderSize(res.Body, 65536)
 	for {
-		f, e := readThinFrame(reader)
+		f, e := readThinFrame(reader, worker...)
 		if e != nil {
 			return e
 		}

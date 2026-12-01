@@ -342,6 +342,15 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 
 		}
 	}
+	if s.Task.ID != "" && s.Phase == "completed" {
+		for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
+			item := &s.Items[i]
+			if item.Kind == "assistant" && (item.Text != "" || len(item.Artifacts) != 0) {
+				item.WorkerPhase = "final_answer"
+			}
+			break
+		}
+	}
 	for i := range s.Reports {
 		if s.Reports[i].TurnKey == t.id {
 			s.Reports[i].Phase = s.Phase

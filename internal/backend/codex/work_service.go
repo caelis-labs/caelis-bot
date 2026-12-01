@@ -367,15 +367,47 @@ var _ api.WorkFileReader = (*Session)(nil)
 
 var _ api.WorkStopper = (*Session)(nil)
 
+const workerTimelineLimit = 64
+
 // Bounded observation keeps only this Worker's latest native items. It is rebuilt
 // from native history after reconnect and never appears in the resident snapshot.
 func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeItem, complete bool) {
 	if t == nil || run == "" || item.ID == "" {
 		return
 	}
+	view := projectWorkerItem(t, run, item, complete)
+	if view.ID == "" {
+		return
+	}
 	if s.workItems == nil {
 		s.workItems = map[string][]api.Item{}
 	}
+	if complete {
+		paths := map[string]string{}
+		if item.Type == "agentMessage" {
+			view.Artifacts, paths = workArtifacts(t.View.Workspace, item.Text)
+		}
+		for _, path := range workerArtifactPaths(item) {
+			as, ps := workArtifacts(t.View.Workspace, "[native output]("+path+")")
+			view.Artifacts = append(view.Artifacts, as...)
+			for id, resolved := range ps {
+				paths[id] = resolved
+			}
+		}
+		if len(paths) > 0 {
+			if t.Artifacts == nil {
+				t.Artifacts = map[string]string{}
+			}
+			for id, path := range paths {
+				t.Artifacts[id] = path
+			}
+			_ = s.save()
+		}
+	}
+	s.upsertWorkItemLocked(t.View.ID, view, complete)
+}
+
+func projectWorkerItem(t *taskRecord, run string, item nativeItem, complete bool) api.Item {
 	view := api.Item{ID: opaque(t.Thread, run, item.ID), HistoryID: "msg-" + opaque(t.Thread, run, item.ID), TurnKey: opaque(t.Thread, run), Status: item.Status, Activity: itemActivity(item)}
 	if view.Status == "" {
 		view.Status = "inProgress"
@@ -386,15 +418,15 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 	switch item.Type {
 	case "agentMessage":
 		view.Kind = "assistant"
+		if item.Phase == "commentary" || item.Phase == "final_answer" {
+			view.WorkerPhase = item.Phase
+		}
 		view.Text = boundedText(item.Text, 16000)
 		if item.Delivery == "async" && len(item.Questions) > 0 {
 			view.AsyncCallID = item.ID
 			for _, q := range item.Questions {
 				view.AsyncQuestions = append(view.AsyncQuestions, api.AsyncQuestion{Title: q.Title, Options: slices.Clone(q.Options)})
 			}
-		}
-		if complete {
-			view.Artifacts, _ = workArtifacts(t.View.Workspace, item.Text)
 		}
 	case "userMessage":
 		view.Kind = "user"
@@ -408,12 +440,15 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 			}
 		}
 		view.Text = boundedText(strings.Join(parts, "\n"), 16000)
+	case "reasoning":
+		view.Kind = "reasoningSummary"
+		view.Text = api.BoundWorkerText(strings.Join(item.Summary, "\n\n"), 16<<10)
 	case "plan":
 		view.Kind = "activity"
 		view.Text = boundedText(item.Text, 16000)
 	default:
 		if view.Activity == nil {
-			return
+			return api.Item{}
 		}
 		view.Kind = "activity"
 		view.Text = boundedText(item.Output, 16000)
@@ -449,42 +484,28 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 		}
 		view.WorkerTool = tool
 	}
-	if complete {
-		paths := map[string]string{}
-		if item.Type == "agentMessage" {
-			_, paths = workArtifacts(t.View.Workspace, item.Text)
-		} else {
-			candidates := []string{}
-			switch item.Type {
-			case "imageGeneration":
-				candidates = append(candidates, item.SavedPath)
-			case "imageView":
-				candidates = append(candidates, item.Path)
-			}
-			if item.Type == "fileChange" {
-				for _, change := range item.Changes {
-					candidates = append(candidates, change.Path)
-				}
-			}
-			for _, path := range candidates {
-				as, ps := workArtifacts(t.View.Workspace, "[native output]("+path+")")
-				view.Artifacts = append(view.Artifacts, as...)
-				for id, p := range ps {
-					paths[id] = p
-				}
-			}
+	return view
+}
+
+func workerArtifactPaths(item nativeItem) []string {
+	switch item.Type {
+	case "imageGeneration":
+		return []string{item.SavedPath}
+	case "imageView":
+		return []string{item.Path}
+	case "fileChange":
+		paths := make([]string, 0, len(item.Changes))
+		for _, change := range item.Changes {
+			paths = append(paths, change.Path)
 		}
-		if len(paths) > 0 {
-			if t.Artifacts == nil {
-				t.Artifacts = map[string]string{}
-			}
-			for id, path := range paths {
-				t.Artifacts[id] = path
-			}
-			_ = s.save()
-		}
+		return paths
+	default:
+		return nil
 	}
-	items := s.workItems[t.View.ID]
+}
+
+func (s *Session) upsertWorkItemLocked(task string, view api.Item, complete bool) {
+	items := s.workItems[task]
 	for i, old := range items {
 		if old.ID == view.ID {
 			if old.Status == "completed" && !complete {
@@ -494,21 +515,68 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 				if view.WorkerTool.Title == "" {
 					view.WorkerTool.Title = old.WorkerTool.Title
 				}
-				if view.Text == "" {
+				if view.Text == "" || old.Status == "completed" && strings.HasPrefix(old.Text, view.Text) {
 					view.Text = old.Text
 				}
 			}
+			if view.Text == "" && !complete || view.Kind == "reasoningSummary" && view.Text == "" {
+				view.Text = old.Text
+			}
+			if view.WorkerPhase == "" {
+				view.WorkerPhase = old.WorkerPhase
+			}
 			items[i] = view
-			s.workItems[t.View.ID] = items
+			s.workItems[task] = items
 			return
 		}
 	}
 	items = append(items, view)
-	if len(items) > 64 {
-		items = slices.Clone(items[len(items)-64:])
+	if len(items) > workerTimelineLimit {
+		items = slices.Clone(items[len(items)-workerTimelineLimit:])
 	}
-	s.workItems[t.View.ID] = items
+	s.workItems[task] = items
 }
+
+// Canonical history places rows first observed before this connection. A live
+// row can carry a newer output, but its native ID only owns that row's contents.
+func (s *Session) hydrateWorkerTimelineLocked(task string, history []api.Item) {
+	if s.workItems == nil {
+		s.workItems = map[string][]api.Item{}
+	}
+	index := make(map[string]int, len(history))
+	for i, item := range history {
+		index[item.ID] = i
+	}
+	before := make(map[string][]api.Item)
+	var pending []api.Item
+	for _, live := range s.workItems[task] {
+		position, matched := index[live.ID]
+		if !matched {
+			pending = append(pending, live)
+			continue
+		}
+		if len(pending) > 0 {
+			before[live.ID] = pending
+			pending = nil
+		}
+		row := &history[position]
+		row.Artifacts = live.Artifacts
+		if row.WorkerPhase == "" {
+			row.WorkerPhase = live.WorkerPhase
+		}
+		if row.Text == "" || row.WorkerTool != nil && live.WorkerTool != nil && strings.HasPrefix(live.Text, row.Text) {
+			row.Text = live.Text
+		}
+	}
+	rows := make([]api.Item, 0, len(history)+len(s.workItems[task]))
+	for _, row := range history {
+		rows = append(rows, before[row.ID]...)
+		rows = append(rows, row)
+	}
+	rows = append(rows, pending...)
+	s.workItems[task] = slices.Clone(rows[max(0, len(rows)-workerTimelineLimit):])
+}
+
 func (s *Session) observeWorkDeltaLocked(t *taskRecord, run, id, kind, delta string) {
 	if t == nil || run == "" || id == "" || delta == "" {
 		return
@@ -517,10 +585,12 @@ func (s *Session) observeWorkDeltaLocked(t *taskRecord, run, id, kind, delta str
 	items := s.workItems[t.View.ID]
 	for i, item := range items {
 		if item.ID == key {
-			if item.Status == "completed" {
+			if item.Status == "completed" && kind != "item/commandExecution/outputDelta" {
 				return
 			}
-			item.Text = boundedText(item.Text+delta, 16000)
+			if kind != "item/reasoning/summaryPartAdded" || item.Text != "" {
+				item.Text = boundedText(item.Text+delta, 16000)
+			}
 			item.HistoryID = "msg-" + opaque(t.Thread, run, id)
 			items[i] = item
 			s.workItems[t.View.ID] = items
@@ -530,6 +600,13 @@ func (s *Session) observeWorkDeltaLocked(t *taskRecord, run, id, kind, delta str
 	typ := "agentMessage"
 	if kind == "item/plan/delta" {
 		typ = "plan"
+	}
+	switch kind {
+	case "item/reasoning/summaryTextDelta":
+		s.observeWorkItemLocked(t, run, nativeItem{ID: id, Type: "reasoning", Summary: []string{delta}}, false)
+		return
+	case "item/reasoning/summaryPartAdded":
+		return
 	}
 	if kind == "item/commandExecution/outputDelta" {
 		s.observeWorkItemLocked(t, run, nativeItem{ID: id, Type: "commandExecution", Output: delta, Status: "inProgress"}, false)

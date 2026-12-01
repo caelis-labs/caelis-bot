@@ -62,6 +62,7 @@ type WorkerTaskObservation struct {
 	Task            Task           `json:"task"`
 	Items           []Item         `json:"items"`
 	Revision        string         `json:"revision"`
+	ActiveTurnKey   string         `json:"activeTurnKey,omitempty"`
 	Approvals       []Approval     `json:"approvals,omitempty"`
 	Questions       []QuestionCard `json:"questions,omitempty"`
 	CanContinue     bool           `json:"canContinue,omitempty"`

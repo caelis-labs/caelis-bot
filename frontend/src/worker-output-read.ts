@@ -15,7 +15,7 @@ export function normalizeWorkerObservation(value:WorkerTaskObservation,previous?
 export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskConversation,preserveOrder=false):Item[] {
  const read=new Map((history?.messages??[]).map(message=>[message.id,message]));
  const merged=new Map<string,Item>();
- for(const item of [...previous,...current]){
+ for(const item of preserveOrder?reconcileWorkerWindow(previous,current):[...previous,...current]){
   const final=item.historyId?read.get(item.historyId):undefined;
   const filesCovered=!(item.artifacts??[]).some(file=>!final?.artifacts?.some(stored=>stored.id===file.id));
   if(!preserveOrder&&!item.workerTool&&(!item.activity||item.kind==='assistant')&&final&&filesCovered&&historyCoversObservation(final.text,item.text)){merged.delete(item.id);continue;}
@@ -31,6 +31,20 @@ export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskC
   bytes+=size;bounded.push(item);
  }
  return bounded.reverse();
+}
+
+function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
+ const keys=new Set(current.map(item=>item.id));
+ const before=new Map<string,Item[]>();
+ let pending:Item[]=[];
+ for(const item of previous){
+  if(!keys.has(item.id)){pending.push(item);continue;}
+  if(pending.length){before.set(item.id,pending);pending=[];}
+ }
+ // A non-overlapping observation supersedes an older bounded window; carry
+ // the old rows as a prefix. Late updates to known IDs keep the source order.
+ if(!previous.some(item=>keys.has(item.id)))return [...pending,...current];
+ return [...current.flatMap(item=>[...(before.get(item.id)??[]),item]),...pending];
 }
 
 // One reader belongs to one mounted task view. Reads are bounded by transport;
@@ -61,7 +75,7 @@ export function createWorkerOutputReader(io:{
    if(!live)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
    if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
    next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
    const completed=JSON.stringify(next.items.filter(item=>['user','assistant'].includes(item.kind)&&item.status==='completed').map(item=>[item.id,item.text,item.artifacts]));

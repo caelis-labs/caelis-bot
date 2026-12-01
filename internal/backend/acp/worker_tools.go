@@ -13,21 +13,40 @@ func (e *Engine) updateTool(s *session, t *turn, call wire.SessionToolCallUpdate
 		e.replaceToolContent(s, t, string(call.ToolCallId), call.Content)
 	}
 	if s.Task.ID != "" {
-		data := api.WorkerTool{}
-		if call.Content != nil {
-			data = workerToolContent(call.Content)
-		}
-		var kind, status *string
-		if call.Kind != nil {
-			value := string(*call.Kind)
-			kind = &value
-		}
-		if call.Status != nil {
-			value := string(*call.Status)
-			status = &value
-		}
-		e.workerTool(s, t, string(call.ToolCallId), call.Title, kind, status, data, call.Content != nil, false)
+		e.updateWorkerTool(s, t, call)
 	}
+}
+
+func (e *Engine) updateWorkerTool(s *session, t *turn, call wire.SessionToolCallUpdate) {
+	var kind, status *string
+	if call.Kind != nil {
+		value := string(*call.Kind)
+		kind = &value
+	}
+	if call.Status != nil {
+		value := string(*call.Status)
+		status = &value
+	}
+	e.workerTool(s, t, string(call.ToolCallId), call.Title, kind, status, workerToolContent(call.Content), call.Content != nil, false)
+}
+
+// A call ID is unique within an ACP session. After the original turn has
+// ended, a late update may change its known row but never start another call.
+func lateWorkerToolTurn(s *session, active *turn, nativeID string) *turn {
+	if s.Task.ID == "" || nativeID == "" {
+		return nil
+	}
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		item := s.Items[i]
+		if item.WorkerTool == nil || item.ID != item.TurnKey+"/tool/"+nativeID {
+			continue
+		}
+		if active != nil && item.TurnKey == active.id {
+			return nil
+		}
+		return &turn{id: item.TurnKey}
+	}
+	return nil
 }
 
 func (e *Engine) workerTool(s *session, t *turn, nativeID string, title, kind, status *string, data api.WorkerTool, replace, appendContent bool) {
@@ -36,7 +55,7 @@ func (e *Engine) workerTool(s *session, t *turn, nativeID string, title, kind, s
 	}
 	id := t.id + "/tool/" + nativeID
 	idx := -1
-	for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
+	for i := len(s.Items) - 1; i >= 0; i-- {
 		if s.Items[i].ID == id {
 			idx = i
 			break
@@ -73,6 +92,9 @@ func (e *Engine) workerTool(s *session, t *turn, nativeID string, title, kind, s
 		tool.Diffs = append(append([]api.WorkerDiff(nil), tool.Diffs...), data.Diffs[:min(len(data.Diffs), max(0, 4-len(tool.Diffs)))]...)
 	}
 	row.WorkerTool = &tool
+	if idx < 0 || s.Items[idx].WorkerTool == nil {
+		t.assistantSegment++
+	}
 	if idx >= 0 {
 		s.Items[idx] = row
 	} else {
@@ -119,6 +141,7 @@ func (e *Engine) workerPlan(s *session, t *turn, entries []wire.PlanEntry) {
 		}
 	}
 	if len(plan) != 0 {
+		t.assistantSegment++
 		s.Items = append(s.Items, api.Item{ID: id, TurnKey: t.id, Kind: "activity", WorkerTool: &api.WorkerTool{Kind: "plan", Plan: plan}})
 	}
 }

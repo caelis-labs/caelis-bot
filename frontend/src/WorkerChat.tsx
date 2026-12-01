@@ -5,9 +5,9 @@ import {CopyText,MessageContent} from './MessageContent';
 import {ArtifactLink} from './ArtifactLink';
 import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
-import {WorkerTools} from './WorkerTools';
+import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
 import {WorkerControls} from './WorkerControls';
-import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies} from './worker-messages';
+import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
 import {workerTerminal} from './worker-output-read';
 import {WorkerTaskStatus,type useWorkerOutput} from './WorkerOutput';
 
@@ -29,7 +29,9 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[limit,setLimit]=useState(40),[following,setFollowing]=useState(true);
  const [startID,setStartID]=useState<string>();
- const start=workerMessageStart(messages,limit,following?undefined:startID);
+ const windowStart=workerMessageStart(messages,limit,following?undefined:startID);
+ const start=workbench?workerTurnStart(messages,windowStart):windowStart;
+ const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
  const reading=useRef(new Map<string,{top:number;following:boolean;limit:number;startID?:string}>()),prepend=useRef<number|undefined>(undefined),restore=useRef<{top:number;limit:number}|undefined>(undefined);
  useLayoutEffect(()=>{
@@ -39,7 +41,7 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
   if(old){intent.following=old.following;restore.current={top:old.top,limit:old.limit};}
   intent.layout();setFollowing(intent.following);
   let watching=true;
-  const observer=new ResizeObserver(()=>{if(watching){intent.layout();setFollowing(intent.following)}});
+  const observer=new ResizeObserver(()=>{if(watching){intent.layout();setFollowing(intent.following);setScrollable(element.scrollHeight-element.clientHeight>2)}});
   observer.observe(element);if(content.current)observer.observe(content.current);
   return()=>{watching=false;const saved=reading.current.get(id);reading.current.set(id,{...saved,top:saved?.top??0,following:intent.following,limit:saved?.limit??40});observer.disconnect();scroll.current=null;};
  },[id,active]);
@@ -52,11 +54,27 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
  const latest=()=>{scroll.current?.latest();setFollowing(true);setStartID(undefined)};
  const earlier=()=>{
   if(viewport.current)prepend.current=viewport.current.scrollHeight;
-  const anchor=messages[Math.max(0,start-40)]?.id,value=messages.length-Math.max(0,start-40);
+  const target=workbench?workerTurnStart(messages,Math.max(0,start-40)):Math.max(0,start-40);
+  const anchor=messages[target]?.id,value=messages.length-target;
   if(scroll.current)scroll.current.following=false;
   setFollowing(false);setStartID(anchor);setLimit(value);
   reading.current.set(id,{top:viewport.current?.scrollTop??0,following:false,limit:value,startID:anchor});
  };
+
+ const holdTimeline=()=>{
+  if(!scroll.current||!viewport.current)return;
+  scroll.current.following=false;setFollowing(false);setStartID(messages[start]?.id);
+  reading.current.set(id,{top:viewport.current.scrollTop,following:false,limit,startID:messages[start]?.id});
+ };
+ const renderMessage=(message:WorkerMessage)=><article key={message.id} data-worker-message={message.id}
+  className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
+  {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={setError}/></div>}
+   <MessageContent text={message.text} report={setError} animate={live.has(message.id)}/></>}
+  {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={setError}/>)}</div>}
+ </article>;
+ const renderRows=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool
+  ?<WorkerTools key={group[0].id} rows={group} report={setError} onInteract={holdTimeline}/>
+  :renderMessage(group[0]));
 
  const failed=output.historyFailed||output.observationFailed;
  return <section className={`worker-chat${workbench?' worker-workbench':''}`} data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
@@ -65,19 +83,23 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
   <div className="worker-chat-body" data-reading-history={workbench&&!following||undefined}><div className="worker-chat-scroll" ref={viewport} onScroll={()=>{if(active&&scroll.current&&viewport.current){const follows=scroll.current.scrolled(),anchor=follows?undefined:messages[start]?.id;setFollowing(follows);setStartID(anchor);reading.current.set(id,{top:viewport.current.scrollTop,following:follows,limit,startID:anchor})}}}>
    <div ref={content} className="worker-chat-content">
     {start>0&&<button className="worker-chat-earlier text-action" onClick={earlier}>{t('chat.taskEarlier')}</button>}
-    {groupWorkerTimeline(messages.slice(start)).map(rows=>{
-     const message=rows[0];
-     if(message.tool)return <WorkerTools key={message.id} rows={rows} report={setError}/>;
-     return <article key={message.id} data-worker-message={message.id} className={`worker-message ${message.role}`}>
-     {message.text&&<><div className="worker-message-actions"><CopyText text={message.text} report={setError}/></div>
-     <MessageContent text={message.text} report={setError} animate={live.has(message.id)}/></>}
-     {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={setError}/>)}</div>}
-    </article>;
-    })}
+    {workbench?workerTurns(messages.slice(start)).map(turn=>{
+     const running=!!turn.turnKey&&turn.turnKey===output.observation?.activeTurnKey;
+     const {process,visible}=workerTurnSections(turn,running);
+     const failedAction=process.some(row=>row.tool&&row.status==='failed');
+     return <div className="worker-turn" key={turn.key}>
+      {turn.user&&renderMessage(turn.user)}
+      {(process.length>0||running)&&<WorkerDisclosure className="worker-turn-process" defaultOpen={running} onInteract={holdTimeline}
+       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{failedAction&&<span className="worker-tool-state" data-state="failed">{t('chat.workbenchActionFailed')}</span>}{running&&<WorkerSpinner/>}</>}>
+       <div className="worker-turn-steps">{renderRows(process)}</div>
+      </WorkerDisclosure>}
+      {renderRows(visible)}
+     </div>;
+    }):messages.slice(start).map(renderMessage)}
     {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}
    </div>
   </div>{!following&&!workbench&&<button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button>}</div>
-  {workbench&&!following&&<div className="worker-latest-row"><button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button></div>}
+  {workbench&&scrollable&&!following&&<div className="worker-latest-row"><button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button></div>}
   {workbench&&status==='failed'&&<p className="worker-run-failed" role="status">{t('chat.workbenchFailed')}</p>}
   {workbench&&<WorkerControls key={id} id={id} value={output.observation} unavailable={output.observationFailed} refresh={output.refresh??output.retry}/>}
   {error&&<div className="worker-chat-notice" role="status"><span>{error}</span><button className="text-action" onClick={()=>setError('')}>{t('chat.taskDismiss')}</button></div>}

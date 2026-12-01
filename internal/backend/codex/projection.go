@@ -55,6 +55,7 @@ type nativeItem struct {
 	Content        []nativeInput   `json:"content"`
 	Status         string          `json:"status"`
 	Phase          string          `json:"phase"`
+	Summary        []string        `json:"summary"`
 	Delivery       string          `json:"delivery"`
 	Command        string          `json:"command"`
 	CommandActions []commandAction `json:"commandActions"`
@@ -186,7 +187,7 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 		item.Status = "completed"
 	}
 	// Retain identities and current activity only; raw tool data belongs to Runtime.
-	item.Arguments, item.Result, item.Error = nil, nil, nil
+	item.Arguments, item.Result, item.Error, item.Summary = nil, nil, nil, nil
 	item.Output = ""
 	for n := range item.Changes {
 		if len(item.Changes[n].Diff) > 64<<10 {
@@ -515,10 +516,11 @@ func (s *Session) applyEvent(event Notification) {
 		return
 	case "turn/started", "turn/completed", "item/started", "item/completed",
 		"item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta",
+		"item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
 		"item/mcpToolCall/progress", "serverRequest/resolved", "error", "thread/closed", "thread/deleted", "account/updated":
 		// Consumed below, with only this method's fields.
 	case "account/rateLimits/updated",
-		"item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
+		"item/reasoning/textDelta",
 		"turn/diff/updated", "turn/plan/updated", "skills/changed", "thread/name/updated":
 		return // Native metadata has no Bot presentation or lifecycle effect.
 	default:
@@ -540,6 +542,9 @@ func (s *Session) applyEvent(event Notification) {
 		return
 	}
 	switch event.Method {
+	case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded":
+		return // Public summaries are shown in the separate Worker window.
+
 	case "turn/started", "turn/completed":
 		var n struct {
 			Turn nativeTurn `json:"turn"`

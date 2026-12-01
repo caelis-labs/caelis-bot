@@ -605,6 +605,7 @@ func (s *Session) ensureStreamLocked(sid string) {
 func (s *Session) watch(ctx context.Context, c *client, sid, instance string) error {
 	s.mu.Lock()
 	old := s.state.Views[sid]
+	includeWorkerTools := old != nil && old.WorkerOutput != nil && old.WorkerOutput.Session == sid
 	cursor := ""
 	if old != nil {
 		cursor = old.Cursor
@@ -805,7 +806,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			s.requestRefreshLocked()
 		}
 		return nil
-	})
+	}, includeWorkerTools)
 }
 
 // Only reconstructible, non-final prose may be checkpointed in batches. Native

@@ -56,6 +56,9 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	// Remote approval IDs have already been scoped by the machine route.
 	out.Approvals = v.Approvals
+	if v.State.Activity == "active" {
+		out.ActiveTurnKey = v.State.TurnKey
+	}
 	out.CanContinue = out.PendingFollowup == "" && v.Owner.Observe && v.State.Activity == "idle" && !v.State.StopPending &&
 		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" })
 	if v.Owner.Reconcile {

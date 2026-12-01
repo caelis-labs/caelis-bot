@@ -65,6 +65,7 @@ type session struct {
 
 type turn struct {
 	id, request, source string
+	assistantSegment    int
 	origins             []string
 	user                api.Item
 	done                chan struct{}

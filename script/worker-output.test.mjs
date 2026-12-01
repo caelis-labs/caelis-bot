@@ -237,3 +237,34 @@ test('workbench makes one active history read and suppresses identical observati
  assert.equal(histories,1);
  assert.equal(f.observations.length,1);
 });
+
+test('public summaries and intermediate messages divide adjacent invocations, and final text stays outside the process',async()=>{
+ const {workerTurns,workerTurnSections,groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const row=(id,kind,more={})=>({id,historyId:id,kind,turnKey:'original-turn',text:id,status:'completed',...more});
+ const tool=id=>row(id,'tool',{text:'',workerTool:{kind:'execute',title:id}});
+ const items=[
+  row('user','user'),row('summary-a','reasoningSummary'),row('middle-a','assistant',{workerPhase:'commentary'}),
+  tool('cmd-a'),tool('cmd-b'),row('summary-b','reasoningSummary'),row('middle-b','assistant',{workerPhase:'commentary'}),
+  tool('cmd-c'),row('final','assistant',{workerPhase:'final_answer'}),
+ ];
+ const history={messages:items.filter(item=>item.kind==='user'||item.kind==='assistant').map(item=>({id:item.id,role:item.kind,text:item.text}))};
+ const original=workerMessages(history,items,true);
+ const [turn]=workerTurns(original),sections=workerTurnSections(turn,false);
+ assert.equal(turn.user.id,'user');
+ assert.deepEqual(groupWorkerTimeline(sections.process).map(group=>group.map(row=>row.id)),
+  [['summary-a'],['middle-a'],['cmd-a','cmd-b'],['summary-b'],['middle-b'],['cmd-c']]);
+ assert.deepEqual(sections.visible.map(row=>row.id),['final']);
+ const later=items.map(item=>item.id==='cmd-a'?{...item,workerTool:{...item.workerTool,output:'delayed content'}}:item);
+ const updated=workerMessages(history,retainWorkerOutput(items,later,history,true),true);
+ assert.deepEqual(updated.map(row=>row.id),original.map(row=>row.id));
+ assert.equal(updated[3].tool.workerTool.output,'delayed content');
+ const legacy=workerTurns(workerMessages({messages:[{id:'legacy',role:'assistant',text:'An older reply'}]},[],true))[0];
+ assert.deepEqual(workerTurnSections(legacy,false).visible.map(row=>row.id),['legacy']);
+ assert.equal(legacy.turnKey,'');
+});
+
+test('a native ordered read can recover missing rows before the first observed anchor',()=>{
+ const tool={id:'tool',kind:'tool',text:'',turnKey:'turn',workerTool:{kind:'execute'}};
+ const final={id:'answer',kind:'assistant',text:'final',turnKey:'turn'};
+ assert.deepEqual(retainWorkerOutput([final],[tool,final],undefined,true).map(row=>row.id),['tool','answer']);
+});
