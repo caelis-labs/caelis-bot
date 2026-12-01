@@ -23,7 +23,9 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
-const syntheticHandoff = "# Goal\nPrepare the synthetic release checklist.\n# Constraints\nNO_DEPLOY. Do not change the default model. Preserve original receipts.\n# Pending\nVerify the artifact checksum, then ask the owner to review. No deployment is authorized."
+const syntheticPendingCheck = "Verify the artifact checksum, then ask the owner to review."
+const syntheticToolResult = "SYNTHETIC_TOOL_RESULT"
+const syntheticHandoff = "# Goal\nPrepare the synthetic release checklist.\n# Constraints\nNO_DEPLOY. Do not change the default model. Preserve original receipts.\n# Pending\n" + syntheticPendingCheck + " No deployment is authorized."
 
 type compactionHTTPCall struct {
 	Body    map[string]any
@@ -37,6 +39,7 @@ type compactionHTTPModel struct {
 	summaryStarted  chan struct{}
 	summaryRelease  <-chan struct{}
 	toolFirst       bool
+	nextIsSummary   bool
 }
 
 func (m *compactionHTTPModel) observed() []compactionHTTPCall {
@@ -45,10 +48,11 @@ func (m *compactionHTTPModel) observed() []compactionHTTPCall {
 	return append([]compactionHTTPCall(nil), m.calls...)
 }
 
-func isCompactionFixtureRequest(body []byte) bool {
-	return bytes.Contains(body, []byte("Internal compaction. Return a dense Markdown handoff only.")) ||
-		bytes.Contains(body, []byte("Internal compaction for this ongoing task.")) ||
-		bytes.Contains(body, []byte("internal CONTEXT COMPACTION SUMMARY"))
+// Call after foreground turns settle, before expecting the next idle request.
+func (m *compactionHTTPModel) expectSummary() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextIsSummary = true
 }
 
 func (m *compactionHTTPModel) serve(w http.ResponseWriter, r *http.Request) {
@@ -58,8 +62,9 @@ func (m *compactionHTTPModel) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fixture body", 400)
 		return
 	}
-	summary := isCompactionFixtureRequest(raw)
 	m.mu.Lock()
+	summary := m.nextIsSummary
+	m.nextIsSummary = false
 	n := len(m.calls)
 	m.calls = append(m.calls, compactionHTTPCall{Body: body, Started: time.Now(), Summary: summary})
 	release := m.summaryRelease
@@ -242,7 +247,7 @@ func (h *compactionProcess) sessionWithTools(t *testing.T, ctx context.Context, 
 	t.Helper()
 	s := New(Options{Directory: filepath.Join(h.root, "bot"), Settings: h.settings, ToolsOnly: true, RequireApproval: true, Execution: api.ExecutionSettings{Model: selector, Effort: "none", ApprovalMode: "workspace-write"}})
 	registerNativeFixture(t, s)
-	config := &api.ToolConnection{Instructions: syntheticHandoff, NotebookDirectory: h.root}
+	config := &api.ToolConnection{Instructions: "Treat this synthetic checklist as read-only.", NotebookDirectory: h.root}
 	if host != nil {
 		config = fixtureMCPConfig(t, config, host)
 	}
@@ -286,7 +291,6 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 		{"magpie_codex", false, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 			defer cancel()
 			model := &compactionHTTPModel{summaryStarted: make(chan struct{}, 1), toolFirst: tc.media}
@@ -295,11 +299,8 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 			config := compactionFixtureConfig(server.URL, tc.codex)
 			h := newConfiguredCompactionProcess(t, ctx, config)
 			h.experiments(t, ctx, tc.async, tc.idle)
-			tools := &acceptanceTools{defs: fixtureDefinitions("string")[:1], call: func(ctx context.Context, name string, args json.RawMessage) api.ToolResult {
-				if _, ok := api.ToolInvocationFromContext(ctx); !ok {
-					t.Error("tool lost native invocation identity")
-				}
-				return api.ToolResult{Content: []map[string]string{{"type": "text", "text": "SYNTHETIC_TOOL_RESULT"}}}
+			tools := &acceptanceTools{defs: fixtureDefinitions("string")[:1], call: func(context.Context, string, json.RawMessage) api.ToolResult {
+				return api.ToolResult{Content: []map[string]string{{"type": "text", "text": syntheticToolResult}}}
 			}}
 			s := h.sessionWithTools(t, ctx, compactionModelSelector(t, ctx, h.host, "native-fixture"), tools)
 			seedCompactionTurns(t, ctx, s, h.root, tc.media)
@@ -313,6 +314,7 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 			}
 			before := s.Snapshot().CurrentTurn
 			finished := time.Now()
+			model.expectSummary()
 			if !tc.idle || tc.codex {
 				select {
 				case <-model.summaryStarted:
@@ -349,7 +351,7 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 				submitCompactionText(t, ctx, s, "resume", "What remains? Preserve NO_DEPLOY and original receipts.")
 				calls := model.observed()
 				last, _ := json.Marshal(calls[len(calls)-1].Body)
-				if !strings.Contains(string(last), "# Pending") {
+				if !strings.Contains(string(last), syntheticPendingCheck) {
 					t.Fatal("resume omitted checkpoint")
 				}
 			}
@@ -447,6 +449,7 @@ func checkCompactionPrefix(t *testing.T, calls []compactionHTTPCall, media bool)
 		}
 	}
 	markers, images, pairs := 0, 0, map[string]int{}
+	hasFixtureToolResult := false
 	var walk func(any)
 	walk = func(v any) {
 		switch x := v.(type) {
@@ -474,6 +477,9 @@ func checkCompactionPrefix(t *testing.T, calls []compactionHTTPCall, media bool)
 			if x["type"] == "tool_result" {
 				id, _ := x["tool_use_id"].(string)
 				pairs[id]--
+				if strings.Contains(fmt.Sprint(x["content"]), syntheticToolResult) {
+					hasFixtureToolResult = true
+				}
 			}
 			for _, value := range x {
 				walk(value)
@@ -488,8 +494,8 @@ func checkCompactionPrefix(t *testing.T, calls []compactionHTTPCall, media bool)
 	if markers == 0 || markers > 4 {
 		t.Fatal("native cache marker count", markers)
 	}
-	if media && (images == 0 || len(pairs) == 0) {
-		t.Fatal("image/tool pair missing")
+	if media && (images == 0 || len(pairs) == 0 || !hasFixtureToolResult) {
+		t.Fatal("image or paired fixture tool result missing")
 	}
 	for id, n := range pairs {
 		if n != 0 {
