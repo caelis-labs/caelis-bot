@@ -129,7 +129,16 @@ func rebuildWorkerResult(s *session, turnKey string) {
 
 func (e *Engine) replaceToolContent(s *session, t *turn, toolID string, blocks []wire.ToolCallContent) {
 	id := t.id + "/tool/" + toolID
-	e.replaceContent(s, id)
+	if s.Task.ID == "" {
+		e.replaceContent(s, id)
+	} else {
+		for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
+			if s.Items[i].ID == id {
+				s.Items[i].Artifacts = nil
+				break
+			}
+		}
+	}
 	for _, block := range blocks {
 		if block.Content != nil && block.Content.Content.Text == nil {
 			e.appendContent(s, t, id, "tool", block.Content.Content, false)

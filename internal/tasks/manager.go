@@ -33,6 +33,7 @@ type record struct {
 	Operations          map[string]api.WorkOperationQuery  `json:"operations,omitempty"`
 	Requests            []string                           `json:"requests,omitempty"`
 	ConfirmedRequests   map[string]bool                    `json:"confirmedRequests,omitempty"`
+	UserFollowup        string                             `json:"userFollowup,omitempty"`
 	RequestOutcomes     map[string]string                  `json:"requestOutcomes,omitempty"`
 	RequestFingerprints map[string]string                  `json:"requestFingerprints,omitempty"`
 	RetiredExecutions   []string                           `json:"retiredExecutions,omitempty"`
@@ -1012,6 +1013,11 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 		}
 		return v, err
 	}
+	isFollowup := api.IsWorkerUserMessage(ctx, in)
+	if isFollowup && (current.unsettledFollowup() != "" || !terminal(status) && status != "idle") {
+		m.mu.Unlock()
+		return m.rejectMessage(in, errors.New("the original Worker is not ready to continue"))
+	}
 	if status == "unknown" || status == "pending" {
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("original task turn or receipt unresolved; read the original task before continuing"))
@@ -1041,6 +1047,10 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 	m.mu.Lock()
 	r := m.state.Records[in.ID]
 	if !slices.Contains(r.Requests, in.RequestID) {
+		priorFollowup := r.UserFollowup
+		if isFollowup {
+			r.UserFollowup = in.RequestID
+		}
 		r.Requests = append(r.Requests, in.RequestID)
 		if r.RequestFingerprints == nil {
 			r.RequestFingerprints = map[string]string{}
@@ -1053,7 +1063,9 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 		r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 		if e := m.write(); e != nil {
 			m.fileStorageUncertain = true
+			r.UserFollowup = priorFollowup
 			r.Requests = r.Requests[:len(r.Requests)-1]
+			delete(r.Operations, in.RequestID)
 			delete(r.RequestFingerprints, in.RequestID)
 			m.mu.Unlock()
 			return m.rejectMessage(in, e)
@@ -1116,13 +1128,24 @@ func (m *Manager) admissionUsage(ctx context.Context, machine string) (int, erro
 }
 
 func (m *Manager) StopTask(ctx context.Context, id string) (api.Task, error) {
+	return m.stopTask(ctx, id, "")
+}
+
+func (m *Manager) StopTaskAt(ctx context.Context, id, token string) (api.Task, error) {
+	if token == "" {
+		return api.Task{Outcome: "rejected"}, errors.New("original_worker_execution_required")
+	}
+	return m.stopTask(ctx, id, token)
+}
+
+func (m *Manager) stopTask(ctx context.Context, id, token string) (api.Task, error) {
 	if m.codexInflight(id) {
 		// StopWork cancels the adapter's capacity wait before acquiring its
 		// submission lock. Do not wait behind this task's Manager submission.
 		if err := m.owned(id); err != nil {
 			return api.Task{}, err
 		}
-		v, err := m.stopWork(ctx, id)
+		v, err := m.stopWork(ctx, id, token)
 		return m.capture(id, v, err)
 	}
 	m.op.Lock()
@@ -1130,7 +1153,7 @@ func (m *Manager) StopTask(ctx context.Context, id string) (api.Task, error) {
 	if e := m.owned(id); e != nil {
 		return api.Task{}, e
 	}
-	v, e := workerIO(m, m.taskEnvironment(id), func() (api.Task, error) { return m.stopWork(ctx, id) })
+	v, e := workerIO(m, m.taskEnvironment(id), func() (api.Task, error) { return m.stopWork(ctx, id, token) })
 	return m.capture(id, v, e)
 }
 

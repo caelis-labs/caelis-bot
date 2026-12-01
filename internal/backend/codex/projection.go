@@ -42,6 +42,11 @@ type nativeChange struct {
 	Diff string          `json:"diff"`
 	Kind json.RawMessage `json:"kind"`
 }
+type nativeToolText struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
 type nativeItem struct {
 	ID             string          `json:"id"`
 	Type           string          `json:"type"`
@@ -56,20 +61,21 @@ type nativeItem struct {
 	WebAction      *struct {
 		Type string `json:"type"`
 	} `json:"action"`
-	Cwd               string          `json:"cwd"`
-	Output            string          `json:"aggregatedOutput"`
-	ExitCode          *int            `json:"exitCode"`
-	Changes           []nativeChange  `json:"changes"`
-	Server            string          `json:"server"`
-	Tool              string          `json:"tool"`
-	Arguments         json.RawMessage `json:"arguments"`
-	Result            json.RawMessage `json:"result"`
-	Error             json.RawMessage `json:"error"`
-	Path              string          `json:"path"`
-	SavedPath         string          `json:"savedPath"`
-	AgentThreadID     string          `json:"agentThreadId"`
-	ActivityKind      string          `json:"kind"`
-	ReceiverThreadIDs []string        `json:"receiverThreadIds"`
+	Cwd               string           `json:"cwd"`
+	Output            string           `json:"aggregatedOutput"`
+	ExitCode          *int             `json:"exitCode"`
+	Changes           []nativeChange   `json:"changes"`
+	Server            string           `json:"server"`
+	Tool              string           `json:"tool"`
+	Arguments         json.RawMessage  `json:"arguments"`
+	Result            json.RawMessage  `json:"result"`
+	Error             json.RawMessage  `json:"error"`
+	ContentItems      []nativeToolText `json:"contentItems"`
+	Path              string           `json:"path"`
+	SavedPath         string           `json:"savedPath"`
+	AgentThreadID     string           `json:"agentThreadId"`
+	ActivityKind      string           `json:"kind"`
+	ReceiverThreadIDs []string         `json:"receiverThreadIds"`
 	Questions         []struct {
 		Title   string   `json:"title"`
 		Options []string `json:"options"`

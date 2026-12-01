@@ -4,7 +4,8 @@ import type {Artifact, Item, TaskConversation, TaskConversationMessage} from './
 // message identities join history and observation; prose and TurnKey never do.
 export type WorkerMessage = {
  id:string;
- role:'user'|'assistant';
+ role:'user'|'assistant'|'tool';
+ tool?:Item;
  text:string;
  status?:string;
  artifacts:Artifact[];
@@ -29,12 +30,22 @@ function historical(message:TaskConversationMessage):WorkerMessage[] {
   ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[]}]:[];
 }
 
-export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):WorkerMessage[] {
+export function workerMessages(conversation?:TaskConversation,items:Item[]=[],includeTools=false):WorkerMessage[] {
  const history=new Map<string,WorkerMessage>();
  for(const message of conversation?.messages??[])for(const row of historical(message))history.set(row.id,row);
  const live=new Map<string,WorkerMessage>();
  for(const item of items){
   const message=['user','assistant'].includes(item.kind);
+  if(includeTools && item.id && (item.kind==='activity'||item.kind==='tool') &&
+    (item.workerTool||item.activity||item.text||item.details||item.artifacts?.length)){
+   const id=item.historyId||`observed:${item.id}`;
+   const stored=history.get(id);
+   const artifacts=[...new Map([...(stored?.artifacts??[]),...(item.artifacts??[])].map(file=>[file.id,file])).values()];
+   const row:WorkerMessage={id,role:'tool',text:'',tool:item,artifacts,status:item.status};
+   if(stored)history.set(id,row);
+   else live.set(id,row);
+   continue;
+  }
   // Tool/activity prose stays hidden, but its host-validated files are still
   // task output. Native history does not necessarily include these items.
   if(!item.id||!message&&!item.artifacts?.length)continue;
@@ -88,4 +99,17 @@ export function workerLiveReplies(previous:readonly WorkerMessage[]|undefined,ne
   if(live.has(message.id)||!old||message.text.length>old.text.length&&message.text.startsWith(old.text))result.add(message.id);
  }
  return result;
+}
+
+
+// Adjacent invocations share a disclosure without moving them past prose or a
+// turn boundary. The first item's original key keeps expansion stable on deltas.
+export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
+ const groups:WorkerMessage[][]=[];
+ for(const row of rows){
+  const previous=groups.at(-1);
+  if(row.tool&&previous?.[0].tool?.turnKey===row.tool.turnKey)previous!.push(row);
+  else groups.push([row]);
+ }
+ return groups;
 }

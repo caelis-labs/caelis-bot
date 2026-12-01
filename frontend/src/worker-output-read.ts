@@ -12,14 +12,14 @@ export function normalizeWorkerObservation(value:WorkerTaskObservation,previous?
 
 // This is a bounded presentation cache, not an event log or execution fact.
 // History replaces an observed message only through its exact native key.
-export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskConversation):Item[] {
+export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskConversation,preserveOrder=false):Item[] {
  const read=new Map((history?.messages??[]).map(message=>[message.id,message]));
  const merged=new Map<string,Item>();
  for(const item of [...previous,...current]){
   const final=item.historyId?read.get(item.historyId):undefined;
   const filesCovered=!(item.artifacts??[]).some(file=>!final?.artifacts?.some(stored=>stored.id===file.id));
-  if(final&&filesCovered&&historyCoversObservation(final.text,item.text)){merged.delete(item.id);continue;}
-  if(final&&filesCovered&&item.status!=='inProgress'&&!item.text.startsWith(final.text)){merged.delete(item.id);continue;}
+  if(!preserveOrder&&!item.workerTool&&(!item.activity||item.kind==='assistant')&&final&&filesCovered&&historyCoversObservation(final.text,item.text)){merged.delete(item.id);continue;}
+  if(!preserveOrder&&!item.workerTool&&!item.activity&&final&&filesCovered&&item.status!=='inProgress'&&!item.text.startsWith(final.text)){merged.delete(item.id);continue;}
   merged.set(item.id,item);
  }
  let bytes=0;
@@ -48,9 +48,10 @@ export function createWorkerOutputReader(io:{
  initialObservation?:WorkerTaskObservation;
  initialHistory?:TaskConversation;
  now?:()=>number;
+ stableReads?:boolean;
 }) {
  let live=true,observing=false,readingHistory=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
- let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false;
+ let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false,visibleRevision="",historyRequestedFor="";
  const unavailableError=(error:unknown)=>{if(error instanceof Error&&error.message==='original_machine_unavailable'){unavailable=true;io.environmentUnavailable?.(true);}};
  const observe=async()=>{
   if(!live||observing||unavailable)return;
@@ -60,29 +61,35 @@ export function createWorkerOutputReader(io:{
    if(!live)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript);
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
+   if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
+   next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
    const completed=JSON.stringify(next.items.filter(item=>['user','assistant'].includes(item.kind)&&item.status==='completed').map(item=>[item.id,item.text,item.artifacts]));
    if(completedRevision&&completedRevision!==completed)historySettled=false;
    completedRevision=completed;
    if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;
    status=next.task.status;previous=next;
+   visibleRevision=fingerprint;
    io.observation(next);io.observationFailed(false);
   }catch(error){if(live){unavailableError(error);io.observationFailed(true)}}finally{observing=false}
  };
  const history=async()=>{
   const now=(io.now??Date.now)();
-  if(!live||unavailable||readingHistory||historySettled||now-lastHistory<2500)return;
+  const generation=workerTerminal.has(status)?status+':'+completedRevision:'active';
+  if(!live||unavailable||readingHistory||historySettled||now-lastHistory<2500||io.stableReads&&historyRequestedFor===generation)return;
   readingHistory=true;lastHistory=now;
   try{
    const value=await io.readHistory(io.id);
    if(!live)return;
    if(!value||!Array.isArray(value.messages))throw new Error('worker_history_unavailable');
    lastTranscript=value;
+   if(!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status))historyRequestedFor=generation;
    io.history(value);io.historyFailed(false);
    historySettled=workerTerminal.has(value.status)&&workerTerminal.has(status);
   }catch(error){if(live){unavailableError(error);io.historyFailed(true)}}finally{readingHistory=false}
  };
  // History can traverse several native pages. It must not hold live updates
  // behind that read, and neither channel may overlap its own previous request.
- return {read:async()=>{await Promise.all([observe(),history()])},close:()=>{live=false}};
+ const read=async()=>{await Promise.all([observe(),history()])};
+ return {read,refresh:observe,retry:()=>{unavailable=false;historySettled=false;historyRequestedFor='';lastHistory=-Infinity;return read();},close:()=>{live=false}};
 }

@@ -62,6 +62,13 @@ closes temporary questions for that inspected execution only; it neither stops
 work nor answers questions, grants permission or settles unknown effects. Re-read
 if the token is stale. A later continuation may create new questions normally.
 
+When the user wants to supervise a Worker directly, point them to its existing
+task window. It shows available tool output and the Worker’s pending decisions.
+The user can answer, approve, stop the current run, or send a follow-up when the
+window offers that action. After a user action, read the original task or request
+receipt before attempting a continuation yourself. Closing the window leaves
+the Worker running.
+
 Chat Stop does not stop independent Workers. Use `bot_tasks` `stop` for obsolete
 running work and inspect its result before replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish

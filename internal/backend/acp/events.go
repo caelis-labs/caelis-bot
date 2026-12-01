@@ -64,10 +64,13 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 			id += "/" + string(*native)
 		}
 		e.appendContent(s, t, id, "assistant", u.AgentMessageChunk.Content, false)
-	case u.ToolCall != nil && len(u.ToolCall.Content) > 0:
-		e.replaceToolContent(s, t, string(u.ToolCall.ToolCallId), u.ToolCall.Content)
-	case u.ToolCallUpdate != nil && u.ToolCallUpdate.Content != nil:
-		e.replaceToolContent(s, t, string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Content)
+	case u.ToolCall != nil:
+		call := u.ToolCall
+		e.updateTool(s, t, wire.SessionToolCallUpdate{ToolCallId: call.ToolCallId, Title: &call.Title, Kind: &call.Kind, Status: &call.Status, Content: call.Content})
+	case u.ToolCallUpdate != nil:
+		e.updateTool(s, t, *u.ToolCallUpdate)
+	case u.Plan != nil && s.Task.ID != "":
+		e.workerPlan(s, t, u.Plan.Entries)
 	}
 	e.signal()
 	return nil

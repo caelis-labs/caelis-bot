@@ -214,3 +214,26 @@ test('initial Web task choice prefers current work and retains unknown and waiti
  assert.equal(primaryWebTask(past),past[0],'all historical tasks remain accessible');
  assert.equal(primaryWebTask([]),undefined);
 });
+
+test('workbench keeps tool calls between history anchors after native history settles',async()=>{
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const items=[
+  {id:'input',historyId:'u',kind:'user',text:'Run',status:'completed',turnKey:'turn-1'},
+  {id:'read',kind:'tool',text:'',status:'completed',workerTool:{kind:'read'},turnKey:'turn-1'},
+  {id:'execute',kind:'tool',text:'',status:'failed',workerTool:{kind:'execute',exitCode:1},turnKey:'turn-1'},
+  {id:'result',historyId:'a',kind:'assistant',text:'Done',status:'completed',turnKey:'turn-1'},
+ ];
+ const history={status:'completed',messages:[{id:'u',role:'user',text:'Run'},{id:'a',role:'assistant',text:'Done'}]};
+ const retained=retainWorkerOutput(items,[],history,true);
+ const groups=groupWorkerTimeline(workerMessages(history,retained,true));
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['u'],['observed:read','observed:execute'],['a']]);
+ assert.equal(groups[1][1].status,'failed');
+});
+
+test('workbench makes one active history read and suppresses identical observation paints',async()=>{
+ let histories=0;
+ const f=reader({stableReads:true,readHistory:async()=>{histories++;return transcript('history')}});
+ await f.poll.read();f.advance();await f.poll.read();f.advance();await f.poll.read();
+ assert.equal(histories,1);
+ assert.equal(f.observations.length,1);
+});

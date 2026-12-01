@@ -59,9 +59,14 @@ type TaskOperationReader interface {
 // WorkerTaskObservation is the renderer-safe output view. Native owner facts,
 // complete pending requests and async reply identities stay in the host ports.
 type WorkerTaskObservation struct {
-	Task     Task   `json:"task"`
-	Items    []Item `json:"items"`
-	Revision string `json:"revision"`
+	Task            Task           `json:"task"`
+	Items           []Item         `json:"items"`
+	Revision        string         `json:"revision"`
+	Approvals       []Approval     `json:"approvals,omitempty"`
+	Questions       []QuestionCard `json:"questions,omitempty"`
+	CanContinue     bool           `json:"canContinue,omitempty"`
+	StopToken       string         `json:"stopToken,omitempty"`
+	PendingFollowup string         `json:"pendingFollowup,omitempty"`
 }
 type WorkerTaskViewer interface {
 	ListTasks() []Task

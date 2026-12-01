@@ -86,10 +86,62 @@ func applyToolActivity(v *view, e wire.Envelope) {
 		}
 		item.Activity = a
 	}
+	if v.WorkerOutput != nil {
+		projectWorkerTool(item, call)
+	}
 	if final {
 		item.Status = "completed"
 	}
 	if value(call.Status) == "failed" {
 		item.Status = "failed"
 	}
+}
+
+func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate) {
+	tool := api.WorkerTool{}
+	if item.WorkerTool != nil {
+		tool = *item.WorkerTool
+	}
+	if call.Kind != nil {
+		tool.Kind = *call.Kind
+	}
+	if call.Title != nil {
+		tool.Title = api.BoundWorkerText(*call.Title, 512)
+	}
+	if call.Content != nil {
+		tool.Output, tool.Diffs = "", nil
+		for _, block := range call.Content {
+			switch block.Type {
+			case "content":
+				encoded, err := json.Marshal(block.Content)
+				var content struct{ Type, Text string }
+				if err == nil && json.Unmarshal(encoded, &content) == nil && content.Type == "text" && len(tool.Output) < 16<<10 {
+					if tool.Output != "" {
+						tool.Output += "\n"
+					}
+					tool.Output = api.BoundWorkerText(tool.Output+api.WorkerOutputText(content.Text), 16<<10)
+				}
+			case "diff":
+				if block.Path != nil && len(tool.Diffs) < 4 {
+					entry := api.WorkerDiff{Path: api.BoundWorkerText(*block.Path, 1024), After: api.BoundWorkerText(value(block.NewText), 4<<10)}
+					if block.OldText != nil {
+						old := api.BoundWorkerText(*block.OldText, 4<<10)
+						entry.Before = &old
+					}
+					tool.Diffs = append(tool.Diffs, entry)
+				}
+				for i, change := range block.Changes {
+					if len(tool.Diffs) >= 4 {
+						break
+					}
+					entry := api.WorkerDiff{Path: api.BoundWorkerText(change.Path, 1024)}
+					if i == 0 && block.Patch != nil {
+						entry.Patch = api.BoundWorkerText(block.Patch.Text, 12<<10)
+					}
+					tool.Diffs = append(tool.Diffs, entry)
+				}
+			}
+		}
+	}
+	item.WorkerTool = &tool
 }

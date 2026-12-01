@@ -40,12 +40,12 @@ export function ModelPicker({ title, description, value, models, inherited = fal
   <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} busy={busy} returnFocus={anchor} onClose={onClose}>
    <div className="runtime-compact-model-row">
     <span>{t('runtime.model')}</span>
-    <SettingsSelect searchable aria-label={t('runtime.model')} disabled={busy||blocked} value={draft.model} onChange={event=>{const selected=models.find(item=>item.model===event.target.value);setDraft(selected?chooseModel(selected):inheritedSelection);setError('');}}>
+    <SettingsSelect searchable centered={false} aria-label={t('runtime.model')} disabled={busy||blocked} value={draft.model} onChange={event=>{const selected=models.find(item=>item.model===event.target.value);setDraft(selected?chooseModel(selected):inheritedSelection);setError('');}}>
      {(!draft.model||inherited)&&<option value="">{t('runtime.default')}</option>}
      {draft.model&&!model&&<option value={draft.model}>{unavailableLabel||missingModelLabel||draft.model}</option>}
      {models.map(item=><option key={item.model} value={item.model} data-badge={sourceLabels[item.model]}>{item.name||item.model}</option>)}
     </SettingsSelect>
-    {fastTier(model)&&<button className="runtime-compact-fast" title={t('runtime.fastMode')} aria-label={t('runtime.fastMode')} aria-pressed={serviceTier===fastTier(model)!.id} disabled={busy||blocked} onClick={()=>change({serviceTier:serviceTier===fastTier(model)!.id?'':fastTier(model)!.id})}><LightningIcon aria-hidden="true" size={18}/></button>}
+    {fastTier(model)&&<button className="runtime-compact-fast" title={t('runtime.fastMode')} aria-label={t('runtime.fastMode')} aria-pressed={serviceTier===fastTier(model)!.id} disabled={busy||blocked} onClick={()=>change({serviceTier:serviceTier===fastTier(model)!.id?'':fastTier(model)!.id})}><LightningIcon aria-hidden="true" size={16}/><span>{t(serviceTier===fastTier(model)!.id?'runtime.fastModeOn':'runtime.fastModeOff')}</span></button>}
    </div>
    <ModelParameters hideFast model={model} value={{...draft,effort,serviceTier}} disabled={busy||blocked} onChange={change}/>
    {onConnect&&<button className="text-action runtime-model-connect" onClick={onConnect}>{t('runtime.connectOtherModels')}</button>}

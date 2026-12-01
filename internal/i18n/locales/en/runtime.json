@@ -237,6 +237,8 @@
   "connectionService": "Connection service",
   "modelParameters": "Reasoning & speed",
   "advancedConnection": "Advanced options",
+  "fastModeOn": "Fast on",
+  "fastModeOff": "Fast off",
   "fastMode": "Fast mode",
   "resetParameters": "Restore defaults",
   "teamOptional": "Optional; work runs without a custom Team.",

@@ -325,7 +325,13 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	if s == nil {
 		return api.WorkObservation{}, errors.New("Original ACP Worker is unavailable.")
 	}
-	items := append([]api.Item{}, s.Items...)
+	items := append([]api.Item{}, s.Items[max(0, len(s.Items)-100):]...)
+	for i := range items {
+		if items[i].Kind == "assistant" && items[i].Status == "running" {
+			items[i].Status = "inProgress"
+		}
+		items[i].Text = api.BoundWorkerText(items[i].Text, 32<<10)
+	}
 	for i := range items {
 		items[i].HistoryID = items[i].ID
 	}

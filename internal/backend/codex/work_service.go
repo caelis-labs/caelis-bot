@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -376,10 +377,11 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 		s.workItems = map[string][]api.Item{}
 	}
 	view := api.Item{ID: opaque(t.Thread, run, item.ID), HistoryID: "msg-" + opaque(t.Thread, run, item.ID), TurnKey: opaque(t.Thread, run), Status: item.Status, Activity: itemActivity(item)}
-	if complete {
-		view.Status = "completed"
-	} else if view.Status == "" {
+	if view.Status == "" {
 		view.Status = "inProgress"
+		if complete {
+			view.Status = "completed"
+		}
 	}
 	switch item.Type {
 	case "agentMessage":
@@ -415,6 +417,37 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 		}
 		view.Kind = "activity"
 		view.Text = boundedText(item.Output, 16000)
+	}
+	switch item.Type {
+	case "commandExecution":
+		view.WorkerTool = &api.WorkerTool{Kind: "execute", Title: api.BoundWorkerText(item.Command, 512), ExitCode: item.ExitCode}
+	case "mcpToolCall", "dynamicToolCall":
+		var result struct {
+			Content []nativeToolText `json:"content"`
+		}
+		_ = json.Unmarshal(item.Result, &result)
+		var output strings.Builder
+		for _, items := range [][]nativeToolText{result.Content, item.ContentItems} {
+			for _, block := range items {
+				if output.Len() >= 16<<10 {
+					break
+				}
+				if block.Type != "text" && block.Type != "inputText" {
+					continue
+				}
+				if output.Len() != 0 {
+					output.WriteByte('\n')
+				}
+				output.WriteString(api.BoundWorkerText(block.Text, (16<<10)-output.Len()))
+			}
+		}
+		view.WorkerTool = &api.WorkerTool{Output: api.WorkerOutputText(output.String())}
+	case "fileChange":
+		tool := &api.WorkerTool{Kind: "edit"}
+		for _, change := range item.Changes[:min(len(item.Changes), 4)] {
+			tool.Diffs = append(tool.Diffs, api.WorkerDiff{Path: api.BoundWorkerText(change.Path, 1024), Patch: api.BoundWorkerText(change.Diff, 8<<10)})
+		}
+		view.WorkerTool = tool
 	}
 	if complete {
 		paths := map[string]string{}
@@ -456,6 +489,14 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 		if old.ID == view.ID {
 			if old.Status == "completed" && !complete {
 				return
+			}
+			if view.WorkerTool != nil && view.WorkerTool.Kind == "execute" && old.WorkerTool != nil {
+				if view.WorkerTool.Title == "" {
+					view.WorkerTool.Title = old.WorkerTool.Title
+				}
+				if view.Text == "" {
+					view.Text = old.Text
+				}
 			}
 			items[i] = view
 			s.workItems[t.View.ID] = items

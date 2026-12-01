@@ -109,18 +109,19 @@ type Item struct {
 	// RequestID correlates a local submission with an authoritative native input.
 	RequestID string `json:"requestId"`
 	// SeenAt is local presentation order in Unix microseconds, not Runtime authority.
-	SeenAt    int64               `json:"seenAt,omitempty"`
-	TurnKey   string              `json:"turnKey"`
-	ID        string              `json:"id"`
-	Kind      string              `json:"kind"`
-	Text      string              `json:"text"`
-	Status    string              `json:"status"`
-	Details   string              `json:"details"`
-	Activity  *Activity           `json:"activity"`
-	Artifacts []Artifact          `json:"artifacts"`
-	Screen    *ScreenPresentation `json:"screen,omitempty"`
-	Media     *MediaPresentation  `json:"media,omitempty"`
-	Links     []ChatLink          `json:"links,omitempty"`
+	SeenAt     int64               `json:"seenAt,omitempty"`
+	TurnKey    string              `json:"turnKey"`
+	ID         string              `json:"id"`
+	Kind       string              `json:"kind"`
+	Text       string              `json:"text"`
+	Status     string              `json:"status"`
+	Details    string              `json:"details"`
+	Activity   *Activity           `json:"activity"`
+	WorkerTool *WorkerTool         `json:"workerTool,omitempty"`
+	Artifacts  []Artifact          `json:"artifacts"`
+	Screen     *ScreenPresentation `json:"screen,omitempty"`
+	Media      *MediaPresentation  `json:"media,omitempty"`
+	Links      []ChatLink          `json:"links,omitempty"`
 	// ChatText preserves Markdown for the desktop. Text retains the existing
 	// text channel projection of local links and their separate file handles.
 	ChatText string `json:"chatText,omitempty"`
