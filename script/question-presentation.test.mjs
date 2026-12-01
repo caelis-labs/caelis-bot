@@ -28,6 +28,19 @@ test('pending question keeps first source and close at reading start after layou
  const normal=new ChatScroll(viewport);normal.latest();assert.equal(viewport.scrollTop,700);
 });
 
+test('small user scroll before a streamed resize cannot be overwritten by the bottom follower',()=>{
+ const viewport={scrollTop:0,scrollHeight:1000,clientHeight:400};
+ const scroll=new ChatScroll(viewport);
+ scroll.latest();assert.equal(viewport.scrollTop,600);
+ viewport.scrollTop=578;viewport.scrollHeight=1020;
+ scroll.layout();assert.equal(viewport.scrollTop,578);assert.equal(scroll.scrolled(),false);
+ viewport.scrollHeight=1040;scroll.layout();assert.equal(viewport.scrollTop,578);
+ viewport.scrollTop=640;assert.equal(scroll.scrolled(),true);
+ viewport.scrollHeight=1060;scroll.layout();assert.equal(viewport.scrollTop,660);
+ viewport.scrollHeight=1040;viewport.scrollTop=640;scroll.layout();
+ assert.equal(scroll.following,true,'browser clamp on shrink is not a manual scroll');
+});
+
 import {visibleQuestionMessages,questionIdentity} from '../frontend/src/question-presentation.ts';
 const card=(shortId,state='')=>({shortId,binding:'original-'+shortId,title:'Original '+shortId,options:[],state});
 const item=cards=>({id:'questions',kind:'assistant',text:'generated question fallback',artifacts:[],questionCards:cards});

@@ -276,11 +276,6 @@
   border-top: 1px solid var(--caelis-border-subtle);
 }
 
-.bubble-chat-action {
-  flex: none;
-  padding: 0 16px 8px;
-}
-
 .event-pagination {
   display: flex;
   align-items: center;
