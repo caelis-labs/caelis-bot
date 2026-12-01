@@ -160,6 +160,36 @@ func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.
 	}
 }
 
+func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
+	for _, decisionBy := range []string{"user", "bot"} {
+		t.Run(decisionBy, func(t *testing.T) {
+			card := api.Approval{ID: "original", TaskID: "worker", Owner: "task", Status: "pending", Action: "permission", Title: "Read the assigned file?", Choices: []api.Choice{{ID: "native-once", Scope: "allow_once"}}}
+			e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{card}}}
+			a, _ := fixtureApp(t, e, Host{})
+			startNoticeResident(t, a)
+			a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+			if !a.workerInteractionNoticeAccepted("approval", card.ID) {
+				t.Fatal("notice was not accepted")
+			}
+			for _, cards := range [][]api.Approval{a.WorkerApprovals(), a.Backend.Snapshot().Approvals, a.userVisibleApprovals(e.snapshot).Approvals} {
+				if len(cards) != 1 || cards[0].ID != card.ID || cards[0].Choices[0].ID != "native-once" {
+					t.Fatalf("original approval lost: %+v", cards)
+				}
+			}
+			d := api.Decision{ID: card.ID, Choice: "native-once"}
+			var err error
+			if decisionBy == "user" {
+				err = a.Backend.Decide(t.Context(), d)
+			} else {
+				_, err = a.DecideWorkerApproval(t.Context(), d)
+			}
+			if err != nil || len(e.decisions) != 1 || e.decisions[0].ID != card.ID {
+				t.Fatalf("native decision: %+v, %v", e.decisions, err)
+			}
+		})
+	}
+}
+
 func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{
 		{ID: "secret", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "answer"}}, Questions: []api.Question{{ID: "token", Secret: true}}},

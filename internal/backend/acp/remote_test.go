@@ -67,6 +67,11 @@ func TestACPDraftRemoteWorkerDecisionsReturnToOriginalStdio(t *testing.T) {
 		if _, err := workerpeer.Call(t.Context(), conn, workerpeer.Request{Action: "decision", Decision: d}); err != nil {
 			t.Fatal(err)
 		}
+		q := api.WorkOperationQuery{TaskID: task, RequestID: d.RequestID, Kind: "decision", Fingerprint: api.WorkFingerprint(d)}
+		proof, err := workerpeer.Call(t.Context(), conn, workerpeer.Request{Action: "operation", Query: q})
+		if err != nil || proof.Operation.Outcome != "accepted" {
+			t.Fatalf("decision receipt = %+v, %v", proof.Operation, err)
+		}
 	}
 	waitFor(t, engine, func(api.Snapshot) bool {
 		got, _ := engine.ReadWork(t.Context(), task)

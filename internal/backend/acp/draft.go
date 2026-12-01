@@ -193,8 +193,14 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 	}
 	u := in.Update
 	if state := u.StateUpdate; state != nil {
-		if state.StateUpdate.Idle != nil {
+		if idle := state.StateUpdate.Idle; idle != nil {
+			wasBusy := c.draftState == "busy" || c.draftState == "idle_background"
 			c.draftState = "idle"
+			if _, background := draftIdle(idle.IdleStateUpdate); background {
+				c.draftState = "idle_background"
+			} else if wasBusy && s != nil && s.connection == c && s.Task.ID != "" && s.active == nil {
+				go e.trimAfterWorkerTurn()
+			}
 		} else {
 			c.draftState = "busy"
 		}
@@ -227,8 +233,8 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 		case u.ToolCallContentChunk != nil:
 			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallContentChunk.ToolCallId), kind: "tool", blocks: draftToolMedia([]v2.ToolCallContent{u.ToolCallContentChunk.Content})})
 		case u.StateUpdate != nil && u.StateUpdate.StateUpdate.Idle != nil && t.echo != "" && (t.inserted == "" || t.inserted == t.echo):
-			if reason := draftStopReason(u.StateUpdate.StateUpdate.Idle.IdleStateUpdate); reason != "" && t.terminal == "" {
-				t.terminal = reason
+			if t.terminal == "" {
+				t.terminal, _ = draftIdle(u.StateUpdate.StateUpdate.Idle.IdleStateUpdate)
 				if t.inserted != "" {
 					close(t.draftDone)
 				}
@@ -298,22 +304,31 @@ func draftToolMedia(content []v2.ToolCallContent) []v2.ContentBlock {
 	return blocks
 }
 
-func draftStopReason(idle v2.IdleStateUpdate) wire.StopReason {
+// ACP permits idle with an omitted or implementation-specific stop reason.
+const unknownStopReason wire.StopReason = "unknown_stop_reason"
+
+func draftIdle(idle v2.IdleStateUpdate) (wire.StopReason, bool) {
 	switch {
 	case idle.EndTurn != nil:
-		return wire.StopReasonEndTurn
+		return wire.StopReasonEndTurn, len(idle.EndTurn.Background) != 0
 	case idle.Cancelled != nil:
-		return wire.StopReasonCancelled
+		return wire.StopReasonCancelled, len(idle.Cancelled.Background) != 0
 	case idle.MaxTokens != nil:
-		return wire.StopReasonMaxTokens
+		return wire.StopReasonMaxTokens, len(idle.MaxTokens.Background) != 0
 	case idle.MaxTurnRequests != nil:
-		return wire.StopReasonMaxTurnRequests
+		return wire.StopReasonMaxTurnRequests, len(idle.MaxTurnRequests.Background) != 0
 	case idle.Refusal != nil:
-		return wire.StopReasonRefusal
+		return wire.StopReasonRefusal, len(idle.Refusal.Background) != 0
 	case idle.Error != nil:
-		return "error"
+		return "error", len(idle.Error.Background) != 0
+	case idle.Other != nil:
+		var extension struct {
+			Background []json.RawMessage `json:"background"`
+		}
+		err := json.Unmarshal(*idle.Other, &extension)
+		return unknownStopReason, err != nil || len(extension.Background) != 0
 	default:
-		return ""
+		return unknownStopReason, idle.None != nil && len(idle.None.Background) != 0
 	}
 }
 

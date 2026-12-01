@@ -160,6 +160,26 @@ func optionValues(v *wire.SessionConfigOptionSelect) []wire.SessionConfigSelectO
 	return out
 }
 
+func (e *Engine) ImageInput(ctx context.Context) (api.ImageInputCapability, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := api.ImageInputCapability{State: "unknown"}
+	if ctx.Err() != nil || e.closed || e.state != "ready" || e.resident == nil || e.resident.connection == nil {
+		return out, ctx.Err()
+	}
+	c := e.resident.connection
+	select {
+	case <-c.rpc.Done():
+		return out, nil
+	default:
+	}
+	out.Model, out.State = c.current().Model, "unsupported"
+	if c.capabilities.PromptCapabilities.Image {
+		out.State = "supported"
+	}
+	return out, nil
+}
+
 func (c *connection) models() []api.ModelOption {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()

@@ -88,6 +88,9 @@ history replay. Bot retains the local conversation and preserves the original
 identity and receipts. When a resident session cannot be reopened definitively,
 its messages are kept under the old owner and a fresh context receives new
 inputs. The original Worker binding stays available for history and receipts.
+Bot keeps up to two idle Worker processes warm, preferring sessions that cannot
+reload. Under pressure it releases older idle processes. Continuation reopens
+only the original native session and requires its original workspace.
 A Dream uses the existing Bot handoff journal and rotates native admission
 once. Old in-flight output, permission choices and form requests retain their
 original connection. Bot consumes the handoff after durable acceptance in the
@@ -167,8 +170,10 @@ Native Worker attachments use typed images or private Bot-owned file copies
 readable through the Worker's native file tool. Application Sessions continue
 to use Core resource uploads.
 
-Only safely typed, inspectable independent Worker requests can be coordinated by Bot;
-marked-secret, URL and opaque requests retain the user path. Uncertain private reports
+Bot coordinates independent Worker requests using the original choices and task context.
+A permission with only a title and options keeps its native user card even when Bot
+receives the notice, so either can resolve the same request. Marked-secret, URL and
+opaque payloads retain the direct user path. Uncertain private reports
 cannot hide it. Resident approvals remain under native review/user decision; historical
 decided reviews are display facts and cannot become actionable cards.
 

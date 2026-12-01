@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,8 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		phase := s.Phase
 		old, ok := s.Operations[in.RequestID]
 		e.mu.Unlock()
-		if ok && old.Fingerprint == fp {
+		if ok && old.Kind == "start" && old.Fingerprint == fp {
+			task.Outcome = old.Outcome
 			return task, nil
 		}
 		if !ok && phase == "idle" {
@@ -82,6 +84,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		}
 		return task, &api.WorkMessageRejection{Code: code, Cause: err}
 	}
+	defer e.trimIdleWorkers()
 	e.mu.Lock()
 	e.workers[in.ID] = s
 	if s.Task.Profile == "" && s.Execution.Model != "" {
@@ -115,13 +118,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		return task, err
 	}
 	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
-	e.mu.Lock()
-	task = s.Task
-	e.mu.Unlock()
-	if receipt.Outcome == "rejected" && task.Outcome == "unknown" {
-		task.Outcome = "rejected"
-	}
-	return task, err
+	return e.workerDispatchResult(s, receipt), err
 }
 
 func rejectWork(code, message string) error {
@@ -194,8 +191,12 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 	e.mu.Unlock()
 	if err := e.open(ctx, s, workspace, want, false); err != nil {
 		task.Outcome = "rejected"
+		if errors.Is(err, errSessionNotRestorable) {
+			return task, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: err}
+		}
 		return task, err
 	}
+	defer e.trimIdleWorkers()
 	e.mu.Lock()
 	c := s.connection
 	e.mu.Unlock()
@@ -212,11 +213,20 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = "rejected"
 		return task, err
 	}
-	_, err = e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
+	return e.workerDispatchResult(s, receipt), err
+}
+
+func (e *Engine) workerDispatchResult(s *session, receipt api.Receipt) api.Task {
 	e.mu.Lock()
-	task = s.Task
-	e.mu.Unlock()
-	return task, err
+	defer e.mu.Unlock()
+	task := s.Task
+	task.Outcome = receipt.Outcome
+	if op, ok := s.Operations[receipt.ID]; ok {
+		// The same request may already have native confirmation.
+		task.Outcome = op.Outcome
+	}
+	return task
 }
 func (e *Engine) StopWork(ctx context.Context, id string) (api.Task, error) {
 	return e.StopWorkRequest(ctx, api.WorkStop{ID: id})
@@ -322,10 +332,10 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
 }
 func (e *Engine) DecideWork(ctx context.Context, in api.WorkDecision) error {
-	if in.TaskID == "" {
+	if in.TaskID == "" || in.RequestID == "" {
 		return api.DecisionValidationError{Message: "The original ACP Worker is unavailable."}
 	}
-	return e.decide(ctx, in.TaskID, in.Decision)
+	return e.decide(ctx, in.Decision, &in)
 }
 func (e *Engine) WorkApprovalURL(context.Context, string, string) (string, error) {
 	return "", errors.New("This ACP operation has no approval URL.")
@@ -359,4 +369,55 @@ func (e *Engine) stopWork(ctx context.Context, s *session, in api.WorkStop) erro
 	s.active.stopRequest = in.RequestID
 	e.mu.Unlock()
 	return e.interrupt(ctx, s, in.ExecutionKey)
+}
+
+// Keep recent continuations warm. Prefer retaining Workers whose agent cannot
+// reload a session. Eviction releases only the child, never its saved binding.
+const maxIdleWorkerProcesses = 2
+
+// Caller holds op, so a follow-up cannot begin preparing input on a retiring child.
+func (e *Engine) trimIdleWorkers() {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	var idle []*session
+	for _, s := range e.workers {
+		c := s.connection
+		if c != nil && s.active == nil && !s.lost && (c.draftState == "" || c.draftState == "idle") {
+			idle = append(idle, s)
+		}
+	}
+	if len(idle) <= maxIdleWorkerProcesses {
+		e.mu.Unlock()
+		return
+	}
+	slices.SortFunc(idle, func(a, b *session) int {
+		if a.connection.capabilities.LoadSession != b.connection.capabilities.LoadSession {
+			if a.connection.capabilities.LoadSession {
+				return -1
+			}
+			return 1
+		}
+		return a.lastUsed.Compare(b.lastUsed)
+	})
+	var retired []*connection
+	for _, s := range idle[:len(idle)-maxIdleWorkerProcesses] {
+		retired = append(retired, s.connection)
+		s.connection = nil
+	}
+	e.signal()
+	e.mu.Unlock()
+	for _, c := range retired {
+		ctx, cancel := context.WithTimeout(e.life, 2*time.Second)
+		_ = c.shutdown(ctx)
+		cancel()
+	}
+}
+
+func (e *Engine) trimAfterWorkerTurn() {
+	e.op.Lock()
+	defer e.op.Unlock()
+	e.trimIdleWorkers()
 }

@@ -59,7 +59,11 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 	consume = s.PendingSeed != nil
 	switch {
 	case u.AgentMessageChunk != nil:
-		e.appendContent(s, t, t.id+"/assistant", "assistant", u.AgentMessageChunk.Content, false)
+		id := t.id + "/assistant"
+		if native := u.AgentMessageChunk.MessageId; native != nil && *native != "" {
+			id += "/" + string(*native)
+		}
+		e.appendContent(s, t, id, "assistant", u.AgentMessageChunk.Content, false)
 	case u.ToolCall != nil && len(u.ToolCall.Content) > 0:
 		e.replaceToolContent(s, t, string(u.ToolCall.ToolCallId), u.ToolCall.Content)
 	case u.ToolCallUpdate != nil && u.ToolCallUpdate.Content != nil:
@@ -70,12 +74,14 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 }
 
 type interaction struct {
-	tool    *wire.ToolCallUpdate
-	turn    *turn
-	card    api.Approval
-	fields  map[string]wire.ElicitationPropertySchemaString
-	answer  chan api.Decision
-	written chan bool
+	tool      *wire.ToolCallUpdate
+	turn      *turn
+	card      api.Approval
+	fields    map[string]wire.ElicitationPropertySchemaString
+	answer    chan api.Decision
+	written   chan bool
+	requestID string
+	selected  bool
 }
 
 func publicApprovals(s *session) []api.Approval {
@@ -122,7 +128,22 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	}
 	i.answer = make(chan api.Decision, 1)
 	i.written = make(chan bool, 1)
-	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) { i.written <- written }); err != nil {
+	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) {
+		e.mu.Lock()
+		accepted := written && i.selected
+		if accepted && i.requestID != "" {
+			op := s.Operations[i.requestID]
+			op.Outcome = "accepted"
+			s.Operations[i.requestID] = op
+			if s.save() != nil {
+				op.Outcome = "unknown"
+				s.Operations[i.requestID] = op
+				accepted = false
+			}
+		}
+		e.mu.Unlock()
+		i.written <- accepted
+	}); err != nil {
 		e.mu.Unlock()
 		return api.Decision{}, false
 	}
@@ -147,6 +168,9 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	case <-i.turn.cancelPermission:
 		return api.Decision{}, false
 	case d := <-answer:
+		e.mu.Lock()
+		i.selected = true
+		e.mu.Unlock()
 		return d, true
 	}
 }
@@ -273,13 +297,16 @@ func (c *connection) CreateElicitation(ctx context.Context, in wire.CreateElicit
 }
 
 func (e *Engine) Decide(ctx context.Context, d api.Decision) error {
-	return e.decide(ctx, "", d)
+	return e.decide(ctx, d, nil)
 }
-func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) error {
+func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecision) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	var s *session
-	if taskID != "" {
-		s = e.workers[taskID]
+	if work != nil {
+		s = e.workers[work.TaskID]
 	} else {
 		for _, owner := range e.residents() {
 			if owner.approvals[d.ID] != nil {
@@ -292,11 +319,21 @@ func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) erro
 		e.mu.Unlock()
 		return api.DecisionValidationError{Message: "The original ACP session is unavailable."}
 	}
-	i, err := e.queueDecision(s, d)
+	i, err := pendingDecision(s, d)
+	if work != nil {
+		if done, recordErr := s.recordDecision(*work, err); done || recordErr != nil {
+			e.mu.Unlock()
+			return recordErr
+		}
+		i.requestID = work.RequestID
+	}
 	if err != nil {
 		e.mu.Unlock()
 		return err
 	}
+	i.answer <- d
+	i.answer = nil
+	e.signal()
 	disconnected := s.connection.rpc.Done()
 	e.mu.Unlock()
 	select {
@@ -317,7 +354,36 @@ func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) erro
 	}
 	return errors.New("Delivery of the original ACP response could not be confirmed.")
 }
-func (e *Engine) queueDecision(s *session, d api.Decision) (*interaction, error) {
+
+// Called under the engine lock before the answer leaves the pending card.
+// Only the write callback can advance a dispatched decision to accepted.
+func (s *session) recordDecision(in api.WorkDecision, validation error) (existing bool, err error) {
+	fp := api.WorkFingerprint(in)
+	if prior, ok := s.Operations[in.RequestID]; ok {
+		switch {
+		case prior.Kind != "decision" || prior.Fingerprint != fp:
+			return true, api.DecisionValidationError{Message: "This request ID belongs to another operation."}
+		case prior.Outcome == "accepted":
+			return true, nil
+		case prior.Outcome == "rejected":
+			return true, api.DecisionValidationError{Message: "The original ACP decision was rejected."}
+		default:
+			return true, errors.New("Delivery of the original ACP response could not be confirmed.")
+		}
+	}
+	outcome := "unknown"
+	if validation != nil {
+		outcome = "rejected"
+	}
+	s.Operations[in.RequestID] = operation{Kind: "decision", Fingerprint: fp, Outcome: outcome}
+	if err := s.save(); err != nil {
+		delete(s.Operations, in.RequestID)
+		return false, err
+	}
+	return false, validation
+}
+
+func pendingDecision(s *session, d api.Decision) (*interaction, error) {
 	i := s.approvals[d.ID]
 	if i == nil || i.answer == nil || s.active != i.turn || s.connection == nil {
 		return nil, api.DecisionValidationError{Message: "The original ACP request is no longer pending."}
@@ -343,9 +409,6 @@ func (e *Engine) queueDecision(s *session, d api.Decision) (*interaction, error)
 			return nil, api.DecisionValidationError{Message: "The original ACP form does not contain that field."}
 		}
 	}
-	i.answer <- d
-	i.answer = nil
-	e.signal()
 	return i, nil
 }
 func validAnswer(value string, q api.Question, spec wire.ElicitationPropertySchemaString) bool {

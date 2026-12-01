@@ -104,6 +104,17 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			_ = idle(end)
 		}
 		_ = echo(inputID)
+		if text == "custom-stop" || text == "unspecified-stop" {
+			raw := `{"state":"idle","stopReason":"_custom_completion"}`
+			if text == "unspecified-stop" {
+				raw = `{"state":"idle"}`
+			}
+			var stopped v2.IdleStateUpdate
+			if err := stopped.UnmarshalJSON([]byte(raw)); err == nil {
+				_ = idle(stopped)
+			}
+			return
+		}
 		if text == "requires-input" && !a.reverseRequests(in.SessionId) {
 			_ = idle(v2.IdleStateUpdate{Refusal: &v2.IdleStateUpdateRefusal{StopReason: "refusal"}})
 			return

@@ -189,7 +189,7 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	}
 	t.tools = c.tools
 	s.active = t
-	s.Turn, s.Phase = t.id, "working"
+	s.Turn, s.Phase, s.IdleConfirmed = t.id, "working", false
 	s.StopResolution, s.StopConfirmed = "", false
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
 	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id}
@@ -244,6 +244,9 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	go func() {
 		reason, err := req.wait(e.life, c, t)
 		e.settle(s, t, reason, err, false)
+		if kind == "start" || kind == "send" {
+			e.trimAfterWorkerTurn()
+		}
 	}()
 	e.mu.Lock()
 	out := s.LastReceipt
@@ -324,6 +327,8 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 			s.Phase = "unknown"
 			s.lost = true
 		}
+	case reason == unknownStopReason:
+		s.Phase, s.IdleConfirmed = "unknown", true
 	case reason == wire.StopReasonEndTurn:
 		s.Phase = "completed"
 	case reason == wire.StopReasonCancelled:

@@ -349,7 +349,7 @@ func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 		s.mu.Unlock()
 		visible := make([]api.Approval, 0, len(v.Approvals))
 		for _, approval := range v.Approvals {
-			if !approval.GuardianEligible() || accepted == nil || !accepted(approval.ID) {
+			if !approval.GuardianCanHideCard() || accepted == nil || !accepted(approval.ID) {
 				visible = append(visible, approval)
 			}
 		}

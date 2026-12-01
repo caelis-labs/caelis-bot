@@ -46,6 +46,7 @@ type savedSession struct {
 	LastReceipt                             api.Receipt
 	StopResolution                          string
 	StopConfirmed                           bool
+	IdleConfirmed                           bool `json:",omitempty"`
 	Items                                   []api.Item
 	Inputs                                  []api.InputSource
 	Reports                                 []api.ReportSource
@@ -57,6 +58,7 @@ type session struct {
 	savedSession
 	connection *connection
 	active     *turn
+	lastUsed   time.Time
 	lost       bool
 	approvals  map[string]*interaction
 }
@@ -178,7 +180,7 @@ func readSession(path string) (*session, error) {
 	if json.Unmarshal(data, &s.savedSession) != nil || s.Version != 1 || s.Operations == nil || (s.Session != "" && !filepath.IsAbs(s.Workspace)) {
 		return nil, errors.New("invalid saved ACP session binding")
 	}
-	if s.Phase == "working" || s.Phase == "unknown" {
+	if s.Phase == "working" || (s.Phase == "unknown" && !s.IdleConfirmed) {
 		s.Phase = "unknown"
 		s.lost = true
 		if s.Task.ID != "" {
@@ -255,17 +257,36 @@ func (e *Engine) Connect(ctx context.Context) error {
 // original binding and receipts intact and never creates a replacement.
 func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.WorkExecutionSettings, resident bool) error {
 	e.mu.Lock()
-	if s.connection != nil {
-		e.mu.Unlock()
-		return nil
+	id, connected := s.Session, s.connection != nil
+	if !resident {
+		s.lastUsed = time.Now()
 	}
-	id := s.Session
 	if id != "" {
 		cwd = s.Workspace
 	}
 	e.mu.Unlock()
-	if err := os.MkdirAll(cwd, 0700); err != nil {
-		return err
+	if !resident && id != "" {
+		if err := api.ValidateTaskWorkspace(cwd); err != nil {
+			return &api.WorkMessageRejection{Code: "workspace_unavailable", Cause: err}
+		}
+	}
+	if connected {
+		return nil
+	}
+	if resident || id == "" {
+		if err := os.MkdirAll(cwd, 0700); err != nil {
+			return err
+		}
+		if !resident {
+			var err error
+			cwd, err = api.ResolveTaskWorkspace(cwd)
+			if err != nil {
+				return err
+			}
+			if err := e.checkWorkspace(cwd); err != nil {
+				return err
+			}
+		}
 	}
 	c, err := e.launch(ctx, s, cwd, id, resident)
 	if err != nil {
@@ -279,6 +300,9 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 	e.mu.Lock()
 	previous := s.savedSession
 	s.Session, s.Workspace, s.Execution = string(c.id), cwd, actual
+	if !resident {
+		s.Task.Workspace = cwd
+	}
 	if err = s.save(); err != nil {
 		s.savedSession = previous
 		e.mu.Unlock()
@@ -303,8 +327,8 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		return
 	}
 	if s.connection != c {
+		// Idle eviction took ownership of this child before detaching it.
 		e.mu.Unlock()
-		_ = c.close()
 		return
 	}
 	s.connection = nil
