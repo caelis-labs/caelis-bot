@@ -447,3 +447,15 @@ func TestACPSystemEventKeepsOriginalReceiptAcrossBusyExpiryAndDuplicate(t *testi
 		}
 	}
 }
+
+func TestACPModelWithoutOptionalControlsUsesEmptyArrays(t *testing.T) {
+	var config []wire.SessionConfigOption
+	err := json.Unmarshal([]byte(`[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"alpha","options":[{"value":"alpha","name":"Alpha"}]}]`), &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := models(config, false)
+	if len(catalog) != 1 || catalog[0].Efforts == nil || catalog[0].ServiceTiers == nil {
+		t.Fatalf("picker needs empty option arrays: %+v", catalog)
+	}
+}

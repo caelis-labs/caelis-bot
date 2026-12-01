@@ -169,7 +169,7 @@ func (c *connection) models() []api.ModelOption {
 func models(config []wire.SessionConfigOption, image bool) []api.ModelOption {
 	model := configOption(config, wire.SessionConfigOptionCategoryModel)
 	effort := configOption(config, wire.SessionConfigOptionCategoryThoughtLevel)
-	var efforts []string
+	efforts := []string{}
 	var current string
 	for _, item := range optionValues(effort) {
 		efforts = append(efforts, string(item.Value))
@@ -183,7 +183,7 @@ func models(config []wire.SessionConfigOption, image bool) []api.ModelOption {
 		if item.Description != nil {
 			description = *item.Description
 		}
-		out = append(out, api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue, Efforts: efforts, DefaultEffort: current, ImageInput: &image})
+		out = append(out, api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue, Efforts: efforts, DefaultEffort: current, ServiceTiers: []api.ServiceTier{}, ImageInput: &image})
 	}
 	return out
 }
