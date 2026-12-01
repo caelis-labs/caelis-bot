@@ -17,7 +17,7 @@ import (
 )
 
 func TestACPMissingWorkerWorkspace(t *testing.T) {
-	opts := fixtureOptions(t, "")
+	opts := fixtureOptions(t, "release-cwd")
 	e := fixtureEngine(t, opts, true)
 	workspace := filepath.Join(opts.Directory, "workspace")
 	work := api.WorkStart{ID: "worker", Workspace: workspace, TaskStart: api.TaskStart{RequestID: "start", Prompt: "first"}}

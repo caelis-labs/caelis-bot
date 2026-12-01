@@ -68,6 +68,13 @@ func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) 
 	if filepath.Base(in.Cwd) != "Notebook" && len(in.McpServers) != 0 {
 		return wire.NewSessionResponse{}, errors.New("Worker received resident MCP")
 	}
+	if a.mode == "release-cwd" {
+		// A live Windows process pins its current directory. Leave the
+		// workspace so the test can move it with the session still connected.
+		if err := os.Chdir(filepath.Dir(in.Cwd)); err != nil {
+			return wire.NewSessionResponse{}, err
+		}
+	}
 	return wire.NewSessionResponse{SessionId: wire.SessionId(rand.Text()), ConfigOptions: a.options()}, nil
 }
 func (a *fixtureAgent) LoadSession(ctx context.Context, in wire.LoadSessionRequest) (wire.LoadSessionResponse, error) {
