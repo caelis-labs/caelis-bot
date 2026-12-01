@@ -27,7 +27,7 @@ func (s *Session) Snapshot() api.Snapshot {
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
 		out := clone(*snapshot)
-		out.RuntimeOwner = snapshot.RuntimeOwner
+		out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
 		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
 		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
@@ -148,6 +148,7 @@ func (s *Session) WaitSnapshot(ctx context.Context, rev uint64) (api.Snapshot, e
 func (s *Session) snapshotLocked() api.Snapshot {
 	out := api.Snapshot{Revision: s.revision, Connection: "offline", ConnectionIssue: "connection_lost", Phase: "disconnected", Message: s.issue, Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}, LastReceipt: s.state.LastReceipt}
 	out.RuntimeOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()
+	out.ChatOwner = s.chatOwner(s.state.Session.SessionId)
 	if s.connected && !s.closed {
 		out.Connection = "ready"
 		out.ConnectionIssue = ""
@@ -283,6 +284,10 @@ func (s *Session) snapshotLocked() api.Snapshot {
 func (s *Session) correlateUserInputs(out *api.Snapshot) {
 	s.correlateSessionInputs(out, s.state.Session.SessionId)
 }
+func (s *Session) chatOwner(sid string) string {
+	return api.CaelisChatOwner(s.state.StoreID, s.state.PrincipalID, sid)
+}
+
 func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 	path := "/sessions/" + idPath(sid) + "/prompt"
 	for id, j := range s.state.Operations {
@@ -305,7 +310,7 @@ func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 	}
 	for index := range out.Items {
 		item := &out.Items[index]
-		item.ChatOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: sid}).owner()
+		item.ChatOwner = s.chatOwner(sid)
 		if item.Kind == "user" || item.Kind == "hostNotice" {
 			if n := s.state.ContextInputs[item.RequestID]; n > 0 {
 				if len(item.Text) >= n {

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,11 @@ const pageSize = 200
 
 type Log struct {
 	chatLinkRepairs  map[string]api.Item
+	caelisReplay     map[string]legacyChatItem
+	caelisAliases    map[string]string
+	startupChat      []api.Item
+	startupIndex     map[string]int
+	offPage          map[string]api.Item
 	mu               sync.Mutex
 	flushMu          sync.Mutex
 	path             string
@@ -51,7 +57,7 @@ type Log struct {
 
 func Open(path string) *Log {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Log{path: path, dirty: map[string]api.Item{}, pendingInputs: map[string]api.Item{}, visibleLimit: pageSize, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	l := &Log{path: path, dirty: map[string]api.Item{}, pendingInputs: map[string]api.Item{}, startupIndex: map[string]int{}, offPage: map[string]api.Item{}, visibleLimit: pageSize, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	go l.run(ctx)
 	return l
 }
@@ -114,9 +120,21 @@ func (l *Log) Observe(items []api.Item) {
 			continue
 		}
 		item = copyItem(item)
+		if api.IsCaelisChatOwner(item.ChatOwner) {
+			if l.caelisReplay == nil {
+				if index, exists := l.startupIndex[key(item)]; exists {
+					l.startupChat[index] = mergeObservedItem(item, l.startupChat[index])
+				} else {
+					l.startupIndex[key(item)] = len(l.startupChat)
+					l.startupChat = append(l.startupChat, item)
+				}
+				continue
+			}
+			item = l.bindCaelisReplay(item)
+		}
 		l.observeLocked(item, true)
 	}
-	pending := len(l.pendingInputs) > 0
+	pending := len(l.pendingInputs) > 0 || len(l.startupChat) > 0
 	l.mu.Unlock()
 	if pending {
 		select {
@@ -126,7 +144,7 @@ func (l *Log) Observe(items []api.Item) {
 	}
 }
 
-// New request IDs may already exist outside the visible page. The writer reads
+// Native items and request IDs may already exist outside the visible page. The writer reads
 // their original display before publishing a native echo or a stale reply.
 func (l *Log) observeLocked(item api.Item, lookup bool) {
 	if previous, waiting := l.pendingInputs[key(item)]; lookup && waiting {
@@ -158,7 +176,7 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 		break
 	}
 	if !found {
-		if lookup && item.Kind == "user" && item.RequestID != "" {
+		if lookup && (api.IsCaelisChatOwner(item.ChatOwner) || item.Kind == "user" && item.RequestID != "") {
 			k := key(item)
 			l.pendingOrder = append(l.pendingOrder, k)
 			if item.SeenAt == 0 {
@@ -182,7 +200,11 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	if item.ChatOwner == "" {
 		item.ChatOwner = old.ChatOwner
 	}
+	if api.IsCaelisChatOwner(item.ChatOwner) {
+		preserveCaelisDisplay(&item, old)
+	}
 	if item.Kind == "assistant" && (old.Status == "completed" || old.Status == "incomplete") && item.Status == "inProgress" {
+		old.ChatOwner = item.ChatOwner
 		return old // A late partial frame cannot reopen a settled bubble.
 	}
 	if item.Kind == "assistant" && item.ChatText == "" && (item.Text == old.Text || item.Text == old.ChatText) {
@@ -246,7 +268,7 @@ func (l *Log) open(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.ExecContext(ctx, `PRAGMA busy_timeout=1500; CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, body BLOB NOT NULL);`); err != nil {
+	if _, err = db.ExecContext(ctx, `PRAGMA busy_timeout=1500; CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, body BLOB NOT NULL); CREATE TABLE IF NOT EXISTS chat_message_aliases (id TEXT PRIMARY KEY, message TEXT NOT NULL, source TEXT NOT NULL DEFAULT '');`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -366,6 +388,8 @@ func (l *Log) load(ctx context.Context, db *sql.DB, before int64) error {
 	return nil
 }
 func (l *Log) LoadEarlier(ctx context.Context) error {
+	l.flushMu.Lock()
+	defer l.flushMu.Unlock()
 	l.mu.Lock()
 	before, more := l.before, l.earlier
 	l.mu.Unlock()
@@ -399,17 +423,32 @@ func (l *Log) flush(ctx context.Context) error {
 	}
 	defer db.Close()
 	if !loaded {
+		replay, err := prepareCaelisReplay(ctx, db)
+		if err != nil {
+			return err
+		}
 		if err = l.load(ctx, db, 0); err != nil {
 			return err
 		}
+		l.mu.Lock()
+		l.caelisReplay = replay
+		l.caelisAliases = map[string]string{}
+		for _, item := range l.startupChat {
+			l.observeLocked(l.bindCaelisReplay(item), true)
+		}
+		l.startupChat = nil
+		clear(l.startupIndex)
+		l.mu.Unlock()
 	}
 	if err = l.resolvePendingInputs(ctx, db); err != nil {
 		return err
 	}
 	l.mu.Lock()
 	dirty := make(map[string]api.Item, len(l.dirty))
+	aliases := make(map[string]string, len(l.caelisAliases))
 	for k, v := range l.dirty {
 		dirty[k] = v
+		aliases[k] = l.caelisAliases[k]
 	}
 	l.mu.Unlock()
 	tx, err := db.BeginTx(ctx, nil)
@@ -426,6 +465,9 @@ func (l *Log) flush(ctx context.Context) error {
 		}
 		order = append(order, item)
 	}
+	for _, item := range l.offPage {
+		order = append(order, item) // Updates to existing SQLite positions.
+	}
 	l.mu.Unlock()
 	written := make(map[string]api.Item, len(dirty))
 	for _, item := range order {
@@ -437,6 +479,11 @@ func (l *Log) flush(ctx context.Context) error {
 		b := encodeItem(value)
 		if _, err = tx.ExecContext(ctx, `INSERT INTO messages(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`, k, b); err != nil {
 			return err
+		}
+		if alias := aliases[k]; alias != "" && alias != value.ID {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO chat_message_aliases(id,message) VALUES(?,?) ON CONFLICT(id) DO NOTHING`, alias, k); err != nil {
+				return err
+			}
 		}
 		written[k] = value
 	}
@@ -466,6 +513,8 @@ func (l *Log) flush(ctx context.Context) error {
 	for k, v := range written {
 		if current, ok := l.dirty[k]; ok && same(current, v) {
 			delete(l.dirty, k)
+			delete(l.caelisAliases, k)
+			delete(l.offPage, k)
 		}
 	}
 	l.mu.Unlock()
@@ -489,6 +538,18 @@ func (l *Log) flush(ctx context.Context) error {
 	}
 	return nil
 }
+
+// A replay of an evicted row updates its original SQLite position without
+// temporarily appending old content to the visible tail.
+func (l *Log) updateEvictedCaelis(key string, item, previous api.Item) {
+	l.items = slices.DeleteFunc(l.items, func(row api.Item) bool { return row.ID == item.ID })
+	if same(item, previous) {
+		return
+	}
+	l.dirty[key], l.offPage[key] = item, item
+	l.revision++
+}
+
 func (l *Log) Status() error { l.mu.Lock(); defer l.mu.Unlock(); return l.issue }
 func (l *Log) run(ctx context.Context) {
 	defer close(l.done)
@@ -506,6 +567,7 @@ func (l *Log) run(ctx context.Context) {
 			if os.Rename(l.path, l.path+fmt.Sprintf(".damaged-%d", time.Now().UnixNano())) == nil {
 				l.mu.Lock()
 				l.loaded = false
+				l.caelisReplay = nil
 				for _, i := range l.items {
 					l.dirty[key(i)] = i
 				}

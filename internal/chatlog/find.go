@@ -27,11 +27,20 @@ func (l *Log) Find(ctx context.Context, id string) (api.Item, error) {
 	}
 	defer db.Close()
 	var body []byte
-	err = db.QueryRowContext(ctx, `SELECT body FROM messages WHERE id=? OR id=? OR json_extract(body,'$.id')=? ORDER BY id=? DESC LIMIT 1`,
-		id, "input:"+strings.TrimPrefix(id, "outgoing:"), id, id).Scan(&body)
+	var aliasOwner string
+	err = db.QueryRowContext(ctx, `SELECT body,
+		COALESCE((SELECT source FROM chat_message_aliases WHERE id=? AND message=messages.id),'')
+		FROM messages WHERE id=? OR id=? OR id=(SELECT message FROM chat_message_aliases WHERE id=?)
+			OR json_extract(body,'$.id')=? ORDER BY id=? DESC LIMIT 1`,
+		id, id, "input:"+strings.TrimPrefix(id, "outgoing:"), id, id, id).Scan(&body, &aliasOwner)
 	var item api.Item
 	if err == nil {
 		err = decodeItem(body, &item)
+	}
+	if err == nil && aliasOwner != "" && !api.IsCaelisChatOwner(item.ChatOwner) {
+		// Until Core confirms the durable owner, an existing reference can
+		// still use the exact legacy owner it already held.
+		item.ChatOwner = aliasOwner
 	}
 	return item, err
 }
