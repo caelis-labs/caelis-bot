@@ -55,20 +55,25 @@ type grant struct {
 	RequestID string `json:"requestId,omitempty"`
 }
 type registry struct {
-	Requests     map[string]pairingRequest    `json:"requests,omitempty"`
-	Version      int                          `json:"version"`
-	Identity     string                       `json:"identity"`
-	Grants       map[string]grant             `json:"grants"`
-	Bindings     map[string]map[string]string `json:"bindings"`               // source/task -> frozen runtime
-	Preparations map[string]map[string]bool   `json:"preparations,omitempty"` // no native start attempted
+	Profiles     map[string]map[string]api.WorkExecutionSettings `json:"modelProfiles,omitempty"`
+	Requests     map[string]pairingRequest                       `json:"requests,omitempty"`
+	Version      int                                             `json:"version"`
+	Identity     string                                          `json:"identity"`
+	Grants       map[string]grant                                `json:"grants"`
+	Bindings     map[string]map[string]string                    `json:"bindings"`               // source/task -> frozen runtime
+	Preparations map[string]map[string]bool                      `json:"preparations,omitempty"` // no native start attempted
 }
 type Server struct {
-	stageMu     sync.RWMutex
-	mu          sync.Mutex
-	root        string
-	state       registry
-	factory     Factory
-	ready       func(context.Context) error
+	stageMu  sync.RWMutex
+	mu       sync.Mutex
+	root     string
+	state    registry
+	factory  Factory
+	ready    func(context.Context) error
+	profiles interface {
+		api.WorkerModelProfileCatalog
+		api.WorkerProfileResolver
+	}
 	owners      map[string]Owner
 	resultReads map[string]resultReadReceipt
 }
@@ -100,6 +105,9 @@ func Open(root string, factory Factory) (*Server, error) {
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
+	}
+	if s.state.Profiles == nil {
+		s.state.Profiles = map[string]map[string]api.WorkExecutionSettings{}
 	}
 	if s.state.Preparations == nil {
 		s.state.Preparations = map[string]map[string]bool{}
@@ -223,7 +231,7 @@ func (s *Server) owner(ctx context.Context, peer, id, runtime string, newBinding
 		}
 		runtime = bound
 	} else {
-		runtime = ""
+		runtime, _ = ctx.Value(profileHarnessKey{}).(string)
 	}
 	// Only an undispatched preparation/new task consults current admission.
 	// All retained operations resolve their frozen source/runtime owner.
@@ -235,7 +243,7 @@ func (s *Server) owner(ctx context.Context, peer, id, runtime string, newBinding
 	if err != nil {
 		return nil, nil, err
 	}
-	if selected != "codex" && selected != "caelis" {
+	if !api.SupportedWorkerHarness(selected) {
 		return nil, nil, errors.New("worker_runtime_unavailable")
 	}
 	if exists && selected != bound {
@@ -347,6 +355,32 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		}
 		return out
 	}
+	profileID := in.Start.Profile
+	explicit := in.Action == PrepareProfile || in.Action == StartProfile
+	if in.Action == ModelProfiles {
+		if s.profiles == nil {
+			return fail(profileUnavailable())
+		}
+		var err error
+		out.Profiles, err = s.profiles.WorkerModelProfiles(ctx, "")
+		if err != nil {
+			return fail(profileUnavailable())
+		}
+		out.ProfileSupport = true
+		return
+	}
+	if explicit {
+		if profileID == "" || s.profiles == nil {
+			return fail(profileUnavailable())
+		}
+		if in.Action == PrepareProfile {
+			in.Action = "prepare"
+		} else {
+			in.Action = "start"
+		}
+	} else if profileID != "" {
+		return fail(profileUnavailable())
+	}
 	if in.Action == "unpair" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -361,13 +395,14 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			}
 		}
 		old := s.state.Grants[peer]
-		bindings, preparations := s.state.Bindings[peer], s.state.Preparations[peer]
+		bindings, preparations, profiles := s.state.Bindings[peer], s.state.Preparations[peer], s.state.Profiles[peer]
 		delete(s.state.Grants, peer)
 		delete(s.state.Bindings, peer)
 		delete(s.state.Preparations, peer)
+		delete(s.state.Profiles, peer)
 		if err := s.save(); err != nil {
 			s.state.Grants[peer] = old
-			s.state.Bindings[peer], s.state.Preparations[peer] = bindings, preparations
+			s.state.Bindings[peer], s.state.Preparations[peer], s.state.Profiles[peer] = bindings, preparations, profiles
 			return fail(err)
 		}
 		return
@@ -477,9 +512,40 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(errors.New("worker_workspace_not_absolute"))
 		}
 	}
+	var selected *api.WorkExecutionSettings
+	if explicit {
+		s.mu.Lock()
+		saved, exists := s.state.Profiles[peer][id]
+		prepared := s.state.Preparations[peer][id]
+		bound := s.state.Bindings[peer][id]
+		s.mu.Unlock()
+		if exists {
+			if saved.Profile != profileID {
+				return fail(profileUnavailable())
+			}
+			selected = &saved
+		} else {
+			if in.Action != "prepare" || bound != "" && !prepared {
+				return fail(profileUnavailable())
+			}
+			runtime, work, err := s.profiles.ResolveWorkerProfile(ctx, profileID)
+			if err != nil || runtime != api.WorkerProfileHarness(profileID) {
+				return fail(profileUnavailable())
+			}
+			selected = &work
+		}
+		harness := api.WorkerProfileHarness(profileID)
+		if in.Runtime != harness {
+			return fail(profileUnavailable())
+		}
+		ctx = context.WithValue(ctx, profileHarnessKey{}, harness)
+	}
 	owner, work, err := s.owner(ctx, peer, id, in.Runtime, in.Action == "prepare" || in.Action == "start")
 	if err != nil {
 		return fail(err)
+	}
+	if selected != nil {
+		work = selected
 	}
 	// A durable original receipt is readable even when its native process or
 	// request is gone. Authenticated source/binding lookup above is still required;
@@ -551,6 +617,12 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(err)
 		}
 		out.Task = api.Task{ID: id, Workspace: workspace}
+		if explicit {
+			if err = s.savePreparedProfile(peer, id, *selected); err != nil {
+				return fail(err)
+			}
+			out.Task.Profile = profileID
+		}
 		if p, ok := owner.(api.WorkCapabilityProvider); ok {
 			out.Capabilities, err = p.WorkCapabilities(ctx, "")
 			if err != nil {
@@ -599,6 +671,11 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if !authenticated || !granted || grant.Revoked || grant.Hash != proof.Hash || proof.Peer != peer || s.state.Bindings[peer][id] == "" {
 			s.mu.Unlock()
 			return fail(errors.New("peer_authorization_revoked"))
+		}
+		saved, hasProfile := s.state.Profiles[peer][id]
+		if explicit && (!hasProfile || selected == nil || saved != *selected) || !explicit && hasProfile {
+			s.mu.Unlock()
+			return fail(profileUnavailable())
 		}
 		wasPrepared := s.state.Preparations[peer][id]
 		delete(s.state.Preparations[peer], id)
@@ -769,10 +846,15 @@ func (s *Server) releasePreparation(peer, id string) error {
 	}
 	runtime := s.state.Bindings[peer][id]
 	delete(s.state.Preparations[peer], id)
+	profile, hasProfile := s.state.Profiles[peer][id]
+	delete(s.state.Profiles[peer], id)
 	delete(s.state.Bindings[peer], id)
 	if err := s.save(); err != nil {
 		s.state.Preparations[peer][id] = true
 		s.state.Bindings[peer][id] = runtime
+		if hasProfile {
+			s.state.Profiles[peer][id] = profile
+		}
 		return err
 	}
 	return nil

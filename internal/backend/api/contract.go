@@ -444,11 +444,13 @@ type ExecutionSettings struct {
 // WorkExecutionSettings selects only the model for newly delegated work.
 // Empty Model means Runtime default, then Bot fallback. Permissions are separate.
 type WorkExecutionSettings struct {
+	Profile     string `json:"profile,omitempty"`
 	Model       string `json:"model"`
 	Effort      string `json:"effort"`
 	ServiceTier string `json:"serviceTier"`
 }
 type ModelOption struct {
+	Profile       string        `json:"profile,omitempty"`
 	ImageInput    *bool         `json:"imageInput"`
 	Model         string        `json:"model"`
 	Name          string        `json:"name"`

@@ -1,0 +1,359 @@
+package acp
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+)
+
+func (e *Engine) WorkAdmission(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return errors.New("ACP backend closed")
+	}
+	if e.retained {
+		return nil
+	}
+	call, ok := api.ToolInvocationFromContext(ctx)
+	if !ok || call.Provider != e.options.Agent.ID || call.CallID == "" || e.resident.active == nil || e.resident.connection == nil || call.Session != e.resident.Session || call.Turn != e.resident.active.id {
+		return &api.WorkMessageRejection{Code: "source_not_authorized", Cause: errors.New("Worker work requires a call from the active ACP resident.")}
+	}
+	return nil
+}
+
+func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return api.Task{}, err
+	}
+	defer e.op.Unlock()
+	if !filepath.IsLocal(in.ID) || in.ID == "." || len(in.ID) > 160 || in.ID != filepath.Base(in.ID) || strings.ContainsAny(in.ID, "/\\") || in.RequestID == "" || !filepath.IsAbs(in.Workspace) {
+		return api.Task{}, rejectWork("workspace_invalid", "A Worker needs an owned workspace and request.")
+	}
+	intent := in
+	intent.Machine = ""
+	fp := api.WorkFingerprint(intent)
+	e.mu.Lock()
+	s := e.workers[in.ID]
+	if err := e.unreadableWorkers[in.ID]; err != nil {
+		e.mu.Unlock()
+		return api.Task{}, err
+	}
+	if s != nil {
+		task := s.Task
+		phase := s.Phase
+		old, ok := s.Operations[in.RequestID]
+		e.mu.Unlock()
+		if ok && old.Fingerprint == fp {
+			return task, nil
+		}
+		if !ok && phase == "idle" {
+			task.Status, task.Outcome = "unknown", "unknown"
+			return task, nil
+		}
+		task.Outcome = "conflicted"
+		return task, rejectWork("native_conflict", "This Worker already has an original binding.")
+	}
+	e.mu.Unlock()
+	if err := e.checkWorkspace(in.Workspace); err != nil {
+		return api.Task{}, err
+	}
+	want := e.options.WorkExecution
+	if in.ExecutionOverride != nil {
+		want = *in.ExecutionOverride
+	}
+	task := api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: in.Profile, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "unknown", Outcome: "unknown"}
+	s = &session{path: filepath.Join(e.options.Directory, "acp-workers", in.ID+".json"), savedSession: savedSession{Version: 1, Phase: "idle", Prompt: in.Prompt, Task: task, Operations: map[string]operation{}}}
+	if err := e.open(ctx, s, in.Workspace, want, false); err != nil {
+		task.Status, task.Outcome = "failed", "rejected"
+		code := "native_rejected"
+		if in.Profile != "" {
+			code = "profile_unavailable"
+		}
+		return task, &api.WorkMessageRejection{Code: code, Cause: err}
+	}
+	e.mu.Lock()
+	e.workers[in.ID] = s
+	if s.Task.Profile == "" && s.Execution.Model != "" {
+		s.Task.Profile = api.WorkerProfileID(e.options.Agent.ID, s.Execution.Model)
+	}
+	execution := s.Execution
+	execution.Profile = s.Task.Profile
+	s.Task.Execution = &execution
+	c := s.connection
+	e.mu.Unlock()
+	if c == nil {
+		return task, errors.New("Original ACP Worker disconnected before input.")
+	}
+	text := in.Prompt
+	if in.Instructions != "" {
+		text = in.Instructions + "\n\n" + text
+	}
+	retained, err := e.retainInputs(ctx, s, in.RequestID, text, in.Files)
+	var blocks []wire.ContentBlock
+	if err == nil {
+		blocks, err = promptContent(c, text, retained)
+	}
+	if err != nil {
+		e.mu.Lock()
+		s.Task.Status, s.Task.Outcome, s.Phase = "failed", "rejected", "failed"
+		s.Operations[in.RequestID] = operation{Kind: "start", Fingerprint: fp, Outcome: "rejected"}
+		_ = s.save()
+		task = s.Task
+		e.signal()
+		e.mu.Unlock()
+		return task, err
+	}
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
+	e.mu.Lock()
+	task = s.Task
+	e.mu.Unlock()
+	if receipt.Outcome == "rejected" && task.Outcome == "unknown" {
+		task.Outcome = "rejected"
+	}
+	return task, err
+}
+
+func rejectWork(code, message string) error {
+	return &api.WorkMessageRejection{Code: code, Cause: errors.New(message)}
+}
+func (e *Engine) checkWorkspace(workspace string) error {
+	if e.options.Notebook == "" {
+		return nil
+	}
+	notebook, err := filepath.EvalSymlinks(e.options.Notebook)
+	if err != nil {
+		notebook = e.options.Notebook
+	}
+	directory, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		directory = workspace
+	}
+	if within(notebook, directory) || within(directory, notebook) {
+		return rejectWork("workspace_invalid", "Choose a workspace outside the private Bot Notebook.")
+	}
+	return nil
+}
+func within(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (e *Engine) ReadWork(_ context.Context, id string) (api.Task, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.workers[id]; s != nil {
+		return s.Task, nil
+	}
+	return api.Task{}, errors.New("Original ACP Worker is unavailable.")
+}
+func (e *Engine) WorkMessageRecorded(in api.TaskMessage) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.workers[in.ID]; s != nil {
+		_, ok := s.Operations[in.RequestID]
+		return ok
+	}
+	return false
+}
+func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return api.Task{}, err
+	}
+	defer e.op.Unlock()
+	fp := api.WorkFingerprint(in)
+	e.mu.Lock()
+	s := e.workers[in.ID]
+	if s == nil || e.closed {
+		e.mu.Unlock()
+		return api.Task{}, errors.New("Original ACP Worker is unavailable.")
+	}
+	task := s.Task
+	if old, ok := s.Operations[in.RequestID]; ok {
+		e.mu.Unlock()
+		r, err := existingReceipt(in.RequestID, fp, old)
+		task.Outcome = r.Outcome
+		return task, err
+	}
+	if s.active != nil || s.lost || in.RequestID == "" {
+		e.mu.Unlock()
+		task.Outcome = "rejected"
+		return task, rejectWork("native_rejected", "The original ACP Worker is active or its last result is uncertain. Read its original receipt.")
+	}
+	workspace, want := s.Workspace, s.Execution
+	e.mu.Unlock()
+	if err := e.open(ctx, s, workspace, want, false); err != nil {
+		task.Outcome = "rejected"
+		return task, err
+	}
+	e.mu.Lock()
+	c := s.connection
+	e.mu.Unlock()
+	if c == nil {
+		return task, errors.New("Original ACP Worker disconnected before input.")
+	}
+	retained, err := e.retainInputs(ctx, s, in.RequestID, in.Prompt, in.Files)
+	if err != nil {
+		task.Outcome = "rejected"
+		return task, err
+	}
+	blocks, err := promptContent(c, in.Prompt, retained)
+	if err != nil {
+		task.Outcome = "rejected"
+		return task, err
+	}
+	_, err = e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
+	e.mu.Lock()
+	task = s.Task
+	e.mu.Unlock()
+	return task, err
+}
+func (e *Engine) StopWork(ctx context.Context, id string) (api.Task, error) {
+	return e.StopWorkRequest(ctx, api.WorkStop{ID: id})
+}
+func (e *Engine) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task, error) {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return api.Task{}, err
+	}
+	defer e.op.Unlock()
+	e.mu.Lock()
+	s := e.workers[in.ID]
+	e.mu.Unlock()
+	if s == nil {
+		return api.Task{}, errors.New("Original ACP Worker is unavailable.")
+	}
+	err := e.stopWork(ctx, s, in)
+	e.mu.Lock()
+	task := s.Task
+	e.mu.Unlock()
+	return task, err
+}
+func (e *Engine) workerState(s *session) api.WorkState {
+	activity := "idle"
+	if s.active != nil {
+		activity = "active"
+	} else if s.lost || s.Phase == "idle" {
+		activity = api.WorkActivityOwnerUnavailable
+	}
+	return api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+}
+func (e *Engine) WorkStates() []api.WorkState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]api.WorkState, 0, len(e.workers))
+	for _, s := range e.workers {
+		out = append(out, e.workerState(s))
+	}
+	return out
+}
+func (e *Engine) WorkTerminal(context.Context, string) (api.TerminalTarget, error) {
+	return api.TerminalTarget{}, errors.New("This ACP Worker does not expose a terminal attachment.")
+}
+func (e *Engine) ReadWorkConversation(_ context.Context, id string) ([]api.TaskConversationMessage, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.workers[id]
+	if s == nil {
+		return nil, errors.New("Original ACP Worker is unavailable.")
+	}
+	out := []api.TaskConversationMessage{}
+	for _, item := range s.Items {
+		if (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed" {
+			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: item.Kind, Text: item.Text, Artifacts: item.Artifacts})
+		}
+	}
+	return out, nil
+}
+func (e *Engine) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) (api.WorkOperation, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.workers[q.TaskID]; s != nil {
+		if op, ok := s.Operations[q.RequestID]; ok && op.Kind == q.Kind && op.Fingerprint == q.Fingerprint {
+			return api.WorkOperation{WorkOperationQuery: q, Outcome: op.Outcome}, nil
+		}
+	}
+	return api.WorkOperation{WorkOperationQuery: q, Outcome: "unknown"}, nil
+}
+func (e *Engine) WorkCapabilities(_ context.Context, id string) (api.WorkCapabilities, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if id == "" {
+		return e.workCapabilities(nil), nil
+	}
+	if s := e.workers[id]; s != nil {
+		return e.workCapabilities(s), nil
+	}
+	return api.WorkCapabilities{}, errors.New("Original ACP Worker is unavailable.")
+}
+func (e *Engine) workCapabilities(s *session) api.WorkCapabilities {
+	owner, build := e.options.Agent.ID+":"+api.WorkFingerprint(e.options.Directory), "ACP "+wire.SchemaTag
+	if s != nil {
+		owner = e.owner(s)
+		if s.connection != nil {
+			build = s.connection.build
+		}
+	}
+	return api.WorkCapabilities{Contract: api.WorkerContract, Runtime: e.options.Agent.ID, Owner: owner, Build: build, History: true, Observe: true, Interactions: true, Reconcile: true, Files: true, InputMaxFiles: 4, InputMaxFileBytes: maxInputBytes}
+}
+func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.workers[id]
+	if s == nil {
+		return api.WorkObservation{}, errors.New("Original ACP Worker is unavailable.")
+	}
+	items := append([]api.Item{}, s.Items...)
+	for i := range items {
+		items[i].HistoryID = items[i].ID
+	}
+	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
+}
+func (e *Engine) DecideWork(ctx context.Context, in api.WorkDecision) error {
+	if in.TaskID == "" {
+		return api.DecisionValidationError{Message: "The original ACP Worker is unavailable."}
+	}
+	return e.decide(ctx, in.TaskID, in.Decision)
+}
+func (e *Engine) WorkApprovalURL(context.Context, string, string) (string, error) {
+	return "", errors.New("This ACP operation has no approval URL.")
+}
+
+func (e *Engine) stopWork(ctx context.Context, s *session, in api.WorkStop) error {
+	if in.RequestID == "" {
+		return e.interrupt(ctx, s, in.ExecutionKey)
+	}
+	e.mu.Lock()
+	fp := api.WorkFingerprint(in)
+	if prior, ok := s.Operations[in.RequestID]; ok {
+		e.mu.Unlock()
+		_, err := existingReceipt(in.RequestID, fp, prior)
+		return err
+	}
+	if s.active == nil || s.connection == nil || in.ExecutionKey == "" || s.active.id != in.ExecutionKey {
+		e.mu.Unlock()
+		return rejectWork("native_conflict", "The original ACP turn is no longer active.")
+	}
+	if s.active.stopSent || s.active.stopRequest != "" {
+		e.mu.Unlock()
+		return rejectWork("native_conflict", "A stop has already been sent to the original ACP turn.")
+	}
+	s.Operations[in.RequestID] = operation{Kind: "stop", Fingerprint: fp, Outcome: "unknown"}
+	if err := s.save(); err != nil {
+		delete(s.Operations, in.RequestID)
+		e.mu.Unlock()
+		return err
+	}
+	s.active.stopRequest = in.RequestID
+	e.mu.Unlock()
+	return e.interrupt(ctx, s, in.ExecutionKey)
+}

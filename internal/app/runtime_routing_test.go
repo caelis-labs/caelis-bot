@@ -264,15 +264,26 @@ func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
 	if err := os.WriteFile(memory, []byte("# Fixture shared memory\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	selectModel("antigravity", "antigravity-chat")
+	agy := engines["antigravity"]
+	agyInput := api.Submission{ID: "acp-original-request", Text: "fixture ACP"}
+	if receipt, err := a.Backend.Submit(t.Context(), agyInput); err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	agy.mu.Lock()
+	agy.view.Approvals = []api.Approval{{ID: "agy-original-question", Status: "pending", Action: "question", TurnKey: agy.view.CurrentTurn}}
+	agy.publish()
+	agy.mu.Unlock()
+
 	selectModel("caelis", "caelis-chat")
-	if a.Backend.ProviderInfo().ID != "caelis" || codex.Snapshot().Phase != "working" {
+	if a.Backend.ProviderInfo().ID != "caelis" || codex.Snapshot().Phase != "working" || agy.Snapshot().Phase != "working" {
 		t.Fatal("new selection did not take effect while original was active")
 	}
 	if err := a.Backend.Decide(t.Context(), api.Decision{ID: "codex-original-approval", Choice: "allow"}); err != nil {
 		t.Fatal(err)
 	}
 	caelis := engines["caelis"]
-	for _, e := range []*routingEngine{codex, caelis} {
+	for _, e := range []*routingEngine{codex, agy, caelis} {
 		if e.tools.NotebookDirectory != filepath.Dir(memory) {
 			t.Fatal("resident was configured with a different Notebook")
 		}
@@ -291,9 +302,17 @@ func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
 	if got := caelis.inputs; !slices.Equal(got, []routedInput{{telegram.ID, caelis.session, "caelis-chat"}}) {
 		t.Fatal("Telegram used the wrong target", got)
 	}
+	if err := a.Backend.Decide(t.Context(), api.Decision{ID: "agy-original-question", Choice: "accept"}); err != nil {
+		t.Fatal(err)
+	}
 	codex.finish(first.ID)
+	agy.finish(agyInput.ID)
 	caelis.finish(telegram.ID)
-	waitRuntimeItems(t, a, api.ChatID(codex.session, "reply:"+first.ID), api.ChatID(caelis.session, "reply:"+telegram.ID))
+	waitRuntimeItems(t, a, api.ChatID(codex.session, "reply:"+first.ID), api.ChatID(agy.session, "reply:"+agyInput.ID), api.ChatID(caelis.session, "reply:"+telegram.ID))
+	selectModel("antigravity", "antigravity-next")
+	if got := agy.Snapshot(); got.RuntimeOwner != agy.session || !got.CanSend {
+		t.Fatalf("switch back lost the original ACP owner: %+v", got)
+	}
 	if got := codex.Snapshot(); got.Phase != "idle" || got.RuntimeOwner != codex.session {
 		t.Fatal("outgoing turn did not finish on its original session", got.Phase)
 	}

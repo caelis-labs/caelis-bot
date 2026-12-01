@@ -263,6 +263,11 @@ func taskRequestValid(id, text string) bool {
 }
 func (s *Session) taskView(t *taskRecord) api.Task {
 	v := t.View
+	if t.Thread != "" && t.Execution != nil {
+		execution := *t.Execution
+		execution.Profile = api.WorkerProfileID("codex", execution.Model)
+		v.Profile, v.Execution = execution.Profile, &execution
+	}
 	if s.binding.LostOwnerTasks[v.ID] {
 		if !terminal(v.Status) || t.Pending != "" || taskHasUnknownReceipt(t) || t.StopPendingRequest != "" && t.StopPendingStatus == "" {
 			v.Status = "unknown"
@@ -374,7 +379,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return api.Task{}, errors.New("当前运行中的工作连接过多，请等待已完成任务释放资源后重试")
 	}
 	workspace := in.Workspace
-	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Source: s.binding.DelegationText, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
+	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Source: s.binding.DelegationText, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
 	if s.binding.Tasks == nil {
 		s.binding.Tasks = map[string]*taskRecord{}
 	}
@@ -420,6 +425,17 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	t.Thread = response.Thread.ID
 	t.Execution, t.ModelProvider = response.execution(), response.ModelProvider
+	if in.Profile != "" && !sameWorkSelection(execution, *t.Execution) {
+		t.View.Status, t.View.Outcome = "failed", "rejected"
+		r := t.Requests[in.RequestID]
+		r.Outcome, r.Phase = "rejected", "settled"
+		t.Requests[in.RequestID] = r
+		err := s.save()
+		v := t.View
+		s.mu.Unlock()
+		return v, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.Join(errors.New("Codex did not confirm the selected model profile."), err)}
+	}
+
 	s.children[t.Thread] = true
 	s.childWatching[t.Thread] = true // thread/start already subscribed this client.
 	s.childSubscribed[t.Thread] = true
@@ -669,7 +685,13 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 		s.childSubscribed[t.Thread] = true
 		delete(s.childRetired, t.Thread)
 		s.childRetireSeq[t.Thread]++
+		actual := response.execution()
+		if t.View.Profile != "" && t.Execution != nil && !sameWorkSelection(*t.Execution, *actual) {
+			s.mu.Unlock()
+			return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "turn/start", OutcomeUnknown: false, Cause: errors.New("Codex did not restore the original model profile.")})
+		}
 		t.Execution, t.ModelProvider = response.execution(), response.ModelProvider
+
 		err := s.save()
 		s.mu.Unlock()
 		if err != nil {
@@ -1201,4 +1223,8 @@ func (v *taskRecord) UnmarshalJSON(raw []byte) error {
 	}
 	*v = taskRecord(decoded)
 	return nil
+}
+
+func sameWorkSelection(want, actual api.WorkExecutionSettings) bool {
+	return want.Model == actual.Model && (want.Effort == "" || want.Effort == actual.Effort) && (want.ServiceTier == "" || want.ServiceTier == actual.ServiceTier)
 }

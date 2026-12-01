@@ -22,13 +22,17 @@ type residentMCPConnection struct {
 
 func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
 	if !filepath.IsAbs(notebook) {
-		return "", errors.New("Caelis resident MCP requires the private Notebook directory")
+		return "", errors.New("Resident MCP requires the private Notebook directory")
 	}
 	dir := filepath.Join(notebook, ".bot-runtime")
 	if err := localstate.EnsurePrivateDirectory(dir); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "resident-mcp.json")
+	name := "resident-mcp.json"
+	if b.runtime.provider != "caelis" {
+		name = b.runtime.provider + "-resident-mcp.json"
+	}
+	path := filepath.Join(dir, name)
 	if err := localstate.Write(path, residentMCPConnection{Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
 		return "", err
 	}
@@ -36,7 +40,7 @@ func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
 }
 
 // RunStdioArgs uses the environment for Codex and the resident Notebook
-// connection file for the Caelis stdio child.
+// connection file for the standard stdio child.
 func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return RunStdio(in, out)

@@ -29,6 +29,12 @@ type ToolInvocation struct {
 	CaelisMCP                       bool   // private Notebook MCP delivery without a native Session or Turn identity
 }
 
+// ResidentMCPInvocation binds a private, session-scoped stdio call to the live
+// resident turn before a host mutation can be admitted.
+type ResidentMCPInvocation interface {
+	ResidentMCPInvocation(string) (ToolInvocation, bool)
+}
+
 type toolInvocationKey struct{}
 
 func WithToolInvocation(ctx context.Context, invocation ToolInvocation) context.Context {

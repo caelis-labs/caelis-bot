@@ -25,7 +25,7 @@ import type { RuntimeSettings as Profile, SetupState, SetupOverview, SetupReques
 import { useI18n } from './i18n';
 import {setupStatusKey} from './settings/runtime/setup-status';
 
-const names: Record<string, string> = { caelis: 'built-in', codex: 'Codex' };
+const names: Record<string, string> = { caelis: 'built-in', codex: 'Codex', antigravity:'Antigravity' };
 const empty = (runtime: string): Profile => ({ runtime, cliPath: '', caelisStore: '' });
 const request = (settings: Profile, action: string, fields: Partial<SetupRequest> = {}): SetupRequest => ({ settings, action, provider: '', baseUrl: '', model: '', apiKey: '', ...fields });
 
@@ -60,7 +60,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const progressPercent=measured?Math.min(100,100*installProgress!.downloaded/installProgress!.total):undefined;
  const progressAmount=installProgress?.downloaded?`${(installProgress.downloaded/1048576).toFixed(1)} MB${installProgress.total?` / ${(installProgress.total/1048576).toFixed(1)} MB`:''} · ${((installProgress.bytesPerSecond||0)/1048576).toFixed(1)} MB/s`:'';
  const connectionClient = useMemo(() => createRuntimeSettingsClient(call, profile), [profile]);
- const name = onboarding ? (id === 'caelis' ? 'Caelis CLI' : 'Codex CLI') : names[id] ?? '', blocked = !!busy || !!confirm || codexInstall.running;
+ const name = onboarding ? (id === 'caelis' ? 'Caelis CLI' : id==='antigravity'?'Antigravity':'Codex CLI') : names[id] ?? '', blocked = !!busy || !!confirm || codexInstall.running;
  const selectedActive = !!overview?.hasRuntimeChoice && overview.active === id;
  useEffect(() => { if (confirm) document.querySelector('.runtime-confirm')?.scrollIntoView({ block: 'nearest' }); }, [confirm]);
  useEffect(() => { onBusy?.(blocked || !!form || !!confirm || locationOpen); return () => onBusy?.(false); }, [blocked, form, confirm, locationOpen, onBusy]);
@@ -140,7 +140,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  if(onboarding&&form==='model'&&providerSelection)return <ConnectionWizard inline onboarding initialKind={providerSelection.kind} initialChoice={providerSelection.id} client={connectionClient} active={active} onClose={()=>setForm('')} onConnected={finishOnboardingConnection}/>;
  if (onboarding && !id) return <section className="runtime-welcome">
   <header className="onboarding-route-heading"><img className="setup-avatar" src="/icons/caelis-avatar.png" alt=""/><div><h1>{t('runtime.prepareCaelisBot')}</h1><p className="setup-lead">{t('settings.setupRuntimeLead')}</p></div></header>
-  <div className="runtime-choices onboarding-routes">{['caelis', 'codex'].map(value => <button key={value} className={value === 'caelis' ? 'onboarding-route-primary' : 'onboarding-route-secondary'} onClick={() => setID(value)}><span className="onboarding-route-icon" aria-hidden="true">{value === 'caelis' ? <CubeIcon size={28} weight="duotone"/> : <TerminalIcon size={28} weight="bold"/>}</span><div className="onboarding-route-copy"><div className="onboarding-route-title"><strong>{value === 'caelis' ? t('runtime.builtinOnboardingTitle') : 'Codex'}</strong>{value === 'caelis' && <span className="onboarding-recommended"><StarIcon size={12} weight="fill" aria-hidden="true"/>{t('runtime.onboardingRecommended')}</span>}</div><span>{isWebSurface()&&value==='codex'?'使用服务端 Codex CLI，按需安装与登录。':t(value === 'caelis' ? 'runtime.caelisOnboardingLead' : 'runtime.codexOnboardingLead')}</span></div><SettingsChevron/></button>)}</div>
+  <div className="runtime-choices onboarding-routes">{['caelis', 'codex', 'antigravity'].map(value => <button key={value} className={value === 'caelis' ? 'onboarding-route-primary' : 'onboarding-route-secondary'} onClick={() => setID(value)}><span className="onboarding-route-icon" aria-hidden="true">{value === 'caelis' ? <CubeIcon size={28} weight="duotone"/> : <TerminalIcon size={28} weight="bold"/>}</span><div className="onboarding-route-copy"><div className="onboarding-route-title"><strong>{value === 'caelis' ? t('runtime.builtinOnboardingTitle') : names[value]}</strong>{value === 'caelis' && <span className="onboarding-recommended"><StarIcon size={12} weight="fill" aria-hidden="true"/>{t('runtime.onboardingRecommended')}</span>}</div><span>{isWebSurface()&&value==='codex'?'使用服务端 Codex CLI，按需安装与登录。':t(value === 'caelis' ? 'runtime.caelisOnboardingLead' : value==='antigravity'?'runtime.antigravitySetupHint':'runtime.codexOnboardingLead')}</span></div><SettingsChevron/></button>)}</div>
   {error && <Recovery message={error}/>}
   <div className="setup-end">{onBack&&<button type="button" onClick={onBack}>{t('settings.setupBack')}</button>}</div>
  </section>;
@@ -161,6 +161,13 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
    {!existingModels.length&&<div className="setup-end"><SetupButton busy={busy==='detect'} disabled={blocked} onClick={()=>void run('detect')}>{t('runtime.recheck')}</SetupButton></div>}
   </section>;
  }
+ if(onboarding&&id==='antigravity') return <section className="runtime-onboarding">
+  <SetupBack disabled={blocked} onClick={()=>setID('')}/>
+  <header><h1>Antigravity</h1><p className="setup-lead">{t('runtime.antigravitySetupHint')}</p></header>
+  {state?.message&&<p className="settings-note" role="status">{state.message}</p>}
+  {error&&<Recovery message={error}/>}
+  <div className="setup-end"><SetupButton busy={busy==='detect'} disabled={blocked} onClick={()=>void run('detect')}>{t('runtime.recheck')}</SetupButton></div>
+ </section>;
  const oauthPage = onboarding && id==='codex' && !!state?.installation.installed && (state.state==='login'||!!state.loginPending);
  const switchDisabled = blocked || state?.state !== 'ready';
  const switchHint = blocked ? t('runtime.waitCurrentAction') : state?.state === 'incompatible' ? t('runtime.incompatibleServiceHint', { name }) : state?.state === 'ready' ? t('runtime.switchTakesEffectRestart', { name }) : state ? t(setupStatusKey(state)) : t('runtime.switchAvailableAfterInstall');

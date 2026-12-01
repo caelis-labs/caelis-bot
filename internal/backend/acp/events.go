@@ -1,0 +1,302 @@
+package acp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotification) error {
+	if c.session == nil {
+		return nil
+	}
+	e, s := c.engine, c.session
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Load can replay history before its response. Only a live, loaded owner
+	// with an admitted turn may project output into this transcript.
+	if s.connection != c || in.SessionId != c.id {
+		return nil
+	}
+	u := in.Update
+	if u.ConfigOptionUpdate != nil {
+		c.configMu.Lock()
+		c.config = u.ConfigOptionUpdate.ConfigOptions
+		c.configMu.Unlock()
+		e.signal()
+		return nil
+	}
+	t := s.active
+	if t == nil {
+		return nil
+	}
+	confirmed := s.LastReceipt.Outcome == "accepted"
+	switch {
+	case u.UserMessageChunk != nil:
+		e.accept(s, t)
+	case u.AgentMessageChunk != nil:
+		e.accept(s, t)
+		if b := u.AgentMessageChunk.Content.Text; b != nil {
+			e.appendText(s, t, b.Text)
+		}
+	case u.ToolCall != nil || u.ToolCallUpdate != nil || u.Plan != nil || u.AgentThoughtChunk != nil:
+		e.accept(s, t)
+	default:
+		return nil
+	}
+	if !confirmed {
+		if err := s.save(); err != nil {
+			return err
+		}
+	}
+	e.signal()
+	return nil
+}
+
+func (e *Engine) appendText(s *session, t *turn, text string) {
+	id := t.id + "/assistant"
+	if n := len(s.Items); n > 0 && s.Items[n-1].ID == id {
+		s.Items[n-1].Text += text
+	} else {
+		s.Items = append(s.Items, api.Item{ID: id, TurnKey: t.id, Kind: "assistant", Status: "running", Text: text})
+	}
+	if s.Task.ID != "" {
+		s.Task.Result += text
+	}
+}
+
+type interaction struct {
+	turn    *turn
+	card    api.Approval
+	fields  map[string]wire.ElicitationPropertySchemaString
+	answer  chan api.Decision
+	written chan bool
+}
+
+func publicApprovals(s *session) []api.Approval {
+	out := make([]api.Approval, 0, len(s.approvals))
+	for _, p := range s.approvals {
+		if p.answer != nil {
+			out = append(out, p.card)
+		}
+	}
+	slices.SortFunc(out, func(a, b api.Approval) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *interaction) (api.Decision, bool) {
+	if c.session == nil || id != c.id {
+		return api.Decision{}, false
+	}
+	e, s := c.engine, c.session
+	e.mu.Lock()
+	if s.connection != c || s.active == nil || s.active.stopSent {
+		e.mu.Unlock()
+		return api.Decision{}, false
+	}
+	i.turn = s.active
+	i.card.ID = e.options.Agent.ID + "-decision-" + rand.Text()
+	i.card.Status, i.card.TurnKey = "pending", i.turn.id
+	if s.Task.ID != "" {
+		i.card.Owner, i.card.TaskID, i.card.TaskTitle = "task", s.Task.ID, s.Task.Title
+	}
+	if s.approvals == nil {
+		s.approvals = map[string]*interaction{}
+	}
+	i.answer = make(chan api.Decision, 1)
+	i.written = make(chan bool, 1)
+	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) { i.written <- written }); err != nil {
+		e.mu.Unlock()
+		return api.Decision{}, false
+	}
+	answer := i.answer
+	s.approvals[i.card.ID] = i
+	if s.LastReceipt.Outcome != "accepted" {
+		e.accept(s, i.turn)
+		_ = s.save()
+	}
+	e.signal()
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(s.approvals, i.card.ID)
+		e.signal()
+	}()
+	select {
+	case <-ctx.Done():
+		return api.Decision{}, false
+	case <-i.turn.done:
+		return api.Decision{}, false
+	case <-i.turn.cancelPermission:
+		return api.Decision{}, false
+	case d := <-answer:
+		return d, true
+	}
+}
+
+func (c *connection) RequestPermission(ctx context.Context, in wire.RequestPermissionRequest) (wire.RequestPermissionResponse, error) {
+	title := "Agent permission request"
+	if in.ToolCall.Title != nil {
+		title = *in.ToolCall.Title
+	}
+	details, err := json.Marshal(in.ToolCall)
+	if err != nil {
+		return wire.RequestPermissionResponse{}, err
+	}
+	card := api.Approval{Title: title, Action: "permission", Details: string(details)}
+	for _, opt := range in.Options {
+		if opt.OptionId == "" {
+			return wire.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
+		}
+		card.Choices = append(card.Choices, api.Choice{ID: string(opt.OptionId), Label: opt.Name, Scope: string(opt.Kind)})
+	}
+	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card})
+	if !ok {
+		return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeCancelled()}, nil
+	}
+	return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeSelected(wire.PermissionOptionId(selected.Choice))}, nil
+}
+
+func (c *connection) CreateElicitation(ctx context.Context, in wire.CreateElicitationRequest) (wire.CreateElicitationResponse, error) {
+	declined := wire.CreateElicitationResponse{Decline: &wire.CreateElicitationDecline{Action: "decline"}}
+	f := in.Form
+	if f == nil || f.SessionId == nil || f.RequestId != nil {
+		return declined, nil
+	}
+	i := &interaction{fields: map[string]wire.ElicitationPropertySchemaString{}, card: api.Approval{Title: f.Message, Action: "question", Choices: []api.Choice{{ID: "accept", Label: "Submit"}, {ID: "decline", Label: "Decline"}}}}
+	for _, key := range slices.Sorted(maps.Keys(f.RequestedSchema.Properties)) {
+		raw, err := json.Marshal(f.RequestedSchema.Properties[key])
+		if err != nil {
+			return declined, nil
+		}
+		var spec wire.ElicitationPropertySchema
+		if json.Unmarshal(raw, &spec) != nil || spec.String == nil {
+			return declined, nil
+		}
+		v := *spec.String
+		if v.Format != nil {
+			return declined, nil
+		}
+		if v.Pattern != nil {
+			if _, err := regexp.Compile(*v.Pattern); err != nil {
+				return declined, nil
+			}
+		}
+		q := api.Question{ID: key, Title: key, Required: slices.Contains(f.RequestedSchema.Required, key), Type: "text"}
+		if v.Title != nil {
+			q.Title = *v.Title
+		}
+		if v.Description != nil {
+			q.Title += "\n" + *v.Description
+		}
+		for _, value := range v.Enum {
+			q.Options = append(q.Options, api.Choice{ID: value, Label: value})
+		}
+		for _, value := range v.OneOf {
+			q.Options = append(q.Options, api.Choice{ID: value.Const, Label: value.Title})
+		}
+		i.card.Questions = append(i.card.Questions, q)
+		i.fields[key] = v
+	}
+	d, ok := c.waitDecision(ctx, *f.SessionId, i)
+	if !ok {
+		return wire.CreateElicitationResponse{Cancel: &wire.CreateElicitationCancel{Action: "cancel"}}, nil
+	}
+	if d.Choice == "decline" {
+		return declined, nil
+	}
+	answer := map[string]any{}
+	for id, values := range d.Answers {
+		if len(values) > 0 {
+			answer[id] = values[0]
+		}
+	}
+	return wire.CreateElicitationResponse{Accept: &wire.CreateElicitationAccept{Action: "accept", Content: answer}}, nil
+}
+
+func (e *Engine) Decide(ctx context.Context, d api.Decision) error {
+	return e.decide(ctx, "", d)
+}
+func (e *Engine) decide(ctx context.Context, taskID string, d api.Decision) error {
+	e.mu.Lock()
+	s := e.resident
+	if taskID != "" {
+		s = e.workers[taskID]
+	}
+	if s == nil {
+		e.mu.Unlock()
+		return api.DecisionValidationError{Message: "The original ACP session is unavailable."}
+	}
+	i, err := e.queueDecision(s, d)
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	disconnected := s.connection.child.Connection.Done()
+	e.mu.Unlock()
+	select {
+	case written := <-i.written:
+		if written {
+			return nil
+		}
+	case <-ctx.Done():
+	case <-disconnected:
+	case <-i.turn.done:
+	}
+	select {
+	case written := <-i.written:
+		if written {
+			return nil
+		}
+	default:
+	}
+	return errors.New("Delivery of the original ACP response could not be confirmed.")
+}
+func (e *Engine) queueDecision(s *session, d api.Decision) (*interaction, error) {
+	i := s.approvals[d.ID]
+	if i == nil || i.answer == nil || s.active != i.turn || s.connection == nil {
+		return nil, api.DecisionValidationError{Message: "The original ACP request is no longer pending."}
+	}
+	if !slices.ContainsFunc(i.card.Choices, func(choice api.Choice) bool { return choice.ID == d.Choice }) {
+		return nil, api.DecisionValidationError{Message: "Choose an option from the original ACP request."}
+	}
+	if i.fields != nil && d.Choice == "accept" {
+		for _, q := range i.card.Questions {
+			values := d.Answers[q.ID]
+			if len(values) == 0 && !q.Required {
+				continue
+			}
+			if len(values) != 1 || !validAnswer(values[0], q, i.fields[q.ID]) {
+				return nil, api.DecisionValidationError{Message: "Enter a valid answer for each required field."}
+			}
+		}
+	} else if len(d.Answers) != 0 {
+		return nil, api.DecisionValidationError{Message: "This ACP choice does not take answers."}
+	}
+	for key := range d.Answers {
+		if _, ok := i.fields[key]; !ok {
+			return nil, api.DecisionValidationError{Message: "The original ACP form does not contain that field."}
+		}
+	}
+	i.answer <- d
+	i.answer = nil
+	e.signal()
+	return i, nil
+}
+func validAnswer(value string, q api.Question, spec wire.ElicitationPropertySchemaString) bool {
+	if len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(v api.Choice) bool { return v.ID == value }) {
+		return false
+	}
+	length := uint32(utf8.RuneCountInString(value))
+	return (spec.MinLength == nil || length >= *spec.MinLength) && (spec.MaxLength == nil || length <= *spec.MaxLength) && (spec.Pattern == nil || regexp.MustCompile(*spec.Pattern).MatchString(value))
+}

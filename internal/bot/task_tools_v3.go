@@ -63,6 +63,12 @@ func taskReceipt(task api.Task) map[string]any {
 	if task.Title != "" {
 		data["title"] = task.Title
 	}
+	if task.Profile != "" {
+		data["profile"] = task.Profile
+	}
+	if task.Execution != nil {
+		data["execution"] = task.Execution
+	}
 	if task.Outcome != "" {
 		data["outcome"] = task.Outcome
 	}
@@ -80,9 +86,9 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	taskID := str(q, "task")
 	if taskID != "" {
-		for _, key := range []string{"title", "workspace", "environment"} {
+		for _, key := range []string{"title", "workspace", "environment", "profile"} {
 			if _, supplied := q[key]; supplied {
-				return compactError("invalid_arguments", errors.New("title, workspace and environment are creation-only; this task keeps its original binding"))
+				return compactError("invalid_arguments", errors.New("title, workspace, environment and profile are creation-only; this task keeps its original binding"))
 			}
 		}
 	}
@@ -130,7 +136,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	bounded, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	if taskID == "" {
-		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, Attachments: attachments})
+		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, Profile: str(q, "profile"), Attachments: attachments})
 	} else {
 		task, err = provider.SendTask(bounded, api.TaskMessage{ID: taskID, RequestID: requestID, Prompt: str(q, "prompt"), Attachments: attachments})
 	}
@@ -165,6 +171,8 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 
 func delegationRejectionGuidance(reason string) string {
 	switch reason {
+	case "profile_unavailable":
+		return "That model profile is unavailable on the chosen environment. Use bot_tasks profiles to refresh its catalog, then select an available profile or restore the agent on that environment."
 	case "updater_paused":
 		return "Worker admission is temporarily paused for an update. Retry later, after at least 30 seconds; retain the original request and task."
 	case "capacity_full":
@@ -244,6 +252,20 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	switch str(q, "type") {
+	case "profiles":
+		p, ok := provider.(api.WorkerModelProfileCatalog)
+		if !ok {
+			return compactError("unavailable", errors.New("Worker model profiles are unavailable"))
+		}
+		machine := str(q, "environment")
+		if machine == "local" {
+			machine = ""
+		}
+		v, err := p.WorkerModelProfiles(bounded, machine)
+		if err != nil {
+			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the target connection and version."))
+		}
+		return boundedData(map[string]any{"ok": true, "data": v}, q)
 	case "ssh_hosts":
 		p, ok := provider.(interface{ SSHHosts() (api.SSHHosts, error) })
 		if !ok {

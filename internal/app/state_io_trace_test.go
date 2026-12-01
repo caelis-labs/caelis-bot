@@ -4,10 +4,17 @@ import (
 	"os"
 	"testing"
 
+	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "--bot-tools" {
+		if bot.RunStdioArgs(os.Args[2:], os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv("BOT_UPGRADE_CLI_FIXTURE") == "1" {
 		os.Exit(runUpgradeCLIFixture())
 	}

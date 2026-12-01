@@ -118,6 +118,7 @@
   "chooseRuntimeLead": "选择一种连接方式，即可开始聊天。",
   "useRuntime": "{name}",
   "caelisOnboardingLead": "由 Caelis 驱动，自由连接模型服务。",
+  "antigravitySetupHint": "安装官方 Antigravity CLI 并在其中登录，然后重新检测连接。",
   "codexOnboardingLead": "使用本机 Codex CLI，按需引导安装与登录。",
   "setupLater": "稍后设置",
   "waitCurrentAction": "请等待当前操作完成",

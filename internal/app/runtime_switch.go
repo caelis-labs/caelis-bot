@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
@@ -138,27 +139,44 @@ func (a *Application) prepareResident(ctx context.Context, settings api.RuntimeS
 		return nil, target, err
 	}
 	if entry == nil {
-		// A Worker-only facade has its own lifetime. Hand it off only on the
-		// first resident attachment, before opening a second ledger writer.
-		if err := a.localWork.BeginResidentSwitch(ctx, settings.Runtime); err != nil {
-			return nil, target, err
+		var engine api.Engine
+		var adopted *acp.Engine
+		if settings.Runtime == acp.Antigravity {
+			a.localWork.mu.Lock()
+			adopted, _ = a.localWork.owners[settings.Runtime].(*acp.Engine)
+			a.localWork.mu.Unlock()
 		}
-		defer a.localWork.EndResidentSwitch()
-		dir, err := providerDirectory(a.root, settings.Runtime)
-		if err != nil {
-			return nil, target, err
-		}
-		engine, err := factory.Open(providerConfig{
-			Diagnostics: a.host.Diagnostics, Settings: settings, Execution: target.Execution,
-			WorkExecution: target.Work, WorkDirectory: filepath.Join(dir, "Work"),
-			WorkRoot: filepath.Join(a.root, "Tasks"), ConversationFile: filepath.Join(dir, "conversation.json"),
-		})
-		if err != nil {
-			return nil, target, err
+		if adopted != nil {
+			if err := adopted.EnableResident(ctx, acp.AntigravityAgent(settings.CLIPath), target.Execution); err != nil {
+				return nil, target, err
+			}
+			engine = adopted
+		} else {
+			// Hand off a Worker-only facade before opening a second ledger writer.
+			if err := a.localWork.BeginResidentSwitch(ctx, settings.Runtime); err != nil {
+				return nil, target, err
+			}
+			defer a.localWork.EndResidentSwitch()
+			dir, err := providerDirectory(a.root, settings.Runtime)
+			if err != nil {
+				return nil, target, err
+			}
+			engine, err = factory.Open(providerConfig{
+				Diagnostics: a.host.Diagnostics, Settings: settings, Execution: target.Execution,
+				WorkExecution: target.Work, WorkDirectory: filepath.Join(dir, "Work"),
+				WorkRoot: filepath.Join(a.root, "Tasks"), ConversationFile: filepath.Join(dir, "conversation.json"),
+			})
+			if err != nil {
+				return nil, target, err
+			}
 		}
 		entry, err = a.preparePeer(engine, settings)
 		if err != nil {
-			closeRuntimeEngine(engine)
+			if adopted != nil {
+				adopted.DiscardResident()
+			} else {
+				closeRuntimeEngine(engine)
+			}
 			return nil, target, err
 		}
 		a.residentMu.Lock()
@@ -183,7 +201,7 @@ func (a *Application) restoreResident(ctx context.Context, runtime string) {
 		return
 	}
 	if runtime == "codex" && !codex.HasResidentBinding(filepath.Join(dir, "conversation.json")) ||
-		runtime == "caelis" && !caelis.HasResidentBinding(dir) {
+		runtime == "caelis" && !caelis.HasResidentBinding(dir) || runtime == acp.Antigravity && !acp.HasResidentBinding(dir) {
 		return
 	}
 	a.lifecycleMu.Lock()

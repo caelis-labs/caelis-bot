@@ -31,7 +31,7 @@ and use the namespace and schema returned by native discovery.
 
 | Caelis discovery name | Use |
 | --- | --- |
-| `caelis_tasks__bot_delegate` | Assign or continue Worker work. |
+| `caelis_tasks__bot_delegate` | Assign or continue Worker work. Discover optional model profiles with `bot_tasks`. |
 | `caelis_tasks__bot_tasks` | Inspect, verify and manage owned tasks and receipts. |
 | `caelis_tasks__bot_interactions` | Handle original Worker questions and approvals. |
 | `caelis_tasks__bot_schedule` | Inspect arrangements, time and observation results. |

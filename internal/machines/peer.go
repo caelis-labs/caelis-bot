@@ -87,7 +87,7 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	if in.Action == "inspect" {
 		in.Action = "info"
 	}
-	if in.Action == "start" {
+	if in.Action == "start" || in.Action == workerpeer.StartProfile {
 		caps, err := s.peerCall(ctx, p.Peer, workerpeer.Request{Action: "admission", ID: in.Start.ID, Runtime: in.Runtime})
 		if err != nil {
 			return peerWorkResponse{}, err

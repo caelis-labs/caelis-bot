@@ -153,7 +153,8 @@ func Serve(r *Runtime) (*Bridge, error) {
 		return nil, e
 	}
 	b := &Bridge{runtime: r, listener: listener, done: make(chan struct{})}
-	if r.provider == "caelis" {
+	_, acpResident := r.engine.(api.ResidentMCPInvocation)
+	if r.provider == "caelis" || acpResident {
 		b.caelisMCPToken = rand.Text()
 		b.caelisCatalog = slices.DeleteFunc(r.Definitions(), func(d api.ToolDefinition) bool { return d.Name == "bot_dream" })
 	} else {
@@ -205,7 +206,8 @@ func Serve(r *Runtime) (*Bridge, error) {
 					}
 					if req.Version == caelisMCPBridgeVersion {
 						r.mu.Lock()
-						started := r.engine != nil
+						engine := r.engine
+						started := engine != nil
 						r.mu.Unlock()
 						if !started {
 							_ = json.NewEncoder(conn).Encode(compactError("runtime_unavailable", errors.New("Bot resident Runtime is unavailable.")))
@@ -214,6 +216,14 @@ func Serve(r *Runtime) (*Bridge, error) {
 						// Standard MCP supplies a transport call ID, with no
 						// native Session, Turn or user channel attribution.
 						invocation = api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), CaelisMCP: true}
+						if source, ok := engine.(api.ResidentMCPInvocation); ok {
+							var valid bool
+							invocation, valid = source.ResidentMCPInvocation(string(req.ID))
+							if !valid {
+								_ = json.NewEncoder(conn).Encode(compactError("invocation_unavailable", errors.New("The original resident turn is unavailable.")))
+								return
+							}
+						}
 						callCtx = api.WithToolInvocation(callCtx, invocation)
 					} else if r.provider == "codex" {
 						r.mu.Lock()
@@ -278,7 +288,7 @@ func (b *Bridge) authorizes(req toolRequest) bool {
 
 func (b *Bridge) Config(executable string) *api.ToolConnection {
 	config := &api.ToolConnection{WorkerInstructions: botpolicy.WorkerInstructions, Command: executable, Args: []string{"--bot-tools"}}
-	if b.runtime.provider == "caelis" {
+	if b.caelisMCPToken != "" {
 		config.PublishCaelisMCP = b.publishCaelisMCP
 		return config
 	}

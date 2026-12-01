@@ -1,7 +1,8 @@
 import type {ExecutionSettings,LocalWorkerSettings,ModelOption,RuntimeSettings,SetupOverview,SetupState,WorkExecutionSettings} from '../../backend/contract';
 
 type Call=<T>(method:string,...args:unknown[])=>Promise<T>;
-export type RuntimeID='caelis'|'codex';
+export const runtimeIDs=['caelis','codex','antigravity'] as const;
+export type RuntimeID=typeof runtimeIDs[number];
 export type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};
 export const encodeModel=(runtime:string,model:string)=>JSON.stringify([runtime,model]);
 export const followConversationModel=encodeModel('conversation','');
@@ -9,7 +10,7 @@ export const followingWorkerModel:WorkExecutionSettings={model:followConversatio
 
 export function workerPickerValue(runtime:string,value:WorkExecutionSettings):WorkExecutionSettings {
  if(runtime==='conversation'||!runtime)return followingWorkerModel;
- return {...value,model:encodeModel(runtime,value.model)};
+ return {...value,model:value.profile||encodeModel(runtime,value.model)};
 }
 
 // Inspection already carries negotiated model parameters. An older adapter may
@@ -25,7 +26,7 @@ export async function loadConnections(call:Call, selections:(values:Awaited<Retu
  // A slow preference or probe cannot hide another already-confirmed field.
  await readSelections(call,selections);
  if(!inspect)return;
- await Promise.all((typeof inspect==='string'?[inspect]:['caelis','codex'] as const).map(async id=>{
+ await Promise.all((typeof inspect==='string'?[inspect]:runtimeIDs).map(async id=>{
   try {
    const profile=await call<RuntimeSettings>('SetupProfile',id);
    const state=await call<SetupState>('InspectSetup',profile);

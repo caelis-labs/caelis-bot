@@ -139,7 +139,7 @@ func LoadCore() string {
 	return "At the start of each new Bot session, read the bot-core Skill before handling user work. Load its references only when relevant.\n"
 }
 
-// Instructions exposes standard skill metadata and a file locator to Codex.
+// Instructions exposes standard skill metadata and a file locator to clients.
 // Caelis uses native skill roots. Reading the body/references remains a model
 // tool action, never automatic prefix assembly.
 func Instructions(skillPath string) string {
@@ -176,4 +176,21 @@ func metadata(body string) (name, description string) {
 		}
 	}
 	return
+}
+
+// InstallNotebook uses the same bundled Skill installer inside the resident
+// workspace. ACP's native agent can read the files without leaving its cwd.
+func InstallNotebook(notebook string, authoring fs.FS) (string, error) {
+	dir := filepath.Join(notebook, ".bot-runtime")
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("Notebook runtime directory must be a real directory")
+	}
+	return InstallWithAuthoring(dir, authoring)
 }

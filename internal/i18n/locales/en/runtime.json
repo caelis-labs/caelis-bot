@@ -119,6 +119,7 @@
   "chooseRuntimeLead": "Choose a connection to start chatting.",
   "useRuntime": "{name}",
   "caelisOnboardingLead": "Powered by Caelis. Connect your choice of model services.",
+  "antigravitySetupHint": "Install the official Antigravity CLI and sign in there, then recheck the connection.",
   "codexOnboardingLead": "Use your local Codex CLI. We’ll guide installation and sign-in if needed.",
   "setupLater": "Set up later",
   "waitCurrentAction": "Wait for the current operation to finish",

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
@@ -30,6 +31,11 @@ type providerFactory struct {
 type factoryResolver func(string) (providerFactory, error)
 
 func resolveProvider(id string) (providerFactory, error) {
+	if id == acp.Antigravity {
+		return providerFactory{ID: id, Open: func(c providerConfig) (api.Engine, error) {
+			return acp.New(acp.Options{Agent: acp.AntigravityAgent(c.Settings.CLIPath), Directory: filepath.Dir(c.ConversationFile), Notebook: filepath.Join(filepath.Dir(c.WorkRoot), "Notebook"), WorkRoot: c.WorkRoot, Execution: c.Execution, WorkExecution: c.WorkExecution}, false)
+		}}, nil
+	}
 	if id == "caelis" {
 		return providerFactory{ID: id, Defaults: api.ExecutionSettings{ApprovalMode: "workspace-write"}, Open: func(c providerConfig) (api.Engine, error) {
 			return caelis.New(caelis.Options{Diagnostics: c.Diagnostics, Directory: filepath.Dir(c.ConversationFile), Settings: c.Settings, Execution: c.Execution, WorkExecution: c.WorkExecution}), nil

@@ -60,18 +60,21 @@ type TaskPage struct {
 }
 
 type Task struct {
-	Failure     *TaskFailure `json:"failure,omitempty"`
-	CreatedAt   string       `json:"createdAt,omitempty"`
-	MachineName string       `json:"machineName,omitempty"`
-	Machine     string       `json:"machine,omitempty"`
-	ID          string       `json:"id"`
-	Title       string       `json:"title"`
-	Workspace   string       `json:"workspace"`
-	Status      string       `json:"status"`
-	Outcome     string       `json:"outcome,omitempty"`
-	Result      string       `json:"result,omitempty"`
+	Profile     string                 `json:"profile,omitempty"`
+	Execution   *WorkExecutionSettings `json:"execution,omitempty"`
+	Failure     *TaskFailure           `json:"failure,omitempty"`
+	CreatedAt   string                 `json:"createdAt,omitempty"`
+	MachineName string                 `json:"machineName,omitempty"`
+	Machine     string                 `json:"machine,omitempty"`
+	ID          string                 `json:"id"`
+	Title       string                 `json:"title"`
+	Workspace   string                 `json:"workspace"`
+	Status      string                 `json:"status"`
+	Outcome     string                 `json:"outcome,omitempty"`
+	Result      string                 `json:"result,omitempty"`
 }
 type TaskStart struct {
+	Profile     string              `json:"profile,omitempty"`
 	Attachments []TaskFileReference `json:"attachments,omitempty"`
 	Machine     string              `json:"machine,omitempty"`
 	RequestID   string              `json:"requestId"`
