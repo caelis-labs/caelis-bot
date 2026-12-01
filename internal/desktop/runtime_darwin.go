@@ -209,14 +209,13 @@ func Run(assets fs.FS) error {
 			if !presentation.accept(surface, token) {
 				return
 			}
-			target := history
-			if surface == "settings" {
-				target = settings
+			if surface != "settings" {
+				return // Chat is already shown by its native open request.
 			}
 			syncDock(true)
-			target.UnMinimise()
-			target.Show()
-			target.Focus()
+			settings.UnMinimise()
+			settings.Show()
+			settings.Focus()
 		})
 	}
 	for _, window := range []*application.WebviewWindow{bubble, history} {
@@ -302,6 +301,13 @@ func Run(assets fs.FS) error {
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
+		// A hidden WKWebView may defer its first layout acknowledgement.
+		// Present the retained native window now. Its renderer can show loading
+		// or recovery while the snapshot is fetched.
+		syncDock(true)
+		history.UnMinimise()
+		history.Show()
+		history.Focus()
 		prepare(history, "chat", "")
 	}
 	s.openHistory = func() {
