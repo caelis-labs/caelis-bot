@@ -140,7 +140,7 @@ func TestSDKUsesTelegramContractsAndSanitizesPrivateErrors(t *testing.T) {
 	}
 	c := &sdkClient{bot: bot, http: fixtureHTTP}
 	ctx := context.Background()
-	if u, e := c.Me(ctx); e != nil || u.Username != "fixture_bot" {
+	if u, e := c.Me(ctx); e != nil || u == nil || u.ID != 123 || u.Username != "fixture_bot" {
 		t.Fatal("SDK getMe failed")
 	}
 	if v, e := c.Updates(ctx, 15); e != nil || len(v) != 1 || v[0].Message.Text != "hi" {
