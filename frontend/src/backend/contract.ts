@@ -588,6 +588,7 @@ export interface Task {
   status: string;
   outcome?: string;
   result?: string;
+  modelProvider?: string;
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;

@@ -43,7 +43,7 @@
 }
 
 .desktop-chat-panels[data-split] {
-  --worker-pane-background: color-mix(in oklab, var(--caelis-chat), var(--caelis-content) 56%);
+  --worker-pane-background: color-mix(in oklab, var(--caelis-chat), var(--caelis-content) 72%);
   grid-template-columns: clamp(338px, calc(var(--chat-share, 50%) - 4px), calc(100% - 346px)) 8px minmax(338px, 1fr);
 }
 
@@ -104,6 +104,15 @@
 
 .desktop-chat-panels[data-split] .desktop-worker-pane {
   --caelis-chat: var(--worker-pane-background);
+  --worker-pane-bottom-inset: 6px;
+  height: auto;
+  margin: 6px 10px var(--worker-pane-bottom-inset) 4px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.desktop-chat-panels[data-split] .worker-controls {
+  padding-block-end: calc(16px - var(--worker-pane-bottom-inset));
 }
 
 .desktop-worker-list,
@@ -144,6 +153,7 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  min-height: 40px;
   gap: 12px;
   padding: 10px 12px;
   border: 0;

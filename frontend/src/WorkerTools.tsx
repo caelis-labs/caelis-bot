@@ -54,9 +54,9 @@ function toolPresentation(row:WorkerMessage){
  return {...presentation,kind,title,detail:path||data?.title||title};
 }
 
-export function WorkerSpinner(){
+export function WorkerSpinner({label}:{label?:string}={}){
  const {t}=useI18n();
- return <span className="worker-spinner" role="img" aria-label={t('chat.statusInProgress')}>
+ return <span className="worker-spinner" role="img" aria-label={label??t('chat.statusInProgress')}>
   <CircleNotchIcon size={14} weight="bold" aria-hidden="true"/>
  </span>;
 }

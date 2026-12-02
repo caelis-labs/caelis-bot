@@ -59,11 +59,14 @@ export function DesktopWorkers({taskID,list,select,showList,visible}:{
     {tasks?.map(task=>{
      const state=knownWorkerTaskStatusKey(task.status);
      return <button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>select(task.id)}>
-      <span className="desktop-worker-row-title"><strong>{task.title||t('chat.taskTitle')}</strong><small>{task.machineName||(task.machine?t('chat.splitRemote'):t('chat.taskLocalMachine'))}</small></span>
+      <span className="desktop-worker-row-title">
+       <strong>{task.title||t('chat.taskTitle')}</strong>
+       {task.machine&&<small>{task.machineName||t('chat.splitRemote')}</small>}
+      </span>
       <span className="desktop-worker-row-end">
        {state&&
         <span className="desktop-worker-row-state" data-state={state==='native.taskApproval'?'approval':undefined}>
-         {state==='native.taskRunning'&&<span aria-hidden="true"><WorkerSpinner/></span>}{t(state)}
+         {state==='native.taskRunning'?<WorkerSpinner label={t(state)}/>:t(state)}
         </span>}
        <CaretRightIcon size={15} aria-hidden="true"/>
       </span>

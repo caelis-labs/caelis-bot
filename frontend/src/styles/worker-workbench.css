@@ -301,30 +301,33 @@
   outline-offset: 1px;
 }
 
-.worker-workbench .worker-chat-body[data-reading-history]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 12px;
-  background: linear-gradient(transparent, var(--caelis-content));
-  pointer-events: none;
-}
-
 .worker-latest-row {
   flex: none;
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   width: 100%;
   max-width: var(--worker-measure);
   margin-inline: auto;
   padding: 5px var(--worker-gutter);
+  background: transparent;
 }
 
 .worker-latest-row .worker-chat-latest {
   position: static;
   transform: none;
   border-color: var(--line);
+  background: transparent;
   box-shadow: none;
+}
+
+.worker-latest-row .worker-chat-latest:hover {
+  border-color: var(--muted);
+  background: transparent;
+}
+
+.worker-workbench .worker-chat-scroll:focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: -2px;
 }
 
 .worker-diff pre span {

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {workerMessages,workerMessageStart} from '../frontend/src/worker-messages.ts';
-import {createWorkerOutputReader,retainWorkerOutput} from '../frontend/src/worker-output-read.ts';
+import {createWorkerOutputReader,retainWorkerOutput,workerModelLabel} from '../frontend/src/worker-output-read.ts';
 
 const observation=(items,status='running')=>({task:{id:'original-task',status},items,revision:'fixture'});
 const transcript=(text,status='running')=>({status,messages:[{id:'original-message',role:'assistant',text}]});
@@ -45,6 +45,22 @@ test('a confirmed Worker model can arrive without a new timeline revision',async
  await f.poll.read();
  assert.equal(f.observations.length,2);
  assert.equal(f.observations[1].task.execution.model,'native-worker-model');
+
+ next={...next,task:{...next.task,modelProvider:'native-provider',machineName:'Original peer'}};
+ await f.poll.read();
+ await f.poll.read();
+ assert.equal(f.observations.length,3);
+ assert.equal(workerModelLabel(f.observations[2].task),'native-provider/native-worker-model');
+ assert.equal(f.observations[2].task.machineName,'Original peer');
+});
+
+test('Worker model labels use only execution metadata and preserve qualified model IDs',()=>{
+ assert.equal(workerModelLabel({modelProvider:'openai',execution:{model:'gpt-6.2-sol'}}),'openai/gpt-6.2-sol');
+ assert.equal(workerModelLabel({modelProvider:'openai',execution:{model:'OpenAI/gpt-6.2-sol'}}),'OpenAI/gpt-6.2-sol');
+ assert.equal(workerModelLabel({execution:{model:'original-provider/known-model'}}),'original-provider/known-model');
+ assert.equal(workerModelLabel({execution:{model:'native-model'}}),'native-model');
+ assert.equal(workerModelLabel({modelProvider:'openai'}),undefined);
+ assert.equal(workerModelLabel(),undefined);
 });
 
 test('missing collections and failed reads retain observed text and history while recovery continues',async()=>{

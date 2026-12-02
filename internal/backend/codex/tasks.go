@@ -267,6 +267,7 @@ func (s *Session) taskView(t *taskRecord) api.Task {
 		execution := *t.Execution
 		execution.Profile = api.WorkerProfileID("codex", execution.Model)
 		v.Profile, v.Execution = execution.Profile, &execution
+		v.ModelProvider = t.ModelProvider
 	}
 	if s.binding.LostOwnerTasks[v.ID] {
 		if !terminal(v.Status) || t.Pending != "" || taskHasUnknownReceipt(t) || t.StopPendingRequest != "" && t.StopPendingStatus == "" {

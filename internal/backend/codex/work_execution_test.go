@@ -64,6 +64,10 @@ func TestWorkModelResolutionAndPinnedContinuation(t *testing.T) {
 			if loaded.loadErr != nil || *loaded.binding.Tasks[v.ID].Execution != tc.want {
 				t.Fatal("work model lost on restart", loaded.loadErr)
 			}
+			task := loaded.taskView(loaded.binding.Tasks[v.ID])
+			if task.ModelProvider != "fixture-provider" || task.Execution == nil || task.Execution.Model != tc.want.Model {
+				t.Fatalf("reopened task lost its native provider or model: %+v", task)
+			}
 			s.mu.Lock()
 			s.opts.Execution.Model = "changed-bot"
 			s.opts.WorkExecution = api.WorkExecutionSettings{Model: "changed-work"}
@@ -106,9 +110,13 @@ func TestLegacyWorkResumesNativeModelBeforePinning(t *testing.T) {
 	}
 	s.mu.Lock()
 	s.binding.Tasks[v.ID].Execution = nil
+	old := s.taskView(s.binding.Tasks[v.ID])
 	s.opts.Execution.Model = "new-bot"
 	s.opts.WorkExecution = api.WorkExecutionSettings{Model: "new-work"}
 	s.mu.Unlock()
+	if old.Execution != nil || old.ModelProvider != "" {
+		t.Fatal("legacy task presented unconfirmed execution", old)
+	}
 	if _, err := m.SendTask(t.Context(), api.TaskMessage{ID: v.ID, RequestID: "legacy-model-continue", Prompt: "Continue"}); err != nil {
 		t.Fatal(err)
 	}
