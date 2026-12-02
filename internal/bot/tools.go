@@ -201,7 +201,7 @@ func Serve(r *Runtime) (*Bridge, error) {
 				acpCall := false
 				if req.compact() {
 					callCtx := context.Background()
-					if req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.Version == caelisMCPBridgeVersion {
+					if req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.dryRun() || req.Version == caelisMCPBridgeVersion {
 						ctx, cancel := context.WithTimeout(b.life, timeout)
 						defer cancel()
 						callCtx = ctx
@@ -471,6 +471,18 @@ func (req toolRequest) compact() bool {
 	return req.Version == 2 || req.Version == caelisMCPBridgeVersion
 }
 
+func (req toolRequest) dryRun() bool {
+	if !req.compact() || req.Name != "bot_schedule_update" {
+		return false
+	}
+	var args struct {
+		Request struct {
+			Type string `json:"type"`
+		} `json:"request"`
+	}
+	return json.Unmarshal(req.Arguments, &args) == nil && args.Request.Type == "dry_run"
+}
+
 func (req toolRequest) timeout() time.Duration {
 	if req.Name == "bot_dream" {
 		return 45 * time.Second
@@ -479,6 +491,9 @@ func (req toolRequest) timeout() time.Duration {
 		// An answer may need the original Worker owner to reconnect. Let it
 		// finish or retain its own uncertain receipt within its admission budget.
 		return api.WorkerAdmissionTimeout + 5*time.Second
+	}
+	if req.dryRun() {
+		return api.ShellObservationTimeout + 5*time.Second
 	}
 	if req.Name != "bot_delegate" || !req.compact() {
 		return 10 * time.Second
@@ -499,7 +514,7 @@ func forwardFailure(req toolRequest, message string) toolResult {
 	out := compactError("unconfirmed", errors.New(message))
 	out.StructuredContent["outcome"] = "unknown"
 	var next map[string]any
-	if req.Name == "bot_schedule_update" {
+	if req.Name == "bot_schedule_update" && !req.dryRun() {
 		next = map[string]any{"tool": "bot_schedule", "request": map[string]any{"type": "list"}}
 	}
 	if next != nil {

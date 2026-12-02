@@ -1,7 +1,6 @@
 package eventplan
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -82,7 +81,7 @@ func (e *Engine) Tick(ctx context.Context, now time.Time, d Delivery) error {
 		if err := e.persistAs(writeIntent); err != nil {
 			return err
 		}
-		deadline := clockWakeDeadline(*p, v)
+		deadline := wakeDeadline(*p, v, *o)
 		if !deadline.IsZero() {
 			if d.Now != nil {
 				now = d.Now()
@@ -98,11 +97,17 @@ func (e *Engine) Tick(ctx context.Context, now time.Time, d Delivery) error {
 		if !deadline.IsZero() && d.Now != nil {
 			now = d.Now()
 		}
+		deferredNotice := o.CollectionNotice != nil && outcome == "deferred"
 		e.settleWake(o, outcome, now)
 		e.cleanup(now)
 		saveErr := e.persistAs(writeObservation)
 		if saveErr == nil {
 			e.discardSettledDeliveries(d.Settled)
+		}
+		if deferredNotice && err == nil && saveErr == nil {
+			// A proved busy notice can wait without delaying future samples.
+			selected, event = e.duePlan(now)
+			break
 		}
 		return errors.Join(err, saveErr)
 	}
@@ -118,17 +123,17 @@ func (e *Engine) settleWake(o *Occurrence, outcome string, now time.Time) {
 	case "accepted":
 		o.Status, o.Finished = "completed", now
 		v, _ := e.event(p.Event)
-		if p.Finished.IsZero() && !repeats(*p, v) {
+		if o.CollectionNotice == nil && p.Finished.IsZero() && !repeats(*p, v) {
 			p.Status, p.Finished = "completed", now
 		}
 	case "rejected":
 		o.Status, o.Issue, o.Finished = "failed", "wake_rejected", now
-		if p.Next.Before(now.Add(sampleRetry)) {
+		if o.CollectionNotice == nil && p.Next.Before(now.Add(sampleRetry)) {
 			p.Next = now.Add(sampleRetry)
 		}
 	case "expired":
 		o.Status, o.Finished = "expired", now
-		if p.Finished.IsZero() {
+		if o.CollectionNotice == nil && p.Finished.IsZero() {
 			p.Status, p.Finished = "expired", now
 		}
 	case "deferred":
@@ -171,12 +176,12 @@ func (e *Engine) startCollection(ctx context.Context, plan *Plan, event Event, n
 	if err := e.persistAs(writeIntent); err != nil {
 		return err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 24*time.Second)
+	runCtx, cancel := context.WithCancel(ctx)
 	e.cancel, e.running = cancel, o.ID
 	e.workers.Add(1)
 	go func() {
 		defer e.workers.Done()
-		out, err := e.runner(runCtx, event)
+		out, err := e.runSample(runCtx, event)
 		e.results <- completion{id: o.ID, output: out, err: err}
 		e.signal()
 	}()
@@ -197,8 +202,8 @@ func (e *Engine) cancelRemovedCollection() {
 	}
 }
 
-func clockWakeDeadline(p Plan, v Event) time.Time {
-	if p.Until != "" && v.Kind == "wake" {
+func wakeDeadline(p Plan, v Event, o Occurrence) time.Time {
+	if p.Until != "" && (v.Kind == "wake" || o.CollectionNotice != nil) {
 		return p.Expires
 	}
 	return time.Time{}
@@ -209,7 +214,7 @@ func (e *Engine) duePlan(now time.Time) (*Plan, Event) {
 	var event Event
 	for i := range e.state.Plans {
 		p := &e.state.Plans[i]
-		if p.Status != "active" || p.Next.After(now) || e.pending(p.ID) {
+		if p.Status != "active" || p.Next.After(now) || e.blocksSchedule(p.ID) {
 			continue
 		}
 		v, _ := e.event(p.Event)
@@ -255,65 +260,42 @@ func (e *Engine) finishCollection(done completion, now time.Time) {
 			continue
 		}
 		p := e.plan(o.Plan)
-		if done.err != nil {
-			var confirmed interface{ ConfirmedFailure() bool }
-			if !errors.As(done.err, &confirmed) || !confirmed.ConfirmedFailure() {
-				o.Status, o.Issue = "unknown", "collection_unconfirmed"
-				if p.Finished.IsZero() {
-					p.Status, p.Issue = "suspended", o.Issue
-				}
-				return
-			}
-			o.Status, o.Issue, o.Finished = "failed", "collection_failed", now
-			if p.Finished.IsZero() {
-				p.Issue = o.Issue
-			}
-			return
-		}
+		sample := evaluateSample(*p, o.At, now, done.output, done.err)
 		if !p.Finished.IsZero() {
-			o.Status, o.Finished = "cancelled", now
+			if sample.Status == "unknown" {
+				o.Status, o.Issue = "unknown", sample.Issue
+			} else {
+				o.Status, o.Finished = "cancelled", now
+			}
 			return
-		}
-		data, err := observationObject(done.output)
-		if err != nil {
-			o.Status, o.Issue, o.Finished = "failed", "output_contract", now
-			p.Issue = o.Issue
-			return
-		}
-		match := p.When == "true"
-		if !match {
-			match, err = testCondition(*p, data, now)
-		}
-		switch {
-		case err != nil:
-			o.Status, o.Issue, o.Finished = "failed", "condition_error", now
-			p.Issue = o.Issue
-		case match:
-			o.Status, o.Result = "pending", done.output
-			p.Issue = ""
-		default:
-			o.Status, o.Finished = "filtered", now
-			p.Issue = ""
 		}
 		v, _ := e.event(o.Event)
+		if v.Kind == "shell" {
+			p.recordSample(sample)
+		}
+		p.Issue = sample.Issue
+		switch sample.Status {
+		case "unknown":
+			o.Status, o.Issue = "unknown", sample.Issue
+			p.Status = "suspended"
+		case "failed":
+			o.Status, o.Issue, o.Finished = "failed", sample.Issue, now
+			if sample.Issue == "collection_failed" && p.Observation.ConsecutiveFailures == collectionFailureThreshold &&
+				!slices.ContainsFunc(e.state.Occurrences, func(other Occurrence) bool {
+					return other.Plan == p.ID && other.CollectionNotice != nil && other.Finished.IsZero()
+				}) {
+				o.Status, o.Issue, o.Finished, o.CollectionNotice = "pending", "", time.Time{}, &sample
+			}
+		case "matched":
+			o.Status, o.Result = "pending", done.output
+		case "unmatched":
+			o.Status, o.Finished = "filtered", now
+		}
 		if o.Status != "pending" && v.Kind == "wake" && !repeats(*p, v) {
 			p.Status, p.Finished = o.Status, now
 		}
 		return
 	}
-}
-
-func observationObject(raw json.RawMessage) (map[string]any, error) {
-	if len(raw) > 16<<10 || !json.Valid(raw) {
-		return nil, errors.New("observation must return a bounded JSON object")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var data map[string]any
-	if dec.Decode(&data) != nil || data == nil {
-		return nil, errors.New("observation must return a bounded JSON object")
-	}
-	return data, nil
 }
 
 func (e *Engine) eventInUse(id string) bool {
@@ -333,19 +315,19 @@ func (e *Engine) cleanup(now time.Time) bool {
 			continue
 		}
 		v, _ := e.event(p.Event)
-		if deadline := clockWakeDeadline(*p, v); !deadline.IsZero() && !now.Before(deadline) {
+		if deadline := wakeDeadline(*p, v, *o); !deadline.IsZero() && !now.Before(deadline) {
 			o.Status, o.Finished = "expired", now
 			changed = true
 		}
 	}
 	for i := range e.state.Plans {
 		p := &e.state.Plans[i]
-		if p.Finished.IsZero() && !p.Expires.IsZero() && !now.Before(p.Expires) && !e.pending(p.ID) {
+		if p.Finished.IsZero() && !p.Expires.IsZero() && !now.Before(p.Expires) && !e.blocksSchedule(p.ID) {
 			p.Status, p.Finished = "expired", now
 			changed = true
 		}
 		if !p.Finished.IsZero() && !e.pending(p.ID) && (p.Kind != "" || len(p.OriginRequests) > 0) {
-			*p = Plan{ID: p.ID, Event: p.Event, GrantID: p.GrantID, Fingerprint: p.Fingerprint, Created: p.Created, Status: p.Status, Finished: p.Finished}
+			*p = Plan{ID: p.ID, Event: p.Event, GrantID: p.GrantID, Fingerprint: p.Fingerprint, Created: p.Created, Status: p.Status, Finished: p.Finished, Observation: p.Observation}
 			changed = true
 		}
 	}
@@ -423,6 +405,14 @@ func (e *Engine) observationUnresolved(id string) bool {
 }
 
 func WakeText(v Event, p Plan, o Occurrence) string {
+	if sample := o.CollectionNotice; sample != nil {
+		diagnostic := sample.Diagnostic
+		if sample.ExitCode != nil {
+			diagnostic += fmt.Sprintf(" Exit code %d.", *sample.ExitCode)
+		}
+		return fmt.Sprintf("Notebook observation collection failure for schedule:%s. Occurrence: %s. Sampled at: %s.\n%d consecutive confirmed collection failures. %s\nThe business condition was not evaluated for this sample. Read the arrangement for current collection health. If no useful update is needed, return exactly %s.",
+			p.ID, o.ID, o.At.Format(time.RFC3339), collectionFailureThreshold, diagnostic, api.SilentReminder)
+	}
 	condition := "The scheduled time has arrived."
 	observation := ""
 	if v.Kind == "shell" {
