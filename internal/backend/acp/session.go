@@ -291,7 +291,7 @@ func setupIssue(err error) string {
 }
 
 func Inspect(ctx context.Context, agent Agent, root string) (api.SetupState, error) {
-	out := api.SetupState{State: "missing", Models: []api.SetupChoice{}}
+	out := api.SetupState{AgentName: agent.Name, State: "missing", Models: []api.SetupChoice{}}
 	path, err := agent.binary()
 	if err != nil {
 		out.Message = err.Error()

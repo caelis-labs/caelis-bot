@@ -302,6 +302,9 @@ func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 		if err != nil || task.Profile != request.Profile || task.Execution.Model != request.ExecutionOverride.Model || task.Result != "done "+request.ExecutionOverride.Model+" "+request.ExecutionOverride.Effort {
 			t.Fatalf("task=%+v err=%v", task, err)
 		}
+		if task.ModelSelector != task.Execution.Model || task.ModelName != map[string]string{"alpha": "Alpha", "beta": "Beta"}[task.Execution.Model] {
+			t.Fatalf("task lost its confirmed Agent catalog identity: %+v", task)
+		}
 	}
 	invalid := start("wrong", "missing", "medium")
 	if task, err := e.StartWork(t.Context(), invalid); err == nil || task.Outcome != "rejected" {
@@ -319,7 +322,7 @@ func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 		return task.Status == "completed"
 	})
 	out, _ := e.ReadWork(t.Context(), second.ID)
-	if out.Execution.Model != "beta" || out.Result != "done beta high" {
+	if out.Execution.Model != "beta" || out.ModelSelector != "beta" || out.ModelName != "Beta" || out.Result != "done beta high" {
 		t.Fatalf("restored worker drifted: %+v", out)
 	}
 }
@@ -496,9 +499,13 @@ func TestInspectOptionalAgentDistinguishesMissingStartupAndAuth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)
 			defer stop()
-			state, err := Inspect(ctx, Agent{ID: Antigravity, Command: tc.command, Args: tc.args}, t.TempDir())
+			agent := Agent{ID: "fixture-acp", Name: "Fixture ACP Agent", Command: tc.command, Args: tc.args}
+			state, err := Inspect(ctx, agent, t.TempDir())
 			if err != nil || state.Installation.Installed != tc.installed || state.State != tc.state {
 				t.Fatalf("optional Runtime inspection: installed=%v state=%s error=%v", state.Installation.Installed, state.State, err)
+			}
+			if state.AgentName != agent.Name {
+				t.Fatalf("optional Runtime display name = %q, want %q", state.AgentName, agent.Name)
 			}
 		})
 	}

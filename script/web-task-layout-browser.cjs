@@ -7,7 +7,7 @@ async page=>{
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,r])=>[r.path,name.split('.').at(-1)]));
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
- const task={id:'task-report',title:'统一测试报告的时间格式',status:'completed',machine:'peer',machineName:'隔离远端',execution:{model:'fixture-model'},modelProvider:'fixture'};
+ const task={id:'task-report',title:'统一测试报告的时间格式',status:'completed',machine:'peer',machineName:'隔离远端',runtime:'caelis',execution:{model:'codex/gpt-6.2-sol'},modelProvider:'openai'};
  const legacy={id:'task-legacy',title:'旧版任务记录',status:'completed'};
  const running={id:'task-running',title:'检查回归测试',status:'running'};
  const tasks=[task,running,legacy];
@@ -49,7 +49,7 @@ async page=>{
  const card=chat.locator('.task-message-action').filter({hasText:task.title});
  await card.click();await pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
  await card.click();check(await pane.isVisible(),'task card toggled closed');
- check((await pane.locator('.worker-chat-machine').innerText()).includes('fixture/fixture-model'),'model missing');
+ check((await pane.locator('.worker-chat-machine').innerText())==='隔离远端 · Caelis · codex/gpt-6.2-sol','machine, harness or catalog model missing');
  const process=pane.locator('.worker-turn-process > button');
  await process.click();
  const groups=pane.locator('.worker-tool-group > button');

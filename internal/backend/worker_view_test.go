@@ -25,11 +25,15 @@ func (f workerViewFixture) ObserveTask(context.Context, string) (api.WorkObserva
 func TestWorkerTaskObservationProjectsEmptyItemsAsArray(t *testing.T) {
 	s := NewService(nil, nil, nil, nil, nil)
 	s.ConfigureWorkerTaskView(workerViewFixture{observation: api.WorkObservation{
-		State: api.WorkState{Task: api.Task{ID: "original-task", Status: "running"}},
+		State: api.WorkState{Runtime: "caelis", Task: api.Task{ID: "original-task", Status: "running", MachineName: "Original peer", ModelSelector: "openai@office/fixture"}},
+		Owner: api.WorkCapabilities{Runtime: "codex"},
 	}})
 	v, err := s.WorkerTaskObservation(t.Context(), "original-task")
 	if err != nil || v.Items == nil || len(v.Items) != 0 {
 		t.Fatalf("empty output projection: %+v %v", v, err)
+	}
+	if v.Task.Runtime != "caelis" || v.Task.MachineName != "Original peer" || v.Task.ModelSelector != "openai@office/fixture" {
+		t.Fatalf("original task metadata lost: %+v", v.Task)
 	}
 	data, err := json.Marshal(v)
 	if err != nil || !strings.Contains(string(data), `"items":[]`) {

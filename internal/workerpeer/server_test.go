@@ -359,6 +359,7 @@ func TestPeerCarriesFailureAndOriginalStopFacts(t *testing.T) {
 	state.Task.Failure = api.UnknownTaskFailure("caelis", "original-native-turn")
 	state.Task.ModelProvider = "original-peer-provider"
 	state.Task.Execution = &api.WorkExecutionSettings{Model: "original-peer-model"}
+	state.Task.ModelSelector, state.Task.ModelName = "openai-codex/fixture-model", "codex/fixture-model"
 	state.StopAcknowledged = true
 	owner.tasks[start.ID] = state
 	owner.mu.Unlock()
@@ -369,6 +370,9 @@ func TestPeerCarriesFailureAndOriginalStopFacts(t *testing.T) {
 	got := DecodeObservation(out.Observation)
 	if got.State.Task.ModelProvider != "original-peer-provider" || got.State.Task.Execution == nil || got.State.Task.Execution.Model != "original-peer-model" {
 		t.Fatal("peer lost original execution metadata", got.State.Task)
+	}
+	if got.State.Task.ModelSelector != "openai-codex/fixture-model" || got.State.Task.ModelName != "codex/fixture-model" {
+		t.Fatal("peer lost catalog identity", got.State.Task)
 	}
 	if got.State.Task.Failure == nil || got.State.Task.Failure.Execution != "original-native-turn" || got.State.Task.Failure.Retryable != nil || !got.State.StopAcknowledged {
 		t.Fatal("peer lost native failure/stop facts", got)

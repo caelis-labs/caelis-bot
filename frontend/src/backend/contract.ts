@@ -528,6 +528,7 @@ export interface SetupRequest {
 }
 export interface SetupState {
   login?: SetupLogin | null;
+  agentName?: string;
   residentACP?: boolean;
   serviceUpdateAvailable: boolean;
   serviceVersion: string;
@@ -577,6 +578,7 @@ export interface Submission {
   quoted?: QuotedMessage | null;
 }
 export interface Task {
+  runtime?: string;
   profile?: string;
   execution?: WorkExecutionSettings | null;
   failure?: TaskFailure | null;
@@ -589,6 +591,8 @@ export interface Task {
   status: string;
   outcome?: string;
   result?: string;
+  modelSelector?: string;
+  modelName?: string;
   modelProvider?: string;
 }
 export interface TaskConversation {

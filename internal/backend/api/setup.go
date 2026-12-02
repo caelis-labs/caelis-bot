@@ -33,6 +33,7 @@ type SetupLogin struct {
 type SetupState struct {
 	Login *SetupLogin `json:"login,omitempty"`
 
+	AgentName              string          `json:"agentName,omitempty"`
 	ResidentACP            bool            `json:"residentACP,omitempty"`
 	ServiceUpdateAvailable bool            `json:"serviceUpdateAvailable"` // Installed CLI is newer than the running Host.
 	ServiceVersion         string          `json:"serviceVersion"`

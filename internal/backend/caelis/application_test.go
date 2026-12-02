@@ -157,6 +157,9 @@ func TestWorkerStartRecoversLostCreateAndPromptWithoutRedispatch(t *testing.T) {
 			writeFixture(w, &wire.CommandResult{OperationId: op, Outcome: "accepted", SessionId: pointer("worker")})
 		case path == "/sessions/worker/state":
 			writeFixture(w, wire.SessionState{SessionId: "worker"})
+		case r.Method == http.MethodGet && path == "/sessions/worker/configuration":
+			// Optional title metadata is missing on this recovery fixture.
+			http.NotFound(w, r)
 		default:
 			t.Error("unexpected worker recovery route", r.Method, path)
 			w.WriteHeader(404)

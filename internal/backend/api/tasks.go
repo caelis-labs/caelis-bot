@@ -60,6 +60,7 @@ type TaskPage struct {
 }
 
 type Task struct {
+	Runtime     string                 `json:"runtime,omitempty"`
 	Profile     string                 `json:"profile,omitempty"`
 	Execution   *WorkExecutionSettings `json:"execution,omitempty"`
 	Failure     *TaskFailure           `json:"failure,omitempty"`
@@ -73,7 +74,12 @@ type Task struct {
 	Outcome     string                 `json:"outcome,omitempty"`
 	Result      string                 `json:"result,omitempty"`
 
-	// ModelProvider is reported by the original execution owner.
+	// ModelSelector and ModelName are presentation metadata captured from the
+	// original owner's session and catalog. They never select an execution route.
+	ModelSelector string `json:"modelSelector,omitempty"`
+	ModelName     string `json:"modelName,omitempty"`
+	// ModelProvider is the native owner’s provider ID, used by some adapters
+	// to restore execution. It does not describe the user's model connection.
 	ModelProvider string `json:"modelProvider,omitempty"`
 }
 type TaskStart struct {
