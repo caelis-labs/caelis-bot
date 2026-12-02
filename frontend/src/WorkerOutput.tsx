@@ -30,8 +30,21 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string)
  return {environmentUnavailable:environmentFailures[id]??false,conversation:histories[id],observation:observations[id],historyFailed:historyFailures[id]??false,observationFailed:observationFailures[id]??false,retry:()=>void readerRef.current?.retry(),refresh:()=>void readerRef.current?.refresh()};
 }
 
+export function knownWorkerTaskStatusKey(status?:string){
+ switch(status){
+  case 'running':case 'working':return 'native.taskRunning';
+  case 'completed':return 'native.taskFinished';
+  case 'failed':return 'native.taskFailed';
+  case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':return 'native.taskInterrupted';
+  case 'approval':case 'waiting_approval':case 'awaiting_approval':return 'native.taskApproval';
+  case 'idle':return 'native.taskIdle';
+  case 'sending':return 'chat.statusSending';
+  case 'stopping':case 'interrupting':return 'chat.statusInterrupting';
+  case 'unknown':return 'native.taskUnknown';
+ }
+}
 export function workerTaskStatusKey(status?:string){
- return ['running','working'].includes(status??'')?'native.taskRunning':status==='completed'?'native.taskFinished':status==='failed'?'native.taskFailed':['cancelled','interrupted','stopped'].includes(status??'')?'native.taskInterrupted':['approval','waiting_approval','awaiting_approval'].includes(status??'')?'native.taskApproval':['idle','queued','pending'].includes(status??'')?'native.taskIdle':'native.taskUnknown';
+ return knownWorkerTaskStatusKey(status)??'native.taskUnknown';
 }
 export function WorkerTaskStatus({status}:{status?:string}){
  const {t}=useI18n();

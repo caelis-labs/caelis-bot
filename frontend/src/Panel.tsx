@@ -122,7 +122,7 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
  }
 }
 
-export function Prompt({ value, refresh, onOpenPage }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void }) {
+export function Prompt({ value, refresh, onOpenPage, neutralChoices }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; neutralChoices?:boolean }) {
   const {t,locale} = useI18n();
   const title = approvalTitle(value,locale);
   const resultLabel=approvalResult(value,locale);
@@ -142,7 +142,10 @@ export function Prompt({ value, refresh, onOpenPage }: { value: Approval; refres
     }
     finally { setBusy(false); refresh(); }
   };
-  const button = (c: typeof value.choices[number]) => <SetupButton key={c.id} busy={busy} className={c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept' ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+  const button = (c: typeof value.choices[number]) => {
+    const primary = !neutralChoices && (c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept');
+    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+  };
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
     <p className="event-eyebrow">{t('chat.approvalEyebrow')}</p>
     <h3>{title}</h3>
@@ -277,9 +280,9 @@ function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:num
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean};
+type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
 let flushVisibleComposer=async()=>{};
-const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient}:ComposerProps) {
+const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
  const {t,locale} = useI18n();
  const draftLoadFailed=useEffectEvent(()=>t('chat.draftLoadFailed'));
  const input=useRef<HTMLDivElement>(null),send=useRef<HTMLButtonElement>(null),add=useRef<HTMLButtonElement>(null);
@@ -350,7 +353,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   const stopDraft=retryRead(async()=>{
    await writes.current.flush();
    return backend<Draft>('Draft');
-  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(d.cleanupPending?t('chat.acceptedCleanupPending'):d.rejectedCleanupPending?t('chat.rejectedCleanupPending'):d.pendingSend?t('chat.originalAttachmentPending'):d.notice);setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current)input.current?.focus();},()=>setError(draftLoadFailed()));
+  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(d.cleanupPending?t('chat.acceptedCleanupPending'):d.rejectedCleanupPending?t('chat.rejectedCleanupPending'):d.pendingSend?t('chat.originalAttachmentPending'):d.notice);setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},()=>setError(draftLoadFailed()));
   const changed=(event:Event)=>{
    const detail=(event as CustomEvent<string|{error:string;added:number}>).detail;
    readFiles();setDragging(false);
@@ -360,7 +363,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   window.addEventListener('files-changed',changed);
   return()=>{void flushDraft();lifetime.current++;stopDraft();stopFileRead.current();fileOrder.current.reset();window.removeEventListener('files-changed',changed);};
  },[]);
- useEffect(()=>{if(active&&loaded&&!busy)input.current?.focus({preventScroll:true});},[active,loaded,busy,focusRevision]);
+ useEffect(()=>{if(active&&loaded&&!busy&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},[active,loaded,busy,focusRevision,canAutoFocus]);
  const sizeEditor=()=>{
   const editor=input.current,card=editor?.closest('.compose-area');if(!editor||!card)return;
   // Measure at the compact center-column width even while expanded. Otherwise
@@ -612,9 +615,9 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    onSelect={plugin=>{setPluginLabels(previous=>({...previous,[plugin.id]:plugin.name}));if(input.current){insertComposerReference(input.current,plugin.id,plugin.name,selection.current);}setExpanded(false);input.current?.focus();}}/>}
  </div>;
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
- a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&sameComposerSnapshot(a.snapshot,b.snapshot));
+ a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,settingsEntry,composerVisible=true,namedRecipient=false,onPresentation}:{composerGeneration?:number;settingsEntry?:ReactNode;composerVisible?:boolean;namedRecipient?:boolean;onPresentation?:(active:boolean)=>void}={}) {
+export function History({composerGeneration=0,settingsEntry,composerVisible=true,namedRecipient=false,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;settingsEntry?:ReactNode;composerVisible?:boolean;namedRecipient?:boolean;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
  const {t,locale} = useI18n();
  const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
@@ -760,7 +763,7 @@ export function History({composerGeneration=0,settingsEntry,composerVisible=true
   </div>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer>
-   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient}/>}
+   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {approvalPage&&<ApprovalPage id={approvalPage} onClose={()=>setApprovalPage('')}/>}
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}

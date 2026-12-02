@@ -1,6 +1,6 @@
 {
-  "splitView": "Chat and tasks",
-  "splitChat": "Chat",
+  "splitOpenTasks": "Open task panel",
+  "splitReturnChat": "Return to chat",
   "splitTasks": "Tasks",
   "splitResize": "Resize chat and tasks",
   "splitTaskList": "Back to tasks",

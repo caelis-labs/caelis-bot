@@ -1,6 +1,6 @@
 {
-  "splitView": "聊天和任务",
-  "splitChat": "聊天",
+  "splitOpenTasks": "打开任务面板",
+  "splitReturnChat": "返回聊天",
   "splitTasks": "任务",
   "splitResize": "调整聊天和任务宽度",
   "splitTaskList": "返回任务列表",

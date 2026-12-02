@@ -26,14 +26,25 @@
   background: color-mix(in oklab, var(--error) 10%, var(--caelis-panel));
 }
 
+.worker-workbench .worker-chat-title .worker-chat-status[data-state="approval"] {
+  color: var(--caelis-warning);
+  background: var(--warning-soft);
+}
+
 .worker-workbench .worker-chat-machine {
-  display: block;
-  text-align: left;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin: 0;
+  min-width: 0;
+}
+
+.worker-workbench .worker-chat-machine > span {
   text-overflow: ellipsis;
   overflow: hidden;
-  max-width: 100%;
 }
+
+.worker-workbench .worker-chat-machine > span[aria-hidden] { flex: none; }
 
 .worker-workbench .worker-chat-content,
 .worker-controls,
@@ -362,6 +373,15 @@
 
 .worker-interactions .approval .event-eyebrow {
   margin-block: 0 6px;
+}
+
+.worker-interactions .approval-target {
+  overflow-wrap: anywhere;
+}
+
+.worker-interactions .approval-choices {
+  background: var(--caelis-chat);
+  margin-block: 6px 0;
 }
 
 .worker-interactions > * + * {

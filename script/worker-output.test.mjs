@@ -33,6 +33,20 @@ test('null Worker items are safe and the actual poller keeps reading the same ta
  assert.deepEqual(f.observationFailures,[false,false]);
 });
 
+test('a confirmed Worker model can arrive without a new timeline revision',async()=>{
+ const original=observation([]);
+ let next=original;
+ const f=reader({stableReads:true,readObservation:async()=>next});
+ await f.poll.read();
+ assert.equal(f.observations[0].task.execution,undefined);
+
+ next={...original,task:{...original.task,execution:{model:'native-worker-model'}}};
+ await f.poll.read();
+ await f.poll.read();
+ assert.equal(f.observations.length,2);
+ assert.equal(f.observations[1].task.execution.model,'native-worker-model');
+});
+
 test('missing collections and failed reads retain observed text and history while recovery continues',async()=>{
  const original=[{id:'output',kind:'assistant',status:'streaming',text:'already received'}];
  let reads=0;

@@ -76,7 +76,7 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
  const canStop=!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
   {(!!approvals.length||!!questions.length)&&<fieldset className="worker-interactions" disabled={unavailable} aria-label={t('chat.statusAttention')}>
-   {approvals.map(approval=><Suspense key={approval.id} fallback={<p role="status">{t('common.loading')}</p>}><Prompt value={approval} refresh={refresh} onOpenPage={setPage}/></Suspense>)}
+   {approvals.map(approval=><Suspense key={approval.id} fallback={<p role="status">{t('common.loading')}</p>}><Prompt value={approval} refresh={refresh} onOpenPage={setPage} neutralChoices/></Suspense>)}
    {questions.map(card=><QuestionPrompt key={card.shortId+card.binding} card={card} refresh={refresh} onAnswered={refresh}/>)}
   </fieldset>}
   {page&&<Suspense fallback={null}><ApprovalPage id={page} onClose={()=>{setPage('');refresh();}}/></Suspense>}

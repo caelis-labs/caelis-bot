@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
 import {SidebarSimpleIcon} from '@phosphor-icons/react/dist/csr/SidebarSimple';
 import {History} from './Panel';
 import {ChatSettingsButton} from './ChatSettingsButton';
@@ -20,23 +20,30 @@ export function ContextWindow(){
  const {t}=useI18n();
  const [layout,setLayout]=useState(readLayout);
  const [list,setList]=useState(false),[compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
- const [narrowPane,setNarrowPane]=useState<'chat'|'worker'>(layout.open?'worker':'chat');
  const [presented,setPresented]=useState(false);
- const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),worker=useRef<HTMLElement>(null);
+ const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
+ const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current,[]);
  const select=(task:string)=>{
   setLayout(value=>({...value,open:true,task}));
-  setList(false);setNarrowPane('worker');
+  setList(false);
  };
  useLayoutEffect(()=>{
-  const query=window.matchMedia(compactQuery),resize=()=>setCompact(query.matches);
+  const query=window.matchMedia(compactQuery);
+  const resize=()=>{
+   if(query.matches&&layout.open&&(chat.current?.contains(document.activeElement)||document.activeElement===divider.current))toggle.current?.focus({preventScroll:true});
+   setCompact(query.matches);
+  };
   query.addEventListener('change',resize);
   return()=>query.removeEventListener('change',resize);
- },[]);
+ },[layout.open]);
  useLayoutEffect(()=>{
   const opened=(event:Event)=>{
    const section=(event as CustomEvent<{section?:string}>).detail?.section;
-   if(section?.startsWith('worker:')&&section.length>7)select(section.slice(7));
+   if(section?.startsWith('worker:')&&section.length>7){
+    if(window.matchMedia(compactQuery).matches&&chat.current?.contains(document.activeElement))toggle.current?.focus({preventScroll:true});
+    select(section.slice(7));
+   }
   };
   window.addEventListener('history-open',opened);
   return()=>window.removeEventListener('history-open',opened);
@@ -44,11 +51,11 @@ export function ContextWindow(){
  useEffect(()=>{try{localStorage.setItem(layoutKey,JSON.stringify(layout));}catch{}},[layout]);
  useLayoutEffect(()=>{split.current?.style.setProperty('--chat-share',`${layout.ratio*100}%`);},[layout.ratio]);
 
- const showChat=!layout.open||!compact||narrowPane==='chat';
- const showWorker=layout.open&&(!compact||narrowPane==='worker');
+ const showChat=!layout.open||!compact;
+ const showWorker=layout.open;
+ const tasksLabel=t(!layout.open?'chat.splitOpenTasks':compact?'chat.splitReturnChat':'chat.closeTaskPanel');
  const toggleWorkers=()=>{
-  if(layout.open&&worker.current?.contains(document.activeElement))toggle.current?.focus();
-  if(!layout.open)setNarrowPane('worker');
+  toggle.current?.focus({preventScroll:true});
   setLayout(value=>({...value,open:!value.open}));
  };
  const moveDivider=(event:PointerEvent<HTMLDivElement>)=>{
@@ -74,26 +81,22 @@ export function ContextWindow(){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <header className="desktop-chat-toolbar">
-    {layout.open&&!compact&&<span className="desktop-chat-recipient">Caelis Bot</span>}
-    {layout.open&&compact&&<nav className="desktop-chat-switch" aria-label={t('chat.splitView')}>
-     <button type="button" aria-pressed={narrowPane==='chat'} onClick={()=>setNarrowPane('chat')}>{t('chat.splitChat')}</button>
-     <button type="button" aria-pressed={narrowPane==='worker'} onClick={()=>setNarrowPane('worker')}>{t('chat.splitTasks')}</button>
-    </nav>}
+    {(layout.open||compact)&&<span className="desktop-chat-recipient">Caelis Bot</span>}
     <div className="chat-settings-entry">
-     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={t('chat.splitTasks')} title={t('chat.splitTasks')} aria-expanded={layout.open}
-      aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
+     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
+      aria-expanded={layout.open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
      <ChatSettingsButton/>
     </div>
    </header>
    <div ref={split} className="desktop-chat-panels" data-split={layout.open&&!compact||undefined}>
-    <div className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
-     <History composerVisible={showChat} namedRecipient={layout.open} onPresentation={setPresented}/>
+    <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
+     <History composerVisible={showChat} namedRecipient={compact||layout.open} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
-    {layout.open&&!compact&&<div className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"
+    {layout.open&&!compact&&<div ref={divider} className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"
      aria-valuemin={28} aria-valuemax={72} aria-valuenow={Math.round(layout.ratio*100)} onKeyDown={moveDividerByKey}
      onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();event.currentTarget.focus();event.currentTarget.setPointerCapture(event.pointerId);drag.current={pointer:event.pointerId,ratio:layout.ratio};}}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
-    <aside id="desktop-worker-pane" ref={worker} className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
+    <aside id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
      <DesktopWorkers taskID={layout.task} list={list||!layout.task} select={select} showList={()=>setList(true)} visible={presented&&showWorker}/>
     </aside>
    </div>

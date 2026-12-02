@@ -6,7 +6,8 @@ import type {Task,TaskConversation,WorkerTaskObservation} from './backend/contra
 import {backend,desktop} from './desktop';
 import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
-import {useWorkerOutput,WorkerTaskStatus} from './WorkerOutput';
+import {knownWorkerTaskStatusKey,useWorkerOutput} from './WorkerOutput';
+import {WorkerSpinner} from './WorkerTools';
 
 const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
@@ -53,12 +54,21 @@ export function DesktopWorkers({taskID,list,select,showList,visible}:{
  };
  return <>
   <div className="desktop-worker-list" hidden={!list}>
-   <h2>{t('chat.splitTasks')}</h2>
+   <h2 className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
    <div className="desktop-worker-list-scroll">
-    {tasks?.map(task=><button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>select(task.id)}>
-     <span><strong>{task.title||t('chat.taskTitle')}</strong><small>{task.machineName||(task.machine?t('chat.splitRemote'):t('chat.taskLocalMachine'))} · <WorkerTaskStatus status={task.status}/></small></span>
-     <CaretRightIcon size={15} aria-hidden="true"/>
-    </button>)}
+    {tasks?.map(task=>{
+     const state=knownWorkerTaskStatusKey(task.status);
+     return <button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>select(task.id)}>
+      <span className="desktop-worker-row-title"><strong>{task.title||t('chat.taskTitle')}</strong><small>{task.machineName||(task.machine?t('chat.splitRemote'):t('chat.taskLocalMachine'))}</small></span>
+      <span className="desktop-worker-row-end">
+       {state&&
+        <span className="desktop-worker-row-state" data-state={state==='native.taskApproval'?'approval':undefined}>
+         {state==='native.taskRunning'&&<span aria-hidden="true"><WorkerSpinner/></span>}{t(state)}
+        </span>}
+       <CaretRightIcon size={15} aria-hidden="true"/>
+      </span>
+     </button>;
+    })}
     {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>setRetry(value=>value+1)}>{t('chat.taskRetryRead')}</button></p>:
      !tasks?.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
    </div>
