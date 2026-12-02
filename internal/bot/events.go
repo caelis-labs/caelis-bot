@@ -33,11 +33,6 @@ func (r *Runtime) shellObservationAvailable(ctx context.Context) bool {
 	return observer != nil && observer.ShellObservationAvailable(ctx)
 }
 
-type shellUnavailable struct{}
-
-func (shellUnavailable) Error() string          { return "Notebook Shell observation is unavailable" }
-func (shellUnavailable) ConfirmedFailure() bool { return true }
-
 func (r *Runtime) initEvents() {
 	r.events, r.eventsErr = eventplan.Open(filepath.Join(filepath.Dir(r.path), "events-"+r.provider+".json"), r.runEvent, r.now())
 	if r.eventsErr == nil {
@@ -58,7 +53,7 @@ func (r *Runtime) runEvent(ctx context.Context, v eventplan.Event) (json.RawMess
 	shell := r.shellObserver
 	r.mu.Unlock()
 	if shell == nil {
-		return nil, shellUnavailable{}
+		return nil, api.ShellObservationError{Failure: api.ShellUnavailable}
 	}
 	return shell.ObserveShell(ctx, v.Command)
 }
@@ -73,7 +68,7 @@ func (r *Runtime) eventError() error {
 func (r *Runtime) eventSchedule(ctx context.Context, name string, q map[string]any) (api.ToolResult, bool) {
 	kind, handle := str(q, "type"), str(q, "automation")
 	managed := name == "bot_schedule" && (kind == "events" || kind == "read") ||
-		name == "bot_schedule_update" && (kind == "after" || kind == "at" || kind == "interval" ||
+		name == "bot_schedule_update" && (kind == "after" || kind == "at" || kind == "interval" || kind == "dry_run" ||
 			kind == "remove" && (strings.HasPrefix(handle, "schedule:") || strings.HasPrefix(handle, "event:")))
 	if !managed {
 		return api.ToolResult{}, false
@@ -81,6 +76,13 @@ func (r *Runtime) eventSchedule(ctx context.Context, name string, q map[string]a
 	fail := func(err error) (api.ToolResult, bool) { return compactError("event_arrangement", err), true }
 	if err := r.eventError(); err != nil {
 		return fail(err)
+	}
+	if kind == "dry_run" {
+		result, err := r.events.DryRun(ctx, str(q, "observe"), str(q, "when"), str(q, "timeZone"), r.now)
+		if err != nil {
+			return fail(err)
+		}
+		return compactValue(map[string]any{"ok": true, "data": result}, false), true
 	}
 	if name == "bot_schedule" {
 		s := r.events.Snapshot()
@@ -158,7 +160,7 @@ func (r *Runtime) eventSchedule(ctx context.Context, name string, q map[string]a
 	}
 	saved, err := r.events.Save(p, definition, r.now(), func() bool { return r.shellObservationAvailable(ctx) })
 	if errors.Is(err, eventplan.ErrObservationUnavailable) {
-		return compactError("shell_observation_unavailable", shellUnavailable{}), true
+		return compactError("shell_observation_unavailable", eventplan.ErrObservationUnavailable), true
 	}
 	if err != nil {
 		return fail(err)

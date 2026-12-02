@@ -423,12 +423,25 @@ process lifetime and exit receipt. The command is the only execution input
 provided by the model. The adapter keeps Host credentials and the Notebook
 path outside the tool contract.
 
-The scheduler applies the existing CEL predicate to bounded JSON output.
-A nonmatch or confirmed sample failure leaves the observation eligible for its
-next check. The first match enqueues one wake carrying the saved purpose and
-untrusted result. If Control loses an execution result the original sample
-stays unresolved, and that observation is suspended. The scheduler records the
-occurrence before submitting, then checks only its original Runtime receipt.
+The scheduler applies the existing CEL predicate to bounded JSON output. Read
+the schedule to inspect the last sample, the last valid collection time and any
+fixed diagnostic with its confirmed process exit code. Nonmatches, invalid
+output and condition errors remain eligible for the next check. Only confirmed
+collection failures contribute to the streak. The third queues a separate
+collection notice on the existing callback path and the schedule continues
+sampling. The streak and notice are checkpointed together. An unresolved notice
+keeps its original receipt and prevents another outstanding notice for that
+schedule. The first condition match enqueues the business wake with the saved
+purpose and untrusted result.
+
+The reviewed `bot_schedule_update` operation `dry_run` executes one inline
+observation using the same Notebook binding, sandbox, time budget, JSON parser
+and CEL evaluator. It returns sampled time, duration, outcome and safe diagnostic
+facts. It creates no arrangement, occurrence or wake. If Control loses an
+execution result, a scheduled sample stays unresolved and that observation is
+suspended. An unconfirmed dry run also forbids automatic replay. The scheduler
+records the occurrence before submitting, then checks only its original Runtime
+receipt.
 A busy admission leaves the same occurrence pending. A clock wake with an
 explicit deadline expires before submission. Caelis limits the wait for a
 Control connection and rechecks it before handing that connection to the
@@ -436,8 +449,8 @@ HTTP writer. Codex checks the deadline after acquiring its native writer.
 The deadline governs local admission. An in-flight wake retains its original
 receipt. Committed cancellation stops the observation request and prevents
 results from waking the resident.
-Acceptance consumes a one-shot arrangement immediately. A clock interval
-schedules later occurrences.
+Acceptance of a clock or condition wake consumes a one-shot arrangement
+immediately. A clock interval schedules later occurrences.
 Shell intervals govern sampling cadence. A definition survives if another
 arrangement still references it or registration explicitly chose retention.
 Settled occurrence and registration deduplication records have bounded

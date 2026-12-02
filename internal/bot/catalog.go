@@ -45,17 +45,20 @@ func calendarTrigger() tc.Schema {
 		}}}, "schedule", "timeZone")
 }
 func scheduleDefinitions() []api.ToolDefinition {
+	observe := tc.Schema{"type": "string", "minLength": 1, "maxLength": 4096, "description": "Shell command in the Notebook. Requires a CEL when expression over a JSON object on stdout. Check context.shellObservationAvailable first."}
+	when, zone := text(2048), text(128)
 	updates := []tc.Schema{
 		tc.Branch("save", tc.Schema{"id": tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}, "label": text(160), "prompt": text(4096), "trigger": calendarTrigger()}, "id", "label", "prompt", "trigger"),
 		tc.Branch("remove", tc.Schema{"automation": text(256)}, "automation"),
+		tc.Branch("dry_run", tc.Schema{"observe": observe, "when": when, "timeZone": zone}, "observe", "when"),
 	}
 	for _, kind := range []string{"after", "at", "interval"} {
 		fields := tc.Schema{
 			"id": text(64), "label": text(160), "context": text(4096),
-			"when": text(2048), "timeZone": text(128), "until": tc.String("Optional RFC3339 expiry"),
+			"when": when, "timeZone": zone, "until": tc.String("Optional RFC3339 expiry"),
 			"retain":  tc.Schema{"type": "boolean", "description": "Keep this Notebook observation definition after the one-shot wakes."},
 			"event":   tc.String("Reuse an existing event: handle with a new arrangement ID."),
-			"observe": tc.Schema{"type": "string", "minLength": 1, "maxLength": 4096, "description": "Optional Shell observation in the Notebook. Requires a CEL when expression over a JSON object on stdout. Check context.shellObservationAvailable first."},
+			"observe": observe,
 		}
 		timing := "seconds"
 		if kind == "at" {
@@ -69,13 +72,13 @@ func scheduleDefinitions() []api.ToolDefinition {
 	page := tc.Schema{"limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}
 	sample := tc.Schema{"type": "object", "additionalProperties": true}
 	return []api.ToolDefinition{
-		tc.Definition("bot_schedule", "Read time, Shell observation availability, arrangements and original results, or test a pure CEL condition. Reads never execute collectors or wake Bot. See bot-core events guidance.", tc.Request(
+		tc.Definition("bot_schedule", "Read time, Shell observation availability, arrangement health and original results, or test a pure CEL condition. Reads never execute collectors or wake Bot. See bot-core events guidance.", tc.Request(
 			tc.Branch("context", tc.Schema{}),
 			tc.Branch("list", tc.Schema{"kind": tc.Enum("calendar", "registered"), "query": tc.String("Search label or ID"), "limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}),
 			tc.Branch("test", tc.Schema{"when": text(2048), "timeZone": text(128), "sample": sample}, "when", "sample"),
 			tc.Branch("events", page),
 			tc.Branch("read", tc.Schema{"handle": text(256), "cursor": tc.String("Opaque nextCursor for original JSON")}, "handle"))),
-		tc.Definition("bot_schedule_update", "Arrange a Bot wake with after, at or interval. Omit observe for a clock-only wake. An optional Shell observation runs in the Notebook and wakes on the first matching JSON result. Use save for calendar times; remove by exact handle. Stable IDs preserve the original deadline and receipt. A clock interval repeats. An observation interval only samples until its first accepted wake. See bot-core events guidance.", tc.Request(updates...)),
+		tc.Definition("bot_schedule_update", "Arrange a Bot wake with after, at or interval. Omit observe for a clock-only wake. A Shell observation runs in the Notebook until the first accepted condition match. dry_run ACTUALLY executes the supplied observation once under the same permissions, with no retry, registration or wake. Never repeat an unconfirmed execution automatically. Use save for calendar times; remove by exact handle. Stable IDs preserve the original deadline and receipt. See bot-core events guidance.", tc.Request(updates...)),
 	}
 }
 func toolDefinitions() []api.ToolDefinition {

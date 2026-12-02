@@ -17,6 +17,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
+	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/testsupport/hostfixture"
 )
 
@@ -340,8 +341,8 @@ func TestNotebookScheduleWithManagedCore(t *testing.T) {
 	}
 
 	for _, fault := range []struct{ name, command, issue string }{
-		{"nonzero", platformObservation(`printf '{"phase":"failed"}'; exit 7`, `'{"phase":"failed"}'; exit 7`), "collection_failed"},
 		{"malformed", platformObservation("printf 'not-json'", "'not-json'"), "output_contract"},
+		{"condition-error", platformObservation("printf '{}'", "'{}'"), "condition_error"},
 	} {
 		t.Run(fault.name, func(t *testing.T) {
 			shell := &countedShell{ShellObserver: native}
@@ -364,12 +365,158 @@ func TestNotebookScheduleWithManagedCore(t *testing.T) {
 				t.Fatalf("observation fault affected the other arrangement: %v/%d", engine.submissions, shell.calls.Load())
 			}
 			state := r.events.Snapshot()
-			if state.Plans[0].Issue != fault.issue || !state.Plans[0].Finished.IsZero() || len(state.Occurrences) != 1 {
+			if state.Plans[0].Issue != fault.issue || !state.Plans[0].Finished.IsZero() || len(state.Occurrences) != 1 ||
+				state.Plans[0].Observation.ConsecutiveFailures != 0 || state.Plans[0].Observation.LastSuccessAt.IsZero() != (fault.issue == "output_contract") {
 				t.Fatal("fault consumed the arrangement or produced a business result", state)
 			}
 			t.Logf("%d ticks, 3 real Shell samples, 0 observation wakes, 1 independent alarm", ticks)
 		})
 	}
+
+	// The POSIX command uses a deliberately restricted PATH. No dependency on
+	// the machine's gh installation or credentials is needed.
+	command := platformObservation(
+		`if [ -f schedule-health.json ]; then cat schedule-health.json; else printf fixture-private-stderr >&2; PATH=/no-notebook-schedule-tools gh --version; fi`,
+		`if (Test-Path schedule-health.json) { Get-Content -Raw schedule-health.json } else { [Console]::Error.Write('fixture-private-stderr'); exit 127 }`)
+	t.Run("collection-failure-and-recovery", func(t *testing.T) {
+		shell := &countedShell{ShellObserver: native}
+		r, engine, now := scheduleFixture(t, shell)
+		registerObservation(t, r, "gh-health", command, "event.ready == true")
+		read := func() eventplan.Plan {
+			t.Helper()
+			result := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read","handle":"schedule:gh-health"}}`)
+			raw := encoded(result.StructuredContent)
+			if strings.Contains(string(raw), "fixture-private-stderr") {
+				t.Fatal("Shell stderr reached bot_schedule read")
+			}
+			var out struct{ Data eventplan.Plan }
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Data
+		}
+		restart := func() {
+			t.Helper()
+			path, clock := r.path, r.now
+			r.Close()
+			reopened, err := New(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = reopened
+			t.Cleanup(r.Close)
+			r.now, r.engine = clock, engine
+			r.ConfigureShellObserver(shell)
+		}
+		step := func() {
+			t.Helper()
+			*now = now.Add(time.Minute)
+			observationSample(t, r)
+			scheduleTick(t, r)
+		}
+		if p := read(); !p.Observation.Latest.At.IsZero() {
+			t.Fatal("registration reported a sample", p.Observation)
+		}
+		wakes := 0
+		for i := 1; i <= 5; i++ {
+			step()
+			p := read()
+			sample := p.Observation.Latest
+			if p.Status != "active" || p.Issue != "collection_failed" || p.Observation.ConsecutiveFailures != i ||
+				!sample.At.Equal(*now) || sample.Collected || sample.ExitCode == nil || *sample.ExitCode != 127 ||
+				sample.Diagnostic == "" || !p.Observation.LastSuccessAt.IsZero() {
+				t.Fatal("confirmed failure facts missing", p)
+			}
+			if i == 3 {
+				wakes++
+			}
+			if len(engine.submissions) != wakes {
+				t.Fatalf("at failure %d got %d wakes, want %d", i, len(engine.submissions), wakes)
+			}
+			if i == 1 || i == 3 {
+				restart()
+			}
+		}
+		text := engine.submissions[0].Text
+		if !strings.Contains(text, "collection failure") || !strings.Contains(text, "Exit code 127") ||
+			!strings.Contains(text, "business condition was not evaluated") || strings.Contains(text, "fixture-private-stderr") {
+			t.Fatal("incorrect collection wake", text)
+		}
+		write("schedule-health.json", `{"ready":false}`)
+		step()
+		if p := read(); p.Observation.Latest.Status != "unmatched" || !p.Observation.LastSuccessAt.Equal(*now) ||
+			p.Observation.ConsecutiveFailures != 0 || p.Issue != "" || len(engine.submissions) != 1 {
+			t.Fatal("nonmatching success did not clear the failure streak", p)
+		}
+		write("schedule-health.json", `{"ready":true}`)
+		step()
+		if p := read(); p.Status != "completed" || p.Observation.Latest.Status != "matched" ||
+			!p.Observation.LastSuccessAt.Equal(*now) || len(engine.submissions) != 2 || shell.calls.Load() != 7 {
+			t.Fatal("recovered condition did not settle the original schedule", p, shell.calls.Load())
+		}
+		if match := engine.submissions[1]; match.ID == engine.submissions[0].ID ||
+			!strings.Contains(match.Text, "satisfied the saved condition") || !strings.Contains(match.Text, `{"ready":true}`) {
+			t.Fatal("wrong recovered wake", match)
+		}
+		t.Log("7 real Notebook Shell samples, exit 127, 1 collection wake across restarts, 1 condition wake after recovery")
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		shell := &countedShell{ShellObserver: native}
+		r, engine, _ := scheduleFixture(t, shell)
+		registerObservation(t, r, "existing", command, "event.ready == true")
+		before := encoded(r.events.Snapshot())
+		bridge, err := Serve(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bridge.Close()
+		config := bridge.Config("fixture")
+		service := config.ForService(config.Services[2])
+		for i, tc := range []struct {
+			name, content, status, issue string
+			code                         int
+			collected                    bool
+		}{
+			{"missing-tool", "", "failed", "collection_failed", 127, false},
+			{"invalid-output", "fixture-private-stdout", "failed", "output_contract", 0, false},
+			{"condition-error", `{}`, "failed", "condition_error", 0, true},
+			{"unmatched", `{"ready":false}`, "unmatched", "", 0, true},
+			{"matched", `{"ready":true}`, "matched", "", 0, true},
+		} {
+			if tc.content == "" {
+				if err := os.Remove(filepath.Join(dir, "schedule-health.json")); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			} else {
+				write("schedule-health.json", tc.content)
+			}
+			args := encoded(map[string]any{"request": map[string]string{
+				"type": "dry_run", "observe": command, "when": "event.ready == true", "timeZone": "UTC",
+			}})
+			req := toolRequest{Token: service.Env["CAELIS_BOT_TOKEN"], Name: "bot_schedule_update", Version: 2, Arguments: args}
+			if req.timeout() <= api.ShellObservationTimeout {
+				t.Fatal("bridge budget cuts the shared sample timeout short")
+			}
+			result := forward(service.Env["CAELIS_BOT_ENDPOINT"], req)
+			raw := encoded(result.StructuredContent)
+			var out struct{ Data eventplan.DryRunResult }
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			sample := out.Data
+			if result.IsError || sample.Status != tc.status || sample.Issue != tc.issue || sample.Collected != tc.collected ||
+				sample.At.IsZero() || sample.ExitCode == nil || *sample.ExitCode != tc.code || sample.DurationMS < 0 ||
+				len(sample.Diagnostic) > 256 || (tc.issue != "") != (sample.Diagnostic != "") ||
+				strings.Contains(string(raw), "fixture-private-") || shell.calls.Load() != int32(i+1) {
+				t.Fatalf("%s: %s (calls=%d)", tc.name, raw, shell.calls.Load())
+			}
+		}
+		if string(encoded(r.events.Snapshot())) != string(before) || len(engine.submissions) != 0 {
+			t.Fatal("a dry run changed arrangements or submitted a wake")
+		}
+		t.Log("5 MCP dry runs, 5 real Notebook Shell samples, unchanged arrangement state, 0 wakes")
+	})
 }
 
 func TestScheduleToolRetainsDefinitionAndReusesItAfterRestart(t *testing.T) {
