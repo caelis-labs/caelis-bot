@@ -185,9 +185,22 @@ func TestWorkerStartRecoversLostCreateAndPromptWithoutRedispatch(t *testing.T) {
 	}
 }
 
+// Older Hosts can still return this retired field. Keep it at the JSON
+// fixture boundary so the current generated client decodes it as an extension.
+type legacyInstructionProfile struct {
+	*wire.SessionProfile
+	Instructions string `json:"instructions"`
+}
+
+type legacyInstructionConfiguration struct {
+	wire.SessionConfiguration
+	Profile legacyInstructionProfile `json:"profile"`
+}
+
 func TestResidentCreateAndRebindOmitRetiredInstructions(t *testing.T) {
 	const sid = "new-resident"
 	var saved wire.SessionProfile
+	historical := legacyInstructionProfile{SessionProfile: &saved, Instructions: "legacy profile value"}
 	revision := wire.Uint64Decimal("1")
 	creates, rebinds := 0, 0
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
@@ -208,16 +221,20 @@ func TestResidentCreateAndRebindOmitRetiredInstructions(t *testing.T) {
 			if err := json.Unmarshal(request.Profile, &saved); err != nil {
 				t.Error(err)
 			}
-			// Older Hosts can still return a historical instruction value.
-			saved.Instructions = "legacy profile value"
 			writeFixture(w, wire.CommandResult{OperationId: request.OperationID, Outcome: "committed", SessionId: pointer(sid)})
 		case "/sessions/" + sid + "/profile":
-			writeFixture(w, wire.SessionBinding{SessionId: sid, PrincipalId: "owner", Profile: saved})
+			writeFixture(w, struct {
+				wire.SessionBinding
+				Profile legacyInstructionProfile `json:"profile"`
+			}{SessionBinding: wire.SessionBinding{SessionId: sid, PrincipalId: "owner"}, Profile: historical})
 		case "/sessions/" + sid + "/reviewer-state":
 			writeFixture(w, wire.SessionReviewerState{SessionId: sid, ApprovalMode: "manual", Status: "manual"})
 		case "/sessions/" + sid + "/configuration":
 			if r.Method == http.MethodGet {
-				writeFixture(w, wire.SessionConfiguration{SessionId: sid, Revision: revision, Profile: &saved})
+				writeFixture(w, legacyInstructionConfiguration{
+					SessionConfiguration: wire.SessionConfiguration{SessionId: sid, Revision: revision},
+					Profile:              historical,
+				})
 				return
 			}
 			rebinds++

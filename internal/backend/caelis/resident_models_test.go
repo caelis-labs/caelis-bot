@@ -41,7 +41,7 @@ func TestOlderHostRejectsExplicitResidentACPBeforeConfigurationWrites(t *testing
 
 func TestLegacyResidentACPSelectionUsesIdleHandoffAndKeepsOriginalReceipt(t *testing.T) {
 	const originalID = "previous-user-request"
-	original := wire.SessionProfile{Version: "caelis-bot-application-v1", Model: "native", Execution: "workspace-write", Instructions: "retired value from the old Host",
+	original := wire.SessionProfile{Version: "caelis-bot-application-v1", Model: "native", Execution: "workspace-write",
 		Workspace:       &wire.SessionWorkspace{Cwd: pointer(t.TempDir())},
 		Permissions:     &wire.SessionPermissions{Mode: pointer("workspace-write"), ApprovalMode: pointer("manual")},
 		ExecutionConfig: &wire.ExecutionConfig{Environment: &wire.EnvironmentConfig{Inherit: pointer(true)}, Shell: &wire.ShellConfig{Login: pointer(false)}}}
@@ -50,7 +50,10 @@ func TestLegacyResidentACPSelectionUsesIdleHandoffAndKeepsOriginalReceipt(t *tes
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
 		case "/sessions/main/configuration":
-			writeFixture(w, wire.SessionConfiguration{SessionId: "main", Revision: "1", Profile: &original})
+			writeFixture(w, legacyInstructionConfiguration{
+				SessionConfiguration: wire.SessionConfiguration{SessionId: "main", Revision: "1"},
+				Profile:              legacyInstructionProfile{SessionProfile: &original, Instructions: "retired value from the old Host"},
+			})
 		case "/sessions":
 			if createID != "" || r.Method != http.MethodPost {
 				t.Error("duplicate or invalid migration create")

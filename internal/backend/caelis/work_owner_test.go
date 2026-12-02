@@ -1,11 +1,10 @@
 package caelis
 
 import (
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"testing"
-
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
 func TestRetainedOwnerPreservesResidentConfigurationWithoutRebinding(t *testing.T) {
@@ -17,7 +16,8 @@ func TestRetainedOwnerPreservesResidentConfigurationWithoutRebinding(t *testing.
 			return
 		}
 		reads++
-		writeFixture(w, wire.SessionBinding{SessionId: "main", PrincipalId: "owner", Profile: wire.SessionProfile{Execution: "workspace-write", Instructions: "original-bot-instructions", ToolsVersion: "original-bot-tools"}})
+		writeFixture(w, json.RawMessage(`{"session_id":"main","principal_id":"owner",
+			"profile":{"execution":"workspace-write","instructions":"original-bot-instructions","tools_version":"original-bot-tools"}}`))
 	})
 	if err := s.saveLocked(); err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestRetainedOwnerPreservesResidentConfigurationWithoutRebinding(t *testing.
 	if err = w.engine.ensureSession(t.Context(), s.client); err != nil {
 		t.Fatal(err)
 	}
-	if reads != 1 || w.engine.state.Session.Profile.ToolsVersion != "original-bot-tools" || w.engine.state.Session.Profile.Instructions != "original-bot-instructions" || len(w.engine.profile.Tools) != 0 {
+	if reads != 1 || w.engine.state.Session.Profile.ToolsVersion != "original-bot-tools" || len(w.engine.profile.Tools) != 0 {
 		t.Fatal("inactive Bot configuration or catalog changed")
 	}
 }
