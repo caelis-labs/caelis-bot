@@ -14,6 +14,43 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
+func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
+	notebook := t.TempDir()
+	path, err := InstallCaelisNotebook(notebook, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directory := filepath.Dir(path); filepath.Base(directory) != "caelis-bot-core" {
+		t.Fatal("Skill is outside the managed project entry")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := metadata(string(body)); name != "bot-core" {
+		t.Fatal("project Skill lost its canonical name")
+	}
+	users := filepath.Join(notebook, ".agents", "skills", "user-skill")
+	if err := os.Mkdir(users, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := InstallCaelisNotebook(notebook, nil); err != nil || got != path {
+		t.Fatalf("reinstall = %q, %v", got, err)
+	}
+	if _, err := os.Stat(users); err != nil {
+		t.Fatal("user-owned Skill disappeared", err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(path), ".caelis-bot-bundled-skill")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallCaelisNotebook(notebook, nil); err == nil {
+		t.Fatal("installation replaced an entry without Bot ownership")
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(body) {
+		t.Fatal("rejected install changed the previous entry", err)
+	}
+}
+
 func TestSkillMetadataAcceptsCheckoutLineEndings(t *testing.T) {
 	for _, ending := range []string{"\n", "\r\n"} {
 		body := strings.Join([]string{"---", "name: bot-core", "description: On-demand guidance.", "---", "# Body"}, ending)

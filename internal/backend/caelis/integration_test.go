@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1272,8 +1273,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 			t.Fatal("restart lost configuration or binding", e)
 		}
 		waitAcceptance(t, ctx, func() bool { return len(s.Snapshot().Items) == len(items) })
-		if after.Profile.ExecutionConfig == nil {
-			t.Fatal("restart lost execution configuration")
+		if !reflect.DeepEqual(after.Profile.ExecutionConfig, before.Profile.ExecutionConfig) {
+			t.Fatal("restart changed execution configuration")
 		}
 		if len(after.Profile.SkillRoots) != 0 || !slices.Equal(after.Profile.SkillDirs, []string{filepath.Join(vault.Path(), ".agents", "skills")}) || !hasNativeMCPServer(after.Profile.McpServers, fixtureMCPName()) {
 			t.Fatal("restart restored a disabled plugin selection or lost private Notebook Skills", after.Profile)

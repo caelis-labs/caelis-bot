@@ -180,6 +180,15 @@ func toolRenewalID(id string) string { return "tool-renew-" + digest([]byte(id))
 func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
 	s.step.Lock()
 	defer s.step.Unlock()
+	return s.renewConversationLocked(ctx, id, source, toolTurn, idleTurn, nil)
+}
+
+type residentModelChange struct {
+	revision wire.Uint64Decimal
+	settings api.ExecutionSettings
+}
+
+func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolTurn string, idleTurn *string, modelChange *residentModelChange) error {
 	s.mu.Lock()
 	if s.state.RenewedBy == id {
 		s.mu.Unlock()
@@ -276,7 +285,19 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 			profile.Version = s.profile.Version
 			profile.ExecutionConfig = clone(s.profile.ExecutionConfig)
 		}
-		s.configureApproval(&profile)
+		if modelChange != nil {
+			if config.Revision != modelChange.revision || !hasDefaultResidentExecution(config.Profile.ExecutionConfig) {
+				return api.ErrConversationRenewalRejected
+			}
+			selected := modelChange.settings
+			profile.Model, profile.ReasoningEffort, profile.ServiceTier = selected.Model, &selected.Effort, &selected.ServiceTier
+		}
+		if c.residentACP && hasDefaultResidentExecution(profile.ExecutionConfig) {
+			profile.ExecutionConfig = nil
+		}
+		if modelChange == nil {
+			s.configureApproval(&profile)
+		}
 		profile.Instructions = s.profile.Instructions
 		profile.Tools = nil
 		profile.ToolsVersion = s.profile.ToolsVersion
@@ -373,6 +394,15 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) ||
 			value(original.Run.Status) == "unknown" || turn != "" && turn != boundTurn {
 			return api.ErrConversationRenewalRejected
+		}
+		if modelChange != nil {
+			config, err := s.configuration(ctx, source)
+			if err != nil {
+				return err
+			}
+			if config.Revision != modelChange.revision {
+				return api.ErrConversationRenewalRejected
+			}
 		}
 	}
 	s.mu.Lock()

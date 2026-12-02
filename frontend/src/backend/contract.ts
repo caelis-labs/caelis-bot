@@ -528,6 +528,7 @@ export interface SetupRequest {
 }
 export interface SetupState {
   login?: SetupLogin | null;
+  residentACP?: boolean;
   serviceUpdateAvailable: boolean;
   serviceVersion: string;
   serviceState: string;

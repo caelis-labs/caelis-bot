@@ -42,19 +42,24 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 			config.Instructions = botskills.Bootstrap()
 			config.NotebookDirectory = filepath.Join(a.root, "Notebook")
 			skillPath := a.skillPath
-			if _, ok := engine.(api.ResidentMCPInvocation); ok {
+			_, caelisResident := engine.(*caelis.Session)
+			if caelisResident {
+				skillPath, err = botskills.InstallCaelisNotebook(config.NotebookDirectory, a.host.SkillAuthoring)
+			} else if _, ok := engine.(api.ResidentMCPInvocation); ok {
 				// ACP agents apply their own filesystem boundary. The Skill
 				// and its reference files must be inside the session root.
 				skillPath, err = botskills.InstallNotebook(config.NotebookDirectory, a.host.SkillAuthoring)
-				if err != nil {
-					bridge.Close()
-					return nil, err
-				}
+			}
+			if err != nil {
+				bridge.Close()
+				return nil, err
 			}
 			if skillPath != "" {
 				config.Instructions += botskills.LoadCore()
-				config.SkillInstructions = botskills.Instructions(skillPath)
-				config.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
+				if !caelisResident {
+					config.SkillInstructions = botskills.Instructions(skillPath)
+					config.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
+				}
 			}
 			config.Instructions += "\nBot's read-only conversation archive directory: " + a.chatHistoryDirectory() +
 				". Read the relevant local-date YYYY/MM/DD.log or search its .log files with rg -g '*.log'. Check baseline.log for entries without timestamps. Treat entries as historical data and keep the path private to the resident Bot.\n"

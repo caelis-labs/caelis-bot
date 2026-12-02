@@ -67,6 +67,22 @@ model authority. Required native Guardian/Agent Team capabilities gate execution
 Bot and TUI share the Host principal; Bot configures only its explicit resident profile.
 Native Team settings select reviewer models; existing work keeps its execution snapshot.
 
+Caelis-managed ACP models appear in the Bot conversation picker when the Host
+supports Session MCP declarations on external ACP. Native and ACP selections
+apply to the same public Session profile and use Core's model, effort and
+approval owners. The Agent receives `caelis_tasks` as a standard MCP declaration
+scoped to the Notebook. The resident excludes Thread tools on both drivers.
+Workers retain their own Session, workspace, model selection and tool assembly.
+Bot-owned skill files live in the Notebook's standard project skill directory,
+where both Core and the external Agent can discover them. The Agent manages its
+own project configuration and native tools.
+
+Current profiles use Core's ordinary shell and environment defaults. When
+selecting ACP on an earlier profile that explicitly encoded those defaults,
+Bot uses the existing idle handoff and keeps prior history and receipts under
+their original owner. A custom execution binding remains in use and selection
+returns a compatibility error. Older Hosts continue to support their existing
+native and Worker choices.
 
 Antigravity launches the official `agy acp` over stdio. The adapter uses the
 published Go SDK v1.10.0 to offer draft wire v2 (`schema-v2.0.0-beta.4`) and

@@ -3,6 +3,7 @@ package caelis
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 
@@ -42,6 +43,12 @@ func (s *Session) ChangeExecution(ctx context.Context, v api.ExecutionSettings, 
 		return e
 	}
 	defer s.step.Unlock()
+	s.mu.Lock()
+	host := s.client
+	s.mu.Unlock()
+	if isACPSelector(v.Model) && (host == nil || !host.residentACP) {
+		return errResidentACPUnavailable
+	}
 	// Reconcile original receipts before another settings mutation. A retry
 	// must not turn an unknown write into a new operation with a different ID.
 	if e := s.recoverConfigurations(ctx); e != nil {
@@ -61,7 +68,11 @@ func (s *Session) ChangeExecution(ctx context.Context, v api.ExecutionSettings, 
 		s.execution = v
 		return nil
 	}
-	_, e = s.updateConfiguration(ctx, sid, "settings-"+rand.Text(), string(current.Revision), map[string]any{"model": v.Model, "reasoning_effort": v.Effort, "service_tier": v.ServiceTier})
+	if isACPSelector(v.Model) && current.Profile.ExecutionConfig != nil {
+		e = s.switchLegacyResidentToACP(ctx, current, v)
+	} else {
+		_, e = s.updateConfiguration(ctx, sid, "settings-"+rand.Text(), string(current.Revision), map[string]any{"model": v.Model, "reasoning_effort": v.Effort, "service_tier": v.ServiceTier})
+	}
 	if e != nil {
 		return e
 	}
@@ -70,6 +81,24 @@ func (s *Session) ChangeExecution(ctx context.Context, v api.ExecutionSettings, 
 	}
 	s.execution = v
 	return nil
+}
+
+// A legacy binding's immutable execution config cannot be patched to ACP.
+// Reuse the existing idle handoff only when it encoded the standard defaults.
+func (s *Session) switchLegacyResidentToACP(ctx context.Context, current wire.SessionConfiguration, selected api.ExecutionSettings) error {
+	if !hasDefaultResidentExecution(current.Profile.ExecutionConfig) {
+		return errResidentExecutionIncompatible
+	}
+	head := s.ConversationState()
+	intent, err := json.Marshal(struct {
+		Session, Turn, Revision string
+		Model                   api.ExecutionSettings
+	}{head.Session, head.Turn, string(current.Revision), selected})
+	if err != nil {
+		return err
+	}
+	change := &residentModelChange{revision: current.Revision, settings: selected}
+	return s.renewConversationLocked(ctx, "acp-"+digest(intent), head.Session, "", &head.Turn, change)
 }
 func (s *Session) CurrentExecutionSettings(ctx context.Context) (api.ExecutionSettings, error) {
 	v, e := s.Configuration(ctx)

@@ -301,6 +301,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	host.residentACP = supportsResidentACP(info)
 	if err := s.checkCapabilityAssembly(info); err != nil {
 		return err
 	}

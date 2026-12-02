@@ -110,14 +110,14 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 					return e
 				}
 				for _, m := range models {
-					if m.Current && !m.NoAuth {
+					if m.Current && !m.NoAuth && host.checkResidentModel(m.Value) == nil {
 						profile.Model = m.Value
 						break
 					}
 				}
 				if profile.Model == "" {
 					for _, m := range models {
-						if !m.NoAuth {
+						if !m.NoAuth && host.checkResidentModel(m.Value) == nil {
 							profile.Model = m.Value
 							break
 						}
@@ -126,6 +126,12 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			}
 			if profile.Model == "" {
 				return errors.New("请先连接并选择一个 Caelis 模型")
+			}
+			if err := host.checkResidentModel(profile.Model); err != nil {
+				return err
+			}
+			if host.residentACP {
+				profile.ExecutionConfig = nil
 			}
 			s.configureApproval(&profile)
 			profile.ToolSets = s.residentToolSets()
@@ -171,11 +177,14 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	if s.retainedWorkers {
 		return nil
 	}
-	if e := s.checkReviewer(ctx, b); e != nil {
-		return e
-	}
 	desired, e := s.configuration(ctx, b.SessionId)
 	if e != nil {
+		return e
+	}
+	if e = host.checkResidentModel(desired.Profile.Model); e != nil {
+		return e
+	}
+	if e = s.checkReviewer(ctx, b); e != nil {
 		return e
 	}
 	// Read current configuration, not immutable creation profile. Rebind only the
