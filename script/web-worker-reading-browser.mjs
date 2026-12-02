@@ -11,7 +11,7 @@ async page=>{
  const tasks=[...Array.from({length:18},(_,i)=>({id:'past-'+i,title:'历史记录 '+i,status:'completed',createdAt:'2026-10-28T12:00:00Z'})),{id:'current',title:'当前阅读验证：核对公开资料中的长标题与文件路径，不挤占状态和返回入口',status:'running',createdAt:'2026-10-28T11:00:00Z'},{id:'unknown',title:'等待原回执',status:'unknown',createdAt:'2026-10-28T10:00:00Z'}];
  const task=tasks.find(t=>t.id==='current');
  let text=Array.from({length:60},(_,i)=>`段落 ${i+1}：原始内容保持顺序，可上翻阅读，不被后续输出打断。`).join('\n\n'),itemStatus='inProgress';
- let listFails=true;
+ let listFails=true,revision=0,lastObservation;
  const calls=[];
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;calls.push(path);
@@ -21,7 +21,11 @@ async page=>{
   if(path==='/api/v1/tasks/worker-list'&&listFails)return route.fulfill({status:503,json:{error:'fixture_read_failure'}});
   if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:tasks}});
   const args=route.request().postDataJSON()?.args??[],selected=tasks.find(t=>t.id===args[0]);
-  if(path==='/api/v1/tasks/worker-observation')return route.fulfill({json:{value:{task:selected,items:args[0]==='current'?[{id:'live',historyId:'reply',kind:'assistant',text,status:itemStatus}]:[],revision:'fixture'}}});
+  if(path==='/api/v1/tasks/worker-observation'){
+   const observation=JSON.stringify({id:selected?.id,status:selected?.status,text,itemStatus});
+   if(observation!==lastObservation){lastObservation=observation;revision++;}
+   return route.fulfill({json:{value:{task:selected,items:args[0]==='current'?[{id:'live',historyId:'reply',kind:'assistant',text,status:itemStatus}]:[],revision:String(revision)}}});
+  }
   if(path==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:selected?.status,messages:args[0]==='current'?[]:[{id:'past-reply',role:'assistant',text:'保留的完整历史内容'}]}}});
   const method=names[path];if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(async({method,args})=>fixtureCall.ByName(method,...args),{method,args});
