@@ -8,7 +8,7 @@ import { OnboardingProviders } from './settings/runtime/OnboardingProviders';
 import type { ConnectionKind, ModelSelection } from './settings/runtime/types';
 import { SetupBack } from './SetupBack';
 import { SetupButton, SetupLoading } from './SetupLoading';
-import { existingModelChoice, selectExistingModel } from './settings/runtime/onboarding-models';
+import { existingModelChoice, residentModelAvailable, selectExistingModel } from './settings/runtime/onboarding-models';
 import { presentationWarning } from './presentation-warning';
 import { CubeIcon } from '@phosphor-icons/react/dist/csr/Cube';
 import { TerminalIcon } from '@phosphor-icons/react/dist/csr/Terminal';
@@ -115,7 +115,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const finishOnboardingConnection = async (model?:string, parameters?:ModelSelection) => {
   if(!model)throw new Error(t('runtime.selectModel'));
   const catalog=await call<SetupState>('InspectSetup',profile);
-  const available=catalog.models.filter(m=>!m.noAuth);
+  const available=catalog.models.filter(m=>!m.noAuth&&residentModelAvailable(profile.runtime,m.value,catalog));
   const matching=available.filter(m=>m.value===model||m.label===model);
   const added=available.filter(m=>!state?.models.some(old=>old.value===m.value));
   const selected=matching.length===1?matching[0]:added.length===1?added[0]:undefined;

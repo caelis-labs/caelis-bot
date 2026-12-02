@@ -36,8 +36,9 @@ installation.
   is already correct. Confirm a new tool or schema through current native
   discovery and a safe call when the result needs verification. If discovery
   still shows the old catalog, check it again in a later turn. Codex applies
-  project changes through native MCP reload. Caelis discovers them from the
-  trusted Notebook project.
+  project changes through native MCP reload. Native Caelis models discover them
+  from the trusted Notebook project. With an ACP model, use the Agent's own
+  configuration workflow for additional services.
 - Use `mcp <runtime> remove <server-id>` for a Notebook entry you own or the user
   has named for removal, then confirm the tool disappears from native discovery.
   Codex protects entries outside the script-managed section. Caelis `set` and

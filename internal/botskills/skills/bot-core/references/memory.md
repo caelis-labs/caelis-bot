@@ -72,8 +72,10 @@ latest instructions.
 
 The app may start a fresh context when the user returns after a long absence.
 Use the supplied `MEMORY.md` and read linked Notebook files as needed. If a user
-asks about an earlier exchange, use the read-only archive directory supplied
-in your resident instructions. Read the relevant local-date `YYYY/MM/DD.log`
+asks about an earlier exchange, use the read-only archive directory supplied by
+your resident runtime, or the `ChatHistory` directory beside the Notebook when
+no path is supplied. Follow the runtime's file access and approval policy.
+Read the relevant local-date `YYYY/MM/DD.log`
 or search selected files with `rg -n -g '*.log'`. Check `baseline.log` for
 undated messages. Within a file, `user: ` starts a user message and your own
 messages have no role label. Time markers appear at the start of a dated file

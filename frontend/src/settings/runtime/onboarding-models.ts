@@ -1,8 +1,12 @@
 import type { SetupState, RuntimeSettings, SetupRequest } from '../../backend/contract';
 import type { backend } from '../../desktop';
 
+export function residentModelAvailable(runtime:string,model:string,state?:SetupState|null) {
+ return runtime!=='caelis'||!model.startsWith('acp:')||!!state?.residentACP;
+}
+
 export function existingModelChoice(state:SetupState|null,draft='') {
- const models=state&&!state.loginPending&&['ready','models'].includes(state.state)?state.models.filter(m=>!m.noAuth):[];
+ const models=state&&!state.loginPending&&['ready','models'].includes(state.state)?state.models.filter(m=>!m.noAuth&&residentModelAvailable(state.settings?.runtime,m.value,state)):[];
  const selected=[draft,state?.selectedModel,models.find(m=>m.current)?.value,models[0]?.value].find(value=>models.some(m=>m.value===value))||'';
  return {models,selected};
 }

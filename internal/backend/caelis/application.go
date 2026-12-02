@@ -20,7 +20,7 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	if c == nil {
 		return errors.New("应用工具绑定无效或已固定")
 	}
-	profile := wire.SessionProfile{Version: "caelis-bot-application-v1", Execution: s.executionMode, Instructions: c.Instructions, Tools: []wire.SessionToolDefinition{}}
+	profile := wire.SessionProfile{Version: "caelis-bot-application-v1", Execution: s.executionMode, Tools: []wire.SessionToolDefinition{}}
 	if c.RuntimeVersion != "" {
 		profile.Version += "/" + c.RuntimeVersion
 	}
@@ -69,6 +69,10 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	return nil
 }
 
+func (s *Session) createResident(ctx context.Context, operation string, profile wire.SessionProfile) (wire.CommandResult, error) {
+	return s.command(ctx, operation, "/sessions", wire.CreateSessionRequest{OperationId: &operation, Profile: &profile})
+}
+
 func (s *Session) checkCapabilityAssembly(info wire.ServerInfo) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +81,7 @@ func (s *Session) checkCapabilityAssembly(info wire.ServerInfo) error {
 	}
 	return nil
 }
-func (s *Session) ensureSession(ctx context.Context, host *client) error {
+func (s *Session) ensureSession(ctx context.Context, host *client, selection ...api.WorkExecutionSettings) error {
 	s.mu.Lock()
 	b := s.state.Session
 	op := s.state.CreateID
@@ -104,20 +108,24 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			profile.Model = s.execution.Model
 			profile.ReasoningEffort = &s.execution.Effort
 			profile.ServiceTier = &s.execution.ServiceTier
+			if host.checkResidentModel(profile.Model) != nil && len(selection) != 0 {
+				model := selection[0]
+				profile.Model, profile.ReasoningEffort, profile.ServiceTier = model.Model, &model.Effort, &model.ServiceTier
+			}
 			if profile.Model == "" {
 				models, e := setupCatalog(ctx, host, "model")
 				if e != nil {
 					return e
 				}
 				for _, m := range models {
-					if m.Current && !m.NoAuth {
+					if m.Current && !m.NoAuth && host.checkResidentModel(m.Value) == nil {
 						profile.Model = m.Value
 						break
 					}
 				}
 				if profile.Model == "" {
 					for _, m := range models {
-						if !m.NoAuth {
+						if !m.NoAuth && host.checkResidentModel(m.Value) == nil {
 							profile.Model = m.Value
 							break
 						}
@@ -126,6 +134,12 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			}
 			if profile.Model == "" {
 				return errors.New("请先连接并选择一个 Caelis 模型")
+			}
+			if err := host.checkResidentModel(profile.Model); err != nil {
+				return err
+			}
+			if host.residentACP {
+				profile.ExecutionConfig = nil
 			}
 			s.configureApproval(&profile)
 			profile.ToolSets = s.residentToolSets()
@@ -136,7 +150,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			s.mu.Lock()
 			s.state.CreateID = op
 			s.mu.Unlock()
-			out, e := s.command(ctx, op, "/sessions", wire.CreateSessionRequest{OperationId: &op, Profile: &profile})
+			out, e := s.createResident(ctx, op, profile)
 			if e != nil {
 				s.mu.Lock()
 				if _, persisted := s.state.Operations[op]; !persisted {
@@ -171,15 +185,40 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	if s.retainedWorkers {
 		return nil
 	}
-	if e := s.checkReviewer(ctx, b); e != nil {
-		return e
-	}
 	desired, e := s.configuration(ctx, b.SessionId)
 	if e != nil {
 		return e
 	}
+	modelErr := host.checkResidentModel(desired.Profile.Model)
+	if modelErr != nil && len(selection) == 0 {
+		return modelErr
+	}
+	if e = s.checkReviewer(ctx, b); e != nil {
+		return e
+	}
+	if modelErr != nil {
+		if e := s.recoverConfigurations(ctx); e != nil {
+			return e
+		}
+		desired, e = s.configuration(ctx, b.SessionId)
+		if e != nil {
+			return e
+		}
+		if !configuredResidentModel(desired, selection[0]) {
+			if e := s.updateResidentModel(ctx, desired, selection[0]); e != nil {
+				return e
+			}
+			desired, e = s.configuration(ctx, b.SessionId)
+			if e != nil {
+				return e
+			}
+			if !configuredResidentModel(desired, selection[0]) {
+				return errors.New("Caelis 未应用所选模型")
+			}
+		}
+	}
 	// Read current configuration, not immutable creation profile. Rebind only the
-	// application-owned instructions/catalog; preserve user model changes.
+	// application-owned capabilities; preserve user model changes.
 	s.mu.Lock()
 	pendingPlugin := s.pluginConfigurationUnknownLocked()
 	pendingConfiguration := s.configurationRecoveryPendingLocked()
@@ -205,10 +244,10 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	}
 	profile := s.profile
 	servers := profile.McpServers
-	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 || desired.Profile.Instructions != profile.Instructions ||
+	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 ||
 		!slices.EqualFunc(desired.Profile.McpServers, servers, sameMCPServer) || !slices.Equal(desired.Profile.SkillRoots, profile.SkillRoots) ||
 		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
-		patch := map[string]any{"instructions": profile.Instructions, "mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
+		patch := map[string]any{"mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
 		clearLegacyCatalog(patch, desired.Profile, profile.ToolsVersion)
 		s.applyResidentToolSets(patch)
 		// Operation IDs share the Host principal namespace. Include the Session

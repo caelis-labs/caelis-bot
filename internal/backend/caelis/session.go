@@ -110,6 +110,22 @@ func (*Session) ProviderInfo() api.ProviderInfo {
 	return api.ProviderInfo{ID: "caelis", Name: "Caelis", ConnectionKind: "local-host", HelpURL: "https://caelis.dev", ConnectionHint: "使用本机 Caelis；安装与模型凭据由运行时管理。"}
 }
 func (s *Session) Connect(ctx context.Context) error {
+	return s.connectResident(ctx)
+}
+
+// ConnectForModelSelection can repair an unsupported saved ACP model during
+// attachment, but only when the user expressly selects a native model.
+func (s *Session) ConnectForModelSelection(ctx context.Context, model api.WorkExecutionSettings) error {
+	if err := api.ValidateExecutionSettings(model.Execution()); err != nil {
+		return err
+	}
+	if model.Model == "" || isACPSelector(model.Model) {
+		return s.Connect(ctx)
+	}
+	return s.connectResident(ctx, model)
+}
+
+func (s *Session) connectResident(ctx context.Context, selection ...api.WorkExecutionSettings) error {
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	if err := lockwait.Lock(ctx, &s.step); err != nil {
@@ -144,7 +160,7 @@ func (s *Session) Connect(ctx context.Context) error {
 	if e := s.reloadOriginal(); e != nil {
 		return s.fail(e)
 	}
-	if e := s.connectWithRecovery(ctx); e != nil {
+	if e := s.connectWithRecovery(ctx, selection...); e != nil {
 		return s.fail(e)
 	}
 	s.mu.Lock()
@@ -282,7 +298,7 @@ func ProbeBinding(ctx context.Context, settings api.RuntimeSettings, directory s
 	return nil
 }
 
-func (s *Session) connect(ctx context.Context) error {
+func (s *Session) connect(ctx context.Context, selection ...api.WorkExecutionSettings) error {
 	d, token, e := Discover(s.settings)
 	if e != nil {
 		return e
@@ -301,6 +317,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	host.residentACP = supportsResidentACP(info)
 	if err := s.checkCapabilityAssembly(info); err != nil {
 		return err
 	}
@@ -322,6 +339,9 @@ func (s *Session) connect(ctx context.Context) error {
 	s.state.PrincipalID = d.PrincipalID
 	s.state.Endpoint = d.Endpoint
 	s.generation++
+	for _, view := range s.state.Views {
+		view.CommandCaughtUp = false
+	}
 	for id, w := range s.state.Workers {
 		w.Activity = ""
 		s.state.Workers[id] = w
@@ -344,7 +364,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if err := s.defaultNotebookTrust(ctx, host); err != nil {
 		s.componentError("notebook_trust", "", err)
 	}
-	if e = s.ensureSession(ctx, host); e != nil {
+	if e = s.ensureSession(ctx, host, selection...); e != nil {
 		return e
 	}
 	s.mu.Lock()

@@ -1,5 +1,5 @@
 import type { ModelOption, SetupChoice } from '../../backend/contract';
-import type { ConnectionFlow, ConnectionGroup, ModelSelection, RuntimeView } from './types';
+import type { ConnectionKind, ConnectionFlow, ConnectionGroup, ModelSelection, RuntimeView } from './types';
 
 export const inheritedSelection: ModelSelection = { model: '', effort: '', serviceTier: '' };
 export const effortName: Record<string, string> = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max', ultra: 'ultra' };
@@ -109,6 +109,11 @@ export function modelDescription(description: string | undefined, ...names: stri
  if (text && text.split('·').every(part => ['native preset','reasoning','tools'].includes(part.trim().toLowerCase()))) return undefined;
  const normalize = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
  return text && !names.some(name => normalize(name) === normalize(text)) ? text : undefined;
+}
+
+export function customConnectionReady(kind: ConnectionKind, choice: {id:string; custom?:boolean}, command: string, contextWindow: string, maxOutput: string) {
+ if (choice.custom && !command.trim()) return false;
+ return kind !== 'api-key' || choice.id !== 'custom' || validCustomLimits(contextWindow, maxOutput);
 }
 
 export function validCustomLimits(context: string, output: string): boolean {

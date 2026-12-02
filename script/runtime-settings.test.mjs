@@ -7,7 +7,7 @@ after(()=>server.close());
 const {createRuntimeSettingsClient} = await server.ssrLoadModule('/src/settings/runtime/client.ts');
 const {setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
 const {connectModels}=await server.ssrLoadModule('/src/settings/runtime/connect-models.ts');
-const {validCustomLimits,onboardingEffort,modelDescription,initialModelSelection,defaultModel, selectionSummary, changeModelParameters, fastTier, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
+const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,initialModelSelection,defaultModel, selectionSummary, changeModelParameters, fastTier, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
 const {createPreviewClient} = await server.ssrLoadModule('/src/settings/runtime/preview/client.ts');
 const {workerPickerValue,encodeModel}=await server.ssrLoadModule('/src/settings/runtime/connections-loader.ts');
 const model={model:'p/a',name:'A',description:'',default:true,defaultEffort:'high',efforts:['high','low'],serviceTiers:[{id:'priority',name:'Fast',description:''}]};
@@ -270,4 +270,13 @@ test('auth observation rejects delayed lower sequences and preserves real unknow
  assert.equal(shown[0].stage,'authorization');assert.equal(shown[0].sequence,4);
  assert.equal(shown[1].stage,'unknown');assert.deepEqual(shown[1].authorization,initial.authorization);
  assert.equal(calls.filter(c=>c[0]==='StartRuntimeConnection').length,1);
+});
+
+test('custom ACP starts with a command while custom model services still require token limits', () => {
+ const agent = {id:'custom',custom:true};
+ const provider = {id:'custom',custom:false};
+ assert.equal(customConnectionReady('agent',agent,'agy acp','',''),true);
+ assert.equal(customConnectionReady('agent',agent,'   ','131072','8192'),false);
+ assert.equal(customConnectionReady('api-key',provider,'','',''),false);
+ assert.equal(customConnectionReady('api-key',provider,'','131072','8192'),true);
 });

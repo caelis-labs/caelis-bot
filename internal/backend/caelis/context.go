@@ -180,6 +180,15 @@ func toolRenewalID(id string) string { return "tool-renew-" + digest([]byte(id))
 func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
 	s.step.Lock()
 	defer s.step.Unlock()
+	return s.renewConversationLocked(ctx, id, source, toolTurn, idleTurn, nil)
+}
+
+type residentModelChange struct {
+	revision wire.Uint64Decimal
+	settings api.ExecutionSettings
+}
+
+func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolTurn string, idleTurn *string, modelChange *residentModelChange) error {
 	s.mu.Lock()
 	if s.state.RenewedBy == id {
 		s.mu.Unlock()
@@ -187,9 +196,22 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 	}
 	op := "dream-renew-" + digest([]byte(id))
 	if idleTurn != nil {
-		op = "idle-renew-" + digest([]byte(id))
+		operationDigest := digest([]byte(id))
+		op = "idle-renew-" + operationDigest
+		// Keep using an earlier build's ID if it already dispatched this choice.
+		if _, legacyReceipt := s.state.Operations[op]; modelChange != nil && !legacyReceipt {
+			op = "model-renew-" + operationDigest
+		}
 	} else if toolTurn != "" {
 		op = toolRenewalID(id)
+	}
+	recordOutcome := func(err error) error {
+		if modelChange != nil {
+			// An explicit choice may retry the original receipt. Earlier Bot
+			// builds recorded the speculative deferral flag for this same ID.
+			return err
+		}
+		return s.recordDeferredRenewal(op, err)
 	}
 	if pending, exists := s.state.Operations[op]; toolTurn != "" && exists {
 		if !pending.RenewalDeferred && succeeded(wire.Outcome(pending.Outcome)) && slices.Contains(s.state.PastSessions, pending.Resource) {
@@ -246,7 +268,7 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 	grants := clone(s.state.Grants)
 	ready := s.connected && !s.closed && c != nil && s.renewalReadyLocked(source, op, toolTurn != "")
 	s.mu.Unlock()
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	if !ready {
@@ -276,12 +298,23 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 			profile.Version = s.profile.Version
 			profile.ExecutionConfig = clone(s.profile.ExecutionConfig)
 		}
-		s.configureApproval(&profile)
-		profile.Instructions = s.profile.Instructions
+		if modelChange != nil {
+			if config.Revision != modelChange.revision || !hasDefaultResidentExecution(config.Profile.ExecutionConfig) {
+				return api.ErrConversationRenewalRejected
+			}
+			selected := modelChange.settings
+			profile.Model, profile.ReasoningEffort, profile.ServiceTier = selected.Model, &selected.Effort, &selected.ServiceTier
+		}
+		if c.residentACP && hasDefaultResidentExecution(profile.ExecutionConfig) {
+			profile.ExecutionConfig = nil
+		}
+		if modelChange == nil {
+			s.configureApproval(&profile)
+		}
 		profile.Tools = nil
 		profile.ToolsVersion = s.profile.ToolsVersion
 		profile.ToolSets = s.residentToolSets()
-		_, renewalErr = s.command(ctx, op, "/sessions", wire.CreateSessionRequest{OperationId: &op, Profile: &profile})
+		_, renewalErr = s.createResident(ctx, op, profile)
 	} else if pending.Outcome == "unknown" {
 		renewalErr = s.recoverOperation(ctx, op)
 	}
@@ -299,8 +332,10 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 	}
 	s.mu.Unlock()
 	if (toolTurn != "" || idleTurn != nil) && pending.Path == "/sessions" && pending.Outcome == "unknown" {
-		if err := s.deferRenewal(op); err != nil {
-			return err
+		if modelChange == nil {
+			if err := s.deferRenewal(op); err != nil {
+				return err
+			}
 		}
 		return api.ErrConversationRenewalUnknown
 	}
@@ -346,7 +381,7 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 			}
 		}
 	}
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	// Reattach the same existing authorization to the new internal session.
@@ -360,7 +395,7 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		}
 		grants[key] = grantRecord{Grant: g, Fingerprint: old.Fingerprint}
 	}
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	if idleTurn != nil {
@@ -370,9 +405,18 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		if err := c.json(ctx, "GET", "/sessions/"+idPath(source)+"/state", nil, &original, "", ""); err != nil {
 			return err
 		}
-		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) ||
+		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) || original.Approval.Active != nil ||
 			value(original.Run.Status) == "unknown" || turn != "" && turn != boundTurn {
 			return api.ErrConversationRenewalRejected
+		}
+		if modelChange != nil {
+			config, err := s.configuration(ctx, source)
+			if err != nil {
+				return err
+			}
+			if config.Revision != modelChange.revision {
+				return api.ErrConversationRenewalRejected
+			}
 		}
 	}
 	s.mu.Lock()
@@ -409,11 +453,7 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		return nil
 	})
 	s.mu.Unlock()
-	return s.recordDeferredRenewal(op, err)
-}
-
-func (s *Session) checkRenewalGuard(ctx context.Context, op string) error {
-	return s.recordDeferredRenewal(op, api.CheckRenewalGuard(ctx))
+	return recordOutcome(err)
 }
 
 func (s *Session) pastResidentOperationLocked(path string) bool {
@@ -464,7 +504,7 @@ func (s *Session) deferRenewal(op string) error {
 // reports keep their owners; their activity is not a global-quiescence gate.
 func (s *Session) renewalReadyLocked(source, renewal string, toolHandoff bool) bool {
 	v := s.state.Views[source]
-	if v == nil || !toolHandoff && nativeRunActive(v.State) {
+	if v == nil || !toolHandoff && (nativeRunActive(v.State) || v.State.Approval.Active != nil) {
 		return false
 	}
 	for id, operation := range s.state.Operations {

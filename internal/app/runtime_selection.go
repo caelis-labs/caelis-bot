@@ -96,6 +96,11 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	if err != nil {
 		return err
 	}
+	if id == "caelis" {
+		if err := caelis.CheckResidentModel(ctx, p, v.Model); err != nil {
+			return err
+		}
+	}
 	if err := s.app.activateRuntime(ctx, p, !s.app.HasRuntimeChoice(), v); err != nil {
 		return err
 	}

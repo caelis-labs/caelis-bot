@@ -206,7 +206,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 			}
 			select {
 			case <-release:
-				return textResult("Checkpoint released. Follow your CURRENT instructions.", nil)
+				return textResult("Checkpoint released. Continue with the user request.", nil)
 			case <-callCtx.Done():
 				return textResult("", callCtx.Err())
 			}
@@ -470,7 +470,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 		defer done()
 		defer unblock()
 		before := s.Snapshot().CurrentTurn
-		r, err := s.Submit(c, api.Submission{ID: "live-hot", Text: "Call LiveCheckpoint exactly once and wait for its result. Afterwards call LiveVersion exactly once using the version value and type required by your CURRENT system instructions. Do not summarize prior work or finish before that second tool succeeds. Do not call any other tool before LiveCheckpoint."}, nil)
+		r, err := s.Submit(c, api.Submission{ID: "live-hot", Text: "Call LiveCheckpoint exactly once and wait for its result. Afterwards call LiveVersion exactly once with numeric version 2, using the newly available tool schema. Then reply HOT_CONFIGURATION_COMPLETE. Do not summarize prior work or finish before that second tool succeeds. Do not call any other tool before LiveCheckpoint."}, nil)
 		if err != nil || r.Outcome != "accepted" {
 			t.Fatal(r, err)
 		}
@@ -484,7 +484,6 @@ func TestConfiguredModelIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		next := config.Clone()
-		next.Instructions = "The live checkpoint has completed. Call LiveVersion exactly once with numeric version 2. Then reply HOT_CONFIGURATION_COMPLETE. No other tools."
 		next.Plugins.Servers = nil
 		next = fixtureMCPConfig(t, next, &acceptanceTools{defs: defs("integer"), call: func(_ context.Context, name string, args json.RawMessage) api.ToolResult {
 			if name != "LiveVersion" {
@@ -502,7 +501,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 		if err = s.ConfigureBotTools(next); err != nil {
 			t.Fatal(err)
 		}
-		patch := map[string]any{"instructions": next.Instructions, "mcp_servers": s.profile.McpServers}
+		patch := map[string]any{"mcp_servers": s.profile.McpServers}
 		alternate := os.Getenv("CAELIS_BOT_LIVE_ALTERNATE_MODEL")
 		if alternate != "" {
 			patch["model"] = alternate
@@ -531,7 +530,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 		if err = s.ConfigureBotTools(config); err != nil {
 			t.Fatal(err)
 		}
-		_, err = s.UpdateConfiguration(c, "live-restore", string(used.Revision), map[string]any{"model": model, "reasoning_effort": "", "instructions": config.Instructions, "mcp_servers": s.profile.McpServers})
+		_, err = s.UpdateConfiguration(c, "live-restore", string(used.Revision), map[string]any{"model": model, "reasoning_effort": "", "mcp_servers": s.profile.McpServers})
 		if err != nil {
 			t.Fatal(err)
 		}
