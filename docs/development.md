@@ -115,6 +115,13 @@ the fixture against the same data directory. Run the same script with
 `&verify=restored-action` to exercise a quote from that history. Native receipt
 fixtures and `fixture-chat.sqlite` are written under the temporary directory.
 
+For the Web Worker workbench, run `bash script/e2e-worker-peer.sh --workbench`
+with `WORKER_PEER_PLAYWRIGHT_MODULE` pointing at an installed Playwright
+`index.mjs`. The journey uses two isolated product HTTP services and the real
+browser UI, with a synthetic Codex App Server on private sockets. It checks
+the Worker card, split ratio, browser history, drafts, exact remote follow-up
+and stale editor fencing. Evidence is under `output/playwright/worker-peer-*`.
+
 For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
 
 A standalone Codex Markdown link to a Notebook `.a2ui` file with the checker's `#sha256=…` fragment pins that version at its original paragraph. Caelis uses the native `PublishArtifact` resource in its attachment row. The retained definition survives later draft edits and history reload. Current button, input and tab state is temporary. The raw SDK limits structural serialization to 50 and nested calls to five. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.

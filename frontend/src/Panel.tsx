@@ -8,7 +8,7 @@ import {ChatFeedback} from './ChatFeedback';
 import { surfaceReady, surfaceMounted } from './surface-ready';
 import { useConnectionNotice } from './use-connection-notice';
 import { hasUnconfirmedWork, sharedRecoveryNotice } from './connection-notice';
-import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { Approval, ChatUpdate, Decision, Draft, Item, QuotedMessage, Receipt, Snapshot, Submission, QuestionCard, TaskPresentation } from './backend/contract';
@@ -185,7 +185,7 @@ function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string
  const id=task.id;if(!id)return null;
  const state=workerTaskStatusKey(task.status),status=t(state),title=task.title||text;
  return <button type="button" className="task-message-action" data-state={state} title={`${title} · ${status}`} aria-label={`${title} · ${status}`}
-  onClick={()=>void desktop(isWebSurface()?'OpenTaskTerminal':'OpenWorkerTask',id).catch(()=>report(t('chat.taskUnavailable')))}>
+  onClick={()=>void desktop('OpenWorkerTask',id).catch(()=>report(t('chat.taskUnavailable')))}>
   <span className="task-message-icon" aria-hidden="true">{state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:state==='native.taskUnknown'?'?':<span/>}</span>
   <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
  </button>;
@@ -617,7 +617,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,settingsEntry,composerVisible=true,namedRecipient=false,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;settingsEntry?:ReactNode;composerVisible?:boolean;namedRecipient?:boolean;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
  const {t,locale} = useI18n();
  const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
@@ -726,7 +726,6 @@ export function History({composerGeneration=0,settingsEntry,composerVisible=true
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
 
-  {settingsEntry&&<div className="chat-settings-entry">{settingsEntry}</div>}
   <div className="chat-scroll" ref={scroll} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
    {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!interactions.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}

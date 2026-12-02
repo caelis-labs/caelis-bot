@@ -6,7 +6,7 @@ import type {ProductTransport} from './transport';
 import {webRoutes} from './web-routes';
 import type {ChatUpdate} from './backend/contract';
 import {pairingReadiness} from './settings/runtime/pairing-errors';
-import {createNavigationGuard,parseWebRoute,webRouteHash,taskToggleRoute,type WebNavigation} from './web-navigation';
+import {createNavigationGuard,parseWebRoute,webRouteHash,type WebNavigation} from './web-navigation';
 import {settingsHasModal} from './context-navigation';
 export type {WebNavigation} from './web-navigation';
 
@@ -77,6 +77,19 @@ export function createWebTransport(bootstrap:WebBootstrap){
   // Web operations and allow its 12s native/network bound to finish first.
   if(key==='backend.SubmitApprovalPage'||key==='backend.DecideWorkerPairing')return (await request(route.path,{args},20000)).value as T;
   if(signal&&!route.read)throw new Error(unavailable);
+  // The Task Manager journals the original request (or stop execution).
+  // Do not fork its receipt into the Web operation journal or retry a write.
+  if(key==='backend.ContinueWorkerTask'||key==='backend.WorkerTaskReceipt'||key==='backend.StopWorkerTask'){
+   try{return (await request(route.path,{args},120000)).value as T;}
+   catch(error){
+    if(error instanceof HTTPFailure&&error.code==='composer_owned_elsewhere'){
+     window.dispatchEvent(new Event('web-editor-lost'));
+     if(key==='backend.ContinueWorkerTask')return {id:args[1],outcome:'rejected'} as T;
+     if(key==='backend.StopWorkerTask')return 'rejected' as T;
+    }
+    throw error;
+   }
+  }
   if(route.read)return (await request(route.path,{id:identity(),args},webReadDeadline(key),signal)).value as T;
   return await invoke(route.path,args,false) as T;
  };
@@ -103,14 +116,14 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'ManagedUpdateRead':return await managedUpdates.read() as T;
    case 'ManagedUpdateCommand':return await managedUpdates.command(args[0] as UpdateIntent) as T;
    case 'AppVersion':return bootstrap.version as T;
-   case 'HistoryVisible':return (view.view==='chat') as T;
+   case 'HistoryVisible':return (view.view!=='settings') as T;
    case 'SettingsVisible':return (view.view==='settings') as T;
    case 'SettingsSection':return (view.section??'general') as T;
    case 'OpenHistory':await navigation({view:'chat'});return undefined as T;
    case 'CloseSettings':await navigation(settingsReturn,true);return undefined as T;
    case 'OpenRuntimeSettings':await navigation({view:'settings',section:'connections'});return undefined as T;
    case 'OpenSettings':await navigation({view:'settings',section:'general'});return undefined as T;
-   case 'OpenTaskTerminal':await navigation(taskToggleRoute(view,String(args[0])));return undefined as T;
+   case 'OpenWorkerTask':await navigation({view:'task',task:String(args[0])});return undefined as T;
    case 'SurfaceReady':return undefined as T; // Browser has no native presentation handshake.
    case 'PickFiles':return await pick() as T;
    case 'PasteAttachments':{const files=pasted;pasted=[];return {handled:files.length>0,files:files.length?await upload(files):[]} as T;}
@@ -147,9 +160,6 @@ export function createWebTransport(bootstrap:WebBootstrap){
   async claim(takeOver=false){const result=await request('/api/v1/composer/claim',{takeOver});epoch=result.epoch;return result.editing as boolean;},
   start(){stream=new EventSource('/api/v1/events');stream.addEventListener('reset',()=>{cached=undefined;window.dispatchEvent(new Event('conversation-reset'));});stream.addEventListener('snapshot',event=>{cached=JSON.parse((event as MessageEvent).data)});stream.onerror=()=>{cached=undefined};},
   close(){stream?.close();document.removeEventListener('paste',onPaste,true);window.removeEventListener('popstate',restoreNavigation);window.removeEventListener('hashchange',restoreNavigation);},
-  async taskList(){return (await request('/api/v1/tasks/list',{args:[]})).value;},
-  async taskConversation(id:string){return (await request('/api/v1/tasks/conversation',{args:[id]})).value;},
-  async taskObservation(id:string){return (await request('/api/v1/tasks/worker-observation',{args:[id]})).value;},
  };
 }
 export type WebClient=ReturnType<typeof createWebTransport>;

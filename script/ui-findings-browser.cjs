@@ -17,8 +17,8 @@ async(page)=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-shared-ui',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic fixture\n\n'});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:[{id:'original-task',title:'保留的后台工作',status:'completed',result:'合成结果：任务仍属于原执行者。'}]}});
-  if(path==='/api/v1/tasks/conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'original-result',role:'assistant',text:'合成结果：任务仍属于原执行者。'}]}}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[{id:'original-task',title:'保留的后台工作',status:'completed',result:'合成结果：任务仍属于原执行者。'}]}});
+  if(path==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'original-result',role:'assistant',text:'合成结果：任务仍属于原执行者。'}]}}});
   const method=names[path];
   if(method==='DiagnosticReport')return route.fulfill({json:{value:btoa(JSON.stringify({connection:'ready',platform:{os:'linux',arch:'arm64'},private:'PRIVATE_SENTINEL',url:'https://private/?token=SECRET'}))}});
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});

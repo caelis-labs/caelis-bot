@@ -360,13 +360,14 @@ grant and revocation checks.
 
 ## Workers, peers and files
 
-The native Worker window joins retained messages with the bounded observation
+The desktop and Web workbenches join retained messages with the bounded observation
 from the original Worker. The adapters project typed tool rows, diff and
 command output when available. Tool expansion and reading position are
 presentation state. Approvals and answers use the existing interaction owner
 and ledger. Explicit follow-ups use the same Task Manager and original request
-receipt. A stop is fenced by the execution observed in that window.
-
+receipt. A stop is fenced by the observed execution. Web follow-up, receipt
+checks and stop require the browser's current editor lease. They use the
+Task Manager's receipts directly. Terminal attachment remains native.
 
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;

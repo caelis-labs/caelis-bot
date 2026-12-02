@@ -171,14 +171,14 @@ test('completed native history covers the real Codex prefix and Caelis UTF-8 tai
  }
 });
 
-test('native activity files remain accessible without exposing tool prose or inventing file IDs',()=>{
+test('observed activity keeps its files, while legacy history omits tool prose',()=>{
  const artifacts=[{id:'task-file:original-task:image-output',name:'result.png'},{id:'task-file:original-task:file-change',name:'report.md'}];
- const tool={id:'tool-output',historyId:'native-tool',kind:'activity',status:'completed',text:'PRIVATE_TOOL_BODY',artifacts};
+ const tool={id:'tool-output',historyId:'native-tool',kind:'activity',status:'completed',text:'command output',artifacts};
  const retained=retainWorkerOutput([tool],[],{messages:[{id:'native-answer',role:'assistant',text:'Ready'}]});
- const messages=workerMessages(undefined,retained);
- assert.deepEqual(messages,[{id:'native-tool',role:'assistant',text:'',status:'completed',artifacts}]);
- assert.deepEqual(workerMessages({messages:[{id:'native-tool',role:'tool',text:'PRIVATE_TOOL_BODY',artifacts}]}),messages);
- assert.equal(workerMessages(undefined,[{...tool,id:'no-files',artifacts:[]}]).length,0);
+ const [live]=workerMessages(undefined,retained);
+ assert.equal(live.role,'tool');assert.deepEqual(live.artifacts,artifacts);assert.equal(live.tool.text,'command output');
+ assert.deepEqual(workerMessages({messages:[{id:'native-tool',role:'tool',text:'legacy body',artifacts}]}),
+  [{id:'native-tool',role:'assistant',text:'',status:'completed',artifacts}]);
  assert.equal(workerMessages(undefined,[{...tool,id:'',artifacts}]).length,0,'unbound files cannot become message identity');
 });
 
@@ -234,16 +234,6 @@ test('Worker reveal starts only after its baseline and completes without replayi
  assert.deepEqual([...workerLiveReplies(next,[...next,row('new text','inProgress','new')],new Set())],['new']);
 });
 
-test('initial Web task choice prefers current work and retains unknown and waiting work',async()=>{
- const {primaryWebTask}=await import('../frontend/src/web-task-choices.ts');
- const past=[{id:'new-finished',status:'completed'},{id:'failed',status:'failed'},{id:'stopped',status:'stopped'}];
- for(const status of ['working','running','pending','idle','approval','unknown','']){
-  const current={id:'older-current',status};
-  assert.equal(primaryWebTask([...past,current]),current);
- }
- assert.equal(primaryWebTask(past),past[0],'all historical tasks remain accessible');
- assert.equal(primaryWebTask([]),undefined);
-});
 
 test('workbench keeps tool calls between history anchors after native history settles',async()=>{
  const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
@@ -255,7 +245,7 @@ test('workbench keeps tool calls between history anchors after native history se
  ];
  const history={status:'completed',messages:[{id:'u',role:'user',text:'Run'},{id:'a',role:'assistant',text:'Done'}]};
  const retained=retainWorkerOutput(items,[],history,true);
- const groups=groupWorkerTimeline(workerMessages(history,retained,true));
+ const groups=groupWorkerTimeline(workerMessages(history,retained));
  assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['u'],['observed:read','observed:execute'],['a']]);
  assert.equal(groups[1][1].status,'failed');
 });
@@ -278,17 +268,17 @@ test('public summaries and intermediate messages divide adjacent invocations, an
   tool('cmd-c'),row('final','assistant',{workerPhase:'final_answer'}),
  ];
  const history={messages:items.filter(item=>item.kind==='user'||item.kind==='assistant').map(item=>({id:item.id,role:item.kind,text:item.text}))};
- const original=workerMessages(history,items,true);
+ const original=workerMessages(history,items);
  const [turn]=workerTurns(original),sections=workerTurnSections(turn,false);
  assert.equal(turn.user.id,'user');
  assert.deepEqual(groupWorkerTimeline(sections.process).map(group=>group.map(row=>row.id)),
   [['summary-a'],['middle-a'],['cmd-a','cmd-b'],['summary-b'],['middle-b'],['cmd-c']]);
  assert.deepEqual(sections.visible.map(row=>row.id),['final']);
  const later=items.map(item=>item.id==='cmd-a'?{...item,workerTool:{...item.workerTool,output:'delayed content'}}:item);
- const updated=workerMessages(history,retainWorkerOutput(items,later,history,true),true);
+ const updated=workerMessages(history,retainWorkerOutput(items,later,history,true));
  assert.deepEqual(updated.map(row=>row.id),original.map(row=>row.id));
  assert.equal(updated[3].tool.workerTool.output,'delayed content');
- const legacy=workerTurns(workerMessages({messages:[{id:'legacy',role:'assistant',text:'An older reply'}]},[],true))[0];
+ const legacy=workerTurns(workerMessages({messages:[{id:'legacy',role:'assistant',text:'An older reply'}]},[]))[0];
  assert.deepEqual(workerTurnSections(legacy,false).visible.map(row=>row.id),['legacy']);
  assert.equal(legacy.turnKey,'');
 });

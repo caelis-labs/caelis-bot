@@ -16,8 +16,8 @@ async(page)=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-shared-ui',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic fixture\n\n'});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:[{id:'original-task',title:'保留的后台工作',status:'completed',result:'合成结果：任务仍属于原执行者。'}]}});
-  if(path==='/api/v1/tasks/conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'original-result',role:'assistant',text:'合成结果：任务仍属于原执行者。'}]}}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[{id:'original-task',title:'保留的后台工作',status:'completed',result:'合成结果：任务仍属于原执行者。'}]}});
+  if(path==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'original-result',role:'assistant',text:'合成结果：任务仍属于原执行者。'}]}}});
   const method=names[path];
   if(method==='DiagnosticReport')return route.fulfill({json:{value:btoa(JSON.stringify({connection:'ready',platform:{os:'linux',arch:'arm64'},private:'PRIVATE_SENTINEL',url:'https://private/?token=SECRET'}))}});
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
@@ -106,10 +106,10 @@ async(page)=>{
  await page.locator('[data-transient-feedback]').getByRole('button',{name:'复制反馈信息',exact:true}).click();
  await page.waitForFunction(()=>window.fixtureFeedback?.includes('submission_unconfirmed'));
  await page.screenshot({path:out+'/chat-unknown-640-fixture.png'});
- await page.getByRole('button',{name:'后台任务',exact:true}).click();
- await page.getByRole('complementary',{name:'后台任务',exact:true}).waitFor();
+ await page.locator('.desktop-split-toggle').click();
+ await page.locator('.desktop-worker-row').filter({hasText:'保留的后台工作'}).click();
  await page.getByText('合成结果：任务仍属于原执行者。',{exact:true}).waitFor();
  await page.screenshot({path:out+'/task-result-640-fixture.png'});
  check(errors.length===0,'renderer crashed: '+errors.join(','));
- return {fixtureOnly:true,before,afterNavigation,modalURLGuard:guarded,slowAndFailedReadsPreserveSelection:true,pluginProgressLocal:true,feedbackMessageOnly:true,readableSummary:summary,dismissPreservesTranscript:true,unknownSubmitCount:1,taskReadOnly:true,pageErrors:errors};
+ return {fixtureOnly:true,before,afterNavigation,modalURLGuard:guarded,slowAndFailedReadsPreserveSelection:true,pluginProgressLocal:true,feedbackMessageOnly:true,readableSummary:summary,dismissPreservesTranscript:true,unknownSubmitCount:1,taskHistoryAvailable:true,pageErrors:errors};
 }

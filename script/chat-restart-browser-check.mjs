@@ -23,7 +23,7 @@ export default async function verifyChatRestart(page){
   const json=value=>route.fulfill({json:{value}});
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-restart',capabilities:{}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
-  if(path==='/api/v1/tasks/list')return json([]);
+  if(path==='/api/v1/tasks/worker-list')return json([]);
   const args=route.request().postDataJSON()?.args??[];
   if(method==='ChatSnapshot'){
    reads.push(args);

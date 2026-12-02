@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -99,7 +100,11 @@ func (s *nativeServer) request(peer *nativePeer, m nativeMessage) (any, func(), 
 	defer s.saveLocked()
 	switch m.Method {
 	case "initialize":
-		return map[string]any{"userAgent": fixtureBuild, "codexHome": filepath.Dir(s.path)}, nil, nil
+		home := os.Getenv("CODEX_HOME")
+		if home == "" {
+			home = filepath.Dir(s.path)
+		}
+		return map[string]any{"userAgent": fixtureBuild, "codexHome": home}, nil, nil
 	case "account/read":
 		return map[string]any{"account": map[string]string{"type": "apiKey"}, "requiresOpenaiAuth": false}, nil, nil
 	case "model/list":

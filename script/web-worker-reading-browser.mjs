@@ -1,7 +1,7 @@
 // Run on script/input-menu-preview.mjs with playwright-cli run-code --filename.
 // Synthetic protocol edge cases complement the separately recorded live Worker.
 async page=>{
- const base=new URL(page.url()).origin,out='output/playwright/ui245',errors=[];
+ const base=new URL(page.url()).origin,out='output/playwright/web-workbench-fixture',errors=[];
  const check=(value,message)=>{if(!value)throw Error(message)};
  page.on('pageerror',error=>errors.push(error.message));
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
@@ -18,42 +18,26 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-reading',capabilities:{web:true},fixture:true}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/list'&&listFails)return route.fulfill({status:503,json:{error:'fixture_read_failure'}});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:tasks}});
+  if(path==='/api/v1/tasks/worker-list'&&listFails)return route.fulfill({status:503,json:{error:'fixture_read_failure'}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:tasks}});
   const args=route.request().postDataJSON()?.args??[],selected=tasks.find(t=>t.id===args[0]);
   if(path==='/api/v1/tasks/worker-observation')return route.fulfill({json:{value:{task:selected,items:args[0]==='current'?[{id:'live',historyId:'reply',kind:'assistant',text,status:itemStatus}]:[],revision:'fixture'}}});
-  if(path==='/api/v1/tasks/conversation')return route.fulfill({json:{value:{status:selected?.status,messages:args[0]==='current'?[]:[{id:'past-reply',role:'assistant',text:'保留的完整历史内容'}]}}});
+  if(path==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:selected?.status,messages:args[0]==='current'?[]:[{id:'past-reply',role:'assistant',text:'保留的完整历史内容'}]}}});
   const method=names[path];if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(async({method,args})=>fixtureCall.ByName(method,...args),{method,args});
   return route.fulfill({json:{value}});
  });
  await page.setViewportSize({width:1440,height:900});await page.emulateMedia({colorScheme:'dark',reducedMotion:'no-preference'});
- await page.goto(base+'/web.html#/chat');await page.getByRole('button',{name:'后台任务',exact:true}).click();
- const pane=page.locator('.web-task-pane'),scroll=pane.locator('.worker-chat-scroll'),body=pane.locator('[data-worker-message="reply"] .markdown-body');
+ await page.goto(base+'/web.html#/chat');await page.locator('.desktop-split-toggle').click();
+ const pane=page.locator('.desktop-worker-pane'),scroll=pane.locator('.worker-chat-scroll'),body=pane.locator('[data-worker-message="reply"] .markdown-body');
+ await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
  listFails=false;
- await pane.locator('.text-action').click();
+ await pane.locator('.desktop-worker-list-scroll .text-action').click();
+ const back=pane.getByRole('button',{name:'返回任务列表',exact:true});
+ const select=title=>pane.locator('.desktop-worker-row').filter({hasText:title}).click();
+ await select(task.title);
  await body.waitFor();
  check((await body.innerText()).includes('段落 60'),'initial observation replayed history');
- // Recovery chooses current work without a task in the navigation URL. That
- // visible selection must survive completion and subsequent list refreshes.
- const listRead=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/tasks/list'&&r.ok());
- let refreshed=listRead();task.status='completed';itemStatus='completed';await refreshed;
- await page.waitForTimeout(100);
- check(await body.count()===1,'completion replaced the task selected after list recovery');
- await pane.getByRole('button',{name:'关闭任务面板',exact:true}).click();
- refreshed=listRead();task.status='running';itemStatus='inProgress';await refreshed;
- await page.waitForTimeout(100);
- await page.getByRole('button',{name:'后台任务',exact:true}).click();await body.waitFor();
- check(page.url().endsWith('/current'),'initial choice did not prefer current work');
- await pane.getByRole('button',{name:'选择任务',exact:true}).click();
- check(await page.getByRole('menuitemradio').count()===2,'completed tasks crowd default menu');
- await page.getByRole('menuitem',{name:'查看历史任务（18）',exact:true}).click();
- check(await page.getByRole('menuitemradio').count()===20,'history inaccessible');
- await page.getByRole('textbox',{name:'搜索任务',exact:true}).fill('历史记录 17');
- check(await page.getByRole('menuitemradio').count()===1,'history search failed');
- await page.getByRole('menuitem',{name:'收起历史任务',exact:true}).click();
- check(await page.getByRole('menuitemradio').count()===2,'collapsing history must clear its search');
- await page.keyboard.press('Escape');
  await scroll.evaluate(node=>{node.scrollTop=180;window.readingNode=node;window.replyNode=document.querySelector('[data-worker-message="reply"]')});
  await page.waitForTimeout(100);const before=await scroll.evaluate(n=>n.scrollTop);
  const sample=async duration=>page.evaluate(duration=>new Promise(resolve=>{
@@ -66,15 +50,9 @@ async page=>{
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'message identity was replaced');
  // Switching to retained history and back restores this task's reading intent
  // and displays its cached prefix directly, rather than replaying its history.
- await pane.getByRole('button',{name:'选择任务',exact:true}).click();
- await page.getByRole('menuitem',{name:'查看历史任务（18）',exact:true}).click();
- await page.getByRole('textbox',{name:'搜索任务',exact:true}).fill('历史记录 17');
- await page.getByRole('menuitemradio',{name:'历史记录 17',exact:true}).click();
+ await back.click();await select('历史记录 17');
  await pane.locator('[data-worker-message="past-reply"]').waitFor();
- await pane.getByRole('button',{name:'选择任务',exact:true}).click();
- await page.getByRole('menuitem',{name:'收起历史任务',exact:true}).click();
- check(await page.getByRole('menuitemradio').count()===3,'collapsing history hid the selected historical task');
- await page.getByRole('menuitemradio',{name:task.title,exact:true}).click();await body.waitFor();
+ await back.click();await select(task.title);await body.waitFor();
  check(Math.abs(await scroll.evaluate(n=>n.scrollTop)-before)<=1,'switching tasks lost the original reading position');
  check((await body.textContent()).replace(/\s/g,'')===text.replace(/\s/g,''),'switching tasks replayed or lost the cached prefix');
  await page.evaluate(()=>{window.replyNode=document.querySelector('[data-worker-message="reply"]')});
@@ -105,17 +83,14 @@ async page=>{
  await page.waitForTimeout(2700);
  check(page.url().endsWith('/current'),'completion changed selected task');
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'completion remounted selected content');
- await pane.getByRole('button',{name:'选择任务',exact:true}).click();
- check(await page.getByRole('menuitemradio').count()===2,'selected completion or unknown work lost');
- await page.keyboard.press('Escape');
  for(const mode of ['light','dark'])for(const width of [1440,390]){
   await page.emulateMedia({colorScheme:mode});await page.setViewportSize({width,height:900});
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow');
   await page.screenshot({path:`${out}/fixture-${mode}-${width}.png`});
  }
- await pane.getByRole('button',{name:'关闭任务面板',exact:true}).click();
- await page.getByRole('textbox',{name:'写下想法',exact:true}).waitFor();
+ await page.locator('.desktop-split-toggle').click();
+ await page.locator('.history-surface .composer-editor').waitFor();
  check(!calls.some(path=>/tasks\/(start|send|interrupt|cancel|report|ack)/.test(path)),'observer called execution endpoint');
  check(errors.length===0,errors.join('\n'));
- return {fixture:true,defaultCurrent:2,retainedHistory:18,historySearch:true,recoveredSelectionOnCompletion:true,taskSwitchRestoresReading:true,correctionFlushesBacklog:true,reducedMotionDirect:true,terminalTaskFlushesLiveItem:true,stableSelectionOnCompletion:true,readingTop:before,readingFrames:reading.length,readingStages:new Set(reading.map(v=>v.length)).size,followingFrames:following.length,finalBottomGap:following.at(-1).gap,errors};
+ return {fixture:true,listRetry:true,taskSwitchRestoresReading:true,correctionFlushesBacklog:true,reducedMotionDirect:true,terminalTaskFlushesLiveItem:true,stableSelectionOnCompletion:true,readingTop:before,readingFrames:reading.length,readingStages:new Set(reading.map(v=>v.length)).size,followingFrames:following.length,finalBottomGap:following.at(-1).gap,errors};
 }

@@ -18,5 +18,5 @@ export function WorkerTaskWindow(){
  const machine=current?.machine?` [${current.machineName||task?.machineName||t('chat.splitRemote')}]`:'';
  const title=current?`${current.title||t('chat.taskTitle')}${machine} · ${output.observationFailed?t('chat.taskLastStatus')+' ':''}${t(workerTaskStatusKey(status))}`:'';
  useEffect(()=>{if(title)void desktop('UpdateWorkerTaskWindowTitle',id,title).catch(()=>{})},[id,title]);
- return <WorkerChat id={id} task={current} output={output} workbench/>;
+ return <WorkerChat id={id} task={current} output={output}/>;
 }
