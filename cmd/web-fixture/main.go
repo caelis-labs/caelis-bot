@@ -158,6 +158,19 @@ func (e *engine) SurfaceTaskConversation(_ context.Context, id string) (api.Task
 	return api.TaskConversation{}, errors.New("task not owned")
 }
 
+func (e *engine) ListTasks() []api.Task { return e.SurfaceTasks() }
+func (e *engine) ReadTaskConversation(ctx context.Context, id string) (api.TaskConversation, error) {
+	return e.SurfaceTaskConversation(ctx, id)
+}
+func (e *engine) ObserveTask(_ context.Context, id string) (api.WorkObservation, error) {
+	for _, task := range e.ListTasks() {
+		if task.ID == id {
+			return api.WorkObservation{State: api.WorkState{Task: task}}, nil
+		}
+	}
+	return api.WorkObservation{}, errors.New("task not owned")
+}
+
 func main() {
 	chatFusion := flag.Bool("chat-fusion", false, "ordered multi-session chat acceptance")
 	interactions := flag.Bool("interactions", false, "controlled Runtime receipt acceptance")
@@ -234,6 +247,7 @@ func main() {
 			return "问题已结束。"
 		})
 	}
+	b.ConfigureWorkerTaskView(e)
 	server, err := websurface.New(websurface.Config{Directory: filepath.Join(*root, "Web"), Origins: []string{*origin}, Version: "FIXTURE · no real model"}, websurface.Services{App: e, Backend: b, Surface: s}, os.DirFS(*assets))
 	if err != nil {
 		log.Fatal(err)

@@ -19,7 +19,7 @@ const maxInputBytes = 8 << 20 // Accepted by both current backend adapters.
 const maxOutputBytes = 50 << 20
 
 type client interface {
-	Me(context.Context) (*tg.User, error)
+	Me(context.Context) (*tg.BotFullInfo, error)
 	Webhook(context.Context) (bool, error)
 	TakeOver(context.Context) error
 	Updates(context.Context, int) ([]tg.Update, error)
@@ -190,7 +190,7 @@ func newClient(token string) (client, error) {
 	}
 	return &sdkClient{bot, h}, nil
 }
-func (s *sdkClient) Me(ctx context.Context) (*tg.User, error) {
+func (s *sdkClient) Me(ctx context.Context) (*tg.BotFullInfo, error) {
 	v, e := s.bot.GetMe(ctx)
 	return v, safeError(e)
 }

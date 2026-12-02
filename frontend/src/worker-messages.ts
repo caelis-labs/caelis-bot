@@ -32,50 +32,11 @@ function historical(message:TaskConversationMessage):WorkerMessage[] {
   ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[]}]:[];
 }
 
-export function workerMessages(conversation?:TaskConversation,items:Item[]=[],includeTools=false):WorkerMessage[] {
+// The original observation owns process order. History contributes longer text
+// and older rows through exact message identities.
+export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):WorkerMessage[] {
  const history=new Map<string,WorkerMessage>();
  for(const message of conversation?.messages??[])for(const row of historical(message))history.set(row.id,row);
- if(includeTools)return orderedWorkerMessages(history,items);
- const live=new Map<string,WorkerMessage>();
- for(const item of items){
-  const message=['user','assistant'].includes(item.kind);
-  // Tool/activity prose stays hidden, but its host-validated files are still
-  // task output. Native history does not necessarily include these items.
-  if(!item.id||!message&&!item.artifacts?.length)continue;
-  const id=item.historyId||`observed:${item.id}`;
-  const row:WorkerMessage={id,role:message?item.kind as WorkerMessage['role']:'assistant',text:message?item.text:'',status:item.status,artifacts:item.artifacts??[]};
-  const final=history.get(id);
-  // History supplies full completed text (the live window may be truncated).
-  // A resumed native message may extend its previous completed history row.
-  if(final){
-   const growing=item.status==='inProgress'&&!historyCoversObservation(final.text,row.text);
-   const extended=row.text!==final.text&&row.text.startsWith(final.text);
-   row.artifacts=[...new Map([...final.artifacts,...row.artifacts].map(file=>[file.id,file])).values()];
-   if(!growing&&!extended){history.set(id,{...final,artifacts:row.artifacts});continue;}
-  }
-  live.set(id,row);
- }
- // Live messages can be interleaved with completed history (e.g. a steering
- // user input after an unfinished reply). Place them before their next exact
- // native anchor rather than appending every live row after history.
- const before=new Map<string,WorkerMessage[]>();
- const tail:WorkerMessage[]=[];
- let pending:WorkerMessage[]=[];
- for(const item of items){
-  const id=item.historyId||`observed:${item.id}`;
-  if(history.has(id)){
-   if(pending.length){before.set(id,[...(before.get(id)??[]),...pending]);pending=[];}
-  }else if(live.has(id)){pending.push(live.get(id)!);live.delete(id);}
- }
- tail.push(...pending);
- const rows:WorkerMessage[]=[];
- for(const [id,message] of history){rows.push(...(before.get(id)??[]),live.get(id)??message);}
- return [...rows,...tail];
-}
-
-// The original observation owns the process order. History can contribute
-// longer text and older rows through exact message identities, never by prose.
-function orderedWorkerMessages(history:Map<string,WorkerMessage>,items:Item[]):WorkerMessage[] {
  const observed=new Map<string,WorkerMessage>();
  for(const item of items){
   if(!item.id)continue;

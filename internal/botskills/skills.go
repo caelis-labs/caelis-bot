@@ -32,6 +32,38 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("app-skills must be a real directory")
 	}
+	installed, err := installCoreSkill(appRoot, "bot-core", authoring, false)
+	if err != nil {
+		return "", err
+	}
+	for _, old := range []string{"caelis-bot-memory", "caelis-dream", "bot-dream"} {
+		if err := os.RemoveAll(filepath.Join(appRoot, old)); err != nil {
+			return "", err
+		}
+	}
+	// A previous Runtime's confirmed directory is not evidence for this one.
+	if err := os.Remove(filepath.Join(appRoot, "mcp-tools.json")); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	return installed, nil
+}
+
+func installCoreSkill(appRoot, directory string, authoring fs.FS, project bool) (string, error) {
+	target := filepath.Join(appRoot, directory)
+	const marker = ".caelis-bot-bundled-skill"
+	info, err := os.Lstat(target)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if info != nil && project {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("Bot Skill destination must be a real directory")
+		}
+		file, err := os.Lstat(filepath.Join(target, marker))
+		if err != nil || !file.Mode().IsRegular() {
+			return "", fmt.Errorf("Bot Skill destination contains a user-managed Skill")
+		}
+	}
 	stage, err := os.MkdirTemp(appRoot, ".bundle-*")
 	if err != nil {
 		return "", err
@@ -75,33 +107,25 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	if err := installFile(filepath.Join(stage, "bot-core", "assets", "plugin-catalog.json"), body); err != nil {
 		return "", err
 	}
-	for _, name := range []string{"bot-core"} {
-		target := filepath.Join(appRoot, name)
-		backup := filepath.Join(stage, ".previous-"+name)
-		if _, err := os.Lstat(target); err == nil {
-			if err := os.Rename(target, backup); err != nil {
-				return "", err
-			}
-		} else if !os.IsNotExist(err) {
-			return "", err
-		}
-		if err := os.Rename(filepath.Join(stage, name), target); err != nil {
-			if _, oldErr := os.Lstat(backup); oldErr == nil {
-				_ = os.Rename(backup, target)
-			}
+	bundled := filepath.Join(stage, "bot-core")
+	if project {
+		if err := installFile(filepath.Join(bundled, marker), []byte("Caelis Bot bundled skill\n")); err != nil {
 			return "", err
 		}
 	}
-	for _, old := range []string{"caelis-bot-memory", "caelis-dream", "bot-dream"} {
-		if err := os.RemoveAll(filepath.Join(appRoot, old)); err != nil {
+	backup := filepath.Join(stage, ".previous-bot-core")
+	if info != nil {
+		if err := os.Rename(target, backup); err != nil {
 			return "", err
 		}
 	}
-	// A previous Runtime's confirmed directory is not evidence for this one.
-	if err := os.Remove(filepath.Join(appRoot, "mcp-tools.json")); err != nil && !os.IsNotExist(err) {
+	if err := os.Rename(bundled, target); err != nil {
+		if info != nil {
+			_ = os.Rename(backup, target)
+		}
 		return "", err
 	}
-	return filepath.Join(appRoot, "bot-core", "SKILL.md"), nil
+	return filepath.Join(target, "SKILL.md"), nil
 }
 
 func installFile(path string, body []byte) error {
@@ -193,4 +217,21 @@ func InstallNotebook(notebook string, authoring fs.FS) (string, error) {
 		return "", fmt.Errorf("Notebook runtime directory must be a real directory")
 	}
 	return InstallWithAuthoring(dir, authoring)
+}
+
+// InstallCaelisNotebook exposes the same bundled Skill to Core and to native
+// Agent discovery rooted at the Notebook. It only updates the Bot-owned entry.
+func InstallCaelisNotebook(notebook string, authoring fs.FS) (string, error) {
+	dir := notebook
+	for _, name := range []string{".agents", "skills"} {
+		dir = filepath.Join(dir, name)
+		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("Notebook Skill directory must be a real directory")
+		}
+	}
+	return installCoreSkill(dir, "caelis-bot-core", authoring, true)
 }

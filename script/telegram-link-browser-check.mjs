@@ -13,7 +13,7 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-telegram',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:[]}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[]}});
   const method=names[path];apiCalls.push(method??'unsupported');
   if(['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(method))throw Error('unexpected configuration mutation');
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});

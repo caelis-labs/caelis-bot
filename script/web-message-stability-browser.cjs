@@ -20,7 +20,7 @@ async(page)=>{
   const json=value=>route.fulfill({json:{value}});
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-message-stability',capabilities:{}}});
   if(path==='/api/v1/composer/claim'){claims++;return failClaim?route.fulfill({status:503,json:{error:'fixture_offline'}}):route.fulfill({json:{editing:true,epoch:'fixture'}});}
-  if(path==='/api/v1/tasks/list')return json([]);
+  if(path==='/api/v1/tasks/worker-list')return json([]);
   if(method==='Draft')return json(draft);
   if(method==='DraftFiles')return json([]);
   if(method==='SaveDraft'){draft={...draft,...route.request().postDataJSON().args[0],revision:draft.revision+1};return json(draft);}

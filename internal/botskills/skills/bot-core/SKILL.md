@@ -25,9 +25,10 @@ Carry only style instructions that apply to the task itself. Carry corrections
 to existing work.
 
 Find Bot tools through native discovery. In Caelis, `caelis_tasks` is the MCP
-service. Search for the exact discovery names below via `tools.search({name})`
-in `js_exec`. In Codex, search by the bare tool name (such as `bot_delegate`)
-and use the namespace and schema returned by native discovery.
+service. With a native Caelis model, search for the exact names below via
+`tools.search({name})` in `js_exec`. With an ACP model, call the same service
+through the Agent's advertised MCP tool names and schemas. In Codex, search by
+the bare name, such as `bot_delegate`, and use the discovered namespace.
 
 | Caelis discovery name | Use |
 | --- | --- |
@@ -35,7 +36,7 @@ and use the namespace and schema returned by native discovery.
 | `caelis_tasks__bot_tasks` | Inspect, verify and manage owned tasks and receipts. |
 | `caelis_tasks__bot_interactions` | Handle original Worker questions and approvals. |
 | `caelis_tasks__bot_schedule` | Inspect arrangements, time and observation results. |
-| `caelis_tasks__bot_schedule_update` | Register or cancel an arrangement. |
+| `caelis_tasks__bot_schedule_update` | Register or cancel an arrangement, or run a reviewed one-time Notebook sample before registration. |
 | `caelis_tasks__bot_gesture` | Play brief desktop feedback. |
 
 Wait for native approval when required. Reconcile uncertain effects by original

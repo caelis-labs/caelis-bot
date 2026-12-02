@@ -20,7 +20,7 @@ func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
 	var mu sync.Mutex
 	receipts := map[string]string{}
 	configs := map[string]wire.SessionConfiguration{}
-	profile := wire.SessionProfile{Execution: "workspace-write", Instructions: "updated Bot instructions", ToolsVersion: "same-catalog"}
+	profile := wire.SessionProfile{Execution: "workspace-write", ToolsVersion: "same-catalog", SkillDirs: []string{t.TempDir()}}
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -44,7 +44,7 @@ func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Error(err)
 				}
-				for _, field := range []string{"tools", "tools_version"} {
+				for _, field := range []string{"tools", "tools_version", "instructions"} {
 					if _, present := request.Patch[field]; present {
 						t.Errorf("native rebind included retired catalog field %s", field)
 					}
@@ -279,7 +279,7 @@ func TestCandidateConfigurationReadbackFailureLeavesResidentAdmitted(t *testing.
 	s.state.Configurations["main"] = wire.SessionConfiguration{SessionId: "main", Revision: "8", Profile: profile}
 	s.state.Configurations["next"] = wire.SessionConfiguration{SessionId: "next", Revision: "1", Profile: profile}
 	s.state.Typed["plugin-original"] = typedRecord{Path: "/sessions/main/configuration", Outcome: "committed"}
-	_, err := s.updateConfiguration(t.Context(), "next", "candidate-config", "1", map[string]any{"instructions": "candidate"})
+	_, err := s.updateConfiguration(t.Context(), "next", "candidate-config", "1", map[string]any{"reasoning_effort": "high"})
 	if err == nil || updates.Load() != 1 {
 		t.Fatal("candidate fixture did not perform the native configure/readback", err)
 	}

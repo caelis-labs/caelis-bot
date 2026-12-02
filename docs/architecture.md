@@ -67,6 +67,26 @@ model authority. Required native Guardian/Agent Team capabilities gate execution
 Bot and TUI share the Host principal; Bot configures only its explicit resident profile.
 Native Team settings select reviewer models; existing work keeps its execution snapshot.
 
+Caelis-managed ACP models appear in the Bot conversation picker when the Host
+supports Session MCP declarations on external ACP. Native and ACP selections
+apply to the same public Session profile and use Core's model, effort and
+approval owners. The Agent receives `caelis_tasks` as a standard MCP declaration
+scoped to the Notebook. The resident excludes Thread tools on both drivers.
+Workers retain their own Session, workspace, model selection and tool assembly.
+Bot-owned skill files live in the Notebook's standard project skill directory,
+where both Core and the external Agent can discover them. Resident profiles carry
+execution and discovery settings. The Bot supplies the assigned name as bounded
+context in the first eligible ordinary user prompt of a Session. The original
+input receipt keeps the prefix out of displayed history and prevents another
+injection on reconnect or a driver switch. The Agent manages its own project
+configuration and native tools.
+
+Current profiles use Core's ordinary shell and environment defaults. When
+selecting ACP on an earlier profile that explicitly encoded those defaults,
+Bot uses the existing idle handoff and keeps prior history and receipts under
+their original owner. A custom execution binding remains in use and selection
+returns a compatibility error. Older Hosts continue to support their existing
+native and Worker choices.
 
 Antigravity launches the official `agy acp` over stdio. The adapter uses the
 published Go SDK v1.10.0 to offer draft wire v2 (`schema-v2.0.0-beta.4`) and
@@ -281,8 +301,8 @@ the native turn.
 [Packaged English skills](../internal/botskills/skills.go) install owned bundles under
 private `app-skills`, preserving Notebook/plugin/custom skills. Discovery exposes only
 name, description and location; native file tools load bodies/references on demand.
-Codex uses resident developer metadata; Caelis uses selected `skill_roots` without a
-second profile guide. Neither installs globally or copies the private catalog/Notebook
+Codex uses resident developer metadata. Caelis uses the Notebook's selected
+`skill_dirs` for discovery. Neither installs globally or copies the private catalog/Notebook
 into ordinary sessions/Workers. Running Workers retain start context. Behavior changes
 require checking Bot guidance; architecture-only edits do not.
 
@@ -340,13 +360,14 @@ grant and revocation checks.
 
 ## Workers, peers and files
 
-The native Worker window joins retained messages with the bounded observation
+The desktop and Web workbenches join retained messages with the bounded observation
 from the original Worker. The adapters project typed tool rows, diff and
 command output when available. Tool expansion and reading position are
 presentation state. Approvals and answers use the existing interaction owner
 and ledger. Explicit follow-ups use the same Task Manager and original request
-receipt. A stop is fenced by the execution observed in that window.
-
+receipt. A stop is fenced by the observed execution. Web follow-up, receipt
+checks and stop require the browser's current editor lease. They use the
+Task Manager's receipts directly. Terminal attachment remains native.
 
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;
@@ -423,12 +444,25 @@ process lifetime and exit receipt. The command is the only execution input
 provided by the model. The adapter keeps Host credentials and the Notebook
 path outside the tool contract.
 
-The scheduler applies the existing CEL predicate to bounded JSON output.
-A nonmatch or confirmed sample failure leaves the observation eligible for its
-next check. The first match enqueues one wake carrying the saved purpose and
-untrusted result. If Control loses an execution result the original sample
-stays unresolved, and that observation is suspended. The scheduler records the
-occurrence before submitting, then checks only its original Runtime receipt.
+The scheduler applies the existing CEL predicate to bounded JSON output. Read
+the schedule to inspect the last sample, the last valid collection time and any
+fixed diagnostic with its confirmed process exit code. Nonmatches, invalid
+output and condition errors remain eligible for the next check. Only confirmed
+collection failures contribute to the streak. The third queues a separate
+collection notice on the existing callback path and the schedule continues
+sampling. The streak and notice are checkpointed together. An unresolved notice
+keeps its original receipt and prevents another outstanding notice for that
+schedule. The first condition match enqueues the business wake with the saved
+purpose and untrusted result.
+
+The reviewed `bot_schedule_update` operation `dry_run` executes one inline
+observation using the same Notebook binding, sandbox, time budget, JSON parser
+and CEL evaluator. It returns sampled time, duration, outcome and safe diagnostic
+facts. It creates no arrangement, occurrence or wake. If Control loses an
+execution result, a scheduled sample stays unresolved and that observation is
+suspended. An unconfirmed dry run also forbids automatic replay. The scheduler
+records the occurrence before submitting, then checks only its original Runtime
+receipt.
 A busy admission leaves the same occurrence pending. A clock wake with an
 explicit deadline expires before submission. Caelis limits the wait for a
 Control connection and rechecks it before handing that connection to the
@@ -436,8 +470,8 @@ HTTP writer. Codex checks the deadline after acquiring its native writer.
 The deadline governs local admission. An in-flight wake retains its original
 receipt. Committed cancellation stops the observation request and prevents
 results from waking the resident.
-Acceptance consumes a one-shot arrangement immediately. A clock interval
-schedules later occurrences.
+Acceptance of a clock or condition wake consumes a one-shot arrangement
+immediately. A clock interval schedules later occurrences.
 Shell intervals govern sampling cadence. A definition survives if another
 arrangement still references it or registration explicitly chose retention.
 Settled occurrence and registration deduplication records have bounded

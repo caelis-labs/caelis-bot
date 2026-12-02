@@ -16,6 +16,9 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # A2UI 0.16 consumes Zod 3 schemas in its renderer and skill generator.
+      - dependency-name: zod
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: gomod
     directory: /
     patterns: ['*']

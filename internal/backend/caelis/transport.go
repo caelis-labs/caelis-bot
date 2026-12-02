@@ -26,6 +26,7 @@ import (
 type client struct {
 	origin, token string
 	http          *http.Client
+	residentACP   bool
 }
 type remoteError struct {
 	Status       int

@@ -13,8 +13,8 @@ async(page)=>{
   if(p==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'SYNTHETIC-menu',capabilities:{web:true}}});
   if(p==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(p==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(p==='/api/v1/tasks/list')return route.fulfill({json:{value:[{id:'menu-layout-task',title:'菜单分屏布局检查',status:'completed'}]}});
-  if(p==='/api/v1/tasks/conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'task-answer',role:'assistant',text:'合成任务记录，无外部工作。'}]}}});
+  if(p==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[{id:'menu-layout-task',title:'菜单分屏布局检查',status:'completed'}]}});
+  if(p==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:'completed',messages:[{id:'task-answer',role:'assistant',text:'合成任务记录，无外部工作。'}]}}});
   const method=names[p];if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const args=route.request().postDataJSON()?.args??[];
   const value=await page.evaluate(async({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});

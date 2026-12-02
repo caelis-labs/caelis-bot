@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -401,8 +402,14 @@ func toolConfig(c *api.ToolConnection) map[string]any {
 	for _, name := range c.ApprovedTools {
 		approved[name] = map[string]string{"approval_mode": "approve"}
 	}
+	timeout := 15
+	var catalog []api.ToolDefinition
+	if json.Unmarshal([]byte(c.Env["CAELIS_BOT_TOOL_CATALOG"]), &catalog) == nil &&
+		slices.ContainsFunc(catalog, func(d api.ToolDefinition) bool { return d.Name == "bot_schedule_update" }) {
+		timeout = int((api.ShellObservationTimeout + 10*time.Second).Seconds())
+	}
 	return map[string]any{"command": c.Command, "args": c.Args, "env": c.Env,
-		"tools": approved, "startup_timeout_sec": 10, "tool_timeout_sec": 15}
+		"tools": approved, "startup_timeout_sec": 10, "tool_timeout_sec": timeout}
 }
 
 func serviceToolConfig(c *api.ToolConnection, service api.ToolService) map[string]any {

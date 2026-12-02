@@ -379,9 +379,11 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	firstSkill, _ := json.Marshal(skillRequests[0])
 	loadedSkill, _ := json.Marshal(skillRequests[1])
 	if strings.Contains(string(firstSkill), "# Act as a continuing personal assistant") ||
-		!strings.Contains(string(loadedSkill), "# Act as a continuing personal assistant") ||
-		!strings.Contains(string(firstSkill), residentStyle) {
+		!strings.Contains(string(loadedSkill), "# Act as a continuing personal assistant") {
 		t.Fatal("bot-core body was not loaded progressively")
+	}
+	if strings.Contains(string(firstSkill), residentStyle) || strings.Contains(string(loadedSkill), residentStyle) {
+		t.Fatal("retired profile instructions reached the model")
 	}
 	waitForTaskMCP(s)
 	if restricted {

@@ -123,8 +123,12 @@ func TestCoreProfileUsesNativeSkillMetadataWithoutDuplicateGuide(t *testing.T) {
 	if err := s.ConfigureBotTools(c); err != nil {
 		t.Fatal(err)
 	}
-	if s.profile.Instructions != c.Instructions || len(s.profile.SkillRoots) != 1 || s.profile.SkillRoots[0] != c.BuiltinSkillRoots[0] {
-		t.Fatal("Core Skill metadata or role instructions changed", s.profile)
+	encoded, err := json.Marshal(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"instructions"`) || len(s.profile.SkillRoots) != 1 || s.profile.SkillRoots[0] != c.BuiltinSkillRoots[0] {
+		t.Fatal("expected native Skill metadata without a resident role override", s.profile)
 	}
 }
 

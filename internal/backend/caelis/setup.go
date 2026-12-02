@@ -34,6 +34,7 @@ func setupClient(ctx context.Context, v api.RuntimeSettings) (*client, error) {
 		c.http.CloseIdleConnections()
 		return nil, errors.New("Caelis 服务已变化，请重新检测")
 	}
+	c.residentACP = supportsResidentACP(i)
 	return c, nil
 }
 func InspectSetup(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
@@ -64,6 +65,7 @@ func InspectSetup(ctx context.Context, v api.RuntimeSettings) (api.SetupState, e
 		return out, e
 	}
 	out.Models = models
+	out.ResidentACP = c.residentACP
 	out.State = "models"
 	for _, m := range models {
 		if !m.NoAuth {

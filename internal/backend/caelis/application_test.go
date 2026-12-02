@@ -16,7 +16,7 @@ import (
 
 func TestConfigurationLostResponseKeepsExactReceiptAndExplicitClear(t *testing.T) {
 	var posts atomic.Int32
-	receipt := wire.SessionConfiguration{SessionId: "main", Revision: "2", Profile: &wire.SessionProfile{Instructions: ""}}
+	receipt := wire.SessionConfiguration{SessionId: "main", Revision: "2", Profile: &wire.SessionProfile{ReasoningEffort: pointer("")}}
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			posts.Add(1)
@@ -24,7 +24,7 @@ func TestConfigurationLostResponseKeepsExactReceiptAndExplicitClear(t *testing.T
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			var patch map[string]json.RawMessage
 			_ = json.Unmarshal(body["patch"], &patch)
-			if string(patch["tools"]) != "[]" || string(patch["native_tools"]) != "[]" || string(patch["instructions"]) != `""` {
+			if string(patch["tools"]) != "[]" || string(patch["native_tools"]) != "[]" || string(patch["reasoning_effort"]) != `""` {
 				t.Error("explicit clear omitted")
 			}
 			drop(w)
@@ -36,10 +36,10 @@ func TestConfigurationLostResponseKeepsExactReceiptAndExplicitClear(t *testing.T
 		}
 		latest := receipt
 		latest.Revision = "3"
-		latest.Profile.Instructions = "later"
+		latest.Profile.ReasoningEffort = pointer("high")
 		writeFixture(w, latest)
 	})
-	patch := map[string]any{"instructions": "", "tools": []any{}, "native_tools": []string{}}
+	patch := map[string]any{"reasoning_effort": "", "tools": []any{}, "native_tools": []string{}}
 	if _, e := s.UpdateConfiguration(t.Context(), "lost-update", "1", patch); e == nil {
 		t.Fatal("lost response should remain uncertain")
 	}
@@ -52,7 +52,7 @@ func TestConfigurationLostResponseKeepsExactReceiptAndExplicitClear(t *testing.T
 	if len(restored.state.Typed["lost-update"].Body) != 0 || restored.state.Typed["lost-update"].Digest == "" {
 		t.Fatal("confirmed intent retained payload or lost fingerprint")
 	}
-	if _, e = restored.UpdateConfiguration(t.Context(), "lost-update", "1", map[string]any{"instructions": "different"}); e == nil {
+	if _, e = restored.UpdateConfiguration(t.Context(), "lost-update", "1", map[string]any{"reasoning_effort": "low"}); e == nil {
 		t.Fatal("changed retry accepted")
 	}
 }
@@ -182,5 +182,105 @@ func TestWorkerStartRecoversLostCreateAndPromptWithoutRedispatch(t *testing.T) {
 	worker := s.state.Workers["job"]
 	if creates.Load() != 1 || prompts.Load() != 1 || grants.Load() != 0 || worker.Binding.SessionId != "worker" || worker.Start != nil || worker.Task.Outcome != "accepted" {
 		t.Fatal("worker recovery lost identity or repeated dispatch", creates.Load(), prompts.Load(), grants.Load(), worker)
+	}
+}
+
+// Older Hosts can still return this retired field. Keep it at the JSON
+// fixture boundary so the current generated client decodes it as an extension.
+type legacyInstructionProfile struct {
+	*wire.SessionProfile
+	Instructions string `json:"instructions"`
+}
+
+type legacyInstructionConfiguration struct {
+	wire.SessionConfiguration
+	Profile legacyInstructionProfile `json:"profile"`
+}
+
+func TestResidentCreateAndRebindOmitRetiredInstructions(t *testing.T) {
+	const sid = "new-resident"
+	var saved wire.SessionProfile
+	historical := legacyInstructionProfile{SessionProfile: &saved, Instructions: "legacy profile value"}
+	revision := wire.Uint64Decimal("1")
+	creates, rebinds := 0, 0
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+		case "/sessions":
+			creates++
+			var request struct {
+				OperationID string          `json:"operation_id"`
+				Profile     json.RawMessage `json:"profile"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(request.Profile, &fields); err != nil || fields["instructions"] != nil {
+				t.Errorf("create sent the retired field: %s, %v", request.Profile, err)
+			}
+			if err := json.Unmarshal(request.Profile, &saved); err != nil {
+				t.Error(err)
+			}
+			writeFixture(w, wire.CommandResult{OperationId: request.OperationID, Outcome: "committed", SessionId: pointer(sid)})
+		case "/sessions/" + sid + "/profile":
+			writeFixture(w, struct {
+				wire.SessionBinding
+				Profile legacyInstructionProfile `json:"profile"`
+			}{SessionBinding: wire.SessionBinding{SessionId: sid, PrincipalId: "owner"}, Profile: historical})
+		case "/sessions/" + sid + "/reviewer-state":
+			writeFixture(w, wire.SessionReviewerState{SessionId: sid, ApprovalMode: "manual", Status: "manual"})
+		case "/sessions/" + sid + "/configuration":
+			if r.Method == http.MethodGet {
+				writeFixture(w, legacyInstructionConfiguration{
+					SessionConfiguration: wire.SessionConfiguration{SessionId: sid, Revision: revision},
+					Profile:              historical,
+				})
+				return
+			}
+			rebinds++
+			var request struct {
+				OperationID string                     `json:"operation_id"`
+				Patch       map[string]json.RawMessage `json:"patch"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Patch["instructions"] != nil {
+				t.Errorf("rebind sent the retired field: %v", err)
+			}
+			if err := json.Unmarshal(request.Patch["skill_roots"], &saved.SkillRoots); err != nil {
+				t.Error(err)
+			}
+			revision = "2"
+			writeFixture(w, wire.CommandResult{OperationId: request.OperationID, Outcome: "committed",
+				Configuration: &wire.SessionConfiguration{SessionId: sid, Revision: revision, Profile: &saved}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	s.state.Session = wire.SessionBinding{}
+	s.requireApproval = true
+	s.execution.Model = "fixture-model"
+	tools := &api.ToolConnection{Instructions: "another adapter's guidance"}
+	if err := s.ConfigureBotTools(tools); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.ensureSession(t.Context(), s.client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if creates != 1 || rebinds != 0 {
+		t.Fatalf("historical value churned the binding: creates=%d rebinds=%d", creates, rebinds)
+	}
+	tools.BuiltinSkillRoots = []string{t.TempDir()}
+	if err := s.ConfigureBotTools(tools); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.ensureSession(t.Context(), s.client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if creates != 1 || rebinds != 1 || s.state.Session.SessionId != sid || !slices.Equal(saved.SkillRoots, tools.BuiltinSkillRoots) {
+		t.Fatalf("real discovery change did not rebind exactly once: creates=%d rebinds=%d", creates, rebinds)
 	}
 }

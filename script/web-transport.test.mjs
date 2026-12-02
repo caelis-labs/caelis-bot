@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {webReadDeadline,withinWebDeadline} from '../frontend/src/web-deadline.ts';
 import {webRoutes} from '../frontend/src/web-routes.ts';
-import {createNavigationGuard,parseWebRoute,webRouteHash,taskToggleRoute} from '../frontend/src/web-navigation.ts';
+import {createNavigationGuard,parseWebRoute,webRouteHash} from '../frontend/src/web-navigation.ts';
 import {feedbackSummary,decodeDiagnostic} from '../frontend/src/feedback.ts';
 
 test('browser action paths match the explicit server allowlist',()=>{
@@ -17,7 +17,7 @@ test('browser action paths match the explicit server allowlist',()=>{
 test('setup guard covers direct URLs, settings return, history, refresh and partial completion',async()=>{
  let state={onboarding:true,required:true,status:'required'},commits=[];
  const guard=createNavigationGuard(async()=>state,(route,replace)=>commits.push({route,replace}));
- for(const hash of ['#/chat','#/settings/general','#/settings/connections','#/task/original-task','#/setup']){
+ for(const hash of ['#/chat','#/settings/general','#/settings/connections','#/task/original-task','#/tasks','#/setup']){
   await guard(parseWebRoute(hash),true);
   assert.deepEqual(commits.at(-1),{route:{view:'settings',section:'setup'},replace:true});
  }
@@ -57,11 +57,11 @@ test('feedback is a readable allowlist and cannot copy private diagnostic payloa
  assert.match(feedbackSummary({web:true}),/CaelisBot/,'API outage still has copyable feedback');
 });
 
-test('task bubble opens, toggles the same task closed and switches original task identity',()=>{
- const open=taskToggleRoute({view:'chat'},'original-one');
- assert.deepEqual(open,{view:'task',task:'original-one'});
- assert.deepEqual(taskToggleRoute(open,'original-one'),{view:'chat'});
- assert.deepEqual(taskToggleRoute(open,'original-two'),{view:'task',task:'original-two'});
+test('task list and original task deep links round trip separately',()=>{
+ for(const route of [{view:'tasks'},{view:'task',task:'original-one'},{view:'chat'}]){
+  assert.deepEqual(parseWebRoute(webRouteHash(route)),route);
+ }
+ assert.deepEqual(parseWebRoute('#/task/INVALID%20TASK'),{view:'chat'});
 });
 
 test('setup probe deadline outlives ordinary reads; caller cancellation and timeout have different causes',async t=>{

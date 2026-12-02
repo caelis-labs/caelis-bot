@@ -74,7 +74,8 @@ func verifyExecutionConfiguration(t *testing.T, ctx context.Context, s *Session,
 		t.Fatal(err)
 	}
 	c := config.Profile.ExecutionConfig
-	if c == nil || c.Environment == nil || !value(c.Environment.Inherit) || c.Shell != nil && value(c.Shell.Login) || len(c.Environment.Set) != 0 {
+	if s.client.residentACP && c != nil || !s.client.residentACP && (c == nil || c.Environment == nil ||
+		!value(c.Environment.Inherit) || c.Shell != nil && value(c.Shell.Login) || len(c.Environment.Set) != 0) {
 		t.Fatal("public profile lost execution policy")
 	}
 	model.set("CASE_ENV_SYNC", modelStep{Name: "RunCommand", Args: map[string]any{"command": f.check(t, cwd) + ` && test "$HOST_ONLY" = present && printf ok > env-sync.txt`}})
