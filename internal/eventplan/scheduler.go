@@ -59,22 +59,32 @@ func (e *Engine) Tick(ctx context.Context, now time.Time, d Delivery) error {
 			return err
 		}
 	}
+	return e.dispatchDue(ctx, now, d)
+}
 
-	selected, event := e.duePlan(now)
-	if selected != nil && event.Kind == "wake" {
-		o := e.beginOccurrence(selected, event, now)
-		e.finishCollection(completion{id: o.ID, output: json.RawMessage(`{}`)}, now)
-		e.cleanup(now)
-		if err := e.persist(); err != nil {
-			return err
+func (e *Engine) dispatchDue(ctx context.Context, now time.Time, d Delivery) error {
+	for allowNotice := true; ; allowNotice = false {
+		selected, event := e.duePlan(now)
+		if selected != nil && event.Kind == "wake" {
+			o := e.beginOccurrence(selected, event, now)
+			e.finishCollection(completion{id: o.ID, output: json.RawMessage(`{}`)}, now)
+			e.cleanup(now)
+			if err := e.persist(); err != nil {
+				return err
+			}
+			selected = nil
 		}
-		selected = nil
-	}
-	for i := range e.state.Occurrences {
+		i := slices.IndexFunc(e.state.Occurrences, func(o Occurrence) bool {
+			return o.Status == "pending" && (allowNotice || o.CollectionNotice == nil) &&
+				d.Submit != nil && d.Ready != nil && d.Ready()
+		})
+		if i < 0 {
+			if selected == nil {
+				return nil
+			}
+			return e.startCollection(ctx, selected, event, now)
+		}
 		o := &e.state.Occurrences[i]
-		if o.Status != "pending" || d.Submit == nil || d.Ready == nil || !d.Ready() {
-			continue
-		}
 		p := e.plan(o.Plan)
 		v, _ := e.event(o.Event)
 		o.Status = "dispatching"
@@ -105,16 +115,12 @@ func (e *Engine) Tick(ctx context.Context, now time.Time, d Delivery) error {
 			e.discardSettledDeliveries(d.Settled)
 		}
 		if deferredNotice && err == nil && saveErr == nil {
-			// A proved busy notice can wait without delaying future samples.
-			selected, event = e.duePlan(now)
-			break
+			// Recheck due clocks and samples after refreshing the time.
+			// The deferred notice will remain pending for the next tick.
+			continue
 		}
 		return errors.Join(err, saveErr)
 	}
-	if selected == nil {
-		return nil
-	}
-	return e.startCollection(ctx, selected, event, now)
 }
 
 func (e *Engine) settleWake(o *Occurrence, outcome string, now time.Time) {

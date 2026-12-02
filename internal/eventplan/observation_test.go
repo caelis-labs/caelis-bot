@@ -4,11 +4,65 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
+
+func TestClockBecomesDueWhileCollectionNoticeIsDeferred(t *testing.T) {
+	var collected []string
+	e, start := setup(t, func(_ context.Context, event Event) (json.RawMessage, error) {
+		collected = append(collected, event.ID)
+		return nil, api.ShellObservationError{Failure: api.ShellProcessFailed, ExitCode: 127}
+	})
+	sample, err := saveTestPlan(e, Plan{ID: "sample", Event: "mail", Kind: "interval", Seconds: 60,
+		Until: start.Add(10 * time.Minute).Format(time.RFC3339)}, *start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock, err := saveTestPlan(e, Plan{ID: "clock", Kind: "after", Seconds: 181,
+		Until: start.Add(4 * time.Minute).Format(time.RFC3339)}, *start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		collect(t, e, sample.Next.Add(time.Duration(i)*time.Minute), noDelivery())
+	}
+	notice := e.Snapshot().Occurrences[0]
+
+	now := clock.Next.Add(-time.Second)
+	var delivered []Wake
+	d := Delivery{
+		Now: func() time.Time { return now }, Ready: func() bool { return true },
+		Submit: func(_ context.Context, w Wake) (string, error) {
+			if w.Plan == sample.ID {
+				if w.ID != notice.ID {
+					t.Fatalf("deferred notice changed identity: %s", w.ID)
+				}
+				now = clock.Next
+				return "deferred", nil
+			}
+			delivered = append(delivered, w)
+			return "accepted", nil
+		},
+	}
+	tick(t, e, now, d)
+	e.workers.Wait()
+	if !slices.Equal(collected, []string{"sample", "sample", "sample"}) ||
+		len(delivered) != 1 || delivered[0].Plan != clock.ID ||
+		!strings.Contains(delivered[0].Text, "The scheduled time has arrived.") {
+		t.Fatalf("clock did not stay on the wake path: collected=%v delivered=%v", collected, delivered)
+	}
+	tick(t, e, now, d)
+	s := e.Snapshot()
+	if len(delivered) != 1 || s.Plans[1].Status != "completed" ||
+		s.Occurrences[0].ID != notice.ID || s.Occurrences[0].Status != "pending" {
+		t.Fatalf("clock or original notice did not retain the expected settlement: %+v", s)
+	}
+}
 
 func TestCollectionNoticeContinuesSamplingWhileDeliveryIsUnconfirmed(t *testing.T) {
 	processFailure := api.ShellObservationError{Failure: api.ShellProcessFailed, ExitCode: 127}
