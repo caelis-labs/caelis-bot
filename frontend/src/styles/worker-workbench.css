@@ -301,28 +301,20 @@
   outline-offset: 1px;
 }
 
-.worker-latest-row {
-  flex: none;
-  display: flex;
-  justify-content: center;
-  width: 100%;
-  max-width: var(--worker-measure);
-  margin-inline: auto;
-  padding: 5px var(--worker-gutter);
-  background: transparent;
+.worker-workbench .worker-chat-latest {
+  bottom: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: var(--caelis-raised);
+  box-shadow: var(--shadow-sm);
 }
 
-.worker-latest-row .worker-chat-latest {
-  position: static;
-  transform: none;
-  border-color: var(--line);
-  background: transparent;
-  box-shadow: none;
-}
-
-.worker-latest-row .worker-chat-latest:hover {
-  border-color: var(--muted);
-  background: transparent;
+.worker-workbench .worker-chat-latest:hover {
+  background: var(--caelis-hover);
 }
 
 .worker-workbench .worker-chat-scroll:focus-visible {

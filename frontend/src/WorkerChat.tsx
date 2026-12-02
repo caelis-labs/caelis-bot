@@ -124,8 +124,12 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
     }):messages.slice(start).map(renderMessage)}
     {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}
    </div>
-  </div>{!following&&!workbench&&<button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button>}</div>
-  {workbench&&scrollable&&!following&&<div className="worker-latest-row"><button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button></div>}
+  </div>
+   {!following&&(!workbench||scrollable)&&<button type="button" className="worker-chat-latest" aria-label={workbench?t('chat.taskLatest'):undefined} onClick={latest}>
+    {!workbench&&t('chat.taskLatest')}
+    <ArrowDownIcon size={workbench?16:13} weight="bold" aria-hidden="true"/>
+   </button>}
+  </div>
   {workbench&&status==='failed'&&<p className="worker-run-failed" role="status">{t('chat.workbenchFailed')}</p>}
   {workbench&&<WorkerControls key={id} id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
    initialDraft={drafts.current.get(id)} saveDraft={(value,expected)=>{
