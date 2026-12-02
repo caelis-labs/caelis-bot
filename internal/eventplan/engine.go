@@ -73,6 +73,7 @@ func Open(path string, run Runner, now time.Time) (*Engine, error) {
 			o.Status, o.Issue = "unknown", "collection_unconfirmed"
 			if p := e.plan(o.Plan); p.Finished.IsZero() {
 				p.Status, p.Issue = "suspended", o.Issue
+				p.recordSample(unconfirmedSample(o.At))
 			}
 			changed = true
 		case "dispatching":
@@ -178,7 +179,7 @@ func validateEvent(v Event) error {
 			return nil
 		}
 	case "shell":
-		if strings.TrimSpace(v.Command) != "" && len(v.Command) <= 4096 && !strings.ContainsRune(v.Command, 0) {
+		if validShellCommand(v.Command) {
 			return nil
 		}
 	}
@@ -366,6 +367,12 @@ func (e *Engine) activePlans() int {
 
 func (e *Engine) pending(id string) bool {
 	return slices.ContainsFunc(e.state.Occurrences, func(o Occurrence) bool { return o.Plan == id && o.Finished.IsZero() })
+}
+
+func (e *Engine) blocksSchedule(id string) bool {
+	return slices.ContainsFunc(e.state.Occurrences, func(o Occurrence) bool {
+		return o.Plan == id && o.Finished.IsZero() && o.CollectionNotice == nil
+	})
 }
 
 func (e *Engine) Remove(id string, now time.Time) error {

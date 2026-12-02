@@ -9,7 +9,7 @@ const WorkerInstructions = `Complete the assigned task in this dedicated workspa
 // Presentation and stopping owned work are product-local operations.
 // Worker interaction coordination is Bot-owned; the host restricts it to
 // original Worker requests and native choices. Starting/steering work and
-// persistent schedules use automatic review.
+// schedule updates and Shell trial runs use automatic review.
 // It grants neither worker execution nor arbitrary MCP/server-wide approval.
 func ApprovedTools() []string {
 	return []string{"bot_tasks", "bot_interactions", "bot_schedule", "bot_gesture", "bot_dream"}

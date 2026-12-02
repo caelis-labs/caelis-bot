@@ -15,11 +15,6 @@ import (
 
 const shellExecutionCapability = "shell-execution-v1"
 
-type notebookObservationFailure string
-
-func (e notebookObservationFailure) Error() string        { return string(e) }
-func (notebookObservationFailure) ConfirmedFailure() bool { return true }
-
 // NotebookObserver uses the local managed Host's ordinary credential. Its
 // workspace and Store are selected by application assembly, outside tool input.
 type NotebookObserver struct {
@@ -34,7 +29,7 @@ func NewNotebookObserver(settings api.RuntimeSettings, directory string) *Notebo
 func (o *NotebookObserver) connect(ctx context.Context) (*client, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	unavailable := notebookObservationFailure("managed local Core does not offer Shell observation")
+	unavailable := api.ShellObservationError{Failure: api.ShellUnavailable}
 	if ctx.Err() != nil || !filepath.IsAbs(o.directory) {
 		return nil, unavailable
 	}
@@ -71,7 +66,7 @@ func (o *NotebookObserver) ObserveShell(ctx context.Context, command string) (js
 	}
 	defer c.http.CloseIdleConnections()
 	if ctx.Err() != nil {
-		return nil, notebookObservationFailure("Shell observation ended before execution")
+		return nil, api.ShellObservationError{Failure: api.ShellNotStarted}
 	}
 
 	req := wire.ShellRequest{Workspace: o.directory, Command: command}
@@ -82,7 +77,7 @@ func (o *NotebookObserver) ObserveShell(ctx context.Context, command string) (js
 			switch remote.Status {
 			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
 				http.StatusRequestEntityTooLarge, http.StatusTooManyRequests:
-				return nil, notebookObservationFailure("Shell observation did not produce a usable sample")
+				return nil, api.ShellObservationError{Failure: api.ShellRequestRejected}
 			}
 		}
 		// This synchronous API has no durable operation key. A lost result
@@ -93,7 +88,7 @@ func (o *NotebookObserver) ObserveShell(ctx context.Context, command string) (js
 		return nil, errors.New("Shell observation result unconfirmed")
 	}
 	if result.ExitCode != 0 {
-		return nil, notebookObservationFailure("Shell observation exited unsuccessfully")
+		return nil, api.ShellObservationError{Failure: api.ShellProcessFailed, ExitCode: result.ExitCode}
 	}
 	return json.RawMessage(result.Stdout), nil
 }

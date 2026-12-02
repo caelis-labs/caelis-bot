@@ -36,7 +36,7 @@ the bare name, such as `bot_delegate`, and use the discovered namespace.
 | `caelis_tasks__bot_tasks` | Inspect, verify and manage owned tasks and receipts. |
 | `caelis_tasks__bot_interactions` | Handle original Worker questions and approvals. |
 | `caelis_tasks__bot_schedule` | Inspect arrangements, time and observation results. |
-| `caelis_tasks__bot_schedule_update` | Register or cancel an arrangement. |
+| `caelis_tasks__bot_schedule_update` | Register or cancel an arrangement, or run a reviewed one-time Notebook sample before registration. |
 | `caelis_tasks__bot_gesture` | Play brief desktop feedback. |
 
 Wait for native approval when required. Reconcile uncertain effects by original

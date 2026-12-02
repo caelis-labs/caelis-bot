@@ -27,7 +27,7 @@ func (e *Engine) NextCheck(now time.Time) time.Time {
 		}
 	}
 	for _, p := range e.state.Plans {
-		if e.pending(p.ID) {
+		if e.blocksSchedule(p.ID) || !p.Finished.IsZero() && e.pending(p.ID) {
 			continue
 		}
 		if !p.Finished.IsZero() {
