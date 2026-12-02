@@ -116,6 +116,7 @@ export interface ExecutionSettings {
 }
 export interface Item {
   historyId?: string;
+  workerPhase?: string;
   requestId: string;
   seenAt?: number;
   turnKey: string;
@@ -125,6 +126,7 @@ export interface Item {
   status: string;
   details: string;
   activity: Activity | null;
+  workerTool?: WorkerTool | null;
   artifacts: Array<Artifact>;
   screen?: ScreenPresentation | null;
   media?: MediaPresentation | null;
@@ -586,6 +588,7 @@ export interface Task {
   status: string;
   outcome?: string;
   result?: string;
+  modelProvider?: string;
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;
@@ -653,6 +656,12 @@ export interface WorkURLReceipt {
   fingerprint: string;
   outcome: string;
 }
+export interface WorkerDiff {
+  path: string;
+  before?: string | null;
+  after?: string;
+  patch?: string;
+}
 export interface WorkerPairingDecision {
   id: string;
   allow: boolean;
@@ -669,6 +678,10 @@ export interface WorkerPeerSource {
   name: string;
   pairedAt: number;
 }
+export interface WorkerPlanEntry {
+  text: string;
+  status: string;
+}
 export interface WorkerSharing {
   issue?: string;
   requests: Array<WorkerPairingRequest>;
@@ -683,4 +696,18 @@ export interface WorkerTaskObservation {
   task: Task;
   items: Array<Item>;
   revision: string;
+  activeTurnKey?: string;
+  approvals?: Array<Approval>;
+  questions?: Array<QuestionCard>;
+  canContinue?: boolean;
+  stopToken?: string;
+  pendingFollowup?: string;
+}
+export interface WorkerTool {
+  kind?: string;
+  title?: string;
+  output?: string;
+  exitCode?: number | null;
+  diffs?: Array<WorkerDiff>;
+  plan?: Array<WorkerPlanEntry>;
 }

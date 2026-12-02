@@ -318,12 +318,12 @@ func (w *localWorkers) WorkAdmission(ctx context.Context) error {
 
 // The source admits the request. A different local target uses the same
 // Worker-only entry point as an inactive provider, on its existing adapter.
-func (w *localWorkers) executionOwner(ctx context.Context, id string, owner api.WorkRuntime) api.WorkRuntime {
+func (w *localWorkers) executionOwner(ctx context.Context, id string, owner api.WorkRuntime, userMessage bool) api.WorkRuntime {
 	w.mu.Lock()
 	source, _ := w.admissionOwnerLocked(ctx)
 	crossRuntime := w.routes[id] != source
 	w.mu.Unlock()
-	if crossRuntime {
+	if crossRuntime || userMessage {
 		if port, ok := owner.(interface{ WorkerExecutionOwner() api.WorkRuntime }); ok {
 			return port.WorkerExecutionOwner()
 		}
@@ -428,7 +428,7 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 		}
 		in.ExecutionOverride = &execution
 	}
-	return w.executionOwner(ctx, in.ID, owner).StartWork(ctx, in)
+	return w.executionOwner(ctx, in.ID, owner, false).StartWork(ctx, in)
 }
 func (w *localWorkers) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	owner, err := w.target(ctx, id)
@@ -449,7 +449,7 @@ func (w *localWorkers) ReadWorkConversation(ctx context.Context, id string) ([]a
 	return reader.ReadWorkConversation(ctx, id)
 }
 func (w *localWorkers) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	if api.WorkerQuestionAnswer(ctx) == "" {
+	if api.WorkerQuestionAnswer(ctx) == "" && !api.IsWorkerUserMessage(ctx, in) {
 		if err := w.WorkAdmission(ctx); err != nil {
 			return api.Task{}, &api.WorkMessageRejection{Code: api.WorkAdmissionReason(err), Cause: err}
 		}
@@ -461,7 +461,7 @@ func (w *localWorkers) SendWork(ctx context.Context, in api.TaskMessage) (api.Ta
 	if err != nil {
 		return api.Task{}, &api.WorkMessageRejection{Cause: err}
 	}
-	return w.executionOwner(ctx, in.ID, owner).SendWork(ctx, in)
+	return w.executionOwner(ctx, in.ID, owner, api.IsWorkerUserMessage(ctx, in)).SendWork(ctx, in)
 }
 func (w *localWorkers) StopWork(ctx context.Context, id string) (api.Task, error) {
 	w.mu.Lock()

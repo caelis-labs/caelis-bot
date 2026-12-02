@@ -96,9 +96,12 @@ export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = []): 
  if (snapshot.quiet) return null;
  if (snapshot.phase === 'unknown') return 'recovering';
  if (snapshot.phase !== 'sending' && snapshot.phase !== 'working') return null;
- // A visible streaming answer already communicates progress. Empty started
- // items, completed commentary and tool work still need a waiting indicator.
+ // An item may settle before the turn does. Keep explicit tool activity,
+ // and do not restart the first-response indicator for the same turn.
  if (activeReplyID(snapshot)) return null;
  if (snapshot.activity) return 'tool';
+ if (snapshot.currentTurn && snapshot.items.some(item =>
+  item.turnKey === snapshot.currentTurn && item.kind === 'assistant' && item.text.trim()
+ )) return null;
  return 'thinking';
 }

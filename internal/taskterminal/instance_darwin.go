@@ -238,17 +238,6 @@ func (w *applicationInstance) Dismiss(ctx context.Context) error {
 		}
 	}
 }
-func (w *applicationInstance) Preview(ctx context.Context) (PreviewSource, error) {
-	if err := ctx.Err(); err != nil {
-		return PreviewSource{}, err
-	}
-	var state, pid C.int
-	var birth C.uint64_t
-	if C.bot_terminal_instance_observe(w.handle, &state, &pid, &birth) != 1 || state != 4 {
-		return PreviewSource{}, ErrWindowIdentity
-	}
-	return PreviewSource{PID: int(pid), Birth: uint64(birth), Terminal: w.terminal}, nil
-}
 func (w *applicationInstance) Release() {
 	if w.handle != nil {
 		C.bot_terminal_instance_release(w.handle)

@@ -1,4 +1,5 @@
 import {createCSRFFetch} from './web-csrf';
+import {webReadDeadline,withinWebDeadline} from './web-deadline';
 import {createWebOperations,safeWebRejectionDetail} from './web-operations';
 import {createManagedUpdateClient,type UpdateIntent} from './managed-update-client';
 import type {ProductTransport} from './transport';
@@ -55,15 +56,12 @@ export function createWebTransport(bootstrap:WebBootstrap){
    this.detail=safe;
   }
  }
- const request=async(path:string,body:unknown,timeout=30000)=>{
-  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeout);
-  try{
-  const response=await sessionFetch(path,{signal:abort.signal,method:'POST',headers:headers(),body:JSON.stringify(body)});
+ const request=(path:string,body:unknown,timeout=30000,caller?:AbortSignal)=>withinWebDeadline(async signal=>{
+  const response=await sessionFetch(path,{signal,method:'POST',headers:headers(),body:JSON.stringify(body)});
   const result=await response.json();
   if(!response.ok){if(response.status===401)window.dispatchEvent(new Event('web-logged-out'));throw new HTTPFailure(result.error,response.status,result.detail);}
   return result;
-  }finally{clearTimeout(timer)}
- };
+ },timeout,caller);
  const managedUpdates=createManagedUpdateClient({storage:sessionStorage,identity,post:request,get:async(path)=>{
   const response=await fetch(path,{signal:AbortSignal.timeout(8000)});const result=await response.json();
   if(!response.ok){if(response.status===401)window.dispatchEvent(new Event('web-logged-out'));throw new HTTPFailure(result.error,response.status);}return result;
@@ -73,12 +71,14 @@ export function createWebTransport(bootstrap:WebBootstrap){
   if(!response.ok)throw new HTTPFailure('operation_unconfirmed',response.status);
   return await response.json();
  }});
- const call=async<T>(key:string,args:unknown[]):Promise<T>=>{
+ const call=async<T>(key:string,args:unknown[],signal?:AbortSignal):Promise<T>=>{
   const route=webRoutes[key];if(!route)throw new Error(unavailable);
   // Adapter owns URL submission receipts; keep transient fields out of generic
   // Web operations and allow its 12s native/network bound to finish first.
   if(key==='backend.SubmitApprovalPage'||key==='backend.DecideWorkerPairing')return (await request(route.path,{args},20000)).value as T;
-  return await invoke(route.path,args,route.read) as T;
+  if(signal&&!route.read)throw new Error(unavailable);
+  if(route.read)return (await request(route.path,{id:identity(),args},webReadDeadline(key),signal)).value as T;
+  return await invoke(route.path,args,false) as T;
  };
  const openURL=(value:string)=>{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('链接不可用');window.open(url.href,'_blank','noopener,noreferrer');};
  const copy=async(text:string)=>{if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text);const node=document.createElement('textarea');node.value=text;document.body.append(node);node.select();const ok=document.execCommand('copy');node.remove();if(!ok)throw new Error('请手动复制内容');};
@@ -90,7 +90,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
  };
  const pick=()=>new Promise<unknown>((resolve,reject)=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.addEventListener('cancel',()=>{input.remove();call('desktop.DraftFiles',[]).then(resolve,reject)},{once:true});input.addEventListener('change',()=>{const files=[...(input.files??[])];input.remove();upload(files).then(resolve,reject)},{once:true});input.click();});
  let pasted:File[]=[];const onPaste=(event:ClipboardEvent)=>{pasted=[...(event.clipboardData?.files??[])];};document.addEventListener('paste',onPaste,true);
- const transport:ProductTransport=async<T>(service:string,method:string,args:unknown[])=>{
+ const transport:ProductTransport=async<T>(service:string,method:string,args:unknown[],signal?:AbortSignal)=>{
   const key=service+'.'+method;
   if(service==='backend'){
    // An opaque epoch from queued SSE data cannot establish a Runtime switch.
@@ -120,7 +120,6 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'PermissionGuidePending':case 'FeatureGuidePending':return false as T; // Native-only onboarding guides do not apply to this surface.
    case 'LoginAtLoginStatus':return {supported:false,enabled:false,state:'unsupported'} as T;
    case 'TerminalChoices':return [] as T;
-   case 'TaskSnapshotStatus':return 'unsupported' as T;
    case 'WindowsUIPerformance':return undefined as T;
    case 'ShowArtifactPreview':window.dispatchEvent(new CustomEvent('web-preview',{detail:{id:args[0]}}));return undefined as T;
    case 'OpenArtifact':window.open('/api/v1/artifacts/'+encodeURIComponent(String(args[0]))+'?preview=1','_blank','noopener,noreferrer');return undefined as T;
@@ -134,7 +133,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    // Telegram links are native browser anchors with the complete PairURL.
    // OpenTelegramSetup is native-only, never a settings-navigation alias.
   }
-  const result=await call<T>(key,args);
+  const result=await call<T>(key,args,signal);
   if(key==='desktop.Plugins'||key==='desktop.PluginAction'){
    const catalog=result as {items:Array<{id:string;status:string;connection?:{state:string}}>};
    return {...catalog,items:catalog.items.filter(item=>item.id!=='desktop-world'&&item.status!=='unavailable'&&item.connection?.state!=='unsupported')} as T;

@@ -72,6 +72,9 @@ type Task struct {
 	Status      string                 `json:"status"`
 	Outcome     string                 `json:"outcome,omitempty"`
 	Result      string                 `json:"result,omitempty"`
+
+	// ModelProvider is reported by the original execution owner.
+	ModelProvider string `json:"modelProvider,omitempty"`
 }
 type TaskStart struct {
 	Profile     string              `json:"profile,omitempty"`

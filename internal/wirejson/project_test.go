@@ -75,3 +75,31 @@ func TestLargeQuotedToolResultDoesNotLoseFollowingCommandEvidence(t *testing.T) 
 		t.Fatal("lost original command evidence", len(out), err)
 	}
 }
+
+func TestWorkerDisplayAdmitsOnlyBoundedOwnedOutput(t *testing.T) {
+	command := `{"result":{"items":[{"id":"call","aggregatedOutput":"stdout","arguments":{"secret":true}}]},"id":4}`
+	allowed := func(h Header) bool { return h.Method == "" && string(h.ID) == "4" }
+	got, _, err := ReadCommandResult(bufio.NewReader(strings.NewReader(command)), true, allowed)
+	if err != nil || !strings.Contains(string(got), "stdout") || strings.Contains(string(got), "secret") {
+		t.Fatalf("owned RPC projection %s, %v", got, err)
+	}
+	got, _, err = ReadCommandResult(bufio.NewReader(strings.NewReader(strings.Replace(command, `"id":4`, `"id":5`, 1))), true, allowed)
+	if err != nil || strings.Contains(string(got), "stdout") {
+		t.Fatalf("unowned RPC projection %s, %v", got, err)
+	}
+	huge := strings.Replace(command, "stdout", strings.Repeat("x", 64<<10), 1)
+	got, _, err = ReadCommandResult(bufio.NewReader(strings.NewReader(huge)), true, allowed)
+	if err != nil || !strings.Contains(string(got), strings.Repeat("x", 500)) || !strings.Contains(string(got), "…") || len(got) > 33<<10 {
+		t.Fatalf("command output was unbounded (%d bytes, %v)", len(got), err)
+	}
+
+	caelis := `{"events":[{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call","content":[{"type":"content","content":{"type":"text","text":"original tool output"}},{"type":"content","content":{"type":"image","data":"private-image"}}]}}]}`
+	got, _, err = ReadWorkerFeed(bufio.NewReader(strings.NewReader(caelis)))
+	if err != nil || !strings.Contains(string(got), "original tool output") || strings.Contains(string(got), "private-image") {
+		t.Fatalf("owned feed projection %s, %v", got, err)
+	}
+	got, _, err = Read(bufio.NewReader(strings.NewReader(caelis)))
+	if err != nil || strings.Contains(string(got), "original tool output") {
+		t.Fatalf("resident feed contains tool output %s, %v", got, err)
+	}
+}

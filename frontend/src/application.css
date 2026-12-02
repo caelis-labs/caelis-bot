@@ -9,6 +9,8 @@
 @import './styles/settings-extended.css' layer(surfaces);
 @import './styles/onboarding.css' layer(surfaces);
 @import './styles/desktop-surfaces.css' layer(surfaces);
+@import './styles/worker-workbench.css' layer(surfaces);
+@import './styles/desktop-chat-split.css' layer(surfaces);
 
 /* Necessary status feedback: no rotation, displacement or flashing in reduced
    motion. An indeterminate bar stays partial so it cannot imply completion. */

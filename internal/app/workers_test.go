@@ -243,3 +243,36 @@ func TestMissingOriginalLocalRuntimeNeverFallsBack(t *testing.T) {
 func (w *workerFixture) SystemReceipt(id string) api.Receipt {
 	return api.Receipt{ID: id, Outcome: "unknown"}
 }
+
+type workbenchResidentFixture struct {
+	*workerFixture
+	owned *workerFixture
+}
+
+func (f *workbenchResidentFixture) WorkAdmission(context.Context) error {
+	return errors.New("resident tool admission is required")
+}
+
+func (f *workbenchResidentFixture) WorkerExecutionOwner() api.WorkRuntime { return f.owned }
+
+func TestWorkbenchHumanContinuationUsesOriginalWorkerPort(t *testing.T) {
+	const id = "original-worker"
+	worker := &workerFixture{runtime: "caelis", states: map[string]api.WorkState{
+		id: {Task: api.Task{ID: id, Status: "completed"}},
+	}}
+	resident := &workbenchResidentFixture{workerFixture: &workerFixture{runtime: "caelis"}, owned: worker}
+	pool := &localWorkers{active: "caelis", resident: resident, routes: map[string]string{id: "caelis"}}
+	in := api.TaskMessage{ID: id, RequestID: "human-request", Prompt: "Continue original"}
+	if _, err := pool.SendWork(t.Context(), in); err == nil {
+		t.Fatal("unscoped input bypassed resident admission")
+	}
+	ctx := api.WithWorkerUserMessage(t.Context(), in)
+	wrong := in
+	wrong.RequestID = "different-request"
+	if _, err := pool.SendWork(ctx, wrong); err == nil {
+		t.Fatal("one user input authorized another request")
+	}
+	if got, err := pool.SendWork(ctx, in); err != nil || got.ID != id || worker.sends != 1 || resident.sends != 0 {
+		t.Fatalf("human continuation missed its exact Worker port: %+v %v", got, err)
+	}
+}

@@ -13,7 +13,7 @@ func (s *Session) RecentSnapshot() api.Snapshot {
 	}
 	v.Items = api.RecentItems(v.Items, v.CurrentTurn)
 	out := clone(v)
-	out.RuntimeOwner = v.RuntimeOwner
+	out.RuntimeOwner, out.ChatOwner = v.RuntimeOwner, v.ChatOwner
 	out.InputSources = append([]api.InputSource(nil), v.InputSources...)
 	out.ScheduledSources = append([]api.ScheduledSource(nil), v.ScheduledSources...)
 	out.ReportSources = append([]api.ReportSource(nil), v.ReportSources...)

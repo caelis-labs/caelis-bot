@@ -55,6 +55,7 @@ type SetupController interface {
 	Overview() SetupOverview
 	Profile(string) (RuntimeSettings, error)
 	Inspect(context.Context, RuntimeSettings) (SetupState, error)
+	InspectSaved(context.Context, string) (SetupState, error)
 	Catalog(context.Context, SetupRequest) ([]SetupChoice, error)
 	Apply(context.Context, SetupRequest) (SetupState, error)
 	Activate(context.Context, RuntimeSettings) error

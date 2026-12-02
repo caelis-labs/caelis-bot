@@ -148,3 +148,35 @@ func TestRefusedReconciliationCannotRejectEarlierUnknownDispatch(t *testing.T) {
 		t.Fatal("paused lookup erased earlier dispatch evidence")
 	}
 }
+
+func TestWorkerFollowupReopensOriginalReceiptWithoutSendingAgain(t *testing.T) {
+	root := t.TempDir()
+	base := newRuntime()
+	f := &conflictReceiptRuntime{&messageReceiptRuntime{fixtureRuntime: base, err: errors.New("lost reply")}}
+	open := func() *Manager {
+		m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := open()
+	task := start(t, m, "original-initial")
+	base.complete(task.ID)
+	in := api.TaskMessage{ID: task.ID, RequestID: "original-followup", Prompt: "Synthetic follow-up"}
+	if got, _ := m.SendTask(api.WithWorkerUserMessage(t.Context(), in), in); got.Outcome != "unknown" || f.calls != 1 {
+		t.Fatalf("did not dispatch original follow-up: %+v, calls %d", got, f.calls)
+	}
+	m = open()
+	if got := m.WorkerPendingFollowup(task.ID); got != in.RequestID {
+		t.Fatalf("reopened pending receipt = %q, want %q", got, in.RequestID)
+	}
+	inAgain := api.TaskMessage{ID: task.ID, RequestID: "other-followup", Prompt: in.Prompt}
+	if got, _ := m.SendTask(api.WithWorkerUserMessage(t.Context(), inAgain), inAgain); got.Outcome != "rejected" || f.calls != 1 {
+		t.Fatalf("another submission was allowed during receipt uncertainty: %+v, calls %d", got, f.calls)
+	}
+	out, err := m.ReconcileTaskRequest(t.Context(), task.ID, in.RequestID)
+	if err != nil || out.Outcome != "conflicted" || m.WorkerPendingFollowup(task.ID) != "" || f.calls != 1 {
+		t.Fatalf("receipt did not settle without another send: %+v, %v, calls %d", out, err, f.calls)
+	}
+}

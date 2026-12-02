@@ -141,16 +141,6 @@ func TestWindowsLiveTerminalHostClaimsExactClient(t *testing.T) {
 	if err = window.Confirm(ctx, pid); err != nil {
 		t.Fatal(err)
 	}
-	if thumbnail, err := window.(interface {
-		Thumbnail(context.Context) ([]byte, error)
-	}).Thumbnail(ctx); err == nil {
-		if len(thumbnail) == 0 {
-			t.Fatal("empty thumbnail")
-		}
-		t.Log("Owned console thumbnail captured")
-	} else {
-		t.Log("Thumbnail unavailable on this host:", err)
-	}
 	window.Release()
 	if n, err := windows.WaitForSingleObject(handle, 0); err != nil || n != uint32(windows.WAIT_TIMEOUT) {
 		t.Fatal("release killed host client")

@@ -7,38 +7,61 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"unicode/utf8"
 )
 
-// Bot consumes messages and lifecycle facts, not native tool output. Project at
-// the byte boundary so screenshots and tool payloads never enter its event queue
-// or transcript. The native Runtime remains the owner of the original bytes.
+// The default projection admits messages and lifecycle facts. Worker display
+// readers opt into bounded original text or typed tool blocks.
 var ErrTooLarge = errors.New("projected JSON too large")
 var ErrInvalid = errors.New("invalid JSON")
 
 const maxWireFrame = 8 * 1024 * 1024
 
 type Header struct {
-	ID     json.RawMessage
-	Method string
+	ID       json.RawMessage
+	Method   string
+	ThreadID string
 }
 
 type wireReader struct {
-	r        *bufio.Reader
-	out      bytes.Buffer
-	overflow bool
-	header   Header
-	path     []string
-	opaque   bool
-	line     bool
-	started  bool
+	r             *bufio.Reader
+	out           bytes.Buffer
+	overflow      bool
+	header        Header
+	path          []string
+	opaque        bool
+	line          bool
+	started       bool
+	limit         int
+	options       projection
+	commandOutput bool
+}
+
+type projection struct {
+	commandOutput func(Header) bool
+	workerFeed    bool
 }
 
 func Read(r *bufio.Reader) ([]byte, Header, error) {
-	return read(r, false)
+	return read(r, false, projection{})
 }
-func ReadLine(r *bufio.Reader) ([]byte, Header, error) { return read(r, true) }
-func read(r *bufio.Reader, line bool) ([]byte, Header, error) {
-	p := &wireReader{r: r, line: line}
+
+func ReadLine(r *bufio.Reader) ([]byte, Header, error) {
+	return read(r, true, projection{})
+}
+
+// ReadCommandResult permits bounded aggregated command output when allowed
+// by the caller for this envelope. JSON property order is unrestricted.
+func ReadCommandResult(r *bufio.Reader, line bool, allow func(Header) bool) ([]byte, Header, error) {
+	return read(r, line, projection{commandOutput: allow})
+}
+
+func ReadWorkerFeed(r *bufio.Reader) ([]byte, Header, error) {
+	return read(r, false, projection{workerFeed: true})
+}
+
+func read(r *bufio.Reader, line bool, options projection) ([]byte, Header, error) {
+	p := &wireReader{r: r, line: line, options: options}
 	if err := p.value(true, false, 0); err != nil {
 		return nil, p.header, err
 	}
@@ -48,6 +71,9 @@ func read(r *bufio.Reader, line bool) ([]byte, Header, error) {
 	if !json.Valid(p.out.Bytes()) {
 		return nil, p.header, ErrInvalid
 	}
+	if p.commandOutput && !options.commandOutput(p.header) {
+		return read(bufio.NewReader(bytes.NewReader(p.out.Bytes())), line, projection{})
+	}
 	return p.out.Bytes(), p.header, nil
 }
 
@@ -55,7 +81,11 @@ func (p *wireReader) write(b byte, keep bool) {
 	if !keep || p.overflow {
 		return
 	}
-	if p.out.Len() >= maxWireFrame {
+	limit := p.limit
+	if limit == 0 {
+		limit = maxWireFrame
+	}
+	if p.out.Len() >= limit {
 		p.overflow = true
 		return
 	}
@@ -161,12 +191,21 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 			}
 			toolUpdate := slices.Contains(p.path, "update")
 			retain := keep
+			bounded := 0
 			if !p.opaque {
 				if slices.Contains(p.path, "content") && (name == "data" || name == "base64" || item && name == "url") {
 					retain = false
 				}
-				if item && (name == "arguments" || name == "result" || name == "aggregatedOutput") {
+				if item && (name == "arguments" || name == "result") {
 					retain = false
+				}
+				if item && name == "aggregatedOutput" {
+					if retain && p.options.commandOutput != nil {
+						p.commandOutput = true
+						bounded = 32 << 10
+					} else {
+						retain = false
+					}
 				}
 				if toolUpdate && (name == "rawInput" || name == "rawOutput") {
 					// Selected fields below retain command/resource evidence, not bytes.
@@ -182,7 +221,11 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 					}
 					_ = p.r.UnreadByte()
 					if b == '[' {
-						retain = false
+						if p.options.workerFeed && p.path[len(p.path)-1] == "update" {
+							bounded = 128 << 10
+						} else {
+							retain = false
+						}
 					}
 				}
 			}
@@ -197,7 +240,8 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				}
 				p.write(':', true)
 			}
-			if depth == 0 && (name == "id" || name == "method") {
+			threadTarget := p.options.commandOutput != nil && depth == 1 && len(p.path) == 1 && p.path[0] == "params" && name == "threadId"
+			if depth == 0 && (name == "id" || name == "method") || threadTarget {
 				header := &wireReader{r: p.r, line: p.line, started: true}
 				if err = header.value(true, false, depth+1); err != nil {
 					return err
@@ -206,11 +250,14 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 					return ErrInvalid
 				}
 				raw := header.out.Bytes()
-				if name == "id" {
+				switch name {
+				case "id":
 					p.header.ID = append(json.RawMessage(nil), raw...)
-				}
-				if name == "method" {
+				case "method":
 					_ = json.Unmarshal(raw, &p.header.Method)
+				case "threadId":
+					p.header.ThreadID = ""
+					_ = json.Unmarshal(raw, &p.header.ThreadID)
 				}
 				for _, c := range raw {
 					p.write(c, retain)
@@ -243,7 +290,14 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				previousOpaque := p.opaque
 				p.opaque = p.opaque || slices.Contains([]string{"requestedSchema", "permissions", "availableDecisions", "questions", "_meta"}, name)
 				p.path = append(p.path, name)
-				err = p.value(retain, item || !p.opaque && (name == "item" || name == "items"), depth+1)
+				nativeItem := item || !p.opaque && (name == "item" || name == "items")
+				if retain && bounded > 0 && name == "aggregatedOutput" {
+					err = p.boundedCommandText(nativeItem, depth+1, bounded)
+				} else if retain && bounded > 0 {
+					err = p.boundedValue(nativeItem, depth+1, bounded)
+				} else {
+					err = p.value(retain, nativeItem, depth+1)
+				}
 				p.path = p.path[:len(p.path)-1]
 				p.opaque = previousOpaque
 				if err != nil {
@@ -308,6 +362,77 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 			p.write(b, keep)
 		}
 	}
+}
+
+// Command output is a string or null. For long logs retain a valid UTF-8
+// prefix on a JSON escape boundary and drain the remainder of the original.
+func (p *wireReader) boundedCommandText(item bool, depth, limit int) error {
+	first, err := p.next()
+	if err != nil {
+		return err
+	}
+	if first != '"' {
+		_ = p.r.UnreadByte()
+		return p.boundedValue(item, depth, limit)
+	}
+	raw := []byte{first}
+	escaped, shortened := false, false
+	for {
+		b, err := p.r.ReadByte()
+		if err != nil {
+			return err
+		}
+		if b < 0x20 {
+			return ErrInvalid
+		}
+		if len(raw) < limit {
+			raw = append(raw, b)
+		} else {
+			shortened = true
+		}
+		if b == '"' && !escaped {
+			break
+		}
+		escaped = b == '\\' && !escaped
+	}
+	if shortened {
+		// At most one rune, JSON escape, or escaped Unicode pair was cut.
+		end := len(raw)
+		minEnd := end - 13
+		raw = append(raw, '"')
+		for end >= minEnd {
+			raw[end] = '"'
+			if utf8.Valid(raw[:end]) && json.Valid(raw[:end+1]) {
+				raw = append(raw[:end], []byte("…\"")...)
+				break
+			}
+			end--
+		}
+		if end < minEnd {
+			raw = []byte("null")
+		}
+	}
+	for _, b := range raw {
+		p.write(b, true)
+	}
+	return nil
+}
+
+// Drain oversize display payloads without holding more than the selected
+// budget. Existing nested filtering still strips binary image content.
+func (p *wireReader) boundedValue(item bool, depth, limit int) error {
+	part := &wireReader{r: p.r, line: p.line, started: true, path: slices.Clone(p.path), limit: limit}
+	if err := part.value(true, item, depth); err != nil {
+		return err
+	}
+	raw := part.out.Bytes()
+	if part.overflow {
+		raw = []byte("null")
+	}
+	for _, b := range raw {
+		p.write(b, true)
+	}
+	return nil
 }
 
 // Small native resource receipts remain intact. A large optional tool result

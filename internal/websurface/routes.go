@@ -45,6 +45,7 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/connections/runtime-providers", Function: b.RuntimeProviders, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-overview", Function: b.SetupOverview, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-profile", Function: b.SetupProfile, Read: true, Composer: false},
+		{Path: "/api/v1/connections/inspect-saved-setup", Function: b.InspectSavedSetup, Read: true, Composer: false},
 		{Path: "/api/v1/connections/inspect-setup", Function: b.InspectSetup, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-catalog", Function: b.SetupCatalog, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-install-progress", Function: b.SetupInstallProgress, Read: true, Composer: false},

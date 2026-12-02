@@ -13,7 +13,6 @@ package desktop
 */
 import "C"
 import (
-	"context"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -24,7 +23,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -115,22 +113,7 @@ func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Serv
 		case 12:
 			s.RecallWindows()
 		case 13:
-			go func() { _ = s.openTask(context.Background(), e.text) }()
-		case 14:
-			go func() { _ = s.dismissTask(context.Background(), e.text) }()
-		case 15:
-			s.cancelTerminalOpening()
-		case 16:
-			go func() { _ = s.manageTaskList(e.text, e.x != 0, false) }()
-		case 17:
-			go func() {
-				var ids []string
-				if json.Unmarshal([]byte(e.text), &ids) == nil && len(ids) == 2 {
-					_ = s.moveTask(ids[0], ids[1])
-				}
-			}()
-		case 18:
-			go func() { _ = s.openTaskAt(context.Background(), e.text, &taskterminal.Point{X: e.x, Y: e.y}) }()
+			logError(s.OpenWorkerTask(e.text))
 		}
 	})
 	d.handle = cgo.NewHandle(d.events)
@@ -200,14 +183,26 @@ func (d *macDriver) prepareWindowRecall() bool {
 
 // Wails beta.6 IsVisible reports occlusion, not whether the window is ordered in.
 // A fully covered settings window must still be recalled; a closed one must not.
-func macWindowDisplay(window *application.WebviewWindow, state DisplayState) {
+func macDisplayMode(state DisplayState) C.int {
 	mode := 0
 	if state.Mode == "dark" {
 		mode = 1
 	} else if state.Mode == "light" {
 		mode = 2
 	}
-	application.InvokeSync(func() { C.bot_window_display(window.NativeWindow(), C.int(mode)) })
+	return C.int(mode)
+}
+
+func macWindowDisplay(window *application.WebviewWindow, state DisplayState) {
+	application.InvokeSync(func() { C.bot_window_display(window.NativeWindow(), macDisplayMode(state)) })
+}
+
+func (d *macDriver) taskDisplay(state DisplayState) {
+	application.InvokeSync(func() {
+		if d.pointer != nil {
+			C.bot_task_display(d.pointer, macDisplayMode(state))
+		}
+	})
 }
 
 func macWindowOpen(window *application.WebviewWindow) bool {
@@ -299,16 +294,6 @@ func desktopEvent(handle C.uintptr_t, kind C.int, x, y, scale C.double) {
 //export desktopTaskOpen
 func desktopTaskOpen(handle C.uintptr_t, id *C.char) {
 	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 13, text: C.GoString(id)})
-}
-
-//export desktopTaskUnpin
-func desktopTaskUnpin(handle C.uintptr_t, id *C.char) {
-	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 14, text: C.GoString(id)})
-}
-
-//export desktopTaskCancelOpening
-func desktopTaskCancelOpening(handle C.uintptr_t) {
-	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 15})
 }
 
 func (d *macDriver) tasks(data string) {
@@ -529,29 +514,6 @@ func (d *macDriver) language(locale i18n.Locale) {
 	value := C.CString(string(data))
 	defer C.free(unsafe.Pointer(value))
 	application.InvokeSync(func() { C.bot_language(d.pointer, value) })
-}
-
-//export desktopTaskLock
-func desktopTaskLock(handle C.uintptr_t, id *C.char, locked C.int) {
-	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 16, text: C.GoString(id), x: float64(locked)})
-}
-
-//export desktopTaskMove
-func desktopTaskMove(handle C.uintptr_t, id, before *C.char) {
-	data, _ := json.Marshal([]string{C.GoString(id), C.GoString(before)})
-	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 17, text: string(data)})
-}
-
-//export desktopTaskPlace
-func desktopTaskPlace(handle C.uintptr_t, id *C.char, x, y C.double) {
-	cgo.Handle(handle).Value().(*nativeEventQueue).push(nativeEvent{kind: 18, text: C.GoString(id), x: float64(x), y: float64(y)})
-}
-func (d *macDriver) taskSnapshot(id string, source taskterminal.PreviewSource) {
-	data, _ := json.Marshal(source)
-	key, value := C.CString(id), C.CString(string(data))
-	defer C.free(unsafe.Pointer(key))
-	defer C.free(unsafe.Pointer(value))
-	application.InvokeSync(func() { C.bot_task_snapshot(d.pointer, key, value) })
 }
 
 func (d *macDriver) taskTransitions(data string) {

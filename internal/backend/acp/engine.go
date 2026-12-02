@@ -65,6 +65,7 @@ type session struct {
 
 type turn struct {
 	id, request, source string
+	assistantSegment    int
 	origins             []string
 	user                api.Item
 	done                chan struct{}
@@ -75,6 +76,7 @@ type turn struct {
 	terminal            wire.StopReason
 	draftDone           chan struct{}
 	beforeInsertion     []draftContent
+	draftTerminalBytes  map[v2.TerminalId][]byte
 	unconfirmedBytes    int
 	artifactBytes       int
 	seed                api.ContextSeed

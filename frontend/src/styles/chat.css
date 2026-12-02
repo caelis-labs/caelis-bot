@@ -63,7 +63,12 @@ body[data-surface="history"] {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 14px var(--chat-gutter) 28px;
+}
+
+.chat-scroll[data-following] {
+  overflow-anchor: none;
 }
 
 .history-surface:has(.chat-settings-entry) .chat-scroll {
@@ -113,9 +118,17 @@ body[data-surface="history"] {
   text-align: center;
 }
 
+.new-messages-anchor {
+  position: relative;
+  flex: 0 0 0;
+  display: grid;
+  justify-items: center;
+}
+
 .new-messages {
-  align-self: center;
-  margin-bottom: 6px;
+  position: absolute;
+  z-index: 2;
+  bottom: 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--caelis-popover);
@@ -1416,7 +1429,8 @@ button.sent-file:focus-visible {
   background: var(--caelis-chat);
 }
 
-.history-surface .compose-area {
+.history-surface .compose-area,
+.worker-controls .compose-area {
   flex: 1;
   min-width: 0;
   max-width: var(--chat-width);
@@ -1436,11 +1450,13 @@ button.sent-file:focus-visible {
     box-shadow var(--duration-normal) var(--ease-out);
 }
 
-.history-surface .compose-area:hover {
+.history-surface .compose-area:hover,
+.worker-controls .compose-area:hover {
   border-color: color-mix(in oklab, var(--muted) 38%, var(--line));
 }
 
-.history-surface .compose-area:focus-within {
+.history-surface .compose-area:focus-within,
+.worker-controls .compose-area:focus-within {
   border-color: color-mix(in oklab, var(--caelis-focus) 72%, var(--line));
   box-shadow: var(--shadow-composer-focus);
 }
@@ -1513,7 +1529,8 @@ button.sent-file:focus-visible {
   font-size: 12px;
 }
 
-.history-surface .composer-actions {
+.history-surface .composer-actions,
+.worker-controls .composer-actions {
   display: contents;
 }
 

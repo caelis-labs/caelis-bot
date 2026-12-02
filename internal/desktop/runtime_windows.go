@@ -98,7 +98,6 @@ func Run(assets fs.FS) error {
 	terminalWindows := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), openConsole, core.WorkTerminal, s.taskWindowChanged, taskterminal.InputEpoch)
 	defer terminalWindows.Close()
 	s.taskWindows = terminalWindows
-	s.observeTaskTerminal = func(ctx context.Context, id string) { s.observeWindowsTaskTerminal(ctx, id, terminalWindows) }
 	s.taskError = func(id string, err error) {
 		assembly.Diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "terminal", Code: "task_open_failed", Item: id, Reason: diagnosticlog.Reason(err.Error())})
 	}
@@ -291,18 +290,23 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 			activateWindowsWindow(target)
 		})
 	}
-	showHistory := func() {
+	showHistory := func(section string) {
 		if setupMode.Swap(false) {
 			presentation.cancel("settings")
 			settingsMode.Store(false)
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
-		prepare(history, "chat", "")
+		prepare(history, "chat", section)
 	}
 	s.openHistory = func() {
 		if s.prepareWindowRecall() {
-			application.InvokeSync(showHistory)
+			application.InvokeSync(func() { showHistory("") })
+		}
+	}
+	s.openWorkerHistory = func(id string) {
+		if s.prepareWindowRecall() {
+			application.InvokeSync(func() { showHistory("worker:" + id) })
 		}
 	}
 	s.focusSettings = func() { application.InvokeSync(func() { activateWindowsWindow(settings) }) }
@@ -362,7 +366,7 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 				activateWindowsWindow(settings)
 				settings.ExecJS("window.dispatchEvent(new Event('settings-open'))")
 			} else {
-				showHistory()
+				showHistory("")
 			}
 		})
 	}

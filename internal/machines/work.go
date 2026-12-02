@@ -344,7 +344,7 @@ func (s *Service) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 		return s.local.SendWork(ctx, in)
 	}
 
-	if api.WorkerQuestionAnswer(ctx) == "" {
+	if api.WorkerQuestionAnswer(ctx) == "" && !api.IsWorkerUserMessage(ctx, in) {
 		if err := s.local.WorkAdmission(ctx); err != nil {
 			return api.Task{}, &api.WorkMessageRejection{Code: api.WorkAdmissionReason(err), Cause: err}
 		}

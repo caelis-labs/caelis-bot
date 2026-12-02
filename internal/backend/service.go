@@ -35,6 +35,7 @@ type Service struct {
 	workerInteractions          any
 	workerFiles                 api.TaskFileReader
 	workerView                  api.WorkerTaskViewer
+	workerQuestions             func(string) []api.QuestionCard
 	workerFileRoot              string
 	workerInputs                *workerfiles.Inputs
 	uploadArtifactCopies        *workerfiles.Outputs
@@ -572,13 +573,13 @@ func (s *Service) ObserveChat(v api.Snapshot) {
 	if s.chat != nil {
 		items := make([]api.Item, 0, len(v.Items))
 		for _, item := range v.Items {
-			items = append(items, s.observeChatItem(v.RuntimeOwner, item))
+			items = append(items, s.observeChatItem(chatSnapshotOwner(v), item))
 		}
 		s.chat.Observe(items)
 		if len(v.ChatLinkRepairs) > 0 {
 			repairs := make([]api.Item, 0, len(v.ChatLinkRepairs))
 			for _, item := range v.ChatLinkRepairs {
-				repairs = append(repairs, s.observeChatItem(v.RuntimeOwner, item))
+				repairs = append(repairs, s.observeChatItem(chatSnapshotOwner(v), item))
 			}
 			s.chat.RepairAssistantLinks(repairs)
 		}

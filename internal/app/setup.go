@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
@@ -16,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/caelisruntime"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
@@ -128,26 +130,65 @@ func validSetup(v api.RuntimeSettings, locale ...i18n.Locale) error {
 	}
 	return nil
 }
+
+const setupReadBudget = 40 * time.Second
+
 func (s *runtimeSetup) Inspect(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
 	if s.codexInstallation != nil {
 		if state, running := s.codexInstallation.runningState(v); running {
 			return state, nil
 		}
 	}
-	s.mu.Lock()
+	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
+	defer cancel()
+	if err := lockwait.Lock(ctx, &s.mu); err != nil {
+		return api.SetupState{}, err
+	}
 	defer s.mu.Unlock()
 	delete(s.prepared, v.Runtime) // Explicit recheck always observes the Runtime.
 	return s.inspect(ctx, v)
 }
-func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out api.SetupState, err error) {
+func (s *runtimeSetup) InspectSaved(ctx context.Context, runtime string) (api.SetupState, error) {
+	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
+	defer cancel()
+	profile, err := s.Profile(runtime)
+	if err != nil {
+		return api.SetupState{}, err
+	}
+	if s.codexInstallation != nil {
+		if state, running := s.codexInstallation.runningState(profile); running {
+			return state, nil
+		}
+	}
+	return s.inspectState(ctx, profile)
+}
+
+func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
+	out, err := s.inspectState(ctx, v)
+	if err != nil {
+		return out, err
+	}
+	if out.Installation.Installed && out.State != "incompatible" &&
+		!(v.Runtime == "codex" && out.State == "unavailable") && (v.Runtime != acp.Antigravity || out.State == "ready") {
+		if err = s.saveProfile(v); err != nil {
+			return out, err
+		}
+	}
+	s.rememberPreparation(ctx, out)
+	return out, ctx.Err()
+}
+
+func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) (out api.SetupState, err error) {
 	defer func() {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if err == nil {
 			for i := range out.Models {
 				if m := out.Models[i].Parameters; m != nil && m.Model != "" {
 					m.Profile = api.WorkerProfileID(v.Runtime, m.Model)
 				}
 			}
-			s.rememberPreparation(ctx, out)
 		}
 	}()
 	out = api.SetupState{Settings: v, State: "missing", Models: []api.SetupChoice{}}
@@ -157,6 +198,9 @@ func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out 
 	if v.Runtime == acp.Antigravity {
 		out, err = acp.Inspect(ctx, acp.AntigravityAgent(v.CLIPath), filepath.Join(s.app.root, "providers", v.Runtime, "discovery"))
 		out.Settings = v
+		if err != nil || out.State == "missing" {
+			return out, err
+		}
 		directory, _ := providerDirectory(s.app.root, v.Runtime)
 		preferences, e := backend.LoadExecutionSettings(filepath.Join(directory, "execution.json"), api.ExecutionSettings{})
 		if e != nil {
@@ -166,9 +210,6 @@ func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out 
 			if model.Value == preferences.Model || model.Current && out.SelectedModel == "" {
 				out.SelectedModel = model.Value
 			}
-		}
-		if err == nil && out.State == "ready" {
-			err = s.saveProfile(v)
 		}
 		return out, err
 	}
@@ -212,9 +253,6 @@ func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (out 
 	out.Installation = installation
 	if order, err := updates.CompareVersions(installation.Version, out.ServiceVersion); err == nil {
 		out.ServiceUpdateAvailable = order > 0
-	}
-	if e == nil && out.State != "incompatible" && !(v.Runtime == "codex" && out.State == "unavailable") {
-		e = s.saveProfile(v)
 	}
 	return out, e
 }

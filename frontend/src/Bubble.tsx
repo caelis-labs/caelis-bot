@@ -87,14 +87,17 @@ export function Bubble() {
   }finally{setBusy(false);}
  };
  const actionText=showNotice?t('chat.bubbleOpenTasks'):t('chat.bubbleReviewAndDecide');
- return <div ref={surface} className="bubble-shell" onMouseEnter={()=>{if(nativeHover.current===null)read();}} onMouseLeave={()=>{if(nativeHover.current===null)unread();}} onFocusCapture={read} onBlurCapture={e=>{if(!nativeHover.current&&!e.currentTarget.contains(e.relatedTarget))unread();}}><main className={`message-bubble ${expanded&&prompt?'expanded':''} ${readingMessage?'reading':''}`} aria-label={t('chat.bubbleAriaLabel')} title={dreaming?t('chat.dreamHint'):undefined}>
+ return <div ref={surface} className="bubble-shell" onMouseEnter={()=>{if(nativeHover.current===null)read();}} onMouseLeave={()=>{if(nativeHover.current===null)unread();}} onFocusCapture={read} onBlurCapture={e=>{if(!nativeHover.current&&!e.currentTarget.contains(e.relatedTarget))unread();}}><main className={`message-bubble ${expanded&&prompt?'expanded':''} ${readingMessage?'reading':''}`} aria-label={t('chat.bubbleAriaLabel')} title={dreaming?t('chat.dreamHint'):undefined} onClick={e=>{
+   if(e.defaultPrevented||(e.target as Element).closest('button,a,input,select,textarea,.bubble-decision')||window.getSelection()?.toString())return;
+   open();
+  }}>
   <div className="bubble-summary">
-   <div className="bubble-message" onClick={e=>{
-    if((e.target as Element).closest('button,a,input,select,textarea')||window.getSelection()?.toString())return;
-    open();
-   }}>
+   <div className="bubble-message">
     {!!progressText&&<div className="bubble-progress" role="status"><span className="activity-spinner" aria-hidden="true"/><span>{progressText}</span></div>}
-    <div className="bubble-copy" tabIndex={readingMessage?0:undefined} role="region" aria-label={t('chat.bubbleAriaLabel')}>
+    <div className="bubble-copy" tabIndex={0} role="region" aria-label={t(showNotice?'chat.bubbleOpenTasks':prompt?'chat.bubbleReviewAndDecide':'chat.viewInChat')} aria-keyshortcuts="Enter Space" onKeyDown={e=>{
+     if(e.target!==e.currentTarget||e.defaultPrevented||e.nativeEvent.isComposing||e.repeat||!['Enter',' '].includes(e.key))return;
+     e.preventDefault();open();
+    }}>
      {/* Temporary prompts keep the reply mounted so its reveal progress survives. */}
      {output&&<div hidden={!markdown}><MessageContent key={output.id} text={reply} report={()=>presentationWarning('bubble_action_failed')} animate={visible&&output.status==='inProgress'&&liveReplies.has(output.id)&&!partial}/>{partial&&<small className="bubble-incomplete" role="status">{t('chat.statusIncomplete')}</small>}</div>}
      {!markdown&&<span className={content===progress?'bubble-standalone-progress':undefined}>{content===progress&&!!progress&&!dreaming&&<span className="activity-spinner" aria-hidden="true"/>}{content}</span>}
@@ -110,6 +113,5 @@ export function Bubble() {
    {prompts.length>1&&<div className="event-pagination"><span>{Math.min(index+1,prompts.length)} / {prompts.length}</span><button className="text-action" onClick={()=>setIndex((index+1)%prompts.length)}>{t('chat.nextApproval')}</button></div>}
    <Prompt key={prompt.id} value={prompt} refresh={()=>void refresh()}/>
   </div>}
-  {!showNotice&&<div className="bubble-chat-action"><button className="text-action" onClick={()=>void desktop('OpenHistory')}>{t('chat.viewInChat')}</button></div>}
  </main></div>;
 }

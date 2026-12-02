@@ -273,7 +273,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		return api.Receipt{}, api.ErrRecoveryPending
 	}
 	v := s.snapshotLocked()
-	if in.SystemOwner != "" && in.SystemOwner != v.RuntimeOwner {
+	if in.SystemOwner != "" && in.SystemOwner != v.RuntimeOwner && in.SystemOwner != v.ChatOwner {
 		s.mu.Unlock()
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
 	}

@@ -15,8 +15,8 @@ import (
 
 // Catalog inspection does not change either selection.
 func (s *runtimeSetup) SetupModels(ctx context.Context, id string) ([]api.ModelOption, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
+	defer cancel()
 	p, e := s.Profile(id)
 	if e != nil {
 		return nil, e
@@ -38,7 +38,7 @@ func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 }
 
 func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings) ([]api.ModelOption, error) {
-	state, e := s.inspect(ctx, p)
+	state, e := s.inspectState(ctx, p)
 	if e != nil {
 		return nil, e
 	}

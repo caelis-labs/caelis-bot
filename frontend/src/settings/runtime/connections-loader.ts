@@ -21,23 +21,26 @@ export function inspectedModels(state:SetupState):ModelOption[]|null {
  return available.every(m=>m.parameters)?available.map(m=>m.parameters!):null;
 }
 
-export async function loadConnections(call:Call, selections:(values:Awaited<ReturnType<typeof readSelections>>)=>void, runtime:(id:RuntimeID,result:RuntimeView|Error)=>void, inspect:boolean|readonly RuntimeID[]=true) {
- // Publish each saved local selection before inspecting external Runtimes.
- // A slow preference or probe cannot hide another already-confirmed field.
- await readSelections(call,selections);
- if(!inspect)return;
- await Promise.all((inspect===true?runtimeIDs:inspect).map(async id=>{
-  try {
-   const profile=await call<RuntimeSettings>('SetupProfile',id);
-   const state=await call<SetupState>('InspectSetup',profile);
-   const models=inspectedModels(state)??await call<ModelOption[]>('SetupModels',id);
-   runtime(id,{profile,state,models});
-  }catch(e){runtime(id,e instanceof Error?e:new Error(String(e)));}
- }));
-
+async function inspectConnection(call:Call, id:RuntimeID):Promise<RuntimeView> {
+ const state=await call<SetupState>('InspectSavedSetup',id);
+ const models=inspectedModels(state)??await call<ModelOption[]>('SetupModels',id);
+ return {profile:state.settings,state,models};
 }
+
+export async function refreshConnection(call:Call, id:RuntimeID, signal:AbortSignal):Promise<RuntimeView> {
+ const started=performance.now();
+ try {return await inspectConnection(call,id);}
+ catch(error){
+  signal.throwIfAborted();
+  // A quick read failure gets one recovery attempt. A slow probe has already
+  // spent its budget and can be checked again explicitly.
+  if((error instanceof Error&&error.name==='TimeoutError')||performance.now()-started>=40000)throw error;
+  return await inspectConnection(call,id);
+ }
+}
+
 type SelectionReads=[PromiseSettledResult<SetupOverview>?,PromiseSettledResult<ExecutionSettings>?,PromiseSettledResult<LocalWorkerSettings>?];
-async function readSelections(call:Call,notify:(values:SelectionReads)=>void) {
+export async function readSelections(call:Call,notify:(values:SelectionReads)=>void) {
  const current:SelectionReads=[];
  const requests=[call<SetupOverview>('SetupOverview'),call<ExecutionSettings>('ExecutionSettings'),call<LocalWorkerSettings>('LocalWorkerSelection')] as const;
  await Promise.all(requests.map(async(request,index)=>{

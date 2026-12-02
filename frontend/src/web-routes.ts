@@ -74,6 +74,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/connections/setup-profile",
   "read": true
  },
+ "backend.InspectSavedSetup": {"path":"/api/v1/connections/inspect-saved-setup","read":true},
  "backend.InspectSetup": {
   "path": "/api/v1/connections/inspect-setup",
   "read": true

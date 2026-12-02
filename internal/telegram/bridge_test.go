@@ -278,8 +278,8 @@ type fakeClient struct {
 	downloadIDs                                   []string
 }
 
-func (f *fakeClient) Me(context.Context) (*tg.User, error) {
-	return &tg.User{ID: 123, Username: "test_bot"}, nil
+func (f *fakeClient) Me(context.Context) (*tg.BotFullInfo, error) {
+	return &tg.BotFullInfo{ID: 123, Username: "test_bot"}, nil
 }
 func (f *fakeClient) Webhook(context.Context) (bool, error) { return f.webhook, nil }
 func (f *fakeClient) TakeOver(context.Context) error        { f.takeovers++; return nil }

@@ -177,10 +177,14 @@ func (r promptRequest) wait(ctx context.Context, c *connection, t *turn) (wire.S
 }
 
 type draftContent struct {
-	id      string
-	kind    string
-	blocks  []v2.ContentBlock
-	replace bool
+	id            string
+	kind          string
+	blocks        []v2.ContentBlock
+	replace       bool
+	tool          *v2.SessionToolCallUpdate
+	chunk         *v2.ToolCallContent
+	terminal      *v2.SessionTerminalUpdate
+	terminalChunk *v2.SessionUpdateTerminalOutputChunk
 }
 
 func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotification) error {
@@ -218,6 +222,19 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 		c.configMu.Unlock()
 	}
 	t := s.active
+	var late draftContent
+	switch {
+	case u.ToolCallUpdate != nil:
+		late.id, late.tool = string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate
+		late.replace = u.ToolCallUpdate.ContentState() != v2.NullableFieldAbsent
+	case u.ToolCallContentChunk != nil:
+		late.id, late.chunk = string(u.ToolCallContentChunk.ToolCallId), &u.ToolCallContentChunk.Content
+	}
+	if original := lateWorkerToolTurn(s, t, late.id); original != nil {
+		c.projectDraftWorkerTool(s, original, late)
+		e.signal()
+		return s.save()
+	}
 	if t != nil && (t.terminal == "" || t.inserted == "") {
 		switch {
 		case u.UserMessage != nil:
@@ -228,10 +245,15 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 			c.observeDraftContent(s, t, draftContent{id: string(u.AgentMessage.MessageId), kind: "assistant", blocks: u.AgentMessage.Content, replace: true})
 		case u.AgentMessageChunk != nil:
 			c.observeDraftContent(s, t, draftContent{id: string(u.AgentMessageChunk.MessageId), kind: "assistant", blocks: []v2.ContentBlock{u.AgentMessageChunk.Content}})
-		case u.ToolCallUpdate != nil && u.ToolCallUpdate.ContentState() != v2.NullableFieldAbsent:
-			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallUpdate.ToolCallId), kind: "tool", blocks: draftToolMedia(u.ToolCallUpdate.Content), replace: true})
+		case u.ToolCallUpdate != nil:
+			call := u.ToolCallUpdate
+			c.observeDraftContent(s, t, draftContent{id: string(call.ToolCallId), kind: "tool", blocks: draftToolMedia(call.Content), replace: call.ContentState() != v2.NullableFieldAbsent, tool: call})
 		case u.ToolCallContentChunk != nil:
-			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallContentChunk.ToolCallId), kind: "tool", blocks: draftToolMedia([]v2.ToolCallContent{u.ToolCallContentChunk.Content})})
+			c.observeDraftContent(s, t, draftContent{id: string(u.ToolCallContentChunk.ToolCallId), kind: "tool", blocks: draftToolMedia([]v2.ToolCallContent{u.ToolCallContentChunk.Content}), chunk: &u.ToolCallContentChunk.Content})
+		case u.TerminalUpdate != nil && s.Task.ID != "":
+			c.observeDraftContent(s, t, draftContent{terminal: u.TerminalUpdate})
+		case u.TerminalOutputChunk != nil && s.Task.ID != "":
+			c.observeDraftContent(s, t, draftContent{terminalChunk: u.TerminalOutputChunk})
 		case u.StateUpdate != nil && u.StateUpdate.StateUpdate.Idle != nil && t.echo != "" && (t.inserted == "" || t.inserted == t.echo):
 			if t.terminal == "" {
 				t.terminal, _ = draftIdle(u.StateUpdate.StateUpdate.Idle.IdleStateUpdate)
@@ -271,6 +293,13 @@ func (c *connection) observeDraftContent(s *session, t *turn, content draftConte
 			}
 			size += len(raw)
 		}
+		for _, payload := range []any{content.tool, content.chunk, content.terminal, content.terminalChunk} {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return
+			}
+			size += len(raw)
+		}
 		if len(t.beforeInsertion) < 128 && t.unconfirmedBytes+size <= 32<<20 {
 			t.beforeInsertion = append(t.beforeInsertion, content)
 			t.unconfirmedBytes += size
@@ -281,7 +310,23 @@ func (c *connection) observeDraftContent(s *session, t *turn, content draftConte
 }
 
 func (c *connection) projectDraftContent(s *session, t *turn, content draftContent) {
+	if content.terminal != nil || content.terminalChunk != nil {
+		projectDraftTerminal(s, t, content.terminal, content.terminalChunk)
+		return
+	}
 	itemID := t.id + "/" + content.kind + "/" + content.id
+	if content.kind == "tool" && s.Task.ID != "" {
+		if content.replace {
+			for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
+				if s.Items[i].ID == itemID {
+					s.Items[i].Artifacts = nil
+					break
+				}
+			}
+		}
+		c.projectDraftWorkerTool(s, t, content)
+		content.replace = false
+	}
 	for _, block := range content.blocks {
 		v, err := convertProtocol[wire.ContentBlock](block)
 		if err == nil {
@@ -291,6 +336,77 @@ func (c *connection) projectDraftContent(s *session, t *turn, content draftConte
 	}
 	if content.replace {
 		c.engine.replaceContent(s, itemID)
+	}
+}
+
+func (c *connection) projectDraftWorkerTool(s *session, t *turn, content draftContent) {
+	switch {
+	case content.tool != nil:
+		call := content.tool
+		title := call.Title
+		if call.TitleState() == v2.NullableFieldNull {
+			empty := ""
+			title = &empty
+		}
+		kind, status := draftToolString(call.Kind, call.KindState(), "other"), draftToolString(call.Status, call.StatusState(), "pending")
+		c.engine.workerTool(s, t, content.id, title, kind, status, draftWorkerContent(call.Content), content.replace, false)
+	case content.chunk != nil:
+		c.engine.workerTool(s, t, content.id, nil, nil, nil, draftWorkerContent([]v2.ToolCallContent{*content.chunk}), false, true)
+	}
+}
+
+func draftToolString[T ~string](value *T, state v2.NullableFieldState, reset string) *string {
+	if value != nil {
+		result := string(*value)
+		return &result
+	}
+	if state == v2.NullableFieldNull {
+		return &reset
+	}
+	return nil
+}
+
+func draftWorkerContent(content []v2.ToolCallContent) api.WorkerTool {
+	var blocks []wire.ToolCallContent
+	var diffs []api.WorkerDiff
+	for _, block := range content {
+		if block.Content != nil && block.Content.Content.Text != nil {
+			if converted, err := convertProtocol[wire.ToolCallContent](block); err == nil {
+				blocks = append(blocks, converted)
+			}
+		}
+		if diff := block.Diff; diff != nil {
+			for i, change := range diff.Changes {
+				if len(diffs) >= 4 {
+					break
+				}
+				row := api.WorkerDiff{Path: api.BoundWorkerText(draftDiffPath(change), 1024)}
+				if i == 0 && diff.Patch != nil {
+					row.Patch = api.BoundWorkerText(diff.Patch.Text, 12<<10)
+				}
+				diffs = append(diffs, row)
+			}
+		}
+	}
+	data := workerToolContent(blocks)
+	data.Diffs = diffs
+	return data
+}
+
+func draftDiffPath(change v2.DiffChange) string {
+	switch {
+	case change.Add != nil:
+		return string(change.Add.Path)
+	case change.Delete != nil:
+		return string(change.Delete.Path)
+	case change.Modify != nil:
+		return string(change.Modify.Path)
+	case change.Move != nil:
+		return string(change.Move.Path)
+	case change.Copy != nil:
+		return string(change.Copy.Path)
+	default:
+		return ""
 	}
 }
 

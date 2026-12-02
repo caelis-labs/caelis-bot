@@ -9,9 +9,31 @@ import (
 	"slices"
 )
 
-func (m *Manager) stopWork(ctx context.Context, id string) (api.Task, error) {
+func (r *record) unsettledFollowup() string {
+	switch r.RequestOutcomes[r.UserFollowup] {
+	case "", "unknown":
+		return r.UserFollowup
+	default:
+		return ""
+	}
+}
+
+// WorkerPendingFollowup lets a reopened window check the existing receipt.
+func (m *Manager) WorkerPendingFollowup(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.state.Records[id]; r != nil && m.owns(r) {
+		return r.unsettledFollowup()
+	}
+	return ""
+}
+
+func (m *Manager) stopWork(ctx context.Context, id, expected string) (api.Task, error) {
 	p, ok := m.work.(api.WorkStopper)
 	if !ok {
+		if expected != "" {
+			return api.Task{ID: id, Outcome: "rejected"}, errors.New("worker_guarded_stop_unsupported")
+		}
 		return m.work.StopWork(ctx, id)
 	}
 	key := ""
@@ -23,6 +45,9 @@ func (m *Manager) stopWork(ctx context.Context, id string) (api.Task, error) {
 			}
 			break
 		}
+	}
+	if expected != "" && expected != api.WorkerStopTokenFor(id, key, "") {
+		return api.Task{ID: id, Outcome: "rejected"}, errors.New("original_worker_execution_changed")
 	}
 	// Stable for this execution, including a lost response. A subsequent turn has
 	// a different native key; a late old request cannot stop the later turn.

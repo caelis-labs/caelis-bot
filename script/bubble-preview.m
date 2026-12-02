@@ -15,6 +15,7 @@
 @property NSTextField *status;
 @property double height;
 @property BOOL top;
+@property BOOL autoCapture;
 @property NSString *url;
 @property NSString *capturePath;
 @end
@@ -50,7 +51,15 @@
  [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:self.url]]];
  [self.controls makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
 }
-- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation { bot_sync_material_pages();[self place];[self.panel orderFrontRegardless]; }
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+ bot_sync_material_pages();[self place];[self.panel orderFrontRegardless];
+ if (!self.autoCapture) return;
+ [web callAsyncJavaScript:@"const until=performance.now()+5000; while(!document.querySelector('.bubble-copy .markdown-body strong') && performance.now()<until)await new Promise(requestAnimationFrame); const copy=document.querySelector('.bubble-copy'); return !!copy?.querySelector('.markdown-body strong') && !document.querySelector('.bubble-chat-action') && copy.tabIndex===0;"
+      arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result,NSError *error) {
+  if (error || ![result boolValue]) { NSLog(@"Bubble layout fixture did not settle"); [NSApp terminate:nil]; return; }
+  [self capture:nil];
+ }];
+}
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
  NSDictionary *body=message.body;NSString *method=body[@"method"];
  if([method isEqual:@"SetBubbleHeight"]) { self.height=[body[@"args"][0] doubleValue];[self place]; }
@@ -86,6 +95,7 @@
   [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:self.capturePath atomically:YES];
   [self.web evaluateJavaScript:@"JSON.stringify({material:document.documentElement.dataset.nativeMaterial,fill:getComputedStyle(document.querySelector('.message-bubble')).backgroundColor,expanded:document.querySelector('.message-bubble').classList.contains('reading'),height:document.querySelector('.bubble-shell').getBoundingClientRect().height,viewport:innerHeight,scrollHeight:document.querySelector('.bubble-copy').scrollHeight,clientHeight:document.querySelector('.bubble-copy').clientHeight,html:!!document.querySelector('.bubble-copy strong'),code:!!document.querySelector('.bubble-copy code'),table:!!document.querySelector('.bubble-copy table'),complete:document.querySelector('.bubble-copy').textContent.includes('END'),textWidth:document.querySelector('.bubble-copy').getBoundingClientRect().width,actionsWidth:document.querySelector('.bubble-actions').getBoundingClientRect().width,distinctFrames:new Set(window.fixtureFrames).size})" completionHandler:^(id result,NSError *error){
    if(result)[result writeToFile:[self.capturePath stringByAppendingString:@".json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+   if(self.autoCapture)[NSApp terminate:nil];
   }];
   self.status.stringValue=@"已保存原生气泡截图和布局数据";
  }];
@@ -93,7 +103,7 @@
 - (BOOL)windowShouldClose:(NSWindow *)sender { [NSApp terminate:nil];return YES; }
 @end
 int main(int argc,char **argv) { @autoreleasepool {
- if(argc!=3)return 2;
+ if(argc!=3&&argc!=4)return 2;
  NSApplication *app=NSApplication.sharedApplication;[app setActivationPolicy:NSApplicationActivationPolicyRegular];
- Preview *preview=[Preview new];preview.url=[NSString stringWithUTF8String:argv[1]];preview.capturePath=[NSString stringWithUTF8String:argv[2]];app.delegate=preview;[app run];
+ Preview *preview=[Preview new];preview.url=[NSString stringWithUTF8String:argv[1]];preview.capturePath=[NSString stringWithUTF8String:argv[2]];preview.autoCapture=argc==4;app.delegate=preview;[app run];
 }return 0;}

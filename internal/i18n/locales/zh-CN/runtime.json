@@ -236,6 +236,8 @@
   "connectionService": "连接服务",
   "modelParameters": "推理与速度",
   "advancedConnection": "高级选项",
+  "fastModeOn": "快模式 · 开",
+  "fastModeOff": "快模式 · 关",
   "fastMode": "快速模式 Fast",
   "resetParameters": "恢复默认",
   "teamOptional": "可选，不影响正常工作",

@@ -14,6 +14,7 @@ import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { Approval, ChatUpdate, Decision, Draft, Item, QuotedMessage, Receipt, Snapshot, Submission, QuestionCard, TaskPresentation } from './backend/contract';
 import { readComposer, writeComposer, composerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
 import { handleComposerKey } from './composer-keyboard';
+import {ComposerSubmitButton} from './ComposerSubmitButton';
 import { MessageContent } from './MessageContent';
 import { ChatA2uiMount } from './ChatA2uiBlock';
 import { ChatA2uiReply, ChatA2uiSubmission, useChatA2uiSubmission } from './chat-a2ui-submit';
@@ -35,7 +36,6 @@ import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue
 import { useI18n } from './i18n';
 import { decisionNotDispatched, approvalChoice, approvalResult, approvalText, approvalTitle } from './approval-presentation';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
-import { ArrowUpIcon } from '@phosphor-icons/react/dist/csr/ArrowUp';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
@@ -122,7 +122,7 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
  }
 }
 
-export function Prompt({ value, refresh }: { value: Approval; refresh: () => void }) {
+export function Prompt({ value, refresh, onOpenPage, neutralChoices }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; neutralChoices?:boolean }) {
   const {t,locale} = useI18n();
   const title = approvalTitle(value,locale);
   const resultLabel=approvalResult(value,locale);
@@ -142,7 +142,10 @@ export function Prompt({ value, refresh }: { value: Approval; refresh: () => voi
     }
     finally { setBusy(false); refresh(); }
   };
-  const button = (c: typeof value.choices[number]) => <SetupButton key={c.id} busy={busy} className={c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept' ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+  const button = (c: typeof value.choices[number]) => {
+    const primary = !neutralChoices && (c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept');
+    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+  };
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
     <p className="event-eyebrow">{t('chat.approvalEyebrow')}</p>
     <h3>{title}</h3>
@@ -153,7 +156,10 @@ export function Prompt({ value, refresh }: { value: Approval; refresh: () => voi
     {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
     {value.details && <details open={!value.action}><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
     {value.sections?.map((section,index)=><details key={index} open={!value.action}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
-    {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {if(String(cause).includes('remote_native_url_not_reachable'))window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));else setError(t('chat.urlPageUnavailable'))})}>{t('chat.approvalOpenUrl')}</button>}
+    {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
+     if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
+     if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
+    })}>{t('chat.approvalOpenUrl')}</button>}
     {(value.questions ?? []).map(q => {
       const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
       const current = answers[q.id]??[];
@@ -179,7 +185,7 @@ function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string
  const id=task.id;if(!id)return null;
  const state=workerTaskStatusKey(task.status),status=t(state),title=task.title||text;
  return <button type="button" className="task-message-action" data-state={state} title={`${title} · ${status}`} aria-label={`${title} · ${status}`}
-  onClick={()=>void desktop('OpenTaskTerminal',id).catch(()=>report(t('chat.taskUnavailable')))}>
+  onClick={()=>void desktop(isWebSurface()?'OpenTaskTerminal':'OpenWorkerTask',id).catch(()=>report(t('chat.taskUnavailable')))}>
   <span className="task-message-icon" aria-hidden="true">{state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:state==='native.taskUnknown'?'?':<span/>}</span>
   <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
  </button>;
@@ -274,9 +280,9 @@ function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:num
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null};
+type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
 let flushVisibleComposer=async()=>{};
-const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget}:ComposerProps) {
+const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
  const {t,locale} = useI18n();
  const draftLoadFailed=useEffectEvent(()=>t('chat.draftLoadFailed'));
  const input=useRef<HTMLDivElement>(null),send=useRef<HTMLButtonElement>(null),add=useRef<HTMLButtonElement>(null);
@@ -347,7 +353,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   const stopDraft=retryRead(async()=>{
    await writes.current.flush();
    return backend<Draft>('Draft');
-  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(d.cleanupPending?t('chat.acceptedCleanupPending'):d.rejectedCleanupPending?t('chat.rejectedCleanupPending'):d.pendingSend?t('chat.originalAttachmentPending'):d.notice);setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current)input.current?.focus();},()=>setError(draftLoadFailed()));
+  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(d.cleanupPending?t('chat.acceptedCleanupPending'):d.rejectedCleanupPending?t('chat.rejectedCleanupPending'):d.pendingSend?t('chat.originalAttachmentPending'):d.notice);setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},()=>setError(draftLoadFailed()));
   const changed=(event:Event)=>{
    const detail=(event as CustomEvent<string|{error:string;added:number}>).detail;
    readFiles();setDragging(false);
@@ -357,7 +363,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   window.addEventListener('files-changed',changed);
   return()=>{void flushDraft();lifetime.current++;stopDraft();stopFileRead.current();fileOrder.current.reset();window.removeEventListener('files-changed',changed);};
  },[]);
- useEffect(()=>{if(active&&loaded&&!busy)input.current?.focus({preventScroll:true});},[active,loaded,busy,focusRevision]);
+ useEffect(()=>{if(active&&loaded&&!busy&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},[active,loaded,busy,focusRevision,canAutoFocus]);
  const sizeEditor=()=>{
   const editor=input.current,card=editor?.closest('.compose-area');if(!editor||!card)return;
   // Measure at the compact center-column width even while expanded. Otherwise
@@ -582,7 +588,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 
   </ul>}
   </div>}
-   <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t('chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
+   <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
     onBlur={e=>{selection.current=composerSelection(e.currentTarget)??selection.current;}}
     onCompositionStart={e=>{composing.current=true;e.currentTarget.dataset.composing='true';}}
@@ -593,7 +599,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
     onBeforeInput={e=>{if((e.nativeEvent as InputEvent).inputType?.startsWith('format'))e.preventDefault();}}
     onDrop={e=>{if(!e.dataTransfer.types.includes('Files')){e.preventDefault();pasteComposer(e.currentTarget,e.dataTransfer,pluginLabels);}}}
     onPaste={e=>void paste(e)} onKeyDown={e=>{if(composing.current)return;if(!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&(e.key==='Backspace'||e.key==='Delete')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&deleteComposerReference(e.currentTarget,e.key==='Backspace')){e.preventDefault();return;}handleComposerKey(e.nativeEvent,send.current,primaryAction);}}
-    data-placeholder={snapshot?.canSteer&&snapshot.maintenance!=='dreaming'?t('chat.steerPlaceholder'):t('chat.composerPlaceholder')} title={t('chat.composerKeyHint')}/>
+    data-placeholder={snapshot?.canSteer&&snapshot.maintenance!=='dreaming'?t('chat.steerPlaceholder'):t(namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder')} title={t('chat.composerKeyHint')}/>
 
   {!!error&&feedbackTarget&&createPortal(<ChatFeedback key={error} message={error} feedback={{issue:pending.current?.progress.outcome==='unknown'?'submission_unconfirmed':'background_read_failed'}} onRetry={()=>void retryLocalCleanup()}/>,feedbackTarget)}
   {!error&&needsConnection&&<div className="composer-connection-hint" role="status"><span>{connectionHint}</span></div>}
@@ -602,17 +608,18 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   </div>
   <div className="capsule composer-actions">
    <button ref={add} className="icon-button add" disabled={busy||!loaded} onClick={()=>setExpanded(!expanded)} aria-label={t('chat.addAttachmentOrReference')} aria-expanded={expanded} aria-haspopup="menu" aria-controls={expanded?'attachment-menu':undefined}><PlusIcon size={17} weight="bold" aria-hidden="true"/></button>
-   <button ref={send} className="icon-button send" disabled={!enabled} onClick={()=>void (primaryAction==='stop'?interrupt():submit())} aria-busy={preparingSend} aria-label={preparingSend?t('common.loading'):actionLabel} title={needsConnection?connectionHint:actionLabel}>{primaryAction==='stop'?<span className="composer-stop" aria-hidden="true"/>:preparingSend?<span className="composer-progress" aria-hidden="true"/>:<ArrowUpIcon size={17} weight="bold" aria-hidden="true"/>}</button>
+   <ComposerSubmitButton buttonRef={send} enabled={enabled} action={primaryAction} busy={preparingSend} label={preparingSend?t('common.loading'):actionLabel} title={needsConnection?connectionHint:actionLabel} onPress={()=>void (primaryAction==='stop'?interrupt():submit())}/>
   </div>
   {expanded&&<AttachmentMenu trigger={add} selected={refs}
    onClose={()=>setExpanded(false)} onPick={()=>void pick()}
    onSelect={plugin=>{setPluginLabels(previous=>({...previous,[plugin.id]:plugin.name}));if(input.current){insertComposerReference(input.current,plugin.id,plugin.name,selection.current);}setExpanded(false);input.current?.focus();}}/>}
  </div>;
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
- a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&sameComposerSnapshot(a.snapshot,b.snapshot));
+ a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,settingsEntry}:{composerGeneration?:number;settingsEntry?:ReactNode}={}) {
+export function History({composerGeneration=0,settingsEntry,composerVisible=true,namedRecipient=false,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;settingsEntry?:ReactNode;composerVisible?:boolean;namedRecipient?:boolean;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
  const {t,locale} = useI18n();
+ const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
  const [approvalPage,setApprovalPage]=useState('');
  useEffect(()=>{const open=(event:Event)=>{const id=(event as CustomEvent<unknown>).detail;if(typeof id==='string')setApprovalPage(id)};window.addEventListener('approval-page-open',open);return()=>window.removeEventListener('approval-page-open',open)},[]);
@@ -646,7 +653,7 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
   let activeNow=false;
   // Every explicit open must acknowledge its native presentation token, even
   // when the conversation and active state are unchanged behind another app.
-  const opened=(event?:Event)=>{activeNow=true;setActive(true);setPresentation(value=>value+1);if(!(event instanceof CustomEvent && event.detail?.preservePosition))setActivation(value=>value+1);},visible=()=>{if(!activeNow)setActivation(value=>value+1);activeNow=true;setActive(true);},closed=()=>{activeNow=false;setActive(false);};
+  const opened=(event?:Event)=>{activeNow=true;setActive(true);presentationChanged(true);setPresentation(value=>value+1);if(!(event instanceof CustomEvent && event.detail?.preservePosition))setActivation(value=>value+1);},visible=()=>{if(!activeNow)setActivation(value=>value+1);activeNow=true;setActive(true);presentationChanged(true);},closed=()=>{activeNow=false;setActive(false);presentationChanged(false);};
   let mounted=true;
   const stopVisibility=retryRead(()=>desktop<boolean>('HistoryVisible'),v=>{if(mounted&&v)visible();});
   const key=(e:KeyboardEvent)=>{const hasOverlay=!!document.querySelector('dialog[open], .attachment-menu, .message-menu, .artifact-context-menu');if(shouldCloseHistoryOnKey(e.key,e.metaKey,activeNow,e.defaultPrevented,e.isComposing,hasOverlay,isWebSurface())){e.preventDefault();void flushVisibleComposer().then(()=>desktop('CloseHistory')).catch(()=>{});}};
@@ -710,7 +717,10 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
    const anchor=el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(prepend.current.id)}"]`);
    if(anchor)el.scrollTop+=anchor.getBoundingClientRect().top-prepend.current.top;
    prepend.current=null;
-  }else if(position.current!.following){position.current!.layout();setUnread(false);}else setUnread(true);
+  }else{
+   position.current!.layout();
+   setUnread(!position.current!.following);
+  }
  },[contentKey,interactionKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
  const earlier=async()=>{if(earlierBusy)return;setEarlierBusy(true);setError('');const el=scroll.current!;position.current!.following=false;const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(item=>item.getBoundingClientRect().bottom>el.getBoundingClientRect().top);if(anchor)prepend.current={id:anchor.dataset.messageId!,top:anchor.getBoundingClientRect().top};try{await backend('LoadEarlier');await refresh();}catch{prepend.current=null;setError(t('chat.loadEarlierFailed'));}finally{setEarlierBusy(false);}};
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
@@ -751,9 +761,9 @@ export function History({composerGeneration=0,settingsEntry}:{composerGeneration
    <div ref={setFeedbackTarget}/>
    </div>
   </div>
-  {unread&&<button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button>}
+  {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer>
-   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget}/>}
+   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {approvalPage&&<ApprovalPage id={approvalPage} onClose={()=>setApprovalPage('')}/>}
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}

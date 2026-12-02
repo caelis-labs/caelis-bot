@@ -357,6 +357,8 @@ func TestPeerCarriesFailureAndOriginalStopFacts(t *testing.T) {
 	state := owner.tasks[start.ID]
 	state.Task.Status = "failed"
 	state.Task.Failure = api.UnknownTaskFailure("caelis", "original-native-turn")
+	state.Task.ModelProvider = "original-peer-provider"
+	state.Task.Execution = &api.WorkExecutionSettings{Model: "original-peer-model"}
 	state.StopAcknowledged = true
 	owner.tasks[start.ID] = state
 	owner.mu.Unlock()
@@ -365,6 +367,9 @@ func TestPeerCarriesFailureAndOriginalStopFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := DecodeObservation(out.Observation)
+	if got.State.Task.ModelProvider != "original-peer-provider" || got.State.Task.Execution == nil || got.State.Task.Execution.Model != "original-peer-model" {
+		t.Fatal("peer lost original execution metadata", got.State.Task)
+	}
 	if got.State.Task.Failure == nil || got.State.Task.Failure.Execution != "original-native-turn" || got.State.Task.Failure.Retryable != nil || !got.State.StopAcknowledged {
 		t.Fatal("peer lost native failure/stop facts", got)
 	}

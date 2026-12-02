@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
@@ -33,13 +32,11 @@ func (d *taskFakeDriver) taskOpening(id, message string) {
 
 type taskControllerStub struct {
 	click   func(context.Context, string) error
-	dismiss func(context.Context, string) error
 	cancels int
 }
 
-func (w *taskControllerStub) Click(ctx context.Context, id string) error   { return w.click(ctx, id) }
-func (w *taskControllerStub) Dismiss(ctx context.Context, id string) error { return w.dismiss(ctx, id) }
-func (w *taskControllerStub) CancelAll()                                   { w.cancels++ }
+func (w *taskControllerStub) Click(ctx context.Context, id string) error { return w.click(ctx, id) }
+func (w *taskControllerStub) CancelAll()                                 { w.cancels++ }
 
 func taskService(t *testing.T) (*Service, *taskFakeDriver) {
 	t.Helper()
@@ -72,7 +69,7 @@ func TestTaskBubblesArePassiveAndDispatchOnlyOwnedTarget(t *testing.T) {
 	if err := s.OpenTaskTerminal("owned"); err != nil || clicks != 1 {
 		t.Fatal(err, clicks)
 	}
-	s.cancelTerminalOpening()
+	s.taskWindows.CancelAll()
 	if w.cancels != 1 {
 		t.Fatal("cancellation not sent to controller")
 	}
@@ -115,63 +112,6 @@ func TestTaskUnknownNotificationClearsStalePriorGenerationOnRestart(t *testing.T
 	s.observeTasks([]api.TaskPreview{{ID: "original", Status: "unknown", NoticeGeneration: "generation-B"}})
 	if len(d.dismissed) != 1 || d.dismissed[0] != "task-unknown-original" {
 		t.Fatal("prior process notice remained during B grace", d.dismissed)
-	}
-}
-func TestWindowClicksDoNotWaitForOptionalPreview(t *testing.T) {
-	s, _ := taskService(t)
-	s.observeTasks([]api.TaskPreview{{ID: "owned"}})
-	entered, release := make(chan struct{}), make(chan struct{})
-	defer close(release)
-	s.observeTaskTerminal = func(context.Context, string) { close(entered); <-release }
-	s.taskWindowChanged("owned", taskterminal.WindowEvent{Revision: 1, Phase: taskterminal.WindowIdle, State: taskterminal.WindowForeground})
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("preview did not start")
-	}
-	clicks := 0
-	s.taskWindows = &taskControllerStub{click: func(context.Context, string) error { clicks++; return nil }}
-	done := make(chan error, 1)
-	go func() { done <- s.openTask(t.Context(), "owned") }()
-	select {
-	case err := <-done:
-		if err != nil || clicks != 1 {
-			t.Fatal(err, clicks)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("preview blocked input")
-	}
-}
-func TestTaskDismissOnlyUnpinsAfterConfirmedClose(t *testing.T) {
-	s, d := taskService(t)
-	s.observeTasks([]api.TaskPreview{{ID: "owned"}})
-	removed, closed := 0, 0
-	s.removeTaskPin = func(string) error { removed++; return nil }
-	closeErr := errors.New("native close rejected")
-	s.taskWindows = &taskControllerStub{dismiss: func(context.Context, string) error { closed++; return closeErr }}
-	if err := s.dismissTask(t.Context(), "owned"); err == nil || removed != 0 || d.failure == "" {
-		t.Fatal(err, removed)
-	}
-	closeErr = nil
-	if err := s.dismissTask(t.Context(), "owned"); err != nil || removed != 1 {
-		t.Fatal(err, removed)
-	}
-	if err := s.dismissTask(t.Context(), "foreign"); err == nil || closed != 2 {
-		t.Fatal("foreign task closed", err)
-	}
-}
-func TestTaskDismissConsentIsNotFailureOrRemoval(t *testing.T) {
-	for _, outcome := range []error{taskterminal.ErrWindowCloseCancelled, taskterminal.ErrWindowClosePending, context.Canceled} {
-		t.Run(outcome.Error(), func(t *testing.T) {
-			s, d := taskService(t)
-			s.observeTasks([]api.TaskPreview{{ID: "owned"}})
-			removed := false
-			s.removeTaskPin = func(string) error { removed = true; return nil }
-			s.taskWindows = &taskControllerStub{dismiss: func(context.Context, string) error { return outcome }}
-			if err := s.dismissTask(t.Context(), "owned"); err != nil || removed || d.failure != "" {
-				t.Fatal(err, removed, d.failure)
-			}
-		})
 	}
 }
 func TestWindowFailureProjectionKeepsPrivateDetailsOutOfPrompt(t *testing.T) {

@@ -19,6 +19,8 @@ func (item *nativeItem) UnmarshalJSON(data []byte) error {
 		fields = append(fields, "clientId", "content")
 	case "agentMessage":
 		fields = append(fields, "text", "phase", "delivery", "questions")
+	case "reasoning":
+		fields = append(fields, "summary")
 	case "plan":
 		fields = append(fields, "text")
 	case "commandExecution":

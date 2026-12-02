@@ -62,6 +62,16 @@ closes temporary questions for that inspected execution only; it neither stops
 work nor answers questions, grants permission or settles unknown effects. Re-read
 if the token is stale. A later continuation may create new questions normally.
 
+When the user wants to supervise a Worker directly, point them to its existing
+task window. The final reply stays visible when the work process is collapsed.
+The user can expand the process, an adjacent action group, and any available
+command output or file diff. The window presents public summaries when the
+Runtime supplies them and shows the Worker’s pending decisions.
+The user can answer, approve, stop the current run, or send a follow-up when the
+window offers that action. After a user action, read the original task or request
+receipt before attempting a continuation yourself. Closing the window leaves
+the Worker running.
+
 Chat Stop does not stop independent Workers. Use `bot_tasks` `stop` for obsolete
 running work and inspect its result before replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish
@@ -139,17 +149,16 @@ other Bot. See [Interactions](interactions.md).
 ## Manage observation surfaces
 
 Use `pin` with the original task and `pinned:true` to restore a card, or `false`
-to hide it. Cards and previews do not change execution or history. Local desktop
-cards open the same Worker's terminal; remote cards open a read-only conversation.
-Never create a task merely to view retained work.
+to hide it. Desktop cards open the original Worker's workbench alongside Bot chat.
+The same workbench can observe local and remote Workers and exposes their available
+controls. Closing the pane leaves the task running. Never create a task merely to
+view retained work.
 
-On macOS, a local card owns a dedicated terminal application instance. Respect its
-close confirmation; cancellation preserves the card and client. An unknown launch
-stays with its original attempt. Terminal preferences are in Settings → General →
-Advanced task settings; change them only when requested. Previews are cached stills,
-not images available through task tools. Routine monitoring needs neither Screen
-Recording nor Accessibility; use Settings → Privacy & permissions for an actual
-permission problem.
+The workbench can attach a terminal when the original local task supports it.
+An unknown launch stays with its original attempt. Terminal preferences are in
+Settings → General → Advanced task settings. Change them only when requested.
+Routine task observation needs neither Screen Recording nor Accessibility. Use
+Settings → Privacy & permissions for an actual permission problem.
 
 Browser tools run on the configured host or selected Worker, not the viewer's
 machine. Closing a browser does not stop work. Web has no terminal window;
