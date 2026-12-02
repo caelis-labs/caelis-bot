@@ -15,7 +15,7 @@ type Output=Omit<ReturnType<typeof useWorkerOutput>,'environmentUnavailable'|'re
 
 // Presentation only: the same message protocol, Markdown, files and reading
 // intent serve the independent native window and the Web split pane.
-export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=true,hideHeading=false,workbench=false}:{id:string;task?:Pick<Task,'title'|'status'|'machineName'>;output:Output;onClose?:()=>void;heading?:ReactNode;closeLabel?:string;active?:boolean;hideHeading?:boolean;workbench?:boolean}){
+export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=true,hideHeading=false,workbench=false,leading,trailing}:{id:string;task?:Pick<Task,'title'|'status'|'machineName'>;output:Output;onClose?:()=>void;heading?:ReactNode;closeLabel?:string;active?:boolean;hideHeading?:boolean;workbench?:boolean;leading?:ReactNode;trailing?:ReactNode}){
  const {t}=useI18n();
  const messages=useMemo(()=>workerMessages(output.conversation,output.observation?.items,workbench),[output.conversation,output.observation,workbench]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
@@ -29,6 +29,7 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[limit,setLimit]=useState(40),[following,setFollowing]=useState(true);
  const [startID,setStartID]=useState<string>();
+ const drafts=useRef(new Map<string,string>());
  const windowStart=workerMessageStart(messages,limit,following?undefined:startID);
  const start=workbench?workerTurnStart(messages,windowStart):windowStart;
  const [scrollable,setScrollable]=useState(false);
@@ -78,7 +79,7 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
 
  const failed=output.historyFailed||output.observationFailed;
  return <section className={`worker-chat${workbench?' worker-workbench':''}`} data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
-  {!hideHeading&&<header className="worker-chat-heading"><div className="worker-chat-title"><div className="worker-chat-title-line">{heading??<h2>{task?.title||t('chat.taskTitle')}</h2>}<span className="worker-chat-status" data-state={workbench&&status==='failed'&&!pendingReceipt?'failed':undefined} role="status">{output.observationFailed&&<>{t('chat.taskLastStatus')} </>}{(pendingQuestion||pendingReceipt)?t('chat.statusAttention'):<WorkerTaskStatus status={pendingApproval?'approval':status}/>}</span></div><span className="worker-chat-machine">{task?(task.machineName||t('chat.taskLocalMachine')):''}</span></div>{onClose&&<button className="worker-chat-close" onClick={onClose} aria-label={t('chat.closeTaskPanel')}>{closeLabel??t('chat.taskReturn')}</button>}</header>}
+  {!hideHeading&&<header className="worker-chat-heading">{leading}<div className="worker-chat-title"><div className="worker-chat-title-line">{heading??<h2>{task?.title||t('chat.taskTitle')}</h2>}<span className="worker-chat-status" data-state={workbench&&status==='failed'&&!pendingReceipt?'failed':undefined} role="status">{output.observationFailed&&<>{t('chat.taskLastStatus')} </>}{(pendingQuestion||pendingReceipt)?t('chat.statusAttention'):<WorkerTaskStatus status={pendingApproval?'approval':status}/>}</span></div><span className="worker-chat-machine">{task?(task.machineName||t('chat.taskLocalMachine')):''}</span></div>{trailing}{onClose&&<button className="worker-chat-close" onClick={onClose} aria-label={t('chat.closeTaskPanel')}>{closeLabel??t('chat.taskReturn')}</button>}</header>}
   {failed&&<div className="worker-chat-notice" role="status"><span>{t(output.environmentUnavailable?'chat.taskEnvironmentDeleted':'chat.taskUpdateUnavailable')}</span>{!output.environmentUnavailable&&<button className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}
   <div className="worker-chat-body" data-reading-history={workbench&&!following||undefined}><div className="worker-chat-scroll" ref={viewport} onScroll={()=>{if(active&&scroll.current&&viewport.current){const follows=scroll.current.scrolled(),anchor=follows?undefined:messages[start]?.id;setFollowing(follows);setStartID(anchor);reading.current.set(id,{top:viewport.current.scrollTop,following:follows,limit,startID:anchor})}}}>
    <div ref={content} className="worker-chat-content">
@@ -101,7 +102,12 @@ export function WorkerChat({id,task,output,onClose,heading,closeLabel,active=tru
   </div>{!following&&!workbench&&<button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button>}</div>
   {workbench&&scrollable&&!following&&<div className="worker-latest-row"><button className="worker-chat-latest" onClick={latest}>{t('chat.taskLatest')}<ArrowDownIcon size={13} weight="bold" aria-hidden="true"/></button></div>}
   {workbench&&status==='failed'&&<p className="worker-run-failed" role="status">{t('chat.workbenchFailed')}</p>}
-  {workbench&&<WorkerControls key={id} id={id} value={output.observation} unavailable={output.observationFailed} refresh={output.refresh??output.retry}/>}
+  {workbench&&<WorkerControls key={id} id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
+   initialDraft={drafts.current.get(id)} saveDraft={(value,expected)=>{
+    if(expected!==undefined&&drafts.current.get(id)!==expected)return;
+    if(value)drafts.current.set(id,value);else drafts.current.delete(id);
+   }}
+   unavailable={output.observationFailed} refresh={output.refresh??output.retry}/>}
   {error&&<div className="worker-chat-notice" role="status"><span>{error}</span><button className="text-action" onClick={()=>setError('')}>{t('chat.taskDismiss')}</button></div>}
  </section>;
 }

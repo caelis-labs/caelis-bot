@@ -361,11 +361,13 @@ and question closure remain distinct and execution-fenced. Host reports use dura
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 
-Local cards observe native work through an external terminal owned by launch completion
-and PID/birth identity. One-use attach receipts prove delivery; unknown launches remain
-fenced. Quit waits for exit and honors cancellation, without shell injection or prompt
-replay. Peer windows/browser task panes are read-only; closing stops only observation.
-Questions/approvals return to Bot conversation.
+Desktop cards recall the shared chat and carry the original task ID in the native
+presentation request. The renderer remembers the split and selected task. Observation,
+follow-up, stop and decisions continue through the original Manager and Runtime route.
+Closing the pane stops only observation. The terminal button checks the original local
+attach target and uses the existing controller. One-use attach receipts prove delivery,
+with launch and teardown bound to the original process identity. Browser task panes
+retain their existing observation flow.
 
 [machines](../internal/machines/service.go) keeps A's product task and B's isolated work
 owner. Foreign work never enters B's resident chat, task list, notifications or Agent.

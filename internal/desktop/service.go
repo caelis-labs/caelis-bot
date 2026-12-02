@@ -52,6 +52,9 @@ type Service struct {
 	featureGuide            permissionGuide
 	workerTaskView          func(context.Context, string) (bool, error)
 	workerTaskSelection     string
+	workerTasks             func() []api.Task
+	openWorkerHistory       func(string)
+	workerTerminalAvailable func(context.Context, string) bool
 	openWorkerTask          func(api.Task) error
 	closeWorkerWindow       func(string)
 	updateWorkerWindowTitle func(string, string)

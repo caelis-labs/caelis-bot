@@ -1,4 +1,13 @@
 {
+  "splitView": "Chat and tasks",
+  "splitChat": "Chat",
+  "splitTasks": "Tasks",
+  "splitResize": "Resize chat and tasks",
+  "splitTaskList": "Back to tasks",
+  "splitRemote": "Remote",
+  "splitEmpty": "No background tasks yet",
+  "splitBotRecipient": "Message Caelis",
+  "splitWorkerRecipient": "Reply to {title}",
   "originalChatUnavailable": "The original conversation is unavailable. Your reply was not sent.",
   "a2uiExpressionDepth": "The expression has too many nested calculations.",
   "a2uiGraphCycle": "Components link back to one another.",

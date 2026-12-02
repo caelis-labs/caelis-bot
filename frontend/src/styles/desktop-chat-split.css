@@ -1,0 +1,207 @@
+.desktop-chat {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--caelis-chat);
+}
+
+.desktop-chat-toolbar {
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--caelis-border-subtle);
+  background: var(--caelis-chat);
+}
+
+.desktop-chat-toolbar .chat-settings-entry {
+  position: static;
+  display: flex;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.desktop-chat-recipient {
+  padding-inline-start: 4px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.desktop-split-toggle[aria-expanded="true"],
+.desktop-chat-switch button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.desktop-chat-switch {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--wash);
+}
+
+.desktop-chat-switch button {
+  min-width: 54px;
+  min-height: 25px;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+
+.desktop-chat-panels {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  isolation: isolate;
+}
+
+.desktop-chat-panels[data-split] {
+  grid-template-columns: clamp(338px, calc(var(--chat-share, 50%) - 4px), calc(100% - 346px)) 8px minmax(338px, 1fr);
+}
+
+.desktop-chat-pane,
+.desktop-worker-pane,
+.desktop-worker-list,
+.desktop-worker-detail {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.desktop-chat-pane[data-inactive],
+.desktop-worker-pane[data-inactive] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.desktop-chat-divider {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+
+.desktop-chat-divider::before {
+  position: absolute;
+  inset: 0 3px;
+  content: "";
+  border-inline-start: 1px solid var(--caelis-border-subtle);
+  pointer-events: none;
+}
+
+.desktop-chat-divider::after {
+  position: absolute;
+  top: calc(50% - 13px);
+  inset-inline-start: 2px;
+  width: 3px;
+  height: 26px;
+  border-radius: 3px;
+  background: var(--line);
+  content: "";
+  pointer-events: none;
+}
+
+.desktop-chat-divider:hover::after,
+.desktop-chat-divider:focus-visible::after {
+  background: var(--accent);
+}
+
+.desktop-worker-pane {
+  --worker-split-gutter: 18px;
+  background: var(--caelis-chat);
+}
+
+.desktop-worker-list,
+.desktop-worker-detail {
+  display: flex;
+  flex-direction: column;
+}
+
+.desktop-worker-list[hidden],
+.desktop-worker-detail[hidden] {
+  display: none;
+}
+
+.desktop-worker-list h2 {
+  margin: 0;
+  border-bottom: 1px solid var(--caelis-border-subtle);
+  padding: 16px var(--worker-split-gutter);
+  font-size: 14px;
+}
+
+.desktop-worker-list-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+}
+
+.desktop-worker-list-scroll > p {
+  margin: 12px 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.desktop-worker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  text-align: start;
+  background: transparent;
+  color: var(--ink);
+}
+
+.desktop-worker-row:hover { background: var(--wash); }
+.desktop-worker-row[aria-current] { background: var(--accent-soft); }
+.desktop-worker-row > span { min-width: 0; }
+.desktop-worker-row strong,
+.desktop-worker-row small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.desktop-worker-row strong { font-size: 13px; }
+.desktop-worker-row small { margin-top: 4px; color: var(--muted); }
+.desktop-worker-row > svg { flex: none; color: var(--muted); }
+
+.desktop-worker-detail .worker-chat {
+  --worker-gutter: var(--worker-split-gutter);
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  background: var(--caelis-chat);
+}
+
+.desktop-worker-detail .worker-chat-heading {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 56px;
+  padding: 7px 12px;
+}
+
+.desktop-worker-detail .worker-chat-title { flex: 1; min-width: 0; }
+.desktop-worker-detail .worker-chat-title h2 { font-size: 14px; }
+.desktop-worker-detail .worker-chat-status { white-space: nowrap; }
+.desktop-worker-detail > .worker-chat-notice { margin: 0; }
+.desktop-chat-panels[data-split] .history-surface { --chat-gutter: 18px; }
+
+@media (width < 760px) {
+  .desktop-worker-pane { --worker-split-gutter: 16px; }
+}

@@ -367,7 +367,7 @@ static NSPanel *taskPanel(NSString *title) {
         NSString *identifier=self.tasks[index][@"id"];
         button.drag=^(NSInteger phase,NSPoint point){[weak dragTask:identifier phase:phase point:point];};
         button.swipe=^(CGFloat delta,NSEventPhase phase){[weak swipeTask:identifier delta:delta phase:phase];};
-        button.accessibilityHelp=[self text:@"openTaskInTerminal"];button.toolTip=button.detail;
+        button.accessibilityHelp=[self text:@"openTaskInChat"];button.toolTip=button.detail;
     }
     return button;
 }
@@ -631,7 +631,7 @@ static NSPanel *taskPanel(NSString *title) {
 - (void)open:(BotTaskButton *)button {
     NSEvent *event=NSApp.currentEvent;
     NSInteger count=(event.type==NSEventTypeLeftMouseUp || event.type==NSEventTypeLeftMouseDown)?event.clickCount:0;
-    NSLog(@"Task terminal card click: count=%ld",(long)count);
+    NSLog(@"Task card click: count=%ld",(long)count);
     if((!self.visible && !self.shortcutPeek) || !button.enabled || button.tag<0 || [self buttonFor:button.identifier]!=button)return;
     NSString *identifier=button.identifier;
     // Keep cards reachable for a second click; this panel never activates the app.

@@ -149,12 +149,13 @@ other Bot. See [Interactions](interactions.md).
 ## Manage observation surfaces
 
 Use `pin` with the original task and `pinned:true` to restore a card, or `false`
-to hide it. Cards and previews do not change execution or history. Local desktop
-cards open the same Worker's terminal; remote cards open a read-only conversation.
-Never create a task merely to view retained work.
+to hide it. Desktop cards open the original Worker's workbench alongside Bot chat.
+The same workbench can observe local and remote Workers and exposes their available
+controls. Closing the pane leaves the task running. Never create a task merely to
+view retained work.
 
-On macOS, a local card owns a dedicated terminal application instance. Respect its
-close confirmation; cancellation preserves the card and client. An unknown launch
+The workbench can attach a terminal when the original local task supports it. Respect
+the terminal's close confirmation; cancellation preserves the card and client. An unknown launch
 stays with its original attempt. Terminal preferences are in Settings → General →
 Advanced task settings; change them only when requested. Previews are cached stills,
 not images available through task tools. Routine monitoring needs neither Screen

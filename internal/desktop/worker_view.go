@@ -1,5 +1,48 @@
 package desktop
 
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+// OpenWorkerTask recalls the shared chat window with the original task selected.
+// The native presentation token also covers a renderer that has yet to mount.
+func (s *Service) OpenWorkerTask(id string) error {
+	if _, found := s.workerTask(id); !found || s.openWorkerHistory == nil || !s.taskSurfaceActive() {
+		return errors.New("worker_view_unavailable")
+	}
+	if s.needsIntroduction != nil && s.needsIntroduction() {
+		s.showSettings("setup")
+		return nil
+	}
+	s.openWorkerHistory(id)
+	return nil
+}
+
+func (s *Service) WorkerTerminalAvailable(ctx context.Context, id string) bool {
+	task, found := s.workerTask(id)
+	if !found || task.Machine != "" || s.workerTerminalAvailable == nil || s.taskWindows == nil || !s.taskSurfaceActive() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return s.workerTerminalAvailable(ctx, id)
+}
+
+func (s *Service) workerTask(id string) (api.Task, bool) {
+	if id != "" && s.workerTasks != nil {
+		for _, task := range s.workerTasks() {
+			if task.ID == id {
+				return task, true
+			}
+		}
+	}
+	return api.Task{}, false
+}
+
 func (s *Service) WorkerTaskSelection() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

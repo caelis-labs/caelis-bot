@@ -115,7 +115,7 @@ func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Serv
 		case 12:
 			s.RecallWindows()
 		case 13:
-			go func() { _ = s.openTask(context.Background(), e.text) }()
+			logError(s.OpenWorkerTask(e.text))
 		case 14:
 			go func() { _ = s.dismissTask(context.Background(), e.text) }()
 		case 15:

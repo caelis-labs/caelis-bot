@@ -368,70 +368,41 @@
   margin-top: 8px;
 }
 
-.worker-controls form {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
+.worker-controls {
+  padding-block: 8px 16px;
+  border-top: 0;
+  background: var(--caelis-chat);
 }
 
-.worker-controls textarea {
-  flex: 1;
-  min-width: 0;
-  resize: none;
+.worker-controls .worker-compose {
+  grid-template-columns: minmax(0, 1fr) 30px;
+  gap: 10px;
+}
+
+.worker-compose .composer-scroll {
+  grid-column: 1;
+}
+
+.worker-compose .composer-actions .send {
+  grid-column: 2;
+}
+
+.worker-compose .composer-editor {
+  display: block;
   field-sizing: content;
-  min-height: 38px;
-  max-height: 112px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-content);
-  color: var(--ink);
-  font: inherit;
-}
-
-.worker-controls textarea:focus-visible {
-  outline: 2px solid var(--caelis-focus);
-  outline-offset: 1px;
-}
-
-.worker-control-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  justify-content: center;
-  align-self: end;
-  padding: 6px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-raised);
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-}
-
-.worker-control-button:not(:disabled):hover {
-  background: var(--caelis-hover);
-}
-
-.worker-control-button[data-action="stop"]:not(:disabled) {
-  color: var(--error);
-  border-color: color-mix(in oklab, var(--error) 35%, var(--line));
-}
-
-.worker-control-button.primary:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.worker-control-button:disabled {
-  color: var(--muted);
+  min-height: 24px;
+  max-height: 132px;
+  resize: none;
+  border: 0;
   background: transparent;
-  border-color: var(--caelis-border-subtle);
-  cursor: default;
+  color: var(--ink);
 }
 
-.worker-control-button:focus-visible,
+.worker-compose .composer-editor::placeholder {
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
 .worker-receipt-check:focus-visible {
   outline: 2px solid var(--caelis-focus);
   outline-offset: 1px;
@@ -493,11 +464,6 @@
 
 .worker-interactions .approval details[open] > summary::before {
   transform: translateY(-2px) rotate(135deg);
-}
-
-.worker-controls textarea:read-only {
-  background: color-mix(in oklab, var(--muted) 10%, var(--caelis-panel));
-  border-color: var(--caelis-border-subtle);
 }
 
 .worker-interactions .question-dismiss {

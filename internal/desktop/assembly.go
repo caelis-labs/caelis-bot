@@ -52,6 +52,11 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 		return nil, err
 	}
 	back := core.Backend
+	s.workerTasks = back.WorkerTasks
+	s.workerTerminalAvailable = func(ctx context.Context, id string) bool {
+		_, err := core.WorkTerminal(ctx, id)
+		return err == nil
+	}
 	s.registerSSHIdentity = back.RegisterSSHIdentity
 	s.workerTaskView = func(ctx context.Context, id string) (bool, error) {
 		for _, task := range back.WorkerTasks() {
