@@ -87,6 +87,7 @@ type Store struct {
 	revision               uint64
 	mu                     sync.Mutex
 	path                   string
+	write                  func(string, any) error
 	state                  document
 	secretAnswers          map[string]map[string][]string // intentionally memory-only; lost on restart
 	decide                 func(context.Context, api.Decision) error
@@ -107,7 +108,11 @@ func shortIDExpired(issuedAt int64) bool {
 }
 
 func Open(root string, decide func(context.Context, api.Decision) error) (*Store, error) {
-	s := &Store{path: filepath.Join(root, "text-channel-control.json"), decide: decide, secretAnswers: map[string]map[string][]string{}}
+	return openWithWriter(root, decide, localstate.Write)
+}
+
+func openWithWriter(root string, decide func(context.Context, api.Decision) error, write func(string, any) error) (*Store, error) {
+	s := &Store{path: filepath.Join(root, "text-channel-control.json"), write: write, decide: decide, secretAnswers: map[string]map[string][]string{}}
 	s.state = document{AsyncRetired: map[string]bool{}, AsyncClosed: map[string]asyncQuestion{}, Version: 1, Origins: map[string]Origin{}, Prompts: map[string]prompt{}, Claims: map[string]claim{}, Answers: map[string]map[string][]string{}, Replies: map[string]string{}, ReplyTimes: map[string]int64{}, Cards: map[string]cardBinding{}, SecretShortIDs: map[string]bool{}, AsyncQuestions: map[string]asyncQuestion{}, AsyncActive: map[string]string{}}
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -255,7 +260,7 @@ func (s *Store) save() error {
 	s.state = cloneMaintenanceState(s.state)
 	s.compactClosedQuestionCopies()
 	s.compactNativeControls()
-	if err := localstate.Write(s.path, s.state); err != nil {
+	if err := s.write(s.path, s.state); err != nil {
 		failure := localstate.DescribeFailure(err)
 		if s.lastSaveError == nil || localstate.DescribeFailure(s.lastSaveError).Reason() != failure.Reason() {
 			slog.Warn("Text channel state save failed", "reason", failure.Reason(), "elapsed_ms", failure.ElapsedMS)

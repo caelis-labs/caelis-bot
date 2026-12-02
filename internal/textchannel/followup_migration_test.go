@@ -3,7 +3,6 @@ package textchannel
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,14 +157,15 @@ func TestResolvedUnknownNativeClaimAndOrphanDraftReclaimed(t *testing.T) {
 
 func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing.T) {
 	root := t.TempDir()
-	s, err := Open(root, nil)
+	// Exercise real durable writes and reopens without making this ledger test
+	// depend on individual disk deadlines. localstate tests cover those separately.
+	s, err := openWithWriter(root, nil, localstate.WriteConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
 	accepted := true
 	var receipt api.Receipt
-	var settlementFailure error
 	bind := func() {
 		s.SetAsyncAnswerer(func(_ context.Context, in Inbound, _ string) (api.Receipt, error) {
 			calls++
@@ -174,11 +174,6 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 				receipt.Outcome = "accepted"
 			}
 			return receipt, nil
-		})
-		s.SetAsyncUpdateObserver(func(item api.Item) {
-			if len(item.QuestionCards) == 1 && item.QuestionCards[0].State == "unknown" {
-				settlementFailure = s.lastSaveError
-			}
 		})
 	}
 	bind()
@@ -193,28 +188,14 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 			t.Fatal(err)
 		}
 		accepted = n%2 == 0
-		receipt, settlementFailure = api.Receipt{}, nil
+		receipt = api.Receipt{}
 		request := fmt.Sprint("original-dispatch-", n)
 		snapshot := api.Snapshot{Connection: "ready", RuntimeOwner: "owner"}
 		feedback := s.HandleDesktopQuestion(t.Context(), request, "Q1", card.QuestionCards[0].Binding, "1", snapshot)
-		q := s.state.AsyncQuestions["Q1"]
-		if settlementFailure != nil {
-			// A bounded save may finish later. Verify uncertainty first, then
-			// reconcile the original native receipt once, without another answer.
-			if !errors.Is(settlementFailure, context.DeadlineExceeded) || !errors.Is(s.lastSaveError, context.DeadlineExceeded) || q.State != "unknown" || q.ReplyID != request || q.Fingerprint != card.QuestionCards[0].Binding || receipt.ID != request || calls != n+1 {
-				t.Fatalf("unexpected persistence failure: iteration=%d save=%+v", n, localstate.DescribeFailure(settlementFailure))
-			}
-			t.Logf("original receipt recovery: iteration=%d save=%+v", n, localstate.DescribeFailure(settlementFailure))
-			snapshot.LastReceipt = receipt
-			if err := s.ReconcileAsync(snapshot, nil); err != nil {
-				t.Fatal("original receipt reconciliation failed", err)
-			}
-			// Rejected questions restore prose from their original native item.
-			if _, err := s.AsyncCard(item, "owner"); err != nil {
-				t.Fatal(err)
-			}
-			q = s.state.AsyncQuestions["Q1"]
+		if receipt.ID != request || calls != n+1 {
+			t.Fatalf("iteration %d dispatched %d answers total, last receipt %q, want %d and %q: %s", n, calls, receipt.ID, n+1, request, feedback)
 		}
+		q := s.state.AsyncQuestions["Q1"]
 		if len(s.state.AsyncReceipts) != 0 || accepted && q.State != "answered" || !accepted && (q.State != "" || q.Title != item.AsyncQuestions[0].Title) {
 			t.Fatalf("settled receipt leaked or rejected answer lost its original: iteration=%d feedback=%s save=%+v", n, feedback, localstate.DescribeFailure(s.lastSaveError))
 		}
@@ -227,15 +208,15 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 			t.Fatal(err)
 		}
 		if n%100 == 0 {
-			s, err = Open(root, nil)
+			s, err = openWithWriter(root, nil, localstate.WriteConfirmed)
 			if err != nil {
 				t.Fatal(err)
 			}
 			bind()
 		}
 	}
-	if calls != 257 || len(s.state.AsyncReceipts) != 0 || len(s.state.AsyncClosed) > 1 || len(s.state.AsyncActive) > 1 {
-		t.Fatal("real dispatch history accumulated", calls, len(s.state.AsyncActive))
+	if len(s.state.AsyncReceipts) != 0 || len(s.state.AsyncClosed) > 1 || len(s.state.AsyncActive) > 1 {
+		t.Fatalf("real dispatch history accumulated: receipts=%d closed=%d active=%d", len(s.state.AsyncReceipts), len(s.state.AsyncClosed), len(s.state.AsyncActive))
 	}
 }
 
