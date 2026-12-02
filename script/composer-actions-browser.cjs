@@ -37,7 +37,7 @@ async(page)=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-composer',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic fixture\n\n'});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:[]}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[]}});
   const method=names[path],args=route.request().postDataJSON()?.args??[];
   if(!method)throw Error('Unmapped fixture route '+path);
   const value=await page.evaluate(async({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});

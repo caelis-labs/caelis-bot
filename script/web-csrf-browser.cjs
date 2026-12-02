@@ -13,7 +13,7 @@ async page=>{
   if(req.method()==='POST'&&req.headers()['x-csrf-token']!==token){denied++;return route.fulfill({status:403,json:{error:'csrf_denied'}});}
   if(path==='/api/v1/composer/claim'){claims++;return route.fulfill({json:{editing:true,epoch:'retained-epoch'}});}
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/list')return route.fulfill({json:{value:[]}});
+  if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[]}});
   const method=names[path];if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const body=req.postDataJSON();
   if(method==='SaveDraft'||method==='Submit')effects.push({method,...body});

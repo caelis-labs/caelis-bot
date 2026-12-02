@@ -1,7 +1,7 @@
 // Real App/HTTP/React journey; only Codex's native wire protocol is synthetic.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,mkdir,writeFile,readFile,readdir,rm,realpath} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,readdir,rm,realpath,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -10,10 +10,12 @@ import {deflateSync} from 'node:zlib';
 import {sshFixture} from './worker-peer-ssh-fixture.mjs';
 import {faultRelay} from './worker-peer-e2e-relay.mjs';
 import {urlContractJourney,host} from './worker-peer-url-contract.mjs';
+import {workbenchJourney} from './worker-peer-workbench.mjs';
 
 const repo=resolve(import.meta.dirname,'..');
+const workbench=process.argv.includes('--workbench');
 const {chromium}=await import(pathToFileURL(resolve(process.env.WORKER_PEER_PLAYWRIGHT_MODULE)).href);
-const root=await realpath(await mkdtemp(join(tmpdir(),'bot2bot-app-e2e-')));
+const root=await realpath(await mkdtemp(join(process.platform==='darwin'?'/tmp':tmpdir(),'bot2bot-app-e2e-')));
 const artifacts=resolve(repo,'output/playwright',`worker-peer-${Date.now()}`);
 await mkdir(artifacts,{recursive:true});
 const sha=process.env.WORKER_PEER_SOURCE_SHA||execFileSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8'}).trim();
@@ -42,6 +44,16 @@ async function launch(name){
 
  const env={...process.env};for(const key of Object.keys(env))if(/TOKEN|SECRET|API_KEY|PASSWORD|CREDENTIAL|AUTHORIZATION/i.test(key))delete env[key];Object.assign(env,{CODEX_BIN:join(repo,'.cache/worker-peer-e2e/bin/native'),CODEX_HOME:join(data,'empty-codex-home'),CAELIS_CODEX_SOCKET:'',WORKER_PEER_NATIVE_FIXTURE:'1',WORKER_PEER_FIXTURE_ROOT:root});
  if(process.argv.includes('--ssh')){env.HOME=join(data,'empty-home');await mkdir(env.HOME,{mode:0o700})}
+ if(workbench){
+  // The Codex catalog reads the standard control socket. Keep its endpoint
+  // and daemon inside this fixture profile, away from the user's Codex.
+  const socket=join(env.CODEX_HOME,'app-server-control','app-server-control.sock');
+  await mkdir(dirname(socket),{recursive:true,mode:0o700});
+  const native=spawn(env.CODEX_BIN,['app-server','--listen','unix://'+socket],{cwd:data,env,stdio:'ignore'});
+  children.push(native);
+  await until('isolated native catalog socket',async()=>(await stat(socket)).isSocket());
+  env.CAELIS_CODEX_SOCKET=socket;
+ }
  const child=spawn(join(repo,'.cache/worker-peer-e2e/bin/bot'),['serve','--data-dir',data,'--listen','127.0.0.1:0'],{cwd:data,env,stdio:['ignore','pipe','pipe']});children.push(child);
  let output='';child.stdout.on('data',v=>output+=v);child.stderr.on('data',v=>output+=v);
  const url=await until(`App ${name} actual listener`,()=>{assert.equal(child.exitCode,null,output);return output.match(/CaelisBot: (http:\/\/[^\s]+)/)?.[1];});
@@ -90,28 +102,47 @@ try{
   evidence.ssh={build:'system OpenSSH (version recorded by test runner)',generatedFixtureKeys:true,actualBrowserPrompt:true};
  }
 
- async function submit(page,address,name){await page.getByRole('button',{name:'添加机器',exact:true}).click();
+ async function submit(page,address,name){await page.locator('.remote-add').click();
   if(address.startsWith('ssh://')){const u=new URL(address);await page.getByRole('button',{name:'SSH',exact:true}).click();await page.getByRole('button',{name:'SSH 连接',exact:true}).click();await page.getByRole('menuitemradio',{name:u.hostname,exact:true}).click();await page.getByLabel('Bot 端口',{exact:true}).fill(u.port);await page.getByRole('button',{name:'连接',exact:true}).click();
    const trust=page.getByRole('button',{name:'信任此主机',exact:true});await trust.waitFor();assert.ok((await page.locator('.remote-ssh-auth').innerText()).includes(sshTest.fingerprint));await shot(page,'A-native-SSH-fingerprint');await trust.click();
   }else{await page.getByLabel('机器地址',{exact:true}).fill(address);await page.getByRole('button',{name:'连接',exact:true}).click()}
-  await page.getByText('请求已送达，请在对方 Bot 中批准。',{exact:true}).waitFor();await page.locator('.runtime-close').click();await page.locator('.runtime-dialog').waitFor({state:'hidden'});
+  await page.getByText('等待对方批准',{exact:true}).waitFor();await page.locator('.runtime-close').click();await page.locator('.runtime-dialog').waitFor({state:'hidden'});
  }
 
- async function approve(page){await page.reload();await page.locator('.remote-inbox-action').click();await page.getByRole('button',{name:'允许连接',exact:true}).click();await until('B request decided',async()=>await page.locator('.remote-request-list li').count()===0);await page.locator('.runtime-close').click();}
+ async function approve(page){await page.reload();await page.locator('.machine-row').filter({hasText:'待你确认'}).click();await page.getByRole('button',{name:'允许使用本机',exact:true}).click();await until('B request decided',async()=>await page.locator('.remote-request-list li').count()===0);await page.locator('.runtime-close').click();}
  async function check(page,name,rename){
   const label=name.startsWith('ssh://')?new URL(name).hostname:name.replace(/^https?:\/\//,'').replace(/:9317$/,'');
   const row=page.locator('.machine-row').filter({hasText:label});
-  await row.getByRole('button').last().click();await page.getByRole('menuitem',{name:'重新检查',exact:true}).click();await row.locator('.machine-status.ready').waitFor();
-  if(rename){await row.getByRole('button').first().click();await page.getByLabel('机器标识',{exact:true}).fill(rename);await page.getByRole('button',{name:'保存',exact:true}).click();await page.locator('.remote-bot-dialog').waitFor({state:'hidden'});}
+  await row.locator('..').locator('.machine-more').click();await page.getByRole('menuitem',{name:'重新检查',exact:true}).click();await row.locator('.machine-status.ready').waitFor();
+  if(rename){await row.click();await page.getByLabel('机器标识',{exact:true}).fill(rename);await page.getByRole('button',{name:'保存',exact:true}).click();await page.locator('.remote-bot-dialog').waitFor({state:'hidden'});}
   await page.locator('.machine-row').filter({hasText:rename||label}).locator('.machine-status.ready').waitFor();
  }
  await submit(a,connectionAddress,'B synthetic');
  const originalConnection=(await host(a,'/api/v1/machines/machines')).body.value.find(v=>v.address===connectionAddress);assert.equal(originalConnection.pairingStatus,'pending');
  assert.equal(Object.keys(JSON.parse(await readFile(join(B.data,'WorkerPeers','peers.json'),'utf8')).grants).length,0,'submitting a request never grants authority');
- await shot(a,'A-pending-independent');await approve(b);
+ await shot(a,'A-pending-independent');
+ if(workbench){
+  // Pair in the real service. Workbench acceptance exercises its own browser
+  // controls independently of the connection settings journey.
+  const request=await until('incoming peer request',async()=>(await host(b,'/api/v1/machines/refresh-sharing')).body.value?.requests?.[0]);
+  const approval=await host(b,'/api/v1/machines/decide-worker-pairing',[{id:request.id,allow:true}]);
+  assert.equal(approval.status,200,JSON.stringify(approval.body));
+ }else await approve(b);
  // B approval is not a continuous A operation; A stays pending until its
  // explicit check. Local chat/Worker remain independent throughout.
  assert.equal((await host(a,'/api/v1/machines/machines')).body.value[0].pairingStatus,'pending');
+ if(workbench){
+  await until('pairing approved at A',async()=>{
+   const machine=(await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,''])).body.value;
+   return machine?.pairingStatus==='approved'&&machine.state==='ready';
+  });
+  await a.reload();
+  const row=a.locator('.machine-row').filter({hasText:new URL(connectionAddress).host});
+  await row.click();
+  await a.getByLabel('机器标识',{exact:true}).fill('B synthetic');
+  await a.getByRole('button',{name:'保存',exact:true}).click();
+  await a.locator('.remote-bot-dialog').waitFor({state:'hidden'});
+ }else{
  await check(a,connectionAddress,'B synthetic');
  await submit(b,A.url,'A reverse');await approve(a);await check(b,A.url,'A reverse');
  const reverse=(await host(b,'/api/v1/machines/machines')).body.value.find(v=>v.name==='A reverse');
@@ -121,14 +152,18 @@ try{
  await until('B revoke confirmed',async()=>await b.locator('.remote-source-list li').count()===0);
  await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,'']);assert.equal((await host(b,'/api/v1/machines/inspect-machine',[reverse.id,''])).body.value.state,'ready','one-way revoke leaves reverse authorization intact');
  await a.reload();await until('revoked visible',async()=>(await a.locator('.machine-row').filter({hasText:'B synthetic'}).innerText()).includes('授权已撤销'));
- await a.locator('.machine-row').filter({hasText:'B synthetic'}).click();await a.getByRole('button',{name:'连接',exact:true}).click();await a.getByText('请求已送达，请在对方 Bot 中批准。',{exact:true}).waitFor();await a.locator('.runtime-close').click();await approve(b);await check(a,'B synthetic');
+ await a.locator('.machine-row').filter({hasText:'B synthetic'}).click();await a.getByRole('button',{name:'连接',exact:true}).click();await a.getByText('等待对方批准',{exact:true}).waitFor();await a.locator('.runtime-close').click();await approve(b);await check(a,'B synthetic');
  evidence.directionalAuthorization={separateRequests:true,separateProofs:true,nonblockingPending:true,lazyARead:true,revokeOnlyOneDirection:true};
  evidence.steps.push('Actual React A submits and returns immediately; no B grant before local B approval. A checks the original request manually. Reverse direction requires independent approval; revoke changes one direction only.');
+ }
  await shot(a,'A-paired');
  await a.getByRole('button',{name:'关闭设置',exact:true}).click();
  await a.locator('[data-settings-panel]').waitFor({state:'hidden'});
  await a.locator('[contenteditable="true"]').first().waitFor({state:'visible'});
- if(process.argv.includes('--url-contract')) {
+ if(workbench){
+  await workbenchJourney({a,A,B,context,send,nativeStates,until,shot,evidence});
+  assert.deepEqual(errors,[],'React page errors');
+ } else if(process.argv.includes('--url-contract')) {
   await urlContractJourney({a,b,A,B,context,send,nativeStates,until,shot,evidence,relay});
   assert.deepEqual(errors,[],'React page errors');
  } else {
@@ -161,7 +196,7 @@ try{
  if(process.env.WORKER_PEER_FIRST_ADMISSION_LOSS==='1'){const originalOp=task.requests[0];await until('first original response lost',()=>relay.effects.some(v=>v.kind==='drop'&&v.task===taskID&&v.requestId===originalOp&&v.responseLost));assert.ok((await nativeStates(B.data)).some(v=>v.clientInputCounts[originalOp]===1));evidence.firstAdmissionLoss={task:taskID,operation:originalOp,responseLost:true,nativeInputs:1};}
  evidence.task=taskID;evidence.steps.push('Native approval reply confirmed; B executed once; A Agent used real bot_tasks read/file and native file read');
  await a.goto(A.url+'/#task/'+taskID);
- const artifact=a.locator('.web-task-pane .artifact-link').filter({hasText:'fixture-result.csv'}).first();await artifact.waitFor();await artifact.click();
+ const artifact=a.locator('.desktop-worker-pane .artifact-link').filter({hasText:'fixture-result.csv'}).first();await artifact.waitFor();await artifact.click();
  await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor();
  assert.match(await a.getByRole('dialog',{name:'文件预览',exact:true}).textContent(),/fixture,42/);
  await shot(a,'A-output-preview');

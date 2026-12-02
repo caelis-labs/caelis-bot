@@ -11,7 +11,7 @@ const Prompt=lazy(()=>import('./Panel').then(module=>({default:module.Prompt})))
 const ApprovalPage=lazy(()=>import('./ApprovalPage').then(module=>({default:module.ApprovalPage})));
 type Feedback='sending'|'checking'|'accepted'|'rejected'|'unknown';
 
-export function WorkerControls({id,title,value,unavailable,refresh,initialDraft='',saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;refresh:()=>void;initialDraft?:string;saveDraft?:(value:string,expected?:string)=>void}){
+export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft='',saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:string;saveDraft?:(value:string,expected?:string)=>void}){
  const {t}=useI18n();
  const [draft,setDraft]=useState(initialDraft);
  const [feedback,setFeedback]=useState<Feedback>();
@@ -24,7 +24,7 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
- const canContinue=!unavailable&&value?.canContinue&&feedback!=='unknown'&&!pending;
+ const canContinue=canEdit&&!unavailable&&value?.canContinue&&feedback!=='unknown'&&!pending;
  const outstanding=value?.pendingFollowup;
  useEffect(()=>{
   if(!outstanding||busy.current||requestID===outstanding)return;
@@ -36,7 +36,7 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
  const needsDecision=approvals.some(approval=>approval.status==='pending')||questions.some(question=>!question.state||question.state==='dispatching'||question.state==='unknown');
  const updateDraft=(text:string)=>{setDraft(text);if(!composing.current)saveDraft?.(text);};
  const send=async(check:boolean)=>{
-  if(composing.current||busy.current||(!check&&(!canContinue||needsDecision||!draft.trim())))return;
+  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||needsDecision||!draft.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current=true;
@@ -60,7 +60,7 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
   finally{busy.current=false;refresh();}
  };
  const interrupt=async()=>{
-  if(busy.current||!token||unavailable||stopState&&stopState!=='rejected')return;
+  if(!canEdit||busy.current||!token||unavailable||stopState&&stopState!=='rejected')return;
   busy.current=true;
   setStop({token,outcome:'sending'});
   try{setStop({token,outcome:await backend<string>('StopWorkerTask',id,token)});}
@@ -73,7 +73,7 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
  const action=canContinue&&draft.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
  const canSend=!!canContinue&&!needsDecision&&!!draft.trim();
- const canStop=!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
   {(!!approvals.length||!!questions.length)&&<fieldset className="worker-interactions" disabled={unavailable} aria-label={t('chat.statusAttention')}>
    {approvals.map(approval=><Suspense key={approval.id} fallback={<p role="status">{t('common.loading')}</p>}><Prompt value={approval} refresh={refresh} onOpenPage={setPage} neutralChoices/></Suspense>)}
@@ -83,9 +83,9 @@ export function WorkerControls({id,title,value,unavailable,refresh,initialDraft=
   {(value?.canContinue||token||feedback||stopState)&&<footer className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
-    {feedback==='unknown'&&<button type="button" className="worker-receipt-check" onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
+    {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
-   {(value?.canContinue||token)&&<div className="compose-area worker-compose">
+   {(value?.canContinue||token)&&<div className="compose-area worker-compose" inert={!canEdit}>
     <div className="composer-scroll">
      <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} placeholder={recipient} spellCheck={false} autoCorrect="off"
       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}

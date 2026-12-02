@@ -153,33 +153,33 @@ textarea::placeholder {
 }
 
 /* Thin subtle scrollbars without transitioning scrollbar-color (WebKit flicker). */
-:is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
+:is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-:is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover {
+:is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover {
   scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
 }
 
 @supports not (scrollbar-color: auto) {
-  :is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
     scrollbar-width: auto;
   }
-  :is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
-  :is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-track {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
-  :is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-thumb {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
     background: var(--scrollbar-thumb);
     background-clip: padding-box;
     border-radius: 8px;
   }
-  :is(.chat-scroll, .composer-scroll, .web-task-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover::-webkit-scrollbar-thumb {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb-hover);
     background-clip: padding-box;
   }

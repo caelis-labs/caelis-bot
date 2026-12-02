@@ -150,8 +150,8 @@ other Bot. See [Interactions](interactions.md).
 
 Use `pin` with the original task and `pinned:true` to restore a card, or `false`
 to hide it. Desktop cards open the original Worker's workbench alongside Bot chat.
-The same workbench can observe local and remote Workers and exposes their available
-controls. Closing the pane leaves the task running. Never create a task merely to
+Web task cards also open the original task in the chat workbench. The workbench
+shows local and remote Workers and exposes their available controls. Closing the pane leaves the task running. Never create a task merely to
 view retained work.
 
 The workbench can attach a terminal when the original local task supports it.
