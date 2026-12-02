@@ -5,25 +5,29 @@ import (
 	"testing"
 )
 
-func TestWindowsDockUsesFeetAnchorAndBoundedFan(t *testing.T) {
+func TestWindowsDockGrowsVerticallyToSafeHeight(t *testing.T) {
 	area := application.Rect{X: -1920, Y: 0, Width: 1920, Height: 1040}
 	pet := application.Rect{X: -1000, Y: 250, Width: 180, Height: 240}
 	compact := windowsTaskPlacement(pet, area, 3, false)
 	if compact.Width != 62 || compact.Height != 28 || compact.Y != 454 {
 		t.Fatal(compact)
 	}
-	fan := windowsTaskPlacement(pet, area, 3, true)
-	if fan.Vertical || fan.Width != 448 || fan.Height != 36 || fan.Y != 454 {
-		t.Fatal(fan)
+	column := windowsTaskPlacement(pet, area, 3, true)
+	if column.Reverse || column.Width != 248 || column.Height != 120 || column.Y != 454 {
+		t.Fatal(column)
+	}
+	dense := windowsTaskPlacement(pet, area, 20, true)
+	if dense.Height != 360 || dense.X != column.X || dense.Y != column.Y {
+		t.Fatal(dense)
 	}
 	pet.X, pet.Y = -190, 780
 	side := windowsTaskPlacement(pet, area, 3, true)
-	if !side.Vertical || !side.Reverse || side.Width != 248 || side.X >= pet.X {
+	if !side.Reverse || side.Width != 248 || side.X >= pet.X {
 		t.Fatal(side)
 	}
 	for _, count := range []int{1, 2, 30} {
 		v := windowsTaskPlacement(pet, area, count, true)
-		if !v.Vertical || v.Y < pet.Y || v.X+v.Width > pet.X {
+		if !v.Reverse || v.X+v.Width > pet.X {
 			t.Fatalf("task cards invaded bubble space: count=%d layout=%+v", count, v)
 		}
 	}
@@ -40,13 +44,13 @@ func TestWindowsDockUsesFeetAnchorAndBoundedFan(t *testing.T) {
 }
 
 func TestWindowsDockRegionTracksPillCapsAtScaledDPI(t *testing.T) {
-	layout := WindowsTaskLayout{Width: 348, Height: 36}
-	regions := windowsTaskPillRegions(layout, 2, true, 522, 54)
+	layout := WindowsTaskLayout{Width: 248, Height: 78}
+	regions := windowsTaskPillRegions(layout, 2, true, 372, 117)
 	if len(regions) != 2 || regions[0] != (windowsTaskPillRegion{0, 0, 372, 54, 54, 54}) ||
-		regions[1] != (windowsTaskPillRegion{150, 0, 522, 54, 54, 54}) {
+		regions[1] != (windowsTaskPillRegion{0, 63, 372, 117, 54, 54}) {
 		t.Fatal(regions)
 	}
-	layout = WindowsTaskLayout{Width: 248, Height: 58, Vertical: true, Reverse: true}
+	layout = WindowsTaskLayout{Width: 248, Height: 58, Reverse: true}
 	regions = windowsTaskPillRegions(layout, 2, true, 248, 58)
 	if regions[0].top != 22 || regions[0].bottom != 58 || regions[1].top != 0 || regions[1].bottom != 36 {
 		t.Fatal(regions)

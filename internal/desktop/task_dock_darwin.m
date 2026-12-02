@@ -18,6 +18,7 @@
 @property NSString *statusText;
 @property NSString *statusSymbol;
 @property BOOL prominent;
+@property BOOL unobscured;
 @property NSPoint downPoint;
 @property BOOL pressed;
 @property CAShapeLayer *spinner;
@@ -33,6 +34,9 @@
 @interface BotTaskStack : NSView
 @property NSTrackingArea *tracking;
 @property BotTaskButton *selected;
+@property BotTaskButton *front;
+@property CGFloat stride;
+@property BOOL growsUp;
 @property NSArray<BotTaskButton *> *cards;
 - (void)focusButton:(BotTaskButton *)button;
 @end
@@ -95,7 +99,7 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
     [CATransaction begin];[CATransaction setDisableActions:YES];
     self.spinner.frame=CGRectMake(10,NSMidY(self.bounds)-7,14,14);
     self.spinner.strokeColor=dockColor([self dark],0x5b5da8,0xa9aaf0,1).CGColor;
-    self.spinner.hidden=!self.loading || !self.prominent;
+    self.spinner.hidden=!self.loading || (!self.prominent && !self.unobscured);
     if(self.spinner.hidden || self.reducedMotion) [self.spinner removeAnimationForKey:@"spin"];
     else if(![self.spinner animationForKey:@"spin"]) {
         CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation"];
@@ -163,7 +167,7 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
     NSBezierPath *shape=[self pill];
     [dockColor(dark,0xffffff,0x212127,0.96) setFill];[shape fill];
     [dockColor(dark,0xe0e0e6,0x363640,1) setStroke];shape.lineWidth=1;[shape stroke];
-    if(self.tag<0 || !self.prominent)return;
+    if(self.tag<0 || (!self.prominent && !self.unobscured))return;
 
     if(!self.loading) {
         NSRect icon=NSMakeRect(10,NSMidY(self.bounds)-7,14,14);
@@ -207,25 +211,37 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
     if(self.selected!=button)[self.selected mouseExited:[NSEvent new]];
     self.selected=button;
     if(button.prominent)return;
-    // The selected pill stays on top; every other pill keeps a reachable edge.
-    NSMutableArray *depth=[NSMutableArray new];
-    for(NSUInteger i=0;i<index;i++)[depth addObject:self.cards[i]];
-    for(NSUInteger i=self.cards.count;i>index+1;i--)[depth addObject:self.cards[i-1]];
-    [depth addObject:button];self.subviews=depth;
-    for(BotTaskButton *card in self.cards) {
-        card.prominent=(card==button);
-        [card updateProgress];
+    if(self.stride<taskDockHeight) {
+        NSMutableArray *depth=[NSMutableArray new];
+        for(NSUInteger i=0;i<index;i++)[depth addObject:self.cards[i]];
+        for(NSUInteger i=self.cards.count;i>index+1;i--)[depth addObject:self.cards[i-1]];
+        [depth addObject:button];self.subviews=depth;
     }
+    self.front.prominent=NO;
+    [self.front updateProgress];
+    self.front=button;button.prominent=YES;
+    [button updateProgress];
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];if(self.tracking)[self removeTrackingArea:self.tracking];
     self.tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved|NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];[self addTrackingArea:self.tracking];
 }
 - (void)mouseMoved:(NSEvent *)event {
-    NSPoint point=[self.superview convertPoint:event.locationInWindow fromView:nil];
-    NSView *hit=[self hitTest:point];
-    while(hit && hit!=self && ![hit isKindOfClass:BotTaskButton.class])hit=hit.superview;
-    BotTaskButton *button=[hit isKindOfClass:BotTaskButton.class]?(BotTaskButton *)hit:nil;
+    if(!self.cards.count)return;
+    NSPoint point=[self convertPoint:event.locationInWindow fromView:nil];
+    // Use fixed row centers for hover. Clicks still go through the actual
+    // AppKit hit order, so a pill brought forward never retargets the press.
+    CGFloat firstCenter=NSMidY(self.cards.firstObject.frame);
+    NSUInteger index=taskDockIndexAtY(point.y,firstCenter,self.stride,self.growsUp,self.cards.count);
+    BotTaskButton *button=self.cards[index];
+    // A small deadband avoids alternating at a midpoint. Every row's center
+    // stays outside its neighbors' deadbands, even in a very dense column.
+    CGFloat margin=MIN(2,self.stride*0.15);
+    if(self.selected && fabs(point.y-NSMidY(self.selected.frame))<=self.stride/2+margin &&
+        [[self.selected pill] containsPoint:[self.selected convertPoint:point fromView:self]]) {
+        button=self.selected;
+    }
+    if(![[button pill] containsPoint:[button convertPoint:point fromView:self]])button=nil;
     if(button!=self.selected) {
         if(button)[button mouseEntered:event];
         else {[self.selected mouseExited:event];self.selected=nil;}
@@ -240,7 +256,6 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
 @property(nonatomic) NSArray *tasks;
 @property NSArray *pendingTasks;
 @property BOOL expanded;
-@property BOOL stackVertical;
 @property BOOL stackUp;
 @property BOOL visible;
 @property NSRect pet;
@@ -358,16 +373,20 @@ static NSPanel *taskPanel(NSString *title) {
     NSString *focusedID=nil;BOOL wasHovered=NO;
     for(BotTaskButton *button in self.buttons)if(button.prominent){focusedID=button.identifier;wasHovered=button.hovered;break;}
     BotTaskDockPlacement placement=taskDockPlacement(self.pet,self.bounds,self.tasks.count,self.expanded);
-    self.stackVertical=placement.vertical;self.stackUp=placement.growsUp;
+    self.stackUp=placement.growsUp;
     CGFloat width=placement.frame.size.width,height=placement.frame.size.height;
     NSView *surface=[[NSView alloc] initWithFrame:NSMakeRect(0,0,width,height)];
     self.window.hasShadow=NO;
     NSMutableArray *buttons=[NSMutableArray new];
     if(self.expanded) {
         BotTaskStack *row=[[BotTaskStack alloc] initWithFrame:surface.bounds];
+        row.stride=taskDockCardStride(height,self.tasks.count);
+        row.growsUp=self.stackUp;
         for(NSUInteger i=0;i<self.tasks.count;i++) {
-            NSRect frame=taskDockCardFrame(row.bounds.size,self.tasks.count,i,self.stackVertical,self.stackUp);
+            NSRect frame=taskDockCardFrame(row.bounds.size,self.tasks.count,i,self.stackUp);
             BotTaskButton *button=[self button:@"" frame:frame index:i];
+            // A slight overlap can cover the rim while leaving the text clear.
+            button.unobscured=self.tasks.count==1 || row.stride>=28;
             [row addSubview:button];[buttons addObject:button];
         }
         BotTaskButton *focused=buttons.firstObject;
@@ -476,7 +495,7 @@ static NSPanel *taskPanel(NSString *title) {
 - (void)layout {
     if((!self.visible && !self.shortcutPeek) || !self.tasks.count) { [self.window orderOut:nil]; return; }
     BotTaskDockPlacement placement=taskDockPlacement(self.pet,self.bounds,self.tasks.count,self.expanded);
-    if(self.stackVertical!=placement.vertical || self.stackUp!=placement.growsUp || !NSEqualSizes(self.window.frame.size,placement.frame.size))[self render];
+    if(self.stackUp!=placement.growsUp || !NSEqualSizes(self.window.frame.size,placement.frame.size))[self render];
     [self.window setFrame:placement.frame display:YES];
     if(!self.window.visible)[self.window orderFrontRegardless];
     [self updateHitAt:NSEvent.mouseLocation];

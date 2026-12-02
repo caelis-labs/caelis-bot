@@ -1013,6 +1013,12 @@ body[data-surface="windows-tasks"] {
   }
 }
 
+.windows-task-dock {
+  position: relative;
+  height: 100vh;
+  pointer-events: none;
+}
+
 .windows-task-dock ol {
   list-style: none;
   margin: 0;
@@ -1071,7 +1077,7 @@ body[data-surface="windows-tasks"] {
   white-space: nowrap;
 }
 
-.task-pill[data-front="false"] > * {
+.task-pill[data-label="false"] > * {
   visibility: hidden;
 }
 
@@ -1083,7 +1089,7 @@ body[data-surface="windows-tasks"] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .task-pill[data-front="true"] .task-pill-spinner {
+  .task-pill[data-label="true"] .task-pill-spinner {
     animation: windows-task-spin 1s linear infinite;
   }
 }

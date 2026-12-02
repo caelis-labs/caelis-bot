@@ -7,7 +7,7 @@ import {desktop} from './desktop';
 import {useI18n} from './i18n';
 import type {MessageKey} from './i18n/catalogs';
 import {preserveTaskOrder} from './windows-task-order';
-import {taskCardFrames} from './windows-task-layout';
+import {taskCardAtPoint, taskCardFrames, taskCardStride} from './windows-task-layout';
 import type {TaskLayout} from './windows-task-layout';
 
 type Task = {id:string; prompt:string; status:string; targetLabel?:string};
@@ -39,10 +39,11 @@ export function WindowsTaskDock() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState('');
-  const [layout, setLayout] = useState<TaskLayout>({width:248,height:36,vertical:false,reverse:false});
+  const [layout, setLayout] = useState<TaskLayout>({width:248,height:36,reverse:false});
   const hover = useRef<ReturnType<typeof setTimeout>|null>(null);
   const hovering = useRef(false);
   const opening = useRef(false);
+  const pointerTask = useRef('');
 
   function cancelHover() {
     if (hover.current) clearTimeout(hover.current);
@@ -66,7 +67,10 @@ export function WindowsTaskDock() {
         setExpanded(value.expanded);
         setLayout(value.layout);
         setTasks(previous=>preserveTaskOrder(previous, value.tasks??[], value.expanded && hovering.current));
-        if (!value.expanded) setSelected('');
+        if (!value.expanded) {
+          pointerTask.current = '';
+          setSelected('');
+        }
       }).catch(()=>{});
     }
     function escape(event:KeyboardEvent) {
@@ -98,16 +102,28 @@ export function WindowsTaskDock() {
 
   const active = Math.max(0,tasks.findIndex(task=>task.id===selected));
   const frames = taskCardFrames(layout,tasks.length);
+  // A slight overlap can cover the rim while leaving the text clear.
+  const labelsFit = tasks.length<=1 || taskCardStride(layout.height,tasks.length)>=28;
   return <main className="windows-task-dock" aria-label={t('native.taskBackgroundTitle')}
-    onMouseEnter={()=>{hovering.current=true;cancelHover();}} onMouseLeave={()=>hoverDock(false)}>
+    onMouseEnter={()=>{hovering.current=true;cancelHover();}}
+    onMouseLeave={()=>{pointerTask.current='';hoverDock(false);}}
+    onPointerMove={event=>{
+      // Hit boundaries follow fixed centers, independent of which pill covers
+      // the point. The buttons still own their native click targets.
+      const bounds = event.currentTarget.getBoundingClientRect();
+      const previous = tasks.findIndex(task=>task.id===pointerTask.current);
+      const index = taskCardAtPoint(layout,frames,event.clientX-bounds.left,event.clientY-bounds.top,previous);
+      pointerTask.current = tasks[index]?.id ?? '';
+      if (index>=0) setSelected(tasks[index].id);
+    }}>
     <ol>
       {tasks.map((task,index)=>{
         const title = task.prompt || t('native.taskPromptMissing');
         const state = [t(statusLabel(task.status)), task.targetLabel].filter(Boolean).join(' · ');
         return <li key={task.id} style={{...frames[index],zIndex:tasks.length-Math.abs(index-active)}}>
-          <button className="task-pill" data-front={index===active} data-status={task.status}
+          <button className="task-pill" data-label={labelsFit || index===active} data-status={task.status}
             title={`${title} · ${state}`} aria-label={`${title} · ${state}`}
-            onMouseEnter={()=>setSelected(task.id)} onFocus={()=>setSelected(task.id)} onClick={()=>openTask(task.id)}>
+            onFocus={()=>setSelected(task.id)} onClick={()=>openTask(task.id)}>
             <TaskStatus status={task.status}/><span className="task-pill-title">{title}</span>
           </button>
         </li>;

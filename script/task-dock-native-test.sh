@@ -51,7 +51,9 @@ int main(int argc, char **argv) {
         [dock expand];
         BotTaskStack *stack=(BotTaskStack *)dock.window.contentView.subviews.firstObject;
         BotTaskButton *first=dock.buttons[0],*second=dock.buttons[1];
-        assert(NSHeight(first.frame)==36 && NSIntersectsRect(first.frame,second.frame));
+        assert(NSHeight(first.frame)==36 && NSHeight(dock.window.frame)==78);
+        assert(NSMinY(first.frame)-NSMaxY(second.frame)==6 && NSMinX(first.frame)==NSMinX(second.frame));
+        assert(first.unobscured && second.unobscured);
         assert(first.prominent && first.loading && !first.spinner.hidden);
         assert(!second.prominent && [second.statusSymbol isEqual:@"checkmark.circle.fill"]);
         assert([first.toolTip isEqual:title] && [first.accessibilityLabel isEqual:title]);
@@ -60,7 +62,7 @@ int main(int argc, char **argv) {
 
         NSPoint edge=NSMakePoint(NSMaxX(second.frame)-20,NSMidY(second.frame));
         [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,edge)];
-        assert(second.prominent && !first.prominent && first.spinner.hidden);
+        assert(second.prominent && !first.prominent && !first.spinner.hidden);
         NSRect retained=second.frame;
         [dock setTasks:@[remote,local]];
         assert(second==dock.buttons[1] && second.prominent && NSEqualRects(retained,second.frame));
@@ -83,6 +85,8 @@ int main(int argc, char **argv) {
         assert([stack hitTest:transparent]==stack);
         [dock updateHitAt:screenPoint];
         assert(dock.window.ignoresMouseEvents);
+        [dock updateHitAt:[dock.window convertPointToScreen:NSMakePoint(NSMidX(first.frame),NSMinY(first.frame)-3)]];
+        assert(dock.window.ignoresMouseEvents); // Gap between two unoverlapped pills.
         [dock updateHitAt:[dock.window convertPointToScreen:left]];
         assert(!dock.window.ignoresMouseEvents);
 
@@ -100,20 +104,55 @@ int main(int argc, char **argv) {
             NSRect area=areas[i];
             NSRect anchor=side?NSMakeRect(NSMinX(area),NSMinY(area),180,240):NSMakeRect(NSMidX(area)-90,NSMidY(area),180,240);
             BotTaskDockPlacement placement=taskDockPlacement(anchor,area,many.count,YES);
-            assert(NSContainsRect(NSInsetRect(area,8,8),placement.frame) && placement.vertical==side);
+            assert(NSContainsRect(NSInsetRect(area,8,8),placement.frame) && placement.growsUp==side);
             for (NSUInteger index=0;index<many.count;index++) {
-                NSRect r=taskDockCardFrame(placement.frame.size,many.count,index,placement.vertical,placement.growsUp);
+                NSRect r=taskDockCardFrame(placement.frame.size,many.count,index,placement.growsUp);
                 assert(NSHeight(r)==36 && NSContainsRect((NSRect){NSZeroPoint,placement.frame.size},r));
             }
         }
         [dock collapse];
         assert([dock.tasks[0][@"id"] isEqual:@"remote"]);
+        // Exercise both below-feet and bottom-edge columns. Repeatedly cross
+        // a middle band in both directions, then click through NSWindow.
+        for(int nearEdge=0;nearEdge<2;nearEdge++) {
+            NSRect anchor=nearEdge?NSMakeRect(1018,1,180,240):pet;
+            [dock placeWithPet:anchor bounds:screen visible:YES];
+            [dock setTasks:[many subarrayWithRange:NSMakeRange(0,20)]];[dock expand];
+            stack=(BotTaskStack *)dock.window.contentView.subviews.firstObject;
+            assert(NSHeight(dock.window.frame)==360 && dock.stackUp==nearEdge);
+            if(nearEdge)assert(NSMaxX(dock.window.frame)<NSMinX(anchor));
+            BotTaskButton *middle=dock.buttons[9],*neighbor=dock.buttons[10];
+            assert(!middle.unobscured && NSIntersectsRect(middle.frame,neighbor.frame));
+            NSPoint position=NSMakePoint(NSMidX(middle.frame),NSMidY(middle.frame));
+            for(int pass=0;pass<4;pass++) {
+                for(int k=0;k<20;k++) {
+                    int index=pass%2 ? 19-k : k;
+                    BotTaskButton *expected=dock.buttons[index];
+                    NSPoint center=NSMakePoint(NSMidX(expected.frame),NSMidY(expected.frame));
+                    [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,center)];
+                    assert(stack.front==expected && [stack hitTest:center]==expected);
+                }
+            }
+            [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,position)];
+            CGFloat boundary=(NSMidY(middle.frame)+NSMidY(neighbor.frame))/2;
+            for(int k=0;k<10;k++) {
+                NSPoint jitter=NSMakePoint(position.x,boundary+(k%2?0.5:-0.5));
+                [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,jitter)];
+                assert(stack.front==middle && [stack hitTest:jitter]==middle);
+            }
+            [dock updateHitAt:[dock.window convertPointToScreen:position]];
+            [dock.window sendEvent:mouse(dock.window,NSEventTypeLeftMouseDown,position)];
+            [dock.window sendEvent:mouse(dock.window,NSEventTypeLeftMouseUp,position)];
+            assert([opened.lastObject isEqual:@"task-9"]);
+            [dock collapse];
+        }
+        assert(opened.count==4);
         [dock placeWithPet:pet bounds:screen visible:NO];
         assert(!dock.window.visible);
         [dock setShortcutHeld:YES];
         assert(dock.window.visible && dock.expanded);
         [dock stop];
-        puts("AppKit: overlapping pills, both task IDs, status and themes, stable hover, transparent corners, drag inert, shortcut and bounded layout passed.");
+        puts("AppKit: spaced and capped columns, bottom-edge placement, stable middle hover and click IDs, transparent gap/corners, local/remote status, themes and shortcut passed.");
     }
     return 0;
 }
