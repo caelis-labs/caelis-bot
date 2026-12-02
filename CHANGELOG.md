@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/caelis-labs/caelis-bot/compare/v0.28.0...v0.28.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* stabilize chat replay, streaming, and runtime status ([#340](https://github.com/caelis-labs/caelis-bot/issues/340)) ([4f7df97](https://github.com/caelis-labs/caelis-bot/commit/4f7df9733caefe4716d4173e3fc44161c59a1304))
+
 ## [0.28.0](https://github.com/caelis-labs/caelis-bot/compare/v0.27.0...v0.28.0) (2026-12-01)
 
 
