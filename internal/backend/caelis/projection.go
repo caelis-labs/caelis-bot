@@ -517,14 +517,21 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 			status = "inProgress"
 		}
 	}
+	var seenAt int64
+	if kind == "user" && e.OccurredAt != nil && !e.OccurredAt.IsZero() {
+		seenAt = e.OccurredAt.UnixMicro()
+	}
 	for i := len(v.Items) - 1; i >= 0; i-- {
 		if v.Items[i].ID == id {
+			if v.Items[i].SeenAt == 0 {
+				v.Items[i].SeenAt = seenAt
+			}
 			v.Items[i].Text += content.Text
 			v.Items[i].Status = status
 			return
 		}
 	}
-	v.Items = append(v.Items, api.Item{ID: id, RequestID: requestID, TurnKey: turn, Kind: kind, Text: content.Text, Status: status})
+	v.Items = append(v.Items, api.Item{ID: id, RequestID: requestID, TurnKey: turn, Kind: kind, Text: content.Text, Status: status, SeenAt: seenAt})
 }
 
 func finishAssistantStream(v *view, turn string) {
