@@ -94,13 +94,13 @@ func windowsTrashFile(path string) error {
 
 type windowsDriver struct {
 	capture                    *windowsCapture
-	taskThumbnails             map[string]windowsTaskThumbnail // guarded by Service.mu
 	app                        *application.App
 	pet, bubbleWindow, history *application.WebviewWindow
 	taskWindow                 *application.WebviewWindow
 	taskCount                  atomic.Int64
 	taskExpanded               atomic.Bool
 	taskLayout                 atomic.Value
+	taskRegion                 windowsTaskRegionKey // native UI thread only
 	taskPeek                   atomic.Bool
 	service                    *Service
 	placement                  Placement
@@ -329,10 +329,16 @@ func (d *windowsDriver) layout() {
 		if screen != nil {
 			area = screen.WorkArea
 		}
-		layout := windowsTaskPlacement(application.Rect{X: x, Y: y, Width: w, Height: h}, area, int(d.taskCount.Load()), d.taskExpanded.Load())
-		d.taskLayout.Store(layout)
-		d.taskWindow.SetSize(layout.Width, layout.Height)
+		count, expanded := int(d.taskCount.Load()), d.taskExpanded.Load()
+		layout := windowsTaskPlacement(application.Rect{X: x, Y: y, Width: w, Height: h}, area, count, expanded)
 		d.taskWindow.SetPosition(layout.X, layout.Y)
+		d.taskWindow.SetSize(layout.Width, layout.Height)
+		d.updateTaskDockRegion(layout, count, expanded)
+		layout.X, layout.Y = 0, 0 // The renderer only uses dock-local geometry.
+		old := d.taskLayout.Swap(layout)
+		if old == nil || old.(WindowsTaskLayout) != layout {
+			d.taskWindow.ExecJS("window.dispatchEvent(new Event('tasks-changed'))")
+		}
 	}
 }
 
@@ -374,31 +380,26 @@ func (d *windowsDriver) refreshTaskDock() {
 	d.taskWindow.ExecJS("window.dispatchEvent(new Event('tasks-changed'))")
 }
 func (d *windowsDriver) taskDockVisible() bool {
-	return (d.placement.Visible || d.taskPeek.Load()) && !d.interaction.Dragging && (d.taskCount.Load() > 0 || d.taskExpanded.Load())
+	return (d.placement.Visible || d.taskPeek.Load()) && !d.interaction.Dragging && d.taskCount.Load() > 0
 }
 func (d *windowsDriver) tasks(value string) {
 	var tasks []api.TaskPreview
 	if value != "" && json.Unmarshal([]byte(value), &tasks) == nil {
-		ids := make([]string, len(tasks))
-		for i := range tasks {
-			ids[i] = tasks[i].ID
-		}
 		d.taskCount.Store(int64(len(tasks)))
-		d.pruneTaskThumbnails(ids)
 	}
 	if d.taskWindow != nil {
 		application.InvokeAsync(d.refreshTaskDock)
 	}
 }
 func (d *windowsDriver) taskFailure(message string)    { d.taskMessage(message) }
-func (d *windowsDriver) taskOpening(_, message string) { d.taskMessage(message) }
-func (d *windowsDriver) taskMessage(message string) {
-	if d.taskWindow != nil {
-		b, _ := json.Marshal(message)
-		d.taskWindow.ExecJS("window.dispatchEvent(new CustomEvent('task-notice',{detail:" + string(b) + "}))")
+func (d *windowsDriver) taskOpening(_, message string) { d.bubbleNotice(message, true) }
+func (d *windowsDriver) taskMessage(message string)    { d.bubbleNotice(message, false) }
+func (d *windowsDriver) bubbleNotice(message string, pending bool) {
+	if d.bubbleWindow != nil {
+		b, _ := json.Marshal(map[string]any{"message": message, "pending": pending})
+		d.bubbleWindow.ExecJS("window.dispatchEvent(new CustomEvent('terminal-notice',{detail:" + string(b) + "}))")
 	}
 }
-func (d *windowsDriver) taskTransitions(string)                { d.tasks("") }
 func (d *windowsDriver) prepareWindowRecall() bool             { return !d.stopped.Load() }
 func (d *windowsDriver) approval()                             { go d.service.OpenHistory() }
 func (d *windowsDriver) registerShortcut(s Shortcut) error     { return d.registerHotkey(1, s) }

@@ -75,6 +75,37 @@ func TestInterleavedNotificationsAndResponsesKeepRequestIdentity(t *testing.T) {
 }
 func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
+func TestCommandCompletionOutputIsScopedToOwnedWorkers(t *testing.T) {
+	rpc, server := pair(t)
+	ctx := testContext(t)
+	rpc.trackWorkerThread("owned")
+	for _, tc := range []struct {
+		name, method, target, body string
+		want                       bool
+	}{
+		{"item completion", "item/completed", "owned", `"item":{"type":"commandExecution","aggregatedOutput":"stdout"}`, true},
+		{"turn completion", "turn/completed", "owned", `"turn":{"items":[{"type":"commandExecution","aggregatedOutput":"stdout"}]}`, true},
+		{"resident completion", "item/completed", "resident", `"item":{"threadId":"owned","aggregatedOutput":"stdout"}`, false},
+		{"unowned completion", "item/completed", "other-child", `"item":{"type":"commandExecution","aggregatedOutput":"stdout"}`, false},
+		{"owned start", "item/started", "owned", `"item":{"type":"commandExecution","aggregatedOutput":"stdout"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The native method and thread target can follow the output on the wire.
+			if _, err := fmt.Fprintf(server, "{\"params\":{%s,\"threadId\":%q},\"method\":%q}\n", tc.body, tc.target, tc.method); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case event := <-rpc.events:
+				if event.Method != tc.method || strings.Contains(string(event.Params), "stdout") != tc.want {
+					t.Fatalf("unexpected projected notification %s %s", event.Method, event.Params)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
 func TestCancellationBeforeAndAfterDispatchDoesNotReplay(t *testing.T) {
 	rpc, server := pair(t)
 	ctx, cancel := context.WithCancel(testContext(t))

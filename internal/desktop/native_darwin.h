@@ -52,7 +52,7 @@ void bot_toggle_tasks(void *host);
 char *bot_preferred_languages(void);
 void bot_language(void *host, char *json);
 
-void bot_task_snapshot(void *host,const char *identifier,const char *source);
+void bot_task_display(void *host, int mode);
 
 void bot_task_transitions(void *pointer,char *data);
 

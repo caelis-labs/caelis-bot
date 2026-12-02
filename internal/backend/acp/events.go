@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -44,6 +45,13 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 		return nil
 	}
 	t := s.active
+	if update := u.ToolCallUpdate; update != nil {
+		if original := lateWorkerToolTurn(s, t, string(update.ToolCallId)); original != nil {
+			e.updateWorkerTool(s, original, *update)
+			e.signal()
+			return s.save()
+		}
+	}
 	if t == nil {
 		return nil
 	}
@@ -62,12 +70,17 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 		id := t.id + "/assistant"
 		if native := u.AgentMessageChunk.MessageId; native != nil && *native != "" {
 			id += "/" + string(*native)
+		} else if s.Task.ID != "" && t.assistantSegment > 0 {
+			id = t.id + "/assistant-segment/" + strconv.Itoa(t.assistantSegment)
 		}
 		e.appendContent(s, t, id, "assistant", u.AgentMessageChunk.Content, false)
-	case u.ToolCall != nil && len(u.ToolCall.Content) > 0:
-		e.replaceToolContent(s, t, string(u.ToolCall.ToolCallId), u.ToolCall.Content)
-	case u.ToolCallUpdate != nil && u.ToolCallUpdate.Content != nil:
-		e.replaceToolContent(s, t, string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Content)
+	case u.ToolCall != nil:
+		call := u.ToolCall
+		e.updateTool(s, t, wire.SessionToolCallUpdate{ToolCallId: call.ToolCallId, Title: &call.Title, Kind: &call.Kind, Status: &call.Status, Content: call.Content})
+	case u.ToolCallUpdate != nil:
+		e.updateTool(s, t, *u.ToolCallUpdate)
+	case u.Plan != nil && s.Task.ID != "":
+		e.workerPlan(s, t, u.Plan.Entries)
 	}
 	e.signal()
 	return nil

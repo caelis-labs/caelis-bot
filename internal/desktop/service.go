@@ -52,6 +52,9 @@ type Service struct {
 	featureGuide            permissionGuide
 	workerTaskView          func(context.Context, string) (bool, error)
 	workerTaskSelection     string
+	workerTasks             func() []api.Task
+	openWorkerHistory       func(string)
+	workerTerminalAvailable func(context.Context, string) bool
 	openWorkerTask          func(api.Task) error
 	closeWorkerWindow       func(string)
 	updateWorkerWindowTitle func(string, string)
@@ -61,11 +64,6 @@ type Service struct {
 	taskPreferences         func() tasks.Preferences
 	saveTaskPreferences     func(tasks.Preferences) (tasks.Preferences, error)
 	terminalChoices         func() []taskterminal.Choice
-	removeTaskPin           func(string) error
-	lockTaskPin             func(string, bool) error
-	clearTaskPins           func() error
-	moveTaskPin             func(string, string) error
-	observeTaskTerminal     func(context.Context, string)
 	taskWindows             taskWindowController
 	taskWindowEvents        map[string]taskterminal.WindowEvent
 	taskWindowPrompt        string

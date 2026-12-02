@@ -755,6 +755,11 @@ func (s *Session) connect(ctx context.Context) error {
 	}
 	s.bound = false
 	c.rpc.sessionEpoch.Store(epoch)
+	for id, task := range s.binding.Tasks {
+		if task != nil && task.Thread != "" && !s.binding.LostOwnerTasks[id] {
+			c.rpc.trackWorkerThread(task.Thread)
+		}
+	}
 	s.mu.Unlock()
 	go s.listen(c, epoch)
 	auth, err := c.ReadAuthStatus(ctx)

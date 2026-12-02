@@ -1,0 +1,68 @@
+package api
+
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// WorkerTool carries typed display data without granting access to a path,
+// terminal, tool invocation, or native request.
+type WorkerTool struct {
+	Kind     string            `json:"kind,omitempty"`
+	Title    string            `json:"title,omitempty"`
+	Output   string            `json:"output,omitempty"`
+	ExitCode *int              `json:"exitCode,omitempty"`
+	Diffs    []WorkerDiff      `json:"diffs,omitempty"`
+	Plan     []WorkerPlanEntry `json:"plan,omitempty"`
+}
+
+type WorkerDiff struct {
+	Path   string  `json:"path"`
+	Before *string `json:"before,omitempty"`
+	After  string  `json:"after,omitempty"`
+	Patch  string  `json:"patch,omitempty"`
+}
+
+type WorkerPlanEntry struct {
+	Text   string `json:"text"`
+	Status string `json:"status"`
+}
+
+// BoundWorkerText keeps a valid UTF-8 prefix. The ellipsis marks omitted bytes.
+func BoundWorkerText(text string, size int) string {
+	if len(text) <= size {
+		return text
+	}
+	for size > 0 && !utf8.RuneStart(text[size]) {
+		size--
+	}
+	return text[:size] + "…"
+}
+
+// WorkerOutputText strips terminal control characters. Output is still plain
+// selectable text, including provider-supplied command results.
+func WorkerOutputText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r >= 32 && (r < 127 || r > 159) {
+			return r
+		}
+		return -1
+	}, text)
+}
+
+func WorkerStopToken(state WorkState) string {
+	if state.StopPending || (state.Activity != "active" && state.Task.Status != "working" && state.Task.Status != "running" && state.Task.Status != "approval") {
+		return ""
+	}
+	return WorkerStopTokenFor(state.Task.ID, state.StopExecutionKey, state.ExecutionKey)
+}
+
+func WorkerStopTokenFor(id, stopKey, executionKey string) string {
+	if stopKey == "" {
+		stopKey = executionKey
+	}
+	if stopKey == "" {
+		return ""
+	}
+	return WorkFingerprint([2]string{id, stopKey})
+}

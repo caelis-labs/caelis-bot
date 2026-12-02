@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/app"
@@ -36,6 +37,7 @@ func workerRoutingAssembly(t *testing.T) (*productAssembly, *int) {
 	a.Core.Backend.ConfigureWorkerTaskView(assemblyWorkerTasks{
 		{ID: "local-codex", MachineName: "My Mac", Status: "working"},
 		{ID: "local-caelis", Status: "completed"},
+		{ID: "local-acp", Status: "completed"},
 		// A display name is never the environment authority.
 		{ID: "peer", Machine: "machine-original-peer", MachineName: "本机", Status: "working"},
 	})
@@ -48,6 +50,39 @@ func workerRoutingAssembly(t *testing.T) (*productAssembly, *int) {
 	s.openHistory = func() { t.Fatal("worker routing opened the Bot conversation") }
 	s.openWorkerTask = func(task api.Task) error { opened++; return nil }
 	return a, &opened
+}
+
+func TestDesktopWorkbenchRoutesOriginalTaskAndFencesTerminal(t *testing.T) {
+	a, legacy := workerRoutingAssembly(t)
+	s := a.Service
+	var opened, checked []string
+	s.openWorkerHistory = func(id string) { opened = append(opened, id) }
+	s.workerTerminalAvailable = func(_ context.Context, id string) bool {
+		checked = append(checked, id)
+		return id == "local-codex" || id == "local-caelis"
+	}
+	s.taskWindows = &taskControllerStub{click: func(context.Context, string) error {
+		t.Fatal("opening a task in chat tried to attach a terminal")
+		return nil
+	}}
+	for _, id := range []string{"local-codex", "local-caelis", "local-acp", "peer", "local-codex"} {
+		if err := s.OpenWorkerTask(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.OpenWorkerTask("stale"); err == nil || *legacy != 0 ||
+		!slices.Equal(opened, []string{"local-codex", "local-caelis", "local-acp", "peer", "local-codex"}) {
+		t.Fatalf("unexpected workbench selection: %v", opened)
+	}
+	for _, id := range []string{"local-codex", "local-caelis", "local-acp", "peer", "stale"} {
+		want := id == "local-codex" || id == "local-caelis"
+		if got := s.WorkerTerminalAvailable(t.Context(), id); got != want {
+			t.Errorf("%s terminal capability is %t, want %t", id, got, want)
+		}
+	}
+	if !slices.Equal(checked, []string{"local-codex", "local-caelis", "local-acp"}) {
+		t.Fatalf("remote or stale card reached the local terminal resolver: %v", checked)
+	}
 }
 
 func TestAssemblyWorkerCardRoutesLocalTerminalAndRemoteViewer(t *testing.T) {

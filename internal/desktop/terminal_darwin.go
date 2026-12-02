@@ -6,15 +6,9 @@ package desktop
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Cocoa -framework UniformTypeIdentifiers
 #import <Cocoa/Cocoa.h>
-#import <CoreGraphics/CoreGraphics.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdlib.h>
 #include <string.h>
-#include "permission_capture_darwin.h"
-static int task_snapshot_status(void) {
- if (@available(macOS 14.0,*)) return !bot_screen_capture_denied() && CGPreflightScreenCaptureAccess()?2:1;
- return 0;
-}
 static int terminal_installed(const char *bundle) {
  @autoreleasepool { return [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:[NSString stringWithUTF8String:bundle]] != nil; }
 }
@@ -43,24 +37,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
-
-func taskSnapshotStatus() string {
-	switch C.task_snapshot_status() {
-	case 2:
-		return "available"
-	case 1:
-		return "permissionRequired"
-	default:
-		return "unsupported"
-	}
-}
-func configureTaskSnapshots() error {
-	if taskSnapshotStatus() == "unsupported" {
-		return taskterminal.ErrWindowUnsupported
-	}
-	_, err := requestSystemPermission(context.Background(), "screenCapture", "")
-	return err
-}
 
 func defaultTerminalBundle(path string) string {
 	return application.InvokeSyncWithResult(func() string { return readDefaultTerminalBundle(path) })

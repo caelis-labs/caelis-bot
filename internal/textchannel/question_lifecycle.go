@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,6 +31,27 @@ func questionCard(q AsyncButtonQuestion) api.QuestionCard {
 	}
 	return card
 }
+
+// WorkerQuestionCards reads existing durable interactions for a single task.
+// Polling the work window cannot create, answer, or revive a question.
+func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cards []api.QuestionCard
+	for id, q := range s.state.AsyncQuestions {
+		if workID == "" || q.WorkID != workID || q.State == "answered" || q.State == "" && (asyncExpired(q) || s.state.AsyncActive[q.ItemID] != q.Fingerprint) {
+			continue
+		}
+		cards = append(cards, questionCard(AsyncButtonQuestion{
+			ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
+			State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt,
+			RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation,
+		}))
+	}
+	sort.Slice(cards, func(i, j int) bool { return cards[i].ShortID < cards[j].ShortID })
+	return cards
+}
+
 func (s *Store) closeAsyncLocked(id string, q asyncQuestion, state, reason string) {
 	q.State, q.Reason, q.ClosedAt = state, reason, time.Now().Unix()
 	s.state.AsyncQuestions[id] = q

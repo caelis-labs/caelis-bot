@@ -18,19 +18,17 @@ import (
 )
 
 type Launcher struct {
-	mu                sync.Mutex
-	observationMu     sync.Mutex
-	observationCancel context.CancelFunc
-	directory         string
-	open              func(context.Context, string) error
-	openWindow        func(context.Context, string) (Window, error)
-	windows           map[string]Window
-	unmanaged         map[string]bool
-	reconnect         map[string]bool // Only after atomically revoking an unclaimed script.
-	waitMu            sync.Mutex
-	waitCancel        context.CancelFunc
-	waitResult        func(context.Context) (bool, error)
-	receiptGrace      time.Duration // After a document reply, not while its dialog is open.
+	mu           sync.Mutex
+	directory    string
+	open         func(context.Context, string) error
+	openWindow   func(context.Context, string) (Window, error)
+	windows      map[string]Window
+	unmanaged    map[string]bool
+	reconnect    map[string]bool // Only after atomically revoking an unclaimed script.
+	waitMu       sync.Mutex
+	waitCancel   context.CancelFunc
+	waitResult   func(context.Context) (bool, error)
+	receiptGrace time.Duration // After a document reply, not while its dialog is open.
 }
 
 var ErrUnconfirmed = errors.New("terminal launch was not confirmed")
@@ -77,7 +75,7 @@ func New(directory string, open func(context.Context, string) error) *Launcher {
 	return &Launcher{directory: directory, open: open}
 }
 func (l *Launcher) Open(ctx context.Context, id string, t api.TerminalTarget) error {
-	l.lockOperation()
+	l.mu.Lock()
 	defer l.mu.Unlock()
 	// Some terminals quit just after their last client ends. Reuse can race that
 	// exit. Only an already-ended client, a revoked command and a proven closed

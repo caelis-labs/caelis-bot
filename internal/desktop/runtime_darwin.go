@@ -85,8 +85,6 @@ func Run(assets fs.FS) error {
 
 	defer terminalWindows.Close()
 	s.taskWindows = terminalWindows
-	s.observeTaskTerminal = func(ctx context.Context, id string) { s.observeMacTaskTerminal(ctx, id, terminalWindows) }
-	log.Printf("Task terminal preview capability: %s", taskSnapshotStatus())
 	s.taskError = func(id string, err error) {
 		diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "terminal", Code: "task_open_failed", Item: id, Reason: diagnosticlog.Reason(err.Error()), Fingerprint: diagnosticlog.Fingerprint([]byte(err.Error()))})
 	}
@@ -294,7 +292,7 @@ func Run(assets fs.FS) error {
 			window.ExecJS("window.dispatchEvent(new CustomEvent('appearance-changed',{detail:" + string(data) + "}))")
 		}
 	}
-	showHistory := func() {
+	showHistory := func(section string) {
 		// A hidden WKWebView may defer its first layout acknowledgement.
 		// Order chat in before retiring the welcome window so AppKit keeps
 		// the application active through the transition.
@@ -308,14 +306,19 @@ func Run(assets fs.FS) error {
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
-		prepare(history, "chat", "")
+		prepare(history, "chat", section)
 		if os.Getenv("CAELIS_BOT_DESKTOP_TRACE") != "" {
 			log.Printf("Chat presentation visible=%t focused=%t", macWindowVisible(history), history.IsFocused())
 		}
 	}
 	s.openHistory = func() {
 		if s.prepareWindowRecall() {
-			application.InvokeSync(showHistory)
+			application.InvokeSync(func() { showHistory("") })
+		}
+	}
+	s.openWorkerHistory = func(id string) {
+		if s.prepareWindowRecall() {
+			application.InvokeSync(func() { showHistory("worker:" + id) })
 		}
 	}
 	s.closeHistory = func() {
@@ -340,7 +343,7 @@ func Run(assets fs.FS) error {
 				settings.Focus()
 				settings.ExecJS("window.dispatchEvent(new Event('settings-open'))")
 			} else {
-				showHistory()
+				showHistory("")
 			}
 		})
 	}
@@ -378,7 +381,7 @@ func Run(assets fs.FS) error {
 				settings.Show()
 				settings.Focus()
 			} else {
-				showHistory()
+				showHistory("")
 			}
 		})
 	})
@@ -461,6 +464,12 @@ func Run(assets fs.FS) error {
 	}
 	updateLanguage(s.LanguagePreferences())
 	s.displayChanged = func(state DisplayState) {
+		s.mu.Lock()
+		d, ok := s.native.(*macDriver)
+		s.mu.Unlock()
+		if ok {
+			d.taskDisplay(state)
+		}
 		for _, window := range []*application.WebviewWindow{history, settings, preview} {
 			macWindowDisplay(window, state)
 		}
@@ -495,7 +504,9 @@ func Run(assets fs.FS) error {
 		if !installMacAppIcon() {
 			log.Print("Desktop application icon could not be decoded")
 		}
-		s.start(newMacDriver(pet, bubble, history, prop, s, quit, core.RequestReconnectProbe))
+		driver := newMacDriver(pet, bubble, history, prop, s, quit, core.RequestReconnectProbe)
+		driver.taskDisplay(s.DisplayPreferences())
+		s.start(driver)
 		installMacArtifactPreviewToolbar(preview, s.LanguagePreferences().Locale)
 		styleMacSettings(settings)
 		startMacUpdater(s, core.PrepareUpdate, core.CancelUpdate, func() error {

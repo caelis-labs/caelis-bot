@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1E4AAAAASUVORK5CYII="
@@ -52,5 +53,28 @@ func TestACPArtifactsRequireTypedContentAndRetainOriginalBytes(t *testing.T) {
 	content, err := os.ReadFile(path)
 	if err != nil || base64.StdEncoding.EncodeToString(content) != pngFixture {
 		t.Fatalf("retained image length = %d, error = %v", len(content), err)
+	}
+}
+
+func TestWorkerToolPartialUpdatesPreserveOrderAndExplicitContentReplacement(t *testing.T) {
+	e := fixtureEngine(t, fixtureOptions(t, ""), false)
+	s := &session{savedSession: savedSession{Task: api.Task{ID: "worker"}}}
+	turn := &turn{id: "original-turn"}
+	title, kind := "Update report", wire.ToolKindEdit
+	e.updateTool(s, turn, wire.SessionToolCallUpdate{ToolCallId: "edit", Title: &title, Kind: &kind})
+	e.appendContent(s, turn, "reply", "assistant", wire.TextBlock("Continuing"), false)
+	before := "old"
+	text := wire.ToolCallContent{Content: &wire.ToolCallContentContent{Type: "content", Content: wire.TextBlock("The typed result")}}
+	diff := wire.ToolCallContent{Diff: &wire.ToolCallContentDiff{Type: "diff", Path: "/fixture/report.go", OldText: &before, NewText: "new"}}
+	e.updateTool(s, turn, wire.SessionToolCallUpdate{ToolCallId: "edit", Content: []wire.ToolCallContent{text, diff}})
+	status := wire.ToolCallStatusCompleted
+	e.updateTool(s, turn, wire.SessionToolCallUpdate{ToolCallId: "edit", Status: &status})
+	got := s.Items[0]
+	if len(s.Items) != 2 || got.Status != "completed" || got.WorkerTool.Title != title || got.WorkerTool.Output != "The typed result" || len(got.WorkerTool.Diffs) != 1 || *got.WorkerTool.Diffs[0].Before != "old" {
+		t.Fatalf("original tool or partial update lost: %+v / %+v", s.Items, got.WorkerTool)
+	}
+	e.updateTool(s, turn, wire.SessionToolCallUpdate{ToolCallId: "edit", Content: []wire.ToolCallContent{}})
+	if len(s.Items) != 2 || s.Items[0].WorkerTool.Output != "" || len(s.Items[0].WorkerTool.Diffs) != 0 || s.Items[0].WorkerTool.Title != title {
+		t.Fatal("explicit empty ACP content did not replace only the payload")
 	}
 }

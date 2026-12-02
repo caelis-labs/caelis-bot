@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {workerMessages,workerMessageStart} from '../frontend/src/worker-messages.ts';
-import {createWorkerOutputReader,retainWorkerOutput} from '../frontend/src/worker-output-read.ts';
+import {createWorkerOutputReader,retainWorkerOutput,workerModelLabel} from '../frontend/src/worker-output-read.ts';
 
 const observation=(items,status='running')=>({task:{id:'original-task',status},items,revision:'fixture'});
 const transcript=(text,status='running')=>({status,messages:[{id:'original-message',role:'assistant',text}]});
@@ -31,6 +31,36 @@ test('null Worker items are safe and the actual poller keeps reading the same ta
  await f.poll.read();assert.deepEqual(f.observations[0].items,[]);
  await f.poll.read();assert.equal(reads,2);assert.equal(f.observations.at(-1).items[0].text,'recovered');
  assert.deepEqual(f.observationFailures,[false,false]);
+});
+
+test('a confirmed Worker model can arrive without a new timeline revision',async()=>{
+ const original=observation([]);
+ let next=original;
+ const f=reader({stableReads:true,readObservation:async()=>next});
+ await f.poll.read();
+ assert.equal(f.observations[0].task.execution,undefined);
+
+ next={...original,task:{...original.task,execution:{model:'native-worker-model'}}};
+ await f.poll.read();
+ await f.poll.read();
+ assert.equal(f.observations.length,2);
+ assert.equal(f.observations[1].task.execution.model,'native-worker-model');
+
+ next={...next,task:{...next.task,modelProvider:'native-provider',machineName:'Original peer'}};
+ await f.poll.read();
+ await f.poll.read();
+ assert.equal(f.observations.length,3);
+ assert.equal(workerModelLabel(f.observations[2].task),'native-provider/native-worker-model');
+ assert.equal(f.observations[2].task.machineName,'Original peer');
+});
+
+test('Worker model labels use only execution metadata and preserve qualified model IDs',()=>{
+ assert.equal(workerModelLabel({modelProvider:'openai',execution:{model:'gpt-6.2-sol'}}),'openai/gpt-6.2-sol');
+ assert.equal(workerModelLabel({modelProvider:'openai',execution:{model:'OpenAI/gpt-6.2-sol'}}),'OpenAI/gpt-6.2-sol');
+ assert.equal(workerModelLabel({execution:{model:'original-provider/known-model'}}),'original-provider/known-model');
+ assert.equal(workerModelLabel({execution:{model:'native-model'}}),'native-model');
+ assert.equal(workerModelLabel({modelProvider:'openai'}),undefined);
+ assert.equal(workerModelLabel(),undefined);
 });
 
 test('missing collections and failed reads retain observed text and history while recovery continues',async()=>{
@@ -213,4 +243,58 @@ test('initial Web task choice prefers current work and retains unknown and waiti
  }
  assert.equal(primaryWebTask(past),past[0],'all historical tasks remain accessible');
  assert.equal(primaryWebTask([]),undefined);
+});
+
+test('workbench keeps tool calls between history anchors after native history settles',async()=>{
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const items=[
+  {id:'input',historyId:'u',kind:'user',text:'Run',status:'completed',turnKey:'turn-1'},
+  {id:'read',kind:'tool',text:'',status:'completed',workerTool:{kind:'read'},turnKey:'turn-1'},
+  {id:'execute',kind:'tool',text:'',status:'failed',workerTool:{kind:'execute',exitCode:1},turnKey:'turn-1'},
+  {id:'result',historyId:'a',kind:'assistant',text:'Done',status:'completed',turnKey:'turn-1'},
+ ];
+ const history={status:'completed',messages:[{id:'u',role:'user',text:'Run'},{id:'a',role:'assistant',text:'Done'}]};
+ const retained=retainWorkerOutput(items,[],history,true);
+ const groups=groupWorkerTimeline(workerMessages(history,retained,true));
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['u'],['observed:read','observed:execute'],['a']]);
+ assert.equal(groups[1][1].status,'failed');
+});
+
+test('workbench makes one active history read and suppresses identical observation paints',async()=>{
+ let histories=0;
+ const f=reader({stableReads:true,readHistory:async()=>{histories++;return transcript('history')}});
+ await f.poll.read();f.advance();await f.poll.read();f.advance();await f.poll.read();
+ assert.equal(histories,1);
+ assert.equal(f.observations.length,1);
+});
+
+test('public summaries and intermediate messages divide adjacent invocations, and final text stays outside the process',async()=>{
+ const {workerTurns,workerTurnSections,groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const row=(id,kind,more={})=>({id,historyId:id,kind,turnKey:'original-turn',text:id,status:'completed',...more});
+ const tool=id=>row(id,'tool',{text:'',workerTool:{kind:'execute',title:id}});
+ const items=[
+  row('user','user'),row('summary-a','reasoningSummary'),row('middle-a','assistant',{workerPhase:'commentary'}),
+  tool('cmd-a'),tool('cmd-b'),row('summary-b','reasoningSummary'),row('middle-b','assistant',{workerPhase:'commentary'}),
+  tool('cmd-c'),row('final','assistant',{workerPhase:'final_answer'}),
+ ];
+ const history={messages:items.filter(item=>item.kind==='user'||item.kind==='assistant').map(item=>({id:item.id,role:item.kind,text:item.text}))};
+ const original=workerMessages(history,items,true);
+ const [turn]=workerTurns(original),sections=workerTurnSections(turn,false);
+ assert.equal(turn.user.id,'user');
+ assert.deepEqual(groupWorkerTimeline(sections.process).map(group=>group.map(row=>row.id)),
+  [['summary-a'],['middle-a'],['cmd-a','cmd-b'],['summary-b'],['middle-b'],['cmd-c']]);
+ assert.deepEqual(sections.visible.map(row=>row.id),['final']);
+ const later=items.map(item=>item.id==='cmd-a'?{...item,workerTool:{...item.workerTool,output:'delayed content'}}:item);
+ const updated=workerMessages(history,retainWorkerOutput(items,later,history,true),true);
+ assert.deepEqual(updated.map(row=>row.id),original.map(row=>row.id));
+ assert.equal(updated[3].tool.workerTool.output,'delayed content');
+ const legacy=workerTurns(workerMessages({messages:[{id:'legacy',role:'assistant',text:'An older reply'}]},[],true))[0];
+ assert.deepEqual(workerTurnSections(legacy,false).visible.map(row=>row.id),['legacy']);
+ assert.equal(legacy.turnKey,'');
+});
+
+test('a native ordered read can recover missing rows before the first observed anchor',()=>{
+ const tool={id:'tool',kind:'tool',text:'',turnKey:'turn',workerTool:{kind:'execute'}};
+ const final={id:'answer',kind:'assistant',text:'final',turnKey:'turn'};
+ assert.deepEqual(retainWorkerOutput([final],[tool,final],undefined,true).map(row=>row.id),['tool','answer']);
 });

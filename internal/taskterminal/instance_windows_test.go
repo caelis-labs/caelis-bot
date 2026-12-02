@@ -179,11 +179,6 @@ func TestWindowsConsoleClaimsOncePreservesUnicodeArgvAndOwnsOnlyHandles(t *testi
 	if json.Unmarshal(identity, &recorded) != nil || recorded.PID != w.pid || recorded.Created == 0 {
 		t.Fatal("original creation identity lost after duplicate claim")
 	}
-	if _, err = w.Thumbnail(ctx); err == nil {
-		t.Log("Owned native console thumbnail captured")
-	} else {
-		t.Log("Host has no attestable rendered thumbnail:", err)
-	}
 	w.Release()
 	if n, e := windows.WaitForSingleObject(h, 0); e != nil || n != uint32(windows.WAIT_TIMEOUT) {
 		t.Fatal("release killed independent client", n, e)

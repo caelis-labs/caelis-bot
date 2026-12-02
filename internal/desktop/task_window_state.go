@@ -13,7 +13,6 @@ import (
 // Platform-specific operations such as placement remain in the native adapter.
 type taskWindowController interface {
 	Click(context.Context, string) error
-	Dismiss(context.Context, string) error
 	CancelAll()
 }
 
@@ -113,14 +112,10 @@ func (s *Service) taskWindowChanged(id string, event taskterminal.WindowEvent) {
 			d.taskFailure(s.text("native.taskTerminalNotConnected", nil))
 		}
 	}
-	observe := s.observeTaskTerminal
 	report := s.taskError
 	s.mu.Unlock()
 	if event.Err != nil && event.Phase == taskterminal.WindowUncertain && report != nil {
 		report(id, event.Err)
-	}
-	if event.Phase == taskterminal.WindowIdle && event.Err == nil && event.State == taskterminal.WindowForeground && observe != nil {
-		go observe(context.Background(), id)
 	}
 }
 func taskWindowErrorKey(err error) string {

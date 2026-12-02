@@ -1429,7 +1429,8 @@ button.sent-file:focus-visible {
   background: var(--caelis-chat);
 }
 
-.history-surface .compose-area {
+.history-surface .compose-area,
+.worker-controls .compose-area {
   flex: 1;
   min-width: 0;
   max-width: var(--chat-width);
@@ -1449,11 +1450,13 @@ button.sent-file:focus-visible {
     box-shadow var(--duration-normal) var(--ease-out);
 }
 
-.history-surface .compose-area:hover {
+.history-surface .compose-area:hover,
+.worker-controls .compose-area:hover {
   border-color: color-mix(in oklab, var(--muted) 38%, var(--line));
 }
 
-.history-surface .compose-area:focus-within {
+.history-surface .compose-area:focus-within,
+.worker-controls .compose-area:focus-within {
   border-color: color-mix(in oklab, var(--caelis-focus) 72%, var(--line));
   box-shadow: var(--shadow-composer-focus);
 }
@@ -1526,7 +1529,8 @@ button.sent-file:focus-visible {
   font-size: 12px;
 }
 
-.history-surface .composer-actions {
+.history-surface .composer-actions,
+.worker-controls .composer-actions {
   display: contents;
 }
 

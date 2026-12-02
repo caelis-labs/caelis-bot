@@ -1,14 +1,9 @@
 #import <Cocoa/Cocoa.h>
 
 // A local presentation of host-owned tasks. No runtime or task lifecycle lives
-// in these windows; only an explicit click can request a terminal attachment.
+// in these windows; a task click recalls the original Worker workbench.
 @interface BotTaskDock : NSObject
 @property(copy) void (^openTask)(NSString *identifier);
-@property(copy) void (^unpinTask)(NSString *identifier);
-@property(copy) void (^lockTask)(NSString *identifier, BOOL locked);
-@property(copy) void (^reorderTask)(NSString *identifier, NSString *before);
-@property(copy) void (^placeTask)(NSString *identifier, NSPoint point);
-@property(copy) void (^cancelOpening)(void);
 @property(copy) void (^gesture)(NSString *name);
 // Reuse the host's message bubble; the dock does not own a notice window.
 @property(copy) void (^notice)(NSString *message, BOOL pending);
@@ -17,7 +12,8 @@
 @property(copy, nonatomic) NSDictionary<NSString *, NSString *> *language;
 // A temporary attachment menu keeps the entry clickable, but only a click
 // expands it; opening the menu collapses any cards already on screen.
-- (void)captureTask:(NSString *)identifier source:(NSDictionary *)source;
+- (void)setDisplayMode:(int)mode;
+- (void)updateHitAt:(NSPoint)point;
 - (void)setTasks:(NSArray *)tasks;
 - (void)placeWithPet:(NSRect)pet bounds:(NSRect)bounds visible:(BOOL)visible;
 - (void)showFailure:(NSString *)message;

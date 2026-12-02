@@ -340,6 +340,14 @@ grant and revocation checks.
 
 ## Workers, peers and files
 
+The native Worker window joins retained messages with the bounded observation
+from the original Worker. The adapters project typed tool rows, diff and
+command output when available. Tool expansion and reading position are
+presentation state. Approvals and answers use the existing interaction owner
+and ledger. Explicit follow-ups use the same Task Manager and original request
+receipt. A stop is fenced by the execution observed in that window.
+
+
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;
 native Runtime owns execution, permissions, messages and task state. Submission IDs derive
@@ -353,11 +361,16 @@ and question closure remain distinct and execution-fenced. Host reports use dura
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 
-Local cards observe native work through an external terminal owned by launch completion
-and PID/birth identity. One-use attach receipts prove delivery; unknown launches remain
-fenced. Quit waits for exit and honors cancellation, without shell injection or prompt
-replay. Peer windows/browser task panes are read-only; closing stops only observation.
-Questions/approvals return to Bot conversation.
+Desktop task pills form a column in the retained task order and overlap when
+the work area limits its height. Fixed row centers drive hover independently
+of the paint order. Clicking the visible pill recalls the shared chat with
+the original task ID.
+The dock renders task status and title from the ledger without terminal capture. The renderer remembers the split and selected task. Observation,
+follow-up, stop and decisions continue through the original Manager and Runtime route.
+Closing the pane stops only observation. The terminal button checks the original local
+attach target and uses the existing controller. One-use attach receipts prove delivery,
+with launch and teardown bound to the original process identity. Browser task panes
+retain their existing observation flow.
 
 [machines](../internal/machines/service.go) keeps A's product task and B's isolated work
 owner. Foreign work never enters B's resident chat, task list, notifications or Agent.

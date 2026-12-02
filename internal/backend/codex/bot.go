@@ -230,7 +230,7 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 	// Only consumed state can supersede reconciliation. Metadata such as token
 	// usage or thread/started must not discard the only restored task snapshot.
 	switch event.Method {
-	case "item/started", "item/completed", "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta", "item/mcpToolCall/progress", "turn/started", "turn/completed", "serverRequest/resolved", "thread/closed", "thread/deleted":
+	case "item/started", "item/completed", "item/agentMessage/delta", "item/plan/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/commandExecution/outputDelta", "item/mcpToolCall/progress", "turn/started", "turn/completed", "serverRequest/resolved", "thread/closed", "thread/deleted":
 		s.childRevision[thread]++
 		s.childRetireSeq[thread]++
 	default:
@@ -260,7 +260,9 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 	switch event.Method {
 	case "item/started":
 		s.observeWorkItemLocked(s.taskByThread(thread), turn, n.Item, false)
-	case "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta":
+	case "item/reasoning/summaryPartAdded":
+		s.observeWorkDeltaLocked(s.taskByThread(thread), turn, n.ItemID, event.Method, "\n\n")
+	case "item/agentMessage/delta", "item/plan/delta", "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta":
 		s.observeWorkDeltaLocked(s.taskByThread(thread), turn, n.ItemID, event.Method, n.Delta)
 	case "item/mcpToolCall/progress":
 		if task := s.taskByThread(thread); task != nil {

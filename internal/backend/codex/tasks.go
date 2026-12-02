@@ -267,6 +267,7 @@ func (s *Session) taskView(t *taskRecord) api.Task {
 		execution := *t.Execution
 		execution.Profile = api.WorkerProfileID("codex", execution.Model)
 		v.Profile, v.Execution = execution.Profile, &execution
+		v.ModelProvider = t.ModelProvider
 	}
 	if s.binding.LostOwnerTasks[v.ID] {
 		if !terminal(v.Status) || t.Pending != "" || taskHasUnknownReceipt(t) || t.StopPendingRequest != "" && t.StopPendingStatus == "" {
@@ -446,6 +447,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		s.mu.Unlock()
 		return v, err
 	}
+	c.rpc.trackWorkerThread(t.Thread)
 	s.mu.Unlock()
 	return s.sendTask(ctx, t, api.TaskMessage{ID: id, RequestID: in.RequestID, Prompt: in.Prompt, Files: in.Files, FileDigests: in.FileDigests}, false)
 }

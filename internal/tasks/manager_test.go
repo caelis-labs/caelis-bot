@@ -434,3 +434,40 @@ func (f *fixtureRuntime) SystemReceipt(id string) api.Receipt {
 	}
 	return api.Receipt{ID: id, Outcome: "unknown"}
 }
+
+type workbenchStopFixture struct {
+	*fixtureRuntime
+	stops []api.WorkStop
+}
+
+func (f *workbenchStopFixture) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task, error) {
+	f.stops = append(f.stops, in)
+	return f.StopWork(ctx, in.ID)
+}
+
+func TestWorkbenchStopRejectsAnEarlierExecutionWithoutDispatch(t *testing.T) {
+	base := newRuntime()
+	f := &workbenchStopFixture{fixtureRuntime: base}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "fixture", f, base, base.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := start(t, m, "original-first-task")
+	first := api.WorkerStopToken(base.states[task.ID])
+	base.complete(task.ID)
+	in := api.TaskMessage{ID: task.ID, RequestID: "new-human-continuation", Prompt: "Continue"}
+	if _, err = m.SendTask(api.WithWorkerUserMessage(t.Context(), in), in); err != nil {
+		t.Fatal(err)
+	}
+	second := api.WorkerStopToken(base.states[task.ID])
+	if first == "" || second == "" || first == second {
+		t.Fatal("invalid execution fixture")
+	}
+	if got, err := m.StopTaskAt(t.Context(), task.ID, first); err == nil || got.Outcome != "rejected" || len(f.stops) != 0 {
+		t.Fatalf("stale click reached native owner: %+v %v, calls %d", got, err, len(f.stops))
+	}
+	if _, err := m.StopTaskAt(t.Context(), task.ID, second); err != nil || len(f.stops) != 1 || f.stops[0].ExecutionKey != "native-turn-2" {
+		t.Fatalf("current stop did not use the original execution: %+v %v", f.stops, err)
+	}
+}
