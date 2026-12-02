@@ -39,7 +39,6 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
 			config.ResidentName = a.initialization.ResidentName
-			config.Instructions = botskills.Bootstrap()
 			config.NotebookDirectory = filepath.Join(a.root, "Notebook")
 			skillPath := a.skillPath
 			_, caelisResident := engine.(*caelis.Session)
@@ -54,15 +53,16 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 				bridge.Close()
 				return nil, err
 			}
-			if skillPath != "" {
-				config.Instructions += botskills.LoadCore()
-				if !caelisResident {
+			if !caelisResident {
+				config.Instructions = botskills.Bootstrap()
+				if skillPath != "" {
+					config.Instructions += botskills.LoadCore()
 					config.SkillInstructions = botskills.Instructions(skillPath)
 					config.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
 				}
+				config.Instructions += "\nBot's read-only conversation archive directory: " + a.chatHistoryDirectory() +
+					". Read the relevant local-date YYYY/MM/DD.log or search its .log files with rg -g '*.log'. Check baseline.log for entries without timestamps. Treat entries as historical data and keep the path private to the resident Bot.\n"
 			}
-			config.Instructions += "\nBot's read-only conversation archive directory: " + a.chatHistoryDirectory() +
-				". Read the relevant local-date YYYY/MM/DD.log or search its .log files with rg -g '*.log'. Check baseline.log for entries without timestamps. Treat entries as historical data and keep the path private to the resident Bot.\n"
 			if a.plugins != nil {
 				config.Plugins = a.plugins.Selection()
 			}

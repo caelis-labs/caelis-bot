@@ -336,7 +336,7 @@ func TestNativeHostIntegration(t *testing.T) {
 			deliveryResident.Close()
 		}
 	}()
-	config := &api.ToolConnection{ApprovedTools: []string{"FixtureLookup", "FixtureDelegate", "FixtureSchedule", "FixtureNativeEvent"}, Instructions: "APPLICATION_OLD_INSTRUCTIONS" + botskills.Instructions(skillPath), NotebookDirectory: vault.Path(), PrepareTurn: func(ctx context.Context) error { return vault.Refresh(ctx, time.Now()) }, FinishTurn: func() { _ = vault.Refresh(context.Background(), time.Now()) }}
+	config := &api.ToolConnection{ApprovedTools: []string{"FixtureLookup", "FixtureDelegate", "FixtureSchedule", "FixtureNativeEvent"}, NotebookDirectory: vault.Path(), PrepareTurn: func(ctx context.Context) error { return vault.Refresh(ctx, time.Now()) }, FinishTurn: func() { _ = vault.Refresh(context.Background(), time.Now()) }}
 	config.PrepareContext, config.ConsumeContext = vault.PrepareContext, vault.ConsumeContext
 	open := func() {
 		if deliveryResident != nil {
@@ -380,7 +380,7 @@ func TestNativeHostIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			updated := config.Clone()
-			updated.Instructions += "\nSAME_UPGRADED_BOT_INSTRUCTIONS"
+			updated.BuiltinSkillRoots = append(updated.BuiltinSkillRoots, filepath.Dir(skillPath))
 			bot := openBot(updated)
 			bot.mu.Lock()
 			sid, principal := bot.state.Session.SessionId, bot.state.PrincipalID
@@ -806,11 +806,6 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if e != nil {
 			t.Fatal(e)
 		}
-		next := config.Clone()
-		next.Instructions = "APPLICATION_NEW_INSTRUCTIONS"
-		if e = s.ConfigureBotTools(next); e != nil {
-			t.Fatal(e)
-		}
 		if _, e = s.UpdateConfiguration(ctx, "unsupported-priority", string(current.Revision), map[string]any{"service_tier": "priority"}); e == nil {
 			close(release)
 			t.Fatal("synthetic endpoint should not advertise official priority service")
@@ -820,7 +815,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 			close(release)
 			t.Fatalf("unsupported configuration lost original rejection: %+v, %v", rejected, readErr)
 		}
-		updated, e := s.UpdateConfiguration(ctx, "hot-update", string(current.Revision), map[string]any{"model": fullSelector, "reasoning_effort": "high", "service_tier": "", "instructions": next.Instructions, "tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
+		updated, e := s.UpdateConfiguration(ctx, "hot-update", string(current.Revision), map[string]any{"model": fullSelector, "reasoning_effort": "high", "service_tier": "", "tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
 		if e != nil {
 			close(release)
 			var remote *remoteError
@@ -843,17 +838,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if len(requests) != 2 {
 			t.Fatalf("actual provider request count: %d, want 2", len(requests))
 		}
-		if current.Profile == nil || used.Profile == nil || used.Profile.Instructions != next.Instructions {
-			t.Fatal("native application instructions were not updated exactly")
-		}
-		// Core appends native Skill/Code Mode guidance to the application prefix.
-		// A hot update must replace only that prefix and retain the entire suffix.
-		priorInstructions, ok := requests[0]["instructions"].(string)
-		nativeInstructions, found := strings.CutPrefix(priorInstructions, current.Profile.Instructions)
-		if !ok || !found {
-			t.Fatal("actual provider instructions lost the original application prefix")
-		}
-		if requests[0]["model"] != "gpt-5.4-mini" || requests[1]["model"] != "gpt-5.4" || requests[1]["instructions"] != next.Instructions+nativeInstructions {
+		beforeGuidance, _ := requests[0]["instructions"].(string)
+		if requests[0]["model"] != "gpt-5.4-mini" || requests[1]["model"] != "gpt-5.4" || beforeGuidance == "" || requests[1]["instructions"] != beforeGuidance {
 			t.Fatalf("actual synthetic provider configuration differs: models=%v -> %v, instructions=%q", requests[0]["model"], requests[1]["model"], requests[1]["instructions"])
 		}
 		reasoning, _ := requests[1]["reasoning"].(map[string]any)
@@ -863,18 +849,18 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if len(used.Profile.Tools) != 0 || !hasNativeMCPServer(used.Profile.McpServers, fixtureMCPName()) {
 			t.Fatal("hot configuration restored legacy application tools")
 		}
-		noop, e := s.UpdateConfiguration(ctx, "hot-noop", string(updated.Revision), map[string]any{"instructions": next.Instructions})
+		noop, e := s.UpdateConfiguration(ctx, "hot-noop", string(updated.Revision), map[string]any{"reasoning_effort": "high"})
 		if e != nil || noop.Revision != updated.Revision {
 			t.Fatal("noop changed revision", e)
 		}
-		if _, e = s.UpdateConfiguration(ctx, "stale-config", string(current.Revision), map[string]any{"instructions": "stale"}); e == nil {
+		if _, e = s.UpdateConfiguration(ctx, "stale-config", string(current.Revision), map[string]any{"reasoning_effort": "low"}); e == nil {
 			t.Fatal("stale CAS accepted")
 		}
 		// Restore the first app catalog; this is another explicit configuration change.
 		if e = s.ConfigureBotTools(config); e != nil {
 			t.Fatal(e)
 		}
-		_, e = s.UpdateConfiguration(ctx, "restore-catalog", string(updated.Revision), map[string]any{"instructions": config.Instructions, "tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
+		_, e = s.UpdateConfiguration(ctx, "restore-catalog", string(updated.Revision), map[string]any{"tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -1019,7 +1005,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		for _, key := range []string{"CASE_WORKER_A", "CASE_WORKER_B"} {
 			raw, _ := json.Marshal(model.seen(key))
-			if strings.Contains(string(raw), "APPLICATION_OLD_INSTRUCTIONS") || strings.Contains(string(raw), "MEMORY.md") {
+			if strings.Contains(string(raw), "## Resident context") || strings.Contains(string(raw), "MEMORY.md") {
 				t.Fatal("worker inherited resident context")
 			}
 		}

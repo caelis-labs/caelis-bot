@@ -20,7 +20,7 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	if c == nil {
 		return errors.New("应用工具绑定无效或已固定")
 	}
-	profile := wire.SessionProfile{Version: "caelis-bot-application-v1", Execution: s.executionMode, Instructions: c.Instructions, Tools: []wire.SessionToolDefinition{}}
+	profile := wire.SessionProfile{Version: "caelis-bot-application-v1", Execution: s.executionMode, Tools: []wire.SessionToolDefinition{}}
 	if c.RuntimeVersion != "" {
 		profile.Version += "/" + c.RuntimeVersion
 	}
@@ -67,6 +67,21 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	s.profile = profile
 	s.mu.Unlock()
 	return nil
+}
+
+// The bundled release's generated reader still has a required instructions
+// field. Shadow it only on new resident writes until the protocol is repinned.
+type residentProfileWrite struct {
+	wire.SessionProfile
+	RetiredInstructions *string `json:"instructions,omitempty"`
+}
+
+func (s *Session) createResident(ctx context.Context, operation string, profile wire.SessionProfile) (wire.CommandResult, error) {
+	request := struct {
+		OperationID string               `json:"operation_id"`
+		Profile     residentProfileWrite `json:"profile"`
+	}{OperationID: operation, Profile: residentProfileWrite{SessionProfile: profile}}
+	return s.command(ctx, operation, "/sessions", request)
 }
 
 func (s *Session) checkCapabilityAssembly(info wire.ServerInfo) error {
@@ -142,7 +157,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			s.mu.Lock()
 			s.state.CreateID = op
 			s.mu.Unlock()
-			out, e := s.command(ctx, op, "/sessions", wire.CreateSessionRequest{OperationId: &op, Profile: &profile})
+			out, e := s.createResident(ctx, op, profile)
 			if e != nil {
 				s.mu.Lock()
 				if _, persisted := s.state.Operations[op]; !persisted {
@@ -188,7 +203,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 		return e
 	}
 	// Read current configuration, not immutable creation profile. Rebind only the
-	// application-owned instructions/catalog; preserve user model changes.
+	// application-owned capabilities; preserve user model changes.
 	s.mu.Lock()
 	pendingPlugin := s.pluginConfigurationUnknownLocked()
 	pendingConfiguration := s.configurationRecoveryPendingLocked()
@@ -214,10 +229,10 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	}
 	profile := s.profile
 	servers := profile.McpServers
-	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 || desired.Profile.Instructions != profile.Instructions ||
+	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 ||
 		!slices.EqualFunc(desired.Profile.McpServers, servers, sameMCPServer) || !slices.Equal(desired.Profile.SkillRoots, profile.SkillRoots) ||
 		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
-		patch := map[string]any{"instructions": profile.Instructions, "mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
+		patch := map[string]any{"mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
 		clearLegacyCatalog(patch, desired.Profile, profile.ToolsVersion)
 		s.applyResidentToolSets(patch)
 		// Operation IDs share the Host principal namespace. Include the Session

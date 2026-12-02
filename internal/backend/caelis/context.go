@@ -298,11 +298,10 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		if modelChange == nil {
 			s.configureApproval(&profile)
 		}
-		profile.Instructions = s.profile.Instructions
 		profile.Tools = nil
 		profile.ToolsVersion = s.profile.ToolsVersion
 		profile.ToolSets = s.residentToolSets()
-		_, renewalErr = s.command(ctx, op, "/sessions", wire.CreateSessionRequest{OperationId: &op, Profile: &profile})
+		_, renewalErr = s.createResident(ctx, op, profile)
 	} else if pending.Outcome == "unknown" {
 		renewalErr = s.recoverOperation(ctx, op)
 	}

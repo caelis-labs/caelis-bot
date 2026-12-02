@@ -74,8 +74,12 @@ approval owners. The Agent receives `caelis_tasks` as a standard MCP declaration
 scoped to the Notebook. The resident excludes Thread tools on both drivers.
 Workers retain their own Session, workspace, model selection and tool assembly.
 Bot-owned skill files live in the Notebook's standard project skill directory,
-where both Core and the external Agent can discover them. The Agent manages its
-own project configuration and native tools.
+where both Core and the external Agent can discover them. Resident profiles carry
+execution and discovery settings. The Bot supplies the assigned name as bounded
+context in the first eligible ordinary user prompt of a Session. The original
+input receipt keeps the prefix out of displayed history and prevents another
+injection on reconnect or a driver switch. The Agent manages its own project
+configuration and native tools.
 
 Current profiles use Core's ordinary shell and environment defaults. When
 selecting ACP on an earlier profile that explicitly encoded those defaults,
@@ -297,8 +301,8 @@ the native turn.
 [Packaged English skills](../internal/botskills/skills.go) install owned bundles under
 private `app-skills`, preserving Notebook/plugin/custom skills. Discovery exposes only
 name, description and location; native file tools load bodies/references on demand.
-Codex uses resident developer metadata; Caelis uses selected `skill_roots` without a
-second profile guide. Neither installs globally or copies the private catalog/Notebook
+Codex uses resident developer metadata. Caelis uses the Notebook's selected
+`skill_dirs` for discovery. Neither installs globally or copies the private catalog/Notebook
 into ordinary sessions/Workers. Running Workers retain start context. Behavior changes
 require checking Bot guidance; architecture-only edits do not.
 

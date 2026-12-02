@@ -41,7 +41,7 @@ func TestOlderHostRejectsExplicitResidentACPBeforeConfigurationWrites(t *testing
 
 func TestLegacyResidentACPSelectionUsesIdleHandoffAndKeepsOriginalReceipt(t *testing.T) {
 	const originalID = "previous-user-request"
-	original := wire.SessionProfile{Version: "caelis-bot-application-v1", Model: "native", Execution: "workspace-write",
+	original := wire.SessionProfile{Version: "caelis-bot-application-v1", Model: "native", Execution: "workspace-write", Instructions: "retired value from the old Host",
 		Workspace:       &wire.SessionWorkspace{Cwd: pointer(t.TempDir())},
 		Permissions:     &wire.SessionPermissions{Mode: pointer("workspace-write"), ApprovalMode: pointer("manual")},
 		ExecutionConfig: &wire.ExecutionConfig{Environment: &wire.EnvironmentConfig{Inherit: pointer(true)}, Shell: &wire.ShellConfig{Login: pointer(false)}}}
@@ -55,11 +55,21 @@ func TestLegacyResidentACPSelectionUsesIdleHandoffAndKeepsOriginalReceipt(t *tes
 			if createID != "" || r.Method != http.MethodPost {
 				t.Error("duplicate or invalid migration create")
 			}
-			var in wire.CreateSessionRequest
+			var in struct {
+				OperationID string          `json:"operation_id"`
+				Profile     json.RawMessage `json:"profile"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				t.Error(err)
 			}
-			created, createID = *in.Profile, value(in.OperationId)
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(in.Profile, &fields); err != nil || fields["instructions"] != nil {
+				t.Errorf("handoff sent the retired field: %s, %v", in.Profile, err)
+			}
+			if err := json.Unmarshal(in.Profile, &created); err != nil {
+				t.Error(err)
+			}
+			createID = in.OperationID
 			writeFixture(w, wire.CommandResult{OperationId: createID, Outcome: "committed", SessionId: pointer("next")})
 		case "/sessions/main/state":
 			writeFixture(w, wire.SessionState{SessionId: "main"})
