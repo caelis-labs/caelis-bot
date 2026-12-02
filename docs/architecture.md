@@ -361,8 +361,9 @@ and question closure remain distinct and execution-fenced. Host reports use dura
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 
-Desktop cards recall the shared chat and carry the original task ID in the native
-presentation request. The renderer remembers the split and selected task. Observation,
+Desktop task pills fan out from the pet in the retained task order. Hover brings
+a pill forward, and its click recalls the shared chat with the original task ID.
+The dock renders task status and title from the ledger without terminal capture. The renderer remembers the split and selected task. Observation,
 follow-up, stop and decisions continue through the original Manager and Runtime route.
 Closing the pane stops only observation. The terminal button checks the original local
 attach target and uses the existing controller. One-use attach receipts prove delivery,

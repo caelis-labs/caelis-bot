@@ -154,13 +154,11 @@ The same workbench can observe local and remote Workers and exposes their availa
 controls. Closing the pane leaves the task running. Never create a task merely to
 view retained work.
 
-The workbench can attach a terminal when the original local task supports it. Respect
-the terminal's close confirmation; cancellation preserves the card and client. An unknown launch
-stays with its original attempt. Terminal preferences are in Settings → General →
-Advanced task settings; change them only when requested. Previews are cached stills,
-not images available through task tools. Routine monitoring needs neither Screen
-Recording nor Accessibility; use Settings → Privacy & permissions for an actual
-permission problem.
+The workbench can attach a terminal when the original local task supports it.
+An unknown launch stays with its original attempt. Terminal preferences are in
+Settings → General → Advanced task settings. Change them only when requested.
+Routine task observation needs neither Screen Recording nor Accessibility. Use
+Settings → Privacy & permissions for an actual permission problem.
 
 Browser tools run on the configured host or selected Worker, not the viewer's
 machine. Closing a browser does not stop work. Web has no terminal window;

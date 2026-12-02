@@ -96,10 +96,6 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	s.configureCaptureBackend(back)
 	s.taskPreferences = core.TaskPreferences
 	s.saveTaskPreferences = core.SaveTaskPreferences
-	s.removeTaskPin = func(id string) error { _, err := core.PinTask(id, false); return err }
-	s.lockTaskPin = func(id string, locked bool) error { _, err := core.LockTask(id, locked); return err }
-	s.clearTaskPins = core.ClearTasks
-	s.moveTaskPin = core.MoveTask
 	s.needsIntroduction = func() bool {
 		v := back.BotInitialization()
 		return v.Required || v.Status == "rejected" || v.Status == "unknown"

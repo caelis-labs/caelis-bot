@@ -261,7 +261,7 @@ func (b *controlledBinding) Confirm(ctx context.Context, pid int) error {
 }
 func (b *controlledBinding) Release() {} // Launcher owns the native handle.
 func (b *controlledBinding) Observe(ctx context.Context) (WindowObservation, error) {
-	b.launcher.lockOperation()
+	b.launcher.mu.Lock()
 	defer b.launcher.mu.Unlock()
 	if b.launcher.windows[b.id] != b.window {
 		return WindowObservation{State: WindowClosed, Settled: true}, nil
@@ -271,7 +271,7 @@ func (b *controlledBinding) Observe(ctx context.Context) (WindowObservation, err
 	return o, err
 }
 func (b *controlledBinding) Apply(ctx context.Context, command WindowCommand) error {
-	b.launcher.lockOperation()
+	b.launcher.mu.Lock()
 	defer b.launcher.mu.Unlock()
 	if b.launcher.windows[b.id] != b.window {
 		return ErrWindowIdentity

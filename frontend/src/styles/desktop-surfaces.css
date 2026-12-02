@@ -978,16 +978,16 @@ body[data-surface="windows-tasks"] {
   padding: 0;
   border: 0;
   border-radius: 14px;
-  background: transparent;
-  box-shadow: none;
-  color: #ffffff;
-  text-shadow: 0 1px 2px #000b;
+  background: var(--bubble-reading-fill);
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+  color: var(--muted);
   font-size: 8px;
   cursor: pointer;
 }
 
 .windows-task-compact:hover {
-  background: rgba(0, 0, 0, 0.14);
+  border-color: var(--accent);
 }
 
 .windows-task-compact[data-running="true"] span {
@@ -1013,213 +1013,85 @@ body[data-surface="windows-tasks"] {
   }
 }
 
-.windows-task-dock {
-  position: relative;
-  width: 100%;
-  height: 100dvh;
-  box-sizing: border-box;
-  overflow: hidden;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #ffffff;
-}
-
 .windows-task-dock ol {
-  position: absolute;
-  inset: 0;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.windows-task-dock[data-vertical] ol {
-  bottom: 48px;
-}
-
 .windows-task-dock li {
   position: absolute;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  pointer-events: none;
 }
 
-.windows-task-dock li.dragging {
-  opacity: 0.55;
-}
-
-.windows-task-dock button {
-  box-sizing: border-box;
-  border: 0;
-  padding: 0;
-  box-shadow: none;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-}
-
-.windows-task-dock .task-preview {
-  position: absolute;
-  inset: 0;
+.windows-task-dock .task-pill {
+  display: flex;
+  pointer-events: auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  touch-action: none;
-  user-select: none;
+  padding: 0 11px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bubble-reading-fill);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: start;
   cursor: pointer;
 }
 
-.windows-task-dock .task-preview-image {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: absolute;
-  inset: 6px 9px 49px;
-  overflow: hidden;
-  border: 1px solid #ffffff30;
-  border-radius: 14px;
-  background: #191919a8;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+.task-pill:focus-visible,
+.windows-task-compact:focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: -3px;
 }
 
-.windows-task-dock li[data-prominent] .task-preview-image {
-  inset-inline: 3px;
-  background: #191919bd;
+.task-pill svg,
+.task-pill-spinner {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
 }
 
-.windows-task-dock li.drop-before .task-preview-image {
-  outline: 2px solid #b8b6ff;
-  outline-offset: -2px;
+.task-pill[data-status="failed"] svg {
+  color: var(--caelis-error);
 }
 
-.windows-task-dock .task-preview-image > svg {
-  width: 48px;
-  height: 48px;
-  opacity: 0.8;
+.task-pill[data-status*="approval"] svg {
+  color: var(--caelis-warning);
 }
 
-.windows-task-dock .task-preview-image img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.windows-task-dock[data-vertical] .task-preview-image {
-  bottom: 6px;
-}
-
-.windows-task-dock .task-caption {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 5px;
-  height: 38px;
-  text-shadow: 0 1px 3px #000000, 0 0 4px #000b;
-  pointer-events: none;
-}
-
-.windows-task-dock .task-caption strong {
-  display: block;
+.task-pill-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 20px;
 }
 
-.windows-task-dock .task-caption small {
-  display: block;
-  font-size: 10px;
-  line-height: 16px;
-  color: #ffffffe0;
-}
-
-.windows-task-dock li:not([data-prominent]) .task-caption {
+.task-pill[data-front="false"] > * {
   visibility: hidden;
 }
 
-.windows-task-dock .task-stack-caption {
-  left: 18px;
-  right: 40px;
-  bottom: 4px;
+.task-pill-spinner {
+  box-sizing: border-box;
+  border: 1.6px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
 }
 
-.windows-task-dock .task-card-actions {
-  position: absolute;
-  top: 11px;
-  right: 13px;
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  pointer-events: none;
+@media (prefers-reduced-motion: no-preference) {
+  .task-pill[data-front="true"] .task-pill-spinner {
+    animation: windows-task-spin 1s linear infinite;
+  }
 }
 
-.windows-task-dock li[data-prominent]:hover .task-card-actions,
-.windows-task-dock li:focus-within .task-card-actions {
-  opacity: 1;
-  pointer-events: auto;
+@keyframes windows-task-spin {
+  to { transform: rotate(360deg); }
 }
 
-.windows-task-dock .task-card-actions button,
-.windows-task-dock .task-clear {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: #10101050;
-}
-
-.windows-task-dock .task-card-actions button:hover,
-.windows-task-dock .task-clear:hover {
-  background: #101010a0;
-}
-
-.windows-task-dock button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.windows-task-dock button:focus-visible {
-  outline: 2px solid #c6c4ff;
-  outline-offset: -2px;
-}
-
-.windows-task-dock .task-card-actions svg,
-.windows-task-dock .task-clear svg {
-  width: 16px;
-  height: 16px;
-}
-
-.windows-task-dock .task-clear {
-  position: absolute;
-  right: 2px;
-  bottom: 4px;
-  z-index: 1001;
-  opacity: 0;
-}
-
-.windows-task-dock:hover .task-clear,
-.windows-task-dock:focus-within .task-clear {
-  opacity: 1;
-}
-
-.windows-task-dock .task-empty,
-.windows-task-dock .task-dock-notice {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  right: 8px;
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: #191919c9;
-  font-size: 12px;
-}
 
 body[data-surface="capture"] {
   background: transparent;

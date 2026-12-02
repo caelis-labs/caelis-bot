@@ -64,11 +64,6 @@ type Service struct {
 	taskPreferences         func() tasks.Preferences
 	saveTaskPreferences     func(tasks.Preferences) (tasks.Preferences, error)
 	terminalChoices         func() []taskterminal.Choice
-	removeTaskPin           func(string) error
-	lockTaskPin             func(string, bool) error
-	clearTaskPins           func() error
-	moveTaskPin             func(string, string) error
-	observeTaskTerminal     func(context.Context, string)
 	taskWindows             taskWindowController
 	taskWindowEvents        map[string]taskterminal.WindowEvent
 	taskWindowPrompt        string

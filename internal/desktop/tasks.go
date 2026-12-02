@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"slices"
-	"time"
 )
 
 type taskDriver interface {
@@ -17,25 +15,12 @@ type taskDriver interface {
 }
 
 func (s *Service) observeTasks(tasks []api.TaskPreview) {
-	// Terminal app choice is desktop presentation metadata, not backend state.
-	type presentation struct {
-		api.TaskPreview
-		Terminal string `json:"terminal,omitempty"`
-	}
-	views := make([]presentation, len(tasks))
-	terminal := ""
-	if s.taskPreferences != nil {
-		terminal = s.taskPreferences().Terminal
-	}
-	for i, task := range tasks {
-		views[i] = presentation{TaskPreview: task, Terminal: terminal}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
 		return
 	}
-	data, _ := json.Marshal(views)
+	data, _ := json.Marshal(tasks)
 	current := make(map[string]api.TaskPreview, len(tasks))
 	for _, task := range tasks {
 		current[task.ID] = task
@@ -93,45 +78,4 @@ func (s *Service) openTask(ctx context.Context, id string) error {
 		return errors.New("task is unavailable")
 	}
 	return s.taskWindows.Click(ctx, id)
-}
-
-func (s *Service) cancelTerminalOpening() {
-	if s.taskWindows != nil {
-		s.taskWindows.CancelAll()
-	}
-}
-
-// UI close is stronger than Bot unpin: close only the owned attach client,
-// then persist list removal. There is deliberately no StopWork dependency.
-func (s *Service) dismissTask(ctx context.Context, id string) error {
-	if !s.taskWindowAllowed(id) || s.taskWindows == nil {
-		return errors.New("task is unavailable")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	if err := s.taskWindows.Dismiss(ctx, id); err != nil {
-		if errors.Is(err, taskterminal.ErrWindowCloseCancelled) || errors.Is(err, taskterminal.ErrWindowClosePending) || errors.Is(err, context.Canceled) {
-			return nil // Keep the card; user consent is neither failure nor exit.
-		}
-		s.taskListFailure("native.taskCloseFailed")
-		return err
-	}
-	return s.unpinTask(id)
-}
-func (s *Service) moveTask(id, before string) error {
-	if s.moveTaskPin == nil {
-		return errors.New("task order is unavailable")
-	}
-	if err := s.moveTaskPin(id, before); err != nil {
-		s.taskListFailure("native.taskListChangeFailed")
-		return err
-	}
-	return nil
-}
-func (s *Service) taskListFailure(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if d, ok := s.native.(taskDriver); ok && !s.stopped {
-		d.taskFailure(s.text(key, nil))
-	}
 }

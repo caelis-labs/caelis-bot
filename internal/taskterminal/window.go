@@ -36,23 +36,10 @@ func NewManaged(directory string, open func(context.Context, string) (Window, er
 	return &Launcher{directory: directory, openWindow: open, windows: map[string]Window{}}
 }
 
-// Explicit operations have priority over optional observations. Hold admission
-// while acquiring mu so a new observation cannot slip in after cancellation.
-// Observations release mu without acquiring observationMu (no lock inversion).
-func (l *Launcher) lockOperation() {
-	l.observationMu.Lock()
-	if l.observationCancel != nil {
-		l.observationCancel()
-		l.observationCancel = nil
-	}
-	l.mu.Lock()
-	l.observationMu.Unlock()
-}
-
 // Close releases observation handles and task attempt directories. It never
 // closes terminal windows or stops their clients; Runtime owns that decision.
 func (l *Launcher) Close() {
-	l.lockOperation()
+	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, w := range l.windows {
 		l.cleanAttempts(id)
@@ -62,7 +49,7 @@ func (l *Launcher) Close() {
 }
 
 func (l *Launcher) Dismiss(ctx context.Context, id string) error {
-	l.lockOperation()
+	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err

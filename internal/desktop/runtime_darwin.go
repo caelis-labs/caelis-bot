@@ -85,8 +85,6 @@ func Run(assets fs.FS) error {
 
 	defer terminalWindows.Close()
 	s.taskWindows = terminalWindows
-	s.observeTaskTerminal = func(ctx context.Context, id string) { s.observeMacTaskTerminal(ctx, id, terminalWindows) }
-	log.Printf("Task terminal preview capability: %s", taskSnapshotStatus())
 	s.taskError = func(id string, err error) {
 		diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "terminal", Code: "task_open_failed", Item: id, Reason: diagnosticlog.Reason(err.Error()), Fingerprint: diagnosticlog.Fingerprint([]byte(err.Error()))})
 	}
@@ -466,6 +464,12 @@ func Run(assets fs.FS) error {
 	}
 	updateLanguage(s.LanguagePreferences())
 	s.displayChanged = func(state DisplayState) {
+		s.mu.Lock()
+		d, ok := s.native.(*macDriver)
+		s.mu.Unlock()
+		if ok {
+			d.taskDisplay(state)
+		}
 		for _, window := range []*application.WebviewWindow{history, settings, preview} {
 			macWindowDisplay(window, state)
 		}
@@ -500,7 +504,9 @@ func Run(assets fs.FS) error {
 		if !installMacAppIcon() {
 			log.Print("Desktop application icon could not be decoded")
 		}
-		s.start(newMacDriver(pet, bubble, history, prop, s, quit, core.RequestReconnectProbe))
+		driver := newMacDriver(pet, bubble, history, prop, s, quit, core.RequestReconnectProbe)
+		driver.taskDisplay(s.DisplayPreferences())
+		s.start(driver)
 		installMacArtifactPreviewToolbar(preview, s.LanguagePreferences().Locale)
 		styleMacSettings(settings)
 		startMacUpdater(s, core.PrepareUpdate, core.CancelUpdate, func() error {

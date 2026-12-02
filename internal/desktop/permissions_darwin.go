@@ -13,6 +13,10 @@ package desktop
 
 static char *permission_app_path(void) { return strdup(NSBundle.mainBundle.bundlePath.UTF8String); }
 static char *permission_app_id(void) { return strdup((NSBundle.mainBundle.bundleIdentifier?:@"").UTF8String); }
+static int screen_recording_status(void) {
+ if (@available(macOS 14.0,*)) return !bot_screen_capture_denied() && CGPreflightScreenCaptureAccess()?2:1;
+ return 0;
+}
 static int permission_development(void) {
  @autoreleasepool {
  SecCodeRef code=NULL;CFDictionaryRef info=NULL;int result=1;
@@ -109,8 +113,11 @@ func systemPermissionState(preference string) SystemPermissionState {
 	if C.permission_accessibility() != 0 {
 		ax = "authorized"
 	}
-	capture := taskSnapshotStatus()
-	if capture == "available" {
+	capture := "unsupported"
+	switch C.screen_recording_status() {
+	case 1:
+		capture = "permissionRequired"
+	case 2:
 		capture = "authorized"
 	}
 	state.Permissions = append(state.Permissions, SystemPermission{ID: "accessibility", Status: ax}, SystemPermission{ID: "screenCapture", Status: capture})
@@ -144,7 +151,7 @@ func requestSystemPermission(ctx context.Context, id, preference string) (Permis
 	}
 	switch id {
 	case "screenCapture":
-		if taskSnapshotStatus() == "unsupported" {
+		if C.screen_recording_status() == 0 {
 			return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
 		}
 		// This is intentionally not CGRequestScreenCaptureAccess. ScreenCaptureKit

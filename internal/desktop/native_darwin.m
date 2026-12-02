@@ -18,11 +18,6 @@
 #import "capture_darwin.h"
 extern void desktopEvent(uintptr_t handle, int kind, double x, double y, double scale);
 extern void desktopTaskOpen(uintptr_t handle, char *identifier);
-extern void desktopTaskCancelOpening(uintptr_t handle);
-extern void desktopTaskUnpin(uintptr_t handle, char *identifier);
-extern void desktopTaskLock(uintptr_t handle, char *identifier, int locked);
-extern void desktopTaskMove(uintptr_t handle,char *identifier,char *before);
-extern void desktopTaskPlace(uintptr_t handle,char *identifier,double x,double y);
 static void bot_js(NSWindow *window, NSString *js);
 
 // Ordinary Spaces and other apps' full-screen Spaces are separate AppKit policies.
@@ -342,6 +337,7 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
 }
 - (void)updateHit {
     NSPoint point = NSEvent.mouseLocation;
+    [self.taskDock updateHitAt:point];
     if (self.dragging || [self.inputView capturesPointer:point atTime:NSProcessInfo.processInfo.systemUptime]) return;
     NSRect frame = self.pet.frame;
     BOOL hit = NO;
@@ -591,11 +587,6 @@ void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t h
             if(weak.handle)desktopTaskOpen(weak.handle,(char *)identifier.UTF8String);
         });
     };
-    host.taskDock.cancelOpening=^{if(weak.handle)desktopTaskCancelOpening(weak.handle);};
-    host.taskDock.unpinTask=^(NSString *identifier){if(weak.handle)desktopTaskUnpin(weak.handle,(char *)identifier.UTF8String);};
-    host.taskDock.lockTask=^(NSString *identifier,BOOL locked){if(weak.handle)desktopTaskLock(weak.handle,(char *)identifier.UTF8String,locked);};
-    host.taskDock.reorderTask=^(NSString *identifier,NSString *before){if(weak.handle)desktopTaskMove(weak.handle,(char *)identifier.UTF8String,(char *)before.UTF8String);};
-    host.taskDock.placeTask=^(NSString *identifier,NSPoint p){if(weak.handle)desktopTaskPlace(weak.handle,(char *)identifier.UTF8String,p.x,p.y);};
     host.taskDock.gesture=^(NSString *name){
         if([name isEqualToString:@"attention"]) {
             bot_js(weak.history,@"window.dispatchEvent(new Event('task-dock-expanded'))");
@@ -923,10 +914,8 @@ void bot_language(void *pointer, char *json) {
     host.statusMenu = [host applicationMenu];
 }
 
-void bot_task_snapshot(void *pointer,const char *identifier,const char *source) {
-    NSData *data=[[NSString stringWithUTF8String:source] dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *value=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if([value isKindOfClass:NSDictionary.class])[((__bridge BotHost *)pointer).taskDock captureTask:[NSString stringWithUTF8String:identifier] source:value];
+void bot_task_display(void *pointer, int mode) {
+    [((__bridge BotHost *)pointer).taskDock setDisplayMode:mode];
 }
 
 void bot_task_transitions(void *pointer,char *data) {

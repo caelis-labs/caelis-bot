@@ -98,7 +98,6 @@ func Run(assets fs.FS) error {
 	terminalWindows := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), openConsole, core.WorkTerminal, s.taskWindowChanged, taskterminal.InputEpoch)
 	defer terminalWindows.Close()
 	s.taskWindows = terminalWindows
-	s.observeTaskTerminal = func(ctx context.Context, id string) { s.observeWindowsTaskTerminal(ctx, id, terminalWindows) }
 	s.taskError = func(id string, err error) {
 		assembly.Diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "terminal", Code: "task_open_failed", Item: id, Reason: diagnosticlog.Reason(err.Error())})
 	}

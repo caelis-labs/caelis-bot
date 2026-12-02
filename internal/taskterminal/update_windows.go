@@ -68,7 +68,7 @@ func (m *WindowManager) CloseClientsForUpdate(ctx context.Context) error {
 	for _, entry := range entries {
 		// Cancellation drains confirmation/revocation before taking the original
 		// binding lease. This is not list dismissal and does not remove task cards.
-		entry.launcher.lockOperation()
+		entry.launcher.mu.Lock()
 		for _, window := range entry.launcher.windows {
 			if client, ok := window.(interface{ CloseClientForUpdate(context.Context) error }); ok {
 				result = errors.Join(result, client.CloseClientForUpdate(ctx))

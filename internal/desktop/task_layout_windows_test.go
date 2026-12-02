@@ -13,12 +13,12 @@ func TestWindowsDockUsesFeetAnchorAndBoundedFan(t *testing.T) {
 		t.Fatal(compact)
 	}
 	fan := windowsTaskPlacement(pet, area, 3, true)
-	if fan.Vertical || fan.Width != 568 || fan.Height != 196 || fan.Y != 454 {
+	if fan.Vertical || fan.Width != 448 || fan.Height != 36 || fan.Y != 454 {
 		t.Fatal(fan)
 	}
 	pet.X, pet.Y = -190, 780
 	side := windowsTaskPlacement(pet, area, 3, true)
-	if !side.Vertical || !side.Reverse || side.Width != 240 || side.X >= pet.X {
+	if !side.Vertical || !side.Reverse || side.Width != 248 || side.X >= pet.X {
 		t.Fatal(side)
 	}
 	for _, count := range []int{1, 2, 30} {
@@ -36,5 +36,19 @@ func TestWindowsDockUsesFeetAnchorAndBoundedFan(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestWindowsDockRegionTracksPillCapsAtScaledDPI(t *testing.T) {
+	layout := WindowsTaskLayout{Width: 348, Height: 36}
+	regions := windowsTaskPillRegions(layout, 2, true, 522, 54)
+	if len(regions) != 2 || regions[0] != (windowsTaskPillRegion{0, 0, 372, 54, 54, 54}) ||
+		regions[1] != (windowsTaskPillRegion{150, 0, 522, 54, 54, 54}) {
+		t.Fatal(regions)
+	}
+	layout = WindowsTaskLayout{Width: 248, Height: 58, Vertical: true, Reverse: true}
+	regions = windowsTaskPillRegions(layout, 2, true, 248, 58)
+	if regions[0].top != 22 || regions[0].bottom != 58 || regions[1].top != 0 || regions[1].bottom != 36 {
+		t.Fatal(regions)
 	}
 }

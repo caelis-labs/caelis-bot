@@ -24,19 +24,19 @@ static BotTaskDockPlacement taskDockPlacement(NSRect pet, NSRect visible, NSUInt
     }
     // Bound the surface by the current work area, not by the number of tasks.
     // Extra tasks consume overlap inside these bounds rather than scroll space.
-    CGFloat maxWidth=MIN(safe.size.width,MAX(256,MIN(760,safe.size.width*0.65)));
-    CGFloat maxHeight=MIN(safe.size.height,MAX(196,MIN(620,safe.size.height*0.70)));
-    CGFloat width=MIN(maxWidth,256+MAX(0,(NSInteger)count-1)*156);
-    CGFloat height=MIN(196,safe.size.height);
+    CGFloat maxWidth=MIN(safe.size.width,MAX(248,MIN(760,safe.size.width*0.65)));
+    CGFloat maxHeight=MIN(safe.size.height,MAX(36,MIN(360,safe.size.height*0.70)));
+    CGFloat width=MIN(maxWidth,248+MAX(0,(NSInteger)count-1)*100);
+    CGFloat height=MIN(36,safe.size.height);
     CGFloat below=MAX(0,anchor-8-NSMinY(safe));
     BOOL centered=NSMidX(pet)-width/2>=NSMinX(safe) && NSMidX(pet)+width/2<=NSMaxX(safe);
     CGFloat right=NSMaxX(safe)-NSMaxX(pet)-8,left=NSMinX(pet)-8-NSMinX(safe);
     CGFloat up=MAX(0,NSMaxY(safe)-anchor),down=MAX(0,anchor-NSMinY(safe));
-    if(count>1 && (!centered || below<height) && MAX(left,right)>=240 && MAX(up,down)>=196) {
+    if(count>1 && (!centered || below<height) && MAX(left,right)>=248 && MAX(up,down)>=36) {
         result.vertical=YES;result.growsUp=up>=down;
-        height=MIN(MIN(maxHeight,196+(count-1)*116),result.growsUp?up:down);
-        CGFloat x=right>=left?NSMaxX(pet)+8:NSMinX(pet)-8-240;
-        result.frame=NSMakeRect(taskDockClamp(x,NSMinX(safe),NSMaxX(safe)-240),result.growsUp?anchor:anchor-height,240,height);
+        height=MIN(MIN(maxHeight,36+(count-1)*22),result.growsUp?up:down);
+        CGFloat x=right>=left?NSMaxX(pet)+8:NSMinX(pet)-8-248;
+        result.frame=NSMakeRect(taskDockClamp(x,NSMinX(safe),NSMaxX(safe)-248),result.growsUp?anchor:anchor-height,248,height);
         return result;
     }
     CGFloat above=MAX(0,NSMaxY(safe)-NSMaxY(pet)-8);
@@ -49,13 +49,11 @@ static BotTaskDockPlacement taskDockPlacement(NSRect pet, NSRect visible, NSUInt
 // Every card stays inside the bounded surface, including very dense lists.
 // Frames remain stable during hover; only painting and depth order change.
 static NSRect taskDockCardFrame(NSSize size, NSUInteger count, NSUInteger index, BOOL vertical, BOOL growsUp) {
-    CGFloat width=MIN(224,MAX(1,size.width-16));
-    CGFloat height=MIN(vertical?144:192,MAX(1,size.height-4));
-    CGFloat span=MAX(0,vertical?size.height-height-4:size.width-width-32);
-    CGFloat stride=count>1?MIN(vertical?116:156,span/(count-1)):0;
-    CGFloat x=vertical?8:8+index*stride;
-    CGFloat y=vertical?(growsUp?index*stride:size.height-height-4-index*stride):0;
-    // Clamp after multiplication too: the last reverse-growing slot can acquire
-    // a tiny negative origin through floating-point rounding.
+    CGFloat width=MIN(248,size.width);
+    CGFloat height=MIN(36,size.height);
+    CGFloat span=MAX(0,vertical?size.height-height:size.width-width);
+    CGFloat stride=count>1?span/(count-1):0;
+    CGFloat x=vertical?0:index*stride;
+    CGFloat y=vertical?(growsUp?index*stride:span-index*stride):0;
     return NSMakeRect(taskDockClamp(x,0,size.width-width),taskDockClamp(y,0,size.height-height),width,height);
 }
