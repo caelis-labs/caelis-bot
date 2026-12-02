@@ -5,7 +5,7 @@ import appIcon from '../../../../internal/desktop/assets/app-icon.png';
 import type { ModelOption } from '../../backend/contract';
 import { ModelParameters } from './ModelPicker';
 import type { ModelSelection } from './types';
-import { chooseModel, onboardingEffort, modelDescription, validCustomLimits } from './state';
+import { chooseModel, onboardingEffort, modelDescription, customConnectionReady } from './state';
 import { ProviderLogo, providerNames } from './OnboardingProviders';
 import {connectModels} from './connect-models';
 import { SettingsSelect } from '../../SettingsSelect';
@@ -107,9 +107,10 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
   if (update.installation) setDestination(current => current || update.installation!.destination);
   if (update.stage !== 'authorization' || !update.authorization?.canSubmit) setCode('');
  };
+ const detailsReady = !choice || customConnectionReady(kind,choice,command,contextWindow,maxOutput);
  const run = async (action?: ConnectAction, input: FlowInput = {}) => {
   if (working.current || !choice) return;
-  if (!flow && choice.id==='custom' && !validCustomLimits(contextWindow,maxOutput)) return;
+  if (!flow && !detailsReady) return;
   abort.current?.abort();
   const seq = ++serial.current, controller = new AbortController(); abort.current = controller;
   working.current = true; setBusy(true); setError('');
@@ -220,7 +221,7 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
      </>}
 
     </div> : null}
-    {!(onboarding&&kind==='account')&&<div className="setup-end provider-config-footer">{onboarding&&gateway&&!optionsFailed&&options.models.length>0&&<button className="text-action" disabled={busy||loading||onboarding&&flow?.stage==='complete'} onClick={()=>setOptionsRefresh(n=>n+1)}>{t(loading?'common.loading':'runtime.refreshModels')}</button>}{!onboarding&&<button disabled={busy} onClick={close}>{t('common.cancel')}</button>}<SetupButton className="primary" busy={onboarding&&submitting} disabled={busy || loading || !completing && ((kind==='api-key' && choice.id==='custom' && !validCustomLimits(contextWindow,maxOutput)) || (choice.custom && !command.trim()) || (kind === 'api-key' && ((multipleModels ? !selectedModels.length || selectedModels.some(id=>!options.models.some(m=>m.value===id)) : !model.trim()) || !safeWebURL(baseUrl) || (!ollama && !reuseAuth && !localGateway && !apiKey.trim()))))} onClick={() => completing?void finish():void run()}>{!onboarding&&busy ? t('connections.preparing') : kind === 'account' ? t('connections.continueLogin') : kind === 'agent' ? t('connections.checkAgent') : t(onboarding?(reuseAuth?'settings.setupNext':'settings.setupConnectAndContinue'):'connections.connect')}</SetupButton></div>}
+    {!(onboarding&&kind==='account')&&<div className="setup-end provider-config-footer">{onboarding&&gateway&&!optionsFailed&&options.models.length>0&&<button className="text-action" disabled={busy||loading||onboarding&&flow?.stage==='complete'} onClick={()=>setOptionsRefresh(n=>n+1)}>{t(loading?'common.loading':'runtime.refreshModels')}</button>}{!onboarding&&<button disabled={busy} onClick={close}>{t('common.cancel')}</button>}<SetupButton className="primary" busy={onboarding&&submitting} disabled={busy || loading || !completing && (!detailsReady || (kind === 'api-key' && ((multipleModels ? !selectedModels.length || selectedModels.some(id=>!options.models.some(m=>m.value===id)) : !model.trim()) || !safeWebURL(baseUrl) || (!ollama && !reuseAuth && !localGateway && !apiKey.trim()))))} onClick={() => completing?void finish():void run()}>{!onboarding&&busy ? t('connections.preparing') : kind === 'account' ? t('connections.continueLogin') : kind === 'agent' ? t('connections.checkAgent') : t(onboarding?(reuseAuth?'settings.setupNext':'settings.setupConnectAndContinue'):'connections.connect')}</SetupButton></div>}
    </>}
   </>}
   {!onboarding&&!flow&&kind==='account'&&choice&&<p className="provider-account-hint">{t('settings.providerAccountHint')}</p>}

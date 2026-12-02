@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
@@ -39,57 +40,92 @@ func (s *Session) ChangeExecution(ctx context.Context, v api.ExecutionSettings, 
 	if v.ApprovalMode != "workspace-write" {
 		return errors.New("当前会话的审批策略在创建时固定；模型和推理设置可实时更改")
 	}
-	if e := lockwait.Lock(ctx, &s.step); e != nil {
-		return e
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		if err := lockwait.Lock(ctx, &s.step); err != nil {
+			return err
+		}
+		wait, err := s.changeExecutionLocked(ctx, v, persist)
+		s.step.Unlock()
+		if wait == nil {
+			return err
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	defer s.step.Unlock()
+}
+
+func (s *Session) changeExecutionLocked(ctx context.Context, v api.ExecutionSettings, persist func() error) (<-chan struct{}, error) {
 	s.mu.Lock()
-	host := s.client
+	host, sid := s.client, s.state.Session.SessionId
 	s.mu.Unlock()
 	if isACPSelector(v.Model) && (host == nil || !host.residentACP) {
-		return errResidentACPUnavailable
+		return nil, errResidentACPUnavailable
 	}
 	// Reconcile original receipts before another settings mutation. A retry
 	// must not turn an unknown write into a new operation with a different ID.
-	if e := s.recoverConfigurations(ctx); e != nil {
-		return e
+	if err := s.recoverConfigurations(ctx); err != nil {
+		return nil, err
 	}
-	s.mu.Lock()
-	sid := s.state.Session.SessionId
-	s.mu.Unlock()
-	current, e := s.configuration(ctx, sid)
-	if e != nil {
-		return e
+	current, err := s.configuration(ctx, sid)
+	if err != nil {
+		return nil, err
 	}
-	if current.Profile.Model == v.Model && value(current.Profile.ReasoningEffort) == v.Effort && value(current.Profile.ServiceTier) == v.ServiceTier {
-		if e := persist(); e != nil {
-			return e
+	model := api.WorkModel(v)
+	if configuredResidentModel(current, model) {
+		if err := persist(); err != nil {
+			return nil, err
 		}
 		s.execution = v
-		return nil
+		return nil, nil
 	}
 	if isACPSelector(v.Model) && current.Profile.ExecutionConfig != nil {
-		e = s.switchLegacyResidentToACP(ctx, current, v)
+		if !hasDefaultResidentExecution(current.Profile.ExecutionConfig) {
+			return nil, errResidentExecutionIncompatible
+		}
+		s.mu.Lock()
+		head := s.conversationLocked()
+		if !head.Observed && s.connected && !s.closed {
+			// The observation loop needs step to bootstrap the stream. Wait for
+			// its notification without holding step, then re-read configuration.
+			wait := s.changed
+			s.requestRefreshLocked("main")
+			s.mu.Unlock()
+			return wait, nil
+		}
+		s.mu.Unlock()
+		err = s.switchLegacyResidentToACP(ctx, head, current, v)
 	} else {
-		_, e = s.updateConfiguration(ctx, sid, "settings-"+rand.Text(), string(current.Revision), map[string]any{"model": v.Model, "reasoning_effort": v.Effort, "service_tier": v.ServiceTier})
+		err = s.updateResidentModel(ctx, current, model)
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return nil, err
 	}
-	if e = persist(); e != nil {
-		return errors.New("运行时已保存设置，本地偏好写入失败；请重新读取设置")
+	if err := persist(); err != nil {
+		return nil, errors.New("运行时已保存设置，本地偏好写入失败；请重新读取设置")
 	}
 	s.execution = v
-	return nil
+	return nil, nil
+}
+
+func configuredResidentModel(config wire.SessionConfiguration, model api.WorkExecutionSettings) bool {
+	p := config.Profile
+	return p.Model == model.Model && value(p.ReasoningEffort) == model.Effort && value(p.ServiceTier) == model.ServiceTier
+}
+
+func (s *Session) updateResidentModel(ctx context.Context, current wire.SessionConfiguration, model api.WorkExecutionSettings) error {
+	_, err := s.updateConfiguration(ctx, current.SessionId, "settings-"+rand.Text(), string(current.Revision),
+		map[string]any{"model": model.Model, "reasoning_effort": model.Effort, "service_tier": model.ServiceTier})
+	return err
 }
 
 // A legacy binding's immutable execution config cannot be patched to ACP.
 // Reuse the existing idle handoff only when it encoded the standard defaults.
-func (s *Session) switchLegacyResidentToACP(ctx context.Context, current wire.SessionConfiguration, selected api.ExecutionSettings) error {
-	if !hasDefaultResidentExecution(current.Profile.ExecutionConfig) {
-		return errResidentExecutionIncompatible
-	}
-	head := s.ConversationState()
+func (s *Session) switchLegacyResidentToACP(ctx context.Context, head api.ConversationState, current wire.SessionConfiguration, selected api.ExecutionSettings) error {
 	intent, err := json.Marshal(struct {
 		Session, Turn, Revision string
 		Model                   api.ExecutionSettings

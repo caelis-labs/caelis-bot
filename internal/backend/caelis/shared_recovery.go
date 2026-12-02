@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/caelisruntime"
 )
 
-func (s *Session) connectWithRecovery(ctx context.Context) error {
+func (s *Session) connectWithRecovery(ctx context.Context, selection ...api.WorkExecutionSettings) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -20,7 +21,7 @@ func (s *Session) connectWithRecovery(ctx context.Context) error {
 	if err := caelisruntime.PrepareBundled(ctx, s.settings.CLIPath, s.settings.CaelisStore); err != nil {
 		return err
 	}
-	if err := s.connect(ctx); err == nil {
+	if err := s.connect(ctx, selection...); err == nil {
 		return nil
 	} else if ctx.Err() != nil {
 		return ctx.Err()
@@ -40,6 +41,6 @@ func (s *Session) connectWithRecovery(ctx context.Context) error {
 		}
 		// The new discovery, handshake, Store/principal check and original
 		// connection/operation journals remain authoritative for reconciliation.
-		return s.connect(ctx)
+		return s.connect(ctx, selection...)
 	}
 }

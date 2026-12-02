@@ -196,9 +196,22 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	}
 	op := "dream-renew-" + digest([]byte(id))
 	if idleTurn != nil {
-		op = "idle-renew-" + digest([]byte(id))
+		operationDigest := digest([]byte(id))
+		op = "idle-renew-" + operationDigest
+		// Keep using an earlier build's ID if it already dispatched this choice.
+		if _, legacyReceipt := s.state.Operations[op]; modelChange != nil && !legacyReceipt {
+			op = "model-renew-" + operationDigest
+		}
 	} else if toolTurn != "" {
 		op = toolRenewalID(id)
+	}
+	recordOutcome := func(err error) error {
+		if modelChange != nil {
+			// An explicit choice may retry the original receipt. Earlier Bot
+			// builds recorded the speculative deferral flag for this same ID.
+			return err
+		}
+		return s.recordDeferredRenewal(op, err)
 	}
 	if pending, exists := s.state.Operations[op]; toolTurn != "" && exists {
 		if !pending.RenewalDeferred && succeeded(wire.Outcome(pending.Outcome)) && slices.Contains(s.state.PastSessions, pending.Resource) {
@@ -255,7 +268,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	grants := clone(s.state.Grants)
 	ready := s.connected && !s.closed && c != nil && s.renewalReadyLocked(source, op, toolTurn != "")
 	s.mu.Unlock()
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	if !ready {
@@ -319,8 +332,10 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	}
 	s.mu.Unlock()
 	if (toolTurn != "" || idleTurn != nil) && pending.Path == "/sessions" && pending.Outcome == "unknown" {
-		if err := s.deferRenewal(op); err != nil {
-			return err
+		if modelChange == nil {
+			if err := s.deferRenewal(op); err != nil {
+				return err
+			}
 		}
 		return api.ErrConversationRenewalUnknown
 	}
@@ -366,7 +381,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 			}
 		}
 	}
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	// Reattach the same existing authorization to the new internal session.
@@ -380,7 +395,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		}
 		grants[key] = grantRecord{Grant: g, Fingerprint: old.Fingerprint}
 	}
-	if err := s.checkRenewalGuard(ctx, op); err != nil {
+	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	if idleTurn != nil {
@@ -390,7 +405,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		if err := c.json(ctx, "GET", "/sessions/"+idPath(source)+"/state", nil, &original, "", ""); err != nil {
 			return err
 		}
-		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) ||
+		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) || original.Approval.Active != nil ||
 			value(original.Run.Status) == "unknown" || turn != "" && turn != boundTurn {
 			return api.ErrConversationRenewalRejected
 		}
@@ -438,11 +453,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		return nil
 	})
 	s.mu.Unlock()
-	return s.recordDeferredRenewal(op, err)
-}
-
-func (s *Session) checkRenewalGuard(ctx context.Context, op string) error {
-	return s.recordDeferredRenewal(op, api.CheckRenewalGuard(ctx))
+	return recordOutcome(err)
 }
 
 func (s *Session) pastResidentOperationLocked(path string) bool {
@@ -493,7 +504,7 @@ func (s *Session) deferRenewal(op string) error {
 // reports keep their owners; their activity is not a global-quiescence gate.
 func (s *Session) renewalReadyLocked(source, renewal string, toolHandoff bool) bool {
 	v := s.state.Views[source]
-	if v == nil || !toolHandoff && nativeRunActive(v.State) {
+	if v == nil || !toolHandoff && (nativeRunActive(v.State) || v.State.Approval.Active != nil) {
 		return false
 	}
 	for id, operation := range s.state.Operations {

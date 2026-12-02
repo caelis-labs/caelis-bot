@@ -49,7 +49,11 @@ func (a *Application) activateRuntime(ctx context.Context, settings api.RuntimeS
 		if source, ok := entry.engine.(api.RecoverySource); ok && source.RecoveryState().Automatic {
 			return errors.New(a.text("completeRuntimeConnectionFirst"))
 		}
-		if err := entry.engine.Connect(ctx); err != nil {
+		connect := entry.engine.Connect
+		if resident, ok := entry.engine.(*caelis.Session); ok && len(model) != 0 {
+			connect = func(ctx context.Context) error { return resident.ConnectForModelSelection(ctx, model[0]) }
+		}
+		if err := connect(ctx); err != nil {
 			a.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: "target_unavailable"})
 			if ctx.Err() != nil {
 				return ctx.Err()

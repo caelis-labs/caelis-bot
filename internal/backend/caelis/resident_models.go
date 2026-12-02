@@ -19,10 +19,10 @@ func isACPSelector(model string) bool {
 }
 
 // The existing public profile capabilities predate ACP MCP declaration relay.
-// v0.91.1 is the last shipped Host from before that contract.
+// v0.92.0 was the first release with the ACP Session MCP contract.
 func supportsResidentACP(info wire.ServerInfo) bool {
-	order, err := updates.CompareVersions(value(info.DistributionVersion), "0.91.1")
-	return err == nil && order > 0 && slices.Contains(info.Capabilities, atomicCapabilities) &&
+	order, err := updates.CompareVersions(value(info.DistributionVersion), "0.92.0")
+	return err == nil && order >= 0 && slices.Contains(info.Capabilities, atomicCapabilities) &&
 		slices.Contains(info.Capabilities, residentToolSetsCapability)
 }
 

@@ -69,19 +69,8 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	return nil
 }
 
-// The bundled release's generated reader still has a required instructions
-// field. Shadow it only on new resident writes until the protocol is repinned.
-type residentProfileWrite struct {
-	wire.SessionProfile
-	RetiredInstructions *string `json:"instructions,omitempty"`
-}
-
 func (s *Session) createResident(ctx context.Context, operation string, profile wire.SessionProfile) (wire.CommandResult, error) {
-	request := struct {
-		OperationID string               `json:"operation_id"`
-		Profile     residentProfileWrite `json:"profile"`
-	}{OperationID: operation, Profile: residentProfileWrite{SessionProfile: profile}}
-	return s.command(ctx, operation, "/sessions", request)
+	return s.command(ctx, operation, "/sessions", wire.CreateSessionRequest{OperationId: &operation, Profile: &profile})
 }
 
 func (s *Session) checkCapabilityAssembly(info wire.ServerInfo) error {
@@ -92,7 +81,7 @@ func (s *Session) checkCapabilityAssembly(info wire.ServerInfo) error {
 	}
 	return nil
 }
-func (s *Session) ensureSession(ctx context.Context, host *client) error {
+func (s *Session) ensureSession(ctx context.Context, host *client, selection ...api.WorkExecutionSettings) error {
 	s.mu.Lock()
 	b := s.state.Session
 	op := s.state.CreateID
@@ -119,6 +108,10 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 			profile.Model = s.execution.Model
 			profile.ReasoningEffort = &s.execution.Effort
 			profile.ServiceTier = &s.execution.ServiceTier
+			if host.checkResidentModel(profile.Model) != nil && len(selection) != 0 {
+				model := selection[0]
+				profile.Model, profile.ReasoningEffort, profile.ServiceTier = model.Model, &model.Effort, &model.ServiceTier
+			}
 			if profile.Model == "" {
 				models, e := setupCatalog(ctx, host, "model")
 				if e != nil {
@@ -196,11 +189,33 @@ func (s *Session) ensureSession(ctx context.Context, host *client) error {
 	if e != nil {
 		return e
 	}
-	if e = host.checkResidentModel(desired.Profile.Model); e != nil {
-		return e
+	modelErr := host.checkResidentModel(desired.Profile.Model)
+	if modelErr != nil && len(selection) == 0 {
+		return modelErr
 	}
 	if e = s.checkReviewer(ctx, b); e != nil {
 		return e
+	}
+	if modelErr != nil {
+		if e := s.recoverConfigurations(ctx); e != nil {
+			return e
+		}
+		desired, e = s.configuration(ctx, b.SessionId)
+		if e != nil {
+			return e
+		}
+		if !configuredResidentModel(desired, selection[0]) {
+			if e := s.updateResidentModel(ctx, desired, selection[0]); e != nil {
+				return e
+			}
+			desired, e = s.configuration(ctx, b.SessionId)
+			if e != nil {
+				return e
+			}
+			if !configuredResidentModel(desired, selection[0]) {
+				return errors.New("Caelis 未应用所选模型")
+			}
+		}
 	}
 	// Read current configuration, not immutable creation profile. Rebind only the
 	// application-owned capabilities; preserve user model changes.

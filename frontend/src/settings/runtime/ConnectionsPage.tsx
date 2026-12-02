@@ -160,10 +160,11 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const runtime=scope==='conversation'?botID:workerID;
   const value=modelValue(scope), found=(scope==='work'?workerModels:botModels).find(m=>m.model===value.model);
   const explicitModel=scope==='conversation'?value.model:worker.model;
+  const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
   const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
   return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}>
    <span><strong>{runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading')}</strong>
-   {runtime&&runtime!=='conversation'&&<small>{modelSource(runtime,(scope==='conversation'?bot:worker).model)}{views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?' · '+t('runtime.modelUnavailable'):views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'?' · '+t('runtime.notConnected'):''}</small>}</span>
+   {runtime&&runtime!=='conversation'&&<small>{modelSource(runtime,sourceModel)}{views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?' · '+t('runtime.modelUnavailable'):views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'?' · '+t('runtime.notConnected'):''}</small>}</span>
    <CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/>
   </button>;
  };
@@ -195,12 +196,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  };
  const topError=<>{error&&<Recovery message={error}/>}{notice&&<p className="settings-note" role="status">{notice}</p>}</>;
  const selectedGroup=route.page==='provider'?config?.connections.find(group=>group.id===route.group&&group.kind===route.kind):undefined;
- const providerRows=(agent:boolean)=>providerList.filter(choice=>(choice.kind==='agent')===agent).map(choice=><button className="connection-navigation-row" key={choice.kind+':'+choice.id} onClick={()=>go({page:'connect',id,kind:choice.kind,choice:choice.id})}><span className="provider-brand"><ProviderLogo id={choice.id}/><strong>{agent&&choice.custom?t('settings.customACPAgent'):providerName(choice.id,choice.name)}</strong></span><SettingsChevron/></button>);
+ const connectionName=(kind:ConnectionKind,id:string,label:string,custom=id==='custom')=>kind==='agent'&&custom?t('settings.customACPAgent'):providerName(id,label);
+ const providerRows=(agent:boolean)=>providerList.filter(choice=>(choice.kind==='agent')===agent).map(choice=><button className="connection-navigation-row" key={choice.kind+':'+choice.id} onClick={()=>go({page:'connect',id,kind:choice.kind,choice:choice.id})}><span className="provider-brand"><ProviderLogo id={choice.id}/><strong>{connectionName(choice.kind,choice.id,choice.name,choice.custom)}</strong></span><SettingsChevron/></button>);
  const trail:SettingsCrumb[]=[{label:t('settings.connections'),open:()=>go({page:'home'})}];
  if(route.page!=='home')trail.push({label:name(id),open:()=>go({page:'runtime',id})});
  if(['providers','provider','connect'].includes(route.page))trail.push({label:t('runtime.modelConnections'),open:()=>go({page:'providers',id})});
  if(route.page==='team')trail.push({label:t('runtime.teamSettings')});
- if(route.page==='connect')trail.push({label:providerName(route.choice,route.choice)});
+ if(route.page==='connect')trail.push({label:connectionName(route.kind,route.choice,route.choice)});
  if(route.page==='provider')trail.push({label:selectedGroup?.name||t('settings.connectionModels')});
  const toolbar=useSettingsTrail(trail,active);
  return <section ref={root} className="connections-page">
