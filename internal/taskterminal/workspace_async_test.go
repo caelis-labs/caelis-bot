@@ -67,7 +67,7 @@ func TestAsyncTerminalWorkspaceFailureReachesOwningController(t *testing.T) {
 			}
 			var mu sync.Mutex
 			var last WindowEvent
-			m := NewWindowManager(filepath.Join(root, "Terminal"), func(_ context.Context, path string) (Window, error) {
+			m := NewWindowManager(filepath.Join(root, "Terminal"), func(_ context.Context, path, _ string) (Window, error) {
 				opened <- path
 				return w, nil // Document acceptance precedes shell execution.
 			}, func(context.Context, string) (api.TerminalTarget, error) { return target, nil }, func(_ string, e WindowEvent) {

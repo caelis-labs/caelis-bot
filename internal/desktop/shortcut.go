@@ -2,12 +2,9 @@ package desktop
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
-
-	"github.com/caelis-labs/caelis-bot/internal/i18n"
 )
 
 // Physical key codes and platform-neutral modifiers; native drivers own mapping.
@@ -25,52 +22,9 @@ type ShortcutState struct {
 	Message    string   `json:"message"`
 	Status     string   `json:"status"`
 }
-type shortcutDriver interface {
-	registerShortcut(Shortcut) error
-}
 
 var shortcutKey = regexp.MustCompile(`^(Space|Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$`)
 
-func defaultShortcut() Shortcut {
-	return Shortcut{Enabled: true, Key: "Space", Control: true, Shift: true}
-}
-func validateShortcut(v Shortcut, locale ...i18n.Locale) error {
-	loc := i18n.DefaultLocale
-	if len(locale) > 0 {
-		loc = locale[0]
-	}
-	if !shortcutKey.MatchString(v.Key) || (!v.Control && !v.Alt && !v.Meta) {
-		return errors.New(i18n.Text(loc, "native.shortcutInvalid", nil))
-	}
-	return nil
-}
-func (s *Service) configureShortcut(path string) {
-	s.shortcutFile = path
-	s.shortcut.Shortcut = defaultShortcut()
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	var v Shortcut
-	if err != nil || json.Unmarshal(b, &v) != nil || validateShortcut(v, s.LanguagePreferences().Locale) != nil {
-		s.shortcut.Message = s.text("native.shortcutConfigUnreadable", nil)
-		return
-	}
-	s.shortcut.Shortcut = v
-}
-func (s *Service) ShortcutSettings() ShortcutState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.shortcut
-}
-func (s *Service) SaveShortcut(v Shortcut) (ShortcutState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := validateShortcut(v, s.LanguagePreferences().Locale); err != nil {
-		return s.shortcut, err
-	}
-	return s.saveShortcutSlot(v, 0, s.shortcutFile)
-}
 func saveShortcut(path string, v Shortcut) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err

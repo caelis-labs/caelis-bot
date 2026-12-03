@@ -165,11 +165,7 @@ func newWindowsDriver(a *application.App, pet, bubble, history *application.Webv
 			return 0
 		case 0x312: // WM_HOTKEY: explicit user input, never renderer-triggered.
 			logical := d.hotkeys.logical(int(wparam))
-			if logical == 1 {
-				go s.Activate()
-			} else if logical == 2 {
-				go s.ToggleTaskDock()
-			} else if logical == 3 {
+			if logical == 3 {
 				go s.CaptureScreen()
 			} else if logical == 4 {
 				front, _, _ := winUser.NewProc("GetForegroundWindow").Call()
@@ -351,9 +347,6 @@ func (d *windowsDriver) layout() {
 	}
 }
 
-func (d *windowsDriver) toggleTaskDock() {
-	d.setTaskDockExpanded(!d.taskExpanded.Load(), true)
-}
 func (d *windowsDriver) setTaskDockExpanded(expanded, focus bool) {
 	application.InvokeSync(func() {
 		if d.taskWindow == nil || d.stopped.Load() {
@@ -410,10 +403,8 @@ func (d *windowsDriver) bubbleNotice(message string, pending bool) {
 		d.bubbleWindow.ExecJS("window.dispatchEvent(new CustomEvent('terminal-notice',{detail:" + string(b) + "}))")
 	}
 }
-func (d *windowsDriver) prepareWindowRecall() bool             { return !d.stopped.Load() }
-func (d *windowsDriver) approval()                             { go d.service.OpenHistory() }
-func (d *windowsDriver) registerShortcut(s Shortcut) error     { return d.registerHotkey(1, s) }
-func (d *windowsDriver) registerTaskShortcut(s Shortcut) error { return d.registerHotkey(2, s) }
+func (d *windowsDriver) prepareWindowRecall() bool { return !d.stopped.Load() }
+func (d *windowsDriver) approval()                 { go d.service.OpenHistory() }
 func (d *windowsDriver) registerHotkey(id int, s Shortcut) error {
 	var result error
 	application.InvokeSync(func() {

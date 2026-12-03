@@ -862,18 +862,15 @@ void bot_task_opening(void *pointer,char *identifier,char *message) {
 }
 
 // Carbon registration and release reconciliation stay on the App main thread.
-void bot_toggle_tasks(void *pointer){[((__bridge BotHost *)pointer).taskDock toggle];}
 int bot_shortcut(void *pointer,char *rawKey,int flags,int enabled,int kind) {
     BotHost *host=(__bridge BotHost *)pointer;
     if (!host.hotkeys) {
         host.hotkeys=[BotHotkeys new];
         __weak BotHost *weak=host;
         host.hotkeys.action=^(NSUInteger slot,BOOL down) {
-            if (slot==1) { [weak.taskDock setShortcutHeld:down]; return; }
             if (!down) return;
             if (slot==2) { if(weak.captureEnabled)[weak.capture capture]; return; }
             if (slot==3) { if(weak.captureEnabled)[weak.capture paste]; return; }
-            if(weak.handle) { [weak trace:@"shortcut"]; desktopEvent(weak.handle,11,0,0,0); }
         };
     }
     return [host.hotkeys configureKey:[NSString stringWithUTF8String:rawKey] flags:flags enabled:enabled!=0 slot:kind];

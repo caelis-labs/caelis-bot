@@ -17,7 +17,7 @@ import (
 
 func testManager(t *testing.T, open func(context.Context, string) (Window, error)) *WindowManager {
 	t.Helper()
-	m := NewWindowManager(t.TempDir(), open, func(context.Context, string) (api.TerminalTarget, error) {
+	m := NewWindowManager(t.TempDir(), func(ctx context.Context, path, _ string) (Window, error) { return open(ctx, path) }, func(context.Context, string) (api.TerminalTarget, error) {
 		return api.TerminalTarget{Runtime: "codex", Binary: "/usr/bin/true", Directory: canonicalTempDir(t), Endpoint: "unix:///tmp/fixture.sock", Thread: "owned"}, nil
 	}, nil, nil)
 	t.Cleanup(m.Close)
@@ -32,7 +32,7 @@ func TestManagerFirstInputCleansPreviousLifecycleAttempts(t *testing.T) {
 	if err := os.Mkdir(stale, 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := NewWindowManager(root, func(ctx context.Context, path string) (Window, error) {
+	m := NewWindowManager(root, func(ctx context.Context, path, _ string) (Window, error) {
 		return nil, exec.CommandContext(ctx, "/bin/sh", path).Run()
 	}, func(context.Context, string) (api.TerminalTarget, error) {
 		return api.TerminalTarget{Runtime: "setup", Binary: "/usr/bin/true", Directory: root}, nil
@@ -70,7 +70,7 @@ func TestManagerLifecycleCleansUnownedRevokedAttempt(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "Terminal")
 			var path string
-			m := NewWindowManager(root, func(_ context.Context, command string) (Window, error) {
+			m := NewWindowManager(root, func(_ context.Context, command, _ string) (Window, error) {
 				path = command
 				return nil, errors.New("synthetic native result unknown")
 			}, func(context.Context, string) (api.TerminalTarget, error) {

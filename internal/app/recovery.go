@@ -74,7 +74,6 @@ func (a *Application) repairFeaturesLocked() error {
 		manager.SetLocale(a.locale)
 		manager.ConfigureDiagnostics(a.host.Diagnostics)
 		a.configureTaskFiles(manager)
-		manager.ConfigureLimit(func() int { return a.taskPreferences.Snapshot().MaxRunning })
 		manager.ObserveWatchlist(a.host.ObserveTasks)
 		if importer, ok := a.currentEngine().(interface{ ImportHostReportIDs([]string) error }); ok {
 			if err := importer.ImportHostReportIDs(manager.HostReportIDs()); err != nil {

@@ -92,7 +92,8 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	if in.Action == "inspect" {
 		in.Action = "info"
 	}
-	if in.Action == "start" || in.Action == workerpeer.StartProfile {
+	start := in.Action == "start" || in.Action == workerpeer.StartProfile
+	if start {
 		caps, err := s.peerCall(ctx, p.Peer, workerpeer.Request{Action: "admission", ID: in.Start.ID, Runtime: in.Runtime})
 		if err != nil {
 			return peerWorkResponse{}, err
@@ -103,6 +104,14 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	}
 	out, err := s.peerCall(ctx, p.Peer, in)
 	if err != nil {
+		// The peer client types a refusal only after checking the reply's
+		// identity and contract. A transport error carries no task receipt.
+		var refusal *api.WorkMessageRejection
+		if start && p.Peer.Peer != "" && out.Peer == p.Peer.Peer &&
+			out.Task.Outcome == "rejected" && (out.Task.ID == "" || out.Task.ID == in.Start.ID) &&
+			errors.As(err, &refusal) {
+			return peerWorkResponse{Task: out.Task}, err
+		}
 		return peerWorkResponse{}, err
 	}
 	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, History: out.History, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt, ResultCollection: out.ResultCollection}

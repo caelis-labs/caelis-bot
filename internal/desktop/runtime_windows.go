@@ -75,21 +75,15 @@ func Run(assets fs.FS) error {
 	s.readClipboard = readWindowsClipboard
 	s.terminalChoices = taskterminal.WindowsChoices
 	terminalGate := &windowsTerminalGate{}
-	openConsole := func(ctx context.Context, path string) (taskterminal.Window, error) {
+	openConsole := func(ctx context.Context, path, terminal string) (taskterminal.Window, error) {
 		return terminalGate.launch(ctx, func() (taskterminal.Window, error) {
-			preferences, err := s.TaskPreferences()
-			if err != nil {
-				return nil, taskterminal.NotLaunched(err)
-			}
-			switch preferences.Terminal {
+			switch terminal {
 			case "system":
 				return taskterminal.LaunchConsole(ctx, path)
 			case "windows-console":
 				return taskterminal.LaunchClassicConsole(ctx, path)
 			case "windows-terminal":
 				return taskterminal.LaunchHostedConsole(ctx, "wt.exe -w -1 -- {script}", path)
-			case "custom":
-				return taskterminal.LaunchHostedConsole(ctx, preferences.CustomCommand, path)
 			default:
 				return nil, taskterminal.NotLaunched(taskterminal.ErrWindowUnsupported)
 			}
@@ -356,10 +350,9 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 	}
 	s.settingsVisible = func() bool { return settingsMode.Load() && settings.IsVisible() }
 	s.historyVisible = func() bool { return history.IsVisible() }
-	s.historyCanHide = func() bool {
+	s.petChatCanHide = func() bool {
 		return history.IsVisible() && history.IsFocused() && !history.IsMinimised()
 	}
-	s.petChatCanHide = s.historyCanHide
 	s.recallWindows = func() {
 		if !s.prepareWindowRecall() {
 			return

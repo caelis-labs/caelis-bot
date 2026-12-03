@@ -399,7 +399,6 @@ func TestPrivateOwnerCloseNewSessionManualRecoveryKeepsOldReceiptsReadOnly(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 1 })
 	if err := m.RefreshWatchlist(); err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +407,7 @@ func TestPrivateOwnerCloseNewSessionManualRecoveryKeepsOldReceiptsReadOnly(t *te
 		t.Fatal("archived Worker changed result or still occupied the new owner", states)
 	}
 	if _, err := m.StartTask(testContext(t), api.TaskStart{RequestID: "new-owner-worker", Title: "Fresh worker", Prompt: "Create a new fixture artifact"}); err != nil {
-		t.Fatal("archived owner consumed the new connection's only Worker slot", err)
+		t.Fatal("archived owner blocked independent Worker", err)
 	}
 	if oldInterrupts.Load() != 0 || oldReads.Load() != 1 || oldDispatches.Load() != 0 {
 		t.Fatal("new Worker creation replayed old native work", oldReads.Load(), oldDispatches.Load(), oldInterrupts.Load())

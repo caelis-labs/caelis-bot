@@ -116,7 +116,7 @@ func (s *Service) SetCaptureEnabled(enabled bool) (CapturePreferences, error) {
 	for i := range s.capture.shortcuts {
 		v := s.capture.shortcuts[i].Shortcut
 		v.Enabled = enabled && v.Enabled
-		if v.Enabled && s.captureShortcutConflict(v, i+2) {
+		if v.Enabled && s.captureShortcutConflict(v, i) {
 			s.rollbackCaptureRegistration(d, registered)
 			return old, errors.New(s.text("native.shortcutConflict", nil))
 		}
@@ -125,8 +125,8 @@ func (s *Service) SetCaptureEnabled(enabled bool) (CapturePreferences, error) {
 			s.rollbackCaptureRegistration(d, registered)
 			return old, err
 		}
-		s.shortcutRetries[i+2] = shortcutRetry{}
-		s.shortcutResult(i+2, v.Enabled, err)
+		s.shortcutRetries[i] = shortcutRetry{}
+		s.shortcutResult(i, v.Enabled, err)
 	}
 	next := old
 	next.Enabled = enabled
@@ -176,7 +176,7 @@ func (s *Service) rollbackCaptureRegistration(d captureDriver, registered [2]Sho
 		if err := d.registerCaptureShortcut(v, i); err != nil {
 			v.Enabled = false
 			_ = d.registerCaptureShortcut(v, i)
-			s.shortcutResult(i+2, s.capture.preferences.Enabled && s.capture.shortcuts[i].Shortcut.Enabled, err)
+			s.shortcutResult(i, s.capture.preferences.Enabled && s.capture.shortcuts[i].Shortcut.Enabled, err)
 		} else {
 			s.capture.shortcuts[i] = registered[i]
 		}
@@ -215,8 +215,7 @@ func (s *Service) captureShortcutConflict(v Shortcut, exclude int) bool {
 	if !v.Enabled {
 		return false
 	}
-	all := []ShortcutState{s.shortcut, s.taskShortcut, s.capture.shortcuts[0], s.capture.shortcuts[1]}
-	for i, state := range all {
+	for i, state := range s.capture.shortcuts {
 		if i != exclude && state.Registered && state.Shortcut.Enabled && sameShortcut(state.Shortcut, v) {
 			return true
 		}
@@ -246,7 +245,7 @@ func (s *Service) saveCaptureShortcut(v Shortcut, kind int) (ShortcutState, erro
 	if err := validateCaptureShortcut(v); err != nil {
 		return old, err
 	}
-	return s.saveShortcutSlot(v, kind+2, s.capture.files[kind])
+	return s.saveShortcutSlot(v, kind, s.capture.files[kind])
 }
 func (s *Service) CaptureScreen()   { s.captureCommand(0) }
 func (s *Service) PasteImage()      { s.captureCommand(1) }

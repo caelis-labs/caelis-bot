@@ -41,7 +41,6 @@ func TestManagerUnknownContinuationCannotBorrowOldCompletedProjection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	first := api.TaskMessage{ID: "task", RequestID: "first-unknown-continuation", Prompt: "first action"}
 	if got, err := m.SendTask(authorizedWorkerCall(t.Context(), s), first); err == nil || got.Outcome != "unknown" || posts.Load() != 1 {
 		t.Fatalf("original uncertain submission not shaped: task=%+v err=%v POST=%d", got, err, posts.Load())
@@ -96,7 +95,6 @@ func TestOriginalContinuationReceiptSettlesAcrossRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m.ConfigureLimit(func() int { return 8 })
 			first := api.TaskMessage{ID: "task", RequestID: "first-uncertain-request", Prompt: "first action"}
 			if _, err := m.SendTask(authorizedWorkerCall(t.Context(), s), first); err == nil || posts.Load() != 1 {
 				t.Fatal("original uncertain POST not recorded", err, posts.Load())
@@ -107,7 +105,6 @@ func TestOriginalContinuationReceiptSettlesAcrossRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m.ConfigureLimit(func() int { return 8 })
 			second := api.TaskMessage{ID: "task", RequestID: "second-distinct-request", Prompt: "second action"}
 			if got, err := m.SendTask(authorizedWorkerCall(t.Context(), restored), second); err == nil || posts.Load() != 1 {
 				t.Fatal("restart bypassed original unknown receipt", got, err, posts.Load())

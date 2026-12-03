@@ -43,7 +43,7 @@ func (f *delegateAdmissionRuntime) SubmitSystem(context.Context, api.SystemMessa
 }
 
 func TestDelegateAdmissionSourcesAndDiagnostic(t *testing.T) {
-	for _, reason := range []string{"updater_paused", "capacity_full", "work_admission_failed", "source_not_authorized", "workspace_invalid", "native_conflict", "native_rejected"} {
+	for _, reason := range []string{"updater_paused", "work_admission_failed", "source_not_authorized", "workspace_invalid", "native_conflict", "native_rejected"} {
 		t.Run(reason, func(t *testing.T) {
 			r, _, _ := fixture(t)
 			root := t.TempDir()
@@ -64,12 +64,6 @@ func TestDelegateAdmissionSourcesAndDiagnostic(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantCause = "Installing updates. Try again later."
-			case "capacity_full":
-				m.ConfigureLimit(func() int { return 1 })
-				if _, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "occupied", Prompt: "Existing assignment", Workspace: root}); err != nil {
-					t.Fatal(err)
-				}
-				wantCause = "The running-task limit is reached."
 			case "work_admission_failed":
 				f.admit = errors.New("native admission unavailable")
 				wantCause = f.admit.Error()
@@ -97,7 +91,7 @@ func TestDelegateAdmissionSourcesAndDiagnostic(t *testing.T) {
 			if failure["reason"] != reason || !strings.Contains(failure["detail"], wantCause) || data["requestId"] != toolSubmissionID(invocation) {
 				t.Fatalf("lost classification, cause or original identity: %#v", out.StructuredContent)
 			}
-			temporary := reason == "updater_paused" || reason == "capacity_full"
+			temporary := reason == "updater_paused"
 			message := strings.ToLower(failure["message"])
 			if temporary != strings.Contains(message, "30 seconds") || strings.Contains(message, "definitively rejected") {
 				t.Fatal("wrong retry guidance", failure)

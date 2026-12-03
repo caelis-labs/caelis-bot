@@ -76,22 +76,6 @@ func (m *Manager) ClaimUnknownNotices() ([]string, error) {
 	return claimed, nil
 }
 
-// ConfigureLimit changes admission only; reducing the preference never stops work.
-func (m *Manager) ConfigureLimit(read func() int) {
-	m.op.Lock()
-	defer m.op.Unlock()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.maxRunning = read
-}
-func (m *Manager) maximumRunning() int {
-	if m.maxRunning != nil {
-		if n := m.maxRunning(); n > 0 {
-			return n
-		}
-	}
-	return DefaultMaxRunning
-}
 func (m *Manager) activeLocked() int {
 	n := 0
 	for _, r := range m.state.Records {
@@ -111,8 +95,7 @@ func (m *Manager) activeLocked() int {
 }
 
 // An unresolved original execution may still be active even when its owner
-// cannot be read. Reserve one possible work slot for that task, not the whole
-// pool. An active unknown is already included in activeLocked.
+// cannot be read. Report this activity separately from confirmed running work.
 func (m *Manager) reservedLocked() int {
 	n := 0
 	for _, r := range m.state.Records {
@@ -224,7 +207,6 @@ func (m *Manager) QueryTasks(q api.TaskQuery) (api.TaskPage, error) {
 	defer m.mu.Unlock()
 	page.Running = m.activeLocked()
 	page.Reserved = m.reservedLocked()
-	page.MaxRunning = m.maximumRunning()
 	var matches []*record
 	for _, r := range m.state.Records {
 		v := summary(r)

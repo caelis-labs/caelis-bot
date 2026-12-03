@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowLeftIcon} from '@phosphor-icons/react/dist/csr/ArrowLeft';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
-import {TerminalWindowIcon} from '@phosphor-icons/react/dist/csr/TerminalWindow';
+import {WorkerTerminalButton} from './WorkerTerminalButton';
 import type {Task,TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {backend,desktop} from './desktop';
 import {useI18n} from './i18n';
@@ -24,7 +24,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
  const {t}=useI18n();
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
  const [now,setNow]=useState(Date.now);
- const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState(''),[terminalBusy,setTerminalBusy]=useState('');
+ const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState('');
  const [terminalError,setTerminalError]=useState('');
  const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null);
  const focus=useRef<'detail'|'list'>(undefined);
@@ -62,13 +62,6 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
- const launchTerminal=async()=>{
-  if(terminalBusy||terminalTask!==taskID)return;
-  setTerminalBusy(taskID);setTerminalError('');
-  try{await desktop('OpenTaskTerminal',taskID);}
-  catch{setTerminalError(taskID);}
-  finally{setTerminalBusy('');}
- };
  // WorkerTasks already orders by recorded activity, with a stable tie-break.
  const eligible=(list?tasks:undefined)?.filter(task=>
   !task.awaitingInput&&task.outcome!=='unknown'&&task.outcome!=='unconfirmed')??[];
@@ -108,8 +101,8 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
   <div className="desktop-worker-detail" hidden={list}>
    <WorkerChat id={taskID} task={current} active={reading} output={output} canEdit={canEdit}
     leading={<button ref={back} className="chat-settings" type="button" aria-label={t('chat.splitTaskList')} title={t('chat.splitTaskList')} onClick={()=>{focus.current='list';showList();}}><ArrowLeftIcon size={18} aria-hidden="true"/></button>}
-    trailing={native&&!remote&&terminalTask===taskID&&!!taskID&&<button type="button" className="chat-settings" title={t('native.openTaskInTerminal')}
-     aria-label={t('native.openTaskInTerminal')} disabled={!!terminalBusy} onClick={()=>void launchTerminal()}><TerminalWindowIcon size={19} aria-hidden="true"/></button>}/>
+    trailing={reading&&native&&!remote&&terminalTask===taskID&&!!taskID&&
+     <WorkerTerminalButton key={taskID} taskID={taskID} onError={failed=>setTerminalError(failed?taskID:'')}/>}/>
    {terminalError===taskID&&!!terminalError&&<p role="status" className="worker-chat-notice">{t('chat.taskUnavailable')}</p>}
   </div>
  </>;

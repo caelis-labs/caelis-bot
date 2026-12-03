@@ -72,15 +72,8 @@ func Run(assets fs.FS) error {
 		diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "environment", Code: "shell_environment_loaded", Reason: "user login and interactive shell exports loaded for native runtimes"})
 	}
 	s.terminalChoices = func() []taskterminal.Choice { return taskterminal.Choices(terminalInstalled) }
-	terminalWindows := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path string) (taskterminal.Window, error) {
-		p, err := s.TaskPreferences()
-		if err != nil {
-			return nil, taskterminal.NotLaunched(err)
-		}
-		if p.Terminal == "custom" {
-			return nil, taskterminal.LaunchCustom(ctx, p.CustomCommand, path)
-		}
-		return s.openManagedTerminal(ctx, p.Terminal, path)
+	terminalWindows := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path, terminal string) (taskterminal.Window, error) {
+		return s.openManagedTerminal(ctx, terminal, path)
 	}, core.WorkTerminal, s.taskWindowChanged, taskterminal.InputEpoch)
 
 	defer terminalWindows.Close()
@@ -332,7 +325,6 @@ func Run(assets fs.FS) error {
 		})
 	}
 	s.historyVisible = func() bool { return macWindowVisible(history) }
-	s.historyCanHide = func() bool { return macWindowCanHide(history) }
 	s.petChatCanHide = func() bool { return macWindowPetCanHide(history) }
 	s.recallWindows = func() {
 		if !s.prepareWindowRecall() {

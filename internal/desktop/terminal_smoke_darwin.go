@@ -136,7 +136,7 @@ func smokeGhosttyDelayedRead(dir string, cancelBeforeRead bool) error {
 	native := make(chan nativeReply, 1)
 	var windowMu sync.Mutex
 	var window *smokeOwnedWindow
-	manager := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path string) (taskterminal.Window, error) {
+	manager := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path, _ string) (taskterminal.Window, error) {
 		wrapper := filepath.Join(root, "deferred.command")
 		command := "#!/bin/sh\nprintf started > " + smokeShellQuote(start) + "\nwhile [ ! -e " + smokeShellQuote(release) + " ]; do /bin/sleep 0.05; done\n/bin/sh " + smokeShellQuote(path) + " > " + smokeShellQuote(result) + " 2>&1\ncode=$?\ncat " + smokeShellQuote(result) + "\nprintf done > " + smokeShellQuote(complete) + "\nexit $code\n"
 		if err := os.WriteFile(wrapper, []byte(command), 0700); err != nil {
@@ -255,7 +255,7 @@ func smokeTerminalInstance(dir, terminal string, confirmClose, confirmOpen bool)
 	var last taskterminal.WindowState
 	opened := 0
 	var windows []*smokeOwnedWindow
-	manager := taskterminal.NewWindowManager(filepath.Join(dir, terminal), func(ctx context.Context, path string) (taskterminal.Window, error) {
+	manager := taskterminal.NewWindowManager(filepath.Join(dir, terminal), func(ctx context.Context, path, _ string) (taskterminal.Window, error) {
 		opened++
 		w, err := taskterminal.OpenWindow(ctx, terminal, path)
 		if cw, ok := w.(taskterminal.ControlledWindow); ok {

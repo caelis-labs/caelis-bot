@@ -11,7 +11,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
-	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 	"github.com/caelis-labs/caelis-bot/internal/weixin"
@@ -61,8 +60,6 @@ type Service struct {
 	closeWorkerContext      func() bool
 	workerWindowsOpen       func() bool
 	workerWindowsChanged    func(string)
-	taskPreferences         func() tasks.Preferences
-	saveTaskPreferences     func(tasks.Preferences) (tasks.Preferences, error)
 	terminalChoices         func() []taskterminal.Choice
 	taskWindows             taskWindowController
 	taskWindowEvents        map[string]taskterminal.WindowEvent
@@ -86,13 +83,9 @@ type Service struct {
 	pickContentFile         func() (string, error)
 	contentChanged          func(contentpack.Appearance)
 	contentImportMu         sync.Mutex
-	taskShortcutFile        string
-	taskShortcut            ShortcutState
 	shortcutRecoveryStop    chan struct{}
 	shortcutRecoveryWake    chan struct{}
-	shortcutRetries         [4]shortcutRetry
-	shortcutFile            string
-	shortcut                ShortcutState
+	shortcutRetries         [2]shortcutRetry
 	surfaceReady            func(string, uint64)
 	ready                   chan struct{}
 	mu                      sync.Mutex
@@ -116,7 +109,6 @@ type Service struct {
 	recallWindows           func()
 	closeHistory            func()
 	historyVisible          func() bool
-	historyCanHide          func() bool
 	petChatCanHide          func() bool
 	activate                func()
 	openSettings            func()
@@ -173,32 +165,18 @@ func (s *Service) start(d driver) {
 	defer s.mu.Unlock()
 	s.native = d
 	s.started = true
-	if d, ok := d.(shortcutDriver); ok {
-		if err := d.registerShortcut(s.shortcut.Shortcut); err != nil {
-			s.shortcutResult(0, s.shortcut.Shortcut.Enabled, err)
-		} else {
-			s.shortcutResult(0, s.shortcut.Shortcut.Enabled, nil)
-		}
-	}
-	if d, ok := d.(taskShortcutDriver); ok {
-		if err := d.registerTaskShortcut(s.taskShortcut.Shortcut); err != nil {
-			s.shortcutResult(1, s.taskShortcut.Shortcut.Enabled, err)
-		} else {
-			s.shortcutResult(1, s.taskShortcut.Shortcut.Enabled, nil)
-		}
-	}
 	s.placement = normalize(s.placement, d.screens())
 	if capture, ok := d.(captureDriver); ok {
 		for i := range s.capture.shortcuts {
 			state := &s.capture.shortcuts[i]
 			active := state.Shortcut
 			active.Enabled = active.Enabled && s.capture.preferences.Enabled
-			if s.captureShortcutConflict(active, i+2) {
-				s.shortcutResult(i+2, active.Enabled, errShortcutConflict)
+			if s.captureShortcutConflict(active, i) {
+				s.shortcutResult(i, active.Enabled, errShortcutConflict)
 			} else if err := capture.registerCaptureShortcut(active, i); err != nil {
-				s.shortcutResult(i+2, active.Enabled, err)
+				s.shortcutResult(i, active.Enabled, err)
 			} else {
-				s.shortcutResult(i+2, active.Enabled, nil)
+				s.shortcutResult(i, active.Enabled, nil)
 			}
 		}
 		if s.capture.preferences.Enabled {
@@ -422,23 +400,6 @@ func (s *Service) OpenHistory() bool {
 	}
 	f()
 	return true
-}
-
-// The global shortcut toggles a foreground chat. Menus and notifications
-// recall it unconditionally.
-func (s *Service) ToggleHistory() {
-	s.mu.Lock()
-	canHide := s.historyCanHide
-	ready := s.started && !s.stopped
-	s.mu.Unlock()
-	if !ready {
-		return
-	}
-	if canHide != nil && canHide() {
-		s.CloseHistory()
-	} else {
-		s.OpenHistory()
-	}
 }
 
 // A pet click closes a visible chat even if another window currently has focus.
