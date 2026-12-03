@@ -265,7 +265,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	originalRun := s.binding.Tasks[first.ID].Run
 	socket := strings.TrimPrefix(s.client.retainedSocket(), "unix://")
 	s.mu.Unlock()
-	var observer *Client
+	var observer, desktopObserver *Client
 	var beforeRead nativeThreadReadState
 	if os.Getenv("CAELIS_BOT_TEST_CODEX_READ_STATE") == "1" {
 		if socket == "" {
@@ -279,6 +279,17 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		beforeRead = readFixtureWorkerReadState(t, ctx, observer, originalThread)
 		if beforeRead.Revision == "" || beforeRead.FirstUnread == nil || beforeRead.FirstUnread.Type != "turn" || beforeRead.FirstUnread.TurnID != originalRun {
 			t.Fatal("isolated Worker did not expose its own completed result as firstUnread")
+		}
+		if desktopBinary := os.Getenv("CAELIS_BOT_TEST_CODEX_DESKTOP"); desktopBinary != "" {
+			desktopObserver, err = Start(ctx, Options{Binary: desktopBinary, Directory: notebook, CLIOnly: true, Experimental: true})
+			if err != nil {
+				t.Fatal("start separate App observer:", err)
+			}
+			defer desktopObserver.Close()
+			desktopRead := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread)
+			if desktopRead.Revision != beforeRead.Revision || desktopRead.FirstUnread == nil || desktopRead.FirstUnread.TurnID != originalRun {
+				t.Fatal("separate App server did not see the original unread result")
+			}
 		}
 	}
 	mu.Lock()
@@ -302,15 +313,50 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			t.Fatal("original result is not readable after the update", err)
 		}
 		t.Log("isolated Codex Worker firstUnread changed from its original completed turn to null after the real stdio bot_tasks read. The revision changed and the original history remained readable.")
+		if desktopObserver != nil {
+			desktopRead := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread)
+			if desktopRead.Revision != afterRead.Revision || desktopRead.FirstUnread != nil {
+				t.Fatal("App list refresh did not see the original owner's acknowledgement")
+			}
+		}
 		checkNativePeerResultRead(t, ctx, root, binary)
 	}
 	submit("mcp-followup", "FIXTURE_USER_FOLLOWUP")
 	second := waitWorker()
 	s.mu.Lock()
 	sameThread := s.binding.Tasks[second.ID].Thread == originalThread
+	continuedRun := s.binding.Tasks[second.ID].Run
+	sameOwner := strings.TrimPrefix(s.client.retainedSocket(), "unix://") == socket
 	s.mu.Unlock()
-	if first.ID != second.ID || !sameThread {
-		t.Fatal("follow-up replaced the original Worker")
+	if first.ID != second.ID || !sameThread || !sameOwner || continuedRun == originalRun {
+		t.Fatal("follow-up did not start a new turn on the original Worker owner")
+	}
+	if desktopObserver != nil {
+		desktopRead := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread)
+		if desktopRead.FirstUnread == nil || desktopRead.FirstUnread.TurnID != continuedRun {
+			t.Fatal("App list refresh did not see the subsequent unread result")
+		}
+		t.Log("A separate App Server saw unread, read, and the new unread turn on list refresh. Bot continued the same Worker thread on the original server without App resume.")
+		var manual struct {
+			ReadState nativeThreadReadState `json:"readState"`
+		}
+		err := callDecode(ctx, desktopObserver, "thread/readState/update", map[string]any{
+			"threadId": originalThread, "expectedRevision": desktopRead.Revision,
+			"operation": map[string]string{"type": "unread"},
+		}, &manual)
+		if err != nil || manual.ReadState.FirstUnread == nil || manual.ReadState.FirstUnread.Type != "threadStart" {
+			t.Fatal("separate App server did not set explicit unread on the synthetic Worker", err)
+		}
+		out := resident.CallTool(ctx, "bot_tasks", raw(map[string]any{"request": map[string]any{
+			"type": "read", "task": first.ID, "view": "full",
+		}}))
+		if out.IsError || out.OnDelivery != nil {
+			t.Fatal("full retrieval failed or tried to confirm a manual unread mark")
+		}
+		if state := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread); state.Revision != manual.ReadState.Revision {
+			t.Fatal("retrieval changed the manually marked revision")
+		}
+		t.Log("Full Bot result retrieval preserved an explicit unread mark made through the separate App Server.")
 	}
 	head := s.ConversationState()
 	if err := s.RenewIdleConversation(ctx, "native-idle", head); err != nil {
@@ -384,6 +430,21 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	t.Log("resident stdio MCP delegated twice through Guardian, read the completion via its direct tool, and continued the same Worker; restart retained both results")
 	t.Log("native MCP registered reminders from Worker material, triggered one and suppressed the revoked one past its due time")
 	t.Log("native idle thread loaded shared memory and queried SQLite-projected history with rg; original Worker history survived")
+}
+
+func readFixtureWorkerListReceipt(t *testing.T, ctx context.Context, client *Client, threadID string) nativeThreadReadState {
+	t.Helper()
+	var page struct {
+		ReadStates map[string]nativeThreadReadState `json:"readStates"`
+	}
+	if err := callDecode(ctx, client, "thread/list", map[string]any{"limit": 50}, &page); err != nil {
+		t.Fatal("read separate App Server thread list:", err)
+	}
+	receipt, ok := page.ReadStates[threadID]
+	if !ok {
+		t.Fatal("App Server list omitted the isolated Worker receipt")
+	}
+	return receipt
 }
 
 func readFixtureWorkerReadState(t *testing.T, ctx context.Context, client *Client, threadID string) nativeThreadReadState {

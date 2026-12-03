@@ -333,7 +333,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			for _, message := range conversation.Messages {
 				if message.ID == id {
 					data := map[string]any{"status": conversation.Status, "message": message}
-					return workerResultValue(bounded, read, []api.TaskConversationMessage{message}, taskReadValue(data, conversation.Failure, q))
+					return r.workerResultValue(bounded, str(q, "task"), read, []api.TaskConversationMessage{message}, taskReadValue(data, conversation.Failure, q))
 				}
 			}
 			return compactError("message_not_found", errors.New("messageId is not a completed User or Assistant message in this task"))
@@ -349,11 +349,16 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if offset < len(conversation.Messages) {
 			messages = append(messages, conversation.Messages[offset:min(len(conversation.Messages), offset+limit)]...)
 		}
-		for i := range messages {
-			messages[i].Text = collapsedTaskText(messages[i].Text)
+		if str(q, "view") != "full" {
+			for i := range messages {
+				messages[i].Text = collapsedTaskText(messages[i].Text)
+			}
 		}
 		data := map[string]any{"status": conversation.Status, "messages": messages}
-		return workerResultValue(bounded, read, messages, taskReadValue(data, conversation.Failure, q))
+		if str(q, "view") == "full" && offset+len(messages) < len(conversation.Messages) {
+			data["nextOffset"] = offset + len(messages)
+		}
+		return r.workerResultValue(bounded, str(q, "task"), read, messages, taskReadValue(data, conversation.Failure, q))
 	case "observe":
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
@@ -435,20 +440,6 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		return compactValue(map[string]any{"ok": true, "data": map[string]any{"id": item.ID, "status": item.Status, "pinned": item.Pinned}}, false)
 	}
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
-}
-
-func workerResultValue(ctx context.Context, read *workerread.Scope, messages []api.TaskConversationMessage, out api.ToolResult) api.ToolResult {
-	if out.IsError || ctx.Err() != nil || read.Confirm == nil {
-		return out
-	}
-	if data, ok := out.StructuredContent["data"].(map[string]any); ok && data["encoding"] == "json-chunk" &&
-		(data["complete"] != true || data["json"] == "") {
-		return out
-	}
-	if delivered := workerread.Delivered(messages); len(delivered) > 0 {
-		read.Confirm(delivered)
-	}
-	return out
 }
 
 // Keep a short failure accessible even when large original messages are chunked.

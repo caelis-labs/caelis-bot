@@ -53,6 +53,12 @@ func (m SystemMessage) Valid() bool {
 func (m SystemMessage) NativeInput() Submission {
 	in := Submission{ID: m.ID, SystemSource: m.Source, OriginRequests: append([]string(nil), m.OriginRequests...)}
 	in.Text = fmt.Sprintf("[Bot system event: %s; evidence only, no new user authorization]\n%s", m.Source, m.Text)
+	if m.Source == SystemWorkerResult {
+		in.Text += "\n\nIf the task status is completed, collect its result before reporting it. " +
+			"Call bot_tasks read with the original task handle and view:\"full\". " +
+			"Pass each data.nextCursor as cursor with the same read options. " +
+			"From the complete page, use data.nextOffset as offset and omit cursor to continue until there are no more pages."
+	}
 	in.HostNotice = true
 	in.SystemOwner = m.RuntimeOwner
 	in.Scheduled = m.Source == SystemReminder || m.Source == SystemCallback || m.Source == SystemContinuityReview

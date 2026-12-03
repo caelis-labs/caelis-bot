@@ -102,6 +102,8 @@ type Request struct {
 	DeliveredResults  workerread.Proof       `json:"deliveredResults,omitempty"`
 }
 type Response struct {
+	ResultCollection *workerread.Collection `json:"resultCollection,omitempty"`
+
 	Profiles        []api.ModelProfile            `json:"profiles,omitempty"`
 	ProfileSupport  bool                          `json:"profileSupport,omitempty"`
 	Name            string                        `json:"name,omitempty"`

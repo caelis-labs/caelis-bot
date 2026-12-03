@@ -69,7 +69,7 @@ jobs:
       - name: Verify Worker reports in an isolated native Codex resident
         timeout-minutes: 5
         run: |
-          npm install --prefix "$RUNNER_TEMP/worker-report-codex" --no-audit --no-fund --ignore-scripts --no-package-lock --no-save @openai/codex@0.169.1
+          npm install --prefix "$RUNNER_TEMP/worker-report-codex" --no-audit --no-fund --ignore-scripts --no-package-lock --no-save @openai/codex@0.173.0
           source script/env.sh
           go build -tags production -o .cache/worker-report-bot .
           CAELIS_BOT_TEST_PRODUCT="$PWD/.cache/worker-report-bot" \

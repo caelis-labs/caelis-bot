@@ -55,9 +55,13 @@ The opt-in product acceptance uses the actual Bot `serve` entry and an installed
 Codex App Server with disposable stores and local synthetic model responses.
 It observes the original Worker terminal turn, task execution key, report ID,
 resident input and durable delivery receipt in both healthy and faulted event
-storage. It checks the real event write on expiry, restores the obstructed
-document, and verifies that the original resident receives both the Worker
-report and the recovered scheduled wake exactly once.
+storage. In the healthy case the resident follows completion notices through
+its private MCP tools for two long results on one Worker thread. A separate
+app-server checks that the folded preview preserves unread and full collection
+across pages and chunks clears it. The storage-fault case checks the real
+event write on expiry, restores the obstructed document, and verifies that the
+original resident receives both the Worker report and the recovered scheduled
+wake exactly once.
 
 ```sh
 source script/env.sh

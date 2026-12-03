@@ -491,7 +491,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		return fail(errors.New("invalid_worker_id"))
 	}
 	if in.Action == ResultReceived {
-		if len(in.DeliveredResults) > 0 && len(in.DeliveredResults) <= workerread.MessageLimit {
+		if len(in.DeliveredResults) > 0 && len(in.DeliveredResults) <= workerread.ResultLimit {
 			if read := s.takeResultRead(ctx, peer, in, true); read != nil {
 				read.Confirm(in.DeliveredResults)
 			}
@@ -747,6 +747,9 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if err == nil && read != nil && read.Confirm != nil {
 			read.Snapshot = nil
 			out.ResultReceipt = s.keepResultRead(ctx, peer, in, read)
+			if out.ResultReceipt != "" {
+				out.ResultCollection = read.Collection
+			}
 		}
 	case "decision":
 		p, ok := owner.(api.WorkDecider)

@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,9 +15,9 @@ import (
 
 func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 	for _, mode := range []string{
-		"success", "whole-page", "chunks", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected",
+		"success", "whole-page", "chunks", "full-pages", "revision-between-pages", "skipped-chunk", "failed-delivery", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected",
 		"old-protocol", "malformed-revision", "already-read", "explicit-unread", "older-result", "folded-result",
-		"newer-unread-result", "missing-message", "invalid-cursor", "history-failure", "unrelated",
+		"newer-unread-result", "interrupted-turn", "missing-message", "invalid-cursor", "history-failure", "unrelated",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			s, fixture, _, manager := taskPair(t)
@@ -27,13 +29,20 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			s.mu.Unlock()
 
 			const revision = "observed-opaque-revision"
+			var revised atomic.Bool
 			resultText := "Original Worker result"
-			if mode == "chunks" || mode == "folded-result" {
+			if mode == "chunks" || mode == "folded-result" || mode == "skipped-chunk" {
 				resultText = strings.Repeat("完整结果", 2000)
+			}
+			if mode == "full-pages" {
+				resultText = strings.Repeat("Full result. ", 150)
 			}
 			old := nativeTurn{ID: "old-turn", Status: "completed", Items: []nativeItem{
 				{ID: "old-result", Type: "agentMessage", Text: "Earlier result"},
 			}}
+			if mode == "interrupted-turn" {
+				old.Status = "interrupted"
+			}
 			final := nativeTurn{ID: turnID, Status: "completed", Items: []nativeItem{
 				{ID: "input", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "Original prompt"}}},
 				{ID: "result", Type: "agentMessage", Phase: "final_answer", Text: resultText},
@@ -70,10 +79,14 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 						position = nil
 					case "explicit-unread":
 						position = map[string]string{"type": "threadStart"}
-					case "whole-page", "newer-unread-result":
+					case "whole-page", "newer-unread-result", "full-pages", "revision-between-pages", "interrupted-turn":
 						position = map[string]string{"type": "turn", "turnId": old.ID}
 					}
-					response["readState"] = map[string]any{"revision": revision, "firstUnread": position}
+					observed := revision
+					if revised.Load() {
+						observed = "new-revision-after-page"
+					}
+					response["readState"] = map[string]any{"revision": observed, "firstUnread": position}
 					return response, true
 				case msg.Method == "thread/turns/list" && params.ThreadID == threadID && params.ItemsView == "full" && mode == "history-failure":
 					return &NativeError{Code: -32603, Message: "unavailable"}, true
@@ -113,7 +126,11 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				if _, ok := args["task"]; !ok && kind != "list" {
 					args["task"] = task.ID
 				}
-				return resident.CallTool(t.Context(), "bot_tasks", raw(map[string]any{"request": args}))
+				out := resident.CallTool(t.Context(), "bot_tasks", raw(map[string]any{"request": args}))
+				if out.OnDelivery != nil {
+					out.OnDelivery(mode != "failed-delivery")
+				}
+				return out
 			}
 			checkNoUpdate := func() {
 				t.Helper()
@@ -149,9 +166,37 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				checkNoUpdate()
 				return
 			}
+			switch mode {
+			case "full-pages", "revision-between-pages":
+				// The first page can carry an exact short result even in preview.
+				// The next page must carry the original long result, not its fold.
+				if out := call("read", map[string]any{"offset": 0, "limit": 1}); out.IsError {
+					t.Fatal(out)
+				}
+				checkNoUpdate()
+				if mode == "revision-between-pages" {
+					revised.Store(true)
+				} else {
+					preview := call("read", map[string]any{"offset": 2, "limit": 1})
+					if preview.IsError || preview.OnDelivery != nil {
+						t.Fatal("folded preview was accepted as a full result")
+					}
+					checkNoUpdate()
+				}
+				args = map[string]any{"offset": 2, "limit": 1, "view": "full"}
+			}
 			out := call("read", args)
 			if wantFailure := mode == "history-failure" || mode == "missing-message" || mode == "invalid-cursor"; out.IsError != wantFailure {
 				t.Fatalf("read outcome changed: %+v", out)
+			}
+			if mode == "skipped-chunk" {
+				data := out.StructuredContent["data"].(map[string]any)
+				skipped := map[string]any{"Fingerprint": data["sha256"], "Offset": data["totalBytes"].(int) - 1}
+				args["cursor"] = base64.RawURLEncoding.EncodeToString(raw(skipped))
+				last := call("read", args)
+				if last.IsError || last.StructuredContent["data"].(map[string]any)["complete"] != true {
+					t.Fatal("fixture did not reach the final chunk")
+				}
 			}
 			if mode == "chunks" {
 				data := out.StructuredContent["data"].(map[string]any)
@@ -169,7 +214,7 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				}
 			}
 			switch mode {
-			case "success", "whole-page", "chunks", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected":
+			case "success", "whole-page", "chunks", "full-pages", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected":
 				switch mode {
 				case "whole-page":
 					messages := out.StructuredContent["data"].(map[string]any)["messages"].([]api.TaskConversationMessage)
@@ -177,6 +222,10 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 						t.Fatal("original page was replaced")
 					}
 				case "chunks":
+				case "full-pages":
+					if got := out.StructuredContent["data"].(map[string]any)["messages"].([]api.TaskConversationMessage); len(got) != 1 || got[0].Text != resultText {
+						t.Fatal("full page did not return the original result")
+					}
 				default:
 					if out.StructuredContent["data"].(map[string]any)["message"].(api.TaskConversationMessage).Text != resultText {
 						t.Fatal("original result was replaced")

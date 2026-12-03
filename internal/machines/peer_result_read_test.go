@@ -39,6 +39,7 @@ func TestPeerResultConfirmationDoesNotOpenSSHTunnel(t *testing.T) {
 type resultPeerOwner struct {
 	*dualPeerNative
 	message api.TaskConversationMessage
+	prior   *api.TaskConversationMessage
 	marked  chan string
 }
 
@@ -55,8 +56,12 @@ func (o *resultPeerOwner) ReadWorkConversation(ctx context.Context, id string) (
 		return nil, err
 	}
 	messages := []api.TaskConversationMessage{o.message}
+	if o.prior != nil {
+		messages = append([]api.TaskConversationMessage{*o.prior}, messages...)
+	}
 	if read := workerread.FromContext(ctx); read != nil && read.Snapshot == id {
 		required := workerread.Delivered(messages)
+		read.Collection = &workerread.Collection{Key: "original-binding-and-revision", Required: required}
 		read.Confirm = func(proof workerread.Proof) {
 			if required.CoveredBy(proof) {
 				o.marked <- id
@@ -67,13 +72,16 @@ func (o *resultPeerOwner) ReadWorkConversation(ctx context.Context, id string) (
 }
 
 func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
-	for _, mode := range []string{"complete", "chunked", "folded", "unrelated", "lost-history-response", "lost-confirmation", "old-peer"} {
+	for _, mode := range []string{"complete", "chunked", "folded", "pages", "failed-delivery", "unrelated", "lost-history-response", "lost-confirmation", "old-peer"} {
 		t.Run(mode, func(t *testing.T) {
 			message := api.TaskConversationMessage{ID: "original-output", Role: "assistant", Text: "fixture result"}
 			if mode == "chunked" || mode == "folded" {
 				message.Text = strings.Repeat("完整的远端结果", 1000)
 			}
 			owner := &resultPeerOwner{dualPeerNative: newDualNative("source", "codex"), message: message, marked: make(chan string, 4)}
+			if mode == "pages" {
+				owner.prior = &api.TaskConversationMessage{ID: "prior-output", Role: "assistant", Text: "previous result"}
+			}
 			peer, err := workerpeer.Open(t.TempDir(), func(_ context.Context, _, _, _ string) (workerpeer.Owner, string, *api.WorkExecutionSettings, error) {
 				return owner, "codex", &api.WorkExecutionSettings{Model: "B-codex"}, nil
 			})
@@ -137,7 +145,11 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					args["cursor"] = cursor
 				}
 				raw, _ := json.Marshal(map[string]any{"request": args})
-				return resident.CallTool(t.Context(), "bot_tasks", raw)
+				out := resident.CallTool(t.Context(), "bot_tasks", raw)
+				if out.OnDelivery != nil {
+					out.OnDelivery(mode != "failed-delivery")
+				}
+				return out
 			}
 			if mode == "unrelated" {
 				if _, err := manager.ReadTaskConversation(t.Context(), task.ID); err != nil {
@@ -152,6 +164,13 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				out := call("read", "")
 				if out.IsError != (mode == "lost-history-response") {
 					t.Fatalf("unexpected retrieval response: %+v", out)
+				}
+				if mode == "pages" {
+					prior := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","messageId":"prior-output"}}`))
+					if prior.IsError || prior.OnDelivery == nil {
+						t.Fatal("prior result not available")
+					}
+					prior.OnDelivery(true)
 				}
 				if mode == "chunked" {
 					data := out.StructuredContent["data"].(map[string]any)
@@ -170,10 +189,14 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				}
 			}
 
-			if mode == "complete" || mode == "chunked" || mode == "lost-confirmation" || mode == "folded" {
+			if mode == "complete" || mode == "chunked" || mode == "lost-confirmation" || mode == "pages" {
+				wantCount := 1
+				if mode == "pages" {
+					wantCount = 2
+				}
 				select {
 				case in := <-confirmed:
-					if in.ID != task.ID || in.Runtime != "codex" || in.ResultReceipt == "" || len(in.DeliveredResults) != 1 {
+					if in.ID != task.ID || in.Runtime != "codex" || in.ResultReceipt == "" || len(in.DeliveredResults) != wantCount {
 						t.Fatal("delivery was not scoped to the original peer task")
 					}
 				case <-time.After(3 * time.Second):
@@ -185,7 +208,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					t.Fatal("delivery confirmation did not return")
 				}
 			}
-			wantMark := mode == "complete" || mode == "chunked"
+			wantMark := mode == "complete" || mode == "chunked" || mode == "pages"
 			select {
 			case id := <-owner.marked:
 				if !wantMark || id != task.ID {

@@ -315,6 +315,10 @@ func (s *Service) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	}
 	if in.ResultReceipt != "" && response.ResultReceipt != "" {
 		receipt := peerResultRead{machine: machine, runtime: runtime, connection: profile.Peer, token: response.ResultReceipt}
+		if collection := response.ResultCollection; collection != nil && collection.Key != "" &&
+			len(collection.Required) > 0 && len(collection.Required) <= workerread.ResultLimit {
+			read.Collection = collection.BoundTo(machine, runtime, profile.Peer.Address, profile.Peer.Peer, profile.Peer.Token)
+		}
 		read.Confirm = func(delivered workerread.Proof) { go s.confirmPeerResultRead(id, receipt, delivered) }
 	}
 	if history != nil && response.History != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type workerReadObservation struct {
 	epoch       uint64
 	thread      string
 	firstUnread string
+	key         string
 	markRead    func()
 }
 
@@ -176,7 +178,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 			if inUnreadRange && (turn.Status != "inProgress" || firstUnread) {
-				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" || len(covered) == workerread.MessageLimit {
+				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" || len(covered) == workerread.ResultLimit {
 					// An unread terminal turn whose result we cannot identify
 					// makes it unsafe to clear the whole unread range.
 					observation = workerReadObservation{}
@@ -203,6 +205,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			}
 			if observation.markRead != nil && len(covered) > 0 {
 				required := workerread.Delivered(covered)
+				read.Collection = (workerread.Collection{Key: observation.key, Required: required}).BoundTo()
 				read.Confirm = func(delivered workerread.Proof) {
 					if required.CoveredBy(delivered) {
 						observation.markRead()
@@ -270,7 +273,8 @@ func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *t
 		}()
 	}
 	read.Snapshot = workerReadObservation{task: task, client: client, epoch: epoch, thread: thread,
-		firstUnread: state.FirstUnread.TurnID, markRead: markRead}
+		firstUnread: state.FirstUnread.TurnID, markRead: markRead,
+		key: opaque(task.Owner, s.binding.OwnerEndpoint, id, thread, strconv.FormatUint(epoch, 10), state.Revision)}
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)
