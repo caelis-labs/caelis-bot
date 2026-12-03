@@ -5,8 +5,10 @@ const rejectionDetails=new Set(['peer_authorization_revoked','peer_authenticatio
 export function safeWebRejectionDetail(value:unknown){return typeof value==='string'&&rejectionDetails.has(value)?value:undefined;}
 type BotRecovery={operationId:string;profileId:string};
 type WebOperation={state:string;error?:string;detail?:string;value?:unknown;recovery?:BotRecovery};
+export type WebAnswerReceipt={requestID:string;outcome:'accepted'|'rejected'};
 const connectPath='/api/v1/machines/connect-bot';
 const answerPath='/api/v1/conversation/answer-question';
+const answerSlot=(shortID:unknown,binding:unknown,scope:string)=>answerPath+'@'+JSON.stringify([shortID,binding,scope]);
 const rejectionDetail=(op:WebOperation)=>op.error==='operation_rejected'?safeWebRejectionDetail(op.detail):undefined;
 export function webOperationNotSent(error:unknown){return (error as {webOperationNotSent?:boolean}|null)?.webOperationNotSent===true;}
 export function createWebOperations(io:{storage:Storage;identity:()=>string;post:(path:string,body:unknown,timeout:number)=>Promise<{value:unknown}>;receipt:(id:string,allowMissing?:boolean)=>Promise<WebOperation>;failure:(code:string,detail?:string)=>Error}){
@@ -19,6 +21,22 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
  const terminal=(op:WebOperation)=>{
   const value=op.value as {outcome?:string;state?:string}|null;
   return op.state==='complete'&&!op.error?.startsWith('operation_unconfirmed')&&value?.outcome!=='unknown'&&value?.state!=='unknown';
+ };
+ const answerOutcome=(op:WebOperation):WebAnswerReceipt['outcome']|undefined=>{
+  if(!terminal(op))return;
+  if(op.error==='operation_rejected')return 'rejected';
+  if(op.error||typeof op.value!=='string')return;
+  if(op.value==='回答已提交，等待后续回复。'||op.value==='回答已提交，不会重复发送。')return 'accepted';
+  if(op.value==='本地记录不可用，回答未提交；请重试。'||op.value==='选项序号无效，请使用卡片列出的序号。'||op.value.startsWith('回答未提交。'))return 'rejected';
+ };
+ const checkAnswer=async(shortID:string,binding:string,answerScope:string,expectedID?:string):Promise<WebAnswerReceipt|undefined>=>{
+  const slot=answerSlot(shortID,binding,answerScope),id=pending[slot]??expectedID;
+  if(!id||(expectedID&&id!==expectedID)||active.has(slot))return;
+  const outcome=answerOutcome(await io.receipt(id));
+  // A read racing an explicit click may only release the ID it observed.
+  if(!outcome||(pending[slot]&&pending[slot]!==id)||active.has(slot))return;
+  if(pending[slot]===id)finish(slot);
+  return {requestID:id,outcome};
  };
  const uncertain=(op?:WebOperation)=>Object.assign(io.failure('operation_unconfirmed'),op?.recovery?{botRecovery:op.recovery}:{});
  const notSent=(error:unknown)=>Object.assign(error instanceof Error?error:uncertain(),{webOperationNotSent:true});
@@ -33,7 +51,7 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(!same)throw io.failure('previous_operation_resolved');
   return resultOf(op);
  };
- return async(path:string,args:unknown[],read:boolean,onAnswerID?:(id:string)=>void)=>{
+ const invoke=async(path:string,args:unknown[],read:boolean,onAnswerID?:(id:string)=>void)=>{
   if(read)return (await io.post(path,{id:io.identity(),args},8000)).value;
   const argument=args[0] as {id?:string}|undefined;
   const profile=argument?.id||'';
@@ -44,7 +62,7 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(path==='/api/v1/conversation/decide'&&profile)scope=path+'@'+profile;
   // A fresh projection may authorize a new click while a previous ledger
   // instance still has a Web receipt. Keep that receipt in its own slot.
-  if(answerID)scope=path+'@'+JSON.stringify([args[0],args[1],answerID.split('.')[0]]);
+  if(answerID)scope=answerSlot(args[0],args[1],answerID.split('.')[0]);
   else if([answerPath,'/api/v1/conversation/dismiss-question'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
   if(['/api/v1/machines/recover-bot-work','/api/v1/machines/remove-machine','/api/v1/machines/revoke-worker-peer'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
   if(active.has(scope))throw answerID&&active.get(scope)!==answerID?notSent(uncertain()):uncertain();
@@ -89,14 +107,17 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
     const code=(error as {code?:string})?.code;
     const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched'].includes(code);
     if(answerID&&code==='request_conflict')throw notSent(error);
-    // After a resumed POST loses its response, a receipt read alone cannot
-    // establish that the journal accepted the body the user just entered.
-    if(resuming)throw refused?notSent(error):error;
-    if(refused){finish(scope);throw answerID?notSent(error):error}
+    if(refused){if(!resuming)finish(scope);throw answerID?notSent(error):error}
     let last:WebOperation|undefined;
     for(let attempt=0;attempt<3;attempt++){
      try{last=await io.receipt(id)}catch{/* Read again, never replay. */}
-     if(last&&terminal(last)){finish(scope);return resultOf(last)}
+     if(last&&terminal(last)){
+      if(!resuming){finish(scope);return resultOf(last)}
+      // A durable rejection closes the original ID even when the intended
+      // retry body differed. A receipt cannot credit edited input as accepted.
+      if(answerOutcome(last)==='rejected'){finish(scope);throw notSent(io.failure('operation_rejected'));}
+      break;
+     }
      if(attempt<2)await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
     }
     if(last?.recovery&&path===connectPath){const alias=connectionScope(last.recovery.profileId);if(!pending[alias]){pending[alias]=id;remember()}}
@@ -105,4 +126,5 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
    }
   }finally{active.delete(scope)}
  };
+ return Object.assign(invoke,{checkAnswer});
 }

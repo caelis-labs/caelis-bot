@@ -73,6 +73,10 @@ export function createWebTransport(bootstrap:WebBootstrap){
   return await response.json();
  }});
  const call=async<T>(key:string,args:unknown[],signal?:AbortSignal):Promise<T>=>{
+  if(key==='backend.QuestionAnswerReceipt'){
+   const [shortID,binding,scope,expectedID]=args as [string,string,string,string?];
+   return await invoke.checkAnswer(shortID,binding,scope,expectedID) as T;
+  }
   const route=webRoutes[key];if(!route)throw new Error(unavailable);
   // Adapter owns URL submission receipts; keep transient fields out of generic
   // Web operations and allow its 12s native/network bound to finish first.

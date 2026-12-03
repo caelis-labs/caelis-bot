@@ -177,7 +177,7 @@ test('an explicit click after a missing receipt resumes the original answer iden
  assert.equal(await f.reload()(answerPath,['Q1','binding','explicit answer',original],false),'explicit answer');
  assert.equal(f.posts.length,1);
 });
-test('a resumed answer preserves its slot on conflict or lost response',async()=>{
+test('a resumed answer preserves its slot on conflict or loss with an accepted original',async()=>{
  const scope=answerPath+'@'+JSON.stringify(['Q1','binding','scope']);
  const original='scope.original';
  for(const code of ['request_conflict','network']){
@@ -187,12 +187,64 @@ test('a resumed answer preserves its slot on conflict or lost response',async()=
    storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
    identity:()=>{throw Error('unexpected identity generation');},
    failure:code=>Object.assign(Error(code),{code}),
-   receipt:async(id,allowMissing)=>{reads.push([id,allowMissing]);return {state:'missing'};},
+   receipt:async(id,allowMissing)=>{
+    reads.push([id,allowMissing]);
+    return allowMissing?{state:'missing'}:{state:'complete',value:'回答已提交，等待后续回复。'};
+   },
    post:async(_,body)=>{posts.push(body);throw Object.assign(Error(code),{code});},
   });
   await assert.rejects(call(answerPath,['Q1','binding','re-entered answer','scope.click'],false),error=>error.code===code&&webOperationNotSent(error)===(code==='request_conflict'));
   assert.deepEqual(posts,[{id:original,args:['Q1','binding','re-entered answer',original]}]);
-  assert.deepEqual(reads,[[original,true]]);
+  assert.deepEqual(reads,code==='request_conflict'?[[original,true]]:[[original,true],[original,undefined]]);
   assert.deepEqual(JSON.parse(storage.get(pendingKey)),{[scope]:original});
  }
+});
+test('a lost answer response reads the saved rejection under the actual submitted ID',async()=>{
+ const scope=answerPath+'@'+JSON.stringify(['Q1','binding','scope']);
+ for(const resumed of [false,true]){
+  const original='scope.original',clicked='scope.selected',activeID=resumed?original:clicked;
+  const refused='本地记录不可用，回答未提交；请重试。';
+  const storage=new Map([[pendingKey,JSON.stringify(resumed?{[scope]:original}:{})]]);
+  const reads=[],posts=[];
+  const call=createWebOperations({
+   storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+   identity:()=>{throw Error('unexpected identity generation');},
+   failure:code=>Object.assign(Error(code),{code}),
+   receipt:async(id,allowMissing)=>{
+    reads.push(id);
+    return allowMissing?{state:'missing'}:{state:'complete',value:refused};
+   },
+   post:async(_,body)=>{posts.push(body);throw Error('response lost');},
+  });
+  const answer=call(answerPath,['Q1','binding','answer',clicked],false);
+  if(resumed)await assert.rejects(answer,error=>error.code==='operation_rejected'&&webOperationNotSent(error));
+  else assert.equal(await answer,refused);
+  assert.deepEqual(reads,[activeID,activeID]);
+  assert.deepEqual(posts,[{id:activeID,args:['Q1','binding','answer',activeID]}]);
+  assert.deepEqual(JSON.parse(storage.get(pendingKey)),{});
+ }
+});
+test('card refresh can release a saved rejection without posting or releasing unknown receipts',async()=>{
+ const scope=answerPath+'@'+JSON.stringify(['Q1','binding','scope']);
+ const original='scope.original';
+ const receipts={[original]:{state:'pending'}};
+ const f=answerFixture({[scope]:original},receipts);
+ const call=f.reload();
+ assert.equal(await call.checkAnswer('Q1','other binding','scope'),undefined);
+ assert.equal(await call.checkAnswer('Q1','binding','scope','scope.other'),undefined);
+ for(const receipt of [{state:'pending'},{state:'missing'},{state:'complete',error:'operation_retired'},{state:'complete',value:'回答投递结果待核对，不会自动重发。'}]){
+  receipts[original]=receipt;
+  assert.equal(await call.checkAnswer('Q1','binding','scope'),undefined);
+  assert.deepEqual(f.slots(),{[scope]:original});
+ }
+ receipts[original]={state:'complete',value:'选项序号无效，请使用卡片列出的序号。'};
+ const confirmed=await Promise.all([
+  call.checkAnswer('Q1','binding','scope'),
+  call.checkAnswer('Q1','binding','scope',original),
+ ]);
+ assert.deepEqual(confirmed,[{requestID:original,outcome:'rejected'},{requestID:original,outcome:'rejected'}]);
+ assert.deepEqual(f.posts,[]);
+ assert.deepEqual(f.slots(),{});
+ assert.equal(await call(answerPath,['Q1','binding','new answer','scope.new'],false),'new answer');
+ assert.deepEqual(f.posts.map(post=>post.id),['scope.new']);
 });
