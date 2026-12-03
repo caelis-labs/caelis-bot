@@ -2,6 +2,8 @@ export type Point={x:number;y:number};
 export type CaptureRect={x:number;y:number;width:number;height:number};
 export type CaptureMark={kind:string;start:Point;end:Point;text?:string;ink:string;width:number;maxWidth?:number};
 export type CaptureHistory={marks:CaptureMark[];redo:CaptureMark[];undoStack?:CaptureMark[][];redoStack?:CaptureMark[][]};
+export type CaptureTextMeasure=(value:string,markWidth:number)=>number;
+export type CaptureTextDraft={origin:Point;maxWidth:number;value:string;index:number;original:CaptureMark|null;ink:string;width:number};
 export const CAPTURE_TEXT_PAD_X=6;
 export const CAPTURE_TEXT_PAD_Y=4;
 export const CAPTURE_TEXT_MIN_WIDTH=80;
@@ -11,34 +13,89 @@ export const CAPTURE_TEXT_FONT_FAMILY='"Microsoft YaHei UI","PingFang SC",system
 export function captureTextFontSize(width:number):number{return Math.max(14,width*5);}
 export function captureTextLineHeight(width:number):number{return Math.ceil(captureTextFontSize(width)*CAPTURE_TEXT_LINE_HEIGHT_RATIO);}
 export function captureTextFont(width:number):string{return `600 ${captureTextFontSize(width)}px ${CAPTURE_TEXT_FONT_FAMILY}`;}
-export function captureTextBackdrop(ink:string):string{
- const normalized=ink.trim().toLowerCase();
- return normalized==='#fff'||normalized==='#ffffff'||normalized==='white'?'rgba(24,28,36,0.84)':'rgba(255,255,255,0.88)';
+function parseColorRGB(ink:string):[number,number,number]|null{
+ const s=ink.trim().toLowerCase();
+ if(s==='white')return[1,1,1];
+ if(s==='black')return[0,0,0];
+ const hex3=/^#([0-9a-f]{3})$/.exec(s);
+ if(hex3){const h=hex3[1];return[parseInt(h[0]+h[0],16)/255,parseInt(h[1]+h[1],16)/255,parseInt(h[2]+h[2],16)/255];}
+ const hex6=/^#([0-9a-f]{6})$/.exec(s);
+ if(hex6){const h=hex6[1];return[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
+ const rgb=/^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)/.exec(s);
+ if(rgb)return[Number(rgb[1])/255,Number(rgb[2])/255,Number(rgb[3])/255];
+ return null;
 }
+export function captureTextBackdrop(ink:string):string{
+ const rgb=parseColorRGB(ink);
+ const luminance=rgb?0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]:0.35;
+ return luminance>0.55?'rgba(24,28,36,0.86)':'rgba(252,252,255,0.90)';
+}
+const WRAP_TOKEN_RE=/[\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]|[ \t]+|[^\s\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]+/g;
+// Match CSS `white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;`
+// so narrow English and mixed CJK/Latin selections wrap identically in textarea and Canvas.
 export function wrapCaptureText(text:string,maxContentWidth:number,measure:(value:string)=>number):string[]{
  const limit=Math.max(1,maxContentWidth);
  const lines:string[]=[];
+ const pushBrokenToken=(token:string)=>{
+  let piece='';
+  for(const ch of Array.from(token)){
+   const next=piece+ch;
+   if(piece&&measure(next)>limit){lines.push(piece);piece=ch;}
+   else piece=next;
+  }
+  return piece;
+ };
  for(const paragraph of text.split(/\r\n|\r|\n/)){
   if(!paragraph){lines.push('');continue;}
+  const tokens=paragraph.match(WRAP_TOKEN_RE)??[paragraph];
   let current='';
-  for(const char of Array.from(paragraph)){
-   const candidate=current+char;
-   if(current&&measure(candidate)>limit){lines.push(current);current=char;}
-   else current=candidate;
+  for(const token of tokens){
+   const isSpace=/^[ \t]+$/.test(token);
+   const candidate=current+token;
+   if(!current){
+    current=measure(token)<=limit?token:pushBrokenToken(token);
+   }else if(measure(candidate)<=limit){
+    current=candidate;
+   }else if(isSpace){
+    // Trailing spaces hang at line end under CSS pre-wrap rather than indenting the next line.
+    lines.push(current.replace(/[ \t]+$/,''));
+    current='';
+   }else{
+    lines.push(current.replace(/[ \t]+$/,''));
+    current=measure(token)<=limit?token:pushBrokenToken(token);
+   }
   }
-  lines.push(current);
+  if(current||!lines.length)lines.push(current);
  }
  return lines.length?lines:[''];
 }
-export function captureTextBox(m:CaptureMark,measure?:(value:string)=>number,canvasWidth=1920):CaptureRect{
- const fontSize=captureTextFontSize(m.width),lineHeight=captureTextLineHeight(m.width);
- const measureWidth=measure??((value:string)=>Array.from(value).reduce((sum,ch)=>sum+(/[\u3000-\uffff]/.test(ch)?fontSize:fontSize*0.6),0));
- const maxWidth=m.maxWidth&&m.maxWidth>0?m.maxWidth:Math.max(CAPTURE_TEXT_MIN_WIDTH,canvasWidth-m.start.x);
- const lines=wrapCaptureText(m.text||'',Math.max(1,maxWidth-CAPTURE_TEXT_PAD_X*2),measureWidth);
- const contentWidth=Math.max(1,...lines.map(line=>Math.ceil(measureWidth(line))));
- return{x:m.start.x,y:m.start.y,width:contentWidth+CAPTURE_TEXT_PAD_X*2,height:Math.max(lineHeight,lines.length*lineHeight)+CAPTURE_TEXT_PAD_Y*2};
+export function estimateCaptureTextWidth(value:string,markWidth:number):number{
+ const fontSize=captureTextFontSize(markWidth);
+ return Array.from(value).reduce((sum,ch)=>sum+(/[\u3000-\uffff]/.test(ch)?fontSize:fontSize*0.6),0);
 }
-export function hitTestCaptureTextMark(marks:CaptureMark[],point:Point,hiddenIndex=-1,measure?:(value:string)=>number,canvasWidth=1920):number{
+export function captureTextLayout(text:string,markWidth:number,maxWidth:number,measure?:CaptureTextMeasure){
+ const lineHeight=captureTextLineHeight(markWidth);
+ const measureLine=(value:string)=>measure?measure(value,markWidth):estimateCaptureTextWidth(value,markWidth);
+ const limit=Math.max(1,maxWidth-CAPTURE_TEXT_PAD_X*2);
+ const paragraphs=text.split(/\r\n|\r|\n/);
+ const lines=wrapCaptureText(text,limit,measureLine);
+ const wrapped=lines.length>paragraphs.length;
+ const contentWidth=Math.max(1,...lines.map(line=>Math.ceil(measureLine(line))));
+ return{
+  lines,
+  wrapped,
+  lineHeight,
+  contentWidth,
+  boxWidth:Math.min(maxWidth,contentWidth+CAPTURE_TEXT_PAD_X*2),
+  boxHeight:Math.max(lineHeight,lines.length*lineHeight)+CAPTURE_TEXT_PAD_Y*2,
+ };
+}
+export function captureTextBox(m:CaptureMark,measure?:CaptureTextMeasure,canvasWidth=1920):CaptureRect{
+ const maxWidth=m.maxWidth&&m.maxWidth>0?m.maxWidth:Math.max(CAPTURE_TEXT_MIN_WIDTH,canvasWidth-m.start.x);
+ const layout=captureTextLayout(m.text||'',m.width,maxWidth,measure);
+ return{x:m.start.x,y:m.start.y,width:layout.boxWidth,height:layout.boxHeight};
+}
+export function hitTestCaptureTextMark(marks:CaptureMark[],point:Point,hiddenIndex=-1,measure?:CaptureTextMeasure,canvasWidth=1920):number{
  for(let i=marks.length-1;i>=0;i--){
   if(i===hiddenIndex)continue;
   const mark=marks[i];
@@ -115,6 +172,32 @@ export function redoCaptureMark(h:CaptureHistory):CaptureHistory{
 export function moveCaptureSelection(r:CaptureRect,dx:number,dy:number,width:number,height:number):CaptureRect{
  return{...r,x:Math.max(0,Math.min(width-r.width,r.x+dx)),y:Math.max(0,Math.min(height-r.height,r.y+dy))};
 }
+export function commitCaptureTextDraft(history:CaptureHistory,draft:CaptureTextDraft|null):CaptureHistory{
+ if(!draft)return history;
+ const trimmed=draft.value.trim();
+ if(draft.index>=0&&draft.index<history.marks.length){
+  if(trimmed){
+   const updated:CaptureMark={kind:'text',start:draft.origin,end:draft.origin,text:draft.value,ink:draft.ink,width:draft.width,maxWidth:draft.maxWidth};
+   const orig=draft.original;
+   const unchanged=orig&&orig.text===updated.text&&orig.ink===updated.ink&&orig.width===updated.width&&orig.maxWidth===updated.maxWidth;
+   return unchanged?history:replaceCaptureMark(history,draft.index,updated);
+  }
+  return removeCaptureMark(history,draft.index);
+ }
+ if(!trimmed)return history;
+ return addCaptureMark(history,{kind:'text',start:draft.origin,end:draft.origin,text:draft.value,ink:draft.ink,width:draft.width,maxWidth:draft.maxWidth});
+}
+export function applyCaptureHistoryCommand(history:CaptureHistory,draft:CaptureTextDraft|null,redo:boolean):{history:CaptureHistory;draft:null}{
+ const committed=commitCaptureTextDraft(history,draft);
+ return{history:redo?redoCaptureMark(committed):undoCaptureMark(committed),draft:null};
+}
+export function applyCaptureSelectionMove(history:CaptureHistory,draft:CaptureTextDraft|null,selection:CaptureRect,dx:number,dy:number,width:number,height:number):{history:CaptureHistory;draft:null;selection:CaptureRect}{
+ return{
+  history:commitCaptureTextDraft(history,draft),
+  draft:null,
+  selection:moveCaptureSelection(selection,dx,dy,width,height),
+ };
+}
 // Original image coordinates; callers clip and export the same flattened pixels.
 export function paintCaptureMark(ctx:CanvasRenderingContext2D,m:CaptureMark){
  const x=Math.floor(Math.min(m.start.x,m.end.x)),y=Math.floor(Math.min(m.start.y,m.end.y));
@@ -138,12 +221,9 @@ export function paintCaptureMark(ctx:CanvasRenderingContext2D,m:CaptureMark){
   ctx.font=captureTextFont(m.width);
   ctx.textBaseline='top';
   ctx.textAlign='left';
-  const measure=(s:string)=>ctx.measureText(s).width;
   const maxWidth=m.maxWidth&&m.maxWidth>0?m.maxWidth:Math.max(CAPTURE_TEXT_MIN_WIDTH,ctx.canvas.width-m.start.x);
-  const lines=wrapCaptureText(value,Math.max(1,maxWidth-CAPTURE_TEXT_PAD_X*2),measure);
-  const lineHeight=captureTextLineHeight(m.width);
-  const contentWidth=Math.max(1,...lines.map(line=>Math.ceil(measure(line))));
-  const bx=m.start.x,by=m.start.y,bw=contentWidth+CAPTURE_TEXT_PAD_X*2,bh=Math.max(lineHeight,lines.length*lineHeight)+CAPTURE_TEXT_PAD_Y*2;
+  const layout=captureTextLayout(value,m.width,maxWidth,(s)=>ctx.measureText(s).width);
+  const bx=m.start.x,by=m.start.y,bw=layout.boxWidth,bh=layout.boxHeight;
   const r=Math.min(CAPTURE_TEXT_CORNER_RADIUS,bw/2,bh/2);
   ctx.fillStyle=captureTextBackdrop(m.ink);
   ctx.beginPath();
@@ -155,7 +235,7 @@ export function paintCaptureMark(ctx:CanvasRenderingContext2D,m:CaptureMark){
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle=m.ink;
-  lines.forEach((line,i)=>ctx.fillText(line,bx+CAPTURE_TEXT_PAD_X,by+CAPTURE_TEXT_PAD_Y+i*lineHeight));
+  layout.lines.forEach((line,i)=>ctx.fillText(line,bx+CAPTURE_TEXT_PAD_X,by+CAPTURE_TEXT_PAD_Y+i*layout.lineHeight));
   ctx.restore();
  }
  else{

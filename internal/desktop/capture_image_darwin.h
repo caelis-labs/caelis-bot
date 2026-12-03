@@ -6,6 +6,7 @@ extern const CGFloat kBotCaptureTextCornerRadius;
 extern const CGFloat kBotCaptureTextMinWidth;
 
 NSFont *botCaptureTextFont(CGFloat strokeWidth);
+NSColor *botCaptureTextBackdropColor(NSColor *ink);
 NSRect botCaptureTextBoxRect(NSString *text, NSPoint origin, CGFloat strokeWidth, CGFloat maxWidth);
 
 @interface BotCaptureDocument : NSObject

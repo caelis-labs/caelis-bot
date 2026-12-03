@@ -323,6 +323,9 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     }
     return NO;
 }
+- (void)controlTextDidBeginEditing:(NSNotification *)notification {
+    if(notification.object==self.noteEditor && self.textEditor)[self commitText];
+}
 - (void)controlTextDidChange:(NSNotification *)notification {
     if(notification.object==self.noteEditor)self.document.note=self.noteEditor.stringValue;
 }
@@ -390,15 +393,74 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     [self updateHistoryButtons];
 }
 - (void)separator:(CGFloat)x {
-    NSBox *line=[[NSBox alloc] initWithFrame:NSMakeRect(x,59,1,20)];line.boxType=NSBoxSeparator;[self.toolbar addSubview:line];
+    NSBox *line=[[NSBox alloc] initWithFrame:NSMakeRect(x,55,1,18)];line.boxType=NSBoxSeparator;[self.toolbar addSubview:line];
+}
+static NSImage *botCaptureTextIcon(void) {
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [NSColor.blackColor setStroke];
+        NSBezierPath *path=[NSBezierPath new];
+        path.lineWidth=1.5;path.lineCapStyle=NSLineCapStyleRound;path.lineJoinStyle=NSLineJoinStyleRound;
+        [path moveToPoint:NSMakePoint(4.0,14.0)];[path lineToPoint:NSMakePoint(14.0,14.0)];
+        [path moveToPoint:NSMakePoint(4.0,14.0)];[path lineToPoint:NSMakePoint(4.0,12.2)];
+        [path moveToPoint:NSMakePoint(14.0,14.0)];[path lineToPoint:NSMakePoint(14.0,12.2)];
+        [path moveToPoint:NSMakePoint(9.0,14.0)];[path lineToPoint:NSMakePoint(9.0,3.8)];
+        [path moveToPoint:NSMakePoint(6.8,3.8)];[path lineToPoint:NSMakePoint(11.2,3.8)];
+        [path stroke];
+        return YES;
+    }];
+    image.template=YES;
+    return image;
+}
+static NSImage *botCaptureMosaicIcon(void) {
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [NSColor.blackColor setStroke];
+        [NSColor.blackColor setFill];
+        NSBezierPath *outer=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(3.0,3.0,12.0,12.0) xRadius:2.0 yRadius:2.0];
+        outer.lineWidth=1.4;[outer stroke];
+        NSRectFill(NSMakeRect(3.7,9.0,5.3,5.3));
+        NSRectFill(NSMakeRect(9.0,3.7,5.3,5.3));
+        return YES;
+    }];
+    image.template=YES;
+    return image;
+}
+static NSImage *botCaptureSaveIcon(void) {
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [NSColor.blackColor setStroke];
+        NSBezierPath *body=[NSBezierPath new];
+        body.lineWidth=1.4;body.lineCapStyle=NSLineCapStyleRound;body.lineJoinStyle=NSLineJoinStyleRound;
+        [body moveToPoint:NSMakePoint(4.0,3.2)];
+        [body lineToPoint:NSMakePoint(14.0,3.2)];
+        [body lineToPoint:NSMakePoint(14.8,4.0)];
+        [body lineToPoint:NSMakePoint(14.8,11.6)];
+        [body lineToPoint:NSMakePoint(12.2,14.8)];
+        [body lineToPoint:NSMakePoint(4.0,14.8)];
+        [body lineToPoint:NSMakePoint(3.2,14.0)];
+        [body lineToPoint:NSMakePoint(3.2,4.0)];
+        [body closePath];
+        [body stroke];
+        NSBezierPath *topSlot=[NSBezierPath bezierPathWithRect:NSMakeRect(6.0,10.6,5.2,4.0)];
+        topSlot.lineWidth=1.2;[topSlot stroke];
+        NSBezierPath *label=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5.6,3.4,6.8,4.6) xRadius:0.8 yRadius:0.8];
+        label.lineWidth=1.2;[label stroke];
+        return YES;
+    }];
+    image.template=YES;
+    return image;
 }
 - (BotCaptureToolbarButton *)icon:(NSString *)symbol key:(NSString *)key fallback:(NSString *)fallback action:(SEL)action x:(CGFloat)x {
     NSString *label=[self.owner text:key fallback:fallback];
-    BotCaptureToolbarButton *b=[[BotCaptureToolbarButton alloc] initWithFrame:NSMakeRect(x,54,30,30)];b.cell=[BotCaptureIconCell new];
+    BotCaptureToolbarButton *b=[[BotCaptureToolbarButton alloc] initWithFrame:NSMakeRect(x,50,28,28)];b.cell=[BotCaptureIconCell new];
     b.target=self;b.action=action;b.imagePosition=NSImageOnly;
-    if(symbol.length) {
+    if([symbol isEqual:@"@text"]) {
+        b.image=botCaptureTextIcon();
+    } else if([symbol isEqual:@"@mosaic"]) {
+        b.image=botCaptureMosaicIcon();
+    } else if([symbol isEqual:@"@save"]) {
+        b.image=botCaptureSaveIcon();
+    } else if(symbol.length) {
         NSImage *image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
-        b.image=[image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:15.5 weight:NSFontWeightMedium]];
+        b.image=[image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14.5 weight:NSFontWeightRegular]];
     }
     b.bordered=NO;b.bezelStyle=NSBezelStyleRegularSquare;b.imageScaling=NSImageScaleProportionallyDown;
     b.toolTip=label;[b setAccessibilityLabel:label];b.contentTintColor=NSColor.labelColor;b.wantsLayer=YES;b.layer.cornerRadius=6;
@@ -414,7 +476,7 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         [self updateTools];[self updateAvailability];
         if(self.textEditor){
-            self.textEditor.backgroundColor=[NSColor.textBackgroundColor colorWithAlphaComponent:0.88];
+            self.textEditor.backgroundColor=botCaptureTextBackdropColor(self.ink);
             self.textEditor.layer.borderColor=NSColor.controlAccentColor.CGColor;
         }
     }];
@@ -486,40 +548,42 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
 }
 - (void)buildToolbar {
     [self.widthPopover close];self.widthPopover=nil;
-    [self.toolbar removeFromSuperview];CGFloat width=506;
-    BotCaptureSurface *toolbar=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(0,0,width,96)];
+    [self.toolbar removeFromSuperview];CGFloat width=467;
+    BotCaptureSurface *toolbar=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(0,0,width,88)];
     self.toolbar=toolbar;toolbar.wantsLayer=YES;toolbar.fillColor=NSColor.windowBackgroundColor;
     toolbar.strokeColor=[NSColor.separatorColor colorWithAlphaComponent:0.65];
-    toolbar.layer.cornerRadius=12;toolbar.layer.borderWidth=0.5;
+    toolbar.layer.cornerRadius=11;toolbar.layer.borderWidth=0.5;
     if(self.pinned) {
-        if(!self.toolbarPanel)self.toolbarPanel=capturePanel(NSMakeRect(0,0,width,96),NO);
+        if(!self.toolbarPanel)self.toolbarPanel=capturePanel(NSMakeRect(0,0,width,88),NO);
         ((BotCapturePanel *)self.toolbarPanel).captureCanvas=self;
         self.toolbarPanel.contentView=self.toolbar;[self.window addChildWindow:self.toolbarPanel ordered:NSWindowAbove];[self.toolbarPanel orderFront:nil];
     } else { ((BotCapturePanel *)self.window).captureCanvas=self;[self addSubview:self.toolbar]; }
     self.toolButtons=[NSMutableArray new];
-    NSArray *symbols=@[@"rectangle.dashed",@"arrow.up.right",@"rectangle",@"character.textbox",@"checkerboard.rectangle",@"eye.slash"];
-    NSArray *keys=@[@"select",@"arrow",@"rectangle",@"text",@"mosaic",@"redact"];
+    // Snipaste-style compact functional zones:
+    // [Selection & Annotation] | [Style] | [Undo/Redo] | [Cancel · Pin · Save · Copy]
+    NSArray *symbols=@[@"rectangle.dashed",@"rectangle",@"arrow.up.right",@"@mosaic",@"eye.slash",@"@text"];
+    NSArray *keys=@[@"select",@"rectangle",@"arrow",@"mosaic",@"redact",@"text"];
     for(NSUInteger i=0;i<keys.count;i++) {
-        BotCaptureToolbarButton *b=[self icon:symbols[i] key:[@"capture.tool." stringByAppendingString:keys[i]] fallback:keys[i] action:@selector(chooseTool:) x:10+i*32];
+        BotCaptureToolbarButton *b=[self icon:symbols[i] key:[@"capture.tool." stringByAppendingString:keys[i]] fallback:keys[i] action:@selector(chooseTool:) x:8+i*30];
         b.identifier=keys[i];[self.toolButtons addObject:b];
     }
-    [self separator:207];
-    self.colorButton=[self icon:nil key:@"capture.color" fallback:@"Color" action:@selector(changeColor:) x:215];
+    [self separator:192];
+    self.colorButton=[self icon:nil key:@"capture.color" fallback:@"Color" action:@selector(changeColor:) x:199];
     self.colorButton.identifier=@"color";
-    self.widthButton=[self icon:nil key:@"capture.width" fallback:@"Stroke width" action:@selector(changeWidth:) x:247];
-    self.undoButton=[self icon:@"arrow.uturn.backward" key:@"capture.undo" fallback:@"Undo (⌘Z)" action:@selector(undoAction:) x:279];
-    self.redoButton=[self icon:@"arrow.uturn.forward" key:@"capture.redo" fallback:@"Redo (⇧⌘Z)" action:@selector(redoAction:) x:311];
-    [self separator:348];
-    [self icon:@"doc.on.doc" key:@"capture.copy" fallback:@"Copy (⌘C)" action:@selector(copyAction:) x:356];
-    [self icon:@"square.and.arrow.down" key:@"capture.save" fallback:@"Save (⌘S)" action:@selector(saveAction:) x:388];
-    [self icon:@"pin" key:@"capture.pin" fallback:@"Pin (F3)" action:@selector(pinAction:) x:420];
-    [self separator:457];
-    [self icon:@"xmark" key:@"capture.close" fallback:@"Cancel (Esc)" action:@selector(closeAction:) x:465];
-    BotCaptureSurface *composer=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(12,8,width-24,36)];composer.wantsLayer=YES;
-    composer.layer.cornerRadius=9;composer.fillColor=NSColor.textBackgroundColor;
+    self.widthButton=[self icon:nil key:@"capture.width" fallback:@"Stroke width" action:@selector(changeWidth:) x:229];
+    [self separator:263];
+    self.undoButton=[self icon:@"arrow.uturn.backward" key:@"capture.undo" fallback:@"Undo (⌘Z)" action:@selector(undoAction:) x:270];
+    self.redoButton=[self icon:@"arrow.uturn.forward" key:@"capture.redo" fallback:@"Redo (⇧⌘Z)" action:@selector(redoAction:) x:300];
+    [self separator:334];
+    [self icon:@"xmark" key:@"capture.close" fallback:@"Cancel (Esc)" action:@selector(closeAction:) x:341];
+    [self icon:@"pin" key:@"capture.pin" fallback:@"Pin (F3)" action:@selector(pinAction:) x:371];
+    [self icon:@"@save" key:@"capture.save" fallback:@"Save (⌘S)" action:@selector(saveAction:) x:401];
+    [self icon:@"doc.on.doc" key:@"capture.copy" fallback:@"Copy (⌘C)" action:@selector(copyAction:) x:431];
+    BotCaptureSurface *composer=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(10,8,width-20,34)];composer.wantsLayer=YES;
+    composer.layer.cornerRadius=8;composer.fillColor=NSColor.textBackgroundColor;
     composer.layer.borderWidth=0.5;composer.strokeColor=NSColor.separatorColor;
     [self.toolbar addSubview:composer];
-    self.noteEditor=[[NSTextField alloc] initWithFrame:NSMakeRect(10,8,composer.bounds.size.width-122,20)];
+    self.noteEditor=[[NSTextField alloc] initWithFrame:NSMakeRect(10,7,composer.bounds.size.width-122,20)];
     self.noteEditor.placeholderString=[self.owner text:@"capture.note" fallback:@"Add a note (optional)"];
     self.noteEditor.stringValue=self.document.note?:@"";self.noteEditor.font=[NSFont systemFontOfSize:13];self.noteEditor.delegate=self;
     self.noteEditor.editable=!self.document.identifier.length;
@@ -531,11 +595,11 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     self.askButton.title=[self.owner text:@"capture.askButton" fallback:@"Ask Bot"];self.askButton.imagePosition=NSImageLeft;
     self.askButton.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     CGFloat askWidth=MAX(80,ceil([self.askButton.title sizeWithAttributes:@{NSFontAttributeName:self.askButton.font}].width)+43);
-    self.askButton.frame=NSMakeRect(composer.bounds.size.width-askWidth-3,3,askWidth,30);
-    self.askButton.wantsLayer=YES;self.askButton.layer.cornerRadius=7;[composer addSubview:self.askButton];
+    self.askButton.frame=NSMakeRect(composer.bounds.size.width-askWidth-3,3,askWidth,28);
+    self.askButton.wantsLayer=YES;self.askButton.layer.cornerRadius=6;[composer addSubview:self.askButton];
     [self.askButton setAccessibilityLabel:[self.owner text:@"capture.ask" fallback:@"Send to Bot"]];
     NSRect noteFrame=self.noteEditor.frame;noteFrame.size.width=NSMinX(self.askButton.frame)-18;self.noteEditor.frame=noteFrame;
-    self.statusLabel=[NSTextField labelWithString:@""];self.statusLabel.frame=NSMakeRect(12,93,width-24,20);
+    self.statusLabel=[NSTextField labelWithString:@""];self.statusLabel.frame=NSMakeRect(10,85,width-20,20);
     self.statusLabel.font=[NSFont systemFontOfSize:11];self.statusLabel.textColor=NSColor.secondaryLabelColor;
     [self.toolbar addSubview:self.statusLabel];
     [self updateAvailability];[self positionToolbar];[self updateTools];[self updateWidthPreview];
@@ -573,7 +637,7 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     // Only delivery exceptions add another row.
     self.statusLabel.stringValue=message?:@"";self.statusLabel.hidden=!message.length;
     self.noteEditor.toolTip=message.length?message:nil;
-    NSRect frame=self.toolbar.frame;frame.size.height=message.length?120:96;self.toolbar.frame=frame;
+    NSRect frame=self.toolbar.frame;frame.size.height=message.length?112:88;self.toolbar.frame=frame;
     if(self.pinned){NSRect panelFrame=self.toolbarPanel.frame;panelFrame.size.height=frame.size.height;[self.toolbarPanel setFrame:panelFrame display:YES];}
     [self positionToolbar];
     self.noteEditor.textColor=NSColor.labelColor;
@@ -598,6 +662,7 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     if(self.textEditor){
         self.textEditor.textColor=self.ink;
         self.textEditor.insertionPointColor=self.ink;
+        self.textEditor.backgroundColor=botCaptureTextBackdropColor(self.ink);
         [self layoutTextEditor];
     }
 }
@@ -725,7 +790,7 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     editor.wantsLayer=YES;
     editor.layer.borderWidth=1.0;
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        editor.backgroundColor=[NSColor.textBackgroundColor colorWithAlphaComponent:0.88];
+        editor.backgroundColor=botCaptureTextBackdropColor(self.ink);
         editor.layer.borderColor=NSColor.controlAccentColor.CGColor;
     }];
     editor.string=initial;
@@ -924,6 +989,7 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
     if(self.pinned&&[key isEqual:@" "]){[self editPin:nil];return;}
     if((event.keyCode==51||event.keyCode==117)&&!self.document.identifier.length){[self undoAction:nil];return;}
     if(event.keyCode>=123&&event.keyCode<=126&&!self.pinned&&!self.document.identifier.length) {
+        [self commitText];
         NSRect r=self.document.selection;double step=(event.modifierFlags&NSEventModifierFlagShift)?10:1/self.document.pixelScale;
         if(event.keyCode==123)r.origin.x-=step;if(event.keyCode==124)r.origin.x+=step;
         if(event.keyCode==125)r.origin.y+=step;if(event.keyCode==126)r.origin.y-=step;

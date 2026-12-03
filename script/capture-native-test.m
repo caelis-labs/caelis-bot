@@ -131,6 +131,18 @@ static void checkInteraction(NSString *root) {
     [canvas.textEditor setString:@"   \n  "];[canvas commitText];
     assert(canvas.document.marks.count==count);
     [canvas undoAction:nil];assert(canvas.document.marks.count==count+1&&[canvas.document.marks[count][@"text"] isEqual:@"中文标注-已修改\n第二行"]);
+    // Verify Snipaste-style tool order: select, rectangle, arrow, mosaic, redact, text.
+    NSArray *expectedTools=@[@"select",@"rectangle",@"arrow",@"mosaic",@"redact",@"text"];
+    assert(canvas.toolButtons.count==expectedTools.count);
+    for(NSUInteger i=0;i<expectedTools.count;i++)assert([canvas.toolButtons[i].identifier isEqual:expectedTools[i]]);
+    // Nudging selection with arrow keys while textEditor is open commits first so draft never detaches.
+    canvas.tool=@"text";[canvas beginTextEditAt:NSMakePoint(400,320) existingIndex:-1];
+    [canvas.textEditor setString:@"选区微调提交"];
+    NSUInteger beforeMoveCount=canvas.document.marks.count;
+    [canvas keyDown:testKey(@"",124,0,owner.overlay)];
+    assert(!canvas.textEditor && canvas.document.marks.count==beforeMoveCount+1);
+    [canvas undoAction:nil];
+    assert(canvas.document.marks.count==beforeMoveCount);
     [canvas focusNote];
     // Continuous values reach the actual annotation width and visible preview.
     [canvas changeWidth:canvas.widthButton];NSSlider *slider=nil;
@@ -300,6 +312,57 @@ static void checkTextPositionAlignment(NSString *output) {
     [owner stop];
 }
 
+static double relativeLuminance(NSColor *color) {
+    NSColor *srgb=[color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    double (^linear)(double)=^double(double c){ return c<=0.03928?(c/12.92):pow((c+0.055)/1.055,2.4); };
+    return 0.2126*linear(srgb.redComponent)+0.7152*linear(srgb.greenComponent)+0.0722*linear(srgb.blueComponent);
+}
+static double contrastRatio(NSColor *a, NSColor *b) {
+    double la=relativeLuminance(a),lb=relativeLuminance(b);
+    return (MAX(la,lb)+0.05)/(MIN(la,lb)+0.05);
+}
+static void checkTextContrast(NSString *output) {
+    // High-contrast backdrop must adapt to ink luminance regardless of system Light/Dark appearance.
+    assert(contrastRatio(NSColor.whiteColor,botCaptureTextBackdropColor(NSColor.whiteColor))>=10.0);
+    assert(contrastRatio(NSColor.blackColor,botCaptureTextBackdropColor(NSColor.blackColor))>=14.0);
+    assert(contrastRatio(NSColor.systemYellowColor,botCaptureTextBackdropColor(NSColor.systemYellowColor))>=8.0);
+    for(NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+        BOOL dark=[appearance isEqual:NSAppearanceNameDarkAqua];
+        NSImage *bg=[[NSImage alloc] initWithSize:NSMakeSize(600,260)];
+        [bg lockFocusFlipped:YES];
+        [(dark?[NSColor colorWithSRGBRed:0.12 green:0.13 blue:0.16 alpha:1]:[NSColor colorWithSRGBRed:0.95 green:0.96 blue:0.98 alpha:1]) setFill];
+        NSRectFill(NSMakeRect(0,0,600,260));
+        [bg unlockFocus];
+        BotCaptureDocument *doc=[BotCaptureDocument new];
+        doc.image=bg;doc.canvasSize=bg.size;doc.pixelScale=2;doc.selection=NSMakeRect(20,20,560,220);
+        BotCapture *owner=[BotCapture new];
+        owner.overlay=capturePanel(NSMakeRect(120,120,600,260),YES);
+        owner.overlay.appearance=[NSAppearance appearanceNamed:appearance];
+        owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,600,260)];
+        owner.canvas.owner=owner;owner.canvas.document=doc;
+        owner.overlay.contentView=owner.canvas;
+        // Test white ink in Light mode and black ink in Dark mode — both live editor and rendered output.
+        NSColor *ink=dark?NSColor.blackColor:NSColor.whiteColor;
+        owner.canvas.ink=ink;owner.canvas.stroke=3.5;
+        [owner.canvas beginTextEditAt:NSMakePoint(40,40) existingIndex:-1];
+        [owner.canvas.textEditor insertText:dark?@"深色模式黑字\nDark + Black":@"浅色模式白字\nLight + White" replacementRange:NSMakeRange(0,0)];
+        assert(contrastRatio(ink,owner.canvas.textEditor.backgroundColor)>=10.0);
+        [owner.canvas commitText];
+        // Also add the opposite ink + red + yellow for visual verification.
+        [doc addMark:@{@"kind":@"text",@"a":[NSValue valueWithPoint:NSMakePoint(310,40)],@"b":[NSValue valueWithPoint:NSMakePoint(310,40)],@"text":dark?@"深色模式白字\nDark + White":@"浅色模式黑字\nLight + Black",@"color":dark?NSColor.whiteColor:NSColor.blackColor,@"width":@3.5,@"maxWidth":@250}];
+        [doc addMark:@{@"kind":@"text",@"a":[NSValue valueWithPoint:NSMakePoint(40,140)],@"b":[NSValue valueWithPoint:NSMakePoint(40,140)],@"text":@"中文红字标注 · Red",@"color":NSColor.systemRedColor,@"width":@3.5,@"maxWidth":@250}];
+        [doc addMark:@{@"kind":@"text",@"a":[NSValue valueWithPoint:NSMakePoint(310,140)],@"b":[NSValue valueWithPoint:NSMakePoint(310,140)],@"text":@"中文黄字标注 · Yellow",@"color":NSColor.systemYellowColor,@"width":@3.5,@"maxWidth":@250}];
+        NSBitmapImageRep *rendered=[doc renderWithMaximumEdge:0];
+        // Sample the pill backdrop corner inside the first mark (offset 2pt from origin -> 4px at 2x).
+        NSColor *pillPixel=[rendered colorAtX:(NSInteger)((40-20+2)*2) y:(NSInteger)((40-20+2)*2)];
+        double actualContrast=contrastRatio(ink,pillPixel);
+        printf("TEXT CONTRAST (%s, %s ink): ratio=%.2f\n",dark?"dark":"light",dark?"black":"white",actualContrast);
+        assert(actualContrast>=9.0);
+        if(output.length)[[rendered representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:dark?@".contrast-dark.png":@".contrast-light.png"] atomically:YES];
+        [owner stop];
+    }
+}
+
 static void checkIncludeBotExclusion(NSString *output) {
     NSScreen *screen=NSScreen.mainScreen;
     NSRect visible=screen.visibleFrame;
@@ -431,6 +494,7 @@ int main(int argc,char **argv) {
         checkToolbarAppearance(owner.canvas,outputPath);
         checkInteraction(root);
         checkTextPositionAlignment(outputPath);
+        checkTextContrast(outputPath);
         checkIncludeBotExclusion(outputPath);
         checkConsentAtUse();
         [owner.overlay makeKeyAndOrderFront:nil];

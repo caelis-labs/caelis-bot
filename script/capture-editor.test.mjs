@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
- canRedoCapture,canUndoCapture,captureCommandKey,captureDragRect,captureKeyAction,captureTextBox,
+ applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
+ captureDragRect,captureKeyAction,captureTextBackdrop,captureTextBox,captureTextFontSize,captureTextLayout,
  captureToolbarPosition,emptyHistory,addCaptureMark,hitTestCaptureTextMark,moveCaptureSelection,
  redoCaptureMark,removeCaptureMark,replaceCaptureMark,undoCaptureMark,wrapCaptureText,
 } from '../frontend/src/capture-editor.ts';
@@ -96,4 +97,59 @@ test('multiline text marks wrap, hit-test, re-edit, delete, and undo/redo cleanl
  const deleted=removeCaptureMark(redoneEdit,0);
  assert.equal(deleted.marks.length,0);
  assert.equal(undoCaptureMark(deleted).marks[0].text,'已修改\n第二行');
+});
+
+test('hit-testing old text marks always measures using each mark.width',()=>{
+ const measuredWidths=[];
+ const measure=(value,markWidth)=>{
+  measuredWidths.push(markWidth);
+  return Array.from(value).length*captureTextFontSize(markWidth)*0.6;
+ };
+ const big={kind:'text',start:{x:100,y:100},end:{x:100,y:100},text:'BIG',ink:'#e63854',width:12,maxWidth:400};
+ const small={kind:'text',start:{x:500,y:100},end:{x:500,y:100},text:'sm',ink:'#e63854',width:2,maxWidth:200};
+ // Point inside the lower-right area of the width=12 mark (60px font) that would miss if measured with width=2 (14px font).
+ const hit=hitTestCaptureTextMark([big,small],{x:195,y:165},-1,measure,1280);
+ assert.equal(hit,0);
+ assert.ok(measuredWidths.includes(12));
+ assert.ok(measuredWidths.includes(2));
+});
+
+test('toolbar Ctrl+Z/Y and arrow keys commit active text draft without index desync or detachment',()=>{
+ const first={kind:'text',start:{x:50,y:50},end:{x:50,y:50},text:'第一条',ink:'#e63854',width:3,maxWidth:200};
+ const second={kind:'text',start:{x:50,y:120},end:{x:50,y:120},text:'第二条',ink:'#1b73e8',width:3,maxWidth:200};
+ let h=addCaptureMark(addCaptureMark(emptyHistory(),first),second);
+ // Re-editing mark #0 while focus moves to toolbar, then pressing Ctrl+Z:
+ const draft0={origin:first.start,maxWidth:200,value:'第一条-改',index:0,original:first,ink:first.ink,width:first.width};
+ const undone=applyCaptureHistoryCommand(h,draft0,false);
+ assert.equal(undone.draft,null);
+ assert.equal(undone.history.marks.length,2);
+ assert.equal(undone.history.marks[0].text,'第一条');
+ assert.equal(undone.history.marks[1].text,'第二条');
+ const redone=applyCaptureHistoryCommand(undone.history,undone.draft,true);
+ assert.equal(redone.history.marks[0].text,'第一条-改');
+ assert.equal(redone.history.marks[1].text,'第二条');
+ // Nudging selection with arrow keys while a new draft is open commits and clears draft first:
+ const newDraft={origin:{x:80,y:80},maxWidth:160,value:'新标注',index:-1,original:null,ink:'#e63854',width:3};
+ const moved=applyCaptureSelectionMove(redone.history,newDraft,{x:40,y:40,width:300,height:200},10,0,1280,800);
+ assert.equal(moved.draft,null);
+ assert.equal(moved.history.marks.length,3);
+ assert.equal(moved.history.marks[2].text,'新标注');
+ assert.deepEqual(moved.selection,{x:50,y:40,width:300,height:200});
+});
+
+test('narrow mixed Chinese/English wrapping breaks at word boundaries and sizes height for the last line',()=>{
+ const measure=(value)=>Array.from(value).reduce((sum,ch)=>sum+(/[\u3000-\uffff]/.test(ch)?16:10),0);
+ const layout=captureTextLayout('中文 hello world testing',3,112,measure);
+ // Content limit = 112 - 12 = 100px: "中文 hello" = 92px, "world" = 50px, "testing" = 70px -> 3 lines.
+ assert.deepEqual(layout.lines,['中文 hello','world','testing']);
+ assert.equal(layout.wrapped,true);
+ assert.equal(layout.boxHeight,3*layout.lineHeight+8);
+ // Long unbroken Latin word still breaks cleanly within limit.
+ const broken=wrapCaptureText('abcdefghijklmnop',100,measure);
+ assert.deepEqual(broken,['abcdefghij','klmnop']);
+ // Light inks get dark backdrop; dark inks get light backdrop.
+ assert.ok(captureTextBackdrop('#ffffff').startsWith('rgba(24,'));
+ assert.ok(captureTextBackdrop('#ffeb3b').startsWith('rgba(24,'));
+ assert.ok(captureTextBackdrop('#000000').startsWith('rgba(252,'));
+ assert.ok(captureTextBackdrop('#e63854').startsWith('rgba(252,'));
 });

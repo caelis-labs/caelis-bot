@@ -1220,20 +1220,20 @@ body[data-surface="capture"] {
 .capture-palette {
   position: absolute;
   z-index: 2;
-  width: min(520px, calc(100vw - 16px));
+  width: min(476px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow: auto;
   box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: 11px;
   background: var(--caelis-popover);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
-  padding: 7px 10px;
+  padding: 7px 9px;
 }
 
 .capture-palette .capture-toolbar {
-  gap: 3px;
+  gap: 2px;
   padding: 0 0 6px;
   border: 0;
 }
@@ -1244,8 +1244,8 @@ body[data-surface="capture"] {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 5px;
   border: 0;
   border-radius: 6px;
@@ -1257,8 +1257,8 @@ body[data-surface="capture"] {
 .capture-icon-button svg,
 .capture-color svg,
 .capture-ask svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   flex: none;
 }
 
@@ -1287,8 +1287,8 @@ body[data-surface="capture"] {
   position: relative;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 6px;
   overflow: hidden;
 }
@@ -1321,12 +1321,14 @@ body[data-surface="capture"] {
   z-index: 3;
   box-sizing: border-box;
   margin: 0;
-  border: 1px solid var(--caelis-focus);
-  outline: none;
+  border: 0;
+  outline: 1.5px solid var(--caelis-focus);
+  outline-offset: 0;
   resize: none;
   overflow: hidden;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
 }
 

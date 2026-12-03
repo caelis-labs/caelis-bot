@@ -11,6 +11,18 @@ NSFont *botCaptureTextFont(CGFloat strokeWidth) {
     return [NSFont systemFontOfSize:MAX(14.0, strokeWidth * 5.0) weight:NSFontWeightSemibold];
 }
 
+NSColor *botCaptureTextBackdropColor(NSColor *ink) {
+    NSColor *srgb = [(ink ?: NSColor.systemRedColor) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CGFloat r = srgb ? srgb.redComponent : 0.9;
+    CGFloat g = srgb ? srgb.greenComponent : 0.2;
+    CGFloat b = srgb ? srgb.blueComponent : 0.2;
+    CGFloat luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (luminance > 0.55) {
+        return [NSColor colorWithSRGBRed:0.10 green:0.12 blue:0.15 alpha:0.86];
+    }
+    return [NSColor colorWithSRGBRed:0.99 green:0.99 blue:1.00 alpha:0.90];
+}
+
 static NSDictionary<NSAttributedStringKey, id> *botCaptureTextAttributes(CGFloat strokeWidth, NSColor *color) {
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByWordWrapping;
@@ -185,7 +197,7 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
             NSTextStorage *storage=nil;NSLayoutManager *layout=nil;NSTextContainer *container=nil;NSSize content=NSZeroSize;
             botCaptureLayoutText(text,width,color,maxWidth,&storage,&layout,&container,&content);
             NSRect box=NSMakeRect(a.x,a.y,MAX(1.0,content.width)+kBotCaptureTextPadX*2.0,MAX(1.0,content.height)+kBotCaptureTextPadY*2.0);
-            [[NSColor.textBackgroundColor colorWithAlphaComponent:0.88] setFill];
+            [botCaptureTextBackdropColor(color) setFill];
             [[NSBezierPath bezierPathWithRoundedRect:box xRadius:kBotCaptureTextCornerRadius yRadius:kBotCaptureTextCornerRadius] fill];
             NSRange glyphs=[layout glyphRangeForTextContainer:container];
             [layout drawGlyphsForGlyphRange:glyphs atPoint:NSMakePoint(a.x+kBotCaptureTextPadX,a.y+kBotCaptureTextPadY)];
