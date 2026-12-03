@@ -47,9 +47,7 @@ func (s *Store) resolveAnswerAdmissionLocked() error {
 	if !admission.rejected {
 		return nil
 	}
-	if s.state.Replies[admission.replyKey] == answerUnconfirmed {
-		s.state.Replies[admission.replyKey] = answerNotSubmitted
-	}
+	s.recordReplyLocked(admission.replyKey, answerNotSubmitted)
 	before := admission.before
 	q := s.state.AsyncQuestions[before.ShortID]
 	if q.State != "unknown" || q.Fingerprint != before.Fingerprint || q.ReplyID != admission.replyID || q.OperationID != admission.operationID {
@@ -59,7 +57,6 @@ func (s *Store) resolveAnswerAdmissionLocked() error {
 	// The original writer definitively left the prior checkpoint in place
 	// and this attempt never entered the Runtime. Respect later card closures.
 	q = s.rejectedAsyncLocked(q)
-	q.RejectedReplyID = before.RejectedReplyID
 	if q.State == "" {
 		q.Title, q.Options, q.Presentation, q.TaskTitle = before.Title, before.Options, before.Presentation, before.TaskTitle
 	}

@@ -71,7 +71,7 @@ type document struct {
 	Prompts                    map[string]prompt              // active or unresolved short references
 	Claims                     map[string]claim               // native request ID, shared across transports
 	Answers                    map[string]map[string][]string // non-secret answers waiting on one native request
-	Replies                    map[string]string              // original channel message ID -> immutable feedback
+	Replies                    map[string]string              // original channel message ID -> feedback
 	ReplyTimes                 map[string]int64               // Unix microseconds of the original feedback
 	Cards                      map[string]cardBinding         // confirmed transport message ID -> native prompt
 	SecretShortIDs             map[string]bool                `json:"secretShortIds,omitempty"` // bounded by the Q-number pool; protects stale bare answers after reuse
@@ -985,8 +985,7 @@ func (s *Store) RecoverSecretInput(in Inbound, shortID string) string {
 func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) string {
 	key := in.Channel + "\x00" + in.Conversation + "\x00" + in.ID
 	s.mu.Lock()
-	_ = s.resolveAnswerAdmissionLocked()
-	if previous, ok := s.state.Replies[key]; ok {
+	if previous, ok := s.replayReplyLocked(key); ok {
 		s.mu.Unlock()
 		return previous
 	}
@@ -1337,21 +1336,38 @@ func (s *Store) reply(key, body string) string {
 	return s.replyForAdmission(key, body, nil)
 }
 
+// Replays of the original request share any confirmed rejection, even if the
+// feedback save previously timed out. The next checkpoint records it for reopen.
+func (s *Store) replayReplyLocked(key string) (string, bool) {
+	_ = s.resolveAnswerAdmissionLocked()
+	if admission := s.pendingAnswerAdmission; admission != nil && admission.rejected && admission.replyKey == key {
+		_ = s.save()
+	}
+	body, exists := s.state.Replies[key]
+	return body, exists
+}
+
+func (s *Store) recordReplyLocked(key, body string) int64 {
+	if _, exists := s.state.Replies[key]; !exists {
+		s.state.ReplyOrder = append(s.state.ReplyOrder, key)
+		s.state.ReplyTimes[key] = time.Now().UnixMicro()
+	}
+	s.state.Replies[key] = body
+	return s.state.ReplyTimes[key]
+}
+
 func (s *Store) replyForAdmission(key, body string, admission *pendingAnswerAdmission) string {
 	s.mu.Lock()
-	_ = s.resolveAnswerAdmissionLocked()
-	if existing, exists := s.state.Replies[key]; exists {
+	if existing, exists := s.replayReplyLocked(key); exists {
 		s.mu.Unlock()
 		return existing
 	}
 	if admission != nil && admission.poll() && admission.rejected {
 		body = answerNotSubmitted
 	}
-	s.state.ReplyOrder = append(s.state.ReplyOrder, key)
-	s.state.Replies[key] = body
-	seenAt := time.Now().UnixMicro()
-	s.state.ReplyTimes[key] = seenAt
+	seenAt := s.recordReplyLocked(key, body)
 	_ = s.save()
+	_ = s.resolveAnswerAdmissionLocked()
 	if stored, ok := s.state.Replies[key]; ok {
 		body = stored
 	}

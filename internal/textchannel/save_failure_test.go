@@ -21,10 +21,12 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 		name                string
 		outcome             error
 		holdThroughFeedback bool
+		duplicateFirst      bool
 		wantState           string
 	}{
 		{name: "rejection while feedback is queued", outcome: rejected},
 		{name: "rejection after feedback deadline", outcome: rejected, holdThroughFeedback: true},
+		{name: "rejection while same ID feedback is queued", outcome: rejected, duplicateFirst: true},
 		{name: "late replacement", wantState: "unknown"},
 		{name: "unconfirmed replacement", outcome: unconfirmed, wantState: "unknown"},
 	} {
@@ -45,6 +47,22 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 				const original = "original-input"
 				if err := s.RecordOrigin(original, origin); err != nil {
 					t.Fatal(err)
+				}
+				var sibling api.Item
+				otherRoute := Inbound{Channel: "telegram", Conversation: "sibling", ID: original, Text: "/answer Q2 1"}
+				if test.duplicateFirst {
+					siblingItem := lifecycleQuestion()
+					siblingItem.ID = "sibling"
+					sibling, err = s.AsyncWorkCard(siblingItem, "owner", "other-work")
+					if err != nil {
+						t.Fatal(err)
+					}
+					s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
+						return api.Receipt{Outcome: "unknown"}, nil
+					})
+					if got := s.Handle(t.Context(), otherRoute, api.Snapshot{}); got != answerUnconfirmed {
+						t.Fatalf("sibling feedback = %q", got)
+					}
 				}
 				calls := make(chan string, 8)
 				answer := func(_ context.Context, in Inbound, work, owner, itemID, _ string) (api.Receipt, error) {
@@ -75,10 +93,25 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					firstWrite()
 					return localstate.Write(path, value)
 				}
+				observed, releaseObserver := make(chan struct{}), make(chan struct{})
+				duplicate := make(chan string, 1)
+				if test.duplicateFirst {
+					observe := sync.OnceFunc(func() {
+						close(observed)
+						<-releaseObserver
+					})
+					s.SetAsyncUpdateObserver(func(api.Item) { observe() })
+				}
 				feedback := make(chan string, 1)
 				go func() {
 					feedback <- s.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", api.Snapshot{})
 				}()
+				if test.duplicateFirst {
+					<-observed
+					go func() {
+						duplicate <- s.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", api.Snapshot{})
+					}()
+				}
 				<-queued
 				synctest.Wait()
 				var got string
@@ -88,6 +121,13 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					revision = s.Revision()
 				}
 				close(release)
+				if test.duplicateFirst {
+					replayed := <-duplicate
+					close(releaseObserver)
+					if replayed != answerNotSubmitted {
+						t.Errorf("same-ID feedback = %q, want %q", replayed, answerNotSubmitted)
+					}
+				}
 				if !test.holdThroughFeedback {
 					got = <-feedback
 				}
@@ -105,7 +145,11 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					if s.Revision() <= revision || len(s.AsyncAnswerReceipts()) != 0 {
 						t.Fatal("the running Store did not clear the provisional receipt")
 					}
-					if err := s.RecordOrigin("later-input", origin); err != nil {
+					projected, _ := s.ProjectQuestions([]api.Item{card})
+					if current := projected[0].QuestionCards[0]; current.State != "" || current.RejectedReplyID != original {
+						t.Fatalf("late rejection did not unlock the original UI request: %+v", current)
+					}
+					if err := s.ReconcileAsync(api.Snapshot{}, nil); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -122,6 +166,27 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					want := []AsyncAnswerReceipt{{WorkID: "work", OperationID: op}}
 					if q.ReplyID != original || !slices.Equal(reopened.AsyncAnswerReceipts(), want) {
 						t.Fatal("reopen lost the original receipt")
+					}
+				} else {
+					if q.RejectedReplyID != original {
+						t.Fatalf("reopen rejected reply ID = %q, want %q", q.RejectedReplyID, original)
+					}
+					if got := reopened.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", api.Snapshot{}); got != answerNotSubmitted {
+						t.Fatalf("original feedback after reopen = %q", got)
+					}
+					if len(calls) != 0 {
+						t.Fatal("original request reached Runtime after reopen")
+					}
+				}
+				if test.duplicateFirst {
+					projected, _ := reopened.ProjectQuestions([]api.Item{sibling})
+					if q := projected[0].QuestionCards[0]; q.State != "unknown" || q.RejectedReplyID != "" {
+						t.Fatalf("another route's uncertain question was released: %+v", q)
+					}
+					op := WorkerAnswerRequestID(otherRoute, "other-work", sibling.ID)
+					want := []AsyncAnswerReceipt{{WorkID: "other-work", OperationID: op}}
+					if !slices.Equal(reopened.AsyncAnswerReceipts(), want) || reopened.Handle(t.Context(), otherRoute, api.Snapshot{}) != answerUnconfirmed {
+						t.Fatal("another route's receipt with the same message ID changed")
 					}
 				}
 				reopened.SetAsyncWorkAnswerer(answer)

@@ -81,6 +81,9 @@ func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, val
 	}
 	in := Inbound{expectedQuestionBinding: binding, Channel: "bot", Conversation: "resident", ID: requestID, Text: "/answer " + shortID + " " + value, observed: true}
 	feedback := s.Handle(ctx, in, api.Snapshot{})
+	if feedback == answerNotSubmitted {
+		return api.Receipt{ID: requestID, Outcome: "rejected", Message: feedback}
+	}
 	s.mu.Lock()
 	state := s.state.AsyncQuestions[shortID].State
 	s.mu.Unlock()
@@ -535,6 +538,10 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	modelInput := "<send_user_message_question_reply>\n" + string(payload) + "\n</send_user_message_question_reply>"
 
 	s.mu.Lock()
+	if feedback, ok := s.replayReplyLocked(key); ok {
+		s.mu.Unlock()
+		return feedback
+	}
 	current := s.state.AsyncQuestions[id]
 	if current.Fingerprint == q.Fingerprint && current.State == "" && asyncExpired(current) {
 		return s.expireAnswerLocked(id, key, current)

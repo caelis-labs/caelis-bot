@@ -78,6 +78,9 @@ func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) erro
 	previous := s.state
 	s.state = cloneMaintenanceState(s.state)
 	changed := s.compactClosedQuestionCopies()
+	if admission := s.pendingAnswerAdmission; admission != nil && admission.rejected {
+		changed = true
+	}
 	// Every terminal observation is scoped to its original question identities.
 	// A delayed failure/cancel is no more current than a delayed explicit finish.
 	// Hash each observed item once, not once per pending question.
