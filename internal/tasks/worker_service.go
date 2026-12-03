@@ -123,6 +123,18 @@ func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperati
 	if err := m.owned(in.TaskID); err != nil {
 		return api.WorkOperation{}, err
 	}
+	m.mu.Lock()
+	r := m.state.Records[in.TaskID]
+	refused := r.StartRejection != ""
+	original := r.Operations[in.RequestID]
+	m.mu.Unlock()
+	if refused {
+		// The durable start receipt has no native binding to query.
+		if in.Kind != "start" || in.Fingerprint == "" || original != in {
+			return api.WorkOperation{}, errors.New("original operation identity mismatch")
+		}
+		return api.WorkOperation{WorkOperationQuery: original, Outcome: "rejected"}, nil
+	}
 	p, ok := m.work.(api.WorkOperationReader)
 	if !ok {
 		return api.WorkOperation{}, errors.New("worker_reconcile_unsupported")
@@ -151,8 +163,12 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		return v, nil
 	}
 	m.mu.Lock()
-	observer := m.operationObserver
 	r := m.state.Records[id]
+	if r.StartRejection != "" && v.Kind == "start" && v.Outcome == "rejected" {
+		m.mu.Unlock()
+		return v, nil // This receipt was settled at creation.
+	}
+	observer := m.operationObserver
 	if r.RequestOutcomes == nil {
 		r.RequestOutcomes = map[string]string{}
 	}

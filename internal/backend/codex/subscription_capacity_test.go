@@ -124,6 +124,16 @@ func TestManagerSettlesCodexSubscriptionRefusalWithoutDispatch(t *testing.T) {
 		if err != nil || got.ID != rejected.task.ID || got.Outcome != "rejected" || got.Status != "failed" {
 			t.Fatalf("could not read the original rejected receipt: %+v, %v", got, err)
 		}
+		operation, err := m.ReconcileTaskRequest(ctx, got.ID, in.RequestID)
+		if err != nil || operation.TaskID != got.ID || operation.RequestID != in.RequestID ||
+			operation.Kind != "start" || operation.Fingerprint == "" || operation.Outcome != "rejected" {
+			t.Fatalf("could not reconcile the exact rejected start: %+v, %v", operation, err)
+		}
+		wrongIntent := operation.WorkOperationQuery
+		wrongIntent.Fingerprint = api.WorkFingerprint("different intent")
+		if replay, err := m.ReconcileTaskOperation(ctx, wrongIntent); err == nil || replay.Outcome == "rejected" {
+			t.Fatalf("changed digest matched a settled start: %+v, %v", replay, err)
+		}
 	}
 	assertReceipt(m)
 
