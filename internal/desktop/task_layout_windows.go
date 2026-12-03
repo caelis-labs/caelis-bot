@@ -10,11 +10,63 @@ import (
 // Windows uses top-left DIP coordinates. The first pill stays near the pet's
 // feet when a bottom-edge pet needs its column to grow upwards.
 type WindowsTaskLayout struct {
-	X       int  `json:"-"`
-	Y       int  `json:"-"`
-	Width   int  `json:"width"`
-	Height  int  `json:"height"`
-	Reverse bool `json:"reverse"`
+	X       int                   `json:"-"`
+	Y       int                   `json:"-"`
+	Width   int                   `json:"width"`
+	Height  int                   `json:"height"`
+	Reverse bool                  `json:"reverse"`
+	Left    int                   `json:"left"`
+	Top     int                   `json:"top"`
+	Prompt  windowsTaskPromptRect `json:"prompt"`
+}
+
+type windowsTaskPromptRect struct {
+	Left   int `json:"left"`
+	Top    int `json:"top"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+func (layout WindowsTaskLayout) windowSize() (int, int) {
+	return max(layout.Left+layout.Width, layout.Prompt.Left+layout.Prompt.Width),
+		max(layout.Top+layout.Height, layout.Prompt.Top+layout.Prompt.Height)
+}
+
+// Reserve space beside the entire stack, retaining the capsule screen positions.
+// The native region includes the reserved area only while a prompt is visible.
+func (layout WindowsTaskLayout) withPrompt(area application.Rect) WindowsTaskLayout {
+	if area.Width <= 16 || area.Height <= 16 {
+		area = application.Rect{Width: 800, Height: 600}
+	}
+	const gap = 6
+	left, top, right, bottom := area.X+8, area.Y+8, area.X+area.Width-8, area.Y+area.Height-8
+	west, east := layout.X-left-gap, right-layout.X-layout.Width-gap
+	north, south := layout.Y-top-gap, bottom-layout.Y-layout.Height-gap
+	width, height := min(380, right-left), min(280, bottom-top)
+	var x, y int
+	if max(west, east) >= 200 || max(north, south) < 44 {
+		width = min(width, max(west, east))
+		x = layout.X + layout.Width + gap
+		if west > east {
+			x = layout.X - gap - width
+		}
+		y = max(top, min(layout.Y+(layout.Height-height)/2, bottom-height))
+	} else {
+		height = min(height, max(north, south))
+		y = layout.Y + layout.Height + gap
+		if north > south {
+			y = layout.Y - gap - height
+		}
+		x = max(left, min(layout.X+(layout.Width-width)/2, right-width))
+	}
+	if width <= 0 || height <= 0 {
+		return layout
+	}
+	windowX, windowY := min(x, layout.X), min(y, layout.Y)
+	layout.Left, layout.Top = layout.X-windowX, layout.Y-windowY
+	layout.Prompt = windowsTaskPromptRect{x - windowX, y - windowY, width, height}
+	layout.X, layout.Y = windowX, windowY
+	return layout
 }
 
 func windowsTaskPlacement(pet, area application.Rect, count int, expanded bool) WindowsTaskLayout {
@@ -62,7 +114,7 @@ func (d *windowsDriver) updateTaskDockRegion(layout WindowsTaskLayout, count int
 		return
 	}
 	width, height := int(client.Right), int(client.Bottom)
-	key := windowsTaskRegionKey{width, height, layout, count, expanded}
+	key := windowsTaskRegionKey{width, height, layout, count, expanded, d.taskPromptVisible}
 	// Moving an unchanged window within a monitor need not rebuild its shape.
 	key.layout.X, key.layout.Y = 0, 0
 	if d.taskRegion == key {
@@ -89,6 +141,25 @@ func (d *windowsDriver) updateTaskDockRegion(layout WindowsTaskLayout, count int
 			return
 		}
 	}
+	if expanded && d.taskPromptVisible && layout.Prompt.Width > 0 {
+		rect := layout.Prompt
+		dipWidth, dipHeight := layout.windowSize()
+		x := func(value int) uintptr {
+			return uintptr(math.Round(float64(value) * float64(width) / float64(dipWidth)))
+		}
+		y := func(value int) uintptr {
+			return uintptr(math.Round(float64(value) * float64(height) / float64(dipHeight)))
+		}
+		part, _, _ := winGDI.NewProc("CreateRectRgn").Call(x(rect.Left), y(rect.Top), x(rect.Left+rect.Width), y(rect.Top+rect.Height))
+		if part == 0 {
+			return
+		}
+		status, _, _ := winGDI.NewProc("CombineRgn").Call(region, region, part, 2)
+		winGDI.NewProc("DeleteObject").Call(part)
+		if status == 0 {
+			return
+		}
+	}
 	if ok, _, _ := winUser.NewProc("SetWindowRgn").Call(hwnd, region, 1); ok != 0 {
 		region = 0 // The system owns it after SetWindowRgn succeeds.
 		d.taskRegion = key
@@ -100,6 +171,7 @@ type windowsTaskRegionKey struct {
 	layout        WindowsTaskLayout
 	count         int
 	expanded      bool
+	promptVisible bool
 }
 
 type windowsTaskPillRegion struct {
@@ -115,7 +187,8 @@ func windowsTaskPillRegions(layout WindowsTaskLayout, count int, expanded bool, 
 	}
 	pillHeight := min(36, layout.Height)
 	span := layout.Height - pillHeight
-	scaleX, scaleY := float64(width)/float64(layout.Width), float64(height)/float64(layout.Height)
+	dipWidth, dipHeight := layout.windowSize()
+	scaleX, scaleY := float64(width)/float64(dipWidth), float64(height)/float64(dipHeight)
 	pixel := func(dip, scale float64) int { return int(math.Round(dip * scale)) }
 	regions := make([]windowsTaskPillRegion, 0, count)
 	for i := 0; i < count; i++ {
@@ -124,7 +197,8 @@ func windowsTaskPillRegions(layout WindowsTaskLayout, count int, expanded bool, 
 			y = float64(span) - y
 		}
 		regions = append(regions, windowsTaskPillRegion{
-			0, pixel(y, scaleY), width, pixel(y+float64(pillHeight), scaleY),
+			pixel(float64(layout.Left), scaleX), pixel(float64(layout.Top)+y, scaleY),
+			pixel(float64(layout.Left+layout.Width), scaleX), pixel(float64(layout.Top+pillHeight)+y, scaleY),
 			pixel(float64(min(layout.Width, pillHeight)), scaleX), pixel(float64(pillHeight), scaleY),
 		})
 	}

@@ -61,3 +61,22 @@ static NSUInteger taskDockIndexAtY(CGFloat y, CGFloat firstCenter, CGFloat strid
     CGFloat offset=growsUp?y-firstCenter:firstCenter-y;
     return (NSUInteger)taskDockClamp(floor(offset/stride+0.5),0,count-1);
 }
+
+// Keep the reader off the stack so any capsule can still be hovered or clicked.
+static NSRect taskDockPromptFrame(NSRect visible, NSRect dock, NSRect card, CGFloat preferredHeight) {
+    NSRect safe=NSInsetRect(visible,8,8);
+    CGFloat gap=6;
+    CGFloat left=NSMinX(dock)-NSMinX(safe)-gap, right=NSMaxX(safe)-NSMaxX(dock)-gap;
+    CGFloat below=NSMinY(dock)-NSMinY(safe)-gap, above=NSMaxY(safe)-NSMaxY(dock)-gap;
+    if(MAX(left,right)>=200 || MAX(below,above)<44) {
+        CGFloat width=MIN(380,MAX(left,right)), height=MIN(preferredHeight,NSHeight(safe));
+        if(width<=0)return NSZeroRect;
+        CGFloat x=right>=left?NSMaxX(dock)+gap:NSMinX(dock)-gap-width;
+        CGFloat y=taskDockClamp(NSMidY(card)-height/2,NSMinY(safe),NSMaxY(safe)-height);
+        return NSMakeRect(x,y,width,height);
+    }
+    CGFloat height=MIN(preferredHeight,MAX(below,above)), width=MIN(380,NSWidth(safe));
+    if(height<=0)return NSZeroRect;
+    CGFloat x=taskDockClamp(NSMidX(card)-width/2,NSMinX(safe),NSMaxX(safe)-width);
+    return NSMakeRect(x,above>=below?NSMaxY(dock)+gap:NSMinY(dock)-gap-height,width,height);
+}

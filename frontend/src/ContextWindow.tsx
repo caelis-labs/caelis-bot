@@ -31,7 +31,8 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const taskID=web?.task??layout.task;
  const [list,setList]=useState(false),[compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
- const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),divider=useRef<HTMLDivElement>(null);
+ const [dragging,setDragging]=useState(false);
+ const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
  const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current,[]);
  const select=(task:string)=>{
@@ -55,21 +56,28 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   if(isWeb)return;
   const opened=(event:Event)=>{
    const section=(event as CustomEvent<{section?:string}>).detail?.section;
-   if(section?.startsWith('worker:')&&section.length>7){
-    if(window.matchMedia(compactQuery).matches&&chat.current?.contains(document.activeElement))toggle.current?.focus({preventScroll:true});
-    setLayout(value=>({...value,open:true,task:section.slice(7)}));
+   const prefix=section?.startsWith('toggle-worker:')?'toggle-worker:':'worker:';
+   const task=section?.startsWith(prefix)?section.slice(prefix.length):'';
+   if(task){
+    if(window.matchMedia(compactQuery).matches&&
+     (chat.current?.contains(document.activeElement)||worker.current?.contains(document.activeElement)))toggle.current?.focus({preventScroll:true});
+    const collapse=prefix==='toggle-worker:'&&!list;
+    setLayout(value=>({...value,open:!(collapse&&value.open&&value.task===task),task}));
     setList(false);
    }
   };
   window.addEventListener('history-open',opened);
   return()=>window.removeEventListener('history-open',opened);
- },[isWeb]);
+ },[isWeb,list]);
  const routeTask=web?.task;
  useEffect(()=>{
   if(routeTask)setLayout(value=>value.task===routeTask?value:{...value,task:routeTask});
  },[routeTask]);
  useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(layout));}catch{}},[key,layout]);
  useLayoutEffect(()=>{split.current?.style.setProperty('--chat-share',`${layout.ratio*100}%`);},[layout.ratio]);
+ useLayoutEffect(()=>{
+  if(!open||compact){drag.current=undefined;setDragging(false);}
+ },[open,compact]);
 
  const showChat=!open||!compact;
  const showWorker=open;
@@ -93,6 +101,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const finishDivider=(event:PointerEvent<HTMLDivElement>)=>{
   if(drag.current?.pointer!==event.pointerId)return;
   const {ratio}=drag.current;drag.current=undefined;
+  setDragging(false);
   setLayout(old=>({...old,ratio}));
  };
  const moveDividerByKey=(event:KeyboardEvent<HTMLDivElement>)=>{
@@ -107,22 +116,23 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <header className="desktop-chat-toolbar">
-    {(open||compact)&&<span className="desktop-chat-recipient">Caelis Bot</span>}
-    <div className="chat-settings-entry">
-     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
-      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
-     <ChatSettingsButton/>
-    </div>
+    <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
+     aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
+    <ChatSettingsButton/>
    </header>
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
      <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
     {open&&!compact&&<div ref={divider} className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"
-     aria-valuemin={28} aria-valuemax={72} aria-valuenow={Math.round(layout.ratio*100)} onKeyDown={moveDividerByKey}
-     onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();event.currentTarget.focus();event.currentTarget.setPointerCapture(event.pointerId);drag.current={pointer:event.pointerId,ratio:layout.ratio};}}
+     aria-valuemin={28} aria-valuemax={72} aria-valuenow={Math.round(layout.ratio*100)} data-dragging={dragging||undefined} onKeyDown={moveDividerByKey}
+     onPointerDown={event=>{
+      if(event.button!==0||drag.current)return;
+      event.preventDefault();event.currentTarget.focus({preventScroll:true});event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current={pointer:event.pointerId,ratio:layout.ratio};setDragging(true);
+     }}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
-    <aside id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
+    <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
      <WorkerPane taskID={taskID} list={web?!web.task:list||!taskID} select={select}
       showList={web?.showList??(()=>setList(true))} visible={presented&&showWorker&&!web?.covered} native={!web} canEdit={web?.editing??true}/>
     </aside>

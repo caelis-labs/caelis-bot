@@ -56,7 +56,7 @@ func TestDesktopWorkbenchRoutesOriginalTaskAndFencesTerminal(t *testing.T) {
 	a, legacy := workerRoutingAssembly(t)
 	s := a.Service
 	var opened, checked []string
-	s.openWorkerHistory = func(id string) { opened = append(opened, id) }
+	s.openWorkerHistory = func(id string, toggle bool) { opened = append(opened, workerHistorySection(id, toggle)) }
 	s.workerTerminalAvailable = func(_ context.Context, id string) bool {
 		checked = append(checked, id)
 		return id == "local-codex" || id == "local-caelis"
@@ -70,8 +70,11 @@ func TestDesktopWorkbenchRoutesOriginalTaskAndFencesTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.OpenWorkerTask("stale"); err == nil || *legacy != 0 ||
-		!slices.Equal(opened, []string{"local-codex", "local-caelis", "local-acp", "peer", "local-codex"}) {
+	if err := s.ToggleWorkerTask("peer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ToggleWorkerTask("stale"); err == nil || *legacy != 0 ||
+		!slices.Equal(opened, []string{"worker:local-codex", "worker:local-caelis", "worker:local-acp", "worker:peer", "worker:local-codex", "toggle-worker:peer"}) {
 		t.Fatalf("unexpected workbench selection: %v", opened)
 	}
 	for _, id := range []string{"local-codex", "local-caelis", "local-acp", "peer", "stale"} {

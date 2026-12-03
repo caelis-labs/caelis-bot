@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type WindowsTaskDockSnapshot struct {
@@ -34,4 +35,22 @@ func (s *Service) SetWindowsTaskDockExpanded(expanded bool) {
 	if ok && !stopped {
 		d.setTaskDockExpanded(expanded, false)
 	}
+}
+
+func (s *Service) SetWindowsTaskPromptVisible(visible bool) {
+	s.mu.Lock()
+	d, ok := s.native.(*windowsDriver)
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	application.InvokeSync(func() {
+		if d.taskWindow == nil || d.stopped.Load() || !d.taskExpanded.Load() || d.taskPromptVisible == visible {
+			return
+		}
+		d.taskPromptVisible = visible
+		if layout := d.taskLayout.Load(); layout != nil {
+			d.updateTaskDockRegion(layout.(WindowsTaskLayout), int(d.taskCount.Load()), true)
+		}
+	})
 }

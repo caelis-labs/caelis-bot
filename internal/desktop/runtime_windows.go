@@ -304,9 +304,12 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 			application.InvokeSync(func() { showHistory("") })
 		}
 	}
-	s.openWorkerHistory = func(id string) {
+	s.openWorkerHistory = func(id string, toggle bool) {
 		if s.prepareWindowRecall() {
-			application.InvokeSync(func() { showHistory("worker:" + id) })
+			application.InvokeSync(func() {
+				presenting := presentation.tokens["chat"] != 0
+				showHistory(workerHistorySection(id, toggle && (presenting || history.IsVisible() && !history.IsMinimised())))
+			})
 		}
 	}
 	s.focusSettings = func() { application.InvokeSync(func() { activateWindowsWindow(settings) }) }
