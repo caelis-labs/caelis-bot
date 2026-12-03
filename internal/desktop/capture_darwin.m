@@ -262,7 +262,7 @@ static BOOL composing(NSTextView *editor) {
     NSString *key=event.charactersIgnoringModifiers.lowercaseString;
     NSTextView *editor=[self.firstResponder isKindOfClass:NSTextView.class]?(NSTextView *)self.firstResponder:nil;
     if(command && self.captureCanvas) {
-        if(editor==self.captureCanvas.textEditor && (event.keyCode==36||event.keyCode==76)) {
+        if(editor && editor==self.captureCanvas.textEditor && (event.keyCode==36||event.keyCode==76)) {
             if(composing(editor))return YES;
             [self.captureCanvas commitText];
             [self.captureCanvas focusNote];
@@ -272,7 +272,7 @@ static BOOL composing(NSTextView *editor) {
             // Default note focus must not swallow image copy, but text selection owns Copy.
             if(composing(editor))return YES;
             if(editor.selectedRange.length>0){[editor copy:nil];return YES;}
-            if(editor==self.captureCanvas.textEditor)return YES;
+            if(editor && editor==self.captureCanvas.textEditor)return YES;
             [self.captureCanvas copyImage];return YES;
         }
         if(editor)return [super performKeyEquivalent:event];
@@ -344,8 +344,10 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
 - (void)updateColorSwatch {
     if(!self.colorButton)return;
     NSColor *ink=self.ink?:NSColor.systemRedColor;
+    __weak BotCaptureCanvas *weakSelf=self;
     NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
-        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        NSAppearance *appearance=weakSelf.effectiveAppearance?:NSAppearance.currentDrawingAppearance;
+        [appearance performAsCurrentDrawingAppearance:^{
             NSBezierPath *dot=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(2.5,2.5,13,13)];
             [ink setFill];[dot fill];
             [[NSColor.labelColor colorWithAlphaComponent:0.35] setStroke];
@@ -498,6 +500,21 @@ static NSImage *botCaptureSaveIcon(void) {
     self.tracking=[[NSTrackingArea alloc] initWithRect:self.bounds options:NSTrackingMouseMoved|NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways owner:self userInfo:nil];
     [self addTrackingArea:self.tracking];
 }
+- (BOOL)dimensionsBadgeForSelection:(NSRect)r rect:(NSRect *)outRect text:(NSString **)outText {
+    if(self.pinned || NSIsEmptyRect(r))return NO;
+    NSString *label=[NSString stringWithFormat:@"%ld × %ld",(long)llround(r.size.width*self.document.pixelScale),(long)llround(r.size.height*self.document.pixelScale)];
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium]};
+    NSSize textSize=[label sizeWithAttributes:attrs];
+    CGFloat bw=ceil(textSize.width)+12.0,bh=ceil(textSize.height)+6.0;
+    CGFloat y=r.origin.y-bh-6.0;
+    if(y<4.0)return NO;
+    CGFloat x=MAX(4.0,MIN(self.bounds.size.width-bw-4.0,r.origin.x));
+    NSRect badge=NSMakeRect(x,y,bw,bh);
+    if(self.toolbar && !self.toolbar.hidden && NSIntersectsRect(NSInsetRect(badge,-2.0,-2.0),self.toolbar.frame))return NO;
+    if(outRect)*outRect=badge;
+    if(outText)*outText=label;
+    return YES;
+}
 - (void)drawRect:(NSRect)dirty {
     BotCaptureDocument *doc=self.document;
     [NSGraphicsContext saveGraphicsState];
@@ -507,7 +524,14 @@ static NSImage *botCaptureSaveIcon(void) {
     [transform translateXBy:-region.origin.x yBy:-region.origin.y];[transform concat];
     [doc.image drawInRect:NSMakeRect(0,0,doc.canvasSize.width,doc.canvasSize.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
     if(self.previewMark)[doc.marks addObject:self.previewMark];
-    [doc drawMarks];
+    if(!self.pinned && !NSIsEmptyRect(doc.selection)) {
+        [NSGraphicsContext saveGraphicsState];
+        [NSBezierPath clipRect:doc.selection];
+        [doc drawMarks];
+        [NSGraphicsContext restoreGraphicsState];
+    } else {
+        [doc drawMarks];
+    }
     if(self.previewMark)[doc.marks removeLastObject];
     [NSGraphicsContext restoreGraphicsState];
     if(!self.pinned) {
@@ -523,8 +547,12 @@ static NSImage *botCaptureSaveIcon(void) {
                 NSRect dot=NSMakeRect(r.origin.x+x*r.size.width/2-3,r.origin.y+y*r.size.height/2-3,6,6);
                 [NSColor.whiteColor setFill];NSRectFill(dot);
             }
-            NSString *size=[NSString stringWithFormat:@"%ld × %ld",(long)llround(r.size.width*doc.pixelScale),(long)llround(r.size.height*doc.pixelScale)];
-            [size drawAtPoint:NSMakePoint(r.origin.x,MAX(6,r.origin.y-22)) withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor,NSBackgroundColorAttributeName:NSColor.blackColor}];
+            NSRect badge=NSZeroRect;NSString *size=nil;
+            if([self dimensionsBadgeForSelection:r rect:&badge text:&size]) {
+                [[NSColor colorWithSRGBRed:0.08 green:0.10 blue:0.13 alpha:0.84] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:badge xRadius:5 yRadius:5] fill];
+                [size drawAtPoint:NSMakePoint(badge.origin.x+6,badge.origin.y+3) withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor}];
+            }
         }
         if(self.selecting || NSIsEmptyRect(doc.selection)) {
             NSPoint p=self.last;CGFloat side=108;
@@ -723,7 +751,10 @@ static NSImage *botCaptureSaveIcon(void) {
         [storage addAttributes:attrs range:NSMakeRange(0,storage.length)];
         [storage endEditing];
     }
-    CGFloat maxViewW=MAX(kBotCaptureTextMinWidth*sx,self.textMaxWidth*sx);
+    NSRect sel=self.document.selection;
+    CGFloat minViewW=MIN(kBotCaptureTextMinWidth,MAX(1.0,sel.size.width))*sx;
+    CGFloat availW=MAX(1.0,(NSMaxX(sel)-self.textOrigin.x)*sx);
+    CGFloat maxViewW=MIN(availW,MAX(1.0,self.textMaxWidth*sx));
     CGFloat contentLimit=MAX(1.0,maxViewW-padX*2.0);
     self.textEditor.textContainerInset=NSMakeSize(padX,padY);
     self.textEditor.textContainer.lineFragmentPadding=0;
@@ -735,10 +766,20 @@ static NSImage *botCaptureSaveIcon(void) {
     NSRect extra=layout.extraLineFragmentRect;
     if(!NSIsEmptyRect(extra))used=NSUnionRect(used,extra);
     CGFloat minLineH=ceil([layout defaultLineHeightForFont:font]);
-    CGFloat w=MIN(maxViewW,MAX(kBotCaptureTextMinWidth*sx,ceil(used.size.width)+padX*2.0+4.0));
+    CGFloat w=MIN(maxViewW,MAX(minViewW,ceil(used.size.width)+padX*2.0+4.0));
     CGFloat h=MAX(minLineH,ceil(used.size.height))+padY*2.0;
+    CGFloat docH=h/sy;
+    if(!NSIsEmptyRect(sel) && self.textOrigin.y+docH>NSMaxY(sel)) {
+        CGFloat shiftedY=MAX(NSMinY(sel),NSMaxY(sel)-docH);
+        if(shiftedY<self.textOrigin.y)self.textOrigin=NSMakePoint(self.textOrigin.x,shiftedY);
+    }
+    if(!NSIsEmptyRect(sel)) {
+        CGFloat maxViewH=MAX(1.0,(NSMaxY(sel)-self.textOrigin.y)*sy);
+        if(h>maxViewH)h=maxViewH;
+    }
     CGFloat x=(self.textOrigin.x-region.origin.x)*sx;
     CGFloat y=(self.textOrigin.y-region.origin.y)*sy;
+    self.textEditor.backgroundColor=botCaptureTextBackdropColor(self.ink);
     self.textEditor.frame=NSMakeRect(x,y,w,h);
     self.textEditor.layer.cornerRadius=kBotCaptureTextCornerRadius*sy;
 }
@@ -752,8 +793,9 @@ static NSImage *botCaptureSaveIcon(void) {
         self.editingOriginalMark=[mark copy];
         self.document.hiddenMarkIndex=index;
         self.textOrigin=[mark[@"a"] pointValue];
+        CGFloat avail=MAX(1.0,NSMaxX(sel)-self.textOrigin.x);
         CGFloat savedMax=[mark[@"maxWidth"] doubleValue];
-        self.textMaxWidth=savedMax>0?savedMax:MAX(kBotCaptureTextMinWidth,NSMaxX(sel)-self.textOrigin.x);
+        self.textMaxWidth=savedMax>0?MIN(savedMax,avail):avail;
         if(mark[@"color"])self.ink=mark[@"color"];
         if([mark[@"width"] doubleValue]>0)self.stroke=[mark[@"width"] doubleValue];
         initial=mark[@"text"]?:@"";
@@ -763,17 +805,13 @@ static NSImage *botCaptureSaveIcon(void) {
         self.editingMarkIndex=-1;
         self.editingOriginalMark=nil;
         self.document.hiddenMarkIndex=-1;
+        CGFloat minW=MIN(kBotCaptureTextMinWidth,MAX(1.0,sel.size.width));
         CGFloat minH=ceil(botCaptureTextFont(self.stroke).ascender-botCaptureTextFont(self.stroke).descender+botCaptureTextFont(self.stroke).leading)+kBotCaptureTextPadY*2.0;
-        CGFloat ox=point.x;
-        CGFloat oy=point.y;
-        if(sel.size.width>=kBotCaptureTextMinWidth && NSMaxX(sel)-ox<kBotCaptureTextMinWidth) {
-            ox=MAX(NSMinX(sel),NSMaxX(sel)-kBotCaptureTextMinWidth);
-        }
-        if(sel.size.height>=minH && NSMaxY(sel)-oy<minH) {
-            oy=MAX(NSMinY(sel),NSMaxY(sel)-minH);
-        }
+        CGFloat clampedMinH=MIN(minH,MAX(1.0,sel.size.height));
+        CGFloat ox=MAX(NSMinX(sel),MIN(point.x,NSMaxX(sel)-minW));
+        CGFloat oy=MAX(NSMinY(sel),MIN(point.y,NSMaxY(sel)-clampedMinH));
         self.textOrigin=NSMakePoint(ox,oy);
-        self.textMaxWidth=MAX(kBotCaptureTextMinWidth,NSMaxX(sel)-ox);
+        self.textMaxWidth=MAX(1.0,NSMaxX(sel)-ox);
     }
     BotCaptureTextView *editor=[[BotCaptureTextView alloc] initWithFrame:NSMakeRect(0,0,kBotCaptureTextMinWidth,32)];
     editor.captureCanvas=self;
@@ -826,6 +864,7 @@ static NSImage *botCaptureSaveIcon(void) {
                 @"maxWidth":@(self.textMaxWidth),
             };
             BOOL unchanged=original &&
+                NSEqualPoints([original[@"a"] pointValue],self.textOrigin) &&
                 [original[@"text"] isEqual:text] &&
                 [original[@"color"] isEqual:updated[@"color"]] &&
                 fabs([original[@"width"] doubleValue]-self.stroke)<0.001 &&
@@ -961,7 +1000,11 @@ static NSImage *botCaptureSaveIcon(void) {
     NSString *identifier=self.document.identifier;
     if(identifier.length && self.owner.handle && ![self.document.outcome isEqual:@"unknown"])
         desktopCaptureEvent(self.owner.handle,23,(char *)identifier.UTF8String);
-    [self.toolbarPanel close];[self.window close];[self.owner.pins removeObject:(BotCapturePanel *)self.window];
+    [self.widthPopover close];self.widthPopover=nil;
+    NSWindow *pinWindow=self.window;
+    if(self.toolbarPanel){[pinWindow removeChildWindow:self.toolbarPanel];self.toolbarPanel.contentView=nil;[self.toolbarPanel close];self.toolbarPanel=nil;}
+    [self.owner.pins removeObject:(BotCapturePanel *)pinWindow];
+    pinWindow.contentView=nil;[pinWindow close];
 }
 - (void)scrollWheel:(NSEvent *)event {
     if(!self.pinned||self.editing)return;
@@ -1164,9 +1207,9 @@ static NSImage *botCaptureSaveIcon(void) {
 }
 - (void)finish:(BOOL)restoreFocus {
     ++self.generation;self.preparing=NO;
-    [self.canvas.widthPopover close];
+    [self.canvas.widthPopover close];self.canvas.widthPopover=nil;
     BOOL wasKey=self.overlay.keyWindow;
-    [self.overlay orderOut:nil];[self.overlay close];self.overlay=nil;self.canvas=nil;
+    [self.overlay orderOut:nil];self.overlay.contentView=nil;[self.overlay close];self.overlay=nil;self.canvas=nil;
     if(restoreFocus&&wasKey&&self.previousApp&&!self.previousApp.terminated)[self.previousApp activateWithOptions:0];
     self.previousApp=nil;
 }
@@ -1229,8 +1272,14 @@ static NSImage *botCaptureSaveIcon(void) {
     }
     if(self.handle)desktopCaptureEvent(self.handle,21,(char *)doc.identifier.UTF8String);
 }
+- (void)closePinWindow:(BotCapturePanel *)pin {
+    BotCaptureCanvas *canvas=(BotCaptureCanvas *)pin.contentView;
+    [canvas.widthPopover close];canvas.widthPopover=nil;
+    if(canvas.toolbarPanel){[pin removeChildWindow:canvas.toolbarPanel];canvas.toolbarPanel.contentView=nil;[canvas.toolbarPanel close];canvas.toolbarPanel=nil;}
+    pin.contentView=nil;[pin close];
+}
 - (void)receipt:(NSDictionary *)result {
-    for(NSWindow *pin in self.pins.copy) {
+    for(BotCapturePanel *pin in self.pins.copy) {
         BotCaptureCanvas *canvas=(BotCaptureCanvas *)pin.contentView;
         if(![canvas.document.identifier isEqual:result[@"id"]])continue;
         canvas.document.outcome=result[@"outcome"];
@@ -1240,7 +1289,7 @@ static NSImage *botCaptureSaveIcon(void) {
             if(canvas.restored){canvas.restored=NO;}
             [canvas buildToolbar];
         }
-        if([result[@"outcome"] isEqual:@"accepted"]){[canvas.toolbarPanel close];[pin close];[self.pins removeObject:(BotCapturePanel *)pin];}
+        if([result[@"outcome"] isEqual:@"accepted"]){[self.pins removeObject:pin];[self closePinWindow:pin];}
         else {[canvas updateAvailability];[canvas showMessage:result[@"message"]];}
     }
 }
@@ -1260,7 +1309,7 @@ static NSImage *botCaptureSaveIcon(void) {
 }
 - (void)stop {
     self.stopped=YES;self.handle=0;if(self.keyMonitor){[NSEvent removeMonitor:self.keyMonitor];self.keyMonitor=nil;}[self.refreshTimer invalidate];[self finish:NO];
-    for(NSWindow *pin in self.pins){[((BotCaptureCanvas *)pin.contentView).toolbarPanel close];[pin close];}[self.pins removeAllObjects];
+    for(BotCapturePanel *pin in self.pins.copy)[self closePinWindow:pin];[self.pins removeAllObjects];
     for(id observer in self.observers){[NSNotificationCenter.defaultCenter removeObserver:observer];[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:observer];}
     [self.observers removeAllObjects];
 }
@@ -1269,7 +1318,7 @@ static NSImage *botCaptureSaveIcon(void) {
     _enabled=enabled;
     if(!enabled){
         [self finish:NO];
-        for(NSWindow *pin in self.pins){[((BotCaptureCanvas *)pin.contentView).toolbarPanel close];[pin close];}
+        for(BotCapturePanel *pin in self.pins.copy)[self closePinWindow:pin];
         [self.pins removeAllObjects];
     }
 }

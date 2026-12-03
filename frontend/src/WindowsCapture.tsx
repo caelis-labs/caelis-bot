@@ -20,9 +20,9 @@ import {useI18n} from './i18n';
 import {
  CAPTURE_TEXT_CORNER_RADIUS,CAPTURE_TEXT_FONT_FAMILY,CAPTURE_TEXT_MIN_WIDTH,CAPTURE_TEXT_PAD_X,CAPTURE_TEXT_PAD_Y,
  addCaptureMark,applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
- captureDragRect,captureKeyAction,captureTextBackdrop,captureTextFont,captureTextFontSize,captureTextLayout,
+ captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureTextBackdrop,captureTextFont,captureTextFontSize,
  captureTextLineHeight,captureToolbarPosition,commitCaptureTextDraft,emptyHistory,estimateCaptureTextWidth,
- hitTestCaptureTextMark,paintCaptureMark,
+ fitCaptureTextDraftInSelection,hitTestCaptureTextMark,paintCaptureMark,
 } from './capture-editor';
 import type {CaptureHistory,CaptureMark,CaptureRect,CaptureTextDraft,Point} from './capture-editor';
 import {captureDocumentReader,captureImage,confirmCapture} from './capture-recovery';
@@ -59,9 +59,11 @@ function WindowsCaptureEditor({id}:{id:string}){
  const [recovery,setRecovery]=useState<{document?:boolean;image?:number;ready?:number}>({});
  const imageLoaded=!!doc&&loaded?.image===doc.image&&loaded.presentation===doc.presentation;
  const error=actionError||(recovery.document||doc&&(recovery.image===doc.presentation||recovery.ready===doc.presentation)?t('native.capture.windowsImageFailed'):'');
- const toolbar=useRef<HTMLDivElement>(null);
- const [selecting,setSelecting]=useState(false),[toolbarPoint,setToolbarPoint]=useState<Point|null>(null),[widthOpen,setWidthOpen]=useState(false);
+ const toolbar=useRef<HTMLDivElement>(null),dimensionsBadge=useRef<HTMLSpanElement>(null);
+ const [selecting,setSelecting]=useState(false),[toolbarRect,setToolbarRect]=useState<CaptureRect|null>(null),[widthOpen,setWidthOpen]=useState(false);
+ const [badgeSize,setBadgeSize]=useState<{width:number;height:number}>({width:76,height:22});
  const showToolbar=confirmed&&!!selection&&selection.width>0&&selection.height>0&&!selecting;
+ const showDimensions=(confirmed||selecting)&&!!selection&&selection.width>0&&selection.height>0;
  const locked=busy||doc?.outcome==='unknown'||doc?.outcome==='accepted';
  const report=(phase:string)=>{if(doc?.diagnostics)void desktop('WindowsCaptureInput',id,phase).catch(()=>{});};
  useEffect(()=>{
@@ -77,14 +79,22 @@ function WindowsCaptureEditor({id}:{id:string}){
  },[]);
  useLayoutEffect(()=>{
   const panel=toolbar.current,c=canvas.current;
-  if(!showToolbar||!panel||!c||!selection||!doc){setToolbarPoint(null);return;}
+  if(!showToolbar||!panel||!c||!selection||!doc){setToolbarRect(null);return;}
   const position=()=>{
    const r=c.getBoundingClientRect();
-   setToolbarPoint(captureToolbarPosition({x:r.left+selection.x*r.width/doc.width,y:r.top+selection.y*r.height/doc.height,width:selection.width*r.width/doc.width,height:selection.height*r.height/doc.height},{width:window.innerWidth,height:window.innerHeight},{width:panel.offsetWidth,height:panel.offsetHeight}));
+   const card={width:panel.offsetWidth,height:panel.offsetHeight};
+   const pt=captureToolbarPosition({x:r.left+selection.x*r.width/doc.width,y:r.top+selection.y*r.height/doc.height,width:selection.width*r.width/doc.width,height:selection.height*r.height/doc.height},{width:window.innerWidth,height:window.innerHeight},card);
+   setToolbarRect({x:pt.x,y:pt.y,width:card.width,height:card.height});
   };
   position();const observer=new ResizeObserver(position);observer.observe(panel);observer.observe(c);window.addEventListener('resize',position);
   return()=>{observer.disconnect();window.removeEventListener('resize',position);};
- },[showToolbar,selection,doc?.width,doc?.height,doc?.outcome]);
+ },[showToolbar,selection,doc?.width,doc?.height,doc?.outcome,widthOpen]);
+ useLayoutEffect(()=>{
+  const el=dimensionsBadge.current;
+  if(!showDimensions||!el)return;
+  const w=el.offsetWidth,h=el.offsetHeight;
+  if(w>0&&h>0)setBadgeSize(prev=>prev.width===w&&prev.height===h?prev:{width:w,height:h});
+ },[showDimensions,selection?.width,selection?.height]);
  const refresh=()=>reader.current?.refresh()??Promise.resolve();
  useEffect(()=>{
   const current=captureDocumentReader(id,()=>desktop<Document>('WindowsCaptureDocument',id),d=>{
@@ -123,14 +133,14 @@ function WindowsCaptureEditor({id}:{id:string}){
  const commitActiveText=(baseHistory=history):CaptureHistory=>{
   if(!activeText)return baseHistory;
   composingRef.current=false;
-  const next=commitCaptureTextDraft(baseHistory,activeText);
+  const next=commitCaptureTextDraft(baseHistory,activeText,selection,measureText);
   setActiveText(null);
   if(next!==baseHistory)setHistory(next);
   return next;
  };
  const runHistoryCommand=(redo:boolean)=>{
   composingRef.current=false;
-  const res=applyCaptureHistoryCommand(history,activeText,redo);
+  const res=applyCaptureHistoryCommand(history,activeText,redo,selection,measureText);
   setActiveText(res.draft);
   setHistory(res.history);
  };
@@ -144,31 +154,25 @@ function WindowsCaptureEditor({id}:{id:string}){
   if(existingIndex>=0&&existingIndex<baseHistory.marks.length){
    const mark=baseHistory.marks[existingIndex];
    setInk(mark.ink);setWidth(mark.width);
-   const maxWidth=mark.maxWidth&&mark.maxWidth>0?mark.maxWidth:Math.max(CAPTURE_TEXT_MIN_WIDTH,selection.x+selection.width-mark.start.x);
+   const avail=Math.max(1,selection.x+selection.width-mark.start.x);
+   const maxWidth=mark.maxWidth&&mark.maxWidth>0?Math.min(mark.maxWidth,avail):avail;
    setActiveText({origin:mark.start,maxWidth,value:mark.text||'',index:existingIndex,original:mark,ink:mark.ink,width:mark.width});
   }else{
-   const minH=captureTextLineHeight(width)+CAPTURE_TEXT_PAD_Y*2;
-   let ox=p.x,oy=p.y;
-   if(selection.width>=CAPTURE_TEXT_MIN_WIDTH&&selection.x+selection.width-ox<CAPTURE_TEXT_MIN_WIDTH)ox=Math.max(selection.x,selection.x+selection.width-CAPTURE_TEXT_MIN_WIDTH);
-   if(selection.height>=minH&&selection.y+selection.height-oy<minH)oy=Math.max(selection.y,selection.y+selection.height-minH);
-   const maxWidth=Math.max(CAPTURE_TEXT_MIN_WIDTH,selection.x+selection.width-ox);
+   const minW=Math.min(CAPTURE_TEXT_MIN_WIDTH,Math.max(1,selection.width));
+   const minH=Math.min(captureTextLineHeight(width)+CAPTURE_TEXT_PAD_Y*2,Math.max(1,selection.height));
+   const ox=Math.max(selection.x,Math.min(p.x,selection.x+selection.width-minW));
+   const oy=Math.max(selection.y,Math.min(p.y,selection.y+selection.height-minH));
+   const maxWidth=Math.max(1,selection.x+selection.width-ox);
    setActiveText({origin:{x:ox,y:oy},maxWidth,value:'',index:-1,original:null,ink,width});
   }
  };
  useLayoutEffect(()=>{
   const c=canvas.current;
-  if(!activeText||!c){setCanvasBox(null);return;}
+  if(!imageLoaded||!c){setCanvasBox(null);return;}
   const sync=()=>{const r=c.getBoundingClientRect();setCanvasBox({left:r.left,top:r.top,width:r.width,height:r.height});};
   sync();const observer=new ResizeObserver(sync);observer.observe(c);window.addEventListener('resize',sync);
   return()=>{observer.disconnect();window.removeEventListener('resize',sync);};
- },[activeText,imageLoaded]);
- useEffect(()=>{
-  if(activeText&&textArea.current){
-   textArea.current.focus({preventScroll:true});
-   const len=textArea.current.value.length;
-   textArea.current.setSelectionRange(len,len);
-  }
- },[activeText?.index,activeText?.origin.x,activeText?.origin.y]);
+ },[imageLoaded,doc?.width,doc?.height,doc?.outcome]);
  const render=(d=doc)=>{
   const c=canvas.current,im=source.current;if(!c||!im||!d)return;c.width=d.width;c.height=d.height;
   const ctx=c.getContext('2d')!;ctx.drawImage(im,0,0,d.width,d.height);
@@ -275,6 +279,7 @@ function WindowsCaptureEditor({id}:{id:string}){
     return;
    }
    if(e.target instanceof HTMLButtonElement&&(commandKey==='Enter'||commandKey===' '))return;
+   if(activeText&&commandKey==='Enter'){e.preventDefault();return;}
    if(e.ctrlKey&&commandKey.toLowerCase()==='z'){e.preventDefault();runHistoryCommand(e.shiftKey);}
    else if(e.ctrlKey&&commandKey.toLowerCase()==='y'){e.preventDefault();runHistoryCommand(true);}
    else if(!e.altKey&&!e.shiftKey&&captureKeyAction(commandKey,e.ctrlKey)){
@@ -288,28 +293,31 @@ function WindowsCaptureEditor({id}:{id:string}){
     const step=e.shiftKey?10:1;
     const dx=e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0;
     const dy=e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0;
-    const moved=applyCaptureSelectionMove(history,activeText,selection,dx,dy,doc.width,doc.height);
+    const moved=applyCaptureSelectionMove(history,activeText,selection,dx,dy,doc.width,doc.height,measureText);
     setActiveText(moved.draft);setHistory(moved.history);setSelection(moved.selection);
    }
   };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
  },[doc,selection,history,activeText,ink,width,note,busy]);
+ const activeCanvasBox=canvasBox??(canvas.current?(()=>{const r=canvas.current.getBoundingClientRect();return r.width>0&&r.height>0?{left:r.left,top:r.top,width:r.width,height:r.height}:null;})():null);
  const textEditorBox=(()=>{
-  if(!activeText||!canvasBox||!doc||doc.outcome==='pinned')return null;
-  const sx=canvasBox.width/doc.width,sy=canvasBox.height/doc.height;
+  if(!activeText||!activeCanvasBox||!selection||!doc||doc.outcome==='pinned')return null;
+  const sx=activeCanvasBox.width/doc.width,sy=activeCanvasBox.height/doc.height;
   const padX=CAPTURE_TEXT_PAD_X*sx,padY=CAPTURE_TEXT_PAD_Y*sy;
   const fontSize=captureTextFontSize(activeText.width)*sy,lineHeight=captureTextLineHeight(activeText.width)*sy;
-  const layout=captureTextLayout(activeText.value,activeText.width,activeText.maxWidth,measureText);
+  const fitted=fitCaptureTextDraftInSelection(activeText,selection,measureText);
   // Once any line wraps, expand the textarea to the exact maxWidth so browser
   // wrapping matches Canvas wrapping and never squeezes a wrapped line narrower.
-  const boxW=layout.wrapped
-   ?activeText.maxWidth*sx
-   :Math.min(activeText.maxWidth*sx,Math.max(CAPTURE_TEXT_MIN_WIDTH*sx,layout.contentWidth*sx+padX*2+8));
-  const boxH=Math.max(lineHeight,layout.lines.length*lineHeight)+padY*2;
+  const boxW=fitted.layout.wrapped
+   ?fitted.maxWidth*sx
+   :Math.min(fitted.maxWidth*sx,Math.max(fitted.effectiveMinWidth*sx,fitted.layout.contentWidth*sx+padX*2+8));
+  const boxH=fitted.clippedHeight*sy;
+  const maxViewH=fitted.maxHeight*sy;
   const style:CSSProperties={
-   left:canvasBox.left+activeText.origin.x*sx,
-   top:canvasBox.top+activeText.origin.y*sy,
+   left:activeCanvasBox.left+fitted.origin.x*sx,
+   top:activeCanvasBox.top+fitted.origin.y*sy,
    width:boxW,
    height:boxH,
+   maxHeight:maxViewH,
    padding:`${padY}px ${padX}px`,
    fontFamily:CAPTURE_TEXT_FONT_FAMILY,
    fontWeight:600,
@@ -319,14 +327,36 @@ function WindowsCaptureEditor({id}:{id:string}){
    background:captureTextBackdrop(activeText.ink),
    borderRadius:`${CAPTURE_TEXT_CORNER_RADIUS*sy}px`,
   };
-  return{style,boxH};
+  return{style,boxH,maxViewH,selTopPx:activeCanvasBox.top+selection.y*sy,selBottomPx:activeCanvasBox.top+(selection.y+selection.height)*sy,originTopPx:activeCanvasBox.top+fitted.origin.y*sy};
  })();
+ useEffect(()=>{
+  if(activeText&&textEditorBox&&textArea.current){
+   textArea.current.focus({preventScroll:true});
+   const len=textArea.current.value.length;
+   textArea.current.setSelectionRange(len,len);
+  }
+ },[activeText?.index,activeText?.origin.x,activeText?.origin.y,Boolean(textEditorBox)]);
  useLayoutEffect(()=>{
   const el=textArea.current;
   if(!el||!textEditorBox)return;
   el.style.height=`${textEditorBox.boxH}px`;
-  if(el.scrollHeight>textEditorBox.boxH)el.style.height=`${el.scrollHeight}px`;
- },[activeText?.value,activeText?.width,activeText?.maxWidth,canvasBox?.width,canvasBox?.height,textEditorBox?.boxH]);
+  if(el.scrollHeight>textEditorBox.boxH){
+   const desired=Math.min(el.scrollHeight,textEditorBox.selBottomPx-textEditorBox.selTopPx);
+   const shiftedTop=Math.max(textEditorBox.selTopPx,Math.min(textEditorBox.originTopPx,textEditorBox.selBottomPx-desired));
+   el.style.top=`${shiftedTop}px`;
+   el.style.height=`${Math.min(desired,textEditorBox.selBottomPx-shiftedTop)}px`;
+  }
+ },[activeText?.value,activeText?.width,activeText?.maxWidth,activeCanvasBox?.width,activeCanvasBox?.height,textEditorBox?.boxH]);
+ const dimensionsBadgePoint=(()=>{
+  if(!showDimensions||!selection||!activeCanvasBox||!doc)return null;
+  const sx=activeCanvasBox.width/doc.width,sy=activeCanvasBox.height/doc.height;
+  return captureDimensionsBadgePosition(
+   {x:activeCanvasBox.left+selection.x*sx,y:activeCanvasBox.top+selection.y*sy,width:selection.width*sx,height:selection.height*sy},
+   {width:window.innerWidth,height:window.innerHeight},
+   badgeSize,
+   showToolbar?toolbarRect:null,
+  );
+ })();
  if(!doc)return error?<main className="capture-workspace"><p role="status">{error}</p></main>:null;
  const label=(key:Parameters<typeof t>[0])=>t(key).replace('⇧⌘','Ctrl+Shift+').replace('⌘','Ctrl+');
  const selectionHint=t(doc.screen?'native.capture.windowsSelect':'native.capture.windowsSelectImage');
@@ -337,7 +367,8 @@ function WindowsCaptureEditor({id}:{id:string}){
   {error&&<p className="capture-pin-error" role="alert">{error}</p>}
  </main>;
  return <main ref={workspace} tabIndex={-1} className="capture-workspace capture-editor" style={{visibility:imageLoaded?'visible':'hidden'}}>
- {showToolbar&&<div ref={toolbar} className="capture-palette" style={{left:toolbarPoint?.x??0,top:toolbarPoint?.y??0,visibility:toolbarPoint?'visible':'hidden'}}>
+ {showDimensions&&selection&&<span ref={dimensionsBadge} className="capture-dimensions-badge" aria-hidden="true" style={dimensionsBadgePoint?{left:dimensionsBadgePoint.x,top:dimensionsBadgePoint.y}:{left:-9999,top:-9999,visibility:'hidden'}}>{selection.width} × {selection.height}</span>}
+ {showToolbar&&<div ref={toolbar} className="capture-palette" style={{left:toolbarRect?.x??0,top:toolbarRect?.y??0,visibility:toolbarRect?'visible':'hidden'}}>
   <div className="capture-toolbar" role="toolbar" aria-label={t('native.capture.edit')}>
    {([['select',SelectionIcon],['rectangle',RectangleIcon],['arrow',ArrowUpRightIcon],['mosaic',CheckerboardIcon],['redact',EyeSlashIcon],['text',TextTIcon]] as const).map(([k,Icon])=><CaptureButton key={k} label={t(`native.capture.tool.${k}`)} disabled={locked} aria-pressed={kind===k} onClick={()=>{commitActiveText();setKind(k);setWidthOpen(false);}}><Icon weight="regular"/></CaptureButton>)}
    <span className="capture-separator"/>
@@ -353,12 +384,14 @@ function WindowsCaptureEditor({id}:{id:string}){
    <CaptureButton label={label('native.capture.copy')} disabled={locked} onClick={()=>void perform('copy')}><CopyIcon weight="regular"/></CaptureButton>
   </div>
   {widthOpen&&<div className="capture-options"><label>{t('native.capture.width')}<input type="range" min="1" max="16" aria-label={t('native.capture.width')} value={width} disabled={locked} onChange={e=>{const v=Number(e.target.value);setWidth(v);setActiveText(c=>c?{...c,width:v}:c);}}/><output>{width}</output></label></div>}
-  <div className="capture-composer"><input data-capture-note="true" aria-label={t('native.capture.note')} placeholder={t('native.capture.note')} value={note} disabled={locked} onFocus={()=>commitActiveText()} onChange={e=>setNote(e.target.value)}/>
-   <button className="capture-ask" disabled={locked||doc.imageCapability!=='supported'} title={doc.imageCapability==='supported'?t('native.capture.windowsAsk'):t('native.capture.imageUnknown')} onClick={()=>void perform('send')}><SparkleIcon aria-hidden="true"/>{t('native.capture.askButton')}</button>
-  </div>
-  <div className="capture-scope"><span className="capture-dimensions">{selection.width} × {selection.height}</span>
-   <CaptureButton label={t('native.capture.windowsWindow')} disabled={!doc.window.width||locked} onClick={()=>select(doc.window)}><BrowserIcon/></CaptureButton>
-   <CaptureButton label={t(doc.screen?'native.capture.windowsDisplay':'native.capture.windowsImage')} disabled={locked} onClick={()=>select({x:0,y:0,width:doc.width,height:doc.height})}><MonitorIcon/></CaptureButton>
+  <div className="capture-composer-row">
+   <div className="capture-scope-inline">
+    <CaptureButton label={t('native.capture.windowsWindow')} disabled={!doc.window.width||locked} onClick={()=>select(doc.window)}><BrowserIcon weight="regular"/></CaptureButton>
+    <CaptureButton label={t(doc.screen?'native.capture.windowsDisplay':'native.capture.windowsImage')} disabled={locked} onClick={()=>select({x:0,y:0,width:doc.width,height:doc.height})}><MonitorIcon weight="regular"/></CaptureButton>
+   </div>
+   <div className="capture-composer"><input data-capture-note="true" aria-label={t('native.capture.note')} placeholder={t('native.capture.note')} value={note} disabled={locked} onFocus={()=>commitActiveText()} onChange={e=>setNote(e.target.value)}/>
+    <button className="capture-ask" disabled={locked||doc.imageCapability!=='supported'} title={doc.imageCapability==='supported'?t('native.capture.windowsAsk'):t('native.capture.imageUnknown')} onClick={()=>void perform('send')}><SparkleIcon aria-hidden="true"/>{t('native.capture.askButton')}</button>
+   </div>
   </div>
   {(error||doc.message||doc.outcome==='unknown')&&<p className="capture-notice" role="status">{error||doc.message||t('native.capture.unknown')}</p>}
  </div>}

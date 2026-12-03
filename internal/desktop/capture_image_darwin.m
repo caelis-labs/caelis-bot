@@ -143,7 +143,7 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
         NSPoint a=[mark[@"a"] pointValue];
         CGFloat width=[mark[@"width"] doubleValue];
         CGFloat maxWidth=[mark[@"maxWidth"] doubleValue];
-        if(maxWidth<=0)maxWidth=MAX(kBotCaptureTextMinWidth,self.canvasSize.width-a.x);
+        if(maxWidth<=0)maxWidth=MAX(1.0,self.canvasSize.width-a.x);
         NSRect box=botCaptureTextBoxRect(mark[@"text"]?:@"",a,width,maxWidth);
         if(NSPointInRect(point,NSInsetRect(box,-2,-2)))return i;
     }
@@ -193,7 +193,7 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
             NSString *text=mark[@"text"]?:@"";
             if(!text.length)continue;
             CGFloat maxWidth=[mark[@"maxWidth"] doubleValue];
-            if(maxWidth<=0)maxWidth=MAX(kBotCaptureTextMinWidth,self.canvasSize.width-a.x);
+            if(maxWidth<=0)maxWidth=MAX(1.0,self.canvasSize.width-a.x);
             NSTextStorage *storage=nil;NSLayoutManager *layout=nil;NSTextContainer *container=nil;NSSize content=NSZeroSize;
             botCaptureLayoutText(text,width,color,maxWidth,&storage,&layout,&container,&content);
             NSRect box=NSMakeRect(a.x,a.y,MAX(1.0,content.width)+kBotCaptureTextPadX*2.0,MAX(1.0,content.height)+kBotCaptureTextPadY*2.0);

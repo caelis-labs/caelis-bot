@@ -157,6 +157,22 @@ static void checkInteraction(NSString *root) {
     [canvas control:canvas.noteEditor textView:(NSTextView *)canvas.noteEditor.currentEditor doCommandBySelector:@selector(insertNewline:)];
     assert(deliveries==before+1&&!owner.overlay&&owner.pins.count==1);
     [owner stop];
+    // Non-text Cmd+Enter must not be swallowed, and non-text Cmd+C must copy the image (not treat nil==nil as textEditor).
+    owner=[BotCapture new];owner.root=root;owner.handle=1;[owner setAvailability:@{@"state":@"supported"}];
+    owner.overlay=capturePanel(NSMakeRect(100,100,1280,800),YES);
+    owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,1280,800)];
+    canvas=owner.canvas;canvas.owner=owner;canvas.document=fixtureDocument();
+    owner.overlay.contentView=canvas;[canvas buildToolbar];[owner.overlay makeKeyAndOrderFront:nil];
+    [owner.overlay makeFirstResponder:canvas];
+    assert(!canvas.textEditor && owner.overlay.firstResponder==canvas);
+    assert(![owner.overlay performKeyEquivalent:testKey(@"\r",36,NSEventModifierFlagCommand,owner.overlay)]);
+    assert(owner.overlay.firstResponder==canvas);
+    [NSPasteboard.generalPasteboard clearContents];
+    assert([owner.overlay performKeyEquivalent:testKey(@"c",8,NSEventModifierFlagCommand,owner.overlay)]);
+    assert(!owner.overlay);
+    NSImage *copied=[[NSImage alloc] initWithPasteboard:NSPasteboard.generalPasteboard];
+    assert(copied && copied.size.width>0 && copied.size.height>0);
+    [owner stop];
     // Repeat capture cancels both preparing and selected states without sending.
     owner=[BotCapture new];owner.preparing=YES;[owner capture];assert(!owner.preparing&&!owner.overlay);
     owner.overlay=capturePanel(NSMakeRect(100,100,800,600),YES);[owner capture];assert(!owner.overlay&&deliveries==before+1);
@@ -363,6 +379,133 @@ static void checkTextContrast(NSString *output) {
     }
 }
 
+static void checkReleaseAfterClose(void) {
+    __weak BotCaptureCanvas *weakCanvas=nil;
+    __weak BotCaptureDocument *weakDoc=nil;
+    BotCapture *owner=[BotCapture new];
+    @autoreleasepool {
+        BotCaptureDocument *doc=fixtureDocument();
+        owner.overlay=capturePanel(NSMakeRect(100,100,800,600),YES);
+        owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,800,600)];
+        owner.canvas.owner=owner;owner.canvas.document=doc;
+        owner.overlay.contentView=owner.canvas;[owner.canvas buildToolbar];
+        [owner.canvas changeColor:owner.canvas.colorButton];
+        [owner.canvas displayIfNeeded];
+        weakCanvas=owner.canvas;
+        weakDoc=doc;
+        [owner finish:NO];
+    }
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(weakCanvas==nil && weakDoc==nil);
+    // Also verify pin + edit toolbar teardown releases both canvas and document.
+    __weak BotCaptureCanvas *weakPinCanvas=nil;
+    __weak BotCaptureDocument *weakPinDoc=nil;
+    @autoreleasepool {
+        BotCaptureDocument *pinDoc=fixtureDocument();
+        [owner pinDocument:pinDoc at:NSMakePoint(120,120)];
+        BotCaptureCanvas *pinCanvas=(BotCaptureCanvas *)owner.pins.firstObject.contentView;
+        [pinCanvas editPin:nil];
+        [pinCanvas changeColor:pinCanvas.colorButton];
+        [pinCanvas displayIfNeeded];
+        weakPinCanvas=pinCanvas;
+        weakPinDoc=pinDoc;
+        [pinCanvas destroyPin:nil];
+    }
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(weakPinCanvas==nil && weakPinDoc==nil);
+    [owner stop];
+}
+
+static void checkBoundaryAndBadge(NSString *output) {
+    NSImage *image=[[NSImage alloc] initWithSize:NSMakeSize(1280,800)];
+    [image lockFocusFlipped:YES];
+    [NSColor.whiteColor setFill];NSRectFill(NSMakeRect(0,0,1280,800));
+    [image unlockFocus];
+    BotCapture *owner=[BotCapture new];
+    owner.overlay=capturePanel(NSMakeRect(100,100,1280,800),YES);
+    owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,1280,800)];
+    owner.canvas.owner=owner;
+    owner.canvas.ink=[NSColor colorWithSRGBRed:0.9 green:0.1 blue:0.1 alpha:1.0];
+    owner.canvas.stroke=3.0;
+    owner.overlay.contentView=owner.canvas;
+
+    // 1. Dimensions badge placement & collision rules.
+    BotCaptureDocument *badgeDoc=[BotCaptureDocument new];
+    badgeDoc.image=image;badgeDoc.canvasSize=image.size;badgeDoc.pixelScale=2;
+    badgeDoc.selection=NSMakeRect(300,100,300,200);
+    owner.canvas.document=badgeDoc;[owner.canvas buildToolbar];
+    NSRect badgeRect=NSZeroRect;NSString *badgeText=nil;
+    assert([owner.canvas dimensionsBadgeForSelection:badgeDoc.selection rect:&badgeRect text:&badgeText]);
+    assert([badgeText isEqual:@"600 × 400"] && fabs(NSMaxY(badgeRect)-(100.0-6.0))<1.0);
+    // Top-edge selection lacks space above -> badge hidden.
+    badgeDoc.selection=NSMakeRect(300,10,300,200);[owner.canvas positionToolbar];
+    assert(![owner.canvas dimensionsBadgeForSelection:badgeDoc.selection rect:&badgeRect text:&badgeText]);
+    // Near-bottom selection causes toolbar to flip above and collide with badge -> badge hidden.
+    badgeDoc.selection=NSMakeRect(300,680,480,100);[owner.canvas positionToolbar];
+    assert(NSMaxY(owner.canvas.toolbar.frame)<NSMinY(badgeDoc.selection));
+    assert(![owner.canvas dimensionsBadgeForSelection:badgeDoc.selection rect:&badgeRect text:&badgeText]);
+
+    // 2. Narrow (<80pt) selection: width 56pt wraps inside selection, preview/pin/export match.
+    BotCaptureDocument *narrowDoc=[BotCaptureDocument new];
+    narrowDoc.image=image;narrowDoc.canvasSize=image.size;narrowDoc.pixelScale=2;
+    narrowDoc.selection=NSMakeRect(200,180,56,160);
+    owner.canvas.document=narrowDoc;[owner.canvas buildToolbar];
+    [owner.canvas beginTextEditAt:NSMakePoint(220,190) existingIndex:-1];
+    [owner.canvas.textEditor insertText:@"中文窄\nabcd" replacementRange:NSMakeRange(0,0)];
+    assert(NSMaxX(owner.canvas.textEditor.frame)<=NSMaxX(narrowDoc.selection)+0.5);
+    [owner.canvas commitText];
+    NSBitmapImageRep *narrowExport=[narrowDoc renderWithMaximumEdge:0];
+    [owner.canvas displayIfNeeded];
+    NSBitmapImageRep *narrowPreview=[owner.canvas bitmapImageRepForCachingDisplayInRect:owner.canvas.bounds];
+    [owner.canvas cacheDisplayInRect:owner.canvas.bounds toBitmapImageRep:narrowPreview];
+    CGFloat nsx=(CGFloat)narrowPreview.pixelsWide/owner.canvas.bounds.size.width;
+    CGFloat nsy=(CGFloat)narrowPreview.pixelsHigh/owner.canvas.bounds.size.height;
+    NSRect narrowPrevBox=redInkBoundsInBitmap(narrowPreview,NSMakeRect(200*nsx,180*nsy,56*nsx,160*nsy),56,160);
+    NSRect narrowExpBox=redInkBoundsInBitmap(narrowExport,NSMakeRect(0,0,narrowExport.pixelsWide,narrowExport.pixelsHigh),56,160);
+    assert(fabs(narrowPrevBox.origin.x-narrowExpBox.origin.x)<=1.5 && fabs(narrowPrevBox.origin.y-narrowExpBox.origin.y)<=1.5);
+    assert(fabs(narrowPrevBox.size.width-narrowExpBox.size.width)<=2.0 && fabs(narrowPrevBox.size.height-narrowExpBox.size.height)<=2.0);
+
+    // 3. Bottom-edge multiline text: auto-shifts upward inside selection so preview, pin & export all keep every line.
+    BotCaptureDocument *bottomDoc=[BotCaptureDocument new];
+    bottomDoc.image=image;bottomDoc.canvasSize=image.size;bottomDoc.pixelScale=2;
+    bottomDoc.selection=NSMakeRect(340,240,320,150);
+    owner.canvas.document=bottomDoc;[owner.canvas buildToolbar];
+    [owner.canvas beginTextEditAt:NSMakePoint(356,376) existingIndex:-1];
+    [owner.canvas.textEditor insertText:@"靠下第一行" replacementRange:NSMakeRange(0,0)];
+    [owner.canvas.textEditor doCommandBySelector:@selector(insertNewline:)];
+    [owner.canvas.textEditor insertText:@"靠下第二行" replacementRange:owner.canvas.textEditor.selectedRange];
+    [owner.canvas.textEditor doCommandBySelector:@selector(insertNewline:)];
+    [owner.canvas.textEditor insertText:@"靠下第三行" replacementRange:owner.canvas.textEditor.selectedRange];
+    assert(NSMaxY(owner.canvas.textEditor.frame)<=NSMaxY(bottomDoc.selection)+0.5);
+    assert(NSMinY(owner.canvas.textEditor.frame)>=NSMinY(bottomDoc.selection)-0.5);
+    [owner.canvas commitText];
+    [owner.canvas displayIfNeeded];
+    NSBitmapImageRep *bottomPreview=[owner.canvas bitmapImageRepForCachingDisplayInRect:owner.canvas.bounds];
+    [owner.canvas cacheDisplayInRect:owner.canvas.bounds toBitmapImageRep:bottomPreview];
+    if(output.length)[[bottomPreview representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".boundary-preview.png"] atomically:YES];
+    NSRect bottomPrevBox=redInkBoundsInBitmap(bottomPreview,NSMakeRect(340*nsx,240*nsy,320*nsx,150*nsy),320,150);
+    NSBitmapImageRep *bottomExport=[bottomDoc renderWithMaximumEdge:0];
+    NSRect bottomExpBox=redInkBoundsInBitmap(bottomExport,NSMakeRect(0,0,bottomExport.pixelsWide,bottomExport.pixelsHigh),320,150);
+    [owner.canvas pin];assert(owner.pins.count==1);
+    BotCaptureCanvas *bPin=(BotCaptureCanvas *)owner.pins.firstObject.contentView;
+    [bPin displayIfNeeded];
+    NSBitmapImageRep *bottomPinRep=[bPin bitmapImageRepForCachingDisplayInRect:bPin.bounds];
+    [bPin cacheDisplayInRect:bPin.bounds toBitmapImageRep:bottomPinRep];
+    if(output.length)[[bottomPinRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".boundary-pin.png"] atomically:YES];
+    NSRect bottomPinBox=redInkBoundsInBitmap(bottomPinRep,NSMakeRect(0,0,bottomPinRep.pixelsWide,bottomPinRep.pixelsHigh),320,150);
+    printf("BOUNDARY ALIGNMENT: narrow prev=(%.1f,%.1f %.1fx%.1f) exp=(%.1f,%.1f %.1fx%.1f) | bottom prev=(%.1f,%.1f %.1fx%.1f) pin=(%.1f,%.1f %.1fx%.1f) exp=(%.1f,%.1f %.1fx%.1f)\n",
+        narrowPrevBox.origin.x,narrowPrevBox.origin.y,narrowPrevBox.size.width,narrowPrevBox.size.height,
+        narrowExpBox.origin.x,narrowExpBox.origin.y,narrowExpBox.size.width,narrowExpBox.size.height,
+        bottomPrevBox.origin.x,bottomPrevBox.origin.y,bottomPrevBox.size.width,bottomPrevBox.size.height,
+        bottomPinBox.origin.x,bottomPinBox.origin.y,bottomPinBox.size.width,bottomPinBox.size.height,
+        bottomExpBox.origin.x,bottomExpBox.origin.y,bottomExpBox.size.width,bottomExpBox.size.height);
+    assert(fabs(bottomPrevBox.origin.x-bottomPinBox.origin.x)<=1.5 && fabs(bottomPrevBox.origin.y-bottomPinBox.origin.y)<=1.5);
+    assert(fabs(bottomPrevBox.size.height-bottomPinBox.size.height)<=2.0);
+    assert(fabs(bottomPrevBox.origin.x-bottomExpBox.origin.x)<=1.5 && fabs(bottomPrevBox.origin.y-bottomExpBox.origin.y)<=1.5);
+    assert(fabs(bottomPrevBox.size.height-bottomExpBox.size.height)<=2.0);
+    [owner stop];
+}
+
 static void checkIncludeBotExclusion(NSString *output) {
     NSScreen *screen=NSScreen.mainScreen;
     NSRect visible=screen.visibleFrame;
@@ -495,6 +638,8 @@ int main(int argc,char **argv) {
         checkInteraction(root);
         checkTextPositionAlignment(outputPath);
         checkTextContrast(outputPath);
+        checkReleaseAfterClose();
+        checkBoundaryAndBadge(outputPath);
         checkIncludeBotExclusion(outputPath);
         checkConsentAtUse();
         [owner.overlay makeKeyAndOrderFront:nil];

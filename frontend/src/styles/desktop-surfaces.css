@@ -1239,7 +1239,7 @@ body[data-surface="capture"] {
 }
 
 .capture-toolbar .capture-icon-button,
-.capture-scope .capture-icon-button {
+.capture-scope-inline .capture-icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1354,7 +1354,23 @@ body[data-surface="capture"] {
   padding: 6px 8px;
 }
 
+.capture-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.capture-scope-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  color: var(--muted);
+}
+
 .capture-composer {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1396,18 +1412,20 @@ body[data-surface="capture"] {
   opacity: 0.5;
 }
 
-.capture-scope {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.capture-dimensions {
-  margin-left: auto;
+.capture-dimensions-badge {
+  position: fixed;
+  z-index: 2;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(18, 22, 28, 0.84);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 .capture-selection-hint {

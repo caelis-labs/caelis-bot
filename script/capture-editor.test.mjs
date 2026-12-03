@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
  applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
- captureDragRect,captureKeyAction,captureTextBackdrop,captureTextBox,captureTextFontSize,captureTextLayout,
- captureToolbarPosition,emptyHistory,addCaptureMark,hitTestCaptureTextMark,moveCaptureSelection,
+ captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureTextBackdrop,captureTextBox,
+ captureTextFontSize,captureTextLayout,captureToolbarPosition,commitCaptureTextDraft,emptyHistory,
+ addCaptureMark,fitCaptureTextDraftInSelection,hitTestCaptureTextMark,moveCaptureSelection,
  redoCaptureMark,removeCaptureMark,replaceCaptureMark,undoCaptureMark,wrapCaptureText,
 } from '../frontend/src/capture-editor.ts';
 
@@ -152,4 +153,52 @@ test('narrow mixed Chinese/English wrapping breaks at word boundaries and sizes 
  assert.ok(captureTextBackdrop('#ffeb3b').startsWith('rgba(24,'));
  assert.ok(captureTextBackdrop('#000000').startsWith('rgba(252,'));
  assert.ok(captureTextBackdrop('#e63854').startsWith('rgba(252,'));
+});
+
+test('wrapCaptureText preserves NBSP and Unicode whitespace without dropping pasted characters',()=>{
+ const measure=(value)=>Array.from(value).length*10;
+ const pasted='Hello\u00A0World\u2003中文\u2009测试\u3000结尾';
+ assert.deepEqual(wrapCaptureText(pasted,400,measure),[pasted]);
+ // NBSP glues "Hello\u00A0World" together as a non-breaking unit when wrapping after a CJK prefix.
+ const wrapped=wrapCaptureText('前缀 Hello\u00A0World 尾',120,measure);
+ assert.deepEqual(wrapped,['前缀','Hello\u00A0World','尾']);
+ assert.ok(wrapped[1].includes('\u00A0'));
+});
+
+test('small (<80px) and bottom-edge selections keep text draft, preview, and commit aligned inside bounds',()=>{
+ const measure=(value)=>Array.from(value).length*10;
+ const narrowSel={x:100,y:100,width:56,height:140};
+ const narrowDraft={origin:{x:100,y:110},maxWidth:80,value:'中文窄框测试',index:-1,original:null,ink:'#e63854',width:3};
+ const fittedNarrow=fitCaptureTextDraftInSelection(narrowDraft,narrowSel,measure);
+ assert.equal(fittedNarrow.maxWidth,56);
+ assert.equal(fittedNarrow.effectiveMinWidth,56);
+ assert.ok(fittedNarrow.layout.boxWidth<=56);
+ // Bottom-edge 3-line draft auto-shifts upward inside selection and commits with shifted origin.
+ const bottomSel={x:100,y:100,width:240,height:140};
+ const bottomDraft={origin:{x:110,y:225},maxWidth:230,value:'第一行\n第二行\n第三行',index:-1,original:null,ink:'#e63854',width:3};
+ const fittedBottom=fitCaptureTextDraftInSelection(bottomDraft,bottomSel,measure);
+ assert.equal(fittedBottom.origin.y,240-fittedBottom.layout.boxHeight);
+ assert.ok(fittedBottom.origin.y>=bottomSel.y);
+ const committed=commitCaptureTextDraft(emptyHistory(),bottomDraft,bottomSel,measure);
+ assert.equal(committed.marks.length,1);
+ assert.equal(committed.marks[0].start.y,fittedBottom.origin.y);
+ assert.equal(committed.marks[0].maxWidth,230);
+ // Oversized draft in a very short selection clamps top to selection.y and clips height.
+ const tinySel={x:100,y:100,width:56,height:30};
+ const fittedTiny=fitCaptureTextDraftInSelection(bottomDraft,tinySel,measure);
+ assert.equal(fittedTiny.origin.y,100);
+ assert.equal(fittedTiny.clippedHeight,30);
+});
+
+test('dimensions badge sits tightly above selection and hides on top-edge or toolbar collision',()=>{
+ const viewport={width:1280,height:720},badge={width:80,height:22};
+ // Normal selection with toolbar below: badge sits 6px above top-left.
+ const pos=captureDimensionsBadgePosition({x:300,y:160,width:200,height:200},viewport,badge,{x:24,y:370,width:476,height:88});
+ assert.deepEqual(pos,{x:300,y:132});
+ // Top edge lacks room above selection -> hidden.
+ assert.equal(captureDimensionsBadgePosition({x:300,y:12,width:200,height:200},viewport,badge,null),null);
+ // Toolbar flipped above selection colliding with badge -> hidden.
+ assert.equal(captureDimensionsBadgePosition({x:300,y:580,width:480,height:120},viewport,badge,{x:304,y:482,width:476,height:88}),null);
+ // Toolbar flipped above selection far to the right without overlapping badge -> still visible.
+ assert.deepEqual(captureDimensionsBadgePosition({x:100,y:580,width:700,height:120},viewport,badge,{x:324,y:482,width:476,height:88}),{x:100,y:552});
 });
