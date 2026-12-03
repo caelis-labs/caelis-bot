@@ -643,3 +643,18 @@ func TestWindowsCaptureReceiptBeforeWindowAndMetadataBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsCaptureIncludeBotControlsWindowHiding(t *testing.T) {
+	d := &windowsDriver{capture: &windowsCapture{enabled: true, drafts: map[string]*windowsCaptureDraft{}}}
+	if !d.capture.shouldHideBotWindows() {
+		t.Fatal("default should hide Bot presentation windows")
+	}
+	d.captureIncludeBot(true)
+	if d.capture.shouldHideBotWindows() {
+		t.Fatal("includeBot=true should keep Bot presentation windows visible")
+	}
+	d.captureIncludeBot(false)
+	if !d.capture.shouldHideBotWindows() {
+		t.Fatal("includeBot=false should hide Bot presentation windows again")
+	}
+}

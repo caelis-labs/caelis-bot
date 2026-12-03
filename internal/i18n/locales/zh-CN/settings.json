@@ -335,6 +335,8 @@
   "extrasCaptureTitle": "截屏工具",
   "extrasCaptureToggle": "截屏与贴图",
   "extrasCaptureDescription": "截屏提问，或将图片贴在桌面上。F1 截屏 · F3 贴图",
+  "extrasCaptureIncludeBot": "截图包含 Bot 自身",
+  "extrasCaptureIncludeBotDescription": "开启后，截屏时会保留桌宠、气泡和任务浮窗；默认隐藏 Bot 自身窗口。",
   "machines": "远程机器",
   "workerSwitchNote": "只影响新任务。",
   "localWorkerModelNote": "本机新任务的默认模型",

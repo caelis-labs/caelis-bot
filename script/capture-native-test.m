@@ -80,12 +80,58 @@ static void checkInteraction(NSString *root) {
     [editor setString:@"Translate this"];[editor setSelectedRange:NSMakeRange(0,9)];
     assert([owner.overlay performKeyEquivalent:testKey(@"c",8,NSEventModifierFlagCommand,owner.overlay)]);
     assert([[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqual:@"Translate"]&&owner.overlay);
-    // Annotation Return commits one mark, returns to the note and does not send.
-    canvas.textEditor=[[NSTextField alloc] initWithFrame:NSMakeRect(350,260,180,30)];
-    canvas.textEditor.delegate=canvas;canvas.textEditor.stringValue=@"Annotation";[canvas addSubview:canvas.textEditor];
-    [owner.overlay makeFirstResponder:canvas.textEditor];NSUInteger count=canvas.document.marks.count;
-    [canvas control:canvas.textEditor textView:(NSTextView *)canvas.textEditor.currentEditor doCommandBySelector:@selector(insertNewline:)];
+    // Overlay must stay below NSPopUpMenuWindowLevel so macOS IME candidate windows stay visible.
+    assert(owner.overlay.level < NSPopUpMenuWindowLevel);
+    // Multiline Chinese IME annotation: marked text protects Return/Esc, Return inserts newline,
+    // Cmd+Return commits without sending, and clicking/double-clicking existing text re-edits it.
+    canvas.tool=@"text";[canvas updateTools];
+    NSUInteger count=canvas.document.marks.count;
+    [canvas beginTextEditAt:NSMakePoint(380,285) existingIndex:-1];
+    assert([canvas.textEditor isKindOfClass:BotCaptureTextView.class]);
+    assert(owner.overlay.firstResponder==canvas.textEditor);
+    [canvas.textEditor setMarkedText:@"zhongwen" selectedRange:NSMakeRange(8,0) replacementRange:NSMakeRange(0,0)];
+    assert(canvas.textEditor.hasMarkedText);
+    canvas.textEditor.interpretingMarkedText=YES;
+    [canvas.textEditor doCommandBySelector:@selector(insertNewline:)];
+    [canvas.textEditor doCommandBySelector:@selector(cancelOperation:)];
+    canvas.textEditor.interpretingMarkedText=NO;
+    assert(canvas.textEditor&&canvas.document.marks.count==count&&deliveries==before);
+    [canvas.textEditor insertText:@"中文标注" replacementRange:NSMakeRange(0,8)];
+    assert(!canvas.textEditor.hasMarkedText);
+    CGFloat singleLineHeight=canvas.textEditor.frame.size.height;
+    [canvas.textEditor doCommandBySelector:@selector(insertNewline:)];
+    [canvas.textEditor insertText:@"第二行" replacementRange:canvas.textEditor.selectedRange];
+    assert(canvas.textEditor&&[canvas.textEditor.string isEqual:@"中文标注\n第二行"]);
+    assert(canvas.textEditor.frame.size.height>singleLineHeight);
+    assert([owner.overlay performKeyEquivalent:testKey(@"\r",36,NSEventModifierFlagCommand,owner.overlay)]);
     assert(!canvas.textEditor&&canvas.document.marks.count==count+1&&canvas.noteEditor.currentEditor&&deliveries==before);
+    assert([canvas.document.marks.lastObject[@"text"] isEqual:@"中文标注\n第二行"]);
+    // Re-editing existing text via click in text tool: Esc cancels and preserves original mark.
+    NSPoint textHit=NSMakePoint(395,300);
+    NSEvent *(^clickAt)(NSPoint,NSInteger)=^NSEvent *(NSPoint p,NSInteger clicks){
+        return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:[canvas convertPoint:p toView:nil] modifierFlags:0 timestamp:0 windowNumber:owner.overlay.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
+    };
+    canvas.tool=@"text";[canvas mouseDown:clickAt(textHit,1)];
+    assert(canvas.textEditor&&canvas.document.hiddenMarkIndex==(NSInteger)count&&[canvas.textEditor.string isEqual:@"中文标注\n第二行"]);
+    [canvas.textEditor setString:@"临时改动"];
+    [canvas.textEditor doCommandBySelector:@selector(cancelOperation:)];
+    assert(!canvas.textEditor&&canvas.document.hiddenMarkIndex==-1);
+    assert([canvas.document.marks[count][@"text"] isEqual:@"中文标注\n第二行"]);
+    // Re-editing via double-click in select tool replaces mark in place and supports undo/redo.
+    canvas.tool=@"select";[canvas mouseDown:clickAt(textHit,2)];
+    assert([canvas.tool isEqual:@"text"]&&canvas.textEditor&&canvas.document.hiddenMarkIndex==(NSInteger)count);
+    [canvas.textEditor setString:@"中文标注-已修改\n第二行"];
+    [canvas mouseDown:clickAt(NSMakePoint(350,450),1)];
+    assert(!canvas.textEditor&&canvas.document.marks.count==count+1);
+    assert([canvas.document.marks[count][@"text"] isEqual:@"中文标注-已修改\n第二行"]);
+    [canvas undoAction:nil];assert([canvas.document.marks[count][@"text"] isEqual:@"中文标注\n第二行"]);
+    [canvas redoAction:nil];assert([canvas.document.marks[count][@"text"] isEqual:@"中文标注-已修改\n第二行"]);
+    // Clearing all text on re-edit deletes the mark, and Undo restores it.
+    [canvas mouseDown:clickAt(textHit,1)];assert(canvas.textEditor);
+    [canvas.textEditor setString:@"   \n  "];[canvas commitText];
+    assert(canvas.document.marks.count==count);
+    [canvas undoAction:nil];assert(canvas.document.marks.count==count+1&&[canvas.document.marks[count][@"text"] isEqual:@"中文标注-已修改\n第二行"]);
+    [canvas focusNote];
     // Continuous values reach the actual annotation width and visible preview.
     [canvas changeWidth:canvas.widthButton];NSSlider *slider=nil;
     for(NSView *view in canvas.widthPopover.contentViewController.view.subviews)if([view isKindOfClass:NSSlider.class])slider=(NSSlider *)view;
@@ -150,15 +196,209 @@ static void checkToolbarAppearance(BotCaptureCanvas *canvas, NSString *output) {
         NSColor *input=[[NSColor colorWithCGColor:composer.layer.backgroundColor] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
         assert(dark?input.redComponent<0.35:input.redComponent>0.7);
         __block NSColor *ink=nil;
-        [canvas.toolbar.effectiveAppearance performAsCurrentDrawingAppearance:^{ink=[canvas.toolButtons[0].contentTintColor colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];}];
+        [canvas.toolbar.effectiveAppearance performAsCurrentDrawingAppearance:^{ink=[canvas.toolButtons[1].contentTintColor colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];}];
         assert(ink&&(dark?ink.redComponent>0.7:ink.redComponent<0.35));
         assert(CGColorGetAlpha(canvas.toolButtons[0].layer.backgroundColor)>0.1);
+        assert(!canvas.redoButton.enabled && canvas.redoButton.alphaValue < 0.5);
         NSBitmapImageRep *image=[canvas.toolbar bitmapImageRepForCachingDisplayInRect:canvas.toolbar.bounds];
         [canvas.toolbar cacheDisplayInRect:canvas.toolbar.bounds toBitmapImageRep:image];
         if(output.length)[[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:dark?@".dark-toolbar.png":@".light-toolbar.png"] atomically:YES];
     }
     canvas.window.appearance=original;
 }
+static NSRect redInkBoundsInBitmap(NSBitmapImageRep *rep, NSRect regionPx, CGFloat docWidth, CGFloat docHeight) {
+    NSInteger minX=NSIntegerMax,minY=NSIntegerMax,maxX=-1,maxY=-1;
+    NSInteger x0=MAX(0,(NSInteger)floor(regionPx.origin.x));
+    NSInteger y0=MAX(0,(NSInteger)floor(regionPx.origin.y));
+    NSInteger x1=MIN(rep.pixelsWide,(NSInteger)ceil(NSMaxX(regionPx)));
+    NSInteger y1=MIN(rep.pixelsHigh,(NSInteger)ceil(NSMaxY(regionPx)));
+    for(NSInteger y=y0;y<y1;y++) {
+        for(NSInteger x=x0;x<x1;x++) {
+            NSColor *c=[[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+            if(c && (c.redComponent-c.greenComponent)>0.35 && (c.redComponent-c.blueComponent)>0.35) {
+                if(x<minX)minX=x;
+                if(x>maxX)maxX=x;
+                if(y<minY)minY=y;
+                if(y>maxY)maxY=y;
+            }
+        }
+    }
+    assert(maxX>=minX && maxY>=minY);
+    CGFloat sx=docWidth/regionPx.size.width;
+    CGFloat sy=docHeight/regionPx.size.height;
+    return NSMakeRect((minX-regionPx.origin.x)*sx,(minY-regionPx.origin.y)*sy,(maxX-minX+1)*sx,(maxY-minY+1)*sy);
+}
+
+static void checkTextPositionAlignment(NSString *output) {
+    NSImage *image=[[NSImage alloc] initWithSize:NSMakeSize(1280,800)];
+    [image lockFocusFlipped:YES];
+    [NSColor.whiteColor setFill];NSRectFill(NSMakeRect(0,0,1280,800));
+    [image unlockFocus];
+    BotCaptureDocument *doc=[BotCaptureDocument new];
+    doc.image=image;doc.canvasSize=image.size;doc.pixelScale=2;
+    doc.selection=NSMakeRect(340,250,600,230);
+    BotCapture *owner=[BotCapture new];
+    owner.overlay=capturePanel(NSMakeRect(100,100,1280,800),YES);
+    owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,1280,800)];
+    owner.canvas.owner=owner;owner.canvas.document=doc;
+    owner.canvas.ink=[NSColor colorWithSRGBRed:0.9 green:0.1 blue:0.1 alpha:1.0];
+    owner.canvas.stroke=3.5;
+    owner.overlay.contentView=owner.canvas;[owner.canvas buildToolbar];
+    [owner.overlay makeKeyAndOrderFront:nil];
+    owner.canvas.tool=@"text";[owner.canvas updateTools];
+    [owner.canvas beginTextEditAt:NSMakePoint(410,290) existingIndex:-1];
+    [owner.canvas.textEditor insertText:@"中文标注第一行" replacementRange:NSMakeRange(0,0)];
+    [owner.canvas.textEditor doCommandBySelector:@selector(insertNewline:)];
+    [owner.canvas.textEditor insertText:@"Second line 第二行" replacementRange:owner.canvas.textEditor.selectedRange];
+    [owner.canvas displayIfNeeded];
+    NSBitmapImageRep *liveRep=[owner.canvas bitmapImageRepForCachingDisplayInRect:owner.canvas.bounds];
+    [owner.canvas cacheDisplayInRect:owner.canvas.bounds toBitmapImageRep:liveRep];
+    CGFloat liveScaleX=(CGFloat)liveRep.pixelsWide/owner.canvas.bounds.size.width;
+    CGFloat liveScaleY=(CGFloat)liveRep.pixelsHigh/owner.canvas.bounds.size.height;
+    NSRect selLivePx=NSMakeRect(doc.selection.origin.x*liveScaleX,doc.selection.origin.y*liveScaleY,doc.selection.size.width*liveScaleX,doc.selection.size.height*liveScaleY);
+    NSRect liveBox=redInkBoundsInBitmap(liveRep,selLivePx,doc.selection.size.width,doc.selection.size.height);
+
+    [owner.canvas commitText];
+    [owner.canvas displayIfNeeded];
+    NSBitmapImageRep *previewRep=[owner.canvas bitmapImageRepForCachingDisplayInRect:owner.canvas.bounds];
+    [owner.canvas cacheDisplayInRect:owner.canvas.bounds toBitmapImageRep:previewRep];
+    if(output.length)[[previewRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".text-preview.png"] atomically:YES];
+    NSRect previewBox=redInkBoundsInBitmap(previewRep,selLivePx,doc.selection.size.width,doc.selection.size.height);
+
+    NSBitmapImageRep *exportRep=[doc renderWithMaximumEdge:0];
+    NSRect exportBox=redInkBoundsInBitmap(exportRep,NSMakeRect(0,0,exportRep.pixelsWide,exportRep.pixelsHigh),doc.selection.size.width,doc.selection.size.height);
+
+    [owner.canvas pin];assert(owner.pins.count==1);
+    BotCaptureCanvas *pin=(BotCaptureCanvas *)owner.pins.firstObject.contentView;
+    [pin displayIfNeeded];
+    NSBitmapImageRep *pinRep=[pin bitmapImageRepForCachingDisplayInRect:pin.bounds];
+    [pin cacheDisplayInRect:pin.bounds toBitmapImageRep:pinRep];
+    if(output.length)[[pinRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".text-pin.png"] atomically:YES];
+    NSRect pinBox=redInkBoundsInBitmap(pinRep,NSMakeRect(0,0,pinRep.pixelsWide,pinRep.pixelsHigh),doc.selection.size.width,doc.selection.size.height);
+
+    // Also verify zoomed pin window keeps identical relative text coordinates.
+    NSRect scaledFrame=pin.window.frame;
+    scaledFrame.size.width*=0.7;scaledFrame.size.height*=0.7;
+    [pin.window setFrame:scaledFrame display:YES];
+    [pin displayIfNeeded];
+    NSBitmapImageRep *scaledPinRep=[pin bitmapImageRepForCachingDisplayInRect:pin.bounds];
+    [pin cacheDisplayInRect:pin.bounds toBitmapImageRep:scaledPinRep];
+    NSRect scaledPinBox=redInkBoundsInBitmap(scaledPinRep,NSMakeRect(0,0,scaledPinRep.pixelsWide,scaledPinRep.pixelsHigh),doc.selection.size.width,doc.selection.size.height);
+
+    printf("TEXT ALIGNMENT: live=(%.1f,%.1f %.1fx%.1f) preview=(%.1f,%.1f %.1fx%.1f) pin=(%.1f,%.1f %.1fx%.1f) scaledPin=(%.1f,%.1f %.1fx%.1f) export=(%.1f,%.1f %.1fx%.1f)\n",
+        liveBox.origin.x,liveBox.origin.y,liveBox.size.width,liveBox.size.height,
+        previewBox.origin.x,previewBox.origin.y,previewBox.size.width,previewBox.size.height,
+        pinBox.origin.x,pinBox.origin.y,pinBox.size.width,pinBox.size.height,
+        scaledPinBox.origin.x,scaledPinBox.origin.y,scaledPinBox.size.width,scaledPinBox.size.height,
+        exportBox.origin.x,exportBox.origin.y,exportBox.size.width,exportBox.size.height);
+    assert(fabs(liveBox.origin.x-previewBox.origin.x)<=2.5 && fabs(liveBox.origin.y-previewBox.origin.y)<=2.5);
+    assert(fabs(previewBox.origin.x-pinBox.origin.x)<=1.5 && fabs(previewBox.origin.y-pinBox.origin.y)<=1.5);
+    assert(fabs(previewBox.size.width-pinBox.size.width)<=2.0 && fabs(previewBox.size.height-pinBox.size.height)<=2.0);
+    assert(fabs(previewBox.origin.x-scaledPinBox.origin.x)<=2.5 && fabs(previewBox.origin.y-scaledPinBox.origin.y)<=2.5);
+    assert(fabs(previewBox.origin.x-exportBox.origin.x)<=1.5 && fabs(previewBox.origin.y-exportBox.origin.y)<=1.5);
+    assert(fabs(previewBox.size.width-exportBox.size.width)<=2.0 && fabs(previewBox.size.height-exportBox.size.height)<=2.0);
+    [owner stop];
+}
+
+static void checkIncludeBotExclusion(NSString *output) {
+    NSScreen *screen=NSScreen.mainScreen;
+    NSRect visible=screen.visibleFrame;
+    NSRect petRect=NSMakeRect(floor(NSMidX(visible)-90),floor(NSMidY(visible)-60),180,120);
+    NSPanel *petPanel=[[NSPanel alloc] initWithContentRect:petRect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    petPanel.level=NSStatusWindowLevel;petPanel.hidesOnDeactivate=NO;petPanel.collectionBehavior=captureBehavior();
+    petPanel.opaque=YES;petPanel.backgroundColor=[NSColor colorWithSRGBRed:1 green:0 blue:1 alpha:1];
+    petPanel.contentView.wantsLayer=YES;petPanel.contentView.layer.backgroundColor=[NSColor colorWithSRGBRed:1 green:0 blue:1 alpha:1].CGColor;
+    [petPanel orderFrontRegardless];[petPanel display];
+    NSPanel *promptPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(petRect.origin.x+200,petRect.origin.y,100,80) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    promptPanel.level=NSStatusWindowLevel;promptPanel.hidesOnDeactivate=NO;promptPanel.collectionBehavior=captureBehavior();
+    promptPanel.opaque=YES;promptPanel.backgroundColor=[NSColor colorWithSRGBRed:0 green:1 blue:1 alpha:1];
+    promptPanel.contentView.wantsLayer=YES;promptPanel.contentView.layer.backgroundColor=[NSColor colorWithSRGBRed:0 green:1 blue:1 alpha:1].CGColor;
+    [promptPanel orderFrontRegardless];[promptPanel display];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+
+    BotCapture *capture=[BotCapture new];
+    capture.excludedWindows=@[petPanel];
+    capture.excludedWindowProvider=^NSArray<NSWindow *> *{ return @[promptPanel]; };
+    assert(!capture.includeBot);
+    NSSet<NSNumber *> *excludedOff=[capture excludedWindowNumbers];
+    assert([excludedOff containsObject:@(petPanel.windowNumber)] && [excludedOff containsObject:@(promptPanel.windowNumber)]);
+    capture.includeBot=YES;
+    assert([capture excludedWindowNumbers].count==0);
+    capture.includeBot=NO;
+
+    if(@available(macOS 14.0,*)) {
+        if(!CGPreflightScreenCaptureAccess()) {
+            puts("LIVE INCLUDE-BOT SCREENSHOTS SKIPPED: Screen Recording permission not granted in this session");
+        } else {
+        CGDirectDisplayID displayID=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+        NSRect screenFrame=screen.frame;
+        __block SCShareableContent *shareContent=nil;
+        __block NSError *shareError=nil;
+        __block BOOL done=NO;
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content,NSError *error){
+            shareContent=content;shareError=error;done=YES;
+        }];
+        NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+        while(!done && deadline.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        SCDisplay *display=nil;
+        for(SCDisplay *d in shareContent.displays)if(d.displayID==displayID){display=d;break;}
+        if(!shareError && display) {
+            NSInteger (^captureMagentaCount)(BOOL,NSString *) = ^NSInteger(BOOL includeBot, NSString *suffix) {
+                capture.includeBot=includeBot;
+                NSSet<NSNumber *> *excluded=[capture excludedWindowNumbers];
+                NSMutableArray *exclude=[NSMutableArray new];
+                for(SCWindow *w in shareContent.windows)if([excluded containsObject:@(w.windowID)])[exclude addObject:w];
+                SCContentFilter *filter=[[SCContentFilter alloc] initWithDisplay:display excludingWindows:exclude];
+                SCStreamConfiguration *config=[SCStreamConfiguration new];
+                config.width=MAX(1,llround(screenFrame.size.width));config.height=MAX(1,llround(screenFrame.size.height));config.showsCursor=NO;
+                __block CGImageRef grabbed=NULL;
+                __block BOOL shotDone=NO;
+                [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef img,NSError *err){
+                    if(img)grabbed=CGImageRetain(img);
+                    shotDone=YES;
+                }];
+                NSDate *shotDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+                while(!shotDone && shotDeadline.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+                if(!grabbed)return -1;
+                NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithCGImage:grabbed];
+                CGImageRelease(grabbed);
+                NSInteger rx=MAX(0,(NSInteger)llround((petRect.origin.x-screenFrame.origin.x)*rep.pixelsWide/screenFrame.size.width));
+                NSInteger ry=MAX(0,(NSInteger)llround((NSMaxY(screenFrame)-NSMaxY(petRect))*rep.pixelsHigh/screenFrame.size.height));
+                NSInteger rw=MIN(rep.pixelsWide-rx,(NSInteger)llround(petRect.size.width*rep.pixelsWide/screenFrame.size.width));
+                NSInteger rh=MIN(rep.pixelsHigh-ry,(NSInteger)llround(petRect.size.height*rep.pixelsHigh/screenFrame.size.height));
+                if(output.length) {
+                    NSRect clip=NSInsetRect(NSUnionRect(petRect,promptPanel.frame),-24,-24);
+                    NSInteger cx=MAX(0,(NSInteger)llround((clip.origin.x-screenFrame.origin.x)*rep.pixelsWide/screenFrame.size.width));
+                    NSInteger cy=MAX(0,(NSInteger)llround((NSMaxY(screenFrame)-NSMaxY(clip))*rep.pixelsHigh/screenFrame.size.height));
+                    NSInteger cw=MIN(rep.pixelsWide-cx,(NSInteger)llround(clip.size.width*rep.pixelsWide/screenFrame.size.width));
+                    NSInteger ch=MIN(rep.pixelsHigh-cy,(NSInteger)llround(clip.size.height*rep.pixelsHigh/screenFrame.size.height));
+                    CGImageRef sub=CGImageCreateWithImageInRect(rep.CGImage,CGRectMake(cx,cy,cw,ch));
+                    if(sub) {
+                        NSBitmapImageRep *cropRep=[[NSBitmapImageRep alloc] initWithCGImage:sub];
+                        CGImageRelease(sub);
+                        [[cropRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:suffix] atomically:YES];
+                    }
+                }
+                NSInteger magenta=0;
+                for(NSInteger y=ry;y<ry+rh;y+=2)for(NSInteger x=rx;x<rx+rw;x+=2) {
+                    NSColor *c=[[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+                    if(c && c.redComponent>0.75 && c.blueComponent>0.75 && (c.redComponent-c.greenComponent)>0.45)magenta++;
+                }
+                return magenta;
+            };
+            NSInteger offMagenta=captureMagentaCount(NO,@".include-bot-off.png");
+            NSInteger onMagenta=captureMagentaCount(YES,@".include-bot-on.png");
+            printf("LIVE INCLUDE-BOT SCREENSHOTS: offMagenta=%ld onMagenta=%ld\n",(long)offMagenta,(long)onMagenta);
+            assert(offMagenta==0 && onMagenta>500);
+        } else {
+            printf("LIVE INCLUDE-BOT SCREENSHOTS SKIPPED: ScreenCaptureKit unavailable (%s)\n",shareError.localizedDescription.UTF8String?:"no display");
+        }
+        }
+    }
+    [capture stop];
+    [petPanel close];[promptPanel close];
+}
+
 int main(int argc,char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -186,9 +426,12 @@ int main(int argc,char **argv) {
         [owner ask:owner.canvas];assert(deliveries==0);
         [owner setAvailability:@{@"state":@"supported"}];assert(owner.canvas.askButton.enabled);
         if(live){[NSApp run];return 0;}
+        NSString *outputPath=argc>1?[NSString stringWithUTF8String:argv[1]]:nil;
         checkToolbarPosition(owner.canvas);
-        checkToolbarAppearance(owner.canvas,argc>1?[NSString stringWithUTF8String:argv[1]]:nil);
+        checkToolbarAppearance(owner.canvas,outputPath);
         checkInteraction(root);
+        checkTextPositionAlignment(outputPath);
+        checkIncludeBotExclusion(outputPath);
         checkConsentAtUse();
         [owner.overlay makeKeyAndOrderFront:nil];
         [owner.canvas displayIfNeeded];

@@ -9,7 +9,10 @@
 @property(nonatomic,copy) NSString *root;
 @property(nonatomic,copy) NSDictionary *language;
 @property(nonatomic,copy) NSArray<NSWindow *> *excludedWindows;
+@property(nonatomic,copy) NSArray<NSWindow *> *(^excludedWindowProvider)(void);
 @property(nonatomic) BOOL enabled;
+@property(nonatomic) BOOL includeBot;
+- (NSSet<NSNumber *> *)excludedWindowNumbers;
 - (void)capture;
 - (void)paste;
 - (void)togglePins;

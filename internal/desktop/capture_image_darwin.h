@@ -1,5 +1,13 @@
 #import <Cocoa/Cocoa.h>
 
+extern const CGFloat kBotCaptureTextPadX;
+extern const CGFloat kBotCaptureTextPadY;
+extern const CGFloat kBotCaptureTextCornerRadius;
+extern const CGFloat kBotCaptureTextMinWidth;
+
+NSFont *botCaptureTextFont(CGFloat strokeWidth);
+NSRect botCaptureTextBoxRect(NSString *text, NSPoint origin, CGFloat strokeWidth, CGFloat maxWidth);
+
 @interface BotCaptureDocument : NSObject
 @property NSImage *image;
 @property NSSize canvasSize;
@@ -7,6 +15,7 @@
 @property NSRect selection;
 @property NSMutableArray<NSDictionary *> *marks;
 @property NSMutableArray<NSDictionary *> *redoMarks;
+@property NSInteger hiddenMarkIndex;
 @property NSArray<NSValue *> *windows;
 @property NSString *applicationName;
 @property NSString *windowTitle;
@@ -15,8 +24,14 @@
 @property NSString *note;
 @property NSString *identifier;
 @property NSString *outcome;
+@property(readonly) BOOL canUndo;
+@property(readonly) BOOL canRedo;
 - (instancetype)init;
 - (void)addMark:(NSDictionary *)mark;
+- (void)replaceMarkAtIndex:(NSUInteger)index withMark:(NSDictionary *)mark;
+- (void)removeMarkAtIndex:(NSUInteger)index;
+- (void)clearMarks;
+- (NSInteger)hitTestTextMarkAtPoint:(NSPoint)point;
 - (void)undo;
 - (void)redo;
 - (void)drawMarks;

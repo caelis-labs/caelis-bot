@@ -74,13 +74,15 @@ func (s *Service) configureCapture(root string) error {
 }
 
 type CapturePreferences struct {
-	Enabled bool   `json:"enabled"`
-	Notice  string `json:"notice"`
+	Enabled    bool   `json:"enabled"`
+	IncludeBot bool   `json:"includeBot"`
+	Notice     string `json:"notice"`
 }
 type captureImageDriver interface {
 	copyCaptureImage([]byte) bool
 }
 type captureEnabledDriver interface{ captureEnabled(bool) }
+type captureIncludeBotDriver interface{ captureIncludeBot(bool) }
 
 func (s *Service) CapturePreferences() CapturePreferences {
 	s.mu.Lock()
@@ -144,6 +146,26 @@ func (s *Service) SetCaptureEnabled(enabled bool) (CapturePreferences, error) {
 	}
 	if enabled {
 		d.restoreCaptures(screeninput.Pending(s.capture.root))
+	}
+	return next, nil
+}
+
+func (s *Service) SetCaptureIncludeBot(include bool) (CapturePreferences, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.capture.preferences
+	if s.stopped {
+		return old, errors.New(s.text("native.shortcutUnavailable", nil))
+	}
+	next := old
+	next.IncludeBot = include
+	next.Notice = ""
+	if err := localstate.Write(s.capture.preferenceFile, next); err != nil {
+		return old, err
+	}
+	s.capture.preferences = next
+	if gate, ok := s.native.(captureIncludeBotDriver); ok {
+		gate.captureIncludeBot(include)
 	}
 	return next, nil
 }

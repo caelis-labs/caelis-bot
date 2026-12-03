@@ -125,7 +125,9 @@ func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Serv
 		C.bot_bind_capture(d.pointer, d.capture)
 	})
 	d.language(s.LanguagePreferences().Locale)
-	d.captureEnabled(s.CapturePreferences().Enabled)
+	prefs := s.CapturePreferences()
+	d.captureEnabled(prefs.Enabled)
+	d.captureIncludeBot(prefs.IncludeBot)
 	return d
 }
 
@@ -135,6 +137,13 @@ func (d *macDriver) captureEnabled(enabled bool) {
 		value = 1
 	}
 	application.InvokeSync(func() { C.bot_capture_enabled(d.pointer, value) })
+}
+func (d *macDriver) captureIncludeBot(include bool) {
+	value := C.int(0)
+	if include {
+		value = 1
+	}
+	application.InvokeSync(func() { C.bot_capture_include_bot(d.pointer, value) })
 }
 func (d *macDriver) copyCaptureImage(data []byte) bool {
 	if len(data) == 0 || len(data) > 8<<20 {

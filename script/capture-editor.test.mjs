@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {captureCommandKey,captureDragRect,captureKeyAction,captureToolbarPosition,emptyHistory,addCaptureMark,undoCaptureMark,redoCaptureMark,moveCaptureSelection} from '../frontend/src/capture-editor.ts';
+import {
+ canRedoCapture,canUndoCapture,captureCommandKey,captureDragRect,captureKeyAction,captureTextBox,
+ captureToolbarPosition,emptyHistory,addCaptureMark,hitTestCaptureTextMark,moveCaptureSelection,
+ redoCaptureMark,removeCaptureMark,replaceCaptureMark,undoCaptureMark,wrapCaptureText,
+} from '../frontend/src/capture-editor.ts';
 
 test('clicks retain the default or current selection; drags use CSS-pixel thresholds at every DPI',()=>{
  assert.equal(captureDragRect({x:0,y:0},{x:2,y:1}),null);
@@ -68,3 +72,28 @@ test('capture toolbar stays reachable on small viewports and negative coordinate
    assert.deepEqual(captureToolbarPosition(selection,{width:1280,height:800},{width:520,height:96}),{x:480,y:410});
   }
  });
+
+test('multiline text marks wrap, hit-test, re-edit, delete, and undo/redo cleanly',()=>{
+ const measure=(s)=>Array.from(s).length*10;
+ assert.deepEqual(wrapCaptureText('第一行\n第二行测试内容',50,measure),['第一行','第二行测试','内容']);
+ const mark={kind:'text',start:{x:100,y:120},end:{x:100,y:120},text:'中文标注\n第二行',ink:'#e63854',width:3,maxWidth:240};
+ const box=captureTextBox(mark,measure,1280);
+ assert.equal(box.x,100);assert.equal(box.y,120);
+ assert.ok(box.height>36);
+ let h=addCaptureMark(emptyHistory(),mark);
+ assert.equal(hitTestCaptureTextMark(h.marks,{x:110,y:135},-1,measure,1280),0);
+ assert.equal(hitTestCaptureTextMark(h.marks,{x:110,y:135},0,measure,1280),-1);
+ assert.equal(hitTestCaptureTextMark(h.marks,{x:10,y:10},-1,measure,1280),-1);
+ const edited={...mark,text:'已修改\n第二行'};
+ h=replaceCaptureMark(h,0,edited);
+ assert.equal(h.marks[0].text,'已修改\n第二行');
+ assert.equal(canUndoCapture(h),true);assert.equal(canRedoCapture(h),false);
+ const undoneEdit=undoCaptureMark(h);
+ assert.equal(undoneEdit.marks[0].text,'中文标注\n第二行');
+ assert.equal(canRedoCapture(undoneEdit),true);
+ const redoneEdit=redoCaptureMark(undoneEdit);
+ assert.equal(redoneEdit.marks[0].text,'已修改\n第二行');
+ const deleted=removeCaptureMark(redoneEdit,0);
+ assert.equal(deleted.marks.length,0);
+ assert.equal(undoCaptureMark(deleted).marks[0].text,'已修改\n第二行');
+});
