@@ -391,21 +391,55 @@ if(previewParams.get('fixture')==='quote-worker'){
   const open=setInterval(()=>{const button=document.querySelector('.sent-quote');if(button){clearInterval(open);button.click();}},50);
  }
 }
+if(previewParams.get('fixture')==='interaction-drawer'){
+ const time=Date.now()*1000;
+ const task={id:'fixture-drawer-worker',title:'Neon 独立验收',status:'running'};
+ const item=(id,text,offset,extra={})=>({id,kind:'assistant',text,status:'completed',seenAt:time+offset,artifacts:[],...extra});
+ const history=Array.from({length:23},(_,i)=>item('fixture-drawer-message-'+i,i<21?'验收记录 '+(i+1)+'。环境、结果与原请求均来自隔离 fixture。':i===21?'我会核对原 Neon Worker 的接单回执。':'已确认原 Neon Worker 接单，独立验收正在进行。',i));
+ const commandLine='pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
+ const choices=[{id:'fixture-allow',label:'允许这一次',scope:'allow_once'},{id:'fixture-deny',label:'拒绝',scope:'reject_once'}];
+ const command={id:'fixture-drawer-command',owner:'task',taskTitle:task.title,action:'permission',title:commandLine,status:'pending',choices,questions:[],
+  command:{tool:'run_command',line:commandLine,bypassSandbox:true,directory:'/fixture/neon',waitMsBeforeAsync:10000},
+  sections:[{titleKey:'chat.approvalDetails',text:JSON.stringify({kind:'execute',name:'run_command',rawInput:{CommandLine:commandLine,BypassSandbox:true,WaitMsBeforeAsync:10000},toolCallId:'fixture-tool'},null,2)}]};
+ const form={id:'fixture-drawer-form',owner:'task',taskTitle:task.title,title:'填写测试服务凭据',status:'pending',questions:[{id:'fixture-password',title:'访问令牌',required:true,secret:true,type:'string',options:[]}],
+  choices:[{id:'accept',label:'提交',scope:'once'},{id:'cancel',label:'取消',scope:'deny'}]};
+ const url={id:'fixture-drawer-url',title:'连接测试服务',url:'https://fixture.invalid/authorize',status:'pending',choices:[{id:'accept',label:'授权完成',scope:'once'},{id:'cancel',label:'取消',scope:'deny'}],questions:[]};
+ const question=(id,title,options)=>({shortId:id,binding:'fixture-drawer-generation-'+id,answerScope:'preview',taskTitle:task.title,title,options,state:'',expiresAt:Math.floor(Date.now()/1000)+3600});
+ const rawQuestions=[question('Q1','验收记录用哪种格式？',['简洁摘要','完整记录']),question('Q2','需要补充哪一项验证？',[])];
+ window.fixtureInteractionStage=stage=>{
+  const cards=structuredClone(rawQuestions);
+  snapshot.connection=stage==='offline'?'disconnected':'ready';
+  if(stage==='expired')cards[0].expiresAt=Math.floor(Date.now()/1000)+1;
+  if(stage==='unknown')cards[0].state='unknown';
+  if(stage==='closed')cards.forEach(card=>card.state='expired');
+  const approvals=stage==='empty'||stage==='offline'?[]:stage==='all'?structuredClone([command,form,url]):stage==='closed'?[]:structuredClone([command,form,url]).map(a=>({...a,status:'resolved'}));
+  snapshot.approvals=approvals;
+  snapshot.items=stage==='empty'?history:[...history,item('fixture-command-notice','approval',30,{kind:'approvalNotice',status:approvals[0]?.status??'pending'}),
+   item('fixture-question-notice','[Q1] 原请求',31,{questionCards:cards}),item('fixture-later-message','继续核对另一项验收结果。',32)];
+  snapshot.interactionQuestions=stage==='empty'?[]:cards;
+  revision++;
+ };
+ window.fixtureWorkerDrawer={
+  selected:task.id,list:()=>[task,{id:'fixture-drawer-other',title:'其他任务',status:'running'}],
+  observation:id=>({task:window.fixtureWorkerDrawer.list().find(t=>id===t.id),revision:String(revision),items:history.slice(-2),canContinue:true,
+   approvals:id===task.id?snapshot.approvals.filter(a=>a.taskTitle===task.title):[],questions:id===task.id?snapshot.interactionQuestions:[]}),
+  conversation:()=>({status:'running',messages:[]}),
+ };
+ Object.assign(snapshot,{phase:'idle',canSend:true,canInterrupt:false,canSteer:false});
+ window.fixtureInteractionStage(previewParams.get('questionCase')||'all');
+}
 if(['control-ux','control-ux-question'].includes(previewParams.get('fixture'))){
  const now=Date.now()*1000;
  snapshot.items=[
   {id:'fixture-request',turnKey:'fixture',kind:'user',text:'请检查 Calculator，并问我选哪项。',status:'completed',artifacts:[],seenAt:now-180000000},
   {id:'fixture-explanation',turnKey:'fixture',kind:'assistant',text:'我会核对当前可用选项。',status:'completed',artifacts:[],seenAt:now-120000000},
-  {id:'fixture-question',turnKey:'fixture',kind:'assistant',text:'[Q5] 测试题：请选择一个字。',questionCards:[{shortId:'Q5',answerScope:'preview',title:'测试题：请选择一个字。',options:['甲','乙','丙'],state:''},{shortId:'Q6',answerScope:'preview',title:'测试题：输入一句简短说明。',options:[],state:''}],status:'completed',artifacts:[],seenAt:now-60000000}
+  {id:'fixture-question',turnKey:'fixture',kind:'assistant',text:'[Q5] 测试题：请选择一个字。',questionCards:[{shortId:'Q5',answerScope:'preview',binding:'preview-control-q5',title:'测试题：请选择一个字。',options:['甲','乙','丙'],state:''},{shortId:'Q6',answerScope:'preview',binding:'preview-control-q6',title:'测试题：输入一句简短说明。',options:[],state:''}],status:'completed',artifacts:[],seenAt:now-60000000}
  ];
  snapshot.approvals=[
   {id:'fixture-approval-one',turnKey:'fixture',title:'Allow Computer Use to use "Calculator"?',action:'cua_repl',taskTitle:'检查 Calculator',status:'pending',target:'Calculator',questions:[],choices:[{id:'allow-once',label:'允许这一次',scope:'once'},{id:'allow-session',label:'允许本次会话',scope:'session'},{id:'allow-always',label:'总是允许',scope:'always'},{id:'deny',label:'拒绝',scope:'deny'}]},
   {id:'fixture-approval-two',turnKey:'fixture',title:'另一个待处理请求',action:'read file',status:'pending',target:'notes.txt',questions:[],choices:[{id:'allow',label:'允许',scope:'once'},{id:'deny',label:'拒绝',scope:'deny'}]}
  ];
  Object.assign(snapshot,{phase:'waiting_approval',activity:{kind:'read',target:'Calculator'},canSend:false,canSteer:false,canInterrupt:true});
- if(previewParams.get('fixture')==='control-ux'){
-  const open=setInterval(()=>{const button=document.querySelector('.approval-dock-trigger');if(button){clearInterval(open);button.click();}},50);
- }
 }
 
 window.fixtureQuestionSetup=()=>{
@@ -433,26 +467,26 @@ if(previewParams.get('fixture')==='question-lifecycle'){
 }
 
 window.fixtureQuestionLayout=()=>{
- const card=document.querySelector('.question-prompt'),composer=document.querySelector('.compose-area');
+ const card=document.querySelector('.interaction-form:not([hidden]) .question-prompt'),composer=document.querySelector('.compose-area');
  const rect=e=>{const r=e?.getBoundingClientRect();return r?{x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom}:null;};
- return {viewport:{width:innerWidth,height:innerHeight},cards:Array.from(document.querySelectorAll('.question-prompt')).map(e=>({title:e.querySelector('h3')?.textContent,rect:rect(e),controls:Array.from(e.querySelectorAll('button,input')).map(rect)})),card:rect(card),composer:rect(composer),decisions:Array.from(card?.querySelectorAll('button,input')??[]).map(e=>({text:e.textContent||e.getAttribute('placeholder'),...rect(e)})),accordions:card?.querySelectorAll('details,summary').length??0,questionTray:!!document.querySelector('.question-dock-panel'),internalScroll:!!card&&[card,...card.querySelectorAll('*')].some(e=>/auto|scroll/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight+1)};
+ return {viewport:{width:innerWidth,height:innerHeight},cards:Array.from(document.querySelectorAll('.interaction-form:not([hidden]) .question-prompt')).map(e=>({title:e.querySelector('h3')?.textContent,rect:rect(e),controls:Array.from(e.querySelectorAll('button,input')).map(rect)})),card:rect(card),composer:rect(composer),decisions:Array.from(card?.querySelectorAll('button,input')??[]).map(e=>({text:e.textContent||e.getAttribute('placeholder'),...rect(e)})),accordions:card?.querySelectorAll('details,summary').length??0,questionTray:!!document.querySelector('[data-interaction-drawer]'),internalScroll:!!card&&[card,...card.querySelectorAll('*')].some(e=>/auto|scroll/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight+1)};
 };
 window.fixtureQuestionRegression=async()=>{
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),checks=[];
  const check=(name,ok)=>{checks.push({name,ok:!!ok});if(!ok)throw Error(name);};
  try{
   fixtureQuestionSetup();await wait(600);
-  const layout=fixtureQuestionLayout();check('no disclosure or question tray',layout.accordions===0&&!layout.questionTray&&!document.querySelector('.approval-dock-trigger'));
+  const layout=fixtureQuestionLayout();check('question opens in the composer drawer',layout.accordions===0&&layout.questionTray&&document.querySelector('.approval-dock-trigger')?.getAttribute('aria-expanded')==='true');
   check('all decisions visible above composer',layout.card.y>=0&&layout.card.bottom<layout.composer.y&&layout.decisions.every(d=>d.y>=0&&d.bottom<=layout.composer.y));
   check('no internal scrolling',!layout.internalScroll);
   const options=Array.from(document.querySelectorAll('.question-prompt-options button'));
   check('short complete object question',document.querySelector('.question-prompt-title').textContent==='演示视频使用哪个模型连接？');
   options[0].focus();options[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));check('arrow navigation',document.activeElement===options[1]);
   options[1].click();await wait(400);check('selected original index',window.fixtureQuestionResult?.[0]==='Q7'&&window.fixtureQuestionResult?.[2]==='2');
-  check('answered leaves no card, status or empty message row',!document.querySelector('.question-prompt,.question-result,[data-message-id="question-item"]'));
+  check('answered leaves a brief nonactionable row',!document.querySelector('.question-prompt,[data-message-id="question-item"] button')&&document.querySelector('[data-message-id="question-item"] .interaction-history'));
   check('answer state stays in authoritative snapshot',snapshot.items.find(i=>i.id==='question-item').questionCards[0].state==='answered');
   window.dispatchEvent(new Event('history-close'));window.dispatchEvent(new Event('history-open'));await wait(400);
-  check('reopen does not restore answered card',!document.querySelector('[data-message-id="question-item"]'));
+  check('reopen does not restore answered controls',!document.querySelector('.question-prompt,[data-message-id="question-item"] button'));
   fixtureReviewMulti();await wait(600);document.querySelector('.question-prompt-options button').click();await wait(400);
   check('answering Q1 keeps Q2 only',document.querySelectorAll('.question-prompt').length===1&&document.querySelector('.question-prompt-title')?.textContent==='演示视频发布到哪里？'&&!document.querySelector('.question-result'));
   check('ordinary messages stay once each',document.querySelectorAll('[data-message-id="question-request"]').length===1&&document.querySelectorAll('[data-message-id="question-explanation"]').length===1);
@@ -590,7 +624,13 @@ export const Call={ByName:async(name,...args)=>{
  if(window.fixtureBubbleCalls&&['OpenHistory','OpenMessageLink','DismissPreview','Interrupt'].includes(method))window.fixtureBubbleCalls.push(method);
  if(method==='Interrupt')window.fixtureSet('stop');
  if(method==='DismissPreview')snapshot.previewDismissed=true;
- if(method==='Decide'){const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
+ if(window.fixtureWorkerDrawer){
+  if(method==='WorkerTaskSelection')return window.fixtureWorkerDrawer.selected;
+  if(method==='WorkerTasks')return window.fixtureWorkerDrawer.list();
+  if(method==='WorkerTaskObservation')return structuredClone(window.fixtureWorkerDrawer.observation(args[0]));
+  if(method==='WorkerTaskConversation')return window.fixtureWorkerDrawer.conversation();
+ }
+ if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
  if(method==='AnswerQuestion'||method==='DismissQuestion'){
   const card=snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1]);
   if(!card)return '这条问题卡片已失效，请使用最新卡片。';

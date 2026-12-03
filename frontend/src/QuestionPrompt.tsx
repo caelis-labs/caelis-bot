@@ -5,9 +5,10 @@ import {backend} from './desktop';
 import {isWebSurface} from './transport';
 import {useI18n} from './i18n';
 import {webOperationNotSent,type WebAnswerReceipt} from './web-operations';
+import {pendingQuestionExpired} from './interaction-queue';
 import {questionAnswered,questionStatusKey,questionCopy,optionWords,displayUnits} from './question-presentation';
 
-export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refresh:()=>void;onAnswered:(card:QuestionCard)=>void}) {
+export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{card:QuestionCard;refresh:()=>void;onSettled:()=>void;disabledByOwner?:boolean}) {
  const {t,locale}=useI18n();
  const id=useId();
  const [value,setValue]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -15,7 +16,7 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
  const web=isWebSurface();
  const [checking,setChecking]=useState(web&&!!card.answerScope),[receiptCheck,setReceiptCheck]=useState(0);
  const inFlight=useRef(false);
- const scope=card.answerScope,disabled=busy||checking;
+ const scope=card.answerScope,disabled=busy||checking||disabledByOwner;
  const settledHere=settled&&settled.scope===scope&&card.rejectedReplyId!==settled.requestID;
  const state=card.state||(settledHere?settled.state:''),done=!!state;
  const unresolvedID=settledHere&&settled.state==='unknown'&&settled.requestID.startsWith(scope+'.')?settled.requestID:undefined;
@@ -37,7 +38,7 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
  },[web,scope,busy,card,unresolvedID,receiptCheck,t]);
  const copy=questionCopy(card.title,card.context);
  const act=async(kind:'answer'|'dismiss',answer='')=>{
-  if(inFlight.current||disabled||done||(kind==='answer'&&(!scope||!answer.trim())))return;
+  if(inFlight.current||disabled||done||pendingQuestionExpired(card)||(kind==='answer'&&(!scope||!answer.trim())))return;
   inFlight.current=true;setBusy(true);setError('');setSettled(undefined);
   const nonce=crypto.randomUUID();
   let requestID=kind==='answer'?`${scope}.${nonce}`:nonce;
@@ -47,8 +48,8 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
    const feedback=kind==='answer'
     ?await backend<string>('AnswerQuestion',...answerArgs)
     :await backend<string>('DismissQuestion',card.shortId,card.binding,requestID);
-   if(kind==='answer'&&(feedback==='回答已提交，等待后续回复。'||feedback==='回答已提交，不会重复发送。')){setSettled({requestID,scope,state:'answered'});onAnswered(card);}
-   else if(kind==='dismiss'&&feedback==='问题已关闭，未提供答案。')setSettled({requestID,scope,state:'dismissed'});
+   if(kind==='answer'&&(feedback==='回答已提交，等待后续回复。'||feedback==='回答已提交，不会重复发送。')){setSettled({requestID,scope,state:'answered'});onSettled();}
+   else if(kind==='dismiss'&&feedback==='问题已关闭，未提供答案。'){setSettled({requestID,scope,state:'dismissed'});onSettled();}
    // A different answer is fenced by the ledger. Refresh its card without
    // storing this click as the owner of the unknown answer.
    else if(kind==='answer'&&feedback==='回答投递结果待核对，不会重复发送。')setError(t('chat.replyRejected'));
@@ -60,8 +61,9 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
   }
   finally {inFlight.current=false;setBusy(false);refresh();}
  };
+ useEffect(()=>{if(!card.state&&questionAnswered(state))onSettled();},[card.state,state,onSettled]);
  if(questionAnswered(state))return null;
- if(done)return <p className="question-result" role="status"><span>{card.title}</span><small>{t(questionStatusKey(state))}</small>{web&&state==='unknown'&&unresolvedID&&<button type="button" className="worker-receipt-check" disabled={checking} onClick={()=>{setChecking(true);setReceiptCheck(n=>n+1);refresh();}}>{t('chat.workbenchCheckReceipt')}</button>}</p>;
+ if(done)return <p className="question-result" role="status"><span>{card.title||t('chat.questionHistory')}</span><small>{t(questionStatusKey(state))}</small>{state==='unknown'&&<button type="button" className="worker-receipt-check" disabled={checking} onClick={()=>{if(web){setChecking(true);setReceiptCheck(n=>n+1);}refresh();}}>{t('chat.workbenchCheckReceipt')}</button>}</p>;
  return <section data-question-pending className="question-prompt" aria-labelledby={id+'-title'} aria-busy={disabled} onKeyDown={event=>{
   // macOS WebKit may skip buttons in native Tab navigation. Keep the card's
   // visible controls in order, without trapping focus at either boundary.
@@ -81,7 +83,7 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
   }}>{card.options.map((option,index)=><button type="button" key={index} aria-label={option} disabled={disabled||!scope} className={displayUnits(option)>28?"question-long-option":undefined} onClick={()=>void act('answer',String(index+1))}>{optionWords(option,locale).map((word,n)=><span key={n}>{word}</span>)}</button>)}</div>}
   <form className="question-prompt-entry" onSubmit={e=>{e.preventDefault();void act('answer',value);}}>
    <input id={id+'-answer'} value={value} disabled={disabled||!scope} aria-label={t('chat.questionYourAnswer')} placeholder={t('chat.questionPlaceholder')} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.nativeEvent.keyCode===229))e.preventDefault();}}/>
-   <SetupButton type="submit" busy={busy} disabled={checking||!scope||!value.trim()}>{t('chat.questionSend')}</SetupButton>
+   <SetupButton type="submit" busy={busy} disabled={disabled||!scope||!value.trim()}>{t('chat.questionSend')}</SetupButton>
   </form>
   {busy&&<p className="question-feedback" role="status">{t('chat.decisionSubmitting')}</p>}
   {error&&<p className="question-feedback error" role="alert">{error}</p>}

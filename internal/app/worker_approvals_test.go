@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -293,4 +295,71 @@ func startNoticeResident(t *testing.T, a *Application) {
 	}
 	a.companion.ConfigureInitialization(nil)
 	a.companion.Start(a.currentEngine())
+}
+
+func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
+	wait := int64(10000)
+	original := api.Approval{
+		ID: "original-command", TaskID: "owned-task", Owner: "task", Status: "pending",
+		Action: "permission", Title: "Synthetic command",
+		Command: &api.ApprovalCommand{Tool: "run_command", Line: "printf fixture", Directory: "/fixture/worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
+		Choices: []api.Choice{{ID: "native-allow", Scope: "allow_once"}, {ID: "native-reject", Scope: "reject_once"}},
+	}
+	opaque := api.Approval{ID: "opaque-command", Owner: "task", Status: "pending", Details: "fixture-only-private-input", Choices: original.Choices}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{
+		CanSend: true, Approvals: []api.Approval{original, opaque},
+	}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	if len(e.reports) != 1 || e.reports[0].ID != api.WorkerInteractionMessageID("approval", original.ID) ||
+		!a.workerInteractionNoticeAccepted("approval", original.ID) {
+		t.Fatalf("the original notice was not accepted exactly once: %+v", e.reports)
+	}
+	if cards := a.Backend.Snapshot().Approvals; len(cards) != 2 || cards[0].ID != original.ID || cards[1].ID != opaque.ID {
+		t.Fatalf("direct cards missing: %+v", cards)
+	}
+	call := func(request string) api.ToolResult {
+		return a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":`+request+`}`))
+	}
+	result := call(`{"type":"list"}`)
+	entries := result.StructuredContent["data"].(map[string]any)["approvals"].([]api.Approval)
+	if result.IsError || len(entries) != 1 || entries[0].ID != original.ID {
+		t.Fatalf("unexpected listing: %+v", result.StructuredContent)
+	}
+	result = call(`{"type":"read","kind":"approval","id":"original-command"}`)
+	read, ok := result.StructuredContent["data"].(api.Approval)
+	if !ok || read.ID != original.ID || read.Action != "execute" || read.Command == nil ||
+		!read.Command.BypassSandbox || read.Command.Line != original.Command.Line || read.Command.Directory != original.Command.Directory ||
+		read.Command.WaitMsBeforeAsync == nil || *read.Command.WaitMsBeforeAsync != wait ||
+		len(read.Choices) != 2 || read.Choices[1].ID != original.Choices[1].ID {
+		t.Fatalf("read lost native operation or scope: %+v", result.StructuredContent)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil || !strings.Contains(string(raw), `"bypassSandbox":true`) {
+		t.Fatalf("scope missing from wire payload: %s, %v", raw, err)
+	}
+	*read.Command.WaitMsBeforeAsync = 0
+	if wait != 10000 {
+		t.Fatal("resident read mutated native command")
+	}
+	for _, query := range []string{
+		`{"type":"read","kind":"approval","id":"opaque-command"}`,
+		`{"type":"decide","approval":"opaque-command","choice":"native-allow"}`,
+		`{"type":"decide","approval":"original-command","choice":"guessed-option"}`,
+	} {
+		if result := call(query); !result.IsError {
+			t.Fatalf("unexpectedly accepted fixture request %s", query)
+		}
+	}
+	query := `{"type":"decide","approval":"original-command","choice":"native-reject"}`
+	if result := call(query); result.IsError {
+		t.Fatalf("original decision failed: %+v", result.StructuredContent)
+	}
+	call(query)
+	if len(e.decisions) != 1 || e.decisions[0].ID != original.ID || e.decisions[0].Choice != "native-reject" {
+		t.Fatalf("wrong or repeated native decision: %+v", e.decisions)
+	}
 }

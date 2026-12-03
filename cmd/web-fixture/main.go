@@ -10,9 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/desktop"
-	"github.com/caelis-labs/caelis-bot/internal/websurface"
 	"log"
 	"net/http"
 	"os"
@@ -20,12 +17,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/desktop"
+	"github.com/caelis-labs/caelis-bot/internal/websurface"
 )
 
 type engine struct {
-	mu    sync.Mutex
-	state api.Snapshot
-	root  string
+	mu     sync.Mutex
+	state  api.Snapshot
+	root   string
+	drawer bool
 }
 
 func (e *engine) Snapshot() api.Snapshot {
@@ -166,15 +168,47 @@ func (e *engine) ReadTaskConversation(ctx context.Context, id string) (api.TaskC
 func (e *engine) ObserveTask(_ context.Context, id string) (api.WorkObservation, error) {
 	for _, task := range e.ListTasks() {
 		if task.ID == id {
-			return api.WorkObservation{State: api.WorkState{Task: task}}, nil
+			out := api.WorkObservation{State: api.WorkState{Task: task}}
+			if e.drawer && task.ID == "fixture-running" {
+				v := e.Snapshot()
+				for _, approval := range v.Approvals {
+					if approval.Owner == "task" && approval.TaskID == task.ID {
+						out.Approvals = append(out.Approvals, approval)
+					}
+				}
+				out.State.Activity, out.Owner.Observe = "idle", true
+				out.Items = []api.Item{{ID: "fixture-worker-intro", Kind: "assistant", Text: "正在核对审批范围。", Status: "completed"}}
+			}
+			return out, nil
 		}
 	}
 	return api.WorkObservation{}, errors.New("task not owned")
 }
 
+// The approval's only possible effect is a state update in this temporary fixture.
+func seedDrawerFixture(e *engine) {
+	const command = `pnpx modern-web-guidance@latest search "toolbar button icons accessibility"`
+	now := time.Now()
+	stamp := now.UnixMicro()
+	e.state.Items = []api.Item{
+		{ID: "drawer-intro", Kind: "assistant", Status: "completed", SeenAt: stamp - 3, Text: "我会核对原 Worker 的接单回执。"},
+		{ID: "drawer-question", Kind: "assistant", Status: "completed", SeenAt: stamp - 2, Text: "验收记录用哪种格式？",
+			QuestionCards: []api.QuestionCard{{ShortID: "Q1", Binding: "fixture-expired-generation", Title: "验收记录用哪种格式？", State: "expired", ExpiresAt: now.Unix() - 1}}},
+		{ID: "drawer-later", Kind: "assistant", Status: "completed", SeenAt: stamp, Text: "继续核对后续验收。"},
+	}
+	wait := int64(10000)
+	e.state.Approvals = []api.Approval{{
+		ID: "fixture-web-acp-command", TurnKey: "worker-turn", SeenAt: stamp - 1, Owner: "task", TaskID: "fixture-running",
+		TaskTitle: "等待测试确认", Title: command, Action: "permission", Status: "pending",
+		Command: &api.ApprovalCommand{Tool: "run_command", Line: command, Directory: "/fixture/web-worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
+		Choices: []api.Choice{{ID: "allow", Label: "允许这一次", Scope: "allow_once"}, {ID: "deny", Label: "拒绝", Scope: "reject_once"}},
+	}}
+}
+
 func main() {
 	chatFusion := flag.Bool("chat-fusion", false, "ordered multi-session chat acceptance")
 	interactions := flag.Bool("interactions", false, "controlled Runtime receipt acceptance")
+	drawer := flag.Bool("drawer", false, "share seeded task approvals with the Worker pane")
 	root := flag.String("data-dir", "", "dedicated fixture profile")
 	assets := flag.String("assets", "frontend/dist", "compiled shared assets")
 	listen := flag.String("listen", "127.0.0.1:9318", "listener")
@@ -192,11 +226,13 @@ func main() {
 		}
 		return
 	}
-	e := &engine{root: *root, state: api.Snapshot{Revision: 1, Connection: "ready", CanSend: true, Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}}
+	e := &engine{root: *root, drawer: *drawer, state: api.Snapshot{Revision: 1, Connection: "ready", CanSend: true, Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}}
 	if b, err := os.ReadFile(filepath.Join(*root, "fixture-state.json")); err == nil {
 		if json.Unmarshal(b, &e.state) != nil {
 			log.Fatal("invalid fixture state")
 		}
+	} else if *drawer && errors.Is(err, os.ErrNotExist) {
+		seedDrawerFixture(e)
 	}
 	_ = os.WriteFile(filepath.Join(*root, "result.txt"), []byte("CaelisBot Linux Web fixture result\n"), 0600)
 	var runtime api.Engine = e

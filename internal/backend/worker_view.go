@@ -62,6 +62,7 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	// Remote approval IDs have already been scoped by the machine route.
 	out.Approvals = v.Approvals
+	out.Items = s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions)
 	if v.State.Activity == "active" {
 		out.ActiveTurnKey = v.State.TurnKey
 	}

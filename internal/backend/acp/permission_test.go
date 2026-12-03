@@ -1,0 +1,112 @@
+package acp
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+// The agent fixture exchanges options only. It never executes the command.
+const fixtureApprovalCommand = `pnpx modern-web-guidance@latest search "toolbar button icons accessibility"`
+const fixtureCommandTool = `{"kind":"execute","name":"run_command","rawInput":{"BypassSandbox":true,"CommandLine":"pnpx modern-web-guidance@latest search \"toolbar button icons accessibility\"","WaitMsBeforeAsync":10000,"toolSummary":"Search modern web guidance for toolbar buttons"},"status":"pending","toolCallId":"fixture-tool"}`
+const fixtureCommandPermission = `{"sessionId":"fixture-session","toolCall":` + fixtureCommandTool +
+	`,"options":[{"optionId":"fixture-allow","name":"Allow once","kind":"allow_once"},{"optionId":"fixture-reject","name":"Reject","kind":"reject_once"}]}`
+
+func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
+	opts := fixtureOptions(t, "")
+	e := fixtureEngine(t, opts, true)
+	work := api.WorkStart{ID: "worker", Workspace: filepath.Join(opts.Directory, "workspace"),
+		TaskStart: api.TaskStart{RequestID: "start", Prompt: "fixture-command-permission", Title: "Synthetic Worker"}}
+	if _, err := e.StartWork(t.Context(), work); err != nil {
+		t.Fatal(err)
+	}
+	card := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
+	if !card.GuardianEligible() || card.GuardianCanHideCard() || card.ID == "" || card.TaskID != work.ID || card.Command == nil {
+		t.Fatalf("invalid Worker command projection: %+v", card)
+	}
+	directory, err := filepath.EvalSymlinks(work.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := card.Command
+	if command.Tool != "run_command" || command.Line != fixtureApprovalCommand || command.Directory != directory ||
+		!command.BypassSandbox || command.WaitMsBeforeAsync == nil || *command.WaitMsBeforeAsync != 10000 || command.Summary == "" {
+		t.Fatalf("lost original execution fields: %+v", command)
+	}
+	if len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[0].Label != "Allow once" ||
+		card.Choices[0].Scope != "allow_once" || card.Choices[1].ID != "fixture-reject" || card.Choices[1].Scope != "reject_once" {
+		t.Fatalf("changed native choices: %+v", card.Choices)
+	}
+	if len(card.Sections) != 1 || !strings.Contains(card.Sections[0].Text, `"BypassSandbox": true`) {
+		t.Fatalf("direct card lost the operation: %+v", card)
+	}
+	bad := api.Decision{ID: card.ID, Choice: "not-offered"}
+	if err := e.DecideWork(t.Context(), api.WorkDecision{TaskID: work.ID, RequestID: "invalid", Decision: bad}); err == nil {
+		t.Fatal("unoffered choice accepted")
+	}
+	d := api.Decision{ID: card.ID, Choice: "fixture-reject"}
+	decision := api.WorkDecision{TaskID: work.ID, RequestID: api.WorkDecisionRequestID(work.ID, d), Decision: d}
+	if err := e.DecideWork(t.Context(), decision); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		resolved, _ := e.ReadWork(t.Context(), work.ID)
+		return resolved.Status == "completed" && strings.HasPrefix(resolved.Result, "done ")
+	})
+	op, err := e.ReadWorkOperation(t.Context(), api.WorkOperationQuery{TaskID: work.ID, RequestID: decision.RequestID, Kind: "decision", Fingerprint: api.WorkFingerprint(decision)})
+	result := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 && v.Approvals[0].Status == "resolved" }).Approvals[0]
+	if result.ID != card.ID || result.SeenAt != card.SeenAt || result.Resolution == nil || result.Resolution.ChoiceID != d.Choice {
+		t.Fatalf("original card lost terminal confirmation: %+v", result)
+	}
+	if err != nil || op.Outcome != "accepted" {
+		t.Fatalf("original ACP response receipt: %+v %v", op, err)
+	}
+}
+
+func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"unrecognized-input", `"BypassSandbox":true`, `"BypassSandbox":true,"Environment":{"TOKEN":"fixture-only"}`},
+		{"sensitive-tool-metadata", `"kind":"execute"`, `"kind":"execute","_meta":{"sensitive":true}`},
+		{"unknown-tool-member", `"kind":"execute"`, `"kind":"execute","unknown":"fixture-only"`},
+		{"option-metadata", `"optionId":"fixture-allow"`, `"optionId":"fixture-allow","_meta":{"scope":"fixture-only"}`},
+		{"unknown-envelope-member", `"sessionId":`, `"extension":"fixture-only","sessionId":`},
+		{"non-exact-key", `"BypassSandbox":true`, `"bypassSandbox":true`},
+		{"duplicate-scope", `"BypassSandbox":true`, `"BypassSandbox":true,"BypassSandbox":false`},
+		{"null-scope", `"BypassSandbox":true`, `"BypassSandbox":null`},
+		{"missing-scope", `"BypassSandbox":true,`, ""},
+		{"persistent-option", `"allow_once"`, `"allow_always"`},
+		{"unrecognized-option", `"allow_once"`, `"allow_new_scope"`},
+		{"different-tool", `"run_command"`, `"run_another_tool"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(strings.Replace(fixtureCommandPermission, tc.old, tc.replacement, 1))
+			var in wire.RequestPermissionRequest
+			if err := json.Unmarshal(raw, &in); err != nil {
+				t.Fatal(err)
+			}
+			card, read, err := stablePermissionCard(in, raw, "/fixture/worker")
+			card.Owner = "task"
+			if err != nil || read != nil || card.GuardianEligible() || len(card.Choices) != 2 ||
+				card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
+				!strings.Contains(card.Details, "fixture-tool") {
+				t.Fatalf("opaque request or its native choice was discarded: %+v %v", card, err)
+			}
+		})
+	}
+}
+
+func TestACPWorkerCommandExplicitSandboxFalse(t *testing.T) {
+	raw := json.RawMessage(strings.Replace(fixtureCommandPermission, `"BypassSandbox":true`, `"BypassSandbox":false`, 1))
+	var in wire.RequestPermissionRequest
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	card, _, err := stablePermissionCard(in, raw, "/fixture/worker")
+	if err != nil || card.Command == nil || card.Command.BypassSandbox {
+		t.Fatalf("explicit false lost: %+v %v", card.Command, err)
+	}
+}

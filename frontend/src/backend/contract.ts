@@ -10,6 +10,8 @@ export interface Approval {
   owner?: string;
   sections: Array<ApprovalSection>;
   id: string;
+  seenAt?: number;
+  command?: ApprovalCommand | null;
   turnKey: string;
   title: string;
   action: string;
@@ -21,6 +23,14 @@ export interface Approval {
   choices: Array<Choice>;
   questions: Array<Question>;
   url: string;
+}
+export interface ApprovalCommand {
+  tool: string;
+  line: string;
+  directory: string;
+  bypassSandbox: boolean;
+  waitMsBeforeAsync?: number | null;
+  summary?: string;
 }
 export interface ApprovalMode {
   id: string;
@@ -132,6 +142,7 @@ export interface Item {
   media?: MediaPresentation | null;
   links?: Array<ChatLink>;
   chatText?: string;
+  interactionAfter?: string;
   beforeItem?: string;
   quoted?: QuotedMessage | null;
   task?: TaskPresentation | null;
@@ -566,6 +577,7 @@ export interface Snapshot {
   canInterrupt: boolean;
   items: Array<Item>;
   approvals: Array<Approval>;
+  interactionQuestions?: Array<QuestionCard> | null;
   reviews: Array<Review>;
   references: Array<Reference>;
   loginPending: boolean;

@@ -53,6 +53,46 @@ func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
 	return cards
 }
 
+// ActiveChatQuestions includes original requests even when their transcript
+// page is unloaded. A Worker question joins this surface only after present.
+func (s *Store) ActiveChatQuestions() []api.QuestionCard {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
+	type entry struct {
+		id string
+		q  asyncQuestion
+	}
+	var live []entry
+	for id, q := range s.state.AsyncQuestions {
+		if (q.WorkID != "" && !q.Presented) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
+			continue
+		}
+		if q.State == "unknown" || q.State == "dispatching" || q.State == "" && !asyncExpired(q) {
+			live = append(live, entry{id, q})
+		}
+	}
+	sort.Slice(live, func(i, j int) bool {
+		if live[i].q.IssuedAt != live[j].q.IssuedAt {
+			return live[i].q.IssuedAt < live[j].q.IssuedAt
+		}
+		if live[i].q.Fingerprint == live[j].q.Fingerprint {
+			return live[i].q.Index < live[j].q.Index
+		}
+		return live[i].id < live[j].id
+	})
+	out := make([]api.QuestionCard, 0, len(live))
+	for _, e := range live {
+		q := e.q
+		out = append(out, s.questionCard(AsyncButtonQuestion{
+			ShortID: e.id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
+			State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt,
+			RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation,
+		}))
+	}
+	return out
+}
+
 func (s *Store) closeAsyncLocked(id string, q asyncQuestion, state, reason string) {
 	q.State, q.Reason, q.ClosedAt = state, reason, time.Now().Unix()
 	s.state.AsyncQuestions[id] = q

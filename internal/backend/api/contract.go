@@ -44,19 +44,20 @@ type Snapshot struct {
 	ConnectionIssue  string `json:"connectionIssue"`
 	// RecoveryNoticeKey is an original-request keyed host notification edge. It
 	// carries no authority and is never a Runtime retry instruction.
-	RecoveryNoticeKey string      `json:"recoveryNoticeKey,omitempty"`
-	Phase             string      `json:"phase"`
-	Message           string      `json:"message"`
-	Activity          *Activity   `json:"activity"`
-	CanSend           bool        `json:"canSend"`
-	CanSteer          bool        `json:"canSteer"`
-	CanInterrupt      bool        `json:"canInterrupt"`
-	Items             []Item      `json:"items"`
-	Approvals         []Approval  `json:"approvals"`
-	Reviews           []Review    `json:"reviews"`
-	References        []Reference `json:"references"`
-	LoginPending      bool        `json:"loginPending"`
-	LastReceipt       Receipt     `json:"lastReceipt"`
+	RecoveryNoticeKey    string          `json:"recoveryNoticeKey,omitempty"`
+	Phase                string          `json:"phase"`
+	Message              string          `json:"message"`
+	Activity             *Activity       `json:"activity"`
+	CanSend              bool            `json:"canSend"`
+	CanSteer             bool            `json:"canSteer"`
+	CanInterrupt         bool            `json:"canInterrupt"`
+	Items                []Item          `json:"items"`
+	Approvals            []Approval      `json:"approvals"`
+	InteractionQuestions *[]QuestionCard `json:"interactionQuestions,omitempty"`
+	Reviews              []Review        `json:"reviews"`
+	References           []Reference     `json:"references"`
+	LoginPending         bool            `json:"loginPending"`
+	LastReceipt          Receipt         `json:"lastReceipt"`
 }
 
 type ReportSource struct {
@@ -127,6 +128,8 @@ type Item struct {
 	// ChatText preserves Markdown for the desktop. Text retains the existing
 	// text channel projection of local links and their separate file handles.
 	ChatText string `json:"chatText,omitempty"`
+	// InteractionAfter anchors a Worker transcript notice to an original message.
+	InteractionAfter string `json:"interactionAfter,omitempty"`
 	// BeforeItem places a recovered result at its original reply boundary.
 	BeforeItem  string           `json:"beforeItem,omitempty"`
 	ImageOutput *ChatImageSource `json:"-"`
@@ -286,6 +289,16 @@ type ApprovalResolution struct {
 	Scope    string `json:"scope,omitempty"`
 }
 
+// ApprovalCommand describes a fully understood native execution request.
+type ApprovalCommand struct {
+	Tool              string `json:"tool"`
+	Line              string `json:"line"`
+	Directory         string `json:"directory"`
+	BypassSandbox     bool   `json:"bypassSandbox"`
+	WaitMsBeforeAsync *int64 `json:"waitMsBeforeAsync,omitempty"`
+	Summary           string `json:"summary,omitempty"`
+}
+
 type Approval struct {
 	// NativeID preserves the native identity when a host uses a source-scoped
 	// presentation reference. Never accepted from renderer JSON as authority.
@@ -300,6 +313,8 @@ type Approval struct {
 	Owner       string              `json:"owner,omitempty"`
 	Sections    []ApprovalSection   `json:"sections"`
 	ID          string              `json:"id"`
+	SeenAt      int64               `json:"seenAt,omitempty"` // first native appearance, Unix microseconds
+	Command     *ApprovalCommand    `json:"command,omitempty"`
 	TurnKey     string              `json:"turnKey"`
 	Title       string              `json:"title"`
 	Action      string              `json:"action"`

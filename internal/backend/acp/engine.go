@@ -56,11 +56,12 @@ type savedSession struct {
 type session struct {
 	path string
 	savedSession
-	connection *connection
-	active     *turn
-	lastUsed   time.Time
-	lost       bool
-	approvals  map[string]*interaction
+	connection      *connection
+	active          *turn
+	lastUsed        time.Time
+	lost            bool
+	approvals       map[string]*interaction
+	approvalHistory []api.Approval
 }
 
 type turn struct {

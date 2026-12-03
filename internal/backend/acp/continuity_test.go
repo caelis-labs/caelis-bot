@@ -68,7 +68,10 @@ func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *t
 	if err := e.Decide(t.Context(), api.Decision{ID: oldApproval.ID, Choice: "allow-original"}); err != nil {
 		t.Fatal(err)
 	}
-	oldQuestion := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 && v.Approvals[0].Action == "question" }).Approvals[0]
+	waitFor(t, e, func(v api.Snapshot) bool {
+		return approvalByAction(v.Approvals, "question").ID != ""
+	})
+	oldQuestion := approvalByAction(e.Snapshot().Approvals, "question")
 	if err := e.Decide(t.Context(), api.Decision{ID: oldQuestion.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}}); err != nil {
 		t.Fatal(err)
 	}

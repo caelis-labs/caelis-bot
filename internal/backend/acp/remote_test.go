@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -52,17 +53,20 @@ func TestACPDraftRemoteWorkerDecisionsReturnToOriginalStdio(t *testing.T) {
 		{action: "permission", choice: "original-once"},
 		{action: "question", choice: "accept", answers: map[string][]string{"answer": {"two"}}},
 	} {
-		waitFor(t, engine, func(v api.Snapshot) bool { return len(v.Approvals) == 1 && v.Approvals[0].Action == tc.action })
+		waitFor(t, engine, func(v api.Snapshot) bool {
+			return slices.ContainsFunc(v.Approvals, func(a api.Approval) bool { return a.Action == tc.action && a.Status == "pending" })
+		})
 		out, err := workerpeer.Call(t.Context(), conn, workerpeer.Request{Action: "observe", ID: task})
 		if err != nil {
 			t.Fatal(err)
 		}
 		observation := workerpeer.DecodeObservation(out.Observation)
-		if len(observation.Approvals) != 1 || observation.Approvals[0].TaskID != task || observation.Approvals[0].Action != tc.action {
+		index := slices.IndexFunc(observation.Approvals, func(a api.Approval) bool { return a.Status == "pending" && a.Action == tc.action })
+		if index < 0 || observation.Approvals[index].TaskID != task {
 			t.Fatalf("original pending owner was not projected: %+v", observation.Approvals)
 		}
 		d := api.WorkDecision{TaskID: task, RequestID: "original-" + tc.action, Decision: api.Decision{
-			ID: observation.Approvals[0].ID, Choice: tc.choice, Answers: tc.answers,
+			ID: observation.Approvals[index].ID, Choice: tc.choice, Answers: tc.answers,
 		}}
 		if _, err := workerpeer.Call(t.Context(), conn, workerpeer.Request{Action: "decision", Decision: d}); err != nil {
 			t.Fatal(err)
