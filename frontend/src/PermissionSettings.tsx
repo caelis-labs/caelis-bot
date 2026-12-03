@@ -57,7 +57,7 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
  const closeRepair=()=>{if(busy)return;setRepairOpen(false);setConfirmed(false);setNotice(false);};
  const permissionRow=(p:Permission)=>{
      const checked=p.status==='authorized';
-     const action=checked?'settings.managePermission':p.status==='notRunning'||p.status==='unavailable'?'settings.checkPermission':p.status==='denied'?'settings.openSystemSettings':'settings.allowPermission';
+     const action=checked?'settings.managePermission':p.status==='notRunning'||p.status==='unavailable'?'settings.checkPermission':['denied','managed'].includes(p.status)?'settings.openSystemSettings':'settings.allowPermission';
      const hint=feedback?.id===p.id&&!checked&&feedback.state!=='settingsOpened'?outcomes[feedback.state]??null:null;
      return <div className="permission-row" key={p.id}>
       <div className="permission-description">
@@ -65,9 +65,9 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
        <p id={`permission-description-${p.id}`}>{t(descriptions[p.id])}</p>
       </div>
       <div className="permission-toggle">
-       <span id={`permission-status-${p.id}`} data-status={p.status} role="status">{t(busy===p.id?'settings.permissionWaiting':statuses[p.status]??'settings.permissionUnknown')}</span>
+       {p.status!=='managed'&&<span id={`permission-status-${p.id}`} data-status={p.status} role="status">{t(busy===p.id?'settings.permissionWaiting':statuses[p.status]??'settings.permissionUnknown')}</span>}
        <SetupButton busy={busy===p.id} id={`permission-${p.id}`} className={checked?'permission-icon-action':undefined} title={checked?t(action):undefined} aria-label={`${t(names[p.id])} · ${t(action)}`}
-        aria-describedby={`permission-description-${p.id} permission-status-${p.id}`} aria-busy={busy===p.id}
+        aria-describedby={`permission-description-${p.id}${p.status==='managed'?'':' permission-status-'+p.id}`} aria-busy={busy===p.id}
         disabled={!!busy||p.status==='unsupported'} onClick={()=>void change(p)}>{checked?<GearSixIcon size={17} aria-hidden="true"/>:t(action)}</SetupButton>
       </div>
       {hint&&<div className="permission-feedback" role="status"><span>{t(hint)}</span>

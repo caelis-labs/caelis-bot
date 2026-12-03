@@ -27,8 +27,6 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	s := newService(fileStore{filepath.Join(root, "placement.json")})
 	s.configurePermissionGuide(filepath.Join(root, "permission-guide.json"))
 	s.configureFeatureGuide(filepath.Join(root, "feature-guide.json"))
-	s.configureShortcut(filepath.Join(root, "shortcut.json"))
-	s.configureTaskShortcut(filepath.Join(root, "task-shortcut.json"))
 	logError(s.configureCapture(filepath.Join(root, "Captures")))
 	logError(s.configureLanguage(filepath.Join(root, "language.json"), languages))
 	logError(s.configureDisplay(filepath.Join(root, "display.json")))
@@ -94,8 +92,6 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	s.pluginServerDetail = core.PluginServerDetail
 	s.openExternalURL = back.OpenMessageLink
 	s.configureCaptureBackend(back)
-	s.taskPreferences = core.TaskPreferences
-	s.saveTaskPreferences = core.SaveTaskPreferences
 	s.needsIntroduction = func() bool {
 		v := back.BotInitialization()
 		return v.Required || v.Status == "rejected" || v.Status == "unknown"

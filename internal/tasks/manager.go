@@ -86,7 +86,6 @@ type Manager struct {
 	quarantined          map[string]*record
 	inputResolver        func(context.Context, string) (api.WorkFileContent, error)
 	now                  func() time.Time
-	maxRunning           func() int
 	watchlistChanged     func([]api.TaskPreview)
 	started              func(context.Context, api.Task)
 	mu                   sync.Mutex
@@ -649,13 +648,6 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return v, nil
 	}
 	m.mu.Unlock()
-	used, e := m.admissionUsage(ctx, in.Machine)
-	if e != nil {
-		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", e)
-	}
-	if used >= m.maximumRunning() {
-		return m.rejectStartBeforeDispatch(in.RequestID, "capacity_full", errors.New(m.text("host.taskCapacityFull")))
-	}
 	if e := m.work.WorkAdmission(ctx); e != nil {
 		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", e)
 	}
@@ -732,7 +724,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	r.Sequence = m.state.Sequence
 	m.promoteWatchLocked(id)
 	m.state.Records[id] = r
-	e = m.write()
+	e := m.write()
 	if e != nil {
 		m.fileStorageUncertain = true
 		delete(m.state.Records, id)
@@ -1053,29 +1045,6 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("original task turn or receipt unresolved; read the original task before continuing"))
 	}
-	restarting := terminal(status)
-	m.mu.Unlock()
-	used := 0
-	if restarting {
-		var err error
-		used, err = m.admissionUsage(ctx, machine)
-		if err != nil {
-			return m.rejectMessage(in, err)
-		}
-	}
-	if restarting && used >= m.maximumRunning() {
-		replay, ok := m.work.(api.RecordedWorkMessage)
-		if !ok || !func() bool {
-			v, _ := workerIO(m, machine, func() (bool, error) { return replay.WorkMessageRecorded(in), nil })
-			return v
-		}() {
-			return m.rejectMessage(in, errors.New(m.text("host.taskCapacityFull")))
-		}
-	}
-	if m.paused {
-		return m.rejectMessage(in, errors.New(m.text("host.installingUpdateRetryLater")))
-	}
-	m.mu.Lock()
 	r := m.state.Records[in.ID]
 	if !slices.Contains(r.Requests, in.RequestID) {
 		priorFollowup := r.UserFollowup
@@ -1121,41 +1090,6 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 		m.mu.Unlock()
 	}
 	return v, e
-}
-
-// The operation lock spans this check and native dispatch, so parallel starts
-// cannot claim the same last slot. Unknown work with unreadable activity keeps
-// one possible slot each. Only when full do we try original-owner reads to
-// release positively idle tasks; a failed read never frees its reservation.
-func (m *Manager) admissionUsage(ctx context.Context, machine string) (int, error) {
-	m.mu.Lock()
-	used := m.environmentUsageLocked(machine)
-	m.mu.Unlock()
-	if used < m.maximumRunning() {
-		return used, nil
-	}
-	m.mu.Lock()
-	ids := make([]string, 0)
-	for id, r := range m.state.Records {
-		if m.owns(r) && r.View.Machine == machine && r.View.Status == "unknown" {
-			ids = append(ids, id)
-		}
-	}
-	m.mu.Unlock()
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		// A read error leaves that task unknown and reserved. Other owners may
-		// still provide idle capacity evidence without retrying any execution.
-		_, _ = workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-	}
-	if err := m.refresh(); err != nil {
-		return 0, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.environmentUsageLocked(machine), nil
 }
 
 func (m *Manager) StopTask(ctx context.Context, id string) (api.Task, error) {

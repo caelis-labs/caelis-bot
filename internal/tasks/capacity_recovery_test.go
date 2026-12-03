@@ -60,7 +60,7 @@ func (f *unreadableRuntime) WorkStates() []api.WorkState {
 	return states
 }
 
-func TestWorkCapacitySeparatesHistoryUnknownAndWatchlist(t *testing.T) {
+func TestRunningCountSeparatesHistoryUnknownAndWatchlist(t *testing.T) {
 	for _, provider := range []string{"codex", "caelis"} {
 		t.Run(provider, func(t *testing.T) {
 			f := &retiringRuntime{newRuntime()}
@@ -69,12 +69,8 @@ func TestWorkCapacitySeparatesHistoryUnknownAndWatchlist(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m.ConfigureLimit(func() int { return 2 })
 			first := start(t, m, "capacity-first")
 			second := start(t, m, "capacity-second")
-			if _, err := m.StartTask(t.Context(), input("capacity-third")); err == nil {
-				t.Fatal("parallel work exceeded limit")
-			}
 			if _, err := m.PinTask(first.ID, false); err != nil {
 				t.Fatal(err)
 			}
@@ -93,16 +89,10 @@ func TestWorkCapacitySeparatesHistoryUnknownAndWatchlist(t *testing.T) {
 			if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 {
 				t.Fatal("terminal or active unknown count wrong", page, err)
 			}
-			third := start(t, m, "capacity-third")
-			if _, err := m.StartTask(t.Context(), input("capacity-fourth")); err == nil {
-				t.Fatal("active unknown escaped limit")
-			}
+			start(t, m, "capacity-third")
 			s = f.states[second.ID]
 			s.Activity = ""
 			f.states[second.ID] = s
-			if _, err := m.StartTask(t.Context(), input("capacity-fourth")); err == nil {
-				t.Fatal("unconfirmed activity escaped admission")
-			}
 
 			s.Activity = "idle"
 			f.states[second.ID] = s
@@ -116,9 +106,8 @@ func TestWorkCapacitySeparatesHistoryUnknownAndWatchlist(t *testing.T) {
 				t.Fatal("retired history lost", v, err)
 			}
 			if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 {
-				t.Fatal("retired slot not released", page, err)
+				t.Fatal("idle original still counted as active", page, err)
 			}
-			_ = third
 			start(t, m, "capacity-fourth")
 			m, err = Open(root+"/tasks.json", root+"/Tasks", provider, f, f, f.Snapshot)
 			if err != nil {
@@ -131,10 +120,9 @@ func TestWorkCapacitySeparatesHistoryUnknownAndWatchlist(t *testing.T) {
 	}
 }
 
-func TestParallelStartAdmissionReservesOneSlot(t *testing.T) {
+func TestParallelStartAdmissionKeepsEachRequestIndependent(t *testing.T) {
 	f := newRuntime()
 	m := openFixture(t, t.TempDir(), "codex", f)
-	m.ConfigureLimit(func() int { return 1 })
 	var wg sync.WaitGroup
 	results := make(chan error, 12)
 	for i := range 12 {
@@ -148,7 +136,7 @@ func TestParallelStartAdmissionReservesOneSlot(t *testing.T) {
 			accepted++
 		}
 	}
-	if accepted != 1 || f.starts != 1 {
+	if accepted != 12 || f.starts != 12 {
 		t.Fatal("admission raced", accepted, f.starts)
 	}
 }
@@ -187,7 +175,7 @@ func TestDuplicateStartSnapshotsRecordWhileObservationCanProceed(t *testing.T) {
 	}
 }
 
-func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
+func TestOneUnreadableUnknownDoesNotBlockOtherRuntime(t *testing.T) {
 	f := newUnreadableRuntime()
 	f.selected = "codex"
 	root := t.TempDir()
@@ -195,7 +183,6 @@ func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	old := start(t, m, "original-unknown")
 	s := f.states[old.ID]
 	s.Task.Status, s.Task.Outcome, s.Activity = "unknown", "rejected", ""
@@ -205,10 +192,9 @@ func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	f.selected = "caelis"
-	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 0 || page.Reserved != 1 || page.MaxRunning != 8 {
-		t.Fatal("uncertain capacity was not shown separately", page, err)
+	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 0 || page.Reserved != 1 {
+		t.Fatal("unconfirmed activity was not shown separately", page, err)
 	}
 	for i := range 7 {
 		v := start(t, m, fmt.Sprintf("healthy-caelis-%d", i))
@@ -220,10 +206,7 @@ func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
 		t.Fatal("unreadable Codex owner blocked independent Caelis starts", f.starts, f.owners)
 	}
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 7 || page.Reserved != 1 {
-		t.Fatal("full capacity was misreported", page, err)
-	}
-	if _, err := m.StartTask(t.Context(), input("ninth-potential-worker")); err == nil || f.starts != 8 {
-		t.Fatal("unreadable unknown escaped its reserved slot", err, f.starts)
+		t.Fatal("active and unconfirmed work were miscounted", page, err)
 	}
 	if _, err := m.ReadTask(t.Context(), old.ID); err == nil {
 		t.Fatal("unreadable original was retired")
@@ -235,9 +218,12 @@ func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
 	s = f.states[old.ID]
 	s.Activity = "idle" // Only a positive original-owner read may release it.
 	f.states[old.ID] = s
+	if _, err := m.ReadTask(t.Context(), old.ID); err != nil {
+		t.Fatal(err)
+	}
 	start(t, m, "ninth-potential-worker")
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 8 || page.Reserved != 0 {
-		t.Fatal("idle original did not release its slot", page, err)
+		t.Fatal("confirmed idle original still counted as unconfirmed", page, err)
 	}
 	m, err = Open(root+"/tasks.json", root+"/Tasks", "codex", f, f, f.Snapshot)
 	if err != nil {
@@ -248,14 +234,13 @@ func TestOneUnreadableUnknownReservesOnlyItsOwnSlot(t *testing.T) {
 	}
 }
 
-func TestMultipleUnreadableUnknownsUseOneReservationEach(t *testing.T) {
+func TestMultipleUnreadableUnknownsRemainVisible(t *testing.T) {
 	f := newUnreadableRuntime()
 	f.selected = "codex"
 	m, err := Open(t.TempDir()+"/tasks.json", t.TempDir()+"/Tasks", "codex", f, f, f.Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	var ids []string
 	for i := range 8 {
 		v := start(t, m, fmt.Sprintf("old-unknown-%d", i))
@@ -270,16 +255,16 @@ func TestMultipleUnreadableUnknownsUseOneReservationEach(t *testing.T) {
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 0 || page.Reserved != 8 {
 		t.Fatal("unknown reservation count wrong", page, err)
 	}
-	if _, err := m.StartTask(t.Context(), input("beyond-eight")); err == nil || f.starts != 8 {
-		t.Fatal("eight possible active owners admitted another start", err, f.starts)
-	}
 	delete(f.unreadable, ids[0])
 	s := f.states[ids[0]]
 	s.Activity = "idle"
 	f.states[ids[0]] = s
+	if _, err := m.ReadTask(t.Context(), ids[0]); err != nil {
+		t.Fatal(err)
+	}
 	start(t, m, "beyond-eight")
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 || page.Reserved != 7 {
-		t.Fatal("one confirmed idle owner did not release exactly one slot", page, err)
+		t.Fatal("one confirmed idle owner changed unrelated counts", page, err)
 	}
 }
 
@@ -290,7 +275,6 @@ func TestUnreadableUnknownDoesNotBlockIndependentTerminalRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	old := start(t, m, "unknown-original")
 	s := f.states[old.ID]
 	s.Task.Status, s.Activity = "unknown", ""
@@ -304,14 +288,13 @@ func TestUnreadableUnknownDoesNotBlockIndependentTerminalRestart(t *testing.T) {
 	}
 }
 
-func TestParallelAdmissionWithUncertainReservation(t *testing.T) {
+func TestParallelAdmissionWithUncertainOriginal(t *testing.T) {
 	f := newUnreadableRuntime()
 	f.selected = "codex"
 	m, err := Open(t.TempDir()+"/tasks.json", t.TempDir()+"/Tasks", "codex", f, f, f.Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	old := start(t, m, "old-unreadable")
 	s := f.states[old.ID]
 	s.Task.Status, s.Activity = "unknown", ""
@@ -333,7 +316,7 @@ func TestParallelAdmissionWithUncertainReservation(t *testing.T) {
 			accepted++
 		}
 	}
-	if accepted != 7 || f.starts != 8 {
-		t.Fatal("parallel starts claimed reserved slot", accepted, f.starts)
+	if accepted != 20 || f.starts != 21 {
+		t.Fatal("uncertain original prevented independent starts", accepted, f.starts)
 	}
 }

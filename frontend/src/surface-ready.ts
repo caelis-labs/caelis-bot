@@ -1,12 +1,23 @@
 import { desktop } from './desktop';
 const mounted=new Set<string>();
-export function surfaceMounted(surface:string){mounted.add(surface);}
-let pending: {surface:string;token:number}|undefined;
+let pending:{surface:string;token:number;section?:string}|undefined;
+
+function openPending(){
+ if(!pending||!mounted.has(pending.surface))return;
+ const {surface,section}=pending;
+ window.dispatchEvent(new CustomEvent(surface==='chat'?'history-open':'settings-open',{detail:{preservePosition:true,section}}));
+}
+
+// Register after the renderer installs its listener. A hidden WebView can
+// receive the request before React mounts, so deliver it on mount.
+export function surfaceMounted(surface:string){
+ mounted.add(surface);
+ if(pending?.surface===surface)openPending();
+ return()=>{mounted.delete(surface);};
+}
 if(typeof window!=='undefined')(window as unknown as {prepareSurface:(surface:string,token:number,section?:string)=>void}).prepareSurface=(surface,token,section)=>{
- pending={surface,token};
- const open=()=>{if(pending?.token!==token)return;if(!mounted.has(surface)){setTimeout(open,25);return;}
- window.dispatchEvent(new CustomEvent(surface==='chat'?'history-open':'settings-open',{detail:{preservePosition:true,section}}));};
- open();
+ pending={surface,token,section};
+ openPending();
 };
 export function surfaceReady(surface:string) {
  const request=pending;

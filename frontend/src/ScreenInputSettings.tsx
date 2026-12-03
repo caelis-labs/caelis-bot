@@ -24,7 +24,7 @@ function NativeScreenInputSettings() {
   <SettingRow label={t('settings.extrasCaptureIncludeBot')} description={t('settings.extrasCaptureIncludeBotDescription')} htmlFor="capture-include-bot">
    <input id="capture-include-bot" className="settings-switch" type="checkbox" role="switch" checked={value.includeBot} disabled={!capabilities?.capture.available||busy} onChange={e=>void saveIncludeBot(e.target.checked)}/>
   </SettingRow>
-  <ShortcutSettings capture/><ShortcutSettings paste/>
+  <ShortcutSettings/><ShortcutSettings paste/>
   </>}
   {error&&<p role="alert" className="settings-note">{t('settings.screenPreferencesFailed')}</p>}
  </SettingGroup>;

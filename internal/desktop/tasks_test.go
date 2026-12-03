@@ -32,11 +32,15 @@ func (d *taskFakeDriver) taskOpening(id, message string) {
 
 type taskControllerStub struct {
 	click   func(context.Context, string) error
+	choice  func(context.Context, string, string) error
 	cancels int
 }
 
 func (w *taskControllerStub) Click(ctx context.Context, id string) error { return w.click(ctx, id) }
-func (w *taskControllerStub) CancelAll()                                 { w.cancels++ }
+func (w *taskControllerStub) ClickWithTerminal(ctx context.Context, id, terminal string) error {
+	return w.choice(ctx, id, terminal)
+}
+func (w *taskControllerStub) CancelAll() { w.cancels++ }
 
 func taskService(t *testing.T) (*Service, *taskFakeDriver) {
 	t.Helper()

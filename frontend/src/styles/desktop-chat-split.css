@@ -246,3 +246,38 @@
 @media (width < 760px) {
   .desktop-worker-pane { --worker-split-gutter: 16px; }
 }
+
+.worker-terminal-action {
+ position: relative;
+ flex: none;
+}
+
+.worker-terminal-menu {
+ position: absolute;
+ z-index: 6;
+ inset-block-start: calc(100% + 4px);
+ inset-inline-end: 0;
+ min-width: 164px;
+ padding: 4px;
+ border: 1px solid var(--line);
+ border-radius: var(--radius-sm);
+ background: var(--caelis-content);
+ box-shadow: 0 8px 24px #0003;
+}
+
+.worker-terminal-menu button {
+ display: block;
+ width: 100%;
+ padding: 6px 9px;
+ border: 0;
+ border-radius: 5px;
+ background: transparent;
+ color: var(--ink);
+ text-align: start;
+ white-space: nowrap;
+}
+
+.worker-terminal-menu button:hover,
+.worker-terminal-menu button:focus-visible {
+ background: var(--caelis-hover);
+}

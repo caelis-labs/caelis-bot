@@ -33,13 +33,13 @@ type WindowManager struct {
 	stopped    bool
 	prepared   bool
 	directory  string
-	open       func(context.Context, string) (Window, error)
+	open       func(context.Context, string, string) (Window, error)
 	resolve    func(context.Context, string) (api.TerminalTarget, error)
 	changed    func(string, WindowEvent)
 	inputEpoch func() uint64
 }
 
-func NewWindowManager(directory string, open func(context.Context, string) (Window, error), resolve func(context.Context, string) (api.TerminalTarget, error), changed func(string, WindowEvent), input func() uint64) *WindowManager {
+func NewWindowManager(directory string, open func(context.Context, string, string) (Window, error), resolve func(context.Context, string) (api.TerminalTarget, error), changed func(string, WindowEvent), input func() uint64) *WindowManager {
 	return &WindowManager{directory: directory, open: open, resolve: resolve, changed: changed, inputEpoch: input, entries: map[string]*managedEntry{}}
 }
 func (m *WindowManager) entry(id string) (*managedEntry, error) {
@@ -59,7 +59,10 @@ func (m *WindowManager) entry(id string) (*managedEntry, error) {
 	}
 	m.generation++
 	generation := m.generation
-	l := NewManaged(m.directory, m.open)
+	l := NewManaged(m.directory, func(ctx context.Context, path string) (Window, error) {
+		terminal, _ := ctx.Value(terminalChoiceKey{}).(string)
+		return m.open(ctx, path, terminal)
+	})
 	e := &managedEntry{launcher: l}
 	c := &windowController{inputEpoch: m.inputEpoch}
 	e.controller = c
@@ -102,7 +105,17 @@ func (m *WindowManager) entry(id string) (*managedEntry, error) {
 	m.entries[id] = e
 	return e, nil
 }
+
+type terminalChoiceKey struct{}
+
 func (m *WindowManager) Click(ctx context.Context, id string) error {
+	return m.ClickWithTerminal(ctx, id, "system")
+}
+
+// The choice is used only for a fresh launch. Existing windows and pending
+// receipts remain bound to the original native application.
+func (m *WindowManager) ClickWithTerminal(ctx context.Context, id, terminal string) error {
+	ctx = context.WithValue(ctx, terminalChoiceKey{}, terminal)
 	e, pending, err := m.entryForInput(ctx, id)
 	if err != nil {
 		return err

@@ -50,7 +50,6 @@ func TestPendingProjectedUnknownIdleOwnersReleaseFullAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ConfigureLimit(func() int { return 8 })
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 0 || page.Reserved != 8 {
 		t.Fatal("pending native unknowns did not reserve their eight possible slots", page, err)
 	}

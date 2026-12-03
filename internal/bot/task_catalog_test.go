@@ -16,7 +16,7 @@ type catalogFixture struct {
 func (f *catalogFixture) QueryTasks(q api.TaskQuery) (api.TaskPage, error) {
 	f.query = q
 	f.calls++
-	return api.TaskPage{Tasks: []api.TaskSummary{}, MaxRunning: 7, CompletedRetentionSeconds: 1800}, nil
+	return api.TaskPage{Tasks: []api.TaskSummary{}, CompletedRetentionSeconds: 1800}, nil
 }
 func (f *catalogFixture) PinTask(id string, pin bool) (api.TaskSummary, error) {
 	f.pinned = id

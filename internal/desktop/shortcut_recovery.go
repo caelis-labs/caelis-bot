@@ -27,34 +27,20 @@ type shortcutRetry struct {
 	failures uint8
 }
 
-func (s *Service) shortcutStates() [4]*ShortcutState {
-	return [4]*ShortcutState{&s.shortcut, &s.taskShortcut, &s.capture.shortcuts[0], &s.capture.shortcuts[1]}
-}
-func (s *Service) effectiveShortcut(v Shortcut, slot int) Shortcut {
-	if slot >= 2 {
-		v.Enabled = v.Enabled && s.capture.preferences.Enabled
-	}
+func (s *Service) effectiveShortcut(v Shortcut) Shortcut {
+	v.Enabled = v.Enabled && s.capture.preferences.Enabled
 	return v
 }
+
 func (s *Service) registerShortcutSlot(v Shortcut, slot int) error {
-	switch slot {
-	case 0:
-		if d, ok := s.native.(shortcutDriver); ok {
-			return d.registerShortcut(v)
-		}
-	case 1:
-		if d, ok := s.native.(taskShortcutDriver); ok {
-			return d.registerTaskShortcut(v)
-		}
-	default:
-		if d, ok := s.native.(captureDriver); ok {
-			return d.registerCaptureShortcut(v, slot-2)
-		}
+	if d, ok := s.native.(captureDriver); ok {
+		return d.registerCaptureShortcut(v, slot)
 	}
 	return errors.New("native shortcut driver unavailable")
 }
+
 func (s *Service) shortcutResult(slot int, enabled bool, err error) {
-	state := s.shortcutStates()[slot]
+	state := &s.capture.shortcuts[slot]
 	previous := state.Status
 	configurationWarning := state.Message
 	state.Registered = enabled && err == nil
@@ -97,8 +83,8 @@ func (s *Service) recoverShortcuts(now time.Time, force bool) {
 	if !s.started || s.stopped {
 		return
 	}
-	for slot, state := range s.shortcutStates() {
-		v := s.effectiveShortcut(state.Shortcut, slot)
+	for slot, state := range s.capture.shortcuts {
+		v := s.effectiveShortcut(state.Shortcut)
 		retry := &s.shortcutRetries[slot]
 		if !v.Enabled || state.Registered {
 			continue
@@ -163,12 +149,12 @@ func (s *Service) requestShortcutRecovery() {
 // Save a valid user choice even when the OS reports temporary contention.
 // A failed write keeps the previous configuration and native registration.
 func (s *Service) saveShortcutSlot(v Shortcut, slot int, file string) (ShortcutState, error) {
-	state := s.shortcutStates()[slot]
+	state := &s.capture.shortcuts[slot]
 	old := *state
 	if s.stopped {
 		return old, errors.New(s.text("native.shortcutUnavailable", nil))
 	}
-	active := s.effectiveShortcut(v, slot)
+	active := s.effectiveShortcut(v)
 	if s.captureShortcutConflict(active, slot) {
 		return old, errors.New(s.text("native.shortcutConflict", nil))
 	}
@@ -178,12 +164,12 @@ func (s *Service) saveShortcutSlot(v Shortcut, slot int, file string) (ShortcutS
 	}
 	if saveErr := saveShortcut(file, v); saveErr != nil {
 		if err == nil {
-			previous := s.effectiveShortcut(old.Shortcut, slot)
+			previous := s.effectiveShortcut(old.Shortcut)
 			previous.Enabled = old.Registered
 			if rollback := s.registerShortcutSlot(previous, slot); rollback != nil {
 				previous.Enabled = false
 				_ = s.registerShortcutSlot(previous, slot)
-				s.shortcutResult(slot, s.effectiveShortcut(old.Shortcut, slot).Enabled, rollback)
+				s.shortcutResult(slot, s.effectiveShortcut(old.Shortcut).Enabled, rollback)
 			}
 		}
 		return *state, errors.New(s.text("native.shortcutSaveFailed", nil))

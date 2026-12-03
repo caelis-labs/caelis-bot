@@ -32,13 +32,6 @@ int bot_window_open(void *pointer) {
 int bot_window_visible(void *pointer) {
     return [(__bridge NSWindow *)pointer isVisible];
 }
-int bot_window_can_hide(void *pointer) {
-    NSWindow *window = (__bridge NSWindow *)pointer;
-    // Only a foreground chat toggles away. Background chat must be recalled;
-    // a native file sheet must remain reachable regardless of focus.
-    return NSApp.active && window.keyWindow && window.visible &&
-        !window.miniaturized && !window.attachedSheet;
-}
 int bot_window_pet_can_hide(void *pointer) {
     NSWindow *window = (__bridge NSWindow *)pointer;
     return window.visible && !window.miniaturized && !window.attachedSheet;

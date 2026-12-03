@@ -10,9 +10,9 @@ import (
 
 type recoveryFake struct {
 	captureFake
-	active   [4]Shortcut
-	failures [4]error
-	calls    [4]int
+	active   [2]Shortcut
+	failures [2]error
+	calls    [2]int
 	block    func(int, Shortcut)
 }
 
@@ -27,24 +27,19 @@ func (d *recoveryFake) register(v Shortcut, slot int) error {
 	d.active[slot] = v
 	return nil
 }
-func (d *recoveryFake) registerShortcut(v Shortcut) error     { return d.register(v, 0) }
-func (d *recoveryFake) toggleTaskDock()                       {}
-func (d *recoveryFake) registerTaskShortcut(v Shortcut) error { return d.register(v, 1) }
 func (d *recoveryFake) registerCaptureShortcut(v Shortcut, slot int) error {
-	return d.register(v, slot+2)
+	return d.register(v, slot)
 }
 func recoveryFixture(t *testing.T, failure error) (*Service, *recoveryFake) {
 	t.Helper()
 	s := newService(&memoryStore{value: defaults()})
 	root := t.TempDir()
-	s.configureShortcut(filepath.Join(root, "shortcut.json"))
-	s.configureTaskShortcut(filepath.Join(root, "task-shortcut.json"))
 	if err := s.configureCapture(filepath.Join(root, "Captures")); err != nil {
 		t.Fatal(err)
 	}
 	d := &recoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
-	d.failures[2] = failure
+	d.failures[0] = failure
 	s.start(d)
 	t.Cleanup(s.shutdown)
 	return s, d
@@ -58,26 +53,26 @@ func TestShortcutRecoveryContinuesAtCappedIntervalAndResets(t *testing.T) {
 		if state.Status != "conflict" || state.Registered {
 			t.Fatalf("false success: %+v", state)
 		}
-		next := s.shortcutRetries[2].next
+		next := s.shortcutRetries[0].next
 		if delay := next.Sub(now); delay <= 0 || delay > 8*time.Second {
 			t.Fatal("unbounded backoff", delay)
 		}
-		calls := d.calls[2]
+		calls := d.calls[0]
 		s.recoverShortcuts(next.Add(-time.Nanosecond), false)
-		if d.calls[2] != calls {
+		if d.calls[0] != calls {
 			t.Fatal("ignored retry deadline")
 		}
 		now = next
 	}
-	if d.calls[2] < 13 || d.calls[0] != 1 || d.calls[1] != 1 || d.calls[3] != 1 {
+	if d.calls[0] < 13 || d.calls[1] != 1 {
 		t.Fatal("wrong recovery scope", d.calls)
 	}
-	d.failures[2] = nil
+	d.failures[0] = nil
 	s.recoverShortcuts(now, false)
 	if state := s.CaptureShortcutSettings(); !state.Registered || state.Status != "available" || state.Message != "" {
 		t.Fatal(state)
 	}
-	if s.shortcutRetries[2] != (shortcutRetry{}) {
+	if s.shortcutRetries[0] != (shortcutRetry{}) {
 		t.Fatal("success retained failure budget")
 	}
 	calls := d.calls
@@ -88,10 +83,10 @@ func TestShortcutRecoveryContinuesAtCappedIntervalAndResets(t *testing.T) {
 }
 func TestShortcutConflictSaveUsesLatestDesiredConfiguration(t *testing.T) {
 	s, d := recoveryFixture(t, nil)
-	d.failures[2] = &shortcutRegistrationError{Code: -9878}
+	d.failures[0] = &shortcutRegistrationError{Code: -9878}
 	next := Shortcut{Enabled: true, Key: "F2"}
 	state, err := s.SaveCaptureShortcut(next)
-	if err != nil || state.Shortcut != next || state.Registered || state.Status != "conflict" || d.active[2].Enabled {
+	if err != nil || state.Shortcut != next || state.Registered || state.Status != "conflict" || d.active[0].Enabled {
 		t.Fatal("conflicting edit kept old binding", state, err, d.active)
 	}
 	restarted := newService(&memoryStore{})
@@ -101,16 +96,16 @@ func TestShortcutConflictSaveUsesLatestDesiredConfiguration(t *testing.T) {
 	if restarted.CaptureShortcutSettings().Shortcut != next {
 		t.Fatal("desired edit not persisted")
 	}
-	d.failures[2] = nil
+	d.failures[0] = nil
 	s.recoverShortcuts(time.Now(), true)
-	if d.active[2] != next || !s.CaptureShortcutSettings().Registered {
+	if d.active[0] != next || !s.CaptureShortcutSettings().Registered {
 		t.Fatal("recovered obsolete binding")
 	}
-	d.failures[2] = &shortcutRegistrationError{Code: -9878}
+	d.failures[0] = &shortcutRegistrationError{Code: -9878}
 	s.capture.files[0] = filepath.Join(s.capture.files[0], "impossible.json")
 	other := next
 	other.Key = "F4"
-	if _, err := s.SaveCaptureShortcut(other); err == nil || s.CaptureShortcutSettings().Shortcut != next || d.active[2] != next {
+	if _, err := s.SaveCaptureShortcut(other); err == nil || s.CaptureShortcutSettings().Shortcut != next || d.active[0] != next {
 		t.Fatal("failed write replaced desired or native binding")
 	}
 }
@@ -134,11 +129,11 @@ func TestShortcutRecoveryHonorsDisableRemapGateAndShutdown(t *testing.T) {
 			case "shutdown":
 				s.shutdown()
 			}
-			d.failures[2] = nil
+			d.failures[0] = nil
 			before := d.calls
 			s.recoverShortcuts(time.Now(), true)
 			if action == "remap" {
-				if d.active[2].Key != "F2" || !d.active[2].Enabled {
+				if d.active[0].Key != "F2" || !d.active[0].Enabled {
 					t.Fatal("remap lost")
 				}
 			} else if d.calls != before {
@@ -158,7 +153,7 @@ func TestCaptureFeatureCanEnableWhileShortcutConflicts(t *testing.T) {
 	if s.CaptureShortcutSettings().Status != "conflict" || !s.PasteShortcutSettings().Registered {
 		t.Fatal("shortcut isolation lost")
 	}
-	d.failures[2] = nil
+	d.failures[0] = nil
 	s.recoverShortcuts(time.Now(), true)
 	if !s.CaptureShortcutSettings().Registered {
 		t.Fatal("enabled feature did not recover")
@@ -167,9 +162,9 @@ func TestCaptureFeatureCanEnableWhileShortcutConflicts(t *testing.T) {
 func TestShortcutRecoverySerializesWithDisable(t *testing.T) {
 	s, d := recoveryFixture(t, &shortcutRegistrationError{Code: -9878})
 	entered, release := make(chan struct{}), make(chan struct{})
-	d.failures[2] = nil
+	d.failures[0] = nil
 	d.block = func(slot int, v Shortcut) {
-		if slot == 2 && v.Enabled {
+		if slot == 0 && v.Enabled {
 			close(entered)
 			<-release
 		}
@@ -186,7 +181,7 @@ func TestShortcutRecoverySerializesWithDisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.recoverShortcuts(time.Now().Add(time.Hour), true)
-	if d.active[2].Enabled || s.CaptureShortcutSettings().Registered {
+	if d.active[0].Enabled || s.CaptureShortcutSettings().Registered {
 		t.Fatal("late recovery re-enabled shortcut")
 	}
 }
@@ -207,11 +202,11 @@ func TestShortcutRecoveryRunsWithoutReadingOrSavingSettings(t *testing.T) {
 	}
 	d := &scheduledRecoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
-	d.failures[2] = &shortcutRegistrationError{Code: -9878}
+	d.failures[0] = &shortcutRegistrationError{Code: -9878}
 	s.start(d)
 	defer s.shutdown()
 	s.mu.Lock()
-	d.failures[2] = nil
+	d.failures[0] = nil
 	s.mu.Unlock()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
@@ -229,25 +224,23 @@ func TestShortcutRecoveryRunsWithoutReadingOrSavingSettings(t *testing.T) {
 	t.Fatal("no automatic registration after owner release")
 }
 
-func TestShortcutRecoveryRetainsConfigurationReadWarning(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "shortcut.json")
-	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
-		t.Fatal(err)
+func TestLegacyShortcutsDoNotReserveCaptureKeys(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"shortcut.json", "task-shortcut.json"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(`{"enabled":true,"key":"KeyT","control":true,"shift":true}`), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := newService(&memoryStore{value: defaults()})
-	s.configureShortcut(path)
-	warning := s.ShortcutSettings().Message
-	if warning == "" {
-		t.Fatal("missing configuration warning")
+	if err := s.configureCapture(filepath.Join(root, "Captures")); err != nil {
+		t.Fatal(err)
 	}
 	d := &recoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
 	s.start(d)
 	defer s.shutdown()
-	if state := s.ShortcutSettings(); !state.Registered || state.Message != warning {
-		t.Fatal("fallback registration erased config read failure", state)
-	}
-	if state, err := s.SaveShortcut(defaultShortcut()); err != nil || state.Message != "" {
-		t.Fatal("explicit repair did not clear config warning", state, err)
+	key := Shortcut{Enabled: true, Key: "KeyT", Control: true, Shift: true}
+	if state, err := s.SaveCaptureShortcut(key); err != nil || !state.Registered || d.active[0] != key {
+		t.Fatal("obsolete shortcut reserved a key", state, err)
 	}
 }

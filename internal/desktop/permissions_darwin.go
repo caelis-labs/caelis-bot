@@ -45,36 +45,6 @@ static int permission_notification_settings(void) {
 static void permission_reveal(void) {
  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
 }
-static long permission_automation(const char *bundle, int request) {
- @autoreleasepool {
-  NSString *identifier=[NSString stringWithUTF8String:bundle];
-  // Reads must not launch the target or prompt. Not running is unknown, not denied.
-  if([NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count==0) return procNotFound;
-  NSAppleEventDescriptor *target=[NSAppleEventDescriptor descriptorWithBundleIdentifier:identifier];
-  return AEDeterminePermissionToAutomateTarget(target.aeDesc,typeWildCard,typeWildCard,request!=0);
- }
-}
-// Called off the main thread only, following an explicit Settings click. Starting
-// the selected application requests no shell execution and does not create a task.
-static int permission_start_terminal(const char *bundle) {
- @autoreleasepool {
-  NSString *identifier=[NSString stringWithUTF8String:bundle];
-  if([NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count)return 1;
-  dispatch_semaphore_t finished=dispatch_semaphore_create(0);
-  __block BOOL started=NO;
-  dispatch_async(dispatch_get_main_queue(),^{
-   NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:identifier];
-   if(!url){dispatch_semaphore_signal(finished);return;}
-   NSWorkspaceOpenConfiguration *config=[NSWorkspaceOpenConfiguration configuration];
-   config.activates=YES;
-   [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *app,NSError *error){
-    started=app!=nil && error==nil;dispatch_semaphore_signal(finished);
-   }];
-  });
-  if(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC)))return 0;
-  return started;
- }
-}
 */
 import "C"
 
@@ -92,14 +62,7 @@ import (
 
 func desktopWorldSupported() bool { return C.desktop_world_supported() != 0 }
 
-func permissionTerminalBundle(preference string) string {
-	if preference == "system" {
-		// Same extension-based default as opening a task. No file is written.
-		preference = taskterminal.PreferenceForBundle(defaultTerminalBundle("/tmp/Caelis Bot.command"))
-	}
-	return taskterminal.BundleID(preference)
-}
-func systemPermissionState(preference string) SystemPermissionState {
+func systemPermissionState() SystemPermissionState {
 	state := SystemPermissionState{Supported: true, Permissions: []SystemPermission{}}
 	// A code-signing query is process-invariant and may wait on Security services;
 	// it does not need to occupy AppKit while Settings reads current permissions.
@@ -121,31 +84,10 @@ func systemPermissionState(preference string) SystemPermissionState {
 		capture = "authorized"
 	}
 	state.Permissions = append(state.Permissions, SystemPermission{ID: "accessibility", Status: ax}, SystemPermission{ID: "screenCapture", Status: capture})
-	bundle := permissionTerminalBundle(preference)
-	automation := SystemPermission{ID: "automation", Status: "unsupported"}
-	if bundle != "" {
-		v := C.CString(bundle)
-		defer C.free(unsafe.Pointer(v))
-		automation.Status = automationPermissionStatus(int(C.permission_automation(v, 0)))
-		automation.Target = map[string]string{"com.apple.Terminal": "Terminal", "com.googlecode.iterm2": "iTerm2", "com.mitchellh.ghostty": "Ghostty"}[bundle]
-	}
-	state.Permissions = append(state.Permissions, automation)
+	state.Permissions = append(state.Permissions, SystemPermission{ID: "automation", Status: "managed"})
 	return state
 }
-func automationPermissionStatus(code int) string {
-	switch code {
-	case 0:
-		return "authorized"
-	case -1744:
-		return "notDetermined"
-	case -1743, -10004:
-		return "denied"
-	case -600:
-		return "notRunning"
-	}
-	return "unavailable"
-}
-func requestSystemPermission(ctx context.Context, id, preference string) (PermissionRequestResult, error) {
+func requestSystemPermission(ctx context.Context, id string) (PermissionRequestResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PermissionRequestResult{}, err
 	}
@@ -175,28 +117,8 @@ func requestSystemPermission(ctx context.Context, id, preference string) (Permis
 		application.InvokeSync(func() { C.permission_accessibility_request() })
 		return PermissionRequestResult{State: "requested"}, nil
 	case "automation":
-		bundle := permissionTerminalBundle(preference)
-		if bundle == "" {
-			return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
-		}
-		v := C.CString(bundle)
-		defer C.free(unsafe.Pointer(v))
-		if automationPermissionStatus(int(C.permission_automation(v, 0))) == "authorized" {
-			return PermissionRequestResult{State: "authorized"}, nil
-		}
-		if C.permission_start_terminal(v) == 0 {
-			return PermissionRequestResult{}, errors.New("terminal could not start")
-		}
-		if err := ctx.Err(); err != nil {
-			return PermissionRequestResult{}, err
-		}
-		switch automationPermissionStatus(int(C.permission_automation(v, 1))) {
-		case "authorized":
-			return PermissionRequestResult{State: "authorized"}, nil
-		case "denied":
-			return PermissionRequestResult{State: "settingsRequired"}, nil
-		}
-		return PermissionRequestResult{}, errors.New("automation permission is not confirmed")
+		return PermissionRequestResult{State: "settingsOpened"}, openSystemPermissionSettings(id)
+
 	}
 	return PermissionRequestResult{}, errors.New("unsupported permission")
 }

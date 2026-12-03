@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -276,65 +275,6 @@ func TestLegacyWatchlistMigrationKeepsHistoryWithoutFloodingDock(t *testing.T) {
 	}
 }
 
-type replayRuntime struct {
-	*fixtureRuntime
-	recorded bool
-	sends    int
-}
-
-func (f *replayRuntime) WorkMessageRecorded(api.TaskMessage) bool { return f.recorded }
-func (f *replayRuntime) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	f.sends++
-	if f.recorded {
-		return f.states[in.ID].Task, nil
-	}
-	return f.fixtureRuntime.SendWork(ctx, in)
-}
-func TestConfigurableAdmissionCoversResumeButAllowsReceiptReconciliation(t *testing.T) {
-	f := &replayRuntime{fixtureRuntime: newRuntime()}
-	root := t.TempDir()
-	m, e := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
-	if e != nil {
-		t.Fatal(e)
-	}
-	limit := 4
-	m.ConfigureLimit(func() int { return limit })
-	var ids []string
-	for i := 0; i < 4; i++ {
-		v, e := m.StartTask(t.Context(), input(fmt.Sprintf("limit-%03d", i)))
-		if e != nil {
-			t.Fatal(e)
-		}
-		ids = append(ids, v.ID)
-	}
-	if _, e = m.StartTask(t.Context(), input("over-limit")); e == nil {
-		t.Fatal("limit ignored")
-	}
-	limit = 1
-	if _, e = m.SendTask(t.Context(), api.TaskMessage{ID: ids[0], RequestID: "steering-request", Prompt: "Continue this work"}); e != nil {
-		t.Fatal("steering used a new slot", e)
-	}
-	f.complete(ids[0])
-	in := api.TaskMessage{ID: ids[0], RequestID: "resume-request", Prompt: "More work"}
-	if _, e = m.SendTask(t.Context(), in); e == nil {
-		t.Fatal("resumed past limit")
-	}
-	f.recorded = true
-	if _, e = m.SendTask(t.Context(), in); e != nil || f.states[ids[0]].Task.Status != "completed" {
-		t.Fatal("receipt reconciliation blocked", e)
-	}
-	f.recorded = false
-	for _, id := range ids[1:] {
-		f.complete(id)
-	}
-	if _, e = m.SendTask(t.Context(), in); e != nil {
-		t.Fatal("slot not released", e)
-	}
-	if _, e = m.StartTask(t.Context(), input("limit-001")); e != nil {
-		t.Fatal("same start receipt blocked", e)
-	}
-}
-
 func TestBackgroundListLifecycle(t *testing.T) {
 	for _, provider := range []string{"codex", "caelis"} {
 		t.Run(provider, func(t *testing.T) {
@@ -346,7 +286,6 @@ func TestBackgroundListLifecycle(t *testing.T) {
 			}
 			now := time.Now()
 			m.now = func() time.Time { return now }
-			m.ConfigureLimit(func() int { return 12 })
 			var ids []string
 			for i := 0; i < 12; i++ {
 				ids = append(ids, start(t, m, fmt.Sprintf("background-%02d", i)).ID)

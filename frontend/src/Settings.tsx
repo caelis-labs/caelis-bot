@@ -1,30 +1,29 @@
-import {ManagedUpdates} from './ManagedUpdates';
 import {isWebSurface} from './transport';
 import { surfaceReady, surfaceMounted } from './surface-ready';
 import {SettingsToolbarContext,SettingsActionsContext,SettingsBreadcrumbs,type SettingsCrumb} from './settings/SettingsToolbar';
 import { SettingsNavIcon } from './SettingsNavIcon';
 import { XIcon } from './SettingsIcons';
 import {requestChatReturn,settingsHasModal} from './context-navigation';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { desktop } from './desktop';
-import { BotSetup } from './BotSetup';
-import { AppearanceSettings } from './AppearanceSettings';
-import { RuntimeSettings } from './RuntimeSettings';
-import { TelegramSettings } from './TelegramSettings';
-import { WeixinSettings } from './WeixinSettings';
-import { MessagingSettings } from './MessagingSettings';
-import { MachineSettings } from './settings/runtime/MachineSettings';
 import { settingsGroups, settingsDestination, type SettingsSection as Section } from './settings-navigation';
-import { ScreenInputSettings } from './ScreenInputSettings';
-import { ShortcutSettings } from './ShortcutSettings';
-import { PermissionSettings } from './PermissionSettings';
-import { TaskSettings } from './TaskSettings';
 import { useI18n } from './i18n';
 import { LanguageSetting } from './i18n/LanguageSetting';
 import { LoginAtLoginSetting } from './LoginAtLoginSetting';
-import { PluginSettings } from './PluginSettings';
-import { SettingGroup } from './SettingsUI';
 import { UpdateSettingsShell } from './UpdateSettingsShell';
+
+// Keep secondary pages out of the initial General view.
+const BotSetup=lazy(()=>import('./BotSetup').then(module=>({default:module.BotSetup})));
+const AppearanceSettings=lazy(()=>import('./AppearanceSettings').then(module=>({default:module.AppearanceSettings})));
+const RuntimeSettings=lazy(()=>import('./RuntimeSettings').then(module=>({default:module.RuntimeSettings})));
+const TelegramSettings=lazy(()=>import('./TelegramSettings').then(module=>({default:module.TelegramSettings})));
+const WeixinSettings=lazy(()=>import('./WeixinSettings').then(module=>({default:module.WeixinSettings})));
+const MessagingSettings=lazy(()=>import('./MessagingSettings').then(module=>({default:module.MessagingSettings})));
+const MachineSettings=lazy(()=>import('./settings/runtime/MachineSettings').then(module=>({default:module.MachineSettings})));
+const ScreenInputSettings=lazy(()=>import('./ScreenInputSettings').then(module=>({default:module.ScreenInputSettings})));
+const PermissionSettings=lazy(()=>import('./PermissionSettings').then(module=>({default:module.PermissionSettings})));
+const PluginSettings=lazy(()=>import('./PluginSettings').then(module=>({default:module.PluginSettings})));
+const ManagedUpdates=lazy(()=>import('./ManagedUpdates').then(module=>({default:module.ManagedUpdates})));
 
 type Update = { state:string; current:string; latest:string; message:string };
 type UpdatePreferences = { available:boolean; automatic:boolean; waiting:boolean; state?:string; message?:string; format?:string; latest?:string };
@@ -67,33 +66,34 @@ export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) 
    if(event.key==='Escape'){event.preventDefault();close();}
    else if(!isWebSurface()&&event.metaKey&&event.key==='w'){event.preventDefault();void desktop('CloseSettings');}
   };
-  surfaceMounted('settings');
   load();void desktop<string>('AppVersion').then(setVersion);
   window.addEventListener('settings-open',onOpen);window.addEventListener('settings-close',onClose);window.addEventListener('settings-focus',onFocus);window.addEventListener('keydown',key);
-  return()=>{window.removeEventListener('settings-open',onOpen);window.removeEventListener('settings-close',onClose);window.removeEventListener('settings-focus',onFocus);window.removeEventListener('keydown',key);};
+  const unmount=surfaceMounted('settings');
+  return()=>{unmount();window.removeEventListener('settings-open',onOpen);window.removeEventListener('settings-close',onClose);window.removeEventListener('settings-focus',onFocus);window.removeEventListener('keydown',key);};
  },[]);
  useEffect(()=>{if(content.current)content.current.scrollTop=0;if(section==='connections')setRuntimeVisited(true);if(section==='telegram')setTelegramVisited(true);if(section==='weixin')setWeixinVisited(true);
   if(isWebSurface())content.current?.closest('.settings-window')?.querySelector<HTMLElement>('aside nav [aria-current=page]')?.scrollIntoView({block:'nearest',inline:'nearest'});
  },[section]);
  useEffect(()=>{if(visible&&opened)surfaceReady('settings');},[visible,opened,section]);
  const [actionsHost,setActionsHost]=useState<HTMLDivElement|null>(null);
- if(section==='setup')return <main className="settings-window setup-window"><div className="setup-page"><BotSetup active={visible} focusVersion={focusVersion} onDone={()=>setSection('connections')}/></div></main>;
+ const loading=<p role="status">{t('common.loading')}</p>;
+ if(section==='setup')return <main className="settings-window setup-window"><div className="setup-page"><Suspense fallback={loading}><BotSetup active={visible} focusVersion={focusVersion} onDone={()=>setSection('connections')}/></Suspense></div></main>;
  const channel=section==='telegram'||section==='weixin';
  const crumbs=[{label:t('settings.windowTitle'),open:()=>navigate('general')},...(trail.length?trail:channel?[{label:t('settings.chatConnections'),open:()=>navigate('chatConnections')},{label:section==='telegram'?'Telegram':t('settings.weixinTitle')}]:[{label:t(`settings.${section}`)}])];
  return <SettingsToolbarContext.Provider value={setTrail}><SettingsActionsContext.Provider value={actionsHost}><main className="settings-window">
   <aside><div className="settings-identity"><img src="/icons/caelis-avatar.png" alt=""/><div><strong>Caelis Bot</strong><small>{version}</small></div></div><nav aria-label={t('settings.navLabel')}>{groups.map(group=><div className="settings-nav-group" key={group.title}><p>{t(group.title)}</p>{group.sections.map(id=><button key={id} aria-current={section===id||(section==='telegram'||section==='weixin')&&id==='chatConnections'?'page':undefined} onClick={()=>{if(!settingsHasModal()&&window.dispatchEvent(new Event('settings-navigate',{cancelable:true})))navigate(id);}}><SettingsNavIcon section={id}/><span>{t(`settings.${id}`)}</span></button>)}</div>)}</nav></aside>
   <div className="settings-main"><header className="settings-toolbar"><SettingsBreadcrumbs items={crumbs} label={t('settings.navLabel')}/><div className="settings-page-actions" ref={setActionsHost}/>{isWebSurface()&&<button className="context-navigation settings-navigation" aria-label={t('native.closeSettings')} onClick={()=>requestChatReturn(false,visible,()=>void desktop('CloseSettings'))}><XIcon size={18}/></button>}</header><div className="settings-content" ref={content}>
-   <div className="settings-page" data-section="permissions" hidden={section!=='permissions'}>{section==='permissions'&&<><h1>{t('settings.permissions')}</h1><PermissionSettings embedded active={visible} focusVersion={focusVersion}/></>}</div>
-   <div className="settings-page" data-section="connections" hidden={section!=='connections'}>{(runtimeVisited||section==='connections')&&<RuntimeSettings active={visible&&section==='connections'} refreshKey={opened}/>}</div>
-   <div className="settings-page" data-section="chatConnections" hidden={section!=='chatConnections'}>{section==='chatConnections'&&<MessagingSettings active={visible} focusVersion={focusVersion} openTelegram={()=>navigate('telegram')} openWeixin={()=>navigate('weixin')}/>}</div>
-   <div className="settings-page" data-section="telegram" hidden={section!=='telegram'}>{(telegramVisited||section==='telegram')&&<TelegramSettings active={visible&&section==='telegram'}/>}</div>
-   <div className="settings-page" data-section="weixin" hidden={section!=='weixin'}>{(weixinVisited||section==='weixin')&&<WeixinSettings active={visible&&section==='weixin'}/>}</div>
-   <div className="settings-page" data-section="extras" hidden={section!=='extras'}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</div>
-   <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}>{section==='plugins'&&<PluginSettings visible={visible}/>}</div>
-   <div className="settings-page" data-section="machines" hidden={section!=='machines'}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</div>
-   <div className="settings-page" data-section={section} key={section} hidden={['permissions','connections','chatConnections','telegram','weixin','machines','extras','plugins'].includes(section)}>
-   {section==='general'?<General active={visible} focusVersion={focusVersion}/>:section==='appearance'?<AppearanceSettings/>:['connections','chatConnections','telegram','weixin','machines','extras','plugins','permissions'].includes(section)?null:<Updates version={version} active={visible} focusVersion={focusVersion}/>}
-   </div>
+   <div className="settings-page" data-section="general" hidden={section!=='general'}><General active={visible&&section==='general'} focusVersion={focusVersion}/></div>
+   <div className="settings-page" data-section="permissions" hidden={section!=='permissions'}><Suspense fallback={section==='permissions'?loading:null}>{section==='permissions'&&<><h1>{t('settings.permissions')}</h1><PermissionSettings embedded active={visible} focusVersion={focusVersion}/></>}</Suspense></div>
+   <div className="settings-page" data-section="connections" hidden={section!=='connections'}><Suspense fallback={section==='connections'?loading:null}>{(runtimeVisited||section==='connections')&&<RuntimeSettings active={visible&&section==='connections'} refreshKey={opened}/>}</Suspense></div>
+   <div className="settings-page" data-section="chatConnections" hidden={section!=='chatConnections'}><Suspense fallback={section==='chatConnections'?loading:null}>{section==='chatConnections'&&<MessagingSettings active={visible} focusVersion={focusVersion} openTelegram={()=>navigate('telegram')} openWeixin={()=>navigate('weixin')}/>}</Suspense></div>
+   <div className="settings-page" data-section="telegram" hidden={section!=='telegram'}><Suspense fallback={section==='telegram'?loading:null}>{(telegramVisited||section==='telegram')&&<TelegramSettings active={visible&&section==='telegram'}/>}</Suspense></div>
+   <div className="settings-page" data-section="weixin" hidden={section!=='weixin'}><Suspense fallback={section==='weixin'?loading:null}>{(weixinVisited||section==='weixin')&&<WeixinSettings active={visible&&section==='weixin'}/>}</Suspense></div>
+   <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</Suspense></div>
+   <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}><Suspense fallback={section==='plugins'?loading:null}>{section==='plugins'&&<PluginSettings visible={visible}/>}</Suspense></div>
+   <div className="settings-page" data-section="machines" hidden={section!=='machines'}><Suspense fallback={section==='machines'?loading:null}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</Suspense></div>
+   {section==='appearance'&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
+   {section==='updates'&&<div className="settings-page" data-section="updates"><Suspense fallback={loading}><Updates version={version} active={visible} focusVersion={focusVersion}/></Suspense></div>}
   </div></div>
  </main></SettingsActionsContext.Provider></SettingsToolbarContext.Provider>;
 }
@@ -102,8 +102,7 @@ function General({active,focusVersion}:{active:boolean;focusVersion:number}) {
  const {t}=useI18n();
 
  return <section className="general-settings">
-  <h1>{t('settings.general')}</h1><div className="general-preferences"><h2>{t('settings.preferences')}</h2><LanguageSetting/>{!isWebSurface()&&<LoginAtLoginSetting active={active} focusVersion={focusVersion}/>}</div><TaskSettings/>
-  {!isWebSurface()&&<SettingGroup title={t('settings.shortcuts')}><ShortcutSettings/><ShortcutSettings tasks/></SettingGroup>}
+  <h1>{t('settings.general')}</h1><div className="general-preferences"><h2>{t('settings.preferences')}</h2><LanguageSetting/>{!isWebSurface()&&<LoginAtLoginSetting active={active} focusVersion={focusVersion}/>}</div>
 
  </section>;
 }

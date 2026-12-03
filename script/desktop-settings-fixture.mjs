@@ -47,7 +47,8 @@ export const Call={ByName:async(name,...args)=>{
  case 'AppVersion':return 'Synthetic Dev';
  case 'SystemPermissions':return {supported:true,appPath:'/Synthetic/Caelis Settings Preview.app',development:true,permissions:[{id:'accessibility',status:'authorized'},{id:'screenCapture',status:'notDetermined'},{id:'automation',status:'notDetermined',target:'Terminal'},{id:'notifications',status:'authorized'}]};
  case 'SurfaceReady':return;
- case 'OpenTaskTerminal':return; // Record the original ID; no real task/window.
+ case 'WorkerTerminalChoices':return [{id:'terminal',name:'Terminal'},{id:'ghostty',name:'Ghostty'}];
+ case 'OpenWorkerTerminal':case 'OpenTaskTerminal':return; // Record the original ID; no real task/window.
  case 'OpenSettings':native('settings');return;
  case 'OpenHistory':native('chat');return;
  case 'CloseSettings':case 'CloseHistory':native('hide');return;
@@ -60,9 +61,7 @@ export const Call={ByName:async(name,...args)=>{
  case 'ContentState':return {appearance:{revision:1,selection:{character:'builtin:caelis',avatar:'follow'},model:'',avatar:'',basic:false,key:'builtin:caelis'},characters:[{id:'builtin:caelis',name:'Caelis',pack:'',group:''}],avatars:[],packs:[],notice:''};
  case 'Placement':return {scale:1};
  case 'LoginAtLoginStatus':return {supported:true,enabled:false,state:'off',registered:false};
- case 'TaskPreferences':return {revision:1,maxRunning:6,terminal:'system',customCommand:''};
- case 'TerminalChoices':return [{id:'system',name:'System',available:true}];
- case 'ShortcutSettings':case 'TaskShortcutSettings':return {shortcut:{enabled:true,key:method==='TaskShortcutSettings'?'KeyT':'Space',control:true,shift:true,alt:false,meta:false},registered:true,message:''};
+ case 'CaptureShortcutSettings':case 'PasteShortcutSettings':return {shortcut:{enabled:true,key:method==='CaptureShortcutSettings'?'F1':'F3',control:false,shift:false,alt:false,meta:false},registered:true,message:''};
  case 'TelegramStatus':return {enabled:false,bot:'',owner:'',paired:false,candidate:'',pairURL:'',issue:''};
  case 'WeixinStatus':return {phase:'unconfigured'};
  case 'SSHHosts':return {hosts:['fedora','bastion']};

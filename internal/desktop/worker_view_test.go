@@ -9,6 +9,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/app"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 )
 
 type assemblyWorkerTasks []api.Task
@@ -156,5 +157,51 @@ func TestAssemblyChatTaskEntrySurvivesCardRemoval(t *testing.T) {
 	s.shutdown()
 	if err := s.OpenTaskTerminal("peer"); err == nil || *viewed != 1 {
 		t.Fatal("stopped surface opened history")
+	}
+}
+
+func TestWorkerTerminalDiscoveryAndSelectionStayOnOriginalLocalTask(t *testing.T) {
+	assembly, viewed := workerRoutingAssembly(t)
+	s := assembly.Service
+	probes := 0
+	s.terminalChoices = func() []taskterminal.Choice {
+		probes++
+		return []taskterminal.Choice{
+			{ID: "system", Available: true},
+			{ID: "terminal", Name: "Terminal", Available: true},
+			{ID: "ghostty", Name: "Ghostty", Available: false},
+		}
+	}
+	opened := [][2]string{}
+	s.taskWindows = &taskControllerStub{choice: func(_ context.Context, id, app string) error {
+		opened = append(opened, [2]string{id, app})
+		return nil
+	}}
+	for _, id := range []string{"peer", "foreign"} {
+		if _, err := s.WorkerTerminalChoices(id); err == nil {
+			t.Fatal("foreign terminal discovery accepted", id)
+		}
+		if err := s.OpenWorkerTerminal(t.Context(), id, "system"); err == nil {
+			t.Fatal("foreign terminal selection accepted", id)
+		}
+	}
+	if probes != 0 || len(opened) != 0 || *viewed != 0 {
+		t.Fatal("nonlocal target reached terminal discovery or dispatch")
+	}
+	choices, err := s.WorkerTerminalChoices("local-codex")
+	if err != nil || len(choices) != 1 || choices[0].ID != "terminal" || probes != 1 {
+		t.Fatal(choices, err, probes)
+	}
+	if err := s.OpenWorkerTerminal(t.Context(), "local-codex", "system"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.OpenWorkerTerminal(t.Context(), "local-caelis", "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.OpenWorkerTerminal(t.Context(), "local-codex", "ghostty"); err == nil {
+		t.Fatal("disappeared terminal dispatched")
+	}
+	if !slices.Equal(opened, [][2]string{{"local-codex", "system"}, {"local-caelis", "terminal"}}) || *viewed != 0 {
+		t.Fatal("terminal selection changed the original task route", opened, *viewed)
 	}
 }

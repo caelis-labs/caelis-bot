@@ -96,7 +96,6 @@ func TestPeerAllApprovalsArriveWithoutDetailBeyondStreamBudget(t *testing.T) {
 		t.Run(fmt.Sprint("events-failed=", failEvents), func(t *testing.T) {
 			target, streams := r2ObservationTarget(t, failEvents)
 			s, m, _, machine, _ := dualPeerConnect(t, target)
-			m.ConfigureLimit(func() int { return 20 })
 			for i := range 17 {
 				if _, err := m.StartTask(t.Context(), api.TaskStart{Machine: machine, RequestID: fmt.Sprintf("active-%d", i), Prompt: "native approval"}); err != nil {
 					t.Fatal(err)

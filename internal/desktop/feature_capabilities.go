@@ -29,7 +29,7 @@ func (s *Service) FeatureCapabilities() FeatureCapabilities {
 	if !capture {
 		return result
 	}
-	for _, permission := range systemPermissionState(s.permissionTerminal()).Permissions {
+	for _, permission := range systemPermissionState().Permissions {
 		if permission.ID == "screenCapture" {
 			result.Capture.Permission = permission.Status
 			break

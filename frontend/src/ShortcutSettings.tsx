@@ -9,15 +9,14 @@ import { useI18n } from './i18n';
 
 type Shortcut={enabled:boolean;key:string;control:boolean;alt:boolean;shift:boolean;meta:boolean};
 type State={shortcut:Shortcut;registered:boolean;message:string;status?:'available'|'conflict'|'disabled'|'unavailable'};
-const initial:Shortcut={enabled:true,key:'Space',control:true,alt:false,shift:true,meta:false};
+const initial:Shortcut={enabled:true,key:'F1',control:false,alt:false,shift:false,meta:false};
 const mac=navigator.platform.toLowerCase().includes('mac');
 function label(v:Shortcut){return [v.control?(mac?'⌃':'Ctrl'):'',v.alt?(mac?'⌥':'Alt'):'',v.shift?(mac?'⇧':'Shift'):'',v.meta?(mac?'⌘':'Meta'):'',v.key.replace(/^Key|^Digit/,'').replace('Space',mac?'␣':'Space')].filter(Boolean).join(mac?'':' + ');}
-export function ShortcutSettings(props:{tasks?:boolean;capture?:boolean;paste?:boolean}){return isWebSurface()?null:<NativeShortcutSettings {...props}/>;}
-function NativeShortcutSettings({tasks=false,capture=false,paste=false}:{tasks?:boolean;capture?:boolean;paste?:boolean}){
- const screen=capture||paste;
- const defaults:Shortcut=screen?{...initial,key:paste?'F3':'F1',control:false,shift:false}:tasks?{...initial,key:'KeyT'}:initial;
- const prefix=capture?'Capture':paste?'Paste':tasks?'Task':'';
- const title=capture?'settings.captureShortcutTitle':paste?'settings.pasteShortcutTitle':tasks?'settings.taskShortcutTitle':'settings.shortcutTitle';
+export function ShortcutSettings(props:{paste?:boolean}){return isWebSurface()?null:<NativeShortcutSettings {...props}/>;}
+function NativeShortcutSettings({paste=false}:{paste?:boolean}){
+ const defaults:Shortcut={...initial,key:paste?'F3':'F1'};
+ const prefix=paste?'Paste':'Capture';
+ const title=paste?'settings.pasteShortcutTitle':'settings.captureShortcutTitle';
  const {t}=useI18n();
  const edit=useRef<HTMLButtonElement>(null),recorder=useRef<HTMLInputElement>(null);
  const [value,setValue]=useState<Shortcut>(defaults),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[message,setMessage]=useState('');
@@ -51,7 +50,7 @@ function NativeShortcutSettings({tasks=false,capture=false,paste=false}:{tasks?:
      event.preventDefault();event.stopPropagation();
      if(event.key==='Escape'){cancel();return;}
      if(event.repeat||event.nativeEvent.isComposing||['Control','Alt','Shift','Meta'].includes(event.key))return;
-     if(!/^(Space|Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(event.code)||!(event.ctrlKey||event.altKey||event.metaKey||(screen&&/^F([1-9]|1[0-2])$/.test(event.code)))){setMessage(t(screen?'settings.captureShortcutInvalid':'settings.shortcutInvalidPrompt'));return;}
+     if(!/^(Space|Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(event.code)||!(event.ctrlKey||event.altKey||event.metaKey||/^F([1-9]|1[0-2])$/.test(event.code))){setMessage(t('settings.captureShortcutInvalid'));return;}
      void save({enabled:true,key:event.code,control:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
     }}/><button className="shortcut-cancel" onMouseDown={event=>event.preventDefault()} onClick={cancel}>{t('common.cancel')}</button></>:<>
      {value.enabled?<kbd className="shortcut-keycap">{label(value)}</kbd>:<span className="shortcut-unset">{t('settings.shortcutOff')}</span>}

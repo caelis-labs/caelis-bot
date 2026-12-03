@@ -26,7 +26,9 @@ func newMacLoginAtLogin() loginAtLoginController {
 func (m macLoginAtLogin) Status() LoginAtLoginStatus {
 	id := C.CString(m.bundleID)
 	defer C.free(unsafe.Pointer(id))
-	state := application.InvokeSyncWithResult(func() int { return int(C.bot_login_item_status(id)) })
+	// The ServiceManagement status RPC can block on the system daemon.
+	// Keep the read on the bridge worker so it cannot delay AppKit presentation.
+	state := int(C.bot_login_item_status(id))
 	switch state {
 	case -1:
 		return LoginAtLoginStatus{State: "unsupported"}

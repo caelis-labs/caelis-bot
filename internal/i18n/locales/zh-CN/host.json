@@ -42,7 +42,6 @@
   "taskRequiresParams": "任务需要稳定请求标识、简短标题和明确要求",
   "installingUpdateRetryLater": "正在安装更新，请稍后重试",
   "sameRequestIdDifferentTask": "同一请求标识不能用于不同任务",
-  "taskCapacityFull": "运行中的任务已达到上限。请等待任务结束，或在设置中调整后台任务数量。",
   "runtimeReturnedDifferentTask": "运行时返回了不同任务",
   "onlyOperateBotCreatedTasks": "只能操作当前运行时中 Bot 自己创建的任务",
   "requiresRequestIdAndRequirements": "需要稳定请求标识和任务要求",

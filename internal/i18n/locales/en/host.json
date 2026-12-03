@@ -42,7 +42,6 @@
   "taskRequiresParams": "Task requires a stable request ID, brief title, and clear requirements",
   "installingUpdateRetryLater": "Installing updates. Try again later.",
   "sameRequestIdDifferentTask": "Same request ID cannot be used for different tasks",
-  "taskCapacityFull": "The running-task limit is reached. Wait for work to finish or adjust Background tasks in Settings.",
   "runtimeReturnedDifferentTask": "Runtime returned a different task",
   "onlyOperateBotCreatedTasks": "Can only operate on Bot-created tasks in the current runtime",
   "requiresRequestIdAndRequirements": "Requires stable request ID and task requirements",

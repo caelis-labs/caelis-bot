@@ -62,7 +62,7 @@ func TestWindowsManagerFirstClickWaitsForOriginalHostMapping(t *testing.T) {
 			var receipt []byte
 			var accepted string
 			var events []WindowEvent
-			m := NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path string) (Window, error) {
+			m := NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path, _ string) (Window, error) {
 				launches++
 				data, err := os.ReadFile(path)
 				if err != nil {

@@ -3,7 +3,9 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -559,5 +561,82 @@ func TestManagerCapacityStopOriginalCompletesBeforeInterruptReportsFact(t *testi
 	view, err := m.ReadTaskRequest(ctx, request)
 	if err != nil || view.Status != "completed" || !strings.Contains(view.Result, "停止请求未确认及时生效") {
 		t.Fatal("original request lost stop resolution after report", view, err)
+	}
+}
+
+func TestManagerContinuesOriginalWorkerThroughNativeQueueAboveOldLimit(t *testing.T) {
+	s, f, d, m := taskPair(t)
+	sendSynthetic(t, s, "queued-continuation-parent")
+	original := newTask(t, m, "queued-original-worker")
+	finishTask(s, f, original.ID, "completed")
+	ctx := testContext(t)
+	if task, err := m.ReadTask(ctx, original.ID); err != nil || task.Status != "completed" {
+		t.Fatal("test original did not complete", task, err)
+	}
+	for i := range 6 {
+		newTask(t, m, fmt.Sprintf("active-worker-%d", i))
+	}
+	queued, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	resume := func() { releaseOnce.Do(func() { close(release) }) }
+	defer resume()
+	s.capacityBackoff = func(int) time.Duration {
+		close(queued)
+		<-release
+		return 0
+	}
+	request := "queued-original-continuation"
+	f.mu.Lock()
+	handle := f.handle
+	var attempts []string
+	f.handle = func(msg wireMessage) (any, bool) {
+		if msg.Method == "turn/start" {
+			var params struct {
+				ClientID string `json:"clientUserMessageId"`
+				ThreadID string `json:"threadId"`
+			}
+			_ = json.Unmarshal(msg.Params, &params)
+			if params.ClientID == request {
+				attempts = append(attempts, params.ThreadID)
+				if len(attempts) == 1 {
+					return capacityRejection(), true
+				}
+			}
+		}
+		return handle(msg)
+	}
+	f.mu.Unlock()
+	in := api.TaskMessage{ID: original.ID, RequestID: request, Prompt: "Continue the same fixture workspace."}
+	done := make(chan managerResult, 1)
+	go func() {
+		task, err := m.SendTask(ctx, in)
+		done <- managerResult{task, err}
+	}()
+	select {
+	case <-queued:
+	case result := <-done:
+		t.Fatal("continuation settled before reaching native capacity", result)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if pending, err := m.ReadTaskRequest(ctx, request); err != nil || pending.ID != original.ID || pending.Status != "pending" {
+		t.Fatal("queued original receipt was lost", pending, err)
+	}
+	resume()
+	result := awaitManagerResult(t, "native-queued continuation", done)
+	if result.err != nil || result.task.ID != original.ID || result.task.Workspace != original.Workspace || result.task.Outcome != "accepted" {
+		t.Fatal("original worker did not continue", result)
+	}
+	if again, err := m.SendTask(ctx, in); err != nil || again.ID != original.ID || again.Outcome != "accepted" {
+		t.Fatal("duplicate did not resolve to the original receipt", again, err)
+	}
+	f.mu.Lock()
+	starts := d.starts
+	f.mu.Unlock()
+	if starts != 7 || !slices.Equal(attempts, []string{"owned-worker-1", "owned-worker-1"}) {
+		t.Fatal("continuation switched threads or dispatched again", starts, attempts)
+	}
+	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 7 {
+		t.Fatal("existing active tasks were lost", page, err)
 	}
 }

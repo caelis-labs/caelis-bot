@@ -586,9 +586,9 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   let mounted=true;
   const stopVisibility=retryRead(()=>desktop<boolean>('HistoryVisible'),v=>{if(mounted&&v)visible();});
   const key=(e:KeyboardEvent)=>{const hasOverlay=!!document.querySelector('dialog[open], .attachment-menu, .message-menu, .artifact-context-menu');if(shouldCloseHistoryOnKey(e.key,e.metaKey,activeNow,e.defaultPrevented,e.isComposing,hasOverlay,isWebSurface())){e.preventDefault();void flushVisibleComposer().then(()=>desktop('CloseHistory')).catch(()=>{});}};
-  surfaceMounted('chat');
   window.addEventListener('history-open',opened);window.addEventListener('history-visible',visible);window.addEventListener('history-close',closed);window.addEventListener('keydown',key);
-  return()=>{mounted=false;stopVisibility();window.removeEventListener('history-open',opened);window.removeEventListener('history-visible',visible);window.removeEventListener('history-close',closed);window.removeEventListener('keydown',key);};
+  const unmount=surfaceMounted('chat');
+  return()=>{unmount();mounted=false;stopVisibility();window.removeEventListener('history-open',opened);window.removeEventListener('history-visible',visible);window.removeEventListener('history-close',closed);window.removeEventListener('keydown',key);};
  },[]);
  useLayoutEffect(()=>{
   if(!active)return;

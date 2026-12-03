@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useEffectEvent, useRef, useState} from 'react';
 import {desktop} from './desktop';
 import {useI18n} from './i18n';
 import {SettingGroup, SettingRow} from './SettingsUI';
@@ -10,31 +10,28 @@ export function LoginAtLoginSetting({active,focusVersion}:{active:boolean;focusV
  const [status,setStatus]=useState<LoginAtLoginStatus|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const epoch=useRef(0),changing=useRef(false),errorKind=useRef<'load'|'action'|''>('');
- const mounted=useRef(true),wasActive=useRef(false),lastRead=useRef(0);
+ const mounted=useRef(true),reading=useRef(false),lastRead=useRef(0);
  useEffect(()=>{
   mounted.current=true;
-  return()=>{mounted.current=false;epoch.current++;};
+  return()=>{mounted.current=false;};
  },[]);
- useEffect(()=>{
-  if(!active){wasActive.current=false;epoch.current++;return;}
-  const opening=!wasActive.current;
-  wasActive.current=true;
-  // AppKit may report focus immediately after opening the window. Coalesce
-  // that event with the open read, while still refreshing on later returns.
-  if(!opening&&Date.now()-lastRead.current<1000)return;
-  lastRead.current=Date.now();
-  const refresh=async()=>{
-   if(changing.current)return;
-   const current=epoch.current;
-   try{
-    const value=await desktop<LoginAtLoginStatus>('LoginAtLoginStatus');
-    if(mounted.current&&active&&current===epoch.current){setStatus(value);if(errorKind.current==='load'){errorKind.current='';setError('');}}
-   }catch{
-    if(mounted.current&&active&&current===epoch.current&&errorKind.current!=='action'){errorKind.current='load';setError(t('settings.loginAtLoginLoadFailed'));}
-   }
-  };
-  void refresh();
- },[active,focusVersion,t]);
+ const refresh=useEffectEvent(async()=>{
+  // A quick reopen or tab round trip can keep the last system snapshot
+  // interactive. Coalesce refreshes while ServiceManagement is responding.
+  if(changing.current||reading.current||Date.now()-lastRead.current<1000)return;
+  reading.current=true;
+  const current=epoch.current;
+  try{
+   const value=await desktop<LoginAtLoginStatus>('LoginAtLoginStatus');
+   if(mounted.current&&current===epoch.current){setStatus(value);if(errorKind.current==='load'){errorKind.current='';setError('');}}
+  }catch{
+   if(mounted.current&&current===epoch.current&&errorKind.current!=='action'){errorKind.current='load';setError(t('settings.loginAtLoginLoadFailed'));}
+  }finally{
+   reading.current=false;
+   if(current===epoch.current)lastRead.current=Date.now();
+  }
+ });
+ useEffect(()=>{if(active)void refresh();},[active,focusVersion,t]);
  const change=async(enabled:boolean)=>{
   if(changing.current)return;
   changing.current=true;epoch.current++;setBusy(true);errorKind.current='';setError('');

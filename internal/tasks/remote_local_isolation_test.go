@@ -106,7 +106,6 @@ func TestReviewRemoteReadCannotBlockExistingLocalStop(t *testing.T) {
 func TestReviewUnknownRemoteCapacityCannotRejectLocalCreate(t *testing.T) {
 	f := &isolationReviewRuntime{fixtureRuntime: newRuntime()}
 	m := isolationReviewManager(t, f)
-	m.ConfigureLimit(func() int { return 1 })
 	f.unknownStart = true
 	in := input("uncertain-remote")
 	in.Machine = "peer-B"

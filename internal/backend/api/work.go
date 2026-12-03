@@ -24,7 +24,7 @@ type WorkConversationReader interface {
 }
 
 // RecordedWorkMessage permits reconciliation of a previously submitted request
-// even when no new execution slots remain. Adapters still check its exact intent.
+// without dispatching duplicate work. Adapters still check its exact intent.
 type RecordedWorkMessage interface{ WorkMessageRecorded(TaskMessage) bool }
 
 // WorkMessageRejection proves this invocation did not accept the message, before
@@ -33,7 +33,7 @@ type RecordedWorkMessage interface{ WorkMessageRecorded(TaskMessage) bool }
 type WorkMessageRejection struct {
 	Cause error
 	// Code is a stable, optional local classification, never native error text.
-	// Creation refusals use updater_paused, capacity_full, work_admission_failed,
+	// Creation refusals use updater_paused, work_admission_failed,
 	// workspace_invalid, source_not_authorized, native_conflict or native_rejected.
 	// Preparation failures use input_preparation_failed, input_validation_failed
 	// or workspace_preparation_failed; none implies a safe timed retry.

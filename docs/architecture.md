@@ -247,8 +247,8 @@ archived history does not authorize resuming a lost execution or settling its ef
 Observers and reads recover with bounded attempts/deadlines; one failed Worker/channel
 cannot gate resident connection or controls. Wire projection drains oversized values;
 bounded queues and observer restart preserve receipts. Reconnection does not prove that
-work survived. Activity evidence is separate from receipts: idle can release capacity
-without resolving unknown input. Completed/not-loaded is not a permanent Worker ban.
+work survived. Activity evidence is separate from receipts. An idle
+Worker may still have an unresolved input outcome. Completed/not-loaded is not a permanent Worker ban.
 
 Draft restoration never sends. Exact receipts reconcile optimistic messages; rejection/
 uncertainty retains content without overwriting newer edits. Screen submissions have
@@ -389,9 +389,11 @@ the original task ID.
 The dock renders task status and title from the ledger without terminal capture. The renderer remembers the split and selected task. Observation,
 follow-up, stop and decisions continue through the original Manager and Runtime route.
 Closing the pane stops only observation. The terminal button checks the original local
-attach target and uses the existing controller. One-use attach receipts prove delivery,
-with launch and teardown bound to the original process identity. Browser task panes
-retain their existing observation flow.
+attach target and discovers available terminal apps on demand. The system default
+opens when there is a single choice. An existing window or uncertain launch keeps
+its original controller and identity. One-use attach receipts prove delivery,
+with launch and teardown bound to the original process identity. Browser task panes provide task observation and follow-up. The original Runtime
+owns its own capacity feedback and retry behavior for each Worker.
 
 [machines](../internal/machines/service.go) keeps A's product task and B's isolated work
 owner. Foreign work never enters B's resident chat, task list, notifications or Agent.
