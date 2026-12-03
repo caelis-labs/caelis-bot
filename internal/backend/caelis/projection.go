@@ -355,6 +355,17 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 	}
 	if key != "" {
 		if v.Seen[key] {
+			// Exact recovery may revisit a v9 event whose body was already
+			// projected without its occurrence time. Leave all other facts intact.
+			if id, at := nativeUserMessageTime(v.State.SessionId, e); at != 0 {
+				for i := range v.Items {
+					item := &v.Items[i]
+					if item.ID == id && item.Kind == "user" && item.SeenAt == 0 {
+						item.SeenAt = at
+						break
+					}
+				}
+			}
 			return
 		}
 		v.Seen[key] = true
@@ -485,17 +496,11 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 	if turn == "" {
 		turn = value(e.ActivityId)
 	}
-	id := turn + "/" + kind
 	requestID := ""
 	if kind == "user" || kind == "activation" || kind == "hostNotice" {
 		requestID = value(e.InputOperationId)
-		if requestID != "" {
-			id += "/" + requestID
-		}
 	}
-	if update.MessageID != "" {
-		id += "/" + update.MessageID
-	}
+	id := messageProjectionID(turn, kind, requestID, update.MessageID)
 	if kind == "user" && value(e.TurnId) != "" && scope.owner() != "" && scope.SessionID == v.State.SessionId && (e.SessionId == nil || value(e.SessionId) == scope.SessionID) {
 		scope.TurnID = value(e.TurnId)
 		if v.InputScopes == nil {
@@ -518,7 +523,8 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		}
 	}
 	var seenAt int64
-	if kind == "user" && e.OccurredAt != nil && !e.OccurredAt.IsZero() {
+	if kind == "user" && (e.SessionId == nil || value(e.SessionId) == v.State.SessionId) &&
+		e.Delivery.Mode != wire.DeliveryModeTransient && e.OccurredAt != nil && !e.OccurredAt.IsZero() {
 		seenAt = e.OccurredAt.UnixMicro()
 	}
 	for i := len(v.Items) - 1; i >= 0; i-- {
@@ -532,6 +538,36 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		}
 	}
 	v.Items = append(v.Items, api.Item{ID: id, RequestID: requestID, TurnKey: turn, Kind: kind, Text: content.Text, Status: status, SeenAt: seenAt})
+}
+
+func messageProjectionID(turn, kind, request, message string) string {
+	id := turn + "/" + kind
+	if request != "" {
+		id += "/" + request
+	}
+	if message != "" {
+		id += "/" + message
+	}
+	return id
+}
+
+func nativeUserMessageTime(sid string, e wire.Envelope) (string, int64) {
+	if e.OccurredAt == nil || e.OccurredAt.IsZero() || value(e.TurnId) == "" ||
+		e.SessionId != nil && value(e.SessionId) != sid || value(e.Scope) != "" && value(e.Scope) != "main" ||
+		value(e.ApprovalRequestId) != "" || e.ParentTool != nil || e.AgentCommunicationSource != nil ||
+		e.Delivery.Mode == wire.DeliveryModeTransient || e.Update == nil {
+		return "", 0
+	}
+	var update struct {
+		Kind      string `json:"sessionUpdate"`
+		MessageID string `json:"messageId"`
+		Content   struct{ Type, Text string }
+	}
+	if json.Unmarshal(*e.Update, &update) != nil || update.Kind != "user_message_chunk" ||
+		update.Content.Type != "text" || update.Content.Text == "" {
+		return "", 0
+	}
+	return messageProjectionID(value(e.TurnId), "user", value(e.InputOperationId), update.MessageID), e.OccurredAt.UnixMicro()
 }
 
 func finishAssistantStream(v *view, turn string) {
