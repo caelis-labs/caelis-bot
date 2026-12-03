@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -62,7 +63,7 @@ func TestWriteTimeoutRetainsActualCommitResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.json")
 			release := make(chan struct{})
-			err := write(path, map[string]int{"value": 1}, 100*time.Millisecond, func(path string, body []byte, a *writeAttempt) error {
+			err := write(path, map[string]int{"value": 1}, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
 				a.stage.Store(writeSync)
 				<-release
 				if fail {
@@ -89,13 +90,68 @@ func TestWriteTimeoutRetainsActualCommitResult(t *testing.T) {
 	}
 }
 
+func TestWriteAdmissionDeadlineBeforeReplacementKeepsCheckpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	synctest.Test(t, func(t *testing.T) {
+		if err := WriteConfirmed(path, "pending"); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
+			a.stage.Store(writeSync)
+			<-release
+			return writeBytes(path, body, a)
+		})
+		close(release)
+		var failure *WriteError
+		if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || failure.Stage != "sync" || failure.MayHavePublished || failure.Completion == nil {
+			t.Fatalf("sync deadline did not fence replacement: %v", err)
+		}
+		if outcome := <-failure.Completion; !errors.Is(outcome.Err, context.DeadlineExceeded) {
+			t.Fatalf("late writer was able to replace the checkpoint: %+v", outcome)
+		}
+	})
+	if body, err := os.ReadFile(path); err != nil || string(body) != "\"pending\"\n" {
+		t.Fatalf("pending checkpoint was lost: %q %v", body, err)
+	}
+}
+
+func TestWriteAdmissionDeadlineDuringReplacementPreservesUncertainty(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "state.json")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
+			staged := filepath.Join(root, "staged.json")
+			if err := os.WriteFile(staged, body, 0600); err != nil {
+				return err
+			}
+			return a.replace(func() error {
+				<-release
+				return renameStateFile(staged, path)
+			})
+		})
+		close(release)
+		var failure *WriteError
+		if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || failure.Stage != "rename" || !failure.MayHavePublished || failure.Completion == nil {
+			t.Fatalf("in-flight replacement lost its uncertainty: %v", err)
+		}
+		if outcome := <-failure.Completion; outcome.Err != nil {
+			t.Fatal(outcome.Err)
+		}
+	})
+	if body, err := os.ReadFile(path); err != nil || string(body) != "\"dispatching\"\n" {
+		t.Fatalf("late replacement was lost: %q %v", body, err)
+	}
+}
+
 func TestReadAfterWritesSeesLateAtomicReplacement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := Write(path, 1); err != nil {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
-	err := write(path, 2, 100*time.Millisecond, func(path string, body []byte, a *writeAttempt) error {
+	err := write(path, 2, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
 		<-release
 		return writeBytes(path, body, a)
 	})

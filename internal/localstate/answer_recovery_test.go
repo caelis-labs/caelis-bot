@@ -28,17 +28,18 @@ func TestAnswerClaimDeadlinePreventsDispatch(t *testing.T) {
 	if err := s.RecordOrigin("original-input", textchannel.Origin{Channel: "desktop", Conversation: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
-	s.SetAsyncAnswerer(func(_ context.Context, in textchannel.Inbound, _ string) (api.Receipt, error) {
-		calls++
-		return api.Receipt{ID: in.ID, Outcome: "rejected"}, nil
-	})
+	var submissions []string
+	answer := func(_ context.Context, in textchannel.Inbound, _ string) (api.Receipt, error) {
+		submissions = append(submissions, in.ID)
+		return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
+	}
+	s.SetAsyncAnswerer(answer)
 	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
 	release := localstate.HoldWriterForTest(filepath.Join(root, "text-channel-control.json"))
 	feedback := s.HandleDesktopQuestion(t.Context(), "original-input", "Q1", binding, "1", snapshot)
 	release()
-	if calls != 0 || !strings.Contains(feedback, "本地记录不可用，回答未提交") {
-		t.Fatalf("uncommitted claim attempted %d runtime answers and returned %q", calls, feedback)
+	if len(submissions) != 0 || !strings.Contains(feedback, "本地记录不可用，回答未提交") {
+		t.Fatalf("uncommitted claim attempted runtime answers %v and returned %q", submissions, feedback)
 	}
 	s, err = textchannel.Open(root, nil)
 	if err != nil {
@@ -51,6 +52,22 @@ func TestAnswerClaimDeadlinePreventsDispatch(t *testing.T) {
 	q := restored[0].QuestionCards[0]
 	if q.State != "" || q.Binding != binding {
 		t.Fatal("unadmitted claim changed the original question across restart", q.State, q.Binding)
+	}
+	s.SetAsyncAnswerer(answer)
+	const retry = "explicit-retry"
+	if feedback := s.HandleDesktopQuestion(t.Context(), retry, "Q1", binding, "1", snapshot); !strings.Contains(feedback, "回答已提交") {
+		t.Fatal("pending question could not be answered", feedback)
+	}
+	s, err = textchannel.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetAsyncAnswerer(answer)
+	for _, id := range []string{retry, "original-input", "competing-input"} {
+		s.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", snapshot)
+	}
+	if len(submissions) != 1 || submissions[0] != retry {
+		t.Fatalf("retry should be the only native answer: %v", submissions)
 	}
 }
 

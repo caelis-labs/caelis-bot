@@ -88,6 +88,7 @@ type Store struct {
 	mu                     sync.Mutex
 	path                   string
 	write                  func(string, any) error
+	writeAdmission         func(string, any) error
 	state                  document
 	secretAnswers          map[string]map[string][]string // intentionally memory-only; lost on restart
 	decide                 func(context.Context, api.Decision) error
@@ -108,13 +109,19 @@ func shortIDExpired(issuedAt int64) bool {
 }
 
 func Open(root string, decide func(context.Context, api.Decision) error) (*Store, error) {
-	return openWithWriter(root, decide, localstate.Write)
+	return openWithWriters(root, decide, localstate.Write, localstate.WriteAdmission)
 }
 
-func openWithWriter(root string, decide func(context.Context, api.Decision) error, write func(string, any) error) (*Store, error) {
-	s := &Store{path: filepath.Join(root, "text-channel-control.json"), write: write, decide: decide, secretAnswers: map[string]map[string][]string{}}
+func openWithWriters(root string, decide func(context.Context, api.Decision) error, write, writeAdmission func(string, any) error) (*Store, error) {
+	s := &Store{
+		path:           filepath.Join(root, "text-channel-control.json"),
+		write:          write,
+		writeAdmission: writeAdmission,
+		decide:         decide,
+		secretAnswers:  map[string]map[string][]string{},
+	}
 	s.state = document{AsyncRetired: map[string]bool{}, AsyncClosed: map[string]asyncQuestion{}, Version: 1, Origins: map[string]Origin{}, Prompts: map[string]prompt{}, Claims: map[string]claim{}, Answers: map[string]map[string][]string{}, Replies: map[string]string{}, ReplyTimes: map[string]int64{}, Cards: map[string]cardBinding{}, SecretShortIDs: map[string]bool{}, AsyncQuestions: map[string]asyncQuestion{}, AsyncActive: map[string]string{}}
-	b, err := os.ReadFile(s.path)
+	b, err := localstate.ReadAfterWrites(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
@@ -255,12 +262,16 @@ func openWithWriter(root string, decide func(context.Context, api.Decision) erro
 	return s, nil
 }
 func (s *Store) save() error {
+	return s.saveUsing(s.write)
+}
+
+func (s *Store) saveUsing(write func(string, any) error) error {
 	previous := s.state
 	previousSecret := maps.Clone(s.secretAnswers)
 	s.state = cloneMaintenanceState(s.state)
 	s.compactClosedQuestionCopies()
 	s.compactNativeControls()
-	if err := s.write(s.path, s.state); err != nil {
+	if err := write(s.path, s.state); err != nil {
 		failure := localstate.DescribeFailure(err)
 		if s.lastSaveError == nil || localstate.DescribeFailure(s.lastSaveError).Reason() != failure.Reason() {
 			slog.Warn("Text channel state save failed", "reason", failure.Reason(), "elapsed_ms", failure.ElapsedMS)

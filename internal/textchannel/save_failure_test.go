@@ -4,11 +4,73 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
+
+func TestUnconfirmedAnswerClaimReplacementRetainsOriginalFence(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := lifecycleQuestion()
+	card, err := s.AsyncWorkCard(item, "owner", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := card.QuestionCards[0].Binding
+	origin := Origin{Channel: "desktop", Conversation: "local"}
+	const original = "original-input"
+	const competing = "competing-input"
+	for _, id := range []string{original, competing} {
+		if err := s.RecordOrigin(id, origin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.writeAdmission = func(path string, value any) error {
+		if err := localstate.WriteConfirmed(path, value); err != nil {
+			t.Fatal(err)
+		}
+		return &localstate.WriteError{Stage: "rename", Err: context.DeadlineExceeded, MayHavePublished: true}
+	}
+	s.write = func(string, any) error {
+		return &localstate.WriteError{Stage: "queue", Err: context.DeadlineExceeded}
+	}
+	answer := func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
+		t.Fatal("unconfirmed claim reached the Runtime")
+		return api.Receipt{}, nil
+	}
+	snapshot := api.Snapshot{}
+	s.SetAsyncWorkAnswerer(answer)
+	if feedback := s.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", snapshot); !strings.Contains(feedback, "待核对") {
+		t.Fatal("unconfirmed replacement advertised a retry", feedback)
+	}
+	operation := WorkerAnswerRequestID(Inbound{Channel: origin.Channel, Conversation: origin.Conversation, ID: original}, "work", item.ID)
+	want := []AsyncAnswerReceipt{{WorkID: "work", OperationID: operation}}
+	if !slices.Equal(s.AsyncAnswerReceipts(), want) {
+		t.Fatal("live Store lost the original operation")
+	}
+	s.HandleDesktopQuestion(t.Context(), competing, "Q1", binding, "2", snapshot)
+	s, err = Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := s.state.AsyncQuestions["Q1"]
+	if q.State != "unknown" || q.ReplyID != original || q.Fingerprint != binding || !slices.Equal(s.AsyncAnswerReceipts(), want) {
+		t.Fatal("reopen lost the original uncertainty", q.State, q.ReplyID)
+	}
+	s.SetAsyncWorkAnswerer(answer)
+	for _, id := range []string{original, competing} {
+		if feedback := s.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", snapshot); !strings.Contains(feedback, "待核对") {
+			t.Fatal("unconfirmed replacement lost its fence", feedback)
+		}
+	}
+}
 
 func TestAnswerSaveFailureRetainsOriginalReceiptAcrossRestart(t *testing.T) {
 	for _, worker := range []bool{false, true} {

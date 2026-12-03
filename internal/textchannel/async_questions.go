@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 // Codex async questions are completed agent messages, not pending native
@@ -545,14 +546,30 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 		s.mu.Unlock()
 		return s.reply(key, "问题已处理或已变化，请查看最新消息。")
 	}
+	beforeClaim := current
 	current.State, current.ReplyID = "dispatching", in.ID
 	if current.WorkID != "" {
 		current.OperationID = WorkerAnswerRequestID(in, current.WorkID, current.ItemID)
 	}
 	s.state.AsyncQuestions[id] = current
-	if err := s.save(); err != nil {
-		current.State, current.ReplyID = "", ""
-		s.state.AsyncQuestions[id] = current
+	if err := s.saveUsing(s.writeAdmission); err != nil {
+		var failure *localstate.WriteError
+		if errors.As(err, &failure) && failure.MayHavePublished {
+			// Restart can observe this claim even though the caller could not
+			// confirm it. Keep the original fence in memory as well.
+			current.State = "unknown"
+			compact := compactQuestion(current)
+			s.state.AsyncQuestions[id] = compact
+			s.state.AsyncReceipts[asyncKey(current)] = compact
+			updated := s.asyncUpdateLocked(current)
+			observer := s.onAsyncUpdate
+			s.mu.Unlock()
+			if observer != nil {
+				observer(updated)
+			}
+			return s.reply(key, "回答投递结果待核对，不会自动重发。")
+		}
+		s.state.AsyncQuestions[id] = beforeClaim
 		s.mu.Unlock()
 		return s.reply(key, "本地记录不可用，回答未提交；请重试。")
 	}

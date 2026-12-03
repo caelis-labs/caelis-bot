@@ -33,16 +33,25 @@ func ReadAfterWrites(path string) ([]byte, error) {
 }
 
 func Write(path string, value any) error {
-	return write(path, value, 2*time.Second, writeBytes)
+	return write(path, value, 2*time.Second, false, writeBytes)
 }
 
-func write(path string, value any, timeout time.Duration, commit func(string, []byte, *writeAttempt) error) error {
+// WriteAdmission is a bounded write for an intent that must precede dispatch.
+// Its timeout prevents replacement if the writer has yet to enter that boundary.
+func WriteAdmission(path string, value any) error {
+	return write(path, value, 2*time.Second, true, writeBytes)
+}
+
+func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
 	if path == "" {
 		return nil
 	}
 	// Encode under the owner's lock; a timed-out disk writer never reads its
 	// mutable maps later. Disk timeout is not a successful durable receipt.
 	attempt := &writeAttempt{started: time.Now()}
+	if guardPublication {
+		attempt.publication.Store(publicationPending)
+	}
 	body, err := json.Marshal(value)
 	if err != nil {
 		return attempt.failure(err)
@@ -72,6 +81,8 @@ func write(path string, value any, timeout time.Duration, commit func(string, []
 	case result := <-done:
 		return result.Err
 	case <-ctx.Done():
+		// Cancellation and replacement compete for the same pending attempt.
+		attempt.publication.CompareAndSwap(publicationPending, publicationCancelled)
 		failure := attempt.failure(ctx.Err())
 		failure.Completion = done
 		return failure
@@ -120,7 +131,7 @@ func writeBytes(path string, body []byte, attempt *writeAttempt) error {
 		err = closed
 	}
 	if err == nil {
-		err = attempt.run(writeRename, func() error { return renameStateFile(f.Name(), path) })
+		err = attempt.replace(func() error { return renameStateFile(f.Name(), path) })
 	}
 	if err == nil {
 		err = attempt.run(writeParent, func() error { return SyncParent(path) })

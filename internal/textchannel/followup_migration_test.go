@@ -159,7 +159,7 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 	root := t.TempDir()
 	// Exercise real durable writes and reopens without making this ledger test
 	// depend on individual disk deadlines. localstate tests cover those separately.
-	s, err := openWithWriter(root, nil, localstate.WriteConfirmed)
+	s, err := openWithWriters(root, nil, localstate.WriteConfirmed, localstate.WriteConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 			t.Fatal(err)
 		}
 		if n%100 == 0 {
-			s, err = openWithWriter(root, nil, localstate.WriteConfirmed)
+			s, err = openWithWriters(root, nil, localstate.WriteConfirmed, localstate.WriteConfirmed)
 			if err != nil {
 				t.Fatal(err)
 			}
