@@ -125,7 +125,9 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
         CALayer *dot=self.dots[i];
         CGFloat size=4.5;
         dot.bounds=CGRectMake(0,0,size,size);dot.position=CGPointMake(centerX+((NSInteger)i-1)*8,centerY);
-        dot.cornerRadius=size/2;dot.backgroundColor=dockColor([self dark],0x63636c,0xa5a5b0,1).CGColor;
+        dot.cornerRadius=size/2;dot.backgroundColor=NSColor.whiteColor.CGColor;
+        dot.shadowColor=NSColor.blackColor.CGColor;dot.shadowRadius=1;dot.shadowOpacity=0.55;dot.shadowOffset=CGSizeMake(0,-0.5);
+        dot.borderColor=[NSColor.blackColor colorWithAlphaComponent:0.25].CGColor;dot.borderWidth=0.5;
         dot.opacity=self.loading?0.7:0.45;
         NSString *key=self.reducedMotion?@"quiet-pulse":@"pulse";
         [dot removeAnimationForKey:self.reducedMotion?@"pulse":@"quiet-pulse"];
@@ -163,11 +165,12 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
     if(hypot(event.locationInWindow.x-self.downPoint.x,event.locationInWindow.y-self.downPoint.y)>=6) self.pressed=NO;
 }
 - (void)drawRect:(NSRect)dirty {
+    if(self.tag<0)return;
     BOOL dark=[self dark];
     NSBezierPath *shape=[self pill];
     [dockColor(dark,0xffffff,0x212127,0.96) setFill];[shape fill];
     [dockColor(dark,0xe0e0e6,0x363640,1) setStroke];shape.lineWidth=1;[shape stroke];
-    if(self.tag<0 || (!self.prominent && !self.unobscured))return;
+    if(!self.prominent && !self.unobscured)return;
 
     if(!self.loading) {
         NSRect icon=NSMakeRect(10,NSMidY(self.bounds)-7,14,14);

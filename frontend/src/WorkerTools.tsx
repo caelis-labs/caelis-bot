@@ -65,7 +65,7 @@ function ToolStatus({status}:{status?:string}){
  const {t}=useI18n();
  if(workerItemActive(status))return <WorkerSpinner/>;
  switch(status){
-  case 'failed':return <span className="worker-tool-state" data-state="failed">{t('chat.statusFailed')}</span>;
+  case 'failed':return <span className="worker-tool-state">{t('chat.workbenchActionFailed')}</span>;
   case 'cancelled':case 'canceled':case 'interrupted':
    return <span className="worker-tool-state">{t('chat.statusInterrupted')}</span>;
   default:return null;
@@ -94,13 +94,12 @@ function ToolOutput({output,label}:{output:string;label:string}){
 export function WorkerTools({rows,report,onInteract}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void}){
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
- const failed=rows.some(row=>row.status==='failed');
  const labels=[...new Set(rows.map(row=>t(toolPresentation(row).label)))];
  const heading=labels.length>2?t('chat.workbenchActivityCount',{count:rows.length}):labels.join(' · ');
  const GroupIcon=labels.length===1?toolPresentation(rows[0]).Icon:FolderOpenIcon;
  return <WorkerDisclosure className="worker-tool-group" defaultOpen={running} onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-disclosure-label">{heading}</span>
-  {failed&&<ToolStatus status="failed"/>}{running&&<WorkerSpinner/>}</>}>
+  {running&&<WorkerSpinner/>}</>}>
   <div className="worker-tool-rows">{rows.map(row=>{
    const item=row.tool!,data=item.workerTool,{kind,title,detail,label,Icon}=toolPresentation(row);
    const output=data?.output||item.details||item.text;

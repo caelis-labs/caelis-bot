@@ -23,9 +23,11 @@ async page=>{
   row('commentary2','assistant','定位到格式化入口，现在运行跨时区回归。',{workerPhase:'commentary'}),
   row('edit','tool','',{workerTool:{kind:'edit',title:'report.ts',diffs:[{path:'report.ts',patch:'- localTime(date)\n+ date.toISOString()'}]}}),
   row('command','tool','',{workerTool:{kind:'execute',title:'npm test -- timezone',output:'PASS  timezone.spec.ts\n  ✓ keeps UTC across summer and winter offsets\n  12 tests passed'}}),
+  row('failed-command','tool','',{status:'failed',workerTool:{kind:'execute',title:'npm test -- missing-suite',output:'Fixture error: suite not found',exitCode:2}}),
   row('final','assistant','报告已统一输出 UTC，跨时区测试全部通过。\n\n'+Array.from({length:9},(_,i)=>`检查记录 ${i+1}：原始字段和列顺序保持不变，验证涵盖夏令时切换及跨日边界。`).join('\n\n'),{workerPhase:'final_answer'}),
  ];
  let empty=false,listFails=false;
+ const sends=[];
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname,args=route.request().postDataJSON()?.args??[];
   const selected=tasks.find(t=>t.id===args[0]),json=value=>route.fulfill({json:{value}});
@@ -33,7 +35,15 @@ async page=>{
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json(empty?[]:tasks);
-  if(path==='/api/v1/tasks/worker-observation')return json({task:selected,items:selected===task?items:[],canContinue:selected===task,revision:'fixture'});
+  if(path==='/api/v1/tasks/worker-observation')return json({
+   task:selected===legacy?{...legacy,status:'failed'}:selected,
+   items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
+   pendingFollowup:selected===running?'fixture-pending-receipt':undefined,
+  });
+  if(path==='/api/v1/tasks/worker-continue'){
+   sends.push(args);
+   return json({id:args[1],outcome:'accepted'});
+  }
   if(path==='/api/v1/tasks/worker-conversation')return json({status:selected?.status,messages:selected===legacy?[{id:'legacy-reply',role:'assistant',text:'旧记录仍可阅读。'}]:[]});
   const method=names[path];
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
@@ -47,6 +57,31 @@ async page=>{
  const toggle=page.locator('.desktop-split-toggle'),pane=page.locator('.desktop-worker-pane'),chat=page.locator('.desktop-chat-pane');
  const scroll=pane.locator('.worker-chat-scroll'),composer=pane.locator('textarea');
  const card=chat.locator('.task-message-action').filter({hasText:task.title});
+ await card.waitFor();
+ const mainBottom=()=>page.waitForFunction(()=>{
+  const el=document.querySelector('.chat-scroll');
+  return el.hasAttribute('data-following')&&Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<=1;
+ });
+ await mainBottom();
+ await toggle.click();
+ const divider=page.getByRole('separator');
+ await divider.press('ArrowLeft');
+ await mainBottom();
+ await page.setViewportSize({width:700,height:900});
+ await chat.waitFor({state:'hidden'});
+ await toggle.click();
+ await chat.waitFor();
+ await mainBottom();
+ await page.setViewportSize({width:1360,height:900});
+ await chat.locator('.chat-scroll').hover({position:{x:44,y:80}});
+ await page.mouse.wheel(0,-300);
+ await page.waitForFunction(()=>!document.querySelector('.chat-scroll').hasAttribute('data-following'));
+ const readingTop=await chat.locator('.chat-scroll').evaluate(el=>el.scrollTop);
+ await page.evaluate(()=>window.fixtureStreamSnapshot({id:'main-layout-reply',text:'Synthetic new reply. '.repeat(40),status:'completed'}));
+ await chat.locator('[data-message-id="main-layout-reply"]').waitFor();
+ check(Math.abs(await chat.locator('.chat-scroll').evaluate(el=>el.scrollTop)-readingTop)<=1,'new Web chat reply moved the reader');
+ await chat.locator('.new-messages').click();
+ await mainBottom();
  await card.click();await pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
  await card.click();check(await pane.isVisible(),'task card toggled closed');
  check((await pane.locator('.worker-chat-machine').innerText()).includes('fixture/fixture-model'),'model missing');
@@ -54,10 +89,18 @@ async page=>{
  await process.click();
  const groups=pane.locator('.worker-tool-group > button');
  check(await groups.count()===2,'intermediate message failed to split tool groups');
+ check(await process.locator('.worker-tool-state').count()===0,'operation failure marked the whole process');
+ check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
+ check(await pane.locator('.worker-run-failed').count()===0,'operation failure looked like a task failure');
  await groups.last().click();
  const command=pane.getByRole('button',{name:/npm test -- timezone/});
  await command.click();
  await pane.locator('.worker-tool-output').getByText(/12 tests passed/).waitFor();
+ await pane.getByRole('button',{name:/npm test -- missing-suite.*操作失败/}).click();
+ await pane.locator('.worker-tool-output').getByText('Fixture error: suite not found',{exact:true}).waitFor();
+ check((await pane.locator('.worker-exit-code').innerText()).includes('2'),'failed operation lost its exit code');
+ await pane.getByRole('textbox',{name:`回复「${task.title}」`,exact:true}).waitFor();
+ check(await composer.inputValue()===''&&await composer.getAttribute('placeholder')===null,'empty Worker editor paints a placeholder');
  await composer.fill('仅发送给报告任务的草稿');
  const fitsViewport=()=>page.evaluate(()=>['.desktop-chat-toolbar','.worker-compose'].every(selector=>{
   const box=document.querySelector(selector)?.getBoundingClientRect();
@@ -82,6 +125,8 @@ async page=>{
  await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
  await pane.getByRole('button',{name:/旧版任务记录/}).click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
+ await pane.locator('.worker-chat-status[data-state="failed"]').waitFor();
+ await pane.locator('.worker-run-failed').waitFor();
  check(await pane.locator('.worker-chat-machine').count()===0,'legacy record invented model or machine');
  await back.click();
  await pane.getByRole('button',{name:/统一测试报告/}).click();
@@ -99,11 +144,19 @@ async page=>{
  await toggle.click();await pane.waitFor({state:'hidden'});await card.waitFor();
  await toggle.press('Enter');await composer.waitFor();
  check(await composer.inputValue()==='仅发送给报告任务的草稿','narrow toggle lost draft');
+ await composer.press('Enter');
+ await page.waitForFunction(()=>document.querySelector('.worker-compose textarea')?.value==='');
+ check(sends.length===1&&sends[0][0]===task.id&&sends[0][2]==='仅发送给报告任务的草稿','draft did not reach its original task once');
+ await back.click();
+ await pane.getByRole('button',{name:/检查回归测试/}).click();
+ await pane.locator('.worker-receipt-check').waitFor();
+ check(await pane.locator('.worker-run-failed').count()===0,'pending receipt looked like a task failure');
  listFails=true;await back.click();
  await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
  listFails=false;empty=true;
  await pane.locator('.desktop-worker-list-scroll .text-action').click();
  await pane.getByText('暂无后台任务',{exact:true}).waitFor();
  check(!errors.length,errors.join('\n'));
- return {orderedGroups:2,expandedOutput:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,errors};
+ return {mainChatSplitAndReturn:true,orderedGroups:2,expandedOutput:true,operationFailure:true,terminalFailure:true,pendingReceipt:true,
+  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,errors};
 }

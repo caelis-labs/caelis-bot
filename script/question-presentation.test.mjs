@@ -24,21 +24,36 @@ test('pending question keeps first source and close at reading start after layou
  viewport.clientHeight=300;scroll.layout();assert.equal(viewport.scrollTop,200);
  viewport.scrollTop=280;assert.equal(scroll.scrolled(),false);
  scroll.layout();assert.equal(viewport.scrollTop,280);
+ viewport.scrollTop=700;assert.equal(scroll.scrolled(),true,'the physical bottom also resumes following');
+ viewport.scrollHeight=1020;scroll.layout();assert.equal(viewport.scrollTop,720);
+ viewport.scrollHeight=1000;
  scroll.latest();assert.equal(viewport.scrollTop,700);
  const normal=new ChatScroll(viewport);normal.latest();assert.equal(viewport.scrollTop,700);
 });
 
-test('small user scroll before a streamed resize cannot be overwritten by the bottom follower',()=>{
+test('small user scroll detaches and retains its position through streamed resizes',()=>{
  const viewport={scrollTop:0,scrollHeight:1000,clientHeight:400};
  const scroll=new ChatScroll(viewport);
  scroll.latest();assert.equal(viewport.scrollTop,600);
- viewport.scrollTop=578;viewport.scrollHeight=1020;
- scroll.layout();assert.equal(viewport.scrollTop,578);assert.equal(scroll.scrolled(),false);
+ viewport.scrollTop=578;assert.equal(scroll.scrolled(),false);
+ viewport.scrollHeight=1020;scroll.layout();assert.equal(viewport.scrollTop,578);
  viewport.scrollHeight=1040;scroll.layout();assert.equal(viewport.scrollTop,578);
  viewport.scrollTop=640;assert.equal(scroll.scrolled(),true);
  viewport.scrollHeight=1060;scroll.layout();assert.equal(viewport.scrollTop,660);
  viewport.scrollHeight=1040;viewport.scrollTop=640;scroll.layout();
  assert.equal(scroll.following,true,'browser clamp on shrink is not a manual scroll');
+});
+
+test('a browser offset reset during relayout does not abandon the current reply',()=>{
+ const viewport={scrollTop:0,scrollHeight:1000,clientHeight:400};
+ const scroll=new ChatScroll(viewport);
+ scroll.latest();assert.equal(viewport.scrollTop,600);
+ // Intermediate growth of the viewport clamped the offset before the
+ // observer sampled the final layout with a smaller viewport.
+ viewport.scrollTop=520;viewport.clientHeight=350;
+ assert.equal(scroll.scrolled(),true);
+ scroll.layout();
+ assert.equal(viewport.scrollTop,650);
 });
 
 import {visibleQuestionMessages,questionIdentity} from '../frontend/src/question-presentation.ts';

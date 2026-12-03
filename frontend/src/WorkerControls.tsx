@@ -87,7 +87,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    </div>}
    {(value?.canContinue||token)&&<div className="compose-area worker-compose" inert={!canEdit}>
     <div className="composer-scroll">
-     <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} placeholder={recipient} spellCheck={false} autoCorrect="off"
+     <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} spellCheck={false} autoCorrect="off"
       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
       onCompositionStart={()=>{composing.current=true;}}
       onCompositionEnd={event=>{composing.current=false;updateDraft(event.currentTarget.value);}}

@@ -48,7 +48,28 @@ int main(int argc, char **argv) {
         NSDictionary *remote=@{@"id":@"remote",@"prompt":@"核对远端构建",@"status":@"completed",@"targetLabel":@"隔离远端"};
         [dock setTasks:@[local,remote]];
         assert(dock.window.visible && dock.buttons.count==1);
-        [dock expand];
+        BotTaskButton *entry=dock.buttons.firstObject;
+        NSPoint entryCenter=NSMakePoint(NSMidX(entry.frame),NSMidY(entry.frame));
+        [dock updateHitAt:[dock.window convertPointToScreen:NSMakePoint(1,1)]];
+        assert(dock.window.ignoresMouseEvents);
+        [dock updateHitAt:[dock.window convertPointToScreen:entryCenter]];
+        assert(!dock.window.ignoresMouseEvents && [dock.window.contentView hitTest:entryCenter]==entry);
+        NSBitmapImageRep *entryImage=[entry bitmapImageRepForCachingDisplayInRect:entry.bounds];
+        [entry cacheDisplayInRect:entry.bounds toBitmapImageRep:entryImage];
+        assert(entryImage && [entryImage colorAtX:entryImage.pixelsWide/5 y:entryImage.pixelsHigh/2].alphaComponent==0);
+        assert(entry.dots.count==3 && entry.loading);
+        for(int reduced=0;reduced<=1;reduced++) {
+            entry.reducedMotion=reduced;
+            [entry updateProgress];
+            for(CALayer *dot in entry.dots) {
+                CAAnimationGroup *pulse=(CAAnimationGroup *)[dot animationForKey:reduced?@"quiet-pulse":@"pulse"];
+                assert(pulse.animations.count==(reduced?1:2));
+                assert([((CAPropertyAnimation *)pulse.animations.lastObject).keyPath isEqual:@"opacity"]);
+                if(!reduced) assert([((CAPropertyAnimation *)pulse.animations.firstObject).keyPath isEqual:@"transform.translation.y"]);
+            }
+        }
+        [entry performClick:nil];
+        assert(dock.expanded);
         BotTaskStack *stack=(BotTaskStack *)dock.window.contentView.subviews.firstObject;
         BotTaskButton *first=dock.buttons[0],*second=dock.buttons[1];
         assert(NSHeight(first.frame)==36 && NSHeight(dock.window.frame)==78);
@@ -152,7 +173,7 @@ int main(int argc, char **argv) {
         [dock setShortcutHeld:YES];
         assert(dock.window.visible && dock.expanded);
         [dock stop];
-        puts("AppKit: spaced and capped columns, bottom-edge placement, stable middle hover and click IDs, transparent gap/corners, local/remote status, themes and shortcut passed.");
+        puts("AppKit: dots hit/expand, standard/reduced motion, spaced and capped columns, bottom-edge placement, stable middle hover and click IDs, transparent gap/corners, local/remote status, themes and shortcut passed.");
     }
     return 0;
 }

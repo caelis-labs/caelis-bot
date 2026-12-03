@@ -645,10 +645,13 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [earlierBusy,setEarlierBusy]=useState(false);
  const prepend=useRef<{id:string;top:number}|null>(null);
  const scroll=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),position=useRef<ChatScroll|null>(null);
- useLayoutEffect(()=>{position.current=new ChatScroll(scroll.current!,()=>{
+ useLayoutEffect(()=>{const intent=new ChatScroll(scroll.current!,()=>{
    const el=scroll.current!,question=el.querySelector<HTMLElement>('[data-question-pending]');
    return question?Math.max(0,el.scrollTop+question.getBoundingClientRect().top-el.getBoundingClientRect().top-12):undefined;
-  });return()=>{position.current=null;};},[]);
+  });position.current=intent;
+  const stopInput=intent.watchInput();
+  return()=>{stopInput();position.current=null;};
+ },[]);
  useEffect(()=>{
   let activeNow=false;
   // Every explicit open must acknowledge its native presentation token, even
