@@ -142,7 +142,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	data := taskReceipt(task)
 	data["requestId"] = requestID
-	if err != nil || task.Status == "unknown" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
+	if err != nil || task.Status == "unknown" && task.Outcome != "accepted" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
 		code, message := "unconfirmed", "The original Worker submission is not confirmed. The Host retained its original receipt and will not replay it with a new ID."
 		var rejected *api.WorkMessageRejection
 		reason, detail := "", ""

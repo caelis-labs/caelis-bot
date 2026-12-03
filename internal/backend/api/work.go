@@ -86,6 +86,8 @@ const WorkActivityOwnerUnavailable = "owner_unavailable"
 // WorkState projects authoritative execution facts. ExecutionKey is an opaque
 // native generation, never a product-generated inference from assistant prose.
 type WorkState struct {
+	// InputReceipt identifies the original prompt independently of execution status.
+	InputReceipt *WorkOperation `json:",omitempty"`
 	// LastActivityAt is Unix milliseconds from native activity or its live
 	// durable receipt. An owner without time evidence leaves it zero.
 	LastActivityAt int64 `json:",omitempty"`

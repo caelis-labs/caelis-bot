@@ -97,7 +97,8 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 	c := s.connection
 	e.mu.Unlock()
 	if c == nil {
-		return task, errors.New("Original ACP Worker disconnected before input.")
+		task.Status, task.Outcome = "failed", "rejected"
+		return task, rejectWork("native_rejected", "Original ACP Worker disconnected before input.")
 	}
 	text := in.Prompt
 	if in.Instructions != "" {
@@ -119,7 +120,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		return task, err
 	}
 	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
-	return e.workerDispatchResult(s, receipt), err
+	return e.workerDispatchResult(s, receipt, err)
 }
 
 func rejectWork(code, message string) error {
@@ -202,7 +203,8 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 	c := s.connection
 	e.mu.Unlock()
 	if c == nil {
-		return task, errors.New("Original ACP Worker disconnected before input.")
+		task.Outcome = "rejected"
+		return task, rejectWork("native_rejected", "Original ACP Worker disconnected before input.")
 	}
 	retained, err := e.retainInputs(ctx, s, in.RequestID, in.Prompt, in.Files)
 	if err != nil {
@@ -215,10 +217,10 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		return task, err
 	}
 	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
-	return e.workerDispatchResult(s, receipt), err
+	return e.workerDispatchResult(s, receipt, err)
 }
 
-func (e *Engine) workerDispatchResult(s *session, receipt api.Receipt) api.Task {
+func (e *Engine) workerDispatchResult(s *session, receipt api.Receipt, err error) (api.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	task := s.Task
@@ -227,7 +229,10 @@ func (e *Engine) workerDispatchResult(s *session, receipt api.Receipt) api.Task 
 		// The same request may already have native confirmation.
 		task.Outcome = op.Outcome
 	}
-	return task
+	if err != nil && task.Outcome == "rejected" {
+		err = &api.WorkMessageRejection{Code: "native_rejected", Cause: err}
+	}
+	return task, err
 }
 func (e *Engine) StopWork(ctx context.Context, id string) (api.Task, error) {
 	return e.StopWorkRequest(ctx, api.WorkStop{ID: id})
@@ -256,7 +261,15 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	} else if s.lost || s.Phase == "idle" {
 		activity = api.WorkActivityOwnerUnavailable
 	}
-	return api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	if id := s.LastReceipt.ID; id != "" {
+		op := s.Operations[id]
+		if (op.Kind == "start" || op.Kind == "send") && (op.Outcome == "accepted" || op.Outcome == "rejected") {
+			q := api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}
+			v.InputReceipt = new(workerOperation(s, q, op))
+		}
+	}
+	return v
 }
 func (e *Engine) WorkStates() []api.WorkState {
 	e.mu.Lock()
@@ -296,10 +309,15 @@ func (e *Engine) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) 
 	defer e.mu.Unlock()
 	if s := e.workers[q.TaskID]; s != nil {
 		if op, ok := s.Operations[q.RequestID]; ok && op.Kind == q.Kind && op.Fingerprint == q.Fingerprint {
-			return api.WorkOperation{WorkOperationQuery: q, Outcome: op.Outcome}, nil
+			return workerOperation(s, q, op), nil
 		}
 	}
 	return api.WorkOperation{WorkOperationQuery: q, Outcome: "unknown"}, nil
+}
+
+func workerOperation(s *session, q api.WorkOperationQuery, op operation) api.WorkOperation {
+	return api.WorkOperation{WorkOperationQuery: q, Outcome: op.Outcome,
+		Pending: op.Outcome == "unknown" && s.active != nil && s.active.request == q.RequestID}
 }
 func (e *Engine) WorkCapabilities(_ context.Context, id string) (api.WorkCapabilities, error) {
 	e.mu.Lock()

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -166,7 +167,7 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		rejected.Deferred = true
 		return rejected, api.ErrSystemDispatchExpired
 	}
-	req, err := c.preparePrompt(blocks)
+	req, err := c.preparePrompt(id, blocks)
 	if err != nil {
 		return rejected, err
 	}
@@ -232,6 +233,9 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		dispatchCtx, cancel = context.WithTimeout(ctx, remaining)
 		defer cancel()
 	}
+	e.mu.Lock()
+	t.stableFirstPrompt, c.freshStableSession = c.freshStableSession, false
+	e.mu.Unlock()
 	err = req.Dispatch(dispatchCtx, wire.DispatchOptions{Abort: func(error) error { return c.close() }})
 	if err != nil {
 		preWrite := req.Abandon() == wire.RequestSubmissionNotStarted
@@ -269,7 +273,14 @@ func (e *Engine) accept(s *session, t *turn) {
 	item.TurnKey = t.id
 	item.Status = "completed"
 	item.SeenAt = time.Now().UnixMicro()
-	s.Items = append(s.Items, item)
+	// V1 can show live output while its prompt response is still pending.
+	first := slices.IndexFunc(s.Items, func(i api.Item) bool { return i.TurnKey == t.id })
+	if first < 0 {
+		s.Items = append(s.Items, item)
+	} else {
+		// Keep the previous slice intact in case confirm has to roll back.
+		s.Items = slices.Insert(slices.Clone(s.Items), first, item)
+	}
 	owner := e.owner(s)
 	if t.source == "" {
 		s.Inputs = append(s.Inputs, api.InputSource{RuntimeOwner: owner, TurnKey: t.id, RequestID: t.request})
@@ -315,6 +326,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	if err == nil && reason != wire.StopReasonCancelled {
 		err = e.confirm(s, t)
 	}
+	priorOutcome := s.LastReceipt.Outcome
 	switch {
 	case err != nil:
 		var rpc *wire.RequestError
@@ -336,6 +348,12 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		s.Phase = "interrupted"
 	default:
 		s.Phase = "failed"
+	}
+	if s.LastReceipt.Outcome != "accepted" && !t.stableFirstPrompt {
+		// Session-scoped updates observed during an unconfirmed continuation
+		// can belong to an earlier turn. Do not retain them as its result.
+		s.Items = slices.DeleteFunc(s.Items, func(item api.Item) bool { return item.TurnKey == t.id })
+		s.Task.Result = ""
 	}
 	for i := range s.Items {
 		if s.Items[i].TurnKey == t.id && s.Items[i].Status == "running" {
@@ -399,10 +417,13 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	op.Terminal = s.Phase
 	s.Operations[t.request] = op
 	if saveErr := s.save(); saveErr != nil {
+		s.LastReceipt.Outcome = priorOutcome
+		op.Outcome = priorOutcome
+		s.Operations[t.request] = op
 		s.Phase = "unknown"
 		s.lost = true
 		if s.Task.ID != "" {
-			s.Task.Status = "unknown"
+			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
 		}
 	}
 	e.signal()

@@ -113,6 +113,12 @@ func TestPeerLostStartStaysUnknownUntilOriginalReceiptRead(t *testing.T) {
 		receipt.RequestID != in.RequestID || receipt.Kind != "start" {
 		t.Fatal("original operation was not reconciled through the target", receipt, err)
 	}
+	// After exact readback, the same submission can use its settled receipt
+	// even when the target becomes unavailable again.
+	target.offline.Store(true)
+	if retry, err := manager.StartTask(t.Context(), in); err != nil || retry.ID != first.ID || retry.Outcome != "accepted" {
+		t.Fatal("duplicate did not reuse the settled original receipt", retry, err)
+	}
 	owner := target.ownerFor(service, "codex")
 	owner.mu.Lock()
 	starts := owner.starts

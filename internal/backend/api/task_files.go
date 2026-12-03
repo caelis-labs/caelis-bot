@@ -68,6 +68,7 @@ type WorkerTaskObservation struct {
 	CanContinue     bool           `json:"canContinue,omitempty"`
 	StopToken       string         `json:"stopToken,omitempty"`
 	PendingFollowup string         `json:"pendingFollowup,omitempty"`
+	FollowupReceipt *Receipt       `json:"followupReceipt,omitempty"`
 }
 type WorkerTaskViewer interface {
 	ListTasks() []Task

@@ -28,6 +28,30 @@ func (m *Manager) WorkerPendingFollowup(id string) string {
 	return ""
 }
 
+func (m *Manager) WorkerFollowupReceipt(id string) *api.Receipt {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.state.Records[id]; m.owns(r) && r.UserFollowup != "" {
+		outcome := r.RequestOutcomes[r.UserFollowup]
+		if outcome != "" && outcome != "unknown" {
+			return &api.Receipt{ID: r.UserFollowup, Outcome: outcome}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) WorkerStartOutcome(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.state.Records[id]; m.owns(r) && len(r.Requests) > 0 {
+		request := r.Requests[0]
+		if r.Operations[request].Kind == "start" {
+			return r.RequestOutcomes[request]
+		}
+	}
+	return ""
+}
+
 func (m *Manager) stopWork(ctx context.Context, id, expected string) (api.Task, error) {
 	p, ok := m.work.(api.WorkStopper)
 	if !ok {
@@ -88,6 +112,18 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 		return api.WorkObservation{}, errors.New("worker_observe_unsupported")
 	}
 	v, err := p.ObserveWork(ctx, id)
+	if op := v.State.InputReceipt; err == nil && op != nil && op.TaskID == id && v.State.Task.ID == id {
+		m.mu.Lock()
+		r := m.state.Records[id]
+		if m.owns(r) && r.View.Machine == v.State.Task.Machine && (r.Runtime == "" || r.Runtime == v.State.Runtime) && !retiredExecution(r, v.State) {
+			if rollback := r.applyInputReceipt(*op); rollback != nil {
+				if err := m.write(); err != nil {
+					rollback()
+				}
+			}
+		}
+		m.mu.Unlock()
+	}
 	v.Items = scopeWorkerItems(id, v.Items)
 	return v, err
 }
@@ -147,10 +183,29 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		return api.WorkOperation{}, err
 	}
 	m.mu.Lock()
-	q, ok := m.state.Records[id].Operations[request]
+	r := m.state.Records[id]
+	if !m.owns(r) {
+		m.mu.Unlock()
+		return api.WorkOperation{}, errors.New("original operation identity changed")
+	}
+	q, ok := r.Operations[request]
+	refusedStart := r.StartRejection != "" && q.Kind == "start"
+	prior := r.RequestOutcomes[request]
+	observer := m.operationObserver
 	m.mu.Unlock()
 	if !ok {
 		return api.WorkOperation{}, errors.New("original_operation_digest_unavailable")
+	}
+	if refusedStart {
+		return m.ReconcileTaskOperation(ctx, q)
+	}
+	input := q.Kind == "start" || q.Kind == "send"
+	if input && settledRequestOutcome(prior) {
+		v := api.WorkOperation{WorkOperationQuery: q, Outcome: prior}
+		if observer != nil {
+			return v, observer(v)
+		}
+		return v, nil
 	}
 	v, err := m.ReconcileTaskOperation(ctx, q)
 	if err != nil {
@@ -159,37 +214,40 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	if v.WorkOperationQuery != q {
 		return api.WorkOperation{}, errors.New("original operation identity mismatch")
 	}
-	if v.Outcome != "accepted" && v.Outcome != "rejected" && v.Outcome != "conflicted" {
-		return v, nil
-	}
 	m.mu.Lock()
-	r := m.state.Records[id]
-	if r.StartRejection != "" && v.Kind == "start" && v.Outcome == "rejected" {
+	r = m.state.Records[id]
+	if !m.owns(r) || r.Operations[request] != q {
 		m.mu.Unlock()
-		return v, nil // This receipt was settled at creation.
-	}
-	observer := m.operationObserver
-	if r.RequestOutcomes == nil {
-		r.RequestOutcomes = map[string]string{}
+		return api.WorkOperation{}, errors.New("original operation identity changed")
 	}
 	previous, had := r.RequestOutcomes[request]
-	r.RequestOutcomes[request] = v.Outcome
-	err = m.write()
-	if err != nil {
-		if had {
-			r.RequestOutcomes[request] = previous
-		} else {
-			delete(r.RequestOutcomes, request)
+	if input && settledRequestOutcome(previous) {
+		v.Outcome, v.Pending = previous, false
+	} else if settledRequestOutcome(v.Outcome) {
+		if r.RequestOutcomes == nil {
+			r.RequestOutcomes = map[string]string{}
+		}
+		r.RequestOutcomes[request] = v.Outcome
+		if err = m.write(); err != nil {
+			if had {
+				r.RequestOutcomes[request] = previous
+			} else {
+				delete(r.RequestOutcomes, request)
+			}
 		}
 	}
 	m.mu.Unlock()
 	if err != nil {
 		return v, err
 	}
-	if observer != nil {
+	if observer != nil && settledRequestOutcome(v.Outcome) {
 		err = observer(v)
 	}
 	return v, err
+}
+
+func settledRequestOutcome(outcome string) bool {
+	return outcome == "accepted" || outcome == "rejected" || outcome == "conflicted"
 }
 
 func (m *Manager) SetOperationObserver(f func(api.WorkOperation) error) {

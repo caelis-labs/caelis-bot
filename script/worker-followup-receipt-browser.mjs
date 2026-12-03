@@ -1,0 +1,72 @@
+// Run with playwright-cli run-code --filename against script/input-menu-preview.mjs.
+async page => {
+ const origin=new URL(page.url()).origin;
+ const source=await (await page.request.get(origin+'/wails/runtime.js')).text();
+ const task={id:'followup-identity',title:'Original Worker',status:'completed',workspace:'',createdAt:'2026-12-03T12:00:00Z'};
+ const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
+ const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
+ const workerMethods=`switch(method){
+  case 'WorkerTasks':return [${JSON.stringify(task)}];
+  case 'WorkerTaskConversation':return {status:'completed',messages:[]};
+  case 'WorkerTaskObservation':return window.followupFixture.observation();
+  case 'ContinueWorkerTask':return window.followupFixture.send(args[1]);
+  case 'WorkerTaskReceipt':return window.followupFixture.receipt(args[1]);
+  case 'UpdateWorkerTaskWindowTitle':return;`;
+ const runtime=source.replace('switch(method){',workerMethods);
+ await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
+ await page.addInitScript(task=>{
+  let request='',pending=false,proof,submissions=[];
+  window.followupFixture={
+   observation:()=>({task,items:[],revision:'fixed-native-revision',canContinue:!pending,
+    stopToken:pending?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
+   send:id=>{
+    request=id;pending=true;proof=undefined;
+    submissions.push(id);
+    return {id,outcome:'unknown'};
+   },
+   receipt:id=>proof?.id===id?proof:{id,outcome:'unknown'},
+   accept:()=>{pending=false;proof={id:request,outcome:'accepted'};},
+   submissions:()=>submissions,
+  };
+ },task);
+ await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
+ await page.route('**/api/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-followup',capabilities:{web:true},fixture:true}});
+  if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
+  if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+  const method=names[path],args=route.request().postDataJSON()?.args??[];
+  if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
+  const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  return route.fulfill({json:{value}});
+ });
+ const editor=page.locator('.worker-compose textarea');
+ const send=page.locator('.worker-compose button').last();
+ const status=page.locator('.worker-action-feedback');
+ const check=status.locator('.worker-receipt-check');
+ const run=async surface=>{
+  const original='Same text after editing';
+  await editor.fill(original);
+  await send.click();
+  await check.waitFor();
+  await editor.fill('');
+  await editor.fill(original);
+  await page.evaluate(()=>window.followupFixture.accept());
+  await check.waitFor({state:'hidden'});
+  if(await editor.inputValue()!==original)throw Error(surface+' cleared a new draft with the same text');
+  await send.click();
+  await check.waitFor();
+  await page.evaluate(()=>window.followupFixture.accept());
+  await check.waitFor({state:'hidden'});
+  if(await editor.inputValue()!=='')throw Error(surface+' retained the exact submitted edit');
+  const ids=await page.evaluate(()=>window.followupFixture.submissions());
+  if(ids.length!==2||ids[0]===ids[1])throw Error(surface+' replayed or lost a submission');
+ };
+ await page.goto(origin+'/?surface=worker-task&task='+task.id);
+ await run('desktop renderer');
+ await page.goto(origin+'/web.html#/chat');
+ await page.locator('.desktop-split-toggle').click();
+ await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
+ await run('Web Workbench');
+ return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true};
+}

@@ -102,7 +102,8 @@ type WorkOperationQuery struct {
 }
 type WorkOperation struct {
 	WorkOperationQuery
-	Outcome string `json:"outcome"` // accepted, rejected, unknown
+	Outcome string `json:"outcome"`           // accepted, rejected, unknown
+	Pending bool   `json:"pending,omitempty"` // original request is still awaiting native evidence
 }
 type WorkOperationReader interface {
 	ReadWorkOperation(context.Context, WorkOperationQuery) (WorkOperation, error)

@@ -207,6 +207,7 @@ func (c *connection) openSession(ctx context.Context, cwd, id string, servers []
 		return errors.New("ACP agent omitted the session ID")
 	}
 	c.id, c.config = result.SessionId, result.ConfigOptions
+	c.freshStableSession = true
 	return nil
 }
 

@@ -47,6 +47,34 @@ func TestIMPersistsOnlyHumanMessagesAndReopensOffline(t *testing.T) {
 	}
 }
 
+func TestTaskStartCardReconcilesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.sqlite")
+	l := Open(path)
+	l.Observe([]api.Item{
+		{ID: "task-start:unknown", Kind: "assistant", SeenAt: 10, Task: &api.TaskPresentation{ID: "unknown", Title: "Disconnected", Status: "unknown"}},
+		{ID: "task-start:original", Kind: "assistant", SeenAt: 20, TurnKey: "original-turn", Text: "Worker 状态待确认：Review", Task: &api.TaskPresentation{ID: "original", Title: "Review", Status: "running"}},
+		{ID: "next-message", Kind: "assistant", SeenAt: 30, Text: "Later chat"},
+	})
+	l.Close()
+	l = Open(path)
+	eventually(t, func() bool { rows, _ := l.Snapshot(); return len(rows) == 3 })
+	l.ReconcileTaskStarts(func(id string) string {
+		if id == "original" {
+			return "accepted"
+		}
+		return "unknown"
+	})
+	l.Close()
+	l = Open(path)
+	defer l.Close()
+	eventually(t, func() bool { rows, _ := l.Snapshot(); return len(rows) == 3 })
+	rows, _ := l.Snapshot()
+	if rows[0].Task.Status != "unknown" || rows[1].ID != "task-start:original" || rows[1].SeenAt != 20 ||
+		rows[1].TurnKey != "original-turn" || rows[1].Text != "Review" || rows[1].Task.Status != "running" || rows[2].ID != "next-message" {
+		t.Fatalf("task receipt changed unrelated chat or original placement: %+v", rows)
+	}
+}
+
 func TestChannelInputKeepsDisplayIdentityWhenNativeEchoArrives(t *testing.T) {
 	l := Open(filepath.Join(t.TempDir(), "chat.sqlite"))
 	defer l.Close()
