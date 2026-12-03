@@ -6,26 +6,35 @@ async page => {
  const reply = page.locator('[data-message-id="fixture-stream"] .markdown-body');
  await page.locator('[data-message-id="first-input"]').waitFor();
  await waiting.waitFor();
+ const waitAtBottom = () => page.waitForFunction(() => {
+  const scroll = document.querySelector('.chat-scroll');
+  return scroll.hasAttribute('data-following') && Math.abs(scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop)<=1 &&
+   !document.querySelector('.new-messages');
+ });
+ await waitAtBottom();
  await page.evaluate(() => {
   const scroll = document.querySelector('.chat-scroll');
   const old = document.querySelector('[data-message-id="history-23"]');
   const frames = [];
-  const sample = (label) => {
+  let tick=0;
+  const sample = (label, frameTick=tick) => {
    const answer = document.querySelector('[data-message-id="fixture-stream"] .markdown-body');
    const oldRect = old.getBoundingClientRect();
    const answerRect = answer?.getBoundingClientRect();
    const dots = document.querySelector('.working-message .loading-dots');
    const frame = {label, top: scroll.scrollTop, max: scroll.scrollHeight - scroll.clientHeight, width: scroll.clientWidth,
     viewport: scroll.clientHeight, priorY: oldRect.top, priorX: oldRect.x, height: answerRect?.height ?? 0, dots: !!dots};
-   if (label || JSON.stringify({...frames.at(-1), label: ''}) !== JSON.stringify(frame)) frames.push(frame);
-   return frame;
+   const {tick:_,...last}=frames.at(-1)??{};
+   const record={...frame,tick:frameTick};
+   if (label || JSON.stringify({...last, label: ''}) !== JSON.stringify(frame)) frames.push(record);
+   return record;
   };
   let label = 'initial';
   function record() {
    // rAF callbacks precede ResizeObserver. Measure after the browser has
    // delivered resize and layout work for this frame.
-   const stage=label;label='';
-   setTimeout(()=>sample(stage),0);
+   const stage=label,frameTick=++tick;label='';
+   setTimeout(()=>sample(stage,frameTick),0);
    requestAnimationFrame(record);
   }
   window.streamEvidence = {frames, sample, mark: value => {label=value;}};
@@ -41,7 +50,7 @@ async page => {
   await reply.getByText('frame-'+index,{exact:false}).waitFor();
  };
  const initial = await mark('before first text');
- for (let i=0;i<6;i++) await settle(i);
+ for (let i=0;i<6;i++) {await settle(i);await waitAtBottom();}
  const bottom = await mark('six growing paragraphs');
  await scroller.hover({position:{x:40,y:60}});
  await page.mouse.wheel(0,-420);
@@ -73,9 +82,31 @@ async page => {
  await send('turn-complete');
  await waiting.waitFor({state:'detached'});
  const turnComplete = await mark('turn complete');
+ // Force the browser to sample an intermediate larger viewport. It clamps
+ // scrollTop before the next read of the final, smaller viewport.
+ const relayout = await scroller.evaluate(el => {
+  const footer=el.parentElement.querySelector('footer'),height=el.clientHeight;
+  const oldTop=el.scrollTop,style=footer.style.cssText;
+  footer.style.display='none';
+  const clamped=el.scrollTop;
+  footer.style.cssText=style;
+  footer.style.paddingTop='44px';
+  return {oldTop,clamped,height,nextHeight:el.clientHeight};
+ });
+ assert(relayout.clamped<relayout.oldTop-1&&relayout.height!==relayout.nextHeight,'fixture did not cause an intermediate layout clamp');
+ await waitAtBottom();
+ const afterRelayout = await mark('rapid viewport relayout');
+ await scroller.evaluate(el=>el.parentElement.querySelector('footer').style.removeProperty('padding-top'));
+ await waitAtBottom();
+ await scroller.hover({position:{x:40,y:60}});
+ await page.mouse.wheel(0,-180);
+ await page.waitForFunction(()=>!document.querySelector('.chat-scroll').hasAttribute('data-following'));
+ await page.mouse.wheel(0,1000);
+ await waitAtBottom();
  await send('next');
  await page.locator('[data-message-id="second-input"]').waitFor();
  await waiting.waitFor();
+ await waitAtBottom();
  const next = await mark('new turn, before first text');
  const frames = await page.evaluate(() => window.streamEvidence.frames);
  const start = frames.findIndex(f=>f.label==='before first text');
@@ -83,14 +114,18 @@ async page => {
  const growth = frames.slice(start+1,end+1).filter(f=>f.height>45);
  const reversals = growth.slice(1).filter((f,i)=>f.top<growth[i].top-1 || f.priorY>growth[i].priorY+1 || Math.abs(f.priorX-growth[i].priorX)>1);
  const intermediateGap = growth.filter(f=>Math.abs(f.top-f.max)>1);
- const evidence = {userAgent:await page.evaluate(()=>navigator.userAgent),initial,bottom,up,afterUp,resumed,slightUp,afterSlightUp,itemComplete,turnComplete,next,reversals,intermediateGap,frames};
+ // An asynchronous DOM commit can land between rAF and ResizeObserver in
+ // WebKit. Count gaps that persist across rendering updates.
+ const sustainedGap=growth.filter((f,i)=>Math.abs(f.top-f.max)>1&&
+  (!growth[i+1]||growth[i+1].tick>f.tick+1||Math.abs(growth[i+1].top-growth[i+1].max)>1));
+ const evidence = {userAgent:await page.evaluate(()=>navigator.userAgent),initial,bottom,up,afterUp,resumed,slightUp,afterSlightUp,itemComplete,turnComplete,relayout,afterRelayout,next,reversals,intermediateGap,sustainedGap,frames};
  await page.evaluate(value=>{window.chatLayoutEvidence=value;},evidence);
  await page.screenshot({path:new URL(page.url()).searchParams.get('verify')==='baseline'
   ?'.cache/evidence/chat-baseline.png':'.cache/evidence/chat-fixed.png'});
  if(new URL(page.url()).searchParams.get('verify')==='baseline')return;
  assert(initial.dots&&next.dots,'first response waiting must be present for each turn');
  assert(bottom.height>=120&&bottom.top>initial.top,'bottom follows natural multiline growth');
- assert(!reversals.length&&!intermediateGap.length,'settled stream geometry reversed or lost the bottom');
+ assert(!reversals.length&&!sustainedGap.length,'settled stream geometry reversed or lost the bottom');
  assert(Math.abs(up.priorY-afterUp.priorY)<=1&&up.viewport===afterUp.viewport,'reading position or viewport moved during the stream');
  assert(Math.abs(resumed.top-resumed.max)<=1,'return to new messages must follow bottom');
  assert(Math.abs(slightUp.priorY-afterSlightUp.priorY)<=1,'small upward scroll was overridden by the next stream update');

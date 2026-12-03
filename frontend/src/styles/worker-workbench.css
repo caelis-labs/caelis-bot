@@ -194,11 +194,6 @@
   white-space: nowrap;
 }
 
-.worker-tool-state[data-state="failed"],
-.worker-run-failed {
-  color: var(--error);
-}
-
 .worker-run-failed {
   color: var(--error);
 }
@@ -403,11 +398,6 @@
   border: 0;
   background: transparent;
   color: var(--ink);
-}
-
-.worker-compose .composer-editor::placeholder {
-  color: var(--muted);
-  text-overflow: ellipsis;
 }
 
 .worker-receipt-check:focus-visible {
