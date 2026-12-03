@@ -200,9 +200,10 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	if item.Kind == "approvalNotice" {
 		item.SeenAt = old.SeenAt
 		item.InteractionAfter = old.InteractionAfter
-		if old.Status == "resolved" || item.Text == "" || old.Text == "form" {
+		settled := old.Status == "resolved" || old.Text == "question" && old.Status == "answered"
+		if settled || item.Text == "" || old.Text == "form" {
 			item.Text = old.Text
-			if old.Status == "resolved" {
+			if settled {
 				item.Status = old.Status
 			}
 		}

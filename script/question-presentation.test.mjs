@@ -97,3 +97,13 @@ test('one original live request per binding, with terminal and uncertain observa
  assert.deepEqual(interactionQueue([pending,latest,unknown,{...pending,status:'revoked'},pending],[expired,next,closed,card('Q2'),question,card('Q3')],3_000),
   [{key:'approval:other',approval:unknown},{key:'question:'+questionIdentity(next),question:next},{key:'question:'+questionIdentity(question),question}]);
 });
+
+test('historic unknown approval and answered question cannot reopen from stale duplicate observations',()=>{
+ const pending={id:'original-acp',status:'pending'};
+ const historical={...pending,status:'unknown',historyOnly:true};
+ const question=card('Q1');
+ const answered={...question,state:'answered'};
+ const next={...question,binding:'new-original-binding'};
+ assert.deepEqual(interactionQueue([pending,historical,pending],[question,answered,question,next]),
+  [{key:'question:'+questionIdentity(next),question:next}]);
+});

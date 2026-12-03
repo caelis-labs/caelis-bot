@@ -170,7 +170,8 @@ func TestUnknownAsyncResultRetainsNumberPastNormalExpiry(t *testing.T) {
 }
 
 func TestWorkerAsyncCardAnswersOriginalWorkAndIgnoresBotOwner(t *testing.T) {
-	s, err := Open(t.TempDir(), nil)
+	root := t.TempDir()
+	s, err := Open(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +179,10 @@ func TestWorkerAsyncCardAnswersOriginalWorkAndIgnoresBotOwner(t *testing.T) {
 	card, err := s.AsyncWorkCard(item, "codex", "task-original")
 	if err != nil || !strings.Contains(card.Text, "[Q1] 选项") {
 		t.Fatal(card, err)
+	}
+	original := card.QuestionCards[0]
+	if cards := s.WorkerQuestionCards("task-original"); len(cards) != 1 || cards[0].State != "" || cards[0].Binding != original.Binding {
+		t.Fatalf("original pending Worker question: %+v", cards)
 	}
 	var workID, owner, itemID, input string
 	var calls int
@@ -195,6 +200,29 @@ func TestWorkerAsyncCardAnswersOriginalWorkAndIgnoresBotOwner(t *testing.T) {
 	if calls != 1 || workID != "task-original" || owner != "codex" || itemID != item.ID || !strings.Contains(input, `"answer":"乙"`) || !strings.Contains(input, `"questionItemId":"[\"request_user_input_async\",\"native-worker-call\",0]"`) {
 		t.Fatalf("worker answer lost original target or replayed: %d %q %q %q %q", calls, workID, owner, itemID, input)
 	}
+	assertHistory := func(store *Store) {
+		t.Helper()
+		cards := store.WorkerQuestionCards("task-original")
+		if len(cards) != 1 || cards[0].State != "answered" || cards[0].ShortID != original.ShortID || cards[0].Binding != original.Binding {
+			t.Fatalf("Worker history lost the answered original: %+v", cards)
+		}
+		if cards := store.ActiveChatQuestions(); len(cards) != 0 {
+			t.Fatalf("answered original is still actionable in Chat: %+v", cards)
+		}
+	}
+	assertHistory(s)
+	s, err = Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHistory(s)
+	s.state.NextQuestion = shortIDPoolSize
+	item.ID, item.AsyncCallID = "worker-question:replacement", "new-call"
+	replacement, err := s.AsyncWorkCard(item, "codex", "other-task")
+	if err != nil || replacement.QuestionCards[0].ShortID != original.ShortID {
+		t.Fatal("fixture failed to reuse the short ID", replacement, err)
+	}
+	assertHistory(s)
 }
 
 func TestGuardianAnswerKeepsResultOutOfUserNotices(t *testing.T) {

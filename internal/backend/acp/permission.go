@@ -127,6 +127,8 @@ func permissionObject(raw json.RawMessage, allowed ...string) map[string]json.Ra
 // its response receipt remain the sole authority for a decision.
 func (s *session) retainPermissionResult(card api.Approval, selected string, written, accepted bool) {
 	card.Status = "unknown"
+	card.HistoryOnly = true
+	card.Available = nil
 	switch {
 	case accepted:
 		card.Status = "resolved"

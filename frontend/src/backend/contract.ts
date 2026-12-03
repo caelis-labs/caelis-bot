@@ -8,6 +8,8 @@ export interface Approval {
   noticeKey: string;
   taskTitle: string;
   owner?: string;
+  historyOnly?: boolean;
+  available?: boolean | null;
   sections: Array<ApprovalSection>;
   id: string;
   seenAt?: number;

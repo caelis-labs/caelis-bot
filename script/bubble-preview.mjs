@@ -408,11 +408,18 @@ if(previewParams.get('fixture')==='interaction-drawer'){
  const rawQuestions=[question('Q1','验收记录用哪种格式？',['简洁摘要','完整记录']),question('Q2','需要补充哪一项验证？',[])];
  window.fixtureInteractionStage=stage=>{
   const cards=structuredClone(rawQuestions);
-  snapshot.connection=stage==='offline'?'disconnected':'ready';
+  const retained=stage.startsWith('retained-');
+  window.fixtureInteractionReadFailed=stage==='retained-read-failed';
+  snapshot.connection=stage==='offline'||retained?'disconnected':'ready';
   if(stage==='expired')cards[0].expiresAt=Math.floor(Date.now()/1000)+1;
   if(stage==='unknown')cards[0].state='unknown';
   if(stage==='closed')cards.forEach(card=>card.state='expired');
-  const approvals=stage==='empty'||stage==='offline'?[]:stage==='all'?structuredClone([command,form,url]):stage==='closed'?[]:structuredClone([command,form,url]).map(a=>({...a,status:'resolved'}));
+  if(stage==='history-unknown'||retained)cards.length=0;
+  if(stage==='answered'){cards.length=1;cards[0].state='answered';}
+  const approvals=retained?[{...structuredClone(command),available:stage!=='retained-offline'}]:
+   stage==='history-unknown'?[{id:command.id,taskTitle:task.title,owner:'task',status:'unknown',historyOnly:true,choices:[],questions:[]}]:
+   stage==='empty'||stage==='offline'||stage==='answered'||stage==='closed'?[]:
+   stage==='all'?structuredClone([command,form,url]):structuredClone([command,form,url]).map(a=>({...a,status:'resolved'}));
   snapshot.approvals=approvals;
   snapshot.items=stage==='empty'?history:[...history,item('fixture-command-notice','approval',30,{kind:'approvalNotice',status:approvals[0]?.status??'pending'}),
    item('fixture-question-notice','[Q1] 原请求',31,{questionCards:cards}),item('fixture-later-message','继续核对另一项验收结果。',32)];
@@ -421,7 +428,9 @@ if(previewParams.get('fixture')==='interaction-drawer'){
  };
  window.fixtureWorkerDrawer={
   selected:task.id,list:()=>[task,{id:'fixture-drawer-other',title:'其他任务',status:'running'}],
-  observation:id=>({task:window.fixtureWorkerDrawer.list().find(t=>id===t.id),revision:String(revision),items:history.slice(-2),canContinue:true,
+  observation:id=>({task:window.fixtureWorkerDrawer.list().find(t=>id===t.id),revision:String(revision),items:id===task.id?
+   [...history.slice(-2),...snapshot.approvals.filter(a=>a.historyOnly).map(a=>item(a.id,'approval',30,{kind:'approvalNotice',status:a.status})),
+    ...snapshot.interactionQuestions.filter(q=>q.state==='answered').map(q=>item(q.binding,'question',31,{kind:'approvalNotice',status:q.state}))]:[],canContinue:true,
    approvals:id===task.id?snapshot.approvals.filter(a=>a.taskTitle===task.title):[],questions:id===task.id?snapshot.interactionQuestions:[]}),
   conversation:()=>({status:'running',messages:[]}),
  };
@@ -584,6 +593,7 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='Placement')return {visible:true,x:0,y:0,scale:1};
  if(method==='PetSnapshot'||method==='Snapshot'||method==='ComposerSnapshot')return structuredClone({...snapshot,revision:++revision});
  if(method==='ChatSnapshot'||method==='LocalChatSnapshot'||method==='PetSnapshotUpdate'){
+  if(window.fixtureInteractionReadFailed)throw Error('fixture original host disconnected');
   const value=structuredClone({...snapshot,revision:sendMode?revision:++revision});
   if(sendMode==='accepted'&&sendCount&&!staleHeld){staleHeld=true;await delay(1200);}
   return {changed:true,snapshot:value};
@@ -630,6 +640,7 @@ export const Call={ByName:async(name,...args)=>{
   if(method==='WorkerTaskObservation')return structuredClone(window.fixtureWorkerDrawer.observation(args[0]));
   if(method==='WorkerTaskConversation')return window.fixtureWorkerDrawer.conversation();
  }
+ if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
  if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
  if(method==='AnswerQuestion'||method==='DismissQuestion'){
   const card=snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1]);

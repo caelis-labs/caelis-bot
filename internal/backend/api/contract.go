@@ -310,7 +310,13 @@ type Approval struct {
 	TaskID    string `json:"-"` // host-only Worker source for delivery routing; never decision authority
 	// Owner is set by the backend from the native session/thread binding.
 	// Empty means unknown and must not be treated as independent task work.
-	Owner       string              `json:"owner,omitempty"`
+	Owner string `json:"owner,omitempty"`
+	// HistoryOnly preserves the result after the native decision has closed,
+	// including when its acknowledgement is unknown.
+	HistoryOnly bool `json:"historyOnly,omitempty"`
+	// Available is original-owner evidence. Nil leaves availability to the
+	// containing Runtime/observation for older adapters.
+	Available   *bool               `json:"available,omitempty"`
 	Sections    []ApprovalSection   `json:"sections"`
 	ID          string              `json:"id"`
 	SeenAt      int64               `json:"seenAt,omitempty"` // first native appearance, Unix microseconds

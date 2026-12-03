@@ -58,24 +58,41 @@ func (s *Store) openWorkerQuestion(q asyncQuestion) bool {
 	return !asyncExpired(q) && s.state.AsyncActive[q.ItemID] == q.Fingerprint
 }
 
-// WorkerQuestionCards reads existing durable interactions for a single task.
-// Polling the work window cannot create, answer, or revive a question.
+// WorkerQuestionCards projects the Worker transcript, including terminal
+// states. Decision admission and the active drawer filter on lifecycle state.
 func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
+	if workID == "" {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.resolveAnswerAdmissionLocked()
 	var cards []api.QuestionCard
-	for id, q := range s.state.AsyncQuestions {
-		if workID == "" || q.WorkID != workID || q.State == "answered" || q.State == "" && !s.openWorkerQuestion(q) {
-			continue
-		}
+	seen := make(map[string]bool)
+	add := func(id string, q asyncQuestion) {
+		seen[asyncKey(q)] = true
 		cards = append(cards, s.questionCard(AsyncButtonQuestion{
 			ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
 			State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt,
 			RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation,
 		}))
 	}
-	sort.Slice(cards, func(i, j int) bool { return cards[i].ShortID < cards[j].ShortID })
+	for id, q := range s.state.AsyncQuestions {
+		if q.WorkID == workID && (q.State != "" || s.openWorkerQuestion(q)) {
+			add(id, q)
+		}
+	}
+	for key, q := range s.state.AsyncClosed {
+		if q.WorkID == workID && !seen[key] && (q.State == "answered" || closedAsync(q.State)) {
+			add(q.ShortID, q)
+		}
+	}
+	sort.Slice(cards, func(i, j int) bool {
+		if cards[i].ShortID != cards[j].ShortID {
+			return cards[i].ShortID < cards[j].ShortID
+		}
+		return cards[i].Binding < cards[j].Binding
+	})
 	return cards
 }
 

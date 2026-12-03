@@ -64,20 +64,31 @@ func (e *workerApprovalEngine) WorkTerminal(context.Context, string) (api.Termin
 }
 
 func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) {
-	current := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
+	current := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "offline"}}
 	a, _ := fixtureApp(t, current, Host{})
 	humanIngress := 0
 	a.Backend.SetUserActivityObserver(func() func() { humanIngress++; return func() {} })
 	worker := api.Approval{ID: "old-worker-request", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "allowOnce", Scope: "once"}}}
-	old := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{worker, {ID: "old-bot-request", Owner: "conversation", Status: "pending"}}}}
+	old := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{worker, {ID: "old-bot-request", Owner: "conversation", Status: "pending"}}}}
 	a.localWork.mu.Lock()
 	a.localWork.owners["codex"] = old
 	a.localWork.mu.Unlock()
 	if got := a.WorkerApprovals(); len(got) != 1 || got[0].ID != worker.ID {
 		t.Fatal(got)
 	}
-	if got := a.Backend.Snapshot().Approvals; len(got) != 1 || got[0].ID != worker.ID {
-		t.Fatal("old Bot approval leaked or Worker disappeared", got)
+	originalView := a.Backend.ChatSnapshot(0, "", "").Snapshot
+	if got := originalView.Approvals; originalView.Connection != "offline" || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || !*got[0].Available {
+		t.Fatal("old Bot approval leaked or original Worker lost availability", got)
+	}
+	old.snapshot.Connection = "offline"
+	whenLost := a.Backend.ChatSnapshot(originalView.Revision, originalView.BotStatus, originalView.ProcessEpoch)
+	if got := whenLost.Snapshot.Approvals; !whenLost.Changed || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || *got[0].Available {
+		t.Fatal("original owner loss was not projected through the live read", got)
+	}
+	old.snapshot.Connection = "ready"
+	reconnected := a.Backend.ChatSnapshot(whenLost.Snapshot.Revision, whenLost.Snapshot.BotStatus, whenLost.Snapshot.ProcessEpoch)
+	if got := reconnected.Snapshot.Approvals; !reconnected.Changed || len(got) != 1 || got[0].Available == nil || !*got[0].Available {
+		t.Fatal("approval did not return to its same original owner after reconnect", got)
 	}
 	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); err != nil {
 		t.Fatal(err)

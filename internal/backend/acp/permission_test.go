@@ -25,7 +25,7 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
-	if !card.GuardianEligible() || card.GuardianCanHideCard() || card.ID == "" || card.TaskID != work.ID || card.Command == nil {
+	if !card.GuardianEligible() || card.GuardianCanHideCard() || card.ID == "" || card.TaskID != work.ID || card.Command == nil || card.Available == nil || !*card.Available {
 		t.Fatalf("invalid Worker command projection: %+v", card)
 	}
 	directory, err := filepath.EvalSymlinks(work.Workspace)
@@ -108,5 +108,36 @@ func TestACPWorkerCommandExplicitSandboxFalse(t *testing.T) {
 	card, _, err := stablePermissionCard(in, raw, "/fixture/worker")
 	if err != nil || card.Command == nil || card.Command.BypassSandbox {
 		t.Fatalf("explicit false lost: %+v %v", card.Command, err)
+	}
+}
+
+func TestACPSettledUnknownRemainsHistoryWithOriginalDecisionReceipt(t *testing.T) {
+	task := api.Task{ID: "fixture-worker", Status: "completed"}
+	card := api.Approval{ID: "original-acp-request", SeenAt: 42, Status: "sending", Choices: []api.Choice{{ID: "deny"}}}
+	decision := api.Decision{ID: card.ID, Choice: "deny"}
+	request := api.WorkDecisionRequestID(task.ID, decision)
+	work := api.WorkDecision{TaskID: task.ID, RequestID: request, Decision: decision}
+	fp := api.WorkFingerprint(work)
+	worker := &session{savedSession: savedSession{Task: task, Phase: "completed", Operations: map[string]operation{
+		request: {Kind: "decision", Fingerprint: fp, Outcome: "unknown"},
+	}}}
+	// The stdio write callback retired the request without a confirmed reply.
+	worker.retainPermissionResult(card, decision.Choice, false, false)
+	e := &Engine{workers: map[string]*session{task.ID: worker}}
+	view, err := e.ObserveWork(t.Context(), task.ID)
+	if err != nil || view.State.Activity != "idle" || len(view.Approvals) != 1 {
+		t.Fatalf("retired decision still affected Worker lifecycle: %+v (%v)", view, err)
+	}
+	history := view.Approvals[0]
+	if history.ID != card.ID || history.SeenAt != card.SeenAt || history.Status != "unknown" || !history.HistoryOnly || len(history.Choices) != 0 {
+		t.Fatalf("unknown outcome was lost or exposed as an active decision: %+v", history)
+	}
+	if err := e.DecideWork(t.Context(), work); err == nil || !strings.Contains(err.Error(), "could not be confirmed") {
+		t.Fatalf("same original decision should read uncertainty: %v", err)
+	}
+	query := api.WorkOperationQuery{TaskID: task.ID, RequestID: request, Kind: "decision", Fingerprint: fp}
+	receipt, err := e.ReadWorkOperation(t.Context(), query)
+	if err != nil || receipt.Outcome != "unknown" || len(worker.Operations) != 1 {
+		t.Fatalf("retired decision was replayed or overwritten: %+v (%v)", receipt, err)
 	}
 }

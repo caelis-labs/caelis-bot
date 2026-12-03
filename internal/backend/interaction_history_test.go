@@ -70,3 +70,47 @@ func waitInteractionHistory(t *testing.T, s *Service, status string) api.Snapsho
 		}
 	}
 }
+
+func TestWorkerHistoryUpdatesAnsweredQuestionInPlace(t *testing.T) {
+	const id = "original-worker"
+	q := api.QuestionCard{ShortID: "Q1", Binding: "original-generation"}
+	native := api.Item{ID: "native-message", HistoryID: "original-message", Kind: "assistant", Text: "before the question"}
+	observation := api.WorkObservation{Items: []api.Item{native}, State: api.WorkState{Task: api.Task{ID: id}}}
+	s := NewService(nil, nil, nil, nil, nil)
+	s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
+	defer s.chat.Close()
+	defer s.workerInteractionLog.Close()
+	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
+	s.ConfigureWorkerQuestions(func(string) []api.QuestionCard { return []api.QuestionCard{q} }, nil)
+	waitForNotice := func(state string) api.Item {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			v, err := s.WorkerTaskObservation(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, notice := range v.Items {
+				if notice.Text == "question" && notice.Status == state {
+					return notice
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("Worker did not project the original %s question: %+v", state, v.Items)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	first := waitForNotice("pending")
+	observation.Items = append(observation.Items, api.Item{ID: "later", Kind: "assistant", Text: "after the question"})
+	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
+	q.State = "answered"
+	settled := waitForNotice("answered")
+	if settled.ID != first.ID || settled.InteractionAfter != native.HistoryID || settled.SeenAt != first.SeenAt {
+		t.Fatalf("answered status moved the original Worker row: before=%+v after=%+v", first, settled)
+	}
+	q.State = "" // A delayed presentation must not downgrade the recorded answer.
+	if replay := waitForNotice("answered"); replay.ID != first.ID {
+		t.Fatalf("stale presentation replaced the original Worker row: %+v", replay)
+	}
+}

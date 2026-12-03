@@ -41,7 +41,10 @@ export function InteractionDrawer({queue,refresh,unavailable=false,neutralChoice
  },[deadline]);
  const lastCount=useRef(0);
  const index=Math.max(0,live.findIndex(entry=>entry.key===selected));
- const current=live[index]?.key??'';
+ const currentEntry=live[index];
+ const current=currentEntry?.key??'';
+ const disabledByOwner=(entry?:Interaction)=>unavailable||!!entry?.unavailable||entry?.approval?.available===false;
+ const pageAvailable=!!page&&live.some(entry=>entry.approval?.id===page&&!disabledByOwner(entry));
  const open=!!current&&!collapsed;
  useEffect(()=>{if(current&&current!==selected)setSelected(current);},[current,selected]);
  useEffect(()=>{
@@ -59,8 +62,8 @@ export function InteractionDrawer({queue,refresh,unavailable=false,neutralChoice
   if([...finished].some(key=>!present.has(key)))setFinished(new Set([...finished].filter(key=>present.has(key))));
  },[queue,finished]);
  useEffect(()=>{
-  if(page&&!live.some(entry=>entry.approval?.id===page))setPage('');
- },[page,live]);
+  if(page&&!pageAvailable)setPage('');
+ },[page,pageAvailable]);
  if(!live.length)return null;
  const count=t('chat.interactionCount',{count:live.length});
  return <div className="approval-dock" data-interaction-drawer onKeyDown={event=>{
@@ -80,17 +83,20 @@ export function InteractionDrawer({queue,refresh,unavailable=false,neutralChoice
      <button type="button" aria-label={t('chat.interactionNext')} disabled={index===live.length-1} onClick={()=>setSelected(live[index+1].key)}><CaretRightIcon size={15} aria-hidden="true"/></button>
     </div>
    </div>}
-   {unavailable&&<p className="interaction-offline" role="status">{t('chat.interactionReconnect')} <button type="button" className="text-action" onClick={refresh}>{t('settings.machineRecheck')}</button></p>}
-   {live.map(entry=><fieldset className="interaction-form" key={entry.key} hidden={entry.key!==current} disabled={unavailable}>
-    {entry.approval
-     ? <ApprovalPrompt value={entry.approval} refresh={refresh} disabled={unavailable} neutralChoices={neutralChoices} onOpenPage={setPage}/>
-     : <QuestionPrompt card={entry.question} refresh={refresh} disabledByOwner={unavailable} onSettled={()=>setFinished(previous=>new Set(previous).add(entry.key))}/>}
-   </fieldset>)}
+   {disabledByOwner(currentEntry)&&<p className="interaction-offline" role="status">{t('chat.interactionReconnect')} <button type="button" className="text-action" onClick={refresh}>{t('settings.machineRecheck')}</button></p>}
+   {live.map(entry=>{
+    const disabled=disabledByOwner(entry);
+    return <fieldset className="interaction-form" key={entry.key} hidden={entry.key!==current} disabled={disabled}>
+     {entry.approval
+      ? <ApprovalPrompt value={entry.approval} refresh={refresh} disabled={disabled} neutralChoices={neutralChoices} onOpenPage={setPage}/>
+      : <QuestionPrompt card={entry.question} refresh={refresh} disabledByOwner={disabled} onSettled={()=>setFinished(previous=>new Set(previous).add(entry.key))}/>}
+    </fieldset>;
+   })}
   </section>
   <button ref={trigger} type="button" className="approval-dock-trigger" aria-expanded={open} aria-controls={panel} onClick={()=>setCollapsed(open)}>
    <span>{count}</span><CaretDownIcon size={14} aria-hidden="true"/>
   </button>
-  {page&&<ApprovalPage key={page} id={page} onClose={()=>{setPage('');refresh();}}/>}
+  {pageAvailable&&<ApprovalPage key={page} id={page} onClose={()=>{setPage('');refresh();}}/>}
  </div>;
 }
 
@@ -103,7 +109,8 @@ export function InteractionHistory({item}:{item:Pick<Item,'kind'|'status'|'text'
   item.status==='expired'?'chat.questionExpired':
   item.status==='superseded'||item.status==='replaced'?'chat.questionSuperseded':
   item.status==='revoked'||item.status==='cancelled'?'chat.approvalCancelled':
-  item.status==='resolved'?'chat.approvalResolved':undefined;
+  item.status==='resolved'?'chat.approvalResolved':
+  item.status==='unknown'?'chat.approvalHistoryUnknown':undefined;
  return <div className="interaction-history"><p><span>{t(item.text==='approval'?'chat.approvalHistory':'chat.questionHistory')}</span>
   {state&&<small>{t(state)}</small>}</p></div>;
 }

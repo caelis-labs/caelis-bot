@@ -101,9 +101,19 @@ type interaction struct {
 
 func publicApprovals(s *session) []api.Approval {
 	out := slices.Clone(s.approvalHistory)
+	connected := s.connection != nil && s.connection.rpc != nil
+	if connected {
+		select {
+		case <-s.connection.rpc.Done():
+			connected = false
+		default:
+		}
+	}
 	for _, p := range s.approvals {
 		if p.answer != nil || p.recordCard {
-			out = append(out, p.card)
+			card := p.card
+			card.Available = new(connected && s.active == p.turn)
+			out = append(out, card)
 		}
 	}
 	slices.SortFunc(out, func(a, b api.Approval) int { return strings.Compare(a.ID, b.ID) })

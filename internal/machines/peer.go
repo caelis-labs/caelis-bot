@@ -171,6 +171,9 @@ func (s *Service) storeObservation(id string, v api.WorkObservation, metadata ..
 		}
 		a.ID = scopedRef("worker-approval:", id, a.ID)
 		a.TaskID = id
+		if a.Available == nil && !a.HistoryOnly {
+			a.Available = new(true)
+		}
 	}
 	s.cacheMu.Lock()
 	if s.observations == nil {
@@ -183,6 +186,31 @@ func (s *Service) storeObservation(id string, v api.WorkObservation, metadata ..
 	s.observationAt[id] = time.Now()
 	s.cacheMu.Unlock()
 }
+
+// Keep the original approval visible while its owner cannot be observed.
+// A failed older read cannot invalidate a newer success or a different route.
+func (s *Service) markPeerApprovalUnavailable(id string, peer workerpeer.Connection, runtime string, started time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.state.Profiles[s.state.Routes[id]]
+	if !ok || p.Peer != peer || s.state.Runtimes[id] != runtime {
+		return
+	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	v, ok := s.observations[id]
+	if !ok || s.observationAt[id].After(started) {
+		return
+	}
+	v.Approvals = slices.Clone(v.Approvals)
+	for i := range v.Approvals {
+		if !v.Approvals[i].HistoryOnly {
+			v.Approvals[i].Available = new(false)
+		}
+	}
+	s.observations[id] = v
+}
+
 func (s *Service) connection(id string) (workerpeer.Connection, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -205,12 +233,17 @@ func (s *Service) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 	if err != nil {
 		return api.WorkObservation{}, err
 	}
+	started := time.Now()
 	out, err := s.peerCall(ctx, c, workerpeer.Request{Action: "observe", ID: id, Runtime: runtime})
 	if err != nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			s.markPeerApprovalUnavailable(id, c, runtime, started)
+		}
 		return api.WorkObservation{}, err
 	}
 	v := workerpeer.DecodeObservation(out.Observation)
 	if !workerpeer.Compatible(v.Owner) {
+		s.markPeerApprovalUnavailable(id, c, runtime, started)
 		return api.WorkObservation{}, errors.New("original_worker_contract_incompatible")
 	}
 	s.mu.Lock()
@@ -560,9 +593,17 @@ func (s *Service) observePeerFallback(ctx context.Context, targets map[string]pr
 		reads.Go(func() {
 			readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
+			started := time.Now()
 			out, err := s.peerCall(readCtx, p.Peer, workerpeer.Request{Action: "observe", ID: id, Runtime: runtime})
 			if err == nil {
-				s.applyPeerObservation(id, p, runtime, workerpeer.DecodeObservation(out.Observation))
+				v := workerpeer.DecodeObservation(out.Observation)
+				if workerpeer.Compatible(v.Owner) {
+					s.applyPeerObservation(id, p, runtime, v)
+					return
+				}
+			}
+			if ctx.Err() == nil {
+				s.markPeerApprovalUnavailable(id, p.Peer, runtime, started)
 			}
 		})
 	}

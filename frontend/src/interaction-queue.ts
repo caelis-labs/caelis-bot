@@ -1,9 +1,9 @@
 import type {Approval,QuestionCard} from './backend/contract';
 import {questionIdentity} from './question-presentation.ts';
 
-export type Interaction =
- | {key:string;approval:Approval;question?:never}
- | {key:string;question:QuestionCard;approval?:never};
+export type Interaction = {key:string;unavailable?:boolean} & (
+ {approval:Approval;question?:never} | {question:QuestionCard;approval?:never}
+);
 
 const approvalOrder = ['pending','sending','sent','unknown','unconfirmed'];
 export function pendingQuestionExpired(question:QuestionCard,now=Date.now()){
@@ -22,7 +22,7 @@ export function interactionQueue(approvals:readonly Approval[]=[], questions:rea
   const key='approval:'+approval.id;
   const state=approvalOrder.indexOf(approval.status);
   const previous=requests.get(key)?.approval;
-  if(state<0){terminal.add(key);requests.delete(key);}
+  if(state<0||approval.historyOnly){terminal.add(key);requests.delete(key);}
   else if(!terminal.has(key)&&(!previous||state>approvalOrder.indexOf(previous.status)))requests.set(key,{key,approval});
  }
  for(const question of questions){

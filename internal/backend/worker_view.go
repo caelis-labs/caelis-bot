@@ -78,7 +78,7 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		out.ActiveTurnKey = v.State.TurnKey
 	}
 	out.CanContinue = out.PendingFollowup == "" && v.Owner.Observe && v.State.Activity == "idle" && !v.State.StopPending &&
-		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" })
+		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}

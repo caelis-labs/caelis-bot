@@ -29,10 +29,10 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   setFeedback('unknown');
  },[outstanding,requestID]);
  const queue=interactionQueue(value?.approvals,value?.questions);
- const needsDecision=queue.length>0;
+ const hasInteractions=queue.length>0;
  const updateDraft=(text:string)=>{setDraft(text);if(!composing.current)saveDraft?.(text);};
  const send=async(check:boolean)=>{
-  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||needsDecision||!draft.trim())))return;
+  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!draft.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current=true;
@@ -68,16 +68,16 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    feedback==='unknown'?'chat.decisionUnconfirmed':undefined;
  const action=canContinue&&draft.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
- const canSend=!!canContinue&&!needsDecision&&!!draft.trim();
+ const canSend=!!canContinue&&!!draft.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(value?.canContinue||token||feedback||stopState||needsDecision)&&<footer className="worker-controls interaction-composer">
+  {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls interaction-composer">
    <InteractionDrawer queue={queue} refresh={refresh} unavailable={unavailable||!canEdit} neutralChoices/>
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
-   {(value?.canContinue||token||needsDecision)&&<div className="compose-area worker-compose" inert={!canEdit}>
+   {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
     <div className="composer-scroll">
      <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} spellCheck={false} autoCorrect="off"
       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}

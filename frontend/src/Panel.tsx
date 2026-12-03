@@ -615,13 +615,15 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
  const contentKey=useMemo(()=>messages.map(i=>i.id+i.text+(i.quoted?.text??'')+(i.task?.status??'')+JSON.stringify([i.questionCards,i.questionReply])+(i.artifacts??[]).map(a=>a.id+a.name).join('')).join(''),[messages]);
  const prompts=snapshot?.approvals.filter(p=>p.status==='pending')??[];
- const unavailable=observationFailed||snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
+ const runtimeUnavailable=snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
  const approvalsBeforeDisconnect=useRef(snapshot?.approvals??[]);
  const currentApprovals=snapshot?.approvals??[];
- useEffect(()=>{if(!unavailable)approvalsBeforeDisconnect.current=currentApprovals;},[unavailable,currentApprovals]);
  const observedApprovalIDs=new Set(currentApprovals.map(approval=>approval.id));
- const approvalQueue=unavailable?[...currentApprovals,...approvalsBeforeDisconnect.current.filter(approval=>!observedApprovalIDs.has(approval.id))]:currentApprovals;
- const queue=interactionQueue(approvalQueue,snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[]));
+ const cached=runtimeUnavailable?approvalsBeforeDisconnect.current.filter(approval=>approval.available==null&&!observedApprovalIDs.has(approval.id)):[];
+ const approvalQueue=[...currentApprovals,...cached];
+ useEffect(()=>{if(!observationFailed)approvalsBeforeDisconnect.current=approvalQueue;},[observationFailed,approvalQueue]);
+ const queue=interactionQueue(approvalQueue,snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[]))
+  .map(entry=>({...entry,unavailable:!(entry.approval?.available??!runtimeUnavailable)}));
  const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});},[refresh]);
  const activity=chatActivity(snapshot,outgoing);
  const avatar=useAvatarPresentation(snapshot,active);
@@ -693,7 +695,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   </div>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer className="interaction-composer">
-   {active&&composerVisible&&<InteractionDrawer queue={queue} refresh={refreshQuestions} unavailable={unavailable}/>}
+   {active&&composerVisible&&<InteractionDrawer queue={queue} refresh={refreshQuestions} unavailable={observationFailed}/>}
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}
