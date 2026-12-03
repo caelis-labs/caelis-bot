@@ -35,6 +35,8 @@ type WorkMessageRejection struct {
 	// Code is a stable, optional local classification, never native error text.
 	// Creation refusals use updater_paused, work_admission_failed,
 	// workspace_invalid, source_not_authorized, native_conflict or native_rejected.
+	// capacity_full with an empty task ID can prove a new start was refused
+	// before a native task was allocated.
 	// Preparation failures use input_preparation_failed, input_validation_failed
 	// or workspace_preparation_failed; none implies a safe timed retry.
 	// Empty legacy codes carry no retry guidance; Cause preserves the original error chain.

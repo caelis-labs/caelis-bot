@@ -107,6 +107,19 @@ func TestDelegateRejectionUnknownReceiptRemainsUnconfirmed(t *testing.T) {
 	}
 }
 
+func TestDelegateSettledStartCapacityRefusalUsesNewRequestGuidance(t *testing.T) {
+	f := &rejectionCompactTasks{
+		task: api.Task{ID: "original", Status: "failed", Outcome: "rejected"},
+		err:  &api.WorkMessageRejection{Code: "capacity_full", Cause: errors.New("native subscription limit")},
+	}
+	out, _ := invokeRejectionCompact(t, f, false)
+	refusal := out.StructuredContent["error"].(map[string]string)
+	if !out.IsError || refusal["code"] != "submission_rejected" || refusal["reason"] != "capacity_full" ||
+		!strings.Contains(refusal["message"], "Keep this rejected receipt. Start a separate request") {
+		t.Fatal("settled refusal did not preserve receipt and new request guidance", out.StructuredContent)
+	}
+}
+
 func TestDelegateRejectionNilErrorNativeOutcomes(t *testing.T) {
 	for _, outcome := range []string{"conflicted", "rejected"} {
 		f := &rejectionCompactTasks{task: api.Task{ID: "original", Status: "failed", Outcome: outcome}}

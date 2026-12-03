@@ -46,6 +46,8 @@
   "onlyOperateBotCreatedTasks": "只能操作当前运行时中 Bot 自己创建的任务",
   "requiresRequestIdAndRequirements": "需要稳定请求标识和任务要求",
   "pendingWorkOrReviewRemaining": "仍有未结束或结果待核对的独立工作",
+  "workerSubscriptionCapacity": "当前工作连接已满，本次请求未启动 Worker。",
+  "workerStartRejected": "原请求在启动 Worker 前已被拒绝。",
   "updatingOpenTaskLater": "正在更新，请稍后打开任务",
   "runtimeNoTerminalObservation": "当前运行时暂不支持终端观察",
   "enterCaelisFullPath": "请输入 Caelis 可执行文件的完整路径",

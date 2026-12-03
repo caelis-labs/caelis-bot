@@ -281,6 +281,9 @@ func TestManagerCapacityExhaustionAndUnknownDoNotReplay(t *testing.T) {
 			if err != nil || again.ID != view.ID {
 				t.Fatal("duplicate request changed task ownership", again, err)
 			}
+			if scenario == "unknown" && again.Outcome != "unknown" {
+				t.Fatal("duplicate settled an uncertain dispatch without evidence", again)
+			}
 			receipt, err := m.ReadTaskRequest(testContext(t), request)
 			if err != nil || receipt.ID != view.ID {
 				t.Fatal("original receipt became unreachable", receipt, err)

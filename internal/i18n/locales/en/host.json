@@ -46,6 +46,8 @@
   "onlyOperateBotCreatedTasks": "Can only operate on Bot-created tasks in the current runtime",
   "requiresRequestIdAndRequirements": "Requires stable request ID and task requirements",
   "pendingWorkOrReviewRemaining": "Incomplete work or review pending",
+  "workerSubscriptionCapacity": "The Worker connection limit is full. This request did not start a Worker.",
+  "workerStartRejected": "The original request was rejected before starting a Worker.",
   "updatingOpenTaskLater": "Updating. Open task later.",
   "runtimeNoTerminalObservation": "Current runtime does not support terminal observation",
   "enterCaelisFullPath": "Enter full path to Caelis executable",
