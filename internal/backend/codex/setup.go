@@ -121,7 +121,7 @@ func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error
 	if !auth.AccountPresent && auth.RequiresOpenAIAuth {
 		return v, nil
 	}
-	models, e := c.models(ctx)
+	models, e := c.models(ctx, &auth)
 	if e != nil {
 		return v, e
 	}

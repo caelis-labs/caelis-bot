@@ -22,7 +22,7 @@ func sharedModels(ctx context.Context, binary, home string, candidate *Client, s
 	}
 	if candidate != nil {
 		if conn, ok := candidate.rpc.conn.(*socketConnection); ok && conn.endpoint == "unix://"+filepath.ToSlash(socket) {
-			return candidate.models(ctx)
+			return candidate.models(ctx, nil)
 		}
 	}
 	c, err := openShared(ctx, binary, socket, start)
@@ -30,7 +30,7 @@ func sharedModels(ctx context.Context, binary, home string, candidate *Client, s
 		return nil, errModelCatalog
 	}
 	defer c.Close()
-	return c.models(ctx)
+	return c.models(ctx, nil)
 }
 
 var errModelCatalog = errors.New("Codex 模型目录暂不可用，请刷新；不会自动换用其他模型")
