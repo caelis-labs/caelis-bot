@@ -297,7 +297,7 @@
   "workbenchTool": "工具",
   "workbenchToolCount": "工具调用（{count}）",
   "workbenchList": "列出文件",
-  "workbenchActionFailed": "有操作失败",
+  "workbenchActionFailed": "操作失败",
   "workbenchWorking": "正在处理",
   "workbenchProcess": "执行过程",
   "workbenchReasoningSummary": "推理摘要",
