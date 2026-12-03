@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/caelis-labs/caelis-bot/compare/v0.28.1...v0.28.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* clear Codex unread after complete Worker result retrieval ([#352](https://github.com/caelis-labs/caelis-bot/issues/352)) ([ce1ee3f](https://github.com/caelis-labs/caelis-bot/commit/ce1ee3fc3fdf3b0ac399bf173bff356878dba0d2))
+
 ## [0.28.1](https://github.com/caelis-labs/caelis-bot/compare/v0.28.0...v0.28.1) (2026-12-02)
 
 
