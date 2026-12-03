@@ -482,6 +482,9 @@ func (m *Manager) ListTasks() []api.Task {
 	for _, r := range m.state.Records {
 		if m.owns(r) {
 			v := r.View
+			if r.Runtime != "" {
+				v.Runtime = r.Runtime
+			}
 			v.Result = ""
 			if r.CreatedAt != 0 {
 				v.CreatedAt = time.UnixMilli(r.CreatedAt).UTC().Format(time.RFC3339Nano)

@@ -22,6 +22,10 @@ func TestNativeWorkerStartPreservesRefusal(t *testing.T) {
 						writeFixture(w, wire.SessionState{SessionId: "work"})
 						return
 					}
+					if r.Method == http.MethodGet && r.URL.Path == "/api/control/v1/sessions/work/configuration" {
+						http.NotFound(w, r)
+						return
+					}
 					if r.Method != "POST" {
 						t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 						return

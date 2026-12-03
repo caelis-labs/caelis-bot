@@ -34,14 +34,23 @@ func runDraftFixture() {
 }
 
 func (a *draftFixture) Initialize(context.Context, v2.InitializeRequest) (v2.InitializeResponse, error) {
+	title := " "
 	return v2.InitializeResponse{
-		ProtocolVersion: v2.ProtocolVersionNumber, Info: v2.Implementation{Name: "fixture", Version: "1"},
+		ProtocolVersion: v2.ProtocolVersionNumber, Info: v2.Implementation{Name: "fixture-agent-v2", Title: &title, Version: "1"},
 		Capabilities: v2.AgentCapabilities{Session: &v2.SessionCapabilities{Prompt: &v2.PromptCapabilities{Image: &v2.PromptImageCapabilities{}}}},
 	}, nil
 }
 
 func (a *draftFixture) NewSession(context.Context, v2.NewSessionRequest) (v2.NewSessionResponse, error) {
-	return v2.NewSessionResponse{SessionId: v2.SessionId(rand.Text())}, nil
+	category := v2.SessionConfigOptionCategory("model")
+	models := v2.SessionConfigSelectOptionsUngrouped{{Value: "draft-model", Name: "Draft Catalog Model"}}
+	return v2.NewSessionResponse{
+		SessionId: v2.SessionId(rand.Text()),
+		ConfigOptions: []v2.SessionConfigOption{{Select: &v2.SessionConfigOptionSelect{
+			Type: "select", ConfigId: "model", Category: &category, Name: "Model", CurrentValue: "draft-model",
+			Options: v2.SessionConfigSelectOptions{Ungrouped: &models},
+		}}},
+	}, nil
 }
 
 func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionRequest) (v2.ResumeSessionResponse, error) {
@@ -225,6 +234,15 @@ func TestACPDraftWorkerReturnsOriginalImageFileWithoutTerminal(t *testing.T) {
 		task, _ := e.ReadWork(t.Context(), work.ID)
 		return task.Status == "completed"
 	})
+	checkTitle := func(engine *Engine) {
+		t.Helper()
+		obs, err := engine.ObserveWork(t.Context(), work.ID)
+		task := obs.State.Task
+		if err != nil || obs.Owner.Runtime != Antigravity || task.RuntimeName != "fixture-agent-v2" || task.Execution == nil || task.Execution.Model != "draft-model" || task.ModelName != "Draft Catalog Model" {
+			t.Fatalf("v2 Worker lost its negotiated Agent or model: %+v, %v", task, err)
+		}
+	}
+	checkTitle(e)
 	caps, err := e.WorkCapabilities(t.Context(), work.ID)
 	if err != nil || !caps.Interactions || !caps.Files {
 		t.Fatalf("worker capability = %+v %v", caps, err)
@@ -248,4 +266,8 @@ func TestACPDraftWorkerReturnsOriginalImageFileWithoutTerminal(t *testing.T) {
 	if _, err := e.ReadWorkFile(t.Context(), "different-worker", id); err == nil {
 		t.Fatal("file handle acquired a new Worker owner")
 	}
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkTitle(fixtureEngine(t, options, true))
 }

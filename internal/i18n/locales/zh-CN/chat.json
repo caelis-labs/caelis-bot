@@ -5,6 +5,7 @@
   "splitResize": "调整聊天和任务宽度",
   "splitTaskList": "返回任务列表",
   "splitRemote": "远端",
+  "modelCustomEndpoint": "自定义端点",
   "splitEmpty": "暂无后台任务",
   "splitBotRecipient": "发给 Caelis",
   "splitWorkerRecipient": "回复「{title}」",

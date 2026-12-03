@@ -355,6 +355,11 @@ func TestWorkServicePreparedStartRetainsFilesAndUnknownReceipt(t *testing.T) {
 			writeFixture(w, wire.CommandResult{OperationId: value(body.OperationId), Outcome: "accepted", SessionId: pointer("work")})
 		case "/api/control/v1/sessions/work/state":
 			writeFixture(w, wire.SessionState{SessionId: "work"})
+		case "/api/control/v1/sessions/work/configuration":
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected task configuration mutation %s", r.Method)
+			}
+			http.NotFound(w, r)
 		case "/api/control/v1/sessions/work/resources":
 			uploads.Add(1)
 			var body wire.SessionResourceRequest

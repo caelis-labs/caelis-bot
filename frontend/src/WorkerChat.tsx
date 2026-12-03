@@ -8,13 +8,14 @@ import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
 import {WorkerControls} from './WorkerControls';
 import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
-import {workerModelLabel,workerTerminal} from './worker-output-read';
+import {workerTerminal} from './worker-output-read';
+import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
 import {knownWorkerTaskStatusKey,WorkerTaskStatus,type useWorkerOutput} from './WorkerOutput';
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
 export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trailing}:{
- id:string;task?:Pick<Task,'title'|'status'|'machine'|'machineName'|'execution'|'modelProvider'>;
+ id:string;task?:Pick<Task,'title'|'status'>&WorkerTitleTask;
  output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
@@ -25,8 +26,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const pendingReceipt=!!output.observation?.pendingFollowup;
  const awaitingApproval=pendingApproval||knownWorkerTaskStatusKey(status)==='native.taskApproval';
  const statusTone=awaitingApproval?'approval':status==='failed'&&!pendingReceipt?'failed':undefined;
- const machine=task?.machine?(task.machineName||t('chat.splitRemote')):undefined;
- const model=workerModelLabel(task);
+ const details=workerTitleDetails(task,t);
  // A loading render is not a history baseline; wait for the first observation.
  const observed=!!output.observation;
  const previous=useRef<{id:string;active:boolean;observed:boolean;messages:typeof messages;live:Set<string>}>(undefined);
@@ -97,11 +97,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
       {awaitingApproval?t('native.taskApproval'):(pendingQuestion||pendingReceipt)?t('chat.statusAttention'):<WorkerTaskStatus status={status}/>}
      </span>
     </div>
-    {(machine||model)&&<div className="worker-chat-machine">
-     {machine&&<span title={machine}>{machine}</span>}
-     {machine&&model&&<span aria-hidden="true">·</span>}
-     {model&&<span className="worker-chat-model" title={model}>{model}</span>}
-    </div>}
+    {details&&<div className="worker-chat-machine" title={details}>{details}</div>}
    </div>
    {trailing}
   </header>

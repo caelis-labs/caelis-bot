@@ -1,14 +1,8 @@
-import type {Item,Task,TaskConversation,WorkerTaskObservation} from './backend/contract';
+import type {Item,TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {historyCoversObservation} from './worker-messages.ts';
+import {workerTitleIdentity} from './worker-title.ts';
 
 export const workerTerminal=new Set(['completed','failed','cancelled','interrupted','stopped']);
-
-export function workerModelLabel(task?:Pick<Task,'execution'|'modelProvider'>){
- const model=task?.execution?.model?.trim();
- if(!model)return;
- const provider=task?.modelProvider?.trim();
- return provider&&!model.toLowerCase().startsWith(provider.toLowerCase()+'/')?`${provider}/${model}`:model;
-}
 
 // A missing collection from an older host must not crash polling or erase text
 // already observed. An explicit empty array remains an authoritative empty view.
@@ -82,7 +76,7 @@ export function createWorkerOutputReader(io:{
    if(!live)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerModelLabel(next.task),next.task.machineName,next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
    if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
    next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
    const completed=JSON.stringify(next.items.filter(item=>['user','assistant'].includes(item.kind)&&item.status==='completed').map(item=>[item.id,item.text,item.artifacts]));

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
@@ -72,6 +73,7 @@ func (c *connection) initialize(ctx context.Context) error {
 	}, nil)
 	if selection.V2 != nil {
 		response := selection.V2
+		c.agentName = advertisedAgentName(response.Info.Name, response.Info.Title)
 		c.build = response.Info.Version
 		if c.build == "" {
 			c.build = "ACP " + v2.SchemaTag
@@ -119,10 +121,22 @@ func (c *connection) initialize(ctx context.Context) error {
 	}
 	c.capabilities = response.AgentCapabilities
 	c.build = "ACP " + wire.SchemaTag
-	if response.AgentInfo != nil && response.AgentInfo.Version != "" {
-		c.build = response.AgentInfo.Version
+	if info := response.AgentInfo; info != nil {
+		c.agentName = advertisedAgentName(info.Name, info.Title)
+		if info.Version != "" {
+			c.build = info.Version
+		}
 	}
 	return nil
+}
+
+func advertisedAgentName(name string, title *string) string {
+	if title != nil {
+		if display := strings.TrimSpace(*title); display != "" {
+			return display
+		}
+	}
+	return strings.TrimSpace(name)
 }
 
 func rpcErrorCode(err error, code int) bool {

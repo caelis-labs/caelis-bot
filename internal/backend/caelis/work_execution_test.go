@@ -10,6 +10,45 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
+func TestWorkerModelPresentationCapturesExactSessionCatalogIdentity(t *testing.T) {
+	for _, tc := range []struct{ selector, display, want string }{
+		{"openai-codex/gpt-6.2-sol", "codex/gpt-6.2-sol", "codex/gpt-6.2-sol"},
+		{"openai/gpt-6.2-sol", "openai/gpt-6.2-sol", "openai/gpt-6.2-sol"},
+		{"openai@custom-office/gpt-6.2-sol", "openai/gpt-6.2-sol", ""},
+		{"acp:antigravity:0123456789abcdef", "ACP · Antigravity — Gemini 4 Carbon", "Antigravity — Gemini 4 Carbon"},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			settings := setupFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if runtimeFixtureHandshake(w, r) {
+					return
+				}
+				switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+				case "/sessions/original-worker/configuration":
+					writeFixture(w, wire.SessionConfiguration{SessionId: "original-worker", Revision: "1", Profile: &wire.SessionProfile{Model: tc.selector}})
+				case "/completion/slash-arguments":
+					writeFixture(w, []wire.SlashArgCandidate{
+						{Value: "unrelated/default", Display: pointer("different/current"), ModelSelection: &wire.ModelSelection{Current: pointer(true)}},
+						{Value: tc.selector, Display: &tc.display},
+					})
+				default:
+					t.Errorf("unexpected model presentation route %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+			client, err := setupClient(t.Context(), settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.http.CloseIdleConnections()
+			w := worker{Binding: wire.SessionBinding{SessionId: "original-worker"}}
+			captureWorkerModel(t.Context(), client, &w)
+			if w.Task.ModelSelector != tc.selector || w.Task.ModelName != tc.want || w.Task.Execution != nil {
+				t.Fatalf("incorrect task model presentation: %+v", w.Task)
+			}
+		})
+	}
+}
+
 func TestWorkModelResolvesHostDefaultWithoutInheritingBot(t *testing.T) {
 	fallback := wire.SessionProfile{Model: "bot-luna", ReasoningEffort: pointer("low"), ServiceTier: pointer("priority")}
 	for _, tc := range []struct {

@@ -48,7 +48,15 @@ func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (
 	if a.mode == "version" {
 		version += 2
 	}
-	return wire.InitializeResponse{ProtocolVersion: version, AgentCapabilities: wire.AgentCapabilities{LoadSession: a.mode != "no-load"}}, nil
+	response := wire.InitializeResponse{ProtocolVersion: version, AgentCapabilities: wire.AgentCapabilities{LoadSession: a.mode != "no-load"}}
+	if a.mode == "bridge" || a.mode == "renamed-agent" {
+		title := " Fixture Agent v1 "
+		if a.mode == "renamed-agent" {
+			title = "Renamed Fixture Agent"
+		}
+		response.AgentInfo = &wire.Implementation{Name: "fixture-agent-v1", Title: &title, Version: "1"}
+	}
+	return response, nil
 }
 
 func (a *fixtureAgent) options() []wire.SessionConfigOption {
@@ -302,6 +310,9 @@ func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 		if err != nil || task.Profile != request.Profile || task.Execution.Model != request.ExecutionOverride.Model || task.Result != "done "+request.ExecutionOverride.Model+" "+request.ExecutionOverride.Effort {
 			t.Fatalf("task=%+v err=%v", task, err)
 		}
+		if task.RuntimeName != "Fixture Agent v1" || task.ModelSelector != task.Execution.Model || task.ModelName != map[string]string{"alpha": "Alpha", "beta": "Beta"}[task.Execution.Model] {
+			t.Fatalf("task lost its confirmed Agent catalog identity: %+v", task)
+		}
 	}
 	invalid := start("wrong", "missing", "medium")
 	if task, err := e.StartWork(t.Context(), invalid); err == nil || task.Outcome != "rejected" {
@@ -310,6 +321,7 @@ func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 	if err := e.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	options.Agent.Args[1] = "renamed-agent"
 	e = fixtureEngine(t, options, true)
 	if _, err := e.SendWork(t.Context(), api.TaskMessage{ID: second.ID, RequestID: "continued-beta", Prompt: "reply"}); err != nil {
 		t.Fatal(err)
@@ -319,7 +331,7 @@ func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 		return task.Status == "completed"
 	})
 	out, _ := e.ReadWork(t.Context(), second.ID)
-	if out.Execution.Model != "beta" || out.Result != "done beta high" {
+	if out.RuntimeName != "Fixture Agent v1" || out.Execution.Model != "beta" || out.ModelSelector != "beta" || out.ModelName != "Beta" || out.Result != "done beta high" {
 		t.Fatalf("restored worker drifted: %+v", out)
 	}
 }
@@ -496,9 +508,13 @@ func TestInspectOptionalAgentDistinguishesMissingStartupAndAuth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)
 			defer stop()
-			state, err := Inspect(ctx, Agent{ID: Antigravity, Command: tc.command, Args: tc.args}, t.TempDir())
+			agent := Agent{ID: "fixture-acp", Name: "Fixture ACP Agent", Command: tc.command, Args: tc.args}
+			state, err := Inspect(ctx, agent, t.TempDir())
 			if err != nil || state.Installation.Installed != tc.installed || state.State != tc.state {
 				t.Fatalf("optional Runtime inspection: installed=%v state=%s error=%v", state.Installation.Installed, state.State, err)
+			}
+			if state.AgentName != agent.Name {
+				t.Fatalf("optional Runtime display name = %q, want %q", state.AgentName, agent.Name)
 			}
 		})
 	}

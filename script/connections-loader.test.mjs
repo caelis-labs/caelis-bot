@@ -1,9 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectedModels,refreshConnection,readSelections,workerPickerValue,followingWorkerModel,encodeModel} from '../frontend/src/settings/runtime/connections-loader.ts';
+import {workerPickerModels} from '../frontend/src/settings/runtime/worker-picker-models.ts';
 
 const option={model:'test',name:'Test',efforts:['low','high'],defaultEffort:'high',serviceTiers:[],imageInput:true};
 const ready={state:'ready',models:[{value:'test',noAuth:false,parameters:option}]};
+test('Worker titles drop synthetic ACP prefixes while keeping same-badge models distinguishable',()=>{
+ const entry=(runtime,selector,name,profile)=>({...option,runtime,selector,name,profile,model:encodeModel(runtime,selector)});
+ const catalog=[
+  entry('caelis','acp:antigravity:1','ACP · antigravity — Gemini 4 Carbon','caelis:0123456789abcdef'),
+  entry('antigravity','gemini-4-carbon','Gemini 4 Carbon','acp:antigravity:0123456789abcdef'),
+  entry('caelis','acp:agent-one:2','ACP · Agent One — Shared (Fast)'),
+  entry('caelis','acp:agent-two:3','ACP · Agent Two — Shared (Fast)'),
+  entry('caelis','acp:agent-one:4','ACP · Agent One — Native'),
+  entry('caelis','native','Native'),
+  entry('caelis','acp:agent-one:5','Custom title — Preview'),
+  entry('caelis','acp:codex:6','ACP · Codex / Older name'),
+  entry('codex','gpt','GPT-6.2-Sol'),
+ ];
+ const rendered=workerPickerModels(catalog);
+ assert.deepEqual(rendered.map(m=>m.name),['Gemini 4 Carbon','Gemini 4 Carbon','Shared (Fast) — Agent One','Shared (Fast) — Agent Two','Native — Agent One','Native','Custom title — Preview','Codex / Older name','GPT-6.2-Sol']);
+ assert.deepEqual(rendered.map(m=>m.model),catalog.map(m=>m.profile||m.model));
+ for(const model of rendered.slice(0,2)){
+  const saved={model:model.selector,profile:model.profile,effort:'low',serviceTier:''};
+  assert.equal(workerPickerValue(model.runtime,saved).model,model.model);
+ }
+ assert.equal(catalog[0].name,'ACP · antigravity — Gemini 4 Carbon');
+});
 test('inspection reuses authoritative parameters and excludes unauthenticated models',()=>{
  assert.deepEqual(inspectedModels({...ready,models:[...ready.models,{value:'unavailable',noAuth:true}]}),[option]);
  assert.deepEqual(inspectedModels({...ready,state:'incompatible'}),[]);
