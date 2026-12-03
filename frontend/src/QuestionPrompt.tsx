@@ -2,6 +2,7 @@ import {useId,useRef,useState,useEffect} from 'react';
 import type {QuestionCard} from './backend/contract';
 import {SetupButton} from './SetupLoading';
 import {backend} from './desktop';
+import {isWebSurface} from './transport';
 import {useI18n} from './i18n';
 import {webOperationNotSent} from './web-operations';
 import {questionAnswered,questionStatusKey,questionCopy,optionWords,displayUnits} from './question-presentation';
@@ -20,10 +21,13 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
  const act=async(kind:'answer'|'dismiss',answer='')=>{
   if(inFlight.current||busy||done||(kind==='answer'&&(!scope||!answer.trim())))return;
   inFlight.current=true;setBusy(true);setError('');setSettled(undefined);
-  const nonce=crypto.randomUUID(),requestID=kind==='answer'?`${scope}.${nonce}`:nonce;
+  const nonce=crypto.randomUUID();
+  let requestID=kind==='answer'?`${scope}.${nonce}`:nonce;
+  const answerArgs:unknown[]=[card.shortId,card.binding,answer,requestID];
+  if(isWebSurface())answerArgs.push((id:string)=>{requestID=id;});
   try {
    const feedback=kind==='answer'
-    ?await backend<string>('AnswerQuestion',card.shortId,card.binding,answer,requestID)
+    ?await backend<string>('AnswerQuestion',...answerArgs)
     :await backend<string>('DismissQuestion',card.shortId,card.binding,requestID);
    if(kind==='answer'&&(feedback==='回答已提交，等待后续回复。'||feedback==='回答已提交，不会重复发送。')){setSettled({requestID,scope,state:'answered'});onAnswered(card);}
    else if(kind==='dismiss'&&feedback==='问题已关闭，未提供答案。')setSettled({requestID,scope,state:'dismissed'});

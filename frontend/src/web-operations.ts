@@ -27,14 +27,13 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(op.error)throw io.failure(op.error,rejectionDetail(op));
   return op.value;
  };
- const settle=async(path:string,id:string,same:boolean)=>{
-  const op=await io.receipt(id);
+ const settle=(path:string,op:WebOperation,same:boolean)=>{
   if(!terminal(op))throw uncertain(op);
   finish(path);
   if(!same)throw io.failure('previous_operation_resolved');
   return resultOf(op);
  };
- return async(path:string,args:unknown[],read:boolean)=>{
+ return async(path:string,args:unknown[],read:boolean,onAnswerID?:(id:string)=>void)=>{
   if(read)return (await io.post(path,{id:io.identity(),args},8000)).value;
   const argument=args[0] as {id?:string}|undefined;
   const profile=argument?.id||'';
@@ -52,15 +51,24 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   active.set(scope,answerID);
   try{
    const prior=pending[scope],body=JSON.stringify(args);
+   let id=answerID;
+   let resuming=false;
    if(prior){
     const savedBody=bodies.get(scope);
     const same=answerID?prior===answerID&&(savedBody===undefined||savedBody===body):savedBody===body;
-    try{return await settle(scope,prior,same);}
+    try{
+     const op=await io.receipt(prior,!!answerID);
+     if(!answerID||op.state!=='missing')return settle(scope,op,same);
+    }
     catch(error){throw answerID&&!same?notSent(error):error;}
-   }
-   // The card's request ID is also the Web operation ID. Re-entering the
-   // exact request after a refresh can therefore read instead of resending.
-   if(answerID){
+    // An unavailable receipt does not prove the original POST missed the
+    // server. An explicit retry may use its ID under the server's existing
+    // owner and body checks, including when a prior request is still in flight.
+    id=prior;resuming=true;
+    args=[...args];args[3]=prior;
+    active.set(scope,prior);
+    onAnswerID?.(prior);
+   }else if(answerID){
     const op=await io.receipt(answerID,true).catch(error=>{throw notSent(error)});
     if(op.state!=='missing'){
      if(terminal(op)){
@@ -71,18 +79,24 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
      throw uncertain(op);
     }
    }
-   const id=answerID??io.identity();pending[scope]=id;bodies.set(scope,body);remember();
+   id??=io.identity();
+   if(!resuming){pending[scope]=id;bodies.set(scope,body);remember();}
    try{
     const result=await io.post(path,{id,args},120000);
     if(terminal({state:'complete',value:result.value})){finish(scope);}
     return result.value;
    }catch(error){
     const code=(error as {code?:string})?.code;
-    if(code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched'].includes(code)){finish(scope);throw answerID?notSent(error):error}
+    const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched'].includes(code);
+    if(answerID&&code==='request_conflict')throw notSent(error);
+    // After a resumed POST loses its response, a receipt read alone cannot
+    // establish that the journal accepted the body the user just entered.
+    if(resuming)throw refused?notSent(error):error;
+    if(refused){finish(scope);throw answerID?notSent(error):error}
     let last:WebOperation|undefined;
     for(let attempt=0;attempt<3;attempt++){
      try{last=await io.receipt(id)}catch{/* Read again, never replay. */}
-    if(last&&terminal(last)){finish(scope);return resultOf(last)}
+     if(last&&terminal(last)){finish(scope);return resultOf(last)}
      if(attempt<2)await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
     }
     if(last?.recovery&&path===connectPath){const alias=connectionScope(last.recovery.profileId);if(!pending[alias]){pending[alias]=id;remember()}}

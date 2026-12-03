@@ -163,3 +163,36 @@ test('concurrent same-card calls keep uncertainty with the submitted identity',a
  assert.equal(await first,'original');
  assert.deepEqual(posts,[{id:original[3],args:original}]);
 });
+test('an explicit click after a missing receipt resumes the original answer identity',async()=>{
+ const scope=answerPath+'@'+JSON.stringify(['Q1','binding','scope']);
+ const original='scope.original';
+ const f=answerFixture({[scope]:original},{});
+ const args=['Q1','binding','explicit answer','scope.new-click'];
+ const used=[];
+ assert.equal(await f.reload()(answerPath,args,false,id=>used.push(id)),'explicit answer');
+ assert.deepEqual(used,[original]);
+ assert.deepEqual(f.reads,[original]);
+ assert.deepEqual(f.posts,[{id:original,args:['Q1','binding','explicit answer',original]}]);
+ assert.equal(args[3],'scope.new-click');
+ assert.equal(await f.reload()(answerPath,['Q1','binding','explicit answer',original],false),'explicit answer');
+ assert.equal(f.posts.length,1);
+});
+test('a resumed answer preserves its slot on conflict or lost response',async()=>{
+ const scope=answerPath+'@'+JSON.stringify(['Q1','binding','scope']);
+ const original='scope.original';
+ for(const code of ['request_conflict','network']){
+  const storage=new Map([[pendingKey,JSON.stringify({[scope]:original})]]);
+  const reads=[],posts=[];
+  const call=createWebOperations({
+   storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+   identity:()=>{throw Error('unexpected identity generation');},
+   failure:code=>Object.assign(Error(code),{code}),
+   receipt:async(id,allowMissing)=>{reads.push([id,allowMissing]);return {state:'missing'};},
+   post:async(_,body)=>{posts.push(body);throw Object.assign(Error(code),{code});},
+  });
+  await assert.rejects(call(answerPath,['Q1','binding','re-entered answer','scope.click'],false),error=>error.code===code&&webOperationNotSent(error)===(code==='request_conflict'));
+  assert.deepEqual(posts,[{id:original,args:['Q1','binding','re-entered answer',original]}]);
+  assert.deepEqual(reads,[[original,true]]);
+  assert.deepEqual(JSON.parse(storage.get(pendingKey)),{[scope]:original});
+ }
+});

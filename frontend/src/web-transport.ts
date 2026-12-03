@@ -92,6 +92,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    }
   }
   if(route.read)return (await request(route.path,{id:identity(),args},webReadDeadline(key),signal)).value as T;
+  if(key==='backend.AnswerQuestion'&&typeof args[4]==='function')return await invoke(route.path,args.slice(0,4),false,args[4] as (id:string)=>void) as T;
   return await invoke(route.path,args,false) as T;
  };
  const openURL=(value:string)=>{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('链接不可用');window.open(url.href,'_blank','noopener,noreferrer');};
