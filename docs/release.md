@@ -26,7 +26,8 @@ Product CI selects checks from the exact pull request diff.
 The same selection controls the jobs and the required `product` gate. A failed scope or a missing, failed,
 cancelled or unexpectedly skipped job fails the gate. The shared Linux job runs portable Go tests once,
 including race tests for process ownership, recovery and persistence. Desktop jobs exercise platform Go
-adapters and a small number of native integration contracts. Synthetic macOS capture, Worker delivery,
+adapters and a small number of native integration contracts. Windows also compile-links both release
+entrypoints using a temporary embed fixture. Synthetic macOS capture, Worker delivery,
 native SSH and the Linux upgrade fixture run for their related changes. PR and manual Product checks use no release credentials.
 
 Release-please maintains one version PR. Merging it through the protected gate authorizes release-please to
@@ -142,8 +143,9 @@ gh workflow run sync-r2.yml --ref main -f tag=vX.Y.Z
 Re-run the failed jobs of the original release for platform failures while the original artifacts are
 available. Manual platform workflows stage assets for an existing stable draft. They reconcile their
 platform's R2 feed directly when that release is already public. After separate recovery of a draft, run
-`gh workflow run release-please.yml --ref main -f promote_tag=vX.Y.Z` to check the full inventory, publish
-the existing release and sync its feeds. This dispatch bypasses version creation, builds and signing.
+`gh workflow run release-please.yml --ref main -f promote_tag=vX.Y.Z` to download and verify the existing signed
+assets against the stable tag, source SHA and platform public keys before opening the draft and syncing
+its feeds. This dispatch bypasses version creation, builds and signing.
 For R2-only failures, dispatch `sync-r2.yml` for the affected platform using the same tag.
 Recognized transient reads have
 bounded retry; authentication, TLS, signature/digest failures and notary submissions do not enter that read

@@ -121,7 +121,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.promote_tag != '' && 20 || 5 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,11 +131,20 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Publish the verified three-platform draft once
+        if: inputs.promote_tag == ''
         env:
           GH_TOKEN: ${{ github.token }}
           BOT_RELEASE_TAG: ${{ needs.source.outputs.tag }}
           BOT_RELEASE_SOURCE_SHA: ${{ needs.source.outputs.sha }}
         run: node script/stable-release.mjs promote
+      - name: Verify existing artifacts and publish the recovered draft
+        if: inputs.promote_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          BOT_RELEASE_SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          BOT_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: node script/stable-release.mjs recover
 
   r2:
     needs: [source, promote]

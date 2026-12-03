@@ -38,6 +38,7 @@ try {
   $taskFullSuiteError = $null
   try {
     if ($NativeOnly) {
+      Invoke-BotCommand node script/windows-check-build.mjs
       Invoke-BotCommand node script/check-native-go.mjs
     } else {
       # A package timeout includes every test, not one Worker deadline. The Codex
