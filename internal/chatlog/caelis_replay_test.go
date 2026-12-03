@@ -123,3 +123,103 @@ func TestCaelisReplayRepairsLegacyCopiesAcrossTwoRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCaelisReplayKeepsEvictedUserInOriginalPosition(t *testing.T) {
+	const turn = "turn-10000000-0000-4000-8000-000000000002"
+	const request = "original-request"
+	const body = "synthetic input"
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMicro()
+	owner := api.CaelisChatOwner("store", "principal", "original-session")
+	native := api.Item{ID: api.ChatID(owner, turn+"/user"), RequestID: request, TurnKey: turn, Kind: "user", Text: body, Status: "completed", ChatOwner: owner}
+	for _, damaged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("previouslyDamaged=%v", damaged), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "chat.sqlite")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err = db.Exec(`CREATE TABLE messages(id TEXT PRIMARY KEY, body BLOB NOT NULL)`); err != nil {
+				t.Fatal(err)
+			}
+			original := native
+			original.ID, original.ChatOwner, original.SeenAt = "outgoing:"+request, "", at
+			original.Quoted = &api.QuotedMessage{LocalID: "earlier-reply", Role: "assistant", Text: "synthetic quote"}
+			replay := native
+			if damaged {
+				original.ID, original.ChatOwner, original.SeenAt = native.ID, owner, at+86_400_000_000
+				replay.SeenAt = at
+			}
+			insert := func(item api.Item) {
+				t.Helper()
+				if _, err := db.Exec(`INSERT INTO messages VALUES(?,?)`, key(item), encodeItem(item)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insert(api.Item{ID: original.Quoted.LocalID, Kind: "assistant", Text: original.Quoted.Text, SeenAt: at - 1})
+			insert(original)
+			for i := range pageSize + 2 {
+				insert(api.Item{ID: fmt.Sprintf("later-%d", i), Kind: "assistant", Text: "later", SeenAt: at + 1 + int64(i)})
+			}
+			if damaged {
+				// The affected release initializes this table before the bad replay.
+				if _, err := db.Exec(`CREATE TABLE caelis_chat_replay(native TEXT PRIMARY KEY, message TEXT NOT NULL)`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			otherOwner := api.CaelisChatOwner("store", "principal", "another-session")
+			newInput := replay
+			newInput.TurnKey, newInput.RequestID, newInput.SeenAt = "turn-10000000-0000-4000-8000-000000000003", "new-request", at+2*86_400_000_000
+			newInput.ID = api.ChatID(owner, newInput.TurnKey+"/user")
+			otherInput := newInput
+			otherInput.ID, otherInput.TurnKey, otherInput.RequestID, otherInput.ChatOwner = api.ChatID(otherOwner, turn+"/user"), turn, "other-request", otherOwner
+			archive := &historyArchive{root: filepath.Join(filepath.Dir(path), "isolated-history"), location: time.UTC}
+			originalDay := archive.path(localArchiveDay(time.UnixMicro(at).UTC()))
+			damagedDay := archive.path(localArchiveDay(time.UnixMicro(at).UTC().AddDate(0, 0, 1)))
+			if err := archive.sync(t.Context(), db); err != nil {
+				t.Fatal(err)
+			}
+			if damaged {
+				awaitArchive(t, damagedDay, body)
+			}
+			for restart := 0; restart < 3; restart++ {
+				l := Open(path)
+				t.Cleanup(l.Close)
+				for range 2 {
+					l.Observe([]api.Item{replay, newInput, otherInput})
+					if err := l.flush(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					visible, more := l.Snapshot()
+					if !more {
+						t.Fatal("expected older page")
+					}
+					for _, item := range visible {
+						if item.RequestID == request {
+							t.Fatalf("restart %d: replay appeared at the visible tail: %s at %d", restart, item.ID, item.SeenAt)
+						}
+					}
+				}
+				found, err := l.Find(t.Context(), "outgoing:"+request)
+				if err != nil || found.ID != original.ID || found.SeenAt != at || found.ChatOwner != owner || found.Quoted == nil || *found.Quoted != *original.Quoted {
+					t.Fatalf("restart %d: original reference, time, owner or quote changed: %+v %v", restart, found, err)
+				}
+				if err := l.LoadEarlier(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				items, _ := l.Snapshot()
+				if len(items) != pageSize+6 || items[1].ID != original.ID || items[len(items)-2].RequestID != newInput.RequestID || items[len(items)-1].RequestID != otherInput.RequestID {
+					t.Fatalf("restart %d: expected original position and exactly two separate new inputs, got %d rows", restart, len(items))
+				}
+				l.Close()
+				if err := archive.sync(t.Context(), db); err != nil {
+					t.Fatal(err)
+				}
+				awaitArchive(t, originalDay, "user: "+body)
+				if _, err := os.Stat(damagedDay); !os.IsNotExist(err) {
+					t.Fatalf("restart %d: wrong archive day still exists: %v", restart, err)
+				}
+			}
+		})
+	}
+}

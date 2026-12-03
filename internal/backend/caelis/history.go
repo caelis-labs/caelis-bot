@@ -73,69 +73,11 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	projection := &view{State: wire.SessionState{SessionId: sid}, Seen: map[string]bool{}, Items: []api.Item{}}
-	next, snapshot, page, bootstrap, replaced, appended := "", "", 0, false, false, false
-	pageBytes := 0
-	path := "/sessions/" + idPath(sid) + "/reconnect?history_turns=" + strconv.Itoa(historyPageTurns) + "&history_before=" + url.QueryEscape(before)
-	err := c.stream(ctx, path, "", func(f frame) error {
-		pageBytes += len(f.data)
-		if pageBytes > historyPageBytes {
-			return errors.New("历史页面超过大小限制")
-		}
-		if !bootstrap {
-			var state wire.SessionState
-			if f.event != "caelis.control.bootstrap" || json.Unmarshal(f.data, &state) != nil || state.SessionId != sid || state.ProtocolVersion != 1 || state.ApiVersion != "v1" || state.EnvelopeVersion != "caelis.control.envelope/v1" {
-				return errors.New("历史恢复状态不匹配")
-			}
-			bootstrap = true
-			return nil
-		}
-		var d wire.SessionFeedDelivery
-		if f.event != "caelis.control.delivery" || json.Unmarshal(f.data, &d) != nil || f.id != "" && f.id != value(d.NextCursor) || d.Kind != "sync" && d.HistoryBefore != nil {
-			return errors.New("历史页面不匹配")
-		}
-		if d.Kind != "append_page" && value(d.NextCursor) != "" {
-			return errors.New("历史页面包含实时游标")
-		}
-		switch d.Kind {
-		case "replace_begin":
-			if snapshot != "" || replaced || appended || d.Source != "replacement" || value(d.SnapshotId) == "" || value(d.Page) != 0 || len(d.Events) != 0 {
-				return errors.New("历史替换无效")
-			}
-			snapshot = value(d.SnapshotId)
-		case "replace_page":
-			if snapshot == "" || replaced || d.Source != "replacement" || value(d.SnapshotId) != snapshot || value(d.Page) != page {
-				return errors.New("历史页面不连续")
-			}
-			page++
-			for _, e := range d.Events {
-				applyScopedEnvelope(projection, e, inputScope{InstanceID: instance, SessionID: sid}, scheduled[value(e.InputOperationId)], hostNotices[value(e.InputOperationId)] || value(e.InputOperationId) == "" && hostTurns[value(e.TurnId)])
-			}
-		case "replace_end":
-			if snapshot == "" || replaced || d.Source != "replacement" || value(d.SnapshotId) != snapshot || value(d.Page) != page || len(d.Events) != 0 {
-				return errors.New("历史替换未完成")
-			}
-			replaced = true
-		case "append_page":
-			if snapshot != "" || d.Source != "exact" || value(d.SnapshotId) != "" || value(d.Page) != 0 {
-				return errors.New("历史追加无效")
-			}
-			appended = true
-			for _, e := range d.Events {
-				applyScopedEnvelope(projection, e, inputScope{InstanceID: instance, SessionID: sid}, scheduled[value(e.InputOperationId)], hostNotices[value(e.InputOperationId)] || value(e.InputOperationId) == "" && hostTurns[value(e.TurnId)])
-			}
-		case "sync":
-			if snapshot != "" && !replaced || d.Source != "exact" || value(d.SnapshotId) != "" || len(d.Events) != 0 || value(d.HistoryBefore) == before {
-				return errors.New("历史边界无效")
-			}
-			next = value(d.HistoryBefore)
-			return historyComplete
-		default:
-			return errors.New("历史页面类型不匹配")
-		}
-		return nil
+	next, err := readHistoryPage(ctx, c, sid, before, func(e wire.Envelope) {
+		applyScopedEnvelope(projection, e, inputScope{InstanceID: instance, SessionID: sid}, scheduled[value(e.InputOperationId)], hostNotices[value(e.InputOperationId)] || value(e.InputOperationId) == "" && hostTurns[value(e.TurnId)])
 	})
-	if !errors.Is(err, historyComplete) {
-		return errors.New("更早消息暂时无法读取，请重试")
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -211,4 +153,77 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 	}
 	s.bumpLocked()
 	return nil
+}
+
+// readHistoryPage stops at the first sync and does not apply the live cursor.
+// An empty before starts a traversal; subsequent pages use only history_before.
+func readHistoryPage(ctx context.Context, c *client, sid, before string, apply func(wire.Envelope)) (string, error) {
+	next, snapshot, page, bootstrap, replaced, appended := "", "", 0, false, false, false
+	pageBytes := 0
+	path := "/sessions/" + idPath(sid) + "/reconnect?history_turns=" + strconv.Itoa(historyPageTurns)
+	if before != "" {
+		path += "&history_before=" + url.QueryEscape(before)
+	}
+	err := c.stream(ctx, path, "", func(f frame) error {
+		pageBytes += len(f.data)
+		if pageBytes > historyPageBytes {
+			return errors.New("历史页面超过大小限制")
+		}
+		if !bootstrap {
+			var state wire.SessionState
+			if f.event != "caelis.control.bootstrap" || json.Unmarshal(f.data, &state) != nil || state.SessionId != sid || state.ProtocolVersion != 1 || state.ApiVersion != "v1" || state.EnvelopeVersion != "caelis.control.envelope/v1" {
+				return errors.New("历史恢复状态不匹配")
+			}
+			bootstrap = true
+			return nil
+		}
+		var d wire.SessionFeedDelivery
+		if f.event != "caelis.control.delivery" || json.Unmarshal(f.data, &d) != nil || f.id != "" && f.id != value(d.NextCursor) || d.Kind != "sync" && d.HistoryBefore != nil {
+			return errors.New("历史页面不匹配")
+		}
+		if d.Kind != "append_page" && (d.Kind != "sync" || before != "") && value(d.NextCursor) != "" {
+			return errors.New("历史页面包含实时游标")
+		}
+		switch d.Kind {
+		case "replace_begin":
+			if snapshot != "" || replaced || appended || d.Source != "replacement" || value(d.SnapshotId) == "" || value(d.Page) != 0 || len(d.Events) != 0 {
+				return errors.New("历史替换无效")
+			}
+			snapshot = value(d.SnapshotId)
+		case "replace_page":
+			if snapshot == "" || replaced || d.Source != "replacement" || value(d.SnapshotId) != snapshot || value(d.Page) != page {
+				return errors.New("历史页面不连续")
+			}
+			page++
+			for _, e := range d.Events {
+				apply(e)
+			}
+		case "replace_end":
+			if snapshot == "" || replaced || d.Source != "replacement" || value(d.SnapshotId) != snapshot || value(d.Page) != page || len(d.Events) != 0 {
+				return errors.New("历史替换未完成")
+			}
+			replaced = true
+		case "append_page":
+			if snapshot != "" || d.Source != "exact" || value(d.SnapshotId) != "" || value(d.Page) != 0 {
+				return errors.New("历史追加无效")
+			}
+			appended = true
+			for _, e := range d.Events {
+				apply(e)
+			}
+		case "sync":
+			if snapshot != "" && !replaced || d.Source != "exact" || value(d.SnapshotId) != "" || len(d.Events) != 0 || before != "" && value(d.HistoryBefore) == before {
+				return errors.New("历史边界无效")
+			}
+			next = value(d.HistoryBefore)
+			return historyComplete
+		default:
+			return errors.New("历史页面类型不匹配")
+		}
+		return nil
+	})
+	if !errors.Is(err, historyComplete) {
+		return "", errors.New("更早消息暂时无法读取，请重试")
+	}
+	return next, nil
 }
