@@ -41,7 +41,7 @@ func TestWorkerAnswerContinuationDoesNotEndUnansweredQuestions(t *testing.T) {
 	store.SetAsyncWorkAnswerer(func(context.Context, textchannel.Inbound, string, string, string, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	store.HandleDesktopQuestion(t.Context(), "first-answer", card.QuestionCards[0].ShortID, card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	store.HandleDesktopQuestion(t.Context(), card.QuestionCards[0].AnswerScope+".first-answer", card.QuestionCards[0].ShortID, card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	for _, phase := range []string{"commentary", "final_answer"} {
 		s.observeTaskTurn(task, nativeTurn{ID: "continuation-" + phase, Status: "completed", Items: []nativeItem{{ID: "reply", Type: "agentMessage", Phase: phase, Text: "The first choice is recorded; I still need your connection answer."}}})
 		if err := s.save(); err != nil {

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 // Codex async questions are completed agent messages, not pending native
@@ -80,6 +81,9 @@ func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, val
 	}
 	in := Inbound{expectedQuestionBinding: binding, Channel: "bot", Conversation: "resident", ID: requestID, Text: "/answer " + shortID + " " + value, observed: true}
 	feedback := s.Handle(ctx, in, api.Snapshot{})
+	if feedback == answerNotSubmitted {
+		return api.Receipt{ID: requestID, Outcome: "rejected", Message: feedback}
+	}
 	s.mu.Lock()
 	state := s.state.AsyncQuestions[shortID].State
 	s.mu.Unlock()
@@ -92,16 +96,37 @@ func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, val
 	return api.Receipt{ID: requestID, Outcome: outcome, Message: feedback}
 }
 
-// HandleDesktopQuestion requires the generation carried by the clicked card.
-// A recycled short number alone can never authorize an older desktop button.
+// HandleDesktopQuestion requires both the question binding and the answer
+// scope carried by the clicked card. Older requests can read their receipts,
+// but cannot use a pending checkpoint as permission to dispatch after reopen.
 func (s *Store) HandleDesktopQuestion(ctx context.Context, requestID, shortID, binding, value string, snapshot api.Snapshot) string {
 	if binding == "" {
 		return "这条问题卡片已失效，请使用最新卡片。"
 	}
-	if err := s.RecordOrigin(requestID, Origin{Channel: "desktop", Conversation: "local"}); err != nil {
-		return "本地记录不可用，回答未提交；请重试。"
+	origin := Origin{Channel: "desktop", Conversation: "local"}
+	scope, nonce, scoped := strings.Cut(requestID, ".")
+	if !scoped || scope != s.answerScope || nonce == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		key := origin.Channel + "\x00" + origin.Conversation + "\x00" + requestID
+		if reply, ok := s.state.Replies[key]; ok {
+			return reply
+		}
+		q := s.state.AsyncQuestions[shortID]
+		if q.Fingerprint == binding && q.ReplyID == requestID {
+			switch q.State {
+			case "dispatching", "unknown":
+				return answerUnconfirmed
+			case "answered":
+				return "回答已提交，不会重复发送。"
+			}
+		}
+		return answerScopeExpired
 	}
-	return s.Handle(ctx, Inbound{Channel: "desktop", Conversation: "local", ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
+	if err := s.RecordOrigin(requestID, origin); err != nil {
+		return answerNotSubmitted
+	}
+	return s.Handle(ctx, Inbound{Channel: origin.Channel, Conversation: origin.Conversation, ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
 }
 
 func (s *Store) AsyncButtonItemIDs() []string {
@@ -274,7 +299,7 @@ func (s *Store) asyncCard(item api.Item, owner, workID string) (api.Item, error)
 			item.Text = s.asyncCardTextLocked(item.ID, previousActive)
 			item.QuestionCards = nil
 			for _, q := range s.asyncButtonQuestionsLocked(item.ID, previousActive) {
-				item.QuestionCards = append(item.QuestionCards, questionCard(q))
+				item.QuestionCards = append(item.QuestionCards, s.questionCard(q))
 			}
 			s.mu.Unlock()
 			item.AsyncCallID, item.AsyncQuestions = "", nil
@@ -379,7 +404,7 @@ func (s *Store) asyncCard(item api.Item, owner, workID string) (api.Item, error)
 	item.QuestionCards = nil
 	for _, entry := range entries {
 		q := entry.Question
-		item.QuestionCards = append(item.QuestionCards, questionCard(AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Fingerprint: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented}))
+		item.QuestionCards = append(item.QuestionCards, s.questionCard(AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Fingerprint: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented}))
 	}
 	s.mu.Unlock()
 	item.AsyncCallID, item.AsyncQuestions = "", nil
@@ -465,6 +490,7 @@ func asyncCardEntriesText(entries []indexedAsyncQuestion, presentedOnly bool) st
 
 func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapshot, id, key string) string {
 	s.mu.Lock()
+	_ = s.resolveAnswerAdmissionLocked()
 	q := s.state.AsyncQuestions[id]
 	if in.expectedQuestionBinding != "" && in.expectedQuestionBinding != q.Fingerprint {
 		s.mu.Unlock()
@@ -533,6 +559,10 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	modelInput := "<send_user_message_question_reply>\n" + string(payload) + "\n</send_user_message_question_reply>"
 
 	s.mu.Lock()
+	if feedback, ok := s.replayReplyLocked(key); ok {
+		s.mu.Unlock()
+		return feedback
+	}
 	current := s.state.AsyncQuestions[id]
 	if current.Fingerprint == q.Fingerprint && current.State == "" && asyncExpired(current) {
 		return s.expireAnswerLocked(id, key, current)
@@ -545,16 +575,40 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 		s.mu.Unlock()
 		return s.reply(key, "问题已处理或已变化，请查看最新消息。")
 	}
+	beforeClaim := current
 	current.State, current.ReplyID = "dispatching", in.ID
 	if current.WorkID != "" {
 		current.OperationID = WorkerAnswerRequestID(in, current.WorkID, current.ItemID)
 	}
 	s.state.AsyncQuestions[id] = current
-	if err := s.save(); err != nil {
-		current.State, current.ReplyID = "", ""
-		s.state.AsyncQuestions[id] = current
+	if err := s.saveUsing(s.writeAdmission); err != nil {
+		var failure *localstate.WriteError
+		if errors.As(err, &failure) && failure.MayHavePublished {
+			// Restart can observe this claim even though the caller could not
+			// confirm it. Keep the original fence in memory as well.
+			current.State = "unknown"
+			compact := compactQuestion(current)
+			s.state.AsyncQuestions[id] = compact
+			s.state.AsyncReceipts[asyncKey(current)] = compact
+			var admission *pendingAnswerAdmission
+			if failure.Completion != nil {
+				admission = &pendingAnswerAdmission{
+					before: beforeClaim, replyID: current.ReplyID, operationID: current.OperationID,
+					replyKey: key, failure: failure,
+				}
+				s.pendingAnswerAdmission = admission
+			}
+			updated := s.asyncUpdateLocked(current)
+			observer := s.onAsyncUpdate
+			s.mu.Unlock()
+			if observer != nil {
+				observer(updated)
+			}
+			return s.replyForAdmission(key, answerUnconfirmed, admission)
+		}
+		s.state.AsyncQuestions[id] = beforeClaim
 		s.mu.Unlock()
-		return s.reply(key, "本地记录不可用，回答未提交；请重试。")
+		return s.reply(key, answerNotSubmitted)
 	}
 	s.mu.Unlock()
 	var receipt api.Receipt
@@ -571,7 +625,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	current = s.state.AsyncQuestions[id]
 	previous := current
 	previousClosed, hadClosed := s.state.AsyncClosed[asyncKey(current)]
-	feedback := "回答投递结果待核对，不会自动重发。"
+	feedback := answerUnconfirmed
 	if err == nil && receipt.Outcome == "accepted" {
 		current.State = "answered"
 		current.ClosedAt = time.Now().Unix()
@@ -646,7 +700,7 @@ func (s *Store) asyncUpdateLocked(q asyncQuestion) api.Item {
 			question.Title, question.Options, question.TaskTitle = q.Title, q.Options, q.TaskTitle
 		}
 		if q.WorkID == "" || question.Presented {
-			updated.QuestionCards = append(updated.QuestionCards, questionCard(question))
+			updated.QuestionCards = append(updated.QuestionCards, s.questionCard(question))
 		}
 	}
 	return updated

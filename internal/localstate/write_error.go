@@ -17,9 +17,12 @@ type WriteError struct {
 	Stage   string
 	Elapsed time.Duration
 	Err     error
+	// MayHavePublished marks a WriteAdmission whose replacement succeeded or
+	// whose replacement result is uncertain when this error is returned.
+	MayHavePublished bool
 	// Completion is set only when the wait expired after starting the writer.
 	// The original error remains a timeout even if this result confirms a
-	// later commit. This channel has one result and is for diagnostics only.
+	// later commit. The single result is sent before releasing the writer gate.
 	Completion <-chan WriteCompletion
 }
 
@@ -68,13 +71,50 @@ const (
 
 var writeStages = [...]string{"encode", "queue", "dispatch", "directory", "create", "protect", "write", "sync", "close", "rename", "parent_sync"}
 
+const (
+	publicationUnrestricted uint32 = iota
+	publicationPending
+	publicationStarted
+	publicationCancelled
+	publicationRejected
+	publicationReplaced
+)
+
 type writeAttempt struct {
-	started time.Time
-	stage   atomic.Int32
+	started     time.Time
+	stage       atomic.Int32
+	publication atomic.Uint32
+}
+
+func (a *writeAttempt) replace(operation func() error) error {
+	if a.publication.Load() == publicationUnrestricted {
+		return a.run(writeRename, operation)
+	}
+	if !a.publication.CompareAndSwap(publicationPending, publicationStarted) {
+		return a.failure(context.DeadlineExceeded)
+	}
+	return a.run(writeRename, func() error {
+		err := operation()
+		switch {
+		case err == nil:
+			a.publication.Store(publicationReplaced)
+		case errors.Is(err, os.ErrPermission):
+			// A native permission denial at rename leaves the old entry intact.
+			// Record it before cleanup or delivery of the write result.
+			a.publication.Store(publicationRejected)
+		}
+		return err
+	})
 }
 
 func (a *writeAttempt) failure(err error) *WriteError {
-	return &WriteError{Stage: writeStages[a.stage.Load()], Elapsed: time.Since(a.started), Err: err}
+	publication := a.publication.Load()
+	return &WriteError{
+		Stage:            writeStages[a.stage.Load()],
+		Elapsed:          time.Since(a.started),
+		Err:              err,
+		MayHavePublished: publication == publicationStarted || publication == publicationReplaced,
+	}
 }
 
 func (a *writeAttempt) run(stage int32, operation func() error) error {

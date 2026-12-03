@@ -216,6 +216,7 @@ export interface Question {
   options: Array<Choice>;
 }
 export interface QuestionCard {
+  answerScope?: string;
   rejectedReplyId?: string;
   context?: string;
   taskTitle?: string;

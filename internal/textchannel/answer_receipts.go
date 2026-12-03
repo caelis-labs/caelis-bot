@@ -1,15 +1,84 @@
 package textchannel
 
 import (
+	"errors"
 	"strings"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
+
+const (
+	answerNotSubmitted = "本地记录不可用，回答未提交；请重试。"
+	answerUnconfirmed  = "回答投递结果待核对，不会自动重发。"
+	answerScopeExpired = "这次提交的卡片已失效，请刷新后重新作答。"
+)
+
+// A claim write can outlive its caller. Keep its completion attached to the
+// exact in-memory fence until a later checkpoint accounts for the outcome.
+type pendingAnswerAdmission struct {
+	before                         asyncQuestion
+	replyID, operationID, replyKey string
+	failure                        *localstate.WriteError
+	resolved, rejected             bool
+}
+
+// The Store lock owns both the observation and any use of its result.
+func (a *pendingAnswerAdmission) poll() bool {
+	if !a.resolved {
+		select {
+		case completion := <-a.failure.Completion:
+			var failure *localstate.WriteError
+			a.rejected = errors.As(completion.Err, &failure) && failure.Stage == "rename" && !failure.MayHavePublished
+			a.resolved = true
+		default:
+		}
+	}
+	return a.resolved
+}
+
+func (s *Store) resolveAnswerAdmissionLocked() error {
+	admission := s.pendingAnswerAdmission
+	if admission == nil {
+		return nil
+	}
+	if !admission.poll() {
+		return admission.failure
+	}
+	if !admission.rejected {
+		return nil
+	}
+	s.recordReplyLocked(admission.replyKey, answerNotSubmitted)
+	before := admission.before
+	q := s.state.AsyncQuestions[before.ShortID]
+	if q.State != "unknown" || q.Fingerprint != before.Fingerprint || q.ReplyID != admission.replyID || q.OperationID != admission.operationID {
+		return nil
+	}
+
+	// The original writer definitively left the prior checkpoint in place
+	// and this attempt never entered the Runtime. Respect later card closures.
+	q = s.rejectedAsyncLocked(q)
+	if q.State == "" {
+		q.Title, q.Options, q.Presentation, q.TaskTitle = before.Title, before.Options, before.Presentation, before.TaskTitle
+	}
+	s.state.AsyncQuestions[before.ShortID] = q
+	key := asyncKey(q)
+	delete(s.state.AsyncReceipts, key)
+	if q.State == "" {
+		delete(s.state.AsyncClosed, key)
+	} else {
+		s.state.AsyncClosed[key] = q
+	}
+	s.revision++
+	return nil
+}
 
 type AsyncAnswerReceipt struct{ WorkID, OperationID string }
 
 func (s *Store) AsyncAnswerReceipts() []AsyncAnswerReceipt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
 	out := []AsyncAnswerReceipt{}
 	for _, q := range s.state.AsyncReceipts {
 		if q.State == "unknown" && q.WorkID != "" && q.OperationID != "" {
@@ -27,6 +96,7 @@ func (s *Store) SettleAsyncOperation(work, operation, outcome string) error {
 		return nil
 	}
 	s.mu.Lock()
+	_ = s.resolveAnswerAdmissionLocked()
 	var replies []struct{ request, binding, outcome string }
 	observer := s.onQuestionReplyOutcome
 	committed := false

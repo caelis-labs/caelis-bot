@@ -110,10 +110,10 @@ func TestAnsweredAsyncNumberCanBeReusedForNewQuestion(t *testing.T) {
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
 	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-	if feedback := s.HandleDesktopQuestion(t.Context(), "old-desktop-click", "Q1", oldCardBeforeReuse.QuestionCards[0].Binding, "1", snapshot); !strings.Contains(feedback, "已失效") || dispatched != 0 {
+	if feedback := s.HandleDesktopQuestion(t.Context(), s.answerScope+".old-desktop-click", "Q1", oldCardBeforeReuse.QuestionCards[0].Binding, "1", snapshot); !strings.Contains(feedback, "已失效") || dispatched != 0 {
 		t.Fatalf("old desktop card answered recycled Q1: %q, dispatches=%d", feedback, dispatched)
 	}
-	if feedback := s.HandleDesktopQuestion(t.Context(), "new-desktop-click", "Q1", card.QuestionCards[0].Binding, "2", snapshot); !strings.Contains(feedback, "已提交") || dispatched != 1 {
+	if feedback := s.HandleDesktopQuestion(t.Context(), s.answerScope+".new-desktop-click", "Q1", card.QuestionCards[0].Binding, "2", snapshot); !strings.Contains(feedback, "已提交") || dispatched != 1 {
 		t.Fatalf("current desktop card failed: %q, dispatches=%d", feedback, dispatched)
 	}
 	oldCard, err := s.AsyncCard(old, "owner")

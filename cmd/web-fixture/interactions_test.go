@@ -51,15 +51,16 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 			cards[q.ShortID] = q
 		}
 	}
+	answerID := cards["Q1"].AnswerScope + ".answer-"
 	for _, tc := range []struct{ id, outcome string }{{"Q1", "accepted"}, {"Q2", "rejected"}, {"Q3", "unknown"}, {"Q4", "unknown"}} {
 		q := cards[tc.id]
 		if q.Binding == "" {
 			t.Fatal("missing original card", tc.id)
 		}
-		b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", "answer-"+tc.id)
+		b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", answerID+tc.id)
 		await(func(s api.Snapshot) bool {
 			for _, i := range s.Items {
-				if i.RequestID == "answer-"+tc.id {
+				if i.RequestID == answerID+tc.id {
 					return i.QuestionReply != nil && i.QuestionReply.Answer == "使用远端" && i.QuestionReply.Binding == q.Binding && i.QuestionReply.Outcome == tc.outcome && i.Text == "使用远端"
 				}
 			}
@@ -67,7 +68,7 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 		})
 	}
 	// A late refusal belongs only to the original request and unlocks its card.
-	data, _ := json.Marshal(map[string]string{"ID": "answer-Q4", "Outcome": "rejected"})
+	data, _ := json.Marshal(map[string]string{"ID": answerID + "Q4", "Outcome": "rejected"})
 	if err := os.WriteFile(filepath.Join(root, "fixture-receipt-command.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -75,19 +76,19 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 		for _, i := range s.Items {
 			for _, q := range i.QuestionCards {
 				if q.ShortID == "Q4" {
-					return q.State == "" && q.RejectedReplyID == "answer-Q4"
+					return q.State == "" && q.RejectedReplyID == answerID+"Q4"
 				}
 			}
 		}
 		return false
 	})
 	q := cards["Q4"]
-	b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", "answer-Q4-retry")
+	b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", answerID+"Q4-retry")
 	await(func(s api.Snapshot) bool {
 		for _, i := range s.Items {
 			for _, q := range i.QuestionCards {
 				if q.ShortID == "Q4" {
-					return q.State == "" && q.RejectedReplyID == "answer-Q4-retry"
+					return q.State == "" && q.RejectedReplyID == answerID+"Q4-retry"
 				}
 			}
 		}
@@ -104,11 +105,11 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 		t.Fatal("unknown became success")
 	}
 	expectedReplies := map[string]struct{ question, outcome string }{
-		"answer-Q1":       {"Q1", "accepted"},
-		"answer-Q2":       {"Q2", "rejected"},
-		"answer-Q3":       {"Q3", "unknown"},
-		"answer-Q4":       {"Q4", "rejected"},
-		"answer-Q4-retry": {"Q4", "rejected"},
+		answerID + "Q1":       {"Q1", "accepted"},
+		answerID + "Q2":       {"Q2", "rejected"},
+		answerID + "Q3":       {"Q3", "unknown"},
+		answerID + "Q4":       {"Q4", "rejected"},
+		answerID + "Q4-retry": {"Q4", "rejected"},
 	}
 	repliesMatch := func(s api.Snapshot) bool {
 		seen := map[string]bool{}
@@ -144,11 +145,11 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 		t.Fatal("approval receipt lost", snap.Approvals)
 	}
 	expectedEffects := map[string]struct{ kind, outcome string }{
-		"answer-Q1":                 {"answer", "accepted"},
-		"answer-Q2":                 {"answer", "rejected"},
-		"answer-Q3":                 {"answer", "unknown"},
-		"answer-Q4":                 {"answer", "rejected"},
-		"answer-Q4-retry":           {"answer", "rejected"},
+		answerID + "Q1":             {"answer", "accepted"},
+		answerID + "Q2":             {"answer", "rejected"},
+		answerID + "Q3":             {"answer", "unknown"},
+		answerID + "Q4":             {"answer", "rejected"},
+		answerID + "Q4-retry":       {"answer", "rejected"},
 		"fixture-approval-accepted": {"approval", "allowed"},
 		"fixture-approval-unknown":  {"approval", "unknown"},
 	}
@@ -185,8 +186,14 @@ func TestInteractionSubmissionOriginalReceiptAndReopen(t *testing.T) {
 	beforeRetry := assertEffects()
 	// Reopening must retain unknown authority even if a fresh client attempts
 	// another answer with a different request ID.
-	q = cards["Q3"]
-	b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", "unknown-after-reopen")
+	for _, item := range snap.Items {
+		for _, card := range item.QuestionCards {
+			if card.ShortID == "Q3" {
+				q = card
+			}
+		}
+	}
+	b.AnswerQuestion(t.Context(), q.ShortID, q.Binding, "2", q.AnswerScope+".unknown-after-reopen")
 	tick()
 	if afterRetry := assertEffects(); afterRetry != beforeRetry {
 		t.Fatalf("unknown retry reached Runtime: receipts %d -> %d", beforeRetry, afterRetry)
