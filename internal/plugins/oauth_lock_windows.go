@@ -4,6 +4,7 @@ package plugins
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,10 @@ func windowsLockFile(root, name string, create bool) (*os.File, error) {
 	if !filepath.IsAbs(root) || filepath.Base(name) != name {
 		return nil, errors.New("invalid lock path")
 	}
-	if create {
+	// SetSecurityInfo on a directory can propagate to child files. Keep an
+	// already-private root read-only so contenders cannot update a lock's
+	// descriptor while its owner is attesting it under the byte-range lock.
+	if create && !localstate.IsPrivateDirectory(root) {
 		if err := localstate.EnsurePrivateDirectory(root); err != nil {
 			return nil, err
 		}
@@ -64,8 +68,10 @@ func windowsLockFile(root, name string, create bool) (*os.File, error) {
 	if err == nil && create {
 		err = localstate.ProtectFile(path)
 	}
-	if err == nil && !localstate.IsPrivate(path) {
-		err = errors.New("lock is not private")
+	if err == nil {
+		if privateErr := localstate.CheckPrivate(path); privateErr != nil {
+			err = fmt.Errorf("lock is not private: %w", privateErr)
+		}
 	}
 	if err != nil {
 		f.Close()
