@@ -66,12 +66,17 @@ export function createWebTransport(bootstrap:WebBootstrap){
   const response=await fetch(path,{signal:AbortSignal.timeout(8000)});const result=await response.json();
   if(!response.ok){if(response.status===401)window.dispatchEvent(new Event('web-logged-out'));throw new HTTPFailure(result.error,response.status);}return result;
  }});
- const invoke=createWebOperations({storage:sessionStorage,identity,post:request,failure:(code,detail)=>new HTTPFailure(code,409,detail),receipt:async(id)=>{
-  const response=await fetch('/api/v1/operations/'+id,{signal:AbortSignal.timeout(8000)});
+ const invoke=createWebOperations({storage:sessionStorage,identity,post:request,failure:(code,detail)=>new HTTPFailure(code,409,detail),receipt:async(id,allowMissing)=>{
+  const response=await fetch('/api/v1/operations/'+encodeURIComponent(id),{signal:AbortSignal.timeout(8000)});
+  if(allowMissing&&response.status===404&&(await response.json()).error==='operation_unavailable')return {state:'missing'};
   if(!response.ok)throw new HTTPFailure('operation_unconfirmed',response.status);
   return await response.json();
  }});
  const call=async<T>(key:string,args:unknown[],signal?:AbortSignal):Promise<T>=>{
+  if(key==='backend.QuestionAnswerReceipt'){
+   const [shortID,binding,scope,expectedID]=args as [string,string,string,string?];
+   return await invoke.checkAnswer(shortID,binding,scope,expectedID) as T;
+  }
   const route=webRoutes[key];if(!route)throw new Error(unavailable);
   // Adapter owns URL submission receipts; keep transient fields out of generic
   // Web operations and allow its 12s native/network bound to finish first.
@@ -91,6 +96,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    }
   }
   if(route.read)return (await request(route.path,{id:identity(),args},webReadDeadline(key),signal)).value as T;
+  if(key==='backend.AnswerQuestion'&&typeof args[4]==='function')return await invoke(route.path,args.slice(0,4),false,args[4] as (id:string)=>void) as T;
   return await invoke(route.path,args,false) as T;
  };
  const openURL=(value:string)=>{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('链接不可用');window.open(url.href,'_blank','noopener,noreferrer');};

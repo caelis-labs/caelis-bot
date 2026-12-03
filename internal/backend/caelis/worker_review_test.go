@@ -112,6 +112,11 @@ func TestOldUnknownReceiptCannotStarveNewResidentWorker(t *testing.T) {
 		case "/api/control/v1/sessions/fresh/state":
 			workerReads.Add(1)
 			writeFixture(w, wire.SessionState{SessionId: "fresh", Run: wire.RunState{TurnId: pointer("fresh-turn"), Active: pointer(started.Load()), Status: pointer("working")}})
+		case "/api/control/v1/sessions/fresh/configuration":
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected task configuration mutation %s", r.Method)
+			}
+			http.NotFound(w, r)
 		case "/api/control/v1/sessions/fresh/reconnect":
 			streams.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")

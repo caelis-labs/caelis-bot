@@ -541,12 +541,13 @@ func (l *Log) flush(ctx context.Context) error {
 
 // A replay of an evicted row updates its original SQLite position without
 // temporarily appending old content to the visible tail.
-func (l *Log) updateEvictedCaelis(key string, item, previous api.Item) {
-	l.items = slices.DeleteFunc(l.items, func(row api.Item) bool { return row.ID == item.ID })
+func (l *Log) updateEvictedCaelis(storageKey string, item, previous api.Item) {
+	// Reconciliation may restore an outgoing display ID on the same input key.
+	l.items = slices.DeleteFunc(l.items, func(row api.Item) bool { return key(row) == storageKey })
 	if same(item, previous) {
 		return
 	}
-	l.dirty[key], l.offPage[key] = item, item
+	l.dirty[storageKey], l.offPage[storageKey] = item, item
 	l.revision++
 }
 

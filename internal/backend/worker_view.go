@@ -45,6 +45,11 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		v.Items = []api.Item{}
 	}
 	out := api.WorkerTaskObservation{Task: v.State.Task, Items: v.Items, Revision: v.Revision}
+	if v.State.Runtime != "" {
+		out.Task.Runtime = v.State.Runtime
+	} else if out.Task.Runtime == "" {
+		out.Task.Runtime = v.Owner.Runtime
+	}
 	if controls, ok := s.workerView.(workerWorkbenchControls); ok {
 		out.PendingFollowup = controls.WorkerPendingFollowup(id)
 	}

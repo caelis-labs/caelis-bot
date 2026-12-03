@@ -128,7 +128,7 @@ func TestOlderReviewsFollowOnlyRequestedPagesAcrossSeventeenTurns(t *testing.T) 
 		}
 	})
 	s.state.LastReceipt = api.Receipt{ID: "original-receipt", Outcome: "accepted"}
-	s.state.ProjectionVersion = currentProjectionVersion - 1
+	s.state.ProjectionVersion = lastFullProjectionRebuild - 1
 	s.state.Views["main"].Cursor = "old-projection-cursor"
 	s.state.Views["main"].Items = []api.Item{{ID: "stale", Text: "stale projection"}}
 	s.state.Views["main"].Reviews = map[string]reviewFact{"stale": {Review: api.Review{ID: "stale", Status: "approved"}}}

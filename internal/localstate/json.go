@@ -33,21 +33,39 @@ func ReadAfterWrites(path string) ([]byte, error) {
 }
 
 func Write(path string, value any) error {
-	return write(path, value, 2*time.Second, writeBytes)
+	return write(path, value, 2*time.Second, false, writeBytes)
 }
 
-func write(path string, value any, timeout time.Duration, commit func(string, []byte, *writeAttempt) error) error {
+// WriteAdmission is a bounded write for an intent that must precede dispatch.
+// Its timeout prevents replacement if the writer has yet to enter that boundary.
+func WriteAdmission(path string, value any) error {
+	return write(path, value, 2*time.Second, true, writeBytes)
+}
+
+// PrepareWrite supplies a value to Write or WriteAdmission after older
+// writes on the same path finish. It runs in the caller within the same
+// write budget. The caller still owns the value until encoding completes.
+type PrepareWrite func() (any, error)
+
+func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
 	if path == "" {
 		return nil
 	}
 	// Encode under the owner's lock; a timed-out disk writer never reads its
 	// mutable maps later. Disk timeout is not a successful durable receipt.
 	attempt := &writeAttempt{started: time.Now()}
-	body, err := json.Marshal(value)
-	if err != nil {
-		return attempt.failure(err)
+	if guardPublication {
+		attempt.publication.Store(publicationPending)
 	}
-	body = append(body, '\n')
+	prepare, deferred := value.(PrepareWrite)
+	var body []byte
+	if !deferred {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return attempt.failure(err)
+		}
+		body = encoded
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	gate := writerGate(path)
@@ -57,10 +75,24 @@ func write(path string, value any, timeout time.Duration, commit func(string, []
 	case <-ctx.Done():
 		return attempt.failure(ctx.Err())
 	}
+	if deferred && ctx.Err() == nil {
+		attempt.stage.Store(writeEncode)
+		prepared, err := prepare()
+		if err != nil {
+			<-gate
+			return attempt.failure(err)
+		}
+		body, err = json.Marshal(prepared)
+		if err != nil {
+			<-gate
+			return attempt.failure(err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		<-gate
 		return attempt.failure(err)
 	}
+	body = append(body, '\n')
 	attempt.stage.Store(writeDispatch)
 	done := make(chan WriteCompletion, 1)
 	go func() {
@@ -72,6 +104,8 @@ func write(path string, value any, timeout time.Duration, commit func(string, []
 	case result := <-done:
 		return result.Err
 	case <-ctx.Done():
+		// Cancellation and replacement compete for the same pending attempt.
+		attempt.publication.CompareAndSwap(publicationPending, publicationCancelled)
 		failure := attempt.failure(ctx.Err())
 		failure.Completion = done
 		return failure
@@ -120,7 +154,7 @@ func writeBytes(path string, body []byte, attempt *writeAttempt) error {
 		err = closed
 	}
 	if err == nil {
-		err = attempt.run(writeRename, func() error { return renameStateFile(f.Name(), path) })
+		err = attempt.replace(func() error { return renameStateFile(f.Name(), path) })
 	}
 	if err == nil {
 		err = attempt.run(writeParent, func() error { return SyncParent(path) })

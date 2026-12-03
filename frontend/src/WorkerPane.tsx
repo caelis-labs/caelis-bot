@@ -8,6 +8,7 @@ import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
 import {knownWorkerTaskStatusKey,useWorkerOutput} from './WorkerOutput';
 import {WorkerSpinner} from './WorkerTools';
+import {displayedWorkerTask} from './worker-title';
 
 const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
@@ -30,7 +31,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
  const output=useWorkerOutput(taskID,reading,readHistory,readObservation,undefined,true);
  const listed=tasks?.find(task=>task.id===taskID);
  const observed=output.observation?.task;
- const current=observed?{...observed,machine:observed.machine||listed?.machine,machineName:observed.machineName||listed?.machineName}:listed;
+ const current=displayedWorkerTask(observed,listed);
  const remote=!!current?.machine;
  const currentID=current?.id;
  const status=current?.status;

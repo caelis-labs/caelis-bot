@@ -4,6 +4,7 @@ import type {Task,TaskConversation,WorkerTaskObservation} from './backend/contra
 import {useWorkerOutput,workerTaskStatusKey} from './WorkerOutput';
 import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
+import {displayedWorkerTask,workerTitleDetails} from './worker-title';
 
 const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
@@ -13,10 +14,9 @@ export function WorkerTaskWindow(){
  const [task,setTask]=useState<Task>();
  const output=useWorkerOutput(id,!!id,readHistory,readObservation,undefined,true);
  useEffect(()=>{let live=true;void backend<Task[]>('WorkerTasks').then(tasks=>{if(live)setTask(tasks.find(t=>t.id===id))}).catch(()=>{});return()=>{live=false}},[id]);
- const current=output.observation?.task??task;
+ const current=displayedWorkerTask(output.observation?.task,task);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
- const machine=current?.machine?` [${current.machineName||task?.machineName||t('chat.splitRemote')}]`:'';
- const title=current?`${current.title||t('chat.taskTitle')}${machine} · ${output.observationFailed?t('chat.taskLastStatus')+' ':''}${t(workerTaskStatusKey(status))}`:'';
+ const title=current?[current.title||t('chat.taskTitle'),workerTitleDetails(current,t),`${output.observationFailed?t('chat.taskLastStatus')+' ':''}${t(workerTaskStatusKey(status))}`].filter(Boolean).join(' · '):'';
  useEffect(()=>{if(title)void desktop('UpdateWorkerTaskWindowTitle',id,title).catch(()=>{})},[id,title]);
  return <WorkerChat id={id} task={current} output={output}/>;
 }

@@ -32,19 +32,11 @@
 }
 
 .worker-workbench .worker-chat-machine {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
   margin: 0;
   min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-
-.worker-workbench .worker-chat-machine > span {
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-
-.worker-workbench .worker-chat-machine > span[aria-hidden] { flex: none; }
 
 .worker-workbench .worker-chat-content,
 .worker-controls,

@@ -119,6 +119,12 @@ func nativeWorkerInactive(ctx context.Context, c *client, sid string) bool {
 
 func (s *Session) workerViewLocked(w worker) api.Task {
 	out := w.Task
+	if out.ModelSelector == "" && out.Execution == nil {
+		out.ModelSelector = w.Binding.Profile.Model
+		if config := s.state.Configurations[w.Binding.SessionId]; config.Profile != nil && config.Profile.Model != "" {
+			out.ModelSelector = config.Profile.Model
+		}
+	}
 	out.Failure = nil
 	if w.Start != nil {
 		out.Status, out.Outcome, out.Result = "unknown", "unknown", ""
@@ -394,6 +400,9 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		if w.Binding.SessionId != sid || w.Binding.PrincipalId != principal {
 			return w.Task, errors.New("独立任务绑定不匹配")
 		}
+		// Capture presentation facts once, before the first prompt. An older
+		// Host or a failed optional read leaves the title with the known facts.
+		captureWorkerModel(ctx, c, &w)
 		if e = s.saveWorker(w); e != nil {
 			return w.Task, e
 		}

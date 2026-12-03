@@ -783,6 +783,10 @@
   text-align: left;
 }
 
+.runtime-model-compact .settings-select-menu button[role="menuitemradio"] {
+  gap: 8px;
+}
+
 .settings-window .runtime-model-compact button.runtime-compact-fast {
   display: inline-flex;
   align-items: center;

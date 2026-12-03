@@ -38,7 +38,7 @@ func TestDismissSurvivesRestartStaleIMAndNumberReuse(t *testing.T) {
 	if projected[0].QuestionCards[0].State != "dismissed" {
 		t.Fatal(projected)
 	}
-	if got := s.HandleDesktopQuestion(t.Context(), "late", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}); !strings.Contains(got, "已关闭") {
+	if got := s.HandleDesktopQuestion(t.Context(), s.answerScope+".late", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}); !strings.Contains(got, "已关闭") {
 		t.Fatal(got)
 	}
 	s.state.NextQuestion = shortIDPoolSize
@@ -90,7 +90,7 @@ func TestQuestionDismissRacesAnswerAndCannotEraseUnknown(t *testing.T) {
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
 	go func() {
-		done <- s.HandleDesktopQuestion(t.Context(), "answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
+		done <- s.HandleDesktopQuestion(t.Context(), s.answerScope+".answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
 	}()
 	<-entered
 	if got := s.DismissQuestion(t.Context(), "dismiss", "Q1", card.QuestionCards[0].Binding); !strings.Contains(got, "待核对") {
@@ -184,7 +184,7 @@ func TestQuestionPresentationPreservesOriginalAnswerAndRestart(t *testing.T) {
 		delivered = input
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	answer := s.HandleDesktopQuestion(t.Context(), "answer-original", "Q1", presented.QuestionCards[0].Binding, "2", api.Snapshot{})
+	answer := s.HandleDesktopQuestion(t.Context(), s.answerScope+".answer-original", "Q1", presented.QuestionCards[0].Binding, "2", api.Snapshot{})
 	if !strings.Contains(answer, "已提交") || !strings.Contains(delivered, item.AsyncQuestions[0].Options[1]) {
 		t.Fatal(answer, delivered)
 	}
@@ -229,7 +229,7 @@ func TestAnsweringPresentedFieldDoesNotRevealPrivateSiblings(t *testing.T) {
 	s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "answer-field", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".answer-field", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	if len(updated.QuestionCards) != 1 || updated.QuestionCards[0].ShortID != "Q1" || strings.Contains(updated.Text, "Private") || strings.Contains(card.Text, "Private") {
 		t.Fatal("unpresented field leaked", updated)
 	}

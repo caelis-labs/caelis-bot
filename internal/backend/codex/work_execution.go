@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -101,6 +103,50 @@ type threadExecutionResponse struct {
 
 func (r threadExecutionResponse) execution() *api.WorkExecutionSettings {
 	return &api.WorkExecutionSettings{Model: r.Model, Effort: r.ReasoningEffort, ServiceTier: r.ServiceTier}
+}
+
+// Record display facts once, alongside the new thread's receipt. The native
+// provider ID remains separate, since it is required to restore the thread.
+func readWorkModelConnection(ctx context.Context, c *Client, workspace string, receipt threadExecutionResponse) (selector string, endpointOverride bool) {
+	if receipt.ModelProvider != "openai" || receipt.Model == "" {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var response struct {
+		Config *struct {
+			Provider string `json:"model_provider"`
+			BaseURL  string `json:"openai_base_url"`
+		} `json:"config"`
+	}
+	if err := callDecode(ctx, c, "config/read", map[string]any{"includeLayers": false, "cwd": workspace}, &response); err != nil || response.Config == nil {
+		return "", false
+	}
+	if p := response.Config.Provider; p != "" && p != receipt.ModelProvider {
+		return "", false
+	}
+	model := receipt.Model
+	if strings.TrimSpace(response.Config.BaseURL) != "" {
+		if !strings.Contains(model, "/") {
+			model = receipt.ModelProvider + "/" + model
+		}
+		return model, true
+	}
+	if strings.Contains(model, "/") {
+		return model, false
+	}
+	auth, err := c.ReadAuthStatus(ctx)
+	if err != nil || !auth.AccountPresent || !auth.RequiresOpenAIAuth {
+		return "", false
+	}
+	switch auth.AccountType {
+	case "chatgpt":
+		return "codex/" + model, false
+	case "apiKey":
+		return "openai/" + model, false
+	default:
+		return "", false
+	}
 }
 
 func (s *Session) applyWorkExecution(params map[string]any, thread bool, t *taskRecord) {

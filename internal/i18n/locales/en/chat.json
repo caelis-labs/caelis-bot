@@ -5,6 +5,7 @@
   "splitResize": "Resize chat and tasks",
   "splitTaskList": "Back to tasks",
   "splitRemote": "Remote",
+  "modelCustomEndpoint": "Custom endpoint",
   "splitEmpty": "No background tasks yet",
   "splitBotRecipient": "Message Caelis",
   "splitWorkerRecipient": "Reply to {title}",

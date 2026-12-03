@@ -403,6 +403,11 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	params := s.workerParams(workspace, in.Instructions, t)
 	var response threadExecutionResponse
 	err = callDecode(ctx, c, "thread/start", params, &response)
+	var modelSelector string
+	var endpointOverride bool
+	if err == nil && response.Thread.ID != "" && (in.Profile == "" || sameWorkSelection(execution, *response.execution())) {
+		modelSelector, endpointOverride = readWorkModelConnection(ctx, c, workspace, response)
+	}
 	s.mu.Lock()
 	if err != nil || response.Thread.ID == "" || response.Model == "" || s.ownsThread(response.Thread.ID) {
 		if err == nil {
@@ -437,6 +442,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return v, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.Join(errors.New("Codex did not confirm the selected model profile."), err)}
 	}
 
+	t.View.ModelSelector, t.View.ModelEndpointOverride = modelSelector, endpointOverride
 	s.children[t.Thread] = true
 	s.childWatching[t.Thread] = true // thread/start already subscribed this client.
 	s.childSubscribed[t.Thread] = true
@@ -692,7 +698,10 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 			s.mu.Unlock()
 			return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "turn/start", OutcomeUnknown: false, Cause: errors.New("Codex did not restore the original model profile.")})
 		}
-		t.Execution, t.ModelProvider = response.execution(), response.ModelProvider
+		if t.Execution == nil || t.Execution.Model != actual.Model || t.ModelProvider != response.ModelProvider {
+			t.View.ModelSelector, t.View.ModelEndpointOverride = "", false
+		}
+		t.Execution, t.ModelProvider = actual, response.ModelProvider
 
 		err := s.save()
 		s.mu.Unlock()
