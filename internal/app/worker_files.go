@@ -21,7 +21,7 @@ func (a *Application) configureTaskFiles(m *tasks.Manager) {
 	m.ConfigureInputResolver(a.residentWorkerFile)
 	a.Backend.ConfigureWorkerTaskView(m)
 	if a.textControl != nil {
-		a.Backend.ConfigureWorkerQuestions(a.textControl.WorkerQuestionCards)
+		a.Backend.ConfigureWorkerQuestions(a.textControl.WorkerQuestionCards, a.textControl.WorkerPendingInputTasks)
 	}
 	a.Backend.ConfigureWorkerFiles(filepath.Join(a.root, "WorkerFiles"), m)
 }

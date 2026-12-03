@@ -1,8 +1,7 @@
 import {isWebSurface} from './transport';
-import {SetupButton,SetupLoading} from './SetupLoading';
-import {QuestionPrompt} from './QuestionPrompt';
-import {ApprovalPage} from './ApprovalPage';
-import {questionIdentity,visibleQuestionMessages} from './question-presentation';
+import {SetupLoading} from './SetupLoading';
+import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
+import {interactionQueue} from './interaction-queue';
 import {Recovery} from './SurfaceBoundary';
 import {ChatFeedback} from './ChatFeedback';
 import { surfaceReady, surfaceMounted } from './surface-ready';
@@ -11,7 +10,7 @@ import { hasUnconfirmedWork, sharedRecoveryNotice } from './connection-notice';
 import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
-import type { Approval, ChatUpdate, Decision, Draft, Item, QuotedMessage, Receipt, Snapshot, Submission, QuestionCard, TaskPresentation } from './backend/contract';
+import type { ChatUpdate, Draft, Item, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
 import { readComposer, writeComposer, composerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
 import { handleComposerKey } from './composer-keyboard';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
@@ -34,7 +33,6 @@ import { MediaMessage } from './MediaMessage';
 import { ChatScroll } from './chat-scroll';
 import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
 import { useI18n } from './i18n';
-import { decisionNotDispatched, approvalChoice, approvalResult, approvalText, approvalTitle } from './approval-presentation';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
@@ -93,16 +91,6 @@ function DraftThumbnail({file,returnFocus}:{file:DraftFile;returnFocus:HTMLEleme
 }
 
 // Arrow keys move focus only. No option is selected or dispatched by navigation.
-function decisionKeys(event:React.KeyboardEvent<HTMLElement>) {
- if(event.nativeEvent.isComposing||!['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
- const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
- const current=buttons.indexOf(document.activeElement as HTMLButtonElement);
- if(current<0||!buttons.length)return;
- event.preventDefault();
- const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:['ArrowDown','ArrowRight'].includes(event.key)?(current+1)%buttons.length:(current-1+buttons.length)%buttons.length;
- buttons[next].focus();
-}
-
 export function getItemStatusLabel(status: string, t: (key: MessageKey) => string): string {
  switch (status) {
   case 'working': return t('chat.statusWorking');
@@ -122,64 +110,6 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
  }
 }
 
-export function Prompt({ value, refresh, onOpenPage, neutralChoices }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; neutralChoices?:boolean }) {
-  const {t,locale} = useI18n();
-  const title = approvalTitle(value,locale);
-  const resultLabel=approvalResult(value,locale);
-  const [answers, setAnswers] = useState<Record<string,string[]>>({});
-  const [busy, setBusy] = useState(false);
-  const submitted = useRef(false);
-  const [awaiting, setAwaiting] = useState(false);
-  const [error, setError] = useState('');
-  const enabled = value.status === 'pending' && !busy && !awaiting;
-  const decide = async (choice: string) => {
-    if(submitted.current || !enabled)return;
-    submitted.current=true;setAwaiting(true);setBusy(true); setError('');
-    try { await backend('Decide', { id: value.id, choice, answers } satisfies Decision); }
-    catch (cause) {
-      if(decisionNotDispatched(cause)){submitted.current=false;setAwaiting(false);setError(t('chat.replyRejected'));}
-      else setError(t('chat.decisionUnconfirmed'));
-    }
-    finally { setBusy(false); refresh(); }
-  };
-  const button = (c: typeof value.choices[number]) => {
-    const primary = !neutralChoices && (c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept');
-    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
-  };
-  return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
-    <p className="event-eyebrow">{t('chat.approvalEyebrow')}</p>
-    <h3>{title}</h3>
-    {value.taskTitle && <p>{t('chat.approvalTask',{name:value.taskTitle})}</p>}
-    {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
-    {value.description && <p>{value.description}</p>}
-    {value.action && value.action !== title && value.action !== 'permission' && value.titleKey !== 'chat.approveAgentRead' && <pre className="approval-action">{value.action}</pre>}
-    {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
-    {value.details && <details open={!value.action}><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
-    {value.sections?.map((section,index)=><details key={index} open={!value.action}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
-    {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
-     if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
-     if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
-    })}>{t('chat.approvalOpenUrl')}</button>}
-    {(value.questions ?? []).map(q => {
-      const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
-      const current = answers[q.id]??[];
-      const freeText = q.type==='text' || options.length===0;
-      const custom = current.find(answer=>!options.some(option=>option.id===answer))??'';
-      return <div className="question" key={q.id}><label htmlFor={freeText?`question-${q.id}`:undefined}>{q.title}{q.required && <span aria-label={t('chat.required')}> *</span>}</label>
-        {options.length>0&&<div className="question-options">{options.map(o => <button type="button" key={o.id} disabled={!enabled} aria-pressed={current.includes(o.id)} onClick={() => setAnswers({ ...answers, [q.id]: q.multiple ? current.includes(o.id)?current.filter(id=>id!==o.id):[...current,o.id] : [o.id] })}>{o.label}</button>)}</div>}
-        {freeText&&<input id={`question-${q.id}`} type={q.secret ? 'password' : q.type === 'number' || q.type === 'integer' ? 'number' : 'text'} disabled={!enabled} value={custom} onChange={e => { const selected=q.multiple?current.filter(answer=>options.some(option=>option.id===answer)):[]; setAnswers({ ...answers, [q.id]:e.target.value?[...selected,e.target.value]:selected }); }} />}
-      </div>;
-    })}
-    {error && <p role="status" className="question-feedback">{error}</p>}
-    {value.status === 'pending' && awaiting ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p> : value.status === 'pending' ? <>
-      <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' ?
-        <div key={c.id} className="permission-option"><p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>{c.details && <pre>{c.details}</pre>}{button(c)}</div> : button(c))}</div>
-    </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span></p>}
-  </section>;
-}
-function ApprovalMessage({value,refresh}:{value:Approval;refresh:()=>void}) {
- return <article className="message-row assistant interaction-message"><BotAvatar clip="companion"/><div className="message assistant state-bubble approval-bubble"><Prompt value={value} refresh={refresh}/></div></article>;
-}
 function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string;report:(message:string)=>void}) {
  const {t}=useI18n();
  const id=task.id;if(!id)return null;
@@ -190,8 +120,8 @@ function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string
   <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
  </button>;
 }
-type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,x:number,y:number)=>void; onQuotePreview:(quote:QuotedMessage)=>void; refresh:()=>void; onQuestionAnswered:(card:QuestionCard)=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
-const Message=memo(function Message({ item, report, onContextMenu, onQuotePreview, refresh, onQuestionAnswered, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
+type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,x:number,y:number)=>void; onQuotePreview:(quote:QuotedMessage)=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
+const Message=memo(function Message({ item, report, onContextMenu, onQuotePreview, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
   const statusLabel = getItemStatusLabel(item.status, t);
   const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
@@ -200,11 +130,11 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
   return <article data-message-id={item.id} className={`message-row ${item.kind}${item.questionCards?.length?' question-message':''}`}>
    {(item.kind==='assistant'||item.kind==='controlNotice'||item.kind==='tool')&&<BotAvatar animate={animate} clip={clip}/>}
    <ChatA2uiReply.Provider value={item.kind === 'assistant' && item.status === 'completed' ? item.id : undefined}>
-   <div className={`message${item.task?.id?' task-message':''} ${item.kind==='controlNotice'||item.kind==='tool'?'assistant controlNotice':item.kind}`}
+   <div className={`message${item.task?.id?' task-message':''} ${item.kind==='controlNotice'||item.kind==='tool'||item.kind==='approvalNotice'?'assistant controlNotice':item.kind}`}
     onMouseDown={e=>{if(e.button===2&&item.text&&window.getSelection()?.isCollapsed)e.preventDefault();}}
     onContextMenu={e=>{if(!item.text)return;e.preventDefault();onContextMenu(item,e.clientX,e.clientY);}}>
     {item.quoted?.text&&<button type="button" className="sent-quote" onClick={()=>onQuotePreview(item.quoted!)}><span>{item.quoted.text}</span></button>}
-    {item.questionReply ? <><p className="interaction-reply-context" title={item.questionReply.title}>{item.questionReply.title}</p><p>{item.questionReply.answer}</p><small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='accepted'?'chat.questionAnswered':item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small></> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report}/> : item.kind==='user'&&item.media ? <MediaMessage value={item.media} note={item.media.caption??''}/> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length ? <div className="question-list">{item.questionCards.map(card=><QuestionPrompt key={card.shortId+card.binding} card={card} refresh={refresh} onAnswered={onQuestionAnswered}/>)}</div> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={!isWebSurface()?(receiving?'receiving':'final'):undefined}/> : item.text && <p>{item.text}</p>}
+    {item.questionReply ? <><p className="interaction-reply-context" title={item.questionReply.title}>{item.questionReply.title}</p><p>{item.questionReply.answer}</p><small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='accepted'?'chat.questionAnswered':item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small></> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report}/> : item.kind==='user'&&item.media ? <MediaMessage value={item.media} note={item.media.caption??''}/> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={!isWebSurface()?(receiving?'receiving':'final'):undefined}/> : item.text && <p>{item.text}</p>}
     {!!item.artifacts?.length&&<div className={item.kind==='user'?'sent-files':'artifacts'}>{item.artifacts.map((file,index)=>file.a2ui && !isWebSurface() && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
      ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
      : <ArtifactLink file={file} report={report} attachment={item.kind==='user'} key={file.id||index}/>)}</div>}
@@ -213,7 +143,7 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
    </div>
    </ChatA2uiReply.Provider>
   </article>;
-},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuotePreview===after.onQuotePreview&&before.refresh===after.refresh&&before.onQuestionAnswered===after.onQuestionAnswered&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
+},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuotePreview===after.onQuotePreview&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
  (before.animate?before.clip===after.clip:true)&&before.item.id===after.item.id&&before.item.kind===after.item.kind&&
  before.item.text===after.item.text&&before.item.status===after.item.status&&before.item.seenAt===after.item.seenAt&&
  JSON.stringify(before.item.artifacts)===JSON.stringify(after.item.artifacts)&&
@@ -226,6 +156,7 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
  JSON.stringify(before.item.task)===JSON.stringify(after.item.task));
 
 export function useConversation(active: boolean, pet=false, chat=false) {
+ const [observationFailed,setObservationFailed]=useState(false);
  const [conversation,setConversation]=useState<{snapshot:Snapshot|null;liveReplies:Set<string>}>({snapshot:null,liveReplies:new Set()});
  const observation=useRef(conversation);
  const order=useRef(new ConversationOrder()),botStatus=useRef(''),observing=useRef(active);observing.current=active;
@@ -252,12 +183,12 @@ export function useConversation(active: boolean, pet=false, chat=false) {
   observation.current={snapshot:null,liveReplies:new Set()};
   botStatus.current='';
   let stopped=false,timer=0;
-  const poll=async()=>{try{await refresh();}catch{/* Preserve confirmed state across a failed observation. */}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
+  const poll=async()=>{try{await refresh();if(!stopped)setObservationFailed(false);}catch{if(!stopped)setObservationFailed(true);}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
   const reset=()=>{order.current.reset();botStatus.current='';void refresh().catch(()=>{});};
   window.addEventListener('conversation-reset',reset);
   void poll();return()=>{stopped=true;clearTimeout(timer);window.removeEventListener('conversation-reset',reset);order.current.reset();};
  },[active,pet,chat,refresh]);
- return {...conversation,refresh};
+ return {...conversation,refresh,observationFailed};
 }
 
 function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:number;onQuote:(item:Item)=>void;onClose:()=>void;report:(message:string)=>void}) {
@@ -621,13 +552,11 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const {t,locale} = useI18n();
  const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
- const [approvalPage,setApprovalPage]=useState('');
- useEffect(()=>{const open=(event:Event)=>{const id=(event as CustomEvent<unknown>).detail;if(typeof id==='string')setApprovalPage(id)};window.addEventListener('approval-page-open',open);return()=>window.removeEventListener('approval-page-open',open)},[]);
  const [connectionError,setConnectionError]=useState('');
  const [feedbackTarget,setFeedbackTarget]=useState<HTMLDivElement|null>(null);
  const composerMounted=useRef(false);if(active)composerMounted.current=true;
  const [activation,setActivation]=useState(0),[presentation,setPresentation]=useState(0);
- const {snapshot,liveReplies,refresh}=useConversation(active,false,true);
+ const {snapshot,liveReplies,refresh,observationFailed}=useConversation(active,false,true);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
  const [menu,setMenu]=useState<{item:Item;x:number;y:number}|null>(null);
@@ -645,10 +574,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [earlierBusy,setEarlierBusy]=useState(false);
  const prepend=useRef<{id:string;top:number}|null>(null);
  const scroll=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),position=useRef<ChatScroll|null>(null);
- useLayoutEffect(()=>{const intent=new ChatScroll(scroll.current!,()=>{
-   const el=scroll.current!,question=el.querySelector<HTMLElement>('[data-question-pending]');
-   return question?Math.max(0,el.scrollTop+question.getBoundingClientRect().top-el.getBoundingClientRect().top-12):undefined;
-  });position.current=intent;
+ useLayoutEffect(()=>{const intent=new ChatScroll(scroll.current!);position.current=intent;
   const stopInput=intent.watchInput();
   return()=>{stopInput();position.current=null;};
  },[]);
@@ -683,16 +609,21 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   resize.observe(viewport);resize.observe(content.current!);
   return()=>resize.disconnect();
  },[active]);
- const [answeredQuestions,setAnsweredQuestions]=useState<ReadonlySet<string>>(()=>new Set());
- const questionAnswered=useCallback((card:QuestionCard)=>setAnsweredQuestions(previous=>new Set(previous).add(questionIdentity(card))),[]);
- const messages=useMemo(()=>visibleQuestionMessages(withOutgoing(snapshot?.items??[],outgoing),answeredQuestions).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||(i.kind==='assistant'&&(i.text.trim()||i.artifacts?.length))),[snapshot?.items,outgoing,answeredQuestions]);
+ const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||(i.kind==='assistant'&&(i.text.trim()||i.artifacts?.length||i.questionCards?.length))),[snapshot?.items,outgoing]);
  const timeAnchors=useRef<ReadonlyMap<string,ChatTimeAnchor>>(new Map());
  const timeline=useMemo(()=>chatTimeline(messages,timeAnchors.current),[messages]);
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
  const contentKey=useMemo(()=>messages.map(i=>i.id+i.text+(i.quoted?.text??'')+(i.task?.status??'')+JSON.stringify([i.questionCards,i.questionReply])+(i.artifacts??[]).map(a=>a.id+a.name).join('')).join(''),[messages]);
  const prompts=snapshot?.approvals.filter(p=>p.status==='pending')??[];
- const interactions=prompts.map(approval=>({key:`approval:${approval.id}`,approval}));
- const interactionKey=(snapshot?.approvals??[]).map(p=>p.id+p.status+JSON.stringify(p.resolution)).join('|');
+ const runtimeUnavailable=snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
+ const approvalsBeforeDisconnect=useRef(snapshot?.approvals??[]);
+ const currentApprovals=snapshot?.approvals??[];
+ const observedApprovalIDs=new Set(currentApprovals.map(approval=>approval.id));
+ const cached=runtimeUnavailable?approvalsBeforeDisconnect.current.filter(approval=>approval.available==null&&!observedApprovalIDs.has(approval.id)):[];
+ const approvalQueue=[...currentApprovals,...cached];
+ useEffect(()=>{if(!observationFailed)approvalsBeforeDisconnect.current=approvalQueue;},[observationFailed,approvalQueue]);
+ const queue=interactionQueue(approvalQueue,snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[]))
+  .map(entry=>({...entry,unavailable:!(entry.approval?.available??!runtimeUnavailable)}));
  const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});},[refresh]);
  const activity=chatActivity(snapshot,outgoing);
  const avatar=useAvatarPresentation(snapshot,active);
@@ -724,20 +655,19 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    position.current!.layout();
    setUnread(!position.current!.following);
   }
- },[contentKey,interactionKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
+ },[contentKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
  const earlier=async()=>{if(earlierBusy)return;setEarlierBusy(true);setError('');const el=scroll.current!;position.current!.following=false;const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(item=>item.getBoundingClientRect().bottom>el.getBoundingClientRect().top);if(anchor)prepend.current={id:anchor.dataset.messageId!,top:anchor.getBoundingClientRect().top};try{await backend('LoadEarlier');await refresh();}catch{prepend.current=null;setError(t('chat.loadEarlierFailed'));}finally{setEarlierBusy(false);}};
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
 
   <div className="chat-scroll" ref={scroll} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
-   {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!interactions.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
+   {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!queue.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
-   <ChatA2uiSubmission.Provider value={a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.flatMap(({key,item:i,dividerAt},index)=>[<div key={key} className="history-message-group">
+   <ChatA2uiSubmission.Provider value={a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} report={setError} onContextMenu={showMenu} onQuotePreview={showQuotePreview} refresh={refreshQuestions} onQuestionAnswered={questionAnswered} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
-   </div>,...(snapshot?.approvals??[]).filter(p=>p.turnKey&&p.turnKey===i.turnKey&&!timeline.rows.slice(index+1).some(row=>row.item.turnKey===p.turnKey)).map(p=><ApprovalMessage key={`approval:${p.id}`} value={p} refresh={refreshQuestions}/>)])}
-   {(snapshot?.approvals??[]).filter(p=>!p.turnKey||!messages.some(i=>i.turnKey===p.turnKey)).map(p=><ApprovalMessage key={`approval:${p.id}`} value={p} refresh={refreshQuestions}/>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
+    <Message item={i} report={setError} onContextMenu={showMenu} onQuotePreview={showQuotePreview} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+   </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}
    {connection&&<article className="message-row assistant state-message">
@@ -764,10 +694,10 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    </div>
   </div>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
-  <footer>
+  <footer className="interaction-composer">
+   {active&&composerVisible&&<InteractionDrawer queue={queue} refresh={refreshQuestions} unavailable={observationFailed}/>}
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
-  {approvalPage&&<ApprovalPage id={approvalPage} onClose={()=>setApprovalPage('')}/>}
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}
   {quotePreview&&<QuotePreviewDialog quote={quotePreview} onClose={()=>setQuotePreview(null)}/>}
  </main>;

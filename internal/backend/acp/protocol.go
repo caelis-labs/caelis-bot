@@ -158,7 +158,9 @@ func (c *connection) handle(ctx context.Context, method string, raw json.RawMess
 			return nil, c.SessionUpdate(ctx, in)
 		})
 	case wire.ClientMethodSessionRequestPermission:
-		return stableCallback(ctx, raw, c.RequestPermission)
+		return stableCallback(ctx, raw, func(ctx context.Context, in wire.RequestPermissionRequest) (wire.RequestPermissionResponse, error) {
+			return c.requestPermission(ctx, in, raw)
+		})
 	case wire.ClientMethodElicitationCreate:
 		return stableCallback(ctx, raw, c.CreateElicitation)
 	default:

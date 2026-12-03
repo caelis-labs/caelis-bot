@@ -1,0 +1,85 @@
+import {useId,useRef,useState,type KeyboardEvent} from 'react';
+import {CheckIcon} from '@phosphor-icons/react/dist/csr/Check';
+import {XIcon} from '@phosphor-icons/react/dist/csr/X';
+import type {Approval,Decision} from './backend/contract';
+import {useI18n} from './i18n';
+import {backend} from './desktop';
+import {SetupButton} from './SetupLoading';
+import {decisionNotDispatched,approvalChoice,approvalResult,approvalText,approvalTitle} from './approval-presentation';
+
+function decisionKeys(event:KeyboardEvent<HTMLElement>) {
+ if(event.nativeEvent.isComposing||!['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+ const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+ const current=buttons.indexOf(document.activeElement as HTMLButtonElement);
+ if(current<0||!buttons.length)return;
+ event.preventDefault();
+ const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:['ArrowDown','ArrowRight'].includes(event.key)?(current+1)%buttons.length:(current-1+buttons.length)%buttons.length;
+ buttons[next].focus();
+}
+
+export function ApprovalPrompt({ value, refresh, onOpenPage, neutralChoices, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; neutralChoices?:boolean; disabled?:boolean }) {
+  const {t,locale} = useI18n();
+  const command = value.command;
+  const title = command ? t('chat.approvalCommandTitle') : approvalTitle(value,locale);
+  const id = useId();
+  const resultLabel=approvalResult(value,locale);
+  const [answers, setAnswers] = useState<Record<string,string[]>>({});
+  const [busy, setBusy] = useState(false);
+  const submitted = useRef(false);
+  const [awaiting, setAwaiting] = useState(false);
+  const [error, setError] = useState('');
+  const enabled = value.status === 'pending' && !busy && !awaiting && !disabled;
+  const decide = async (choice: string) => {
+    if(submitted.current || !enabled)return;
+    submitted.current=true;setAwaiting(true);setBusy(true); setError('');
+    try {
+      await backend('Decide', { id: value.id, choice, answers } satisfies Decision);
+      setAnswers({}); // Original submission has left this form.
+    }
+    catch (cause) {
+      if(decisionNotDispatched(cause)){submitted.current=false;setAwaiting(false);setError(t('chat.replyRejected'));}
+      else setError(t('chat.decisionUnconfirmed'));
+    }
+    finally { setBusy(false); refresh(); }
+  };
+  const button = (c: typeof value.choices[number]) => {
+    const primary = !neutralChoices && (c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept');
+    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+  };
+  return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
+    <h3>{title}</h3>
+    {value.taskTitle && <p>{t('chat.approvalTask',{name:value.taskTitle})}</p>}
+    {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
+    {value.description && <p>{value.description}</p>}
+    {command ? <>
+      <pre className="approval-action"><code>{command.line}</code></pre>
+      <dl className="interaction-facts">
+        <dt>{t('chat.approvalCommandDirectory')}</dt><dd><code>{command.directory}</code></dd>
+        <dt>{t('chat.approvalExecutionScope')}</dt>
+        <dd className={command.bypassSandbox?'interaction-scope-emphasis':undefined}>{t(command.bypassSandbox?'chat.approvalBypassSandbox':'chat.approvalNoBypassRequested')}</dd>
+      </dl>
+    </> : value.action && value.action !== title && value.action !== 'permission' && value.titleKey !== 'chat.approveAgentRead' && <pre className="approval-action">{value.action}</pre>}
+    {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
+    {value.details && <details><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
+    {value.sections?.map((section,index)=><details key={index}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
+    {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
+     if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
+     if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
+    })}>{t('chat.approvalOpenUrl')}</button>}
+    {(value.questions ?? []).map(q => {
+      const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
+      const current = answers[q.id]??[];
+      const freeText = q.type==='text' || options.length===0;
+      const custom = current.find(answer=>!options.some(option=>option.id===answer))??'';
+      return <div className="question" key={q.id}><label htmlFor={freeText?`${id}-question-${q.id}`:undefined}>{q.title}{q.required && <span aria-label={t('chat.required')}> *</span>}</label>
+        {options.length>0&&<div className="question-options">{options.map(o => <button type="button" key={o.id} disabled={!enabled} aria-pressed={current.includes(o.id)} onClick={() => setAnswers({ ...answers, [q.id]: q.multiple ? current.includes(o.id)?current.filter(id=>id!==o.id):[...current,o.id] : [o.id] })}>{o.label}</button>)}</div>}
+        {freeText&&<input id={`${id}-question-${q.id}`} type={q.secret ? 'password' : q.type === 'number' || q.type === 'integer' ? 'number' : 'text'} disabled={!enabled} value={custom} onChange={e => { const selected=q.multiple?current.filter(answer=>options.some(option=>option.id===answer)):[]; setAnswers({ ...answers, [q.id]:e.target.value?[...selected,e.target.value]:selected }); }} />}
+      </div>;
+    })}
+    {error && <p role="status" className="question-feedback">{error}</p>}
+    {value.status === 'pending' && awaiting ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p> : value.status === 'pending' ? <>
+      <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' || c.details ?
+        <div key={c.id} className="permission-option">{(c.scope === 'rule' || c.scope === 'conversation')&&<p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>}{c.details && <pre>{c.details}</pre>}{button(c)}</div> : button(c))}</div>
+    </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<button type="button" className="text-action" onClick={refresh}>{t('settings.machineRecheck')}</button>}</p>}
+  </section>;
+}

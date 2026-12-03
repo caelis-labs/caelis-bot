@@ -69,7 +69,7 @@ func key(i api.Item) string {
 	return i.ID
 }
 func visibleItem(i api.Item) bool {
-	return i.ID != "" && (i.Kind == "user" || i.Kind == "assistant" || i.Kind == "controlNotice" || i.HasToolResult())
+	return i.ID != "" && (i.Kind == "user" || i.Kind == "assistant" || i.Kind == "controlNotice" || i.Kind == "approvalNotice" || i.HasToolResult())
 }
 func copyItem(i api.Item) api.Item {
 	i.Details = ""
@@ -176,7 +176,7 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 		break
 	}
 	if !found {
-		if lookup && (api.IsCaelisChatOwner(item.ChatOwner) || item.Kind == "user" && item.RequestID != "") {
+		if lookup && (api.IsCaelisChatOwner(item.ChatOwner) || item.Kind == "user" && item.RequestID != "" || item.Kind == "approvalNotice") {
 			k := key(item)
 			l.pendingOrder = append(l.pendingOrder, k)
 			if item.SeenAt == 0 {
@@ -197,6 +197,17 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 }
 
 func mergeObservedItem(item, old api.Item) api.Item {
+	if item.Kind == "approvalNotice" {
+		item.SeenAt = old.SeenAt
+		item.InteractionAfter = old.InteractionAfter
+		settled := old.Status == "resolved" || old.Text == "question" && old.Status == "answered"
+		if settled || item.Text == "" || old.Text == "form" {
+			item.Text = old.Text
+			if settled {
+				item.Status = old.Status
+			}
+		}
+	}
 	if item.ChatOwner == "" {
 		item.ChatOwner = old.ChatOwner
 	}

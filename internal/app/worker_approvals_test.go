@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -62,20 +64,31 @@ func (e *workerApprovalEngine) WorkTerminal(context.Context, string) (api.Termin
 }
 
 func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) {
-	current := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
+	current := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "offline"}}
 	a, _ := fixtureApp(t, current, Host{})
 	humanIngress := 0
 	a.Backend.SetUserActivityObserver(func() func() { humanIngress++; return func() {} })
 	worker := api.Approval{ID: "old-worker-request", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "allowOnce", Scope: "once"}}}
-	old := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{worker, {ID: "old-bot-request", Owner: "conversation", Status: "pending"}}}}
+	old := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{worker, {ID: "old-bot-request", Owner: "conversation", Status: "pending"}}}}
 	a.localWork.mu.Lock()
 	a.localWork.owners["codex"] = old
 	a.localWork.mu.Unlock()
 	if got := a.WorkerApprovals(); len(got) != 1 || got[0].ID != worker.ID {
 		t.Fatal(got)
 	}
-	if got := a.Backend.Snapshot().Approvals; len(got) != 1 || got[0].ID != worker.ID {
-		t.Fatal("old Bot approval leaked or Worker disappeared", got)
+	originalView := a.Backend.ChatSnapshot(0, "", "").Snapshot
+	if got := originalView.Approvals; originalView.Connection != "offline" || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || !*got[0].Available {
+		t.Fatal("old Bot approval leaked or original Worker lost availability", got)
+	}
+	old.snapshot.Connection = "offline"
+	whenLost := a.Backend.ChatSnapshot(originalView.Revision, originalView.BotStatus, originalView.ProcessEpoch)
+	if got := whenLost.Snapshot.Approvals; !whenLost.Changed || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || *got[0].Available {
+		t.Fatal("original owner loss was not projected through the live read", got)
+	}
+	old.snapshot.Connection = "ready"
+	reconnected := a.Backend.ChatSnapshot(whenLost.Snapshot.Revision, whenLost.Snapshot.BotStatus, whenLost.Snapshot.ProcessEpoch)
+	if got := reconnected.Snapshot.Approvals; !reconnected.Changed || len(got) != 1 || got[0].Available == nil || !*got[0].Available {
+		t.Fatal("approval did not return to its same original owner after reconnect", got)
 	}
 	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); err != nil {
 		t.Fatal(err)
@@ -293,4 +306,71 @@ func startNoticeResident(t *testing.T, a *Application) {
 	}
 	a.companion.ConfigureInitialization(nil)
 	a.companion.Start(a.currentEngine())
+}
+
+func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
+	wait := int64(10000)
+	original := api.Approval{
+		ID: "original-command", TaskID: "owned-task", Owner: "task", Status: "pending",
+		Action: "permission", Title: "Synthetic command",
+		Command: &api.ApprovalCommand{Tool: "run_command", Line: "printf fixture", Directory: "/fixture/worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
+		Choices: []api.Choice{{ID: "native-allow", Scope: "allow_once"}, {ID: "native-reject", Scope: "reject_once"}},
+	}
+	opaque := api.Approval{ID: "opaque-command", Owner: "task", Status: "pending", Details: "fixture-only-private-input", Choices: original.Choices}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{
+		CanSend: true, Approvals: []api.Approval{original, opaque},
+	}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	if len(e.reports) != 1 || e.reports[0].ID != api.WorkerInteractionMessageID("approval", original.ID) ||
+		!a.workerInteractionNoticeAccepted("approval", original.ID) {
+		t.Fatalf("the original notice was not accepted exactly once: %+v", e.reports)
+	}
+	if cards := a.Backend.Snapshot().Approvals; len(cards) != 2 || cards[0].ID != original.ID || cards[1].ID != opaque.ID {
+		t.Fatalf("direct cards missing: %+v", cards)
+	}
+	call := func(request string) api.ToolResult {
+		return a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":`+request+`}`))
+	}
+	result := call(`{"type":"list"}`)
+	entries := result.StructuredContent["data"].(map[string]any)["approvals"].([]api.Approval)
+	if result.IsError || len(entries) != 1 || entries[0].ID != original.ID {
+		t.Fatalf("unexpected listing: %+v", result.StructuredContent)
+	}
+	result = call(`{"type":"read","kind":"approval","id":"original-command"}`)
+	read, ok := result.StructuredContent["data"].(api.Approval)
+	if !ok || read.ID != original.ID || read.Action != "execute" || read.Command == nil ||
+		!read.Command.BypassSandbox || read.Command.Line != original.Command.Line || read.Command.Directory != original.Command.Directory ||
+		read.Command.WaitMsBeforeAsync == nil || *read.Command.WaitMsBeforeAsync != wait ||
+		len(read.Choices) != 2 || read.Choices[1].ID != original.Choices[1].ID {
+		t.Fatalf("read lost native operation or scope: %+v", result.StructuredContent)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil || !strings.Contains(string(raw), `"bypassSandbox":true`) {
+		t.Fatalf("scope missing from wire payload: %s, %v", raw, err)
+	}
+	*read.Command.WaitMsBeforeAsync = 0
+	if wait != 10000 {
+		t.Fatal("resident read mutated native command")
+	}
+	for _, query := range []string{
+		`{"type":"read","kind":"approval","id":"opaque-command"}`,
+		`{"type":"decide","approval":"opaque-command","choice":"native-allow"}`,
+		`{"type":"decide","approval":"original-command","choice":"guessed-option"}`,
+	} {
+		if result := call(query); !result.IsError {
+			t.Fatalf("unexpectedly accepted fixture request %s", query)
+		}
+	}
+	query := `{"type":"decide","approval":"original-command","choice":"native-reject"}`
+	if result := call(query); result.IsError {
+		t.Fatalf("original decision failed: %+v", result.StructuredContent)
+	}
+	call(query)
+	if len(e.decisions) != 1 || e.decisions[0].ID != original.ID || e.decisions[0].Choice != "native-reject" {
+		t.Fatalf("wrong or repeated native decision: %+v", e.decisions)
+	}
 }

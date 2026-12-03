@@ -43,6 +43,7 @@ type record struct {
 	CreatedAt           int64                              `json:"createdAt,omitempty"`
 	Locked              bool                               `json:"locked,omitempty"`
 	CompletedAt         int64                              `json:"completedAt,omitempty"`
+	LastActivityAt      int64                              `json:"lastActivityAt,omitempty"`
 	ActiveAt            int64                              `json:"activeAt,omitempty"`
 	Pinned              *bool                              `json:"pinned,omitempty"`
 	ExplicitPin         bool                               `json:"explicitPin,omitempty"`
@@ -332,6 +333,7 @@ func (m *Manager) refresh() error {
 			r.ActiveAt = m.now().UnixMilli()
 			m.promoteWatchLocked(v.Task.ID)
 		}
+		r.LastActivityAt = max(r.LastActivityAt, v.LastActivityAt)
 		v.Task.Machine = r.View.Machine
 		r.View = v.Task
 		r.Activity = v.Activity
@@ -478,7 +480,11 @@ func (m *Manager) ListTasks() []api.Task {
 	_ = m.refresh()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := []api.Task{}
+	type listedTask struct {
+		view     api.Task
+		activity int64
+	}
+	listed := make([]listedTask, 0, len(m.state.Records))
 	for _, r := range m.state.Records {
 		if m.owns(r) {
 			v := r.View
@@ -486,13 +492,32 @@ func (m *Manager) ListTasks() []api.Task {
 				v.Runtime = r.Runtime
 			}
 			v.Result = ""
+			// Old CompletedAt/ActiveAt describe dock aging and promotion.
+			// Only native activity and recorded creation can date this list.
+			activity := max(r.LastActivityAt, r.CreatedAt)
 			if r.CreatedAt != 0 {
 				v.CreatedAt = time.UnixMilli(r.CreatedAt).UTC().Format(time.RFC3339Nano)
+			} else if at, err := time.Parse(time.RFC3339Nano, v.CreatedAt); err == nil {
+				activity = max(activity, at.UnixMilli())
 			}
-			out = append(out, v)
+			v.LastActivityAt = ""
+			if activity > 0 {
+				v.LastActivityAt = time.UnixMilli(activity).UTC().Format(time.RFC3339Nano)
+			}
+			listed = append(listed, listedTask{v, activity})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(listed, func(i, j int) bool {
+		a, b := listed[i], listed[j]
+		if a.activity != b.activity {
+			return a.activity > b.activity
+		}
+		return a.view.ID < b.view.ID
+	})
+	out := make([]api.Task, 0, len(listed))
+	for _, entry := range listed {
+		out = append(out, entry.view)
+	}
 	return out
 }
 
@@ -699,7 +724,8 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	nativeIntent.Machine = ""
 	m.mu.Lock()
 	pinned := true
-	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: m.now().UnixMilli(), ActiveAt: m.now().UnixMilli(), Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
+	now := m.now().UnixMilli()
+	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: now, ActiveAt: now, Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
 	r.FileStorageVersion = 1
 	r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 	m.state.Sequence++
@@ -725,6 +751,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		m.mu.Lock()
 		r.View.Status = "failed"
 		r.View.Outcome = "rejected"
+		r.LastActivityAt = max(r.LastActivityAt, m.now().UnixMilli())
 		delete(r.InputPaths, in.RequestID)
 		delete(r.InputReferences, in.RequestID)
 		saveErr := m.write()
@@ -800,6 +827,7 @@ func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error
 	var rejection *api.WorkMessageRejection
 	if r.View.Status == "unknown" && errors.As(callErr, &rejection) && rejection.Code == "profile_unavailable" {
 		r.View.Status, r.View.Outcome = "failed", "rejected"
+		r.LastActivityAt = max(r.LastActivityAt, m.now().UnixMilli())
 	}
 	if e := m.write(); e != nil {
 		callErr = errors.Join(callErr, e)

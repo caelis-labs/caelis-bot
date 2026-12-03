@@ -3,14 +3,16 @@ package backend
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
-	"slices"
 )
 
 func (s *Service) ConfigureWorkerTaskView(v api.WorkerTaskViewer) { s.workerView = v }
-func (s *Service) ConfigureWorkerQuestions(read func(string) []api.QuestionCard) {
+func (s *Service) ConfigureWorkerQuestions(read func(string) []api.QuestionCard, pending func() map[string]bool) {
 	s.workerQuestions = read
+	s.workerPendingInputs = pending
 }
 
 func (s *Service) WorkerTasks() []api.Task {
@@ -18,15 +20,24 @@ func (s *Service) WorkerTasks() []api.Task {
 		return []api.Task{}
 	}
 	tasks := slices.Clone(s.workerView.ListTasks())
+	names := map[string]string{}
 	if s.machines != nil {
-		names := map[string]string{}
 		for _, machine := range s.machines.Machines() {
 			names[machine.ID] = machine.Name
 		}
-		for i := range tasks {
-			if name := names[tasks[i].Machine]; name != "" {
-				tasks[i].MachineName = name
-			}
+	}
+	var pending map[string]bool
+	if s.workerPendingInputs != nil {
+		pending = s.workerPendingInputs()
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		if name := names[task.Machine]; name != "" {
+			task.MachineName = name
+		}
+		// A completed native turn can yield to an outstanding async question.
+		if task.Status == "completed" || task.Status == "idle" {
+			task.AwaitingInput = pending[task.ID]
 		}
 	}
 	return tasks
@@ -62,11 +73,12 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	// Remote approval IDs have already been scoped by the machine route.
 	out.Approvals = v.Approvals
+	out.Items = s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions)
 	if v.State.Activity == "active" {
 		out.ActiveTurnKey = v.State.TurnKey
 	}
 	out.CanContinue = out.PendingFollowup == "" && v.Owner.Observe && v.State.Activity == "idle" && !v.State.StopPending &&
-		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" })
+		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}

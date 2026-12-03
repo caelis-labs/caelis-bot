@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
@@ -87,21 +88,32 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 }
 
 type interaction struct {
-	tool      *wire.ToolCallUpdate
-	turn      *turn
-	card      api.Approval
-	fields    map[string]wire.ElicitationPropertySchemaString
-	answer    chan api.Decision
-	written   chan bool
-	requestID string
-	selected  bool
+	readTool   *wire.ToolCallUpdate
+	turn       *turn
+	card       api.Approval
+	fields     map[string]wire.ElicitationPropertySchemaString
+	answer     chan api.Decision
+	written    chan bool
+	requestID  string
+	selected   string
+	recordCard bool
 }
 
 func publicApprovals(s *session) []api.Approval {
-	out := make([]api.Approval, 0, len(s.approvals))
+	out := slices.Clone(s.approvalHistory)
+	connected := s.connection != nil && s.connection.rpc != nil
+	if connected {
+		select {
+		case <-s.connection.rpc.Done():
+			connected = false
+		default:
+		}
+	}
 	for _, p := range s.approvals {
-		if p.answer != nil {
-			out = append(out, p.card)
+		if p.answer != nil || p.recordCard {
+			card := p.card
+			card.Available = new(connected && s.active == p.turn)
+			out = append(out, card)
 		}
 	}
 	slices.SortFunc(out, func(a, b api.Approval) int { return strings.Compare(a.ID, b.ID) })
@@ -117,7 +129,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	if slices.IndexFunc(i.card.Choices, func(choice api.Choice) bool {
 		return choice.Scope != "allow_once" && choice.Scope != "reject_once"
 	}) == -1 {
-		target = workerReadTarget(c.directory, i.tool)
+		target = workerReadTarget(c.directory, i.readTool)
 	}
 	e.mu.Lock()
 	if s.connection != c || s.active == nil || s.active.stopSent {
@@ -127,9 +139,11 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	i.turn = s.active
 	i.card.ID = e.options.Agent.ID + "-decision-" + rand.Text()
 	i.card.Status, i.card.TurnKey = "pending", i.turn.id
+	i.card.SeenAt = time.Now().UnixMicro()
 	if s.Task.ID != "" {
 		i.card.Owner, i.card.TaskID, i.card.TaskTitle = "task", s.Task.ID, s.Task.Title
 		if target != "" {
+			i.card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: i.card.Details}}
 			i.card.Action, i.card.Target, i.card.Details = "read", target, ""
 			i.card.Title, i.card.TitleKey = target, "chat.approveAgentRead"
 		}
@@ -143,7 +157,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	i.written = make(chan bool, 1)
 	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) {
 		e.mu.Lock()
-		accepted := written && i.selected
+		accepted := written && i.selected != ""
 		if accepted && i.requestID != "" {
 			op := s.Operations[i.requestID]
 			op.Outcome = "accepted"
@@ -153,6 +167,11 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 				s.Operations[i.requestID] = op
 				accepted = false
 			}
+		}
+		if i.recordCard {
+			delete(s.approvals, i.card.ID)
+			s.retainPermissionResult(i.card, i.selected, written, accepted)
+			e.signal()
 		}
 		e.mu.Unlock()
 		i.written <- accepted
@@ -170,7 +189,14 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	defer func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		delete(s.approvals, i.card.ID)
+		if i.recordCard {
+			// The writer owns the terminal projection. The handler has returned,
+			// so the original option is no longer actionable even on cancellation.
+			i.answer = nil
+			i.card.Status = "sending"
+		} else {
+			delete(s.approvals, i.card.ID)
+		}
 		e.signal()
 	}()
 	select {
@@ -182,37 +208,25 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		return api.Decision{}, false
 	case d := <-answer:
 		e.mu.Lock()
-		i.selected = true
+		i.selected = d.Choice
 		e.mu.Unlock()
 		return d, true
 	}
 }
 
-func (c *connection) RequestPermission(ctx context.Context, in wire.RequestPermissionRequest) (wire.RequestPermissionResponse, error) {
-	title := "Agent permission request"
-	if in.ToolCall.Title != nil {
-		title = *in.ToolCall.Title
-	}
-	details, err := json.Marshal(in.ToolCall)
+func (c *connection) requestPermission(ctx context.Context, in wire.RequestPermissionRequest, raw json.RawMessage) (wire.RequestPermissionResponse, error) {
+	card, readTool, err := stablePermissionCard(in, raw, c.directory)
 	if err != nil {
 		return wire.RequestPermissionResponse{}, err
 	}
-	card := api.Approval{Title: title, Action: "permission", Details: string(details)}
-	for _, opt := range in.Options {
-		if opt.OptionId == "" {
-			return wire.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
-		}
-		card.Choices = append(card.Choices, permissionChoice(string(opt.OptionId), opt.Name, string(opt.Kind)))
-	}
-	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card, tool: &in.ToolCall})
+	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card, readTool: readTool, recordCard: true})
 	if !ok {
 		return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeSelected(wire.PermissionOptionId(selected.Choice))}, nil
 }
 
-// Only a fully represented workspace file read reaches the resident approval
-// service. Opaque inputs, commands and sensitive data retain the original card.
+// Only a fully represented workspace file read reaches the resident approval service.
 func workerReadTarget(workspace string, tool *wire.ToolCallUpdate) string {
 	if workspace == "" || tool == nil || tool.Kind == nil || *tool.Kind != wire.ToolKindRead ||
 		len(tool.Locations) != 1 || len(tool.Meta) != 0 || tool.RawInput != nil || tool.RawOutput != nil || len(tool.Content) != 0 {
@@ -346,6 +360,9 @@ func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecis
 	}
 	i.answer <- d
 	i.answer = nil
+	if i.recordCard {
+		i.card.Status = "sending"
+	}
 	e.signal()
 	disconnected := s.connection.rpc.Done()
 	e.mu.Unlock()

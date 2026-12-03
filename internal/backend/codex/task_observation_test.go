@@ -115,3 +115,28 @@ func TestDispatchReceiptCannotRewindEarlyCompletionOrHumanTurn(t *testing.T) {
 		t.Fatal("late receipt rewound user turn")
 	}
 }
+
+func TestWorkerActivityUsesNativeTimeOnRecovery(t *testing.T) {
+	s := NewSession(SessionOptions{})
+	defer s.cancelLife()
+	started, ended := int64(1760000000), int64(1760000060)
+	record := &taskRecord{Thread: "original-thread", Run: "original-run", View: api.Task{Status: "working"}}
+	s.observeLatestTaskTurn(record, nativeTurn{ID: record.Run, Status: "completed", StartedAt: &started, CompletedAt: &ended})
+	if record.LastActivityAt != ended*1000 {
+		t.Fatalf("recovered completion: got %d, want %d", record.LastActivityAt, ended*1000)
+	}
+	s.observeLatestTaskTurn(record, nativeTurn{ID: record.Run, Status: "completed"})
+	if record.LastActivityAt != ended*1000 {
+		t.Fatal("timeless read advanced completion activity")
+	}
+	next := ended + 86400
+	s.observeLatestTaskTurn(record, nativeTurn{ID: "later-run", Status: "inProgress", StartedAt: &next})
+	if record.LastActivityAt != next*1000 {
+		t.Fatal("recovered continuation kept the previous run's activity")
+	}
+	late := next + 1
+	s.observeTaskTurn(record, nativeTurn{ID: "original-run", Status: "completed", CompletedAt: &late})
+	if record.LastActivityAt != next*1000 {
+		t.Fatal("superseded run advanced current activity")
+	}
+}

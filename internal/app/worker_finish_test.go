@@ -27,6 +27,8 @@ func TestProductFinishClosesQuestionAndPersistsAcrossRestart(t *testing.T) {
 		}
 		m.SetFinishedObserver(a.reconcileFinishedQuestions)
 		a.tasks = m
+		a.Backend.ConfigureWorkerTaskView(m)
+		a.Backend.ConfigureWorkerQuestions(a.textControl.WorkerQuestionCards, a.textControl.WorkerPendingInputTasks)
 		return m
 	}
 	m := open()
@@ -45,6 +47,9 @@ func TestProductFinishClosesQuestionAndPersistsAcrossRestart(t *testing.T) {
 	if len(a.WorkerQuestions()) != 1 || a.WorkerQuestions()[0].State != "" {
 		t.Fatal("completed turn lost valid pending question")
 	}
+	if list := a.Backend.WorkerTasks(); len(list) != 1 || !list[0].AwaitingInput || list[0].Status != "completed" {
+		t.Fatal("workbench did not retain the completed turn with pending input", list)
+	}
 	finishedSnapshot := state
 	finishedSnapshot.TaskEnded = true
 	token := api.TaskFinishToken(state)
@@ -56,6 +61,9 @@ func TestProductFinishClosesQuestionAndPersistsAcrossRestart(t *testing.T) {
 	}
 	if got := a.WorkerQuestions()[0]; got.State != "expired" || got.Reason != "task_completed" {
 		t.Fatal("product finish did not close card", got)
+	}
+	if list := a.Backend.WorkerTasks(); len(list) != 1 || list[0].AwaitingInput {
+		t.Fatal("workbench kept finished input pending", list)
 	}
 	m = open()
 	a.observeWorkerQuestions(t.Context())

@@ -450,23 +450,35 @@ func draftIdle(idle v2.IdleStateUpdate) (wire.StopReason, bool) {
 
 func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermissionRequest) (v2.RequestPermissionResponse, error) {
 	card := api.Approval{Title: in.Title, Action: "permission"}
-	var details string
 	if in.Description != nil {
-		details = *in.Description
+		card.Description = *in.Description
 	}
-	if in.Subject != nil {
-		if raw, err := json.Marshal(in.Subject); err == nil {
-			details += "\n" + string(raw)
-		}
-	}
-	card.Details = details
-	for _, option := range in.Options {
-		if option.OptionId == "" {
+	raw, _ := wire.InboundParamsFromContext(ctx)
+	fields := permissionObject(raw, "sessionId", "title", "options", "description", "subject")
+	var options []json.RawMessage
+	known := in.Subject == nil && card.Description == "" &&
+		json.Unmarshal(fields["options"], &options) == nil && len(options) == len(in.Options)
+	ids := make(map[v2.PermissionOptionId]bool, len(in.Options))
+	for i, option := range in.Options {
+		if option.OptionId == "" || ids[option.OptionId] {
 			return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
 		}
-		card.Choices = append(card.Choices, permissionChoice(string(option.OptionId), option.Name, string(option.Kind)))
+		ids[option.OptionId] = true
+		choice := permissionChoice(string(option.OptionId), option.Name, string(option.Kind))
+		known = known && permissionObject(options[i], "optionId", "kind", "name") != nil &&
+			(choice.Scope == "allow_once" || choice.Scope == "reject_once")
+		card.Choices = append(card.Choices, choice)
 	}
-	selected, ok := d.connection.waitDecision(ctx, wire.SessionId(in.SessionId), &interaction{card: card})
+	original := originalPermissionDetails(raw)
+	if original == "" {
+		return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
+	}
+	if known {
+		card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: original}}
+	} else {
+		card.Details = original
+	}
+	selected, ok := d.connection.waitDecision(ctx, wire.SessionId(in.SessionId), &interaction{card: card, recordCard: true})
 	if !ok {
 		return v2.RequestPermissionResponse{Outcome: v2.RequestPermissionOutcome{Cancelled: &v2.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}, nil
 	}

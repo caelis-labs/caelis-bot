@@ -133,6 +133,20 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 	if err := a.update(ctx, "unowned-session", "WRONG SESSION"); err != nil {
 		return wire.PromptResponse{}, err
 	}
+	if strings.Contains(text, "fixture-command-permission") {
+		var permission wire.RequestPermissionRequest
+		if err := json.Unmarshal([]byte(fixtureCommandPermission), &permission); err != nil {
+			return wire.PromptResponse{}, err
+		}
+		permission.SessionId = in.SessionId
+		response, err := a.rpc().RequestPermission(ctx, permission)
+		if err != nil {
+			return wire.PromptResponse{}, err
+		}
+		if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "fixture-reject" {
+			return wire.PromptResponse{StopReason: wire.StopReasonRefusal}, nil
+		}
+	}
 	if strings.Contains(text, "needs-permission") {
 		response, err := a.rpc().RequestPermission(ctx, wire.RequestPermissionRequest{SessionId: in.SessionId, ToolCall: wire.ToolCallUpdate{ToolCallId: "tool-1"}, Options: []wire.PermissionOption{
 			{OptionId: "allow-original", Name: "Allow this operation", Kind: wire.PermissionOptionKindAllowOnce},
@@ -277,7 +291,10 @@ func TestACPDistinguishesPermissionAndQuestion(t *testing.T) {
 	if err := e.Decide(t.Context(), api.Decision{ID: permission.ID, Choice: "allow-original"}); err != nil {
 		t.Fatal(err)
 	}
-	question := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 && v.Approvals[0].Action == "question" }).Approvals[0]
+	waitFor(t, e, func(v api.Snapshot) bool {
+		return approvalByAction(v.Approvals, "question").ID != ""
+	})
+	question := approvalByAction(e.Snapshot().Approvals, "question")
 	if err := e.Decide(t.Context(), api.Decision{ID: question.ID, Choice: "accept", Answers: map[string][]string{"value": {"wrong"}}}); err == nil {
 		t.Fatal("invalid answer accepted")
 	}
@@ -518,4 +535,13 @@ func TestInspectOptionalAgentDistinguishesMissingStartupAndAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+func approvalByAction(approvals []api.Approval, action string) api.Approval {
+	for _, approval := range approvals {
+		if approval.Action == action && approval.Status == "pending" {
+			return approval
+		}
+	}
+	return api.Approval{}
 }

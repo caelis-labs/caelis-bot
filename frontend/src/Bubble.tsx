@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { backend, desktop, type Placement } from './desktop';
-import { Prompt, useConversation } from './Panel';
+import { useConversation } from './Panel';
+import { ApprovalPrompt } from './ApprovalPrompt';
 import { useI18n } from './i18n';
 import { approvalTitle } from './approval-presentation';
 import { bubblePresentation, reduceBubbleNotice } from './bubble-notice';
@@ -111,7 +112,7 @@ export function Bubble() {
   </div>
   {expanded&&prompt&&<div className="bubble-decision">
    {prompts.length>1&&<div className="event-pagination"><span>{Math.min(index+1,prompts.length)} / {prompts.length}</span><button className="text-action" onClick={()=>setIndex((index+1)%prompts.length)}>{t('chat.nextApproval')}</button></div>}
-   <Prompt key={prompt.id} value={prompt} refresh={()=>void refresh()}/>
+   <ApprovalPrompt key={prompt.id} value={prompt} refresh={()=>void refresh()}/>
   </div>}
  </main></div>;
 }
