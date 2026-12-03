@@ -2,6 +2,7 @@ package localstate
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -116,31 +117,62 @@ func ProtectDirectory(path string) error  { return protectPath(path, true) }
 func ProtectFile(path string) error       { return protectPath(path, false) }
 func ProtectOpenFile(file *os.File) error { return ProtectFile(file.Name()) }
 
-// POSIX mode bits on Windows cannot attest access. Require an owned protected
-// DACL with exactly one effective full-control grant to the current user.
-func IsPrivate(path string) bool {
+// CheckPrivate requires an owned protected DACL with exactly one effective
+// full-control grant to the current user. Report Win32 failures separately
+// from an ACL that was read successfully and failed this check.
+func CheckPrivate(path string) error { return checkPrivate(path, false) }
+
+func IsPrivate(path string) bool { return CheckPrivate(path) == nil }
+
+// IsPrivateDirectory also requires the inheritance established by ProtectDirectory.
+func IsPrivateDirectory(path string) bool { return checkPrivate(path, true) == nil }
+
+func checkPrivate(path string, directory bool) error {
 	h, user, err := privateHandle(path, false)
 	if err != nil {
-		return false
+		return fmt.Errorf("open owned private object: %w", err)
 	}
 	defer windows.CloseHandle(h)
+	if directory {
+		var info windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+			return fmt.Errorf("read private directory attributes: %w", err)
+		}
+		if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+			return errors.New("private object is not a directory")
+		}
+	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return false
+		return fmt.Errorf("read private DACL: %w", err)
 	}
 	control, _, err := sd.Control()
-	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
-		return false
+	if err != nil {
+		return fmt.Errorf("read private DACL control: %w", err)
+	}
+	if control&windows.SE_DACL_PROTECTED == 0 {
+		return errors.New("DACL is not protected from inheritance")
 	}
 	acl, _, err := sd.DACL()
-	if err != nil || acl == nil || acl.AceCount != 1 {
-		return false
+	if err != nil {
+		return fmt.Errorf("read private DACL entries: %w", err)
+	}
+	if acl == nil || acl.AceCount != 1 {
+		return errors.New("expected a single private DACL entry")
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
-	if windows.GetAce(acl, 0, &ace) != nil || ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
-		return false
+	if err := windows.GetAce(acl, 0, &ace); err != nil {
+		return fmt.Errorf("read private DACL entry: %w", err)
 	}
-	return ace.Mask == 0x1f01ff && (*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid)
+	if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
+		ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Mask != 0x1f01ff ||
+		!(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
+		return errors.New("expected effective full control for the current user")
+	}
+	if directory && ace.Header.AceFlags != windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE {
+		return errors.New("private directory grant must inherit to files and subdirectories")
+	}
+	return nil
 }
 
 func HasPrivateMode(path string, _ os.FileInfo, _ os.FileMode) bool { return IsPrivate(path) }
