@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { on, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rmdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const bot = await realpath(process.env.CAELIS_BOT_TEST_PRODUCT);
@@ -59,8 +61,126 @@ async function nativeHistory(dir, thread) {
   return [];
 }
 
-function responses(mode) {
+async function startReadObserver(directory, env) {
+  const child = spawn(codex, ['app-server', '--listen', 'stdio://'], {
+    cwd: directory, env, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const closed = once(child, 'close');
+  closed.catch(() => {});
+  const lines = createInterface({ input: child.stdout });
+  let id = 0;
+  async function call(method, params) {
+    const request = ++id;
+    const response = (async () => {
+      for await (const [line] of on(lines, 'line', { signal: AbortSignal.timeout(8000) })) {
+        const message = JSON.parse(line);
+        if (message.id !== request) continue;
+        assert.equal(message.error, undefined, method);
+        return message.result;
+      }
+    })();
+    child.stdin.write(JSON.stringify({ id: request, method, params }) + '\n');
+    return response;
+  }
+  async function close() {
+    lines.close();
+    child.stdin.end();
+    child.kill('SIGTERM');
+    const force = setTimeout(() => child.kill('SIGKILL'), 3000);
+    try { await closed; } finally { clearTimeout(force); }
+  }
+  try {
+    await call('initialize', { clientInfo: { name: 'worker_report_observer', version: '1' }, capabilities: { experimentalApi: true } });
+    child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n');
+    return {
+      close,
+      async read(thread) {
+        const result = await call('thread/list', { limit: 50 });
+        assert.ok(result.readStates?.[thread], 'isolated App list omits Worker read state');
+        return result.readStates[thread];
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+const longResult = round => `WORKER_REPORT_NATIVE_RESULT_${round}\n` +
+  `Worker ${round} synthetic verification details.\n`.repeat(400) +
+  `WORKER_REPORT_FINAL_SENTINEL_${round}`;
+
+function mcpData(output) {
+  const prefix = '\nOutput:\n';
+  const split = output.indexOf(prefix);
+  const reply = JSON.parse(split < 0 ? output : output.slice(split + prefix.length));
+  assert.equal(reply.ok, true, 'resident received a successful Worker tool result');
+  return reply.data;
+}
+
+async function collectResult(report, latest, output, collections, readState) {
+  let collection = collections.at(-1);
+  if (!output) {
+    collection = { task: report[1], offset: 0, pages: 0, chunks: 0, texts: [], parts: [] };
+    collections.push(collection);
+    // Exercise the old tool default on the first report. Its folded payload
+    // must leave the native revision alone before the model asks for full.
+    collection.stage = collections.length === 1 ? 'preview' : 'full';
+    collection.before = await readState(collection.task);
+    assert.equal(collection.before.firstUnread?.type, 'turn');
+  } else {
+    const data = mcpData(output);
+    if (collection.stage === 'preview') {
+      const preview = data.messages.find(message => message.role === 'assistant').text;
+      assert.match(preview, /已折叠/);
+      assert.notEqual(preview, longResult(1));
+      assert.deepEqual(await readState(collection.task), collection.before, 'preview cleared the original unread revision');
+      collection.foldedPreview = true;
+      collection.stage = 'full';
+    } else {
+      let page = data;
+      if (data.encoding === 'json-chunk') {
+        collection.chunks++;
+        assert.equal(data.offset, Buffer.byteLength(collection.parts.join('')), 'follow the actual cursor without gaps');
+        collection.parts.push(data.json);
+        if (data.nextCursor) return collectionRequest(collection, data.nextCursor);
+        assert.equal(data.complete, true);
+        const joined = collection.parts.join('');
+        assert.equal(Buffer.byteLength(joined), data.totalBytes);
+        assert.equal(sha(joined), data.sha256);
+        page = JSON.parse(joined);
+        collection.parts = [];
+      }
+      collection.pages++;
+      collection.texts.push(...page.messages.filter(message => message.role === 'assistant').map(message => message.text));
+      if (page.nextOffset === undefined) {
+        assert.deepEqual(collection.texts, Array.from({ length: collections.length }, (_, index) => longResult(index + 1)));
+        collection.finished = true;
+        return;
+      }
+      assert.ok(page.nextOffset > collection.offset);
+      collection.offset = page.nextOffset;
+    }
+  }
+  if (collection.stage === 'full') {
+    // The deterministic model only takes this route if the real native notice
+    // supplies the full-read and continuation instructions.
+    assert.match(latest, /bot_tasks read.*view:"full".*data\.nextCursor.*data\.nextOffset/s);
+  }
+  return collectionRequest(collection);
+}
+
+function collectionRequest(collection, cursor) {
+  return {
+    type: 'read', task: collection.task, limit: 2, offset: collection.offset,
+    ...(collection.stage === 'full' && { view: 'full' }), ...(cursor && { cursor }),
+  };
+}
+
+function responses(mode, readState) {
   const calls = [];
+  const collections = [];
+  let fixtureError;
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || !req.url.endsWith('/responses')) {
       res.writeHead(404).end();
@@ -69,31 +189,46 @@ function responses(mode) {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const input = JSON.parse(raw).input;
-    const latest = JSON.stringify(input.filter(item => item.role === 'user').at(-1) ?? {});
-    const report = latest.match(/Bot system event: worker_result.*?Task (task-[a-f0-9]+) is completed\./);
-    const recovery = latest.match(/Bot system event: callback.*?Occurrence: (occurrence:[A-Z0-9]+)\./);
+    const user = input.findLastIndex(item => item.role === 'user');
+    const latest = (input[user]?.content ?? []).map(item => item.text ?? '').join('\n');
+    const report = latest.match(/Bot system event: worker_result.*?Task (task-[a-f0-9]+) is completed\./s);
+    const recovery = latest.match(/Bot system event: callback.*?Occurrence: (occurrence:[A-Z0-9]+)\./s);
     const role = raw.includes('risk_level') && raw.includes('user_authorization') ? 'guardian'
       : report ? 'report'
       : recovery ? 'recovery'
       : latest.includes('WORKER_REPORT_ASSIGNMENT') ? 'worker'
+      : latest.includes('WORKER_REPORT_FOLLOW_UP') ? 'follow-up'
       : latest.includes('WORKER_REPORT_REQUEST') ? 'delegate'
       : 'unexpected';
     calls.push({ role, ...(report && { task: report[1] }), ...(recovery && { occurrence: recovery[1] }) });
     const id = `${mode}-${role}-${calls.length}`;
     const text = {
       guardian: JSON.stringify({ risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'Synthetic local acceptance' }),
-      worker: 'WORKER_REPORT_NATIVE_RESULT',
+      worker: mode === 'normal' ? longResult(calls.filter(call => call.role === 'worker').length) : 'WORKER_REPORT_NATIVE_RESULT',
       report: 'WORKER_REPORT_RECEIVED_BY_RESIDENT',
       recovery: 'EVENT_STORE_RECOVERY_RECEIVED_BY_RESIDENT',
       delegate: 'WORKER_REPORT_REQUEST_ACCEPTED',
+      'follow-up': 'WORKER_REPORT_CONTINUATION_ACCEPTED',
       unexpected: 'UNEXPECTED_FIXTURE_REQUEST',
     }[role];
     let item = { id, type: 'message', role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text, annotations: [] }] };
-    if (role === 'delegate' && calls.filter(call => call.role === 'delegate').length === 1) {
-      item = {
-        id, type: 'function_call', namespace: 'mcp__caelis_tasks', name: 'bot_delegate', call_id: id,
-        arguments: JSON.stringify({ title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' }),
-      };
+    const output = input.slice(user + 1).findLast(entry => entry.type === 'function_call_output')?.output;
+    const tool = (name, args) => ({ id, type: 'function_call', namespace: 'mcp__caelis_tasks', name, call_id: id, arguments: JSON.stringify(args) });
+    if (!output && role === 'delegate') {
+      item = tool('bot_delegate', { title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' });
+    }
+    if (!output && role === 'follow-up') {
+      item = tool('bot_delegate', { task: collections[0].task, prompt: 'WORKER_REPORT_ASSIGNMENT' });
+    }
+    if (role === 'report' && mode === 'normal') {
+      try {
+        const request = await collectResult(report, latest, output, collections, readState);
+        if (request) item = tool('bot_tasks', { request });
+      } catch (error) {
+        fixtureError = error;
+        res.writeHead(500).end();
+        return;
+      }
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const emit = event => res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -102,7 +237,7 @@ function responses(mode) {
     emit({ type: 'response.completed', response: { id, status: 'completed', output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
     res.end();
   });
-  return { server, calls };
+  return { server, calls, collections, check: () => { if (fixtureError) throw fixtureError; } };
 }
 
 async function scenario(mode) {
@@ -111,7 +246,11 @@ async function scenario(mode) {
   const profile = join(directory, 'codex');
   await mkdir(home, { recursive: true, mode: 0o700 });
   await mkdir(profile, { mode: 0o700 });
-  const { server, calls } = responses(mode);
+  let observer;
+  const { server, calls, collections, check } = responses(mode, async task => {
+    const native = await readJSON(join(directory, 'conversation.json'));
+    return observer.read(native.tasks[task].thread);
+  });
   await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
   await writeJSON(join(directory, 'runtime.json'), { version: 1, runtime: 'codex', cliPath: codex });
   await mkdir(join(directory, 'runtime-profiles'), { mode: 0o700 });
@@ -185,6 +324,7 @@ async function scenario(mode) {
     }
     ({ csrf } = await post('bootstrap'));
     await until('resident ready', async () => (await post('conversation/snapshot', { args: [] })).value?.canSend);
+    if (mode === 'normal') observer = await startReadObserver(directory, isolatedEnv(home, profile));
     const logs = async () => (await readFile(join(directory, 'Logs', 'error.jsonl'), 'utf8'))
       .trimEnd().split('\n').map(line => JSON.parse(line));
     let fault;
@@ -215,18 +355,21 @@ async function scenario(mode) {
     });
     assert.equal(result.value?.outcome, 'accepted');
 
-    const task = await until('original task delivery', async () => {
-      const tasks = Object.values((await readJSON(join(directory, 'tasks.json'))).records);
-      assert.ok(tasks.length <= 1, 'a second Worker was created');
-      return tasks.find(record => record.view.status === 'completed' && record.reportState === 'delivered');
-    });
-    const id = task.view.id;
-    const binding = await until('native Worker and resident report turns', async () => {
-      const native = await readJSON(join(directory, 'conversation.json'));
-      const worker = native.tasks?.[id];
-      const notice = native.hostReportTurns?.[task.reportId];
-      if (worker?.run && notice?.turn && notice.phase === 'completed') return { worker, notice, resident: native.threadId };
-    });
+    async function awaitReport(previousReport) {
+      return until('native Worker and resident report turns', async () => {
+        check();
+        const tasks = Object.values((await readJSON(join(directory, 'tasks.json'))).records);
+        assert.ok(tasks.length <= 1, 'a second Worker was created');
+        const record = tasks.find(task => task.reportId !== previousReport && task.view.status === 'completed' && task.reportState === 'delivered');
+        if (!record) return;
+        const native = await readJSON(join(directory, 'conversation.json'));
+        const worker = native.tasks?.[record.view.id];
+        const notice = native.hostReportTurns?.[record.reportId];
+        if (worker?.run && notice?.turn && notice.phase === 'completed') return { record, worker, notice, resident: native.threadId };
+      }, 15000);
+    }
+    const binding = await awaitReport();
+    const task = binding.record, id = task.view.id;
     assert.equal(task.execution, key(binding.worker.thread, binding.worker.run));
     assert.equal(task.reportId, 'task-report-' + key('codex', id, task.execution));
     assert.equal(binding.notice.thread, binding.resident);
@@ -279,7 +422,9 @@ async function scenario(mode) {
       }
     }
     assert.equal(nativeReceives, 1);
-    assert.deepEqual(calls.filter(call => call.role === 'report'), [{ role: 'report', task: id }]);
+    const reportCalls = calls.filter(call => call.role === 'report');
+    assert.ok(reportCalls.length >= 1 && reportCalls.every(call => call.task === id));
+    if (!observer) assert.equal(reportCalls.length, 1);
     assert.equal(calls.filter(call => call.role === 'worker').length, 1);
     assert.equal(calls.filter(call => call.role === 'unexpected').length, 0);
     if (recovered) {
@@ -287,16 +432,50 @@ async function scenario(mode) {
       assert.deepEqual(calls.filter(call => call.role === 'recovery'), [{ role: 'recovery', occurrence: recovered.id }]);
     }
     if (fault) assert.equal((await logs()).filter(record => record.code === fault.code && record.component === fault.component).length, 1);
+    let resultCollection;
+    if (observer) {
+      async function assertCollection(index, native) {
+        const iteration = collections[index];
+        assert.equal(iteration.finished, true, 'resident fully collected before reporting');
+        assert.equal(iteration.pages, index + 1);
+        assert.ok(iteration.chunks > iteration.pages, 'the resident followed native chunk cursors');
+        assert.equal(iteration.before.firstUnread.turnId, native.worker.run);
+        const after = await until('original owner acknowledged the complete collection', async () => {
+          const state = await observer.read(native.worker.thread);
+          return state.firstUnread === null && state.revision !== iteration.before.revision && state;
+        }, 8000);
+        return { report: native.record.reportId, run: native.worker.run, pages: iteration.pages, chunks: iteration.chunks,
+          foldedPreview: iteration.foldedPreview ?? false, before: iteration.before.revision, after: after.revision };
+      }
+      const firstRead = await assertCollection(0, binding);
+      const continued = await post('conversation/submit', {
+        id: 'worker-report-http-follow-up', args: [{ id: 'worker-report-native-follow-up', text: 'WORKER_REPORT_FOLLOW_UP' }],
+      });
+      assert.equal(continued.value?.outcome, 'accepted');
+      const next = await awaitReport(task.reportId);
+      assert.equal(next.record.view.id, id);
+      assert.equal(next.resident, binding.resident);
+      assert.equal(next.worker.thread, binding.worker.thread);
+      assert.ok(binding.worker.owner, 'first Worker execution has a recorded owner');
+      assert.equal(next.worker.owner, binding.worker.owner);
+      assert.notEqual(next.worker.run, binding.worker.run);
+      resultCollection = [firstRead, await assertCollection(1, next)];
+      assert.equal(firstRead.foldedPreview, true);
+      assert.equal(calls.filter(call => call.role === 'worker').length, 2);
+      assert.equal(calls.filter(call => call.role === 'unexpected').length, 0);
+    }
     return { task: id, execution: task.execution, workerThread: binding.worker.thread, workerTurn: binding.worker.run,
-      report: task.reportId, residentThread: binding.resident, residentTurn: binding.notice.turn, nativeReceives, modelReceives: 1,
+      report: task.reportId, residentThread: binding.resident, residentTurn: binding.notice.turn, nativeReceives,
+      firstReportModelRequests: reportCalls.length, ...(resultCollection && { resultCollection }),
       receipt: durable.outcome, ...(fault && { fault: { phase: fault.phase, reason: fault.reason } }),
       ...(recovered && { recovered: { occurrence: recovered.id, nativeTurn: callbackTurn, nativeReceives: recoveryReceives, status: recovered.status } }) };
   } catch (error) {
-    evidence.failure = { mode, cause: error.message, detail: error.cause?.message, calls, stderr };
+    evidence.failure = { mode, cause: error.message, detail: checkFailure(error, check), calls, stderr };
     await writeJSON(evidencePath, evidence);
     throw error;
   } finally {
     child.kill('SIGTERM');
+    if (observer) await observer.close();
     server.closeAllConnections();
     server.close();
     const force = setTimeout(() => child.kill('SIGKILL'), 12000);
@@ -306,6 +485,11 @@ async function scenario(mode) {
       clearTimeout(force);
     }
   }
+}
+
+function checkFailure(error, check) {
+  try { check(); } catch (fixtureError) { return fixtureError.message; }
+  return error.cause?.message;
 }
 
 for (const mode of ['normal', 'fault']) {

@@ -48,12 +48,18 @@ receipt. For uncertain acceptance, use [Recovery](recovery.md).
 
 ## Follow through and finish
 
-Completion notices bring work back without a polling loop. Read the original
-result, assess its artifacts and verification, then deliver the useful output
+Completion notices bring work back without a polling loop. On a completed
+`worker_result` notice, call `bot_tasks` with `type:"read"`, the original task
+handle and `view:"full"`. Follow every `data.nextCursor` for the current page,
+then use `data.nextOffset` from the complete page to continue until all messages
+are collected. If you started with a folded preview, switch to a full read.
+Report what you could verify if a read fails or cannot be completed.
+
+Assess the result's artifacts and verification, then deliver the useful output
 and continue useful next steps under the initiative and permission boundaries in
-[Follow-ups](follow-ups.md). A completion notice covers this execution, not later
-external dependencies; arrange those waits when needed. Carry corrections to the
-existing Worker and request focused fixes. Avoid duplicate delivery.
+[Follow-ups](follow-ups.md). A completion notice covers the reported execution.
+Arrange waits for later external dependencies when needed. Carry corrections to
+the existing Worker and request focused fixes. Avoid duplicate delivery.
 
 After verifying the requested work is complete, use `observe` and call `finish`
 with the returned `finishToken` from a terminal, idle execution. A completed turn
