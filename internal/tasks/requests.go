@@ -111,5 +111,43 @@ func (m *Manager) ReadTaskRequest(ctx context.Context, request string) (api.Task
 	if id == "" {
 		return api.Task{}, errors.New("original request not found; outcome unconfirmed, do not replay")
 	}
-	return m.ReadTask(ctx, id)
+	task, err := m.ReadTask(ctx, id)
+	if err != nil {
+		task.Outcome = "unknown"
+		return task, err
+	}
+	return m.readInputReceipt(ctx, task, request)
+}
+
+func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, error) {
+	// A task outlives any one input. Even a successful current turn cannot
+	// prove that this earlier input was accepted.
+	task.Outcome = "unknown"
+	m.mu.Lock()
+	r := m.state.Records[task.ID]
+	if !m.owns(r) {
+		m.mu.Unlock()
+		return task, errors.New("original task unavailable")
+	}
+	prior := r.RequestOutcomes[request]
+	q := r.Operations[request]
+	m.mu.Unlock()
+	if settledRequestOutcome(prior) {
+		task.Outcome = prior
+		return task, nil
+	}
+	if q.Kind != "start" && q.Kind != "send" {
+		return task, nil // historical records may have no exact native query
+	}
+	if _, ok := m.work.(api.WorkOperationReader); !ok {
+		return task, nil
+	}
+	receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
+	if errors.Is(err, api.ErrWorkOperationUnsupported) {
+		return task, nil
+	}
+	if err == nil && settledRequestOutcome(receipt.Outcome) {
+		task.Outcome = receipt.Outcome
+	}
+	return task, err
 }

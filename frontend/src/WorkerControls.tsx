@@ -8,15 +8,17 @@ import {useI18n} from './i18n';
 import {InteractionDrawer} from './InteractionDrawer';
 import {interactionQueue} from './interaction-queue';
 type Feedback='sending'|'checking'|'accepted'|'rejected'|'unknown';
+export type WorkerDraft={text:string};
 
-export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft='',saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:string;saveDraft?:(value:string,expected?:string)=>void}){
+export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft,saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:WorkerDraft;saveDraft?:(value:WorkerDraft,expected?:WorkerDraft)=>void}){
  const {t}=useI18n();
- const [draft,setDraft]=useState(initialDraft);
+ const [draft,setDraft]=useState(()=>initialDraft??{text:''});
+ const currentDraft=useRef(draft);
  const [feedback,setFeedback]=useState<Feedback>();
  const [requestID,setRequestID]=useState('');
  const [stop,setStop]=useState<{token:string;outcome:string}>();
  const busy=useRef(false);
- const submitted=useRef<{request:string;text:string}>(undefined);
+ const submitted=useRef<{request:string;draft:WorkerDraft}>(undefined);
  const composing=useRef(false),sendButton=useRef<HTMLButtonElement>(null);
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
@@ -30,14 +32,25 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  },[outstanding,requestID]);
  const queue=interactionQueue(value?.approvals,value?.questions);
  const hasInteractions=queue.length>0;
- const updateDraft=(text:string)=>{setDraft(text);if(!composing.current)saveDraft?.(text);};
+ const updateDraft=(text:string)=>{
+  const edit={text};
+  currentDraft.current=edit;
+  setDraft(edit);
+  if(!composing.current)saveDraft?.(edit);
+ };
  const applyOutcome=useCallback((request:string,outcome:string)=>{
   if(outcome==='accepted'){
    const original=submitted.current;
    if(original?.request===request){
-    setDraft(value=>value===original.text?'':value);
-    saveDraft?.('',original.text);
     submitted.current=undefined;
+    // Each edit has its own identity, even when the text returns to the
+    // submitted value. The parent also checks that identity after remounts.
+    if(!composing.current&&currentDraft.current===original.draft){
+     const empty={text:''};
+     currentDraft.current=empty;
+     setDraft(empty);
+     saveDraft?.(empty,original.draft);
+    }
    }
    setFeedback('accepted');
   }else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':'unknown');
@@ -49,15 +62,16 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   }
  },[applyOutcome,feedback,readback,requestID]);
  const send=async(check:boolean)=>{
-  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!draft.trim())))return;
+  const edit=currentDraft.current;
+  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!edit.text.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current=true;
-  if(!check)submitted.current={request,text:draft};
+  if(!check)submitted.current={request,draft:edit};
   setRequestID(request);
   setFeedback(check?'checking':'sending');
   try {
-   const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,draft.trim()));
+   const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,edit.text.trim()));
    applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown');
   }catch{setFeedback('unknown');}
   finally{busy.current=false;refresh();}
@@ -73,9 +87,9 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const status=feedback==='sending'||feedback==='checking'?'chat.statusSending':
    feedback==='accepted'?'chat.workbenchSent':feedback==='rejected'?'chat.replyRejected':
    feedback==='unknown'?'chat.decisionUnconfirmed':undefined;
- const action=canContinue&&draft.trim()?'send':token?'stop':'send';
+ const action=canContinue&&draft.text.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
- const canSend=!!canContinue&&!!draft.trim();
+ const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
   {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls interaction-composer">
@@ -86,7 +100,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    </div>}
    {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
     <div className="composer-scroll">
-     <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} spellCheck={false} autoCorrect="off"
+     <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
       onCompositionStart={()=>{composing.current=true;}}
       onCompositionEnd={event=>{composing.current=false;updateDraft(event.currentTarget.value);}}

@@ -6,7 +6,7 @@ import {ArtifactLink} from './ArtifactLink';
 import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
-import {WorkerControls} from './WorkerControls';
+import {WorkerControls,type WorkerDraft} from './WorkerControls';
 import {InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
 import {workerTerminal} from './worker-output-read';
@@ -35,7 +35,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[limit,setLimit]=useState(40),[following,setFollowing]=useState(true);
  const [startID,setStartID]=useState<string>();
- const drafts=useRef(new Map<string,string>());
+ const drafts=useRef(new Map<string,WorkerDraft>());
  const windowStart=workerMessageStart(messages,limit,following?undefined:startID);
  const start=workerTurnStart(messages,windowStart);
  const [scrollable,setScrollable]=useState(false);
@@ -136,7 +136,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   <WorkerControls key={id} id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
    initialDraft={drafts.current.get(id)} saveDraft={(value,expected)=>{
     if(expected!==undefined&&drafts.current.get(id)!==expected)return;
-    if(value)drafts.current.set(id,value);else drafts.current.delete(id);
+    if(value.text)drafts.current.set(id,value);else drafts.current.delete(id);
    }}
    unavailable={output.observationFailed} canEdit={canEdit} refresh={output.refresh}/>
   {error&&<div className="worker-chat-notice" role="status"><span>{error}</span><button className="text-action" onClick={()=>setError('')}>{t('chat.taskDismiss')}</button></div>}

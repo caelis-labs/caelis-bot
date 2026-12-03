@@ -586,8 +586,13 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	}
 	id := m.startTaskID(in)
 	dispatched := false
+	readOriginal := false
 	var started func(context.Context, api.Task)
 	defer func() {
+		if readOriginal {
+			task, err = m.readInputReceipt(ctx, task, in.RequestID)
+			return
+		}
 		if !dispatched {
 			m.logStartRejection(in, id, task, err)
 			return
@@ -661,13 +666,11 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		v := r.View
 		owned := m.owns(r)
 		same := r.Fingerprint == fp
-		if outcome := r.RequestOutcomes[in.RequestID]; outcome != "" {
-			v.Outcome = outcome
-		}
 		m.mu.Unlock()
 		if !owned || !same {
 			return v, errors.New(m.text("host.sameRequestIdDifferentTask"))
 		}
+		readOriginal = true
 		return v, nil
 	}
 	m.mu.Unlock()
@@ -773,11 +776,15 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		m.mu.Lock()
 		r.View.Status = "failed"
 		r.View.Outcome = "rejected"
+		rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: "rejected"})
 		r.LastActivityAt = max(r.LastActivityAt, m.now().UnixMilli())
 		delete(r.InputPaths, in.RequestID)
 		delete(r.InputReferences, in.RequestID)
 		saveErr := m.write()
 		if saveErr != nil {
+			if rollback != nil {
+				rollback()
+			}
 			m.fileStorageUncertain = true
 		}
 		v := r.View

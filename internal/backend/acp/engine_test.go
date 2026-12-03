@@ -134,10 +134,26 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 		defer tick.Stop()
 		for {
 			switch action, err := os.ReadFile(gate + ".release"); {
+			case err == nil && string(action) == "cancel":
+				return wire.PromptResponse{StopReason: wire.StopReasonCancelled}, nil
 			case err == nil && string(action) == "reject":
 				return wire.PromptResponse{}, wire.NewInvalidParams(nil)
 			case err == nil && string(action) == "disconnect":
 				os.Exit(0)
+			case err == nil && string(action) == "stream":
+				if err := a.update(ctx, in.SessionId, "accepted first prompt before its response"); err != nil {
+					return wire.PromptResponse{}, err
+				}
+				for {
+					if _, err := os.Stat(gate + ".finish.release"); err == nil {
+						return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, nil
+					}
+					select {
+					case <-ctx.Done():
+						return wire.PromptResponse{}, ctx.Err()
+					case <-tick.C:
+					}
+				}
 			case err == nil:
 				return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, "accepted fixture prompt")
 			}

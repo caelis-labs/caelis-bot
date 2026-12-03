@@ -68,6 +68,7 @@ type session struct {
 type turn struct {
 	id, request, source string
 	assistantSegment    int
+	stableFirstPrompt   bool
 	origins             []string
 	user                api.Item
 	done                chan struct{}
@@ -102,6 +103,8 @@ type connection struct {
 	agentName        string
 	configMu         sync.Mutex
 	config           []wire.SessionConfigOption
+
+	freshStableSession bool // consumed at the first prompt dispatch under engine.mu
 }
 
 type Engine struct {
