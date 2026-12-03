@@ -85,6 +85,7 @@
   "interactionWorkerSource": "Worker 任务",
   "questionReceiptUnavailable": "暂未查到原回执。",
   "questionReceiptStillUnknown": "已检查 · 投递结果仍待确认",
+  "interactionReadOnly": "当前为只读视图，无法处理请求。",
   "interactionReconnect": "等待原请求重新连接。",
   "approvalCommandTitle": "允许运行此命令？",
   "approvalCommandDirectory": "会话目录",

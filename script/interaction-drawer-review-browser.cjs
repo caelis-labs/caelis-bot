@@ -40,7 +40,9 @@ async page=>{
    await page.waitForFunction(()=>!!document.querySelector('[data-interaction-drawer] .approval-choices button:not(:disabled)'));
    await page.evaluate(()=>window.fixtureInteractionStage('retained-offline'));
    await drawer.getByRole('status').filter({hasText:'等待原请求重新连接'}).waitFor({timeout:6000});
-   if(!await deny.isDisabled())throw Error('unreachable original owner retained an actionable button');
+   if(!await deny.isDisabled()||!(await deny.evaluate(button=>Number(getComputedStyle(button).opacity)<.8)))throw Error('unreachable original owner retained an active-looking button');
+   await drawer.getByRole('button',{name:'重新检查',exact:true}).click();
+   if(!await deny.isDisabled())throw Error('read-only refresh enabled an offline action');
    if(await page.evaluate(()=>!!window.fixtureDecision))throw Error('availability changes dispatched a decision');
    await page.evaluate(()=>window.fixtureInteractionStage('retained-online'));
    await page.waitForFunction(()=>[...document.querySelectorAll('[data-interaction-drawer] .approval-choices button')].some(b=>b.textContent.trim()==='拒绝'&&!b.matches(':disabled')));

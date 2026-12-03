@@ -17,7 +17,7 @@ function decisionKeys(event:KeyboardEvent<HTMLElement>) {
  buttons[next].focus();
 }
 
-export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, neutralChoices, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; neutralChoices?:boolean; disabled?:boolean }) {
+export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; disabled?:boolean }) {
   const {t,locale} = useI18n();
   const command = value.command;
   const title = command ? t('chat.approvalCommandTitle') : approvalTitle(value,locale);
@@ -43,7 +43,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, ne
     finally { setBusy(false); refresh(); }
   };
   const button = (c: typeof value.choices[number]) => {
-    const primary = !neutralChoices && (c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept');
+    const primary = c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept';
     return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
   };
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>

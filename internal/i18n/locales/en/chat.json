@@ -85,6 +85,7 @@
   "interactionWorkerSource": "Worker task",
   "questionReceiptUnavailable": "The original receipt is currently unavailable.",
   "questionReceiptStillUnknown": "Checked · Delivery still unconfirmed",
+  "interactionReadOnly": "Controls are unavailable in this read-only view.",
   "interactionReconnect": "Waiting for the original request to reconnect.",
   "approvalCommandTitle": "Run this command?",
   "approvalCommandDirectory": "Session directory",

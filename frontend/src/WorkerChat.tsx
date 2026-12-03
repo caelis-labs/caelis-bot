@@ -105,7 +105,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     {details&&<div className="worker-chat-machine" title={details}>{details}</div>}
    </div>
    <InteractionDrawer key={id} queue={interactionQueue(output.observation?.approvals,output.observation?.questions)}
-    refresh={output.refresh} enabled={active} unavailable={output.observationFailed||!canEdit} neutralChoices/>
+    refresh={output.refresh} enabled={active} unavailable={output.observationFailed} readOnly={!canEdit}/>
    {trailing}
   </header>
   {failed&&<div className="worker-chat-notice" role="status"><span>{t(output.environmentUnavailable?'chat.taskEnvironmentDeleted':'chat.taskUpdateUnavailable')}</span>{!output.environmentUnavailable&&<button className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}

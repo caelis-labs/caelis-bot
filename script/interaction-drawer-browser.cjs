@@ -36,6 +36,14 @@ async page=>{
  check((await current.textContent()).includes('请求绕过沙箱执行'),'sandbox bypass not visible');
  await current.locator('summary').click();
  check((await current.locator('details pre').textContent()).includes('"BypassSandbox": true'),'original data missing');
+ await page.setViewportSize({width:390,height:450});
+ check(await panel.evaluate(node=>{
+  const regions=node.querySelectorAll('.interaction-form:not([hidden]) pre');
+  return node.scrollHeight>node.clientHeight&&node.scrollWidth<=node.clientWidth+1&&
+   regions.length===2&&[...regions].every(region=>region.scrollHeight<=region.clientHeight+1);
+ }),'expanded command and details should scroll in the panel without clipping or nested overflow');
+ await current.getByRole('button',{name:'拒绝',exact:true}).click({trial:true});
+ await page.setViewportSize({width:900,height:760});
  await current.locator('summary').click();
  await page.screenshot({path:out+'/desktop-command.png'});
  await next();

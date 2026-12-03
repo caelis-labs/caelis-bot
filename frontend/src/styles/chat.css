@@ -20,10 +20,15 @@ body[data-surface="history"] {
 }
 
 .chat-settings-entry {
-  position: absolute;
-  top: 5px;
-  right: 14px;
-  z-index: 4;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex: none;
+  min-block-size: 48px;
+  padding-inline: 14px;
+  box-shadow: inset 0 -1px var(--caelis-border-subtle);
 }
 
 .chat-settings {
@@ -69,34 +74,6 @@ body[data-surface="history"] {
 
 .chat-scroll[data-following] {
   overflow-anchor: none;
-}
-
-.history-surface:has(.chat-settings-entry) .chat-scroll {
-  margin-top: 34px;
-  padding-top: 14px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
-}
-
-@supports (animation-timeline: scroll()) {
-  @property --chat-top-fade {
-    syntax: "<length>";
-    inherits: false;
-    initial-value: 0px;
-  }
-
-  @keyframes chat-top-fade {
-    from { --chat-top-fade: 0px; }
-    to { --chat-top-fade: 20px; }
-  }
-
-  .history-surface:has(.chat-settings-entry) .chat-scroll {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--chat-top-fade), #000 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--chat-top-fade), #000 100%);
-    animation: chat-top-fade linear both;
-    animation-timeline: scroll(self block);
-    animation-range: 0px 24px;
-  }
 }
 
 .chat-content {
@@ -1185,10 +1162,11 @@ button.sent-file:focus-visible {
 }
 
 .interaction-bell {
-  position: relative;
-  z-index: 4;
   flex: none;
-  pointer-events: auto;
+}
+
+.interaction-trigger {
+  position: relative;
 }
 
 .interaction-trigger[aria-expanded="true"] {
@@ -1222,44 +1200,35 @@ button.sent-file:focus-visible {
 
 .approval-dock-panel {
   position: absolute;
-  inset-block-start: calc(100% + 6px);
-  inset-inline-end: 0;
-  width: min(400px, calc(100dvw - 110px));
-  max-height: min(45dvh, 360px);
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 12px;
+  inline-size: min(420px, calc(100% - 24px));
+  max-block-size: min(560px, var(--interaction-room, 72dvh));
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 8px;
+  scroll-padding-block: 56px 56px;
+  padding: 0 8px 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--caelis-popover);
   box-shadow: var(--shadow-composer);
 }
 
-.worker-chat-heading .interaction-bell {
-  position: static;
-}
-
 .worker-chat-heading:has(.interaction-bell) {
   position: relative;
-  z-index: 1;
-}
-
-.worker-chat-heading .interaction-trigger {
-  position: relative;
-}
-
-.worker-chat-heading .approval-dock-panel {
-  inset-block-start: 100%;
-  inset-inline-end: 12px;
-  max-inline-size: calc(100% - 24px);
+  z-index: 2;
 }
 
 .approval-dock-nav {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--caelis-popover);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding: 4px 4px 8px;
+  padding: 8px 4px;
   margin-block-end: 4px;
   border-block-end: 1px solid var(--line);
   font-size: 13px;
@@ -1294,8 +1263,16 @@ button.sent-file:focus-visible {
 }
 
 .interaction-offline {
-  margin: 4px 8px;
-  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 8px 4px 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--wash);
+  color: var(--ink);
   font-size: 12px;
 }
 
@@ -1356,12 +1333,7 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel .approval-action {
-  max-height: min(18dvh, 11rem);
   font-size: 12px;
-}
-
-.approval-dock-panel .approval details pre {
-  max-height: min(28dvh, 14rem);
 }
 
 .approval-dock-panel .approval summary {
@@ -1381,10 +1353,6 @@ button.sent-file:focus-visible {
   white-space: normal;
 }
 
-.approval-dock-panel .approval-choices {
-  position: static;
-  background: transparent;
-}
 
 .approval-dock-nav button {
   display: grid;
@@ -1423,14 +1391,20 @@ button.sent-file:focus-visible {
   line-height: 1.5;
 }
 
-.history-surface .approval pre,
-.approval-dock-panel .approval pre {
+.history-surface .approval pre {
   max-height: 90px;
   margin: 6px 0;
   border-radius: 7px;
 }
 
-.history-surface .approval-choices {
+/* The panel scrolls the original command and details together. */
+.approval-dock-panel .approval pre {
+  max-block-size: none;
+  margin: 6px 0;
+  border-radius: 7px;
+}
+
+:is(.history-surface, .approval-dock-panel) .approval-choices {
   position: static;
   display: flex;
   flex-direction: row;
@@ -1442,8 +1416,8 @@ button.sent-file:focus-visible {
   border: 0;
 }
 
-.history-surface .approval-choices > button,
-.history-surface .permission-option button {
+:is(.history-surface, .approval-dock-panel) .approval-choices > button,
+:is(.history-surface, .approval-dock-panel) .permission-option button {
   width: auto;
   min-height: 30px;
   padding: 6px 10px;
@@ -1456,17 +1430,17 @@ button.sent-file:focus-visible {
   cursor: pointer;
 }
 
-.history-surface .approval-choices button:hover:not(:disabled),
-.history-surface .approval-choices button:focus-visible {
+:is(.history-surface, .approval-dock-panel) .approval-choices button:hover:not(:disabled),
+:is(.history-surface, .approval-dock-panel) .approval-choices button:focus-visible {
   background: var(--caelis-pressed);
   color: var(--ink);
 }
 
-.history-surface .approval-choices button:disabled {
+:is(.history-surface, .approval-dock-panel) .approval-choices button:disabled {
   opacity: 0.55;
 }
 
-.history-surface .permission-option {
+:is(.history-surface, .approval-dock-panel) .permission-option {
   width: 100%;
   min-width: 0;
   padding: 4px;
@@ -1482,15 +1456,30 @@ button.sent-file:focus-visible {
   margin: 5px 10px;
 }
 
-.history-surface .approval-choices .primary-decision {
+:is(.history-surface, .approval-dock-panel) .approval-choices .primary-decision {
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
 }
 
-.history-surface .approval-choices .primary-decision:hover:not(:disabled) {
+:is(.history-surface, .approval-dock-panel) .approval-choices .primary-decision:hover:not(:disabled) {
   background: var(--caelis-action-hover);
   color: var(--on-accent);
+}
+
+.approval-dock-panel .approval-choices:not(:has(.permission-option)) {
+  position: sticky;
+  inset-block-end: -8px;
+  margin: 8px -4px -8px;
+  padding: 8px 4px;
+  border-block-start: 1px solid var(--line);
+  background: var(--caelis-popover);
+}
+
+.interaction-trigger:focus-visible,
+.approval-dock-panel :is(.approval-choices button, .interaction-offline button):focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: 2px;
 }
 
 .approval-dock-panel .question-options button[aria-pressed="true"] {

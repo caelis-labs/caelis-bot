@@ -17,6 +17,19 @@ async page=>{
   await page.getByText('等待测试确认',{exact:true}).click();
   const worker=page.locator('.desktop-worker-pane');
   await worker.locator(drawer).waitFor();
+  const chat=page.locator('.desktop-chat-pane');
+  await chat.locator(drawer+' .interaction-trigger').click();
+  const geometry=await page.evaluate(()=>{
+   const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+   const chat=bounds('.desktop-chat-pane'),worker=bounds('.desktop-worker-pane');
+   const chatBell=bounds('.desktop-chat-toolbar .interaction-trigger');
+   const workerBell=bounds('.desktop-worker-pane .interaction-trigger');
+   const panel=bounds('.desktop-chat-toolbar .approval-dock-panel');
+   const transcript=bounds('.history-surface .chat-scroll');
+   return {aligned:Math.abs(chatBell.y-workerBell.y)<=2,contained:panel.left>=chat.left&&panel.right<=worker.left,
+    belowToolbar:transcript.top>=bounds('.desktop-chat-toolbar').bottom};
+  });
+  if(!Object.values(geometry).every(Boolean))throw Error('Split toolbar or panel crossed its pane '+JSON.stringify(geometry));
   await worker.locator(drawer+' .interaction-trigger').click();
   await page.locator('.desktop-chat-toolbar .approval-dock-panel').waitFor({state:'hidden'});
   const command=worker.locator(drawer+' pre code').first();

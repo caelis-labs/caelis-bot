@@ -31,7 +31,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const taskID=web?.task??layout.task;
  const [list,setList]=useState(false),[compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
- const [interactionTarget,setInteractionTarget]=useState<HTMLDivElement|null>(null);
+ const [interactionTarget,setInteractionTarget]=useState<HTMLElement|null>(null);
  const [dragging,setDragging]=useState(false);
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
@@ -116,14 +116,14 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  };
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
-   <header className="desktop-chat-toolbar">
-    <div ref={setInteractionTarget}/>
+   <div className="desktop-window-tools">
     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
     <ChatSettingsButton/>
-   </header>
+   </div>
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
+     <header className="desktop-chat-toolbar" ref={setInteractionTarget}/>
      <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionTarget={interactionTarget} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
     {open&&!compact&&<div ref={divider} className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"

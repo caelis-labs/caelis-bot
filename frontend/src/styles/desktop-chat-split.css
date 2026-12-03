@@ -1,34 +1,35 @@
 .desktop-chat {
   --chat-toolbar-edge: 14px;
-  --chat-toolbar-width: 64px;
-  --chat-toolbar-height: 38px;
+  --chat-toolbar-height: 48px;
+  --window-tools-space: 86px;
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   background: var(--caelis-chat);
 }
 
-.desktop-chat:has(.desktop-chat-toolbar .interaction-bell) {
-  --chat-toolbar-width: 98px;
+.desktop-window-tools {
+  position: absolute;
+  inset-block-start: calc((var(--chat-toolbar-height) - 30px) / 2);
+  inset-inline-end: var(--chat-toolbar-edge);
+  z-index: 3;
+  display: flex;
+  gap: 4px;
 }
 
 .desktop-chat-toolbar {
-  position: absolute;
-  inset-block-start: 4px;
-  inset-inline-end: var(--chat-toolbar-edge);
+  position: relative;
   z-index: 2;
   display: flex;
-  gap: 4px;
-  pointer-events: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-block-size: var(--chat-toolbar-height);
+  padding-inline: var(--chat-toolbar-edge);
+  box-shadow: inset 0 -1px var(--caelis-border-subtle);
 }
 
-.desktop-chat-toolbar > button {
-  pointer-events: auto;
-}
-
-/* Give the first message room near the buttons, while the whole viewport scrolls. */
-.desktop-chat-panels:not([data-split]) .chat-scroll {
-  padding-block-start: var(--chat-toolbar-height);
+.desktop-chat-panels:not([data-split]) .desktop-chat-toolbar {
+  padding-inline-end: var(--window-tools-space);
 }
 
 .desktop-split-toggle[aria-expanded="true"] {
@@ -57,6 +58,11 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+}
+
+.desktop-chat-pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .desktop-chat-pane[data-inactive],
@@ -109,8 +115,9 @@
 .desktop-chat-panels[data-split] .desktop-worker-pane {
   --caelis-chat: var(--worker-pane-background);
   --worker-pane-bottom-inset: 6px;
+  --window-tools-space: 76px;
   height: auto;
-  margin: 6px 10px var(--worker-pane-bottom-inset) 4px;
+  margin: 0 10px var(--worker-pane-bottom-inset) 4px;
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
@@ -138,7 +145,7 @@
   gap: 8px;
   min-height: 56px;
   padding-inline: var(--worker-split-gutter);
-  padding-inline-end: calc(var(--chat-toolbar-edge) + var(--chat-toolbar-width));
+  padding-inline-end: var(--window-tools-space);
 }
 
 .desktop-worker-list-heading {
@@ -235,15 +242,21 @@
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  min-height: 56px;
-  padding: 7px 12px;
-  padding-inline-end: calc(var(--chat-toolbar-edge) + var(--chat-toolbar-width));
+  min-block-size: var(--chat-toolbar-height);
+  padding: 0 12px;
+  padding-inline-end: var(--window-tools-space);
   border-bottom: 0;
+  box-shadow: inset 0 -1px var(--caelis-border-subtle);
 }
 
 .desktop-worker-detail .worker-chat-title { flex: 1; min-width: 0; }
 .desktop-worker-detail .worker-chat-title h2 { font-size: 14px; }
 .desktop-worker-detail .worker-chat-status { white-space: nowrap; }
+.desktop-worker-detail .worker-chat-machine {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .desktop-worker-detail > .worker-chat-notice { margin: 0; }
 .desktop-chat-panels[data-split] .history-surface { --chat-gutter: 18px; }
 

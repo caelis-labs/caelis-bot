@@ -45,8 +45,15 @@ async page=>{
  await panel.waitFor();
  check(await editor.evaluate(node=>node===document.activeElement),'opening changed focus');
  check(await panel.evaluate(node=>{const r=node.getBoundingClientRect(),editor=document.querySelector('.composer-editor').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<editor.top&&node.scrollWidth<=node.clientWidth+1;}),'panel clipped or obscured the editor');
- check(await page.locator('.desktop-chat-toolbar').evaluate(node=>node.querySelector('.interaction-trigger').getBoundingClientRect().right<node.querySelector('.desktop-split-toggle').getBoundingClientRect().left),'bell is not left of split');
+ check(await bell.evaluate(node=>node.getBoundingClientRect().right<document.querySelector('.desktop-split-toggle').getBoundingClientRect().left),'bell is not left of split');
  check(await page.locator('footer .interaction-trigger').count()===0,'duplicate composer entry');
+ await page.keyboard.press('Tab');
+ check(await panel.evaluate(node=>node.contains(document.activeElement)),'Tab missed the opened panel');
+ await editor.click();
+ await panel.waitFor({state:'hidden'});
+ check(await editor.textContent()==='保留这段未发送的草稿','outside click changed the draft');
+ await bell.click();
+ await panel.waitFor();
  if(web){
   await row.getByRole('button',{name:'拒绝',exact:true}).waitFor();
   check(await row.getByRole('button',{name:'关闭通知',exact:true}).count()===0,'approval can be hidden as an exception');
@@ -63,6 +70,7 @@ async page=>{
  else check(await page.evaluate(()=>window.fixtureReceiptReads?.length===1&&window.fixtureReceiptReads[0][0]==='Q18'&&!window.fixtureQuestionResult),'desktop read replayed');
  await row.getByRole('button',{name:'关闭通知',exact:true}).click();
  await count(web?2:1);
+ check(await panel.evaluate(node=>node.contains(document.activeElement)),'focus left remaining requests after closing a notice');
  check(await panel.getByText('Q18',{exact:true}).count()===0,'dismissed receipt remains in queue');
  if(!web){
   await page.evaluate(()=>window.fixtureInteractionStage('receipts-mixed'));
