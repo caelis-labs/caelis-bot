@@ -23,15 +23,17 @@ export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskC
   if(!preserveOrder&&!item.workerTool&&!item.activity&&final&&filesCovered&&item.status!=='inProgress'&&!item.text.startsWith(final.text)){merged.delete(item.id);continue;}
   merged.set(item.id,item);
  }
+ const notices=[...merged.values()].filter(item=>item.kind==='approvalNotice');
  let bytes=0;
  const bounded:Item[]=[];
  for(const item of [...merged.values()].reverse()){
+  if(item.kind==='approvalNotice')continue;
   const size=new TextEncoder().encode(JSON.stringify(item)).length;
   if(size>512*1024)continue;
   if(bounded.length>=200||bytes+size>512*1024)break;
   bytes+=size;bounded.push(item);
  }
- return bounded.reverse();
+ return [...bounded.reverse(),...notices];
 }
 
 function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
@@ -76,7 +78,7 @@ export function createWorkerOutputReader(io:{
    if(!live)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup]):'';
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
    next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
    const completed=JSON.stringify(next.items.filter(item=>['user','assistant'].includes(item.kind)&&item.status==='completed').map(item=>[item.id,item.text,item.artifacts]));

@@ -377,7 +377,12 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	}
 	s.active = nil
 	for id, v := range s.approvals {
-		if v.turn == t {
+		if v.turn != t {
+			continue
+		}
+		if v.recordCard {
+			v.card.Status = "sending"
+		} else {
 			delete(s.approvals, id)
 		}
 	}

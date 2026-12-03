@@ -7,6 +7,7 @@ import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
 import {WorkerControls} from './WorkerControls';
+import {InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
 import {workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
@@ -79,6 +80,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  };
  const renderMessage=(message:WorkerMessage)=><article key={message.id} data-worker-message={message.id}
   className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
+  {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
   {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={setError}/></div>}
    <MessageContent text={message.text} report={setError} animate={live.has(message.id)}/></>}
   {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={setError}/>)}</div>}

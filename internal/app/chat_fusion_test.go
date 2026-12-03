@@ -91,6 +91,7 @@ func TestChatFusionKeepsOriginalQuestionAndApprovalThroughSwitch(t *testing.T) {
 	defer timeout.Stop()
 	for {
 		items, _ := store.Snapshot()
+		items = slices.DeleteFunc(items, func(item api.Item) bool { return item.Kind == "approvalNotice" })
 		if len(items) >= 3 {
 			if items[0].ID != first || items[1].ID != second {
 				t.Fatal("SQLite moved the original question bubbles", items)

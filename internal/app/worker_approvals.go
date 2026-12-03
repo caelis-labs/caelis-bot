@@ -18,6 +18,15 @@ func (a *Application) WorkerApprovals() []api.Approval {
 		}
 		v := native
 		v.Details, v.URL = "", ""
+		if native.Command != nil {
+			v.Action = "execute"
+			command := *native.Command
+			if command.WaitMsBeforeAsync != nil {
+				wait := *command.WaitMsBeforeAsync
+				command.WaitMsBeforeAsync = &wait
+			}
+			v.Command = &command
+		}
 		v.Sections = append([]api.ApprovalSection(nil), native.Sections...)
 		v.Choices = append([]api.Choice(nil), native.Choices...)
 		for i := range v.Choices {

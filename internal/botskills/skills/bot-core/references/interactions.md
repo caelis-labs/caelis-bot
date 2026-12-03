@@ -12,9 +12,13 @@ On a private Worker interaction notice, inspect the original task and
 `bot_interactions`. Answer from the known goal, facts and authorization when
 sufficient. A Worker permission may supply only a title and choices. Use the
 original request together with the task context and the user's authorization.
+For a structured ACP command, inspect the exact command, working directory,
+`command.bypassSandbox` and the scope of the native choice. A command that
+bypasses the sandbox requires authorization for that execution scope.
 Choose an offered option only when you can determine what it authorizes. If you
-cannot, ask the user to choose on the original approval card and leave it pending. Marked-secret, URL and opaque requests keep their
-original direct user card. Do not use the Worker route for your own approval.
+cannot, ask the user to choose on the original approval card and leave it pending.
+Marked-secret, URL and opaque requests keep their original direct user card.
+Do not use the Worker route for your own approval.
 
 When user input is needed, use `present` with the original question ID. Do not
 create a second async question to paraphrase it. The original card keeps source,

@@ -30,8 +30,13 @@ func (w *localWorkers) RetainedApprovalState() ([]api.Approval, uint64) {
 			continue
 		}
 		if source, ok := owner.(approvalObserver); ok {
-			for _, v := range source.Snapshot().Approvals {
+			snapshot := source.Snapshot()
+			available := snapshot.Connection == "ready" || snapshot.Connection == "connected" || snapshot.ConnectionIssue == "workspace_trust"
+			for _, v := range snapshot.Approvals {
 				if v.Owner == "task" || w.residentOwners[id] {
+					if v.Available == nil && !v.HistoryOnly {
+						v.Available = &available
+					}
 					out = append(out, v)
 				}
 			}
