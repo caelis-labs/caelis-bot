@@ -50,7 +50,28 @@ type bridgeToolResult struct {
 	AwaitDelivery bool `json:"awaitDelivery,omitempty"`
 }
 
-const toolDelivered byte = 1
+const (
+	toolDelivered         byte = 1
+	maxBridgeRequestBytes      = 128 * 1024
+)
+
+func readDeliveryMarker(r io.Reader) bool {
+	var b [1]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
+		return false
+	}
+	if b[0] == '\r' {
+		if _, err := io.ReadFull(r, b[:]); err != nil || b[0] != '\n' {
+			return false
+		}
+	}
+	if b[0] == '\n' {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return false
+		}
+	}
+	return b[0] == toolDelivered
+}
 
 func result(value any, err error) toolResult {
 	text := ""
@@ -194,8 +215,9 @@ func Serve(r *Runtime) (*Bridge, error) {
 				defer b.wg.Done()
 				defer conn.Close()
 				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+				dec := json.NewDecoder(io.LimitReader(conn, maxBridgeRequestBytes))
 				var req toolRequest
-				if json.NewDecoder(io.LimitReader(conn, 128*1024)).Decode(&req) != nil {
+				if dec.Decode(&req) != nil {
 					return
 				}
 				if !b.authorizes(req) {
@@ -220,10 +242,9 @@ func Serve(r *Runtime) (*Bridge, error) {
 						if reportDelivery {
 							acknowledged := make(chan bool, 1)
 							delivery = acknowledged
+							rest := io.MultiReader(dec.Buffered(), conn)
 							go func() {
-								var marker [1]byte
-								_, err := io.ReadFull(conn, marker[:])
-								ok := err == nil && marker[0] == toolDelivered
+								ok := readDeliveryMarker(rest)
 								if !ok {
 									cancel()
 								}

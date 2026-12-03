@@ -3,23 +3,41 @@ package bot
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localipc"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 type workerResultDeliveryTasks struct {
 	compactTasks
 	confirmed chan workerread.Proof
+	entered   chan struct{}
+	canceled  chan struct{}
+	block     bool
+	calls     atomic.Int32
 }
 
-func (p workerResultDeliveryTasks) ReadTaskConversation(ctx context.Context, _ string) (api.TaskConversation, error) {
+func (p *workerResultDeliveryTasks) ReadTaskConversation(ctx context.Context, _ string) (api.TaskConversation, error) {
+	p.calls.Add(1)
+	if p.entered != nil {
+		p.entered <- struct{}{}
+	}
+	if p.block {
+		<-ctx.Done()
+		if p.canceled != nil {
+			close(p.canceled)
+		}
+		return api.TaskConversation{}, ctx.Err()
+	}
 	messages := []api.TaskConversationMessage{{ID: "worker-final", Role: "assistant", Text: "Fixture final answer"}}
 	read := workerread.FromContext(ctx)
 	required := workerread.Delivered(messages)
@@ -106,5 +124,228 @@ func TestWorkerResultChunkDeliveryCoversEveryByte(t *testing.T) {
 	}
 	if got := deliveries.record(key, required, second, resultDeliveryChunk{digest: "page", span: resultByteRange{4, 8}, total: 12}, now); !required.CoveredBy(got) {
 		t.Fatal("did not acknowledge a complete lossless collection")
+	}
+}
+
+func sizedBotTasksRequest(t *testing.T, token string, targetJSONBytes int) (toolRequest, json.RawMessage) {
+	t.Helper()
+	args := json.RawMessage(`{"request":{"type":"read","task":"owned"}}`)
+	req := toolRequest{
+		Token:          token,
+		ID:             json.RawMessage(`""`),
+		Name:           "bot_tasks",
+		Arguments:      args,
+		Version:        2,
+		ReportDelivery: true,
+	}
+	base, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pad := targetJSONBytes - len(base)
+	if pad < 0 {
+		t.Fatalf("target JSON size %d is smaller than base request %d", targetJSONBytes, len(base))
+	}
+	idRaw, err := json.Marshal(strings.Repeat("a", pad))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ID = idRaw
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) != targetJSONBytes {
+		t.Fatalf("encoded request length = %d, want %d", len(encoded), targetJSONBytes)
+	}
+	return req, idRaw
+}
+
+func TestPrivateBridgeConfirmsWorkerResultAtJSONDecoderBoundary(t *testing.T) {
+	for _, size := range []int{511, 512, 513, 1536} {
+		for _, delivered := range []bool{true, false} {
+			t.Run(fmt.Sprintf("bytes=%d/delivered=%t", size, delivered), func(t *testing.T) {
+				r, _, _ := fixture(t)
+				confirmed := make(chan workerread.Proof, 1)
+				if err := r.ConfigureTasks(&workerResultDeliveryTasks{confirmed: confirmed}, nil); err != nil {
+					t.Fatal(err)
+				}
+				b, err := Serve(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer b.Close()
+				env := b.Config("fixture").Env
+				_, idRaw := sizedBotTasksRequest(t, env["CAELIS_BOT_TOKEN"], size)
+				request := fmt.Sprintf(
+					"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n"+
+						"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"+
+						"{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"tools/call\",\"params\":{\"name\":\"bot_tasks\",\"arguments\":{\"request\":{\"type\":\"read\",\"task\":\"owned\"}}}}\n",
+					string(idRaw),
+				)
+				var out bytes.Buffer
+				var writer io.Writer = &out
+				if !delivered {
+					writer = rejectToolResponse{writer}
+				}
+				err = runStdio(strings.NewReader(request), writer, func(key string) string { return env[key] })
+				if !delivered {
+					if !errors.Is(err, io.ErrClosedPipe) {
+						t.Fatal("fixture did not interrupt the result write", err)
+					}
+					b.Close()
+					if len(confirmed) != 0 {
+						t.Fatal("interrupted result was acknowledged")
+					}
+					return
+				}
+				if err != nil || !strings.Contains(out.String(), "Fixture final answer") || strings.Contains(out.String(), "awaitDelivery") {
+					t.Fatalf("MCP result was not delivered unchanged: err=%v out=%s", err, out.String())
+				}
+				select {
+				case proof := <-confirmed:
+					if len(proof) != 1 || proof["worker-final"] == "" {
+						t.Fatal("incorrect delivery proof")
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatalf("successful stdio delivery at %d-byte JSON boundary was not acknowledged", size)
+				}
+			})
+		}
+	}
+}
+
+func TestPrivateBridgeCancelsWorkerReadOnCallerLossAtJSONDecoderBoundary(t *testing.T) {
+	r, _, _ := fixture(t)
+	tasks := &workerResultDeliveryTasks{
+		confirmed: make(chan workerread.Proof, 1),
+		entered:   make(chan struct{}, 1),
+		canceled:  make(chan struct{}),
+		block:     true,
+	}
+	if err := r.ConfigureTasks(tasks, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Serve(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	req, _ := sizedBotTasksRequest(t, b.token, 512)
+	conn, err := localipc.Dial(b.listener.Endpoint(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-tasks.entered:
+	case <-time.After(time.Second):
+		t.Fatal("bot_tasks read never entered")
+	}
+	select {
+	case <-tasks.canceled:
+		t.Fatal("trailing newline at JSON decoder boundary canceled an active bot_tasks request")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-tasks.canceled:
+	case <-time.After(time.Second):
+		t.Fatal("caller disconnect did not cancel the active bot_tasks request")
+	}
+	if len(tasks.confirmed) != 0 {
+		t.Fatal("canceled request was acknowledged")
+	}
+}
+
+func TestPrivateBridgeRetainsRequestSizeLimit(t *testing.T) {
+	t.Run("max-allowed", func(t *testing.T) {
+		r, _, _ := fixture(t)
+		confirmed := make(chan workerread.Proof, 1)
+		tasks := &workerResultDeliveryTasks{confirmed: confirmed}
+		if err := r.ConfigureTasks(tasks, nil); err != nil {
+			t.Fatal(err)
+		}
+		b, err := Serve(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+
+		req, _ := sizedBotTasksRequest(t, b.token, maxBridgeRequestBytes)
+		out, uncertain := forwardOnce(b.listener.Endpoint(), req)
+		if uncertain || out.IsError || out.OnDelivery == nil {
+			t.Fatalf("max-sized bridge request failed: uncertain=%t out=%+v", uncertain, out)
+		}
+		out.OnDelivery(true)
+		select {
+		case proof := <-confirmed:
+			if len(proof) != 1 || proof["worker-final"] == "" {
+				t.Fatal("incorrect delivery proof at max request size")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("max-sized bridge delivery was not acknowledged")
+		}
+	})
+
+	t.Run("oversized-rejected", func(t *testing.T) {
+		r, _, _ := fixture(t)
+		tasks := &workerResultDeliveryTasks{confirmed: make(chan workerread.Proof, 1)}
+		if err := r.ConfigureTasks(tasks, nil); err != nil {
+			t.Fatal(err)
+		}
+		b, err := Serve(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+
+		req, _ := sizedBotTasksRequest(t, b.token, maxBridgeRequestBytes+1)
+		conn, err := localipc.Dial(b.listener.Endpoint(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		if err := json.NewEncoder(conn).Encode(req); err == nil {
+			var reply bridgeToolResult
+			if err := json.NewDecoder(conn).Decode(&reply); err == nil {
+				t.Fatalf("oversized bridge request unexpectedly succeeded: %+v", reply)
+			}
+		}
+		b.Close()
+		if tasks.calls.Load() != 0 || len(tasks.confirmed) != 0 {
+			t.Fatalf("oversized bridge request reached tool handler: calls=%d confirmed=%d", tasks.calls.Load(), len(tasks.confirmed))
+		}
+	})
+}
+
+func TestReadDeliveryMarker(t *testing.T) {
+	tests := []struct {
+		name  string
+		input []byte
+		want  bool
+	}{
+		{name: "raw marker", input: []byte{toolDelivered}, want: true},
+		{name: "lf then marker", input: []byte{'\n', toolDelivered}, want: true},
+		{name: "crlf then marker", input: []byte{'\r', '\n', toolDelivered}, want: true},
+		{name: "empty eof", input: nil, want: false},
+		{name: "lf then eof", input: []byte{'\n'}, want: false},
+		{name: "cr without lf", input: []byte{'\r', toolDelivered}, want: false},
+		{name: "double lf rejected", input: []byte{'\n', '\n', toolDelivered}, want: false},
+		{name: "wrong byte after lf", input: []byte{'\n', 0}, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := readDeliveryMarker(bytes.NewReader(tc.input)); got != tc.want {
+				t.Fatalf("readDeliveryMarker(%q) = %t, want %t", tc.input, got, tc.want)
+			}
+		})
 	}
 }
