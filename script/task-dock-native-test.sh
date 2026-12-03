@@ -48,7 +48,28 @@ int main(int argc, char **argv) {
         NSDictionary *remote=@{@"id":@"remote",@"prompt":@"核对远端构建",@"status":@"completed",@"targetLabel":@"隔离远端"};
         [dock setTasks:@[local,remote]];
         assert(dock.window.visible && dock.buttons.count==1);
-        [dock expand];
+        BotTaskButton *entry=dock.buttons.firstObject;
+        NSPoint entryCenter=NSMakePoint(NSMidX(entry.frame),NSMidY(entry.frame));
+        [dock updateHitAt:[dock.window convertPointToScreen:NSMakePoint(1,1)]];
+        assert(dock.window.ignoresMouseEvents);
+        [dock updateHitAt:[dock.window convertPointToScreen:entryCenter]];
+        assert(!dock.window.ignoresMouseEvents && [dock.window.contentView hitTest:entryCenter]==entry);
+        NSBitmapImageRep *entryImage=[entry bitmapImageRepForCachingDisplayInRect:entry.bounds];
+        [entry cacheDisplayInRect:entry.bounds toBitmapImageRep:entryImage];
+        assert(entryImage && [entryImage colorAtX:entryImage.pixelsWide/5 y:entryImage.pixelsHigh/2].alphaComponent==0);
+        assert(entry.dots.count==3 && entry.loading);
+        for(int reduced=0;reduced<=1;reduced++) {
+            entry.reducedMotion=reduced;
+            [entry updateProgress];
+            for(CALayer *dot in entry.dots) {
+                CAAnimationGroup *pulse=(CAAnimationGroup *)[dot animationForKey:reduced?@"quiet-pulse":@"pulse"];
+                assert(pulse.animations.count==(reduced?1:2));
+                assert([((CAPropertyAnimation *)pulse.animations.lastObject).keyPath isEqual:@"opacity"]);
+                if(!reduced) assert([((CAPropertyAnimation *)pulse.animations.firstObject).keyPath isEqual:@"transform.translation.y"]);
+            }
+        }
+        [entry performClick:nil];
+        assert(dock.expanded);
         BotTaskStack *stack=(BotTaskStack *)dock.window.contentView.subviews.firstObject;
         BotTaskButton *first=dock.buttons[0],*second=dock.buttons[1];
         assert(NSHeight(first.frame)==36 && NSHeight(dock.window.frame)==78);
@@ -56,7 +77,7 @@ int main(int argc, char **argv) {
         assert(first.unobscured && second.unobscured);
         assert(first.prominent && first.loading && !first.spinner.hidden);
         assert(!second.prominent && [second.statusSymbol isEqual:@"checkmark.circle.fill"]);
-        assert([first.toolTip isEqual:title] && [first.accessibilityLabel isEqual:title]);
+        assert(!first.toolTip && [first.accessibilityLabel isEqual:title]);
         assert([second.accessibilityValue containsString:@"隔离远端"]);
         assert(!first.subviews.count && !second.subviews.count && !first.menu && !second.menu);
 
@@ -98,7 +119,8 @@ int main(int argc, char **argv) {
         assert(!first.spinner.hidden && ![first.spinner animationForKey:@"spin"]);
 
         NSMutableArray *many=[NSMutableArray new];
-        for(int i=0;i<100;i++)[many addObject:task([NSString stringWithFormat:@"task-%d",i],@"横跨多个字符的任务", @"working")];
+        NSString *longPrompt=[[[title stringByAppendingString:@"\n\n"] stringByPaddingToLength:4800 withString:@"很长的原始任务描述以及连续的标识符\n" startingAtIndex:0] stringByAppendingString:@"\n最后一行"];
+        for(int i=0;i<100;i++)[many addObject:task([NSString stringWithFormat:@"task-%d",i],i==9?longPrompt:title,i==9?@"running":@"completed")];
         NSRect areas[]={screen,NSMakeRect(-900,-600,800,600)};
         for (NSUInteger i=0;i<2;i++) for(int side=0;side<2;side++) {
             NSRect area=areas[i];
@@ -134,6 +156,16 @@ int main(int argc, char **argv) {
                 }
             }
             [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,position)];
+            [dock.promptTimer fire];
+            assert(dock.promptWindow.visible && [dock.promptID isEqual:middle.identifier]);
+            assert([dock.promptText.string isEqual:longPrompt]);
+            assert(NSContainsRect(NSInsetRect(screen,8,8),dock.promptWindow.frame));
+            assert(!NSIntersectsRect(dock.window.frame,dock.promptWindow.frame));
+            NSScrollView *reader=dock.promptText.enclosingScrollView;
+            [dock.promptText scrollRangeToVisible:NSMakeRange(longPrompt.length-1,1)];
+            assert(reader.contentView.bounds.origin.y>0);
+            [dock setTasks:[many subarrayWithRange:NSMakeRange(0,20)]];
+            assert(dock.promptWindow.visible && reader.contentView.bounds.origin.y>0);
             CGFloat boundary=(NSMidY(middle.frame)+NSMidY(neighbor.frame))/2;
             for(int k=0;k<10;k++) {
                 NSPoint jitter=NSMakePoint(position.x,boundary+(k%2?0.5:-0.5));
@@ -144,7 +176,20 @@ int main(int argc, char **argv) {
             [dock.window sendEvent:mouse(dock.window,NSEventTypeLeftMouseDown,position)];
             [dock.window sendEvent:mouse(dock.window,NSEventTypeLeftMouseUp,position)];
             assert([opened.lastObject isEqual:@"task-9"]);
+            NSPoint next=NSMakePoint(NSMidX(neighbor.frame),NSMidY(neighbor.frame));
+            [stack mouseMoved:mouse(dock.window,NSEventTypeMouseMoved,next)];
+            [dock.promptTimer fire];
+            assert(dock.promptWindow.visible && [dock.promptID isEqual:neighbor.identifier]);
+            assert([dock.promptText.string isEqual:title] && [neighbor.statusSymbol isEqual:@"checkmark.circle.fill"]);
+            if(nearEdge && NSProcessInfo.processInfo.environment[@"BOT_TASK_PROMPT_CAPTURE"]) {
+                NSView *view=dock.promptWindow.contentView;
+                NSBitmapImageRep *image=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+                [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
+                assert([[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                    writeToFile:NSProcessInfo.processInfo.environment[@"BOT_TASK_PROMPT_CAPTURE"] atomically:YES]);
+            }
             [dock collapse];
+            assert(!dock.promptWindow.visible);
         }
         assert(opened.count==4);
         [dock placeWithPet:pet bounds:screen visible:NO];
@@ -152,7 +197,7 @@ int main(int argc, char **argv) {
         [dock setShortcutHeld:YES];
         assert(dock.window.visible && dock.expanded);
         [dock stop];
-        puts("AppKit: spaced and capped columns, bottom-edge placement, stable middle hover and click IDs, transparent gap/corners, local/remote status, themes and shortcut passed.");
+        puts("AppKit: dots hit/expand, standard/reduced motion, spaced and capped columns, bottom-edge placement, stable middle hover and click IDs, transparent gap/corners, local/remote status, themes and shortcut passed.");
     }
     return 0;
 }

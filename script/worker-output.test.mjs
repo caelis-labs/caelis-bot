@@ -315,3 +315,36 @@ test('a native ordered read can recover missing rows before the first observed a
  const final={id:'answer',kind:'assistant',text:'final',turnKey:'turn'};
  assert.deepEqual(retainWorkerOutput([final],[tool,final],undefined,true).map(row=>row.id),['tool','answer']);
 });
+
+test('persisted turn order survives a last-turn observation, an older page and reopening',async()=>{
+ const {workerTurns,workerTurnStart,workerTurnSections}=await import('../frontend/src/worker-messages.ts');
+ const turn=(key,input)=>[
+  {id:key+'-u',kind:'user',text:input},
+  {id:key+'-tool',kind:'activity',text:'retained command output',workerTool:{kind:'execute',title:'Read fixture'}},
+  {id:key+'-steer',kind:'user',text:'Same input'},
+  {id:key+'-a',kind:'assistant',text:'Same reply',workerPhase:'final_answer'},
+ ].map(item=>({...item,turnKey:key,historyId:'msg-'+item.id,status:'completed'}));
+ const first=turn('first','Initial assignment'),second=turn('second','Same input'),last=turn('last','Same input');
+ const conversation=rows=>({status:'completed',messages:[],history:{items:rows}});
+ const observation=[{...last[3],workerPhase:undefined},{...last[1],text:'',workerTool:undefined}];
+ const tail=workerMessages(conversation([...second,...last]),observation);
+ const reopened=workerMessages(conversation([...first,...second,...last]),observation);
+ assert.deepEqual(reopened.map(row=>row.id),[...first,...second,...last].map(row=>row.historyId));
+ assert.deepEqual(reopened.slice(first.length),tail);
+ const turns=workerTurns(reopened);
+ assert.deepEqual(turns.map(t=>[t.turnKey,t.user.text]),[['first','Initial assignment'],['second','Same input'],['last','Same input']]);
+ assert.equal(turns[2].body[0].tool.text,'retained command output');
+ assert.equal(workerTurnSections(turns[2],false).visible[0].phase,'final_answer');
+ assert.equal(workerTurnStart(reopened,first.length+2),first.length,'pagination does not split a turn at a steering input');
+ assert.equal(workerMessages(conversation([...first,...second,...last]),[]).length,12,'empty live cache after reopening preserves all persisted rows');
+});
+
+test('an active turn change refreshes persisted history without polling it for every live item',async()=>{
+ let activeTurnKey='first',reads=0,revision=0;
+ const f=reader({stableReads:true,readObservation:async()=>({...observation([]),activeTurnKey,revision:String(++revision)}),
+  readHistory:async()=>{reads++;return transcript('completed rows')}});
+ await f.poll.read();f.advance();await f.poll.read();const first=reads;
+ f.advance();await f.poll.read();assert.equal(reads,first);
+ activeTurnKey='second';f.advance();await f.poll.read();f.advance();await f.poll.read();
+ assert.equal(reads,first+1);
+});

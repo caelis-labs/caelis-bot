@@ -113,7 +113,7 @@ func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Serv
 		case 12:
 			s.RecallWindows()
 		case 13:
-			logError(s.OpenWorkerTask(e.text))
+			logError(s.ToggleWorkerTask(e.text))
 		}
 	})
 	d.handle = cgo.NewHandle(d.events)

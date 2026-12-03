@@ -9,6 +9,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func TestWorkerConversationReadsNativeFullPagesAndOnlyCompletedMessages(t *testing.T) {
@@ -18,15 +19,18 @@ func TestWorkerConversationReadsNativeFullPagesAndOnlyCompletedMessages(t *testi
 	s.mu.Lock()
 	threadID := s.binding.Tasks[task.ID].Thread
 	s.mu.Unlock()
+	start, end, elapsed := int64(100), int64(163), int64(63_212)
 	turns := make([]nativeTurn, 0, 22)
 	for i := range 21 {
 		turns = append(turns, nativeTurn{ID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []nativeItem{
 			{ID: "user", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: fmt.Sprintf("input %d", i)}}},
 			{ID: "tool", Type: "commandExecution", Output: "private tool output"},
-			{ID: "reply", Type: "agentMessage", Text: fmt.Sprintf("answer %d", i)},
+			{ID: "reply", Type: "agentMessage", Phase: "final_answer", Text: fmt.Sprintf("answer %d", i)},
 		}})
 	}
-	turns = append(turns, nativeTurn{ID: "active-turn", Status: "inProgress", Items: []nativeItem{
+	turns[0].StartedAt, turns[0].CompletedAt, turns[0].DurationMS = &start, &end, &elapsed
+	turns[20].StartedAt, turns[20].CompletedAt = &start, &end
+	turns = append(turns, nativeTurn{ID: "active-turn", DurationMS: &elapsed, Status: "inProgress", Items: []nativeItem{
 		{ID: "active-user", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "follow up"}}},
 		{ID: "complete-process", Type: "agentMessage", Status: "completed", Text: "process complete"},
 		{ID: "partial", Type: "agentMessage", Status: "inProgress", Text: "partial secret"},
@@ -69,6 +73,32 @@ func TestWorkerConversationReadsNativeFullPagesAndOnlyCompletedMessages(t *testi
 	for _, message := range conversation.Messages {
 		if message.Text == "partial secret" || message.Text == "private tool output" {
 			t.Fatal("unfinished or tool output leaked", message)
+		}
+	}
+	if conversation.History != nil {
+		t.Fatal("message-only reads must not include the workbench timeline")
+	}
+	for range 2 {
+		workbench, err := manager.ReadTaskConversation(workerread.WithHistory(testContext(t)), task.ID)
+		if err != nil || workbench.History == nil {
+			t.Fatal("workbench history unavailable", err)
+		}
+		h := workbench.History
+		if len(h.Items) != 66 || len(h.ElapsedMS) != 2 {
+			t.Fatalf("expected both native pages and exactly two timed turns, got %d items, %d timings", len(h.Items), len(h.ElapsedMS))
+		}
+		for _, index := range []int{0, 20} {
+			rows := h.Items[index*3 : index*3+3]
+			key := opaque(threadID, turns[index].ID)
+			tool := rows[1]
+			if rows[0].TurnKey != key || tool.TurnKey != key || rows[2].TurnKey != key ||
+				rows[0].HistoryID != workbench.Messages[index*2].ID || rows[2].HistoryID != workbench.Messages[index*2+1].ID ||
+				tool.WorkerTool == nil || tool.Text != "private tool output" || rows[2].WorkerPhase != "final_answer" {
+				t.Fatalf("historical input, activity and result lost their identity or order on turn %d", index)
+			}
+		}
+		if h.ElapsedMS[h.Items[0].TurnKey] != elapsed || h.ElapsedMS[h.Items[60].TurnKey] != 63_000 {
+			t.Fatal("authoritative duration or timestamp fallback was lost")
 		}
 	}
 	if _, err := s.ReadWorkConversation(testContext(t), "foreign"); err == nil {

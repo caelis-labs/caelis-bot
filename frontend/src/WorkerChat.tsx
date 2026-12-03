@@ -44,12 +44,14 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   const element=viewport.current;if(!active||!element)return;
   const intent=new ChatScroll(element);scroll.current=intent;
   const old=reading.current.get(id);setLimit(old?.limit??40);setStartID(old?.startID);setError('');
-  if(old){intent.following=old.following;restore.current={top:old.top,limit:old.limit};}
+  restore.current=old&&!old.following?{top:old.top,limit:old.limit}:undefined;
+  if(restore.current)intent.following=false;
+  const stopInput=intent.watchInput();
   intent.layout();setFollowing(intent.following);
   let watching=true;
   const observer=new ResizeObserver(()=>{if(watching){intent.layout();setFollowing(intent.following);setScrollable(element.scrollHeight-element.clientHeight>2)}});
   observer.observe(element);if(content.current)observer.observe(content.current);
-  return()=>{watching=false;const saved=reading.current.get(id);reading.current.set(id,{...saved,top:saved?.top??0,following:intent.following,limit:saved?.limit??40});observer.disconnect();scroll.current=null;};
+  return()=>{watching=false;stopInput();const saved=reading.current.get(id);reading.current.set(id,{...saved,top:saved?.top??0,following:intent.following,limit:saved?.limit??40});observer.disconnect();scroll.current=null;};
  },[id,active]);
  useLayoutEffect(()=>{
   const element=viewport.current;if(!active||!element)return;
@@ -108,11 +110,14 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     {workerTurns(messages.slice(start)).map(turn=>{
      const running=!!turn.turnKey&&turn.turnKey===output.observation?.activeTurnKey;
      const {process,visible}=workerTurnSections(turn,running);
-     const failedAction=process.some(row=>row.tool&&row.status==='failed');
+     const elapsed=output.conversation?.history?.elapsedMs?.[turn.turnKey];
+     const duration=!running&&typeof elapsed==='number'&&Number.isSafeInteger(elapsed)&&elapsed>=0?
+      t('chat.workbenchElapsed',{minutes:Math.floor(elapsed/60000),seconds:Math.floor(elapsed/1000)%60}):undefined;
      return <div className="worker-turn" key={turn.key}>
       {turn.user&&renderMessage(turn.user)}
+      {duration&&process.length===0&&<p className="worker-turn-duration">{duration}</p>}
       {(process.length>0||running)&&<WorkerDisclosure className="worker-turn-process" defaultOpen={running} onInteract={holdTimeline}
-       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{failedAction&&<span className="worker-tool-state" data-state="failed">{t('chat.workbenchActionFailed')}</span>}{running&&<WorkerSpinner/>}</>}>
+       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{duration&&<span className="worker-turn-duration">{duration}</span>}{running&&<WorkerSpinner/>}</>}>
        <div className="worker-turn-steps">{renderRows(process)}</div>
       </WorkerDisclosure>}
       {renderRows(visible)}

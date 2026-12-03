@@ -69,6 +69,17 @@
   margin-block-end: 10px;
 }
 
+.worker-turn-duration {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-disclosure .worker-turn-duration {
+  margin: 0;
+}
+
 .worker-turn-steps {
   display: grid;
   gap: 7px;
@@ -192,11 +203,6 @@
   clip-path: inset(50%);
   overflow: hidden;
   white-space: nowrap;
-}
-
-.worker-tool-state[data-state="failed"],
-.worker-run-failed {
-  color: var(--error);
 }
 
 .worker-run-failed {
@@ -403,11 +409,6 @@
   border: 0;
   background: transparent;
   color: var(--ink);
-}
-
-.worker-compose .composer-editor::placeholder {
-  color: var(--muted);
-  text-overflow: ellipsis;
 }
 
 .worker-receipt-check:focus-visible {

@@ -101,6 +101,7 @@ type windowsDriver struct {
 	taskExpanded               atomic.Bool
 	taskLayout                 atomic.Value
 	taskRegion                 windowsTaskRegionKey // native UI thread only
+	taskPromptVisible          bool                 // native UI thread only
 	taskPeek                   atomic.Bool
 	service                    *Service
 	placement                  Placement
@@ -331,8 +332,11 @@ func (d *windowsDriver) layout() {
 		}
 		count, expanded := int(d.taskCount.Load()), d.taskExpanded.Load()
 		layout := windowsTaskPlacement(application.Rect{X: x, Y: y, Width: w, Height: h}, area, count, expanded)
+		if expanded {
+			layout = layout.withPrompt(area)
+		}
 		d.taskWindow.SetPosition(layout.X, layout.Y)
-		d.taskWindow.SetSize(layout.Width, layout.Height)
+		d.taskWindow.SetSize(layout.windowSize())
 		d.updateTaskDockRegion(layout, count, expanded)
 		layout.X, layout.Y = 0, 0 // The renderer only uses dock-local geometry.
 		old := d.taskLayout.Swap(layout)
@@ -361,6 +365,7 @@ func (d *windowsDriver) changeTaskDockExpansion(expanded, explicit bool) {
 	d.taskExpanded.Store(expanded)
 	if !expanded {
 		d.taskPeek.Store(false)
+		d.taskPromptVisible = false
 	} else if explicit {
 		d.taskPeek.Store(true)
 	}

@@ -80,6 +80,7 @@ type peerWorkResponse struct {
 
 	Task          api.Task
 	Messages      []api.TaskConversationMessage
+	History       *api.WorkerHistory
 	States        []api.WorkState
 	Runtime       string
 	Capabilities  api.WorkCapabilities
@@ -104,7 +105,7 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	if err != nil {
 		return peerWorkResponse{}, err
 	}
-	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt, ResultCollection: out.ResultCollection}
+	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, History: out.History, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt, ResultCollection: out.ResultCollection}
 	if in.Action == "info" && !workerpeer.Compatible(out.Capabilities) {
 		return result, errors.New("bot_worker_contract_incompatible")
 	}

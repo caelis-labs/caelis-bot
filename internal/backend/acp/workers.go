@@ -12,6 +12,7 @@ import (
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func (e *Engine) WorkAdmission(ctx context.Context) error {
@@ -269,12 +270,15 @@ func (e *Engine) WorkStates() []api.WorkState {
 func (e *Engine) WorkTerminal(context.Context, string) (api.TerminalTarget, error) {
 	return api.TerminalTarget{}, errors.New("This ACP Worker does not expose a terminal attachment.")
 }
-func (e *Engine) ReadWorkConversation(_ context.Context, id string) ([]api.TaskConversationMessage, error) {
+func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.TaskConversationMessage, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.workers[id]
 	if s == nil {
 		return nil, errors.New("Original ACP Worker is unavailable.")
+	}
+	if history := workerread.History(ctx); history != nil {
+		history.Items = projectWorkerItems(s.Items)
 	}
 	out := []api.TaskConversationMessage{}
 	for _, item := range s.Items {
@@ -325,18 +329,22 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	if s == nil {
 		return api.WorkObservation{}, errors.New("Original ACP Worker is unavailable.")
 	}
-	items := append([]api.Item{}, s.Items[max(0, len(s.Items)-100):]...)
+	items := projectWorkerItems(s.Items[max(0, len(s.Items)-100):])
+	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
+}
+
+func projectWorkerItems(source []api.Item) []api.Item {
+	items := append([]api.Item{}, source...)
 	for i := range items {
 		if items[i].Kind == "assistant" && items[i].Status == "running" {
 			items[i].Status = "inProgress"
 		}
 		items[i].Text = api.BoundWorkerText(items[i].Text, 32<<10)
-	}
-	for i := range items {
 		items[i].HistoryID = items[i].ID
 	}
-	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
+	return items
 }
+
 func (e *Engine) DecideWork(ctx context.Context, in api.WorkDecision) error {
 	if in.TaskID == "" || in.RequestID == "" {
 		return api.DecisionValidationError{Message: "The original ACP Worker is unavailable."}

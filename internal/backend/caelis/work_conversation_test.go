@@ -8,10 +8,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func workerHistoryFrames(w http.ResponseWriter, events []wire.Envelope, before string) {
@@ -34,6 +36,8 @@ func workerHistoryMessage(id, turn, kind, text string, final bool) wire.Envelope
 
 func TestWorkerConversationReadsNativePagesWithoutConsuming(t *testing.T) {
 	requests := 0
+	start := time.Unix(100, 0)
+	tool := json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call","kind":"execute","title":"Fixture check","status":"completed"}`)
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/sessions/work/reconnect") || r.URL.Query().Get("history_turns") != "64" {
 			t.Errorf("worker read changed native state: %s %s", r.Method, r.URL)
@@ -48,8 +52,11 @@ func TestWorkerConversationReadsNativePagesWithoutConsuming(t *testing.T) {
 			}, "older")
 		} else {
 			workerHistoryFrames(w, []wire.Envelope{
+				{Kind: "caelis/lifecycle", TurnId: pointer("t1"), OccurredAt: &start, Lifecycle: &wire.LifecycleEvent{State: "started"}},
 				workerHistoryMessage("u1", "t1", "user_message_chunk", "first", true),
+				{Kind: "session/update", EventId: pointer("tool1"), TurnId: pointer("t1"), Update: &tool},
 				workerHistoryMessage("a1", "t1", "agent_message_chunk", "first answer", true),
+				{Kind: "caelis/lifecycle", TurnId: pointer("t1"), OccurredAt: pointer(start.Add(86 * time.Second)), Lifecycle: &wire.LifecycleEvent{State: "completed"}},
 			}, "")
 		}
 	})
@@ -57,6 +64,15 @@ func TestWorkerConversationReadsNativePagesWithoutConsuming(t *testing.T) {
 	messages, err := s.ReadWorkConversation(t.Context(), "task")
 	if err != nil || requests != 2 || len(messages) != 5 || messages[0].Role != "user" || messages[0].Text != "first" || messages[3].Text != "completed progress" || messages[4].Text != "second progress" || messages[3].ID == messages[4].ID {
 		t.Fatal("native FIFO history projection", messages, requests, err)
+	}
+	ctx := workerread.WithHistory(t.Context())
+	again, err := s.ReadWorkConversation(ctx, "task")
+	h := workerread.History(ctx)
+	if err != nil || requests != 4 || !reflect.DeepEqual(again, messages) || len(h.Items) != 7 ||
+		h.Items[0].HistoryID != messages[0].ID || h.Items[1].ID != "t1/activity/call" ||
+		h.Items[1].WorkerTool == nil || h.Items[2].HistoryID != messages[1].ID || h.Items[2].WorkerPhase != "final_answer" ||
+		len(h.ElapsedMS) != 1 || h.ElapsedMS["t1"] != 86_000 {
+		t.Fatal("native history pages did not preserve order, activity identity or elapsed time")
 	}
 	if _, err := s.ReadWorkConversation(t.Context(), "other"); err == nil {
 		t.Fatal("foreign worker history was readable")
