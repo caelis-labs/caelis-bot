@@ -3,7 +3,27 @@ import type { ConnectionKind, ConnectionFlow, ConnectionGroup, ModelSelection, R
 
 export const inheritedSelection: ModelSelection = { model: '', effort: '', serviceTier: '' };
 export const effortName: Record<string, string> = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max', ultra: 'ultra' };
-export const tierName = (id: string, name: string) => id === 'fast' || name.toLowerCase() === 'fast' ? 'Fast' : name || id;
+export function tierName(id: string, name: string) {
+ if (id === 'priority' || id === 'fast') return 'Fast';
+ if (id === 'ultrafast') return 'Ultra Fast';
+ return name || id;
+}
+
+export function advertisedSpeedTiers(model?: ModelOption) {
+ const tiers = new Map((model?.serviceTiers || []).filter(tier => tier.id && tier.id !== 'default').map(tier => [tier.id, tier]));
+ // Native Codex's legacy `fast` and request `priority` are the same mode.
+ if (tiers.has('priority')) tiers.delete('fast');
+ const order = (id: string) => id === 'priority' || id === 'fast' ? 0 : id === 'ultrafast' ? 1 : 2;
+ return [...tiers.values()].sort((a,b)=>order(a.id)-order(b.id));
+}
+
+export function advertisedSpeedValue(model: ModelOption | undefined, value: string) {
+ const tiers = advertisedSpeedTiers(model);
+ if (tiers.some(tier => tier.id === value)) return value;
+ if (value === 'fast' && tiers.some(tier => tier.id === 'priority')) return 'priority';
+ if (value === 'priority' && tiers.some(tier => tier.id === 'fast')) return 'fast';
+ return '';
+}
 // Exceptions are diagnostics, never product copy. Keep receipts on their typed
 // owner; callers render a recovery surface without forwarding exception prose.
 export const messageOf = (_error: unknown, fallback = '操作未完成，请稍后重试') => fallback;
@@ -33,21 +53,18 @@ export function defaultModel(models: ModelOption[], configured?: ModelSelection 
  // Show a model name only when native configuration supplies it.
  return configured?.model ? models.find(m => m.model === configured.model) : undefined;
 }
-export function fastTier(model?: ModelOption) {
- return model?.serviceTiers.find(t => t.id === 'fast' || t.name.toLowerCase() === 'fast');
-}
 export function selectionSummary(selection: ModelSelection, models: ModelOption[], t?: (key: any) => string, configured?: ModelSelection | null) {
  const fallback = !selection.model, model = fallback ? defaultModel(models, configured) : models.find(m => m.model === selection.model);
  const inherited = fallback && model;
  const effort = selection.effort || (inherited ? configured?.effort || model.defaultEffort : '');
- const serviceTier = selection.serviceTier || (inherited ? configured?.serviceTier || '' : '');
+ const serviceTier = advertisedSpeedValue(model, selection.serviceTier || (inherited ? configured?.serviceTier || '' : ''));
  return {
   name: model?.name || selection.model || (t ? t('runtime.default') : '默认'),
   detail: [inherited ? (t ? t('runtime.default') : '默认') : '', getEffortName(effort, t), serviceTier ? tierName(serviceTier, model?.serviceTiers.find(t => t.id === serviceTier)?.name || serviceTier) : ''].filter(Boolean).join(' · '),
  };
 }
 export function changeModelParameters(selection: ModelSelection, model: ModelOption, patch: Partial<ModelSelection>, configured?: ModelSelection | null): ModelSelection {
- return { ...(!selection.model ? { ...chooseModel(model), effort: configured?.effort || model.defaultEffort, serviceTier: configured?.serviceTier || '' } : selection), ...patch };
+ return { ...(!selection.model ? { ...chooseModel(model), effort: configured?.effort || model.defaultEffort, serviceTier: advertisedSpeedValue(model, configured?.model === model.model ? configured.serviceTier : '') } : selection), ...patch };
 }
 export function chooseModel(model: ModelOption): ModelSelection {
  return { model: model.model, effort: model.defaultEffort, serviceTier: '' };

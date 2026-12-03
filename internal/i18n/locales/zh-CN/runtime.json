@@ -21,6 +21,7 @@
   "effortDecidedByModel": "由模型决定",
   "currentlyUnavailable": "当前不可用",
   "responseSpeed": "响应速度",
+  "savedSpeedUnavailable": "当前连接无法使用已保存的速度档位。恢复默认可清除此档位。",
   "speedDecidedByRuntime": "由运行时决定",
   "resetRoleDefaultBinding": "恢复角色默认绑定",
   "reloadKeepSelection": "读取最新配置，保留当前选择",
