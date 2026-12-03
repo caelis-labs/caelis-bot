@@ -199,8 +199,7 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
     paragraph.lineBreakMode=NSLineBreakByTruncatingTail;
     NSFont *font=[NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
     NSDictionary *style=@{NSFontAttributeName:font, NSForegroundColorAttributeName:dockColor(dark,0x1f1f24,0xf0f0f4,1), NSParagraphStyleAttributeName:paragraph};
-    // Terminal prompts can span lines. Show the whole task name in the tooltip
-    // and accessibility label, while drawing one horizontally truncated line.
+    // The adjacent reader and accessibility label retain the original lines.
     NSString *title=[[self.detail componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
     [title drawWithRect:NSMakeRect(32,NSMidY(self.bounds)-8.5,NSWidth(self.bounds)-43,17)
                options:NSStringDrawingTruncatesLastVisibleLine attributes:style context:nil];
@@ -265,6 +264,7 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
 @property NSRect bounds;
 @property NSTimer *openTimer;
 @property NSTimer *closeTimer;
+@property NSTimer *promptTimer;
 @property NSTimer *openingTimer;
 @property NSUInteger hoverGeneration;
 @property NSArray<BotTaskButton *> *buttons;
@@ -276,6 +276,12 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
 @property id outsideMonitor;
 @property id localMonitor;
 @property BOOL stopped;
+@property NSPanel *promptWindow;
+@property NSTextView *promptText;
+@property NSString *promptID;
+@property BOOL promptHovered;
+@property CGFloat promptMeasuredWidth;
+@property CGFloat promptPreferredHeight;
 @end
 
 @implementation BotTaskDock
@@ -300,6 +306,7 @@ static NSPanel *taskPanel(NSString *title) {
 - (void)setDisplayMode:(int)mode {
     NSString *name=mode==1 ? NSAppearanceNameDarkAqua : mode==2 ? NSAppearanceNameAqua : nil;
     self.window.appearance=name ? [NSAppearance appearanceNamed:name] : nil;
+    self.promptWindow.appearance=self.window.appearance;
 }
 - (void)updateHitAt:(NSPoint)point {
     if(!self.window.visible)return;
@@ -311,6 +318,13 @@ static NSPanel *taskPanel(NSString *title) {
         }
     }
     if(self.window.ignoresMouseEvents==hit) self.window.ignoresMouseEvents=!hit;
+    BOOL promptHovered=self.promptWindow.visible && NSPointInRect(point,self.promptWindow.frame);
+    if(promptHovered) {
+        [self.closeTimer invalidate];self.closeTimer=nil;
+    } else if(self.promptHovered && !hit) {
+        [self scheduleCollapse];
+    }
+    self.promptHovered=promptHovered;
 }
 - (NSUInteger)count { return self.tasks.count; }
 - (void)setTasks:(NSArray *)tasks {
@@ -364,7 +378,7 @@ static NSPanel *taskPanel(NSString *title) {
     if(index>=0) {
         button.identifier=self.tasks[index][@"id"];
         button.detail=[self promptAt:index];
-        button.accessibilityHelp=[self text:@"openTaskInChat"];button.toolTip=button.detail;
+        button.accessibilityHelp=[self text:@"openTaskInChat"];
     }
     return button;
 }
@@ -420,6 +434,8 @@ static NSPanel *taskPanel(NSString *title) {
         NSString *statusKey=[self activeStatus:status] ? @"taskRunning" : ([status isEqual:@"completed"] ? @"taskFinished" : ([status isEqual:@"approval"] || [status isEqual:@"waiting_approval"] || [status isEqual:@"awaiting_approval"] ? @"taskApproval" : ([status isEqual:@"unknown"] ? @"taskUnknown" : ([status isEqual:@"unavailable"] ? @"taskUnavailable" : ([status isEqual:@"failed"] ? @"taskFailed" : ([status isEqual:@"interrupted"] ? @"taskInterrupted" : @"taskIdle"))))));
         button.statusText=opening?[self text:[phase isEqual:@"closing"]?@"taskClosing":([phase isEqual:@"opening"]?@"taskOpening":@"taskSwitching")]:[self text:statusKey];
         if(button.tag>=0) {
+            button.detail=[self promptAt:button.tag];
+            button.accessibilityLabel=button.detail;
             NSString *machine=self.tasks[button.tag][@"targetLabel"];
             if(machine.length)button.statusText=[NSString stringWithFormat:@"%@ · %@",button.statusText,machine];
             button.accessibilityValue=button.statusText;
@@ -432,6 +448,11 @@ static NSPanel *taskPanel(NSString *title) {
         button.loading=(self.visible || self.shortcutPeek) && (opening || (button.tag<0 ? anyActive : [self activeStatus:status]));
         button.reducedMotion=reduced; [button updateProgress];
     }
+    if(self.promptID) {
+        BotTaskButton *button=[self buttonFor:self.promptID];
+        if(!button)[self hidePrompt];
+        else if(![self.promptText.string isEqual:button.detail])[self showPrompt:button];
+    }
 }
 
 - (BotTaskButton *)buttonFor:(NSString *)identifier {
@@ -441,27 +462,97 @@ static NSPanel *taskPanel(NSString *title) {
 - (BOOL)activeStatus:(NSString *)status {
     return [@[@"pending",@"working",@"running",@"inProgress",@"starting",@"sending",@"interrupting"] containsObject:status ?: @""];
 }
+- (void)hidePrompt {
+    [self.promptTimer invalidate];self.promptTimer=nil;
+    self.promptID=nil;
+    self.promptHovered=NO;
+    [self.promptWindow orderOut:nil];
+}
+- (void)showPrompt:(BotTaskButton *)button {
+    NSRect anchor=[self.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSRect frame=taskDockPromptFrame(self.bounds,self.window.frame,anchor,280);
+    if(NSIsEmptyRect(frame)){[self hidePrompt];return;}
+    NSFont *font=[NSFont systemFontOfSize:13];
+    BOOL changed=![self.promptID isEqual:button.identifier] || ![self.promptText.string isEqual:button.detail];
+    if(changed || self.promptMeasuredWidth!=NSWidth(frame)) {
+        // Leave room for text insets, line fragments and a legacy scrollbar.
+        NSSize textBox=NSMakeSize(MAX(1,NSWidth(frame)-44),CGFLOAT_MAX);
+        CGFloat height=[button.detail boundingRectWithSize:textBox options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading
+            attributes:@{NSFontAttributeName:font} context:nil].size.height;
+        self.promptMeasuredWidth=NSWidth(frame);
+        self.promptPreferredHeight=MIN(280,MAX(44,ceil(height)+24));
+    }
+    frame=taskDockPromptFrame(self.bounds,self.window.frame,anchor,self.promptPreferredHeight);
+    if(!self.promptWindow) {
+        self.promptWindow=taskPanel([self text:@"tasksTitle"]);
+        self.promptWindow.appearance=self.window.appearance;
+        self.promptWindow.hasShadow=YES;
+        NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:(NSRect){NSZeroPoint,frame.size}];
+        scroll.hasVerticalScroller=YES;scroll.autohidesScrollers=YES;
+        scroll.backgroundColor=NSColor.windowBackgroundColor;
+        scroll.borderType=NSBezelBorder;
+        NSTextView *body=[[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
+        body.editable=NO;body.selectable=YES;
+        body.drawsBackground=NO;body.textColor=NSColor.labelColor;
+        body.font=font;
+        body.textContainerInset=NSMakeSize(9,9);
+        body.verticallyResizable=YES;body.autoresizingMask=NSViewWidthSizable;
+        body.maxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
+        body.textContainer.widthTracksTextView=YES;
+        scroll.documentView=body;
+        self.promptWindow.contentView=scroll;
+        self.promptText=body;
+    }
+    if(!NSEqualRects(self.promptWindow.frame,frame))[self.promptWindow setFrame:frame display:YES];
+    if(changed) {
+        self.promptText.string=button.detail;
+        [self.promptText scrollRangeToVisible:NSMakeRange(0,0)];
+    }
+    self.promptID=button.identifier;
+    if(!self.promptWindow.visible)[self.promptWindow orderFrontRegardless];
+}
+- (BOOL)pointerInDockOrPrompt {
+    NSPoint pointer=NSEvent.mouseLocation;
+    return NSPointInRect(pointer,self.window.frame) ||
+        (self.promptWindow.visible && NSPointInRect(pointer,self.promptWindow.frame));
+}
+- (void)scheduleCollapse {
+    [self.closeTimer invalidate];
+    NSUInteger generation=++self.hoverGeneration;
+    __weak BotTaskDock *weak=self;
+    self.closeTimer=[NSTimer scheduledTimerWithTimeInterval:0.42 repeats:NO block:^(NSTimer *timer){
+        if(generation!=weak.hoverGeneration || weak.shortcutHeld || [weak pointerInDockOrPrompt])return;
+        [weak collapse];
+    }];
+}
 - (void)hover:(NSInteger)index entered:(BOOL)entered {
     if((!self.visible && !self.shortcutPeek))return;
     [self.openTimer invalidate]; self.openTimer=nil;
     [self.closeTimer invalidate]; self.closeTimer=nil;
-    NSUInteger generation=++self.hoverGeneration;
+    ++self.hoverGeneration;
+    [self.promptTimer invalidate];self.promptTimer=nil;
     __weak BotTaskDock *weak=self;
     if(entered) {
         if(index<0) self.openTimer=[NSTimer scheduledTimerWithTimeInterval:0.16 repeats:NO block:^(NSTimer *timer){[weak expand];}];
+        else {
+            BotTaskButton *button=self.buttons[index];
+            if([self.promptID isEqual:button.identifier])return;
+            [self hidePrompt];
+            NSString *identifier=button.identifier;
+            self.promptTimer=[NSTimer scheduledTimerWithTimeInterval:0.24 repeats:NO block:^(NSTimer *timer){
+                BotTaskButton *current=[weak buttonFor:identifier];
+                if(current.hovered)[weak showPrompt:current];
+            }];
+        }
     } else {
-        self.closeTimer=[NSTimer scheduledTimerWithTimeInterval:0.42 repeats:NO block:^(NSTimer *timer){
-            if(generation!=weak.hoverGeneration || weak.shortcutHeld)return;
-            if(NSPointInRect(NSEvent.mouseLocation,weak.window.frame))return;
-            [weak collapse];
-        }];
+        [self scheduleCollapse];
     }
 }
 - (void)toggle { if(self.expanded)[self collapse];else [self expand]; }
 - (void)setShortcutHeld:(BOOL)held {
     _shortcutHeld=held;
     if(held){self.shortcutPeek=YES;[self expand];}
-    else if(!NSPointInRect(NSEvent.mouseLocation,self.window.frame))[self collapse];
+    else if(![self pointerInDockOrPrompt])[self collapse];
 }
 - (void)expand {
     if(self.expanded || (!self.visible && !self.shortcutPeek) || !self.tasks.count)return;
@@ -470,12 +561,14 @@ static NSPanel *taskPanel(NSString *title) {
     __weak BotTaskDock *weak=self;
     self.outsideMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown handler:^(NSEvent *event){[weak collapse];}];
     self.localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event){
-        if((event.type==NSEventTypeKeyDown && event.keyCode==53) || (event.type!=NSEventTypeKeyDown && event.window!=weak.window)) [weak collapse];
+        if((event.type==NSEventTypeKeyDown && event.keyCode==53) ||
+           (event.type!=NSEventTypeKeyDown && event.window!=weak.window && event.window!=weak.promptWindow)) [weak collapse];
         return event;
     }];
     if(self.gesture)self.gesture(@"attention");
 }
 - (void)collapse {
+    [self hidePrompt];
     [self.openTimer invalidate]; self.openTimer=nil; [self.closeTimer invalidate]; self.closeTimer=nil;
     ++self.hoverGeneration;
     self.expanded=NO; self.shortcutPeek=NO;
@@ -501,6 +594,8 @@ static NSPanel *taskPanel(NSString *title) {
     if(self.stackUp!=placement.growsUp || !NSEqualSizes(self.window.frame.size,placement.frame.size))[self render];
     [self.window setFrame:placement.frame display:YES];
     if(!self.window.visible)[self.window orderFrontRegardless];
+    BotTaskButton *previewed=[self buttonFor:self.promptID];
+    if(previewed)[self showPrompt:previewed];
     [self updateHitAt:NSEvent.mouseLocation];
 }
 - (void)showFailure:(NSString *)message {
@@ -529,6 +624,7 @@ static NSPanel *taskPanel(NSString *title) {
     self.stopped=YES;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
     self.visible=NO; [self collapse]; [self.window close];
+    [self.promptWindow close];self.promptWindow=nil;
     self.openTask=nil;self.gesture=nil;self.notice=nil;
 }
 @end

@@ -1,31 +1,30 @@
 .desktop-chat {
+  --chat-toolbar-edge: 14px;
+  --chat-toolbar-width: 64px;
+  --chat-toolbar-height: 38px;
+  position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   background: var(--caelis-chat);
 }
 
 .desktop-chat-toolbar {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: var(--chat-toolbar-edge);
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 4px 14px;
-  background: var(--caelis-chat);
-}
-
-.desktop-chat-toolbar .chat-settings-entry {
-  position: static;
-  display: flex;
   gap: 4px;
-  margin-inline-start: auto;
+  pointer-events: none;
 }
 
-.desktop-chat-recipient {
-  padding-inline-start: 4px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
+.desktop-chat-toolbar > button {
+  pointer-events: auto;
+}
+
+/* Give the first message room near the buttons, while the whole viewport scrolls. */
+.desktop-chat-panels:not([data-split]) .chat-scroll {
+  padding-block-start: var(--chat-toolbar-height);
 }
 
 .desktop-split-toggle[aria-expanded="true"] {
@@ -66,6 +65,7 @@
 
 .desktop-chat-divider {
   position: relative;
+  background: transparent;
   cursor: col-resize;
   touch-action: none;
   z-index: 1;
@@ -77,18 +77,18 @@
 
 .desktop-chat-divider::after {
   position: absolute;
-  top: calc(50% - 13px);
-  inset-inline-start: 2px;
-  width: 3px;
+  inset-block-start: calc(50% - 13px);
+  inset-inline: 2px;
   height: 26px;
   border-radius: 3px;
-  background: var(--scrollbar-thumb);
+  background: var(--accent);
   content: "";
+  opacity: 0;
   pointer-events: none;
 }
 
-.desktop-chat-divider:hover::after {
-  background: var(--accent);
+.desktop-chat-divider:is(:hover, :focus-visible, [data-dragging])::after {
+  opacity: 1;
 }
 
 .desktop-chat-divider:focus-visible::after {
@@ -132,6 +132,7 @@
   min-height: 56px;
   margin: 0;
   padding-inline: var(--worker-split-gutter);
+  padding-inline-end: calc(var(--chat-toolbar-edge) + var(--chat-toolbar-width));
   font-size: 14px;
 }
 
@@ -206,6 +207,7 @@
   gap: 8px;
   min-height: 56px;
   padding: 7px 12px;
+  padding-inline-end: calc(var(--chat-toolbar-edge) + var(--chat-toolbar-width));
   border-bottom: 0;
 }
 
