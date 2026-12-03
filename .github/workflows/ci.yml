@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      kind: ${{ steps.scope.outputs.kind }}
+      checks: ${{ steps.scope.outputs.checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,25 +22,29 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Validate every workflow independently of platform routing
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-      - name: Validate CI routing and release metadata rules
-        run: |
-          node --test script/ci-scope.test.mjs script/release-version.test.mjs script/caelis-runtime-pin.test.mjs
-          node script/check-public-tree.mjs
       - name: Select checks from changed content
         id: scope
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node script/ci-scope.mjs
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: contains(fromJSON(steps.scope.outputs.checks), 'workflow') || contains(fromJSON(steps.scope.outputs.checks), 'release-fixtures')
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Validate workflows and reusable calls
+        if: contains(fromJSON(steps.scope.outputs.checks), 'workflow')
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Validate routing, version metadata and public tree
         run: |
-          node script/ci-scope.mjs
-          git diff --check
+          node --test script/ci-scope.test.mjs script/release-version.test.mjs script/caelis-runtime-pin.test.mjs
+          node script/check-public-tree.mjs
+      - name: Exercise release and recovery contracts without publishing
+        if: contains(fromJSON(steps.scope.outputs.checks), 'release-fixtures')
+        run: bash script/check-release-fixtures.sh
   macos-product:
     needs: scope
-    if: contains(fromJSON('["full","shared","macos"]'), needs.scope.outputs.kind)
+    if: contains(fromJSON(needs.scope.outputs.checks), 'macos')
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -54,7 +58,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
+          cache: ${{ contains(fromJSON(needs.scope.outputs.checks), 'worker') && 'npm' || '' }}
           cache-dependency-path: package-lock.json
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -63,12 +67,19 @@ jobs:
           cache-dependency-path: |
             go.sum
             script/env.sh
-      - run: npm ci
-      - run: make check
-      - run: npm run smoke:assets
+      - name: Check AppKit, native lifecycle, keychain and update boundaries
+        run: |
+          source script/env.sh
+          node script/check-native-go.mjs
+          node --test script/telegram-keychain.test.mjs script/signing.test.mjs
+          bash script/hotkey-native-test.sh
+          bash script/capture-native-test.sh
       - name: Verify Worker reports in an isolated native Codex resident
+        if: contains(fromJSON(needs.scope.outputs.checks), 'worker')
         timeout-minutes: 5
         run: |
+          npm ci
+          npm run build
           npm install --prefix "$RUNNER_TEMP/worker-report-codex" --no-audit --no-fund --ignore-scripts --no-package-lock --no-save @openai/codex@0.173.0
           source script/env.sh
           go build -tags production -o .cache/worker-report-bot .
@@ -76,7 +87,7 @@ jobs:
             CAELIS_BOT_TEST_CODEX="$RUNNER_TEMP/worker-report-codex/node_modules/.bin/codex" \
             node script/worker-report-resident.mjs
       - name: Preserve synthetic Worker delivery evidence
-        if: always()
+        if: always() && contains(fromJSON(needs.scope.outputs.checks), 'worker')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: worker-report-resident-${{ github.sha }}
@@ -84,12 +95,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Exercise isolated native SSH recovery and ownership
+        if: contains(fromJSON(needs.scope.outputs.checks), 'ssh')
         run: |
           make test-ssh-auth
           CAELIS_BOT_TEST_SSHD=1 go test -race -count=1 ./internal/machines -run 'TestNativeSSHReconnect|TestNativeDeletedSSHCapacity'
-  linux-headless:
+  shared-product:
     needs: scope
-    if: contains(fromJSON('["full","shared"]'), needs.scope.outputs.kind)
+    if: contains(fromJSON(needs.scope.outputs.checks), 'shared')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -105,23 +117,29 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: contains(fromJSON(needs.scope.outputs.checks), 'go')
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: |
             go.sum
             script/env.sh
-      - name: Check native remote ownership and recovery races
-        # These packages exercise fsync and process-exit deadlines on the same
-        # runner. Serialize packages while preserving concurrency inside each test.
-        run: go test -p 1 -race ./internal/backend/codex ./internal/backend/caelis ./internal/machines ./internal/sshtransport ./internal/tasks ./internal/taskterminal ./internal/weixin ./internal/secretstore
-      - name: Check headless chat persistence and plugin lifecycle
-        run: go test -p 1 -race -count=1 ./internal/app ./internal/chatlog ./internal/plugins
+      - name: Run portable contracts once on Linux
+        env:
+          CI_CHECK_ART: ${{ contains(fromJSON(needs.scope.outputs.checks), 'art') }}
+          CI_CHECK_GO: ${{ contains(fromJSON(needs.scope.outputs.checks), 'go') }}
+        run: |
+          if [[ "$CI_CHECK_GO" == true ]]; then
+            bash script/check.sh portable
+          else
+            bash script/check.sh frontend
+          fi
       - name: Build both managed architectures and run native Linux upgrade recovery at umask 077
+        if: contains(fromJSON(needs.scope.outputs.checks), 'linux-upgrade')
         run: bash script/ci-linux-headless.sh
   windows-product:
     needs: scope
-    if: contains(fromJSON('["full","shared","windows"]'), needs.scope.outputs.kind)
+    if: contains(fromJSON(needs.scope.outputs.checks), 'windows')
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -139,14 +157,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run native Windows shared and platform contracts
+      - name: Run native Windows adapters and state recovery contracts
         shell: pwsh
-        run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./script/check-windows.ps1
+        run: ./script/check-windows.ps1 -NativeOnly
       - name: Preserve Windows state I/O diagnostic evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-state-io-${{ github.sha }}
@@ -154,9 +169,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   # Keep the existing required check name. Failed/cancelled/missing jobs must
-  # fail this gate; only content-validated docs/version changes may skip builds.
+  # fail this gate. The selection defines which jobs may be skipped.
   product:
-    needs: [scope, macos-product, windows-product, linux-headless]
+    needs: [scope, shared-product, macos-product, windows-product]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -174,9 +189,9 @@ jobs:
           node-version-file: .node-version
       - name: Require every selected check to pass
         env:
-          CI_KIND: ${{ needs.scope.outputs.kind }}
+          CI_CHECKS: ${{ needs.scope.outputs.checks }}
           CI_SCOPE_RESULT: ${{ needs.scope.result }}
           CI_MACOS_RESULT: ${{ needs.macos-product.result }}
           CI_WINDOWS_RESULT: ${{ needs.windows-product.result }}
-          CI_LINUX_RESULT: ${{ needs.linux-headless.result }}
+          CI_SHARED_RESULT: ${{ needs.shared-product.result }}
         run: node script/ci-scope.mjs --gate

@@ -20,11 +20,13 @@ function scope(paths, modify = () => {}) {
 }
 const files = ['package.json', 'package-lock.json', '.release-please-manifest.json', 'CHANGELOG.md'];
 
-test('stable version and changelog updates use the fast path, independent of author or branch', () => {
-  assert.equal(scope(files).kind, 'release');
+test('stable version and changelog updates need only the scope and gate', () => {
+  assert.deepEqual(scope(files), {kind: 'release', checks: []});
+  assert.deepEqual(scope(['README.md', 'docs/evidence/image.png']), {kind: 'docs', checks: []});
+  assert.equal(scope([]).kind, 'full');
 });
 
-test('dependencies, lock contents, commands and extra manifest entries require both desktop platforms', () => {
+test('the version fast path compares real dependency and manifest content', () => {
   for (const modify of [
     data => {data['package.json'].dependencies.react = '20.0.0';},
     data => {data['package.json'].scripts.build = 'different command';},
@@ -34,62 +36,57 @@ test('dependencies, lock contents, commands and extra manifest entries require b
     data => {data['package-lock.json'].packages[''].version = '0.8.0';},
     data => {delete data['package-lock.json'].packages;},
     data => {data['package.json'].version = 'not-semver';},
-  ]) assert.equal(scope(files, modify).kind, 'shared');
-  assert.equal(scope([...files, 'internal/bot/bot.go']).kind, 'shared');
-  assert.equal(scope(['release-please-config.json']).kind, 'shared');
-});
-
-test('unreadable or newly added version metadata cannot take the fast path', () => {
-  assert.equal(classifyChanges(files, () => {throw new Error('missing');}, () => '{}').kind, 'shared');
-  assert.equal(classifyChanges(files, () => '{broken', () => '{broken').kind, 'shared');
-});
-
-test('Markdown anywhere and product documentation skip builds; executable resources still build', () => {
-  assert.equal(scope(['README.md', 'docs/architecture.md', 'docs/evidence/image.png']).kind, 'docs');
-  assert.equal(scope([]).kind, 'full');
-  const markdown = ['AGENTS.md', 'internal/botskills/skills/bot-core/SKILL.md',
-    'internal/botskills/skills/bot-core/references/follow-ups.md', 'frontend/NOTES.MD', 'notes/设计.md'];
-  for (const path of markdown) assert.equal(scope([path]).kind, 'docs');
-  assert.equal(scope(markdown).kind, 'docs');
-  for (const path of ['resources/character-pack.json', '.github/workflows/ci.yml',
-    'internal/botskills/skills.go', 'internal/botskills/skills/bot-core/scripts/check.py',
-    'script/ci-scope.mjs', 'frontend/example.md.ts']) {
-    assert.equal(scope([...markdown, path]).kind, 'shared');
+  ]) {
+    const {checks} = scope(files, modify);
+    for (const job of ['shared', 'macos', 'windows', 'linux-upgrade']) assert.ok(checks.includes(job));
   }
-  assert.equal(scope([...markdown, 'unknown-path']).kind, 'full');
-  assert.equal(scope([...markdown, 'internal/desktop/native_darwin.go']).kind, 'macos');
-  assert.equal(scope([...markdown, 'internal/desktop/native_windows.go']).kind, 'windows');
-});
-
-test('platform-only changes and accompanying docs select only their product checks', () => {
-  assert.deepEqual(scope(['internal/telegram/proxy_darwin.go', 'docs/development.md']), {kind:'macos'});
-  assert.deepEqual(scope(['internal/desktop/runtime_windows.go', 'README.zh-CN.md']), {kind:'windows'});
-  for (const path of ['script/build-windows.ps1','script/package-nsis-windows.ps1','.github/workflows/windows-preview.yml']) assert.deepEqual(scope([path]), {kind:'windows'});
-  assert.deepEqual(scope(['script/package.sh']), {kind:'macos'});
-  assert.deepEqual(scope(['resources/desktop-world/release.json']), {kind:'shared'});
-  assert.deepEqual(scope(['frontend/src/Panel.tsx']), {kind:'shared'});
-  assert.deepEqual(scope(['unknown-path']), {kind:'full'});
-  assert.deepEqual(scope(['README.md', 'README.zh-CN.md', 'docs/product.md']), {kind:'docs'});
-});
-
-test('required product gate rejects failed, cancelled, missing or unexpectedly skipped jobs', () => {
-  const all={macos:'success',windows:'success',linux:'success'};
-  requireResults('full', 'success', all);
-  requireResults('shared', 'success', all);
-  requireResults('macos', 'success', {...all,windows:'skipped',linux:'skipped'});
-  requireResults('windows', 'success', {...all,macos:'skipped',linux:'skipped'});
-  for (const kind of ['docs', 'release']) requireResults(kind, 'success', Object.fromEntries(Object.keys(all).map(k=>[k,'skipped'])));
-  for (const kind of ['full', 'docs', 'release', '', 'unknown']) {
-    for (const status of ['failure', 'cancelled', '', 'skipped']) {
-      assert.throws(() => requireResults(kind, status, all));
-    }
+  assert.ok(scope([...files, 'internal/bot/bot.go']).checks.includes('go'));
+  for (const read of [() => {throw new Error('missing');}, () => '{broken']) {
+    assert.ok(classifyChanges(files, read, read).checks.includes('shared'));
   }
+});
+
+test('scope selects affected platforms and fixtures and combines mixed changes', () => {
+  const mixedCapture = ['frontend/src/WindowsCapture.tsx', 'internal/desktop/capture.go',
+    'internal/desktop/capture_darwin.m', 'internal/desktop/capture_windows_test.go',
+    'script/capture-editor.test.mjs', 'script/capture-native-test.m', 'internal/i18n/locales/en/settings.json'];
+  for (const [paths, expected] of [
+    [['frontend/src/Panel.tsx', 'script/chat-presentation.test.mjs'], ['shared']],
+    [['frontend/public/models/example.glb'], ['art', 'shared']],
+    [['internal/telegram/proxy_darwin.go'], ['macos']],
+    [['internal/desktop/runtime_windows.go'], ['windows']],
+    [['script/package-nsis-windows.ps1'], ['release-fixtures', 'windows']],
+    [['script/package.sh'], ['macos', 'release-fixtures']],
+    [['internal/backend/codex/owned_tools_linux_test.go'], ['go', 'linux-upgrade', 'shared']],
+    [['internal/managedupdate/manager.go'], ['go', 'linux-upgrade', 'shared']],
+    [['.github/workflows/windows-preview.yml'], ['release-fixtures', 'workflow']],
+    [['release-please-config.json'], ['release-fixtures']],
+    [['internal/botskills/skills/bot-core/SKILL.md'], ['go', 'macos', 'shared', 'windows', 'worker']],
+    [['internal/backend/codex/transport.go'], ['go', 'macos', 'shared', 'ssh', 'windows', 'worker']],
+    [mixedCapture, ['go', 'macos', 'release-fixtures', 'shared', 'windows']],
+  ]) {
+    assert.deepEqual(scope([...paths, 'docs/release.md']).checks, expected, paths.join(', '));
+  }
+  assert.equal(scope(['some new path']).kind, 'full');
+  assert.equal(scope(['.github/workflows/ci.yml']).kind, 'full');
+});
+
+test('the required gate rejects failed, missing, cancelled and unexpectedly skipped jobs', () => {
+  const jobs = ['macos', 'windows', 'shared'];
+  const all = {macos:'success', windows:'success', shared:'success'};
+  requireResults(jobs, 'success', all);
+  requireResults(['macos'], 'success', {...all, windows:'skipped', shared:'skipped'});
+  requireResults([], 'success', Object.fromEntries(jobs.map(job => [job, 'skipped'])));
   for (const status of ['failure', 'cancelled', '', 'skipped']) {
-    for (const job of ['macos', 'windows', 'linux']) assert.throws(() => requireResults('full', 'success', {...all,[job]:status}));
+    assert.throws(() => requireResults(jobs, status, all));
+    for (const job of jobs) assert.throws(() => requireResults(jobs, 'success', {...all, [job]: status}));
   }
-  assert.throws(() => requireResults('full', 'success', {macos:'success',windows:'success'}));
-  assert.throws(() => requireResults('full', 'success', {...all,preview:'success'}));
-  assert.throws(() => requireResults('release', 'success', all));
+  assert.throws(() => requireResults(jobs, 'success', {macos:'success', windows:'success'}));
+  assert.throws(() => requireResults(jobs, 'success', {...all, preview:'success'}));
+  assert.throws(() => requireResults([], 'success', all));
+  for (const bad of [null, ['unknown'], ['shared', 'shared']]) {
+    assert.throws(() => requireResults(bad, 'success', all));
+  }
 });
 
 test('CLI classifies the real git diff and writes bounded step outputs', () => {
@@ -103,12 +100,12 @@ test('CLI classifies the real git diff and writes bounded step outputs', () => {
     git(['add', '.']); git(['commit', '-qm', 'version']);
     const output = join(directory, 'output');
     execFileSync(process.execPath, [resolve('script/ci-scope.mjs')], {cwd: directory, env: {...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: output}});
-    assert.equal(readFileSync(output, 'utf8'), 'kind=release\n');
+    assert.equal(readFileSync(output, 'utf8'), 'kind=release\nchecks=[]\n');
     writeFileSync(join(directory, 'runtime 变更.js'), 'changed');
     git(['add', 'runtime 变更.js']); git(['commit', '-qm', 'runtime']);
     writeFileSync(output, '');
     execFileSync(process.execPath, [resolve('script/ci-scope.mjs')], {cwd: directory, env: {...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: output}});
-    assert.equal(readFileSync(output, 'utf8'), 'kind=full\n');
+    assert.match(readFileSync(output, 'utf8'), /^kind=full\nchecks=\[.+\]\n$/);
   } finally {rmSync(directory, {recursive: true, force: true});}
 });
 
@@ -143,7 +140,7 @@ test('CLI fetches an older event base missing from a shallow PR checkout', () =>
     assert.throws(() => execFileSync('git', ['cat-file', '-e', `${base}^{commit}`], {cwd: checkout, stdio: 'ignore'}));
     const output = join(directory, 'output');
     execFileSync(process.execPath, [resolve('script/ci-scope.mjs')], {cwd: checkout, env: {...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: output}});
-    assert.equal(readFileSync(output, 'utf8'), 'kind=full\n');
+    assert.match(readFileSync(output, 'utf8'), /^kind=full\nchecks=\[.+\]\n$/);
     execFileSync('git', ['cat-file', '-e', `${base}^{commit}`], {cwd: checkout});
   } finally {rmSync(directory, {recursive: true, force: true});}
 });
@@ -152,10 +149,15 @@ test('PR workflow has only scoped product jobs; publishing owns package creation
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   assert.doesNotMatch(workflow, /^  (?:macos|windows)-preview:/m);
   assert.doesNotMatch(workflow, /inputs\.preview|windowsPreview|CI_PREVIEW/);
-  assert.match(workflow, /needs: \[scope, macos-product, windows-product, linux-headless\]/);
+  assert.match(workflow, /needs: \[scope, shared-product, macos-product, windows-product\][\s\S]*?if: always\(\)/);
+  for (const [job, check] of [['shared-product', 'shared'], ['macos-product', 'macos'], ['windows-product', 'windows']]) {
+    assert.ok(workflow.includes(`  ${job}:\n    needs: scope\n    if: contains(fromJSON(needs.scope.outputs.checks), '${check}')`));
+  }
   const release = readFileSync('.github/workflows/windows-preview.yml', 'utf8');
+  assert.match(release, /workflow_call:/);
   assert.match(release, /workflow_dispatch:/);
   assert.doesNotMatch(release, /^  pull_request:/m);
+  assert.doesNotMatch(release, /check-windows\.ps1/);
   assert.match(release, /package-nsis-windows/);
   assert.match(release, /package-zip-windows/);
 });
