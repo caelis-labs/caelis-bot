@@ -96,16 +96,37 @@ func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, val
 	return api.Receipt{ID: requestID, Outcome: outcome, Message: feedback}
 }
 
-// HandleDesktopQuestion requires the generation carried by the clicked card.
-// A recycled short number alone can never authorize an older desktop button.
+// HandleDesktopQuestion requires both the question binding and the answer
+// scope carried by the clicked card. Older requests can read their receipts,
+// but cannot use a pending checkpoint as permission to dispatch after reopen.
 func (s *Store) HandleDesktopQuestion(ctx context.Context, requestID, shortID, binding, value string, snapshot api.Snapshot) string {
 	if binding == "" {
 		return "这条问题卡片已失效，请使用最新卡片。"
 	}
-	if err := s.RecordOrigin(requestID, Origin{Channel: "desktop", Conversation: "local"}); err != nil {
+	origin := Origin{Channel: "desktop", Conversation: "local"}
+	scope, nonce, scoped := strings.Cut(requestID, ".")
+	if !scoped || scope != s.answerScope || nonce == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		key := origin.Channel + "\x00" + origin.Conversation + "\x00" + requestID
+		if reply, ok := s.state.Replies[key]; ok {
+			return reply
+		}
+		q := s.state.AsyncQuestions[shortID]
+		if q.Fingerprint == binding && q.ReplyID == requestID {
+			switch q.State {
+			case "dispatching", "unknown":
+				return answerUnconfirmed
+			case "answered":
+				return "回答已提交，不会重复发送。"
+			}
+		}
+		return answerScopeExpired
+	}
+	if err := s.RecordOrigin(requestID, origin); err != nil {
 		return answerNotSubmitted
 	}
-	return s.Handle(ctx, Inbound{Channel: "desktop", Conversation: "local", ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
+	return s.Handle(ctx, Inbound{Channel: origin.Channel, Conversation: origin.Conversation, ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
 }
 
 func (s *Store) AsyncButtonItemIDs() []string {
@@ -278,7 +299,7 @@ func (s *Store) asyncCard(item api.Item, owner, workID string) (api.Item, error)
 			item.Text = s.asyncCardTextLocked(item.ID, previousActive)
 			item.QuestionCards = nil
 			for _, q := range s.asyncButtonQuestionsLocked(item.ID, previousActive) {
-				item.QuestionCards = append(item.QuestionCards, questionCard(q))
+				item.QuestionCards = append(item.QuestionCards, s.questionCard(q))
 			}
 			s.mu.Unlock()
 			item.AsyncCallID, item.AsyncQuestions = "", nil
@@ -383,7 +404,7 @@ func (s *Store) asyncCard(item api.Item, owner, workID string) (api.Item, error)
 	item.QuestionCards = nil
 	for _, entry := range entries {
 		q := entry.Question
-		item.QuestionCards = append(item.QuestionCards, questionCard(AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Fingerprint: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented}))
+		item.QuestionCards = append(item.QuestionCards, s.questionCard(AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Fingerprint: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented}))
 	}
 	s.mu.Unlock()
 	item.AsyncCallID, item.AsyncQuestions = "", nil
@@ -679,7 +700,7 @@ func (s *Store) asyncUpdateLocked(q asyncQuestion) api.Item {
 			question.Title, question.Options, question.TaskTitle = q.Title, q.Options, q.TaskTitle
 		}
 		if q.WorkID == "" || question.Presented {
-			updated.QuestionCards = append(updated.QuestionCards, questionCard(question))
+			updated.QuestionCards = append(updated.QuestionCards, s.questionCard(question))
 		}
 	}
 	return updated

@@ -165,6 +165,7 @@ type QuestionPresentation struct {
 }
 
 type QuestionCard struct {
+	AnswerScope     string   `json:"answerScope,omitempty"` // instance prefix for a new card answer request ID
 	RejectedReplyID string   `json:"rejectedReplyId,omitempty"`
 	Context         string   `json:"context,omitempty"`
 	TaskTitle       string   `json:"taskTitle,omitempty"`

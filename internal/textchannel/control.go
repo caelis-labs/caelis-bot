@@ -4,6 +4,7 @@ package textchannel
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -87,6 +88,7 @@ type Store struct {
 	revision               uint64
 	mu                     sync.Mutex
 	path                   string
+	answerScope            string // changes on ledger reopen, independent of question bindings
 	write                  func(string, any) error
 	writeAdmission         func(string, any) error
 	pendingAnswerAdmission *pendingAnswerAdmission
@@ -116,6 +118,7 @@ func Open(root string, decide func(context.Context, api.Decision) error) (*Store
 func openWithWriters(root string, decide func(context.Context, api.Decision) error, write, writeAdmission func(string, any) error) (*Store, error) {
 	s := &Store{
 		path:           filepath.Join(root, "text-channel-control.json"),
+		answerScope:    rand.Text(),
 		write:          write,
 		writeAdmission: writeAdmission,
 		decide:         decide,

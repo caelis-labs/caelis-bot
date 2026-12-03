@@ -11,6 +11,7 @@ import (
 const (
 	answerNotSubmitted = "本地记录不可用，回答未提交；请重试。"
 	answerUnconfirmed  = "回答投递结果待核对，不会自动重发。"
+	answerScopeExpired = "这次提交的卡片已失效，请刷新后重新作答。"
 )
 
 // A claim write can outlive its caller. Keep its completion attached to the

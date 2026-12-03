@@ -44,7 +44,7 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 				}
 				binding := card.QuestionCards[0].Binding
 				origin := Origin{Channel: "desktop", Conversation: "local"}
-				const original = "original-input"
+				original := s.answerScope + ".original-input"
 				if err := s.RecordOrigin(original, origin); err != nil {
 					t.Fatal(err)
 				}
@@ -193,7 +193,7 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 				var retries sync.WaitGroup
 				for _, id := range []string{"retry", "retry", "competitor"} {
 					retries.Go(func() {
-						reopened.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", api.Snapshot{})
+						reopened.HandleDesktopQuestion(t.Context(), reopened.answerScope+"."+id, "Q1", binding, "2", api.Snapshot{})
 					})
 				}
 				retries.Wait()
@@ -201,7 +201,7 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					if len(calls) != 0 {
 						t.Fatal("an uncertain original reached Runtime again")
 					}
-				} else if len(calls) != 1 || !slices.Contains([]string{"retry", "competitor"}, <-calls) {
+				} else if len(calls) != 1 || !slices.Contains([]string{reopened.answerScope + ".retry", reopened.answerScope + ".competitor"}, <-calls) {
 					t.Fatal("exactly one fresh retry should reach Runtime")
 				}
 				reopened, err = Open(root, nil)
@@ -209,7 +209,7 @@ func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
 					t.Fatal(err)
 				}
 				reopened.SetAsyncWorkAnswerer(answer)
-				reopened.HandleDesktopQuestion(t.Context(), "after-second-reopen", "Q1", binding, "2", api.Snapshot{})
+				reopened.HandleDesktopQuestion(t.Context(), reopened.answerScope+".after-second-reopen", "Q1", binding, "2", api.Snapshot{})
 				if len(calls) != 0 {
 					t.Fatal("an already fenced answer reached Runtime after another reopen")
 				}
@@ -231,8 +231,8 @@ func TestUnconfirmedAnswerClaimReplacementRetainsOriginalFence(t *testing.T) {
 	}
 	binding := card.QuestionCards[0].Binding
 	origin := Origin{Channel: "desktop", Conversation: "local"}
-	const original = "original-input"
-	const competing = "competing-input"
+	original := s.answerScope + ".original-input"
+	competing := s.answerScope + ".competing-input"
 	for _, id := range []string{original, competing} {
 		if err := s.RecordOrigin(id, origin); err != nil {
 			t.Fatal(err)
@@ -271,7 +271,7 @@ func TestUnconfirmedAnswerClaimReplacementRetainsOriginalFence(t *testing.T) {
 		t.Fatal("reopen lost the original uncertainty", q.State, q.ReplyID)
 	}
 	s.SetAsyncWorkAnswerer(answer)
-	for _, id := range []string{original, competing} {
+	for _, id := range []string{original, s.answerScope + ".competing-input"} {
 		if feedback := s.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", snapshot); !strings.Contains(feedback, "待核对") {
 			t.Fatal("unconfirmed replacement lost its fence", feedback)
 		}
@@ -323,10 +323,10 @@ func TestAnswerSaveFailureRetainsOriginalReceiptAcrossRestart(t *testing.T) {
 					return answer(in)
 				})
 				snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-				_ = s.HandleDesktopQuestion(t.Context(), "original-input", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
+				_ = s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-input", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
 				original := s.state.AsyncQuestions["Q1"]
 				failure := localstate.DescribeFailure(s.lastSaveError)
-				if calls != 1 || original.State != "unknown" || original.ReplyID != "original-input" || original.CallID != item.AsyncCallID || s.lastSaveError == nil {
+				if calls != 1 || original.State != "unknown" || original.ReplyID != s.answerScope+".original-input" || original.CallID != item.AsyncCallID || s.lastSaveError == nil {
 					t.Fatalf("lost uncertain original: calls=%d state=%s save=%+v", calls, original.State, failure)
 				}
 				if worker && original.OperationID == "" {
@@ -348,7 +348,7 @@ func TestAnswerSaveFailureRetainsOriginalReceiptAcrossRestart(t *testing.T) {
 					t.Fatal("replayed Worker answer")
 					return api.Receipt{}, nil
 				})
-				_ = s.HandleDesktopQuestion(t.Context(), "competing-input", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
+				_ = s.HandleDesktopQuestion(t.Context(), s.answerScope+".competing-input", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
 				if worker {
 					err = s.SettleAsyncOperation("work", "unrelated-operation", outcome)
 				} else {
