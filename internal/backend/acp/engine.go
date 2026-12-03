@@ -35,6 +35,7 @@ type operation struct {
 }
 
 type savedSession struct {
+	LastActivityAt                          int64 `json:",omitempty"`
 	Version                                 int
 	RenewedBy                               string
 	Renewals                                map[string]renewal
@@ -56,11 +57,12 @@ type savedSession struct {
 type session struct {
 	path string
 	savedSession
-	connection *connection
-	active     *turn
-	lastUsed   time.Time
-	lost       bool
-	approvals  map[string]*interaction
+	connection      *connection
+	active          *turn
+	lastUsed        time.Time
+	lost            bool
+	approvals       map[string]*interaction
+	approvalHistory []api.Approval
 }
 
 type turn struct {
@@ -182,6 +184,11 @@ func readSession(path string) (*session, error) {
 	}
 	if json.Unmarshal(data, &s.savedSession) != nil || s.Version != 1 || s.Operations == nil || (s.Session != "" && !filepath.IsAbs(s.Workspace)) {
 		return nil, errors.New("invalid saved ACP session binding")
+	}
+	if s.Task.ID != "" && s.LastActivityAt == 0 {
+		for _, item := range s.Items {
+			s.LastActivityAt = max(s.LastActivityAt, item.SeenAt/1000)
+		}
 	}
 	if s.Phase == "working" || (s.Phase == "unknown" && !s.IdleConfirmed) {
 		s.Phase = "unknown"

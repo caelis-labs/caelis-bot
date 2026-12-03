@@ -54,7 +54,7 @@ async page=>{
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'message identity was replaced');
  // Switching to retained history and back restores this task's reading intent
  // and displays its cached prefix directly, rather than replaying its history.
- await back.click();await select('历史记录 17');
+ await back.click();await pane.getByRole('button',{name:'查看全部历史',exact:true}).click();await select('历史记录 17');
  await pane.locator('[data-worker-message="past-reply"]').waitFor();
  await back.click();await select(task.title);await body.waitFor();
  check(Math.abs(await scroll.evaluate(n=>n.scrollTop)-before)<=1,'switching tasks lost the original reading position');

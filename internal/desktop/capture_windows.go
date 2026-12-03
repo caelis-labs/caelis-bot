@@ -68,6 +68,7 @@ type windowsCapture struct {
 	drafts      map[string]*windowsCaptureDraft
 	imageState  string
 	enabled     bool
+	includeBot  bool
 	acquisition *windowsCaptureAcquisition
 	editorID    string
 	pinsHidden  bool
@@ -88,6 +89,16 @@ func (d *windowsDriver) captureEnabled(v bool) {
 	} else {
 		go d.capture.prewarm()
 	}
+}
+func (d *windowsDriver) captureIncludeBot(v bool) {
+	d.capture.mu.Lock()
+	d.capture.includeBot = v
+	d.capture.mu.Unlock()
+}
+func (c *windowsCapture) shouldHideBotWindows() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.includeBot
 }
 func (d *windowsDriver) copyCaptureImage(b []byte) bool {
 	dib, err := windowsClipboardDIB(b)
@@ -333,28 +344,32 @@ func (c *windowsCapture) command(kind int) {
 		draft.screenBounds = bounds
 		r := image.Rect(int(rect.Left), int(rect.Top), int(rect.Right), int(rect.Bottom)).Intersect(bounds)
 		draft.document.Window = screeninput.Rect{X: r.Min.X - bounds.Min.X, Y: r.Min.Y - bounds.Min.Y, Width: r.Dx(), Height: r.Dy()}
-		// Temporarily hide only our presentation windows, preserving their state.
+		// Temporarily hide Bot's presentation windows unless the user opted to include Bot in captures.
 		var shown []*application.WebviewWindow
-		application.InvokeSync(func() {
-			for _, w := range []*application.WebviewWindow{c.driver.pet, c.driver.bubbleWindow, c.driver.taskWindow} {
-				if w != nil && w.IsVisible() {
-					shown = append(shown, w)
-					w.Hide()
+		if c.shouldHideBotWindows() {
+			application.InvokeSync(func() {
+				for _, w := range []*application.WebviewWindow{c.driver.pet, c.driver.bubbleWindow, c.driver.taskWindow} {
+					if w != nil && w.IsVisible() {
+						shown = append(shown, w)
+						w.Hide()
+					}
 				}
-			}
-		})
-		c.timing("hide", started)
-		// Wait for this application's pending compositor updates, not a fixed
-		// delay on every capture. No continuous screen observation is involved.
-		flushWindowsCaptureFrame()
+			})
+			c.timing("hide", started)
+			// Wait for this application's pending compositor updates, not a fixed
+			// delay on every capture. No continuous screen observation is involved.
+			flushWindowsCaptureFrame()
+		}
 		grabStart := time.Now()
 		im, e := windowsScreenPixels(bounds)
 		c.timing("grab", grabStart)
-		application.InvokeSync(func() {
-			for _, w := range shown {
-				showWindowsWindow(w)
-			}
-		})
+		if len(shown) > 0 {
+			application.InvokeSync(func() {
+				for _, w := range shown {
+					showWindowsWindow(w)
+				}
+			})
+		}
 		if e != nil {
 			c.driver.taskMessage(c.driver.service.text("native.capture.failed", nil))
 			return

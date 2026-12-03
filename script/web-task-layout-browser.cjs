@@ -7,10 +7,21 @@ async page=>{
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,r])=>[r.path,name.split('.').at(-1)]));
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
- const task={id:'task-report',title:'统一测试报告的时间格式',status:'completed',machine:'peer',machineName:'隔离远端',runtime:'caelis',execution:{model:'codex/gpt-6.2-sol'},modelProvider:'openai'};
+ const fixed=Date.parse('2026-11-30T12:00:00Z'),hour=60*60*1000;
+ const time=offset=>new Date(fixed+offset).toISOString();
+ await page.clock.setFixedTime(new Date(fixed));
+ const task={createdAt:time(-72*hour),lastActivityAt:time(-120000),id:'task-report',title:'统一测试报告的时间格式',status:'completed',machine:'peer',machineName:'隔离远端',runtime:'caelis',execution:{model:'codex/gpt-6.2-sol'},modelProvider:'openai'};
  const legacy={id:'task-legacy',title:'旧版任务记录',status:'completed'};
- const running={id:'task-running',title:'检查回归测试',status:'running'};
- const tasks=[task,running,legacy];
+ const running={id:'task-running',title:'检查回归测试',status:'running',createdAt:time(-80*hour)};
+ const approval={id:'approval',title:'核对访问权限',status:'awaiting_approval',createdAt:time(-60*hour)};
+ const input={id:'input',title:'确认报告口径',status:'completed',awaitingInput:true,createdAt:time(-70*hour)};
+ const failed={id:'failed',title:'生成草稿报告',status:'failed',lastActivityAt:time(-180000)};
+ const cancelled={id:'cancelled',title:'检查旧文档',status:'canceled',lastActivityAt:time(-240000)};
+ const boundary={id:'boundary',title:'核对 24 小时临界记录',status:'completed',lastActivityAt:time(-24*hour)};
+ const older={id:'older',title:'归档上周的测试',status:'completed',lastActivityAt:time(-24*hour-1)};
+ const resumed={id:'resumed',title:'续跑旧任务',status:'completed',createdAt:time(-50*hour)};
+ const tasks=[task,running,legacy,approval,input,failed,cancelled,boundary,older,resumed];
+ const activity=task=>Date.parse(task.lastActivityAt??task.createdAt??'')||0;
  const row=(id,kind,text,extra={})=>({id,historyId:id,kind,text,status:'completed',turnKey:'second-turn',...extra});
  const items=[
   row('earlier-user','user','先确认报告的时间格式。',{turnKey:'first-turn'}),
@@ -34,7 +45,7 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-workbench',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json(empty?[]:tasks);
+  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json(empty?[]:tasks.toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-observation')return json({
    task:selected===legacy?{...legacy,status:'failed'}:selected,
    items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
@@ -64,6 +75,37 @@ async page=>{
  });
  await mainBottom();
  await toggle.click();
+ const active=pane.getByRole('region',{name:'进行中',exact:true});
+ const recent=pane.getByRole('region',{name:'最近 24 小时结束',exact:true});
+ const rowNames=section=>section.locator('.desktop-worker-row strong').allTextContents();
+ const taskRow=entry=>pane.locator('.desktop-worker-row').filter({hasText:entry.title});
+ const history=pane.getByRole('button',{name:'查看全部历史',exact:true});
+ const backToRecent=pane.getByRole('button',{name:'返回近期任务',exact:true});
+ await taskRow(boundary).waitFor();
+ check(JSON.stringify(await rowNames(active))===JSON.stringify([approval.title,input.title,running.title]),'old active tasks did not stay in progress');
+ await active.getByText('等待审批',{exact:true}).waitFor();
+ await active.getByText('等待输入',{exact:true}).waitFor();
+ check(JSON.stringify(await rowNames(recent))===JSON.stringify([task.title,failed.title,cancelled.title,boundary.title]),'recent tasks are not ordered by real activity');
+ await taskRow(failed).getByText('失败',{exact:true}).waitFor();
+ await taskRow(cancelled).getByText('已中断',{exact:true}).waitFor();
+ check(await taskRow(older).count()===0&&await taskRow(legacy).count()===0,'older or undated history appeared in the default list');
+ await page.screenshot({path:out+'/task-list-recent-wide.png'});
+ await page.clock.setFixedTime(new Date(fixed+1));
+ await taskRow(boundary).waitFor({state:'detached'});
+ resumed.status='working';
+ resumed.lastActivityAt=time(1);
+ await active.locator('.desktop-worker-row').filter({hasText:resumed.title}).waitFor();
+ resumed.status='completed';
+ await recent.locator('.desktop-worker-row').filter({hasText:resumed.title}).waitFor();
+ check((await rowNames(recent))[0]===resumed.title,'completed continuation did not move to newest in recent tasks');
+ await history.press('Enter');
+ await pane.getByRole('heading',{name:'任务历史',exact:true}).waitFor();
+ check(await pane.locator('.desktop-worker-row').count()===tasks.length,'history omitted retained work');
+ check(await backToRecent.evaluate(button=>button===document.activeElement),'history switch lost keyboard focus');
+ await page.screenshot({path:out+'/task-list-all-history-wide.png'});
+ await backToRecent.click();
+ await active.waitFor();
+ check(await taskRow(older).count()===0,'return to recent kept an older task');
  const divider=page.getByRole('separator');
  await divider.press('ArrowLeft');
  await mainBottom();
@@ -123,12 +165,15 @@ async page=>{
  const back=pane.getByRole('button',{name:'返回任务列表'});
  await back.click();
  await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
+ await history.click();
  await pane.getByRole('button',{name:/旧版任务记录/}).click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
  await pane.locator('.worker-chat-status[data-state="failed"]').waitFor();
  await pane.locator('.worker-run-failed').waitFor();
  check(await pane.locator('.worker-chat-machine').count()===0,'legacy record invented model or machine');
  await back.click();
+ await pane.getByRole('heading',{name:'任务历史',exact:true}).waitFor();
+ await backToRecent.click();
  await pane.getByRole('button',{name:/统一测试报告/}).click();
  await composer.waitFor();
  check(await composer.inputValue()==='仅发送给报告任务的草稿','task switch lost draft');
@@ -148,6 +193,9 @@ async page=>{
  await page.waitForFunction(()=>document.querySelector('.worker-compose textarea')?.value==='');
  check(sends.length===1&&sends[0][0]===task.id&&sends[0][2]==='仅发送给报告任务的草稿','draft did not reach its original task once');
  await back.click();
+ await recent.waitFor();
+ check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow list overflows horizontally');
+ await page.screenshot({path:out+'/task-list-recent-narrow-dark.png'});
  await pane.getByRole('button',{name:/检查回归测试/}).click();
  await pane.locator('.worker-receipt-check').waitFor();
  check(await pane.locator('.worker-run-failed').count()===0,'pending receipt looked like a task failure');
@@ -158,5 +206,5 @@ async page=>{
  await pane.getByText('暂无后台任务',{exact:true}).waitFor();
  check(!errors.length,errors.join('\n'));
  return {mainChatSplitAndReturn:true,orderedGroups:2,expandedOutput:true,operationFailure:true,terminalFailure:true,pendingReceipt:true,
-  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,errors};
+  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,recentActivity:true,rollingBoundary:true,oldTaskResumed:true,allHistory:true,errors};
 }

@@ -126,7 +126,7 @@ func (s *Session) addPrompt(event Notification) {
 	}
 	id := opaque(s.instance, fmt.Sprint(s.epoch), fmt.Sprint(event.Sequence), string(event.RequestID))
 	p := &prompt{id: event.RequestID, sequence: event.Sequence, method: event.Method, thread: n.ThreadID, turn: n.TurnID, item: n.ItemID, choices: map[string]any{}}
-	p.view = api.Approval{NativeID: string(event.RequestID), ID: id, TurnKey: opaque(n.TurnID), Description: n.Reason, Status: "pending", Choices: []api.Choice{}, Questions: []api.Question{}}
+	p.view = api.Approval{NativeID: string(event.RequestID), ID: id, SeenAt: time.Now().UnixMicro(), TurnKey: opaque(n.TurnID), Description: n.Reason, Status: "pending", Choices: []api.Choice{}, Questions: []api.Question{}}
 	add := func(id, labelKey string, value any) {
 		p.view.Choices = append(p.view.Choices, api.Choice{ID: id, LabelKey: labelKey})
 		p.choices[id] = value

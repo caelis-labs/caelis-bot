@@ -57,3 +57,50 @@ func TestWorkerTaskCatalogProjectsCurrentEnvironmentWithoutRewritingLedger(t *te
 		t.Fatal("view changed ownership or rewrote ledger", got, original)
 	}
 }
+
+func TestWorkerTasksProjectsPendingInputWithoutRewritingTerminalState(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	tasks := []api.Task{
+		{ID: "yielded", Status: "completed"},
+		{ID: "done", Status: "completed"},
+		{ID: "failed", Status: "failed"},
+		{ID: "approval", Status: "awaiting_approval"},
+	}
+	s.ConfigureWorkerTaskView(workerViewFixture{tasks: tasks})
+	s.ConfigureWorkerQuestions(nil, func() map[string]bool {
+		return map[string]bool{"yielded": true, "failed": true}
+	})
+	got := s.WorkerTasks()
+	if !got[0].AwaitingInput || got[0].Status != "completed" || tasks[0].AwaitingInput {
+		t.Fatalf("unexpected pending task projection: %+v", got[0])
+	}
+	for i, want := range tasks[1:] {
+		if got[i+1] != want {
+			t.Fatalf("other task changed: got %+v, want %+v", got[i+1], want)
+		}
+	}
+}
+
+func TestWorkerContinuationUsesActiveLifecycleWhenHistoryIsUnknown(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	const worker = "original-worker"
+	observation := api.WorkObservation{
+		State:     api.WorkState{Activity: "idle", Task: api.Task{ID: worker, Status: "completed"}},
+		Owner:     api.WorkCapabilities{Observe: true},
+		Approvals: []api.Approval{{ID: "retired-acp-request", Status: "unknown", HistoryOnly: true}},
+	}
+	s.ConfigureWorkerQuestions(func(string) []api.QuestionCard {
+		return []api.QuestionCard{{ShortID: "Q1", Binding: "original-generation", State: "answered"}}
+	}, nil)
+	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
+	got, err := s.WorkerTaskObservation(t.Context(), worker)
+	if err != nil || !got.CanContinue || len(got.Approvals) != 1 || len(got.Questions) != 1 {
+		t.Fatalf("history incorrectly blocked continuation or was discarded: %+v (%v)", got, err)
+	}
+	observation.Approvals = append(observation.Approvals, api.Approval{ID: "current-request", Status: "pending"})
+	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
+	got, err = s.WorkerTaskObservation(t.Context(), worker)
+	if err != nil || got.CanContinue {
+		t.Fatalf("active approval did not block continuation: %+v (%v)", got, err)
+	}
+}

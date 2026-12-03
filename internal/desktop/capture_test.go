@@ -71,6 +71,7 @@ type captureFake struct {
 	availability string
 	commands     []int
 	enabled      bool
+	includeBot   bool
 	failKind     int
 }
 
@@ -84,6 +85,7 @@ func (d *captureFake) registerCaptureShortcut(v Shortcut, k int) error {
 }
 func (d *captureFake) captureCommand(k int)                   { d.commands = append(d.commands, k) }
 func (d *captureFake) captureEnabled(v bool)                  { d.enabled = v }
+func (d *captureFake) captureIncludeBot(v bool)               { d.includeBot = v }
 func (d *captureFake) captureAvailability(v any)              { d.availability = v.(map[string]string)["state"] }
 func (d *captureFake) captureReceipt(v any)                   { d.receipts = append(d.receipts, v.(map[string]string)) }
 func (d *captureFake) restoreCaptures(v []screeninput.Record) { d.restored = v }
@@ -254,8 +256,48 @@ func TestCaptureLegacyPreferenceRetainsEnablement(t *testing.T) {
 	if err := restored.configureCapture(s.capture.root); err != nil {
 		t.Fatal(err)
 	}
-	if !restored.CapturePreferences().Enabled {
+	if !restored.CapturePreferences().Enabled || restored.CapturePreferences().IncludeBot {
 		t.Fatal("legacy preference changed", restored.CapturePreferences())
+	}
+}
+func TestCaptureIncludeBotDefaultsPersistsAndRollsBack(t *testing.T) {
+	s, d, _ := captureFixture(t)
+	if s.CapturePreferences().IncludeBot || d.includeBot {
+		t.Fatal("new install should exclude Bot windows by default")
+	}
+	prefs, err := s.SetCaptureIncludeBot(true)
+	if err != nil || !prefs.IncludeBot || !d.includeBot {
+		t.Fatalf("SetCaptureIncludeBot(true) = (%+v, %v), driver=%v", prefs, err, d.includeBot)
+	}
+	// Toggling capture off and back on must preserve IncludeBot.
+	if _, err := s.SetCaptureEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if !s.CapturePreferences().IncludeBot {
+		t.Fatal("SetCaptureEnabled(false) cleared IncludeBot")
+	}
+	if _, err := s.SetCaptureEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	// Restart must reload persisted IncludeBot.
+	restarted := newService(&memoryStore{value: defaults()})
+	if err := restarted.configureCapture(s.capture.root); err != nil {
+		t.Fatal(err)
+	}
+	if !restarted.CapturePreferences().IncludeBot {
+		t.Fatal("restarted service lost IncludeBot preference")
+	}
+	// Failed persistence must roll back without notifying native driver.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.capture.preferenceFile = filepath.Join(blocker, "screen-input.json")
+	if _, err := s.SetCaptureIncludeBot(false); err == nil {
+		t.Fatal("expected durable save failure")
+	}
+	if !s.CapturePreferences().IncludeBot || !d.includeBot {
+		t.Fatal("failed save mutated IncludeBot state")
 	}
 }
 func TestCaptureUnknownNeverResendsAndReconcilesExactIdentity(t *testing.T) {

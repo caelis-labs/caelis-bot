@@ -336,6 +336,8 @@
   "extrasCaptureTitle": "Screen tools",
   "extrasCaptureToggle": "Screenshots and pins",
   "extrasCaptureDescription": "Capture your screen to ask a question, or pin images to your desktop. F1 capture · F3 pin",
+  "extrasCaptureIncludeBot": "Include Bot in screenshots",
+  "extrasCaptureIncludeBotDescription": "Keep the desktop pet, bubble, and task overlay visible in screenshots. Hidden by default.",
   "machines": "Remote machines",
   "workerSwitchNote": "Applies to new tasks.",
   "localWorkerModelNote": "Default model for new local tasks",

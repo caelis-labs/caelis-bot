@@ -107,3 +107,33 @@ func TestProjectionNeverDefersAuthorityOrFinalEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerActivityUsesCanonicalOccurrenceTime(t *testing.T) {
+	s := New(Options{Directory: filepath.Join(t.TempDir(), "private")})
+	sid := "worker"
+	v := &view{State: wire.SessionState{SessionId: sid}, Seen: map[string]bool{}, WorkerOutput: newWorkerTranscript(sid)}
+	at := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	scoped := inputScope{SessionID: sid}
+	progress := proseDelivery(1).Events[0]
+	progress.OccurredAt = &at
+	s.applyScheduledEnvelope(v, progress, scoped)
+	if v.LastActivityAt != 0 {
+		t.Fatal("transient stream advanced durable activity")
+	}
+	progress.EventId = pointer("canonical-progress")
+	progress.Delivery.Mode = wire.DeliveryModeCanonical
+	s.applyScheduledEnvelope(v, progress, scoped)
+	if v.LastActivityAt != at.UnixMilli() {
+		t.Fatal("canonical progress lost its original occurrence time")
+	}
+	ended := at.Add(time.Hour)
+	completion := wire.Envelope{
+		Kind: "caelis/lifecycle", TurnId: progress.TurnId, OccurredAt: &ended,
+		Lifecycle: &wire.LifecycleEvent{State: "failed"}, Delivery: progress.Delivery,
+	}
+	s.applyScheduledEnvelope(v, completion, scoped)
+	s.applyScheduledEnvelope(v, progress, scoped)
+	if v.LastActivityAt != ended.UnixMilli() {
+		t.Fatal("historical replay replaced the completion time")
+	}
+}

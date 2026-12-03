@@ -1,14 +1,12 @@
-import {lazy,Suspense,useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
 import type {Receipt,WorkerTaskObservation} from './backend/contract';
 import {backend} from './desktop';
 import {useI18n} from './i18n';
-import {QuestionPrompt} from './QuestionPrompt';
-
-const Prompt=lazy(()=>import('./Panel').then(module=>({default:module.Prompt})));
-const ApprovalPage=lazy(()=>import('./ApprovalPage').then(module=>({default:module.ApprovalPage})));
+import {InteractionDrawer} from './InteractionDrawer';
+import {interactionQueue} from './interaction-queue';
 type Feedback='sending'|'checking'|'accepted'|'rejected'|'unknown';
 
 export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft='',saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:string;saveDraft?:(value:string,expected?:string)=>void}){
@@ -17,7 +15,6 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const [feedback,setFeedback]=useState<Feedback>();
  const [requestID,setRequestID]=useState('');
  const [stop,setStop]=useState<{token:string;outcome:string}>();
- const [page,setPage]=useState('');
  const busy=useRef(false);
  const submitted=useRef<{request:string;text:string}>(undefined);
  const composing=useRef(false),sendButton=useRef<HTMLButtonElement>(null);
@@ -31,12 +28,11 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   setRequestID(outstanding);
   setFeedback('unknown');
  },[outstanding,requestID]);
- const approvals=value?.approvals??[];
- const questions=value?.questions??[];
- const needsDecision=approvals.some(approval=>approval.status==='pending')||questions.some(question=>!question.state||question.state==='dispatching'||question.state==='unknown');
+ const queue=interactionQueue(value?.approvals,value?.questions);
+ const hasInteractions=queue.length>0;
  const updateDraft=(text:string)=>{setDraft(text);if(!composing.current)saveDraft?.(text);};
  const send=async(check:boolean)=>{
-  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||needsDecision||!draft.trim())))return;
+  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!draft.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current=true;
@@ -72,20 +68,16 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    feedback==='unknown'?'chat.decisionUnconfirmed':undefined;
  const action=canContinue&&draft.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
- const canSend=!!canContinue&&!needsDecision&&!!draft.trim();
+ const canSend=!!canContinue&&!!draft.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(!!approvals.length||!!questions.length)&&<fieldset className="worker-interactions" disabled={unavailable} aria-label={t('chat.statusAttention')}>
-   {approvals.map(approval=><Suspense key={approval.id} fallback={<p role="status">{t('common.loading')}</p>}><Prompt value={approval} refresh={refresh} onOpenPage={setPage} neutralChoices/></Suspense>)}
-   {questions.map(card=><QuestionPrompt key={card.shortId+card.binding} card={card} refresh={refresh} onAnswered={refresh}/>)}
-  </fieldset>}
-  {page&&<Suspense fallback={null}><ApprovalPage id={page} onClose={()=>{setPage('');refresh();}}/></Suspense>}
-  {(value?.canContinue||token||feedback||stopState)&&<footer className="worker-controls">
+  {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls interaction-composer">
+   <InteractionDrawer queue={queue} refresh={refresh} unavailable={unavailable||!canEdit} neutralChoices/>
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
-   {(value?.canContinue||token)&&<div className="compose-area worker-compose" inert={!canEdit}>
+   {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
     <div className="composer-scroll">
      <textarea className="composer-editor" rows={1} value={draft} aria-label={recipient} spellCheck={false} autoCorrect="off"
       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}

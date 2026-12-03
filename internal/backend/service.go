@@ -30,12 +30,14 @@ type Service struct {
 	processEpoch                string // Protected with engine by engineMu; revisions belong to this binding.
 	workerInteractionMu         sync.RWMutex
 	chat                        *chatlog.Log
+	workerInteractionLog        *chatlog.Log
 	localWorkers                api.LocalWorkerController
 	workerSharing               api.WorkerSharingController
 	workerInteractions          any
 	workerFiles                 api.TaskFileReader
 	workerView                  api.WorkerTaskViewer
 	workerQuestions             func(string) []api.QuestionCard
+	workerPendingInputs         func() map[string]bool
 	workerFileRoot              string
 	workerInputs                *workerfiles.Inputs
 	uploadArtifactCopies        *workerfiles.Outputs
@@ -88,6 +90,7 @@ type Service struct {
 	questionDismisser           func(context.Context, string, string, string) string
 	questionProjector           func([]api.Item) ([]api.Item, uint64)
 	questionRevision            func() uint64
+	chatQuestions               func() []api.QuestionCard
 	questionAnswerer            func(context.Context, string, string, string, string) string
 	controlNotices              func() ([]api.Item, uint64)
 	guardianNoticeAccepted      func(string) bool
@@ -249,9 +252,9 @@ func (s *Service) resolvePluginReferences(ctx context.Context, engine api.Engine
 	input.Text += hint
 	return input, nil
 }
-func (s *Service) Snapshot() api.Snapshot { return s.snapshot(false) }
+func (s *Service) Snapshot() api.Snapshot { return s.snapshot(false, false) }
 
-func (s *Service) snapshot(recent bool) api.Snapshot {
+func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 	// Capture local versions before projection. If an independent change lands
 	// during projection, this result keeps the older revision and the next poll
 	// must observe the newer state instead of accepting a stale projection.
@@ -259,7 +262,7 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 	engine, epoch := s.engineObservation()
 	localRevision := s.presentationRevision
 	controlNotices := s.controlNotices
-	questionProjector, questionRevision := s.questionProjector, s.questionRevision
+	questionProjector, questionRevision, chatQuestions := s.questionProjector, s.questionRevision, s.chatQuestions
 	// Original receipts/outbox echoes may precede the latest input boundary.
 	// Never let the presentation optimization hide evidence needed to settle them.
 	needsFull := s.draftSend != nil && s.draftSend.Outcome == "" || len(s.outbox) != 0
@@ -272,6 +275,9 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 	}
 	v := s.decorate(native, epoch)
 	if s.chat != nil {
+		if chatView {
+			s.chat.Observe(approvalNotices(v.Approvals))
+		}
 		chatRevision := s.chat.Revision()
 		var items []api.Item
 		var earlier bool
@@ -279,6 +285,9 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 			items, earlier = s.chat.RecentSnapshot(v.CurrentTurn)
 		} else {
 			items, earlier = s.chat.Snapshot()
+		}
+		if !chatView {
+			items = slices.DeleteFunc(items, func(item api.Item) bool { return item.Kind == "approvalNotice" })
 		}
 		for i := range items {
 			items[i] = s.presentChatItem(items[i])
@@ -296,7 +305,7 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 		for _, item := range v.Items {
 			if item.Kind == "user" && strings.HasPrefix(item.ID, "outgoing:") && !knownInput[item.RequestID] {
 				items = append(items, item) // only the transient sending bubble
-			} else if item.Kind != "user" && item.Kind != "assistant" && item.Kind != "controlNotice" && !(item.Kind == "tool" && knownToolResult[item.ID]) {
+			} else if item.Kind != "user" && item.Kind != "assistant" && item.Kind != "controlNotice" && item.Kind != "approvalNotice" && !(item.Kind == "tool" && knownToolResult[item.ID]) {
 				items = append(items, item)
 			}
 		}
@@ -316,6 +325,10 @@ func (s *Service) snapshot(recent bool) api.Snapshot {
 		v.Revision += questionRevision()
 	}
 	v.Revision += localRevision
+	if chatView && chatQuestions != nil {
+		questions := chatQuestions()
+		v.InteractionQuestions = &questions
+	}
 	s.projectIntroduction(&v)
 	// These collections are required arrays on the renderer contract. Adapters
 	// may leave them nil while starting, idle, or after the last approval ends.
@@ -417,7 +430,7 @@ func (s *Service) SetBotStatus(f func() string) { s.mu.Lock(); s.botStatus = f; 
 // PetSnapshot bounds the default surface payload. History remains available on
 // explicit request; a new user message starts a new preview boundary.
 func (s *Service) PetSnapshot() api.Snapshot {
-	snapshot := s.snapshot(true)
+	snapshot := s.snapshot(true, false)
 	items := make([]api.Item, 0, 3)
 	for _, item := range snapshot.Items {
 		if snapshot.CurrentTurn != "" && item.TurnKey != snapshot.CurrentTurn {
@@ -500,7 +513,7 @@ func (s *Service) ChatSnapshot(revision uint64, botStatus string, processEpoch s
 	if s.snapshotUnchanged(revision, botStatus, processEpoch) {
 		return api.ChatUpdate{}
 	}
-	v := s.Snapshot()
+	v := s.snapshot(false, true)
 	// An unresolved original receipt can require a read even when no visible
 	// state changed. That read must not cause a React update.
 	if processEpoch == v.ProcessEpoch && revision != 0 && v.Revision == revision && v.BotStatus == botStatus {
@@ -514,7 +527,7 @@ func (s *Service) ChatSnapshot(revision uint64, botStatus string, processEpoch s
 				continue
 			}
 		}
-		if item.Kind == "user" || item.Kind == "assistant" || item.Kind == "controlNotice" || item.HasToolResult() {
+		if item.Kind == "user" || item.Kind == "assistant" || item.Kind == "controlNotice" || item.Kind == "approvalNotice" || item.HasToolResult() {
 			item.Details = ""
 			items = append(items, item)
 		}
@@ -541,7 +554,10 @@ func (s *Service) SetControlNotices(source func() ([]api.Item, uint64)) {
 	s.controlNotices = source
 	s.mu.Unlock()
 }
-func (s *Service) ConfigureChat(path string) { s.chat = chatlog.Open(path) }
+func (s *Service) ConfigureChat(path string) {
+	s.chat = chatlog.Open(path)
+	s.workerInteractionLog = chatlog.Open(path + ".workers")
+}
 
 func (s *Service) StartBotHistoryArchive(root string, intro func() string) {
 	if s.chat != nil {
@@ -557,7 +573,7 @@ func (s *Service) BotConversationActivity(ctx context.Context, request string, i
 }
 
 func (s *Service) nonConversationItem(item api.Item, intro func() string) bool {
-	return item.Kind == "user" && (item.RequestID != "" && intro != nil && item.RequestID == intro() ||
+	return item.Kind == "approvalNotice" || item.Kind == "user" && (item.RequestID != "" && intro != nil && item.RequestID == intro() ||
 		item.RemoteCommand == nil && s.legacyRemoteCommand != nil && s.legacyRemoteCommand(item))
 }
 
@@ -1095,6 +1111,7 @@ func (s *Service) OpenApprovalURL(id string) error {
 }
 func (s *Service) Shutdown() error {
 	defer s.chat.Close()
+	defer s.workerInteractionLog.Close()
 	s.recoveryMu.Lock()
 	if s.recoveryFlight != nil {
 		s.recoveryFlight.cancel()
@@ -1131,6 +1148,11 @@ func (s *Service) RuntimeDefaultModel() *api.WorkExecutionSettings {
 	return &v
 }
 
+func (s *Service) SetChatQuestions(read func() []api.QuestionCard) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.chatQuestions = read
+}
 func (s *Service) SetQuestionLifecycle(project func([]api.Item) ([]api.Item, uint64), revision func() uint64, dismiss func(context.Context, string, string, string) string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

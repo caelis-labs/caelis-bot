@@ -8,6 +8,7 @@ export type WorkerMessage = {
  turnKey?:string;
  phase?:string;
  tool?:Item;
+ interactionNotice?:Item;
  text:string;
  status?:string;
  artifacts:Artifact[];
@@ -89,6 +90,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
 
  const observed=new Map<string,WorkerMessage>();
  for(const item of items){
+  if(item.kind==='approvalNotice')continue;
   const id=item.historyId||`observed:${item.id}`,stored=history.get(id);
   const row=projectItem(item,stored);
   if(!row)continue;
@@ -105,12 +107,25 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
  };
  const canonical=byTurn(history.values(),turnOf),current=byTurn(observed.values(),turnOf);
  const order=mergeOrder([...canonical.keys()],[...current.keys()]);
- return order.flatMap(turn=>mergeOrder(canonical.get(turn)??[],current.get(turn)??[])
+ const rows=order.flatMap(turn=>mergeOrder(canonical.get(turn)??[],current.get(turn)??[])
   .map(id=>{
    const row=(observed.get(id)??history.get(id))!;
    const turnKey=history.get(id)?.turnKey;
    return turnKey&&row.turnKey!==turnKey?{...row,turnKey}:row;
   }));
+ const byID=new Map(rows.map(row=>[row.id,row]));
+ const positions=new Map<string,WorkerMessage[]>();
+ const start:WorkerMessage[]=[];
+ for(const item of items){
+  if(item.kind!=='approvalNotice')continue;
+  const anchor=byID.get(item.interactionAfter??'');
+  if(item.interactionAfter&&!anchor)continue;
+  const entry:WorkerMessage={id:item.id,role:'assistant',text:'',artifacts:[],turnKey:anchor?.turnKey||item.turnKey,interactionNotice:item};
+  if(!anchor){start.push(entry);continue;}
+  const at=positions.get(anchor.id);
+  if(at)at.push(entry);else positions.set(anchor.id,[entry]);
+ }
+ return [...start,...rows.flatMap(row=>[row,...(positions.get(row.id)??[])])];
 }
 
 export const workerItemActive=(status?:string)=>status==='working'||status==='running'||status==='inProgress'||status==='in_progress'||status==='pending';

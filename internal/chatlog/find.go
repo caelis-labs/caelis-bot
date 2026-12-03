@@ -2,6 +2,7 @@ package chatlog
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -43,4 +44,36 @@ func (l *Log) Find(ctx context.Context, id string) (api.Item, error) {
 		item.ChatOwner = aliasOwner
 	}
 	return item, err
+}
+
+// WithIDPrefix reads one scope's archived display rows past the recent
+// in-memory page. The prefix is an encoded transcript identity, not a path.
+func (l *Log) WithIDPrefix(ctx context.Context, prefix string) ([]api.Item, error) {
+	if len(prefix) == 0 || prefix[len(prefix)-1] != ':' {
+		return nil, errors.New("invalid transcript prefix")
+	}
+	db, err := l.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	upper := strings.TrimSuffix(prefix, ":") + ";"
+	rows, err := db.QueryContext(ctx, `SELECT body FROM messages WHERE id>=? AND id<? ORDER BY rowid`, prefix, upper)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []api.Item
+	for rows.Next() {
+		var item api.Item
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		if err := decodeItem(body, &item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }

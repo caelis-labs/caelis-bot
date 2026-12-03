@@ -282,7 +282,11 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 			if task.CompletedMessages == nil {
 				task.CompletedMessages = map[string]bool{}
 			}
-			task.CompletedMessages[opaque(turn, n.Item.ID)] = true
+			key := opaque(turn, n.Item.ID)
+			if turn == task.Run && !terminal(task.View.Status) && !task.CompletedMessages[key] {
+				task.LastActivityAt = max(task.LastActivityAt, time.Now().UnixMilli())
+			}
+			task.CompletedMessages[key] = true
 			if turn != task.Run {
 				_ = s.save()
 				break

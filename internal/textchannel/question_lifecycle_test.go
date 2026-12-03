@@ -65,6 +65,9 @@ func TestExpiryRunsOfflineWithoutNativePermissionDecision(t *testing.T) {
 	decisions := 0
 	s, _ := Open(t.TempDir(), func(context.Context, api.Decision) error { decisions++; return nil })
 	card, _ := s.AsyncCard(lifecycleQuestion(), "owner")
+	if live := s.ActiveChatQuestions(); len(live) != 1 || live[0].Binding != card.QuestionCards[0].Binding {
+		t.Fatalf("active question lost its native binding outside the transcript page: %+v", live)
+	}
 	q := s.state.AsyncQuestions["Q1"]
 	q.ExpiresAt = time.Now().Add(-time.Second).Unix()
 	s.state.AsyncQuestions["Q1"] = q
@@ -75,6 +78,9 @@ func TestExpiryRunsOfflineWithoutNativePermissionDecision(t *testing.T) {
 	projected, _ := s.ProjectQuestions([]api.Item{card})
 	if projected[0].QuestionCards[0].State != "expired" || decisions != 0 || len(s.state.Prompts) != 1 {
 		t.Fatal(projected, decisions, s.state.Prompts)
+	}
+	if len(s.ActiveChatQuestions()) != 0 {
+		t.Fatal("expired original question remains in the drawer")
 	}
 	if len(s.PendingQuestionClosures()) != 0 {
 		t.Fatal("closure unexpectedly queued Worker input")
@@ -104,6 +110,9 @@ func TestQuestionDismissRacesAnswerAndCannotEraseUnknown(t *testing.T) {
 	_ = s.ReconcileAsync(api.Snapshot{}, nil)
 	if s.state.AsyncQuestions["Q1"].State != "unknown" || len(s.PendingQuestionClosures()) != 0 {
 		t.Fatal("unknown answer erased")
+	}
+	if live := s.ActiveChatQuestions(); len(live) != 1 || live[0].State != "unknown" || live[0].Binding != card.QuestionCards[0].Binding {
+		t.Fatalf("unknown original receipt disappeared on expiry: %+v", live)
 	}
 }
 func TestWorkerLifecycleYieldFinalCancelAndReplacement(t *testing.T) {

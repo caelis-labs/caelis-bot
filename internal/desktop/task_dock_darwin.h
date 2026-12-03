@@ -8,6 +8,7 @@
 // Reuse the host's message bubble; the dock does not own a notice window.
 @property(copy) void (^notice)(NSString *message, BOOL pending);
 @property(readonly) NSPanel *window;
+@property(readonly) NSPanel *promptWindow;
 @property(readonly) NSUInteger count;
 @property(copy, nonatomic) NSDictionary<NSString *, NSString *> *language;
 // A temporary attachment menu keeps the entry clickable, but only a click

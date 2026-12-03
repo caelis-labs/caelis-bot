@@ -1151,57 +1151,175 @@ button.sent-file:focus-visible {
   font-size: 11px;
 }
 
-.history-surface .approval-dock {
+.interaction-composer {
   position: relative;
-  z-index: 10;
-  flex-shrink: 0;
-  align-self: center;
-  width: calc(100% - 32px);
-  max-width: 756px;
-  margin: 0 16px 4px;
 }
 
-.history-surface .approval-dock-trigger {
+.interaction-composer .approval-dock {
+  --interaction-gutter: var(--chat-gutter, var(--worker-gutter, 16px));
+  position: absolute;
+  z-index: 10;
+  inset-inline: var(--interaction-gutter);
+  bottom: calc(100% - 4px);
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: var(--chat-width, none);
+  margin-inline: auto;
+  pointer-events: none;
+}
+
+.interaction-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.interaction-composer .approval-dock-trigger {
+  pointer-events: auto;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 7px 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--caelis-popover);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.interaction-composer .approval-dock-trigger:hover {
+  background: var(--wash);
+}
+
+.interaction-composer .approval-dock-trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .approval-dock-trigger svg {
   color: var(--muted);
 }
 
-.history-surface .approval-dock-panel {
-  position: relative;
-  inset: auto;
+.interaction-composer .approval-dock-panel {
+  pointer-events: auto;
   width: 100%;
-  max-height: min(40vh, 360px);
-  max-height: min(40dvh, 360px);
-  overflow-y: auto;
+  max-height: min(50dvh, 360px);
+  overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--caelis-popover);
-  box-shadow: none;
+  box-shadow: var(--shadow-composer);
 }
 
-.history-surface .approval-dock-nav {
+.approval-dock-nav {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   padding: 5px 5px 3px 9px;
-  border-bottom: 0;
   color: var(--muted);
   font-size: 11px;
+}
+
+.interaction-form {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.interaction-offline {
+  margin: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.interaction-facts {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+
+.interaction-facts dt {
+  color: var(--muted);
+}
+
+.interaction-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.interaction-scope-emphasis {
+  font-weight: 650;
+}
+
+.interaction-history {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.interaction-history p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.interaction-history span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.interaction-history small {
+  flex: none;
+  font-size: 11px;
+}
+
+.approval-dock-panel .question-prompt {
+  margin: 0;
+  padding: 6px 8px;
+}
+
+.approval-dock-panel .approval-action {
+  max-height: min(18dvh, 11rem);
+  font-size: 12px;
+}
+
+.approval-dock-panel .approval details pre {
+  max-height: min(28dvh, 14rem);
+}
+
+.approval-dock-panel .approval summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 26px;
+  padding-block: 4px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.approval-dock-panel .approval h3,
+.approval-dock-panel .approval button {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.approval-dock-panel .approval-choices {
+  position: static;
+  background: transparent;
 }
 
 .approval-dock-nav div {
@@ -2414,10 +2532,6 @@ dialog.screen-viewer[open]::backdrop {
   }
   .history-surface footer {
     padding-bottom: 12px;
-  }
-  .history-surface .approval-dock {
-    width: calc(100% - 20px);
-    margin: 0 10px 4px;
   }
 }
 
