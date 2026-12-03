@@ -19,6 +19,9 @@ type ToolResult struct {
 	// Recheck whether the original handoff is still valid before acknowledging
 	// it. Persisted result retries retain their original bytes.
 	CheckTurnComplete func() error `json:"-"`
+	// OnDelivery receives the outcome of writing this response to the caller's
+	// transport. A discarded response must not count toward result retrieval.
+	OnDelivery func(bool) `json:"-"`
 }
 
 // ToolInvocation preserves a Bot tool's original delivery identity. MCP

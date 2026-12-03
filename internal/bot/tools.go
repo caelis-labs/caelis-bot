@@ -35,14 +35,22 @@ type Bridge struct {
 	wg             sync.WaitGroup
 }
 type toolRequest struct {
-	Scope     string          `json:"scope,omitempty"`
-	Token     string          `json:"token"`
-	ID        json.RawMessage `json:"id,omitempty"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-	Version   int             `json:"version,omitempty"`
+	Scope          string          `json:"scope,omitempty"`
+	Token          string          `json:"token"`
+	ID             json.RawMessage `json:"id,omitempty"`
+	Name           string          `json:"name"`
+	Arguments      json.RawMessage `json:"arguments"`
+	Version        int             `json:"version,omitempty"`
+	ReportDelivery bool            `json:"reportDelivery,omitempty"`
 }
 type toolResult = api.ToolResult
+
+type bridgeToolResult struct {
+	toolResult
+	AwaitDelivery bool `json:"awaitDelivery,omitempty"`
+}
+
+const toolDelivered byte = 1
 
 func result(value any, err error) toolResult {
 	text := ""
@@ -197,17 +205,33 @@ func Serve(r *Runtime) (*Bridge, error) {
 				timeout := req.timeout()
 				_ = conn.SetDeadline(time.Now().Add(timeout))
 				var out api.ToolResult
+				var delivery <-chan bool
+				callCtx := context.Background()
 				var invocation api.ToolInvocation
 				acpCall := false
 				if req.compact() {
-					callCtx := context.Background()
-					if req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.dryRun() || req.Version == caelisMCPBridgeVersion {
+					reportDelivery := req.ReportDelivery && req.Name == "bot_tasks"
+					if reportDelivery || req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.dryRun() || req.Version == caelisMCPBridgeVersion {
 						ctx, cancel := context.WithTimeout(b.life, timeout)
 						defer cancel()
 						callCtx = ctx
 						// One request per connection. Caller loss cancels preparation
 						// and transport; it never settles an already dispatched effect.
-						go func() { _, _ = io.Copy(io.Discard, conn); cancel() }()
+						if reportDelivery {
+							acknowledged := make(chan bool, 1)
+							delivery = acknowledged
+							go func() {
+								var marker [1]byte
+								_, err := io.ReadFull(conn, marker[:])
+								ok := err == nil && marker[0] == toolDelivered
+								if !ok {
+									cancel()
+								}
+								acknowledged <- ok
+							}()
+						} else {
+							go func() { _, _ = io.Copy(io.Discard, conn); cancel() }()
+						}
 					}
 					if req.Version == caelisMCPBridgeVersion {
 						r.mu.Lock()
@@ -267,7 +291,14 @@ func Serve(r *Runtime) (*Bridge, error) {
 				} else {
 					out = result(nil, errors.New("unsupported Bot tool version"))
 				}
-				_ = json.NewEncoder(conn).Encode(out)
+				reply := bridgeToolResult{toolResult: out, AwaitDelivery: delivery != nil && out.OnDelivery != nil}
+				if err := json.NewEncoder(conn).Encode(reply); err == nil && reply.AwaitDelivery {
+					select {
+					case delivered := <-delivery:
+						out.OnDelivery(delivered && callCtx.Err() == nil)
+					case <-callCtx.Done():
+					}
+				}
 			}()
 		}
 	}()
@@ -429,8 +460,12 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 		} else {
 			response["result"] = value
 		}
-		if e := enc.Encode(response); e != nil {
-			return e
+		err := enc.Encode(response)
+		if result, ok := value.(toolResult); ok && result.OnDelivery != nil {
+			result.OnDelivery(err == nil)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return scan.Err()
@@ -455,16 +490,32 @@ func forwardOnce(endpoint string, req toolRequest) (toolResult, bool) {
 	if e != nil {
 		return result(nil, errors.New("Bot 应用暂不可用")), false
 	}
-	defer conn.Close()
+	keepConnection := false
+	defer func() {
+		if !keepConnection {
+			_ = conn.Close()
+		}
+	}()
 	_ = conn.SetDeadline(time.Now().Add(req.timeout()))
+	req.ReportDelivery = req.compact() && req.Name == "bot_tasks"
 	if e = json.NewEncoder(conn).Encode(req); e != nil {
 		return forwardFailure(req, "Bot request not confirmed; retain the original receipt"), true
 	}
-	var out toolResult
-	if e = json.NewDecoder(io.LimitReader(conn, 8<<20)).Decode(&out); e != nil {
+	var reply bridgeToolResult
+	if e = json.NewDecoder(io.LimitReader(conn, 8<<20)).Decode(&reply); e != nil {
 		return forwardFailure(req, "Bot result unconfirmed; inspect the original state, never create a replacement request"), true
 	}
-	return out, false
+	if req.ReportDelivery && reply.AwaitDelivery {
+		keepConnection = true
+		reply.OnDelivery = func(delivered bool) {
+			defer conn.Close()
+			if delivered {
+				_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+				_, _ = conn.Write([]byte{toolDelivered})
+			}
+		}
+	}
+	return reply.toolResult, false
 }
 
 func (req toolRequest) compact() bool {

@@ -85,17 +85,22 @@ and `order` (`desc` by default, or `asc`). Dates use RFC3339 with a timezone.
 Undated old records stay undated. Refresh offset pages if tasks arrived meanwhile.
 
 `read` returns completed User and Assistant messages in FIFO order, ten by default,
-with `offset`/`limit` paging. Use `messageId` for one full folded message. `observe`
-returns bounded current output. A failed read is not an empty conversation or
-proof of failed execution; reading neither continues work nor consumes its notice.
-When you need the exact result, read the full Assistant message or finish its
-chunks. A supported Codex Worker may be marked read on its execution host after
-you retrieve its full unread results. Explicit unread marks are preserved.
+with `offset`/`limit` paging. The default `view:"preview"` can fold long messages.
+Use `view:"full"` for lossless pages when collecting results, or use `messageId`
+to retrieve one exact result located in a preview. `observe` returns bounded
+current output. A failed read is not an empty conversation or proof of failed
+execution. Reading preserves the Worker and its completion notice.
+
+For a supported Codex Worker, a successful full read can clear unread results
+on the original execution host once the entire observed unread range has been
+returned. Finish every chunk of a full page before moving to the next page.
+An intervening new result or manual unread mark can preserve the unread
+indicator. Continue work through the same task handle.
 
 For `data.encoding:"json-chunk"`, repeat the same read and target with
 `data.nextCursor`. Assemble `data.json` in offset order through `complete:true`,
 checking the same SHA-256. Restart if the revision changes. For `data.nextOffset`,
-keep the list filters. Do not assess exact output from partial reads.
+continue the same read or list with the original options. Do not assess exact output from partial reads.
 
 A failed turn may include safe `failure` metadata: `source`, typed `code`, `reason`
 and original `execution`. Nullable retry fields can be unknown; `willRetry:false`

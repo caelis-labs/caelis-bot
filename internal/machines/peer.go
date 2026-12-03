@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
 	"net"
 	"net/url"
 	"slices"
@@ -14,6 +12,10 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func sameBotConfiguration(a, b profile) bool {
@@ -74,6 +76,8 @@ func (s *Service) observeMachineProfiles(ctx context.Context) {
 }
 
 type peerWorkResponse struct {
+	ResultCollection *workerread.Collection
+
 	Task          api.Task
 	Messages      []api.TaskConversationMessage
 	States        []api.WorkState
@@ -100,7 +104,7 @@ func (s *Service) call(ctx context.Context, p profile, in workerpeer.Request) (p
 	if err != nil {
 		return peerWorkResponse{}, err
 	}
-	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt}
+	result := peerWorkResponse{Task: out.Task, Messages: out.Messages, Runtime: out.Capabilities.Runtime, Capabilities: out.Capabilities, Peer: out.Peer, ResultReceipt: out.ResultReceipt, ResultCollection: out.ResultCollection}
 	if in.Action == "info" && !workerpeer.Compatible(out.Capabilities) {
 		return result, errors.New("bot_worker_contract_incompatible")
 	}

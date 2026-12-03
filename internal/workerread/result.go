@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -13,6 +14,8 @@ import (
 type Scope struct {
 	// Snapshot is adapter-owned and never serialized.
 	Snapshot any
+	// Collection binds delivery across pages to the observation made by the owner.
+	Collection *Collection
 	// Confirm takes proof of the complete assistant messages returned by Bot.
 	Confirm func(Proof)
 }
@@ -33,6 +36,25 @@ type Proof map[string]string
 
 // MessageLimit is the largest result page returned by bot_tasks read.
 const MessageLimit = 20
+
+// ResultLimit bounds proof retained across pages and sent to Worker peers.
+const ResultLimit = 128
+
+type Collection struct {
+	Key      string `json:"key"`
+	Required Proof  `json:"required"`
+}
+
+// BoundTo also fences the exact required set. A different result projected
+// during history paging cannot borrow coverage from the earlier collection.
+func (c Collection) BoundTo(scope ...string) *Collection {
+	encoded, _ := json.Marshal(struct {
+		Scope []string
+		Collection
+	}{scope, c})
+	digest := sha256.Sum256(encoded)
+	return &Collection{Key: hex.EncodeToString(digest[:]), Required: c.Required}
+}
 
 func Delivered(messages []api.TaskConversationMessage) Proof {
 	out := Proof{}

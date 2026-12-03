@@ -127,6 +127,10 @@ func checkNativePeerResultRead(t *testing.T, ctx context.Context, root, binary s
 	if out.IsError {
 		t.Fatal("source Bot could not retrieve the peer Worker result", out)
 	}
+	if out.OnDelivery == nil {
+		t.Fatal("peer result did not provide a delivery callback")
+	}
+	out.OnDelivery(true)
 	waitForFixtureWorkerRead(t, ctx, observer, thread)
 	after := readFixtureWorkerReadState(t, ctx, observer, thread)
 	if after.Revision == "" || after.Revision == before.Revision || after.FirstUnread != nil {
