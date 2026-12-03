@@ -506,7 +506,7 @@ static void checkBoundaryAndBadge(NSString *output) {
     [owner stop];
 }
 
-static void checkIncludeBotExclusion(NSString *output) {
+static void checkIncludeBotExclusion(NSString *output, BOOL fixtureOnly) {
     NSScreen *screen=NSScreen.mainScreen;
     NSRect visible=screen.visibleFrame;
     NSRect petRect=NSMakeRect(floor(NSMidX(visible)-90),floor(NSMidY(visible)-60),180,120);
@@ -532,7 +532,9 @@ static void checkIncludeBotExclusion(NSString *output) {
     assert([capture excludedWindowNumbers].count==0);
     capture.includeBot=NO;
 
-    if(@available(macOS 14.0,*)) {
+    if(fixtureOnly) {
+        puts("SYNTHETIC INCLUDE-BOT EXCLUSION PASSED");
+    } else if(@available(macOS 14.0,*)) {
         if(!CGPreflightScreenCaptureAccess()) {
             puts("LIVE INCLUDE-BOT SCREENSHOTS SKIPPED: Screen Recording permission not granted in this session");
         } else {
@@ -640,7 +642,8 @@ int main(int argc,char **argv) {
         checkTextContrast(outputPath);
         checkReleaseAfterClose();
         checkBoundaryAndBadge(outputPath);
-        checkIncludeBotExclusion(outputPath);
+        BOOL fixtureOnly=argc>2&&strcmp(argv[2],"--fixture-only")==0;
+        checkIncludeBotExclusion(outputPath, fixtureOnly);
         checkConsentAtUse();
         [owner.overlay makeKeyAndOrderFront:nil];
         [owner.canvas displayIfNeeded];

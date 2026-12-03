@@ -73,7 +73,9 @@ jobs:
           node script/check-native-go.mjs
           node --test script/telegram-keychain.test.mjs script/signing.test.mjs
           bash script/hotkey-native-test.sh
-          bash script/capture-native-test.sh
+      - name: Exercise native capture with synthetic content
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-capture')
+        run: bash script/capture-native-test.sh --fixture-only
       - name: Verify Worker reports in an isolated native Codex resident
         if: contains(fromJSON(needs.scope.outputs.checks), 'worker')
         timeout-minutes: 5

@@ -6,7 +6,7 @@ import {validateTag} from './release-version.mjs';
 
 const releaseFiles = new Set(['package.json', 'package-lock.json', '.release-please-manifest.json', 'CHANGELOG.md']);
 const jobs = ['shared', 'macos', 'windows'];
-const full = ['shared', 'go', 'macos', 'windows', 'worker', 'ssh', 'linux-upgrade', 'art', 'workflow', 'release-fixtures'];
+const full = ['shared', 'go', 'macos', 'macos-capture', 'windows', 'worker', 'ssh', 'linux-upgrade', 'art', 'workflow', 'release-fixtures'];
 const documentation = path => (/\.md$/i.test(path) && !path.startsWith('internal/botskills/')) || path.startsWith('docs/');
 const macosOnly = path => path.startsWith('resources/macos/') || /_darwin(?:_test)?\.(?:go|m|h)$/.test(path) ||
   /^script\/(?:capture-native|hotkey-native|dmg|sign|notariz|sparkle|package|build_and_run|app-identity|development-signing|verify-signature|verify-dmg|updater-native)[^/]*\.(?:sh|mjs|m|py|swift)$/.test(path);
@@ -28,6 +28,9 @@ function selectChecks(paths) {
   const add = (...names) => names.forEach(name => checks.add(name));
   for (const path of paths) {
     if (documentation(path)) continue;
+    if (/^script\/capture-native-test\.|^internal\/desktop\/(?:capture|permission_capture)/.test(path) && !windowsOnly(path)) {
+      add('macos', 'macos-capture');
+    }
     if (path === '.github/workflows/ci.yml' || path === 'Makefile' || /^script\/(?:check\.sh|check-portable-go\.sh|check-native-go\.mjs|ci-scope(?:\.test)?\.mjs|env\.sh)$/.test(path)) return all();
     if (path.startsWith('.github/workflows/')) {
       add('workflow', 'release-fixtures');

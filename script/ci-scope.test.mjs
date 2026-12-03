@@ -64,7 +64,7 @@ test('scope selects affected platforms and fixtures and combines mixed changes',
     [['release-please-config.json'], ['release-fixtures']],
     [['internal/botskills/skills/bot-core/SKILL.md'], ['go', 'macos', 'shared', 'windows', 'worker']],
     [['internal/backend/codex/transport.go'], ['go', 'macos', 'shared', 'ssh', 'windows', 'worker']],
-    [mixedCapture, ['go', 'macos', 'shared', 'windows']],
+    [mixedCapture, ['go', 'macos', 'macos-capture', 'shared', 'windows']],
   ]) {
     assert.deepEqual(scope([...paths, 'docs/release.md']).checks, expected, paths.join(', '));
   }
