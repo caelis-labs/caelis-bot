@@ -7,8 +7,9 @@ import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
 import {WorkerControls} from './WorkerControls';
-import {InteractionHistory} from './InteractionDrawer';
+import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
+import {interactionQueue,questionExpiredInQueue} from './interaction-queue';
 import {workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
 import {knownWorkerTaskStatusKey,WorkerTaskStatus,type useWorkerOutput} from './WorkerOutput';
@@ -23,7 +24,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const messages=useMemo(()=>workerMessages(output.conversation,output.observation?.items),[output.conversation,output.observation]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
  const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
- const pendingQuestion=output.observation?.questions?.some(card=>!card.state);
+ const pendingQuestion=output.observation?.questions?.some(card=>!card.state&&!questionExpiredInQueue(card));
  const pendingReceipt=!!output.observation?.pendingFollowup;
  const awaitingApproval=pendingApproval||knownWorkerTaskStatusKey(status)==='native.taskApproval';
  const statusTone=awaitingApproval?'approval':status==='failed'&&!pendingReceipt?'failed':undefined;
@@ -103,6 +104,8 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     </div>
     {details&&<div className="worker-chat-machine" title={details}>{details}</div>}
    </div>
+   <InteractionDrawer key={id} queue={interactionQueue(output.observation?.approvals,output.observation?.questions)}
+    refresh={output.refresh} enabled={active} unavailable={output.observationFailed} readOnly={!canEdit}/>
    {trailing}
   </header>
   {failed&&<div className="worker-chat-notice" role="status"><span>{t(output.environmentUnavailable?'chat.taskEnvironmentDeleted':'chat.taskUpdateUnavailable')}</span>{!output.environmentUnavailable&&<button className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}

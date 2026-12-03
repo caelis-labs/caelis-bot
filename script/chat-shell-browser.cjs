@@ -43,17 +43,17 @@ async page=>{
  }));
  await page.setViewportSize({width:1360,height:850});
  await page.goto(base+'/index.html?surface=context');
- const toggle=page.locator('.desktop-split-toggle'),toolbar=page.locator('.desktop-chat-toolbar');
+ const toggle=page.locator('.desktop-split-toggle'),toolbar=page.locator('.desktop-window-tools');
  const divider=page.getByRole('separator'),pane=page.locator('.desktop-worker-pane');
  const settings=toolbar.locator('button').last();
  await toggle.waitFor();
  check(await toolbar.locator('button').count()===2&&!(await toolbar.textContent()).trim(),'toolbar retained a title or extra controls');
  check(await page.evaluate(()=>{
-  const top=document.querySelector('.desktop-chat').getBoundingClientRect().top;
+  const top=document.querySelector('.desktop-chat-toolbar').getBoundingClientRect().bottom;
   const scroller=document.querySelector('.chat-scroll');
   const hit=document.elementFromPoint(40,top+18);
   return Math.abs(scroller.getBoundingClientRect().top-top)<1&&scroller.contains(hit);
- }),'the chat cannot use or receive pointer input at the top');
+ }),'the transcript must start below the toolbar and receive pointer input');
  await settings.click();
  await page.waitForFunction(()=>window.fixtureCalls.includes('OpenSettings'));
  await toggle.click();

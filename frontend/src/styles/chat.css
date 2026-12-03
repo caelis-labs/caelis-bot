@@ -20,10 +20,15 @@ body[data-surface="history"] {
 }
 
 .chat-settings-entry {
-  position: absolute;
-  top: 5px;
-  right: 14px;
-  z-index: 4;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex: none;
+  min-block-size: 48px;
+  padding-inline: 14px;
+  box-shadow: inset 0 -1px var(--caelis-border-subtle);
 }
 
 .chat-settings {
@@ -69,34 +74,6 @@ body[data-surface="history"] {
 
 .chat-scroll[data-following] {
   overflow-anchor: none;
-}
-
-.history-surface:has(.chat-settings-entry) .chat-scroll {
-  margin-top: 34px;
-  padding-top: 14px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
-}
-
-@supports (animation-timeline: scroll()) {
-  @property --chat-top-fade {
-    syntax: "<length>";
-    inherits: false;
-    initial-value: 0px;
-  }
-
-  @keyframes chat-top-fade {
-    from { --chat-top-fade: 0px; }
-    to { --chat-top-fade: 20px; }
-  }
-
-  .history-surface:has(.chat-settings-entry) .chat-scroll {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--chat-top-fade), #000 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--chat-top-fade), #000 100%);
-    animation: chat-top-fade linear both;
-    animation-timeline: scroll(self block);
-    animation-range: 0px 24px;
-  }
 }
 
 .chat-content {
@@ -1135,38 +1112,81 @@ button.sent-file:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.message .question-result {
+.question-result {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-inline-size: 0;
+  padding: 8px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.question-result small {
-  flex-shrink: 0;
+.question-result-copy,
+.interaction-heading {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.question-result-copy :is(small, .question-source),
+.interaction-heading small {
   color: var(--muted);
   font-size: 11px;
 }
 
-.interaction-composer {
+.question-receipt-id {
+  margin-inline-start: 3px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.interaction-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-inline-size: 0;
+  font-size: 12px;
+}
+
+.interaction-result-actions button {
+  min-height: 28px;
+}
+
+.approval-result {
+  flex-wrap: wrap;
+}
+
+.interaction-bell {
+  flex: none;
+}
+
+.interaction-trigger {
   position: relative;
 }
 
-.interaction-composer .approval-dock {
-  --interaction-gutter: var(--chat-gutter, var(--worker-gutter, 16px));
+.interaction-trigger[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.interaction-badge {
   position: absolute;
-  z-index: 10;
-  inset-inline: var(--interaction-gutter);
-  bottom: calc(100% - 4px);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  max-width: var(--chat-width, none);
-  margin-inline: auto;
+  inset-block-start: 0;
+  inset-inline-end: -2px;
+  min-width: 14px;
+  padding: 1px 3px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 12px;
+  text-align: center;
   pointer-events: none;
 }
 
@@ -1178,55 +1198,61 @@ button.sent-file:focus-visible {
   clip-path: inset(50%);
 }
 
-.interaction-composer .approval-dock-trigger {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--caelis-popover);
-  color: var(--ink);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.interaction-composer .approval-dock-trigger:hover {
-  background: var(--wash);
-}
-
-.interaction-composer .approval-dock-trigger[aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
-
-.approval-dock-trigger svg {
-  color: var(--muted);
-}
-
-.interaction-composer .approval-dock-panel {
-  pointer-events: auto;
-  width: 100%;
-  max-height: min(50dvh, 360px);
+.approval-dock-panel {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 12px;
+  inline-size: min(420px, calc(100% - 24px));
+  max-block-size: min(560px, var(--interaction-room, 72dvh));
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 6px;
+  scroll-padding-block: 56px 56px;
+  padding: 0 8px 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--caelis-popover);
   box-shadow: var(--shadow-composer);
 }
 
+.worker-chat-heading:has(.interaction-bell) {
+  position: relative;
+  z-index: 2;
+}
+
 .approval-dock-nav {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--caelis-popover);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding: 5px 5px 3px 9px;
+  padding: 8px 4px;
+  margin-block-end: 4px;
+  border-block-end: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.interaction-navigation {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.interaction-category,
+.interaction-empty {
+  margin: 6px 8px 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.interaction-empty {
+  margin-block: 12px;
+  font-size: 12px;
 }
 
 .interaction-form {
@@ -1237,8 +1263,16 @@ button.sent-file:focus-visible {
 }
 
 .interaction-offline {
-  margin: 4px 8px;
-  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 8px 4px 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--wash);
+  color: var(--ink);
   font-size: 12px;
 }
 
@@ -1263,27 +1297,34 @@ button.sent-file:focus-visible {
 }
 
 .interaction-history {
+  display: grid;
+  gap: 8px;
   color: var(--muted);
   font-size: 12px;
 }
 
 .interaction-history p {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   margin: 0;
 }
 
-.interaction-history span {
+.interaction-history p > span {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.interaction-history small {
+.interaction-history p > small {
   flex: none;
   font-size: 11px;
+}
+
+.interaction-history .question-result {
+  padding: 0;
 }
 
 .approval-dock-panel .question-prompt {
@@ -1292,12 +1333,7 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel .approval-action {
-  max-height: min(18dvh, 11rem);
   font-size: 12px;
-}
-
-.approval-dock-panel .approval details pre {
-  max-height: min(28dvh, 14rem);
 }
 
 .approval-dock-panel .approval summary {
@@ -1317,15 +1353,6 @@ button.sent-file:focus-visible {
   white-space: normal;
 }
 
-.approval-dock-panel .approval-choices {
-  position: static;
-  background: transparent;
-}
-
-.approval-dock-nav div {
-  display: flex;
-  gap: 2px;
-}
 
 .approval-dock-nav button {
   display: grid;
@@ -1364,14 +1391,20 @@ button.sent-file:focus-visible {
   line-height: 1.5;
 }
 
-.history-surface .approval pre,
-.approval-dock-panel .approval pre {
+.history-surface .approval pre {
   max-height: 90px;
   margin: 6px 0;
   border-radius: 7px;
 }
 
-.history-surface .approval-choices {
+/* The panel scrolls the original command and details together. */
+.approval-dock-panel .approval pre {
+  max-block-size: none;
+  margin: 6px 0;
+  border-radius: 7px;
+}
+
+:is(.history-surface, .approval-dock-panel) .approval-choices {
   position: static;
   display: flex;
   flex-direction: row;
@@ -1383,8 +1416,8 @@ button.sent-file:focus-visible {
   border: 0;
 }
 
-.history-surface .approval-choices > button,
-.history-surface .permission-option button {
+:is(.history-surface, .approval-dock-panel) .approval-choices > button,
+:is(.history-surface, .approval-dock-panel) .permission-option button {
   width: auto;
   min-height: 30px;
   padding: 6px 10px;
@@ -1397,17 +1430,17 @@ button.sent-file:focus-visible {
   cursor: pointer;
 }
 
-.history-surface .approval-choices button:hover:not(:disabled),
-.history-surface .approval-choices button:focus-visible {
+:is(.history-surface, .approval-dock-panel) .approval-choices button:hover:not(:disabled),
+:is(.history-surface, .approval-dock-panel) .approval-choices button:focus-visible {
   background: var(--caelis-pressed);
   color: var(--ink);
 }
 
-.history-surface .approval-choices button:disabled {
+:is(.history-surface, .approval-dock-panel) .approval-choices button:disabled {
   opacity: 0.55;
 }
 
-.history-surface .permission-option {
+:is(.history-surface, .approval-dock-panel) .permission-option {
   width: 100%;
   min-width: 0;
   padding: 4px;
@@ -1423,15 +1456,30 @@ button.sent-file:focus-visible {
   margin: 5px 10px;
 }
 
-.history-surface .approval-choices .primary-decision {
+:is(.history-surface, .approval-dock-panel) .approval-choices .primary-decision {
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
 }
 
-.history-surface .approval-choices .primary-decision:hover:not(:disabled) {
+:is(.history-surface, .approval-dock-panel) .approval-choices .primary-decision:hover:not(:disabled) {
   background: var(--caelis-action-hover);
   color: var(--on-accent);
+}
+
+.approval-dock-panel .approval-choices:not(:has(.permission-option)) {
+  position: sticky;
+  inset-block-end: -8px;
+  margin: 8px -4px -8px;
+  padding: 8px 4px;
+  border-block-start: 1px solid var(--line);
+  background: var(--caelis-popover);
+}
+
+.interaction-trigger:focus-visible,
+.approval-dock-panel :is(.approval-choices button, .interaction-offline button):focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: 2px;
 }
 
 .approval-dock-panel .question-options button[aria-pressed="true"] {
@@ -1510,7 +1558,7 @@ button.sent-file:focus-visible {
 }
 
 .history-surface .interaction-message .approval-result button {
-  margin-left: 6px;
+  margin-inline-start: 0;
 }
 
 .message .interaction-reply-context {

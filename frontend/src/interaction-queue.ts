@@ -6,8 +6,21 @@ export type Interaction = {key:string;unavailable?:boolean} & (
 );
 
 const approvalOrder = ['pending','sending','sent','unknown','unconfirmed'];
-export function pendingQuestionExpired(question:QuestionCard,now=Date.now()){
- return !question.state&&!!question.expiresAt&&question.expiresAt*1000<=now;
+export function questionQueueDeadline(question:QuestionCard) {
+ return question.state===''||question.state==='unknown'?(question.expiresAt||0)*1000:0;
+}
+
+export function questionExpiredInQueue(question:QuestionCard,now=Date.now()){
+ const deadline=questionQueueDeadline(question);
+ return (question.state===''||question.state==='unknown')&&(question.reason==='deadline'||deadline>0&&deadline<=now);
+}
+
+export function interactionKind(entry:Interaction) {
+ if(entry.approval){
+  return entry.approval.status==='pending'?'action':
+   ['unknown','unconfirmed'].includes(entry.approval.status)?'notice':'progress';
+ }
+ return entry.question.state===''?'action':entry.question.state==='unknown'?'notice':'progress';
 }
 
 const questionOrder = ['','dispatching','unknown'];
@@ -30,7 +43,7 @@ export function interactionQueue(approvals:readonly Approval[]=[], questions:rea
   const key='question:'+questionIdentity(question);
   const state=questionOrder.indexOf(question.state);
   const previous=requests.get(key)?.question;
-  if(state<0||pendingQuestionExpired(question,now)){terminal.add(key);requests.delete(key);}
+  if(state<0||questionExpiredInQueue(question,now)){terminal.add(key);requests.delete(key);}
   else if(!terminal.has(key)&&(!previous||state>questionOrder.indexOf(previous.state)))requests.set(key,{key,question});
  }
  return [...requests.values()];

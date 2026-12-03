@@ -548,7 +548,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionTarget,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionTarget?:HTMLElement|null;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
  const {t,locale} = useI18n();
  const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
@@ -658,7 +658,9 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  },[contentKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
  const earlier=async()=>{if(earlierBusy)return;setEarlierBusy(true);setError('');const el=scroll.current!;position.current!.following=false;const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(item=>item.getBoundingClientRect().bottom>el.getBoundingClientRect().top);if(anchor)prepend.current={id:anchor.dataset.messageId!,top:anchor.getBoundingClientRect().top};try{await backend('LoadEarlier');await refresh();}catch{prepend.current=null;setError(t('chat.loadEarlierFailed'));}finally{setEarlierBusy(false);}};
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
+ const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&composerVisible} unavailable={observationFailed}/>;
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
+  {interactionTarget ? createPortal(interactions,interactionTarget) : interactionTarget===undefined&&<div className="chat-settings-entry">{interactions}</div>}
 
   <div className="chat-scroll" ref={scroll} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
@@ -694,8 +696,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    </div>
   </div>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
-  <footer className="interaction-composer">
-   {active&&composerVisible&&<InteractionDrawer queue={queue} refresh={refreshQuestions} unavailable={observationFailed}/>}
+  <footer>
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}

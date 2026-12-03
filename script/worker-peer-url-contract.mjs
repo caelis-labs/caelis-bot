@@ -33,7 +33,7 @@ export async function urlContractJourney({a,A,B,context,send,nativeStates,until,
   });
   const card=a.locator('.approval:visible').filter({hasText:title});
   await until(title+' visible A card',async()=>{
-   const dock=a.locator('.approval-dock-trigger');
+   const dock=a.locator('[data-interaction-drawer] .interaction-trigger');
    if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
    return await card.isVisible();
   });
@@ -97,7 +97,7 @@ export async function urlContractJourney({a,A,B,context,send,nativeStates,until,
   return r.status===200&&r.body.value.approvals.some(v=>v.id===remote.approval.id&&v.status==='pending');
  });
  await until('decline original remote request on A',async()=>{
-  const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
+  const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
   const card=a.locator('.approval:visible').filter({hasText:'B local URL protocol gap'});
   const decline=card.locator('.approval-choices button').filter({hasText:/拒绝|Decline/});
   if(await decline.isVisible()){await decline.click();return true;}return false;

@@ -107,3 +107,15 @@ test('historic unknown approval and answered question cannot reopen from stale d
  assert.deepEqual(interactionQueue([pending,historical,pending],[question,answered,question,next]),
   [{key:'question:'+questionIdentity(next),question:next}]);
 });
+
+test('expired unknown Q16/Q17 leave both badge and queue while live requests remain discoverable',()=>{
+ const q16={...card('Q16','unknown'),title:'',expiresAt:1,reason:'deadline'};
+ const q17={...card('Q17','unknown'),title:'',expiresAt:2};
+ const q18={...card('Q18','unknown'),expiresAt:4};
+ const pending=card('Q19');
+ const approval={id:'original-pending-approval',status:'pending'};
+ const observed=interactionQueue([approval],[q16,q17,q18,pending,q17],3_000);
+ assert.deepEqual(observed.map(entry=>entry.approval?.id??entry.question.shortId),[approval.id,'Q18','Q19']);
+ assert.deepEqual(visibleQuestionMessages([item([q16,q17])])[0].questionCards,[q16,q17]);
+ assert.equal(interactionQueue([],JSON.parse(JSON.stringify([q16,q17])),3_000).length,0);
+});
