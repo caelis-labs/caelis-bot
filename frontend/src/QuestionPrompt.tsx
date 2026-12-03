@@ -3,6 +3,7 @@ import type {QuestionCard} from './backend/contract';
 import {SetupButton} from './SetupLoading';
 import {backend} from './desktop';
 import {useI18n} from './i18n';
+import {webOperationNotSent} from './web-operations';
 import {questionAnswered,questionStatusKey,questionCopy,optionWords,displayUnits} from './question-presentation';
 
 export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refresh:()=>void;onAnswered:(card:QuestionCard)=>void}) {
@@ -26,9 +27,15 @@ export function QuestionPrompt({card,refresh,onAnswered}:{card:QuestionCard;refr
     :await backend<string>('DismissQuestion',card.shortId,card.binding,requestID);
    if(kind==='answer'&&(feedback==='回答已提交，等待后续回复。'||feedback==='回答已提交，不会重复发送。')){setSettled({requestID,scope,state:'answered'});onAnswered(card);}
    else if(kind==='dismiss'&&feedback==='问题已关闭，未提供答案。')setSettled({requestID,scope,state:'dismissed'});
+   // A different answer is fenced by the ledger. Refresh its card without
+   // storing this click as the owner of the unknown answer.
+   else if(kind==='answer'&&feedback==='回答投递结果待核对，不会重复发送。')setError(t('chat.replyRejected'));
    else if(feedback.includes('待核对')||feedback.includes('不会自动重发')||feedback.includes('投递后'))setSettled({requestID,scope,state:'unknown'});
    else setError(t('chat.replyRejected'));
-  } catch {setSettled({requestID,scope,state:'unknown'});}
+  } catch(error){
+   if(webOperationNotSent(error))setError(t('chat.replyRejected'));
+   else setSettled({requestID,scope,state:'unknown'});
+  }
   finally {inFlight.current=false;setBusy(false);refresh();}
  };
  if(questionAnswered(state))return null;

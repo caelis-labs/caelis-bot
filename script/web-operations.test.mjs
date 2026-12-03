@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createWebOperations} from '../frontend/src/web-operations.ts';
+import {createWebOperations,webOperationNotSent} from '../frontend/src/web-operations.ts';
 function fixture(){
  const saved=new Map(),posts=[],receipts=new Map();let counter=0,reply;
  const failure=(code,detail)=>Object.assign(Error(detail||code),{code,detail});
@@ -90,4 +90,76 @@ test('inflight remote question answer leaves another original question usable',a
  const path='/api/v1/conversation/answer-question';const remote=invoke(path,['Q-remote','native-binding','answer','original-remote-answer'],false);await started;
  assert.equal(await invoke(path,['Q-local','local-binding','answer','original-local-answer'],false),'recorded');
  release();await remote;assert.equal(posts.length,2);
+});
+
+const answerPath='/api/v1/conversation/answer-question',pendingKey='caelisbot.pending-operations';
+function answerFixture(slots,receipts){
+ const saved=new Map([[pendingKey,JSON.stringify(slots)]]),reads=[],posts=[];
+ const reload=()=>createWebOperations({
+  storage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
+  identity:()=>{throw Error('answers must use their own identity')},
+  failure:code=>Object.assign(Error(code),{code}),
+  receipt:async(id,allowMissing)=>{
+   reads.push(id);
+   return receipts[id]??{state:allowMissing?'missing':'pending'};
+  },
+  post:async(path,body)=>{
+   assert.equal(path,answerPath);posts.push(body);
+   receipts[body.id]={state:'complete',value:body.args[2]};
+   return {value:body.args[2]};
+  },
+ });
+ return {reads,posts,reload,slots:()=>JSON.parse(saved.get(pendingKey))};
+}
+test('fresh card sends one answer with a retained old Web receipt, before and after reload',async()=>{
+ for(const previous of [{state:'pending'},{state:'complete',value:'original'}]){
+  const oldScope=answerPath+'@Q1',scope=answerPath+'@'+JSON.stringify(['Q1','binding','old-scope']);
+  const slots={[oldScope]:'old-web-id',[scope]:'old-scope.original'};
+  const f=answerFixture(slots,{'old-web-id':previous,'old-scope.original':previous});
+  const retry=['Q1','binding','new answer','fresh-scope.retry'];
+  assert.equal(await f.reload()(answerPath,retry,false),'new answer');
+  assert.equal(await f.reload()(answerPath,retry,false),'new answer');
+  assert.deepEqual(f.posts,[{id:retry[3],args:retry}]);
+  assert.deepEqual(f.reads,[retry[3],retry[3]]);
+  assert.deepEqual(f.slots(),slots);
+ }
+});
+test('same-card receipt lookup distinguishes the original and a new click',async()=>{
+ const scope=answerPath+'@'+JSON.stringify(['Q1','binding','same-scope']);
+ const oldID='same-scope.original',old=['Q1','binding','original',oldID];
+ const next=['Q1','binding','new answer','same-scope.next'];
+ const receipts={[oldID]:{state:'pending'}};
+ const f=answerFixture({[scope]:oldID},receipts);
+ const call=f.reload();
+ await assert.rejects(call(answerPath,old,false),error=>error.code==='operation_unconfirmed'&&!webOperationNotSent(error));
+ await assert.rejects(call(answerPath,next,false),error=>error.code==='operation_unconfirmed'&&webOperationNotSent(error));
+ assert.deepEqual(f.slots(),{[scope]:oldID});
+ receipts[oldID]={state:'complete',value:'original'};
+ await assert.rejects(call(answerPath,next,false),error=>error.code==='previous_operation_resolved'&&webOperationNotSent(error));
+ assert.deepEqual(f.reads,[oldID,oldID,oldID]);
+ assert.deepEqual(f.posts,[]);
+ assert.equal(await call(answerPath,next,false),'new answer');
+ assert.deepEqual(f.posts,[{id:next[3],args:next}]);
+});
+test('concurrent same-card calls keep uncertainty with the submitted identity',async()=>{
+ let release,entered;
+ const holding=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{entered=resolve;});
+ const posts=[];
+ const call=createWebOperations({
+  storage:{getItem:()=>null,setItem(){}},
+  identity:()=>{throw Error('unexpected identity generation');},
+  failure:code=>Object.assign(Error(code),{code}),
+  receipt:async()=>({state:'missing'}),
+  post:async(_,body)=>{posts.push(body);entered();await holding;return {value:'original'};},
+ });
+ const original=['Q1','binding','original','scope.original'];
+ const first=call(answerPath,original,false);
+ await started;
+ try{
+  await assert.rejects(call(answerPath,original,false),error=>error.code==='operation_unconfirmed'&&!webOperationNotSent(error));
+  await assert.rejects(call(answerPath,['Q1','binding','different click','scope.other'],false),error=>error.code==='operation_unconfirmed'&&webOperationNotSent(error));
+ }finally{release();}
+ assert.equal(await first,'original');
+ assert.deepEqual(posts,[{id:original[3],args:original}]);
 });

@@ -66,8 +66,9 @@ export function createWebTransport(bootstrap:WebBootstrap){
   const response=await fetch(path,{signal:AbortSignal.timeout(8000)});const result=await response.json();
   if(!response.ok){if(response.status===401)window.dispatchEvent(new Event('web-logged-out'));throw new HTTPFailure(result.error,response.status);}return result;
  }});
- const invoke=createWebOperations({storage:sessionStorage,identity,post:request,failure:(code,detail)=>new HTTPFailure(code,409,detail),receipt:async(id)=>{
-  const response=await fetch('/api/v1/operations/'+id,{signal:AbortSignal.timeout(8000)});
+ const invoke=createWebOperations({storage:sessionStorage,identity,post:request,failure:(code,detail)=>new HTTPFailure(code,409,detail),receipt:async(id,allowMissing)=>{
+  const response=await fetch('/api/v1/operations/'+encodeURIComponent(id),{signal:AbortSignal.timeout(8000)});
+  if(allowMissing&&response.status===404&&(await response.json()).error==='operation_unavailable')return {state:'missing'};
   if(!response.ok)throw new HTTPFailure('operation_unconfirmed',response.status);
   return await response.json();
  }});
