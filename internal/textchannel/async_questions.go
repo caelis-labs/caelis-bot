@@ -100,7 +100,7 @@ func (s *Store) HandleDesktopQuestion(ctx context.Context, requestID, shortID, b
 		return "这条问题卡片已失效，请使用最新卡片。"
 	}
 	if err := s.RecordOrigin(requestID, Origin{Channel: "desktop", Conversation: "local"}); err != nil {
-		return "本地记录不可用，回答未提交；请重试。"
+		return answerNotSubmitted
 	}
 	return s.Handle(ctx, Inbound{Channel: "desktop", Conversation: "local", ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
 }
@@ -466,6 +466,7 @@ func asyncCardEntriesText(entries []indexedAsyncQuestion, presentedOnly bool) st
 
 func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapshot, id, key string) string {
 	s.mu.Lock()
+	_ = s.resolveAnswerAdmissionLocked()
 	q := s.state.AsyncQuestions[id]
 	if in.expectedQuestionBinding != "" && in.expectedQuestionBinding != q.Fingerprint {
 		s.mu.Unlock()
@@ -561,17 +562,25 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 			compact := compactQuestion(current)
 			s.state.AsyncQuestions[id] = compact
 			s.state.AsyncReceipts[asyncKey(current)] = compact
+			var admission *pendingAnswerAdmission
+			if failure.Completion != nil {
+				admission = &pendingAnswerAdmission{
+					before: beforeClaim, replyID: current.ReplyID, operationID: current.OperationID,
+					replyKey: key, failure: failure,
+				}
+				s.pendingAnswerAdmission = admission
+			}
 			updated := s.asyncUpdateLocked(current)
 			observer := s.onAsyncUpdate
 			s.mu.Unlock()
 			if observer != nil {
 				observer(updated)
 			}
-			return s.reply(key, "回答投递结果待核对，不会自动重发。")
+			return s.replyForAdmission(key, answerUnconfirmed, admission)
 		}
 		s.state.AsyncQuestions[id] = beforeClaim
 		s.mu.Unlock()
-		return s.reply(key, "本地记录不可用，回答未提交；请重试。")
+		return s.reply(key, answerNotSubmitted)
 	}
 	s.mu.Unlock()
 	var receipt api.Receipt
@@ -588,7 +597,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	current = s.state.AsyncQuestions[id]
 	previous := current
 	previousClosed, hadClosed := s.state.AsyncClosed[asyncKey(current)]
-	feedback := "回答投递结果待核对，不会自动重发。"
+	feedback := answerUnconfirmed
 	if err == nil && receipt.Outcome == "accepted" {
 		current.State = "answered"
 		current.ClosedAt = time.Now().Unix()

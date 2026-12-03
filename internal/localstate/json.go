@@ -42,6 +42,11 @@ func WriteAdmission(path string, value any) error {
 	return write(path, value, 2*time.Second, true, writeBytes)
 }
 
+// PrepareWrite supplies a value to Write or WriteAdmission after older
+// writes on the same path finish. It runs in the caller within the same
+// write budget. The caller still owns the value until encoding completes.
+type PrepareWrite func() (any, error)
+
 func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
 	if path == "" {
 		return nil
@@ -52,11 +57,15 @@ func write(path string, value any, timeout time.Duration, guardPublication bool,
 	if guardPublication {
 		attempt.publication.Store(publicationPending)
 	}
-	body, err := json.Marshal(value)
-	if err != nil {
-		return attempt.failure(err)
+	prepare, deferred := value.(PrepareWrite)
+	var body []byte
+	if !deferred {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return attempt.failure(err)
+		}
+		body = encoded
 	}
-	body = append(body, '\n')
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	gate := writerGate(path)
@@ -66,10 +75,24 @@ func write(path string, value any, timeout time.Duration, guardPublication bool,
 	case <-ctx.Done():
 		return attempt.failure(ctx.Err())
 	}
+	if deferred && ctx.Err() == nil {
+		attempt.stage.Store(writeEncode)
+		prepared, err := prepare()
+		if err != nil {
+			<-gate
+			return attempt.failure(err)
+		}
+		body, err = json.Marshal(prepared)
+		if err != nil {
+			<-gate
+			return attempt.failure(err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		<-gate
 		return attempt.failure(err)
 	}
+	body = append(body, '\n')
 	attempt.stage.Store(writeDispatch)
 	done := make(chan WriteCompletion, 1)
 	go func() {

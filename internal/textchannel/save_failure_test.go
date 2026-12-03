@@ -6,11 +6,152 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
+
+func TestAnswerFeedbackUsesCompletedClaimWrite(t *testing.T) {
+	rejected := &localstate.WriteError{Stage: "rename", Err: os.ErrPermission}
+	unconfirmed := &localstate.WriteError{Stage: "rename", Err: os.ErrInvalid, MayHavePublished: true}
+	for _, test := range []struct {
+		name                string
+		outcome             error
+		holdThroughFeedback bool
+		wantState           string
+	}{
+		{name: "rejection while feedback is queued", outcome: rejected},
+		{name: "rejection after feedback deadline", outcome: rejected, holdThroughFeedback: true},
+		{name: "late replacement", wantState: "unknown"},
+		{name: "unconfirmed replacement", outcome: unconfirmed, wantState: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				s, err := Open(root, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				item := lifecycleQuestion()
+				card, err := s.AsyncWorkCard(item, "owner", "work")
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding := card.QuestionCards[0].Binding
+				origin := Origin{Channel: "desktop", Conversation: "local"}
+				const original = "original-input"
+				if err := s.RecordOrigin(original, origin); err != nil {
+					t.Fatal(err)
+				}
+				calls := make(chan string, 8)
+				answer := func(_ context.Context, in Inbound, work, owner, itemID, _ string) (api.Receipt, error) {
+					calls <- in.ID
+					return api.Receipt{ID: WorkerAnswerRequestID(in, work, itemID), Outcome: "accepted"}, nil
+				}
+				s.SetAsyncWorkAnswerer(answer)
+
+				entered, release, queued := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				writerDone := make(chan error, 1)
+				completion := make(chan localstate.WriteCompletion, 1)
+				s.writeAdmission = func(path string, value any) error {
+					go func() {
+						// Model the original writer reporting its result while it
+						// still owns the gate on this ledger path.
+						writerDone <- localstate.Write(path, localstate.PrepareWrite(func() (any, error) {
+							close(entered)
+							<-release
+							completion <- localstate.WriteCompletion{Err: test.outcome}
+							return value, test.outcome
+						}))
+					}()
+					<-entered
+					return &localstate.WriteError{Stage: "rename", Err: context.DeadlineExceeded, MayHavePublished: true, Completion: completion}
+				}
+				firstWrite := sync.OnceFunc(func() { close(queued) })
+				s.write = func(path string, value any) error {
+					firstWrite()
+					return localstate.Write(path, value)
+				}
+				feedback := make(chan string, 1)
+				go func() {
+					feedback <- s.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", api.Snapshot{})
+				}()
+				<-queued
+				synctest.Wait()
+				var got string
+				var revision uint64
+				if test.holdThroughFeedback {
+					got = <-feedback
+					revision = s.Revision()
+				}
+				close(release)
+				if !test.holdThroughFeedback {
+					got = <-feedback
+				}
+				if err := <-writerDone; test.outcome == nil && err != nil {
+					t.Fatal(err)
+				}
+				wantFeedback := answerUnconfirmed
+				if test.wantState == "" && !test.holdThroughFeedback {
+					wantFeedback = answerNotSubmitted
+				}
+				if got != wantFeedback || len(calls) != 0 {
+					t.Fatalf("feedback=%q, want %q, native calls=%d", got, wantFeedback, len(calls))
+				}
+				if test.holdThroughFeedback {
+					if s.Revision() <= revision || len(s.AsyncAnswerReceipts()) != 0 {
+						t.Fatal("the running Store did not clear the provisional receipt")
+					}
+					if err := s.RecordOrigin("later-input", origin); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reopened, err := Open(root, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := reopened.state.AsyncQuestions["Q1"]
+				if q.State != test.wantState || q.Fingerprint != binding {
+					t.Fatalf("reopen state=%q, want %q, binding=%q", q.State, test.wantState, q.Fingerprint)
+				}
+				if test.wantState == "unknown" {
+					op := WorkerAnswerRequestID(Inbound{Channel: origin.Channel, Conversation: origin.Conversation, ID: original}, "work", item.ID)
+					want := []AsyncAnswerReceipt{{WorkID: "work", OperationID: op}}
+					if q.ReplyID != original || !slices.Equal(reopened.AsyncAnswerReceipts(), want) {
+						t.Fatal("reopen lost the original receipt")
+					}
+				}
+				reopened.SetAsyncWorkAnswerer(answer)
+				var retries sync.WaitGroup
+				for _, id := range []string{"retry", "retry", "competitor"} {
+					retries.Go(func() {
+						reopened.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", api.Snapshot{})
+					})
+				}
+				retries.Wait()
+				if test.wantState == "unknown" {
+					if len(calls) != 0 {
+						t.Fatal("an uncertain original reached Runtime again")
+					}
+				} else if len(calls) != 1 || !slices.Contains([]string{"retry", "competitor"}, <-calls) {
+					t.Fatal("exactly one fresh retry should reach Runtime")
+				}
+				reopened, err = Open(root, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopened.SetAsyncWorkAnswerer(answer)
+				reopened.HandleDesktopQuestion(t.Context(), "after-second-reopen", "Q1", binding, "2", api.Snapshot{})
+				if len(calls) != 0 {
+					t.Fatal("an already fenced answer reached Runtime after another reopen")
+				}
+			})
+		})
+	}
+}
 
 func TestUnconfirmedAnswerClaimReplacementRetainsOriginalFence(t *testing.T) {
 	root := t.TempDir()

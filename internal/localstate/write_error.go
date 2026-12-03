@@ -22,7 +22,7 @@ type WriteError struct {
 	MayHavePublished bool
 	// Completion is set only when the wait expired after starting the writer.
 	// The original error remains a timeout even if this result confirms a
-	// later commit. This channel has one result and is for diagnostics only.
+	// later commit. The single result is sent before releasing the writer gate.
 	Completion <-chan WriteCompletion
 }
 

@@ -37,6 +37,7 @@ func questionCard(q AsyncButtonQuestion) api.QuestionCard {
 func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
 	var cards []api.QuestionCard
 	for id, q := range s.state.AsyncQuestions {
 		if workID == "" || q.WorkID != workID || q.State == "answered" || q.State == "" && (asyncExpired(q) || s.state.AsyncActive[q.ItemID] != q.Fingerprint) {
@@ -62,6 +63,7 @@ func (s *Store) closeAsyncLocked(id string, q asyncQuestion, state, reason strin
 // Missing bounded history and an unobserved Worker are never terminal evidence.
 func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) error {
 	s.mu.Lock()
+	_ = s.resolveAnswerAdmissionLocked()
 	var replies []struct{ request, binding, outcome string }
 	observer := s.onQuestionReplyOutcome
 	committed := false
@@ -171,6 +173,7 @@ func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) erro
 func (s *Store) ProjectQuestions(items []api.Item) ([]api.Item, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
 	result := append([]api.Item(nil), items...)
 	for i, item := range result {
 		if reply := item.QuestionReply; reply != nil {
