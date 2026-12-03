@@ -155,6 +155,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 		var revision uint64
 		var priorConnection string
 		var priorPluginRecoveryPending bool
+		var historyRepairOwner string
 		type admissionState struct {
 			owner, turn, connection, phase, receipt, outcome string
 			canSend                                          bool
@@ -205,6 +206,12 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				a.Weixin.ObserveTurn(snapshot)
 			}
 			a.Backend.ObserveChat(snapshot)
+			if snapshot.Connection == "ready" && snapshot.ChatOwner != "" && snapshot.RuntimeOwner != historyRepairOwner {
+				historyRepairOwner = snapshot.RuntimeOwner
+				a.workers.Go(func() { a.Backend.RepairCaelisChatHistory(ctx, entry.engine) })
+			} else if snapshot.Connection != "ready" {
+				historyRepairOwner = ""
+			}
 			if entry.engine != a.currentEngine() {
 				continue
 			}

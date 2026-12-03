@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -17,7 +18,10 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
-const currentProjectionVersion = 9
+const (
+	lastFullProjectionRebuild = 9
+	currentProjectionVersion  = 10
+)
 
 // Hold newly observed native inputs until the prompt's receipt can identify
 // them exactly. The canonical transcript remains intact, including on restart.
@@ -199,7 +203,7 @@ func loadBinding(path string) (binding, error) {
 	if b.ProjectionVersion > currentProjectionVersion || b.ProjectionVersion < 0 {
 		return b, errors.New("Caelis 消息投影版本无法识别，请保留文件")
 	}
-	if b.ProjectionVersion < currentProjectionVersion {
+	if b.ProjectionVersion < lastFullProjectionRebuild {
 		// Rebuild only the derived transcript with the current projection.
 		// Native identity, command journals and desktop receipts remain intact.
 		for _, v := range b.Views {
@@ -222,6 +226,15 @@ func loadBinding(path string) (binding, error) {
 				f.DeliveryFailure = j.Outcome
 				b.CommandFollowups[id] = f
 			}
+		}
+	}
+	if b.ProjectionVersion < currentProjectionVersion {
+		if resident := b.Views[b.Session.SessionId]; resident != nil && slices.ContainsFunc(resident.Items, func(item api.Item) bool {
+			return item.Kind == "user" && item.SeenAt == 0
+		}) {
+			// Refresh the recent transcript for original user times. Keep the
+			// cached items so replacement still knows their original input scopes.
+			resident.Cursor = ""
 		}
 		b.ProjectionVersion = currentProjectionVersion
 	}

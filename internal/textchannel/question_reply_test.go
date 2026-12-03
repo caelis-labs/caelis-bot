@@ -35,20 +35,20 @@ func TestDesktopReplyPresentationUsesOriginalBindingAndReceipt(t *testing.T) {
 			})
 			q := card.QuestionCards[0]
 			snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-			s.HandleDesktopQuestion(t.Context(), "original-reply", q.ShortID, q.Binding, "2", snapshot)
+			s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-reply", q.ShortID, q.Binding, "2", snapshot)
 			if len(updates) != 2 || updates[1].QuestionReply == nil {
 				t.Fatal(updates)
 			}
 			reply := updates[1].QuestionReply
-			if reply.Answer != "使用远端" || reply.Title != q.Title || reply.Binding != q.Binding || reply.ShortID != q.ShortID || reply.Outcome != outcome || updates[1].RequestID != "original-reply" {
+			if reply.Answer != "使用远端" || reply.Title != q.Title || reply.Binding != q.Binding || reply.ShortID != q.ShortID || reply.Outcome != outcome || updates[1].RequestID != s.answerScope+".original-reply" {
 				t.Fatalf("wrong projection: %+v", reply)
 			}
-			s.HandleDesktopQuestion(t.Context(), "original-reply", q.ShortID, q.Binding, "2", snapshot)
+			s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-reply", q.ShortID, q.Binding, "2", snapshot)
 			if calls != 1 {
 				t.Fatal("replayed original submission")
 			}
 			// A stale/recycled display handle must never label or submit a new answer.
-			s.HandleDesktopQuestion(t.Context(), "stale-reply", q.ShortID, "different-binding", "1", snapshot)
+			s.HandleDesktopQuestion(t.Context(), s.answerScope+".stale-reply", q.ShortID, "different-binding", "1", snapshot)
 			if len(updates) != 2 || calls != 1 {
 				t.Fatal("stale card gained display or dispatch authority")
 			}
@@ -70,14 +70,14 @@ func TestReplyProjectionReconcilesOnlyOriginalReceipt(t *testing.T) {
 	})
 	q := card.QuestionCards[0]
 	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-	s.HandleDesktopQuestion(t.Context(), "original", q.ShortID, q.Binding, "继续", snapshot)
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".original", q.ShortID, q.Binding, "继续", snapshot)
 	snapshot.LastReceipt = api.Receipt{ID: "other", Outcome: "accepted"}
 	s.ReconcileAsync(snapshot, nil)
 	projected, _ := s.ProjectQuestions([]api.Item{reply})
 	if projected[0].QuestionReply.Outcome != "unknown" {
 		t.Fatal("unrelated receipt confirmed reply")
 	}
-	snapshot.LastReceipt.ID = "original"
+	snapshot.LastReceipt.ID = s.answerScope + ".original"
 	s.ReconcileAsync(snapshot, nil)
 	projected, _ = s.ProjectQuestions([]api.Item{reply})
 	if projected[0].QuestionReply.Outcome != "accepted" {
@@ -95,11 +95,11 @@ func TestLateQuestionOutcomeNotifiesOnlyAfterOriginalReceipt(t *testing.T) {
 			})
 			q := card.QuestionCards[0]
 			snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-			s.HandleDesktopQuestion(t.Context(), "original", q.ShortID, q.Binding, "继续", snapshot)
+			s.HandleDesktopQuestion(t.Context(), s.answerScope+".original", q.ShortID, q.Binding, "继续", snapshot)
 			notifications := 0
 			s.SetQuestionReplyOutcomeObserver(func(request, binding, result string) {
 				notifications++
-				if request != "original" || binding != q.Binding || result != outcome {
+				if request != s.answerScope+".original" || binding != q.Binding || result != outcome {
 					t.Fatalf("wrong original receipt: %q %q %q", request, binding, result)
 				}
 				// Also prove the callback is outside the control lock.
@@ -112,7 +112,7 @@ func TestLateQuestionOutcomeNotifiesOnlyAfterOriginalReceipt(t *testing.T) {
 			if notifications != 0 {
 				t.Fatal("unrelated receipt notification")
 			}
-			snapshot.LastReceipt.ID = "original"
+			snapshot.LastReceipt.ID = s.answerScope + ".original"
 			if err := s.ReconcileAsync(snapshot, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +145,7 @@ func TestOriginalRejectedReplyIdentityUnlocksOnlyItsOwnQuestionAttempt(t *testin
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
 	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-	s.HandleDesktopQuestion(t.Context(), "original", q.ShortID, q.Binding, "2", snapshot)
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".original", q.ShortID, q.Binding, "2", snapshot)
 	snapshot.LastReceipt = api.Receipt{ID: "unrelated", Outcome: "rejected"}
 	if err = s.ReconcileAsync(snapshot, nil); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestOriginalRejectedReplyIdentityUnlocksOnlyItsOwnQuestionAttempt(t *testin
 	if cards[0].QuestionCards[0].State != "unknown" || cards[0].QuestionCards[0].RejectedReplyID != "" {
 		t.Fatal(cards)
 	}
-	snapshot.LastReceipt.ID = "original"
+	snapshot.LastReceipt.ID = s.answerScope + ".original"
 	if err = s.ReconcileAsync(snapshot, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestOriginalRejectedReplyIdentityUnlocksOnlyItsOwnQuestionAttempt(t *testin
 	}
 	cards, _ = restored.ProjectQuestions([]api.Item{card})
 	got := cards[0].QuestionCards[0]
-	if got.State != "" || got.RejectedReplyID != "original" || got.Binding != q.Binding {
+	if got.State != "" || got.RejectedReplyID != s.answerScope+".original" || got.Binding != q.Binding {
 		t.Fatalf("wrong original rejection: %+v", got)
 	}
 }

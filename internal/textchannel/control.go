@@ -4,6 +4,7 @@ package textchannel
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -71,7 +72,7 @@ type document struct {
 	Prompts                    map[string]prompt              // active or unresolved short references
 	Claims                     map[string]claim               // native request ID, shared across transports
 	Answers                    map[string]map[string][]string // non-secret answers waiting on one native request
-	Replies                    map[string]string              // original channel message ID -> immutable feedback
+	Replies                    map[string]string              // original channel message ID -> feedback
 	ReplyTimes                 map[string]int64               // Unix microseconds of the original feedback
 	Cards                      map[string]cardBinding         // confirmed transport message ID -> native prompt
 	SecretShortIDs             map[string]bool                `json:"secretShortIds,omitempty"` // bounded by the Q-number pool; protects stale bare answers after reuse
@@ -87,6 +88,10 @@ type Store struct {
 	revision               uint64
 	mu                     sync.Mutex
 	path                   string
+	answerScope            string // changes on ledger reopen, independent of question bindings
+	write                  func(string, any) error
+	writeAdmission         func(string, any) error
+	pendingAnswerAdmission *pendingAnswerAdmission
 	state                  document
 	secretAnswers          map[string]map[string][]string // intentionally memory-only; lost on restart
 	decide                 func(context.Context, api.Decision) error
@@ -107,9 +112,20 @@ func shortIDExpired(issuedAt int64) bool {
 }
 
 func Open(root string, decide func(context.Context, api.Decision) error) (*Store, error) {
-	s := &Store{path: filepath.Join(root, "text-channel-control.json"), decide: decide, secretAnswers: map[string]map[string][]string{}}
+	return openWithWriters(root, decide, localstate.Write, localstate.WriteAdmission)
+}
+
+func openWithWriters(root string, decide func(context.Context, api.Decision) error, write, writeAdmission func(string, any) error) (*Store, error) {
+	s := &Store{
+		path:           filepath.Join(root, "text-channel-control.json"),
+		answerScope:    rand.Text(),
+		write:          write,
+		writeAdmission: writeAdmission,
+		decide:         decide,
+		secretAnswers:  map[string]map[string][]string{},
+	}
 	s.state = document{AsyncRetired: map[string]bool{}, AsyncClosed: map[string]asyncQuestion{}, Version: 1, Origins: map[string]Origin{}, Prompts: map[string]prompt{}, Claims: map[string]claim{}, Answers: map[string]map[string][]string{}, Replies: map[string]string{}, ReplyTimes: map[string]int64{}, Cards: map[string]cardBinding{}, SecretShortIDs: map[string]bool{}, AsyncQuestions: map[string]asyncQuestion{}, AsyncActive: map[string]string{}}
-	b, err := os.ReadFile(s.path)
+	b, err := localstate.ReadAfterWrites(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
@@ -250,12 +266,26 @@ func Open(root string, decide func(context.Context, api.Decision) error) (*Store
 	return s, nil
 }
 func (s *Store) save() error {
+	return s.saveUsing(s.write)
+}
+
+func (s *Store) saveUsing(write func(string, any) error) error {
 	previous := s.state
 	previousSecret := maps.Clone(s.secretAnswers)
-	s.state = cloneMaintenanceState(s.state)
-	s.compactClosedQuestionCopies()
-	s.compactNativeControls()
-	if err := localstate.Write(s.path, s.state); err != nil {
+	var value any
+	if s.pendingAnswerAdmission == nil {
+		value = s.prepareSave()
+	} else {
+		value = localstate.PrepareWrite(func() (any, error) {
+			if err := s.resolveAnswerAdmissionLocked(); err != nil {
+				return nil, err
+			}
+			// The earlier writer's result also applies if this save fails.
+			previous = s.state
+			return s.prepareSave(), nil
+		})
+	}
+	if err := write(s.path, value); err != nil {
 		failure := localstate.DescribeFailure(err)
 		if s.lastSaveError == nil || localstate.DescribeFailure(s.lastSaveError).Reason() != failure.Reason() {
 			slog.Warn("Text channel state save failed", "reason", failure.Reason(), "elapsed_ms", failure.ElapsedMS)
@@ -265,8 +295,16 @@ func (s *Store) save() error {
 		s.secretAnswers = previousSecret
 		return err
 	}
+	s.pendingAnswerAdmission = nil
 	s.revision++
 	return nil
+}
+
+func (s *Store) prepareSave() document {
+	s.state = cloneMaintenanceState(s.state)
+	s.compactClosedQuestionCopies()
+	s.compactNativeControls()
+	return s.state
 }
 
 // RecordOrigin runs before native Submit. It prevents echoing the original
@@ -950,7 +988,7 @@ func (s *Store) RecoverSecretInput(in Inbound, shortID string) string {
 func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) string {
 	key := in.Channel + "\x00" + in.Conversation + "\x00" + in.ID
 	s.mu.Lock()
-	if previous, ok := s.state.Replies[key]; ok {
+	if previous, ok := s.replayReplyLocked(key); ok {
 		s.mu.Unlock()
 		return previous
 	}
@@ -1298,16 +1336,44 @@ func routineAcknowledgement(body string) bool {
 }
 
 func (s *Store) reply(key, body string) string {
+	return s.replyForAdmission(key, body, nil)
+}
+
+// Replays of the original request share any confirmed rejection, even if the
+// feedback save previously timed out. The next checkpoint records it for reopen.
+func (s *Store) replayReplyLocked(key string) (string, bool) {
+	_ = s.resolveAnswerAdmissionLocked()
+	if admission := s.pendingAnswerAdmission; admission != nil && admission.rejected && admission.replyKey == key {
+		_ = s.save()
+	}
+	body, exists := s.state.Replies[key]
+	return body, exists
+}
+
+func (s *Store) recordReplyLocked(key, body string) int64 {
+	if _, exists := s.state.Replies[key]; !exists {
+		s.state.ReplyOrder = append(s.state.ReplyOrder, key)
+		s.state.ReplyTimes[key] = time.Now().UnixMicro()
+	}
+	s.state.Replies[key] = body
+	return s.state.ReplyTimes[key]
+}
+
+func (s *Store) replyForAdmission(key, body string, admission *pendingAnswerAdmission) string {
 	s.mu.Lock()
-	if existing, exists := s.state.Replies[key]; exists {
+	if existing, exists := s.replayReplyLocked(key); exists {
 		s.mu.Unlock()
 		return existing
 	}
-	s.state.ReplyOrder = append(s.state.ReplyOrder, key)
-	s.state.Replies[key] = body
-	seenAt := time.Now().UnixMicro()
-	s.state.ReplyTimes[key] = seenAt
+	if admission != nil && admission.poll() && admission.rejected {
+		body = answerNotSubmitted
+	}
+	seenAt := s.recordReplyLocked(key, body)
 	_ = s.save()
+	_ = s.resolveAnswerAdmissionLocked()
+	if stored, ok := s.state.Replies[key]; ok {
+		body = stored
+	}
 	observer := s.onNotice
 	s.mu.Unlock()
 	if observer != nil && !strings.HasPrefix(key, "bot\x00resident\x00") && !routineAcknowledgement(body) {
@@ -1340,5 +1406,6 @@ func (s *Store) Notices() []Notice {
 func (s *Store) Revision() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
 	return uint64(len(s.state.ReplyOrder)) + s.revision
 }

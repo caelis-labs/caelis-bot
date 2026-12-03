@@ -74,3 +74,14 @@ test('explicit earlier pagination may add a boundary, while removed rows release
  const differentRequest={...user,requestId:'two',seenAt:at('2026-10-11T10:01:00')};
  assert.deepEqual(dividers(chatTimeline([prior,differentRequest],earlier.anchors)),[undefined,undefined]);
 });
+
+test('a settled history correction updates the old row and the following divider',()=>{
+ const before=message('before','2026-10-11T09:00:00');
+ const restored={...user,id:'stored-user',status:'completed',seenAt:at('2026-10-11T09:12:00')};
+ const after=message('after','2026-10-11T09:13:00');
+ const damaged={...restored,seenAt:at('2026-10-12T12:00:00')};
+ const reopened=chatTimeline([before,after,damaged]);
+ const fixed=chatTimeline([before,restored,after],reopened.anchors);
+ assert.deepEqual(dividers(fixed),[undefined,restored.seenAt,undefined]);
+ assert.deepEqual(dividers(chatTimeline([before,restored,after],fixed.anchors)),dividers(fixed));
+});

@@ -16,7 +16,7 @@ func TestReviewLaterCommentaryMustNotExpireUnansweredSibling(t *testing.T) {
 	s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "answer-field-one", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".answer-field-one", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	// Codex projects every non-async agentMessage into Result, including commentary.
 	next := api.WorkState{Runtime: "codex", TurnKey: "answer-continuation", Task: api.Task{ID: "work", Status: "completed", Result: "The first choice is recorded; I still need your demo connection answer."}}
 	if err := s.ReconcileAsync(api.Snapshot{}, []api.WorkState{next}); err != nil {
@@ -41,7 +41,7 @@ func TestReviewPresentationMustNotReverseChoiceMeaning(t *testing.T) {
 		delivered = input
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "visible-local-choice", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".visible-local-choice", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	if strings.Contains(delivered, "Publish publicly to the production website") {
 		t.Fatalf("visible choice %q submitted hidden opposite original option: %s", card.QuestionCards[0].Options[0], delivered)
 	}
@@ -60,7 +60,7 @@ func TestReviewUnknownOldSchemaReplayMustKeepNewQuestion(t *testing.T) {
 	s.SetAsyncAnswerer(func(context.Context, Inbound, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "uncertain-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".uncertain-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
 	next := lifecycleQuestion()
 	next.AsyncQuestions = []api.AsyncQuestion{{Title: "Updated question", Options: []string{"New one", "New two"}}}
 	current, err := s.AsyncCard(next, "owner")
@@ -91,7 +91,7 @@ func TestRetiredUnknownReceiptSurvivesRestartAndLateDispatch(t *testing.T) {
 	s.SetAsyncUpdateObserver(func(item api.Item) { update = item })
 	go func() {
 		defer close(done)
-		s.HandleDesktopQuestion(context.Background(), "original-unknown-request", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
+		s.HandleDesktopQuestion(context.Background(), s.answerScope+".original-unknown-request", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
 	}()
 	<-entered
 	next := lifecycleQuestion()
@@ -117,7 +117,7 @@ func TestRetiredUnknownReceiptSurvivesRestartAndLateDispatch(t *testing.T) {
 		t.Fatal("retired generation revived", replay)
 	}
 	prior := s.state.AsyncQuestions["Q1"]
-	if prior.State != "unknown" || prior.ReplyID != "original-unknown-request" || !s.state.AsyncRetired[prior.Fingerprint] {
+	if prior.State != "unknown" || prior.ReplyID != card.QuestionCards[0].AnswerScope+".original-unknown-request" || !s.state.AsyncRetired[prior.Fingerprint] {
 		t.Fatal("lost unknown receipt", prior)
 	}
 	if archived := s.state.AsyncReceipts[asyncKey(prior)]; archived.State != "unknown" || archived.ReplyID != prior.ReplyID {

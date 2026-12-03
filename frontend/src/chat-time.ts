@@ -9,8 +9,8 @@ export function chatTimeDivider(previous:number|undefined,current:number|undefin
  return before.getFullYear()!==after.getFullYear()||before.getMonth()!==after.getMonth()||before.getDate()!==after.getDate()||Math.abs(current-previous)>=groupGapMicros;
 }
 
-type TimedMessage={id:string;requestId?:string;seenAt?:number};
-export type ChatTimeAnchor={previousKey:string|undefined;seenAt:number|undefined;dividerAt:number|undefined};
+type TimedMessage={id:string;requestId?:string;seenAt?:number;kind?:string;status?:string};
+export type ChatTimeAnchor={id:string;initiallySettledUser:boolean;previousKey:string|undefined;seenAt:number|undefined;dividerAt:number|undefined};
 
 // Decide a row's layout before rendering it. A native acknowledgement may replace
 // an optimistic ID or fill in SeenAt later; neither should insert a new divider
@@ -18,16 +18,22 @@ export type ChatTimeAnchor={previousKey:string|undefined;seenAt:number|undefined
 export function chatTimeline<T extends TimedMessage>(items:readonly T[],previous:ReadonlyMap<string,ChatTimeAnchor>=new Map()) {
  const anchors=new Map<string,ChatTimeAnchor>();
  let before:ChatTimeAnchor|undefined,previousKey:string|undefined;
+ let previousCorrected=false;
  const rows=items.map(item=>{
   const key=item.requestId?`request:${item.requestId}`:`item:${item.id}`;
   const prior=previous.get(key);
-  const seenAt=prior?.seenAt??(validTime(item.seenAt)?item.seenAt:undefined);
-  // Loading an earlier page changes adjacency and may introduce a boundary.
-  // Timestamp-only updates retain the decision made in the first visible frame.
-  const dividerAt=prior&&prior.previousKey===previousKey?prior.dividerAt:
+  const settledUser=item.kind==='user'&&(item.status==='completed'||item.status==='accepted');
+  const initiallySettledUser=prior?.initiallySettledUser??settledUser;
+  const observedAt=validTime(item.seenAt)?item.seenAt:undefined;
+  // A stored user message can recover an earlier original time while open.
+  // Keep optimistic acknowledgements stable and recheck both adjacent dividers.
+  const corrected=prior?.id===item.id&&initiallySettledUser&&settledUser&&
+   prior.seenAt!==undefined&&observedAt!==undefined&&observedAt<prior.seenAt;
+  const seenAt=corrected?observedAt:prior?.seenAt??observedAt;
+  const dividerAt=prior&&prior.previousKey===previousKey&&!corrected&&!previousCorrected?prior.dividerAt:
    chatTimeDivider(before?.seenAt,seenAt)?seenAt:undefined;
-  const anchor={previousKey,seenAt,dividerAt};
-  anchors.set(key,anchor);before=anchor;previousKey=key;
+  const anchor={id:item.id,initiallySettledUser,previousKey,seenAt,dividerAt};
+  anchors.set(key,anchor);before=anchor;previousKey=key;previousCorrected=corrected;
   return {key,item,dividerAt};
  });
  // Keep only visible rows, so pagination/reloads cannot grow this cache forever.

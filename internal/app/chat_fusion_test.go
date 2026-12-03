@@ -58,7 +58,8 @@ func TestChatFusionKeepsOriginalQuestionAndApprovalThroughSwitch(t *testing.T) {
 	if card.ShortID == "" || card.Binding == "" {
 		t.Fatal("original question lost after switch")
 	}
-	feedback := a.Backend.AnswerQuestion(t.Context(), card.ShortID, card.Binding, "original choice", "chat-fusion-answer")
+	request := card.AnswerScope + ".chat-fusion-answer"
+	feedback := a.Backend.AnswerQuestion(t.Context(), card.ShortID, card.Binding, "original choice", request)
 	if !strings.Contains(feedback, "已提交") {
 		t.Fatal(feedback)
 	}
@@ -79,7 +80,7 @@ func TestChatFusionKeepsOriginalQuestionAndApprovalThroughSwitch(t *testing.T) {
 	}
 	store := chatlog.Open(filepath.Join(a.root, "chat.sqlite"))
 	defer store.Close()
-	for _, id := range []string{first, second, "chat-fusion-answer"} {
+	for _, id := range []string{first, second, request} {
 		if _, err := store.Find(t.Context(), id); err != nil {
 			t.Fatal("SQLite omitted original chat record", id, err)
 		}
