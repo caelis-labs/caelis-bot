@@ -9,6 +9,8 @@ async page=>{
  const names=Object.fromEntries(Object.entries(routes).map(([name,r])=>[r.path,name.split('.').at(-1)]));
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
  const tasks=[...Array.from({length:18},(_,i)=>({id:'past-'+i,title:'历史记录 '+i,status:'completed',createdAt:'2026-10-28T12:00:00Z'})),{id:'current',title:'当前阅读验证：核对公开资料中的长标题与文件路径，不挤占状态和返回入口',status:'running',createdAt:'2026-10-28T11:00:00Z'},{id:'unknown',title:'等待原回执',status:'unknown',createdAt:'2026-10-28T10:00:00Z'}];
+ // Make one retained task recent so it is available from the compact list.
+ tasks[17].lastActivityAt=new Date().toISOString();
  const task=tasks.find(t=>t.id==='current');
  let text=Array.from({length:60},(_,i)=>`段落 ${i+1}：原始内容保持顺序，可上翻阅读，不被后续输出打断。`).join('\n\n'),itemStatus='inProgress';
  let listFails=true,revision=0,lastObservation;
@@ -54,7 +56,7 @@ async page=>{
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'message identity was replaced');
  // Switching to retained history and back restores this task's reading intent
  // and displays its cached prefix directly, rather than replaying its history.
- await back.click();await pane.getByRole('button',{name:'查看全部历史',exact:true}).click();await select('历史记录 17');
+ await back.click();await select('历史记录 17');
  await pane.locator('[data-worker-message="past-reply"]').waitFor();
  await back.click();await select(task.title);await body.waitFor();
  check(Math.abs(await scroll.evaluate(n=>n.scrollTop)-before)<=1,'switching tasks lost the original reading position');

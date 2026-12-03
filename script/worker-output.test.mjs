@@ -286,7 +286,7 @@ test('workbench makes one active history read and suppresses identical observati
 });
 
 test('public summaries and intermediate messages divide adjacent invocations, and final text stays outside the process',async()=>{
- const {workerTurns,workerTurnSections,groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const {workerTurns,groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
  const row=(id,kind,more={})=>({id,historyId:id,kind,turnKey:'original-turn',text:id,status:'completed',...more});
  const tool=id=>row(id,'tool',{text:'',workerTool:{kind:'execute',title:id}});
  const items=[
@@ -296,17 +296,15 @@ test('public summaries and intermediate messages divide adjacent invocations, an
  ];
  const history={messages:items.filter(item=>item.kind==='user'||item.kind==='assistant').map(item=>({id:item.id,role:item.kind,text:item.text}))};
  const original=workerMessages(history,items);
- const [turn]=workerTurns(original),sections=workerTurnSections(turn,false);
- assert.equal(turn.user.id,'user');
- assert.deepEqual(groupWorkerTimeline(sections.process).map(group=>group.map(row=>row.id)),
-  [['summary-a'],['middle-a'],['cmd-a','cmd-b'],['summary-b'],['middle-b'],['cmd-c']]);
- assert.deepEqual(sections.visible.map(row=>row.id),['final']);
+ const [turn]=workerTurns(original);
+ assert.deepEqual(groupWorkerTimeline(turn.rows).map(group=>group.map(row=>row.id)),
+  [['user'],['summary-a'],['middle-a'],['cmd-a','cmd-b'],['summary-b'],['middle-b'],['cmd-c'],['final']]);
  const later=items.map(item=>item.id==='cmd-a'?{...item,workerTool:{...item.workerTool,output:'delayed content'}}:item);
  const updated=workerMessages(history,retainWorkerOutput(items,later,history,true));
  assert.deepEqual(updated.map(row=>row.id),original.map(row=>row.id));
  assert.equal(updated[3].tool.workerTool.output,'delayed content');
  const legacy=workerTurns(workerMessages({messages:[{id:'legacy',role:'assistant',text:'An older reply'}]},[]))[0];
- assert.deepEqual(workerTurnSections(legacy,false).visible.map(row=>row.id),['legacy']);
+ assert.deepEqual(legacy.rows.map(row=>row.id),['legacy']);
  assert.equal(legacy.turnKey,'');
 });
 
@@ -317,7 +315,7 @@ test('a native ordered read can recover missing rows before the first observed a
 });
 
 test('persisted turn order survives a last-turn observation, an older page and reopening',async()=>{
- const {workerTurns,workerTurnStart,workerTurnSections}=await import('../frontend/src/worker-messages.ts');
+ const {workerTurns,workerTurnStart}=await import('../frontend/src/worker-messages.ts');
  const turn=(key,input)=>[
   {id:key+'-u',kind:'user',text:input},
   {id:key+'-tool',kind:'activity',text:'retained command output',workerTool:{kind:'execute',title:'Read fixture'}},
@@ -332,9 +330,9 @@ test('persisted turn order survives a last-turn observation, an older page and r
  assert.deepEqual(reopened.map(row=>row.id),[...first,...second,...last].map(row=>row.historyId));
  assert.deepEqual(reopened.slice(first.length),tail);
  const turns=workerTurns(reopened);
- assert.deepEqual(turns.map(t=>[t.turnKey,t.user.text]),[['first','Initial assignment'],['second','Same input'],['last','Same input']]);
- assert.equal(turns[2].body[0].tool.text,'retained command output');
- assert.equal(workerTurnSections(turns[2],false).visible[0].phase,'final_answer');
+ assert.deepEqual(turns.map(t=>[t.turnKey,t.rows[0].text]),[['first','Initial assignment'],['second','Same input'],['last','Same input']]);
+ assert.equal(turns[2].rows[1].tool.text,'retained command output');
+ assert.equal(turns[2].rows.at(-1).phase,'final_answer');
  assert.equal(workerTurnStart(reopened,first.length+2),first.length,'pagination does not split a turn at a steering input');
  assert.equal(workerMessages(conversation([...first,...second,...last]),[]).length,12,'empty live cache after reopening preserves all persisted rows');
 });
@@ -363,4 +361,42 @@ test('Worker request records retain their exact anchor through growth, paging, a
  const retained=retainWorkerOutput([old,notice],[...more,closed]);
  assert.equal(retained.find(row=>row.id===notice.id)?.status,'resolved');
  assert.equal(retained.filter(row=>row.id===notice.id).length,1);
+});
+
+test('late tools keep native arrival order across turn boundaries and updates keep their original slot',async()=>{
+ const {workerTurns,groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const row=(id,turnKey,kind,more={})=>({id,historyId:id,kind,turnKey,text:id,status:'completed',...more});
+ const tool=(id,key)=>row(id,key,'tool',{workerTool:{kind:'execute',title:id}});
+ const input=row('u1','one','user'),firstTool=tool('tool-1','one'),steer=row('steer','one','user');
+ const final=row('final','one','assistant',{workerPhase:'final_answer'}),cleanup=tool('post-final','one');
+ const next=row('u2','two','user'),nextTool=tool('tool-2','two'),late=tool('old-late','one');
+ const initial=[input,firstTool,steer,final,cleanup,next,nextTool];
+ const read={status:'working',messages:[],history:{items:initial.slice(0,5)}};
+ const updated={...firstTool,workerTool:{...firstTool.workerTool,output:'updated original'}};
+ const incoming=[next,nextTool,late,updated];
+ const retained=retainWorkerOutput(initial,incoming,read,true);
+ const rows=workerMessages(read,retained);
+ assert.deepEqual(rows.map(row=>row.id),[...initial,late].map(row=>row.id));
+ assert.equal(rows[1].tool.workerTool.output,'updated original');
+ const turns=workerTurns(rows);
+ assert.deepEqual(turns.map(turn=>[turn.turnKey,turn.first]),[['one',true],['two',true],['one',false]]);
+ assert.equal(new Set(turns.map(turn=>turn.key)).size,turns.length);
+ assert.deepEqual(groupWorkerTimeline(rows).map(group=>group.map(row=>row.id)),
+  [['u1'],['tool-1'],['steer'],['final'],['post-final'],['u2'],['tool-2'],['old-late']]);
+ const reopened=workerMessages({...read,history:{items:initial.concat(late)}},[nextTool,updated]);
+ assert.deepEqual(reopened.map(row=>row.id),rows.map(row=>row.id));
+ const foreign={...updated,turnKey:'two',workerTool:{...updated.workerTool,output:'wrong turn'}};
+ assert.equal(workerMessages(read,[foreign])[1].tool.workerTool.output,undefined);
+});
+
+test('an original tool settling after its turn renews terminal history once',async()=>{
+ let revision=0,reads=0,items=[];
+ const f=reader({stableReads:true,readObservation:async()=>({...observation(items,'completed'),revision:String(++revision)}),
+  readHistory:async()=>{reads++;return transcript('final','completed')}});
+ await f.poll.read();f.advance();await f.poll.read();const before=reads;
+ items=[{id:'old-tool',turnKey:'settled-turn',kind:'activity',text:'final output',status:'failed'}];
+ f.advance();await f.poll.read();f.advance();await f.poll.read();
+ assert.equal(reads,before+1);
+ items=[{...items[0],text:'more output for the same tool'}];
+ f.advance();await f.poll.read();assert.equal(reads,before+1);
 });

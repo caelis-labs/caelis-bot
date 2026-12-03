@@ -1,5 +1,5 @@
 import type {Item,TaskConversation,WorkerTaskObservation} from './backend/contract';
-import {historyCoversObservation} from './worker-messages.ts';
+import {historyCoversObservation,mergeWorkerOrder} from './worker-messages.ts';
 import {workerTitleIdentity} from './worker-title.ts';
 
 export const workerTerminal=new Set(['completed','failed','cancelled','canceled','interrupted','stopped']);
@@ -37,17 +37,13 @@ export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskC
 }
 
 function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
- const keys=new Set(current.map(item=>item.id));
- const before=new Map<string,Item[]>();
- let pending:Item[]=[];
- for(const item of previous){
-  if(!keys.has(item.id)){pending.push(item);continue;}
-  if(pending.length){before.set(item.id,pending);pending=[];}
+ const items=new Map(previous.map(item=>[item.id,item]));
+ for(const item of current){
+  const prior=items.get(item.id);
+  if(!prior?.turnKey||!item.turnKey||prior.turnKey===item.turnKey)items.set(item.id,item);
  }
- // A non-overlapping observation supersedes an older bounded window; carry
- // the old rows as a prefix. Late updates to known IDs keep the source order.
- if(!previous.some(item=>keys.has(item.id)))return [...pending,...current];
- return [...current.flatMap(item=>[...(before.get(item.id)??[]),item]),...pending];
+ return mergeWorkerOrder(previous.map(item=>item.id),[...new Set(current.map(item=>item.id))])
+  .map(id=>items.get(id)!);
 }
 
 // One reader belongs to one mounted task view. Reads are bounded by transport;
@@ -81,7 +77,14 @@ export function createWorkerOutputReader(io:{
    const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
    next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
-   const completed=JSON.stringify(next.items.filter(item=>['user','assistant'].includes(item.kind)&&item.status==='completed').map(item=>[item.id,item.text,item.artifacts]));
+   const settled=next.items.flatMap(item=>{
+    if((item.kind==='user'||item.kind==='assistant')&&item.status==='completed')return [[item.id,item.text,item.artifacts]];
+    // A native command can settle after its turn. Reload the persisted order
+    // when that result appears, while ordinary output deltas stay live-only.
+    if((item.kind==='tool'||item.kind==='activity')&&(workerTerminal.has(item.status)||item.status==='declined'))return [[item.id,item.status]];
+    return [];
+   });
+   const completed=JSON.stringify(settled);
    if(completedRevision&&completedRevision!==completed)historySettled=false;
    completedRevision=completed;
    if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;

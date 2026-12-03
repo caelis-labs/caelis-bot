@@ -229,6 +229,8 @@ export interface Question {
   options: Array<Choice>;
 }
 export interface QuestionCard {
+  workerSource?: boolean;
+  receiptKey?: string;
   answerScope?: string;
   rejectedReplyId?: string;
   context?: string;

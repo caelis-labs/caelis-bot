@@ -1,6 +1,8 @@
 package textchannel
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -175,5 +177,97 @@ func TestRetiredSchemaReplayCannotOverwriteCompactedNewerOriginal(t *testing.T) 
 	projected, _ := s.ProjectQuestions([]api.Item{latest})
 	if projected[0].QuestionCards[0].Title != "Newer exact original" || projected[0].QuestionCards[0].State != "dismissed" {
 		t.Fatal("cached newer original lost")
+	}
+}
+
+func TestExpiredWorkerReceiptsLeavePendingQueueAcrossRestart(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.state.NextQuestion = 15
+	const work = "fixture-worker"
+	calls := 0
+	answer := func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
+		calls++
+		return api.Receipt{Outcome: "unknown"}, nil
+	}
+	s.SetAsyncWorkAnswerer(answer)
+	type original struct{ id, binding, request string }
+	var receipts []original
+	deadline := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC).Unix()
+	if deadline >= time.Now().Unix() {
+		deadline = time.Now().Add(-time.Hour).Unix()
+	}
+	for _, id := range []string{"Q16", "Q17", "Q18"} {
+		native := lifecycleQuestion()
+		native.ID, native.AsyncCallID = "item-"+id, "native-call-"+id
+		card, err := s.AsyncWorkCard(native, "fixture-owner", work)
+		if err != nil || len(card.QuestionCards) != 1 || card.QuestionCards[0].ShortID != id {
+			t.Fatalf("create %s: %+v, %v", id, card, err)
+		}
+		if _, err := s.PresentWorkerQuestion(id, nil); err != nil {
+			t.Fatal(err)
+		}
+		if id == "Q18" {
+			break
+		}
+		binding := card.QuestionCards[0].Binding
+		request := s.answerScope + ".original-" + id
+		if got := s.HandleDesktopQuestion(t.Context(), request, id, binding, "1", api.Snapshot{}); got != answerUnconfirmed {
+			t.Fatalf("synthetic original dispatch: %q", got)
+		}
+		q := s.state.AsyncQuestions[id]
+		q.ExpiresAt = deadline
+		s.state.AsyncQuestions[id] = q
+		receipts = append(receipts, original{id, binding, request})
+	}
+	if err := s.ReconcileAsync(api.Snapshot{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if i > 0 {
+			s, err = Open(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetAsyncWorkAnswerer(answer)
+		}
+		live := s.ActiveChatQuestions()
+		if len(live) != 1 || live[0].ShortID != "Q18" || live[0].State != "" || !s.WorkerPendingInputTasks()[work] {
+			t.Fatalf("main/workbench queue lost the true pending question or counted a receipt: %+v", live)
+		}
+		if cards := s.WorkerQuestionCards(work); len(cards) != 3 || cards[0].State != "unknown" ||
+			cards[0].Title != "" || cards[0].TaskTitle != "" || !cards[0].WorkerSource || cards[0].Reason != "deadline" {
+			t.Fatalf("compact receipt history changed: %+v", cards)
+		}
+		before, err := os.ReadFile(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range receipts {
+			if got := s.ReadQuestionReceipt(r.id, r.binding, answerReceiptKey(r.request)); got != "unknown" {
+				t.Fatalf("original %s receipt = %q", r.id, got)
+			}
+			if got := s.ReadQuestionReceipt(r.id, "another-generation", answerReceiptKey(r.request)); got != "" {
+				t.Fatalf("foreign %s receipt = %q", r.id, got)
+			}
+			if got := s.ReadQuestionReceipt(r.id, r.binding, answerReceiptKey("another-attempt")); got != "" {
+				t.Fatalf("different %s attempt = %q", r.id, got)
+			}
+		}
+		after, err := os.ReadFile(s.path)
+		if err != nil || !bytes.Equal(before, after) || calls != 2 || len(s.AsyncAnswerReceipts()) != 2 {
+			t.Fatalf("read altered receipts or dispatched again: %v, calls=%d", err, calls)
+		}
+		for _, r := range receipts {
+			if got := s.HandleDesktopQuestion(t.Context(), r.request, r.id, r.binding, "1", api.Snapshot{}); got != answerUnconfirmed {
+				t.Fatalf("original replay fence lost: %q", got)
+			}
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("answer delivered %d times, want two initial attempts", calls)
 	}
 }
