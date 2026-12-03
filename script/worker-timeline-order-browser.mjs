@@ -1,0 +1,154 @@
+// Run with playwright-cli run-code --filename against script/input-menu-preview.mjs.
+// Synthetic IDs, timing and content with the native sequence of interest.
+async page=>{
+ const base=new URL(page.url()).origin,out='output/playwright/worker-timeline-order',errors=[];
+ const check=(value,message)=>{if(!value)throw Error(message)};
+ page.on('pageerror',error=>errors.push(error.message));
+ const row=(id,turnKey,kind,text,extra={})=>({id,historyId:id,turnKey,kind,text,status:'completed',artifacts:[],...extra});
+ const reply=(id,turn,text,workerPhase)=>row(id,turn,'assistant',text,{workerPhase});
+ const tool=(id,turn,title,text,status='completed')=>row(id,turn,'activity',text,{status,workerTool:{kind:'execute',title}});
+ const original=tool('a-tool','a','fixture-check','截至目前，已检查 3 条记录');
+ const updated={...original,text:'原工具补齐结果：4 条记录通过'};
+ const liveTool=tool('c-tool','c','fixture-verify','正在读取测试记录','inProgress');
+ const doneTool={...liveTool,text:'检查完成：记录齐全',status:'completed'};
+ const first=[
+  row('a-input','a','user','整理测试报告，列出待核对的记录。'),
+  reply('a-progress','a','我会先核对已有记录。','commentary'),
+  original,
+  row('a-steer','a','user','补充要求：时间统一用 UTC。'),
+  reply('a-progress-2','a','正在按 UTC 验证记录。','commentary'),
+  tool('a-second','a','fixture-check-utc','UTC 格式通过'),
+  reply('a-final','a','报告已统一使用 UTC，核对完成。','final_answer'),
+  tool('a-cleanup','a','fixture-cleanup','先前启动的进程在本轮结束后关闭','failed'),
+ ];
+ const second=[
+  row('b-input','b','user','接着检查发布清单。'),
+  tool('b-tool','b','fixture-check-list','清单格式正确'),
+  reply('b-final','b','发布清单已核对。','final_answer'),
+ ];
+ const third=[
+  row('c-input','c','user','复查归档索引。'),
+  liveTool,
+  row('c-steer','c','user','只检查最近一项。'),
+  reply('c-progress','c','已找到最近一项，正在确认。','commentary'),
+ ];
+ const final=reply('c-final','c','最近一项已归档。','final_answer');
+ const task={id:'fixture-timeline',title:'Worker 多轮顺序回放',workspace:'',status:'running'};
+ const approval={id:'fixture-timeline-approval',owner:'task',taskTitle:task.title,title:'查看合成归档索引',status:'pending',questions:[],
+  choices:[{id:'allow',label:'允许这一次',scope:'allow_once'},{id:'deny',label:'拒绝',scope:'reject_once'}]};
+ const expiredReceipt={shortId:'Q1',binding:'fixture-expired-receipt',state:'unknown',reason:'deadline',expiresAt:1};
+ const conversation=(status,items,elapsedMs)=>({status,history:{items,elapsedMs},messages:items
+  .filter(i=>i.kind==='user'||i.kind==='assistant').map(i=>({id:i.id,role:i.kind,text:i.text}))});
+ const elapsed={'a':63000,'b':2050};
+ const before=[...first,...second],settled=[...before.map(i=>i.id===original.id?updated:i),...third.map(i=>i.id===liveTool.id?doneTool:i),final];
+ const fixtures=[0,1,2].map(stage=>{
+  const finished=stage===2,current={...task,status:finished?'completed':'running'};
+  const nativeRows=finished?settled:[...before,third[0]];
+  const observed=finished?[doneTool,final]:stage===1?[...third,updated]:[second.at(-1),...third];
+  return {WorkerTasks:[current],WorkerTaskConversation:conversation(current.status,nativeRows,finished?{...elapsed,c:7100}:elapsed),
+   WorkerTaskObservation:{task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished,
+    approvals:finished?[]:[approval],questions:[expiredReceipt]}};
+ });
+ let stage=0;
+ const source=await(await page.request.get(base+'/wails/runtime.js')).text();
+ const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
+ const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
+ await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
+ await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:source.replace(
+  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskConversation':case 'WorkerTaskObservation':return (${JSON.stringify(fixtures)})[Number(sessionStorage.getItem('timeline-stage')||0)][method];case 'UpdateWorkerTaskWindowTitle':return;`
+ )}));
+ await page.route('**/api/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-timeline',capabilities:{web:true},fixture:true}});
+  if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
+  if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+  const method=names[path],args=route.request().postDataJSON()?.args??[];
+  if(Object.hasOwn(fixtures[stage],method))return route.fulfill({json:{value:fixtures[stage][method]}});
+  if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
+  const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  return route.fulfill({json:{value}});
+ });
+ const setStage=async next=>{stage=next;await page.evaluate(v=>sessionStorage.setItem('timeline-stage',v),String(next));};
+ const at=id=>page.locator(`.worker-chat [data-worker-message="${id}"]`);
+ const scroll=page.locator('.worker-chat .worker-chat-scroll');
+ const ids=()=>page.locator('.worker-chat [data-worker-message]').evaluateAll(rows=>rows.map(row=>row.dataset.workerMessage));
+ const verify=async rows=>{
+  await at(rows.at(-1).id).waitFor();
+  check(JSON.stringify(await ids())===JSON.stringify(rows.map(i=>i.id)),'rendered sequence differs from replay');
+  for(const id of ['a-input','a-steer','a-progress','a-final','b-input','c-input','c-steer'])await at(id).waitFor();
+  check(await page.locator('.worker-turn-process,.worker-turn-steps').count()===0,'turn-wide disclosure still wraps the timeline');
+  check(await page.locator('.worker-chat').evaluate(chat=>{
+   const rows=['a-input','a-steer','a-progress','a-final'].map(id=>chat.querySelector('[data-worker-message="'+id+'"]').getBoundingClientRect().left);
+   return rows.every(left=>Math.abs(left-rows[0])<=1);
+  }),'initial input, steer and replies do not share the timeline edge');
+  check(await page.getByText('用时 1 分 3 秒',{exact:true}).count()===1,'native elapsed time lost or repeated');
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'workbench overflows horizontally');
+ };
+ const group=id=>at(id).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," worker-tool-group ")][1]').locator('> button');
+ const openOutput=async id=>{
+  const trigger=group(id);
+  if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  const button=at(id).locator('> button');
+  if(await button.getAttribute('aria-expanded')==='false')await button.click();
+ };
+ const live=async surface=>{
+  await verify([...before,...third]);
+  const heading=page.locator('.worker-chat-heading');
+  const bell=heading.locator('.interaction-trigger');
+  await bell.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
+  check(await page.locator('.worker-chat').locator('.interaction-trigger').count()===1,'Worker approval entry duplicated outside the header');
+  await bell.click();
+  await heading.locator('.approval-dock-panel').getByRole('button',{name:'拒绝',exact:true}).waitFor();
+  await verify([...before,...third]);
+  await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
+  await page.keyboard.press('Escape');
+  await heading.locator('.approval-dock-panel').waitFor({state:'hidden'});
+  await openOutput('a-tool');
+  await page.evaluate(()=>window.originalTool=document.querySelector('[data-worker-message="a-tool"]'));
+  await setStage(1);
+  await at('a-tool').getByText(updated.text,{exact:true}).waitFor();
+  check(await page.evaluate(()=>window.originalTool===document.querySelector('[data-worker-message="a-tool"]')),surface+' recreated the original item on a late update');
+  await verify([...before,...third]);
+  await group('a-tool').click();
+  await at('a-tool').waitFor({state:'hidden'});
+  await at('a-steer').waitFor();
+  await at('a-progress-2').waitFor();
+  await verify([...before,...third]);
+  // The post-final operation stays at its native location before the next input.
+  await openOutput('a-cleanup');
+  await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
+  await at('a-final').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:out+'/'+surface+'-expanded.png'});
+  await group('a-cleanup').click();
+  await at('a-cleanup').waitFor({state:'hidden'});
+  await setStage(2);
+  await at(final.id).waitFor();
+  await page.reload();
+  await verify(settled);
+  await bell.locator('.interaction-badge').waitFor({state:'detached'});
+  check(await page.getByText('用时 0 分 7 秒',{exact:true}).count()===1,'reopen lost final elapsed time');
+ };
+ await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+ await page.setViewportSize({width:1240,height:976});
+ await setStage(0);
+ await page.goto(base+'/?surface=worker-task&task='+task.id);
+ await live('desktop-bridge');
+ await setStage(0);
+ await page.goto(base+'/web.html#/task/'+task.id);
+ await page.locator('.desktop-worker-pane .worker-chat').waitFor();
+ await live('web-split');
+ await page.setViewportSize({width:390,height:850});
+ await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
+ await page.locator('.desktop-worker-pane').waitFor();
+ await verify(settled);
+ await openOutput('a-cleanup');
+ await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
+ await scroll.evaluate(el=>el.scrollTop=0);
+ await page.screenshot({path:out+'/web-narrow.png'});
+ await group('a-cleanup').click();
+ await at('a-cleanup').waitFor({state:'hidden'});
+ await at('a-steer').waitFor();
+ await verify(settled);
+ check(errors.length===0,'uncaught renderer errors: '+errors.join(', '));
+ return {desktop:'live, disclosure, reopen, header approval',web:'live, disclosure, reopen, header approval, 390px narrow',rows:settled.length,errors:errors.length};
+}

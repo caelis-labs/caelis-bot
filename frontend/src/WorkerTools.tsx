@@ -12,14 +12,14 @@ import {useI18n} from './i18n';
 import {ArtifactLink} from './ArtifactLink';
 import {workerItemActive,type WorkerMessage} from './worker-messages';
 
-export function WorkerDisclosure({label,children,className,defaultOpen=false,onInteract,name,title,lazy=false}:{
+export function WorkerDisclosure({label,children,className,defaultOpen=false,onInteract,name,title,lazy=false,itemId}:{
  label:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;onInteract:()=>void;
- name?:string;title?:string;lazy?:boolean;
+ name?:string;title?:string;lazy?:boolean;itemId?:string;
 }){
  const id=useId();
  const [manual,setManual]=useState<boolean>();
  const open=manual??defaultOpen;
- return <div className={className} data-open={open||undefined}>
+ return <div className={className} data-open={open||undefined} data-worker-message={itemId}>
   <button type="button" className="worker-disclosure" aria-label={name} title={title} aria-expanded={open} aria-controls={id}
    onClick={()=>{onInteract();setManual(!open)}}>
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>
@@ -109,8 +109,8 @@ export function WorkerTools({rows,report,onInteract}:{rows:WorkerMessage[];repor
     {title&&<span className="worker-sr-only">{t(label)}</span>}<ToolStatus status={row.status}/></>;
    const tooltip=detail&&detail!==title?`${t(label)} · ${detail}`:name;
    if(!output&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&!data?.exitCode)
-    return <div className="worker-tool-summary" title={tooltip} key={row.id}>{description}</div>;
-   return <WorkerDisclosure key={row.id} title={tooltip} label={description}
+    return <div className="worker-tool-summary" title={tooltip} key={row.id} data-worker-message={row.id}>{description}</div>;
+   return <WorkerDisclosure key={row.id} itemId={row.id} title={tooltip} label={description}
     className="worker-tool-details" lazy onInteract={onInteract}>
     <div className="worker-tool-payload">
      {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status}/></div>)}

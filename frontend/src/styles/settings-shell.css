@@ -949,21 +949,7 @@ details[open] > summary > .settings-chevron {
   white-space: nowrap;
 }
 
-.settings-source-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 15px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  white-space: nowrap;
-}
-
-.settings-select-value .settings-source-badge {
+.settings-select-value .source-badge {
   margin-left: auto;
 }
 
@@ -1011,7 +997,7 @@ details[open] > summary > .settings-chevron {
   text-align: left;
 }
 
-.settings-select-centered .settings-select-value > .settings-source-badge {
+.settings-select-centered .settings-select-value > .source-badge {
   grid-column: 3;
   grid-row: 1;
   margin: 0;
@@ -1116,7 +1102,7 @@ details[open] > summary > .settings-chevron {
   display: flex;
 }
 
-.settings-select-model .settings-select-badge .settings-source-badge {
+.settings-select-model .settings-select-badge .source-badge {
   margin: 0;
 }
 

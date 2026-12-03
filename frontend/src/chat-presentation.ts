@@ -81,21 +81,51 @@ export function activeReplyID(snapshot: Snapshot | null): string | null {
  }
  return null;
 }
-export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = []): ChatActivity | null {
+export function visibleAssistant(item: Item) {
+ return item.kind === 'assistant' && !!(item.text.trim() || item.artifacts?.length || item.questionCards?.length);
+}
+
+// Main Chat's waiting row yields once to conversational content or the end
+// of the resident turn. A settled message segment, tool, or Worker receipt
+// conveys no information about whether the turn has ended.
+export function settledChatWaitingTurn(previous: Snapshot | null, next: Snapshot, settled: string): string {
+ const sameEpoch = previous?.processEpoch === next.processEpoch;
+ const turn = next.currentTurn || (sameEpoch ? previous?.currentTurn : '');
+ const returnedToIdle = next.phase === 'idle' && sameEpoch && previous?.currentTurn === turn &&
+  (previous?.phase === 'working' || previous?.phase === 'interrupting');
+ if (turn && (returnedToIdle || ['completed', 'interrupted', 'failed'].includes(next.phase))) return turn;
+ if (next.currentTurn && next.items.some(item => item.turnKey === next.currentTurn &&
+  visibleAssistant(item) && !item.task?.id && !item.questionCards?.length && !item.questionReply)) {
+  return next.currentTurn;
+ }
+ return sameEpoch ? settled : '';
+}
+
+// Main Chat supplies the settled turn from its full, ordered observations.
+// The pet's bounded preview has its own streaming presentation.
+export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = [], settledTurn?: string): ChatActivity | null {
  if(snapshot?.introductionPending)return 'thinking';
  if (!snapshot || snapshot.connection !== 'ready') return null;
- if (snapshot.phase === 'interrupting') return 'stopping';
+ const settled = !!snapshot.currentTurn && snapshot.currentTurn === settledTurn;
+ if (snapshot.phase === 'interrupting') return settled ? null : 'stopping';
  if (snapshot.approvals.some(p => p.status !== 'resolved' && belongsToTurn(p,snapshot.currentTurn))) return null;
  // The visible outbox can precede the first Runtime snapshot. A local send
  // belongs to the same waiting row, without inventing execution capabilities.
  const known=new Set(snapshot.items.filter(item=>item.kind==='user').map(item=>item.requestId));
  const awaitingObservation=outgoing.some(item=>item.status==='accepted'&&!known.has(item.requestId));
- const sending=awaitingObservation||withOutgoing(snapshot.items,outgoing).some(item=>item.kind==='user'&&item.status==='sending');
- if(sending&&!activeReplyID(snapshot))return 'thinking';
+ const sending=awaitingObservation||withOutgoing(snapshot.items,outgoing).some(item=>
+  item.kind==='user'&&item.status==='sending'&&(!item.turnKey||item.turnKey!==settledTurn));
+ if (sending && (settledTurn === undefined ? !activeReplyID(snapshot) :
+  snapshot.phase !== 'working' && !(settled && snapshot.canInterrupt))) return 'thinking';
  if (snapshot.maintenance === 'dreaming' && snapshot.phase === 'working' && !snapshot.message) return 'dreaming';
- if (snapshot.quiet) return null;
+ if (snapshot.quiet || settled) return null;
  if (snapshot.phase === 'unknown') return 'recovering';
  if (snapshot.phase !== 'sending' && snapshot.phase !== 'working') return null;
+ if (settledTurn !== undefined) {
+  // Aggregate Runtime work can include child execution without a resident turn.
+  if (snapshot.phase === 'working' && !snapshot.currentTurn) return null;
+  return snapshot.activity ? 'tool' : 'thinking';
+ }
  // An item may settle before the turn does. Keep explicit tool activity,
  // and do not restart the first-response indicator for the same turn.
  if (activeReplyID(snapshot)) return null;
