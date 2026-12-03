@@ -17,7 +17,8 @@ type WriteError struct {
 	Stage   string
 	Elapsed time.Duration
 	Err     error
-	// MayHavePublished is set for WriteAdmission after atomic replacement begins.
+	// MayHavePublished marks a WriteAdmission whose replacement succeeded or
+	// whose replacement result is uncertain when this error is returned.
 	MayHavePublished bool
 	// Completion is set only when the wait expired after starting the writer.
 	// The original error remains a timeout even if this result confirms a
@@ -75,6 +76,8 @@ const (
 	publicationPending
 	publicationStarted
 	publicationCancelled
+	publicationRejected
+	publicationReplaced
 )
 
 type writeAttempt struct {
@@ -84,18 +87,33 @@ type writeAttempt struct {
 }
 
 func (a *writeAttempt) replace(operation func() error) error {
-	if a.publication.Load() != publicationUnrestricted && !a.publication.CompareAndSwap(publicationPending, publicationStarted) {
+	if a.publication.Load() == publicationUnrestricted {
+		return a.run(writeRename, operation)
+	}
+	if !a.publication.CompareAndSwap(publicationPending, publicationStarted) {
 		return a.failure(context.DeadlineExceeded)
 	}
-	return a.run(writeRename, operation)
+	return a.run(writeRename, func() error {
+		err := operation()
+		switch {
+		case err == nil:
+			a.publication.Store(publicationReplaced)
+		case errors.Is(err, os.ErrPermission):
+			// A native permission denial at rename leaves the old entry intact.
+			// Record it before cleanup or delivery of the write result.
+			a.publication.Store(publicationRejected)
+		}
+		return err
+	})
 }
 
 func (a *writeAttempt) failure(err error) *WriteError {
+	publication := a.publication.Load()
 	return &WriteError{
 		Stage:            writeStages[a.stage.Load()],
 		Elapsed:          time.Since(a.started),
 		Err:              err,
-		MayHavePublished: a.publication.Load() == publicationStarted,
+		MayHavePublished: publication == publicationStarted || publication == publicationReplaced,
 	}
 }
 

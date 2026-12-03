@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -142,6 +143,74 @@ func TestWriteAdmissionDeadlineDuringReplacementPreservesUncertainty(t *testing.
 	})
 	if body, err := os.ReadFile(path); err != nil || string(body) != "\"dispatching\"\n" {
 		t.Fatalf("late replacement was lost: %q %v", body, err)
+	}
+}
+
+func TestWriteAdmissionDistinguishesReplacementFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		stage            int32
+		cause            error
+		mayHavePublished bool
+	}{
+		{"rename rejected", writeRename, syscall.EACCES, false},
+		{"rename outcome uncertain", writeRename, syscall.EIO, true},
+		{"parent sync after replacement", writeParent, syscall.EACCES, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			err := write(path, "claim", 2*time.Second, true, func(_ string, _ []byte, a *writeAttempt) error {
+				if tt.stage == writeParent {
+					if err := a.replace(func() error { return nil }); err != nil {
+						return err
+					}
+					return a.run(writeParent, func() error { return tt.cause })
+				}
+				return a.replace(func() error { return &os.LinkError{Op: "rename", Err: tt.cause} })
+			})
+			var failure *WriteError
+			if !errors.As(err, &failure) || !errors.Is(err, tt.cause) || failure.Stage != writeStages[tt.stage] || failure.MayHavePublished != tt.mayHavePublished {
+				t.Fatalf("unexpected replacement classification: %+v; may have published = %t", err, failure != nil && failure.MayHavePublished)
+			}
+		})
+	}
+}
+
+func TestWriteAdmissionDeadlineRacingRenameRejection(t *testing.T) {
+	for _, rejectionKnown := range []bool{true, false} {
+		name := "rename still in flight"
+		if rejectionKnown {
+			name = "rename rejected before writer completed"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				err := write(path, "claim", 2*time.Second, true, func(_ string, _ []byte, a *writeAttempt) error {
+					err := a.replace(func() error {
+						if !rejectionKnown {
+							<-release
+						}
+						return &os.LinkError{Op: "rename", Err: syscall.EACCES}
+					})
+					if rejectionKnown {
+						<-release
+					}
+					return err
+				})
+				close(release)
+				var failure *WriteError
+				if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || failure.Stage != "rename" ||
+					failure.MayHavePublished != !rejectionKnown || failure.Completion == nil {
+					t.Fatalf("deadline lost the observed replacement result: %+v; may have published = %t", err, failure != nil && failure.MayHavePublished)
+				}
+				outcome := <-failure.Completion
+				var rejected *WriteError
+				if !errors.As(outcome.Err, &rejected) || !errors.Is(outcome.Err, os.ErrPermission) || rejected.MayHavePublished {
+					t.Fatalf("writer completion lost the definitive rejection: %+v", outcome)
+				}
+			})
+		})
 	}
 }
 
