@@ -5,10 +5,10 @@ import {CopyText,MessageContent} from './MessageContent';
 import {ArtifactLink} from './ArtifactLink';
 import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
-import {WorkerDisclosure,WorkerSpinner,WorkerTools} from './WorkerTools';
+import {WorkerTools} from './WorkerTools';
 import {WorkerControls} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
-import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,workerTurnSections,type WorkerMessage} from './worker-messages';
+import {groupWorkerTimeline,workerMessages,workerMessageStart,workerLiveReplies,workerTurns,workerTurnStart,type WorkerMessage} from './worker-messages';
 import {interactionQueue,questionExpiredInQueue} from './interaction-queue';
 import {workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
@@ -114,18 +114,14 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     {start>0&&<button className="worker-chat-earlier text-action" onClick={earlier}>{t('chat.taskEarlier')}</button>}
     {workerTurns(messages.slice(start)).map(turn=>{
      const running=!!turn.turnKey&&turn.turnKey===output.observation?.activeTurnKey;
-     const {process,visible}=workerTurnSections(turn,running);
      const elapsed=output.conversation?.history?.elapsedMs?.[turn.turnKey];
-     const duration=!running&&typeof elapsed==='number'&&Number.isSafeInteger(elapsed)&&elapsed>=0?
+     const duration=turn.first&&!running&&typeof elapsed==='number'&&Number.isSafeInteger(elapsed)&&elapsed>=0?
       t('chat.workbenchElapsed',{minutes:Math.floor(elapsed/60000),seconds:Math.floor(elapsed/1000)%60}):undefined;
+     const firstInput=turn.rows[0].role==='user'?turn.rows[0]:undefined;
      return <div className="worker-turn" key={turn.key}>
-      {turn.user&&renderMessage(turn.user)}
-      {duration&&process.length===0&&<p className="worker-turn-duration">{duration}</p>}
-      {(process.length>0||running)&&<WorkerDisclosure className="worker-turn-process" defaultOpen={running} onInteract={holdTimeline}
-       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{duration&&<span className="worker-turn-duration">{duration}</span>}{running&&<WorkerSpinner/>}</>}>
-       <div className="worker-turn-steps">{renderRows(process)}</div>
-      </WorkerDisclosure>}
-      {renderRows(visible)}
+      {firstInput&&renderMessage(firstInput)}
+      {duration&&<p className="worker-turn-duration">{duration}</p>}
+      {renderRows(firstInput?turn.rows.slice(1):turn.rows)}
      </div>;
     })}
     {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}

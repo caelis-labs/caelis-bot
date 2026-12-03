@@ -144,11 +144,8 @@ async page=>{
  await card.click();await pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
  await card.click();check(await pane.isVisible(),'task card toggled closed');
  check((await pane.locator('.worker-chat-machine').innerText())==='fedora · Caelis · codex/gpt-6.2-sol','machine, harness or catalog model missing');
- const process=pane.locator('.worker-turn-process > button');
- await process.click();
  const groups=pane.locator('.worker-tool-group > button');
  check(await groups.count()===2,'intermediate message failed to split tool groups');
- check(await process.locator('.worker-tool-state').count()===0,'operation failure marked the whole process');
  check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
  check(await pane.locator('.worker-run-failed').count()===0,'operation failure looked like a task failure');
  await groups.last().click();

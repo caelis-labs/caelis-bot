@@ -62,7 +62,6 @@ async page=>{
    check(turn.elapsed===expected,surface+' displayed an incorrect or unsupported duration on turn '+(i+1));
   }
   const first=page.locator('.worker-turn').first();
-  await first.locator('.worker-turn-process > button').click();
   await first.locator('.worker-tool-group > button').click();
   await first.locator('.worker-tool-details > button').click();
   check(await first.getByText('合成工具输出 1',{exact:true}).isVisible(),surface+' lost the historical tool output');
