@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
@@ -202,5 +203,103 @@ func TestWorkerTimelineNativeOrderAndHistory(t *testing.T) {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Replay the relationship between a steer, a final and post-turn command
+// completions. The fixture uses invented IDs, input and command output.
+func TestWorkerTimelineReplaysPostFinalItemsAndUpdatesOriginalTool(t *testing.T) {
+	s, fixture, _, manager := taskPair(t)
+	sendSynthetic(t, s, "native-order-parent")
+	task := newTask(t, manager, "native-order")
+	thread, first := workerNativeTarget(t, s, task.ID)
+	user := func(id, text string) nativeItem {
+		return nativeItem{ID: id, Type: "userMessage", Content: []nativeInput{{Type: "text", Text: text}}}
+	}
+	itemEvent := func(run, method string, item nativeItem) {
+		fixture.emit(wireMessage{Method: method, Params: raw(map[string]any{"threadId": thread, "turnId": run, "item": item})})
+	}
+	firstItems := []nativeItem{
+		user("user", "Prepare the fixture report"),
+		{ID: "run", Type: "commandExecution", Command: "fixture-check", Status: "inProgress"},
+		user("steer", "Use UTC"),
+		{ID: "commentary", Type: "agentMessage", Phase: "commentary", Text: "Checking dates"},
+		{ID: "final", Type: "agentMessage", Phase: "final_answer", Text: "Report ready"},
+	}
+	for i, item := range firstItems {
+		method := "item/completed"
+		if i == 1 {
+			method = "item/started"
+		}
+		itemEvent(first, method, item)
+	}
+	duration := int64(63_000)
+	firstTurn := nativeTurn{ID: first, Status: "completed", DurationMS: &duration, Items: firstItems}
+	fixture.emit(wireMessage{Method: "turn/completed", Params: raw(map[string]any{"threadId": thread, "turnId": first, "turn": firstTurn})})
+	late := nativeItem{ID: "cleanup", Type: "commandExecution", Command: "fixture-cleanup", Output: "finished after the turn", Status: "failed"}
+	itemEvent(first, "item/completed", late)
+	firstTurn.Items = append(firstTurn.Items, late)
+	fixture.mu.Lock()
+	threadSnapshot := fixture.workers[thread]
+	threadSnapshot.Turns = []nativeTurn{firstTurn}
+	threadSnapshot.Status.Type = "idle"
+	fixture.workers[thread] = threadSnapshot
+	fixture.mu.Unlock()
+	awaitState(t, s, func(api.Snapshot) bool {
+		v, _ := s.ObserveWork(t.Context(), task.ID)
+		return v.State.Task.Status == "completed" && slices.ContainsFunc(v.Items, func(row api.Item) bool {
+			return row.ID == opaque(thread, first, late.ID)
+		})
+	})
+	if _, err := s.SendWork(t.Context(), api.TaskMessage{ID: task.ID, RequestID: "next-fixture", Prompt: "Check the second report"}); err != nil {
+		t.Fatal(err)
+	}
+	_, second := workerNativeTarget(t, s, task.ID)
+	next := user("user", "Check the second report") // Same native item ID, distinct turn.
+	itemEvent(second, "item/completed", next)
+	updated := firstItems[1]
+	updated.Status, updated.Output = "completed", "result for the original invocation"
+	itemEvent(first, "item/completed", updated)
+	want := []string{}
+	for _, item := range firstTurn.Items {
+		want = append(want, opaque(thread, first, item.ID))
+	}
+	want = append(want, opaque(thread, second, next.ID))
+	assertOrder := func(rows []api.Item) {
+		t.Helper()
+		keys := make([]string, len(rows))
+		for i, row := range rows {
+			keys[i] = row.ID
+		}
+		if !slices.Equal(keys, want) || rows[1].Text != updated.Output || rows[5].TurnKey != rows[4].TurnKey || rows[5].TurnKey == rows[6].TurnKey {
+			t.Fatal("original tool result, turn ownership or item sequence changed", keys)
+		}
+	}
+	awaitState(t, s, func(api.Snapshot) bool {
+		v, _ := s.ObserveWork(t.Context(), task.ID)
+		return len(v.Items) == len(want) && v.Items[1].Text == updated.Output
+	})
+	live, err := s.ObserveWork(t.Context(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOrder(live.Items)
+
+	fixture.mu.Lock()
+	firstTurn.Items[1] = updated
+	threadSnapshot = fixture.workers[thread]
+	threadSnapshot.Turns = []nativeTurn{firstTurn, {ID: second, Status: "inProgress", Items: []nativeItem{next}}}
+	fixture.workers[thread] = threadSnapshot
+	fixture.mu.Unlock()
+	s.mu.Lock()
+	delete(s.workItems, task.ID)
+	s.mu.Unlock()
+	replayed, err := manager.ReadTaskConversation(workerread.WithHistory(t.Context()), task.ID)
+	if err != nil || replayed.History == nil {
+		t.Fatal("native history unavailable after reopen", err)
+	}
+	assertOrder(replayed.History.Items)
+	if replayed.History.ElapsedMS[opaque(thread, first)] != duration {
+		t.Fatal("the native turn's elapsed time was lost")
 	}
 }

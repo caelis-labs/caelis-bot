@@ -55,7 +55,6 @@ type Application struct {
 	localWork               *localWorkers
 	peer                    *peerHost
 	machines                *machines.Service
-	taskPreferences         *tasks.PreferencesStore
 	setup                   *runtimeSetup
 	Backend                 *backend.Service
 	Telegram                *telegram.Bridge
@@ -215,13 +214,6 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		host.ReportError(err)
 	}
 	service.SetBotPluginSource(app.PluginSnapshot)
-	app.taskPreferences, err = tasks.OpenPreferences(filepath.Join(root, "task-preferences.json"))
-	if err != nil {
-		app.taskPreferences = tasks.UnavailablePreferences(filepath.Join(root, "task-preferences.json"))
-		if host.ReportError != nil {
-			host.ReportError(err)
-		}
-	}
 	service.ConfigureInitialization(initialization)
 	for _, err := range []error{service.ConfigurePresentation(filepath.Join(directory, "preview.json")), service.ConfigureDraft(filepath.Join(directory, "draft.json"))} {
 		if err != nil && host.ReportError != nil {
@@ -272,6 +264,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	app.textControl.SetAsyncWorkAnswerer(app.answerWorkerQuestion)
 	service.SetQuestionLifecycle(app.textControl.ProjectQuestions, app.textControl.Revision, app.textControl.DismissQuestion)
 	service.SetChatQuestions(app.textControl.ActiveChatQuestions)
+	service.SetQuestionReceiptReader(app.textControl.ReadQuestionReceipt)
 	service.SetCommandHandler(func(ctx context.Context, input api.Submission) (api.Receipt, bool, error) {
 		if !textchannel.IsCommand(input.Text) {
 			return api.Receipt{}, false, nil
@@ -554,7 +547,6 @@ func (a *Application) startRuntime() error {
 	manager.ConfigureDiagnostics(a.host.Diagnostics)
 	a.configureTaskFiles(manager)
 	if manager != nil {
-		manager.ConfigureLimit(func() int { return a.taskPreferences.Snapshot().MaxRunning })
 		manager.ObserveWatchlist(a.host.ObserveTasks)
 		manager.ObserveStartsWithContext(func(ctx context.Context, task api.Task) {
 			status := task.Status

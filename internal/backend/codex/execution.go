@@ -34,7 +34,7 @@ func (s *Session) ImageInput(ctx context.Context) (api.ImageInputCapability, err
 	if !ready || c == nil {
 		return out, nil
 	}
-	catalog, err := c.models(ctx)
+	catalog, err := c.listModels(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -65,12 +65,24 @@ func (s *Session) Models(ctx context.Context) ([]api.ModelOption, error) {
 	defer cancel()
 	// A target-only worker reports capabilities from its own execution host.
 	if s.workerOnly {
-		return c.models(ctx)
+		return c.models(ctx, nil)
 	}
 	return sharedModels(ctx, binary, c.home, c, s.start)
 }
 
-func (c *Client) models(ctx context.Context) ([]api.ModelOption, error) {
+func (c *Client) models(ctx context.Context, account *AuthStatus) ([]api.ModelOption, error) {
+	models, err := c.listModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models = c.filterModelSpeeds(ctx, models, account)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
+func (c *Client) listModels(ctx context.Context) ([]api.ModelOption, error) {
 	result := []api.ModelOption{}
 	cursor := ""
 	seen := map[string]bool{}

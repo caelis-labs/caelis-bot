@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,10 +13,9 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func TestPeerTemporaryNativeFailureReservesOriginalCapacity(t *testing.T) {
+func TestPeerTemporaryNativeFailurePreservesOriginalAndAllowsIndependentStarts(t *testing.T) {
 	target := newDualPeerTarget(t)
 	s, m, _, machine, _ := dualPeerConnect(t, target)
-	m.ConfigureLimit(func() int { return 1 })
 	first, err := m.StartTask(t.Context(), api.TaskStart{Machine: machine, RequestID: "first-capacity", Title: "first", Prompt: "run"})
 	if err != nil {
 		t.Fatal(err)
@@ -29,14 +29,24 @@ func TestPeerTemporaryNativeFailureReservesOriginalCapacity(t *testing.T) {
 		t.Fatal("temporary failure was hidden")
 	}
 	owner.connectFailure.Store(false)
-	_, err = m.StartTask(t.Context(), api.TaskStart{Machine: machine, RequestID: "second-capacity", Title: "second", Prompt: "run"})
-	if err == nil {
-		t.Fatal("temporary native handshake failure released still-running capacity")
+	for i := range 8 {
+		request := api.TaskStart{Machine: machine, RequestID: fmt.Sprintf("independent-%d", i), Title: "Peer Worker", Prompt: "run"}
+		task, err := m.StartTask(t.Context(), request)
+		if err != nil || task.ID == first.ID || task.Machine != machine {
+			t.Fatal("independent peer start failed or changed owner", task, err)
+		}
+		again, err := m.StartTask(t.Context(), request)
+		if err != nil || again.ID != task.ID {
+			t.Fatal("duplicate request changed the original task", again, err)
+		}
+	}
+	if original, err := m.ReadTask(t.Context(), first.ID); err != nil || original.ID != first.ID || original.Status != "working" {
+		t.Fatal("original working thread was lost", original, err)
 	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
-	if owner.starts != 1 {
-		t.Fatal("another worker was dispatched", owner.starts)
+	if owner.starts != 9 {
+		t.Fatal("peer dispatch count or deduplication changed", owner.starts)
 	}
 }
 

@@ -222,6 +222,10 @@ func (f *sessionFixture) serve(peer net.Conn) {
 			f.emitTo(peer, wireMessage{Method: "account/login/completed", Params: raw(map[string]any{"loginId": "fixture-login", "success": true})})
 			<-f.loginReply
 			result = map[string]string{"type": "chatgpt", "loginId": "fixture-login", "authUrl": "https://example.com/fixture"}
+		case "config/read":
+			result = map[string]any{"config": map[string]any{"model": nil}}
+		case "experimentalFeature/list":
+			result = map[string]any{"data": []any{map[string]any{"name": "fast_mode", "enabled": true}, map[string]any{"name": "ultrafast_mode", "enabled": true}}}
 		case "model/list":
 			var p struct {
 				Cursor string `json:"cursor"`

@@ -1,7 +1,9 @@
 package textchannel
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -71,6 +73,42 @@ func (s *Store) resolveAnswerAdmissionLocked() error {
 	}
 	s.revision++
 	return nil
+}
+
+func answerReceiptKey(requestID string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(requestID)))
+}
+
+// ReadQuestionReceipt reads only the outcome for the original card generation
+// and answer attempt. It has no submission path and works for compacted receipts.
+func (s *Store) ReadQuestionReceipt(shortID, binding, receiptKey string) string {
+	if shortID == "" || binding == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := s.state.AsyncQuestions[shortID]
+	if q.Fingerprint == binding {
+		return readAnswerOutcome(q, receiptKey)
+	}
+	for _, records := range []map[string]asyncQuestion{s.state.AsyncReceipts, s.state.AsyncClosed} {
+		for _, q := range records {
+			if q.ShortID == shortID && q.Fingerprint == binding {
+				return readAnswerOutcome(q, receiptKey)
+			}
+		}
+	}
+	return ""
+}
+
+func readAnswerOutcome(q asyncQuestion, key string) string {
+	if q.ReplyID != "" && (key == "" || key == answerReceiptKey(q.ReplyID)) {
+		return q.State
+	}
+	if q.RejectedReplyID != "" && (key == "" || key == answerReceiptKey(q.RejectedReplyID)) {
+		return "rejected"
+	}
+	return ""
 }
 
 type AsyncAnswerReceipt struct{ WorkID, OperationID string }

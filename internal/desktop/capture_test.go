@@ -64,7 +64,7 @@ func TestCaptureNativeDeliveryCannotHoldProductState(t *testing.T) {
 }
 
 type captureFake struct {
-	shortcutFake
+	fakeDriver
 	keys         [2]Shortcut
 	receipts     []map[string]string
 	restored     []screeninput.Record
@@ -96,7 +96,7 @@ func captureFixture(t *testing.T) (*Service, *captureFake, string) {
 	if err := s.configureCapture(root); err != nil {
 		t.Fatal(err)
 	}
-	d := &captureFake{shortcutFake: shortcutFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}}
+	d := &captureFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}
 	s.start(d)
 	id := "capture-fixture-1"
 	dir := filepath.Join(root, id)
@@ -182,7 +182,7 @@ func TestCaptureFeatureGatePersistsAndRetainsHistory(t *testing.T) {
 	if err := restarted.configureCapture(s.capture.root); err != nil {
 		t.Fatal(err)
 	}
-	next := &captureFake{shortcutFake: shortcutFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}}
+	next := &captureFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}
 	restarted.start(next)
 	if restarted.CapturePreferences().Enabled || next.keys[0].Enabled || next.keys[1].Enabled {
 		t.Fatal("disabled restart restored entry")
@@ -375,7 +375,7 @@ func TestCaptureRejectedRetryAndRestartRetainImages(t *testing.T) {
 	if err := next.configureCapture(s.capture.root); err != nil {
 		t.Fatal(err)
 	}
-	d := &captureFake{shortcutFake: shortcutFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}}
+	d := &captureFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}
 	next.start(d)
 	if len(d.restored) != 1 || d.restored[0].Outcome != "rejected" || len(ids) != 1 {
 		t.Fatal("restore sent or lost input")

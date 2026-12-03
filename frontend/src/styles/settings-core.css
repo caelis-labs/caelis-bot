@@ -50,86 +50,6 @@
   max-width: var(--settings-control-w);
 }
 
-.settings-window .terminal-choice {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  max-width: var(--settings-control-w);
-  gap: 8px;
-}
-
-.settings-window .terminal-choice > .settings-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.settings-window .terminal-choice button {
-  flex: none;
-}
-
-.settings-window .setting-control .task-limit {
-  width: 76px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-window .task-settings-feedback {
-  margin: 0;
-  padding: 0 20px 14px;
-  font-size: 12px;
-}
-
-.settings-window .task-terminal-advanced {
-  margin: 0;
-  padding: 8px 20px 16px;
-  border-top: 1px solid var(--caelis-border-subtle);
-  font-size: 12.5px;
-}
-
-.settings-window .task-terminal-advanced summary {
-  cursor: pointer;
-  color: var(--muted);
-  padding: 6px 0;
-}
-
-.settings-window .task-terminal-advanced > label:first-of-type {
-  display: block;
-  margin: 12px 0 8px;
-}
-
-.settings-window .task-terminal-advanced textarea,
-.terminal-command-editor textarea {
-  width: 100%;
-  height: 76px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-content);
-  color: var(--ink);
-  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.terminal-command-editor label {
-  display: block;
-  margin: 14px 0 8px;
-  font-size: 12px;
-}
-
-.terminal-command-editor .custom-terminal-enable,
-.custom-terminal-enable {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.settings-window .custom-terminal-input {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 8px 0 18px;
-}
-
 /* Shortcuts & inline physical keycaps */
 .shortcut-inline {
   display: flex;
@@ -393,7 +313,7 @@
   white-space: nowrap;
 }
 
-.settings-window .connections-page .runtime-model-summary small:not(.settings-source-badge) {
+.settings-window .connections-page .runtime-model-summary small:not(.source-badge) {
   flex: 0 0 100%;
   text-align: left;
   white-space: normal;
@@ -403,7 +323,7 @@
   color: var(--muted);
 }
 
-.settings-window .connections-page .runtime-model-summary .settings-source-badge {
+.settings-window .connections-page .runtime-model-summary .source-badge {
   flex: none;
   width: auto;
   margin: 0;
@@ -783,31 +703,6 @@
   text-align: left;
 }
 
-.runtime-model-compact .settings-select-menu button[role="menuitemradio"] {
-  gap: 8px;
-}
-
-.settings-window .runtime-model-compact button.runtime-compact-fast {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex: none;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 7px;
-  font-size: 11.5px;
-  white-space: nowrap;
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-}
-
-.settings-window .runtime-model-compact .runtime-compact-fast[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
-}
-
 .settings-window .runtime-model-compact .model-parameters {
   border-top: 0;
   margin-top: 16px;
@@ -827,6 +722,20 @@
   gap: 12px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.runtime-speed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.runtime-speed-row .settings-select {
+  width: min(100%, 148px);
+  min-width: 0;
 }
 
 .runtime-parameter-heading output {

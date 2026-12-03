@@ -38,6 +38,7 @@ type Service struct {
 	workerView                  api.WorkerTaskViewer
 	workerQuestions             func(string) []api.QuestionCard
 	workerPendingInputs         func() map[string]bool
+	workerTaskApprovals         func() []api.Approval
 	workerFileRoot              string
 	workerInputs                *workerfiles.Inputs
 	uploadArtifactCopies        *workerfiles.Outputs
@@ -91,6 +92,7 @@ type Service struct {
 	questionProjector           func([]api.Item) ([]api.Item, uint64)
 	questionRevision            func() uint64
 	chatQuestions               func() []api.QuestionCard
+	questionReceiptReader       func(string, string, string) string
 	questionAnswerer            func(context.Context, string, string, string, string) string
 	controlNotices              func() ([]api.Item, uint64)
 	guardianNoticeAccepted      func(string) bool
@@ -1166,6 +1168,22 @@ func (s *Service) SetQuestionLifecycle(project func([]api.Item) ([]api.Item, uin
 	defer s.mu.Unlock()
 	s.questionProjector, s.questionRevision, s.questionDismisser = project, revision, dismiss
 }
+func (s *Service) SetQuestionReceiptReader(read func(string, string, string) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.questionReceiptReader = read
+}
+
+func (s *Service) ReadQuestionReceipt(shortID, binding, receiptKey string) string {
+	s.mu.Lock()
+	read := s.questionReceiptReader
+	s.mu.Unlock()
+	if read == nil || shortID == "" || binding == "" {
+		return ""
+	}
+	return read(shortID, binding, receiptKey)
+}
+
 func (s *Service) DismissQuestion(ctx context.Context, shortID, binding, requestID string) string {
 	s.mu.Lock()
 	dismiss := s.questionDismisser

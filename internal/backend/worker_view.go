@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
@@ -13,6 +14,10 @@ func (s *Service) ConfigureWorkerTaskView(v api.WorkerTaskViewer) { s.workerView
 func (s *Service) ConfigureWorkerQuestions(read func(string) []api.QuestionCard, pending func() map[string]bool) {
 	s.workerQuestions = read
 	s.workerPendingInputs = pending
+}
+
+func (s *Service) ConfigureWorkerTaskApprovals(read func() []api.Approval) {
+	s.workerTaskApprovals = read
 }
 
 func (s *Service) WorkerTasks() []api.Task {
@@ -30,15 +35,23 @@ func (s *Service) WorkerTasks() []api.Task {
 	if s.workerPendingInputs != nil {
 		pending = s.workerPendingInputs()
 	}
+	blocked := map[string]bool{}
+	if len(tasks) > 0 && s.workerTaskApprovals != nil {
+		for _, approval := range s.workerTaskApprovals() {
+			if approval.TaskID != "" && !approval.HistoryOnly && (approval.Status == "pending" || approval.Status == "sending") {
+				blocked[approval.TaskID] = true
+			}
+		}
+	}
 	for i := range tasks {
 		task := &tasks[i]
 		if name := names[task.Machine]; name != "" {
 			task.MachineName = name
 		}
-		// A completed native turn can yield to an outstanding async question.
-		if task.Status == "completed" || task.Status == "idle" {
-			task.AwaitingInput = pending[task.ID]
-		}
+		// An async question can outlive its native turn. A native approval can
+		// block a Worker whose adapter still reports that turn as running.
+		yielded := task.Status == "completed" || task.Status == "idle"
+		task.AwaitingInput = blocked[task.ID] || yielded && pending[task.ID]
 	}
 	return tasks
 }
@@ -135,9 +148,8 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {
-	return slices.ContainsFunc(cards, func(card api.QuestionCard) bool {
-		return card.State == "" || card.State == "dispatching" || card.State == "unknown"
-	})
+	now := time.Now().Unix()
+	return slices.ContainsFunc(cards, func(card api.QuestionCard) bool { return card.InInteractionQueue(now) })
 }
 
 func workbenchOutcome(task api.Task, err error) string {

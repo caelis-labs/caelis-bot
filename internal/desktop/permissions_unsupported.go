@@ -7,10 +7,10 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 )
 
-func systemPermissionState(string) SystemPermissionState {
+func systemPermissionState() SystemPermissionState {
 	return SystemPermissionState{Permissions: []SystemPermission{}}
 }
-func requestSystemPermission(context.Context, string, string) (PermissionRequestResult, error) {
+func requestSystemPermission(context.Context, string) (PermissionRequestResult, error) {
 	return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
 }
 func openSystemPermissionSettings(string) error           { return taskterminal.ErrWindowUnsupported }

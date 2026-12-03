@@ -10,6 +10,64 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsOAuthLockOnlyRepairsNoncanonicalDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := localstate.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	if !localstate.IsPrivateDirectory(root) {
+		t.Fatal("fixture root must already have its canonical private ACL")
+	}
+	directoryWrites := 0
+	protectDirectory := func(path string) error {
+		directoryWrites++
+		return localstate.EnsurePrivateDirectory(path)
+	}
+	lock := func() {
+		t.Helper()
+		f, err := windowsLockFileWithDirectoryProtection(root, "oauth-fixture.lock", true, protectDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock()
+	if directoryWrites != 0 {
+		t.Fatalf("lock acquisition rewrote an already-private directory %d time(s)", directoryWrites)
+	}
+
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the owner-only grant but remove inheritance for future children.
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !localstate.IsPrivate(root) || localstate.IsPrivateDirectory(root) {
+		t.Fatal("fixture must be private but lack inheritance")
+	}
+
+	lock()
+	if directoryWrites != 1 || !localstate.IsPrivateDirectory(root) {
+		t.Fatalf("lock acquisition must restore directory inheritance once, got %d write(s)", directoryWrites)
+	}
+	lock()
+	if directoryWrites != 1 {
+		t.Fatal("lock acquisition rewrote the repaired directory")
+	}
+}
+
 func TestWindowsOAuthContenderDoesNotChangeLockedACL(t *testing.T) {
 	root := t.TempDir()
 	release, err := lockOAuth(root, "fixture")

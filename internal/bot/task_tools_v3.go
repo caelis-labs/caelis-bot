@@ -151,6 +151,9 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 				reason = rejected.Code
 				detail = api.WorkRejectionDetail(rejected.Cause)
 				code, message = "submission_rejected", delegationRejectionGuidance(reason)
+				if reason == "capacity_full" && taskID == "" && task.Status == "failed" {
+					message = "The native Worker connection limit is full. Keep this rejected receipt. Start a separate request when capacity becomes available."
+				}
 				if task.Outcome == "conflicted" {
 					code, message = "submission_conflicted", delegationRejectionGuidance("native_conflict")
 				}

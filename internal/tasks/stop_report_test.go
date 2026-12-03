@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -158,7 +157,7 @@ func TestFailureReportFreezesOriginalTextBeforeDispatch(t *testing.T) {
 }
 
 func TestCreationAdmissionRefusalKeepsOriginalUnknown(t *testing.T) {
-	for _, kind := range []string{"capacity", "paused", "native_admission", "source"} {
+	for _, kind := range []string{"paused", "native_admission", "source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newRuntime()
 			m := openFixture(t, t.TempDir(), "codex", f)
@@ -171,10 +170,6 @@ func TestCreationAdmissionRefusalKeepsOriginalUnknown(t *testing.T) {
 			}
 			f.unknownStart = false
 			switch kind {
-			case "capacity":
-				for i := 1; i < 6; i++ {
-					start(t, m, fmt.Sprintf("existing-request-%d", i))
-				}
 			case "paused":
 				m.paused = true
 			case "source":
@@ -185,7 +180,7 @@ func TestCreationAdmissionRefusalKeepsOriginalUnknown(t *testing.T) {
 			before := f.starts
 			denied, err := m.StartTask(t.Context(), input("new-admission"))
 			var refusal *api.WorkMessageRejection
-			wantReason := map[string]string{"capacity": "capacity_full", "paused": "updater_paused", "native_admission": "work_admission_failed", "source": "source_not_authorized"}[kind]
+			wantReason := map[string]string{"paused": "updater_paused", "native_admission": "work_admission_failed", "source": "source_not_authorized"}[kind]
 			if !errors.As(err, &refusal) || refusal.Code != wantReason || refusal.Cause == nil || denied.Outcome != "rejected" || f.starts != before {
 				t.Fatal("pre-dispatch refusal became uncertain", denied, err)
 			}

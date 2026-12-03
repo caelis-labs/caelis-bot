@@ -8,13 +8,13 @@ async page=>{
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  const drawer=page.locator('[data-interaction-drawer]');
- const trigger=drawer.locator('.approval-dock-trigger');
+ const trigger=drawer.locator('.interaction-trigger');
  const panel=drawer.locator('.approval-dock-panel');
  const current=drawer.locator('.interaction-form:not([hidden])');
- const next=()=>drawer.getByRole('button',{name:'下一个待处理事项'}).click();
- const previous=()=>drawer.getByRole('button',{name:'上一个待处理事项'}).click();
+ const next=()=>drawer.getByRole('button',{name:'下一项'}).click();
+ const previous=()=>drawer.getByRole('button',{name:'上一项'}).click();
  const stage=name=>page.evaluate(stage=>window.fixtureInteractionStage(stage),name);
- const waitCount=count=>page.waitForFunction(count=>document.querySelector('.approval-dock-trigger')?.textContent.includes(String(count)),count);
+ const waitCount=count=>page.waitForFunction(count=>document.querySelector('.interaction-trigger .interaction-badge')?.textContent===String(count),count);
  await page.setViewportSize({width:900,height:760});
  await page.goto(nativeURL+'&questionCase=empty');
  const editor=page.locator('.compose-area [contenteditable="true"]');
@@ -26,6 +26,8 @@ async page=>{
  const before=await transcript.evaluate(node=>node.scrollTop);
  await stage('all');
  await waitCount(5);
+ check(!(await panel.isVisible()),'arrival opened the panel');
+ await trigger.click();
  await panel.waitFor();
  check(await editor.evaluate(node=>node===document.activeElement),'arrival focused the drawer instead of preserving the editor');
  check(Math.abs(await transcript.evaluate(node=>node.scrollTop)-before)<=1,'arrival shifted the chat transcript');
@@ -34,6 +36,14 @@ async page=>{
  check((await current.textContent()).includes('请求绕过沙箱执行'),'sandbox bypass not visible');
  await current.locator('summary').click();
  check((await current.locator('details pre').textContent()).includes('"BypassSandbox": true'),'original data missing');
+ await page.setViewportSize({width:390,height:450});
+ check(await panel.evaluate(node=>{
+  const regions=node.querySelectorAll('.interaction-form:not([hidden]) pre');
+  return node.scrollHeight>node.clientHeight&&node.scrollWidth<=node.clientWidth+1&&
+   regions.length===2&&[...regions].every(region=>region.scrollHeight<=region.clientHeight+1);
+ }),'expanded command and details should scroll in the panel without clipping or nested overflow');
+ await current.getByRole('button',{name:'拒绝',exact:true}).click({trial:true});
+ await page.setViewportSize({width:900,height:760});
  await current.locator('summary').click();
  await page.screenshot({path:out+'/desktop-command.png'});
  await next();
@@ -72,6 +82,7 @@ async page=>{
  await page.setViewportSize({width:800,height:700});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer');
  await waitCount(4); // command, form and both questions for Neon. No resident URL.
+ await trigger.click();
  check(await page.locator('.worker-compose textarea').isVisible(),'Worker composer moved or became unavailable');
  await page.screenshot({path:out+'/worker-command.png'});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-other&lang=zh-CN&fixture=interaction-drawer');

@@ -14,41 +14,50 @@ import (
 const asyncQuestionMaxAge = 24 * time.Hour
 
 func asyncKey(q asyncQuestion) string { return fmt.Sprintf("%s:%d", q.Fingerprint, q.Index) }
-func asyncExpired(q asyncQuestion) bool {
-	deadline := q.ExpiresAt
-	if deadline == 0 {
-		deadline = q.IssuedAt + int64(asyncQuestionMaxAge/time.Second)
+func asyncDeadline(q asyncQuestion) int64 {
+	if q.ExpiresAt != 0 {
+		return q.ExpiresAt
 	}
+	return q.IssuedAt + int64(asyncQuestionMaxAge/time.Second)
+}
+func asyncExpired(q asyncQuestion) bool {
+	deadline := asyncDeadline(q)
 	return deadline > 0 && time.Now().Unix() >= deadline
 }
 func closedAsync(state string) bool {
 	return state == "dismissed" || state == "expired" || state == "superseded"
 }
+func questionReceiptKey(q asyncQuestion) string {
+	if q.State != "unknown" || q.ReplyID == "" {
+		return ""
+	}
+	return answerReceiptKey(q.ReplyID)
+}
+func asyncButtonProjection(id string, q asyncQuestion) AsyncButtonQuestion {
+	return AsyncButtonQuestion{
+		ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
+		State: q.State, TaskTitle: q.TaskTitle, WorkerSource: q.WorkID != "", ReceiptKey: questionReceiptKey(q), Reason: q.Reason, ExpiresAt: asyncDeadline(q),
+		RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation, Presented: q.Presented,
+	}
+}
 func (s *Store) questionCard(q AsyncButtonQuestion) api.QuestionCard {
-	card := api.QuestionCard{AnswerScope: s.answerScope, RejectedReplyID: q.RejectedReplyID, ShortID: q.ShortID, Binding: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, ExpiresAt: q.ExpiresAt, Reason: q.Reason}
+	card := api.QuestionCard{AnswerScope: s.answerScope, RejectedReplyID: q.RejectedReplyID, ShortID: q.ShortID,
+		Binding: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State,
+		TaskTitle: q.TaskTitle, WorkerSource: q.WorkerSource, ReceiptKey: q.ReceiptKey, ExpiresAt: q.ExpiresAt, Reason: q.Reason}
 	if q.Presentation != nil && validateQuestionPresentation(*q.Presentation, q.Title, q.Options) == nil {
 		card.Title, card.Context, card.Options = q.Presentation.Title, q.Presentation.Context, append([]string(nil), q.Presentation.Options...)
 	}
 	return card
 }
 
-// WorkerPendingInputTasks projects the same actionable Worker question states
-// as the detail view in one read of the durable question store.
+// WorkerPendingInputTasks identifies tasks still waiting for a user answer.
 func (s *Store) WorkerPendingInputTasks() map[string]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]bool{}
 	for _, q := range s.state.AsyncQuestions {
-		if q.WorkID == "" {
-			continue
-		}
-		switch q.State {
-		case "dispatching", "unknown":
+		if q.WorkID != "" && q.State == "" && s.openWorkerQuestion(q) {
 			out[q.WorkID] = true
-		case "":
-			if s.openWorkerQuestion(q) {
-				out[q.WorkID] = true
-			}
 		}
 	}
 	return out
@@ -71,11 +80,7 @@ func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
 	seen := make(map[string]bool)
 	add := func(id string, q asyncQuestion) {
 		seen[asyncKey(q)] = true
-		cards = append(cards, s.questionCard(AsyncButtonQuestion{
-			ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
-			State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt,
-			RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation,
-		}))
+		cards = append(cards, s.questionCard(asyncButtonProjection(id, q)))
 	}
 	for id, q := range s.state.AsyncQuestions {
 		if q.WorkID == workID && (q.State != "" || s.openWorkerQuestion(q)) {
@@ -107,11 +112,13 @@ func (s *Store) ActiveChatQuestions() []api.QuestionCard {
 		q  asyncQuestion
 	}
 	var live []entry
+	now := time.Now().Unix()
 	for id, q := range s.state.AsyncQuestions {
 		if (q.WorkID != "" && !q.Presented) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
 			continue
 		}
-		if q.State == "unknown" || q.State == "dispatching" || q.State == "" && !asyncExpired(q) {
+		card := api.QuestionCard{State: q.State, Reason: q.Reason, ExpiresAt: asyncDeadline(q)}
+		if card.InInteractionQueue(now) {
 			live = append(live, entry{id, q})
 		}
 	}
@@ -127,11 +134,7 @@ func (s *Store) ActiveChatQuestions() []api.QuestionCard {
 	out := make([]api.QuestionCard, 0, len(live))
 	for _, e := range live {
 		q := e.q
-		out = append(out, s.questionCard(AsyncButtonQuestion{
-			ShortID: e.id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
-			State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt,
-			RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation,
-		}))
+		out = append(out, s.questionCard(asyncButtonProjection(e.id, q)))
 	}
 	return out
 }
@@ -295,7 +298,9 @@ func (s *Store) ProjectQuestions(items []api.Item) ([]api.Item, uint64) {
 				}
 			}
 			if ok {
-				card.State, card.Reason, card.ExpiresAt, card.RejectedReplyID = q.State, q.Reason, q.ExpiresAt, q.RejectedReplyID
+				card.WorkerSource = q.WorkID != ""
+				card.ReceiptKey = questionReceiptKey(q)
+				card.State, card.Reason, card.ExpiresAt, card.RejectedReplyID = q.State, q.Reason, asyncDeadline(q), q.RejectedReplyID
 				if q.TaskTitle != "" {
 					card.TaskTitle = q.TaskTitle
 				}
@@ -382,7 +387,7 @@ func (s *Store) PresentWorkerQuestion(id string, presentation *api.QuestionPrese
 	for _, entry := range s.asyncQuestionsLocked(q.ItemID, q.Fingerprint) {
 		field := entry.Question
 		if field.Presented {
-			item.QuestionCards = append(item.QuestionCards, s.questionCard(AsyncButtonQuestion{RejectedReplyID: field.RejectedReplyID, ShortID: entry.ID, Fingerprint: field.Fingerprint, Title: field.Title, Options: append([]string(nil), field.Options...), State: field.State, TaskTitle: field.TaskTitle, Reason: field.Reason, ExpiresAt: field.ExpiresAt, Presentation: field.Presentation}))
+			item.QuestionCards = append(item.QuestionCards, s.questionCard(asyncButtonProjection(entry.ID, field)))
 		}
 	}
 	return item, nil

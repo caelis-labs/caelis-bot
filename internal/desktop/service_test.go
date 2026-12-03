@@ -254,7 +254,6 @@ func TestPetToggleUsesCurrentChatVisibility(t *testing.T) {
 	open := false
 	s.openHistory = func() { open = true }
 	s.closeHistory = func() { open = false }
-	s.historyCanHide = func() bool { return false } // A background chat is still closed by a pet click.
 	s.petChatCanHide = func() bool { return open }
 	s.Activate()
 	if !open {

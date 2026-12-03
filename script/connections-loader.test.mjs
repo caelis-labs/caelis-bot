@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectedModels,refreshConnection,readSelections,workerPickerValue,followingWorkerModel,encodeModel} from '../frontend/src/settings/runtime/connections-loader.ts';
-import {workerPickerModels} from '../frontend/src/settings/runtime/worker-picker-models.ts';
+import {pickerModelNames,workerPickerModels} from '../frontend/src/settings/runtime/worker-picker-models.ts';
 
 const option={model:'test',name:'Test',efforts:['low','high'],defaultEffort:'high',serviceTiers:[],imageInput:true};
 const ready={state:'ready',models:[{value:'test',noAuth:false,parameters:option}]};
-test('Worker titles drop synthetic ACP prefixes while keeping same-badge models distinguishable',()=>{
+test('shared model titles keep Bot selectors and Worker profiles associated with each route',()=>{
  const entry=(runtime,selector,name,profile)=>({...option,runtime,selector,name,profile,model:encodeModel(runtime,selector)});
  const catalog=[
   entry('caelis','acp:antigravity:1','ACP · antigravity — Gemini 4 Carbon','caelis:0123456789abcdef'),
@@ -21,6 +21,9 @@ test('Worker titles drop synthetic ACP prefixes while keeping same-badge models 
  const rendered=workerPickerModels(catalog);
  assert.deepEqual(rendered.map(m=>m.name),['Gemini 4 Carbon','Gemini 4 Carbon','Shared (Fast) — Agent One','Shared (Fast) — Agent Two','Native — Agent One','Native','Custom title — Preview','Codex / Older name','GPT-6.2-Sol']);
  assert.deepEqual(rendered.map(m=>m.model),catalog.map(m=>m.profile||m.model));
+ const bot=pickerModelNames(catalog);
+ assert.deepEqual(bot.map(m=>m.name),rendered.map(m=>m.name));
+ assert.deepEqual(bot.map(m=>m.model),catalog.map(m=>m.model));
  for(const model of rendered.slice(0,2)){
   const saved={model:model.selector,profile:model.profile,effort:'low',serviceTier:''};
   assert.equal(workerPickerValue(model.runtime,saved).model,model.model);

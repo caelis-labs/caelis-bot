@@ -159,6 +159,18 @@ func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperati
 	if err := m.owned(in.TaskID); err != nil {
 		return api.WorkOperation{}, err
 	}
+	m.mu.Lock()
+	r := m.state.Records[in.TaskID]
+	refused := r.StartRejection != ""
+	original := r.Operations[in.RequestID]
+	m.mu.Unlock()
+	if refused {
+		// The durable start receipt has no native binding to query.
+		if in.Kind != "start" || in.Fingerprint == "" || original != in {
+			return api.WorkOperation{}, errors.New("original operation identity mismatch")
+		}
+		return api.WorkOperation{WorkOperationQuery: original, Outcome: "rejected"}, nil
+	}
 	p, ok := m.work.(api.WorkOperationReader)
 	if !ok {
 		return api.WorkOperation{}, errors.New("worker_reconcile_unsupported")
@@ -177,11 +189,15 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		return api.WorkOperation{}, errors.New("original operation identity changed")
 	}
 	q, ok := r.Operations[request]
+	refusedStart := r.StartRejection != "" && q.Kind == "start"
 	prior := r.RequestOutcomes[request]
 	observer := m.operationObserver
 	m.mu.Unlock()
 	if !ok {
 		return api.WorkOperation{}, errors.New("original_operation_digest_unavailable")
+	}
+	if refusedStart {
+		return m.ReconcileTaskOperation(ctx, q)
 	}
 	input := q.Kind == "start" || q.Kind == "send"
 	if input && settledRequestOutcome(prior) {

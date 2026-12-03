@@ -8,11 +8,11 @@ import (
 
 // Windows has no macOS TCC switches. Capture/input use explicit task grants;
 // protected/elevated desktops still remain subject to Windows restrictions.
-func systemPermissionState(string) SystemPermissionState {
+func systemPermissionState() SystemPermissionState {
 	path, _ := os.Executable()
 	return SystemPermissionState{Supported: true, AppPath: path, Permissions: []SystemPermission{}}
 }
-func requestSystemPermission(context.Context, string, string) (PermissionRequestResult, error) {
+func requestSystemPermission(context.Context, string) (PermissionRequestResult, error) {
 	return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
 }
 func openSystemPermissionSettings(id string) error {

@@ -131,6 +131,7 @@ func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request s
 	}
 	prior := r.RequestOutcomes[request]
 	q := r.Operations[request]
+	refusedStart := r.StartRejection != "" && q.Kind == "start"
 	m.mu.Unlock()
 	if settledRequestOutcome(prior) {
 		task.Outcome = prior
@@ -139,7 +140,7 @@ func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request s
 	if q.Kind != "start" && q.Kind != "send" {
 		return task, nil // historical records may have no exact native query
 	}
-	if _, ok := m.work.(api.WorkOperationReader); !ok {
+	if _, ok := m.work.(api.WorkOperationReader); !ok && !refusedStart {
 		return task, nil
 	}
 	receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)

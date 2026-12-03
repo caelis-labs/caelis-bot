@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
@@ -67,25 +66,4 @@ func workerIO[T any](m *Manager, machine string, call func() (T, error)) (T, err
 func workerAction(m *Manager, machine string, call func() error) error {
 	_, e := workerIO(m, machine, func() (struct{}, error) { return struct{}{}, call() })
 	return e
-}
-func (m *Manager) environmentUsageLocked(machine string) int {
-	n := 0
-	for _, r := range m.state.Records {
-		if !m.owns(r) || r.View.Machine != machine {
-			continue
-		}
-		if r.Activity == "active" {
-			n++
-			continue
-		}
-		switch r.View.Status {
-		case "working", "running", "sending", "pending", "stopping", "interrupting", "awaiting_approval", "waiting_approval":
-			n++
-		case "unknown":
-			if r.Activity != "idle" && r.Activity != api.WorkActivityOwnerUnavailable {
-				n++
-			}
-		}
-	}
-	return n
 }

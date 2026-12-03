@@ -13,6 +13,7 @@ import (
 // Platform-specific operations such as placement remain in the native adapter.
 type taskWindowController interface {
 	Click(context.Context, string) error
+	ClickWithTerminal(context.Context, string, string) error
 	CancelAll()
 }
 

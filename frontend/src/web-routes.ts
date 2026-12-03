@@ -198,6 +198,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/conversation/decide",
   "read": false
  },
+ "backend.ReadQuestionReceipt":{"path":"/api/v1/conversation/question-receipt","read":true},
  "backend.AnswerQuestion": {
   "path": "/api/v1/conversation/answer-question",
   "read": false
@@ -322,10 +323,6 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/preferences/feature-guide-pending",
   "read": true
  },
- "desktop.TaskPreferences": {
-  "path": "/api/v1/preferences/task-preferences",
-  "read": true
- },
  "desktop.AttachmentStorage": {
   "path": "/api/v1/preferences/attachment-storage",
   "read": true
@@ -424,10 +421,6 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
  },
  "desktop.FinishFeatureGuide": {
   "path": "/api/v1/preferences/finish-feature-guide",
-  "read": false
- },
- "desktop.SaveTaskPreferences": {
-  "path": "/api/v1/preferences/save-task-preferences",
   "read": false
  },
  "desktop.CleanAttachmentStorage": {

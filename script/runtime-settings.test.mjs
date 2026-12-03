@@ -7,7 +7,7 @@ after(()=>server.close());
 const {createRuntimeSettingsClient} = await server.ssrLoadModule('/src/settings/runtime/client.ts');
 const {setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
 const {connectModels}=await server.ssrLoadModule('/src/settings/runtime/connect-models.ts');
-const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,initialModelSelection,defaultModel, selectionSummary, changeModelParameters, fastTier, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
+const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,initialModelSelection,defaultModel, selectionSummary, changeModelParameters, advertisedSpeedTiers, advertisedSpeedValue, tierName, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
 const {createPreviewClient} = await server.ssrLoadModule('/src/settings/runtime/preview/client.ts');
 const {workerPickerValue,encodeModel}=await server.ssrLoadModule('/src/settings/runtime/connections-loader.ts');
 const model={model:'p/a',name:'A',description:'',default:true,defaultEffort:'high',efforts:['high','low'],serviceTiers:[{id:'priority',name:'Fast',description:''}]};
@@ -67,6 +67,16 @@ test('default Codex provider remains unselected when the session read fails',asy
  assert.equal(botSessionStatusKey(view.setup,view.session,view.hasRuntimeChoice),'runtime.chooseConnection');
  assert.ok(calls.includes('ComposerSnapshot'));
  assert.equal(view.conversation,null);assert.equal(view.work,null);
+});
+
+test('speed choices use exact advertised IDs and preserve the legacy Fast choice',()=>{
+ const tiers=[{id:'ultrafast',name:'Ultrafast'},{id:'priority',name:'Priority'},{id:'fast',name:'Fast'},{id:'default',name:'Default'}];
+ assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:tiers}).map(t=>[t.id,tierName(t.id,t.name)]),[['priority','Fast'],['ultrafast','Ultra Fast']]);
+ assert.equal(advertisedSpeedValue({...model,serviceTiers:tiers},'fast'),'priority');
+ assert.equal(advertisedSpeedValue({...model,serviceTiers:tiers},'ultrafast'),'ultrafast');
+ assert.equal(advertisedSpeedValue(model,'ultrafast'),'');
+ assert.equal(advertisedSpeedValue({...model,name:'Ultra Fast',serviceTiers:[]},'ultrafast'),'');
+ assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:[{id:'ultrafast',name:'Ultra Fast'}]}).map(t=>t.id),['ultrafast']);
 });
 
 test('switching models drops incompatible effort and speed; stale options cannot save',()=>{
@@ -161,8 +171,10 @@ test('editing inherited parameters pins the actual model and preserves other eff
  const inherited={model:'',effort:'',serviceTier:''};
  assert.deepEqual(changeModelParameters(inherited,model,{effort:'low'},selection),{model:'p/a',effort:'low',serviceTier:'priority'});
  assert.deepEqual(changeModelParameters(inherited,model,{serviceTier:''},selection),{model:'p/a',effort:'high',serviceTier:''});
- assert.equal(fastTier(model).id,'priority');
- assert.equal(fastTier({...model,serviceTiers:[]}),undefined);
+ assert.equal(advertisedSpeedValue(model,'fast'),'priority');
+ assert.equal(advertisedSpeedValue({...model,serviceTiers:[]},'fast'),'');
+ assert.deepEqual(changeModelParameters(inherited,{...model,serviceTiers:[]},{effort:'low'},selection),{model:'p/a',effort:'low',serviceTier:''});
+ assert.deepEqual(changeModelParameters(inherited,model,{effort:'low'},{...selection,model:'p/b'}),{model:'p/a',effort:'low',serviceTier:''});
  assert.deepEqual(changeModelParameters(selection,model,{effort:'low'}),{...selection,effort:'low'});
 });
 
@@ -181,7 +193,7 @@ test('unbound role gets a local default draft without overwriting saved unavaila
  assert.equal(initialModelSelection(empty,[]),empty);
  const saved={model:'offline',effort:'high',serviceTier:'fast'};
  assert.equal(initialModelSelection(saved,[model]),saved);
- assert.equal(fastTier(model).id,'fast');
+ assert.equal(advertisedSpeedValue(model,'fast'),'fast');
 });
 
 test('multi-model connection waits for confirmed completion and stops on ambiguous result',async()=>{

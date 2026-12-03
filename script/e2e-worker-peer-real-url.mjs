@@ -71,12 +71,12 @@ async function create(A,B,kind){
   const task=d&&Object.values(d.records).find(v=>v.view.title==='Real URL '+kind);if(task)return task;
   const snapshot=(await host(a,'/api/v1/conversation/snapshot')).body.value;
   const original=snapshot.approvals.find(v=>v.status==='pending'&&v.owner!=='task'&&!reviewed.has(v.id));
-  if(original){const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();const choice=a.locator(`[data-approval-id="${original.id}"]:visible .approval-choices .primary-decision`);if(await choice.isVisible()){const response=a.waitForResponse(r=>r.url().endsWith('/api/v1/conversation/decide')&&r.request().postDataJSON().args?.[0]?.id===original.id);await choice.click();assert.equal((await response).status(),200);reviewed.add(original.id);evidence.steps.push('A user approved original resident delegation through React (ask policy)')}}
+  if(original){const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();const choice=a.locator(`[data-approval-id="${original.id}"]:visible .approval-choices .primary-decision`);if(await choice.isVisible()){const response=a.waitForResponse(r=>r.url().endsWith('/api/v1/conversation/decide')&&r.request().postDataJSON().args?.[0]?.id===original.id);await choice.click();assert.equal((await response).status(),200);reviewed.add(original.id);evidence.steps.push('A user approved original resident delegation through React (ask policy)')}}
   return false;
  });
  const native=await until(kind+' actual MCP native request',async()=>{const v=(await state()).cases[kind];return v&&v});
  const approval=await until(kind+' A original approval',async()=>{const r=await host(a,'/api/v1/conversation/snapshot');return r.body.value.approvals.find(v=>v.taskTitle==='Real URL '+kind&&v.status==='pending')});
- const card=a.locator(`[data-approval-id="${approval.id}"]:visible`);await until(kind+' visible card',async()=>{const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();return card.isVisible()});
+ const card=a.locator(`[data-approval-id="${approval.id}"]:visible`);await until(kind+' visible card',async()=>{const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();return card.isVisible()});
  const binding=await until('B original native binding',async()=>{for(const x of await bindings(B)){const task=x.value.tasks?.[record.view.id];if(task?.approvalEvidence?.length)return task}});
  const scoped=JSON.parse(Buffer.from(approval.id.slice('worker-approval:'.length),'base64url').toString());assert.equal(scoped.Task,record.view.id);assert.equal(scoped.Native,binding.approvalEvidence[0].view.id);assert.equal(binding.view.id,record.view.id);
  evidence.cases[kind]={task:record.view.id,thread:binding.thread,turn:binding.run,owner:binding.owner,nativeRequest:binding.approvalEvidence[0].nativeId,elicitationID:native.elicitationID,sourceScopedRequest:approval.id};
@@ -85,7 +85,7 @@ async function create(A,B,kind){
 async function openPage(c){await c.card.locator(':scope > button.text-action').click();const dialog=a.getByRole('dialog',{name:'网站验证',exact:true});await dialog.waitFor();return dialog}
 async function closePage(dialog){await dialog.locator('button.runtime-close').click();await dialog.waitFor({state:'hidden'})}
 async function consent(c,choice){
- const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();await c.card.waitFor({state:'visible'});
+ const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();await c.card.waitFor({state:'visible'});
  const response=a.waitForResponse(r=>r.url().endsWith('/api/v1/conversation/decide')&&r.request().postDataJSON().args?.[0]?.id===c.approval.id);
  if(choice==='accept')await c.card.locator('.approval-choices .primary-decision').click();else await c.card.locator('.approval-choices button').filter({hasText:'拒绝'}).first().click();
  assert.equal((await response).status(),200,'original native decision HTTP receipt');
@@ -130,7 +130,7 @@ try{
  const webLost=await create(A,B,'WEB_LOSS');const webLostDialog=await openPage(webLost);await webLostDialog.getByLabel('Mock confirmation').fill('synthetic-confirmation');await webLostDialog.getByRole('button',{name:'Complete original challenge',exact:true}).click();await webLostDialog.getByRole('button',{name:'核对原提交',exact:true}).waitFor();
  const originalWebOp=await a.evaluate(id=>sessionStorage.getItem('caelisbot.url-submit:'+id),webLost.approval.id);assert.ok(originalWebOp);
  await a.reload();await until('same original request after UI reload',async()=>{const r=await host(a,'/api/v1/conversation/snapshot');return r.body.value.approvals.some(v=>v.id===webLost.approval.id&&v.status==='pending')});
- const reloadDock=a.locator('.approval-dock-trigger');if(await reloadDock.getAttribute('aria-expanded')==='false')await reloadDock.click();
+ const reloadDock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await reloadDock.getAttribute('aria-expanded')==='false')await reloadDock.click();
  const resumedDialog=await openPage(webLost);await resumedDialog.getByRole('button',{name:'核对原提交',exact:true}).click();assert.equal((await state()).cases.WEB_LOSS.webEffects,1);assert.equal(await resumedDialog.getByRole('button',{name:'Complete original challenge',exact:true}).count(),0,'unknown submission offered replay');
  await closePage(resumedDialog);await consent(webLost,'accept');await until('native can confirm while prior web effect remains unknown',async()=>(await state()).cases.WEB_LOSS.continuations===1);
  const originalReceipt=await host(a,'/api/v1/conversation/approval-page-operation',[webLost.approval.id,originalWebOp]);assert.equal(originalReceipt.body.value.outcome,'unknown');assert.equal(originalReceipt.body.value.requestId,originalWebOp);

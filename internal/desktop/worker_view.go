@@ -39,8 +39,7 @@ func workerHistorySection(id string, toggle bool) string {
 }
 
 func (s *Service) WorkerTerminalAvailable(ctx context.Context, id string) bool {
-	task, found := s.workerTask(id)
-	if !found || task.Machine != "" || s.workerTerminalAvailable == nil || s.taskWindows == nil || !s.taskSurfaceActive() {
+	if !s.localWorkerTerminal(id) || s.workerTerminalAvailable == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

@@ -21,6 +21,7 @@
   "effortDecidedByModel": "Decided by model",
   "currentlyUnavailable": "Currently unavailable",
   "responseSpeed": "Response speed",
+  "savedSpeedUnavailable": "The saved speed is unavailable for this connection. Restore defaults to clear it.",
   "speedDecidedByRuntime": "Decided by runtime",
   "resetRoleDefaultBinding": "Reset to role default binding",
   "reloadKeepSelection": "Reload latest config while keeping selection",

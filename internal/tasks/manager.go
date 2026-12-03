@@ -36,6 +36,7 @@ type record struct {
 	UserFollowup        string                             `json:"userFollowup,omitempty"`
 	RequestOutcomes     map[string]string                  `json:"requestOutcomes,omitempty"`
 	RequestFingerprints map[string]string                  `json:"requestFingerprints,omitempty"`
+	StartRejection      string                             `json:"startRejection,omitempty"`
 	RetiredExecutions   []string                           `json:"retiredExecutions,omitempty"`
 	PreviousReports     []reportReceipt                    `json:"previousReports,omitempty"`
 	Runtime             string                             `json:"runtime,omitempty"`
@@ -86,7 +87,6 @@ type Manager struct {
 	quarantined          map[string]*record
 	inputResolver        func(context.Context, string) (api.WorkFileContent, error)
 	now                  func() time.Time
-	maxRunning           func() int
 	watchlistChanged     func([]api.TaskPreview)
 	started              func(context.Context, api.Task)
 	mu                   sync.Mutex
@@ -167,6 +167,9 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 	m.write = m.save
 	if router, ok := work.(api.WorkRouter); ok {
 		for id, r := range m.state.Records {
+			if r.StartRejection != "" {
+				continue // The receipt has no native binding to restore.
+			}
 			runtime := r.Runtime
 			if runtime == "" && r.View.Machine == "" {
 				runtime = r.Provider
@@ -271,8 +274,10 @@ func (m *Manager) refresh() error {
 	var conflict error
 	reportChanged := false
 	var receiptRollbacks []func()
+	// A confirmed start refusal has no native owner. An owner router can still
+	// project an unknown placeholder for the receipt's reserved route.
 	for _, v := range states {
-		if r := m.state.Records[v.Task.ID]; r != nil && (!m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime) {
+		if r := m.state.Records[v.Task.ID]; r != nil && r.StartRejection == "" && (!m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime) {
 			// Preserve the original owner; one conflicting observation cannot
 			// prevent unrelated tasks and the resident conversation from refreshing.
 			r.View.Status = "unknown"
@@ -302,7 +307,7 @@ func (m *Manager) refresh() error {
 			m.state.Records[v.Task.ID] = r
 			reportChanged = true
 		}
-		if !m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime {
+		if r.StartRejection != "" || !m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime {
 			continue
 		}
 		if retiredExecution(r, v) {
@@ -585,15 +590,17 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return api.Task{}, errors.New(m.text("host.taskRequiresParams"))
 	}
 	id := m.startTaskID(in)
-	dispatched := false
+	logPreDispatchRejection := true
 	readOriginal := false
 	var started func(context.Context, api.Task)
 	defer func() {
 		if readOriginal {
-			task, err = m.readInputReceipt(ctx, task, in.RequestID)
+			// A failed read leaves the known task and original intent unresolved.
+			// The explicit reconciliation endpoint can report the read error.
+			task, _ = m.readInputReceipt(ctx, task, in.RequestID)
 			return
 		}
-		if !dispatched {
+		if logPreDispatchRejection {
 			m.logStartRejection(in, id, task, err)
 			return
 		}
@@ -666,21 +673,19 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		v := r.View
 		owned := m.owns(r)
 		same := r.Fingerprint == fp
+		reason := r.StartRejection
 		m.mu.Unlock()
 		if !owned || !same {
 			return v, errors.New(m.text("host.sameRequestIdDifferentTask"))
+		}
+		if reason != "" {
+			logPreDispatchRejection = false
+			return v, &api.WorkMessageRejection{Code: reason, Cause: errors.New(v.Result)}
 		}
 		readOriginal = true
 		return v, nil
 	}
 	m.mu.Unlock()
-	used, e := m.admissionUsage(ctx, in.Machine)
-	if e != nil {
-		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", e)
-	}
-	if used >= m.maximumRunning() {
-		return m.rejectStartBeforeDispatch(in.RequestID, "capacity_full", errors.New(m.text("host.taskCapacityFull")))
-	}
 	if e := m.work.WorkAdmission(ctx); e != nil {
 		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", e)
 	}
@@ -757,7 +762,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	r.Sequence = m.state.Sequence
 	m.promoteWatchLocked(id)
 	m.state.Records[id] = r
-	e = m.write()
+	e := m.write()
 	if e != nil {
 		m.fileStorageUncertain = true
 		delete(m.state.Records, id)
@@ -793,18 +798,24 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	}
 	m.markInflight(id, true)
 	defer m.markInflight(id, false)
-	dispatched = true
 	v, e := workerIO(m, in.Machine, func() (api.Task, error) { return m.work.StartWork(ctx, nativeStart) })
-	result, captureErr := m.capture(id, v, e)
-	if v.ID == id && (v.Outcome == "accepted" && e == nil || v.Outcome == "rejected" && definiteWorkRejection(e)) {
-		m.mu.Lock()
-		if rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome}); rollback != nil {
-			if saveErr := m.write(); saveErr != nil {
-				rollback()
-				captureErr = errors.Join(captureErr, saveErr)
+	logPreDispatchRejection = capacityRefusedBeforeStart(v, e)
+	var result api.Task
+	var captureErr error
+	if logPreDispatchRejection {
+		result, captureErr = m.settleStartCapacityRefusal(id, e)
+	} else {
+		result, captureErr = m.capture(id, v, e)
+		if v.ID == id && (v.Outcome == "accepted" && e == nil || v.Outcome == "rejected" && definiteWorkRejection(e)) {
+			m.mu.Lock()
+			if rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome}); rollback != nil {
+				if saveErr := m.write(); saveErr != nil {
+					rollback()
+					captureErr = errors.Join(captureErr, saveErr)
+				}
 			}
+			m.mu.Unlock()
 		}
-		m.mu.Unlock()
 	}
 	if result.Outcome == "rejected" || result.Outcome == "conflicted" {
 		captureErr = errors.Join(captureErr, m.releaseRejectedInputFiles(id, in.RequestID))
@@ -919,6 +930,14 @@ func (m *Manager) ReadTask(ctx context.Context, id string) (api.Task, error) {
 	if e := m.owned(id); e != nil {
 		return api.Task{}, e
 	}
+	m.mu.Lock()
+	r := m.state.Records[id]
+	if r.StartRejection != "" {
+		v := r.View
+		m.mu.Unlock()
+		return v, nil // The product receipt is authoritative; no native task exists.
+	}
+	m.mu.Unlock()
 	v, e := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
 	v, e = m.capture(id, v, e)
 	if e == nil && terminal(v.Status) {
@@ -1004,11 +1023,19 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		return m.rejectMessage(in, err)
 	}
 	m.mu.Lock()
+	if m.state.Records[in.ID].StartRejection != "" {
+		m.mu.Unlock()
+		return m.rejectMessage(in, errors.New(m.text("host.workerStartRejected")))
+	}
 	alreadyRecorded := slices.Contains(m.state.Records[in.ID].Requests, in.RequestID)
 	m.mu.Unlock()
 	if !alreadyRecorded {
 		if e := workerAction(m, machine, func() error { return m.validateWorkerInputs(ctx, in.ID, in.Files) }); e != nil {
 			return m.rejectMessage(in, e)
+		}
+		// Remote validation releases op while waiting on the original owner.
+		if m.paused {
+			return m.rejectMessage(in, errors.New(m.text("host.installingUpdateRetryLater")))
 		}
 	}
 	m.mu.Lock()
@@ -1099,29 +1126,6 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("original task turn or receipt unresolved; read the original task before continuing"))
 	}
-	restarting := terminal(status)
-	m.mu.Unlock()
-	used := 0
-	if restarting {
-		var err error
-		used, err = m.admissionUsage(ctx, machine)
-		if err != nil {
-			return m.rejectMessage(in, err)
-		}
-	}
-	if restarting && used >= m.maximumRunning() {
-		replay, ok := m.work.(api.RecordedWorkMessage)
-		if !ok || !func() bool {
-			v, _ := workerIO(m, machine, func() (bool, error) { return replay.WorkMessageRecorded(in), nil })
-			return v
-		}() {
-			return m.rejectMessage(in, errors.New(m.text("host.taskCapacityFull")))
-		}
-	}
-	if m.paused {
-		return m.rejectMessage(in, errors.New(m.text("host.installingUpdateRetryLater")))
-	}
-	m.mu.Lock()
 	r := m.state.Records[in.ID]
 	if !slices.Contains(r.Requests, in.RequestID) {
 		priorFollowup := r.UserFollowup
@@ -1168,41 +1172,6 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		m.mu.Unlock()
 	}
 	return v, e
-}
-
-// The operation lock spans this check and native dispatch, so parallel starts
-// cannot claim the same last slot. Unknown work with unreadable activity keeps
-// one possible slot each. Only when full do we try original-owner reads to
-// release positively idle tasks; a failed read never frees its reservation.
-func (m *Manager) admissionUsage(ctx context.Context, machine string) (int, error) {
-	m.mu.Lock()
-	used := m.environmentUsageLocked(machine)
-	m.mu.Unlock()
-	if used < m.maximumRunning() {
-		return used, nil
-	}
-	m.mu.Lock()
-	ids := make([]string, 0)
-	for id, r := range m.state.Records {
-		if m.owns(r) && r.View.Machine == machine && r.View.Status == "unknown" {
-			ids = append(ids, id)
-		}
-	}
-	m.mu.Unlock()
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		// A read error leaves that task unknown and reserved. Other owners may
-		// still provide idle capacity evidence without retrying any execution.
-		_, _ = workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-	}
-	if err := m.refresh(); err != nil {
-		return 0, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.environmentUsageLocked(machine), nil
 }
 
 func (m *Manager) StopTask(ctx context.Context, id string) (api.Task, error) {

@@ -360,7 +360,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	if s.subscribedWorkerCount() >= workerSubscriptionLimit {
 		s.mu.Unlock()
-		return api.Task{}, errors.New("当前运行中的工作连接过多，请等待已完成任务释放资源后重试")
+		return workerSubscriptionRefusal()
 	}
 	s.mu.Unlock()
 	var execution api.WorkExecutionSettings
@@ -379,7 +379,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	if s.subscribedWorkerCount() >= workerSubscriptionLimit {
 		s.mu.Unlock()
-		return api.Task{}, errors.New("当前运行中的工作连接过多，请等待已完成任务释放资源后重试")
+		return workerSubscriptionRefusal()
 	}
 	workspace := in.Workspace
 	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Source: s.binding.DelegationText, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
@@ -458,6 +458,15 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	c.rpc.trackWorkerThread(t.Thread)
 	s.mu.Unlock()
 	return s.sendTask(ctx, t, api.TaskMessage{ID: id, RequestID: in.RequestID, Prompt: in.Prompt, Files: in.Files, FileDigests: in.FileDigests}, false)
+}
+
+// Only the subscription checks before allocating a binding and calling
+// thread/start produce this refusal. Turn capacity has its own receipt path.
+func workerSubscriptionRefusal() (api.Task, error) {
+	return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{
+		Code:  "capacity_full",
+		Cause: errors.New("当前运行中的工作连接过多，请等待已完成任务释放资源后重试"),
+	}
 }
 
 func withinBotWorkspace(bot, worker string) bool {
@@ -1259,5 +1268,5 @@ func (v *taskRecord) UnmarshalJSON(raw []byte) error {
 }
 
 func sameWorkSelection(want, actual api.WorkExecutionSettings) bool {
-	return want.Model == actual.Model && (want.Effort == "" || want.Effort == actual.Effort) && (want.ServiceTier == "" || want.ServiceTier == actual.ServiceTier)
+	return want.Model == actual.Model && (want.Effort == "" || want.Effort == actual.Effort) && (want.ServiceTier == "" || want.ServiceTier == actual.ServiceTier || want.ServiceTier == "fast" && actual.ServiceTier == "priority")
 }

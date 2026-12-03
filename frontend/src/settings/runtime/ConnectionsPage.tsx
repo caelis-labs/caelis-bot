@@ -21,7 +21,7 @@ import {createRuntimeSettingsClient,ConfigurationError} from './client';
 import {setupStatusKey} from './setup-status';
 import {residentModelAvailable} from './onboarding-models';
 import {refreshConnection,readSelections,encodeModel as encode,followConversationModel,workerPickerValue,runtimeIDs,type RuntimeID,type RuntimeView} from './connections-loader';
-import {workerPickerModels} from './worker-picker-models';
+import {pickerModelNames,workerPickerModels} from './worker-picker-models';
 import type {ConnectionKind,ConnectChoice} from './types';
 
 type ID=RuntimeID;
@@ -144,15 +144,12 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   }
  });};
  useEffect(()=>{if(!active||route.page!=='runtime'||!view?.state.loginPending)return;const timer=setInterval(()=>{if(!action.current)void refresh(true,[id])},2500);return()=>clearInterval(timer)},[active,route.page,id,view?.state.loginPending]);
- const modelSource=(scope:'conversation'|'work',runtime:string,model:string)=>{
-  if(scope==='conversation'){
-   if(runtime==='caelis'&&model.startsWith('acp:'))return t('settings.acpViaCaelis');
-   if(runtime==='antigravity')return t('settings.acpDirect');
-  }
-  return name(runtime);
- };
- const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
- const botModels=models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state));
+ const modelSource=(runtime:string,model:string)=>({
+  label:runtime==='caelis'&&model.startsWith('acp:')?t('settings.acpViaCaelis'):name(runtime),
+  badge:runtime==='caelis'?undefined:name(runtime),
+ });
+ const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,serviceTiers:failures[runtime as ID]?[]:m.serviceTiers,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
+ const botModels=pickerModelNames(models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state)));
  const followModel=followConversationModel;
  const workerModels=workerPickerModels(models);
  const pickerModels:ModelOption[]=editing==='work'?[{model:followModel,name:t('runtime.followConversationModel'),description:'',default:false,defaultEffort:'',efforts:[],serviceTiers:[],imageInput:null},...workerModels]:botModels;
@@ -169,9 +166,12 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
   const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
-  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}>
-   <span><strong>{runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading')}</strong>
-   {runtime&&runtime!=='conversation'&&<small>{modelSource(scope,runtime,sourceModel)}{views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?' · '+t('runtime.modelUnavailable'):views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'?' · '+t('runtime.notConnected'):''}</small>}</span>
+  const source=runtime&&runtime!=='conversation'?modelSource(runtime,sourceModel):undefined;
+  const status=views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?t('runtime.modelUnavailable'):views[runtime as ID]&&views[runtime as ID]!.state.state!=='ready'?t('runtime.notConnected'):'';
+  const title=runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading');
+  const detail=[source?.badge,status].filter(Boolean).join(' · ');
+  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} aria-label={source&&!source.badge?[title,source.label,status].filter(Boolean).join(' · '):undefined} onClick={event=>{anchor.current=event.currentTarget;setEditing(scope)}}>
+   <span><strong>{title}</strong>{detail&&<small>{detail}</small>}</span>
    <CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/>
   </button>;
  };
@@ -238,7 +238,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   {editing&&<ModelPicker
    anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
    value={modelValue(editing)} models={pickerModels}
-   sourceLabels={Object.fromEntries((editing==='work'?workerModels:botModels).map(m=>[m.model,modelSource(editing,m.runtime,m.selector)]))}
+   sources={Object.fromEntries((editing==='work'?workerModels:botModels).map(m=>[m.model,modelSource(m.runtime,m.selector)]))}
    unavailableLabel={editing==='work'?worker.model:bot.model}
    catalogPending={refreshingIDs.includes((editing==='work'?workerID:botID) as ID)}
    onClose={()=>setEditing(null)} onSave={value=>saveModel(editing,value)}

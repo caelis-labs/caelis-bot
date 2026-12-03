@@ -14,7 +14,6 @@ void loadDisplayPreferences();
 // Each native surface loads only its own UI. In particular, an explicit screen
 // capture must not parse chat, markdown, settings and provider configuration.
 const History=lazy(()=>import('./Panel').then(m=>({default:m.History})));
-const Settings=lazy(()=>import('./Settings').then(m=>({default:m.Settings})));
 const ContextWindow=lazy(()=>import('./ContextWindow').then(m=>({default:m.ContextWindow})));
 const ArtifactPreviewWindow=lazy(()=>import('./ArtifactPreviewWindow').then(m=>({default:m.ArtifactPreviewWindow})));
 const WorkerTaskWindow=lazy(()=>import('./WorkerTaskWindow').then(m=>({default:m.WorkerTaskWindow})));
@@ -64,4 +63,21 @@ const stopStatusMotion=observeStatusMotion(document.body);
 if(import.meta.hot)import.meta.hot.dispose(stopStatusMotion);
 // Presentation only: native capabilities and authorization stay with the host.
 document.documentElement.dataset.platform = navigator.platform.toLowerCase().startsWith('win') ? 'windows' : 'other';
-createRoot(document.getElementById('root')!).render(<I18nProvider><SurfaceBoundary><Suspense fallback={null}>{surface === 'prop' ? <Prop/> : <React.StrictMode>{surface === 'capture' ? <WindowsCapture /> : surface === 'windows-tasks' ? <WindowsTaskDock /> : surface === 'context' ? <ContextWindow /> : surface === 'artifact-preview' ? <ArtifactPreviewWindow /> : surface === 'worker-task' ? <WorkerTaskWindow /> : surface === 'history' ? <History /> : surface === 'bubble' ? <Bubble /> : surface === 'settings' ? <div className="context-window" data-view="settings"><Settings /></div> : <Pet />}</React.StrictMode>}</Suspense></SurfaceBoundary></I18nProvider>);
+const root=createRoot(document.getElementById('root')!);
+const render=(content:React.ReactNode)=>root.render(<I18nProvider><SurfaceBoundary>
+ <React.StrictMode>{content}</React.StrictMode>
+</SurfaceBoundary></I18nProvider>);
+if(surface==='settings'){
+ // The hidden native Settings WebView has only one entry. Resolve it before
+ // mounting so opening General does not wait on a root Suspense transition.
+ const FailedSettings=()=>{throw new Error('Settings could not load');};
+ void import('./Settings').then(({Settings})=>{
+  render(<div className="context-window" data-view="settings"><Settings/></div>);
+ },()=>render(<FailedSettings/>));
+}else{
+ const content=surface==='capture'?<WindowsCapture/>:surface==='windows-tasks'?<WindowsTaskDock/>:
+  surface==='context'?<ContextWindow/>:surface==='artifact-preview'?<ArtifactPreviewWindow/>:
+  surface==='worker-task'?<WorkerTaskWindow/>:surface==='history'?<History/>:surface==='bubble'?<Bubble/>:<Pet/>;
+ if(surface==='prop')root.render(<I18nProvider><SurfaceBoundary><Prop/></SurfaceBoundary></I18nProvider>);
+ else render(<Suspense fallback={null}>{content}</Suspense>);
+}

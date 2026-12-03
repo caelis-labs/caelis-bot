@@ -108,8 +108,6 @@ func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Serv
 			s.OpenSettings()
 		case 10:
 			s.OpenUpdates()
-		case 11:
-			s.ToggleHistory()
 		case 12:
 			s.RecallWindows()
 		case 13:
@@ -219,9 +217,6 @@ func macWindowOpen(window *application.WebviewWindow) bool {
 }
 func macWindowVisible(window *application.WebviewWindow) bool {
 	return application.InvokeSyncWithResult(func() bool { return C.bot_window_visible(window.NativeWindow()) != 0 })
-}
-func macWindowCanHide(window *application.WebviewWindow) bool {
-	return application.InvokeSyncWithResult(func() bool { return C.bot_window_can_hide(window.NativeWindow()) != 0 })
 }
 func macWindowPetCanHide(window *application.WebviewWindow) bool {
 	return application.InvokeSyncWithResult(func() bool { return C.bot_window_pet_can_hide(window.NativeWindow()) != 0 })
@@ -431,11 +426,6 @@ func (d *macDriver) finishPlane(id string, completed bool) {
 	})
 }
 
-func (d *macDriver) registerShortcut(v Shortcut) error     { return d.registerHotkey(v, 0) }
-func (d *macDriver) registerTaskShortcut(v Shortcut) error { return d.registerHotkey(v, 1) }
-func (d *macDriver) toggleTaskDock() {
-	application.InvokeSync(func() { C.bot_toggle_tasks(d.pointer) })
-}
 func (d *macDriver) registerHotkey(v Shortcut, tasks int) error {
 	key := C.CString(v.Key)
 	defer C.free(unsafe.Pointer(key))
@@ -498,7 +488,6 @@ func desktopCaptureEvent(handle C.uintptr_t, kind C.int, text *C.char) {
 
 var (
 	_ driver             = (*macDriver)(nil)
-	_ shortcutDriver     = (*macDriver)(nil)
 	_ notificationDriver = (*macDriver)(nil)
 	_ bubbleDriver       = (*macDriver)(nil)
 	_ activityDriver     = (*macDriver)(nil)

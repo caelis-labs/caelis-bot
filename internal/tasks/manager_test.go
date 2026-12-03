@@ -136,15 +136,12 @@ func TestSameProductPolicyForDifferentRuntimeAdapters(t *testing.T) {
 			if _, e = m.StartTask(t.Context(), different); e == nil {
 				t.Fatal("conflicting request admitted")
 			}
-			for i := 1; i < 6; i++ {
-				start(t, m, fmt.Sprintf("default-slot-%d", i))
+			for i := 1; i < 10; i++ {
+				start(t, m, fmt.Sprintf("independent-%d", i))
 			}
 			page, e := m.QueryTasks(api.TaskQuery{})
-			if e != nil || page.Running != 6 || page.MaxRunning != 6 {
+			if e != nil || page.Running != 10 || f.starts != 10 {
 				t.Fatal(page, e)
-			}
-			if _, e = m.StartTask(t.Context(), input("seventh-request")); e == nil || f.starts != 6 {
-				t.Fatal("capacity escaped")
 			}
 			if _, e = m.ReadTask(t.Context(), "native-foreign-id"); e == nil {
 				t.Fatal("foreign task admitted")

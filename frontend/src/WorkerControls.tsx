@@ -5,8 +5,7 @@ import {handleComposerKey} from './composer-keyboard';
 import type {Receipt,WorkerTaskObservation} from './backend/contract';
 import {backend} from './desktop';
 import {useI18n} from './i18n';
-import {InteractionDrawer} from './InteractionDrawer';
-import {interactionQueue} from './interaction-queue';
+import {interactionKind,interactionQueue} from './interaction-queue';
 type Feedback='sending'|'checking'|'accepted'|'rejected'|'unknown';
 export type WorkerDraft={text:string};
 
@@ -30,8 +29,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   setRequestID(outstanding);
   setFeedback('unknown');
  },[outstanding,requestID]);
- const queue=interactionQueue(value?.approvals,value?.questions);
- const hasInteractions=queue.length>0;
+ const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>{
   const edit={text};
   currentDraft.current=edit;
@@ -92,8 +90,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls interaction-composer">
-   <InteractionDrawer queue={queue} refresh={refresh} unavailable={unavailable||!canEdit} neutralChoices/>
+  {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}

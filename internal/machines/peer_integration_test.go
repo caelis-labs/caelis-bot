@@ -286,6 +286,8 @@ type dualPeerTarget struct {
 	peer               *workerpeer.Server
 	http               *httptest.Server
 	offline, dropStart atomic.Bool
+
+	disconnectAfterStartLoss atomic.Bool
 }
 
 func newDualPeerTarget(t *testing.T) *dualPeerTarget {
@@ -322,6 +324,9 @@ func newDualPeerTarget(t *testing.T) *dualPeerTarget {
 			if req.Action == "start" && f.dropStart.CompareAndSwap(true, false) {
 				rec := httptest.NewRecorder()
 				peer.ServeHTTP(rec, r)
+				if f.disconnectAfterStartLoss.Load() {
+					f.offline.Store(true)
+				}
 				conn, _, err := w.(http.Hijacker).Hijack()
 				if err == nil {
 					_ = conn.Close()

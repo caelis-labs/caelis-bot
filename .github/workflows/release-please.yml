@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      promote_tag:
+        description: Existing stable tag to finalize after recovering platform assets
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -10,12 +15,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   version:
-    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main'
+    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' && inputs.promote_tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - name: Create repository-scoped release token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -35,9 +41,37 @@ jobs:
           target-branch: main
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-  dmg:
+  source:
     needs: version
-    if: needs.version.outputs.created == 'true'
+    if: |
+      !cancelled() && github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' &&
+      ((needs.version.result == 'success' && needs.version.outputs.created == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.promote_tag != '' && needs.version.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ inputs.promote_tag || needs.version.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - id: source
+        env:
+          BOT_RELEASE_TAG: ${{ inputs.promote_tag || needs.version.outputs.tag }}
+          BOT_RELEASE_SOURCE_SHA: ${{ needs.version.outputs.sha }}
+          RELEASE_CREATED: ${{ needs.version.outputs.created }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_CREATED" == true ]]; then [[ "$BOT_RELEASE_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; fi
+          node script/stable-release.mjs resolve
+  dmg:
+    needs: source
+    if: inputs.promote_tag == ''
     permissions:
       contents: write
       actions: read
@@ -48,22 +82,83 @@ jobs:
       APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
       APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
     with:
-      tag: ${{ needs.version.outputs.tag }}
+      tag: ${{ needs.source.outputs.tag }}
+      source: ${{ needs.source.outputs.sha }}
 
   linux:
-    needs: version
-    if: needs.version.outputs.created == 'true'
+    needs: source
+    if: inputs.promote_tag == ''
     permissions:
       contents: write
     uses: ./.github/workflows/linux-release.yml
     secrets:
       LINUX_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.LINUX_RELEASE_ED25519_PRIVATE_KEY }}
+    with:
+      tag: ${{ needs.source.outputs.tag }}
+      source: ${{ needs.source.outputs.sha }}
+
+  windows:
+    needs: source
+    if: inputs.promote_tag == ''
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/windows-preview.yml
+    secrets:
+      WINDOWS_UPDATE_PRIVATE_KEY: ${{ secrets.WINDOWS_UPDATE_PRIVATE_KEY }}
+    with:
+      tag: ${{ needs.source.outputs.tag }}
+      source: ${{ needs.source.outputs.sha }}
+      publish_updates: true
+
+  promote:
+    needs: [source, dmg, linux, windows]
+    if: |
+      !cancelled() && needs.source.result == 'success' &&
+      ((inputs.promote_tag == '' && needs.dmg.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success') ||
+       (inputs.promote_tag != '' && needs.dmg.result == 'skipped' && needs.linux.result == 'skipped' && needs.windows.result == 'skipped'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.promote_tag != '' && 20 || 5 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Publish the verified three-platform draft once
+        if: inputs.promote_tag == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          BOT_RELEASE_SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: node script/stable-release.mjs promote
+      - name: Verify existing artifacts and publish the recovered draft
+        if: inputs.promote_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          BOT_RELEASE_SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          BOT_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: node script/stable-release.mjs recover
+
+  r2:
+    needs: [source, promote]
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, linux, windows]
+    uses: ./.github/workflows/sync-r2.yml
+    with:
+      tag: ${{ needs.source.outputs.tag }}
+      platform: ${{ matrix.platform }}
+    secrets:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-    with:
-      tag: ${{ needs.version.outputs.tag }}

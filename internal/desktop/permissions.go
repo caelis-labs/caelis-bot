@@ -80,17 +80,11 @@ func (s *Service) FinishFeatureGuide() error {
 }
 func (s *Service) OpenSystemPermissions() { s.showSettings("permissions") }
 func (s *Service) SystemPermissions() SystemPermissionState {
-	state := systemPermissionState(s.permissionTerminal())
+	state := systemPermissionState()
 	if state.Supported {
 		state.Permissions = append(state.Permissions, SystemPermission{ID: "notifications", Status: s.NotificationStatus()})
 	}
 	return state
-}
-func (s *Service) permissionTerminal() string {
-	if s.taskPreferences == nil {
-		return "system"
-	}
-	return s.taskPreferences().Terminal
 }
 
 // Legacy bridge entry delegates to the same request path.
@@ -113,7 +107,7 @@ func (s *Service) RequestSystemPermission(ctx context.Context, id string) (Permi
 		}
 		return PermissionRequestResult{State: "settingsOpened"}, nil
 	}
-	return requestSystemPermission(ctx, id, s.permissionTerminal())
+	return requestSystemPermission(ctx, id)
 }
 
 // Disabling a switch goes to macOS. It never resets TCC or impersonates an OS grant.

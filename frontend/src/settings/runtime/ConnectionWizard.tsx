@@ -153,7 +153,7 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  useEffect(()=>{
   setParameters(current=>{
    const defaults=selectedCapability?chooseModel(selectedCapability):{model:selectedID,effort:'',serviceTier:''};
-   return {...defaults,model:selectedID,effort:current.effort&&selectedCapability?.efforts.includes(current.effort)?current.effort:onboarding?onboardingEffort(selectedCapability?.efforts||[]):defaults.effort,serviceTier:selectedCapability?.serviceTiers.some(t=>t.id===current.serviceTier)?current.serviceTier:''};
+   return {...defaults,model:selectedID,effort:current.effort&&selectedCapability?.efforts.includes(current.effort)?current.effort:onboarding?onboardingEffort(selectedCapability?.efforts||[]):defaults.effort,serviceTier:current.model===selectedID&&selectedCapability?.serviceTiers.some(t=>t.id===current.serviceTier)?current.serviceTier:''};
   });
  },[selectedID,selectedCapability,onboarding]);
  useEffect(()=>{
