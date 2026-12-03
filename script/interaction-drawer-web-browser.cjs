@@ -18,6 +18,7 @@ async page=>{
   const worker=page.locator('.desktop-worker-pane');
   await worker.locator(drawer).waitFor();
   await worker.locator(drawer+' .interaction-trigger').click();
+  await page.locator('.desktop-chat-toolbar .approval-dock-panel').waitFor({state:'hidden'});
   const command=worker.locator(drawer+' pre code').first();
   if(!(await command.textContent()).includes('toolbar button icons accessibility'))throw Error('Worker lost the original command');
   await page.screenshot({path:out+'/web-worker.png'});

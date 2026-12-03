@@ -15,6 +15,7 @@ import {questionIdentity,questionStatusKey} from './question-presentation';
 const preferencePrefix='caelis.interaction-notice.closed:';
 const locallyClosed=new Set<string>();
 const noticeChanged='interaction-notice-closed';
+const panelOpened='interaction-panel-opened';
 function notificationKey(entry:Interaction){
  return entry.question?.receiptKey ? entry.key+':'+entry.question.receiptKey : entry.key;
 }
@@ -92,9 +93,16 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
    setExpanded(false);
    if(surface.current?.contains(document.activeElement))trigger.current?.focus({preventScroll:true});
   };
+  // The Chat and Worker trays can share one window. Opening either closes
+  // the other so an anchored panel cannot intercept its controls.
+  const opened=(event:Event)=>{if((event as CustomEvent<string>).detail!==panel)setExpanded(false);};
   window.addEventListener('keydown',dismiss,true);
-  return ()=>window.removeEventListener('keydown',dismiss,true);
- },[open]);
+  window.addEventListener(panelOpened,opened);
+  return ()=>{
+   window.removeEventListener('keydown',dismiss,true);
+   window.removeEventListener(panelOpened,opened);
+  };
+ },[open,panel]);
  const actions=live.filter(entry=>interactionKind(entry)==='action').length;
  const notices=live.filter(entry=>interactionKind(entry)==='notice').length;
  const progress=live.length-actions-notices;
@@ -110,7 +118,10 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
   <button ref={trigger} type="button" className="chat-settings interaction-trigger" aria-label={counts?label+' · '+counts:label}
    title={label} aria-expanded={open} aria-controls={panel}
    onMouseDown={event=>{if(document.activeElement?.matches('.composer-editor'))event.preventDefault();}}
-   onClick={()=>setExpanded(value=>!value)}>
+   onClick={()=>{
+    if(!open)window.dispatchEvent(new CustomEvent(panelOpened,{detail:panel}));
+    setExpanded(!open);
+   }}>
    <BellIcon size={20} aria-hidden="true"/>
    {live.length>0&&<span className="interaction-badge" aria-hidden="true">{live.length>99?'99+':live.length}</span>}
   </button>
