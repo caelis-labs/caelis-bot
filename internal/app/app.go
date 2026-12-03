@@ -558,16 +558,15 @@ func (a *Application) startRuntime() error {
 		manager.ObserveWatchlist(a.host.ObserveTasks)
 		manager.ObserveStartsWithContext(func(ctx context.Context, task api.Task) {
 			status := task.Status
-			text := task.Title
 			turnKey := ""
 			if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
 				turnKey = invocation.TurnKey
 			}
-			if task.Outcome == "unknown" || status == "unknown" {
-				text = "Worker 状态待确认：" + task.Title
+			if task.Outcome == "accepted" && status == "unknown" {
+				status = "running"
 			}
 			a.Backend.ObserveChat(api.Snapshot{Items: []api.Item{{
-				ID: "task-start:" + task.ID, TurnKey: turnKey, Kind: "assistant", Text: text,
+				ID: "task-start:" + task.ID, TurnKey: turnKey, Kind: "assistant", Text: task.Title,
 				Status: "completed", Task: &api.TaskPresentation{ID: task.ID, Title: task.Title, Status: status},
 			}}})
 		})

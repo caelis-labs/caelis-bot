@@ -270,6 +270,7 @@ func (m *Manager) refresh() error {
 	defer m.mu.Unlock()
 	var conflict error
 	reportChanged := false
+	var receiptRollbacks []func()
 	for _, v := range states {
 		if r := m.state.Records[v.Task.ID]; r != nil && (!m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime) {
 			// Preserve the original owner; one conflicting observation cannot
@@ -306,6 +307,11 @@ func (m *Manager) refresh() error {
 		}
 		if retiredExecution(r, v) {
 			continue // A late old native snapshot cannot republish its report.
+		}
+		if receipt := v.InputReceipt; receipt != nil && receipt.TaskID == v.Task.ID {
+			if rollback := r.applyInputReceipt(*receipt); rollback != nil {
+				receiptRollbacks = append(receiptRollbacks, rollback)
+			}
 		}
 		reportChanged = reportChanged || r.View.Status != v.Task.Status || (v.ExecutionKey != "" && r.Execution != v.ExecutionKey)
 		if v.ExecutionKey != "" && v.LegacyExecutionKey != "" && r.Execution == v.LegacyExecutionKey {
@@ -370,6 +376,9 @@ func (m *Manager) refresh() error {
 	}
 	m.metadataLocked()
 	if err := m.write(); err != nil {
+		for _, rollback := range receiptRollbacks {
+			rollback()
+		}
 		return err
 	}
 	if reportChanged && m.reportWake != nil {
@@ -577,9 +586,19 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	}
 	id := m.startTaskID(in)
 	dispatched := false
+	var started func(context.Context, api.Task)
 	defer func() {
 		if !dispatched {
 			m.logStartRejection(in, id, task, err)
+			return
+		}
+		task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
+		if started != nil && task.Outcome != "rejected" && task.Outcome != "conflicted" {
+			visible := task
+			if err != nil || visible.Outcome == "unknown" {
+				visible.Status, visible.Outcome = "unknown", "unknown"
+			}
+			started(ctx, visible)
 		}
 	}()
 	finishInputs := m.beginInputPreparation(len(in.Attachments) > 0 || len(in.Files) > 0)
@@ -642,6 +661,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		v := r.View
 		owned := m.owns(r)
 		same := r.Fingerprint == fp
+		if outcome := r.RequestOutcomes[in.RequestID]; outcome != "" {
+			v.Outcome = outcome
+		}
 		m.mu.Unlock()
 		if !owned || !same {
 			return v, errors.New(m.text("host.sameRequestIdDifferentTask"))
@@ -767,17 +789,28 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	dispatched = true
 	v, e := workerIO(m, in.Machine, func() (api.Task, error) { return m.work.StartWork(ctx, nativeStart) })
 	result, captureErr := m.capture(id, v, e)
+	if v.ID == id && (v.Outcome == "accepted" && e == nil || v.Outcome == "rejected" && definiteWorkRejection(e)) {
+		m.mu.Lock()
+		if rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome}); rollback != nil {
+			if saveErr := m.write(); saveErr != nil {
+				rollback()
+				captureErr = errors.Join(captureErr, saveErr)
+			}
+		}
+		m.mu.Unlock()
+	}
 	if result.Outcome == "rejected" || result.Outcome == "conflicted" {
 		captureErr = errors.Join(captureErr, m.releaseRejectedInputFiles(id, in.RequestID))
 	}
-	if m.started != nil && result.ID == id && result.Outcome != "rejected" && result.Outcome != "conflicted" && (v.ID == "" || v.ID == id) {
-		visible := result
-		if captureErr != nil {
-			visible.Status, visible.Outcome = "unknown", "unknown"
-		}
-		m.started(ctx, visible)
+	if result.ID == id && (v.ID == "" || v.ID == id) {
+		started = m.started
 	}
 	return result, captureErr
+}
+
+func definiteWorkRejection(err error) bool {
+	var rejected *api.WorkMessageRejection
+	return err == nil || errors.As(err, &rejected)
 }
 
 func taskDisplayTitle(title, prompt string) string {
@@ -922,7 +955,13 @@ func (m *Manager) rejectMessage(in api.TaskMessage, err error) (api.Task, error)
 	return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Cause: err}
 }
 
-func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, error) {
+func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Task, err error) {
+	dispatched := false
+	defer func() {
+		if dispatched {
+			task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
+		}
+	}()
 	finishInputs := m.beginInputPreparation(len(in.Attachments) > 0 || len(in.Files) > 0)
 	defer finishInputs()
 	var fileErr error
@@ -1106,6 +1145,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 	defer m.notifyWatchlist()
 	m.markInflight(in.ID, true)
 	defer m.markInflight(in.ID, false)
+	dispatched = true
 	v, e := workerIO(m, machine, func() (api.Task, error) { return m.work.SendWork(ctx, in) })
 	v, e = m.captureMessage(in.ID, v, e, false)
 	if v.Outcome == "rejected" || v.Outcome == "conflicted" {

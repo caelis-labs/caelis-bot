@@ -166,7 +166,7 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		rejected.Deferred = true
 		return rejected, api.ErrSystemDispatchExpired
 	}
-	req, err := c.preparePrompt(blocks)
+	req, err := c.preparePrompt(id, blocks)
 	if err != nil {
 		return rejected, err
 	}
@@ -315,6 +315,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	if err == nil && reason != wire.StopReasonCancelled {
 		err = e.confirm(s, t)
 	}
+	priorOutcome := s.LastReceipt.Outcome
 	switch {
 	case err != nil:
 		var rpc *wire.RequestError
@@ -399,10 +400,13 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	op.Terminal = s.Phase
 	s.Operations[t.request] = op
 	if saveErr := s.save(); saveErr != nil {
+		s.LastReceipt.Outcome = priorOutcome
+		op.Outcome = priorOutcome
+		s.Operations[t.request] = op
 		s.Phase = "unknown"
 		s.lost = true
 		if s.Task.ID != "" {
-			s.Task.Status = "unknown"
+			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
 		}
 	}
 	e.signal()

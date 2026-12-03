@@ -264,6 +264,34 @@ func (l *Log) Snapshot() ([]api.Item, bool) {
 	}
 	return out, l.earlier
 }
+
+// ReconcileTaskStarts updates visible start cards in their original positions.
+// Earlier pages use the same path when their cards are loaded.
+func (l *Log) ReconcileTaskStarts(outcome func(string) string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for n, item := range l.items {
+		if item.Task == nil || item.ID != "task-start:"+item.Task.ID ||
+			(item.Task.Status != "unknown" && !strings.HasPrefix(item.Text, "Worker 状态待确认：")) {
+			continue
+		}
+		task := *item.Task
+		switch outcome(task.ID) {
+		case "accepted":
+			if task.Status == "unknown" {
+				task.Status = "running"
+			}
+		case "rejected", "conflicted":
+			task.Status = "failed"
+		default:
+			continue
+		}
+		item.Task, item.Text = &task, task.Title
+		l.items[n] = item
+		l.dirty[key(item)] = item
+		l.revision++
+	}
+}
 func (l *Log) Revision() uint64 { l.mu.Lock(); defer l.mu.Unlock(); return l.revision }
 func (l *Log) Close() {
 	if l != nil {

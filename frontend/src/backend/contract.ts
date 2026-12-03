@@ -731,6 +731,7 @@ export interface WorkerTaskObservation {
   canContinue?: boolean;
   stopToken?: string;
   pendingFollowup?: string;
+  followupReceipt?: Receipt | null;
 }
 export interface WorkerTool {
   kind?: string;

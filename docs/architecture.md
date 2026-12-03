@@ -95,6 +95,10 @@ session, configuration, prompt, cancellation and reverse-request payloads.
 V1 resolves the turn from its prompt response. V2 records the insertion
 receipt and waits for the matching user message and terminal foreground state.
 A transport loss preserves original request and outcome evidence.
+Worker start and follow-up can briefly wait for their original ACP input
+receipt after dispatch. Late receipts settle that same input in the task ledger
+and presentation. Session creation, activity and execution completion are
+separate facts from input acceptance.
 
 The resident starts in the Notebook with Bot's scoped stdio MCP and selected
 Skills. Worker Sessions use their own workspace and the Agent's native

@@ -93,7 +93,7 @@ type promptRequest struct {
 	draft  *wire.PreparedRequest[v2.PromptResponse]
 }
 
-func (c *connection) preparePrompt(blocks []wire.ContentBlock) (promptRequest, error) {
+func (c *connection) preparePrompt(id string, blocks []wire.ContentBlock) (promptRequest, error) {
 	if !c.usingV2() {
 		req, err := wire.PrepareRequest[wire.PromptResponse](c.rpc, wire.AgentMethodSessionPrompt, wire.PromptRequest{SessionId: c.id, Prompt: blocks})
 		return promptRequest{dispatchedPrompt: req, stable: req}, err
@@ -106,14 +106,16 @@ func (c *connection) preparePrompt(blocks []wire.ContentBlock) (promptRequest, e
 	if err != nil {
 		return promptRequest{}, err
 	}
-	if err := req.ObserveResponse(c.observeInsertion); err != nil {
+	if err := req.ObserveResponse(func(_ context.Context, reply wire.RPCResponse) error {
+		return c.observeInsertion(id, reply)
+	}); err != nil {
 		req.Abandon()
 		return promptRequest{}, err
 	}
 	return promptRequest{dispatchedPrompt: req, draft: req}, nil
 }
 
-func (c *connection) observeInsertion(_ context.Context, reply wire.RPCResponse) error {
+func (c *connection) observeInsertion(id string, reply wire.RPCResponse) error {
 	if reply.Error != nil {
 		return nil
 	}
@@ -129,7 +131,7 @@ func (c *connection) observeInsertion(_ context.Context, reply wire.RPCResponse)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t := s.active
-	if t == nil || s.connection != c {
+	if t == nil || t.request != id || s.connection != c {
 		return nil
 	}
 	t.inserted = result.MessageId
@@ -154,6 +156,15 @@ func (c *connection) observeInsertion(_ context.Context, reply wire.RPCResponse)
 func (r promptRequest) wait(ctx context.Context, c *connection, t *turn) (wire.StopReason, error) {
 	if r.stable != nil {
 		result, err := r.stable.Wait(ctx)
+		if err != nil {
+			select {
+			case <-c.rpc.Done():
+				// A final update already read from the stream can prove input
+				// acceptance even when the terminal response was lost.
+				_ = c.rpc.Wait(ctx)
+			default:
+			}
+		}
 		return result.StopReason, err
 	}
 	if _, err := r.draft.Wait(ctx); err != nil {

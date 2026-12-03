@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
@@ -31,6 +31,23 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const queue=interactionQueue(value?.approvals,value?.questions);
  const hasInteractions=queue.length>0;
  const updateDraft=(text:string)=>{setDraft(text);if(!composing.current)saveDraft?.(text);};
+ const applyOutcome=useCallback((request:string,outcome:string)=>{
+  if(outcome==='accepted'){
+   const original=submitted.current;
+   if(original?.request===request){
+    setDraft(value=>value===original.text?'':value);
+    saveDraft?.('',original.text);
+    submitted.current=undefined;
+   }
+   setFeedback('accepted');
+  }else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':'unknown');
+ },[saveDraft]);
+ const readback=value?.followupReceipt;
+ useEffect(()=>{
+  if(feedback==='unknown'&&readback?.id===requestID&&!busy.current){
+   applyOutcome(requestID,readback.outcome);
+  }
+ },[applyOutcome,feedback,readback,requestID]);
  const send=async(check:boolean)=>{
   if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!draft.trim())))return;
   const request=check?requestID:crypto.randomUUID();
@@ -41,17 +58,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   setFeedback(check?'checking':'sending');
   try {
    const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,draft.trim()));
-   const outcome=receipt?.id===request?receipt.outcome:'unknown';
-   if(outcome==='accepted'){
-    const original=submitted.current;
-    if(original?.request===request){
-     setDraft(value=>value===original.text?'':value);
-     saveDraft?.('',original.text);
-     submitted.current=undefined;
-    }
-    setFeedback('accepted');
-   }
-   else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':'unknown');
+   applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown');
   }catch{setFeedback('unknown');}
   finally{busy.current=false;refresh();}
  };

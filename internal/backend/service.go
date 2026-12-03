@@ -275,6 +275,7 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 	}
 	v := s.decorate(native, epoch)
 	if s.chat != nil {
+		s.reconcileTaskStartCards()
 		if chatView {
 			s.chat.Observe(approvalNotices(v.Approvals))
 		}
@@ -496,6 +497,7 @@ func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEp
 			combined += workerRevision
 		}
 		if s.chat != nil {
+			s.reconcileTaskStartCards()
 			combined += s.chat.Revision()
 		}
 		if controlNotices != nil && s.chat == nil {
@@ -507,6 +509,12 @@ func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEp
 		}
 	}
 	return false
+}
+
+func (s *Service) reconcileTaskStartCards() {
+	if receipts, ok := s.workerView.(interface{ WorkerStartOutcome(string) string }); ok {
+		s.chat.ReconcileTaskStarts(receipts.WorkerStartOutcome)
+	}
 }
 
 func (s *Service) ChatSnapshot(revision uint64, botStatus string, processEpoch string) api.ChatUpdate {

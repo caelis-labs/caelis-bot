@@ -65,6 +65,9 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	if controls, ok := s.workerView.(workerWorkbenchControls); ok {
 		out.PendingFollowup = controls.WorkerPendingFollowup(id)
 	}
+	if receipts, ok := s.workerView.(interface{ WorkerFollowupReceipt(string) *api.Receipt }); ok {
+		out.FollowupReceipt = receipts.WorkerFollowupReceipt(id)
+	}
 	if err != nil {
 		return out, err
 	}
