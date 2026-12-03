@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -219,18 +220,25 @@ func main() {
 		}
 	}()
 	if controlled == nil {
+		answerScope := rand.Text()
 		b.SetQuestionLifecycle(func(items []api.Item) ([]api.Item, uint64) {
 			v := e.Snapshot()
 			for i := range items {
 				for _, original := range v.Items {
 					if items[i].ID == original.ID {
 						items[i].QuestionCards = original.QuestionCards
+						for n := range items[i].QuestionCards {
+							items[i].QuestionCards[n].AnswerScope = answerScope
+						}
 					}
 				}
 			}
 			return items, 0
 		}, nil, nil)
 		b.SetQuestionAnswerer(func(_ context.Context, id, binding, value, request string) string {
+			if !strings.HasPrefix(request, answerScope+".") {
+				return "这次提交的卡片已失效，请刷新后重新作答。"
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			for i := range e.state.Items {

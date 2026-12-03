@@ -3,7 +3,6 @@ package textchannel
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,14 +157,15 @@ func TestResolvedUnknownNativeClaimAndOrphanDraftReclaimed(t *testing.T) {
 
 func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing.T) {
 	root := t.TempDir()
-	s, err := Open(root, nil)
+	// Exercise real durable writes and reopens without making this ledger test
+	// depend on individual disk deadlines. localstate tests cover those separately.
+	s, err := openWithWriters(root, nil, localstate.WriteConfirmed, localstate.WriteConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
 	accepted := true
 	var receipt api.Receipt
-	var settlementFailure error
 	bind := func() {
 		s.SetAsyncAnswerer(func(_ context.Context, in Inbound, _ string) (api.Receipt, error) {
 			calls++
@@ -174,11 +174,6 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 				receipt.Outcome = "accepted"
 			}
 			return receipt, nil
-		})
-		s.SetAsyncUpdateObserver(func(item api.Item) {
-			if len(item.QuestionCards) == 1 && item.QuestionCards[0].State == "unknown" {
-				settlementFailure = s.lastSaveError
-			}
 		})
 	}
 	bind()
@@ -193,28 +188,14 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 			t.Fatal(err)
 		}
 		accepted = n%2 == 0
-		receipt, settlementFailure = api.Receipt{}, nil
-		request := fmt.Sprint("original-dispatch-", n)
+		receipt = api.Receipt{}
+		request := fmt.Sprint(s.answerScope, ".original-dispatch-", n)
 		snapshot := api.Snapshot{Connection: "ready", RuntimeOwner: "owner"}
 		feedback := s.HandleDesktopQuestion(t.Context(), request, "Q1", card.QuestionCards[0].Binding, "1", snapshot)
-		q := s.state.AsyncQuestions["Q1"]
-		if settlementFailure != nil {
-			// A bounded save may finish later. Verify uncertainty first, then
-			// reconcile the original native receipt once, without another answer.
-			if !errors.Is(settlementFailure, context.DeadlineExceeded) || !errors.Is(s.lastSaveError, context.DeadlineExceeded) || q.State != "unknown" || q.ReplyID != request || q.Fingerprint != card.QuestionCards[0].Binding || receipt.ID != request || calls != n+1 {
-				t.Fatalf("unexpected persistence failure: iteration=%d save=%+v", n, localstate.DescribeFailure(settlementFailure))
-			}
-			t.Logf("original receipt recovery: iteration=%d save=%+v", n, localstate.DescribeFailure(settlementFailure))
-			snapshot.LastReceipt = receipt
-			if err := s.ReconcileAsync(snapshot, nil); err != nil {
-				t.Fatal("original receipt reconciliation failed", err)
-			}
-			// Rejected questions restore prose from their original native item.
-			if _, err := s.AsyncCard(item, "owner"); err != nil {
-				t.Fatal(err)
-			}
-			q = s.state.AsyncQuestions["Q1"]
+		if receipt.ID != request || calls != n+1 {
+			t.Fatalf("iteration %d dispatched %d answers total, last receipt %q, want %d and %q: %s", n, calls, receipt.ID, n+1, request, feedback)
 		}
+		q := s.state.AsyncQuestions["Q1"]
 		if len(s.state.AsyncReceipts) != 0 || accepted && q.State != "answered" || !accepted && (q.State != "" || q.Title != item.AsyncQuestions[0].Title) {
 			t.Fatalf("settled receipt leaked or rejected answer lost its original: iteration=%d feedback=%s save=%+v", n, feedback, localstate.DescribeFailure(s.lastSaveError))
 		}
@@ -227,15 +208,15 @@ func TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation(t *testing
 			t.Fatal(err)
 		}
 		if n%100 == 0 {
-			s, err = Open(root, nil)
+			s, err = openWithWriters(root, nil, localstate.WriteConfirmed, localstate.WriteConfirmed)
 			if err != nil {
 				t.Fatal(err)
 			}
 			bind()
 		}
 	}
-	if calls != 257 || len(s.state.AsyncReceipts) != 0 || len(s.state.AsyncClosed) > 1 || len(s.state.AsyncActive) > 1 {
-		t.Fatal("real dispatch history accumulated", calls, len(s.state.AsyncActive))
+	if len(s.state.AsyncReceipts) != 0 || len(s.state.AsyncClosed) > 1 || len(s.state.AsyncActive) > 1 {
+		t.Fatalf("real dispatch history accumulated: receipts=%d closed=%d active=%d", len(s.state.AsyncReceipts), len(s.state.AsyncClosed), len(s.state.AsyncActive))
 	}
 }
 
@@ -271,7 +252,7 @@ func TestOriginalReceiptRejectionRestoresExactSourceBeforeAnswer(t *testing.T) {
 	s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "original-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	q := s.state.AsyncQuestions["Q1"]
 	operation := q.OperationID
 	deadline := q.ExpiresAt
@@ -292,14 +273,14 @@ func TestOriginalReceiptRejectionRestoresExactSourceBeforeAnswer(t *testing.T) {
 		input = body
 		return api.Receipt{Outcome: "accepted"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "premature-answer", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".premature-answer", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
 	if calls != 0 {
 		t.Fatal("missing source sent numeric text without original options")
 	}
 	if _, err := s.AsyncWorkCard(item, "codex", "original-work"); err != nil {
 		t.Fatal(err)
 	}
-	s.HandleDesktopQuestion(t.Context(), "after-source-answer", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".after-source-answer", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
 	if calls != 1 || !strings.Contains(input, `"answer":"Two"`) || !strings.Contains(input, `"question":"How?"`) || s.state.AsyncQuestions["Q1"].ExpiresAt != deadline || len(s.state.AsyncReceipts) != 0 {
 		t.Fatal("rejected receipt lost exact source or renewed deadline")
 	}
@@ -371,7 +352,7 @@ func TestFinishedUncertainQuestionCannotReopenAfterLaterRejectedReceipt(t *testi
 	s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "original-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-answer", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	operation := s.state.AsyncQuestions["Q1"].OperationID
 	if err := s.ReconcileAsync(api.Snapshot{}, []api.WorkState{{Runtime: "codex", Task: api.Task{ID: "work"}, TaskEnded: true, AsyncQuestions: []api.Item{lifecycleQuestion()}}}); err != nil {
 		t.Fatal(err)
@@ -402,7 +383,7 @@ func TestInFlightRejectionCannotUndoTaskClosure(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.HandleDesktopQuestion(t.Context(), "original-input", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
+		s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-input", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{})
 	}()
 	<-entered
 	if err := s.ReconcileAsync(api.Snapshot{}, []api.WorkState{{Runtime: "codex", Task: api.Task{ID: "work"}, TaskEnded: true, AsyncQuestions: []api.Item{lifecycleQuestion()}}}); err != nil {
@@ -421,11 +402,11 @@ func TestResidentRejectedReceiptCannotUndoOwnerClosure(t *testing.T) {
 	s.SetAsyncAnswerer(func(context.Context, Inbound, string) (api.Receipt, error) {
 		return api.Receipt{Outcome: "unknown"}, nil
 	})
-	s.HandleDesktopQuestion(t.Context(), "original-input", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{RuntimeOwner: "original-owner", Connection: "ready"})
+	s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-input", "Q1", card.QuestionCards[0].Binding, "2", api.Snapshot{RuntimeOwner: "original-owner", Connection: "ready"})
 	if err := s.ReconcileAsync(api.Snapshot{RuntimeOwner: "new-owner", Connection: "ready"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReconcileAsync(api.Snapshot{RuntimeOwner: "original-owner", Connection: "ready", LastReceipt: api.Receipt{ID: "original-input", Outcome: "rejected"}}, nil); err != nil {
+	if err := s.ReconcileAsync(api.Snapshot{RuntimeOwner: "original-owner", Connection: "ready", LastReceipt: api.Receipt{ID: s.answerScope + ".original-input", Outcome: "rejected"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if q := s.state.AsyncQuestions["Q1"]; q.State != "superseded" || q.Reason != "owner_replaced" {

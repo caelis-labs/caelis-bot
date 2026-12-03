@@ -36,7 +36,7 @@ func TestExpiredAnswerPersistsAndPublishesClosureBeforeReturning(t *testing.T) {
 		}
 	})
 	for _, id := range []string{"first-attempt", "second-attempt"} {
-		got := s.HandleDesktopQuestion(t.Context(), id, "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
+		got := s.HandleDesktopQuestion(t.Context(), s.answerScope+"."+id, "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{RuntimeOwner: "owner", Connection: "ready"})
 		if !strings.Contains(got, "已过期") {
 			t.Fatal("expired input did not return expired feedback")
 		}
@@ -62,7 +62,7 @@ func TestAnswerExpirySaveFailureDoesNotPublishClosureOrDispatch(t *testing.T) {
 		t.Error("expiry save failure dispatched an answer")
 		return api.Receipt{}, nil
 	})
-	got := s.HandleDesktopQuestion(t.Context(), "failed-save", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
+	got := s.HandleDesktopQuestion(t.Context(), s.answerScope+".failed-save", "Q1", card.QuestionCards[0].Binding, "1", api.Snapshot{})
 	if !strings.Contains(got, "未提交") || s.state.AsyncQuestions["Q1"].State != "" || len(s.state.AsyncClosed) != 0 {
 		t.Fatal("failed expiry save claimed a durable closure")
 	}
@@ -78,7 +78,7 @@ func TestExpiryRacingAnswerPreservesOriginalDispatchAndReceipt(t *testing.T) {
 			calls := 0
 			s.SetAsyncAnswerer(func(_ context.Context, in Inbound, _ string) (api.Receipt, error) {
 				calls++
-				if in.ID != "original-answer" {
+				if in.ID != s.answerScope+".original-answer" {
 					t.Error("original answer identity changed")
 				}
 				close(entered)
@@ -87,7 +87,7 @@ func TestExpiryRacingAnswerPreservesOriginalDispatchAndReceipt(t *testing.T) {
 			})
 			snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
 			go func() {
-				done <- s.HandleDesktopQuestion(t.Context(), "original-answer", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
+				done <- s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-answer", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
 			}()
 			<-entered
 			s.mu.Lock()
@@ -96,7 +96,7 @@ func TestExpiryRacingAnswerPreservesOriginalDispatchAndReceipt(t *testing.T) {
 			s.state.AsyncQuestions["Q1"] = q
 			s.mu.Unlock()
 			_ = s.ReconcileAsync(api.Snapshot{}, nil)
-			competing := s.HandleDesktopQuestion(t.Context(), "competing-answer", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
+			competing := s.HandleDesktopQuestion(t.Context(), s.answerScope+".competing-answer", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
 			if !strings.Contains(competing, "待核对") {
 				t.Error("expiry obscured an in-flight dispatch")
 			}
@@ -105,7 +105,7 @@ func TestExpiryRacingAnswerPreservesOriginalDispatchAndReceipt(t *testing.T) {
 			want := map[string]string{"accepted": "answered", "unknown": "unknown", "rejected": "expired"}[outcome]
 			_ = s.ReconcileAsync(api.Snapshot{}, nil)
 			q = s.state.AsyncQuestions["Q1"]
-			if q.State != want || calls != 1 || outcome != "rejected" && q.ReplyID != "original-answer" {
+			if q.State != want || calls != 1 || outcome != "rejected" && q.ReplyID != s.answerScope+".original-answer" {
 				t.Fatal("expiry replaced the original receipt or duplicated dispatch")
 			}
 			if outcome == "rejected" && (!strings.Contains(feedback, "已过期") || strings.Contains(feedback, "重新回答")) {
@@ -143,10 +143,10 @@ func TestRejectedExpiredAnswerSaveFailureKeepsOriginalClaimFenced(t *testing.T) 
 		}
 	})
 	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-	_ = s.HandleDesktopQuestion(t.Context(), "original-claim", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
-	_ = s.HandleDesktopQuestion(t.Context(), "competing", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
+	_ = s.HandleDesktopQuestion(t.Context(), s.answerScope+".original-claim", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
+	_ = s.HandleDesktopQuestion(t.Context(), s.answerScope+".competing", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
 	q := s.state.AsyncQuestions["Q1"]
-	if calls != 1 || q.State != "unknown" || q.ReplyID != "original-claim" || len(s.PendingQuestionClosures()) != 0 {
+	if calls != 1 || q.State != "unknown" || q.ReplyID != s.answerScope+".original-claim" || len(s.PendingQuestionClosures()) != 0 {
 		t.Fatal("save failure lost the original fence or claimed closure")
 	}
 }

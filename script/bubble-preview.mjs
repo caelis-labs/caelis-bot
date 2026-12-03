@@ -396,7 +396,7 @@ if(['control-ux','control-ux-question'].includes(previewParams.get('fixture'))){
  snapshot.items=[
   {id:'fixture-request',turnKey:'fixture',kind:'user',text:'请检查 Calculator，并问我选哪项。',status:'completed',artifacts:[],seenAt:now-180000000},
   {id:'fixture-explanation',turnKey:'fixture',kind:'assistant',text:'我会核对当前可用选项。',status:'completed',artifacts:[],seenAt:now-120000000},
-  {id:'fixture-question',turnKey:'fixture',kind:'assistant',text:'[Q5] 测试题：请选择一个字。',questionCards:[{shortId:'Q5',title:'测试题：请选择一个字。',options:['甲','乙','丙'],state:''},{shortId:'Q6',title:'测试题：输入一句简短说明。',options:[],state:''}],status:'completed',artifacts:[],seenAt:now-60000000}
+  {id:'fixture-question',turnKey:'fixture',kind:'assistant',text:'[Q5] 测试题：请选择一个字。',questionCards:[{shortId:'Q5',answerScope:'preview',title:'测试题：请选择一个字。',options:['甲','乙','丙'],state:''},{shortId:'Q6',answerScope:'preview',title:'测试题：输入一句简短说明。',options:[],state:''}],status:'completed',artifacts:[],seenAt:now-60000000}
  ];
  snapshot.approvals=[
   {id:'fixture-approval-one',turnKey:'fixture',title:'Allow Computer Use to use "Calculator"?',action:'cua_repl',taskTitle:'检查 Calculator',status:'pending',target:'Calculator',questions:[],choices:[{id:'allow-once',label:'允许这一次',scope:'once'},{id:'allow-session',label:'允许本次会话',scope:'session'},{id:'allow-always',label:'总是允许',scope:'always'},{id:'deny',label:'拒绝',scope:'deny'}]},
@@ -414,12 +414,12 @@ window.fixtureQuestionSetup=()=>{
  Object.assign(snapshot,{phase:'idle',activity:null,canSend:true,canSteer:false,canInterrupt:false,approvals:[],items:[
   {id:'question-request',kind:'user',text:'准备新版 Bot 的演示视频。',status:'completed',seenAt:now-60000000,artifacts:[]},
   {id:'question-explanation',kind:'assistant',text:'素材已准备好，还需要确认演示时的连接方式。',status:'completed',seenAt:now-30000000,artifacts:[]},
-  {id:'question-item',kind:'assistant',text:'选择演示连接方式',status:'completed',seenAt:now,artifacts:[],questionCards:[{shortId:'Q7',binding:'original-fixture-question-'+revision,title:'演示视频使用哪个模型连接？',context:'仅用于隔离演示，无需密码或密钥；已有连接请提供位置，暂不配置则先录免登录片段。',taskTitle:'新版 Bot 演示视频',expiresAt:Math.floor(Date.now()/1000)+86400,options:['手动登录','使用已有连接','暂不配置'],state:''}]}
+  {id:'question-item',kind:'assistant',text:'选择演示连接方式',status:'completed',seenAt:now,artifacts:[],questionCards:[{shortId:'Q7',answerScope:'preview',binding:'original-fixture-question-'+revision,title:'演示视频使用哪个模型连接？',context:'仅用于隔离演示，无需密码或密钥；已有连接请提供位置，暂不配置则先录免登录片段。',taskTitle:'新版 Bot 演示视频',expiresAt:Math.floor(Date.now()/1000)+86400,options:['手动登录','使用已有连接','暂不配置'],state:''}]}
  ]});
 };
 window.fixtureReviewMulti=()=>{
  fixtureQuestionSetup();
- snapshot.items.find(i=>i.id==='question-item').questionCards.push({shortId:'Q8',binding:'review-second-'+revision,title:'演示视频发布到哪里？',context:'只使用脱敏后的演示材料；公开发布需要你确认。',taskTitle:'新版 Bot 演示视频',expiresAt:Math.floor(Date.now()/1000)+86400,options:['仅保存在本机','公开到项目网站','先发给我审阅'],state:''});
+ snapshot.items.find(i=>i.id==='question-item').questionCards.push({shortId:'Q8',answerScope:'preview',binding:'review-second-'+revision,title:'演示视频发布到哪里？',context:'只使用脱敏后的演示材料；公开发布需要你确认。',taskTitle:'新版 Bot 演示视频',expiresAt:Math.floor(Date.now()/1000)+86400,options:['仅保存在本机','公开到项目网站','先发给我审阅'],state:''});
 };
 window.fixtureReviewLong=()=>{
  fixtureQuestionSetup();
@@ -596,6 +596,7 @@ export const Call={ByName:async(name,...args)=>{
   if(!card)return '这条问题卡片已失效，请使用最新卡片。';
   window.fixtureQuestionResult=args;
   if(method==='AnswerQuestion'){
+   if(!args[3]?.startsWith(card.answerScope+'.'))return '这次提交的卡片已失效，请刷新后重新作答。';
    const selected=card.options[Number(args[2])-1]??args[2],requestId=args[3];
    const reply={id:'control-input:'+requestId,requestId,kind:'user',text:selected,status:'sending',seenAt:Date.now()*1000,questionReply:{shortId:card.shortId,binding:card.binding,title:card.title,answer:selected,outcome:'sending'}};
    snapshot.items.push(reply);revision++;await new Promise(r=>setTimeout(r,600));

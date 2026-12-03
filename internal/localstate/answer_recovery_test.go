@@ -3,12 +3,74 @@ package localstate_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
+
+func TestAnswerClaimDeadlinePreventsDispatch(t *testing.T) {
+	root := t.TempDir()
+	s, err := textchannel.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := api.Item{ID: "question", TurnKey: "turn", Kind: "assistant", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{{Title: "Choose", Options: []string{"One", "Two"}}}}
+	card, err := s.AsyncCard(item, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := card.QuestionCards[0].Binding
+	original := card.QuestionCards[0].AnswerScope + ".original-input"
+	// Register the origin before holding the writer so the deadline hits the
+	// dispatch claim itself. Keep the gate held through the feedback save.
+	if err := s.RecordOrigin(original, textchannel.Origin{Channel: "desktop", Conversation: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	var submissions []string
+	answer := func(_ context.Context, in textchannel.Inbound, _ string) (api.Receipt, error) {
+		submissions = append(submissions, in.ID)
+		return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
+	}
+	s.SetAsyncAnswerer(answer)
+	snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
+	release := localstate.HoldWriterForTest(filepath.Join(root, "text-channel-control.json"))
+	feedback := s.HandleDesktopQuestion(t.Context(), original, "Q1", binding, "1", snapshot)
+	release()
+	if len(submissions) != 0 || !strings.Contains(feedback, "本地记录不可用，回答未提交") {
+		t.Fatalf("uncommitted claim attempted runtime answers %v and returned %q", submissions, feedback)
+	}
+	s, err = textchannel.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, _ := s.ProjectQuestions([]api.Item{card})
+	if len(restored) != 1 || len(restored[0].QuestionCards) != 1 {
+		t.Fatal("unadmitted claim lost the original question across restart")
+	}
+	q := restored[0].QuestionCards[0]
+	if q.State != "" || q.Binding != binding {
+		t.Fatal("unadmitted claim changed the original question across restart", q.State, q.Binding)
+	}
+	s.SetAsyncAnswerer(answer)
+	retry := q.AnswerScope + ".explicit-retry"
+	if feedback := s.HandleDesktopQuestion(t.Context(), retry, "Q1", binding, "1", snapshot); !strings.Contains(feedback, "回答已提交") {
+		t.Fatal("pending question could not be answered", feedback)
+	}
+	s, err = textchannel.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetAsyncAnswerer(answer)
+	for _, id := range []string{retry, original} {
+		s.HandleDesktopQuestion(t.Context(), id, "Q1", binding, "2", snapshot)
+	}
+	if len(submissions) != 1 || submissions[0] != retry {
+		t.Fatalf("retry should be the only native answer: %v", submissions)
+	}
+}
 
 func TestAnswerSaveDeadlineRequiresOriginalReceiptWithoutReplay(t *testing.T) {
 	for _, outcome := range []string{"accepted", "rejected"} {
@@ -49,8 +111,8 @@ func TestAnswerSaveDeadlineRequiresOriginalReceiptWithoutReplay(t *testing.T) {
 				}
 			})
 			snapshot := api.Snapshot{RuntimeOwner: "owner", Connection: "ready"}
-			s.HandleDesktopQuestion(t.Context(), "original-input", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
-			if !observedUnknown || calls != 1 || receipt.ID != "original-input" {
+			s.HandleDesktopQuestion(t.Context(), card.QuestionCards[0].AnswerScope+".original-input", "Q1", card.QuestionCards[0].Binding, "1", snapshot)
+			if !observedUnknown || calls != 1 || receipt.ID != card.QuestionCards[0].AnswerScope+".original-input" {
 				t.Fatal("save deadline was treated as completion")
 			}
 			s, err = textchannel.Open(root, nil)
@@ -65,7 +127,7 @@ func TestAnswerSaveDeadlineRequiresOriginalReceiptWithoutReplay(t *testing.T) {
 				t.Fatal("replayed native answer")
 				return api.Receipt{}, nil
 			})
-			s.HandleDesktopQuestion(t.Context(), "competing-input", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
+			s.HandleDesktopQuestion(t.Context(), cards[0].QuestionCards[0].AnswerScope+".competing-input", "Q1", card.QuestionCards[0].Binding, "2", snapshot)
 			snapshot.LastReceipt = api.Receipt{ID: "unrelated-input", Outcome: outcome}
 			if err = s.ReconcileAsync(snapshot, nil); err != nil {
 				t.Fatal(err)
