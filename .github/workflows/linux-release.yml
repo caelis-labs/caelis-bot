@@ -2,6 +2,10 @@ name: Release Linux managed bundles
 on:
   workflow_call:
     inputs:
+      source:
+        description: Exact stable source from release-please
+        required: true
+        type: string
       tag:
         required: true
         type: string
@@ -44,10 +48,12 @@ jobs:
         id: source
         env:
           TAG: ${{ inputs.tag }}
+          EXPECTED_SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [[ -z "$EXPECTED_SOURCE" || "$sha" == "$EXPECTED_SOURCE" ]]
           git merge-base --is-ancestor "$sha" origin/main
           # Operational verification fixes must not move an immutable app tag.
           cp script/verify-linux-build.mjs "$RUNNER_TEMP/verify-linux-build.mjs"
@@ -142,10 +148,12 @@ jobs:
     permissions:
       contents: write
     timeout-minutes: 20
+    outputs:
+      public: ${{ steps.stage.outputs.public }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -154,13 +162,17 @@ jobs:
         with:
           name: signed-linux
           path: release
-      - name: Publish immutable GitHub assets and read every object back
+      - name: Stage immutable GitHub assets and read every object back
+        id: stage
         env:
+          BOT_STAGE_ONLY: "true"
+
           GH_TOKEN: ${{ github.token }}
           BOT_RELEASE_TAG: ${{ inputs.tag }}
         run: node script/linux-publish.mjs release
   r2:
     needs: publish
+    if: github.event_name == 'workflow_dispatch' && inputs.source == '' && needs.publish.outputs.public == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/sync-r2.yml

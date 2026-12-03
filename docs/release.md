@@ -10,27 +10,32 @@ history, including administrators. Force pushes and branch deletion are blocked.
 enabled; merged branches are deleted. The single-maintainer policy requires zero independent approvals. A tag
 ruleset prevents updates/deletion of `v*` tags while allowing new tags.
 
-Product CI selects jobs from the actual diff, not labels or authors:
+Product CI selects checks from the exact pull request diff.
 
-| Change | Required jobs |
+| Change | Checks in addition to scope and `product` |
 | --- | --- |
-| README translations, docs or changelog only | Scope/public-tree guard and aggregate gate |
-| Valid version-only metadata | Scope/metadata validation and aggregate gate |
-| macOS-only source/scripts, optionally docs | macOS product |
-| Windows-only source/scripts, optionally docs | Windows product |
-| Shared code, dependencies, workflows or unknown paths | macOS, Windows and Linux headless |
+| Documentation or matching version-only metadata | None |
+| Frontend source | Portable frontend contracts and build on Linux |
+| Character assets | Portable frontend and character validation on Linux |
+| Darwin or Windows adapter | Matching native desktop job |
+| Linux/headless source or packaging | Portable Go/frontend checks and managed upgrade fixture |
+| Shared Go or bundled runtime | Portable contracts and native desktop checks |
+| Release workflows | Workflow validation and offline release fixtures |
+| Dependencies, CI routing, unknown paths or manual Product checks dispatch | Broad validation |
 
-Scope validates workflows/routing. Missing, failed, cancelled or unexpectedly skipped required jobs fail
-`product`; dependencies/scripts cannot use the version-only path. The strict current-base gate checks combined
-source before squash merge; main does not repeat it. PR/manual product checks do not publish packages.
-macOS checks source/assets, Windows native shared/platform/Runtime contracts, and Linux ownership/recovery
-race tests and both headless architectures. CI does not prove live model or GUI use.
+The same selection controls the jobs and the required `product` gate. A failed scope or a missing, failed,
+cancelled or unexpectedly skipped job fails the gate. The shared Linux job runs portable Go tests once,
+including race tests for process ownership, recovery and persistence. Desktop jobs exercise platform Go
+adapters and a small number of native integration contracts. Windows also compile-links both release
+entrypoints using a temporary embed fixture. Synthetic macOS capture, Worker delivery,
+native SSH and the Linux upgrade fixture run for their related changes. PR and manual Product checks use no release credentials.
 
-Use Conventional Commit squash titles: `feat:` increments minor and `fix:` patch; docs/chore alone do not
-trigger versions. Release-please maintains one root version PR. Merging it after exact-source required CI is
-the release decision; no auto-merge. Its immutable `vX.Y.Z` tag/draft starts macOS publication. Windows/Linux
-publish independently on that baseline. Cross-platform manual hardware acceptance is not a publishing
-prerequisite; platform artifact checks and all macOS security gates remain mandatory.
+Release-please maintains one version PR. Merging it through the protected gate authorizes release-please to
+create the stable tag and draft. The same workflow matches the tag against release-please's SHA and package
+metadata, then starts macOS, Linux and Windows in parallel. Platform publishers stage and read back their
+assets on the same draft. One promotion job makes it public after all three jobs succeed and the complete
+inventory is present. Platform R2 jobs then run independently. GitHub Latest moves after the macOS feed
+passes readback. Native hardware acceptance is tracked separately from release qualification.
 
 Exact-tag build jobs use pinned toolchains/actions, read-only permissions and no signing credentials.
 PR CI has no Apple/App secrets. Apple credentials stay in main-only `macos-release`; Windows/Linux update
@@ -112,8 +117,8 @@ DMG/appcast. Ed25519-signed `latest.json` binds source/tag, DMG size/hash and ap
 Keep `SPARKLE_PUBLIC_KEY` embedded and persistent `SPARKLE_PRIVATE_KEY` backed up; pass the private key
 via stdin. Never generate a new update identity per build.
 
-Publication reconciles exact GitHub names/bytes and the immutable platform receipt before publishing the
-draft. R2 verifies signatures/source/receipt, uploads and reads back immutable `caelis-bot/releases/vX.Y.Z/`
+The macOS job reconciles exact GitHub names and bytes and stages its immutable platform receipt.
+After the three-platform promotion, R2 verifies signatures/source/receipt, uploads and reads back immutable `caelis-bot/releases/vX.Y.Z/`
 objects, then updates the stable feed under `caelis-bot/feeds/macos/arm64/stable/` and installed-client
 aliases `caelis-bot/appcast.xml`, `latest.json`, `latest.json.sig`. Only after this succeeds does GitHub
 Latest move. Mutable feeds must retain `no-cache, max-age=0, must-revalidate`. Existing clients read the
@@ -135,8 +140,14 @@ gh workflow run release.yml --ref main -f tag=vX.Y.Z -f resume_run_id=COMPLETED_
 gh workflow run sync-r2.yml --ref main -f tag=vX.Y.Z
 ```
 
-Manual `release.yml` recovers an existing draft tag; it does not create a new release decision. R2-only
-failures use `sync-r2.yml`, which revalidates the original assets/receipt. Recognized transient reads have
+Re-run the failed jobs of the original release for platform failures while the original artifacts are
+available. Manual platform workflows stage assets for an existing stable draft. They reconcile their
+platform's R2 feed directly when that release is already public. After separate recovery of a draft, run
+`gh workflow run release-please.yml --ref main -f promote_tag=vX.Y.Z` to download and verify the existing signed
+assets against the stable tag, source SHA and platform public keys before opening the draft and syncing
+its feeds. This dispatch bypasses version creation, builds and signing.
+For R2-only failures, dispatch `sync-r2.yml` for the affected platform using the same tag.
+Recognized transient reads have
 bounded retry; authentication, TLS, signature/digest failures and notary submissions do not enter that read
 loop. Fix blocking public versions with higher SemVer. Exceptional owner-authorized feed rollback requires
 verification/readback of the older signed feed, DMG, manifest and receipt; immutable bytes/tags stay intact.
@@ -169,18 +180,18 @@ signed update manifest does not make Setup/ZIP Authenticode-signed.
 
 ### Publish and recover
 
-Main-only `windows-preview.yml` takes `vX.Y.Z-windows.preview.N` or `vX.Y.Z` at exact merged source and
-matching base version. It checks/builds only that unsigned Setup/ZIP channel and verifies source/version,
-clean build and artifact hash/length. Stable appends assets without changing Mac assets/Latest; Preview
-creates a prerelease. MSIX is not a release path.
+Stable release-please calls `windows-preview.yml` with the stable tag, exact source SHA and signed
+automatic updates enabled. The same workflow accepts existing main tags for manual preview and stable
+recovery. It verifies source, version, clean build, artifact hashes and lengths for the unsigned Setup
+and ZIP. A preview can create its own prerelease while stable stages on the release-please record.
 
 ```sh
 gh workflow run windows-preview.yml --ref main -f tag=vX.Y.Z-windows.preview.N
-gh workflow run windows-preview.yml --ref main -f tag=vX.Y.Z
+gh workflow run windows-preview.yml --ref main -f tag=vX.Y.Z -f publish_updates=true -f resume_run_id=COMPLETED_RELEASE_RUN_ID
 gh workflow run sync-r2.yml --ref main -f platform=windows -f tag=TAG
 ```
 
-Updates are optional: `publish_updates=true` requires the existing `WINDOWS_UPDATE_PRIVATE_KEY` matching
+Preview updates are optional. Any signing run uses the existing `WINDOWS_UPDATE_PRIVATE_KEY` matching
 `internal/windowsupdate/public-key.txt` in `windows-release`; failure cannot fall back to unsigned updates.
 The signature binds source/tag/channel/platform and both artifacts' sizes/hashes. Back up this identity;
 replacing it breaks old clients' trust. Reuse the original build artifact on retry and reconcile existing

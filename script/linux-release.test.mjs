@@ -90,3 +90,13 @@ test('R2 mirrors full two-arch inventories, readback before pointers; platform r
  assert.deepEqual(linuxCleanupKeys([mac,win,old],'v1.2.3','arm64'),[old]);
  assert.doesNotThrow(()=>cleanupKeys([mac,win,old],'v1.2.3'));
 });
+
+test('stable Linux staging preserves the shared draft', t => {
+  const f = publicationFixture(t);
+  let visible;
+  assert.match(publishLinux(f.dir, f.tag, f.run, f.verify, {
+    stageOnly: true, reportVisibility: value => { visible = value; },
+  }), /Staged Linux/);
+  assert.equal(visible, false);
+  assert.equal(f.calls.filter(c => c[2] === 'edit').length, 0);
+});
