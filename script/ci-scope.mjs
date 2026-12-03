@@ -17,7 +17,7 @@ const linuxOnly = path => /_linux(?:_test)?\.go$|^deploy\/|^internal\/(?:headles
   /^script\/(?:ci-linux|linux-|(?:verify|extract)-linux|prepare-linux|test[-_]linux|test-managed-update-linux|build-(?:managed-)?headless|headless-notices)/.test(path);
 const dependency = path => ['go.mod', 'go.sum', 'package.json', 'package-lock.json', '.node-version', '.npmrc', '.gitattributes'].includes(path);
 const sharedGo = path => /^(?:internal|cmd|protocol)\//.test(path) || path === 'main.go';
-const workerRelated = path => /^(?:internal\/(?:app|backend|bot|botskills|chatlog|tasks|textchannel|workerpeer)\/|internal\/desktop\/(?:task|worker)|script\/worker-report-resident)/.test(path);
+const workerRelated = path => /^(?:internal\/(?:app|backend|bot|botskills|chatlog|tasks|textchannel|workerpeer)\/|internal\/desktop\/worker|script\/worker-report-resident)/.test(path);
 const sshRelated = path => /^(?:internal\/(?:machines|sshtransport|tasks|taskterminal|backend)\/|script\/ssh-auth-fixture)/.test(path);
 const releaseScript = path => /^script\/(?:check-release-fixtures|release-|stable-release|github-release|publication|download-release|(?:publish|sync)-.*|r2-client|update-manifest)/.test(path) ||
   path === 'release-please-config.json';
@@ -39,7 +39,7 @@ function selectChecks(paths) {
     } else if (macosOnly(path)) {
       add('macos');
       if (workerRelated(path)) add('worker');
-      if (path.startsWith('script/')) add('release-fixtures');
+      if (/^script\/(?:dmg|sign|notariz|sparkle|package|development-signing|verify-signature|verify-dmg|updater-native)/.test(path)) add('release-fixtures');
     } else if (windowsOnly(path)) {
       add('windows');
       if (path.startsWith('script/') || path.startsWith('resources/')) add('release-fixtures');

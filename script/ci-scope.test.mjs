@@ -49,7 +49,8 @@ test('the version fast path compares real dependency and manifest content', () =
 test('scope selects affected platforms and fixtures and combines mixed changes', () => {
   const mixedCapture = ['frontend/src/WindowsCapture.tsx', 'internal/desktop/capture.go',
     'internal/desktop/capture_darwin.m', 'internal/desktop/capture_windows_test.go',
-    'script/capture-editor.test.mjs', 'script/capture-native-test.m', 'internal/i18n/locales/en/settings.json'];
+    'script/capture-editor.test.mjs', 'script/capture-native-test.m', 'internal/desktop/task_dock_darwin.h',
+    'internal/i18n/locales/en/settings.json'];
   for (const [paths, expected] of [
     [['frontend/src/Panel.tsx', 'script/chat-presentation.test.mjs'], ['shared']],
     [['frontend/public/models/example.glb'], ['art', 'shared']],
@@ -63,7 +64,7 @@ test('scope selects affected platforms and fixtures and combines mixed changes',
     [['release-please-config.json'], ['release-fixtures']],
     [['internal/botskills/skills/bot-core/SKILL.md'], ['go', 'macos', 'shared', 'windows', 'worker']],
     [['internal/backend/codex/transport.go'], ['go', 'macos', 'shared', 'ssh', 'windows', 'worker']],
-    [mixedCapture, ['go', 'macos', 'release-fixtures', 'shared', 'windows']],
+    [mixedCapture, ['go', 'macos', 'shared', 'windows']],
   ]) {
     assert.deepEqual(scope([...paths, 'docs/release.md']).checks, expected, paths.join(', '));
   }
