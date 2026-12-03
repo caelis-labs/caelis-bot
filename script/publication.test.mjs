@@ -136,3 +136,13 @@ test('published platform assets cannot be overwritten even when another platform
   assert.throws(()=>publishPlatform(f.directory,f.mac,f.run),/Immutable release asset differs/);
   assert.equal(f.release.draft,false);
 }));
+
+test('stable macOS staging confirms the receipt without changing draft visibility', () => fixture(f => {
+  let visible;
+  const receipt = publishPlatform(f.directory, {
+    ...f.mac, stageOnly: true, reportVisibility: value => { visible = value; },
+  }, f.run);
+  assert.ok(f.release.assets.some(asset => asset.name === receipt.receipt));
+  assert.equal(visible, false);
+  assert.equal(f.release.draft, true);
+}));

@@ -81,6 +81,39 @@ func TestWorkerTasksProjectsPendingInputWithoutRewritingTerminalState(t *testing
 	}
 }
 
+func TestWorkerTasksProjectsBlockingApprovalsOnRunningWorkers(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	tasks := []api.Task{
+		{ID: "local-acp", Status: "running"},
+		{ID: "remote-acp", Status: "running", Machine: "fedora"},
+		{ID: "history-only", Status: "working"},
+		{ID: "async-input", Status: "working"},
+	}
+	s.ConfigureWorkerTaskView(workerViewFixture{tasks: tasks})
+	s.ConfigureWorkerQuestions(nil, func() map[string]bool {
+		return map[string]bool{"async-input": true}
+	})
+	approvals := []api.Approval{
+		{ID: "approval", TaskID: "local-acp", Status: "pending"},
+		{ID: "question", TaskID: "remote-acp", Status: "sending", Action: "question"},
+		{ID: "history", TaskID: "history-only", Status: "pending", HistoryOnly: true},
+	}
+	s.ConfigureWorkerTaskApprovals(func() []api.Approval { return approvals })
+
+	got := s.WorkerTasks()
+	for i, original := range tasks {
+		want := original
+		want.AwaitingInput = i < 2
+		if got[i] != want || original.AwaitingInput {
+			t.Errorf("task %d: got %+v, want %+v, ledger %+v", i, got[i], want, original)
+		}
+	}
+	approvals[0].Status = "accepted"
+	if got := s.WorkerTasks()[0]; got != tasks[0] {
+		t.Errorf("resolved approval still hides running worker: %+v", got)
+	}
+}
+
 func TestWorkerContinuationUsesActiveLifecycleWhenHistoryIsUnknown(t *testing.T) {
 	s := NewService(nil, nil, nil, nil, nil)
 	const worker = "original-worker"

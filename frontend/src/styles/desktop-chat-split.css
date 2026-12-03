@@ -137,26 +137,15 @@
   display: none;
 }
 
-.desktop-worker-list-header {
+.desktop-worker-list-heading {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   min-height: 56px;
+  margin: 0;
   padding-inline: var(--worker-split-gutter);
   padding-inline-end: var(--window-tools-space);
-}
-
-.desktop-worker-list-heading {
-  margin: 0;
   font-size: 14px;
-}
-
-.desktop-worker-history {
-  min-height: 32px;
-  font-size: 12px;
-  text-align: end;
 }
 
 .desktop-worker-list-scroll {
@@ -166,20 +155,6 @@
   padding: 0 12px 12px;
 }
 
-.desktop-worker-list-section + .desktop-worker-list-section {
-  margin-block-start: 12px;
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 10px;
-}
-
-.desktop-worker-list-section h3 {
-  margin: 4px 12px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.desktop-worker-list-section p,
 .desktop-worker-list-scroll > p {
   margin: 8px 12px;
   color: var(--muted);
@@ -203,7 +178,12 @@
 
 .desktop-worker-row:hover { background: var(--wash); }
 .desktop-worker-row[aria-current] { background: var(--accent-soft); }
-.desktop-worker-row-title { min-width: 0; }
+.desktop-worker-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .desktop-worker-row-end,
 .desktop-worker-row-state {
   display: inline-flex;
@@ -213,21 +193,16 @@
   color: var(--muted);
   font-size: 11px;
 }
-.desktop-worker-row-state[data-state="approval"] {
-  color: var(--caelis-warning);
-  font-weight: 600;
-}
-.desktop-worker-row-end { max-width: 55%; }
-.desktop-worker-row-state { flex: 0 1 auto; }
 .desktop-worker-row strong,
-.desktop-worker-row small {
+.desktop-worker-machine {
   display: block;
+  min-width: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 .desktop-worker-row strong { font-size: 13px; }
-.desktop-worker-row small { margin-top: 4px; color: var(--muted); }
+.desktop-worker-machine { max-width: min(96px, 35%); }
 
 .desktop-worker-detail .worker-chat {
   --worker-gutter: var(--worker-split-gutter);
