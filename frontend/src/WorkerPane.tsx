@@ -9,10 +9,11 @@ import {WorkerChat} from './WorkerChat';
 import {knownWorkerTaskStatusKey,useWorkerOutput} from './WorkerOutput';
 import {WorkerSpinner} from './WorkerTools';
 import {displayedWorkerTask} from './worker-title';
-import {workerTerminal} from './worker-output-read';
 
 const recentTaskWindow=24*60*60*1000;
-const isFinished=(task:Task)=>workerTerminal.has(task.status)&&!task.awaitingInput;
+// The original pet dock showed eight cards. Only completed work uses this budget.
+const taskListTarget=8;
+const isRunning=(task:Task)=>knownWorkerTaskStatusKey(task.status)==='native.taskRunning';
 
 const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
@@ -22,8 +23,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
 }){
  const {t}=useI18n();
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
- const [history,setHistory]=useState(false),[now,setNow]=useState(Date.now);
- const scroller=useRef<HTMLDivElement>(null);
+ const [now,setNow]=useState(Date.now);
  const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState('');
  const [terminalError,setTerminalError]=useState('');
  const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null);
@@ -62,50 +62,40 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
- const inProgress=list&&!history?tasks?.filter(task=>!isFinished(task)):undefined;
- const recent=list&&!history?tasks?.filter(task=>{
+ // WorkerTasks already orders by recorded activity, with a stable tie-break.
+ const eligible=(list?tasks:undefined)?.filter(task=>
+  !task.awaitingInput&&task.outcome!=='unknown'&&task.outcome!=='unconfirmed')??[];
+ const running=eligible.filter(isRunning);
+ const recent=eligible.filter(task=>{
+  if(task.status!=='completed')return false;
   const at=Date.parse(task.lastActivityAt??task.createdAt??'');
-  return isFinished(task)&&at>=now-recentTaskWindow&&at<=now;
- }):undefined;
+  return at>=now-recentTaskWindow&&at<=now;
+ }).slice(0,Math.max(0,taskListTarget-running.length));
+ const visibleTasks=[...running,...recent];
  const row=(task:Task)=>{
-  const state=task.awaitingInput?'chat.splitTaskAwaitingInput':knownWorkerTaskStatusKey(task.status);
+  const title=task.title||t('chat.taskTitle');
+  const machine=task.machine?task.machineName||t('chat.splitRemote'):'';
+  const state=isRunning(task)?'native.taskRunning':'native.taskFinished';
   return <button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>{focus.current='detail';select(task.id);}}>
    <span className="desktop-worker-row-title">
-    <strong>{task.title||t('chat.taskTitle')}</strong>
-    {task.machine&&<small>{task.machineName||t('chat.splitRemote')}</small>}
+    <strong title={title}>{title}</strong>
+    {machine&&<span className="source-badge desktop-worker-machine" title={machine}>{machine}</span>}
    </span>
    <span className="desktop-worker-row-end">
-    {state&&
-     <span className="desktop-worker-row-state" data-state={state==='native.taskApproval'?'approval':undefined}>
-      {state==='native.taskRunning'?<WorkerSpinner label={t(state)}/>:t(state)}
-     </span>}
+    <span className="desktop-worker-row-state">
+     {state==='native.taskRunning'?<WorkerSpinner label={t(state)}/>:t(state)}
+    </span>
     <CaretRightIcon size={15} aria-hidden="true"/>
    </span>
   </button>;
  };
  return <>
   <div className="desktop-worker-list" hidden={!list}>
-   <div className="desktop-worker-list-header">
-    <h2 ref={heading} tabIndex={-1} className="desktop-worker-list-heading">{t(history?'chat.splitTaskHistory':'chat.splitTasks')}</h2>
-    <button type="button" className="text-action desktop-worker-history" onClick={()=>{
-     setNow(Date.now());
-     setHistory(value=>!value);
-     if(scroller.current)scroller.current.scrollTop=0;
-    }}>{t(history?'chat.splitBackToRecent':'chat.splitViewHistory')}</button>
-   </div>
-   <div ref={scroller} className="desktop-worker-list-scroll">
-    {list&&(history?tasks?.map(row):!!tasks?.length&&<>
-     <section aria-labelledby="worker-tasks-active" className="desktop-worker-list-section">
-      <h3 id="worker-tasks-active">{t('chat.splitTasksActive')}</h3>
-      {inProgress?.length?inProgress.map(row):<p>{t('chat.splitTasksActiveEmpty')}</p>}
-     </section>
-     <section aria-labelledby="worker-tasks-recent" className="desktop-worker-list-section">
-      <h3 id="worker-tasks-recent">{t('chat.splitTasksRecent')}</h3>
-      {recent?.length?recent.map(row):<p>{t('chat.splitTasksRecentEmpty')}</p>}
-     </section>
-    </>)}
+   <h2 ref={heading} tabIndex={-1} className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
+   <div className="desktop-worker-list-scroll">
+    {visibleTasks.map(row)}
     {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>setRetry(value=>value+1)}>{t('chat.taskRetryRead')}</button></p>:
-     !tasks?.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
+     !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
    </div>
   </div>
   <div className="desktop-worker-detail" hidden={list}>
