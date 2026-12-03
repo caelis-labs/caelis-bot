@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.3](https://github.com/caelis-labs/caelis-bot/compare/v0.28.2...v0.28.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* improve Worker dispatch, workbench, chat and settings ([#365](https://github.com/caelis-labs/caelis-bot/issues/365)) ([5ecd058](https://github.com/caelis-labs/caelis-bot/commit/5ecd05838243a0840c37ee1585035baf38e9234d))
+
 ## [0.28.2](https://github.com/caelis-labs/caelis-bot/compare/v0.28.1...v0.28.2) (2026-12-03)
 
 
