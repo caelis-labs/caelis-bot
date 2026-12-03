@@ -297,7 +297,7 @@
   "workbenchTool": "Tool",
   "workbenchToolCount": "Tool calls ({count})",
   "workbenchList": "List files",
-  "workbenchActionFailed": "An action failed",
+  "workbenchActionFailed": "Action failed",
   "workbenchWorking": "Working",
   "workbenchElapsed": "Time spent {minutes} min {seconds} sec",
   "workbenchProcess": "Work process",
