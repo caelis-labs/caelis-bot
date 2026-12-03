@@ -10,85 +10,61 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestWindowsOAuthLockDoesNotPropagatePrivateDirectoryACL(t *testing.T) {
+func TestWindowsOAuthLockOnlyRepairsNoncanonicalDirectory(t *testing.T) {
 	root := t.TempDir()
 	if err := localstate.ProtectDirectory(root); err != nil {
 		t.Fatal(err)
 	}
+	if !localstate.IsPrivateDirectory(root) {
+		t.Fatal("fixture root must already have its canonical private ACL")
+	}
+	directoryWrites := 0
+	protectDirectory := func(path string) error {
+		directoryWrites++
+		return localstate.EnsurePrivateDirectory(path)
+	}
+	lock := func() {
+		t.Helper()
+		f, err := windowsLockFileWithDirectoryProtection(root, "oauth-fixture.lock", true, protectDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock()
+	if directoryWrites != 0 {
+		t.Fatalf("lock acquisition rewrote an already-private directory %d time(s)", directoryWrites)
+	}
+
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := windows.UTF16PtrFromString(root)
+	// Keep the owner-only grant but remove inheritance for future children.
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// MAXIMUM_ALLOWED lets the fixture change the parent without propagating
-	// to existing children. Leave a child with the previous inherited ACL.
-	h, err := windows.CreateFile(path, windows.MAXIMUM_ALLOWED, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	acl, _, err := sd.DACL()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(h)
-	setDirectoryACL := func(sddl string) {
-		t.Helper()
-		sd, err := windows.SecurityDescriptorFromString(sddl)
-		if err != nil {
-			t.Fatal(err)
-		}
-		acl, _, err := sd.DACL()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	canonical := "D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")"
-	setDirectoryACL(canonical + "(A;OICI;FR;;;SY)")
-	probe := filepath.Join(root, "oauth-inheritance-probe.lock")
-	if err := os.WriteFile(probe, nil, 0600); err != nil {
+	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		t.Fatal(err)
 	}
-	setDirectoryACL(canonical)
-	if !localstate.IsPrivateDirectory(root) {
-		t.Fatal("fixture root must already have its canonical private ACL")
+	if !localstate.IsPrivate(root) || localstate.IsPrivateDirectory(root) {
+		t.Fatal("fixture must be private but lack inheritance")
 	}
 
-	probeACL := func() string {
-		t.Helper()
-		sd, err := windows.GetNamedSecurityInfo(probe, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sd.String()
+	lock()
+	if directoryWrites != 1 || !localstate.IsPrivateDirectory(root) {
+		t.Fatalf("lock acquisition must restore directory inheritance once, got %d write(s)", directoryWrites)
 	}
-	held, err := os.OpenFile(probe, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	var overlapped windows.Overlapped
-	if err := windows.LockFileEx(windows.Handle(held.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped); err != nil {
-		t.Fatal(err)
-	}
-	before := probeACL()
-	release, err := lockOAuth(root, "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	release()
-	if got := probeACL(); got != before {
-		t.Fatalf("acquiring an OAuth lock rewrote an existing child's DACL: %s -> %s", before, got)
-	}
-	// Positive control: the old unconditional directory protection call
-	// changes the child's descriptor even while its byte-range lock is held.
-	if err := localstate.EnsurePrivateDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	if got := probeACL(); got == before {
-		t.Fatalf("fixture did not detect directory DACL propagation: %s", got)
+	lock()
+	if directoryWrites != 1 {
+		t.Fatal("lock acquisition rewrote the repaired directory")
 	}
 }
 

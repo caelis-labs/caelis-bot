@@ -29,6 +29,10 @@ func lockOAuth(root, id string) (func(), error) {
 // No delete sharing: a second process cannot replace the locked pathname and
 // impersonate a fresh owner. OPEN_REPARSE_POINT refuses redirected lock files.
 func windowsLockFile(root, name string, create bool) (*os.File, error) {
+	return windowsLockFileWithDirectoryProtection(root, name, create, localstate.EnsurePrivateDirectory)
+}
+
+func windowsLockFileWithDirectoryProtection(root, name string, create bool, protectDirectory func(string) error) (*os.File, error) {
 	path := filepath.Join(root, name)
 	if !filepath.IsAbs(root) || filepath.Base(name) != name {
 		return nil, errors.New("invalid lock path")
@@ -37,7 +41,7 @@ func windowsLockFile(root, name string, create bool) (*os.File, error) {
 	// already-private root read-only so contenders cannot update a lock's
 	// descriptor while its owner is attesting it under the byte-range lock.
 	if create && !localstate.IsPrivateDirectory(root) {
-		if err := localstate.EnsurePrivateDirectory(root); err != nil {
+		if err := protectDirectory(root); err != nil {
 			return nil, err
 		}
 	}
