@@ -168,6 +168,8 @@ type QuestionPresentation struct {
 }
 
 type QuestionCard struct {
+	WorkerSource    bool     `json:"workerSource,omitempty"`
+	ReceiptKey      string   `json:"receiptKey,omitempty"`  // presentation identity of this answer attempt
 	AnswerScope     string   `json:"answerScope,omitempty"` // instance prefix for a new card answer request ID
 	RejectedReplyID string   `json:"rejectedReplyId,omitempty"`
 	Context         string   `json:"context,omitempty"`
@@ -179,6 +181,19 @@ type QuestionCard struct {
 	Title           string   `json:"title"`
 	Options         []string `json:"options"`
 	State           string   `json:"state"`
+}
+
+// InInteractionQueue reports whether the original question is still live or has
+// a recent delivery receipt to check. A send in progress keeps its place.
+func (q QuestionCard) InInteractionQueue(now int64) bool {
+	switch q.State {
+	case "dispatching":
+		return true
+	case "", "unknown":
+		return q.Reason != "deadline" && (q.ExpiresAt == 0 || q.ExpiresAt > now)
+	default:
+		return false
+	}
 }
 
 type QuestionReply struct {

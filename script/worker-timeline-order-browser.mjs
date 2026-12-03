@@ -34,6 +34,9 @@ async page=>{
  ];
  const final=reply('c-final','c','最近一项已归档。','final_answer');
  const task={id:'fixture-timeline',title:'Worker 多轮顺序回放',workspace:'',status:'running'};
+ const approval={id:'fixture-timeline-approval',owner:'task',taskTitle:task.title,title:'查看合成归档索引',status:'pending',questions:[],
+  choices:[{id:'allow',label:'允许这一次',scope:'allow_once'},{id:'deny',label:'拒绝',scope:'reject_once'}]};
+ const expiredReceipt={shortId:'Q1',binding:'fixture-expired-receipt',state:'unknown',reason:'deadline',expiresAt:1};
  const conversation=(status,items,elapsedMs)=>({status,history:{items,elapsedMs},messages:items
   .filter(i=>i.kind==='user'||i.kind==='assistant').map(i=>({id:i.id,role:i.kind,text:i.text}))});
  const elapsed={'a':63000,'b':2050};
@@ -43,7 +46,8 @@ async page=>{
   const nativeRows=finished?settled:[...before,third[0]];
   const observed=finished?[doneTool,final]:stage===1?[...third,updated]:[second.at(-1),...third];
   return {WorkerTasks:[current],WorkerTaskConversation:conversation(current.status,nativeRows,finished?{...elapsed,c:7100}:elapsed),
-   WorkerTaskObservation:{task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished}};
+   WorkerTaskObservation:{task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished,
+    approvals:finished?[]:[approval],questions:[expiredReceipt]}};
  });
  let stage=0;
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
@@ -73,6 +77,10 @@ async page=>{
   check(JSON.stringify(await ids())===JSON.stringify(rows.map(i=>i.id)),'rendered sequence differs from replay');
   for(const id of ['a-input','a-steer','a-progress','a-final','b-input','c-input','c-steer'])await at(id).waitFor();
   check(await page.locator('.worker-turn-process,.worker-turn-steps').count()===0,'turn-wide disclosure still wraps the timeline');
+  check(await page.locator('.worker-chat').evaluate(chat=>{
+   const rows=['a-input','a-steer','a-progress','a-final'].map(id=>chat.querySelector('[data-worker-message="'+id+'"]').getBoundingClientRect().left);
+   return rows.every(left=>Math.abs(left-rows[0])<=1);
+  }),'initial input, steer and replies do not share the timeline edge');
   check(await page.getByText('用时 1 分 3 秒',{exact:true}).count()===1,'native elapsed time lost or repeated');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'workbench overflows horizontally');
  };
@@ -85,6 +93,16 @@ async page=>{
  };
  const live=async surface=>{
   await verify([...before,...third]);
+  const heading=page.locator('.worker-chat-heading');
+  const bell=heading.locator('.interaction-trigger');
+  await bell.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
+  check(await page.locator('.worker-chat').locator('.interaction-trigger').count()===1,'Worker approval entry duplicated outside the header');
+  await bell.click();
+  await heading.locator('.approval-dock-panel').getByRole('button',{name:'拒绝',exact:true}).waitFor();
+  await verify([...before,...third]);
+  await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
+  await page.keyboard.press('Escape');
+  await heading.locator('.approval-dock-panel').waitFor({state:'hidden'});
   await openOutput('a-tool');
   await page.evaluate(()=>window.originalTool=document.querySelector('[data-worker-message="a-tool"]'));
   await setStage(1);
@@ -107,6 +125,7 @@ async page=>{
   await at(final.id).waitFor();
   await page.reload();
   await verify(settled);
+  await bell.locator('.interaction-badge').waitFor({state:'detached'});
   check(await page.getByText('用时 0 分 7 秒',{exact:true}).count()===1,'reopen lost final elapsed time');
  };
  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
@@ -119,8 +138,9 @@ async page=>{
  await page.locator('.desktop-worker-pane .worker-chat').waitFor();
  await live('web-split');
  await page.setViewportSize({width:390,height:850});
+ await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
+ await page.locator('.desktop-worker-pane').waitFor();
  await verify(settled);
- check(await page.locator('.desktop-chat-pane').isHidden(),'narrow split failed to show only the selected Worker');
  await openOutput('a-cleanup');
  await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
  await scroll.evaluate(el=>el.scrollTop=0);
@@ -130,5 +150,5 @@ async page=>{
  await at('a-steer').waitFor();
  await verify(settled);
  check(errors.length===0,'uncaught renderer errors: '+errors.join(', '));
- return {desktop:'live, disclosure, reopen',web:'live, disclosure, reopen, 390px narrow',rows:settled.length,errors:errors.length};
+ return {desktop:'live, disclosure, reopen, header approval',web:'live, disclosure, reopen, header approval, 390px narrow',rows:settled.length,errors:errors.length};
 }

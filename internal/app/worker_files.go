@@ -20,6 +20,9 @@ func (a *Application) configureTaskFiles(m *tasks.Manager) {
 	a.Backend.ConfigureUploadArtifactCopies(workerfiles.OpenOutputs(filepath.Join(a.root, "Tasks", ".files")))
 	m.ConfigureInputResolver(a.residentWorkerFile)
 	a.Backend.ConfigureWorkerTaskView(m)
+	a.Backend.ConfigureWorkerTaskApprovals(func() []api.Approval {
+		return a.allApprovalSnapshot().Approvals
+	})
 	if a.textControl != nil {
 		a.Backend.ConfigureWorkerQuestions(a.textControl.WorkerQuestionCards, a.textControl.WorkerPendingInputTasks)
 	}

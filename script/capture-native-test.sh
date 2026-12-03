@@ -15,5 +15,5 @@ codesign --force --sign - "$bundle"
 if [[ "${BOT_CAPTURE_LIVE:-}" == 1 ]]; then
   /usr/bin/open -n "$bundle" --args --live
 else
-  "$bundle/Contents/MacOS/capture-preview" "$BOT_ROOT/.cache/capture-preview.png"
+  "$bundle/Contents/MacOS/capture-preview" "$BOT_ROOT/.cache/capture-preview.png" "$@"
 fi

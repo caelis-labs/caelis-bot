@@ -10,7 +10,7 @@ async page=>{
  const fixed=Date.parse('2026-11-30T12:00:00Z'),hour=60*60*1000;
  const time=offset=>new Date(fixed+offset).toISOString();
  await page.clock.setFixedTime(new Date(fixed));
- const task={createdAt:time(-72*hour),lastActivityAt:time(-120000),id:'task-report',title:'统一测试报告的时间格式',status:'completed',machine:'peer',machineName:'隔离远端',runtime:'caelis',execution:{model:'codex/gpt-6.2-sol'},modelProvider:'openai'};
+ const task={createdAt:time(-72*hour),lastActivityAt:time(-120000),id:'task-report',title:'统一测试报告时间格式：核对公开资料跨时区时间戳和历史归档兼容性',status:'completed',machine:'peer',machineName:'fedora',runtime:'caelis',execution:{model:'codex/gpt-6.2-sol'},modelProvider:'openai'};
  const legacy={id:'task-legacy',title:'旧版任务记录',status:'completed'};
  const running={id:'task-running',title:'检查回归测试',status:'running',createdAt:time(-80*hour)};
  const approval={id:'approval',title:'核对访问权限',status:'awaiting_approval',createdAt:time(-60*hour)};
@@ -20,7 +20,14 @@ async page=>{
  const boundary={id:'boundary',title:'核对 24 小时临界记录',status:'completed',lastActivityAt:time(-24*hour)};
  const older={id:'older',title:'归档上周的测试',status:'completed',lastActivityAt:time(-24*hour-1)};
  const resumed={id:'resumed',title:'续跑旧任务',status:'completed',createdAt:time(-50*hour)};
- const tasks=[task,running,legacy,approval,input,failed,cancelled,boundary,older,resumed];
+ const blocked={id:'blocked',title:'等待原生审批',status:'running',awaitingInput:true,lastActivityAt:time(-10000)};
+ const unknown={id:'unknown',title:'核对远端执行状态',status:'unknown',lastActivityAt:time(-20000)};
+ const unconfirmed={id:'unconfirmed',title:'等待原始回执',status:'working',outcome:'unknown',lastActivityAt:time(-30000)};
+ const pending={id:'pending',title:'等待 Worker 启动',status:'pending',lastActivityAt:time(-40000)};
+ const mixed=[running,approval,input,failed,cancelled,blocked,unknown,unconfirmed,pending];
+ const tasks=[task,legacy,boundary,older,resumed,...mixed];
+ const manyCompleted=Array.from({length:16},(_,i)=>({id:'completed-'+i,title:'近期回归记录 '+String(i+1).padStart(2,'0'),status:'completed',lastActivityAt:time(-360000-i*300000)}));
+ const moreRunning=Array.from({length:9},(_,i)=>({id:'running-'+i,title:'正在运行 '+String(i+1).padStart(2,'0'),status:'working',createdAt:time(-72*hour-i*1000)}));
  const activity=task=>Date.parse(task.lastActivityAt??task.createdAt??'')||0;
  const row=(id,kind,text,extra={})=>({id,historyId:id,kind,text,status:'completed',turnKey:'second-turn',...extra});
  const items=[
@@ -37,7 +44,7 @@ async page=>{
   row('failed-command','tool','',{status:'failed',workerTool:{kind:'execute',title:'npm test -- missing-suite',output:'Fixture error: suite not found',exitCode:2}}),
   row('final','assistant','报告已统一输出 UTC，跨时区测试全部通过。\n\n'+Array.from({length:9},(_,i)=>`检查记录 ${i+1}：原始字段和列顺序保持不变，验证涵盖夏令时切换及跨日边界。`).join('\n\n'),{workerPhase:'final_answer'}),
  ];
- let empty=false,listFails=false;
+ let hiddenOnly=false,listFails=false;
  const sends=[];
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname,args=route.request().postDataJSON()?.args??[];
@@ -45,7 +52,7 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-workbench',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json(empty?[]:tasks.toSorted((a,b)=>activity(b)-activity(a)));
+  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-observation')return json({
    task:selected===legacy?{...legacy,status:'failed'}:selected,
    items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
@@ -60,7 +67,7 @@ async page=>{
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(async({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
   const snapshot=value?.snapshot||value;
-  if(Array.isArray(snapshot?.items))snapshot.items.push({id:'card-report',kind:'assistant',text:task.title,task:{id:task.id,title:task.title,status:task.status},status:'completed',artifacts:[]});
+  if(Array.isArray(snapshot?.items))for(const entry of [legacy,task])snapshot.items.push({id:'card-'+entry.id,kind:'assistant',text:entry.title,task:{id:entry.id,title:entry.title,status:entry.status},status:'completed',artifacts:[]});
   return json(value);
  });
  await page.setViewportSize({width:1360,height:900});
@@ -75,38 +82,48 @@ async page=>{
  });
  await mainBottom();
  await toggle.click();
- const active=pane.getByRole('region',{name:'进行中',exact:true});
- const recent=pane.getByRole('region',{name:'最近 24 小时结束',exact:true});
- const rowNames=section=>section.locator('.desktop-worker-row strong').allTextContents();
- const taskRow=entry=>pane.locator('.desktop-worker-row').filter({hasText:entry.title});
- const history=pane.getByRole('button',{name:'查看全部历史',exact:true});
- const backToRecent=pane.getByRole('button',{name:'返回近期任务',exact:true});
- await taskRow(boundary).waitFor();
- check(JSON.stringify(await rowNames(active))===JSON.stringify([approval.title,input.title,running.title]),'old active tasks did not stay in progress');
- await active.getByText('等待审批',{exact:true}).waitFor();
- await active.getByText('等待输入',{exact:true}).waitFor();
- check(JSON.stringify(await rowNames(recent))===JSON.stringify([task.title,failed.title,cancelled.title,boundary.title]),'recent tasks are not ordered by real activity');
- await taskRow(failed).getByText('失败',{exact:true}).waitFor();
- await taskRow(cancelled).getByText('已中断',{exact:true}).waitFor();
- check(await taskRow(older).count()===0&&await taskRow(legacy).count()===0,'older or undated history appeared in the default list');
- await page.screenshot({path:out+'/task-list-recent-wide.png'});
+ const rows=pane.locator('.desktop-worker-row');
+ const taskRow=entry=>rows.filter({hasText:entry.title});
+ const expectRows=async expected=>{
+  await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('.desktop-worker-row strong')].map(el=>el.textContent))===JSON.stringify(expected),expected.map(entry=>entry.title));
+ };
+ await expectRows([running,task,boundary]);
+ check(await pane.getByRole('heading').count()===1&&await pane.getByRole('button',{name:/查看全部历史|返回近期任务/}).count()===0,'the list still has extra sections or history controls');
+ check(await taskRow(running).locator('.desktop-worker-machine').count()===0,'local work has a machine badge');
  await page.clock.setFixedTime(new Date(fixed+1));
- await taskRow(boundary).waitFor({state:'detached'});
+ await expectRows([running,task]);
  resumed.status='working';
  resumed.lastActivityAt=time(1);
- await active.locator('.desktop-worker-row').filter({hasText:resumed.title}).waitFor();
+ await expectRows([resumed,running,task]);
  resumed.status='completed';
- await recent.locator('.desktop-worker-row').filter({hasText:resumed.title}).waitFor();
- check((await rowNames(recent))[0]===resumed.title,'completed continuation did not move to newest in recent tasks');
- await history.press('Enter');
- await pane.getByRole('heading',{name:'任务历史',exact:true}).waitFor();
- check(await pane.locator('.desktop-worker-row').count()===tasks.length,'history omitted retained work');
- check(await backToRecent.evaluate(button=>button===document.activeElement),'history switch lost keyboard focus');
- await page.screenshot({path:out+'/task-list-all-history-wide.png'});
- await backToRecent.click();
- await active.waitFor();
- check(await taskRow(older).count()===0,'return to recent kept an older task');
+ await expectRows([running,resumed,task]);
+ tasks.push(...manyCompleted);
+ await expectRows([running,resumed,task,...manyCompleted.slice(0,5)]);
+ await page.screenshot({path:out+'/task-list-compact-wide.png'});
  const divider=page.getByRole('separator');
+ await page.setViewportSize({width:810,height:850});
+ await divider.press('End');
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForFunction(()=>document.documentElement.dataset.mode==='dark');
+ const badgeLayout=await taskRow(task).evaluate(row=>{
+  const title=row.querySelector('strong'),badge=row.querySelector('.desktop-worker-machine'),state=row.querySelector('.desktop-worker-row-state');
+  const t=title.getBoundingClientRect(),b=badge.getBoundingClientRect(),s=state.getBoundingClientRect();
+  return {badge:badge.textContent,width:row.closest('.desktop-worker-pane').clientWidth,
+   truncated:title.scrollWidth>title.clientWidth,badgeFits:badge.scrollWidth<=badge.clientWidth,
+   aligned:Math.abs(t.top+t.height/2-b.top-b.height/2)<=1,
+   withinRow:t.right<b.left&&b.right<s.left&&row.getBoundingClientRect().right<=innerWidth,
+   palette:getComputedStyle(badge).backgroundColor,
+  };
+ });
+ check(badgeLayout.badge==='fedora'&&badgeLayout.width>=320&&badgeLayout.width<390&&badgeLayout.truncated&&badgeLayout.badgeFits&&badgeLayout.aligned&&badgeLayout.withinRow&&badgeLayout.palette!=='rgba(0, 0, 0, 0)',JSON.stringify(badgeLayout));
+ await page.screenshot({path:out+'/task-list-compact-split-dark.png'});
+ tasks.push(...moreRunning);
+ await expectRows([...moreRunning,running]);
+ tasks.splice(tasks.length-moreRunning.length,moreRunning.length);
+ await expectRows([running,resumed,task,...manyCompleted.slice(0,5)]);
+ await page.setViewportSize({width:1360,height:900});
+ await divider.press('Home');
+ await page.emulateMedia({colorScheme:'light'});
  await divider.press('ArrowLeft');
  await mainBottom();
  await page.setViewportSize({width:700,height:900});
@@ -126,7 +143,7 @@ async page=>{
  await mainBottom();
  await card.click();await pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
  await card.click();check(await pane.isVisible(),'task card toggled closed');
- check((await pane.locator('.worker-chat-machine').innerText())==='隔离远端 · Caelis · codex/gpt-6.2-sol','machine, harness or catalog model missing');
+ check((await pane.locator('.worker-chat-machine').innerText())==='fedora · Caelis · codex/gpt-6.2-sol','machine, harness or catalog model missing');
  const groups=pane.locator('.worker-tool-group > button');
  check(await groups.count()===2,'intermediate message failed to split tool groups');
  check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
@@ -162,15 +179,13 @@ async page=>{
  const back=pane.getByRole('button',{name:'返回任务列表'});
  await back.click();
  await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
- await history.click();
- await pane.getByRole('button',{name:/旧版任务记录/}).click();
+ await chat.locator('.task-message-action').filter({hasText:legacy.title}).click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
  await pane.locator('.worker-chat-status[data-state="failed"]').waitFor();
  await pane.locator('.worker-run-failed').waitFor();
  check(await pane.locator('.worker-chat-machine').count()===0,'legacy record invented model or machine');
  await back.click();
- await pane.getByRole('heading',{name:'任务历史',exact:true}).waitFor();
- await backToRecent.click();
+ await pane.getByRole('heading',{name:'任务',exact:true}).waitFor();
  await pane.getByRole('button',{name:/统一测试报告/}).click();
  await composer.waitFor();
  check(await composer.inputValue()==='仅发送给报告任务的草稿','task switch lost draft');
@@ -190,7 +205,7 @@ async page=>{
  await page.waitForFunction(()=>document.querySelector('.worker-compose textarea')?.value==='');
  check(sends.length===1&&sends[0][0]===task.id&&sends[0][2]==='仅发送给报告任务的草稿','draft did not reach its original task once');
  await back.click();
- await recent.waitFor();
+ await taskRow(task).waitFor();
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow list overflows horizontally');
  await page.screenshot({path:out+'/task-list-recent-narrow-dark.png'});
  await pane.getByRole('button',{name:/检查回归测试/}).click();
@@ -198,10 +213,10 @@ async page=>{
  check(await pane.locator('.worker-run-failed').count()===0,'pending receipt looked like a task failure');
  listFails=true;await back.click();
  await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
- listFails=false;empty=true;
+ listFails=false;hiddenOnly=true;
  await pane.locator('.desktop-worker-list-scroll .text-action').click();
- await pane.getByText('暂无后台任务',{exact:true}).waitFor();
+ await pane.getByText('暂无运行中或最近完成的任务',{exact:true}).waitFor();
  check(!errors.length,errors.join('\n'));
  return {mainChatSplitAndReturn:true,orderedGroups:2,expandedOutput:true,operationFailure:true,terminalFailure:true,pendingReceipt:true,
-  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,recentActivity:true,rollingBoundary:true,oldTaskResumed:true,allHistory:true,errors};
+  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,recentActivity:true,rollingBoundary:true,oldTaskResumed:true,mixedStates:true,softTarget:8,allTenRunning:true,narrowMachineBadge:badgeLayout,hiddenOnlyEmpty:true,errors};
 }
