@@ -4,7 +4,7 @@ async page=>{
  const base=new URL(page.url()).origin;
  const check=(value,message)=>{if(!value)throw Error(message)};
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
- const task={id:'fixture-history',title:'多轮工作台夹具',workspace:'',status:'completed'};
+ const task={id:'fixture-history',title:'多轮工作台夹具',workspace:'',status:'completed',createdAt:new Date().toISOString()};
  const items=Array.from({length:22},(_,index)=>{
   const n=index+1,turnKey='turn-'+n;
   return [

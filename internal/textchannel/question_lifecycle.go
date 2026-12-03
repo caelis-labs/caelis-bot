@@ -32,6 +32,32 @@ func (s *Store) questionCard(q AsyncButtonQuestion) api.QuestionCard {
 	return card
 }
 
+// WorkerPendingInputTasks projects the same actionable Worker question states
+// as the detail view in one read of the durable question store.
+func (s *Store) WorkerPendingInputTasks() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]bool{}
+	for _, q := range s.state.AsyncQuestions {
+		if q.WorkID == "" {
+			continue
+		}
+		switch q.State {
+		case "dispatching", "unknown":
+			out[q.WorkID] = true
+		case "":
+			if s.openWorkerQuestion(q) {
+				out[q.WorkID] = true
+			}
+		}
+	}
+	return out
+}
+
+func (s *Store) openWorkerQuestion(q asyncQuestion) bool {
+	return !asyncExpired(q) && s.state.AsyncActive[q.ItemID] == q.Fingerprint
+}
+
 // WorkerQuestionCards reads existing durable interactions for a single task.
 // Polling the work window cannot create, answer, or revive a question.
 func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
@@ -40,7 +66,7 @@ func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
 	_ = s.resolveAnswerAdmissionLocked()
 	var cards []api.QuestionCard
 	for id, q := range s.state.AsyncQuestions {
-		if workID == "" || q.WorkID != workID || q.State == "answered" || q.State == "" && (asyncExpired(q) || s.state.AsyncActive[q.ItemID] != q.Fingerprint) {
+		if workID == "" || q.WorkID != workID || q.State == "answered" || q.State == "" && !s.openWorkerQuestion(q) {
 			continue
 		}
 		cards = append(cards, s.questionCard(AsyncButtonQuestion{

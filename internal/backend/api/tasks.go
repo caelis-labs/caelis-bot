@@ -84,6 +84,10 @@ type Task struct {
 	// ModelProvider is the native owner’s provider ID, used by some adapters
 	// to restore execution. The built-in openai ID is shared across connection types.
 	ModelProvider string `json:"modelProvider,omitempty"`
+
+	// LastActivityAt and AwaitingInput are optional workbench presentation facts.
+	LastActivityAt string `json:"lastActivityAt,omitempty"`
+	AwaitingInput  bool   `json:"awaitingInput,omitempty"`
 }
 type TaskStart struct {
 	Profile     string              `json:"profile,omitempty"`

@@ -92,6 +92,9 @@ func (e *Engine) workerTool(s *session, t *turn, nativeID string, title, kind, s
 		tool.Diffs = append(append([]api.WorkerDiff(nil), tool.Diffs...), data.Diffs[:min(len(data.Diffs), max(0, 4-len(tool.Diffs)))]...)
 	}
 	row.WorkerTool = &tool
+	if s.active == t && (idx < 0 || row.Status != s.Items[idx].Status) {
+		s.LastActivityAt = max(s.LastActivityAt, time.Now().UnixMilli())
+	}
 	if idx < 0 || s.Items[idx].WorkerTool == nil {
 		t.assistantSegment++
 	}

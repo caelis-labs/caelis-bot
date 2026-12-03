@@ -65,6 +65,7 @@ func (j journal) deferredRenewal(id string) bool {
 }
 
 type view struct {
+	LastActivityAt int64 `json:"lastActivityAt,omitempty"`
 	// Last canonical main target survives idle bootstrap states that omit it.
 	// This is observation evidence only, never authority for a new cancellation.
 	HeadTarget      wire.TurnTarget                  `json:"headTarget,omitempty"`
@@ -202,6 +203,17 @@ func loadBinding(path string) (binding, error) {
 	}
 	if b.ProjectionVersion > currentProjectionVersion || b.ProjectionVersion < 0 {
 		return b, errors.New("Caelis 消息投影版本无法识别，请保留文件")
+	}
+	// Legacy Workers may already retain the native timestamp of a user input.
+	// Preserve it even when an older transcript projection is rebuilt.
+	for _, worker := range b.Workers {
+		if v := b.Views[worker.Binding.SessionId]; v != nil && v.LastActivityAt == 0 {
+			for _, item := range v.Items {
+				if item.Kind == "user" {
+					v.LastActivityAt = max(v.LastActivityAt, item.SeenAt/1000)
+				}
+			}
+		}
 	}
 	if b.ProjectionVersion < lastFullProjectionRebuild {
 		// Rebuild only the derived transcript with the current projection.

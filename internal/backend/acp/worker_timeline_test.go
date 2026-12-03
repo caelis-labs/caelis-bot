@@ -63,12 +63,20 @@ func TestWorkTimelineStableChunksKeepToolBoundariesOnReopen(t *testing.T) {
 		}
 	}
 	check(e, "")
+	progressAt := s.LastActivityAt
+	if progressAt == 0 {
+		t.Fatal("confirmed tool progress did not date the Worker")
+	}
 	e.settle(s, turn, wire.StopReasonEndTurn, nil, false)
+	endedAt := s.LastActivityAt
 	tool("one", []wire.ToolCallContent{{Content: &wire.ToolCallContentContent{Type: "content", Content: wire.TextBlock("later results")}}})
 	reopened := fixtureEngine(t, options, true)
 	v, err := reopened.ObserveWork(t.Context(), s.Task.ID)
 	if err != nil || v.Items[2].WorkerTool.Output != "later results" {
 		t.Fatal("late original call was not persisted in place", v.Items, err)
+	}
+	if v.State.LastActivityAt != endedAt || endedAt < progressAt {
+		t.Fatal("reopen or late output changed the recorded completion time")
 	}
 	// Restore the same output and verify the remainder of the original turn.
 	tool("one", []wire.ToolCallContent{{Content: &wire.ToolCallContentContent{Type: "content", Content: wire.TextBlock("late results")}}})
