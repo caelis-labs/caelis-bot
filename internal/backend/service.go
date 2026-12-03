@@ -38,6 +38,7 @@ type Service struct {
 	workerView                  api.WorkerTaskViewer
 	workerQuestions             func(string) []api.QuestionCard
 	workerPendingInputs         func() map[string]bool
+	workerTaskApprovals         func() []api.Approval
 	workerFileRoot              string
 	workerInputs                *workerfiles.Inputs
 	uploadArtifactCopies        *workerfiles.Outputs

@@ -393,7 +393,7 @@
   white-space: nowrap;
 }
 
-.settings-window .connections-page .runtime-model-summary small:not(.settings-source-badge) {
+.settings-window .connections-page .runtime-model-summary small:not(.source-badge) {
   flex: 0 0 100%;
   text-align: left;
   white-space: normal;
@@ -403,7 +403,7 @@
   color: var(--muted);
 }
 
-.settings-window .connections-page .runtime-model-summary .settings-source-badge {
+.settings-window .connections-page .runtime-model-summary .source-badge {
   flex: none;
   width: auto;
   margin: 0;
