@@ -23,6 +23,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/websurface"
 )
 
+const drawerFixtureApprovalID = "fixture-web-acp-command"
+
 type engine struct {
 	mu     sync.Mutex
 	state  api.Snapshot
@@ -172,7 +174,8 @@ func (e *engine) ObserveTask(_ context.Context, id string) (api.WorkObservation,
 			if e.drawer && task.ID == "fixture-running" {
 				v := e.Snapshot()
 				for _, approval := range v.Approvals {
-					if approval.Owner == "task" && approval.TaskID == task.ID {
+					if approval.Owner == "task" && approval.ID == drawerFixtureApprovalID {
+						approval.TaskID = task.ID
 						out.Approvals = append(out.Approvals, approval)
 					}
 				}
@@ -198,7 +201,7 @@ func seedDrawerFixture(e *engine) {
 	}
 	wait := int64(10000)
 	e.state.Approvals = []api.Approval{{
-		ID: "fixture-web-acp-command", TurnKey: "worker-turn", SeenAt: stamp - 1, Owner: "task", TaskID: "fixture-running",
+		ID: drawerFixtureApprovalID, TurnKey: "worker-turn", SeenAt: stamp - 1, Owner: "task", TaskID: "fixture-running",
 		TaskTitle: "等待测试确认", Title: command, Action: "permission", Status: "pending",
 		Command: &api.ApprovalCommand{Tool: "run_command", Line: command, Directory: "/fixture/web-worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
 		Choices: []api.Choice{{ID: "allow", Label: "允许这一次", Scope: "allow_once"}, {ID: "deny", Label: "拒绝", Scope: "reject_once"}},
