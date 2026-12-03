@@ -54,27 +54,22 @@ function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
 
 // Keep canonical order. Insert rows seen only in observation before their next
 // shared anchor, or append them if the observation extends the known history.
-function mergeOrder(history:string[],observation:string[]):string[] {
- const known=new Set(history),before=new Map<string,string[]>();
- let pending:string[]=[];
+export function mergeWorkerOrder(history:string[],observation:string[]):string[] {
+ const positions=new Map(history.map((id,index)=>[id,index]));
+ const before=new Map<string,string[]>();
+ let pending:string[]=[],last=-1;
  for(const id of observation){
-  if(!known.has(id))pending.push(id);
-  else if(pending.length){before.set(id,pending);pending=[];}
+  const position=positions.get(id);
+  if(position===undefined){pending.push(id);continue;}
+  // A late update to an older ID cannot anchor new rows before that ID.
+  if(position<=last)continue;
+  last=position;
+  if(pending.length){before.set(id,pending);pending=[];}
  }
  return [...history.flatMap(id=>[...(before.get(id)??[]),id]),...pending];
 }
 
 const workerTurnID=(row:WorkerMessage)=>row.turnKey?`turn:${row.turnKey}`:`message:${row.id}`;
-
-function byTurn(rows:Iterable<WorkerMessage>,turnOf:(row:WorkerMessage)=>string):Map<string,string[]> {
- const groups=new Map<string,string[]>();
- for(const row of rows){
-  const turn=turnOf(row),group=groups.get(turn);
-  if(group)group.push(row.id);
-  else groups.set(turn,[row.id]);
- }
- return groups;
-}
 
 export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):WorkerMessage[] {
  const messages=new Map<string,WorkerMessage>();
@@ -92,6 +87,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
  for(const item of items){
   if(item.kind==='approvalNotice')continue;
   const id=item.historyId||`observed:${item.id}`,stored=history.get(id);
+  if(stored?.turnKey&&item.turnKey&&stored.turnKey!==item.turnKey)continue;
   const row=projectItem(item,stored);
   if(!row)continue;
   // Bounded observations can arrive after a newer persisted completion.
@@ -101,18 +97,11 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
    observed.set(id,row);
   }
  }
- const turnOf=(row:WorkerMessage)=>{
-  const stored=history.get(row.id);
-  return workerTurnID(stored?.turnKey?stored:observed.get(row.id)??row);
- };
- const canonical=byTurn(history.values(),turnOf),current=byTurn(observed.values(),turnOf);
- const order=mergeOrder([...canonical.keys()],[...current.keys()]);
- const rows=order.flatMap(turn=>mergeOrder(canonical.get(turn)??[],current.get(turn)??[])
-  .map(id=>{
-   const row=(observed.get(id)??history.get(id))!;
-   const turnKey=history.get(id)?.turnKey;
-   return turnKey&&row.turnKey!==turnKey?{...row,turnKey}:row;
-  }));
+ // A late row can belong to an earlier turn without preceding the next
+ // input in the observed stream. Only the persisted sequence can place it
+ // earlier. An item update never supplies a new position for a known ID.
+ const rows=mergeWorkerOrder([...history.keys()],[...observed.keys()])
+  .map(id=>(observed.get(id)??history.get(id))!);
  const byID=new Map(rows.map(row=>[row.id,row]));
  const positions=new Map<string,WorkerMessage[]>();
  const start:WorkerMessage[]=[];
@@ -130,19 +119,21 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
 
 export const workerItemActive=(status?:string)=>status==='working'||status==='running'||status==='inProgress'||status==='in_progress'||status==='pending';
 
-export type WorkerTurn={key:string;turnKey:string;user?:WorkerMessage;body:WorkerMessage[]};
+export type WorkerTurn={key:string;turnKey:string;first:boolean;rows:WorkerMessage[]};
 
 export function workerTurns(rows:WorkerMessage[]):WorkerTurn[] {
  const turns:WorkerTurn[]=[];
+ const seen=new Set<string>();
  let current:WorkerTurn|undefined;
  for(const row of rows){
-  const key=workerTurnID(row);
-  if(!current||current.key!==key){
-   current={key,turnKey:row.turnKey??'',body:[]};
+  const turnKey=row.turnKey??'';
+  if(!turnKey||!current||current.turnKey!==turnKey){
+   const identity=workerTurnID(row),first=!seen.has(identity);
+   current={key:first?identity:`segment:${row.id}`,turnKey,first,rows:[]};
    turns.push(current);
-   if(row.role==='user'){current.user=row;continue;}
+   seen.add(identity);
   }
-  current.body.push(row);
+  current.rows.push(row);
  }
  return turns;
 }
@@ -154,19 +145,6 @@ export function workerTurnStart(rows:WorkerMessage[],start:number):number {
  if(!turn)return start;
  while(start>0&&rows[start-1].turnKey===turn)start--;
  return start;
-}
-
-export function workerTurnSections(turn:WorkerTurn,active:boolean):{process:WorkerMessage[];visible:WorkerMessage[]} {
- const final=turn.body.findIndex(row=>row.phase==='final_answer');
- if(final>=0)return {process:turn.body.slice(0,final),visible:turn.body.slice(final)};
- if(active||turn.body.some(row=>row.tool||row.role==='summary'||row.phase==='commentary')){
-  // A legacy or interrupted reply can have no provider-proven final phase.
-  // Leave its trailing unclassified prose accessible outside the disclosure.
-  let boundary=turn.body.length;
-  if(!active)while(boundary>0&&turn.body[boundary-1].role==='assistant'&&!turn.body[boundary-1].phase)boundary--;
-  return {process:turn.body.slice(0,boundary),visible:turn.body.slice(boundary)};
- }
- return {process:[],visible:turn.body};
 }
 
 // While reading history, appending output must not slide the start of the

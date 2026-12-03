@@ -111,8 +111,11 @@ func TestQuestionDismissRacesAnswerAndCannotEraseUnknown(t *testing.T) {
 	if s.state.AsyncQuestions["Q1"].State != "unknown" || len(s.PendingQuestionClosures()) != 0 {
 		t.Fatal("unknown answer erased")
 	}
-	if live := s.ActiveChatQuestions(); len(live) != 1 || live[0].State != "unknown" || live[0].Binding != card.QuestionCards[0].Binding {
-		t.Fatalf("unknown original receipt disappeared on expiry: %+v", live)
+	if live := s.ActiveChatQuestions(); len(live) != 0 {
+		t.Fatalf("expired receipt stayed in the queue: %+v", live)
+	}
+	if got := s.ReadQuestionReceipt("Q1", card.QuestionCards[0].Binding, answerReceiptKey(q.ReplyID)); got != "unknown" {
+		t.Fatalf("original receipt after expiry: %q", got)
 	}
 }
 func TestWorkerLifecycleYieldFinalCancelAndReplacement(t *testing.T) {

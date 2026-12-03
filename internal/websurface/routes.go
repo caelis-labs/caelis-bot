@@ -84,6 +84,7 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/connections/connect", Function: b.Connect, Read: false, Composer: false},
 		{Path: "/api/v1/conversation/interrupt", Function: b.Interrupt, Read: false, Composer: false},
 		{Path: "/api/v1/conversation/decide", Function: b.Decide, Read: false, Composer: false},
+		{Path: "/api/v1/conversation/question-receipt", Function: b.ReadQuestionReceipt, Read: true},
 		{Path: "/api/v1/conversation/answer-question", Function: b.AnswerQuestion, Read: false, Composer: false},
 		{Path: "/api/v1/conversation/dismiss-question", Function: b.DismissQuestion, Read: false, Composer: false},
 		{Path: "/api/v1/connections/apply-setup", Function: b.ApplySetup, Read: false, Composer: false},

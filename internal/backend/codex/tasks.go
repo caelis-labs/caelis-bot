@@ -1268,5 +1268,5 @@ func (v *taskRecord) UnmarshalJSON(raw []byte) error {
 }
 
 func sameWorkSelection(want, actual api.WorkExecutionSettings) bool {
-	return want.Model == actual.Model && (want.Effort == "" || want.Effort == actual.Effort) && (want.ServiceTier == "" || want.ServiceTier == actual.ServiceTier)
+	return want.Model == actual.Model && (want.Effort == "" || want.Effort == actual.Effort) && (want.ServiceTier == "" || want.ServiceTier == actual.ServiceTier || want.ServiceTier == "fast" && actual.ServiceTier == "priority")
 }

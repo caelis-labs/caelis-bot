@@ -264,6 +264,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	app.textControl.SetAsyncWorkAnswerer(app.answerWorkerQuestion)
 	service.SetQuestionLifecycle(app.textControl.ProjectQuestions, app.textControl.Revision, app.textControl.DismissQuestion)
 	service.SetChatQuestions(app.textControl.ActiveChatQuestions)
+	service.SetQuestionReceiptReader(app.textControl.ReadQuestionReceipt)
 	service.SetCommandHandler(func(ctx context.Context, input api.Submission) (api.Receipt, bool, error) {
 		if !textchannel.IsCommand(input.Text) {
 			return api.Receipt{}, false, nil

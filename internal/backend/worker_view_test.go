@@ -123,11 +123,11 @@ func TestWorkerContinuationUsesActiveLifecycleWhenHistoryIsUnknown(t *testing.T)
 		Approvals: []api.Approval{{ID: "retired-acp-request", Status: "unknown", HistoryOnly: true}},
 	}
 	s.ConfigureWorkerQuestions(func(string) []api.QuestionCard {
-		return []api.QuestionCard{{ShortID: "Q1", Binding: "original-generation", State: "answered"}}
+		return []api.QuestionCard{{ShortID: "Q1", Binding: "original-generation", State: "unknown", ExpiresAt: 1}}
 	}, nil)
 	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
 	got, err := s.WorkerTaskObservation(t.Context(), worker)
-	if err != nil || !got.CanContinue || len(got.Approvals) != 1 || len(got.Questions) != 1 {
+	if err != nil || !got.CanContinue || len(got.Approvals) != 1 || len(got.Questions) != 1 || got.Questions[0].State != "unknown" {
 		t.Fatalf("history incorrectly blocked continuation or was discarded: %+v (%v)", got, err)
 	}
 	observation.Approvals = append(observation.Approvals, api.Approval{ID: "current-request", Status: "pending"})

@@ -198,6 +198,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/conversation/decide",
   "read": false
  },
+ "backend.ReadQuestionReceipt":{"path":"/api/v1/conversation/question-receipt","read":true},
  "backend.AnswerQuestion": {
   "path": "/api/v1/conversation/answer-question",
   "read": false

@@ -208,10 +208,38 @@ func seedDrawerFixture(e *engine) {
 	}}
 }
 
+func seedReceiptFixture(e *engine) {
+	seedDrawerFixture(e)
+	now := time.Now()
+	past := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	if !past.Before(now) {
+		past = now.Add(-time.Hour)
+	}
+	e.state.Items[0].Text = "这组请求仅用于验证原回执和待答问题。"
+	e.state.Items[1].Text = "合成的 Worker 请求"
+	card := func(id, title, state, reason string, deadline time.Time) api.QuestionCard {
+		return api.QuestionCard{ShortID: id, Binding: "isolated-" + id, Title: title,
+			State: state, Reason: reason, ExpiresAt: deadline.Unix(), WorkerSource: true}
+	}
+	e.state.Items[1].QuestionCards = []api.QuestionCard{
+		card("Q16", "", "unknown", "deadline", past),
+		card("Q17", "", "unknown", "deadline", past),
+		card("Q18", "", "unknown", "", now.Add(time.Hour)),
+		card("Q19", "验收记录用哪种格式？", "", "", now.Add(time.Hour)),
+	}
+	e.state.Items[1].QuestionCards[2].ReceiptKey = "fixture-attempt-Q18"
+	e.state.Items[1].QuestionCards[3].Options = []string{"简洁摘要", "完整记录"}
+	e.state.Items[1].QuestionCards[3].TaskTitle = "等待测试确认"
+	e.state.Approvals[0].Title = "允许查看合成验收记录？"
+	e.state.Approvals[0].Action = "查看合成验收记录"
+	e.state.Approvals[0].Command = nil
+}
+
 func main() {
 	chatFusion := flag.Bool("chat-fusion", false, "ordered multi-session chat acceptance")
 	interactions := flag.Bool("interactions", false, "controlled Runtime receipt acceptance")
 	drawer := flag.Bool("drawer", false, "share seeded task approvals with the Worker pane")
+	receiptNotices := flag.Bool("receipt-notices", false, "seed isolated expired and active receipt notifications")
 	root := flag.String("data-dir", "", "dedicated fixture profile")
 	assets := flag.String("assets", "frontend/dist", "compiled shared assets")
 	listen := flag.String("listen", "127.0.0.1:9318", "listener")
@@ -229,13 +257,17 @@ func main() {
 		}
 		return
 	}
-	e := &engine{root: *root, drawer: *drawer, state: api.Snapshot{Revision: 1, Connection: "ready", CanSend: true, Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}}
+	e := &engine{root: *root, drawer: *drawer || *receiptNotices, state: api.Snapshot{Revision: 1, Connection: "ready", CanSend: true, Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}}
 	if b, err := os.ReadFile(filepath.Join(*root, "fixture-state.json")); err == nil {
 		if json.Unmarshal(b, &e.state) != nil {
 			log.Fatal("invalid fixture state")
 		}
-	} else if *drawer && errors.Is(err, os.ErrNotExist) {
-		seedDrawerFixture(e)
+	} else if errors.Is(err, os.ErrNotExist) {
+		if *receiptNotices {
+			seedReceiptFixture(e)
+		} else if *drawer {
+			seedDrawerFixture(e)
+		}
 	}
 	_ = os.WriteFile(filepath.Join(*root, "result.txt"), []byte("CaelisBot Linux Web fixture result\n"), 0600)
 	var runtime api.Engine = e
@@ -274,6 +306,30 @@ func main() {
 			}
 			return items, 0
 		}, nil, nil)
+		if *receiptNotices {
+			b.SetQuestionReceiptReader(func(id, binding, key string) string {
+				for _, item := range e.Snapshot().Items {
+					for _, card := range item.QuestionCards {
+						if card.ShortID == id && card.Binding == binding && card.State == "unknown" && card.ReceiptKey == key {
+							return card.State
+						}
+					}
+				}
+				return ""
+			})
+			b.ConfigureWorkerQuestions(func(id string) []api.QuestionCard {
+				var cards []api.QuestionCard
+				if id == "fixture-running" {
+					for _, item := range e.Snapshot().Items {
+						for _, card := range item.QuestionCards {
+							card.AnswerScope = answerScope
+							cards = append(cards, card)
+						}
+					}
+				}
+				return cards
+			}, nil)
+		}
 		b.SetQuestionAnswerer(func(_ context.Context, id, binding, value, request string) string {
 			if !strings.HasPrefix(request, answerScope+".") {
 				return "这次提交的卡片已失效，请刷新后重新作答。"
