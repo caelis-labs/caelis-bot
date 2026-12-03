@@ -37,6 +37,7 @@ type Service struct {
 	workerFiles                 api.TaskFileReader
 	workerView                  api.WorkerTaskViewer
 	workerQuestions             func(string) []api.QuestionCard
+	workerPendingInputs         func() map[string]bool
 	workerFileRoot              string
 	workerInputs                *workerfiles.Inputs
 	uploadArtifactCopies        *workerfiles.Outputs

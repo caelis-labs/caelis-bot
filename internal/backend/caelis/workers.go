@@ -88,15 +88,17 @@ func (s *Session) WorkStates() []api.WorkState {
 	for _, w := range s.state.Workers {
 		v := s.workerViewLocked(w)
 		key, stopKey := "", ""
+		var activityAt int64
 		if p := s.state.Views[w.Binding.SessionId]; p != nil {
 			key = observedTurn(p)
 			stopKey = workStopExecutionKey(p.State)
+			activityAt = p.LastActivityAt
 		}
 		activity := w.Activity
 		if !s.connected {
 			activity = ""
 		}
-		out = append(out, api.WorkState{Task: v, TurnKey: key, Activity: activity, ExecutionKey: key, StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey), StartFingerprint: w.Fingerprint})
+		out = append(out, api.WorkState{Task: v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key, StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey), StartFingerprint: w.Fingerprint})
 	}
 	return out
 }

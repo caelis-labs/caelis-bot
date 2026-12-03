@@ -57,3 +57,26 @@ func TestWorkerTaskCatalogProjectsCurrentEnvironmentWithoutRewritingLedger(t *te
 		t.Fatal("view changed ownership or rewrote ledger", got, original)
 	}
 }
+
+func TestWorkerTasksProjectsPendingInputWithoutRewritingTerminalState(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	tasks := []api.Task{
+		{ID: "yielded", Status: "completed"},
+		{ID: "done", Status: "completed"},
+		{ID: "failed", Status: "failed"},
+		{ID: "approval", Status: "awaiting_approval"},
+	}
+	s.ConfigureWorkerTaskView(workerViewFixture{tasks: tasks})
+	s.ConfigureWorkerQuestions(nil, func() map[string]bool {
+		return map[string]bool{"yielded": true, "failed": true}
+	})
+	got := s.WorkerTasks()
+	if !got[0].AwaitingInput || got[0].Status != "completed" || tasks[0].AwaitingInput {
+		t.Fatalf("unexpected pending task projection: %+v", got[0])
+	}
+	for i, want := range tasks[1:] {
+		if got[i+1] != want {
+			t.Fatalf("other task changed: got %+v, want %+v", got[i+1], want)
+		}
+	}
+}

@@ -797,6 +797,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 				}
 				staged.WorkerOutput.retainMissing(v.WorkerOutput)
 			}
+			staged.LastActivityAt = max(staged.LastActivityAt, v.LastActivityAt)
 			staged.HeadTarget = retainHeadTarget(staged.HeadTarget, v.HeadTarget)
 			observeStateHead(staged, bootstrap.Run)
 			staged.State = *bootstrap

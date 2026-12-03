@@ -84,6 +84,9 @@ const WorkActivityOwnerUnavailable = "owner_unavailable"
 // WorkState projects authoritative execution facts. ExecutionKey is an opaque
 // native generation, never a product-generated inference from assistant prose.
 type WorkState struct {
+	// LastActivityAt is Unix milliseconds from native activity or its live
+	// durable receipt. An owner without time evidence leaves it zero.
+	LastActivityAt int64 `json:",omitempty"`
 	// TaskEnded is an explicit task-level termination fact. A completed native
 	// turn or final_answer is not sufficient: asynchronous input may still be due.
 	// The product Manager overlays its explicit, generation-fenced finish receipt;
