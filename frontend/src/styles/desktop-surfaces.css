@@ -974,9 +974,26 @@ body[data-surface="windows-tasks"] {
 }
 
 .windows-task-dock ol {
+  position: absolute;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.windows-task-prompt {
+  position: absolute;
+  pointer-events: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--caelis-popover);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .windows-task-dock li {

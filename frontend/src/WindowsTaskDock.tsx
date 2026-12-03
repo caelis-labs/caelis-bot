@@ -11,6 +11,7 @@ import {taskCardAtPoint, taskCardFrames, taskCardStride} from './windows-task-la
 import type {TaskLayout} from './windows-task-layout';
 
 type Task = {id:string; prompt:string; status:string; targetLabel?:string};
+type DockLayout = TaskLayout & {left:number; top:number; prompt:{left:number; top:number; width:number; height:number}};
 
 const running = (status:string) => ['pending','working','running','inProgress','starting','sending','interrupting'].includes(status);
 const approval = (status:string) => ['approval','waiting_approval','awaiting_approval'].includes(status);
@@ -39,10 +40,14 @@ export function WindowsTaskDock() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState('');
-  const [layout, setLayout] = useState<TaskLayout>({width:248,height:36,reverse:false});
+  const [layout, setLayout] = useState<DockLayout>({width:248,height:36,reverse:false,left:0,top:0,prompt:{left:0,top:0,width:0,height:0}});
+  const [promptID, setPromptID] = useState('');
   const hover = useRef<ReturnType<typeof setTimeout>|null>(null);
+  const promptTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const promptBody = useRef<HTMLDivElement>(null);
+  const region = useRef(Promise.resolve());
   const hovering = useRef(false);
-  const opening = useRef(false);
+  const activation = useRef(Promise.resolve());
   const pointerTask = useRef('');
 
   function cancelHover() {
@@ -56,13 +61,20 @@ export function WindowsTaskDock() {
   function hoverDock(inside:boolean) {
     hovering.current = inside;
     cancelHover();
+    clearTimeout(promptTimer.current);
     hover.current = setTimeout(()=>expand(inside), inside ? 160 : 420);
+  }
+  function showPrompt(id:string) {
+    clearTimeout(promptTimer.current);
+    if(id===promptID)return;
+    setPromptID('');
+    if(id)promptTimer.current=setTimeout(()=>setPromptID(id),240);
   }
   useEffect(()=>{
     let active = true, sequence = 0;
     function load() {
       const request = ++sequence;
-      void desktop<{tasks:Task[]; expanded:boolean; layout:TaskLayout}>('WindowsTaskDockState').then(value=>{
+      void desktop<{tasks:Task[]; expanded:boolean; layout:DockLayout}>('WindowsTaskDockState').then(value=>{
         if (!active || request !== sequence) return;
         setExpanded(value.expanded);
         setLayout(value.layout);
@@ -70,6 +82,8 @@ export function WindowsTaskDock() {
         if (!value.expanded) {
           pointerTask.current = '';
           setSelected('');
+          clearTimeout(promptTimer.current);
+          setPromptID('');
         }
       }).catch(()=>{});
     }
@@ -82,15 +96,21 @@ export function WindowsTaskDock() {
     return ()=>{
       active = false;
       cancelHover();
+      clearTimeout(promptTimer.current);
       window.removeEventListener('tasks-changed', load);
       window.removeEventListener('keydown', escape);
     };
   }, []);
 
-  function openTask(id:string) {
-    if (opening.current) return;
-    opening.current = true;
-    void desktop('OpenWorkerTask', id).catch(()=>{}).finally(()=>{opening.current=false;});
+  const prompt=expanded&&layout.prompt?.width?tasks.find(task=>task.id===promptID):undefined;
+  const showReader=!!prompt;
+  useEffect(()=>{
+    region.current=region.current.then(()=>desktop('SetWindowsTaskPromptVisible',showReader)).catch(()=>{});
+  },[showReader]);
+  useEffect(()=>{if(promptBody.current)promptBody.current.scrollTop=0;},[promptID]);
+
+  function toggleTask(id:string) {
+    activation.current=activation.current.then(()=>desktop('ToggleWorkerTask',id)).catch(()=>{});
   }
 
   if (!expanded) return <button className="windows-task-compact" data-running={tasks.some(task=>running(task.status))}
@@ -108,26 +128,33 @@ export function WindowsTaskDock() {
     onMouseEnter={()=>{hovering.current=true;cancelHover();}}
     onMouseLeave={()=>{pointerTask.current='';hoverDock(false);}}
     onPointerMove={event=>{
+      if(promptBody.current?.contains(event.target as Node))return;
       // Hit boundaries follow fixed centers, independent of which pill covers
       // the point. The buttons still own their native click targets.
       const bounds = event.currentTarget.getBoundingClientRect();
       const previous = tasks.findIndex(task=>task.id===pointerTask.current);
-      const index = taskCardAtPoint(layout,frames,event.clientX-bounds.left,event.clientY-bounds.top,previous);
-      pointerTask.current = tasks[index]?.id ?? '';
-      if (index>=0) setSelected(tasks[index].id);
+      const index = taskCardAtPoint(layout,frames,event.clientX-bounds.left-layout.left,event.clientY-bounds.top-layout.top,previous);
+      const id=tasks[index]?.id??'';
+      if(id===pointerTask.current)return;
+      pointerTask.current=id;
+      if(id){setSelected(id);showPrompt(id);}
     }}>
-    <ol>
+    <ol style={{left:layout.left,top:layout.top}}>
       {tasks.map((task,index)=>{
         const title = task.prompt || t('native.taskPromptMissing');
         const state = [t(statusLabel(task.status)), task.targetLabel].filter(Boolean).join(' · ');
         return <li key={task.id} style={{...frames[index],zIndex:tasks.length-Math.abs(index-active)}}>
           <button className="task-pill" data-label={labelsFit || index===active} data-status={task.status}
-            title={`${title} · ${state}`} aria-label={`${title} · ${state}`}
-            onFocus={()=>setSelected(task.id)} onClick={()=>openTask(task.id)}>
+            title={layout.prompt?.width?undefined:title} aria-label={`${title} · ${state}`}
+            onFocus={event=>{setSelected(task.id);if(event.currentTarget.matches(':focus-visible'))showPrompt(task.id);}}
+            onClick={()=>toggleTask(task.id)}>
             <TaskStatus status={task.status}/><span className="task-pill-title">{title}</span>
           </button>
         </li>;
       })}
     </ol>
+    {prompt&&<div ref={promptBody} className="windows-task-prompt" style={layout.prompt} tabIndex={0}>
+      {prompt.prompt || t('native.taskPromptMissing')}
+    </div>}
   </main>;
 }

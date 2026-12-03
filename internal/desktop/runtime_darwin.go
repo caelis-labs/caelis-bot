@@ -316,9 +316,11 @@ func Run(assets fs.FS) error {
 			application.InvokeSync(func() { showHistory("") })
 		}
 	}
-	s.openWorkerHistory = func(id string) {
+	s.openWorkerHistory = func(id string, toggle bool) {
 		if s.prepareWindowRecall() {
-			application.InvokeSync(func() { showHistory("worker:" + id) })
+			application.InvokeSync(func() {
+				showHistory(workerHistorySection(id, toggle && macWindowVisible(history)))
+			})
 		}
 	}
 	s.closeHistory = func() {

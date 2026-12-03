@@ -53,7 +53,7 @@ type Service struct {
 	workerTaskView          func(context.Context, string) (bool, error)
 	workerTaskSelection     string
 	workerTasks             func() []api.Task
-	openWorkerHistory       func(string)
+	openWorkerHistory       func(id string, toggle bool)
 	workerTerminalAvailable func(context.Context, string) bool
 	openWorkerTask          func(api.Task) error
 	closeWorkerWindow       func(string)

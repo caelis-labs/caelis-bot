@@ -11,6 +11,15 @@ import (
 // OpenWorkerTask recalls the shared chat window with the original task selected.
 // The native presentation token also covers a renderer that has yet to mount.
 func (s *Service) OpenWorkerTask(id string) error {
+	return s.presentWorkerTask(id, false)
+}
+
+// ToggleWorkerTask is the desktop pet capsule action.
+func (s *Service) ToggleWorkerTask(id string) error {
+	return s.presentWorkerTask(id, true)
+}
+
+func (s *Service) presentWorkerTask(id string, toggle bool) error {
 	if _, found := s.workerTask(id); !found || s.openWorkerHistory == nil || !s.taskSurfaceActive() {
 		return errors.New("worker_view_unavailable")
 	}
@@ -18,8 +27,15 @@ func (s *Service) OpenWorkerTask(id string) error {
 		s.showSettings("setup")
 		return nil
 	}
-	s.openWorkerHistory(id)
+	s.openWorkerHistory(id, toggle)
 	return nil
+}
+
+func workerHistorySection(id string, toggle bool) string {
+	if toggle {
+		return "toggle-worker:" + id
+	}
+	return "worker:" + id
 }
 
 func (s *Service) WorkerTerminalAvailable(ctx context.Context, id string) bool {
