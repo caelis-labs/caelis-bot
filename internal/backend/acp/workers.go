@@ -256,7 +256,7 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	} else if s.lost || s.Phase == "idle" {
 		activity = api.WorkActivityOwnerUnavailable
 	}
-	return api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	return api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
 }
 func (e *Engine) WorkStates() []api.WorkState {
 	e.mu.Lock()

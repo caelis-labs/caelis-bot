@@ -2,7 +2,7 @@ import type {Item,TaskConversation,WorkerTaskObservation} from './backend/contra
 import {historyCoversObservation} from './worker-messages.ts';
 import {workerTitleIdentity} from './worker-title.ts';
 
-export const workerTerminal=new Set(['completed','failed','cancelled','interrupted','stopped']);
+export const workerTerminal=new Set(['completed','failed','cancelled','canceled','interrupted','stopped']);
 
 // A missing collection from an older host must not crash polling or erase text
 // already observed. An explicit empty array remains an authoritative empty view.

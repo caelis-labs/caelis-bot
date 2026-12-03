@@ -284,6 +284,7 @@ func (e *Engine) accept(s *session, t *turn) {
 	}
 	if s.Task.ID != "" {
 		s.Task.Status, s.Task.Outcome = "running", "accepted"
+		s.LastActivityAt = max(s.LastActivityAt, item.SeenAt/1000)
 	}
 }
 
@@ -382,6 +383,9 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	}
 	if s.Task.ID != "" {
 		s.Task.Status, s.Task.Outcome = s.Phase, s.LastReceipt.Outcome
+		if s.Phase != "unknown" {
+			s.LastActivityAt = max(s.LastActivityAt, time.Now().UnixMilli())
+		}
 		if s.Phase == "failed" && reason != "" {
 			s.Task.Failure = &api.TaskFailure{Code: string(reason)}
 		}

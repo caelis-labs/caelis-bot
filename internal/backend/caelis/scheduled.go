@@ -1,6 +1,7 @@
 package caelis
 
 import (
+	"encoding/json"
 	"sort"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/activation"
@@ -36,6 +37,9 @@ func (s *Session) applyScheduledEnvelope(v *view, e wire.Envelope, scope inputSc
 		j.TurnID = turn
 		s.state.Operations[id] = j
 	}
+	if v.WorkerOutput != nil && v.WorkerOutput.Session == scope.SessionID && workerActivityEnvelope(v, e, scope.SessionID) {
+		v.LastActivityAt = max(v.LastActivityAt, e.OccurredAt.UnixMilli())
+	}
 	applyScopedEnvelope(v, e, scope, scheduled, hostNotice)
 	if v.WorkerOutput != nil && v.WorkerOutput.Session == scope.SessionID {
 		v.WorkerOutput.observeItems(v.Items)
@@ -47,6 +51,39 @@ func (s *Session) applyScheduledEnvelope(v *view, e wire.Envelope, scope inputSc
 		v.Turns[turn] = e.Lifecycle.State
 	}
 }
+
+// Only canonical activity carries a durable occurrence time. Snapshots,
+// mirrors, transient streaming, and history reads cannot manufacture one.
+func workerActivityEnvelope(v *view, e wire.Envelope, sid string) bool {
+	turn := value(e.TurnId)
+	if e.Delivery.Mode != wire.DeliveryModeCanonical || e.OccurredAt == nil || e.OccurredAt.IsZero() ||
+		turn == "" || retiredRunHead(v, turn) || e.ParentTool != nil ||
+		(e.SessionId != nil && *e.SessionId != sid) || (value(e.Scope) != "" && value(e.Scope) != "main") {
+		return false
+	}
+	if e.Kind == "caelis/lifecycle" && e.Lifecycle != nil {
+		switch e.Lifecycle.State {
+		case "started", "running", "completed", "failed", "cancelled", "interrupted", "stopped":
+			return true
+		}
+	}
+	if e.Kind != "session/update" {
+		return false
+	}
+	var update struct {
+		Kind string `json:"sessionUpdate"`
+	}
+	if json.Unmarshal(value(e.Update), &update) != nil {
+		return false
+	}
+	switch update.Kind {
+	case "user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 	turns := map[string]string{}
 	dreams := map[string]string{}

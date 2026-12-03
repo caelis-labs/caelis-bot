@@ -597,6 +597,8 @@ export interface Task {
   modelEndpointOverride?: boolean;
   runtimeName?: string;
   modelProvider?: string;
+  lastActivityAt?: string;
+  awaitingInput?: boolean;
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;

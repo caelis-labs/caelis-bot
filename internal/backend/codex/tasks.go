@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 // Task records and submission receipts share the atomic conversation binding.
 // A recorded unknown outcome is never permission to retry a mutation.
 type taskRecord struct {
+	LastActivityAt    int64                          `json:"lastActivityAt,omitempty"`
 	LastError         *api.TaskFailure               `json:"lastError,omitempty"`
 	AsyncAdmission    asyncAdmission                 `json:"asyncAdmission,omitempty"`
 	Owner             string                         `json:"owner,omitempty"`
@@ -224,7 +226,7 @@ func (s *Session) workStatesLocked() []api.WorkState {
 				resolution = t.StopPendingStatus
 			}
 		}
-		state := api.WorkState{Task: v, Activity: activity, OriginalPrompt: t.OriginalPrompt, StopExecutionKey: s.workExecutionKeyLocked(t), StopRequested: t.SuppressReport || originalStopCurrent, StopAcknowledged: s.workerStopAcknowledged(t), StopPending: originalStopCurrent && resolution == "", StopResolution: resolution, StartFingerprint: t.Fingerprint}
+		state := api.WorkState{Task: v, LastActivityAt: t.LastActivityAt, Activity: activity, OriginalPrompt: t.OriginalPrompt, StopExecutionKey: s.workExecutionKeyLocked(t), StopRequested: t.SuppressReport || originalStopCurrent, StopAcknowledged: s.workerStopAcknowledged(t), StopPending: originalStopCurrent && resolution == "", StopResolution: resolution, StartFingerprint: t.Fingerprint}
 		if t.Run != "" {
 			state.TurnKey = opaque(t.Thread, t.Run)
 			state.ExecutionKey = state.TurnKey
@@ -523,6 +525,7 @@ func (s *Session) taskRejected(t *taskRecord, err error) (api.Task, error) {
 	defer s.mu.Unlock()
 	t.View.Status = "failed"
 	t.View.Outcome = "rejected"
+	t.LastActivityAt = max(t.LastActivityAt, time.Now().UnixMilli())
 	if r, ok := t.Requests[t.StartRequest]; ok {
 		r.Outcome = "rejected"
 		r.Phase = "settled"
@@ -782,6 +785,7 @@ func (s *Session) taskSendResult(t *taskRecord, request string, turn nativeTurn,
 			}
 			if t.View.Status == "unknown" && t.Run == "" {
 				t.View.Status = "failed"
+				t.LastActivityAt = max(t.LastActivityAt, time.Now().UnixMilli())
 			}
 			if capacityReportedError(err) && t.View.Status == "failed" {
 				t.View.Result = "模型仍然繁忙，自动重试已耗尽；请稍后继续原任务或手动选择其他模型"
@@ -916,6 +920,24 @@ func (s *Session) observeTaskTurn(t *taskRecord, turn nativeTurn, history ...boo
 	if turn.Status == "inProgress" && !s.childTerminals[opaque(t.Thread, turn.ID)] {
 		t.Activity = "active"
 		t.View.Status = "working"
+	}
+	// Native turn time survives replay and recovery. Older live peers omit
+	// timing, so date a newly accepted turn edge at its live receipt only.
+	var started, completed int64
+	if turn.StartedAt != nil && *turn.StartedAt > 0 && *turn.StartedAt <= math.MaxInt64/1000 {
+		started = *turn.StartedAt * 1000
+	}
+	if terminal(turn.Status) && turn.CompletedAt != nil && *turn.CompletedAt > 0 && *turn.CompletedAt <= math.MaxInt64/1000 {
+		completed = *turn.CompletedAt * 1000
+	}
+	activity := max(started, completed)
+	if len(history) == 0 && (turn.Status == "inProgress" && run != turn.ID && started == 0 ||
+		terminal(turn.Status) && (run != turn.ID || !terminal(view.Status)) && completed == 0) {
+		activity = time.Now().UnixMilli()
+	}
+	if activity > t.LastActivityAt {
+		t.LastActivityAt = activity
+		changed = true
 	}
 	if terminal(turn.Status) {
 		t.Activity = "idle"
