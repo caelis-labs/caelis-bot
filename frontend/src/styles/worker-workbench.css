@@ -63,7 +63,6 @@
   margin-top: 22px;
 }
 
-.worker-turn-process,
 .worker-tool-group {
   min-width: 0;
   margin-block-end: 10px;
@@ -74,23 +73,6 @@
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.worker-disclosure .worker-turn-duration {
-  margin: 0;
-}
-
-.worker-turn-steps {
-  display: grid;
-  gap: 7px;
-  margin: 4px 0 12px 6px;
-  padding-inline-start: clamp(9px, 1.6vw, 15px);
-  border-inline-start: 1px solid var(--caelis-border-subtle);
-}
-
-.worker-turn-steps .worker-message,
-.worker-turn-steps .worker-tool-group {
-  margin: 0;
 }
 
 .worker-workbench .worker-message.summary {
