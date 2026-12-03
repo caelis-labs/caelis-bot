@@ -88,15 +88,20 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 		return api.WorkObservation{}, errors.New("worker_observe_unsupported")
 	}
 	v, err := p.ObserveWork(ctx, id)
-	v.Items = slices.Clone(v.Items)
-	for i := range v.Items {
-		v.Items[i].Artifacts = slices.Clone(v.Items[i].Artifacts)
-		for j := range v.Items[i].Artifacts {
-			a := &v.Items[i].Artifacts[j]
+	v.Items = scopeWorkerItems(id, v.Items)
+	return v, err
+}
+
+func scopeWorkerItems(id string, items []api.Item) []api.Item {
+	items = slices.Clone(items)
+	for i := range items {
+		items[i].Artifacts = slices.Clone(items[i].Artifacts)
+		for j := range items[i].Artifacts {
+			a := &items[i].Artifacts[j]
 			a.ID = api.TaskArtifactID(id, a.ID)
 		}
 	}
-	return v, err
+	return items
 }
 func (m *Manager) ReadTaskFile(ctx context.Context, id, ref string) (api.WorkFileContent, error) {
 	if err := m.owned(id); err != nil {

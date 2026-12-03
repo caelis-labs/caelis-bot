@@ -300,7 +300,8 @@ func (s *Service) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	if !ok || runtime == "" {
 		return nil, errors.New("original remote task environment unavailable")
 	}
-	in := workerpeer.Request{Action: "messages", Runtime: runtime, ID: id}
+	history := workerread.History(ctx)
+	in := workerpeer.Request{Action: "messages", Runtime: runtime, ID: id, WantHistory: history != nil}
 	read := workerread.FromContext(ctx)
 	if read != nil {
 		receipt, ok := read.Snapshot.(peerResultRead)
@@ -315,6 +316,9 @@ func (s *Service) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	if in.ResultReceipt != "" && response.ResultReceipt != "" {
 		receipt := peerResultRead{machine: machine, runtime: runtime, connection: profile.Peer, token: response.ResultReceipt}
 		read.Confirm = func(delivered workerread.Proof) { go s.confirmPeerResultRead(id, receipt, delivered) }
+	}
+	if history != nil && response.History != nil {
+		*history = *response.History
 	}
 	return response.Messages, nil
 }

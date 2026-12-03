@@ -25,10 +25,13 @@ type nativeThread struct {
 	readState json.RawMessage // Sidecar of thread/read, absent on older peers.
 }
 type nativeTurn struct {
-	ID     string       `json:"id"`
-	Status string       `json:"status"`
-	Items  []nativeItem `json:"items"`
-	Error  *turnError   `json:"error"`
+	ID          string       `json:"id"`
+	Status      string       `json:"status"`
+	Items       []nativeItem `json:"items"`
+	Error       *turnError   `json:"error"`
+	StartedAt   *int64       `json:"startedAt"`
+	CompletedAt *int64       `json:"completedAt"`
+	DurationMS  *int64       `json:"durationMs"`
 }
 type nativeInput struct {
 	Type         string `json:"type"`

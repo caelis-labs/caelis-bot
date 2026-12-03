@@ -88,9 +88,10 @@ export function createWorkerOutputReader(io:{
    io.observation(next);io.observationFailed(false);
   }catch(error){if(live){unavailableError(error);io.observationFailed(true)}}finally{observing=false}
  };
+ const historyGeneration=()=>workerTerminal.has(status)?status+':'+completedRevision:previous?.activeTurnKey??'active';
  const history=async()=>{
   const now=(io.now??Date.now)();
-  const generation=workerTerminal.has(status)?status+':'+completedRevision:'active';
+  const generation=historyGeneration();
   if(!live||unavailable||readingHistory||historySettled||now-lastHistory<2500||io.stableReads&&historyRequestedFor===generation)return;
   readingHistory=true;lastHistory=now;
   try{
@@ -100,7 +101,7 @@ export function createWorkerOutputReader(io:{
    lastTranscript=value;
    if(!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status))historyRequestedFor=generation;
    io.history(value);io.historyFailed(false);
-   historySettled=workerTerminal.has(value.status)&&workerTerminal.has(status);
+   historySettled=generation===historyGeneration()&&workerTerminal.has(value.status)&&workerTerminal.has(status);
   }catch(error){if(live){unavailableError(error);io.historyFailed(true)}}finally{readingHistory=false}
  };
  // History can traverse several native pages. It must not hold live updates

@@ -96,6 +96,7 @@ type Request struct {
 	Files             []api.WorkFileContent  `json:"files,omitempty"`
 	InputMetadata     []api.WorkFileMetadata `json:"inputMetadata,omitempty"`
 	Ref               string                 `json:"ref,omitempty"`
+	WantHistory       bool                   `json:"wantHistory,omitempty"`
 	WantResultReceipt bool                   `json:"wantResultReceipt,omitempty"`
 	ResultReceipt     string                 `json:"resultReceipt,omitempty"`
 	DeliveredResults  workerread.Proof       `json:"deliveredResults,omitempty"`
@@ -114,6 +115,7 @@ type Response struct {
 	States          []State                       `json:"states,omitempty"`
 	Observation     Observation                   `json:"observation"`
 	Capabilities    api.WorkCapabilities          `json:"capabilities"`
+	History         *api.WorkerHistory            `json:"history,omitempty"`
 	Messages        []api.TaskConversationMessage `json:"messages,omitempty"`
 	ResultReceipt   string                        `json:"resultReceipt,omitempty"`
 	Operation       api.WorkOperation             `json:"operation"`

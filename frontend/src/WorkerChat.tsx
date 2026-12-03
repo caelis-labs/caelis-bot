@@ -108,11 +108,15 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     {workerTurns(messages.slice(start)).map(turn=>{
      const running=!!turn.turnKey&&turn.turnKey===output.observation?.activeTurnKey;
      const {process,visible}=workerTurnSections(turn,running);
+     const elapsed=output.conversation?.history?.elapsedMs?.[turn.turnKey];
+     const duration=!running&&typeof elapsed==='number'&&Number.isSafeInteger(elapsed)&&elapsed>=0?
+      t('chat.workbenchElapsed',{minutes:Math.floor(elapsed/60000),seconds:Math.floor(elapsed/1000)%60}):undefined;
      const failedAction=process.some(row=>row.tool&&row.status==='failed');
      return <div className="worker-turn" key={turn.key}>
       {turn.user&&renderMessage(turn.user)}
+      {duration&&process.length===0&&<p className="worker-turn-duration">{duration}</p>}
       {(process.length>0||running)&&<WorkerDisclosure className="worker-turn-process" defaultOpen={running} onInteract={holdTimeline}
-       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{failedAction&&<span className="worker-tool-state" data-state="failed">{t('chat.workbenchActionFailed')}</span>}{running&&<WorkerSpinner/>}</>}>
+       label={<><span className="worker-disclosure-label">{t(running?'chat.workbenchWorking':'chat.workbenchProcess')}</span>{duration&&<span className="worker-turn-duration">{duration}</span>}{failedAction&&<span className="worker-tool-state" data-state="failed">{t('chat.workbenchActionFailed')}</span>}{running&&<WorkerSpinner/>}</>}>
        <div className="worker-turn-steps">{renderRows(process)}</div>
       </WorkerDisclosure>}
       {renderRows(visible)}

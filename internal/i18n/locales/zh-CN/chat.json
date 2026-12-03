@@ -299,6 +299,7 @@
   "workbenchList": "列出文件",
   "workbenchActionFailed": "有操作失败",
   "workbenchWorking": "正在处理",
+  "workbenchElapsed": "用时 {minutes} 分 {seconds} 秒",
   "workbenchProcess": "执行过程",
   "workbenchReasoningSummary": "推理摘要",
   "workbenchActivityCount": "执行记录（{count}）",

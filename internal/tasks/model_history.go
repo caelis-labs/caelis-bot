@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 // QueryTaskHistory searches the durable ownership ledger, including tasks
@@ -127,7 +128,12 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 			a.ID = api.TaskArtifactID(id, a.ID)
 		}
 	}
-	return api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}, nil
+	out := api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}
+	if history := workerread.History(ctx); history != nil && history.Items != nil {
+		history.Items = scopeWorkerItems(id, history.Items)
+		out.History = history
+	}
+	return out, nil
 }
 
 var _ api.TaskHistoryCatalog = (*Manager)(nil)

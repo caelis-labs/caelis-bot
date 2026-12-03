@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 // SurfaceTasks exposes the existing task ledger independently of native
@@ -26,5 +27,5 @@ func (a *Application) SurfaceTaskConversation(ctx context.Context, id string) (a
 	if m == nil || closed {
 		return api.TaskConversation{}, errors.New("task connection unavailable")
 	}
-	return m.ReadTaskConversation(ctx, id)
+	return m.ReadTaskConversation(workerread.WithHistory(ctx), id)
 }

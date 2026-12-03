@@ -602,6 +602,7 @@ export interface TaskConversation {
   failure?: TaskFailure | null;
   status: string;
   messages: Array<TaskConversationMessage>;
+  history?: WorkerHistory | null;
 }
 export interface TaskConversationMessage {
   id: string;
@@ -669,6 +670,10 @@ export interface WorkerDiff {
   before?: string | null;
   after?: string;
   patch?: string;
+}
+export interface WorkerHistory {
+  items: Array<Item>;
+  elapsedMs?: Record<string, number>;
 }
 export interface WorkerPairingDecision {
   id: string;

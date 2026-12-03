@@ -10,6 +10,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 // ReadWorkConversation traverses the original native Worker Session without
@@ -31,12 +32,17 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var ordered []api.TaskConversationMessage
+	history := workerread.History(ctx)
+	var historyPages [][]api.Item
+	elapsed := map[string]int64{}
 	seen := map[string]bool{}
 	before := ""
 	readTurns := map[string]bool{}
 	cursors := map[string]bool{}
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
 		projection := newWorkerTranscript(sid)
+		activity := &view{WorkerOutput: projection}
+		timings := map[string]workerTurnTiming{}
 		pageTurns := map[string]bool{}
 		eventKeys := map[string]bool{}
 		apply := func(event wire.Envelope) error {
@@ -59,7 +65,16 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 				eventKeys[key] = true
 			}
-			return projection.apply(event)
+			if err := projection.apply(event); err != nil {
+				return err
+			}
+			if history != nil && turn != "" && (value(event.Scope) == "" || value(event.Scope) == "main") && value(event.ApprovalRequestId) == "" {
+				applyToolActivity(activity, event)
+				if event.ParentTool == nil && event.Kind == "caelis/lifecycle" && event.Lifecycle != nil {
+					timings[turn] = recordWorkerTiming(timings[turn], event)
+				}
+			}
+			return nil
 		}
 		path := "/sessions/" + idPath(sid) + "/reconnect?history_turns=" + strconv.Itoa(64)
 		if before != "" {
@@ -157,7 +172,24 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			older = append(older, item)
 		}
 		ordered = append(older, ordered...)
+		if history != nil {
+			rows := append(projection.current(), activity.Items...)
+			projection.sortItems(rows)
+			historyPages = append(historyPages, rows)
+			for turn, timing := range timings {
+				if !timing.conflict && !timing.start.IsZero() && !timing.end.IsZero() && !timing.end.Before(timing.start) {
+					elapsed[turn] = timing.end.Sub(timing.start).Milliseconds()
+				}
+			}
+		}
 		if next == "" {
+			if history != nil {
+				items := []api.Item{}
+				for i := len(historyPages) - 1; i >= 0; i-- {
+					items = append(items, historyPages[i]...)
+				}
+				*history = api.WorkerHistory{Items: items, ElapsedMS: elapsed}
+			}
 			if ordered == nil {
 				return []api.TaskConversationMessage{}, nil
 			}
@@ -166,6 +198,39 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		before = next
 	}
 	return nil, errors.New("native Worker history exceeds the bounded page traversal")
+}
+
+type workerTurnTiming struct {
+	start, end               time.Time
+	run                      string
+	started, ended, conflict bool
+}
+
+func recordWorkerTiming(t workerTurnTiming, e wire.Envelope) workerTurnTiming {
+	switch e.Lifecycle.State {
+	case "started", "running", "completed", "failed", "cancelled", "interrupted", "stopped":
+	default:
+		return t
+	}
+	run := value(e.RunId)
+	if t.run != "" && run != "" && t.run != run {
+		t.conflict = true
+	} else if t.run == "" {
+		t.run = run
+	}
+	switch e.Lifecycle.State {
+	case "started", "running":
+		if !t.started && !t.ended {
+			t.started = true
+			t.start = value(e.OccurredAt)
+		}
+	default:
+		if !t.ended {
+			t.ended = true
+			t.end = value(e.OccurredAt)
+		}
+	}
+	return t
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)
