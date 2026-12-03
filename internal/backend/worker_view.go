@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
@@ -132,9 +133,8 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {
-	return slices.ContainsFunc(cards, func(card api.QuestionCard) bool {
-		return card.State == "" || card.State == "dispatching" || card.State == "unknown"
-	})
+	now := time.Now().Unix()
+	return slices.ContainsFunc(cards, func(card api.QuestionCard) bool { return card.InInteractionQueue(now) })
 }
 
 func workbenchOutcome(task api.Task, err error) string {

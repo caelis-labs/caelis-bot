@@ -17,7 +17,7 @@ function decisionKeys(event:KeyboardEvent<HTMLElement>) {
  buttons[next].focus();
 }
 
-export function ApprovalPrompt({ value, refresh, onOpenPage, neutralChoices, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; neutralChoices?:boolean; disabled?:boolean }) {
+export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, neutralChoices, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; neutralChoices?:boolean; disabled?:boolean }) {
   const {t,locale} = useI18n();
   const command = value.command;
   const title = command ? t('chat.approvalCommandTitle') : approvalTitle(value,locale);
@@ -48,7 +48,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, neutralChoices, dis
   };
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
     <h3>{title}</h3>
-    {value.taskTitle && <p>{t('chat.approvalTask',{name:value.taskTitle})}</p>}
+    {value.taskTitle ? <p>{t('chat.approvalTask',{name:value.taskTitle})}</p> : onDismissNotice&&<p>{t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>}
     {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
     {value.description && <p>{value.description}</p>}
     {command ? <>
@@ -62,11 +62,11 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, neutralChoices, dis
     {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
     {value.details && <details><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
     {value.sections?.map((section,index)=><details key={index}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
-    {value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
+    {value.status==='pending' && value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
      if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
      if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
     })}>{t('chat.approvalOpenUrl')}</button>}
-    {(value.questions ?? []).map(q => {
+    {value.status==='pending' && (value.questions ?? []).map(q => {
       const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
       const current = answers[q.id]??[];
       const freeText = q.type==='text' || options.length===0;
@@ -80,6 +80,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, neutralChoices, dis
     {value.status === 'pending' && awaiting ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p> : value.status === 'pending' ? <>
       <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' || c.details ?
         <div key={c.id} className="permission-option">{(c.scope === 'rule' || c.scope === 'conversation')&&<p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>}{c.details && <pre>{c.details}</pre>}{button(c)}</div> : button(c))}</div>
-    </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<button type="button" className="text-action" onClick={refresh}>{t('settings.machineRecheck')}</button>}</p>}
+    </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<span className="interaction-result-actions"><button type="button" className="worker-receipt-check" onClick={refresh}>{t('chat.workbenchCheckReceipt')}</button>
+     {onDismissNotice&&<button type="button" className="text-action" onClick={onDismissNotice}>{t('chat.interactionCloseNotice')}</button>}</span>}</p>}
   </section>;
 }

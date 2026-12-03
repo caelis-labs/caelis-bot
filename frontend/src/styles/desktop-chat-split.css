@@ -8,6 +8,10 @@
   background: var(--caelis-chat);
 }
 
+.desktop-chat:has(.desktop-chat-toolbar .interaction-bell) {
+  --chat-toolbar-width: 98px;
+}
+
 .desktop-chat-toolbar {
   position: absolute;
   inset-block-start: 4px;

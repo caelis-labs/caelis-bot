@@ -5,10 +5,10 @@ import {backend} from './desktop';
 import {isWebSurface} from './transport';
 import {useI18n} from './i18n';
 import {webOperationNotSent,type WebAnswerReceipt} from './web-operations';
-import {pendingQuestionExpired} from './interaction-queue';
+import {questionExpiredInQueue} from './interaction-queue';
 import {questionAnswered,questionStatusKey,questionCopy,optionWords,displayUnits} from './question-presentation';
 
-export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{card:QuestionCard;refresh:()=>void;onSettled:()=>void;disabledByOwner?:boolean}) {
+export function QuestionPrompt({card,refresh,onSettled,onDismissNotice,disabledByOwner=false}:{card:QuestionCard;refresh:()=>void;onSettled:()=>void;onDismissNotice?:()=>void;disabledByOwner?:boolean}) {
  const {t,locale}=useI18n();
  const id=useId();
  const [value,setValue]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -38,7 +38,7 @@ export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{c
  },[web,scope,busy,card,unresolvedID,receiptCheck,t]);
  const copy=questionCopy(card.title,card.context);
  const act=async(kind:'answer'|'dismiss',answer='')=>{
-  if(inFlight.current||disabled||done||pendingQuestionExpired(card)||(kind==='answer'&&(!scope||!answer.trim())))return;
+  if(inFlight.current||disabled||done||questionExpiredInQueue(card)||(kind==='answer'&&(!scope||!answer.trim())))return;
   inFlight.current=true;setBusy(true);setError('');setSettled(undefined);
   const nonce=crypto.randomUUID();
   let requestID=kind==='answer'?`${scope}.${nonce}`:nonce;
@@ -63,7 +63,10 @@ export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{c
  };
  useEffect(()=>{if(!card.state&&questionAnswered(state))onSettled();},[card.state,state,onSettled]);
  if(questionAnswered(state))return null;
- if(done)return <p className="question-result" role="status"><span>{card.title||t('chat.questionHistory')}</span><small>{t(questionStatusKey(state))}</small>{state==='unknown'&&<button type="button" className="worker-receipt-check" disabled={checking} onClick={()=>{if(web){setChecking(true);setReceiptCheck(n=>n+1);}refresh();}}>{t('chat.workbenchCheckReceipt')}</button>}</p>;
+ if(done)return <QuestionResult card={card} state={state} checking={checking} onDismissNotice={onDismissNotice} onCheck={()=>{
+  if(web){setChecking(true);setReceiptCheck(n=>n+1);}
+  refresh();
+ }}/>;
  return <section data-question-pending className="question-prompt" aria-labelledby={id+'-title'} aria-busy={disabled} onKeyDown={event=>{
   // macOS WebKit may skip buttons in native Tab navigation. Keep the card's
   // visible controls in order, without trapping focus at either boundary.
@@ -72,7 +75,7 @@ export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{c
   const index=controls.indexOf(document.activeElement as HTMLElement),next=index+(event.shiftKey?-1:1);
   if(index>=0&&next>=0&&next<controls.length){event.preventDefault();controls[next].focus();}
  }}>
-  <div className="question-topline"><div className="question-context"><span className="question-source" title={card.taskTitle}>{card.taskTitle||t('chat.questionConversation')}</span>{!!card.expiresAt&&<><span aria-hidden="true"> · </span><time dateTime={new Date(card.expiresAt*1000).toISOString()}>{t('chat.questionUntil',{time:new Intl.DateTimeFormat(locale,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(card.expiresAt*1000)})}</time></>}</div><button type="button" className="question-dismiss" disabled={disabled} aria-label={t('chat.questionDismissLabel')} onClick={()=>void act('dismiss')}>{t('chat.questionDismiss')}</button></div>
+  <div className="question-topline"><div className="question-context"><span className="question-source" title={card.taskTitle}>{card.taskTitle||t(card.workerSource?'chat.interactionWorkerSource':'chat.questionConversation')}</span>{!!card.expiresAt&&<><span aria-hidden="true"> · </span><time dateTime={new Date(card.expiresAt*1000).toISOString()}>{t('chat.questionUntil',{time:new Intl.DateTimeFormat(locale,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(card.expiresAt*1000)})}</time></>}</div><button type="button" className="question-dismiss" disabled={disabled} aria-label={t('chat.questionDismissLabel')} onClick={()=>void act('dismiss')}>{t('chat.questionDismiss')}</button></div>
   <h3 id={id+'-title'} className={"question-prompt-title"+(displayUnits(copy.title)>80?" question-long-title":"")}>{copy.title}</h3>
   {copy.context&&<p className="question-background">{copy.context}</p>}
   {!!card.options?.length&&<div className="question-prompt-options" aria-label={card.title} onKeyDown={event=>{
@@ -88,4 +91,34 @@ export function QuestionPrompt({card,refresh,onSettled,disabledByOwner=false}:{c
   {busy&&<p className="question-feedback" role="status">{t('chat.decisionSubmitting')}</p>}
   {error&&<p className="question-feedback error" role="alert">{error}</p>}
  </section>;
+}
+
+
+export function QuestionResult({card,state,checking=false,onCheck,onDismissNotice}:{
+ card:QuestionCard;state:string;checking?:boolean;onCheck?:()=>void;onDismissNotice?:()=>void;
+}){
+ const {t}=useI18n();
+ const [reading,setReading]=useState(false),[outcome,setOutcome]=useState<string>();
+ const check=async()=>{
+  setReading(true);
+  try{setOutcome(await backend<string>('ReadQuestionReceipt',card.shortId,card.binding,card.receiptKey??''));}
+  catch{setOutcome('');}
+  finally{setReading(false);onCheck?.();}
+ };
+ const status=reading?t('common.loading'):
+  outcome===''?t('chat.questionReceiptUnavailable'):
+  outcome==='unknown'?t('chat.questionReceiptStillUnknown'):
+  outcome==='rejected'?t('chat.replyRejected'):
+  t(questionStatusKey(outcome||state));
+ return <div className="question-result">
+  <div className="question-result-copy">
+   <span className="question-source">{card.taskTitle||t(card.workerSource?'chat.interactionWorkerSource':'chat.questionConversation')}</span>
+   <strong>{card.title||t('chat.questionHistory')} {state==='unknown'&&<span className="question-receipt-id">{card.shortId}</span>}</strong>
+   <small role="status">{state==='unknown'&&questionExpiredInQueue(card)&&<>{t('chat.questionExpired')} · </>}{status}</small>
+  </div>
+  {state==='unknown'&&<div className="interaction-result-actions">
+   <button type="button" className="worker-receipt-check" disabled={reading||checking} onClick={()=>void check()}>{t('chat.workbenchCheckReceipt')}</button>
+   {onDismissNotice&&<button type="button" className="text-action" onClick={onDismissNotice}>{t('chat.interactionCloseNotice')}</button>}
+  </div>}
+ </div>;
 }

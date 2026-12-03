@@ -8,13 +8,13 @@ async page=>{
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  const drawer=page.locator('[data-interaction-drawer]');
- const trigger=drawer.locator('.approval-dock-trigger');
+ const trigger=drawer.locator('.interaction-trigger');
  const panel=drawer.locator('.approval-dock-panel');
  const current=drawer.locator('.interaction-form:not([hidden])');
- const next=()=>drawer.getByRole('button',{name:'下一个待处理事项'}).click();
- const previous=()=>drawer.getByRole('button',{name:'上一个待处理事项'}).click();
+ const next=()=>drawer.getByRole('button',{name:'下一项'}).click();
+ const previous=()=>drawer.getByRole('button',{name:'上一项'}).click();
  const stage=name=>page.evaluate(stage=>window.fixtureInteractionStage(stage),name);
- const waitCount=count=>page.waitForFunction(count=>document.querySelector('.approval-dock-trigger')?.textContent.includes(String(count)),count);
+ const waitCount=count=>page.waitForFunction(count=>document.querySelector('.interaction-trigger .interaction-badge')?.textContent===String(count),count);
  await page.setViewportSize({width:900,height:760});
  await page.goto(nativeURL+'&questionCase=empty');
  const editor=page.locator('.compose-area [contenteditable="true"]');
@@ -26,6 +26,8 @@ async page=>{
  const before=await transcript.evaluate(node=>node.scrollTop);
  await stage('all');
  await waitCount(5);
+ check(!(await panel.isVisible()),'arrival opened the panel');
+ await trigger.click();
  await panel.waitFor();
  check(await editor.evaluate(node=>node===document.activeElement),'arrival focused the drawer instead of preserving the editor');
  check(Math.abs(await transcript.evaluate(node=>node.scrollTop)-before)<=1,'arrival shifted the chat transcript');
@@ -72,6 +74,7 @@ async page=>{
  await page.setViewportSize({width:800,height:700});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer');
  await waitCount(4); // command, form and both questions for Neon. No resident URL.
+ await trigger.click();
  check(await page.locator('.worker-compose textarea').isVisible(),'Worker composer moved or became unavailable');
  await page.screenshot({path:out+'/worker-command.png'});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-other&lang=zh-CN&fixture=interaction-drawer');

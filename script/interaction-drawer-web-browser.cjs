@@ -7,6 +7,7 @@ async page=>{
  await page.setViewportSize({width:1360,height:850});
  await page.goto(origin+'/#/chat');
  await page.locator(drawer).waitFor();
+ await page.locator(drawer+' .interaction-trigger').click();
  await page.screenshot({path:out+'/web-chat.png'});
  const main=await page.context().newPage();
  try{
@@ -16,6 +17,7 @@ async page=>{
   await page.getByText('等待测试确认',{exact:true}).click();
   const worker=page.locator('.desktop-worker-pane');
   await worker.locator(drawer).waitFor();
+  await worker.locator(drawer+' .interaction-trigger').click();
   const command=worker.locator(drawer+' pre code').first();
   if(!(await command.textContent()).includes('toolbar button icons accessibility'))throw Error('Worker lost the original command');
   await page.screenshot({path:out+'/web-worker.png'});

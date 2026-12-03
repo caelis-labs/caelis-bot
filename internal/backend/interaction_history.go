@@ -35,13 +35,18 @@ func (s *Service) workerInteractionItems(ctx context.Context, worker string, nat
 		return native
 	}
 	notices := approvalNotices(approvals)
+	receipts := make(map[string]api.QuestionCard)
 	for _, question := range questions {
 		state := question.State
 		if state == "" {
 			state = "pending"
 		}
+		id := "question-notice:" + question.Binding + ":" + question.ShortID
+		if state == "unknown" {
+			receipts[api.ChatID(worker, id)] = api.QuestionCard{ShortID: question.ShortID, Binding: question.Binding, State: state, WorkerSource: true, ExpiresAt: question.ExpiresAt, Reason: question.Reason, ReceiptKey: question.ReceiptKey}
+		}
 		notices = append(notices, api.Item{
-			ID:   "question-notice:" + question.Binding + ":" + question.ShortID,
+			ID:   id,
 			Kind: "approvalNotice", Text: "question", Status: state,
 		})
 	}
@@ -83,6 +88,9 @@ func (s *Service) workerInteractionItems(ctx context.Context, worker string, nat
 	}
 	ordered := make([]api.Item, 0, len(byID))
 	for _, notice := range byID {
+		if receipt, ok := receipts[notice.ID]; ok {
+			notice.QuestionCards = []api.QuestionCard{receipt}
+		}
 		ordered = append(ordered, notice)
 	}
 	slices.SortFunc(ordered, func(a, b api.Item) int {

@@ -179,7 +179,7 @@ try{
  await send(a,{action:'delegate',environment:'B synthetic',title:'Synthetic original CSV',scenario:'csv',steps:['question','opaque'],wait:true,expected});
  await until('A original interaction visible',async()=>{
   const option=a.getByRole('button',{name:/^Fixture A/});if(await option.isVisible()){await option.click();return true;}
-  const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
+  const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
   return false;
  });
  await a.locator('.approval:visible .approval-choices .primary-decision').click();
@@ -187,7 +187,7 @@ try{
  evidence.steps.push('B native original question delivered to A and answered through actual React controls');
  await shot(a,'A-question-answered');
  await until('A native opaque approval visible',async()=>{
-  const dock=a.locator('.approval-dock-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
+  const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
   const choice=a.locator('.approval:visible').filter({hasText:'echo synthetic-only'}).locator('.approval-choices button').first();if(await choice.isVisible()){await choice.click();return true;}return false;
  });
  await a.getByText(/Synthetic resident verified task/).first().waitFor({timeout:45000});

@@ -413,6 +413,12 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   snapshot.connection=stage==='offline'||retained?'disconnected':'ready';
   if(stage==='expired')cards[0].expiresAt=Math.floor(Date.now()/1000)+1;
   if(stage==='unknown')cards[0].state='unknown';
+  if(stage.startsWith('receipts-')){
+   const old=['Q16','Q17'].map(id=>({...question(id,'',[]),taskTitle:'',workerSource:true,state:'unknown',reason:'deadline',expiresAt:Math.floor(Math.min(Date.UTC(2026,9,21),Date.now()-3600000)/1000)}));
+   if(stage==='receipts-expired')cards.splice(0,cards.length,...old);
+   else cards.splice(1,cards.length,...old,{...question('Q18','',[]),taskTitle:task.title,state:'unknown',receiptKey:['receipts-retry','receipts-expiring-fresh'].includes(stage)?'fixture-second-attempt':'fixture-first-attempt'});
+   if(stage.startsWith('receipts-expiring'))cards.at(-1).expiresAt=Math.floor(Date.now()/1000)+4;
+  }
   if(stage==='closed')cards.forEach(card=>card.state='expired');
   if(stage==='history-unknown'||retained)cards.length=0;
   if(stage==='answered'){cards.length=1;cards[0].state='answered';}
@@ -436,6 +442,15 @@ if(previewParams.get('fixture')==='interaction-drawer'){
  };
  Object.assign(snapshot,{phase:'idle',canSend:true,canInterrupt:false,canSteer:false});
  window.fixtureInteractionStage(previewParams.get('questionCase')||'all');
+ if(previewParams.has('openNotices')){
+  const show=new MutationObserver(()=>{
+   const bell=document.querySelector('.interaction-trigger');
+   if(!bell)return;
+   bell.click();show.disconnect();
+   if(previewParams.get('openNotices')==='receipt')requestAnimationFrame(()=>document.querySelector('.interaction-navigation button:last-child')?.click());
+  });
+  show.observe(document.documentElement,{childList:true,subtree:true});
+ }
 }
 if(['control-ux','control-ux-question'].includes(previewParams.get('fixture'))){
  const now=Date.now()*1000;
@@ -482,10 +497,11 @@ window.fixtureQuestionLayout=()=>{
 };
 window.fixtureQuestionRegression=async()=>{
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),checks=[];
+ const open=()=>{const bell=document.querySelector('.interaction-trigger[aria-expanded="false"]');bell?.click();};
  const check=(name,ok)=>{checks.push({name,ok:!!ok});if(!ok)throw Error(name);};
  try{
-  fixtureQuestionSetup();await wait(600);
-  const layout=fixtureQuestionLayout();check('question opens in the composer drawer',layout.accordions===0&&layout.questionTray&&document.querySelector('.approval-dock-trigger')?.getAttribute('aria-expanded')==='true');
+  fixtureQuestionSetup();await wait(600);open();await wait(40);
+  const layout=fixtureQuestionLayout();check('question opens from the bell',layout.accordions===0&&layout.questionTray&&document.querySelector('.interaction-trigger')?.getAttribute('aria-expanded')==='true');
   check('all decisions visible above composer',layout.card.y>=0&&layout.card.bottom<layout.composer.y&&layout.decisions.every(d=>d.y>=0&&d.bottom<=layout.composer.y));
   check('no internal scrolling',!layout.internalScroll);
   const options=Array.from(document.querySelectorAll('.question-prompt-options button'));
@@ -496,15 +512,15 @@ window.fixtureQuestionRegression=async()=>{
   check('answer state stays in authoritative snapshot',snapshot.items.find(i=>i.id==='question-item').questionCards[0].state==='answered');
   window.dispatchEvent(new Event('history-close'));window.dispatchEvent(new Event('history-open'));await wait(400);
   check('reopen does not restore answered controls',!document.querySelector('.question-prompt,[data-message-id="question-item"] button'));
-  fixtureReviewMulti();await wait(600);document.querySelector('.question-prompt-options button').click();await wait(400);
+  fixtureReviewMulti();await wait(600);open();await wait(40);document.querySelector('.question-prompt-options button').click();await wait(400);
   check('answering Q1 keeps Q2 only',document.querySelectorAll('.question-prompt').length===1&&document.querySelector('.question-prompt-title')?.textContent==='演示视频发布到哪里？'&&!document.querySelector('.question-result'));
   check('ordinary messages stay once each',document.querySelectorAll('[data-message-id="question-request"]').length===1&&document.querySelectorAll('[data-message-id="question-explanation"]').length===1);
-  fixtureQuestionSetup();await wait(600);document.querySelector('.question-dismiss').click();await wait(400);
+  fixtureQuestionSetup();await wait(600);open();await wait(40);document.querySelector('.question-dismiss').click();await wait(400);
   check('dismissed has no decision controls',!document.querySelector('.question-prompt')&&snapshot.items.find(i=>i.id==='question-item').questionCards[0].state==='dismissed');
   window.dispatchEvent(new Event('history-close'));window.dispatchEvent(new Event('history-open'));await wait(400);
   check('reopen stays closed',!document.querySelector('.question-prompt'));
   for(const setup of [fixtureReviewLong,fixtureReviewMulti,fixtureReviewCombined]) {
-   setup();await wait(600);const view=fixtureQuestionLayout();
+   setup();await wait(600);open();await wait(40);const view=fixtureQuestionLayout();
    check(setup===fixtureReviewLong?'legacy full text decisions visible':'all questions and close actions visible',view.cards.every(c=>c.rect.y>=0&&c.rect.bottom<view.composer.y&&c.controls.every(r=>r.y>=0&&r.bottom<view.composer.y)));
    check('no internal scroll in long/multiple scenes',!view.internalScroll);
   }
@@ -642,6 +658,10 @@ export const Call={ByName:async(name,...args)=>{
  }
  if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
  if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
+ if(method==='ReadQuestionReceipt'){
+  (window.fixtureReceiptReads??=[]).push(args);
+  return snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1])?.state??'';
+ }
  if(method==='AnswerQuestion'||method==='DismissQuestion'){
   const card=snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1]);
   if(!card)return '这条问题卡片已失效，请使用最新卡片。';
@@ -674,4 +694,4 @@ const server=createServer((req,res)=>{
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}
  catch{res.writeHead(404);res.end();}
 });
-server.listen(0,'127.0.0.1',()=>{const url='http://127.0.0.1:'+server.address().port+'/?surface='+(process.env.BOT_PREVIEW_SURFACE||'bubble')+'&lang='+(process.env.BOT_PREVIEW_LANG||'zh-CN')+'&fixture='+(process.env.BOT_PREVIEW_FIXTURE||'')+(process.env.BOT_PREVIEW_OPEN_QUOTE?'&openQuote=1':'')+'&questionCase='+(process.env.BOT_PREVIEW_QUESTION_CASE||'')+'&width='+(process.env.BOT_PREVIEW_WIDTH||760)+'&height='+(process.env.BOT_PREVIEW_HEIGHT||672)+(process.env.BOT_PREVIEW_MEDIA_VIEWER?'&viewer=1':'')+(process.env.BOT_PREVIEW_COMBINED_SUBMITTED?'&submitted=1':'')+(process.env.BOT_PREVIEW_LOCAL_PROJECT?'&project=1':'');writeFileSync(process.argv[2],url);console.log(url);});
+server.listen(0,'127.0.0.1',()=>{const url='http://127.0.0.1:'+server.address().port+'/?surface='+(process.env.BOT_PREVIEW_SURFACE||'bubble')+'&lang='+(process.env.BOT_PREVIEW_LANG||'zh-CN')+'&fixture='+(process.env.BOT_PREVIEW_FIXTURE||'')+(process.env.BOT_PREVIEW_OPEN_QUOTE?'&openQuote=1':'')+(process.env.BOT_PREVIEW_OPEN_NOTICES?'&openNotices='+encodeURIComponent(process.env.BOT_PREVIEW_OPEN_NOTICES):'')+'&questionCase='+(process.env.BOT_PREVIEW_QUESTION_CASE||'')+'&width='+(process.env.BOT_PREVIEW_WIDTH||760)+'&height='+(process.env.BOT_PREVIEW_HEIGHT||672)+(process.env.BOT_PREVIEW_MEDIA_VIEWER?'&viewer=1':'')+(process.env.BOT_PREVIEW_COMBINED_SUBMITTED?'&submitted=1':'')+(process.env.BOT_PREVIEW_LOCAL_PROJECT?'&project=1':'');writeFileSync(process.argv[2],url);console.log(url);});

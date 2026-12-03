@@ -39,6 +39,8 @@ type asyncQuestion struct {
 // question. The short ID and fingerprint are stable for this item generation;
 // transports still submit through Handle for owner and receipt checks.
 type AsyncButtonQuestion struct {
+	ReceiptKey                         string
+	WorkerSource                       bool
 	RejectedReplyID                    string
 	Presented                          bool
 	Presentation                       *api.QuestionPresentation
@@ -404,7 +406,7 @@ func (s *Store) asyncCard(item api.Item, owner, workID string) (api.Item, error)
 	item.QuestionCards = nil
 	for _, entry := range entries {
 		q := entry.Question
-		item.QuestionCards = append(item.QuestionCards, s.questionCard(AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Fingerprint: q.Fingerprint, Title: q.Title, Options: q.Options, State: q.State, TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented}))
+		item.QuestionCards = append(item.QuestionCards, s.questionCard(asyncButtonProjection(entry.ID, q)))
 	}
 	s.mu.Unlock()
 	item.AsyncCallID, item.AsyncQuestions = "", nil
@@ -415,7 +417,7 @@ func (s *Store) asyncButtonQuestionsLocked(itemID, fingerprint string) []AsyncBu
 	var result []AsyncButtonQuestion
 	for _, entry := range s.asyncQuestionsLocked(itemID, fingerprint) {
 		q := entry.Question
-		result = append(result, AsyncButtonQuestion{RejectedReplyID: q.RejectedReplyID, ShortID: entry.ID, Title: q.Title, Fingerprint: q.Fingerprint, State: q.State, Options: append([]string(nil), q.Options...), TaskTitle: q.TaskTitle, Reason: q.Reason, ExpiresAt: q.ExpiresAt, Presentation: q.Presentation, Presented: q.Presented})
+		result = append(result, asyncButtonProjection(entry.ID, q))
 	}
 	return result
 }
