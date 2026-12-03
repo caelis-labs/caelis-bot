@@ -54,7 +54,7 @@ function selectChecks(paths) {
       if (path.startsWith('resources/caelis-runtime/') || path.startsWith('script/caelis-runtime') || path === 'main.go') add('linux-upgrade');
     } else if (/^(?:art\/|frontend\/public\/models\/|resources\/character-pack\.json$|script\/(?:asset-pack|smoke-assets))/.test(path)) {
       add('shared', 'art');
-    } else if (/^script\/(?:capture-(?:editor|recovery)|chat-[\w-]+|composer-document|streaming-text|markdown-chunks)\.test\.mjs$/.test(path) || /^(?:frontend\/|vite\.config\.ts$|tsconfig\.json$)/.test(path)) {
+    } else if (/^script\/(?:capture-(?:editor|recovery)|chat-[\w-]+|composer-document|streaming-text|markdown-chunks|web-approval-url)\.test\.mjs$/.test(path) || /^(?:frontend\/|vite\.config\.ts$|tsconfig\.json$)/.test(path)) {
       add('shared');
     } else {
       return all();
