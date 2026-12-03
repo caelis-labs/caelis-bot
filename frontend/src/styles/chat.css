@@ -246,6 +246,7 @@ body[data-surface="history"] {
   align-items: center;
   gap: 5px;
   height: 18px;
+  flex-shrink: 0;
 }
 
 .loading-dots i {
@@ -257,6 +258,10 @@ body[data-surface="history"] {
 }
 
 .working-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--muted);
 }

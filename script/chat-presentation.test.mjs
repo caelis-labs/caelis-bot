@@ -1,9 +1,58 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeReplyID, canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, shouldCloseHistoryOnKey, withOutgoing } from '../frontend/src/chat-presentation.ts';
+import { activeReplyID, canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, settledChatWaitingTurn, shouldCloseHistoryOnKey, withOutgoing } from '../frontend/src/chat-presentation.ts';
+import { ConversationOrder } from '../frontend/src/chat-observation.ts';
 
 const running = { connection:'ready', phase:'working', currentTurn:'current',
  canInterrupt:true, canSend:false, canSteer:true, items:[], approvals:[], reviews:[] };
+
+test('Main Chat yields waiting once to an actual assistant bubble in the resident turn', () => {
+ const order = new ConversationOrder();
+ let snapshot = null, settled = '', revision = 0;
+ const show = (patch, expected, rev = ++revision, outgoing = []) => {
+  const next = {...running, ...snapshot, processEpoch:'first', ...patch};
+  if (order.accept(order.request(),rev,next.processEpoch)) {
+   settled = settledChatWaitingTurn(snapshot,next,settled);
+   snapshot = next;
+  }
+  assert.equal(chatActivity(snapshot,outgoing,settled),expected);
+ };
+ const read = {kind:'read',target:'README.md'};
+ const taskCard = {kind:'assistant',turnKey:'current',text:'Worker running',task:{id:'worker'}};
+ const input = {kind:'user',turnKey:'current',text:'One more thing'};
+ const question = {kind:'assistant',turnKey:'current',text:'Choose one',questionCards:[{}]};
+ const toolResult = {kind:'tool',turnKey:'current',text:'File',artifacts:[{}]};
+ const progress = {kind:'assistant',turnKey:'current',status:'inProgress',text:''};
+ const old = {...progress,turnKey:'earlier',text:'Previous turn'};
+ const nonReplies = [old,input,taskCard,question,toolResult,progress];
+ show({items:[old]},'thinking');
+ show({activity:read},'tool');
+ show({items:nonReplies},'tool');
+ show({activity:null},'thinking');
+ const visible = [...nonReplies.slice(0,-1),{...progress,text:'First progress'}];
+ show({items:visible},null);
+ show({items:[...visible.slice(0,-1),{...visible.at(-1),text:'First progress, streamed',status:'completed'}],activity:read},null);
+ show({items:[...visible,{...progress,text:'Another assistant message',status:'completed'}]},null);
+ show({phase:'sending',items:[...visible,{...input,status:'sending'}]},null);
+ show({phase:'interrupting'},null);
+ show({phase:'completed',currentTurn:'',canInterrupt:false},null);
+ show({phase:'working',currentTurn:'current',activity:read,items:nonReplies},null,1);
+ show({phase:'working',currentTurn:'current',activity:read,items:nonReplies},null);
+ show({phase:'working',currentTurn:''},null);
+ show({phase:'working',currentTurn:'next'},'tool');
+ show({phase:'interrupting'},'stopping');
+ show({phase:'interrupted',currentTurn:''},null);
+ show({phase:'working',currentTurn:'next'},null);
+ show({phase:'working',currentTurn:'last',activity:null},'thinking');
+ show({phase:'failed',canInterrupt:false},null);
+ show({},'thinking',++revision,[{kind:'user',requestId:'next-request',status:'sending',turnKey:''}]);
+ show({phase:'working',currentTurn:'last',activity:read},null);
+ show({phase:'idle',currentTurn:'ready'},null);
+ show({phase:'working',currentTurn:'ready'},'tool');
+ show({phase:'idle'},null);
+ show({phase:'working'},null);
+ show({processEpoch:'replacement',phase:'working',currentTurn:'last',activity:null},'thinking',1);
+});
 
 test('accepted input keeps waiting until the same request reaches the observed transcript',()=>{
  const input={id:'outgoing:original',requestId:'original',kind:'user',status:'accepted'};

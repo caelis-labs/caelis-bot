@@ -20,7 +20,7 @@ import { ChatA2uiReply, ChatA2uiSubmission, useChatA2uiSubmission } from './chat
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
 import { ArtifactLink } from './ArtifactLink';
 import { chatTimeline, chatTimeLabel, type ChatTimeAnchor } from './chat-time';
-import { canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, shouldCloseHistoryOnKey, withOutgoing } from './chat-presentation';
+import { canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, settledChatWaitingTurn, shouldCloseHistoryOnKey, visibleAssistant, withOutgoing } from './chat-presentation';
 import { WorkingMessage } from './WorkingMessage';
 import { BotAvatar } from './BotAvatar';
 import { useAvatarPresentation } from './use-avatar-presentation';
@@ -157,7 +157,7 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
 
 export function useConversation(active: boolean, pet=false, chat=false) {
  const [observationFailed,setObservationFailed]=useState(false);
- const [conversation,setConversation]=useState<{snapshot:Snapshot|null;liveReplies:Set<string>}>({snapshot:null,liveReplies:new Set()});
+ const [conversation,setConversation]=useState<{snapshot:Snapshot|null;liveReplies:Set<string>;settledTurn:string}>({snapshot:null,liveReplies:new Set(),settledTurn:''});
  const observation=useRef(conversation);
  const order=useRef(new ConversationOrder()),botStatus=useRef(''),observing=useRef(active);observing.current=active;
  const refresh=useCallback(async()=>{
@@ -173,14 +173,19 @@ export function useConversation(active: boolean, pet=false, chat=false) {
   if(!next){order.current.accept(ticket,expectedRevision);return;}
   if(observing.current&&order.current.accept(ticket,next.revision,next.processEpoch)){
    botStatus.current=next.botStatus;
-   observation.current={snapshot:next,liveReplies:liveReplyIDs(observation.current.snapshot,next,observation.current.liveReplies,pet)};
+   const previous=observation.current;
+   observation.current={
+    snapshot:next,
+    liveReplies:liveReplyIDs(previous.snapshot,next,previous.liveReplies,pet),
+    settledTurn:chat?settledChatWaitingTurn(previous.snapshot,next,previous.settledTurn):'',
+   };
    setConversation(observation.current);
   }
  },[pet,chat]);
  useEffect(()=>{
   order.current.reset();
   if(!active)return;
-  observation.current={snapshot:null,liveReplies:new Set()};
+  observation.current={snapshot:null,liveReplies:new Set(),settledTurn:''};
   botStatus.current='';
   let stopped=false,timer=0;
   const poll=async()=>{try{await refresh();if(!stopped)setObservationFailed(false);}catch{if(!stopped)setObservationFailed(true);}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
@@ -556,7 +561,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [feedbackTarget,setFeedbackTarget]=useState<HTMLDivElement|null>(null);
  const composerMounted=useRef(false);if(active)composerMounted.current=true;
  const [activation,setActivation]=useState(0),[presentation,setPresentation]=useState(0);
- const {snapshot,liveReplies,refresh,observationFailed}=useConversation(active,false,true);
+ const {snapshot,liveReplies,settledTurn,refresh,observationFailed}=useConversation(active,false,true);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
  const [menu,setMenu]=useState<{item:Item;x:number;y:number}|null>(null);
@@ -609,7 +614,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   resize.observe(viewport);resize.observe(content.current!);
   return()=>resize.disconnect();
  },[active]);
- const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||(i.kind==='assistant'&&(i.text.trim()||i.artifacts?.length||i.questionCards?.length))),[snapshot?.items,outgoing]);
+ const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||visibleAssistant(i)),[snapshot?.items,outgoing]);
  const timeAnchors=useRef<ReadonlyMap<string,ChatTimeAnchor>>(new Map());
  const timeline=useMemo(()=>chatTimeline(messages,timeAnchors.current),[messages]);
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
@@ -625,7 +630,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const queue=interactionQueue(approvalQueue,snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[]))
   .map(entry=>({...entry,unavailable:!(entry.approval?.available??!runtimeUnavailable)}));
  const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});},[refresh]);
- const activity=chatActivity(snapshot,outgoing);
+ const activity=chatActivity(snapshot,outgoing,settledTurn);
  const avatar=useAvatarPresentation(snapshot,active);
  const activeReply=active?animatedReplyID(snapshot,avatar.completion):null;
  const connection=useConnectionNotice(snapshot);
