@@ -2,6 +2,69 @@
 #import "capture_image_darwin.h"
 #include <math.h>
 
+const CGFloat kBotCaptureTextPadX = 6.0;
+const CGFloat kBotCaptureTextPadY = 4.0;
+const CGFloat kBotCaptureTextCornerRadius = 6.0;
+const CGFloat kBotCaptureTextMinWidth = 80.0;
+
+NSFont *botCaptureTextFont(CGFloat strokeWidth) {
+    return [NSFont systemFontOfSize:MAX(14.0, strokeWidth * 5.0) weight:NSFontWeightSemibold];
+}
+
+NSColor *botCaptureTextBackdropColor(NSColor *ink) {
+    NSColor *srgb = [(ink ?: NSColor.systemRedColor) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CGFloat r = srgb ? srgb.redComponent : 0.9;
+    CGFloat g = srgb ? srgb.greenComponent : 0.2;
+    CGFloat b = srgb ? srgb.blueComponent : 0.2;
+    CGFloat luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (luminance > 0.55) {
+        return [NSColor colorWithSRGBRed:0.10 green:0.12 blue:0.15 alpha:0.86];
+    }
+    return [NSColor colorWithSRGBRed:0.99 green:0.99 blue:1.00 alpha:0.90];
+}
+
+static NSDictionary<NSAttributedStringKey, id> *botCaptureTextAttributes(CGFloat strokeWidth, NSColor *color) {
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = NSLineBreakByWordWrapping;
+    return @{
+        NSFontAttributeName: botCaptureTextFont(strokeWidth),
+        NSForegroundColorAttributeName: color ?: NSColor.systemRedColor,
+        NSParagraphStyleAttributeName: style,
+    };
+}
+
+static void botCaptureLayoutText(NSString *text, CGFloat strokeWidth, NSColor *color, CGFloat maxWidth,
+                                 NSTextStorage **outStorage, NSLayoutManager **outLayout, NSTextContainer **outContainer, NSSize *outContentSize) {
+    CGFloat contentLimit = MAX(1.0, (maxWidth > 0 ? maxWidth : 400.0) - kBotCaptureTextPadX * 2.0);
+    NSTextStorage *storage = [[NSTextStorage alloc] initWithString:text ?: @"" attributes:botCaptureTextAttributes(strokeWidth, color)];
+    NSLayoutManager *layout = [NSLayoutManager new];
+    NSTextContainer *container = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(contentLimit, CGFLOAT_MAX)];
+    container.lineFragmentPadding = 0;
+    [layout addTextContainer:container];
+    [storage addLayoutManager:layout];
+    [layout ensureLayoutForTextContainer:container];
+    NSRect used = [layout usedRectForTextContainer:container];
+    NSRect extra = layout.extraLineFragmentRect;
+    if (!NSIsEmptyRect(extra)) {
+        used = NSUnionRect(used, extra);
+    }
+    if (used.size.height <= 0) {
+        used.size.height = ceil([layout defaultLineHeightForFont:botCaptureTextFont(strokeWidth)]);
+    }
+    if (outStorage) *outStorage = storage;
+    if (outLayout) *outLayout = layout;
+    if (outContainer) *outContainer = container;
+    if (outContentSize) *outContentSize = NSMakeSize(ceil(used.size.width), ceil(used.size.height));
+}
+
+NSRect botCaptureTextBoxRect(NSString *text, NSPoint origin, CGFloat strokeWidth, CGFloat maxWidth) {
+    NSSize content = NSZeroSize;
+    botCaptureLayoutText(text, strokeWidth, nil, maxWidth, nil, nil, nil, &content);
+    CGFloat w = MAX(1.0, content.width) + kBotCaptureTextPadX * 2.0;
+    CGFloat h = MAX(1.0, content.height) + kBotCaptureTextPadY * 2.0;
+    return NSMakeRect(origin.x, origin.y, w, h);
+}
+
 // Match screeninput's UTF-8 limits. Optional OS metadata may be shortened;
 // user-authored notes must remain intact for correction instead of truncation.
 static NSString *boundedUTF8(NSString *value, NSUInteger maximum) {
@@ -23,28 +86,99 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
     return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:MAX(1,width) pixelsHigh:MAX(1,height)
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
 }
+
+@interface BotCaptureDocument ()
+@property NSMutableArray<NSArray<NSDictionary *> *> *undoStack;
+@property NSMutableArray<NSArray<NSDictionary *> *> *redoStack;
+@end
+
 @implementation BotCaptureDocument
 - (instancetype)init {
     if((self=[super init])) {
-        _marks=[NSMutableArray new];_redoMarks=[NSMutableArray new];_windows=@[];
+        _marks=[NSMutableArray new];_redoMarks=[NSMutableArray new];
+        _undoStack=[NSMutableArray new];_redoStack=[NSMutableArray new];
+        _hiddenMarkIndex=-1;
+        _windows=@[];
         _source=@"screen";_note=@"";_applicationName=@"";_windowTitle=@"";
         _capturedAt=[[NSISO8601DateFormatter new] stringFromDate:NSDate.date];
         _pixelScale=1;_outcome=@"draft";
     }
     return self;
 }
-- (void)addMark:(NSDictionary *)mark { [self.marks addObject:mark];[self.redoMarks removeAllObjects];self.identifier=nil; }
+- (BOOL)canUndo { return self.undoStack.count > 0 || self.marks.count > 0; }
+- (BOOL)canRedo { return self.redoStack.count > 0 || self.redoMarks.count > 0; }
+- (void)pushUndoSnapshot {
+    [self.undoStack addObject:[self.marks copy]];
+    [self.redoStack removeAllObjects];
+    [self.redoMarks removeAllObjects];
+    self.identifier=nil;
+}
+- (void)addMark:(NSDictionary *)mark {
+    [self pushUndoSnapshot];
+    [self.marks addObject:mark];
+}
+- (void)replaceMarkAtIndex:(NSUInteger)index withMark:(NSDictionary *)mark {
+    if(index>=self.marks.count||!mark)return;
+    [self pushUndoSnapshot];
+    self.marks[index]=mark;
+}
+- (void)removeMarkAtIndex:(NSUInteger)index {
+    if(index>=self.marks.count)return;
+    [self pushUndoSnapshot];
+    [self.marks removeObjectAtIndex:index];
+}
+- (void)clearMarks {
+    [self.marks removeAllObjects];
+    [self.redoMarks removeAllObjects];
+    [self.undoStack removeAllObjects];
+    [self.redoStack removeAllObjects];
+    self.hiddenMarkIndex=-1;
+    self.identifier=nil;
+}
+- (NSInteger)hitTestTextMarkAtPoint:(NSPoint)point {
+    for(NSInteger i=(NSInteger)self.marks.count-1;i>=0;i--) {
+        if(i==self.hiddenMarkIndex)continue;
+        NSDictionary *mark=self.marks[i];
+        if(![mark[@"kind"] isEqual:@"text"])continue;
+        NSPoint a=[mark[@"a"] pointValue];
+        CGFloat width=[mark[@"width"] doubleValue];
+        CGFloat maxWidth=[mark[@"maxWidth"] doubleValue];
+        if(maxWidth<=0)maxWidth=MAX(1.0,self.canvasSize.width-a.x);
+        NSRect box=botCaptureTextBoxRect(mark[@"text"]?:@"",a,width,maxWidth);
+        if(NSPointInRect(point,NSInsetRect(box,-2,-2)))return i;
+    }
+    return -1;
+}
 - (void)undo {
+    if(self.undoStack.count) {
+        [self.redoStack addObject:[self.marks copy]];
+        [self.marks setArray:self.undoStack.lastObject];
+        [self.undoStack removeLastObject];
+        self.identifier=nil;
+        return;
+    }
     if(!self.marks.count)return;
     [self.redoMarks addObject:self.marks.lastObject];[self.marks removeLastObject];self.identifier=nil;
 }
 - (void)redo {
+    if(self.redoStack.count) {
+        [self.undoStack addObject:[self.marks copy]];
+        [self.marks setArray:self.redoStack.lastObject];
+        [self.redoStack removeLastObject];
+        self.identifier=nil;
+        return;
+    }
     if(!self.redoMarks.count)return;
     [self.marks addObject:self.redoMarks.lastObject];[self.redoMarks removeLastObject];self.identifier=nil;
 }
 - (void)drawMarks {
+    NSMutableArray<NSDictionary *> *visible=[NSMutableArray arrayWithCapacity:self.marks.count];
+    for(NSUInteger i=0;i<self.marks.count;i++) {
+        if((NSInteger)i==self.hiddenMarkIndex)continue;
+        [visible addObject:self.marks[i]];
+    }
     // Opaque privacy masks are always last, including after overlapping mosaic.
-    NSArray *ordered=[self.marks sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
+    NSArray *ordered=[visible sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
         BOOL ar=[a[@"kind"] isEqual:@"redact"],br=[b[@"kind"] isEqual:@"redact"];
         return ar==br?NSOrderedSame:(ar?NSOrderedDescending:NSOrderedAscending);
     }];
@@ -57,7 +191,17 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
         [color setStroke];[color setFill];
         if([kind isEqual:@"text"]) {
             NSString *text=mark[@"text"]?:@"";
-            [text drawAtPoint:a withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:MAX(14,width*5) weight:NSFontWeightSemibold],NSForegroundColorAttributeName:color,NSBackgroundColorAttributeName:[NSColor.textBackgroundColor colorWithAlphaComponent:0.86]}];
+            if(!text.length)continue;
+            CGFloat maxWidth=[mark[@"maxWidth"] doubleValue];
+            if(maxWidth<=0)maxWidth=MAX(1.0,self.canvasSize.width-a.x);
+            NSTextStorage *storage=nil;NSLayoutManager *layout=nil;NSTextContainer *container=nil;NSSize content=NSZeroSize;
+            botCaptureLayoutText(text,width,color,maxWidth,&storage,&layout,&container,&content);
+            NSRect box=NSMakeRect(a.x,a.y,MAX(1.0,content.width)+kBotCaptureTextPadX*2.0,MAX(1.0,content.height)+kBotCaptureTextPadY*2.0);
+            [botCaptureTextBackdropColor(color) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:box xRadius:kBotCaptureTextCornerRadius yRadius:kBotCaptureTextCornerRadius] fill];
+            NSRange glyphs=[layout glyphRangeForTextContainer:container];
+            [layout drawGlyphsForGlyphRange:glyphs atPoint:NSMakePoint(a.x+kBotCaptureTextPadX,a.y+kBotCaptureTextPadY)];
+            (void)storage;
         } else if([kind isEqual:@"redact"]) {
             [NSColor.blackColor setFill];NSRectFill(NSInsetRect(r,-1,-1));
         } else if([kind isEqual:@"mosaic"]) {

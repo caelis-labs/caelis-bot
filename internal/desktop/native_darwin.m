@@ -884,6 +884,12 @@ void bot_bind_capture(void *pointer,void *capture) {
     NSMutableArray *excluded=[NSMutableArray new];
     for(id window in @[host.pet?:NSNull.null,host.bubble?:NSNull.null,host.prop?:NSNull.null,host.taskDock.window?:NSNull.null])if([window isKindOfClass:NSWindow.class])[excluded addObject:window];
     host.capture.excludedWindows=excluded;
+    __weak BotHost *weak=host;
+    host.capture.excludedWindowProvider=^NSArray<NSWindow *> *{
+        BotHost *strong=weak;
+        if(!strong||!strong.taskDock.promptWindow)return @[];
+        return @[strong.taskDock.promptWindow];
+    };
     host.capture.language=host.language;
 }
 void bot_capture_enabled(void *pointer,int enabled) {
@@ -892,6 +898,10 @@ void bot_capture_enabled(void *pointer,int enabled) {
     host.capture.enabled=enabled!=0;
     // Update the installed menu, including an already tracking menu, immediately.
     bot_capture_menu_enabled((__bridge void *)host.statusMenu, host.captureEnabled);
+}
+void bot_capture_include_bot(void *pointer,int includeBot) {
+    BotHost *host=(__bridge BotHost *)pointer;
+    host.capture.includeBot=includeBot!=0;
 }
 char *bot_preferred_languages(void) {
     @autoreleasepool {
