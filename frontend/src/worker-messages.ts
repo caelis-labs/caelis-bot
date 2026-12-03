@@ -1,7 +1,7 @@
 import type {Artifact, Item, TaskConversation, TaskConversationMessage} from './backend/contract';
 
-// Presentation protocol shared by both Worker surfaces. Only Runtime-provided
-// message identities join history and observation; prose and TurnKey never do.
+// Shared presentation. Turn identity groups rows and message identity joins
+// versions of the same row.
 export type WorkerMessage = {
  id:string;
  role:'user'|'assistant'|'tool'|'summary';
@@ -32,41 +32,85 @@ function historical(message:TaskConversationMessage):WorkerMessage[] {
   ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[]}]:[];
 }
 
-// The original observation owns process order. History contributes longer text
-// and older rows through exact message identities.
+function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
+ if(!item.id)return;
+ const id=item.historyId||`observed:${item.id}`;
+ const artifacts=[...new Map([...(stored?.artifacts??[]),...(item.artifacts??[])].map(file=>[file.id,file])).values()];
+ const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts};
+ if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
+  const earlier=stored?.tool;
+  const workerTool=item.workerTool&&earlier?.workerTool?{...earlier.workerTool,...item.workerTool}:item.workerTool??earlier?.workerTool;
+  const tool=earlier?{...item,activity:item.activity??earlier.activity,workerTool,text:item.text||earlier.text,details:item.details||earlier.details}:item;
+  return {...base,role:'tool',text:'',tool};
+ }
+ if(item.kind==='reasoningSummary'&&item.text.trim())return {...base,role:'summary',text:item.text};
+ if(item.kind==='user'||item.kind==='assistant'){
+  const text=stored&&historyCoversObservation(stored.text,item.text)?stored.text:item.text;
+  if(text||artifacts.length)return {...base,role:item.kind,text};
+ }
+ if(artifacts.length)return {...base,role:'assistant',text:''};
+}
+
+// Keep canonical order. Insert rows seen only in observation before their next
+// shared anchor, or append them if the observation extends the known history.
+function mergeOrder(history:string[],observation:string[]):string[] {
+ const known=new Set(history),before=new Map<string,string[]>();
+ let pending:string[]=[];
+ for(const id of observation){
+  if(!known.has(id))pending.push(id);
+  else if(pending.length){before.set(id,pending);pending=[];}
+ }
+ return [...history.flatMap(id=>[...(before.get(id)??[]),id]),...pending];
+}
+
+const workerTurnID=(row:WorkerMessage)=>row.turnKey?`turn:${row.turnKey}`:`message:${row.id}`;
+
+function byTurn(rows:Iterable<WorkerMessage>,turnOf:(row:WorkerMessage)=>string):Map<string,string[]> {
+ const groups=new Map<string,string[]>();
+ for(const row of rows){
+  const turn=turnOf(row),group=groups.get(turn);
+  if(group)group.push(row.id);
+  else groups.set(turn,[row.id]);
+ }
+ return groups;
+}
+
 export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):WorkerMessage[] {
+ const messages=new Map<string,WorkerMessage>();
+ for(const message of conversation?.messages??[])for(const row of historical(message))messages.set(row.id,row);
  const history=new Map<string,WorkerMessage>();
- for(const message of conversation?.messages??[])for(const row of historical(message))history.set(row.id,row);
+ for(const item of conversation?.history?.items??[]){
+  const row=projectItem(item,messages.get(item.historyId??''));
+  if(row)history.set(row.id,row);
+ }
+ // Older owners may return only the messages. Preserve their order and join
+ // any observation with the same native ID.
+ if(!conversation?.history)for(const [id,row] of messages)history.set(id,row);
+
  const observed=new Map<string,WorkerMessage>();
  for(const item of items){
-  if(!item.id)continue;
-  const id=item.historyId||`observed:${item.id}`;
-  const stored=history.get(id);
-  const artifacts=[...new Map([...(stored?.artifacts??[]),...(item.artifacts??[])].map(file=>[file.id,file])).values()];
-  const base={id,turnKey:item.turnKey,phase:item.workerPhase,status:item.status,artifacts};
-  if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
-   observed.set(id,{...base,role:'tool',text:'',tool:item});
-  }else if(item.kind==='reasoningSummary'){
-   if(item.text.trim())observed.set(id,{...base,role:'summary',text:item.text});
-  }else if(item.kind==='user'||item.kind==='assistant'){
-   const text=stored&&historyCoversObservation(stored.text,item.text)?stored.text:item.text;
-   if(text||artifacts.length)observed.set(id,{...base,role:item.kind,text});
-  }else if(artifacts.length){
-   observed.set(id,{...base,role:'assistant',text:''});
+  const id=item.historyId||`observed:${item.id}`,stored=history.get(id);
+  const row=projectItem(item,stored);
+  if(!row)continue;
+  // Bounded observations can arrive after a newer persisted completion.
+  if(conversation?.history&&stored?.status&&!workerItemActive(stored.status)&&workerItemActive(row.status)){
+   observed.set(id,{...stored,artifacts:row.artifacts});
+  }else{
+   observed.set(id,row);
   }
  }
- const before=new Map<string,WorkerMessage[]>();
- let pending:WorkerMessage[]=[],anchored=false;
- for(const row of history.values()){
-  if(!observed.has(row.id)){pending.push(row);continue;}
-  anchored=true;
-  if(pending.length){before.set(row.id,pending);pending=[];}
- }
- // Unanchored older history from a host that didn't expose native keys
- // remains available as plain messages before the bounded observation.
- const rows=anchored?[]:[...pending];
- for(const row of observed.values())rows.push(...(before.get(row.id)??[]),row);
- return anchored?[...rows,...pending]:rows;
+ const turnOf=(row:WorkerMessage)=>{
+  const stored=history.get(row.id);
+  return workerTurnID(stored?.turnKey?stored:observed.get(row.id)??row);
+ };
+ const canonical=byTurn(history.values(),turnOf),current=byTurn(observed.values(),turnOf);
+ const order=mergeOrder([...canonical.keys()],[...current.keys()]);
+ return order.flatMap(turn=>mergeOrder(canonical.get(turn)??[],current.get(turn)??[])
+  .map(id=>{
+   const row=(observed.get(id)??history.get(id))!;
+   const turnKey=history.get(id)?.turnKey;
+   return turnKey&&row.turnKey!==turnKey?{...row,turnKey}:row;
+  }));
 }
 
 export const workerItemActive=(status?:string)=>status==='working'||status==='running'||status==='inProgress'||status==='in_progress'||status==='pending';
@@ -77,12 +121,13 @@ export function workerTurns(rows:WorkerMessage[]):WorkerTurn[] {
  const turns:WorkerTurn[]=[];
  let current:WorkerTurn|undefined;
  for(const row of rows){
-  if(!row.turnKey||!current||row.turnKey!==current.turnKey||row.role==='user'){
-   current={key:row.id,turnKey:row.turnKey??'',body:[]};
+  const key=workerTurnID(row);
+  if(!current||current.key!==key){
+   current={key,turnKey:row.turnKey??'',body:[]};
    turns.push(current);
+   if(row.role==='user'){current.user=row;continue;}
   }
-  if(row.role==='user')current.user=row;
-  else current.body.push(row);
+  current.body.push(row);
  }
  return turns;
 }
@@ -92,7 +137,7 @@ export function workerTurns(rows:WorkerMessage[]):WorkerTurn[] {
 export function workerTurnStart(rows:WorkerMessage[],start:number):number {
  const turn=rows[start]?.turnKey;
  if(!turn)return start;
- while(start>0&&rows[start].role!=='user'&&rows[start-1].turnKey===turn)start--;
+ while(start>0&&rows[start-1].turnKey===turn)start--;
  return start;
 }
 

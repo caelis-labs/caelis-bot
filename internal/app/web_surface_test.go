@@ -8,9 +8,11 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 type conversationOwner struct {
@@ -27,10 +29,14 @@ func (f *conversationOwner) ReadWork(_ context.Context, id string) (api.Task, er
 	f.ids = append(f.ids, id)
 	return api.Task{ID: id, Status: "completed", Outcome: "accepted"}, nil
 }
-func (f *conversationOwner) ReadWorkConversation(_ context.Context, id string) ([]api.TaskConversationMessage, error) {
+func (f *conversationOwner) ReadWorkConversation(ctx context.Context, id string) ([]api.TaskConversationMessage, error) {
 	f.ids = append(f.ids, id)
 	if f.historyError != nil {
 		return nil, f.historyError
+	}
+	if history := workerread.History(ctx); history != nil {
+		history.Items = []api.Item{{ID: "original-tool", TurnKey: "original-turn", Kind: "activity", Artifacts: []api.Artifact{{ID: "fixture-file"}}}}
+		history.ElapsedMS = map[string]int64{"original-turn": 65_000}
 	}
 	return []api.TaskConversationMessage{{ID: "original-user", Role: "user", Text: "fixture question"}, {ID: "original-final", Role: "assistant", Text: "fixture final answer"}}, nil
 }
@@ -50,6 +56,14 @@ func TestBotAndWebReadSameOriginalTaskConversation(t *testing.T) {
 	web, err := a.SurfaceTaskConversation(t.Context(), "original-task")
 	if err != nil || web.Status != "completed" || len(web.Messages) != 2 {
 		t.Fatal("Web task conversation unavailable", err)
+	}
+	desktop := backend.NewService(nil, nil, nil, nil, nil)
+	desktop.ConfigureWorkerTaskView(m)
+	native, err := desktop.WorkerTaskConversation(t.Context(), "original-task")
+	if err != nil || !reflect.DeepEqual(native, web) || web.History == nil ||
+		web.History.Items[0].Artifacts[0].ID != api.TaskArtifactID("original-task", "fixture-file") ||
+		web.History.ElapsedMS["original-turn"] != 65_000 {
+		t.Fatal("desktop and Web must project the same owned history and file handles", err)
 	}
 	call := func(query map[string]any) api.ToolResult {
 		t.Helper()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 	"slices"
 )
 
@@ -34,7 +35,7 @@ func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.Ta
 	if s.workerView == nil {
 		return api.TaskConversation{}, errors.New("worker_view_unavailable")
 	}
-	return s.workerView.ReadTaskConversation(ctx, id)
+	return s.workerView.ReadTaskConversation(workerread.WithHistory(ctx), id)
 }
 func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.WorkerTaskObservation, error) {
 	if s.workerView == nil {

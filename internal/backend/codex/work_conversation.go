@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -64,6 +65,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	}
 	var messages []api.TaskConversationMessage
 	var timeline []api.Item
+	history := workerread.History(ctx)
+	historyItems := []api.Item{}
+	elapsed := map[string]int64{}
 	seen := map[string]bool{}
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
@@ -105,15 +109,33 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				return nil, ErrProtocol
 			}
 			turns[turn.ID] = true
+			if history != nil {
+				if ms, ok := workerTurnElapsed(turn); ok {
+					elapsed[opaque(thread, turn.ID)] = ms
+				}
+			}
 			firstUnread := turn.ID == observation.firstUnread
 			inUnreadRange = inUnreadRange || firstUnread
 			var result api.TaskConversationMessage
 			for index, item := range turn.Items {
-				// The same full native history read reconstructs the recent
-				// process after a host restart, without another RPC per poll.
-				if read == nil && terminal(turn.Status) && item.ID != "" {
-					if row := projectWorkerItem(t, turn.ID, item, true); row.ID != "" {
-						timeline = append(timeline, row)
+				// Native agentMessage has no status field. A following item
+				// other than steering input proves that the earlier output
+				// ended. A completed turn proves its final item ended.
+				completedInHistory := index+1 < len(turn.Items) && turn.Items[index+1].Type != "userMessage" ||
+					turn.Status == "completed" && index == len(turn.Items)-1
+				done := completed[opaque(turn.ID, item.ID)] || completedInHistory
+				ended := terminal(turn.Status)
+				hydrate := read == nil && ended
+				if item.ID != "" && (history != nil || hydrate) {
+					row := projectWorkerItem(t, turn.ID, item, ended || done || item.Type == "userMessage")
+					if row.ID != "" {
+						if history != nil {
+							historyItems = append(historyItems, row)
+						}
+						// Rehydrate the separate, bounded observation after reconnect.
+						if hydrate {
+							timeline = append(timeline, row)
+						}
 					}
 				}
 				role := ""
@@ -128,14 +150,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				if item.ID == "" {
 					return nil, ErrProtocol
 				}
-				// Native agentMessage has no status field. A later native item
-				// (except a steering user message) proves the earlier output
-				// finished. A terminal turn proves its final item finished.
-				// The live item/completed receipt also covers a completed
-				// progress message while the turn is still running.
-				completedInHistory := index+1 < len(turn.Items) && turn.Items[index+1].Type != "userMessage" ||
-					turn.Status == "completed" && index == len(turn.Items)-1
-				if role == "assistant" && !completed[opaque(turn.ID, item.ID)] && !completedInHistory {
+				if role == "assistant" && !done {
 					continue
 				}
 				text := item.Text
@@ -194,6 +209,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 					}
 				}
 			}
+			if history != nil {
+				*history = api.WorkerHistory{Items: historyItems, ElapsedMS: elapsed}
+			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil
 			}
@@ -206,6 +224,21 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		cursor = page.NextCursor
 	}
 	return nil, errors.New("native Worker transcript exceeds the bounded page traversal")
+}
+
+// Timing comes from this persisted turn, including a measured zero.
+func workerTurnElapsed(turn nativeTurn) (int64, bool) {
+	if !terminal(turn.Status) {
+		return 0, false
+	}
+	if turn.DurationMS != nil && *turn.DurationMS >= 0 {
+		return *turn.DurationMS, true
+	}
+	if turn.StartedAt != nil && turn.CompletedAt != nil && *turn.StartedAt > 0 &&
+		*turn.CompletedAt >= *turn.StartedAt && *turn.CompletedAt <= math.MaxInt64/1000 {
+		return (*turn.CompletedAt - *turn.StartedAt) * 1000, true
+	}
+	return 0, false
 }
 
 // Called with s.mu held after the original state read. Capture the revision

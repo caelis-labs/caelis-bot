@@ -299,6 +299,7 @@
   "workbenchList": "List files",
   "workbenchActionFailed": "Action failed",
   "workbenchWorking": "Working",
+  "workbenchElapsed": "Time spent {minutes} min {seconds} sec",
   "workbenchProcess": "Work process",
   "workbenchReasoningSummary": "Reasoning summary",
   "workbenchActivityCount": "Activity ({count})",

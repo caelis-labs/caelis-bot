@@ -19,6 +19,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 // These fixtures model only the native execution boundary. Both product task
@@ -265,6 +266,10 @@ func (f *dualPeerNative) ReadWorkConversation(ctx context.Context, id string) ([
 	if _, err := f.ReadWork(ctx, id); err != nil {
 		return nil, err
 	}
+	if h := workerread.History(ctx); h != nil {
+		h.Items = []api.Item{{ID: "native-activity", Kind: "activity", TurnKey: "original-turn"}}
+		h.ElapsedMS = map[string]int64{"original-turn": 65000}
+	}
 	return []api.TaskConversationMessage{{ID: "same-native-message", Role: "assistant", Text: "native history", Artifacts: []api.Artifact{{ID: "output:" + id, Name: "result.txt"}}}}, nil
 }
 func (f *dualPeerNative) ReadWorkFile(ctx context.Context, id, ref string) (api.WorkFileContent, error) {
@@ -464,8 +469,10 @@ func TestBotPeerDualInstanceProductAuthorityAndFrozenOwner(t *testing.T) {
 	if err = service.ReceiveQuestionClosure(t.Context(), api.QuestionClosure{ID: "closure", WorkID: first.ID, ItemID: one.State.AsyncQuestions[0].ID, CallID: "native-call-original", State: "closed"}); err != nil {
 		t.Fatal("question closure lost native ID", err)
 	}
-	history, err := manager.ReadTaskConversation(t.Context(), first.ID)
-	if err != nil || len(history.Messages) != 1 || len(history.Messages[0].Artifacts) != 1 {
+	history, err := manager.ReadTaskConversation(workerread.WithHistory(t.Context()), first.ID)
+	if err != nil || len(history.Messages) != 1 || len(history.Messages[0].Artifacts) != 1 ||
+		history.History == nil || len(history.History.Items) != 1 || history.History.Items[0].ID != "native-activity" ||
+		history.History.ElapsedMS["original-turn"] != 65000 {
 		t.Fatal("original native history unreadable", err)
 	}
 	outputRef := one.Items[0].Artifacts[0].ID

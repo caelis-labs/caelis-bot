@@ -131,6 +131,14 @@ type TaskConversation struct {
 	Failure  *TaskFailure              `json:"failure,omitempty"`
 	Status   string                    `json:"status"`
 	Messages []TaskConversationMessage `json:"messages"`
+	History  *WorkerHistory            `json:"history,omitempty"`
+}
+
+// WorkerHistory is the ordered presentation of persisted native items. Chat
+// message IDs are shared with Messages; tool and summary IDs match observation.
+type WorkerHistory struct {
+	Items     []Item           `json:"items"`
+	ElapsedMS map[string]int64 `json:"elapsedMs,omitempty"` // Terminal turns with measured duration, by TurnKey.
 }
 type TaskConversationMessage struct {
 	ID        string     `json:"id"`
