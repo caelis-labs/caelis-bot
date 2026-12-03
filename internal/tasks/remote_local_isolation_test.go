@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -171,6 +172,70 @@ func (f *heldIsolationRuntime) ReadWorkConversation(ctx context.Context, id stri
 	}
 	return []api.TaskConversationMessage{}, nil
 }
+func (f *heldIsolationRuntime) ValidateWorkFiles(ctx context.Context, id string, _ []api.InputFile) error {
+	return f.hold(ctx, "validate-input", id)
+}
+
+func TestPauseDuringPeerInputValidationPreservesOriginalTask(t *testing.T) {
+	f := &heldIsolationRuntime{
+		isolationReviewRuntime: &isolationReviewRuntime{fixtureRuntime: newRuntime()},
+		phase:                  "validate-input", held: make(chan struct{}), resume: make(chan struct{}),
+	}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "fixture", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := input("remote-before-update")
+	in.Machine = "peer-B"
+	task, err := m.StartTask(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.task = task.ID
+	name := "attachment.txt"
+	path := filepath.Join(root, name)
+	if err := os.WriteFile(path, []byte("synthetic Worker input"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	message := api.TaskMessage{
+		ID: task.ID, RequestID: "continue-with-file", Prompt: "Continue",
+		Files: []api.InputFile{{Name: name, Path: path}},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	type result struct {
+		task api.Task
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		task, err := m.SendTask(ctx, message)
+		done <- result{task, err}
+	}()
+	select {
+	case <-f.held:
+	case result := <-done:
+		t.Fatalf("remote validation was not reached: %v", result.err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	err = m.PauseIfIdle(func() error { return nil })
+	close(f.resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := <-done
+	if paused.err == nil || paused.task.Outcome != "rejected" || f.states[task.ID].ExecutionKey != "native-turn-1" {
+		t.Fatalf("continuation dispatched during update pause: %+v, %v", paused.task, paused.err)
+	}
+	m.ResumeAfterUpdate()
+	continued, err := m.SendTask(t.Context(), message)
+	if err != nil || continued.ID != task.ID || continued.Outcome != "accepted" || f.states[task.ID].ExecutionKey != "native-turn-2" {
+		t.Fatalf("original Worker could not continue after update pause: %+v, %v", continued, err)
+	}
+}
+
 func TestHeldPeerIOPreservesIndependentLocalAndPeerControls(t *testing.T) {
 	for _, phase := range []string{"prepare", "start", "send", "history"} {
 		t.Run(phase, func(t *testing.T) {

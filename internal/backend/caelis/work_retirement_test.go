@@ -28,7 +28,7 @@ func (f *workerAdmissionFixture) StartWork(_ context.Context, in api.WorkStart) 
 	return v, nil
 }
 
-func TestPendingProjectedUnknownIdleOwnersReleaseFullAdmission(t *testing.T) {
+func TestIndependentAdmissionPreservesUnknownCaelisOwners(t *testing.T) {
 	var gets atomic.Int32
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || !strings.HasPrefix(r.URL.Path, "/api/control/v1/sessions/work-") || !strings.HasSuffix(r.URL.Path, "/state") {
@@ -51,14 +51,23 @@ func TestPendingProjectedUnknownIdleOwnersReleaseFullAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 0 || page.Reserved != 8 {
-		t.Fatal("pending native unknowns did not reserve their eight possible slots", page, err)
+		t.Fatal("pending native unknowns were not tracked", page, err)
 	}
 	newTask, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "new-independent-worker", Title: "New task", Prompt: "produce an isolated artifact"})
-	if err != nil || newTask.Status != "working" || f.starts != 1 || gets.Load() != 8 {
-		t.Fatal("confirmed idle original owners still blocked admission", newTask, err, f.starts, gets.Load())
+	if err != nil || newTask.Status != "working" || f.starts != 1 || gets.Load() != 0 {
+		t.Fatal("independent admission touched original owners or failed", newTask, err, f.starts, gets.Load())
 	}
-	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 || page.Reserved != 0 {
-		t.Fatal("retired owners kept possible work slots", page, err)
+	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 || page.Reserved != 8 {
+		t.Fatal("independent admission changed the activity of original owners", page, err)
+	}
+	for i := range 8 {
+		id := "task-old-" + string(rune('a'+i))
+		if task, err := m.ReadTask(t.Context(), id); err != nil || task.ID != id || task.Status != "unknown" {
+			t.Fatal("explicit original-owner read did not preserve the task", task, err)
+		}
+	}
+	if page, err := m.QueryTasks(api.TaskQuery{}); err != nil || page.Running != 1 || page.Reserved != 0 || gets.Load() != 8 {
+		t.Fatal("explicit idle reads did not reconcile original activity", page, err, gets.Load())
 	}
 }
 

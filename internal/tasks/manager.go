@@ -956,6 +956,10 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, e
 		if e := workerAction(m, machine, func() error { return m.validateWorkerInputs(ctx, in.ID, in.Files) }); e != nil {
 			return m.rejectMessage(in, e)
 		}
+		// Remote validation releases op while waiting on the original owner.
+		if m.paused {
+			return m.rejectMessage(in, errors.New(m.text("host.installingUpdateRetryLater")))
+		}
 	}
 	m.mu.Lock()
 	current := m.state.Records[in.ID]
