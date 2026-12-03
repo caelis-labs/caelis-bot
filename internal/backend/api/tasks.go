@@ -76,10 +76,13 @@ type Task struct {
 
 	// ModelSelector and ModelName are presentation metadata captured from the
 	// original owner's session and catalog. They never select an execution route.
-	ModelSelector string `json:"modelSelector,omitempty"`
-	ModelName     string `json:"modelName,omitempty"`
+	ModelSelector         string `json:"modelSelector,omitempty"`
+	ModelName             string `json:"modelName,omitempty"`
+	ModelEndpointOverride bool   `json:"modelEndpointOverride,omitempty"`
+	// RuntimeName is the display name advertised by the original direct ACP Agent.
+	RuntimeName string `json:"runtimeName,omitempty"`
 	// ModelProvider is the native owner’s provider ID, used by some adapters
-	// to restore execution. It does not describe the user's model connection.
+	// to restore execution. The built-in openai ID is shared across connection types.
 	ModelProvider string `json:"modelProvider,omitempty"`
 }
 type TaskStart struct {

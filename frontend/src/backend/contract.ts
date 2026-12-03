@@ -594,6 +594,8 @@ export interface Task {
   result?: string;
   modelSelector?: string;
   modelName?: string;
+  modelEndpointOverride?: boolean;
+  runtimeName?: string;
   modelProvider?: string;
 }
 export interface TaskConversation {

@@ -182,3 +182,95 @@ func TestConversationExecutionUsesConfirmedNativeDefault(t *testing.T) {
 		t.Fatal("offline model accepted")
 	}
 }
+
+func TestWorkTitleRecordsOriginalCodexConnection(t *testing.T) {
+	const model = "fixture-sol"
+	for _, tc := range []struct {
+		name, nativeProvider, configuredProvider, model, baseURL, account, selector string
+		override                                                                    bool
+		accountReads                                                                int
+	}{
+		{name: "subscription", nativeProvider: "openai", model: model, account: "chatgpt", selector: "codex/" + model, accountReads: 1},
+		{name: "API", nativeProvider: "openai", configuredProvider: "openai", model: model, account: "apiKey", selector: "openai/" + model, accountReads: 1},
+		{name: "named provider", nativeProvider: "office-gateway", model: model, account: "chatgpt"},
+		{name: "endpoint override", nativeProvider: "openai", model: model, baseURL: "https://fixture.invalid/v1", account: "chatgpt", selector: "openai/" + model, override: true},
+		{name: "already qualified", nativeProvider: "openai", model: "codex/" + model, account: "apiKey", selector: "codex/" + model},
+		{name: "no account", nativeProvider: "openai", model: model, accountReads: 1},
+		{name: "config without matching provider", nativeProvider: "openai", configuredProvider: "other-provider", model: model, account: "chatgpt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, d, m := taskPair(t)
+			sendSynthetic(t, s, "connection-parent")
+			s.mu.Lock()
+			s.opts.WorkExecution.Model = tc.model
+			s.mu.Unlock()
+			f.mu.Lock()
+			d.provider = tc.nativeProvider
+			d.config = map[string]any{"config": map[string]any{"model_provider": tc.configuredProvider, "openai_base_url": tc.baseURL}}
+			account := map[string]any{"requiresOpenaiAuth": true}
+			if tc.account != "" {
+				account["account"] = map[string]any{"type": tc.account}
+			}
+			d.account = account
+			f.mu.Unlock()
+
+			started := newTask(t, m, "connection-worker")
+			obs, err := s.ObserveWork(t.Context(), started.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(task api.Task) {
+				t.Helper()
+				if task.Execution == nil || task.Execution.Model != tc.model || task.ModelProvider != tc.nativeProvider || task.ModelSelector != tc.selector || task.ModelEndpointOverride != tc.override {
+					t.Fatalf("task display and native facts = %+v", task)
+				}
+			}
+			check(obs.State.Task)
+			if obs.Owner.Runtime != "codex" {
+				t.Fatalf("observation lost its native owner: %+v", obs.Owner)
+			}
+			f.mu.Lock()
+			cwd, reads := d.connectionCwd, d.accountReads
+			d.account = map[string]any{"requiresOpenaiAuth": true, "account": map[string]string{"type": "amazonBedrock"}}
+			f.mu.Unlock()
+			if reads != tc.accountReads || (tc.nativeProvider == "openai" && cwd != started.Workspace) {
+				t.Fatalf("connection read had cwd %q and %d account reads", cwd, reads)
+			}
+
+			reloaded := NewSession(s.opts)
+			defer reloaded.cancelLife()
+			if reloaded.loadErr != nil {
+				t.Fatal(reloaded.loadErr)
+			}
+			record := reloaded.binding.Tasks[started.ID]
+			check(reloaded.taskView(record))
+			// Old records retain the native receipt without inheriting today's account.
+			record.View.ModelSelector, record.View.ModelEndpointOverride = "", false
+			legacy := reloaded.taskView(record)
+			if legacy.ModelSelector != "" || legacy.ModelProvider != tc.nativeProvider {
+				t.Fatalf("legacy projection invented a connection: %+v", legacy)
+			}
+			if tc.selector == "" {
+				return
+			}
+			finishTask(s, f, started.ID, "completed")
+			if _, err := m.ReadTask(t.Context(), started.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.SendTask(t.Context(), api.TaskMessage{ID: started.ID, RequestID: "connection-followup", Prompt: "Continue synthetic work"}); err != nil {
+				t.Fatal(err)
+			}
+			continued, err := s.ObserveWork(t.Context(), started.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(continued.State.Task)
+			f.mu.Lock()
+			resumedProvider, reads := d.resumed["modelProvider"], d.accountReads
+			f.mu.Unlock()
+			if resumedProvider != tc.nativeProvider || reads != tc.accountReads {
+				t.Fatalf("continuation used provider %v and took %d account reads", resumedProvider, reads)
+			}
+		})
+	}
+}

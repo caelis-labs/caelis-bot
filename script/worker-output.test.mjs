@@ -4,7 +4,7 @@ import {workerMessages,workerMessageStart} from '../frontend/src/worker-messages
 import {createWorkerOutputReader,retainWorkerOutput} from '../frontend/src/worker-output-read.ts';
 import {displayedWorkerTask,workerTitleDetails} from '../frontend/src/worker-title.ts';
 
-const title=task=>workerTitleDetails(task,key=>({'chat.splitRemote':'Remote','settings.acpViaCaelis':'ACP via Caelis'}[key]));
+const title=task=>workerTitleDetails(task,key=>({'chat.splitRemote':'Remote','chat.modelCustomEndpoint':'Custom endpoint','settings.acpViaCaelis':'ACP via Caelis'}[key]));
 
 const observation=(items,status='running')=>({task:{id:'original-task',status},items,revision:'fixture'});
 const transcript=(text,status='running')=>({status,messages:[{id:'original-message',role:'assistant',text}]});
@@ -53,10 +53,17 @@ test('a confirmed Worker model can arrive without a new timeline revision',async
  await f.poll.read();
  await f.poll.read();
  assert.equal(f.observations.length,3);
- assert.equal(title(f.observations[2].task),'Original peer · Codex · native-worker-model');
+ assert.equal(title(f.observations[2].task),'Original peer · Codex · native-provider/native-worker-model');
  next={...next,task:{...next.task,modelName:'catalog/native-worker-model'}};
  await f.poll.read();
  assert.equal(title(f.observations[3].task),'Original peer · Codex · catalog/native-worker-model');
+ next={...next,task:{...next.task,runtime:'antigravity'}};
+ await f.poll.read();
+ next={...next,task:{...next.task,runtimeName:'Fixture Agent v2'}};
+ await f.poll.read();
+ await f.poll.read();
+ assert.equal(f.observations.length,6);
+ assert.equal(title(f.observations[5].task),'Original peer · Fixture Agent v2 · catalog/native-worker-model');
 });
 
 test('Worker titles preserve catalog route identity and omit unknown historical facts',()=>{
@@ -66,6 +73,13 @@ test('Worker titles preserve catalog route identity and omit unknown historical 
  assert.equal(title({runtime:'caelis',modelSelector:relay,modelName:`Antigravity — ${carbon}`}),'ACP via Caelis · Antigravity — Gemini 4 Carbon');
  assert.equal(title({runtime:'caelis',execution:{model:relay}}),'ACP via Caelis · antigravity');
  assert.equal(title({runtime:'antigravity',execution:{model:'carbon'},modelName:carbon}),'Antigravity · Gemini 4 Carbon');
+ assert.equal(title({runtime:'antigravity',runtimeName:'Agent from handshake',machine:'peer',machineName:'Mac Studio',execution:{model:'carbon'},modelName:carbon}),'Mac Studio · Agent from handshake · Gemini 4 Carbon');
+ const nativeCodex={runtime:'codex',modelProvider:'openai',execution:{model:'gpt-6.2-sol'}};
+ assert.equal(title({...nativeCodex,modelSelector:selectors[0]}),'Codex · codex/gpt-6.2-sol');
+ assert.equal(title({...nativeCodex,modelSelector:selectors[1],machine:'peer',machineName:'Mac Studio'}),'Mac Studio · Codex · openai/gpt-6.2-sol');
+ assert.equal(title({...nativeCodex,modelSelector:selectors[1],modelEndpointOverride:true}),'Codex · openai/gpt-6.2-sol · Custom endpoint');
+ assert.equal(title({...nativeCodex,modelProvider:'office-gateway',execution:{model:'openai/gpt-6.2-sol'}}),'Codex · office-gateway/openai/gpt-6.2-sol');
+ assert.equal(title({...nativeCodex,modelProvider:'office-gateway',execution:{model:'office-gateway/gpt-6.2-sol'}}),'Codex · office-gateway/gpt-6.2-sol');
  assert.equal(title({execution:{profile:'codex:0123456789abcdef',model:'gpt-6.2-sol'},modelProvider:'openai'}),'Codex · gpt-6.2-sol');
  assert.equal(title({execution:{model:'native-model'}}),'native-model');
  assert.equal(title({machine:'peer',modelProvider:'openai'}),'Remote');

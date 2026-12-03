@@ -97,6 +97,7 @@ type connection struct {
 	capabilities     wire.AgentCapabilities
 	systemPrompt     bool
 	build            string
+	agentName        string
 	configMu         sync.Mutex
 	config           []wire.SessionConfigOption
 }
@@ -315,6 +316,7 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 		s.Task.Workspace = cwd
 		if id == "" {
 			s.Task.ModelSelector, s.Task.ModelName = actual.Model, modelName
+			s.Task.RuntimeName = c.agentName
 		}
 	}
 	if err = s.save(); err != nil {

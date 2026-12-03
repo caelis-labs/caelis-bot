@@ -21,13 +21,17 @@ type taskFixture struct {
 	threadParams, turnParams map[string]any
 	uncertain                bool
 	config                   any
+	provider                 string
+	account                  any
+	connectionCwd            string
+	accountReads             int
 	resumed                  map[string]any
 	models                   map[string]threadExecutionResponse
 }
 
 func taskPair(t *testing.T) (*Session, *sessionFixture, *taskFixture, *tasks.Manager) {
 	s, f := sessionPair(t, "hold")
-	d := &taskFixture{config: map[string]any{"config": map[string]any{"model": nil}}, models: map[string]threadExecutionResponse{}}
+	d := &taskFixture{config: map[string]any{"config": map[string]any{"model": nil}}, provider: "fixture-provider", models: map[string]threadExecutionResponse{}}
 	f.mu.Lock()
 	f.workers = map[string]nativeThread{}
 	f.handle = func(m wireMessage) (any, bool) {
@@ -37,7 +41,13 @@ func taskPair(t *testing.T) (*Session, *sessionFixture, *taskFixture, *tasks.Man
 		defer f.mu.Unlock()
 		switch m.Method {
 		case "config/read":
+			d.connectionCwd, _ = p["cwd"].(string)
 			return d.config, true
+		case "account/read":
+			if d.account != nil {
+				d.accountReads++
+				return d.account, true
+			}
 		case "thread/start":
 			if p["developerInstructions"] != botpolicy.WorkerInstructions {
 				return nil, false
@@ -52,7 +62,7 @@ func taskPair(t *testing.T) (*Session, *sessionFixture, *taskFixture, *tasks.Man
 			}
 			effort, _ := p["config"].(map[string]any)["model_reasoning_effort"].(string)
 			tier, _ := p["serviceTier"].(string)
-			r := threadExecutionResponse{Thread: thread, Model: model, ModelProvider: "fixture-provider", ReasoningEffort: effort, ServiceTier: tier}
+			r := threadExecutionResponse{Thread: thread, Model: model, ModelProvider: d.provider, ReasoningEffort: effort, ServiceTier: tier}
 			d.models[thread.ID] = r
 			return r, true
 		case "thread/resume":
