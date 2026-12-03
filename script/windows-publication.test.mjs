@@ -81,3 +81,15 @@ test('retention orders product baselines then stable over preview, and rejects u
  assert.equal(compareWindows('v1.2.3-windows.preview.10','v1.2.3-windows.preview.2'),1);
  assert.throws(()=>windowsCleanupKeys(['caelis-bot/releases/windows-amd64/v1.2.3/private.txt'],'v1.2.3'),/Unexpected/);
 });
+
+test('stable Windows stages packages on the existing release without promoting the draft', () => fixture('v1.2.3', f => {
+  let visible;
+  const stage = () => publishWindows(f.dir, f.tag, f.source, false, f.run, {
+    stageOnly: true, reportVisibility: value => { visible = value; },
+  });
+  assert.match(stage(), /Staged Windows/);
+  assert.match(stage(), /Staged Windows/);
+  assert.equal(visible, false);
+  assert.equal(f.calls.filter(c => c[2] === 'upload').length, 6);
+  assert.equal(f.calls.filter(c => c[2] === 'edit' || c[2] === 'create').length, 0);
+}));

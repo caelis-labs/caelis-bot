@@ -1,5 +1,5 @@
 import {releaseCommand} from './release-network.mjs';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -111,7 +111,7 @@ export function publishPlatform(directory, options, run = (command, args) => rel
     const path = join(temporary, receipt.receipt);
     writeFileSync(path, JSON.stringify(receipt, null, 2) + '\n');
     ensure(receipt.receipt, digest(readFileSync(path)), path);
-    if (current.draft) {
+    if (current.draft && !options.stageOnly) {
       // Keep the release draft until the verified assets and receipt exist.
       let editError;
       try { run('gh', ['release', 'edit', tag, '--repo', repository, '--draft=false', '--prerelease=false', '--latest=false']); }
@@ -119,15 +119,21 @@ export function publishPlatform(directory, options, run = (command, args) => rel
       current = release();
       if (current.draft && editError) throw editError;
     }
-    if (current.draft) throw new Error('Release remains a draft');
+    if (current.draft && !options.stageOnly) throw new Error('Release remains a draft');
     if (current.tag_name !== tag || current.prerelease) throw new Error('Published release metadata mismatch');
+    options.reportVisibility?.(!current.draft);
     return receipt;
   } finally { rmSync(temporary, {recursive: true, force: true}); }
+}
+
+function writeVisibility(isPublic) {
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `public=${isPublic}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [directory, os = 'macos', arch = 'arm64', channel = 'stable'] = process.argv.slice(2);
   const options = {tag: process.env.BOT_RELEASE_TAG, source: process.env.BOT_RELEASE_SOURCE_SHA,
-    os, arch, channel, validation: process.env.BOT_RELEASE_VALIDATION};
+    os, arch, channel, validation: process.env.BOT_RELEASE_VALIDATION,
+    stageOnly: process.env.BOT_STAGE_ONLY === 'true', reportVisibility: writeVisibility};
   console.log(JSON.stringify(publishPlatform(resolve(directory), options).key));
 }
