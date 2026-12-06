@@ -2,9 +2,12 @@ package caelis
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -79,5 +82,49 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 	}
 	if modelText != followup.Text {
 		t.Fatalf("follow-up duplicated resident context: %q", modelText)
+	}
+}
+
+func TestOrderedCaelisInputReachesNativePrompt(t *testing.T) {
+	var prompt wire.PromptRequest
+	var resource wire.SessionResourceRequest
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/resources") {
+			if err := json.NewDecoder(r.Body).Decode(&resource); err != nil {
+				t.Error(err)
+			}
+			data, err := base64.StdEncoding.DecodeString(resource.Data)
+			if err != nil || string(data) != "csv fixture" {
+				t.Error("wrong uploaded file content", err)
+			}
+			writeFixture(w, wire.CommandResult{OperationId: value(resource.OperationId), Outcome: wire.OutcomeCommitted,
+				SessionResource: &wire.SessionResource{Id: "fixture-resource", SessionId: value(resource.SessionId), Size: len(data), Sha256: resource.Sha256}})
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
+			t.Error(err)
+		}
+		writeFixture(w, wire.CommandResult{OperationId: value(prompt.OperationId), Outcome: "accepted", Target: &wire.CommandTarget{TurnId: pointer("ordered-turn")}})
+	})
+	files := []api.InputFile{
+		{Name: "picture.png", Path: filepath.Join(t.TempDir(), "picture.png")},
+		{Name: "data.csv", Path: filepath.Join(t.TempDir(), "data.csv")},
+	}
+	for i, data := range []string{"image bytes at the adapter boundary", "csv fixture"} {
+		if err := os.WriteFile(files[i].Path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := api.Submission{ID: "ordered-caelis", Text: "先看再看结尾", AttachmentOffsets: []int{len("先看"), len("先看再看")}}
+	receipt, err := s.Submit(t.Context(), in, files)
+	if err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	parts := prompt.ContentParts
+	if value(prompt.Input) != "" || len(parts) != 5 ||
+		value(parts[0].Text) != "先看" || parts[1].Type != "image" ||
+		value(parts[1].Data) != base64.StdEncoding.EncodeToString([]byte("image bytes at the adapter boundary")) ||
+		value(parts[2].Text) != "再看" || !strings.Contains(value(parts[3].Text), "fixture-resource") || value(parts[4].Text) != "结尾" {
+		t.Fatal("unexpected typed order", prompt)
 	}
 }

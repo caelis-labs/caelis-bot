@@ -146,7 +146,7 @@ type uploadURLResult struct {
 func (p *protocol) uploadURL(result uploadURLResult, fileKey string) (string, error) {
 	base := p.cdnBase
 	if base == "" {
-		base = "https://novac2c.cdn.weixin.qq.com/c2c"
+		base = defaultCDN
 	}
 	target := strings.TrimSpace(result.FullURL)
 	if len(target) > 8<<10 || len(result.Param) > 8<<10 {

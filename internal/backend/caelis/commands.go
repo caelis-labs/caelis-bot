@@ -317,7 +317,15 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	if !retry && api.SystemDispatchExpired(ctx) {
 		return receipt, api.ErrSystemDispatchExpired
 	}
+	chunks, err := in.AttachmentText(len(files))
+	if err != nil {
+		receipt.Message = err.Error()
+		return receipt, nil
+	}
 	modelText := in.ModelInputText()
+	if chunks != nil {
+		modelText = "" // The typed parts carry the entire prompt.
+	}
 	req := wire.PromptRequest{OperationId: &in.ID, SessionId: &sid, Input: &modelText, SourceKind: &source}
 	if grant != "" {
 		req.GrantId = &grant
@@ -331,6 +339,18 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	if fileErr != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: fileErr.Error()}, nil
 	}
+	if chunks != nil {
+		var parts []wire.PromptContentPart
+		for i, chunk := range chunks {
+			if strings.TrimSpace(chunk) != "" {
+				parts = append(parts, wire.PromptContentPart{Type: "text", Text: &chunk})
+			}
+			if i < len(req.ContentParts) {
+				parts = append(parts, req.ContentParts[i])
+			}
+		}
+		req.ContentParts = parts
+	}
 	var out wire.CommandResult
 	var e error
 	if !retry {
@@ -338,7 +358,11 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		if s.state.ContextInputs == nil {
 			s.state.ContextInputs = map[string]int{}
 		}
-		s.state.ContextInputs[in.ID] = len(in.ModelQuotePrefix())
+		prefix := in.ModelQuotePrefix()
+		if chunks != nil && in.ModelInputOverride != "" {
+			prefix = "" // Ordered uploads place the host metadata after the last file.
+		}
+		s.state.ContextInputs[in.ID] = len(prefix)
 		if s.state.ContextRequests == nil {
 			s.state.ContextRequests = map[string]string{}
 		}
@@ -367,8 +391,12 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 				s.state.ContextInputs = map[string]int{}
 			}
 			s.state.ContextInputs[in.ID] += len(seed)
-			text := seed + modelText
-			req.Input = &text
+			if chunks != nil {
+				req.ContentParts = append([]wire.PromptContentPart{{Type: "text", Text: &seed}}, req.ContentParts...)
+			} else {
+				text := seed + modelText
+				req.Input = &text
+			}
 		}
 		s.mu.Unlock()
 		if e != nil {
@@ -427,9 +455,10 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 
 func submissionFingerprint(in api.Submission, files []api.InputFile) string {
 	return api.WorkFingerprint(struct {
-		Input api.Submission
-		Files []api.InputFile
-	}{in, files})
+		Input   api.Submission
+		Files   []api.InputFile
+		Offsets []int `json:",omitempty"`
+	}{in, files, in.AttachmentOffsets})
 }
 func (s *Session) Interrupt(ctx context.Context) error {
 	s.step.Lock()

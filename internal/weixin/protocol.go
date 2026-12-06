@@ -1,4 +1,4 @@
-// Package weixin implements the text subset of Tencent/openclaw-weixin 2.4.9's
+// Package weixin implements the private-chat subset of Tencent/openclaw-weixin 2.4.9's
 // published iLink protocol. Channel ownership is described in docs/architecture.md.
 // Copyright (c) Tencent. The upstream MIT license is in licenses/openclaw-weixin-LICENSE.
 package weixin
@@ -20,6 +20,7 @@ import (
 )
 
 const defaultBase = "https://ilinkai.weixin.qq.com"
+const defaultCDN = "https://novac2c.cdn.weixin.qq.com/c2c"
 const channelVersion = "2.4.9"
 const clientVersion = "132105" // 0x00020409
 
@@ -41,18 +42,54 @@ type textItem struct {
 type cdnMedia struct {
 	QueryParam string `json:"encrypt_query_param"`
 	AESKey     string `json:"aes_key"`
+	FullURL    string `json:"full_url,omitempty"`
 	Type       int    `json:"encrypt_type"`
 }
 type fileItem struct {
 	Media cdnMedia `json:"media"`
 	Name  string   `json:"file_name"`
+	MD5   string   `json:"md5,omitempty"`
 	Len   string   `json:"len"`
 }
-type messageItem struct {
-	Type int       `json:"type"`
-	Text *textItem `json:"text_item,omitempty"`
-	File *fileItem `json:"file_item,omitempty"`
+type imageItem struct {
+	Media  cdnMedia `json:"media"`
+	AESKey string   `json:"aeskey"`
 }
+type messageItem struct {
+	Type  int        `json:"type"`
+	Text  *textItem  `json:"text_item,omitempty"`
+	Image *imageItem `json:"image_item,omitempty"`
+	File  *fileItem  `json:"file_item,omitempty"`
+}
+
+// Decode media payloads independently so a malformed descriptor can settle
+// as one failed attachment without blocking the update cursor.
+func (item *messageItem) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		Type  int             `json:"type"`
+		Text  *textItem       `json:"text_item"`
+		Image json.RawMessage `json:"image_item"`
+		File  json.RawMessage `json:"file_item"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*item = messageItem{Type: fields.Type, Text: fields.Text}
+	switch fields.Type {
+	case 2:
+		var image *imageItem
+		if json.Unmarshal(fields.Image, &image) == nil {
+			item.Image = image
+		}
+	case 4:
+		var file *fileItem
+		if json.Unmarshal(fields.File, &file) == nil {
+			item.File = file
+		}
+	}
+	return nil
+}
+
 type message struct {
 	MessageID    wireID        `json:"message_id"`
 	Seq          json.Number   `json:"seq"`
@@ -130,7 +167,7 @@ func newProtocol(base, token string, client *http.Client) (*protocol, error) {
 	if client == nil {
 		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	return &protocol{client: client, base: strings.TrimRight(base, "/"), token: token, cdnBase: "https://novac2c.cdn.weixin.qq.com/c2c"}, nil
+	return &protocol{client: client, base: strings.TrimRight(base, "/"), token: token, cdnBase: defaultCDN}, nil
 }
 
 // QR redirects and a returned API base are server supplied. Restrict them to

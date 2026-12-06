@@ -25,10 +25,14 @@ func RecognizedCommand(body string) bool {
 	return localCommand(body) || textchannel.RecognizedCommand(body)
 }
 
-func (b *Bridge) recordInput(owner string, in inbound) {
+func (b *Bridge) recordInput(owner string, in inbound, status string) {
+	body := in.Text
+	if in.hasMedia() && body == "" {
+		body = "[微信附件]"
+	}
 	b.host.RecordInput(textchannel.Inbound{
-		Channel: "weixin", Conversation: owner + "\x00" + in.ContextToken, ID: in.ID, Text: in.Text,
-		ControlCommand: in.Secret || RecognizedCommand(in.Text),
+		Channel: "weixin", Conversation: owner + "\x00" + in.ContextToken, ID: in.ID, Text: body, InputStatus: status,
+		ControlCommand: in.Secret || !in.hasMedia() && RecognizedCommand(in.Text),
 	}, in.Secret)
 }
 

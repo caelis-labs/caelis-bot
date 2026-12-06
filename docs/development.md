@@ -49,6 +49,21 @@ Check protocol generation only when changing its inputs; commit the manifest and
 consumed generated contracts together. CI routing and exact-source release gates
 are described in [branch policy](release.md#required-checks-and-branch-policy).
 
+### Weixin inbound attachments
+
+The adapter tests use synthetic iLink updates and encrypted CDN bytes. To also
+exercise an installed Codex App Server with a disposable profile and a loopback
+model fixture on macOS or Linux, run:
+
+```sh
+GOWORK=off CAELIS_BOT_TEST_CODEX="$(command -v codex)" \
+  go test ./internal/weixin -run '^TestWeixinInbound' -count=1 -v
+```
+
+The fixture checks native image pixels, ordinary file bytes, mixed content order,
+the returned summaries and desktop attachment handles. It uses no Weixin account
+or external model endpoint.
+
 ### Worker completion delivery
 
 The opt-in product acceptance uses the actual Bot `serve` entry and an installed

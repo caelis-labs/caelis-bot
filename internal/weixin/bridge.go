@@ -46,12 +46,20 @@ type Status struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 type inbound struct {
-	ID           string `json:"id"`
-	Text         string `json:"text"`
-	ContextToken string `json:"contextToken"`
-	Secret       bool   `json:"secret,omitempty"` // body is held only in memory
-	PromptID     string `json:"promptId,omitempty"`
+	ID           string         `json:"id"`
+	Text         string         `json:"text"`
+	ContextToken string         `json:"contextToken"`
+	Secret       bool           `json:"secret,omitempty"` // body is held only in memory
+	PromptID     string         `json:"promptId,omitempty"`
+	Media        []inboundMedia `json:"media,omitempty"`
+	MediaIssue   string         `json:"mediaIssue,omitempty"`
 }
+
+func (in inbound) hasMedia() bool { return len(in.Media) != 0 || in.MediaIssue != "" }
+func (in inbound) isControl() bool {
+	return in.Secret || !in.hasMedia() && textchannel.IsCommand(in.Text)
+}
+
 type outbound struct {
 	State        string `json:"state"`
 	ArtifactID   string `json:"artifactId,omitempty"` // owned Host handle; never a path
@@ -116,6 +124,7 @@ type document struct {
 	Inputs           map[string]string   `json:"inputs"`
 	Outputs          map[string]outbound `json:"outputs"`
 	FileIssue        string              `json:"fileIssue,omitempty"`
+	InboundIssue     string              `json:"inboundIssue,omitempty"`
 	MirrorV2         bool                `json:"mirrorV2,omitempty"`
 	LocalIMSeeded    bool                `json:"localImSeeded,omitempty"`
 }
@@ -247,7 +256,11 @@ func (b *Bridge) Status() Status {
 	if b.candidate != nil {
 		owner = b.candidate.UserID
 	}
-	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: b.issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
+	issue := b.issue
+	if issue == "" {
+		issue = b.state.InboundIssue
+	}
+	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -681,12 +694,11 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 		oldWindow, oldContext := b.state.Window, b.state.ContextToken
 		oldPaused, oldStart := b.state.Delivery.PausedWindow, b.state.Delivery.StartAt
 		b.state.PauseUntil = 0
-		if len(b.state.Inbox) > 100 {
-			b.issue = "backlog"
-			b.mu.Unlock()
-			sleep(ctx, 5*time.Second)
-			continue
-		}
+		// Leave headroom in the durable document for delivery state. If a batch
+		// fills the inbox, persist its prefix and keep the old cursor. The
+		// original message IDs deduplicate that prefix on the next poll.
+		queued, _ := json.Marshal(b.state.Inbox)
+		queuedBytes, backlog := len(queued), false
 		for _, msg := range result.Messages {
 			if msg.Type != 1 || msg.Group != "" || msg.From != b.state.OwnerID || (msg.To != "" && msg.To != b.state.BotID) || msg.MessageID == "" {
 				continue
@@ -705,22 +717,38 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 			if duplicate {
 				continue
 			}
-			body := textOf(msg)
-			if body == "" || len(body) > 32<<10 {
+			in := inbound{ID: key, Text: textOf(msg), ContextToken: msg.ContextToken}
+			mediaOf(msg, &in)
+			if (in.Text == "" || len(in.Text) > 32<<10) && !in.hasMedia() {
 				continue
 			}
-			controlIn := textchannel.Inbound{Channel: "weixin", Conversation: msg.ContextToken, ID: key, Text: body}
-			promptID := ""
+			controlIn := textchannel.Inbound{Channel: "weixin", Conversation: msg.ContextToken, ID: key, Text: in.Text}
 			if b.host.TextControl != nil {
-				promptID = b.host.TextControl.SecretPrompt(controlIn)
+				in.PromptID = b.host.TextControl.SecretPrompt(controlIn)
 			}
-			secret := promptID != ""
-			stored := body
-			if secret {
-				b.secretInbox[key] = body
-				stored = "" // never put the marked value in the persistent inbox
+			if in.PromptID != "" {
+				if in.hasMedia() {
+					// Private answers must be sent as standalone controls. Do not
+					// give either the answer or its attachments model authority.
+					in.Media, in.MediaIssue = nil, mediaRejected
+				} else {
+					in.Secret = true
+				}
+				in.Text = ""
 			}
-			b.state.Inbox = append(b.state.Inbox, inbound{ID: key, Text: stored, ContextToken: msg.ContextToken, Secret: secret, PromptID: promptID})
+			if len(in.Text) > 32<<10 {
+				in.Text, in.Media, in.MediaIssue = "", nil, mediaTooLarge
+			}
+			encoded, _ := json.Marshal(in)
+			queuedBytes += len(encoded) + 1
+			if len(b.state.Inbox) >= 100 || queuedBytes > 2<<20 && len(b.state.Inbox) > 0 {
+				backlog = true
+				break
+			}
+			if in.Secret {
+				b.secretInbox[key] = controlIn.Text
+			}
+			b.state.Inbox = append(b.state.Inbox, in)
 			// Even an input without a usable context fences the prior window.
 			// It cannot authorize another send using the previous token.
 			if b.remainingLocked(true) == 0 {
@@ -735,7 +763,7 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 			b.state.ContextToken = msg.ContextToken
 			b.state.Window = sendWindow{OwnerID: b.state.OwnerID, InputID: key, ContextToken: msg.ContextToken, InputAt: b.now().UnixMilli()}
 		}
-		if result.Cursor != "" {
+		if !backlog && result.Cursor != "" {
 			b.state.Cursor = result.Cursor
 		}
 		if b.state.Cursor != oldCursor || len(b.state.Inbox) != len(oldInbox) || oldPause != 0 {
@@ -753,7 +781,9 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 				continue
 			}
 		}
-		if b.issue == "network" || b.issue == "remote_error" || b.issue == "backlog" || b.issue == "session_cooldown" {
+		if backlog {
+			b.issue = "backlog"
+		} else if b.issue == "network" || b.issue == "remote_error" || b.issue == "backlog" || b.issue == "session_cooldown" {
 			b.issue = ""
 		}
 		received := append([]inbound(nil), b.state.Inbox[len(oldInbox):]...)
@@ -763,8 +793,11 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 		// Request-ID deduplication keeps the later dispatch echo in its place.
 		if b.host.RecordInput != nil {
 			for _, in := range received {
-				b.recordInput(owner, in)
+				b.recordInput(owner, in, "")
 			}
+		}
+		if backlog {
+			sleep(ctx, 5*time.Second)
 		}
 	}
 }
@@ -795,8 +828,8 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 	in := b.state.Inbox[index]
 	secretText := b.secretInbox[in.ID]
 	controlIn := textchannel.Inbound{Channel: "weixin", Conversation: in.ContextToken, ID: in.ID, Text: in.Text}
-	control := in.Secret || textchannel.IsCommand(in.Text)
-	if !control {
+	control := in.isControl()
+	if !control && in.MediaIssue == "" {
 		snapshot := b.host.Snapshot()
 		recovery := b.host.Recovery()
 		if snapshot.Connection != "ready" && snapshot.Connection != "connected" || recovery.Automatic || recovery.InProgress || recovery.Manual {
@@ -805,7 +838,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 			index = -1
 			for i := 1; i < len(b.state.Inbox); i++ {
 				candidate := b.state.Inbox[i]
-				if candidate.Secret || textchannel.IsCommand(candidate.Text) {
+				if candidate.isControl() {
 					index = i
 					break
 				}
@@ -820,7 +853,16 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 			control = true
 		}
 	}
+	var p *protocol
+	if len(transports) > 0 {
+		p = transports[0]
+	}
 	if state := b.state.Inputs[in.ID]; state != "" && state != "queued" {
+		if in.hasMedia() && state == "dispatching" {
+			b.mu.Unlock()
+			b.finishMediaFailure(ctx, p, in, index, "unknown", "input_uncertain")
+			return
+		}
 		if in.Secret && b.host.TextControl != nil {
 			registered := b.expectNoticeLocked(controlIn, knownNotices)
 			if b.saveLocked() != nil {
@@ -841,6 +883,40 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		}
 		return
 	}
+	var files []api.InputFile
+	var offsets []int
+	var recovery api.RecoveryState
+	if in.hasMedia() {
+		b.mu.Unlock()
+		if in.MediaIssue != "" {
+			b.finishMediaFailure(ctx, p, in, index, "rejected", in.MediaIssue)
+			return
+		}
+		if p == nil {
+			return
+		}
+		recovery = b.host.Recovery()
+		dir, err := os.MkdirTemp(filepath.Dir(b.path), ".weixin-incoming-")
+		if err == nil {
+			defer os.RemoveAll(dir)
+			err = localstate.ProtectDirectory(dir)
+		}
+		if err == nil {
+			files, offsets, err = prepareInboundMedia(ctx, p, in, dir)
+		}
+		if ctx.Err() != nil {
+			return // the original queue entry remains ready for safe download
+		}
+		if err != nil {
+			issue := mediaFailed
+			if errors.Is(err, errInboundSize) {
+				issue = mediaTooLarge
+			}
+			b.finishMediaFailure(ctx, p, in, index, "rejected", issue)
+			return
+		}
+		b.mu.Lock()
+	}
 	registered := ""
 	if control && !localCommand(in.Text) && b.host.TextControl != nil {
 		registered = b.expectNoticeLocked(controlIn, knownNotices)
@@ -858,7 +934,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 	owner := b.state.OwnerID
 	b.mu.Unlock()
 	if b.host.RecordInput != nil {
-		b.recordInput(owner, in)
+		b.recordInput(owner, in, "")
 	}
 	if control {
 		if localCommand(in.Text) {
@@ -902,12 +978,18 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		b.mu.Unlock()
 		return
 	}
-	recovery := b.host.Recovery()
+	if !in.hasMedia() {
+		recovery = b.host.Recovery()
+	}
 	if b.host.TextControl != nil {
 		b.mu.Lock()
 		conversation := b.state.OwnerID + "\x00" + in.ContextToken
 		b.mu.Unlock()
 		if err := b.host.TextControl.RecordOrigin(in.ID, textchannel.Origin{Channel: "weixin", Conversation: conversation}); err != nil {
+			if in.hasMedia() {
+				b.finishMediaFailure(ctx, p, in, index, "rejected", mediaRejected)
+				return
+			}
 			b.mu.Lock()
 			b.state.Inputs[in.ID] = "rejected"
 			b.state.Inbox = append(b.state.Inbox[:index], b.state.Inbox[index+1:]...)
@@ -920,7 +1002,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		}
 	}
 	work, stop := context.WithTimeout(ctx, 30*time.Second)
-	receipt, err := b.host.Submit(work, api.Submission{ID: in.ID, Text: in.Text, IngressFence: recovery.Fence}, nil)
+	receipt, err := b.host.Submit(work, api.Submission{ID: in.ID, Text: in.Text, IngressFence: recovery.Fence, AttachmentOffsets: offsets}, files)
 	stop()
 	b.mu.Lock()
 	if errors.Is(err, api.ErrRecoveryPending) {
@@ -936,8 +1018,20 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 	if err != nil && outcome != "rejected" {
 		outcome = "unknown"
 	}
+	if in.hasMedia() && outcome != "accepted" {
+		b.mu.Unlock()
+		issue := mediaRejected
+		if outcome == "unknown" {
+			issue = "input_uncertain"
+		}
+		b.finishMediaFailure(ctx, p, in, index, outcome, issue)
+		return
+	}
 	b.state.Inputs[in.ID] = outcome
 	if outcome == "accepted" {
+		if in.hasMedia() && b.state.InboundIssue != "input_uncertain" {
+			b.state.InboundIssue = ""
+		}
 		b.state.HasInput = true
 		b.state.AcceptedInputID = in.ID
 		if b.state.Window.InputID == in.ID {

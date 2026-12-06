@@ -36,10 +36,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		return api.Receipt{}, api.ErrRecoveryPending
 	}
 	fp := api.WorkFingerprint(struct {
-		Input  api.Submission
-		Source api.SystemSource
-		Files  []api.InputFile
-	}{in, in.SystemSource, files})
+		Input   api.Submission
+		Offsets []int `json:",omitempty"`
+		Source  api.SystemSource
+		Files   []api.InputFile
+	}{in, in.AttachmentOffsets, in.SystemSource, files})
 	for _, owner := range e.residents() {
 		if old, ok := owner.Operations[in.ID]; ok {
 			e.mu.Unlock()
@@ -62,6 +63,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	if in.Quoted != nil {
 		text = in.ModelQuotePrefix() + text
 	}
+	chunks, err := in.AttachmentText(len(files))
+	if err != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
+	}
+	prefix := ""
 	var seed api.ContextSeed
 	if tools != nil {
 		e.consumeSeed(s, tools)
@@ -81,9 +87,12 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		if !c.systemPrompt {
 			instructions = residentInstructions(tools) + "\n"
 		}
-		text = instructions + tools.ResidentIdentityContext(in.ID) + seed.Text + "\n" + text
+		prefix = instructions + tools.ResidentIdentityContext(in.ID) + seed.Text + "\n"
 	}
-	blocks, err := promptContent(c, text, files)
+	if chunks != nil {
+		chunks[0] = prefix + chunks[0]
+	}
+	blocks, err := promptContent(c, prefix+text, files, chunks)
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
 	}
@@ -102,9 +111,15 @@ func existingReceipt(id, fp string, old operation) (api.Receipt, error) {
 	return api.Receipt{ID: id, Outcome: old.Outcome}, nil
 }
 
-func promptContent(c *connection, text string, files []api.InputFile) ([]wire.ContentBlock, error) {
-	blocks := []wire.ContentBlock{wire.TextBlock(text)}
-	for _, file := range files {
+func promptContent(c *connection, text string, files []api.InputFile, ordered []string) ([]wire.ContentBlock, error) {
+	var blocks []wire.ContentBlock
+	if ordered == nil {
+		blocks = append(blocks, wire.TextBlock(text))
+	}
+	for i, file := range files {
+		if ordered != nil && strings.TrimSpace(ordered[i]) != "" {
+			blocks = append(blocks, wire.TextBlock(ordered[i]))
+		}
 		if !filepath.IsAbs(file.Path) {
 			return nil, errors.New("Invalid attachment path.")
 		}
@@ -113,6 +128,9 @@ func promptContent(c *connection, text string, files []api.InputFile) ([]wire.Co
 			return nil, err
 		}
 		blocks = append(blocks, block)
+	}
+	if ordered != nil && strings.TrimSpace(ordered[len(files)]) != "" {
+		blocks = append(blocks, wire.TextBlock(ordered[len(files)]))
 	}
 	return blocks, nil
 }

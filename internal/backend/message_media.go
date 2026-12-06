@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -33,6 +34,15 @@ func (s *Service) retainMessageMedia(in api.Submission, files []api.InputFile) e
 	}
 	if err := s.messageMedia.Save(in.ID, in.Text, files); err != nil {
 		return err
+	}
+	if len(in.AttachmentOffsets) != 0 {
+		if media := s.messageMedia.Presentation(in.ID); media != nil {
+			for _, image := range media.Images {
+				if image.Unavailable {
+					return errors.New("unavailable input image")
+				}
+			}
+		}
 	}
 	text := in.Text
 	for _, file := range files {
