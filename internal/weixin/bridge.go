@@ -156,7 +156,7 @@ type Bridge struct {
 }
 
 func emptyDocument() document {
-	return document{Version: 1, Inputs: map[string]string{}, Outputs: map[string]outbound{}, TurnPhases: map[string]string{}, MirrorV2: true, LocalIMSeeded: true}
+	return document{Delivery: deliverySchedule{NotePolicy: 1}, Version: 1, Inputs: map[string]string{}, Outputs: map[string]outbound{}, TurnPhases: map[string]string{}, MirrorV2: true, LocalIMSeeded: true}
 }
 func Open(root string, host Host) (*Bridge, error) {
 	hash := sha256.Sum256([]byte(root))
@@ -172,6 +172,7 @@ func Open(root string, host Host) (*Bridge, error) {
 		return b, err
 	}
 	defer f.Close()
+	b.state.Delivery.NotePolicy = 0 // a document saved before the migration has no policy field
 	dec := json.NewDecoder(io.LimitReader(f, 4<<20))
 	if dec.Decode(&b.state) != nil || dec.Decode(new(any)) != io.EOF || b.state.Version != 1 || b.state.Inputs == nil || b.state.Outputs == nil {
 		b.state = emptyDocument()
@@ -191,6 +192,7 @@ func Open(root string, host Host) (*Bridge, error) {
 		b.state.TurnPhases = map[string]string{}
 	}
 
+	b.migrateDeliveryNotes()
 	if b.state.PauseUntil > time.Now().UnixMilli() {
 		b.issue = "session_cooldown"
 	} else if b.state.FileIssue != "" {

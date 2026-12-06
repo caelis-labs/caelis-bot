@@ -41,10 +41,11 @@ or uncertainty; upload/typing do not. Acceptance does not prove phone display.
 
 ## Long replies and files
 
-When full text cannot fit, delivery uses labelled complete-block excerpts with a
-route to the full desktop conversation. An excerpt is neither a summary nor proof
-that all results arrived. `/r` continues retained original parts without replaying
-the preview. Use the desktop for bodies beyond the delivery cache.
+When full text cannot fit, Weixin can send a labelled excerpt of complete blocks.
+A short desktop instruction may follow the business text when it fits in the same
+message. Queue pressure and allowance changes do not add chat messages. An excerpt
+does not confirm full delivery. `/r` can continue eligible retained parts without
+replaying the preview. Use the desktop for content outside the delivery cache.
 
 Files require existing Bot-owned Artifact handles, not paths in prose. If an
 unattempted file was deferred, identify the needed file and expose that same owned

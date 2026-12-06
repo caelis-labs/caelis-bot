@@ -67,9 +67,11 @@ func TestDeliveryFilesKeepOwnedHandlesBytesAndDistinctNames(t *testing.T) {
 	f.p = server.protocol()
 	fileWindow(f)
 	ownFiles(t, f, "one", "two")
-	f.add("reply", "结果已准备好，完整记录保存在桌面。", resultPriority)
-	queuedFile(t, f, "one", "result.json")
-	queuedFile(t, f, "two", "result.json")
+	const reply = "结果已准备好，完整记录保存在桌面。"
+	f.add("reply", reply, resultPriority)
+	f.snapshot.Items[0].TurnKey = "turn"
+	f.snapshot.ReportSources[0].TurnKey = "turn"
+	f.snapshot.Items[0].Artifacts = []api.Artifact{{ID: "one", Name: "result.json"}, {ID: "two", Name: "result.json"}}
 	f.poll()
 	for _, id := range []string{"one", "two"} {
 		f.advance(ordinaryDelay)
@@ -83,6 +85,9 @@ func TestDeliveryFilesKeepOwnedHandlesBytesAndDistinctNames(t *testing.T) {
 		t.Fatalf("send/upload counts %d/%d used=%d", n, u, f.used())
 	}
 	server.mu.Lock()
+	if text := server.items[0].Text; text == nil || text.Text != reply {
+		t.Fatal("file delivery changed assistant text", server.items)
+	}
 	for _, item := range server.items[1:] {
 		if item.File == nil || item.File.Name != "result.json" {
 			t.Fatal(item)
@@ -217,7 +222,8 @@ func TestDeliveryFilesShareP3CapAndLeaveACompleteFileEntry(t *testing.T) {
 	server.mu.Lock()
 	body := server.items[0].Text.Text
 	server.mu.Unlock()
-	if !strings.Contains(body, "six.txt") || !strings.Contains(body, "桌面同一 Bot 对话") {
+	const want = "文件: one.txt\n\n文件: two.txt\n\n文件: three.txt\n\n文件: four.txt\n\n文件: five.txt\n\n文件: six.txt\n\n-----\n请在桌面 Caelis Bot 获取文件（six.txt）。"
+	if body != want {
 		t.Fatal("missing full file entry", body)
 	}
 	f.window("new")
