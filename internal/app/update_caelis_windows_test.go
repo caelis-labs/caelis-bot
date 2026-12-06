@@ -187,10 +187,6 @@ func TestWindowsCaelisApplicationUpdatePreservesActiveWork(t *testing.T) {
 	}
 	a := open()
 	wait("initial application connection", func() bool { return a.Backend.Snapshot().CanSend })
-	if _, err := a.Backend.InitializeBot(ctx, api.BotIntroduction{Name: "Update fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	wait("initial introduction accepted", func() bool { return a.Backend.BotInitialization().Status == "accepted" && a.Backend.Snapshot().CanSend })
 	engine := a.currentEngine().(*caelis.Session)
 	originalSession := engine.ConversationState().Session
 	receipt, err := a.Backend.Submit(ctx, api.Submission{ID: "application-original-request", Text: "CASE_APP_RESIDENT_HOLD"})

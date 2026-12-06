@@ -27,7 +27,6 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 		writeFixture(w, wire.CommandResult{OperationId: value(request.OperationId), Outcome: "accepted", Target: &wire.CommandTarget{TurnId: pointer("original-turn")}})
 	})
 	s.tools = &api.ToolConnection{
-		ResidentName: func(string) string { return "小北" },
 		PrepareContext: func(context.Context) (api.ContextSeed, error) {
 			return api.ContextSeed{Text: "[private seed]\n"}, nil
 		},
@@ -48,7 +47,7 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 	if calls != 1 || target != "/api/control/v1/sessions/"+idPath(string(s.state.Session.SessionId))+"/prompt" {
 		t.Fatal("native Session did not receive exactly one original input", target, calls)
 	}
-	const contextPrefix = "## Resident context\nResident assistant name: \"小北\".\n\n## End resident context\n\n[private seed]\n"
+	const contextPrefix = "[private seed]\n"
 	if modelText != contextPrefix+in.ModelInputText() || source != "user" {
 		t.Fatal(modelText)
 	}
@@ -57,7 +56,6 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 	}
 	reopened := New(Options{Directory: filepath.Dir(s.path)})
 	reopened.client = s.client
-	reopened.tools = &api.ToolConnection{ResidentName: func(string) string { return "重开的名字" }}
 	if receipt, err := reopened.Submit(t.Context(), in, nil); err != nil || receipt.Outcome != "accepted" || calls != 1 {
 		t.Fatalf("original input or receipt was regenerated on reopen: %+v %v, posts=%d", receipt, err, calls)
 	}

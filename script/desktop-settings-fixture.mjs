@@ -97,7 +97,6 @@ export const Call={ByName:async(name,...args)=>{
   draft.pendingSend=true;snapshot.lastReceipt={id:args[0].id,outcome:'unknown',message:'Synthetic receipt pending'};
   return snapshot.lastReceipt;
  }
- case 'BotInitialization':return {required:false,status:'completed'};
  case 'NativePlugins':return window.fixtureNativePlugins||[];
  case 'SetNativeMenuOpen':return;
  case 'Plugins':return structuredClone(plugins);

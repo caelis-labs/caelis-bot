@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
@@ -136,7 +137,11 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			_ = idle(v2.IdleStateUpdate{Cancelled: &v2.IdleStateUpdateCancelled{StopReason: "cancelled"}})
 			return
 		}
-		_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "new reply"}})
+		reply := "new reply"
+		if strings.Contains(text, "fixture-resident-input") {
+			reply = text
+		}
+		_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: reply}})
 		_ = idle(end)
 	}()
 	return v2.PromptResponse{MessageId: inputID}, nil

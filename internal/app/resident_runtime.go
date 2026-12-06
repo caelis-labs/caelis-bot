@@ -38,7 +38,6 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 		if err == nil {
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
-			config.ResidentName = a.initialization.ResidentName
 			config.NotebookDirectory = filepath.Join(a.root, "Notebook")
 			skillPath := a.skillPath
 			_, caelisResident := engine.(*caelis.Session)
@@ -236,13 +235,6 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 	}()
 }
 
-func (a *Application) configureResidentInitialization(resident *bot.Runtime, engine api.Engine) {
-	resident.ConfigureInitialization(a.initialization, bot.InitializationRoute{
-		Active: func() bool { return a.currentEngine() == engine && a.HasRuntimeChoice() },
-		Wake:   a.requestResidentTick,
-	})
-}
-
 func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSettings) (*residentRuntime, error) {
 	if err := requireAssistant(engine, settings.Runtime, a.locale()); err != nil {
 		return nil, err
@@ -252,7 +244,6 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 	a.mu.Unlock()
 	resident := active.ForProvider(settings.Runtime)
 	resident.ConfigureDiagnostics(a.host.Diagnostics)
-	a.configureResidentInitialization(resident, engine)
 	resident.ConfigureWorkerInteractions(a)
 	if personal != nil {
 		if err := resident.ConfigurePersonal(personal); err != nil {
@@ -261,7 +252,7 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 	}
 	if _, ok := engine.(api.IdleConversationRenewal); ok {
 		resident.ConfigureIdleConversation(func(ctx context.Context, request string) (time.Time, bool, error) {
-			return a.Backend.BotConversationActivity(ctx, request, a.introductionRequest)
+			return a.Backend.BotConversationActivity(ctx, request)
 		})
 	}
 	if vault != nil && skills != "" {
@@ -382,4 +373,8 @@ func (a *Application) residentSubmitter(engine api.Engine) func(context.Context,
 		}
 	}
 	return nil
+}
+
+func (a *Application) chatHistoryDirectory() string {
+	return filepath.Join(a.root, "ChatHistory")
 }

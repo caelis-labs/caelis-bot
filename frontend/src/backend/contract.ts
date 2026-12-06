@@ -68,17 +68,6 @@ export interface BotConnectionInput {
   name: string;
   address: string;
 }
-export interface BotInitialization {
-  requestId?: string;
-  prompt?: string;
-  required: boolean;
-  status: string;
-  message: string;
-}
-export interface BotIntroduction {
-  name: string;
-  description: string;
-}
 export interface ChatLink {
   destination: string;
   file: Artifact;
@@ -560,7 +549,6 @@ export interface SetupState {
 }
 export interface Snapshot {
   processEpoch?: string;
-  introductionPending?: boolean;
   maintenance?: string;
   scheduled: boolean;
   quiet: boolean;

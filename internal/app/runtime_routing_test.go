@@ -218,9 +218,6 @@ func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 	if err := backend.SaveActiveRuntimeSettings(root, api.RuntimeSettings{Runtime: "codex"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "bot-initialization.json"), []byte(`{"version":1,"id":"fixture-intro","status":"accepted"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	engines := make(map[string]*routingEngine)
 	a, err := newApplication(root, Host{ResolveFiles: func([]string) ([]api.InputFile, error) { return nil, nil }}, func(id string) (providerFactory, error) {
 		return providerFactory{ID: id, Open: func(config providerConfig) (api.Engine, error) {

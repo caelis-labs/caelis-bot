@@ -89,7 +89,6 @@ type Application struct {
 	personal                *botmemory.Store
 	notebook                *notebook.Vault
 	skillPath               string
-	initialization          *bot.Initializer
 	plugins                 *plugins.Manager
 	workspacePluginMu       sync.Mutex
 	pluginDetailMu          sync.Mutex
@@ -193,19 +192,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	if err := backend.ConfigureMessageMedia(service, filepath.Join(root, "MessageMedia")); err != nil && host.ReportError != nil {
 		host.ReportError(err)
 	}
-	initialization, err := bot.OpenInitializer(filepath.Join(root, "bot-initialization.json"))
-	if err != nil {
-		initialization = bot.UnavailableInitializer(filepath.Join(root, "bot-initialization.json"), err)
-		if host.ReportError != nil {
-			host.ReportError(err)
-		}
-	}
-	restoreCtx, cancelRestore := context.WithTimeout(context.Background(), time.Second)
-	if err := initialization.RestoreName(restoreCtx, service.AcceptedIntroductionText); err != nil && host.ReportError != nil {
-		host.ReportError(err)
-	}
-	cancelRestore()
-	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, initialization: initialization, residents: make(map[string]*residentRuntime)}
+	app := &Application{Backend: service, engine: engine, resolve: resolve, root: root, host: host, residents: make(map[string]*residentRuntime)}
 	service.SetResidentEngines(app.residentEngines)
 	service.SetResidentSubmitter(app.residentSubmitter)
 	service.SetGuardianNoticeAccepted(func(id string) bool { return app.workerInteractionNoticeAccepted("approval", id) })
@@ -214,7 +201,6 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		host.ReportError(err)
 	}
 	service.SetBotPluginSource(app.PluginSnapshot)
-	service.ConfigureInitialization(initialization)
 	for _, err := range []error{service.ConfigurePresentation(filepath.Join(directory, "preview.json")), service.ConfigureDraft(filepath.Join(directory, "draft.json"))} {
 		if err != nil && host.ReportError != nil {
 			host.ReportError(err)
@@ -243,7 +229,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		return nil, err // fail closed: a lost origin/decision ledger cannot broadcast or replay
 	}
 	service.ConfigureLegacyRemoteCommand(app.legacyRemoteCommand)
-	service.StartBotHistoryArchive(app.chatHistoryDirectory(), app.introductionRequest)
+	service.StartBotHistoryArchive(app.chatHistoryDirectory())
 	showNotice := func(notice textchannel.Notice) {
 		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "control:" + notice.ID, Kind: "controlNotice", Text: notice.Text, Status: "completed", SeenAt: notice.SeenAt}}})
 	}
@@ -416,12 +402,11 @@ func (a *Application) preparePersonalLocked() error {
 		}
 		if _, ok := a.currentEngine().(api.IdleConversationRenewal); ok {
 			resident.ConfigureIdleConversation(func(ctx context.Context, request string) (time.Time, bool, error) {
-				return a.Backend.BotConversationActivity(ctx, request, a.introductionRequest)
+				return a.Backend.BotConversationActivity(ctx, request)
 			})
 		}
 		a.companion = resident
 		resident.ConfigureDiagnostics(a.host.Diagnostics)
-		a.configureResidentInitialization(resident, a.currentEngine())
 		if a.personal != nil {
 			if err := resident.ConfigurePersonal(a.personal); err != nil {
 				return err

@@ -9,7 +9,7 @@ import (
 
 // Contextual connection actions and menu commands share one settings window.
 func (s *Service) showSettings(section string) {
-	if s.needsIntroduction != nil && s.needsIntroduction() {
+	if s.needsSetup != nil && s.needsSetup() {
 		section = "setup"
 	}
 	s.mu.Lock()
@@ -22,7 +22,7 @@ func (s *Service) showSettings(section string) {
 	}
 }
 func (s *Service) OpenSettings() {
-	if s.needsIntroduction != nil && s.needsIntroduction() {
+	if s.needsSetup != nil && s.needsSetup() {
 		s.showSettings("setup")
 		return
 	}

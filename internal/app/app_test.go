@@ -460,7 +460,7 @@ func TestPersonalInitializationPreservesLegacyRuntimeChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	if !b.HasRuntimeChoice() || b.setup.Overview().Onboarding || !b.Backend.BotInitialization().Required {
+	if !b.HasRuntimeChoice() || b.setup.Overview().Onboarding || b.NeedsSetup() {
 		t.Fatal("upgrade lost existing runtime selection")
 	}
 	if err = b.PreparePersonal(); err != nil {

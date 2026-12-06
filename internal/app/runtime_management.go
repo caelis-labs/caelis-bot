@@ -37,9 +37,6 @@ func (a *Application) guardRuntimeChange() error {
 }
 
 func (a *Application) guardConversationChange() error {
-	if err := a.initialization.GuardRuntimeChange(); err != nil {
-		return err
-	}
 	v := a.currentEngine().Snapshot()
 	pendingApproval := false
 	for _, approval := range v.Approvals {
@@ -59,7 +56,7 @@ func (a *Application) guardConversationChange() error {
 // absence of dispatched work; the old ledger is retained untouched.
 func (a *Application) guardRuntimeActivation(target string) error {
 	engine := a.currentEngine()
-	if target != engine.(api.Provider).ProviderInfo().ID && a.initialization.Initialization().Required {
+	if target != engine.(api.Provider).ProviderInfo().ID {
 		if unused, ok := engine.(interface{ CanLeaveUnsubmittedSetup() bool }); ok && unused.CanLeaveUnsubmittedSetup() {
 			return nil
 		}

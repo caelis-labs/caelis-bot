@@ -139,15 +139,6 @@ func (e *engine) Artifact(id string) (string, error) {
 	}
 	return filepath.Join(e.root, "result.txt"), nil
 }
-func (*engine) Initialization() api.BotInitialization {
-	return api.BotInitialization{Status: "accepted"}
-}
-func (e *engine) Initialize(context.Context, api.BotIntroduction) (api.BotInitialization, error) {
-	return e.Initialization(), nil
-}
-func (e *engine) RetryInitialization(context.Context) (api.BotInitialization, error) {
-	return e.Initialization(), nil
-}
 
 // Read-only synthetic projections: these never create or execute a Worker.
 func (e *engine) SurfaceTasks() []api.Task {
@@ -280,7 +271,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	b.ConfigureInitialization(e)
 	observe := func() { b.ObserveChat(e.Snapshot()) }
 	if controlled != nil {
 		observe = configureInteractions(controlled, b)

@@ -23,7 +23,7 @@ func (s *Service) presentWorkerTask(id string, toggle bool) error {
 	if _, found := s.workerTask(id); !found || s.openWorkerHistory == nil || !s.taskSurfaceActive() {
 		return errors.New("worker_view_unavailable")
 	}
-	if s.needsIntroduction != nil && s.needsIntroduction() {
+	if s.needsSetup != nil && s.needsSetup() {
 		s.showSettings("setup")
 		return nil
 	}

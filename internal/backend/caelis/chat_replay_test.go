@@ -98,7 +98,7 @@ func TestCaelisReplacementReplayKeepsChatOwnerAndOriginalRoute(t *testing.T) {
 		service.ObserveChat(snapshot)
 		if i == 2 {
 			// Wait for the asynchronous transcript writer, then use the stored ID.
-			service.StartBotHistoryArchive(filepath.Join(dir, "isolated-history"), nil)
+			service.StartBotHistoryArchive(filepath.Join(dir, "isolated-history"))
 			ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			defer stop()
 			waitAcceptance(t, ctx, func() bool {

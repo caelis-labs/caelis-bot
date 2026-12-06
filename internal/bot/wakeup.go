@@ -68,11 +68,6 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 	if source, ok := r.engine.(api.ApplicationCapabilityProvider); ok {
 		scheduled = source.ApplicationCapabilities().ScheduledActivation
 	}
-	introduction := ""
-	if r.initialization != nil {
-		introduction = r.initialization.Initialization().Status
-		scheduled = scheduled && introduction == "accepted"
-	}
 	r.mu.Lock()
 	reports := r.reports
 	wake := r.state.Wake
@@ -95,9 +90,6 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 	}
 	r.mu.Unlock()
 	if _, poll := r.reportWork(reports); poll {
-		offer(retry)
-	}
-	if introduction == "pending" && (r.initializationActive == nil || r.initializationActive()) {
 		offer(retry)
 	}
 	if r.review != nil && r.review.err == nil && r.review.state.Pending != nil {

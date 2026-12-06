@@ -25,7 +25,7 @@ Verify the download using its `.sha256` file. Platforms publish independently; f
 ## Get started
 
 1. Open Caelis Bot and choose **Caelis or Codex**. Caelis is included; Codex uses your local installation and account.
-2. Connect a model service or reuse an authenticated model, then introduce your Bot.
+2. Connect a model service or reuse an authenticated model to start chatting.
 3. Click the character to chat, attach a file, or ask for help. Use **Settings → Connections & models** to change connections.
 
 Optional Computer Use asks for the permissions it needs. Import characters and avatars in **Settings → Appearance**. [Features and limits](docs/product.md) · [Content pack guide](docs/content-packs.md)

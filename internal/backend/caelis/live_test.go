@@ -268,7 +268,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		note := time.Now().Format("2006/01/02") + "/acceptance.md"
-		submit(t, "live-notebook", "Your name is Caelis Acceptance. Maintain MEMORY.md with the exact phrase LIVE_NOTEBOOK_SENTINEL and a concise identity. Write the exact phrase DATED_LIVE_SENTINEL in "+note+". Use native file tools; then read both files back. Do not edit INDEX.md. Reply only Done after success.")
+		submit(t, "live-notebook", "Maintain MEMORY.md with the exact phrase LIVE_NOTEBOOK_SENTINEL. Write the exact phrase DATED_LIVE_SENTINEL in "+note+". Use native file tools; then read both files back. Do not edit INDEX.md. Reply only Done after success.")
 		for file, sentinel := range map[string]string{"MEMORY.md": "LIVE_NOTEBOOK_SENTINEL", note: "DATED_LIVE_SENTINEL"} {
 			raw, err := os.ReadFile(filepath.Join(vault.Path(), file))
 			if err != nil || !strings.Contains(string(raw), sentinel) {

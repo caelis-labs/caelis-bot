@@ -106,7 +106,6 @@ func serveChatFusion(root, assets, addr string) error {
 		return err
 	}
 	defer b.Shutdown()
-	b.ConfigureInitialization(&engine{})
 	b.SetResidentEngines(func() []api.Engine { return []api.Engine{owners["A"], owners["B"]} })
 	for _, owner := range owners {
 		owner.observe = b.ObserveChat

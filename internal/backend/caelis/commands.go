@@ -374,18 +374,6 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		var seed string
 		s.cleanupContextLocked()
 		seed, e = s.state.Context.Prepare(api.WithContextSession(ctx, sid, s.state.RenewedBy), s.tools, in.ID)
-		if e == nil && source == "user" {
-			// Core can replay this Session's history when changing drivers. Keep
-			// one identity prompt per Session, tied to the original admission.
-			prior := s.state.Operations[s.state.IdentityRequest]
-			if prior.Path != "/sessions/"+idPath(sid)+"/prompt" ||
-				(prior.Outcome != "unknown" && !succeeded(wire.Outcome(prior.Outcome))) {
-				if identity := s.tools.ResidentIdentityContext(in.ID); identity != "" {
-					s.state.IdentityRequest = in.ID
-					seed = "## Resident context\n" + identity + "## End resident context\n\n" + seed
-				}
-			}
-		}
 		if e == nil && seed != "" {
 			if s.state.ContextInputs == nil {
 				s.state.ContextInputs = map[string]int{}

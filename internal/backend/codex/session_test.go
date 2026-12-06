@@ -1017,9 +1017,9 @@ func TestFileApprovalCarriesNativeDiffAndDenial(t *testing.T) {
 	}
 }
 
-func TestNativeReceiptSurvivesHostCrashBeforeIntroductionAcknowledgement(t *testing.T) {
+func TestNativeReceiptSurvivesHostCrashBeforeChatAcknowledgement(t *testing.T) {
 	s, _ := sessionPair(t, "early-terminal")
-	in := api.Submission{ID: "intro-durable-receipt", Text: "synthetic introduction"}
+	in := api.Submission{ID: "chat-durable-receipt", Text: "synthetic user input"}
 	r, err := s.Submit(testContext(t), in, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
