@@ -87,7 +87,10 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		if !c.systemPrompt {
 			instructions = residentInstructions(tools) + "\n"
 		}
-		prefix = instructions + tools.ResidentIdentityContext(in.ID) + seed.Text + "\n"
+		prefix = instructions + seed.Text
+		if prefix != "" {
+			prefix += "\n"
+		}
 	}
 	if chunks != nil {
 		chunks[0] = prefix + chunks[0]

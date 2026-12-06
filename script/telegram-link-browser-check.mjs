@@ -26,7 +26,7 @@ async page=>{
   const before=apiCalls.length,pages=page.context().pages().length;
   await page.getByRole('button',{name:'在 Telegram 打开',exact:true}).click();await page.waitForTimeout(700);
   const result=await page.evaluate(()=>({windowOpenCalls:fixtureWindowOpens,nativeCalls:fixtureNativeLinks.length,stillWaiting:!!document.querySelector('.telegram-state-pairing'),hash:location.hash}));
-  result.popups=page.context().pages().length-pages;result.navigationReads=apiCalls.slice(before).filter(m=>m==='SetupOverview'||m==='BotInitialization').length;
+  result.popups=page.context().pages().length-pages;result.navigationReads=apiCalls.slice(before).filter(m=>m==='SetupOverview').length;
   if(result.popups||result.windowOpenCalls||result.nativeCalls||!result.stillWaiting||!result.navigationReads)throw Error('baseline did not reproduce navigation-only failure');
   return {baseline:true,...result};
  }
@@ -70,7 +70,7 @@ async page=>{
  if(web.windowOpenCalls||web.nativeOpenCalls)throw Error('web used a programmatic/native opener');
  const before=apiCalls.length;
  const refused=await page.evaluate(async()=>{try{await (await import('/src/desktop.ts')).desktop('OpenTelegramSetup',true);return false;}catch{return true;}});
- if(!refused||apiCalls.slice(before).some(method=>['SetupOverview','BotInitialization','unsupported'].includes(method)))throw Error('native-only method silently navigated or dispatched to server');
+ if(!refused||apiCalls.slice(before).some(method=>['SetupOverview','unsupported'].includes(method)))throw Error('native-only method silently navigated or dispatched to server');
  web.nativeOnlyMethodRefused=true;
  // Default (desktop) transport still invokes the native method, never anchors.
  await page.goto(base+'/acceptance');const native=page.getByRole('button',{name:'在 Telegram 打开',exact:true});await native.waitFor();

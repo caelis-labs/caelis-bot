@@ -92,10 +92,7 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	s.pluginServerDetail = core.PluginServerDetail
 	s.openExternalURL = back.OpenMessageLink
 	s.configureCaptureBackend(back)
-	s.needsIntroduction = func() bool {
-		v := back.BotInitialization()
-		return v.Required || v.Status == "rejected" || v.Status == "unknown"
-	}
+	s.needsSetup = core.NeedsSetup
 	logError(s.configureSelection(filepath.Join(core.ProviderDirectory(), "draft-files.json")))
 	s.storage, s.cleanStorage = core.AttachmentStorage, core.CleanAttachments
 	s.diagnosticReport = back.DiagnosticReport
@@ -103,7 +100,7 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 		diagnostics.Write(diagnosticlog.Record{Level: "warn", Component: "renderer", Code: code})
 	}
 	s.activate = func() {
-		if core.NeedsSetup() || !core.HasRuntimeChoice() {
+		if core.NeedsSetup() {
 			s.showSettings("setup")
 			return
 		}

@@ -15,19 +15,15 @@ test('browser action paths match the explicit server allowlist',()=>{
 });
 
 test('setup guard covers direct URLs, settings return, history, refresh and partial completion',async()=>{
- let state={onboarding:true,required:true,status:'required'},commits=[];
+ let state={hasRuntimeChoice:false},commits=[];
  const guard=createNavigationGuard(async()=>state,(route,replace)=>commits.push({route,replace}));
  for(const hash of ['#/chat','#/settings/general','#/settings/connections','#/task/original-task','#/tasks','#/setup']){
   await guard(parseWebRoute(hash),true);
   assert.deepEqual(commits.at(-1),{route:{view:'settings',section:'setup'},replace:true});
  }
- state={onboarding:false,required:true,status:'required'};await guard({view:'chat'});
- assert.equal(commits.at(-1).route.section,'setup','runtime selection alone must not bypass introduction');
- for(const status of ['rejected','unknown']){
-  state={onboarding:false,required:false,status};await guard({view:'chat'});
-  assert.equal(commits.at(-1).route.section,'setup');
- }
- state={onboarding:false,required:false,status:'accepted'};
+ state={hasRuntimeChoice:false,onboarding:false};await guard({view:'chat'});
+ assert.equal(commits.at(-1).route.section,'setup','dismissing the guide cannot select a Runtime');
+ state={hasRuntimeChoice:true};
  await guard(parseWebRoute('#/settings/general'));assert.equal(webRouteHash(commits.at(-1).route),'#/settings/general');
  await guard({view:'chat'});assert.equal(webRouteHash(commits.at(-1).route),'#/chat');
  await guard(parseWebRoute('#/setup'),true);assert.equal(commits.at(-1).route.view,'chat','completed guide URL must not re-enter setup');
@@ -37,8 +33,8 @@ test('navigation fails closed and ignores out-of-order setup reads',async()=>{
  const reads=[],commits=[];
  const guard=createNavigationGuard(()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),route=>commits.push(route));
  const first=guard({view:'chat'}),second=guard({view:'settings',section:'general'});
- reads[1].resolve({onboarding:true,required:true,status:'required'});await second;
- reads[0].resolve({onboarding:false,required:false,status:'accepted'});await first;
+ reads[1].resolve({hasRuntimeChoice:false});await second;
+ reads[0].resolve({hasRuntimeChoice:true});await first;
  assert.deepEqual(commits,[{view:'settings',section:'setup'}]);
  const failed=guard({view:'chat'});reads[2].reject(Error('offline'));await assert.rejects(failed);
  assert.equal(commits.length,1);
@@ -53,7 +49,7 @@ test('feedback is a readable allowlist and cannot copy private diagnostic payloa
  assert.doesNotMatch(summary,/SECRET|PRIVATE_TOKEN|schemaBaseline|retiredWorker|0.153.4|\{|"backend"/);
  const hostile=feedbackSummary({web:true,version:'https://private/?token=x',context:{issue:'https://private',page:'https://private'},report:{connection:'secret',platform:{os:'secret'}}});
  assert.doesNotMatch(hostile,/https:|token=|secret|private/);
- assert.match(feedbackSummary({web:true,setup:true,report:{connection:'ready'}}),/对话：已连接/,'unfinished introduction must not claim the runtime is offline');
+ assert.match(feedbackSummary({web:true,setup:true,report:{connection:'ready'}}),/对话：已连接/,'unfinished setup must not claim the runtime is offline');
  assert.match(feedbackSummary({web:true}),/CaelisBot/,'API outage still has copyable feedback');
 });
 

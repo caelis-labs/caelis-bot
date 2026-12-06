@@ -1,9 +1,7 @@
 import {settingsDestination} from './settings-navigation.ts';
 
 export type WebNavigation={view:'chat'|'settings'|'tasks'|'task';section?:string;task?:string};
-export type SetupGate={onboarding:boolean;required:boolean;status:string};
 export const setupRoute:WebNavigation={view:'settings',section:'setup'};
-export function needsSetup(gate:SetupGate){return gate.onboarding||gate.required||['unknown','rejected'].includes(gate.status);}
 export function parseWebRoute(hash:string):WebNavigation{
  const parts=hash.replace(/^#\/?/,'').split('/');
  if(parts[0]==='setup')return setupRoute;
@@ -25,11 +23,11 @@ export function webRouteHash(route:WebNavigation){
 
 // The server's durable setup state is the gate. URL/history/storage never grant
 // access to another surface. A late read cannot overtake a newer navigation.
-export function createNavigationGuard(read:()=>Promise<SetupGate>,commit:(route:WebNavigation,replace:boolean)=>void){
+export function createNavigationGuard(read:()=>Promise<{hasRuntimeChoice:boolean}>,commit:(route:WebNavigation,replace:boolean)=>void){
  let serial=0;
  return async(route:WebNavigation,replace=false)=>{
   const current=++serial;
-  const required=needsSetup(await read());
+  const required=!(await read()).hasRuntimeChoice;
   if(current!==serial)return;
   const next=required?setupRoute:route.section==='setup'?{view:'chat'} as WebNavigation:route;
   commit(next,replace||required);

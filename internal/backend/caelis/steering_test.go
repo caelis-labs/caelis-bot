@@ -27,6 +27,9 @@ func TestSharedNativeSteeringKeepsExpectedTurnOnDuplicate(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					t.Error(err)
 				}
+				if value(in.Input) != "guide" {
+					t.Error("unexpected native steer input", value(in.Input))
+				}
 				if in.Target.TurnId != "turn-original" {
 					t.Error("steering retargeted", in.Target)
 				}

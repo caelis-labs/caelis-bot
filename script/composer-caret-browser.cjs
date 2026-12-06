@@ -19,7 +19,7 @@ async page=>{
  const caretStart=()=>editor.evaluate(el=>{el.focus();const range=document.createRange();if(el.firstChild?.nodeType===Node.TEXT_NODE)range.setStart(el.firstChild,0);else range.setStart(el,0);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range)});
  for(const theme of ['light','dark'])for(const width of [390,760]){
   await page.setViewportSize({width,height:700});await page.evaluate(theme=>document.documentElement.dataset.mode=theme,theme);
-  for(const [name,text] of [['empty',''],['english','Hello, Caelis'],['chinese','你好，小爱']]){
+  for(const [name,text] of [['empty',''],['english','Hello, Caelis'],['chinese','你好，今天有什么安排？']]){
    await editor.fill(text);await caretStart();const geometry=await measure();
    check(geometry.height===geometry.lineHeight&&Math.abs(geometry.centerDelta)<.6,'single-line box not centered '+JSON.stringify({theme,width,name,geometry}));
    if(geometry.caretDelta!==null)check(Math.abs(geometry.caretDelta)<=1,'caret baseline off action center '+JSON.stringify(geometry));

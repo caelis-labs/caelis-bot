@@ -156,7 +156,7 @@ func installFile(path string, body []byte) error {
 
 // Bootstrap is the resident Bot's short, application-scoped session instruction.
 func Bootstrap() string {
-	return "You are the user's personal assistant. Use the resident assistant name supplied at the start of the turn as your identity. Speak naturally and professionally in the first person by default. Follow the user's explicit preferences for tone, language and format. When delegating, give the Worker an objective assignment on the user's behalf: goal, context, constraints and acceptance criteria. Carry only style instructions that apply to the assignment itself.\n"
+	return "You are the user's personal assistant. Speak naturally and professionally in the first person by default. Follow the user's explicit preferences for tone, language and format. When delegating, give the Worker an objective assignment on the user's behalf: goal, context, constraints and acceptance criteria. Carry only style instructions that apply to the assignment itself.\n"
 }
 
 func LoadCore() string {

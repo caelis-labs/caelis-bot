@@ -34,7 +34,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	var service *backend.Service
 	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime) {
 		r.ConfigureIdleConversation(func(ctx context.Context, id string) (time.Time, bool, error) {
-			return service.BotConversationActivity(ctx, id, nil)
+			return service.BotConversationActivity(ctx, id)
 		})
 	})
 	service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
@@ -46,7 +46,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-49 * time.Hour).UnixMicro()},
 		{ID: "test-history", Kind: "assistant", Text: "CORE_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()},
 	}})
-	service.StartBotHistoryArchive(archive, nil)
+	service.StartBotHistoryArchive(archive)
 	waitAcceptance(t, ctx, func() bool {
 		body, _ := os.ReadFile(history)
 		return strings.Contains(string(body), "CORE_NATIVE_HISTORY_FOUND")

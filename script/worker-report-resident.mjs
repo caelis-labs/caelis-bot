@@ -259,7 +259,6 @@ async function scenario(mode) {
   });
   const model = 'worker-report-model';
   await writeJSON(join(directory, 'execution.json'), { model, effort: 'medium', approvalMode: 'auto' });
-  await writeJSON(join(directory, 'bot-initialization.json'), { version: 1, id: 'isolated-introduction', status: 'accepted', runtime: 'codex' });
   const catalog = join(profile, 'models.json');
   await writeJSON(catalog, { models: [{
     slug: model, display_name: 'Isolated acceptance model', description: 'Controlled local responses',

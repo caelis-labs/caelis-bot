@@ -27,7 +27,7 @@ export async function chatReplyHash(value: string) {
 export function useChatA2uiSubmission(snapshot: Snapshot | null, refresh: () => Promise<unknown>, stage: (item: Item, remove?: boolean) => void) {
  const [attempts, setAttempts] = useState<ReadonlyMap<string, Attempt>>(() => new Map());
  const current = useRef(attempts);
- const available = !!snapshot && !snapshot.introductionPending;
+ const available = !!snapshot;
  const save = useCallback((key: string, attempt: Attempt) => {
   current.current = new Map(current.current).set(key, attempt);
   setAttempts(current.current);

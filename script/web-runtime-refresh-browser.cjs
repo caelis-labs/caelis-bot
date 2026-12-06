@@ -19,7 +19,6 @@ async page => {
   if(key==='events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   if(key==='list')return value(route,[]);
   if(key==='setup-overview')return value(route,{onboarding:false,active:'codex',hasRuntimeChoice:true});
-  if(key==='bot-initialization')return value(route,{required:false,status:'accepted'});
   if(key==='execution-settings')return value(route,selected);
   if(key==='local-worker-selection')return value(route,{runtime:'codex',work:selected});
   if(key==='language-preferences')return value(route,{preference:'zh-CN',locale:'zh-CN',revision:1});

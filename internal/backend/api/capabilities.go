@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"strconv"
 
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -130,12 +129,10 @@ type ToolConnection struct {
 	FinishTurn     func()
 	PrepareContext func(context.Context) (ContextSeed, error)
 	ConsumeContext func(ContextSeed) error
-	// ResidentName is local identity context for the resident's fresh turns.
-	ResidentName  func(requestID string) string
-	Command       string
-	Args          []string
-	Env           map[string]string
-	ApprovedTools []string
+	Command        string
+	Args           []string
+	Env            map[string]string
+	ApprovedTools  []string
 	// Services partitions the compact built-in catalog for the resident only.
 	// Names are protocol identities, never user-facing plugin titles.
 	Services []ToolService
@@ -145,15 +142,6 @@ type ToolConnection struct {
 	PublishScopedMCP  func(notebook, scope string) (string, error)
 	Plugins           plugins.Selection
 	BuiltinSkillRoots []string
-}
-
-func (c *ToolConnection) ResidentIdentityContext(requestID string) string {
-	if c != nil && c.ResidentName != nil {
-		if name := c.ResidentName(requestID); name != "" {
-			return "Resident assistant name: " + strconv.Quote(name) + ".\n\n"
-		}
-	}
-	return ""
 }
 
 // PluginConfigurator applies Bot-owned package selection in the Runtime.

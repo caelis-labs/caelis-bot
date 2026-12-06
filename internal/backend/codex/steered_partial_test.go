@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -44,6 +45,13 @@ func TestSteeredPartialKeepsTextAndFollowingCompletion(t *testing.T) {
 	steer := sendSynthetic(t, s, "steer-client-id")
 	if steer.Outcome != "accepted" || steer.ID == first.ID {
 		t.Fatal(first, steer)
+	}
+	f.mu.Lock()
+	payload := f.lastParams["input"]
+	f.mu.Unlock()
+	var inputs []nativeInput
+	if err := json.Unmarshal(payload, &inputs); err != nil || len(inputs) != 1 || inputs[0].Text != "synthetic" {
+		t.Fatalf("unexpected native steer input: %s (%v)", payload, err)
 	}
 	emit("item/completed", map[string]any{"item": nativeItem{ID: "steer-user", Type: "userMessage", ClientID: steer.ID}})
 	emit("item/completed", map[string]any{"item": nativeItem{ID: "following", Type: "agentMessage", Text: "Full response after steering."}})

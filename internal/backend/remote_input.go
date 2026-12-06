@@ -42,12 +42,6 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		}
 		in.NativeIngressFence = nativeFence
 	}
-	s.mu.Lock()
-	initializer := s.initializer
-	s.mu.Unlock()
-	if initializer != nil && initializer.Initialization().Status != "accepted" {
-		return r, errors.New("Bot initialization required")
-	}
 	in.FileIDs, in.ReferenceIDs = nil, nil
 	in, files, inputErr := s.retainWorkerInputs(ctx, in, files)
 	if inputErr != nil {

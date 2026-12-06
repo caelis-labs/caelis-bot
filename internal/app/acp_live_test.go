@@ -55,10 +55,6 @@ func TestLiveAntigravityBotDelegation(t *testing.T) {
 	if err := localstate.WriteConfirmed(filepath.Join(root, "worker-runtime.json"), map[string]any{"version": 1, "runtime": agy.Runtime}); err != nil {
 		t.Fatal(err)
 	}
-	// A synthetic ancestry record avoids an unrelated model invocation.
-	if err := localstate.WriteConfirmed(filepath.Join(root, "bot-initialization.json"), map[string]any{"version": 1, "id": "acp-live-identity", "status": "accepted", "name": "ACP verification Bot", "runtime": settings.Runtime}); err != nil {
-		t.Fatal(err)
-	}
 	a, err := New(root, Host{ResolveFiles: func(ids []string) ([]api.InputFile, error) { return nil, nil }})
 	if err != nil {
 		t.Fatal(err)

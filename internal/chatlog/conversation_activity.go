@@ -11,34 +11,6 @@ import (
 
 type HistoryFilter func(api.Item) bool
 
-// AcceptedUserText returns the settled original input for one native request.
-func (l *Log) AcceptedUserText(ctx context.Context, request string) (string, error) {
-	if err := l.flush(ctx); err != nil {
-		return "", err
-	}
-	db, err := l.open(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer db.Close()
-	var body []byte
-	err = db.QueryRowContext(ctx, "SELECT body FROM messages WHERE id=?", "input:"+request).Scan(&body)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var item api.Item
-	if err := json.Unmarshal(body, &item); err != nil {
-		return "", err
-	}
-	if item.RequestID == request && conversationItem(item, nil) && item.Kind == "user" && (item.Status == "accepted" || item.Status == "completed") {
-		return item.Text, nil
-	}
-	return "", nil
-}
-
 func conversationItem(item api.Item, exclude HistoryFilter) bool {
 	return (item.Kind == "user" || item.Kind == "assistant") &&
 		// The shared control handler records its own accepted receipts in

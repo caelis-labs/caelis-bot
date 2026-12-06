@@ -103,7 +103,6 @@ func TestDesktopStatusPreservesIdleRenewalAtBothMessageEntries(t *testing.T) {
 			engine := &idleActivityEngine{testEngine: newTestEngine(), session: "original", submitted: map[string]string{}}
 			a, _ := fixtureApp(t, engine, Host{ResolveFiles: func([]string) ([]api.InputFile, error) { return nil, nil }})
 			startNoticeResident(t, a)
-			a.Backend.ConfigureInitialization(nil)
 			a.Backend.SetUserSubmitter(a.companion.SubmitUser)
 			ctx := t.Context()
 			last := time.Now().Truncate(time.Microsecond).Add(-49 * time.Hour)
@@ -120,7 +119,7 @@ func TestDesktopStatusPreservesIdleRenewalAtBothMessageEntries(t *testing.T) {
 				a.textControl.Handle(ctx, textchannel.Inbound{Channel: channel, Conversation: "peer", ID: "remote-status", Text: "/status"}, a.Backend.Snapshot())
 			}
 			waitChatInputs(t, func() []api.Item { return a.Backend.ChatSnapshot(0, "", "").Snapshot.Items }, control.ID)
-			if activity, known, err := a.Backend.BotConversationActivity(ctx, control.ID, a.introductionRequest); err != nil || known || !activity.Equal(last) {
+			if activity, known, err := a.Backend.BotConversationActivity(ctx, control.ID); err != nil || known || !activity.Equal(last) {
 				t.Fatalf("control receipt affected conversation activity or retry: %v %t %v", activity, known, err)
 			}
 
@@ -136,7 +135,7 @@ func TestDesktopStatusPreservesIdleRenewalAtBothMessageEntries(t *testing.T) {
 			if receipt, err := submit(ctx, in); err != nil || receipt.Outcome != "accepted" {
 				t.Fatalf("ordinary input was not accepted: %v %v", receipt, err)
 			}
-			if _, known, err := a.Backend.BotConversationActivity(ctx, in.ID, a.introductionRequest); err != nil || !known {
+			if _, known, err := a.Backend.BotConversationActivity(ctx, in.ID); err != nil || !known {
 				t.Fatalf("the original native submission was not remembered: %t %v", known, err)
 			}
 			if receipt, err := submit(ctx, in); err != nil || receipt.Outcome != "accepted" {

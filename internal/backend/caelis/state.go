@@ -117,7 +117,6 @@ type binding struct {
 	Context            contextseed.State                    `json:"context,omitempty"`
 	ContextInputs      map[string]int                       `json:"contextInputs,omitempty"`
 	ContextRequests    map[string]string                    `json:"contextRequests,omitempty"`
-	IdentityRequest    string                               `json:"identityRequest,omitempty"`
 	PastSessions       []string                             `json:"pastSessions,omitempty"`
 	RenewedBy          string                               `json:"renewedBy,omitempty"`
 	CommandFollowups   map[string]commandFollowup           `json:"commandFollowups,omitempty"`

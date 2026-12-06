@@ -150,10 +150,6 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/connections/inspect-local-worker",
   "read": true
  },
- "backend.BotInitialization": {
-  "path": "/api/v1/connections/bot-initialization",
-  "read": true
- },
  "backend.MediaImage": {
   "path": "/api/v1/connections/media-image",
   "read": true
@@ -265,14 +261,6 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
  },
  "backend.RemoveMachine": {
   "path": "/api/v1/machines/remove-machine",
-  "read": false
- },
- "backend.InitializeBot": {
-  "path": "/api/v1/connections/initialize-bot",
-  "read": false
- },
- "backend.RetryBotIntroduction": {
-  "path": "/api/v1/connections/retry-bot-introduction",
   "read": false
  },
  "desktop.LanguagePreferences": {

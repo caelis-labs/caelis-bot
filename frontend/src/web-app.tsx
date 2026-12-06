@@ -66,7 +66,7 @@ export function WebApp({client}:{client:WebClient}){
   <div className="web-content" ref={content}>
    {navigationFailed&&<Recovery message="暂时无法打开此页面，请重试。" onRetry={()=>void client.restoreNavigation()}/>}
    {!nav&&!navigationFailed&&<SetupLoading/>}
-   {onboarding?<div className="web-settings"><main className="settings-window setup-window"><div className="setup-page"><BotSetup onDone={()=>void client.navigation({view:'chat'}).catch(()=>setNavigationFailed(true))}/></div></main></div>:nav&&<>
+   {onboarding?<div className="web-settings"><main className="settings-window setup-window"><div className="setup-page"><BotSetup/></div></main></div>:nav&&<>
     <div ref={workspace} className="web-workspace">
      <ContextWindow web={{open:taskOpen,task:workspaceNav?.task,covered:settingsOpen,editing:editing===true,editorGeneration,
       toggle:()=>navigate(taskOpen?{view:'chat'}:retainedTasks.current),

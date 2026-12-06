@@ -78,7 +78,7 @@ type Service struct {
 	taskPreviews            []api.TaskPreview
 	taskPreviewJSON         string
 	taskError               func(string, error)
-	needsIntroduction       func() bool
+	needsSetup              func() bool
 	content                 *contentpack.Registry
 	pickContentFile         func() (string, error)
 	contentChanged          func(contentpack.Appearance)
@@ -371,7 +371,7 @@ func (s *Service) shutdown() {
 
 // Chat is an optional interactive surface. Its visibility never owns a task.
 func (s *Service) RecallWindows() {
-	if s.needsIntroduction != nil && s.needsIntroduction() {
+	if s.needsSetup != nil && s.needsSetup() {
 		s.showSettings("setup")
 		return
 	}
@@ -387,7 +387,7 @@ func (s *Service) RecallWindows() {
 // OpenHistory returns false when opening chat is redirected to setup or the
 // desktop is unavailable. Onboarding keeps its current route in those cases.
 func (s *Service) OpenHistory() bool {
-	if s.needsIntroduction != nil && s.needsIntroduction() {
+	if s.needsSetup != nil && s.needsSetup() {
 		s.showSettings("setup")
 		return false
 	}

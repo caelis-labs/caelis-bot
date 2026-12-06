@@ -1258,8 +1258,6 @@ func (b *Bridge) rejectionNotice(message string) string {
 	switch message {
 	case "当前无法发送，请先处理待确认事项或恢复连接":
 		return b.text("Not sent: reconnect Codex or resolve the pending decision in Caelis Bot on your Mac.", "未发送：请在 Mac 的 Caelis Bot 恢复 Codex 连接或处理待确认事项。")
-	case "请先完成 Bot 初始化，并等待介绍发送完成", "Bot initialization required":
-		return b.text("Not sent: finish Bot setup on your Mac first.", "未发送：请先在 Mac 完成 Bot 初始化。")
 	case "runtime setup required", "请先完成运行时设置":
 		return b.text("Not sent: finish Runtime connection setup on your Mac first.", "未发送：请先在 Mac 完成运行时连接设置。")
 	case "当前 Bot 模型的图片能力不可用，请切换到支持图片的模型":

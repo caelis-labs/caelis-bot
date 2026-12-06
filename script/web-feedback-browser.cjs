@@ -54,7 +54,6 @@ async(page)=>{
  check(!await page.getByRole('button',{name:'设置',exact:true}).count(),'normal Back escaped guide');
  // Complete-state projection is browser-only: no initialization or model write.
  await page.route('**/api/v1/connections/setup-overview',r=>r.fulfill({json:{value:{active:'codex',hasRuntimeChoice:true,onboarding:false,pending:''}}}));
- await page.route('**/api/v1/connections/bot-initialization',r=>r.fulfill({json:{value:{required:false,status:'accepted'}}}));
  for(const width of [390,900,1600]){
   await page.setViewportSize({width,height:900});
   for(const section of ['general','appearance','connections','chatConnections','machines','plugins','updates']){
@@ -84,7 +83,7 @@ async(page)=>{
  await page.goBack();await page.waitForURL('**/#/chat');await page.goForward();await page.waitForURL('**/#/settings/general');
  await page.reload();await page.locator('.settings-page[data-section=general]:not([hidden])').first().waitFor();
  result.completedNavigation=true;
- await page.unroute('**/api/v1/connections/setup-overview');await page.unroute('**/api/v1/connections/bot-initialization');
+ await page.unroute('**/api/v1/connections/setup-overview');
  await page.getByRole('button',{name:'关闭设置',exact:true}).click();await page.getByRole('heading',{name:'选择一种开始方式'}).waitFor();
  result.settingsReturnRechecksSetup=true;
  await page.goto('http://127.0.0.1:19317/#/settings/general');await page.getByRole('heading',{name:'选择一种开始方式'}).waitFor();

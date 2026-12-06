@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {connectionNoticeGrace,connectionNoticeKey,hasUnconfirmedWork,sharedRecoveryNotice} from '../frontend/src/connection-notice.ts';
 
-const state={connection:'ready',connectionIssue:'',message:'',phase:'idle',introductionPending:false};
+const state={connection:'ready',connectionIssue:'',message:'',phase:'idle'};
 test('Windows handshake and empty automatic recovery get a bounded presentation grace',()=>{
  for(const connection of ['connecting','offline']) {
   const value={...state,connection,connectionIssue:'connection_lost'};
@@ -12,10 +12,9 @@ test('Windows handshake and empty automatic recovery get a bounded presentation 
   assert.equal(connectionNoticeGrace(value,false),0); // Mac behavior is unchanged
  }
 });
-test('ready and pending introductions cancel a delayed reconnect notice',()=>{
+test('ready connections cancel a delayed reconnect notice',()=>{
  assert.equal(connectionNoticeKey(null),'');
  assert.equal(connectionNoticeKey(state),'');
- assert.equal(connectionNoticeKey({...state,connection:'connecting',introductionPending:true}),'');
 });
 test('authentication, setup, explicit failures and uncertain work are immediate',()=>{
  const failures=[
