@@ -143,11 +143,7 @@ func (b *Bridge) recoverProgress() {
 		if !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		body := withArtifactNames(readableReply(item), item.Artifacts)
-		if len(item.Artifacts) > 0 {
-			body += "\n\n完整文件可在桌面同一 Bot 对话获取。"
-		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: body, Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: readableReply(item), DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

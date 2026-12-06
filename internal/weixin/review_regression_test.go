@@ -204,44 +204,22 @@ func TestReviewRefreshRecoversBoundedUnsentProgress(t *testing.T) {
 	}
 }
 
-func TestReviewMergedPreviewDoesNotAcceptMembers(t *testing.T) {
+func TestReviewMergedResultFitsLastSlotAndKeepsBothReceipts(t *testing.T) {
 	f := newDeliveryFixture(t)
 	f.b.state.Window.Used = 9
-	f.b.state.Delivery.CapacityDropped = true
-	f.add("one", strings.Repeat("a", 1180), resultPriority)
-	f.add("two", strings.Repeat("b", 1180), resultPriority)
+	one, two := strings.Repeat("a", 1180), strings.Repeat("b", 1180)
+	f.add("one", one, resultPriority)
+	f.add("two", two, resultPriority)
 	f.poll()
-	if len(f.sent()) != 1 || len(f.b.state.Delivery.Queue) != 1 {
-		t.Fatal("merged preview fixture", len(f.sent()), f.b.state.Delivery.Queue)
-	}
-	q := f.b.state.Delivery.Queue[0]
-	if len(q.Members) != 2 || len(q.Parts) != 2 {
-		t.Fatal("fixture did not combine into two original parts", q.Members, len(q.Parts))
-	}
-	for _, key := range q.Members {
-		if f.b.state.Outputs[key].State == "accepted" {
-			t.Fatal("excerpt accepted a whole member", key)
-		}
-	}
-	preview := f.b.state.Outputs[q.Key+":preview"]
-	f.reopen()
-	recoverDelivery(f, "recover")
-	if len(f.sent()) != 3 {
-		t.Fatal("combined body not resumed", len(f.sent()))
-	}
-	for i, part := range q.Parts {
-		if f.sent()[i+1] != part {
-			t.Fatal("combined part changed", i)
-		}
-	}
-	for _, key := range q.Members {
+	assertDeliveryTexts(t, f, one+progressDivider+two)
+	for _, key := range []string{"item:one", "item:two"} {
 		if f.b.state.Outputs[key].State != "accepted" {
-			t.Fatal("full member not completed", key)
+			t.Fatal("original member was not delivered", key)
 		}
 	}
-	if !reflect.DeepEqual(preview, f.b.state.Outputs[q.Key+":preview"]) {
-		t.Fatal("original preview overwritten")
-	}
+	f.reopen()
+	f.poll()
+	assertDeliveryTexts(t, f, one+progressDivider+two)
 }
 
 func TestReviewRecoveryPreservesOriginalBodyAttemptReceipts(t *testing.T) {
@@ -617,10 +595,7 @@ func TestReviewRecoveredProgressDoesNotReactivateFiles(t *testing.T) {
 	f.poll()
 	f.reopen()
 	recoverDelivery(f, "recover")
-	all := strings.Join(f.sent(), "\n")
-	if !strings.Contains(all, "file ready") || !strings.Contains(all, "result.txt") || !strings.Contains(all, "完整文件可在桌面") {
-		t.Fatal("recovered progress lost file entry", all)
-	}
+	assertDeliveryTexts(t, f, "first", "file ready\n\n-----\n请在桌面 Caelis Bot 获取文件（result.txt）。")
 	if out := f.b.state.Outputs[artifactKey("turn-progress", "old-file")]; out.Attempts != 0 || out.State != "deferred" {
 		t.Fatal("old file resumed", out)
 	}

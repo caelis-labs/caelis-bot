@@ -71,11 +71,11 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 		used := b.state.Window.Used
 		b.mu.Unlock()
 		if used == 0 {
-			b.localFeedback(ctx, p, in, "当前没有可继续推送的正文或进展；超出保留范围、投递结果未知的内容请在桌面同一 Bot 对话查看。")
+			b.localFeedback(ctx, p, in, "当前没有可继续推送的正文或进展。")
 		}
 
 	case "/help":
-		b.localFeedback(ctx, p, in, "微信命令：/r（或 /refresh）刷新接收窗口，继续未发正文及保留范围内漏发进展，不重新执行工作；/status 查看状态；/stop 停止当前工作；/help 查看帮助。审批与问题请使用卡片中的 /approve 或 /answer 命令。")
+		b.localFeedback(ctx, p, in, "微信命令：/r（或 /refresh）续发仍可恢复的正文或近期进展，不重新执行工作；/status 查看状态；/stop 停止当前工作；/help 查看帮助。审批与问题请使用卡片中的 /approve 或 /answer 命令。")
 	case "/status":
 		phase, connection := "未知", "未知"
 		if b.host.Snapshot != nil {

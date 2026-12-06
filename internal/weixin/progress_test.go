@@ -8,7 +8,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func TestLastSlotApprovalHintKeepsCopyableCommandLast(t *testing.T) {
+func TestLastSlotDirectSendPreservesApprovalCommand(t *testing.T) {
 	server, texts := sentTexts(t, nil)
 	defer server.Close()
 	b, err := Open(t.TempDir(), Host{})
@@ -18,9 +18,10 @@ func TestLastSlotApprovalHintKeepsCopyableCommandLast(t *testing.T) {
 	b.state.BotID, b.state.OwnerID = "bot", "owner"
 	freshWindow(b, "input")
 	b.state.Window.Used = windowSendLimit - 1
-	b.sendTextOnce(t.Context(), &protocol{client: server.Client(), base: server.URL, token: "fixture"}, "approval", "ctx", "**[A7] tool**\n[1] Allow\n\n**提示：发送 /approve A7 + 选项标号**")
-	if len(*texts) != 1 || !strings.Contains((*texts)[0], "请回复 Bot") || !strings.HasSuffix((*texts)[0], "**提示：发送 /approve A7 + 选项标号**") {
-		t.Fatalf("last-slot hint obscured approval command: %#v", *texts)
+	const card = "**[A7] tool**\n[1] Allow\n\n**提示：发送 /approve A7 + 选项标号**"
+	b.sendTextOnce(t.Context(), &protocol{client: server.Client(), base: server.URL, token: "fixture"}, "approval", "ctx", card)
+	if len(*texts) != 1 || (*texts)[0] != card {
+		t.Fatalf("last-slot approval changed outbound text: %#v", *texts)
 	}
 }
 

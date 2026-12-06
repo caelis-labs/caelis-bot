@@ -63,20 +63,18 @@ func (b *Bridge) turnArtifactNames(snapshot api.Snapshot, turn string) []api.Art
 	return names
 }
 
-func withArtifactNames(body string, artifacts []api.Artifact) string {
+func artifactNames(artifacts []api.Artifact) []string {
+	var names []string
 	seen := map[string]bool{}
 	for _, artifact := range artifacts {
 		name := artifact.Name
-		if !fileName(name) || seen[name] || strings.Contains(body, name) {
+		if artifact.ID == "" || !fileName(name) || seen[name] {
 			continue
 		}
 		seen[name] = true
-		if strings.TrimSpace(body) != "" {
-			body += "\n\n"
-		}
-		body += "文件: " + name
+		names = append(names, name)
 	}
-	return body
+	return names
 }
 
 func (b *Bridge) setFileIssue(reason string) {

@@ -41,8 +41,3 @@ func (b *Bridge) outputKinds(snapshot api.Snapshot) map[string]string {
 	}
 	return kinds
 }
-
-// Do not silently discard the middle of a result to fit an estimated allowance.
-// The shared conversation retains the complete result; the user chooses what
-// to retrieve next instead of automatically draining it into another window.
-const longReplyNotice = "完整回复较长，当前微信额度不足以完整发送。全文已保存在同一 Bot 对话，请在桌面查看，或回复 Bot 指定需要的部分。"

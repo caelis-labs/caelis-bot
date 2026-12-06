@@ -43,12 +43,11 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 		}
 		next := deliveryObservation{Digest: textDigest(string(encoded)), Ready: ready, Priority: priority}
 		d.Seen[key] = next
-		promoted := false
-		if ready && priority == resultPriority && b.recoverableDispositionLocked(key) {
-			// A native classification change is independent of text/status changes.
-			// Only a retired, never-attempted candidate can regain eligibility.
-			promoted = true
-		}
+		classificationChanged := observed && seen.Priority == progressPriority && priority == resultPriority
+		// Rotation only retires progress. Capacity can retire any priority, so
+		// require positive promotion evidence before reviving an evicted result.
+		retiredProgress := classificationChanged || b.state.Outputs[key].Reason == "new_input"
+		promoted := ready && priority == resultPriority && retiredProgress && b.recoverableDispositionLocked(key)
 		// A completed commentary may subsequently become the native terminal item.
 		// Promote its unattempted delivery, never repeat an accepted commentary.
 		for i := range d.Queue {
@@ -57,7 +56,6 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 			}
 		}
 		sameContent := observed && seen.Digest == next.Digest && seen.Ready == next.Ready
-		classificationChanged := observed && seen.Priority == progressPriority && priority == resultPriority
 		// Legacy observations have no classification. They cannot prove a lost
 		// batch member was unattempted; only an explicit retirement marker can.
 		if !ready || sameContent && !classificationChanged && !promoted {
@@ -89,23 +87,30 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 		oldFiles := !observed && item.SeenAt < b.state.Window.InputAt*1000
 		held := legacyResults[item.ID] || oldFiles && d.PausedWindow != ""
 		if item.Kind == "assistant" && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
-			body := withArtifactNames(item.Text, item.Artifacts)
-			if oldFiles && len(item.Artifacts) > 0 {
-				body += "\n\n完整文件可在桌面同一 Bot 对话获取。"
-			}
+			body := item.Text
 			// iLink has only plain text, with no underline entity or safe markup.
 			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
 				body = item.Task.Title + "\n\n" + body
 			}
 			candidate := queuedDelivery{Key: key, Body: body, Priority: priority, Held: held}
+			if oldFiles || b.remainingProgressLocked() <= 0 {
+				candidate.DesktopFiles = artifactNames(item.Artifacts)
+			}
 			if promoted {
 				b.restoreRetiredDeliveryLocked(candidate)
 			} else {
 				b.enqueueDeliveryLocked(candidate)
 			}
 		}
-		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > 0 && (oldFiles || len(item.Artifacts) > b.remainingProgressLocked()) {
-			b.enqueueDeliveryLocked(queuedDelivery{Key: key + ":files", Body: withArtifactNames("", item.Artifacts) + "\n\n完整文件可在桌面同一 Bot 对话获取。", Priority: resultPriority, Held: held})
+		fileSlots := max(0, b.remainingProgressLocked())
+		if oldFiles {
+			fileSlots = 0
+		}
+		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots {
+			if names := artifactNames(item.Artifacts); len(names) > 0 {
+				deferred := artifactNames(item.Artifacts[fileSlots:])
+				b.enqueueDeliveryLocked(queuedDelivery{Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held})
+			}
 		}
 		if oldFiles {
 			b.deferOldArtifactsLocked(item, "deferred")
@@ -122,7 +127,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 	// The old source-bound progress spool is intentionally not resumed. A known
 	// unattempted terminal result above is retained for explicit /r recovery.
 	if d.Initialized && d.Phase != "" && d.Phase != s.Phase {
-		body := map[string]string{"failed": "Bot 未能完成当前工作，可在同一对话查看完整结果并询问原因。", "interrupted": "当前工作已停止。"}[s.Phase]
+		body := map[string]string{"failed": "Bot 未能完成当前工作。", "interrupted": "当前工作已停止。"}[s.Phase]
 		if body != "" {
 			b.enqueueDeliveryLocked(queuedDelivery{Key: "status:" + textDigest(s.RuntimeOwner+"\x00"+s.CurrentTurn+"\x00"+s.LastReceipt.ID+"\x00"+s.Phase), Body: body, Priority: resultPriority})
 		}
@@ -206,7 +211,6 @@ func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
 				victim = i
 			}
 		}
-		b.state.Delivery.CapacityDropped = true
 		if victim < 0 {
 			if q.Priority >= resultPriority {
 				b.retireTextLocked(q, "delivery_capacity")
@@ -271,13 +275,9 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 	defer b.mu.Unlock()
 	keep := b.state.Delivery.Queue[:0]
 	for _, q := range b.state.Delivery.Queue {
-		if q.Priority <= questionPriority || q.NoticeFor != "" {
-			key := q.Key
-			if q.NoticeFor != "" {
-				key = q.NoticeFor
-			}
-			now, ok := valid[key]
-			if !ok || q.NoticeFor == "" && now.Body != q.Body {
+		if q.Priority <= questionPriority {
+			now, ok := valid[q.Key]
+			if !ok || now.Body != q.Body {
 				b.state.Outputs[q.Key] = outbound{State: "obsolete", Reason: "interaction_changed"}
 				continue
 			}
@@ -318,7 +318,7 @@ func (b *Bridge) questionBody(itemID string) (string, bool) {
 }
 
 func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
-	if q.Priority > questionPriority && q.NoticeFor == "" {
+	if q.Priority > questionPriority {
 		return true
 	}
 	if b.host.TextControl == nil || s.Connection != "ready" && s.Connection != "connected" {
@@ -331,7 +331,7 @@ func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
 		for _, a := range s.Approvals {
 			if a.ID == q.ApprovalID && a.Status == "pending" {
 				body, _, err := b.host.TextControl.Card(a)
-				return err == nil && (q.NoticeFor != "" || markdownApprovalCard(body) == q.Body)
+				return err == nil && markdownApprovalCard(body) == q.Body
 			}
 		}
 		return false
@@ -339,7 +339,7 @@ func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
 	for _, item := range s.Items {
 		if item.ID == q.QuestionID {
 			body, ok := b.questionBody(item.ID)
-			return ok && (q.NoticeFor != "" || body == q.Body)
+			return ok && body == q.Body
 		}
 	}
 	return false
