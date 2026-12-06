@@ -22,13 +22,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
  const sessionFetch=createCSRFFetch(bootstrap.csrf);
  const tab=identity();let settingsReturn:WebNavigation={view:'chat'};let epoch='',view:WebNavigation={view:'settings',section:'setup'},cached:ChatUpdate|undefined,stream:EventSource|undefined;
  const headers=()=>({'Content-Type':'application/json','X-Caelis-Request':'1','X-Caelis-Tab':tab,'X-Caelis-Edit-Epoch':epoch});
- const gatedNavigation=createNavigationGuard(async()=>{
-  const [overview,initialization]=await Promise.all([
-   call<{onboarding:boolean}>('backend.SetupOverview',[]),
-   call<{required:boolean;status:string}>('backend.BotInitialization',[]),
-  ]);
-  return {...overview,...initialization};
- },(next,replace)=>{
+ const gatedNavigation=createNavigationGuard(()=>call<{hasRuntimeChoice:boolean}>('backend.SetupOverview',[]),(next,replace)=>{
   const hash=webRouteHash(next);
   if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);
   if(next.view==='settings'&&view.view!=='settings')settingsReturn=view;

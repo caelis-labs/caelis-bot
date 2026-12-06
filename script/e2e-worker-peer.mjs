@@ -39,7 +39,6 @@ async function launch(name){
  await mkdir(join(data,'runtime-profiles'),{mode:0o700});
  await writeFile(join(data,'runtime-profiles/caelis.json'),JSON.stringify({version:1,runtime:'caelis',cliPath:join(data,'absent-caelis'),caelisStore:join(data,'empty-caelis-store')}),{mode:0o600});
  await json('execution.json',{model:'worker-peer-synthetic',effort:'medium',serviceTier:'',approvalMode:'auto'});
- await json('bot-initialization.json',{version:1,id:`synthetic-introduction-${name}`,status:'accepted',runtime:'codex'});
 
 
  const env={...process.env};for(const key of Object.keys(env))if(/TOKEN|SECRET|API_KEY|PASSWORD|CREDENTIAL|AUTHORIZATION/i.test(key))delete env[key];Object.assign(env,{CODEX_BIN:join(repo,'.cache/worker-peer-e2e/bin/native'),CODEX_HOME:join(data,'empty-codex-home'),CAELIS_CODEX_SOCKET:'',WORKER_PEER_NATIVE_FIXTURE:'1',WORKER_PEER_FIXTURE_ROOT:root});

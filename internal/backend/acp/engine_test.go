@@ -123,6 +123,9 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			text += block.Text.Text
 		}
 	}
+	if a.mode == "resident-input" {
+		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, text)
+	}
 	if _, gate, ok := strings.Cut(text, "fixture-input-receipt:"); ok {
 		marker, err := os.OpenFile(gate+".entered", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {

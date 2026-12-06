@@ -31,7 +31,7 @@ func TestOnboardingGuardsAllContextualEntryPoints(t *testing.T) {
 	s, _, _ := setup()
 	s.started = true
 	required := true
-	s.needsIntroduction = func() bool { return required }
+	s.needsSetup = func() bool { return required }
 	chats, settings := 0, 0
 	s.openHistory = func() { chats++ }
 	s.recallWindows = func() { chats++ }
@@ -54,7 +54,7 @@ func TestOnboardingGuardsAllContextualEntryPoints(t *testing.T) {
 	}
 	s.OpenSettings()
 	if chats != 1 || s.SettingsSection() != "general" {
-		t.Fatal("completed introduction still blocked")
+		t.Fatal("saved Runtime choice still blocked")
 	}
 }
 

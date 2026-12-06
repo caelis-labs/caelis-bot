@@ -9,7 +9,7 @@ do not define Bot memory maintenance. Do not copy between the two automatically.
 
 ## Keep the core current
 
-Keep your identity and personality, stable user preferences, important agreements
+Keep stable user preferences, important agreements
 and links to continuing commitments in `MEMORY.md`. Preserve exact scope, limits
 and revocations of relevant authorization; a saved agreement is context, not a
 new grant or a substitute for native approval. Distinguish explicit choices from
@@ -17,7 +17,7 @@ inference. Keep private project habits here or in notes, not in shared Skills.
 
 Review the core after meaningful decisions or corrections. Replace obsolete facts,
 merge duplicates and move detailed history into linked notes. Keep enough detail
-to preserve identity and important constraints without growing a transcript or
+to preserve decisions and important constraints without growing a transcript or
 reducing memory to vague labels. Do not fill a quota or discard useful facts just
 to make the file shorter.
 

@@ -56,12 +56,6 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 	if s.restarting || s.setupRequired {
 		return r, errors.New("runtime setup required")
 	}
-	s.mu.Lock()
-	initializer := s.initializer
-	s.mu.Unlock()
-	if initializer != nil && initializer.Initialization().Status != "accepted" {
-		return r, errors.New("Bot initialization required")
-	}
 	p, ok := s.currentEngine().(api.ImageInputProvider)
 	if !ok {
 		return r, errors.New("image input capability unavailable")

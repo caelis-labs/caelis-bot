@@ -104,7 +104,6 @@ export function settledChatWaitingTurn(previous: Snapshot | null, next: Snapshot
 // Main Chat supplies the settled turn from its full, ordered observations.
 // The pet's bounded preview has its own streaming presentation.
 export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = [], settledTurn?: string): ChatActivity | null {
- if(snapshot?.introductionPending)return 'thinking';
  if (!snapshot || snapshot.connection !== 'ready') return null;
  const settled = !!snapshot.currentTurn && snapshot.currentTurn === settledTurn;
  if (snapshot.phase === 'interrupting') return settled ? null : 'stopping';

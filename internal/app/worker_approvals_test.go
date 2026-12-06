@@ -304,7 +304,6 @@ func startNoticeResident(t *testing.T, a *Application) {
 	if err := a.PreparePersonal(); err != nil {
 		t.Fatal(err)
 	}
-	a.companion.ConfigureInitialization(nil)
 	a.companion.Start(a.currentEngine())
 }
 

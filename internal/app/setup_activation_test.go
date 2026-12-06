@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"testing"
 )
@@ -27,12 +26,5 @@ func TestFirstActivationExceptionDoesNotWeakenRuntimeRecovery(t *testing.T) {
 	e.unused = false
 	if err := a.guardRuntimeActivation("caelis"); err == nil {
 		t.Fatal("unknown work ignored")
-	}
-	e.unused = true
-	if _, err := a.initialization.Initialize(context.Background(), api.BotIntroduction{Name: "isolated test"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.guardRuntimeActivation("caelis"); err == nil {
-		t.Fatal("saved introduction bypassed guard")
 	}
 }

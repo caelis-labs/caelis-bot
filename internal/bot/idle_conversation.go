@@ -32,7 +32,7 @@ func (r *Runtime) submitIdleConversation(ctx context.Context, in api.Submission,
 	renew, supported := r.engine.(api.IdleConversationRenewal)
 	known := in.ID == idle.lastRequest
 	realUser := !in.HostNotice && !in.Scheduled && !in.Dream && in.ModelInputOverride == ""
-	if !known && realUser && observable && supported && r.initializationReady() && idle.activity != nil {
+	if !known && realUser && observable && supported && idle.activity != nil {
 		read, cancel := context.WithTimeout(ctx, 2*time.Second)
 		latest, alreadyRecorded, err := idle.activity(read, in.ID)
 		cancel()
@@ -54,8 +54,4 @@ func (r *Runtime) submitIdleConversation(ctx context.Context, in api.Submission,
 		idle.last, idle.lastRequest = now, in.ID
 	}
 	return receipt, err
-}
-
-func (r *Runtime) initializationReady() bool {
-	return r.initialization == nil || r.initialization.Initialization().Status == "accepted"
 }

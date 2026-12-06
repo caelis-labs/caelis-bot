@@ -32,7 +32,7 @@ func workerRoutingAssembly(t *testing.T) (*productAssembly, *int) {
 	}
 	t.Cleanup(func() { _ = a.Core.Close() })
 	s := a.Service
-	s.needsIntroduction = func() bool { return false }
+	s.needsSetup = func() bool { return false }
 	s.start(&fakeDriver{displays: []Rect{{0, 40, 1440, 860}}})
 	t.Cleanup(s.shutdown)
 	a.Core.Backend.ConfigureWorkerTaskView(assemblyWorkerTasks{

@@ -77,7 +77,6 @@ type Service struct {
 	draftLoadError              error
 	draftNotice                 string
 	dismissed, presentationFile string
-	initializer                 api.BotInitializer
 	engine                      api.Engine
 	engineMu                    sync.RWMutex
 	residentSubmitter           func(api.Engine) func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
@@ -332,7 +331,6 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 		questions := chatQuestions()
 		v.InteractionQuestions = &questions
 	}
-	s.projectIntroduction(&v)
 	// These collections are required arrays on the renderer contract. Adapters
 	// may leave them nil while starting, idle, or after the last approval ends.
 	if v.Items == nil {
@@ -569,22 +567,22 @@ func (s *Service) ConfigureChat(path string) {
 	s.workerInteractionLog = chatlog.Open(path + ".workers")
 }
 
-func (s *Service) StartBotHistoryArchive(root string, intro func() string) {
+func (s *Service) StartBotHistoryArchive(root string) {
 	if s.chat != nil {
-		s.chat.StartHistoryArchive(root, func(item api.Item) bool { return s.nonConversationItem(item, intro) })
+		s.chat.StartHistoryArchive(root, s.nonConversationItem)
 	}
 }
 
-func (s *Service) BotConversationActivity(ctx context.Context, request string, intro func() string) (time.Time, bool, error) {
+func (s *Service) BotConversationActivity(ctx context.Context, request string) (time.Time, bool, error) {
 	if s.chat == nil {
 		return time.Time{}, false, nil
 	}
-	return s.chat.ConversationActivity(ctx, request, func(item api.Item) bool { return s.nonConversationItem(item, intro) })
+	return s.chat.ConversationActivity(ctx, request, s.nonConversationItem)
 }
 
-func (s *Service) nonConversationItem(item api.Item, intro func() string) bool {
-	return item.Kind == "approvalNotice" || item.Kind == "user" && (item.RequestID != "" && intro != nil && item.RequestID == intro() ||
-		item.RemoteCommand == nil && s.legacyRemoteCommand != nil && s.legacyRemoteCommand(item))
+func (s *Service) nonConversationItem(item api.Item) bool {
+	return item.Kind == "approvalNotice" || item.Kind == "user" && item.RemoteCommand == nil &&
+		s.legacyRemoteCommand != nil && s.legacyRemoteCommand(item)
 }
 
 func (s *Service) ConfigureLegacyRemoteCommand(classify func(api.Item) bool) {
@@ -867,12 +865,6 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		}
 	}
 
-	s.mu.Lock()
-	initializer := s.initializer
-	s.mu.Unlock()
-	if initializer != nil && initializer.Initialization().Status != "accepted" {
-		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "请先完成 Bot 初始化，并等待介绍发送完成"}, nil
-	}
 	s.mu.Lock()
 	blocked := s.draftSend != nil && (len(input.FileIDs) > 0 || s.draftSend.ID == input.ID)
 	s.mu.Unlock()

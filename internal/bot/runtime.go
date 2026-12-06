@@ -83,34 +83,32 @@ type Runtime struct {
 	eventWarning    sync.Once
 	wakeup          chan struct{}
 
-	userWaiting          atomic.Int32
-	events               *eventplan.Engine
-	eventsErr            error
-	shellObserver        ShellObserver
-	dream                *dreamController  // guarded by step
-	idle                 *idleConversation // guarded by step
-	handoff              *handoffStore     // application-private context seed
-	nativeErr            error
-	stopped              bool
-	step                 sync.Mutex
-	resultDeliveries     workerResultDeliveries
-	toolAdmission        sync.Mutex // serializes resident Bot tool entry through a context handoff
-	handoffRenewal       sync.Mutex // one native renewal attempt per original call
-	paused               bool       // guarded by step; fences update shutdown against wakeups
-	path                 string
-	persistState         func(State) error
-	now                  func() time.Time
-	engine               Engine
-	provider             string
-	personal             api.PersonalTools
-	initialization       *Initializer
-	initializationActive func() bool
-	tasks                api.TaskProvider
-	interactions         api.WorkerInteractionPort
-	reports              api.TaskReporter
-	action               func(string) error
-	done                 chan struct{}
-	cancel               context.CancelFunc
+	userWaiting      atomic.Int32
+	events           *eventplan.Engine
+	eventsErr        error
+	shellObserver    ShellObserver
+	dream            *dreamController  // guarded by step
+	idle             *idleConversation // guarded by step
+	handoff          *handoffStore     // application-private context seed
+	nativeErr        error
+	stopped          bool
+	step             sync.Mutex
+	resultDeliveries workerResultDeliveries
+	toolAdmission    sync.Mutex // serializes resident Bot tool entry through a context handoff
+	handoffRenewal   sync.Mutex // one native renewal attempt per original call
+	paused           bool       // guarded by step; fences update shutdown against wakeups
+	path             string
+	persistState     func(State) error
+	now              func() time.Time
+	engine           Engine
+	provider         string
+	personal         api.PersonalTools
+	tasks            api.TaskProvider
+	interactions     api.WorkerInteractionPort
+	reports          api.TaskReporter
+	action           func(string) error
+	done             chan struct{}
+	cancel           context.CancelFunc
 
 	continuity      sync.Mutex            // human ingress and final binding adoption; no native reads
 	userGeneration  uint64                // guarded by continuity
@@ -381,8 +379,8 @@ func (r *Runtime) Close() {
 	}
 }
 
-// PauseIfIdle serializes the final idle check with every scheduled submission,
-// initialization delivery and task report. A rejected check leaves scheduling on.
+// PauseIfIdle serializes the final idle check with scheduled submissions and task
+// reports. A rejected check leaves scheduling on.
 func (r *Runtime) PauseIfIdle(guard func() error) error {
 	r.step.Lock()
 	defer r.step.Unlock()
@@ -438,14 +436,6 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 			if err := r.renewToolHandoff(ctx); err != nil {
 				return nil
 			}
-		}
-	}
-	if r.initialization != nil {
-		if err := r.initialization.deliver(ctx, r.engine, r.provider, r.initializationActive); err != nil {
-			return err
-		}
-		if r.initialization.Initialization().Status != "accepted" {
-			return nil
 		}
 	}
 	// This protocol has no background authority. Keep schedules untouched and
@@ -635,9 +625,6 @@ func (r *Runtime) Status() string {
 	}
 	if r.nativeErr != nil && !errors.Is(r.nativeErr, eventplan.ErrWritePending) {
 		return "Saved native arrangements need recovery; original data is preserved."
-	}
-	if r.initialization != nil && r.initialization.Initialization().Status != "accepted" {
-		return r.initialization.Initialization().Message
 	}
 	if r.state.Wake != nil && r.state.Wake.Runtime != r.provider && r.state.Wake.Status != "accepted" {
 		return "提醒正在等待其所属运行时连接，不会改用当前运行时。"

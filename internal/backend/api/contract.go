@@ -12,8 +12,7 @@ const SilentReminder = "[[CAELIS_REMINDER_SKIP]]"
 
 type Snapshot struct {
 	// ProcessEpoch is an opaque Runtime-binding fence for snapshot revisions.
-	ProcessEpoch        string `json:"processEpoch,omitempty"`
-	IntroductionPending bool   `json:"introductionPending,omitempty"`
+	ProcessEpoch string `json:"processEpoch,omitempty"`
 	// Maintenance is presentation-only, derived from a confirmed native Dream
 	// turn. Empty during submission uncertainty, interruption and after completion.
 	Maintenance string `json:"maintenance,omitempty"`

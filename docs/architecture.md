@@ -18,7 +18,7 @@ renderer / browser → typed product operations and snapshots
 | `internal/app` | One application, configuration, admission, start/quit and service assembly |
 | `internal/backend/api` | Product DTOs and explicit capability ports; private host tool connections |
 | `internal/backend/{codex,caelis,acp}` | Native protocol projection, execution bindings, policy, receipts and recovery |
-| `internal/bot`, `tasks`, `eventplan`, `scheduledata` | Identity, introduction, delegation, follow-ups, schedules and durable occurrences |
+| `internal/bot`, `tasks`, `eventplan`, `scheduledata` | Identity, delegation, follow-ups, schedules and durable occurrences |
 | `internal/notebook`, `botskills` | Editable Markdown and application-scoped skill installation |
 | `internal/machines`, `taskterminal` | Peer routing and owned external task-observation lifecycles |
 | `internal/textchannel`, `telegram`, `weixin` | Shared interaction controls and independent authenticated channel ledgers |
@@ -75,10 +75,7 @@ scoped to the Notebook. The resident excludes Thread tools on both drivers.
 Workers retain their own Session, workspace, model selection and tool assembly.
 Bot-owned skill files live in the Notebook's standard project skill directory,
 where both Core and the external Agent can discover them. Resident profiles carry
-execution and discovery settings. The Bot supplies the assigned name as bounded
-context in the first eligible ordinary user prompt of a Session. The original
-input receipt keeps the prefix out of displayed history and prevents another
-injection on reconnect or a driver switch. The Agent manages its own project
+execution and discovery settings. The Agent manages its own project
 configuration and native tools.
 
 Current profiles use Core's ordinary shell and environment defaults. When
@@ -332,11 +329,7 @@ service is selected on the resident profile. Workers in their own workspaces
 retain their native defaults.
 
 Each resident Session begins with the current `MEMORY.md`. Bot reads Notebook
-paths on demand. The onboarding receipt keeps the assigned assistant name across
-Runtime changes and context rotation. Both adapters supply it to new resident
-turns as private context and omit it from the displayed user message. For older
-records, Bot can recover the name from the exact accepted introduction in its
-chat log. `chat.sqlite` owns the IM transcript and accepted user activity.
+paths on demand. `chat.sqlite` owns the IM transcript and accepted user activity.
 Native Session provenance stays private in each observed row. The transcript
 scopes local IDs by Session and updates existing bubbles in place. For Caelis,
 the Store, principal and Session identify a chat row across Host restarts. The

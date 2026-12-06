@@ -26,7 +26,6 @@ async function launch(name){
  await json('runtime.json',{version:1,runtime:'codex',cliPath:binary});await mkdir(join(data,'runtime-profiles'),{mode:0o700});
  await writeFile(join(data,'runtime-profiles/caelis.json'),JSON.stringify({version:1,runtime:'caelis',cliPath:join(data,'absent-caelis'),caelisStore:join(data,'empty-caelis-store')}),{mode:0o600});
  await json('execution.json',{model:'mock-url-model',effort:'medium',serviceTier:'',approvalMode:name==='A'?'ask':'auto'});
- await json('bot-initialization.json',{version:1,id:'isolated-introduction-'+name,status:'accepted',runtime:'codex'});
  const catalog=join(codexHome,'mock-models.json');
  // Native custom-provider catalog metadata, consumed by the real model/list.
  // This is not a mock of any Bot or Codex product API.

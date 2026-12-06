@@ -3,6 +3,8 @@
 package desktop
 
 import (
+	"context"
+	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"path/filepath"
@@ -17,6 +19,7 @@ func NewWebFixture(root string, engine api.Engine) (*backend.Service, *Service, 
 	}
 	core.Close()
 	b := backend.NewService(engine, s.resolveDraftFiles, s.consumeDraftFilesChecked, nil, nil)
+	b.ConfigureSetup(webFixtureSetup{})
 	b.ConfigureChat(filepath.Join(root, "fixture-chat.sqlite"))
 	if err = b.ConfigureDraft(filepath.Join(root, "fixture-draft.json")); err != nil {
 		return nil, nil, err
@@ -25,3 +28,32 @@ func NewWebFixture(root string, engine api.Engine) (*backend.Service, *Service, 
 	s.resolveArtifactCopy = func(id string) (api.TaskFileCopy, error) { return backend.ResolveRemoteArtifactCopy(b, id) }
 	return b, s, nil
 }
+
+// The fixture is already connected to its synthetic adapter. Runtime
+// configuration calls have no effect on the host or on the fixture.
+type webFixtureSetup struct{}
+
+var errWebFixtureSetup = errors.New("runtime setup unavailable in the web fixture")
+
+func (webFixtureSetup) Overview() api.SetupOverview {
+	return api.SetupOverview{Active: "fixture", HasRuntimeChoice: true}
+}
+func (webFixtureSetup) Profile(string) (api.RuntimeSettings, error) {
+	return api.RuntimeSettings{}, errWebFixtureSetup
+}
+func (webFixtureSetup) Inspect(context.Context, api.RuntimeSettings) (api.SetupState, error) {
+	return api.SetupState{}, errWebFixtureSetup
+}
+func (webFixtureSetup) InspectSaved(context.Context, string) (api.SetupState, error) {
+	return api.SetupState{}, errWebFixtureSetup
+}
+func (webFixtureSetup) Catalog(context.Context, api.SetupRequest) ([]api.SetupChoice, error) {
+	return nil, errWebFixtureSetup
+}
+func (webFixtureSetup) Apply(context.Context, api.SetupRequest) (api.SetupState, error) {
+	return api.SetupState{}, errWebFixtureSetup
+}
+func (webFixtureSetup) Activate(context.Context, api.RuntimeSettings) error {
+	return errWebFixtureSetup
+}
+func (webFixtureSetup) Dismiss() error { return nil }

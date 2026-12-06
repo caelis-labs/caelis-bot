@@ -83,7 +83,7 @@ func (a *Application) configureSetup() {
 	a.Backend.RequireSetup(!a.HasRuntimeChoice())
 }
 func (a *Application) NeedsSetup() bool {
-	return a.initialization.Initialization().Required || a.setup.Overview().Onboarding
+	return !a.HasRuntimeChoice()
 }
 func (a *Application) ProviderDirectory() string {
 	p, _ := providerDirectory(a.root, a.currentEngine().(api.Provider).ProviderInfo().ID)
@@ -466,9 +466,6 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.app.initialization.GuardRuntimeChange(); e != nil && !s.app.HasRuntimeChoice() {
-		return &api.SetupBlockedError{Code: "runtime_recovery_required", Message: "原连接还有工作需要核对，尚未切换连接。你的输入已保留"}
-	}
 	out, e := s.preparedState(ctx, v)
 	if e != nil {
 		return e
