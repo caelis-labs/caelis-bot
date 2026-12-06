@@ -74,12 +74,14 @@ async function runCase(browserName, surface) {
   lastReceipt: { id: '', outcome: '', message: '' }, botStatus: '', message: '',
  };
  let reads = 0;
+ let turnSeq = 0;
 
  const submitReq = (req) => {
-  const userItem = msg(`user-${req.id}`, 'user', req.text, { requestId: req.id, turnKey: 'turn-1', status: 'completed' });
+  const turnKey = `turn-submit-${++turnSeq}`;
+  const userItem = msg(`user-${req.id}`, 'user', req.text, { requestId: req.id, turnKey, status: 'completed' });
   draft = { ...draft, revision: draft.revision + 1, text: '', referenceIds: [], referencePositions: [], quoted: null };
   state = {
-   ...state, revision: state.revision + 1, phase: 'working', currentTurn: 'turn-1',
+   ...state, revision: state.revision + 1, phase: 'working', currentTurn: turnKey,
    canInterrupt: true, canSteer: true, canSend: false,
    activity: { kind: 'read', target: 'frontend/src/Panel.tsx' },
    items: [...state.items, userItem],
@@ -208,11 +210,12 @@ async function runCase(browserName, surface) {
  await page.keyboard.press('Enter');
  await waitReads(2);
  await record('2-send-working', true);
+ const firstTurn = state.currentTurn;
 
  // 3. Progress message 1 + Worker card.
- const prog1 = msg('prog-1', 'assistant', '我会把初始化表单、首次介绍消息和三个后端的名字注入一起清理，并验证新用户能直接开始聊天、已有用户升级后不会重发介绍。', { turnKey: 'turn-1', status: 'completed' });
+ const prog1 = msg('prog-1', 'assistant', '我会把初始化表单、首次介绍消息和三个后端的名字注入一起清理，并验证新用户能直接开始聊天、已有用户升级后不会重发介绍。', { turnKey: firstTurn, status: 'completed' });
  const workerCard = msg('task-start:w1', 'assistant', '移除 Bot 命名初始化及身份注入', {
-  turnKey: 'turn-1', status: 'completed', task: { id: 'w1', title: '移除 Bot 命名初始化及身份注入', status: 'working' },
+  turnKey: firstTurn, status: 'completed', task: { id: 'w1', title: '移除 Bot 命名初始化及身份注入', status: 'working' },
  });
  state = { ...state, revision: state.revision + 1, items: [...state.items, prog1, workerCard] };
  await waitReads(2);
@@ -227,7 +230,7 @@ async function runCase(browserName, surface) {
  for (const len of [40, p1.length, p1.length + 25, full2.length - 5]) {
   state = {
    ...state, revision: state.revision + 1,
-   items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', full2.slice(0, len), { turnKey: 'turn-1', status: 'inProgress' })],
+   items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', full2.slice(0, len), { turnKey: firstTurn, status: 'inProgress' })],
   };
   await waitReads(1);
  }
@@ -238,7 +241,7 @@ async function runCase(browserName, surface) {
  // Same-line finalization + turn completion (triggers the WebKit <p> unmount clamp on unfixed main).
  state = {
   ...state, revision: state.revision + 1, phase: 'completed', currentTurn: '', canInterrupt: false, canSteer: false, canSend: true, activity: null,
-  items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', full2, { turnKey: 'turn-1', status: 'completed' })],
+  items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', full2, { turnKey: firstTurn, status: 'completed' })],
  };
  await waitReads(2);
  await record('5-same-line-complete', true);
@@ -246,7 +249,7 @@ async function runCase(browserName, surface) {
  // Final bubble grows with a 3rd paragraph.
  state = {
   ...state, revision: state.revision + 1,
-  items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', `${full2}\n\n${p3}`, { turnKey: 'turn-1', status: 'completed' })],
+  items: [...state.items.filter(i => i.id !== 'reply-2'), msg('reply-2', 'assistant', `${full2}\n\n${p3}`, { turnKey: firstTurn, status: 'completed' })],
  };
  await waitReads(2);
  await record('6-final-bubble-growth', true);
@@ -283,6 +286,119 @@ async function runCase(browserName, surface) {
  };
  await waitReads(2);
  await record('10-resumed-following-growth', true);
+
+ // 7 & 8. Scrolled up + unread button visible -> edit multiline draft (position stable) ->
+ // submit new prompt via Enter / Send button without clicking "查看新消息" ->
+ // immediately pins to bottom, clears button, and keeps following streaming, Worker card & completion.
+ for (const [index, submitMode] of [[11, 'enter'], [12, 'click']]) {
+  const tag = `${index}-${submitMode}`;
+  await scroller.hover({ position: { x: 60, y: 80 } });
+  await page.mouse.wheel(0, -480);
+  await page.waitForFunction(() => !document.querySelector('.chat-scroll').hasAttribute('data-following'));
+  const upBeforeDraft = await record(`${tag}-scroll-up`, false);
+  check(!upBeforeDraft.following && upBeforeDraft.gap > 100 && !upBeforeDraft.unreadBtn,
+   `${tag}-scroll-up: unexpected state ${JSON.stringify(upBeforeDraft)}`);
+
+  // Trigger unread prompt while scrolled up so we explicitly verify clearing the button on submit.
+  const unreadNotice = msg(`unread-${submitMode}`, 'assistant', `后台同步完成（${submitMode} 场景前置新消息），此时应显示“查看新消息 ↓”且阅读位置不变。`, { turnKey: `pre-${submitMode}`, status: 'completed' });
+  state = { ...state, revision: state.revision + 1, items: [...state.items, unreadNotice] };
+  await waitReads(2);
+  const unreadShown = await record(`${tag}-unread-shown`, false);
+  check(!unreadShown.following && unreadShown.unreadBtn, `${tag}-unread-shown: expected detached + unread button`);
+  check(Math.abs(unreadShown.top - upBeforeDraft.top) <= 1 && Math.abs(unreadShown.anchorY - upBeforeDraft.anchorY) <= 1,
+   `${tag}-unread-shown: reading position shifted (top ${upBeforeDraft.top}->${unreadShown.top}, anchorY ${upBeforeDraft.anchorY}->${unreadShown.anchorY})`);
+
+  // Edit a multiline draft while scrolled up; reading position and unread button must remain stable.
+  await editor.click();
+  await page.keyboard.type(
+   `通过 ${submitMode} 提交的新 prompt：第一行确认编辑草稿时阅读位置稳定。`,
+   { delay: 1 }
+  );
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type(
+   `第二行确认扩展多行输入框后不回弹，直接提交应无需点查看新消息即置底并清除按钮。`,
+   { delay: 1 }
+  );
+  await page.waitForTimeout(120);
+  const composerExpanded = await page.evaluate(() => !!document.querySelector('.compose-area.compose-expanded'));
+  const afterDraft = await record(`${tag}-draft-kept-position`, false);
+  check(composerExpanded && afterDraft.max > unreadShown.max, `${tag}-draft-kept-position: expected multiline composer expansion`);
+  check(!afterDraft.following && afterDraft.unreadBtn, `${tag}-draft-kept-position: draft edit changed follow/unread state`);
+  check(Math.abs(afterDraft.top - unreadShown.top) <= 1 && Math.abs(afterDraft.anchorY - unreadShown.anchorY) <= 1,
+   `${tag}-draft-kept-position: draft edit shifted reading position (top ${unreadShown.top}->${afterDraft.top}, anchorY ${unreadShown.anchorY}->${afterDraft.anchorY})`);
+
+  // Submit without clicking .new-messages (either via Enter or clicking the Send button).
+  if (submitMode === 'enter') {
+   await page.keyboard.press('Enter');
+  } else {
+   const sendButton = page.locator('.composer-actions .send');
+   await sendButton.waitFor();
+   await sendButton.click();
+  }
+  await page.waitForFunction(() => {
+   const el = document.querySelector('.chat-scroll');
+   return el && el.hasAttribute('data-following') && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1 && !document.querySelector('.new-messages');
+  });
+  await record(`${tag}-submit-immediate-bottom`, true);
+
+  await waitReads(2);
+  check(await page.locator('.working-message').count() === 1, `${tag}-working-pinned: missing working indicator`);
+  await record(`${tag}-working-pinned`, true);
+
+  const activeTurn = state.currentTurn;
+  const streamID = `stream-${submitMode}`;
+  const cardID = `task-start:w-${submitMode}`;
+  const s1 = `已收到 ${submitMode} 提交的新任务，正在启动后台 Worker 并同步流式进度。`;
+  const s2 = `第二段流式内容用于验证从上翻态直接提交后，新回复与内联代码 \`ChatScroll\` 增长时底部始终贴齐可见区。`;
+  const s3 = `最终段落与完成态到达后，末段保持完全可见且不误现“查看新消息 ↓”。`;
+
+  // Stream initial progress -> Worker card -> multi-paragraph reply -> same-line complete -> final growth.
+  state = {
+   ...state, revision: state.revision + 1,
+   items: [...state.items, msg(`${streamID}-prog`, 'assistant', s1, { turnKey: activeTurn, status: 'inProgress' })],
+  };
+  await page.locator(`[data-message-id="${streamID}-prog"]`).getByText('同步流式进度').waitFor();
+  await record(`${tag}-stream-progress`, true);
+
+  state = {
+   ...state, revision: state.revision + 1,
+   items: [
+    ...state.items.slice(0, -1),
+    msg(`${streamID}-prog`, 'assistant', s1, { turnKey: activeTurn, status: 'completed' }),
+    msg(cardID, 'assistant', `核验 ${submitMode} 提交流程`, {
+     turnKey: activeTurn, status: 'completed', task: { id: `w-${submitMode}`, title: `核验 ${submitMode} 提交流程`, status: 'working' },
+    }),
+   ],
+  };
+  await waitReads(2);
+  await record(`${tag}-worker-card`, true);
+
+  const twoPara = `${s1}\n\n${s2}`;
+  for (const len of [28, s1.length, twoPara.length - 5]) {
+   state = {
+    ...state, revision: state.revision + 1,
+    items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', twoPara.slice(0, len), { turnKey: activeTurn, status: 'inProgress' })],
+   };
+   await waitReads(1);
+  }
+  await page.locator(`[data-message-id="${streamID}"]`).getByText('增长时底部').waitFor();
+  await page.waitForTimeout(140);
+  await record(`${tag}-stream-reply`, true);
+
+  state = {
+   ...state, revision: state.revision + 1, phase: 'completed', currentTurn: '', canInterrupt: false, canSteer: false, canSend: true, activity: null,
+   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', twoPara, { turnKey: activeTurn, status: 'completed' })],
+  };
+  await waitReads(2);
+  await record(`${tag}-completed-same-line`, true);
+
+  state = {
+   ...state, revision: state.revision + 1,
+   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', `${twoPara}\n\n${s3}`, { turnKey: activeTurn, status: 'completed' })],
+  };
+  await waitReads(2);
+  await record(`${tag}-completed-final-growth`, true);
+ }
 
  check(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);
  await browser.close();
