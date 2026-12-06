@@ -56,6 +56,63 @@ test('a browser offset reset during relayout does not abandon the current reply'
  assert.equal(viewport.scrollTop,650);
 });
 
+test('same-height commit clamp and stale async scroll rollback keep following until user input',()=>{
+ const listeners=new Map();
+ const frames=[];
+ const priorRAF=globalThis.requestAnimationFrame,priorCAF=globalThis.cancelAnimationFrame;
+ let nextID=1;
+ globalThis.requestAnimationFrame=cb=>{const id=nextID++;frames.push({id,cb});return id;};
+ globalThis.cancelAnimationFrame=id=>{const i=frames.findIndex(f=>f.id===id);if(i>=0)frames.splice(i,1);};
+ const flushFrame=()=>{const batch=frames.splice(0);for(const entry of batch)entry.cb(0);};
+ try {
+  const viewport={
+   scrollTop:0,scrollHeight:1000,clientHeight:400,
+   addEventListener(type,fn){listeners.set(type,fn);},
+  };
+  const scroll=new ChatScroll(viewport);
+  const stop=scroll.watchInput();
+  try {
+   scroll.latest();assert.equal(viewport.scrollTop,600);
+   // Transient DOM shrink+regrow during React commit clamps scrollTop while
+   // final height and viewport match the previous layout.
+   viewport.scrollTop=514;
+   scroll.layout();
+   assert.equal(scroll.following,true,'same-height commit clamp must not detach following');
+   assert.equal(viewport.scrollTop,600,'layout must restore pinned bottom');
+
+   // Growth followed by a 1-frame stale WebKit async scroll rollback back to old scrollTop.
+   viewport.scrollHeight=1080;
+   scroll.layout();
+   assert.equal(viewport.scrollTop,680);
+   viewport.scrollTop=600;
+   assert.equal(scroll.scrolled(),true,'stale compositor scroll rollback must not detach');
+   assert.equal(viewport.scrollTop,680,'stale rollback must re-pin to bottom');
+
+   // Genuine user wheel input immediately clears the layout guard and detaches.
+   listeners.get('wheel')({type:'wheel',ctrlKey:false,deltaY:-40});
+   viewport.scrollTop=640;
+   assert.equal(scroll.scrolled(),false,'user wheel input must detach immediately');
+   viewport.scrollHeight=1160;
+   scroll.layout();
+   assert.equal(viewport.scrollTop,640,'reading position stays stable during growth');
+
+   // Returning to latest resumes following subsequent growth.
+   scroll.latest();
+   assert.equal(scroll.following,true);
+   assert.equal(viewport.scrollTop,760);
+   flushFrame();flushFrame();
+   // After the layout guard expires, direct scrollTop changes still detach.
+   viewport.scrollTop=500;
+   assert.equal(scroll.scrolled(),false);
+  } finally {
+   stop();
+  }
+ } finally {
+  globalThis.requestAnimationFrame=priorRAF;
+  globalThis.cancelAnimationFrame=priorCAF;
+ }
+});
+
 import {visibleQuestionMessages,questionIdentity} from '../frontend/src/question-presentation.ts';
 const card=(shortId,state='')=>({shortId,binding:'original-'+shortId,title:'Original '+shortId,options:[],state});
 const item=cards=>({id:'questions',kind:'assistant',text:'generated question fallback',artifacts:[],questionCards:cards});
