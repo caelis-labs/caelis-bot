@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
 import Markdown, {type ExtraProps, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -58,12 +58,82 @@ function localImageDestination(url: string, image: boolean) {
  return decoded!==''&&(image||/\.(png|jpe?g|gif|webp|avif|svg|bmp|tiff?|heic)$/i.test(decoded));
 }
 
-const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,links}:{source:string;report:(error:string)=>void;a2ui?:A2uiState;blockOffset:number;links?:ChatLink[]}) {
+const unavailableImage='#chat-image-unavailable';
+
+function linkTargetOf(href: unknown, links?: ChatLink[]) {
+ const match = typeof href === 'string' && href.match(/^#chat-file-(\d+)$/);
+ return match ? links?.[Number(match[1])] : undefined;
+}
+
+type MarkdownChunkContextValue = {
+ a2ui?: A2uiState;
+ replyKey?: string;
+ report: (error: string) => void;
+ links?: ChatLink[];
+};
+
+const MarkdownChunkContext = createContext<MarkdownChunkContextValue>({ report: () => {} });
+
+function MarkdownLink({href, label, image=false}:{href: string|undefined; label: ReactNode; image?: boolean}) {
  const {t} = useI18n();
+ const {report, links} = useContext(MarkdownChunkContext);
+ const target = linkTargetOf(href, links);
+ if(target?.image)return <MessageImage value={target.image} label={plain(label)||target.file.name||t('chat.imageOpen')} inline/>;
+ if(href===unavailableImage || target && !target.file.id && localImageDestination(target.destination,image)){
+  return <span className="message-link-unavailable">{label} <small>({t('chat.mediaUnavailable')})</small></span>;
+ }
+ if(target&&isLocalChatFile(target.file.id)){
+  return <button type="button" role="link" className="message-link" title={target.file.name} onClick={()=>void desktop('OpenLocalChatFile',target.file.id).catch(()=>report(t('chat.artifactUnavailable')))}>{label}</button>;
+ }
+ if(target)return <ArtifactLink file={target.file} label={label} report={report}/>;
+ return <ExternalLink url={href} report={report}>{label}</ExternalLink>;
+}
+
+function MarkdownParagraph({node,children}: React.ComponentProps<'p'> & ExtraProps) {
+ const {a2ui, replyKey, report, links} = useContext(MarkdownChunkContext);
+ const child = node?.children.length === 1 ? node.children[0] : undefined;
+ const target = child?.type === 'element' && child.tagName === 'a' ? linkTargetOf(child.properties.href, links) : undefined;
+ if (a2ui === 'final' && target?.file.a2ui) {
+  return <ChatA2uiAttachment key={target.file.id} file={target.file} replyKey={replyKey} report={report}/>;
+ }
+ return <p>{children}</p>;
+}
+
+function MarkdownAnchor({href,children}:React.ComponentProps<'a'>) {
+ return <MarkdownLink href={href} label={children}/>;
+}
+
+function MarkdownImage({src,alt}:React.ComponentProps<'img'>) {
+ const {t} = useI18n();
+ // A Markdown image can only preview bytes from its message's retained handles.
+ return <MarkdownLink href={typeof src==='string'?src:undefined} label={alt||t('chat.imageOpen')} image/>;
+}
+
+function MarkdownPre({children}:React.ComponentProps<'pre'>) {
+ const {t} = useI18n();
+ const {report} = useContext(MarkdownChunkContext);
+ return <div className="code-block"><CopyText text={plain(children)} label={t('chat.copyCode')} report={report}/><pre tabIndex={0}>{children}</pre></div>;
+}
+
+function MarkdownTable({children}:React.ComponentProps<'table'>) {
+ return <div className="message-table" tabIndex={0}><table>{children}</table></div>;
+}
+
+// Keep component identities stable across streamed renders so React updates
+// existing paragraphs in place instead of unmounting them mid-scroll.
+const markdownComponents = {
+ 'chat-a2ui-block': A2uiSlot,
+ p: MarkdownParagraph,
+ a: MarkdownAnchor,
+ img: MarkdownImage,
+ pre: MarkdownPre,
+ table: MarkdownTable,
+};
+
+const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,links}:{source:string;report:(error:string)=>void;a2ui?:A2uiState;blockOffset:number;links?:ChatLink[]}) {
  const plugins: Options['remarkPlugins'] = a2ui ? [remarkGfm, [remarkChatA2ui, {source, receiving: a2ui === 'receiving', blockOffset}]] : [remarkGfm];
  const replyKey = useContext(ChatA2uiReply);
  const scopedLinks = new Map(links?.map((link,index)=>[decodedDestination(link.destination),index] as const));
- const unavailableImage='#chat-image-unavailable';
  const transformURL:NonNullable<Options['urlTransform']> = (url,attribute) => {
   const external=messageURL(url);
   if(external)return external;
@@ -72,39 +142,10 @@ const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,
    ? (localImageDestination(url,attribute==='src')?unavailableImage:'')
    : `#chat-file-${index}`;
  };
- const targetOf = (href: unknown) => {
-  const match = typeof href === 'string' && href.match(/^#chat-file-(\d+)$/);
-  return match ? links?.[Number(match[1])] : undefined;
- };
- const renderLink = (href: string|undefined, label: ReactNode, image=false) => {
-  const target = targetOf(href);
-  if(target?.image)return <MessageImage value={target.image} label={plain(label)||target.file.name||t('chat.imageOpen')} inline/>;
-  if(href===unavailableImage || target && !target.file.id && localImageDestination(target.destination,image)){
-   return <span className="message-link-unavailable">{label} <small>({t('chat.mediaUnavailable')})</small></span>;
-  }
-  if(target&&isLocalChatFile(target.file.id)){
-   return <button type="button" role="link" className="message-link" title={target.file.name} onClick={()=>void desktop('OpenLocalChatFile',target.file.id).catch(()=>report(t('chat.artifactUnavailable')))}>{label}</button>;
-  }
-  if(target)return <ArtifactLink file={target.file} label={label} report={report}/>;
-  return <ExternalLink url={href} report={report}>{label}</ExternalLink>;
- };
- const components = {
-  'chat-a2ui-block': A2uiSlot,
-  p:({node,children}: React.ComponentProps<'p'> & ExtraProps) => {
-   const child = node?.children.length === 1 ? node.children[0] : undefined;
-   const target = child?.type === 'element' && child.tagName === 'a' ? targetOf(child.properties.href) : undefined;
-   if (a2ui === 'final' && target?.file.a2ui) {
-    return <ChatA2uiAttachment key={target.file.id} file={target.file} replyKey={replyKey} report={report}/>;
-   }
-   return <p>{children}</p>;
-  },
-  a:({href,children}:React.ComponentProps<'a'>)=>renderLink(href,children),
-  // A Markdown image can only preview bytes from its message's retained handles.
-  img:({src,alt}:React.ComponentProps<'img'>)=>renderLink(typeof src==='string'?src:undefined,alt||t('chat.imageOpen'),true),
-  pre:({children}:React.ComponentProps<'pre'>)=><div className="code-block"><CopyText text={plain(children)} label={t('chat.copyCode')} report={report}/><pre tabIndex={0}>{children}</pre></div>,
-  table:({children}:React.ComponentProps<'table'>)=><div className="message-table" tabIndex={0}><table>{children}</table></div>,
- };
- return <Markdown skipHtml remarkPlugins={plugins} urlTransform={transformURL} components={components}>{source}</Markdown>;
+ const chunkContext = useMemo(() => ({a2ui, replyKey, report, links}), [a2ui, replyKey, report, links]);
+ return <MarkdownChunkContext.Provider value={chunkContext}>
+  <Markdown skipHtml remarkPlugins={plugins} urlTransform={transformURL} components={markdownComponents}>{source}</Markdown>
+ </MarkdownChunkContext.Provider>;
 });
 export const MessageContent=memo(function MessageContent({text,report,animate=false,a2ui,links}:{text:string;report:(error:string)=>void;animate?:boolean;a2ui?:A2uiState;links?:ChatLink[]}) {
  const shown=useStreamingText(text,animate);

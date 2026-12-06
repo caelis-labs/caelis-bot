@@ -304,14 +304,23 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   const editor=input.current,card=editor?.closest('.compose-area');if(!editor||!card)return;
   // Measure at the compact center-column width even while expanded. Otherwise
   // widening a wrapped line would repeatedly collapse and expand the editor.
+  // Hold the scroller's outer height while measuring so collapsing the editor
+  // never momentarily grows .chat-scroll and clamps its scrollTop.
+  const scroller=editor.parentElement;
+  const holdHeight=!!scroller&&scroller.offsetHeight>0;
+  const previousScrollerHeight=scroller?.style.height??'';
+  const previousScrollTop=scroller?.scrollTop??0;
   const compactWidth=getComputedStyle(card).gridTemplateColumns.split(' ')[1];
   const previousWidth=editor.style.width;
+  if(holdHeight)scroller.style.height=`${scroller.offsetHeight}px`;
   editor.style.width=compactWidth;
   editor.style.height='0px';
   const compactHeight=editor.scrollHeight;
   setMultiline(compactHeight>32);
   editor.style.width=previousWidth;
   editor.style.height='';
+  if(holdHeight)scroller.style.height=previousScrollerHeight;
+  if(scroller&&previousScrollTop)scroller.scrollTop=previousScrollTop;
  };
  useLayoutEffect(()=>{
   const card=input.current?.closest('.compose-area');if(!card)return;
@@ -618,7 +627,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const timeAnchors=useRef<ReadonlyMap<string,ChatTimeAnchor>>(new Map());
  const timeline=useMemo(()=>chatTimeline(messages,timeAnchors.current),[messages]);
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
- const contentKey=useMemo(()=>messages.map(i=>i.id+i.text+(i.quoted?.text??'')+(i.task?.status??'')+JSON.stringify([i.questionCards,i.questionReply])+(i.artifacts??[]).map(a=>a.id+a.name).join('')).join(''),[messages]);
+ const contentKey=useMemo(()=>messages.map(i=>i.id+i.status+i.text+(i.quoted?.text??'')+(i.task?.status??'')+JSON.stringify([i.questionCards,i.questionReply])+(i.artifacts??[]).map(a=>a.id+a.name).join('')).join(''),[messages]);
  const prompts=snapshot?.approvals.filter(p=>p.status==='pending')??[];
  const runtimeUnavailable=snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
  const approvalsBeforeDisconnect=useRef(snapshot?.approvals??[]);
