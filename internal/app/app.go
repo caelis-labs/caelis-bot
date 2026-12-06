@@ -299,7 +299,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		}
 		body := app.textControl.DisplayInput(in, secret)
 		command := body == in.Text && in.ControlCommand
-		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "channel-input:" + in.ID, RequestID: in.ID, Kind: "user", Text: body, Status: "received", RemoteCommand: &command}}})
+		status := in.InputStatus
+		if status == "" {
+			status = "received"
+		}
+		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "channel-input:" + in.ID, RequestID: in.ID, Kind: "user", Text: body, Status: status, RemoteCommand: &command}}})
 	}
 	// Import only the previous visible window into the local IM transcript.
 	// Delivery ledgers still prevent any channel from replaying old notices.

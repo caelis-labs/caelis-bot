@@ -107,7 +107,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 	retained, err := e.retainInputs(ctx, s, in.RequestID, text, in.Files)
 	var blocks []wire.ContentBlock
 	if err == nil {
-		blocks, err = promptContent(c, text, retained)
+		blocks, err = promptContent(c, text, retained, nil)
 	}
 	if err != nil {
 		e.mu.Lock()
@@ -211,7 +211,7 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = "rejected"
 		return task, err
 	}
-	blocks, err := promptContent(c, in.Prompt, retained)
+	blocks, err := promptContent(c, in.Prompt, retained, nil)
 	if err != nil {
 		task.Outcome = "rejected"
 		return task, err

@@ -509,8 +509,12 @@ Telegram/Weixin share one conversation and independent durable inbox/outbox ledg
 Authenticated ingress commits before cursor advance; accepted/unknown sends never replay.
 Callback/control/ordinary input and output loops remain independent. Telegram pairs one
 private chat with desktop confirmation and coalesces edits under rate limits. Weixin is
-a paired-owner text POC with an owner-input window, bounded allowance and expiry;
-Desktop/TG input does not refresh it. Its shared-IM spool prioritizes decisions/questions
+a paired-owner private channel with an owner-input window, bounded allowance and expiry;
+Desktop/TG input does not refresh it. The inbox retains bounded iLink image/file
+references until dispatch, downloads only from the Weixin CDN, and uses the same
+private attachment store and native prompt inputs as desktop uploads. Text and
+attachments retain their order in the native prompt. A failed attachment rejects
+the whole message and keeps its original receipt. The shared-IM spool prioritizes decisions/questions
 and results over progress. Explicit excerpts cannot acknowledge full bodies; `/r` resumes
 only eligible unattempted content from bounded current IM. Native options stay complete.
 Channel failures/budgets cannot alter other output or execution authority.

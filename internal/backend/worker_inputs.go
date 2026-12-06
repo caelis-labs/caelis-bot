@@ -35,7 +35,14 @@ func (s *Service) retainWorkerInputs(ctx context.Context, in api.Submission, fil
 		return in, files, nil
 	}
 	modelInput := in.ModelInputText()
-	prepared, refs, err := store.Retain(ctx, in.ID, modelInput, files)
+	intent := modelInput
+	if len(in.AttachmentOffsets) != 0 {
+		intent = api.WorkFingerprint(struct {
+			Text    string
+			Offsets []int
+		}{modelInput, in.AttachmentOffsets})
+	}
+	prepared, refs, err := store.Retain(ctx, in.ID, intent, files)
 	if err != nil || len(refs) == 0 {
 		return in, prepared, err
 	}

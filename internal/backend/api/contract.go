@@ -435,12 +435,14 @@ type Submission struct {
 	OriginRequests []string `json:"-"`
 	// ModelInputOverride is a host-owned model input for an async question reply.
 	// The visible user body remains Text and is retained under the original ID.
-	ModelInputOverride string         `json:"-"`
-	ID                 string         `json:"id"`
-	Text               string         `json:"text"`
-	FileIDs            []string       `json:"fileIds"`
-	ReferenceIDs       []string       `json:"referenceIds"`
-	Quoted             *QuotedMessage `json:"quoted,omitempty"` // channel-neutral user context, never decision authority
+	ModelInputOverride string `json:"-"`
+	// AttachmentOffsets are host-owned byte positions in Text, one per input file.
+	AttachmentOffsets []int          `json:"-"`
+	ID                string         `json:"id"`
+	Text              string         `json:"text"`
+	FileIDs           []string       `json:"fileIds"`
+	ReferenceIDs      []string       `json:"referenceIds"`
+	Quoted            *QuotedMessage `json:"quoted,omitempty"` // channel-neutral user context, never decision authority
 }
 type Receipt struct {
 	// Deferred means admission refused before creating any native operation.

@@ -1176,7 +1176,11 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	}
 	// A pre-dispatch failure can retry the same submission ID. Start from the
 	// quote length each time before the private context seed is added.
-	s.binding.ContextInputs[in.ID] = len(in.ModelQuotePrefix())
+	prefix := in.ModelQuotePrefix()
+	if len(in.AttachmentOffsets) != 0 && in.ModelInputOverride != "" {
+		prefix = "" // Ordered uploads place the host metadata after the last file.
+	}
+	s.binding.ContextInputs[in.ID] = len(prefix)
 	input, err = s.prepareContextLocked(ctx, in.ID, input)
 	if err != nil {
 		s.mu.Unlock()

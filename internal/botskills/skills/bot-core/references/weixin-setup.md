@@ -4,14 +4,16 @@ Use Settings → Messaging → Weixin. The user scans, confirms on the phone and
 confirms the masked account on the host. Keep verification codes in settings;
 never request codes, tokens or pairing screenshots in chat.
 
-Weixin provides one paired user's private text entry and delivery window for the
-same Bot conversation. Groups, incoming attachments and quoted-message authority
-are unsupported. Pause retains pairing; removal deletes local credentials, not
-server authorization.
+Weixin accepts text, images and ordinary files from one paired user's private chat.
+The same Bot conversation provides attachment previews and file handles on desktop.
+Use the supplied image or file content when answering. An attachment failure rejects
+the whole message. If the original submission is uncertain, check its receipt before
+asking the user to resend. Groups and quoted-message authority are unsupported.
+Pause retains pairing. Removal deletes local credentials.
 
 ## Commands and delivery
 
-Each distinct valid phone text, including control commands, refreshes the local
+Each distinct valid private message, including attachments and standalone control commands, refreshes the local
 window. Desktop/Telegram inputs neither close nor renew it. New shared output can
 use remaining allowance regardless of its initiating entry; private Worker
 transcripts and old history are not mirrored.
