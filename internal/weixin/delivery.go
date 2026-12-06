@@ -42,19 +42,6 @@ func (b *Bridge) remainingProgressLocked() int {
 	return remaining
 }
 
-const exhaustedHint = "本轮微信推送预计已用尽（10/10）。请回复 Bot 指定还需要的内容；完整记录保留在桌面。"
-
-func withExhaustedHint(body string) string {
-	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-	last := len(lines) - 1
-	// Keep a card's copyable instruction as its last line.
-	if last >= 0 && (strings.HasPrefix(lines[last], "提示：") || strings.HasPrefix(lines[last], "**提示：")) {
-		lines = append(lines[:last], append([]string{"", exhaustedHint, ""}, lines[last:]...)...)
-		return strings.Join(lines, "\n")
-	}
-	return body + "\n\n" + exhaustedHint
-}
-
 func sendErrorClass(message string) string {
 	s := strings.ToLower(strings.TrimSpace(message))
 	switch {
@@ -77,10 +64,10 @@ func sendErrorClass(message string) string {
 // A transport/response failure is permanently unknown: client_id is not a
 // documented deduplication guarantee, so it cannot authorize another send.
 func (b *Bridge) sendOne(ctx context.Context, p *protocol, key, body string, critical bool) (string, string) {
-	return b.sendOnePolicy(ctx, p, key, body, critical, false)
+	return b.sendOnePolicy(ctx, p, key, body, critical, false, deliveryNote{})
 }
 
-func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body string, critical, progress bool) (string, string) {
+func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body string, critical, progress bool, note deliveryNote) (string, string) {
 	if !fitsText(body) || body == "" {
 		return "", "unavailable"
 	}
@@ -107,16 +94,12 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 		b.mu.Unlock()
 		return "", "deferred"
 	}
-	if b.state.Window.Used == windowSendLimit-1 {
-		if decorated := withExhaustedHint(body); fitsText(decorated) {
-			body = decorated
-		}
-	}
 	var seed [16]byte
 	if _, err := rand.Read(seed[:]); err != nil {
 		b.mu.Unlock()
 		return "", "unavailable"
 	}
+	body, undoNote := b.appendDeliveryNoteLocked(body, note)
 	oldWindow := b.state.Window
 	oldLastSent := b.state.Delivery.LastSent
 	b.state.Window.Used++
@@ -138,6 +121,9 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 		b.state.Window = oldWindow
 		b.state.Delivery.LastSent = oldLastSent
 		delete(b.state.Outputs, key)
+		if undoNote != nil {
+			undoNote()
+		}
 		b.mu.Unlock()
 		return "", "unavailable"
 	}

@@ -518,9 +518,7 @@ func TestDeliveryCapacityPreviewIsExplicitAndKeepsWholeMarkdownBlocks(t *testing
 	body := "关键结果：构建成功。\n\n```json\n" + strings.Repeat("{\"data\":1}\n", 600) + "```\n\n完整的后续详情。"
 	f.add("large", body, resultPriority)
 	f.poll()
-	if len(f.sent()) != 1 || !strings.Contains(f.sent()[0], "关键结果：构建成功") || !strings.Contains(f.sent()[0], "非全文") || !strings.Contains(f.sent()[0], "同一 Bot 对话") || strings.Contains(f.sent()[0], "```") || !fitsText(f.sent()[0]) {
-		t.Fatal(f.sent())
-	}
+	assertDeliveryTexts(t, f, "回复节选（非全文）：\n\n关键结果：构建成功。\n\n-----\n请在桌面 Caelis Bot 查看全文。")
 }
 
 func TestDeliveryFailureSignalCoalescesWithResultAndSnapshotDoesNotMutate(t *testing.T) {
@@ -573,7 +571,7 @@ func TestDeliveryCapacityCannotBlockApprovalAndKeepsFrozenMembership(t *testing.
 	}
 	f.advance(time.Minute)
 	f.poll()
-	if len(f.sent()) != 2 || !strings.Contains(f.sent()[1], "当前结果") || !strings.Contains(f.sent()[1], "完整记录") {
+	if len(f.sent()) != 2 || f.sent()[1] != "当前结果" {
 		t.Fatal(f.sent())
 	}
 	g := newDeliveryFixture(t)
@@ -649,41 +647,35 @@ func TestDeliveryNewApprovalAtSendAdmissionPreemptsResult(t *testing.T) {
 	}
 }
 
-func TestDeliveryCardLargerThanWholeWindowHasNonActionableDesktopEntry(t *testing.T) {
+func TestDeliveryOversizedInteractionsShareOneNoteOnTheNextBusinessReply(t *testing.T) {
 	f := newDeliveryFixture(t)
-	f.approval("large")
-	f.snapshot.Approvals[0].Title = strings.Repeat("完整原文。", 6000)
-	f.poll()
-	if len(f.sent()) != 1 || !strings.Contains(f.sent()[0], "桌面同一 Bot 对话") || strings.Contains(f.sent()[0], "/approve") || f.used() != 1 {
-		t.Fatal(f.sent())
+	for _, id := range []string{"one", "two"} {
+		f.approval(id)
+		f.snapshot.Approvals[len(f.snapshot.Approvals)-1].Title = strings.Repeat("完整原文。", 6000)
 	}
+	f.poll()
+	assertDeliveryTexts(t, f)
+	f.reopen()
+	f.add("one", "最新结果一。", resultPriority)
+	f.poll()
+	const first = "最新结果一。\n\n-----\n请在桌面 Caelis Bot 处理待办审批或问题。"
+	assertDeliveryTexts(t, f, first)
 	f.reopen()
 	f.window("new")
+	f.add("two", "最新结果二。", resultPriority)
 	f.poll()
-	if len(f.sent()) != 1 {
-		t.Fatal("oversized card notice repeated", f.sent())
-	}
+	assertDeliveryTexts(t, f, first, "最新结果二。")
 }
 
-func TestDeliveryHandledOversizedInteractionDropsItsDesktopNotice(t *testing.T) {
+func TestDeliveryHandledOversizedInteractionDoesNotAnnotateBusinessReply(t *testing.T) {
 	f := newDeliveryFixture(t)
 	f.approval("large")
 	f.snapshot.Approvals[0].Title = strings.Repeat("完整原文。", 6000)
-	original := f.b.host.Snapshot
-	calls := 0
-	f.b.host.Snapshot = func() api.Snapshot {
-		calls++
-		if calls == 4 {
-			f.mu.Lock()
-			f.snapshot.Approvals = nil
-			f.mu.Unlock()
-		}
-		return original()
-	}
 	f.poll()
-	if len(f.sent()) != 0 || f.used() != 0 {
-		t.Fatal("handled action emitted stale desktop notice", f.sent())
-	}
+	f.snapshot.Approvals = nil
+	f.add("result", "审批已在桌面处理。", resultPriority)
+	f.poll()
+	assertDeliveryTexts(t, f, "审批已在桌面处理。")
 }
 
 func TestDeliveryIdlePollSkipsRewriteButSendPersistsItsSlot(t *testing.T) {
@@ -727,12 +719,11 @@ func TestDeliveryLegacyUnattemptedFinalRecoversWithoutReactivatingOldFiles(t *te
 			f.reopen()
 			f.window("recover")
 			f.b.handleLocalCommand(t.Context(), f.p, inbound{ID: "recover", Text: "/r"})
-			if len(f.sent()) != 1 || !strings.Contains(f.sent()[0], "full.txt") || !strings.Contains(f.sent()[0], "完整文件可在桌面") || f.used() != 1 {
-				t.Fatal("legacy final lost", f.sent())
+			body := "原任务已经完成的结果"
+			if mode == "files-only" {
+				body = "文件: full.txt"
 			}
-			if mode != "files-only" && !strings.Contains(f.sent()[0], "原任务已经完成的结果") {
-				t.Fatal("missing result", f.sent())
-			}
+			assertDeliveryTexts(t, f, body+"\n\n-----\n请在桌面 Caelis Bot 获取文件（full.txt）。")
 			if out := f.b.state.Outputs[artifactKey("turn-legacy-result", "old-file")]; out.State != "deferred" || out.Attempts != 0 {
 				t.Fatal("text recovery reactivated old artifact", out)
 			}

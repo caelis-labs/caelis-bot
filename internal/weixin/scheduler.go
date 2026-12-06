@@ -23,20 +23,22 @@ const progressDivider = "\n\n——\n\n"
 // IDs, native interaction handles and the existing Outputs receipts remain the
 // authorities. Frozen parts make restart, batching and partial sends idempotent.
 type queuedDelivery struct {
-	Key         string        `json:"key"`
-	Members     []string      `json:"members,omitempty"`
-	Body        string        `json:"body,omitempty"`
-	BodyExcerpt bool          `json:"bodyExcerpt,omitempty"`
-	Parts       []string      `json:"parts,omitempty"`
-	Priority    int           `json:"priority"`
-	InputID     string        `json:"inputId"`
-	At          int64         `json:"at"`
-	Held        bool          `json:"held,omitempty"`
-	ApprovalID  string        `json:"approvalId,omitempty"`
-	NoticeFor   string        `json:"noticeFor,omitempty"`
-	QuestionID  string        `json:"questionId,omitempty"`
-	Artifact    *api.Artifact `json:"artifact,omitempty"`
-	TurnKey     string        `json:"turnKey,omitempty"`
+	Key             string        `json:"key"`
+	Members         []string      `json:"members,omitempty"`
+	Body            string        `json:"body,omitempty"`
+	BodyExcerpt     bool          `json:"bodyExcerpt,omitempty"`
+	Parts           []string      `json:"parts,omitempty"`
+	Priority        int           `json:"priority"`
+	InputID         string        `json:"inputId"`
+	At              int64         `json:"at"`
+	Held            bool          `json:"held,omitempty"`
+	ApprovalID      string        `json:"approvalId,omitempty"`
+	NoticeFor       string        `json:"noticeFor,omitempty"` // legacy standalone hint
+	DesktopNotified bool          `json:"desktopNotified,omitempty"`
+	DesktopFiles    []string      `json:"desktopFiles,omitempty"`
+	QuestionID      string        `json:"questionId,omitempty"`
+	Artifact        *api.Artifact `json:"artifact,omitempty"`
+	TurnKey         string        `json:"turnKey,omitempty"`
 }
 type deliveryObservation struct {
 	Digest   string `json:"digest"`
@@ -44,16 +46,16 @@ type deliveryObservation struct {
 	Priority int    `json:"priority,omitempty"`
 }
 type deliverySchedule struct {
-	CapacityDropped bool                           `json:"capacityDropped,omitempty"`
-	Initialized     bool                           `json:"initialized,omitempty"`
-	StartAt         int64                          `json:"startAt,omitempty"`
-	WindowID        string                         `json:"windowId,omitempty"`
-	PausedWindow    string                         `json:"pausedWindow,omitempty"`
-	Seen            map[string]deliveryObservation `json:"seen,omitempty"`
-	Queue           []queuedDelivery               `json:"queue,omitempty"`
-	LastSent        int64                          `json:"lastSent,omitempty"`
-	Phase           string                         `json:"phase,omitempty"`
-	WorkerSignals   map[string]string              `json:"workerSignals,omitempty"`
+	NotePolicy    int                            `json:"notePolicy,omitempty"`
+	Initialized   bool                           `json:"initialized,omitempty"`
+	StartAt       int64                          `json:"startAt,omitempty"`
+	WindowID      string                         `json:"windowId,omitempty"`
+	PausedWindow  string                         `json:"pausedWindow,omitempty"`
+	Seen          map[string]deliveryObservation `json:"seen,omitempty"`
+	Queue         []queuedDelivery               `json:"queue,omitempty"`
+	LastSent      int64                          `json:"lastSent,omitempty"`
+	Phase         string                         `json:"phase,omitempty"`
+	WorkerSignals map[string]string              `json:"workerSignals,omitempty"`
 }
 
 func (b *Bridge) now() time.Time {
@@ -166,7 +168,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		// parts or completes the members of a combined delivery.
 		if preview, handled := b.deliveryPreview(candidate); handled {
 			if preview != "" {
-				_, state := b.sendOnePolicy(sendCtx, p, candidate.Key+":preview", preview, critical, candidate.Priority == progressPriority)
+				_, state := b.sendOnePolicy(sendCtx, p, candidate.Key+":preview", preview, critical, candidate.Priority == progressPriority, candidate.note(true))
 				if state == "superseded" {
 					continue
 				}
@@ -188,20 +190,14 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		// A native card must fit completely in the remaining local allowance.
 		// Do not spend a slot on a title while stranding its original operations.
 		if candidate.Priority <= questionPriority && !b.cardFits(candidate) {
-			b.mu.Lock()
-			for i := range b.state.Delivery.Queue {
-				if b.state.Delivery.Queue[i].Key == candidate.Key {
-					b.state.Delivery.Queue[i].Held = true
-				}
-			}
-			if len(candidate.Parts) > windowSendLimit {
-				b.enqueueDeliveryLocked(queuedDelivery{Key: "oversized:" + candidate.Key, NoticeFor: candidate.Key, ApprovalID: candidate.ApprovalID, QuestionID: candidate.QuestionID, Body: "有一项待处理审批或问题超出微信窗口容量。请在桌面同一 Bot 对话查看完整选项并处理。", Priority: resultPriority})
-			}
-			_ = b.saveLocked()
-			b.mu.Unlock()
+			b.holdDelivery(candidate.Key)
 			continue
 		}
-		_, state := b.sendOnePolicy(sendCtx, p, key, part, critical, candidate.Priority == progressPriority)
+		var note deliveryNote
+		if b.lastDeliveryPart(candidate, key) {
+			note = candidate.note(false)
+		}
+		_, state := b.sendOnePolicy(sendCtx, p, key, part, critical, candidate.Priority == progressPriority, note)
 		switch state {
 		case "accepted":
 			_, _, terminal = b.nextDeliveryPart(candidate)
@@ -322,15 +318,16 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 		return q
 	}
 	q.Members = []string{q.Key}
-	if q.Priority >= resultPriority && q.NoticeFor == "" && !q.BodyExcerpt {
+	if q.Priority >= resultPriority && !q.BodyExcerpt {
 		keep := b.state.Delivery.Queue[:index+1]
 		barrier := false
 		for _, other := range b.state.Delivery.Queue[index+1:] {
 			// Never merge action cards, files, partial replies, different priorities,
 			// or held recovery results. Preserve FIFO within each priority.
-			if !barrier && !other.Held && other.Priority == q.Priority && other.Artifact == nil && other.NoticeFor == "" && !other.BodyExcerpt && len(other.Parts) == 0 && fitsText(q.Body+progressDivider+other.Body) {
+			if !barrier && !other.Held && other.Priority == q.Priority && other.Artifact == nil && !other.BodyExcerpt && len(other.Parts) == 0 && fitsText(q.Body+progressDivider+other.Body) {
 				q.Body += progressDivider + textchannel.ReadableAssistantText(other.Body, false, desktopReplyHint)
 				q.Members = append(q.Members, other.Key)
+				q.DesktopFiles = append(q.DesktopFiles, other.DesktopFiles...)
 			} else {
 				if other.Priority == q.Priority && !other.Held {
 					barrier = true
@@ -342,10 +339,6 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 	}
 	if len(q.Members) > 1 {
 		q.Key = "batch:" + textDigest(strings.Join(q.Members, "\x00"))
-	}
-	if q.Priority >= resultPriority && b.state.Delivery.CapacityDropped {
-		q.Body = "部分待发更新超出微信队列容量，完整记录保留在桌面同一 Bot 对话。\n\n" + q.Body
-		b.state.Delivery.CapacityDropped = false
 	}
 	q.Parts = chunks(q.Body)
 
@@ -359,15 +352,15 @@ func capacityPreview(body string) string {
 	prefix := "回复节选（非全文）：\n\n"
 	result := ""
 	for _, block := range markdownBlocks(body) {
-		if !fitsText(prefix + result + block.text + "\n\n" + longReplyNotice) {
+		if !fitsText(prefix + result + block.text) {
 			break
 		}
 		result += block.text
 	}
 	if strings.TrimSpace(result) == "" {
-		return longReplyNotice
+		return ""
 	}
-	return prefix + strings.TrimSpace(result) + "\n\n" + longReplyNotice
+	return prefix + result
 }
 
 func (b *Bridge) nextDeliveryPart(q queuedDelivery) (string, string, string) {
@@ -382,13 +375,26 @@ func (b *Bridge) nextDeliveryPart(q queuedDelivery) (string, string, string) {
 		case "unknown", "rejected":
 			return "", "", old.State
 		case "":
-			return part, key, ""
+			if part != "" {
+				return part, key, ""
+			}
 		default:
 			return "", "", "obsolete"
 		}
 	}
 	return "", "", "accepted"
 }
+func (b *Bridge) lastDeliveryPart(q queuedDelivery, key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := len(q.Parts) - 1; i >= 0; i-- {
+		if q.Parts[i] != "" {
+			return b.deliveryPartKeyLocked(q.Key, i) == key
+		}
+	}
+	return false
+}
+
 func (b *Bridge) cardFits(q queuedDelivery) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
