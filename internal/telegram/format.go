@@ -71,7 +71,8 @@ func assistantMessages(body string) []outgoingText {
 	var result []outgoingText
 	var raw, formatted strings.Builder
 	fenceOpen, fenceClose := "", ""
-	tableHeaders := markdownTableContinuations(body)
+	tableHeader, tableDivider, tableUntil := "", "", -1
+	tableLines := markdownTableLines(body)
 	flush := func() {
 		if raw.Len() == 0 {
 			return
@@ -89,13 +90,18 @@ func assistantMessages(body string) []outgoingText {
 	}
 	lines := strings.SplitAfter(body, "\n")
 	offset := 0
-	for _, line := range lines {
-		tableHeader := tableHeaders[offset]
+	for i, line := range lines {
+		header, inTable := tableLines[offset]
 		offset += len(line)
 		if line == "" {
 			continue
 		}
 
+		if header {
+			tableHeader, tableDivider, tableUntil = line, lines[i+1], i+1
+		} else if !inTable && i > tableUntil && tableUntil >= 0 {
+			tableHeader, tableDivider, tableUntil = "", "", -1
+		}
 		lineUnits := len(utf16.Encode([]rune(line)))
 		if lineUnits > limit-64 {
 			flush()
@@ -107,8 +113,9 @@ func assistantMessages(body string) []outgoingText {
 		reserve := len(fenceClose) + 4
 		if raw.Len() > 0 && utf16Length(formatted.String())+lineUnits+reserve > limit {
 			flush()
-			if tableHeader != "" && utf16Length(tableHeader)+lineUnits+reserve <= limit {
+			if tableUntil >= 0 && i > tableUntil {
 				formatted.WriteString(tableHeader)
+				formatted.WriteString(tableDivider)
 			}
 		}
 		raw.WriteString(line)
@@ -186,24 +193,22 @@ func asyncQuestionCard(body string) bool {
 }
 
 // Use the same grammar as the HTML adapter. Table rows can lack a pipe,
-// and an aligned single-column delimiter can as well.
-func markdownTableContinuations(body string) map[int]string {
-	result := make(map[int]string)
+// and an aligned single-column delimiter can as well. In the returned map,
+// a true value identifies a header and a false value identifies a data row.
+func markdownTableLines(body string) map[int]bool {
+	result := make(map[int]bool)
 	doc := telegramMarkdown.Parser().Parse(text.NewReader([]byte(body)))
 	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
 		table, ok := node.(*tableast.Table)
-		if !ok || table.ChildCount() < 2 {
+		if !ok {
 			continue
 		}
-		header, firstRow := table.FirstChild(), table.FirstChild().NextSibling()
-		// The delimiter has no AST node. Retain its original bytes together
-		// with the header, including any trailing line break characters.
+		header := table.FirstChild()
 		lineStart := strings.LastIndexByte(body[:header.Pos()], '\n') + 1
-		dataStart := strings.LastIndexByte(body[:firstRow.Pos()], '\n') + 1
-		prefix := body[lineStart:dataStart]
-		for row := firstRow; row != nil; row = row.NextSibling() {
-			rowStart := strings.LastIndexByte(body[:row.Pos()], '\n') + 1
-			result[rowStart] = prefix
+		result[lineStart] = true
+		for row := header.NextSibling(); row != nil; row = row.NextSibling() {
+			lineStart = strings.LastIndexByte(body[:row.Pos()], '\n') + 1
+			result[lineStart] = false
 		}
 	}
 	return result
