@@ -3,6 +3,11 @@ package weixin
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	tableast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // The plugin advertises 4000 characters, but the iLink server does not publish
@@ -107,6 +112,8 @@ func chunks(s string) []string {
 		}
 		if block.fenceOpen != "" {
 			result = append(result, splitFencedBlock(block)...)
+		} else if parts := splitMarkdownTable(block.text); parts != nil {
+			result = append(result, parts...)
 		} else {
 			result = append(result, splitPlainBlock(block.text, textChunkUnits, textChunkBytes)...)
 		}
@@ -184,4 +191,48 @@ func splitPlainBlock(s string, units, bytes int) []string {
 		s = s[last:]
 	}
 	return result
+}
+
+var tableMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table)).Parser()
+
+// Each independently rendered iLink text part needs the header and delimiter.
+func splitMarkdownTable(s string) []string {
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) < 3 || !strings.Contains(lines[1], "-") {
+		return nil
+	}
+	rows := lines[2:]
+	for len(rows) > 0 && strings.TrimSpace(rows[len(rows)-1]) == "" {
+		rows = rows[:len(rows)-1]
+	}
+	// Use the Markdown grammar to distinguish a table from a setext heading or
+	// prose. For a one-column table, either the delimiter or data may omit pipes.
+	doc := tableMarkdown.Parse(text.NewReader([]byte(s)))
+	table, ok := doc.FirstChild().(*tableast.Table)
+	if !ok || table.NextSibling() != nil || table.ChildCount() != len(rows)+1 || len(rows) == 0 {
+		return nil
+	}
+	header := lines[0] + lines[1]
+	if !fitsText(header) {
+		return nil
+	}
+	var parts []string
+	part := header
+	for _, row := range rows {
+		if !fitsText(header + row) {
+			return nil // The ordinary splitter preserves every oversized cell.
+		}
+		if !fitsText(part + row) {
+			parts = append(parts, part)
+			part = header
+		}
+		part += row
+	}
+	if suffix := strings.Join(lines[2+len(rows):], ""); suffix != "" {
+		if !fitsText(part + suffix) {
+			return append(append(parts, part), splitPlainBlock(suffix, textChunkUnits, textChunkBytes)...)
+		}
+		part += suffix
+	}
+	return append(parts, part)
 }

@@ -2055,7 +2055,7 @@ func TestRetiredSecretCardReplyIsPrivateAfterCacheCollectionAndRestart(t *testin
 	}
 }
 
-func TestAssistantDesktopBlocksNeverReachTelegramSendOrEdit(t *testing.T) {
+func TestMalformedA2UIWireFallbackDoesNotExposeSource(t *testing.T) {
 	b, f := testBridge(t, Host{})
 	paired(b)
 	const block = "<a2ui>\nroot = Text(\"desktop only\")\n</a2ui>"
@@ -2077,7 +2077,7 @@ func TestAssistantDesktopBlocksNeverReachTelegramSendOrEdit(t *testing.T) {
 	history := api.Snapshot{Items: []api.Item{{ID: "saved", Kind: "assistant", Status: "completed", Text: block}}}
 	b.mirror(t.Context(), f, history)
 	b.mirror(t.Context(), f, history)
-	if f.sends != 2 || f.edits != 1 || f.messages[2].Text != "Open Caelis Bot on your desktop to view this reply." {
+	if f.sends != 2 || f.edits != 1 || f.messages[2].Text != "**Card** · Unavailable" {
 		t.Fatalf("block-only history did not get a single readable send: %#v", f.messages)
 	}
 	if items[0].Text != final || history.Items[0].Text != block {

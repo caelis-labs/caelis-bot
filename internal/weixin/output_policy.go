@@ -2,6 +2,7 @@ package weixin
 
 import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // A completed assistant item can be commentary inside an unfinished Turn.
@@ -17,7 +18,14 @@ func (b *Bridge) outputKinds(snapshot api.Snapshot) map[string]string {
 	}
 	b.mu.Unlock()
 	for _, item := range snapshot.Items {
-		if item.Kind != "assistant" || item.ID == "" || item.Text == api.SilentReminder || item.Status != "completed" && item.Status != "accepted" || item.Text == "" && len(item.Artifacts) == 0 {
+		if item.ID == "" || item.Status != "completed" && item.Status != "accepted" {
+			continue
+		}
+		if textchannel.IsCardTool(item) {
+			kinds[item.ID] = "progress"
+			continue
+		}
+		if item.Kind != "assistant" || item.Text == api.SilentReminder || item.Text == "" && len(item.Artifacts) == 0 {
 			continue
 		}
 		if b.host.TextControl != nil && len(b.host.TextControl.AsyncButtonQuestions(item.ID)) > 0 {

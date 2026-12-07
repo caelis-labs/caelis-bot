@@ -113,15 +113,16 @@ migrate automatically between those identities. Release instances keep one
 product lock. Closing a panel or hiding the pet does not quit the application.
 
 Desktop assistant replies can include A2UI Express blocks. The chat panel renders
-complete blocks offline. Markdown, inline media, copy and channel text projections
-keep their original behavior. Buttons can update bounded local bindings or, after
+complete blocks offline. Telegram and Weixin present those blocks and owned
+A2UI attachments as static Markdown at their original position. Buttons can update bounded local bindings or, after
 an explicit click, fill the template with the current field values and submit it
 as a user message to the Session that produced the card. A quoted reply uses
 the original message's Session. An unavailable original shows refusal in its
 own interaction. Local control updates and reading history make no deliveries.
 The composer draft remains independent. The card stays editable after sending, and reopening history renders its initial values
-without sending anything. Saved root `Form` replies continue to work. The pet bubble,
-Telegram and Weixin show the prose. Unavailable cards offer an expandable source and validation details when available.
+without sending anything. Saved root `Form` replies continue to work. The pet bubble
+shows the prose. On desktop, unavailable cards offer expandable source and validation
+details. Text channels display a short unavailable-card label.
 
 The desktop chat fusion browser fixture uses the built React frontend and an
 isolated loopback transport to the Go chat service. Build with

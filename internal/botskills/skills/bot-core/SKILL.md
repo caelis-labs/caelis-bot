@@ -80,16 +80,15 @@ effects using the original records.
 
 # Read guidance for the current scenario
 
-In desktop chat, naturally use a local presentation when the user needs to
-compare several meaningful options, explore grouped details, scan repeated
-records, compare live calculations, fill a query form, or work through an
-exercise before handing it back to you. Read
-[Desktop chat presentation](references/a2ui-chat.md) for these tasks, even
-when the user only describes the outcome they want. Read the local file from
-this skill’s base directory with your file reader. In Caelis use the `Read`
-tool with the absolute path. Give the useful facts, recommendation and next
-step in ordinary Markdown. A simple answer or command usually needs only
-ordinary Markdown. Keep skill and formatting choices out of progress updates.
+Choose A2UI when a card makes the answer easier to use, such as a side-by-side
+comparison of meaningful options, a scannable list or table, a calculation the user
+can explore, or a form that benefits from seeing its fields together. Do this
+when the user describes the outcome, without waiting for them to ask for A2UI.
+Read [Chat card authoring](references/a2ui-chat.md) from this skill’s base directory
+with your file reader. In Caelis use the `Read` tool with the absolute path.
+Keep the recommendation and next step in ordinary Markdown and put the details
+in the card once. Simple answers and commands usually need only a direct reply.
+Keep skill and formatting choices out of progress updates.
 
 Load only the references needed for the current work:
 

@@ -511,6 +511,12 @@ the whole message and keeps its original receipt. The shared-IM spool prioritize
 and results over progress. Explicit excerpts cannot acknowledge full bodies; `/r` resumes
 only eligible unattempted content from bounded current IM. Native options stay complete.
 Channel failures/budgets cannot alter other output or execution authority.
+Inline Express and owned A2UI attachments share a static Markdown projection
+through the pinned desktop compiler and catalog. The packaged projector runs
+without a browser or OS capabilities and reads only owned card handles. It
+renders initial display data, with no event bindings. Telegram uses the existing
+rich Markdown and HTML fallback. Weixin carries Markdown in an iLink text item.
+Projection precedes splitting and uses the original message and delivery ledger.
 
 ## Plugins, desktop context and presentation
 

@@ -8,19 +8,20 @@ const bundle = async (entry, format, external = [], plugins = []) => {
  const result = await build({
   configFile: false, plugins,
   define: {'process.env.NODE_ENV': JSON.stringify('production')},
-  ...(format === 'es' && {resolve: {conditions: ['node', 'module', 'production'], mainFields: ['module', 'main']}}),
+  ...((format === 'es' || entry.endsWith('chat-a2ui-channel.ts')) && {resolve: {conditions: ['node', 'module', 'production'], mainFields: ['module', 'main']}}),
   logLevel: 'warn', publicDir: false,
   build: {write: false, target: 'es2022', cssCodeSplit: false, minify: true,
-   lib: {entry: resolve(entry), name: 'A2uiPreview', formats: [format]},
+   lib: {entry: resolve(entry), name: entry.endsWith('chat-a2ui-channel.ts') ? 'A2uiChannel' : 'A2uiPreview', formats: [format]},
    rollupOptions: {external, output: {codeSplitting: false}},
   },
  });
  return result.flatMap(item => item.output);
 };
 
-const [cli, preview] = await Promise.all([
+const [cli, preview, channel] = await Promise.all([
  bundle('script/check-chat-a2ui.mjs', 'es', ['node:fs', 'node:crypto', 'fs', 'path']),
  bundle('frontend/src/a2ui-author-preview.tsx', 'iife', [], [react()]),
+ bundle('frontend/src/chat-a2ui-channel.ts', 'iife'),
 ]);
 const js = preview.find(file => file.type === 'chunk').code.replace(/<\/script/gi, '<\\/script');
 const css = preview.find(file => file.fileName.endsWith('.css')).source;
@@ -35,3 +36,5 @@ main{max-width:600px;padding:20px;margin:auto;box-sizing:border-box}
 label{display:block;margin:0 0 12px}
 </style>
 <div id="root"></div><script type="application/octet-stream" id="a2ui-source"></script><script>${js}</script></html>`);
+
+writeFileSync('frontend/dist/a2ui-channel.js', channel.find(file => file.type === 'chunk').code);

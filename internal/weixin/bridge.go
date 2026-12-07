@@ -24,6 +24,7 @@ import (
 )
 
 type Host struct {
+	Cards       *textchannel.CardProjector
 	Diagnostics *diagnosticlog.Logger
 	Snapshot    func() api.Snapshot
 	WorkStates  func() []api.WorkState // existing Worker authority; never infer activity from chat chips

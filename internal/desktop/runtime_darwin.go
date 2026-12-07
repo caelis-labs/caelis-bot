@@ -46,12 +46,16 @@ func Run(assets fs.FS) error {
 	if err != nil {
 		return err
 	}
-	authoring, err := fs.Sub(assets, "frontend/dist/a2ui-authoring")
+	productAssets, err := fs.Sub(assets, "frontend/dist")
+	if err != nil {
+		return err
+	}
+	authoring, err := fs.Sub(productAssets, "a2ui-authoring")
 	if err != nil {
 		return err
 	}
 	assembly, err := newProductAssembly(root, macPreferredLanguages(), func(s *Service, diagnostics *diagnosticlog.Logger) app.Host {
-		return app.Host{SkillAuthoring: authoring, OpenURL: func(url string) error { return exec.Command("/usr/bin/open", url).Run() },
+		return app.Host{SkillAuthoring: authoring, ProductAssets: productAssets, OpenURL: func(url string) error { return exec.Command("/usr/bin/open", url).Run() },
 			RevealFile: func(path string) error { return exec.Command("/usr/bin/open", "-R", path).Run() },
 			TrashFile:  trashNativePath}
 	})

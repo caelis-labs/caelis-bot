@@ -1,0 +1,153 @@
+package textchannel
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/dop251/goja"
+)
+
+const fixtureCardScript = `var A2uiChannel = {projectChannelCard: source => source};`
+
+type failCardAssets struct {
+	fs.FS
+	opens int
+}
+
+func (f *failCardAssets) Open(name string) (fs.File, error) {
+	f.opens++
+	if f.opens == 1 {
+		return nil, errors.New("temporary read failure")
+	}
+	return f.FS.Open(name)
+}
+
+func TestCardProjectorRetriesInitialization(t *testing.T) {
+	assets := &failCardAssets{FS: fstest.MapFS{"a2ui-channel.js": {Data: []byte(fixtureCardScript)}}}
+	projector := NewCardProjector(assets)
+	item := api.Item{Kind: "assistant", Status: "completed", Text: "<a2ui>\nretained\n</a2ui>"}
+	if body := projector.ProjectReply(item, nil, false); body != "**Card** · Unavailable" {
+		t.Fatalf("temporary failure body = %q", body)
+	}
+	if body := projector.ProjectReply(item, nil, false); body != "**Card**\n\nretained" || assets.opens != 2 {
+		t.Fatalf("same card did not recover: body=%q opens=%d", body, assets.opens)
+	}
+}
+
+func TestCardProjectorTimeoutDoesNotPoisonInlineOrFile(t *testing.T) {
+	for _, fromFile := range []bool{false, true} {
+		name := "inline"
+		if fromFile {
+			name = "file"
+		}
+		t.Run(name, func(t *testing.T) {
+			projector := NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte(fixtureCardScript)}})
+			vm := goja.New()
+			value, err := vm.RunString(`(function () { for (;;) {} })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projector.vm = vm
+			projector.render, _ = goja.AssertFunction(value)
+			// Seed the current VM so its first real interpreter execution times out.
+			item := api.Item{Kind: "assistant", Status: "completed", Text: "<a2ui>\nretained\n</a2ui>"}
+			var open func(string) (string, error)
+			reads := 0
+			if fromFile {
+				item.Text = ""
+				item.Artifacts = []api.Artifact{{ID: "owned", Name: "retained.a2ui", A2UI: true}}
+				path := filepath.Join(t.TempDir(), "retained.a2ui")
+				if err := os.WriteFile(path, []byte("retained"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				open = func(id string) (string, error) {
+					reads++
+					return path, nil
+				}
+			}
+			if body := projector.ProjectReply(item, open, false); body != "**Card** · Unavailable" {
+				t.Fatalf("interrupted projection body = %q", body)
+			}
+			for range 2 {
+				if body := projector.ProjectReply(item, open, false); body != "**Card**\n\nretained" {
+					t.Fatalf("interrupted source did not recover: %q", body)
+				}
+			}
+			if fromFile && reads != 2 {
+				t.Fatalf("file reads = %d, want one interrupted read and one success", reads)
+			}
+		})
+	}
+}
+
+func TestCardNumberFormatDefaults(t *testing.T) {
+	vm := goja.New()
+	got, err := vm.RunString(cardPrelude + `new Intl.NumberFormat().format(1234.5)`)
+	if err != nil || got.String() != "1,234.5" {
+		t.Fatalf("NumberFormat default: %v, %v", got, err)
+	}
+}
+
+func TestCardProjectionOnlyDeduplicatesProjectedLinks(t *testing.T) {
+	file := api.Artifact{ID: "owned", Name: "published.a2ui", A2UI: true}
+	link := api.ChatLink{Destination: "published.a2ui", File: file}
+	path := filepath.Join(t.TempDir(), file.Name)
+	if err := os.WriteFile(path, []byte("Visible card"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, kind, body, chatText string }{
+		{"missing chat text", "assistant", "Before", ""},
+		{"missing destination", "assistant", "Before", "Before [ordinary](other.md)"},
+		{"literal link", "assistant", "Before", "Before\n\n```md\n[example](published.a2ui)\n```"},
+		{"matched link", "assistant", "Before", "Before\n\n[example](published.a2ui)\n\nAfter"},
+		{"publish artifact", "tool", "文件已生成", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projector := NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte(fixtureCardScript)}})
+			reads := 0
+			body := projector.ProjectReply(api.Item{Kind: tc.kind, Status: "completed", Text: tc.body, ChatText: tc.chatText,
+				Links: []api.ChatLink{link}, Artifacts: []api.Artifact{file}}, func(id string) (string, error) {
+				reads++
+				if id != file.ID {
+					t.Fatalf("unexpected file lookup %q", id)
+				}
+				return path, nil
+			}, true)
+			if strings.Count(body, "Visible card") != 1 || strings.Contains(body, "文件已生成") || reads != 1 {
+				t.Fatalf("card omitted, duplicated or exposed tool text: body=%q reads=%d", body, reads)
+			}
+			if tc.name == "literal link" && !strings.Contains(body, "[example](published.a2ui)\n```\n\n**卡片**") {
+				t.Fatalf("projection mutated fenced example: %q", body)
+			}
+			if tc.name == "matched link" && !strings.HasSuffix(body, "Visible card\n\nAfter") {
+				t.Fatalf("linked card lost original position: %q", body)
+			}
+		})
+	}
+}
+
+func TestCardProjectionSharesBudgetAcrossSources(t *testing.T) {
+	reads := 0
+	assets := fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var calls = 0;
+var A2uiChannel = {projectChannelCard: source => source + "-" + (++calls)};`)}}
+	projector := NewCardProjector(assets)
+	path := filepath.Join(t.TempDir(), "card.a2ui")
+	if err := os.WriteFile(path, []byte("owned-card"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := []api.Artifact{{ID: "link1", Name: "one.a2ui", A2UI: true}, {ID: "link2", Name: "two.a2ui", A2UI: true},
+		{ID: "attached1", Name: "three.a2ui", A2UI: true}, {ID: "attached2", Name: "four.a2ui", A2UI: true}}
+	body := "<a2ui>\ninline-a\n</a2ui>\n\n[One](one.a2ui)\n\n<a2ui>\ninline-b\n</a2ui>\n\n[Two](two.a2ui)\n\n<a2ui>\ninline-c\n</a2ui>\n\nTail"
+	item := api.Item{Kind: "assistant", Status: "completed", Text: body, Artifacts: files,
+		Links: []api.ChatLink{{Destination: "one.a2ui", File: files[0]}, {Destination: "two.a2ui", File: files[1]}}}
+	got := projector.ProjectReply(item, func(string) (string, error) { reads++; return path, nil }, false)
+	if reads != 3 || strings.Count(got, "owned-card") != 3 || !strings.Contains(got, "Tail") {
+		t.Fatalf("the seventh card was read or preceding content was lost: reads=%d body=%q", reads, got)
+	}
+}

@@ -31,6 +31,7 @@ import (
 )
 
 type Host struct {
+	Cards       *textchannel.CardProjector
 	Snapshot    func() api.Snapshot
 	Diagnostics func(diagnosticlog.Record)
 	Recovery    func() api.RecoveryState
@@ -1570,7 +1571,13 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			} else {
 				b.sendMacUserText(ctx, c, itemKey(i), chat, i.Text)
 			}
-		} else if i.Kind == "assistant" {
+		} else if i.Kind == "assistant" || textchannel.IsCardTool(i) {
+			b.mu.Lock()
+			skip := b.state.Messages[itemKey(i)].Skip
+			b.mu.Unlock()
+			if skip {
+				continue
+			}
 			body := b.readableReply(i)
 			rendered := false
 			if b.host.TextControl != nil {
@@ -1586,6 +1593,9 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			}
 		}
 		for _, a := range i.Artifacts {
+			if textchannel.IsCardArtifact(a) {
+				continue
+			}
 			b.mu.Lock()
 			old, seen := b.state.Messages[itemKey(i)]
 			b.mu.Unlock()
@@ -2023,8 +2033,7 @@ func (b *Bridge) sendTaskText(ctx context.Context, c client, key string, chat in
 }
 
 func (b *Bridge) readableReply(item api.Item) string {
-	return textchannel.ReadableAssistantText(item.Text, item.Status == "inProgress",
-		b.text("Open Caelis Bot on your desktop to view this reply.", "请在桌面端 Caelis Bot 查看这条回复。"))
+	return b.host.Cards.ProjectReply(item, b.host.Artifact, b.host.Chinese != nil && b.host.Chinese())
 }
 
 func (b *Bridge) sendAssistantText(ctx context.Context, c client, key string, chat int64, body string) {

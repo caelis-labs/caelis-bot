@@ -33,6 +33,7 @@ import (
 // a conversation. Closing a window must not call Application.Close.
 type Host struct {
 	SkillAuthoring fs.FS
+	ProductAssets  fs.FS
 	// Locale is read when presenting host-generated UI, never during model execution.
 	Locale              func() i18n.Locale
 	Diagnostics         *diagnosticlog.Logger
@@ -300,9 +301,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	for _, notice := range notices {
 		showNotice(notice)
 	}
+	cards := textchannel.NewCardProjector(app.host.ProductAssets)
 	if app.Telegram == nil {
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
 			Snapshot:    app.Backend.Snapshot,
+			Cards:       cards,
 			Diagnostics: app.host.Diagnostics.Write,
 			Recovery:    app.Backend.RecoveryState,
 			Recover:     app.Backend.RecoverIfCurrent,
@@ -330,6 +333,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		remote, remoteErr := weixin.Open(app.root, weixin.Host{
 			Diagnostics: app.host.Diagnostics,
 			Snapshot:    app.Backend.Snapshot,
+			Cards:       cards,
 			WorkStates:  app.workerStates,
 			Recovery:    app.Backend.RecoveryState,
 			Interrupt:   app.Backend.Interrupt,
