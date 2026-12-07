@@ -1,17 +1,22 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	tg "github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
 )
@@ -517,5 +522,109 @@ func TestPlainEditOmitsAbsentReplyMarkup(t *testing.T) {
 	}
 	if _, exists := request["reply_markup"]; exists {
 		t.Fatalf("plain edit encoded absent keyboard: %#v", request)
+	}
+}
+
+func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
+	const assets = "../../frontend/dist"
+	if _, err := os.Stat(assets + "/a2ui-channel.js"); err != nil {
+		t.Skip("build frontend assets first")
+	}
+	var calls []string
+	var requests []map[string]any
+	fallback := false
+	client := testSDK(t, func(w http.ResponseWriter, r *http.Request) {
+		method := filepath.Base(r.URL.Path)
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		calls, requests = append(calls, method), append(requests, request)
+		if fallback && method == "sendRichMessage" {
+			reply(w, 404, `{"ok":false,"error_code":404,"description":"Method sendRichMessage not found"}`)
+			return
+		}
+		reply(w, 200, `{"ok":true,"result":{"message_id":81,"date":0,"chat":{"id":10,"type":"private"}}}`)
+	})
+	b, _ := testBridge(t, Host{Cards: textchannel.NewCardProjector(os.DirFS(assets)), Artifact: func(id string) (string, error) {
+		if id != "published" {
+			t.Fatalf("unexpected artifact read %q", id)
+		}
+		return "../../script/fixtures/a2ui/channel-comparison.a2ui", nil
+	}})
+	paired(b)
+	const lead = "A comparison follows."
+	items := []api.Item{{ID: "stream", Kind: "assistant", Status: "inProgress", Text: lead + "\n\n<a2ui>\nroot = Text("}}
+	s := api.Snapshot{Items: items}
+	b.mirror(t.Context(), client, s)
+	if len(calls) != 1 || requests[0]["rich_message"].(map[string]any)["markdown"] != lead {
+		t.Fatalf("unfinished projection reached the wire: %v", requests)
+	}
+	items[0].Text = lead + "\n\n<a2ui>\nroot = Text(\"First card\",\"title\")\n</a2ui>\n\nBetween cards.\n\n<a2ui>\nroot = Text(\"Second card\",\"title\")\n</a2ui>\n\nAfter the cards."
+	items[0].Status = "completed"
+	b.mirror(t.Context(), client, s)
+	b.mirror(t.Context(), client, s)
+	if fmt.Sprint(calls) != "[sendRichMessage editMessageText]" || requests[1]["message_id"] != float64(81) {
+		t.Fatalf("stream dedup lost the original message: %v %v", calls, requests)
+	}
+	projected := requests[1]["rich_message"].(map[string]any)["markdown"].(string)
+	if !strings.Contains(projected, "**First card**\n\nBetween cards.\n\n**Card**\n\n**Second card**\n\nAfter the cards.") {
+		t.Fatalf("card order or recognition lost: %q", projected)
+	}
+	fallback = true
+	published := api.Item{ID: "artifact", Kind: "tool", Status: "completed", Artifacts: []api.Artifact{{ID: "published", A2UI: true, Name: "source.a2ui"}}}
+	s.Items = append(s.Items, published)
+	b.mirror(t.Context(), client, s)
+	b.mirror(t.Context(), client, s)
+	if fmt.Sprint(calls) != "[sendRichMessage editMessageText sendRichMessage sendMessage]" {
+		t.Fatalf("unexpected attempts: %v", calls)
+	}
+	rich := requests[2]["rich_message"].(map[string]any)["markdown"].(string)
+	html := requests[3]["text"].(string)
+	if requests[3]["parse_mode"] != "HTML" || !strings.Contains(rich, "| 方案 | 路程 | 费用 |") ||
+		!strings.Contains(html, "<b>Card</b>") || !strings.Contains(html, "<pre>方案 | 路程 | 费用") ||
+		!strings.Contains(html, "✓ 地铁") || !strings.Contains(html, "<b>Button label</b>") {
+		t.Fatalf("unexpected rich/fallback content: %s / %s", rich, html)
+	}
+	for i, request := range requests {
+		if request["reply_markup"] != nil {
+			t.Fatalf("static card gained buttons at request %d", i)
+		}
+	}
+	for _, leak := range []string{"<a2ui>", "SYNTHETIC_OBSCURED", "source.a2ui", "Event(", "desktop"} {
+		if strings.Contains(rich+html+projected, leak) {
+			t.Fatalf("static card exposed %q", leak)
+		}
+	}
+	t.Logf("TELEGRAM_EDIT_BODY=%q\nTELEGRAM_RICH_BODY=%q\nTELEGRAM_HTML_BODY=%q", projected, rich, html)
+}
+
+func TestRenderedA2UIPNGViaTelegramDocument(t *testing.T) {
+	path := os.Getenv("CAELIS_TEST_A2UI_PNG")
+	if path == "" {
+		t.Skip("provide an isolated real-render PNG")
+	}
+	expected, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := testSDK(t, func(w http.ResponseWriter, r *http.Request) {
+		if filepath.Base(r.URL.Path) != "sendDocument" {
+			t.Errorf("unexpected Telegram method %s", filepath.Base(r.URL.Path))
+		}
+		file, _, err := r.FormFile("document")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer file.Close()
+		data, err := io.ReadAll(file)
+		if err != nil || !bytes.Equal(data, expected) || r.FormValue("caption") != "" {
+			t.Error("PNG bytes changed or got an unexpected caption")
+		}
+		reply(w, 200, `{"ok":true,"result":{"message_id":81,"date":0,"chat":{"id":10,"type":"private"}}}`)
+	})
+	if err := client.Document(t.Context(), 10, path); err != nil {
+		t.Fatal(err)
 	}
 }

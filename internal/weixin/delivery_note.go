@@ -15,7 +15,7 @@ type deliveryNote struct {
 func (q queuedDelivery) note(excerpt bool) deliveryNote {
 	// Native operation cards and direct command feedback already carry their
 	// own instructions. Use only a shared business reply for a channel note.
-	business := q.Priority >= resultPriority && (strings.HasPrefix(q.Key, "item:") || strings.HasPrefix(q.Key, "batch:")) && q.Body != desktopReplyHint
+	business := q.Priority >= resultPriority && (strings.HasPrefix(q.Key, "item:") || strings.HasPrefix(q.Key, "batch:"))
 	return deliveryNote{business: business, excerpt: excerpt}
 }
 

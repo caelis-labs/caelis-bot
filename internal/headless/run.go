@@ -92,7 +92,7 @@ func Run(assets fs.FS, args []string, version string) error {
 			allowed = append(allowed, "http://"+net.JoinHostPort(host, port))
 		}
 	}
-	core, surface, e := desktop.NewHeadlessProduct(directory)
+	core, surface, e := desktop.NewHeadlessProduct(directory, assets)
 	if e != nil {
 		return e
 	}

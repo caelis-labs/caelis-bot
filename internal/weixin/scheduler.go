@@ -107,7 +107,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		// Project any retained pre-upgrade body before splitting. Frozen parts
 		// keep their original receipts and cannot be rewritten.
 		if candidate.Priority >= resultPriority && candidate.Artifact == nil {
-			body := textchannel.ReadableAssistantText(candidate.Body, false, desktopReplyHint)
+			body := b.projectQueuedReply(candidate.Body)
 			if body != candidate.Body {
 				if len(candidate.Parts) != 0 {
 					b.mu.Unlock()
@@ -142,6 +142,10 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 			continue
 		}
 		if candidate.Artifact != nil {
+			if textchannel.IsCardArtifact(*candidate.Artifact) {
+				b.finishDelivery(candidate.Key, "obsolete")
+				continue
+			}
 			b.mu.Lock()
 			file, ready := b.preparedFiles[candidate.Key]
 			fileState := b.state.Outputs[candidate.Key].State
@@ -325,7 +329,7 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 			// Never merge action cards, files, partial replies, different priorities,
 			// or held recovery results. Preserve FIFO within each priority.
 			if !barrier && !other.Held && other.Priority == q.Priority && other.Artifact == nil && !other.BodyExcerpt && len(other.Parts) == 0 && fitsText(q.Body+progressDivider+other.Body) {
-				q.Body += progressDivider + textchannel.ReadableAssistantText(other.Body, false, desktopReplyHint)
+				q.Body += progressDivider + b.projectQueuedReply(other.Body)
 				q.Members = append(q.Members, other.Key)
 				q.DesktopFiles = append(q.DesktopFiles, other.DesktopFiles...)
 			} else {
@@ -344,6 +348,14 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 
 	b.state.Delivery.Queue[index] = q
 	return q
+}
+
+func (b *Bridge) projectQueuedReply(body string) string {
+	const formerDesktopHint = "请在桌面端 Caelis Bot 查看这条回复。"
+	if body == formerDesktopHint {
+		body = "<a2ui>"
+	}
+	return b.host.Cards.ProjectReply(api.Item{Kind: "assistant", Text: body}, nil, true)
 }
 
 func capacityPreview(body string) string {

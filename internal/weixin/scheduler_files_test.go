@@ -1,6 +1,7 @@
 package weixin
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -231,5 +232,41 @@ func TestDeliveryFilesShareP3CapAndLeaveACompleteFileEntry(t *testing.T) {
 	old := f.b.state.Outputs[artifactKey("turn", "six")]
 	if old.State != "deferred" || old.ArtifactID != "six" || old.Attempts != 0 || f.used() != 0 {
 		t.Fatal(old, f.used())
+	}
+}
+
+func TestRenderedA2UIPNGViaWeixinFile(t *testing.T) {
+	path := os.Getenv("CAELIS_TEST_A2UI_PNG")
+	if path == "" {
+		t.Skip("provide an isolated real-render PNG")
+	}
+	expected, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newDeliveryFixture(t)
+	server := newFileFixture(t)
+	f.p = server.protocol()
+	fileWindow(f)
+	f.b.host.Artifact = func(string) (string, error) { return path, nil }
+	queuedFile(t, f, "render", "card.png")
+	f.advance(ordinaryDelay)
+	f.poll()
+	if record := waitFile(t, f.b, "render"); record.State != "accepted" || record.Attempts != 1 {
+		t.Fatal(record)
+	}
+	f.poll()
+	if sends, uploads := fileCounts(server); sends != 1 || uploads != 1 || f.used() != 1 {
+		t.Fatalf("uses=%d sends=%d uploads=%d", f.used(), sends, uploads)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if item := server.items[0]; item.File == nil || item.File.Name != "card.png" || item.Text != nil {
+		t.Fatalf("PNG did not travel as a file item: %+v", item)
+	}
+	for _, plain := range server.uploaded {
+		if !bytes.Equal(plain, expected) {
+			t.Fatal("PNG bytes changed")
+		}
 	}
 }

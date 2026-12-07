@@ -1,0 +1,10 @@
+$/form = {date:"周六",route:["local"],secret:"SYNTHETIC_OBSCURED"}
+root = Card(Column([Text("周末工作坊","title"), comparison, detail, date, choice, hidden, send]))
+comparison = Table(headers=["方案","路程","费用"],rows=[["静音工坊","20 分钟","¥120"],["共享工坊","10 分钟","¥180"]])
+detail = List(_template($/items, item))
+$/items = [{name:"静音工坊",price:120.5},{name:"共享工坊",price:180}]
+item = Row([Text($name),Text(formatNumber($price,2))])
+date = TextField("时间",$/form/date)
+choice = ChoicePicker(label="路线",options=[{label:"地铁",value:"local"},{label:"公交",value:"bus"}],value=$/form/route)
+hidden = TextField("口令",$/form/secret,variant="obscured")
+send = Button(Text("重置路线"),action=Event("set",{"/form/route":[]}))

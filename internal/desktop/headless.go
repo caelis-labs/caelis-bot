@@ -2,25 +2,27 @@ package desktop
 
 import (
 	"errors"
-	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/app"
+	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 )
 
 // NewHeadlessProduct reuses the toolkit-independent product assembly and its
 // preference/attachment services. It never constructs or impersonates a native
 // driver. Only the explicit web allowlist may expose methods of this Service.
-func NewHeadlessProduct(root string) (*app.Application, *Service, error) {
+func NewHeadlessProduct(root string, assets fs.FS) (*app.Application, *Service, error) {
 	p, err := newProductAssembly(root, []string{"zh-CN"}, func(_ *Service, _ *diagnosticlog.Logger) app.Host {
 		return app.Host{
-			OpenURL:    func(string) error { return errors.New("open this link in your browser") },
-			RevealFile: func(string) error { return errors.New("native windows are unavailable in the web surface") },
+			ProductAssets: assets,
+			OpenURL:       func(string) error { return errors.New("open this link in your browser") },
+			RevealFile:    func(string) error { return errors.New("native windows are unavailable in the web surface") },
 		}
 	})
 	if err != nil {

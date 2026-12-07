@@ -5,16 +5,13 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // Reuse only the current shared IM tail: no paging or adapter-owned transcript.
 const recoveryItemLimit = 128
 
-const desktopReplyHint = "请在桌面端 Caelis Bot 查看这条回复。"
-
-func readableReply(item api.Item) string {
-	return textchannel.ReadableAssistantText(item.Text, item.Status == "inProgress", desktopReplyHint)
+func (b *Bridge) readableReply(item api.Item) string {
+	return b.host.Cards.ProjectReply(item, b.host.Artifact, true)
 }
 
 func (b *Bridge) deliveryAttemptedLocked(key string) bool {
@@ -118,6 +115,12 @@ func (b *Bridge) recoverProgress() {
 	b.ObserveTurn(s)
 	kinds := b.outputKinds(s)
 	b.observeDelivery(s)
+	s.Items = append([]api.Item(nil), s.Items...)
+	for i, item := range s.Items {
+		if kinds[item.ID] == "progress" && item.Kind == "assistant" {
+			s.Items[i].Text = b.readableReply(item)
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.state.Window.Recover {
@@ -143,7 +146,7 @@ func (b *Bridge) recoverProgress() {
 		if !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: readableReply(item), DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: item.Text, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

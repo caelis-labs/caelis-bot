@@ -107,6 +107,8 @@ func chunks(s string) []string {
 		}
 		if block.fenceOpen != "" {
 			result = append(result, splitFencedBlock(block)...)
+		} else if parts := splitMarkdownTable(block.text); parts != nil {
+			result = append(result, parts...)
 		} else {
 			result = append(result, splitPlainBlock(block.text, textChunkUnits, textChunkBytes)...)
 		}
@@ -184,4 +186,33 @@ func splitPlainBlock(s string, units, bytes int) []string {
 		s = s[last:]
 	}
 	return result
+}
+
+// Each independently rendered iLink text part needs the header and delimiter.
+func splitMarkdownTable(s string) []string {
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) < 3 || !strings.Contains(lines[0], "|") || !strings.Contains(lines[1], "-") ||
+		strings.Trim(lines[1], " |:-\t\r\n") != "" {
+		return nil
+	}
+	header := lines[0] + lines[1]
+	if !fitsText(header) {
+		return nil
+	}
+	var parts []string
+	part := header
+	for _, row := range lines[2:] {
+		if strings.TrimSpace(row) == "" {
+			continue
+		}
+		if !strings.Contains(row, "|") || !fitsText(header+row) {
+			return nil // The ordinary splitter preserves every oversized cell.
+		}
+		if !fitsText(part + row) {
+			parts = append(parts, part)
+			part = header
+		}
+		part += row
+	}
+	return append(parts, part)
 }

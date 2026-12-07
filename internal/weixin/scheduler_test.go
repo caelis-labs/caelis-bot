@@ -768,7 +768,7 @@ func TestDeliveryLegacyPendingFinalWaitsForSharedIMBeforeRecovery(t *testing.T) 
 	}
 }
 
-func TestAssistantDesktopBlocksNeverReachWeixinSend(t *testing.T) {
+func TestMalformedA2UIWireFallbackDoesNotExposeSource(t *testing.T) {
 	f := newDeliveryFixture(t)
 	const block = "<a2ui>\nroot = Text(\"desktop only\")\n</a2ui>"
 	const example = "```text\n<a2ui>\nroot = Text(\"literal example\")\n</a2ui>\n```"
@@ -786,10 +786,86 @@ func TestAssistantDesktopBlocksNeverReachWeixinSend(t *testing.T) {
 	f.poll()
 	got := strings.Join(f.sent(), "\n")
 	if !strings.Contains(got, "Readable") || strings.Contains(got, "desktop only") ||
-		!strings.Contains(got, "literal example") || strings.Count(got, desktopReplyHint) != 1 {
+		!strings.Contains(got, "literal example") || strings.Count(got, "**卡片** · 暂无法显示") != 2 {
 		t.Fatalf("unexpected HTTP send bodies: %q", got)
 	}
 	if f.snapshot.Items[0].Text != final || f.snapshot.Items[1].Text != block {
 		t.Fatal("send changed stored source")
+	}
+}
+
+func TestA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T) {
+	const assets = "../../frontend/dist"
+	if _, err := os.Stat(assets + "/a2ui-channel.js"); err != nil {
+		t.Skip("build frontend assets first")
+	}
+	f := newDeliveryFixture(t)
+	f.b.host.Cards = textchannel.NewCardProjector(os.DirFS(assets))
+	reads := 0
+	f.b.host.Artifact = func(id string) (string, error) {
+		reads++
+		if id != "card" {
+			t.Fatalf("unexpected artifact lookup: %s", id)
+		}
+		return "../../script/fixtures/a2ui/channel-comparison.a2ui", nil
+	}
+	f.b.state.Window.Used = windowSendLimit - 1
+	const head = "我建议先比较两个方案。"
+	const middle = "再看表单中的初始值。"
+	const tail = "这就是本轮的建议。"
+	const link = "/Users/synthetic/private/comparison.a2ui#sha256=synthetic"
+	const inline = "<a2ui>\nroot = Card(Text(\"推荐静音工坊\",\"title\"))\n</a2ui>"
+	f.add("stream", head+"\n\n<a2ui>\nroot = Text(", resultPriority)
+	f.snapshot.Items[0].Status = "inProgress"
+	f.poll()
+	if len(f.sent()) != 0 || f.used() != windowSendLimit-1 {
+		t.Fatalf("incomplete card spent quota: %v used=%d", f.sent(), f.used())
+	}
+	item := &f.snapshot.Items[0]
+	item.Text, item.Status = head+"\n\n"+inline+"\n\n"+middle+"\n\n对比\n\n"+tail, "completed"
+	item.ChatText = strings.Replace(item.Text, "\n\n对比\n\n", "\n\n[对比]("+link+")\n\n", 1)
+	file := api.Artifact{ID: "card", Name: "comparison.a2ui", A2UI: true}
+	item.Artifacts, item.Links = []api.Artifact{file}, []api.ChatLink{{Destination: link, File: file}}
+	f.poll()
+	f.poll()
+	f.reopen()
+	f.poll()
+	bodies := f.sent()
+	if len(bodies) != 1 || f.used() != windowSendLimit || reads != 1 {
+		t.Fatalf("wanted one text delivery, one read and last slot, got %v uses=%d reads=%d", bodies, f.used(), reads)
+	}
+	body := bodies[0]
+	ordered := []string{head, "**卡片**", "**推荐静音工坊**", middle, "**卡片**", "**周末工作坊**", "| 方案 | 路程 | 费用 |", "120.50", "**时间** · 周六", "✓ 地铁", "**按钮标签** · 重置路线", tail}
+	for _, part := range ordered {
+		_, after, ok := strings.Cut(body, part)
+		if !ok {
+			t.Fatalf("missing or misordered %q in %q", part, bodies[0])
+		}
+		body = after
+	}
+	for _, leak := range []string{"<a2ui>", "SYNTHETIC_OBSCURED", "/Users/", "Event(", "桌面", "文件:"} {
+		if strings.Contains(bodies[0], leak) {
+			t.Fatalf("unexpected output %q in %q", leak, bodies[0])
+		}
+	}
+	t.Logf("WEIXIN_A2UI_BODY=%q", bodies[0])
+}
+
+func TestA2UILongWeixinTableKeepsHeaders(t *testing.T) {
+	header := "| 方案 | 说明 |\n| --- | --- |\n"
+	row := "| 🐚 | " + strings.Repeat("说明", 220) + " |\n"
+	parts := chunks(header + strings.Repeat(row, 12))
+	if len(parts) < 2 {
+		t.Fatalf("expected multiple parts, got %d", len(parts))
+	}
+	total := 0
+	for _, part := range parts {
+		total += strings.Count(part, row)
+		if !strings.HasPrefix(part, header) || !fitsText(part) {
+			t.Fatalf("table split lost header or exceeded limit: %q", part[:min(96, len(part))])
+		}
+	}
+	if total != 12 {
+		t.Fatalf("sent %d table rows, want 12", total)
 	}
 }

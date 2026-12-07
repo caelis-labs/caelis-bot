@@ -13,6 +13,26 @@ import (
 func (b *Bridge) observeDelivery(s api.Snapshot) {
 	kinds := b.outputKinds(s)
 	b.mu.Lock()
+	startAt := b.state.Delivery.StartAt
+	if startAt == 0 {
+		startAt = b.state.Window.InputAt
+	}
+	pending := b.state.PendingFinal
+	b.mu.Unlock()
+	s.Items = slices.Clone(s.Items)
+	for i, item := range s.Items {
+		if item.Status != "completed" && item.Status != "accepted" && item.Status != "failed" {
+			continue
+		}
+		if item.Kind == "assistant" || item.Kind == "tool" && slices.ContainsFunc(item.Artifacts, textchannel.IsCardArtifact) {
+			if item.SeenAt >= startAt*1000 || item.ID == pending {
+				s.Items[i].Text = b.readableReply(item)
+			} else {
+				s.Items[i].Text = b.host.Cards.ProjectReply(item, nil, true)
+			}
+		}
+	}
+	b.mu.Lock()
 	defer b.mu.Unlock()
 	d := &b.state.Delivery
 	legacyResults := b.migrateDeliveryLocked(kinds)
@@ -24,9 +44,8 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 	}
 	b.rotateDeliveriesLocked()
 	for _, item := range s.Items {
-		if item.Kind == "assistant" {
-			item.Text = readableReply(item)
-		}
+		cardArtifact := slices.ContainsFunc(item.Artifacts, textchannel.IsCardArtifact)
+		item.Artifacts = slices.DeleteFunc(slices.Clone(item.Artifacts), textchannel.IsCardArtifact)
 		if item.ID == "" || item.Kind != "assistant" && item.Kind != "tool" {
 			continue
 		}
@@ -86,7 +105,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 		}
 		oldFiles := !observed && item.SeenAt < b.state.Window.InputAt*1000
 		held := legacyResults[item.ID] || oldFiles && d.PausedWindow != ""
-		if item.Kind == "assistant" && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
+		if (item.Kind == "assistant" || item.Kind == "tool" && cardArtifact) && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
 			body := item.Text
 			// iLink has only plain text, with no underline entity or safe markup.
 			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
