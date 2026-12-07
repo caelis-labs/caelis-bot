@@ -1571,7 +1571,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			} else {
 				b.sendMacUserText(ctx, c, itemKey(i), chat, i.Text)
 			}
-		} else if i.Kind == "assistant" || i.Kind == "tool" && slices.ContainsFunc(i.Artifacts, textchannel.IsCardArtifact) {
+		} else if i.Kind == "assistant" || textchannel.IsCardTool(i) {
 			b.mu.Lock()
 			skip := b.state.Messages[itemKey(i)].Skip
 			b.mu.Unlock()

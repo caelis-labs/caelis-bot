@@ -3,6 +3,8 @@ package weixin
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,21 +105,11 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 			b.mu.Unlock()
 			return
 		}
-		candidate := b.state.Delivery.Queue[index]
-		// Project any retained pre-upgrade body before splitting. Frozen parts
-		// keep their original receipts and cannot be rewritten.
-		if candidate.Priority >= resultPriority && candidate.Artifact == nil {
-			body := b.projectQueuedReply(candidate.Body)
-			if body != candidate.Body {
-				if len(candidate.Parts) != 0 {
-					b.mu.Unlock()
-					b.finishDelivery(candidate.Key, "obsolete")
-					continue
-				}
-				candidate.Body = body
-				b.state.Delivery.Queue[index].Body = body
-			}
+		if !b.projectQueueLocked(index) {
+			b.mu.Unlock()
+			continue
 		}
+		candidate := b.state.Delivery.Queue[index]
 		if candidate.Priority >= resultPriority && !b.deliveryDueLocked(candidate, snapshot, workers, workersKnown, urgent) {
 			b.mu.Unlock()
 			return
@@ -316,6 +308,87 @@ func (b *Bridge) deliveryDueLocked(q queuedDelivery, snapshot api.Snapshot, work
 	return b.now().Sub(time.UnixMilli(base)) >= delay
 }
 
+// projectQueueLocked may release mu to normalize old text. Commit the planned
+// bodies only to the same paired window and queue. The caller reselects on
+// changes, including controls that preempted the candidate during projection.
+func (b *Bridge) projectQueueLocked(index int) bool {
+	queue := b.state.Delivery.Queue
+	q := queue[index]
+	if q.Priority < resultPriority || q.Artifact != nil {
+		return true
+	}
+	end := index + 1
+	if len(q.Parts) == 0 && !q.BodyExcerpt {
+		for end < len(queue) {
+			other := queue[end]
+			if !other.Held && other.Priority == q.Priority && !mergeableDelivery(q, other) {
+				break
+			}
+			end++
+		}
+	}
+	needsProjection := func(candidate queuedDelivery) bool {
+		body := candidate.Body
+		return body == formerDesktopHint || strings.Contains(body, "<a2") || strings.Contains(strings.ToLower(body), "a2ui")
+	}
+	needed := needsProjection(q)
+	for i := index + 1; i < end && !needed; i++ {
+		needed = mergeableDelivery(q, queue[i]) && needsProjection(queue[i])
+	}
+	if !needed {
+		return true
+	}
+
+	before := slices.Clone(queue)
+	window, owner, bot := b.state.Window, b.state.OwnerID, b.state.BotID
+	b.mu.Unlock()
+	merged := q.Body
+	if needsProjection(q) {
+		merged = b.projectQueuedReply(merged)
+	}
+	changed := make(map[int]string)
+	if merged != q.Body {
+		changed[index] = merged
+	}
+	for i := index + 1; i < end; i++ {
+		other := before[i]
+		if !mergeableDelivery(q, other) {
+			continue
+		}
+		body := other.Body
+		if needsProjection(other) {
+			body = b.projectQueuedReply(body)
+			if body != other.Body {
+				changed[i] = body
+			}
+		}
+		if !fitsText(merged + progressDivider + body) {
+			break
+		}
+		merged += progressDivider + body
+	}
+	b.mu.Lock()
+	if window != b.state.Window || owner != b.state.OwnerID || bot != b.state.BotID ||
+		b.closed || b.updating || b.issue == "storage" || b.issue == "auth_expired" ||
+		b.state.PauseUntil > b.now().UnixMilli() || !reflect.DeepEqual(before, b.state.Delivery.Queue) {
+		return false
+	}
+	// Frozen parts retain their original body and attempt receipts. A legacy
+	// entry that still carries unsafe source must not send those parts.
+	if _, altered := changed[index]; altered && len(q.Parts) != 0 {
+		b.finishDeliveryLocked(q.Key, "obsolete")
+		return false
+	}
+	for i, body := range changed {
+		b.state.Delivery.Queue[i].Body = body
+	}
+	return true
+}
+
+func mergeableDelivery(first, next queuedDelivery) bool {
+	return !next.Held && next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+}
+
 func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 	q := b.state.Delivery.Queue[index]
 	if q.Artifact != nil || len(q.Parts) > 0 {
@@ -328,8 +401,8 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 		for _, other := range b.state.Delivery.Queue[index+1:] {
 			// Never merge action cards, files, partial replies, different priorities,
 			// or held recovery results. Preserve FIFO within each priority.
-			if !barrier && !other.Held && other.Priority == q.Priority && other.Artifact == nil && !other.BodyExcerpt && len(other.Parts) == 0 && fitsText(q.Body+progressDivider+other.Body) {
-				q.Body += progressDivider + b.projectQueuedReply(other.Body)
+			if !barrier && mergeableDelivery(q, other) && fitsText(q.Body+progressDivider+other.Body) {
+				q.Body += progressDivider + other.Body
 				q.Members = append(q.Members, other.Key)
 				q.DesktopFiles = append(q.DesktopFiles, other.DesktopFiles...)
 			} else {
@@ -350,8 +423,9 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 	return q
 }
 
+const formerDesktopHint = "请在桌面端 Caelis Bot 查看这条回复。"
+
 func (b *Bridge) projectQueuedReply(body string) string {
-	const formerDesktopHint = "请在桌面端 Caelis Bot 查看这条回复。"
 	if body == formerDesktopHint {
 		body = "<a2ui>"
 	}
@@ -421,6 +495,10 @@ func (b *Bridge) cardFits(q queuedDelivery) bool {
 func (b *Bridge) finishDelivery(key, state string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.finishDeliveryLocked(key, state)
+}
+
+func (b *Bridge) finishDeliveryLocked(key, state string) {
 	for i, q := range b.state.Delivery.Queue {
 		if q.Key != key {
 			continue

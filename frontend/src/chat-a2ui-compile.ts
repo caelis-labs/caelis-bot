@@ -1,5 +1,5 @@
 import {ExpressParser} from '@a2ui/agent';
-import {getComponentReferences, MessageProcessor, STRICT_VALIDATION} from '@a2ui/web_core';
+import {getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
 import {MAX_FUNC_CALL_DEPTH, MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent} from './chat-a2ui-actions.ts';
@@ -150,7 +150,9 @@ function renderBudget(components: ChatComponent[]) {
  return cost('root') <= maxNodes;
 }
 
-export function inspectChatSurface(body: string): Result {
+// A synchronous consumer can read the validated surface while the processor
+// owns it. It may only retain data derived from that surface.
+export function inspectChatSurface(body: string, visit?: (message: CreateSurfaceMessage, surface: SurfaceModel) => void): Result {
  const screened = sourceIssue(body);
  if (screened) return {diagnostic: screened};
  let create;
@@ -191,22 +193,28 @@ export function inspectChatSurface(body: string): Result {
  }
  const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
  try {
-  processor.processMessages(create);
- } catch (error) {
-  const failure = error as {message?: string; path?: string};
-  const reason = failure.message ?? 'Strict validation failed.';
-  const path = /^\/components\/(\d+)(?:\/(.*))?$/.exec(failure.path ?? '');
-  const component = path ? components[Number(path[1])] : components.find(({id}) => reason.includes(`'${id}'`));
-  const issue = {code: reason.includes('Circular reference') ? 'graph-cycle' : 'strict', reason,
-   property: path ? path[2] : failure.path};
-  return {diagnostic: component ? componentIssue(body, component, issue) : issue};
+  try {
+   processor.processMessages(create);
+  } catch (error) {
+   const failure = error as {message?: string; path?: string};
+   const reason = failure.message ?? 'Strict validation failed.';
+   const path = /^\/components\/(\d+)(?:\/(.*))?$/.exec(failure.path ?? '');
+   const component = path ? components[Number(path[1])] : components.find(({id}) => reason.includes(`'${id}'`));
+   const issue = {code: reason.includes('Circular reference') ? 'graph-cycle' : 'strict', reason,
+    property: path ? path[2] : failure.path};
+   return {diagnostic: component ? componentIssue(body, component, issue) : issue};
+  }
+  const grid = gridIssue(body, components);
+  if (grid) return {diagnostic: grid};
+  if (!renderBudget(components)) {
+   return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxNodes}};
+  }
+  if (visit) {
+   const surface = processor.model.surfacesMap.get(opening.surfaceId);
+   if (surface) visit(create, surface);
+  }
+  return {message: create};
  } finally { processor.dispose(); }
- const grid = gridIssue(body, components);
- if (grid) return {diagnostic: grid};
- if (!renderBudget(components)) {
-  return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxNodes}};
- }
- return {message: create};
 }
 
 export function compileChatSurface(body: string) {

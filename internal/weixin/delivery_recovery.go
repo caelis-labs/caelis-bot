@@ -111,19 +111,16 @@ func (b *Bridge) recoverProgress() {
 	if b.host.Snapshot == nil {
 		return
 	}
+	b.mu.Lock()
+	window := b.state.Window.InputID
+	b.mu.Unlock()
 	s := b.host.Snapshot()
 	b.ObserveTurn(s)
 	kinds := b.outputKinds(s)
-	b.observeDelivery(s)
-	s.Items = append([]api.Item(nil), s.Items...)
-	for i, item := range s.Items {
-		if kinds[item.ID] == "progress" && item.Kind == "assistant" {
-			s.Items[i].Text = b.readableReply(item)
-		}
-	}
+	bodies := b.observeDelivery(s)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.state.Window.Recover {
+	if window != b.state.Window.InputID || !b.state.Window.Recover {
 		return
 	}
 	cutoff := max(b.state.Delivery.StartAt*1000, b.now().Add(-windowMaxAge).UnixMicro())
@@ -136,7 +133,8 @@ func (b *Bridge) recoverProgress() {
 	eligible := map[string]bool{}
 	for _, item := range s.Items[max(0, len(s.Items)-recoveryItemLimit):] {
 		key := outputKey(item)
-		if item.Kind != "assistant" || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(item.Text) == "" {
+		body := bodies[key]
+		if item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
 			continue
 		}
 		if _, seen := b.state.Delivery.Seen[key]; !seen {
@@ -146,7 +144,7 @@ func (b *Bridge) recoverProgress() {
 		if !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: item.Text, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

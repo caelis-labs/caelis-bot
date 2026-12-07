@@ -1,6 +1,5 @@
-import {DataContext, MessageProcessor} from '@a2ui/web_core';
-import {chatCatalog} from './chat-a2ui-catalog.ts';
-import {chatValidation, inspectChatSurface} from './chat-a2ui-compile.ts';
+import {DataContext} from '@a2ui/web_core';
+import {inspectChatSurface} from './chat-a2ui-compile.ts';
 import {fieldText} from './chat-a2ui-functions.ts';
 
 const labels = {
@@ -19,14 +18,9 @@ const bold = (value: string) => value ? `**${value}**` : '';
 const join = (pieces: string[], separator = '\n\n') => pieces.filter(Boolean).join(separator);
 
 export function projectChannelCard(source: string, chinese: boolean): string {
- const {message} = inspectChatSurface(source);
- if (!message) return '';
  const copy = labels[chinese ? 'zh' : 'en'];
- const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
- try {
-  processor.processMessages(message);
-  const surface = processor.model.surfacesMap.get(message.createSurface.surfaceId);
-  if (!surface) return '';
+ let projected = '';
+ inspectChatSurface(source, (message, surface) => {
   const components = new Map(message.createSurface.components?.map(component => [component.id, component]));
   function render(id: unknown, context: DataContext): string {
    const node = typeof id === 'string' ? components.get(id) : undefined;
@@ -83,8 +77,22 @@ export function projectChannelCard(source: string, chinese: boolean): string {
     default: return '';
    }
   }
-  return render(surface.rootId, new DataContext(surface, '/'));
- } finally {
-  processor.dispose();
- }
+  projected = render(surface.rootId, new DataContext(surface, '/'));
+ });
+ return projected;
+}
+
+// Load the pinned parser's DFA and catalog schema caches with trusted input
+// before the Go host applies a per-card budget to model input.
+const bootstrapSource = `
+$/form = {day:"Saturday",choice:["a"]}
+root = Card(Column([Text("Sample", "title"), comparison, options, TextField("Day", $/form/day), choice, Button(Text("Reset"), action=Event("set", {"/form/choice":[]}))]))
+comparison = Table(headers=["Option"],rows=[["A"],["B"]])
+options = List(_template($/rows, row))
+$/rows = [{label:"A",price:12.5},{label:"B",price:18}]
+row = Row([Text($label),Text(formatNumber($price,2))])
+choice = ChoicePicker(label="Choice",options=[{label:"A",value:"a"},{label:"B",value:"b"}],value=$/form/choice)
+`;
+if (!projectChannelCard(bootstrapSource, false)) {
+ throw new Error('Could not initialize the channel card catalog.');
 }

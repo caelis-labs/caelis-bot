@@ -32,7 +32,7 @@ func TestReadableAssistantText(t *testing.T) {
 		{"complete malformed", "<a2ui>\ninvalid DSL\n\n## Still inside\n</a2ui>\n\nAfter", hint + "\n\nAfter", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := (*CardProjector)(nil).projectReplyBody(tc.input, nil, tc.receiving, nil, false); got != tc.want {
+			if got := (&replyCards{}).projectReplyBody(tc.input, nil, tc.receiving); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})

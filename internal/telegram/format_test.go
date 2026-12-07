@@ -532,9 +532,34 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 	}
 	var calls []string
 	var requests []map[string]any
+	const ordinaryBytes = "ordinary synthetic file"
+	ordinaryPath := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(ordinaryPath, []byte(ordinaryBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
 	fallback := false
 	client := testSDK(t, func(w http.ResponseWriter, r *http.Request) {
 		method := filepath.Base(r.URL.Path)
+		if method == "sendDocument" {
+			calls = append(calls, method)
+			if err := r.ParseMultipartForm(1024); err != nil {
+				t.Error(err)
+				return
+			}
+			defer r.MultipartForm.RemoveAll()
+			file, header, err := r.FormFile("document")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer file.Close()
+			data, err := io.ReadAll(file)
+			if err != nil || header.Filename != "report.txt" || string(data) != ordinaryBytes {
+				t.Errorf("ordinary artifact changed: filename=%q data=%q error=%v", header.Filename, data, err)
+			}
+			reply(w, 200, `{"ok":true,"result":{"message_id":82,"date":0,"chat":{"id":10,"type":"private"}}}`)
+			return
+		}
 		var request map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
@@ -547,6 +572,9 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 		reply(w, 200, `{"ok":true,"result":{"message_id":81,"date":0,"chat":{"id":10,"type":"private"}}}`)
 	})
 	b, _ := testBridge(t, Host{Cards: textchannel.NewCardProjector(os.DirFS(assets)), Artifact: func(id string) (string, error) {
+		if id == "plain" {
+			return ordinaryPath, nil
+		}
 		if id != "published" {
 			t.Fatalf("unexpected artifact read %q", id)
 		}
@@ -572,11 +600,11 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 		t.Fatalf("card order or recognition lost: %q", projected)
 	}
 	fallback = true
-	published := api.Item{ID: "artifact", Kind: "tool", Status: "completed", Artifacts: []api.Artifact{{ID: "published", A2UI: true, Name: "source.a2ui"}}}
+	published := api.Item{ID: "artifact", Kind: "tool", Text: "文件已生成", Status: "completed", Artifacts: []api.Artifact{{ID: "published", A2UI: true, Name: "source.a2ui"}, {ID: "plain", Name: "report.txt"}}}
 	s.Items = append(s.Items, published)
 	b.mirror(t.Context(), client, s)
 	b.mirror(t.Context(), client, s)
-	if fmt.Sprint(calls) != "[sendRichMessage editMessageText sendRichMessage sendMessage]" {
+	if fmt.Sprint(calls) != "[sendRichMessage editMessageText sendRichMessage sendMessage sendDocument]" {
 		t.Fatalf("unexpected attempts: %v", calls)
 	}
 	rich := requests[2]["rich_message"].(map[string]any)["markdown"].(string)
@@ -591,7 +619,7 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 			t.Fatalf("static card gained buttons at request %d", i)
 		}
 	}
-	for _, leak := range []string{"<a2ui>", "SYNTHETIC_OBSCURED", "source.a2ui", "Event(", "desktop"} {
+	for _, leak := range []string{"<a2ui>", "SYNTHETIC_OBSCURED", "source.a2ui", "Event(", "desktop", "文件已生成"} {
 		if strings.Contains(rich+html+projected, leak) {
 			t.Fatalf("static card exposed %q", leak)
 		}

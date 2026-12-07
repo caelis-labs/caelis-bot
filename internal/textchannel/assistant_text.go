@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -27,6 +28,11 @@ var (
 // Only a typed, owned artifact can be read as a card.
 func IsCardArtifact(file api.Artifact) bool {
 	return file.A2UI || cardDestination(file.Name)
+}
+
+// IsCardTool identifies a tool item whose published artifacts include a card.
+func IsCardTool(item api.Item) bool {
+	return item.Kind == "tool" && slices.ContainsFunc(item.Artifacts, IsCardArtifact)
 }
 
 func cardDestination(destination string) bool {
@@ -76,59 +82,89 @@ func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string
 	if item.Kind != "assistant" && item.Kind != "tool" {
 		return item.Text
 	}
+	cards := replyCards{projector: p, resolve: resolve, chinese: chinese}
 	receiving := item.Status == "inProgress"
-	var links map[string]api.Artifact
-	for _, link := range item.Links {
-		if links == nil {
-			links = make(map[string]api.Artifact)
+	body := ""
+	if item.Kind == "assistant" {
+		var links map[string]api.Artifact
+		var useChatText bool
+		for _, link := range item.Links {
+			if links == nil {
+				links = make(map[string]api.Artifact)
+			}
+			links[markdownfile.Decode(link.Destination)] = link.File
+			useChatText = useChatText || IsCardArtifact(link.File) && item.ChatText != ""
 		}
-		links[markdownfile.Decode(link.Destination)] = link.File
-	}
-	source := item.Text
-	for _, link := range links {
-		if IsCardArtifact(link) && item.ChatText != "" {
+		source := item.Text
+		if useChatText {
 			source = item.ChatText
-			break
-		}
-	}
-	if source == item.Text {
-		for destination, file := range links {
-			if !IsCardArtifact(file) {
-				delete(links, destination)
+		} else {
+			for destination, file := range links {
+				if !IsCardArtifact(file) {
+					delete(links, destination)
+				}
 			}
 		}
+		body = cards.projectReplyBody(source, links, receiving)
 	}
-	body := p.projectReplyBody(source, links, receiving, resolve, chinese)
-	if receiving {
-		return body
-	}
-	for _, file := range item.Artifacts {
-		if !IsCardArtifact(file) {
-			continue
-		}
-		linked := false
-		for _, link := range links {
-			if link.ID != "" && link.ID == file.ID {
-				linked = true
-				break
+	if !receiving {
+		for _, file := range item.Artifacts {
+			if IsCardArtifact(file) {
+				if card := cards.file(file); card != "" {
+					if body != "" {
+						body = strings.TrimRight(body, "\r\n") + "\n\n"
+					}
+					body += card
+				}
 			}
-		}
-		if !linked {
-			body = strings.TrimRight(body, "\r\n")
-			if body != "" {
-				body += "\n\n"
-			}
-			body += cardMarkdown(p.projectArtifact(file, resolve, chinese), chinese)
 		}
 	}
 	return body
 }
 
-func (p *CardProjector) projectArtifact(file api.Artifact, resolve func(string) (string, error), chinese bool) string {
-	if !file.A2UI {
+const replyCardLimit = 6
+
+type replyCards struct {
+	projector *CardProjector
+	resolve   func(string) (string, error)
+	chinese   bool
+	count     int
+	rendered  map[string]bool
+}
+
+func (r *replyCards) appendCard(render func() string) string {
+	r.count++
+	if r.count <= replyCardLimit {
+		return cardMarkdown(render(), r.chinese)
+	}
+	if r.count == replyCardLimit+1 {
+		if r.chinese {
+			return "**卡片** · 其余卡片已省略"
+		}
+		return "**Card** · Additional cards omitted"
+	}
+	return ""
+}
+
+func (r *replyCards) file(file api.Artifact) string {
+	if file.ID != "" && r.rendered[file.ID] {
 		return ""
 	}
-	return p.projectFile(file.ID, resolve, chinese)
+	return r.appendCard(func() string {
+		// Record only an actual replacement at this Markdown position, or a
+		// card emitted from the attachment list. Link registration alone is
+		// not proof that the link appeared in the reply.
+		if file.ID != "" {
+			if r.rendered == nil {
+				r.rendered = make(map[string]bool)
+			}
+			r.rendered[file.ID] = true
+		}
+		if !file.A2UI {
+			return ""
+		}
+		return r.projector.projectFile(file.ID, r.resolve, r.chinese)
+	})
 }
 
 func cardMarkdown(body string, chinese bool) string {
@@ -144,7 +180,7 @@ func cardMarkdown(body string, chinese bool) string {
 	return "**Card**\n\n" + body
 }
 
-func (p *CardProjector) projectReplyBody(source string, links map[string]api.Artifact, receiving bool, resolve func(string) (string, error), chinese bool) string {
+func (r *replyCards) projectReplyBody(source string, links map[string]api.Artifact, receiving bool) string {
 	if !strings.Contains(source, "<a2") && !strings.Contains(strings.ToLower(source), "a2ui") && len(links) == 0 {
 		return source
 	}
@@ -157,7 +193,7 @@ func (p *CardProjector) projectReplyBody(source string, links map[string]api.Art
 	}
 	root := assistantMarkdown.Parse(text.NewReader(input))
 	var prose strings.Builder
-	end, count := 0, 0
+	end := 0
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -165,17 +201,18 @@ func (p *CardProjector) projectReplyBody(source string, links map[string]api.Art
 		if block, ok := node.(*previewBlock); ok {
 			prose.WriteString(source[end:block.start])
 			if block.close >= 0 || !receiving {
-				value := ""
-				if block.close >= 0 && count < 6 {
-					value = p.project(strings.TrimSpace(source[block.body:block.close]), chinese)
-				}
-				prose.WriteString(cardMarkdown(value, chinese))
+				prose.WriteString(r.appendCard(func() string {
+					if block.close < 0 {
+						return ""
+					}
+					value, _ := r.projector.project(strings.TrimSpace(source[block.body:block.close]), r.chinese)
+					return value
+				}))
 				if block.end < len(source) && source[block.end] != '\r' && source[block.end] != '\n' {
 					prose.WriteString("\n\n")
 				}
 			}
 			end = block.end
-			count++
 			return ast.WalkSkipChildren, nil
 		}
 		if definition, ok := node.(*ast.LinkReferenceDefinition); ok {
@@ -223,7 +260,7 @@ func (p *CardProjector) projectReplyBody(source string, links map[string]api.Art
 				if !standalone {
 					prose.WriteString("\n\n")
 				}
-				prose.WriteString(cardMarkdown(p.projectArtifact(file, resolve, chinese), chinese))
+				prose.WriteString(r.file(file))
 				if !standalone {
 					prose.WriteString("\n\n")
 				}
