@@ -16,6 +16,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	tableast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/renderer"
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
@@ -71,6 +72,7 @@ func assistantMessages(body string) []outgoingText {
 	var raw, formatted strings.Builder
 	fenceOpen, fenceClose := "", ""
 	tableHeader, tableDivider, tableUntil := "", "", -1
+	tableLines := markdownTableLines(body)
 	flush := func() {
 		if raw.Len() == 0 {
 			return
@@ -87,16 +89,18 @@ func assistantMessages(body string) []outgoingText {
 		}
 	}
 	lines := strings.SplitAfter(body, "\n")
+	offset := 0
 	for i, line := range lines {
+		header, inTable := tableLines[offset]
+		offset += len(line)
 		if line == "" {
 			continue
 		}
-		if i+1 < len(lines) && strings.Contains(line, "|") && isMarkdownTableDivider(lines[i+1]) {
+
+		if header {
 			tableHeader, tableDivider, tableUntil = line, lines[i+1], i+1
-		} else if i > tableUntil && tableUntil >= 0 {
-			if strings.TrimSpace(line) == "" || !strings.Contains(line, "|") {
-				tableHeader, tableDivider, tableUntil = "", "", -1
-			}
+		} else if !inTable && i > tableUntil && tableUntil >= 0 {
+			tableHeader, tableDivider, tableUntil = "", "", -1
 		}
 		lineUnits := len(utf16.Encode([]rune(line)))
 		if lineUnits > limit-64 {
@@ -192,17 +196,26 @@ func asyncQuestionCard(body string) bool {
 	return strings.Contains(body, "\n提示：发送 /answer ") || strings.Contains(body, "\n回答请输入") || strings.Contains(body, "\n回答已提交。") || strings.Contains(body, "\n回答投递结果待核对")
 }
 
-func isMarkdownTableDivider(line string) bool {
-	line = strings.TrimSpace(line)
-	if !strings.Contains(line, "|") || !strings.Contains(line, "-") {
-		return false
-	}
-	for _, r := range line {
-		if r != '|' && r != '-' && r != ':' && r != ' ' && r != '\t' {
-			return false
+// Use the same grammar as the HTML adapter. Table rows can lack a pipe,
+// and an aligned single-column delimiter can as well. In the returned map,
+// a true value identifies a header and a false value identifies a data row.
+func markdownTableLines(body string) map[int]bool {
+	result := make(map[int]bool)
+	doc := telegramMarkdown.Parser().Parse(text.NewReader([]byte(body)))
+	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
+		table, ok := node.(*tableast.Table)
+		if !ok {
+			continue
+		}
+		header := table.FirstChild()
+		lineStart := strings.LastIndexByte(body[:header.Pos()], '\n') + 1
+		result[lineStart] = true
+		for row := header.NextSibling(); row != nil; row = row.NextSibling() {
+			lineStart = strings.LastIndexByte(body[:row.Pos()], '\n') + 1
+			result[lineStart] = false
 		}
 	}
-	return true
+	return result
 }
 
 func isFormatRejection(err error) bool {
