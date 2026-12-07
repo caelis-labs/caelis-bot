@@ -137,3 +137,40 @@ func TestWorkerContinuationUsesActiveLifecycleWhenHistoryIsUnknown(t *testing.T)
 		t.Fatalf("active approval did not block continuation: %+v (%v)", got, err)
 	}
 }
+
+func TestWorkerTaskUpdatesTransmitsChangedRowsInOriginalWindow(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	observe := &workerViewFixture{observation: api.WorkObservation{
+		State: api.WorkState{Task: api.Task{ID: "task", Status: "running", Result: "full transcript must be paged"}},
+		Items: []api.Item{
+			{ID: "evicted", Kind: "user", Text: "earlier"},
+			{ID: "read", Kind: "user", Text: strings.Repeat("retained text ", 12000)},
+			{ID: "answer", Kind: "assistant", Text: "original part"},
+		},
+	}}
+	s.ConfigureWorkerTaskView(observe)
+	full, err := s.WorkerTaskUpdates(t.Context(), "task", nil)
+	if err != nil || len(full.Observation.Items) != 3 || len(full.Rows) != 3 || full.Observation.Task.Result != "" {
+		t.Fatal("initial observation did not establish the entire hot window", err)
+	}
+	known := map[string]string{}
+	for _, row := range full.Rows {
+		known[row.ID] = row.Revision
+	}
+	observe.observation.Items = observe.observation.Items[1:]
+	observe.observation.Items[1].Text += " plus one delta"
+	observe.observation.Approvals = []api.Approval{{ID: "original-approval", Status: "pending"}}
+	diff, err := s.WorkerTaskUpdates(t.Context(), "task", known)
+	if err != nil || len(diff.Observation.Items) != 1 || diff.Observation.Items[0].Text != "original part plus one delta" ||
+		len(diff.Rows) != 2 || diff.Rows[0].ID != "read" || diff.Rows[1].ID != "answer" ||
+		len(diff.Observation.Approvals) != 1 || diff.Observation.Approvals[0].ID != "original-approval" {
+		t.Fatal("incremental read changed unrelated rows, order or original controls", err)
+	}
+	for _, row := range diff.Rows {
+		known[row.ID] = row.Revision
+	}
+	steady, err := s.WorkerTaskUpdates(t.Context(), "task", known)
+	if err != nil || len(steady.Observation.Items) != 0 || len(steady.Rows) != 2 {
+		t.Fatal("steady poll retransmitted rows", err)
+	}
+}

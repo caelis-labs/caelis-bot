@@ -401,3 +401,99 @@ test('an original tool settling after its turn renews terminal history once',asy
  items=[{...items[0],text:'more output for the same tool'}];
  f.advance();await f.poll.read();assert.equal(reads,before+1);
 });
+
+test('a cache advance reopens native history before it cuts a finished tool group',async()=>{
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const row=(id,kind,other={})=>({id,historyId:id,turnKey:'large-turn',kind,status:'completed',text:id,...other});
+ const tool=(prefix,i,bytes)=>row(prefix+'-'+i,'tool',{text:'',workerTool:{kind:'execute',title:prefix,output:'x'.repeat(bytes)}});
+ const input=row('input','user'),firstBoundary=row('cloning','assistant'),secondBoundary=row('testing','assistant');
+ const first=Array.from({length:110},(_,i)=>tool('clone',i,3450));
+ const second=Array.from({length:34},(_,i)=>tool('test',i,10));
+ const updated=second.map((_,i)=>tool('test',i,3550));
+ updated[0]={...updated[0],status:'failed'};
+ const start=[input,firstBoundary];
+ const views=[start,[...start,...first.slice(0,70)],[...start,...first,secondBoundary,...second],
+  [...start,...first,secondBoundary,...updated]];
+ let frame=0,reads=0,historyUnavailable=false;
+ const f=reader({stableReads:true,readObservation:async()=>({...observation(views[frame].slice(-100)),
+  revision:String(frame),activeTurnKey:'large-turn',canContinue:frame===3}),
+  readHistory:async()=>{
+   reads++;
+   if(historyUnavailable)throw Error('isolated history read unavailable');
+   return {messages:[],status:'running',history:{items:frame<3?start:views[frame]}};
+  }});
+ const groups=()=>groupWorkerTimeline(workerMessages(f.histories.at(-1),f.observations.at(-1).items)).filter(group=>group[0].tool);
+ for(frame=0;frame<3;frame++){await f.poll.read();f.advance();}
+ const before=groups().map(group=>group.map(row=>row.id));
+ assert.deepEqual(before.map(ids=>ids.length),[110,34]);
+ historyUnavailable=true;
+ await f.poll.read();
+ assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before,'failed history read must not truncate the visible group');
+ assert.equal(f.observations.at(-1).canContinue,true,'the original controls still observe their current state');
+ assert.equal(f.historyFailures.at(-1),true);
+ const priorReads=reads;
+ historyUnavailable=false;
+ f.advance();await f.poll.read();
+ assert.equal(reads,priorReads+1,'the same live revision can recover with an original history read');
+ assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before);
+ assert.equal(groups()[1][0].status,'failed');
+ assert.equal(groups()[1][0].tool.workerTool.output.length,3550);
+});
+
+test('a window that starts on a tool reports loaded calls, and tool updates keep their original slot',async()=>{
+ const {groupWorkerTimeline,workerItemIdentity}=await import('../frontend/src/worker-messages.ts');
+ const tool=(id,status)=>({id,historyId:id,turnKey:'one',kind:'tool',status,text:'',workerTool:{kind:'execute',title:id}});
+ const first=tool('first','completed'),second=tool('second','completed');
+ const clipped=workerMessages(undefined,[second]);
+ assert.equal(clipped[0].incomplete,true);
+ const original=workerMessages({messages:[],history:{items:[{id:'input',historyId:'input',kind:'user',turnKey:'one',text:'Start'},first]}},[second],workerItemIdentity(second));
+ assert.deepEqual(groupWorkerTimeline(original).map(group=>group.map(row=>row.id)),[['input'],['first'],['second']]);
+ assert.equal(original[1].incomplete,true);
+ assert.equal(original[2].incomplete,true);
+ const late={...first,status:'in_progress'};
+ assert.equal(retainWorkerOutput([first,second],[second,late],undefined,true)[0].status,'completed');
+});
+
+test('native history keeps the earlier cursor through a moving head and a temporarily smaller page',async()=>{
+ const {updateWorkerHistory,prependWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
+  id,historyId:id,turnKey:id,kind:'user',text:id,status:'completed'
+ }))}});
+ const ids=state=>[...state.earlier,state.latest].flatMap(entry=>entry.history.items.map(row=>row.id));
+ let state=updateWorkerHistory(undefined,page(['b','c','d'],'to-a'));
+ state=prependWorkerHistory(state,page(['a'],''));
+ state=updateWorkerHistory(state,page(['d','e'],'latest-tail'));
+ assert.deepEqual(ids(state),['a','b','c','d','e']);
+ assert.equal(state.before,'');
+ state=updateWorkerHistory(state,page(['c','d','e'],'to-b'));
+ assert.deepEqual(ids(state),['a','b','c','d','e']);
+});
+
+test('a suspended Worker history read bridges a gap in native order',async()=>{
+ const {connectWorkerHistory,updateWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
+  id,turnKey:id,kind:'user',text:id,status:'completed'
+ }))}});
+ const previous=updateWorkerHistory(undefined,page(['a','b'],''));
+ const next=page(['e','f'],'before-e');
+ const bridge=await connectWorkerHistory(previous.latest,next,async before=>{
+  assert.equal(before,'before-e');
+  return page(['b','c','d'],'earlier');
+ });
+ const result=updateWorkerHistory(previous,next,bridge);
+ assert.deepEqual([...result.earlier,result.latest].flatMap(entry=>entry.history.items.map(row=>row.id)),['a','b','c','d','e','f']);
+});
+
+test('empty native presentation pages advance to the next original cursor',async()=>{
+ const {readWorkerHistoryPage}=await import('../frontend/src/worker-history-pages.ts');
+ const empty=before=>({status:'completed',messages:[],history:{paged:true,before,items:[]}});
+ const head={...empty(''),history:{paged:true,items:[{id:'old',kind:'user',status:'completed',text:'full'}]}};
+ const reads=[];
+ const page=await readWorkerHistoryPage('earlier',async cursor=>{
+  reads.push(cursor);
+  return cursor==='earlier'?empty('still-earlier'):head;
+ });
+ assert.deepEqual(reads,['earlier','still-earlier']);
+ assert.equal(page,head);
+ await assert.rejects(readWorkerHistoryPage('same',async()=>empty('same')),/worker_history_boundary_changed/);
+});

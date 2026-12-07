@@ -73,7 +73,11 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	seen := map[string]bool{}
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
-	cursor := ""
+	cursor, paged := workerread.Page(ctx)
+	limit, direction := historyPageSize, "asc"
+	if paged {
+		limit, direction = workerread.PageSize, "desc"
+	}
 	read := workerread.FromContext(ctx)
 	if read == nil {
 		ctx = context.WithValue(ctx, workerCommandResultKey{}, true)
@@ -88,13 +92,23 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	var covered []api.TaskConversationMessage
 	inUnreadRange := false
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
-		params := map[string]any{"threadId": thread, "limit": 20, "sortDirection": "asc", "itemsView": "full"}
+		params := map[string]any{"threadId": thread, "limit": limit, "sortDirection": direction, "itemsView": "full"}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
 		var page turnPage
-		if err := callDecode(ctx, c, "thread/turns/list", params, &page); err != nil {
-			return nil, err
+		for {
+			err := callDecode(ctx, c, "thread/turns/list", params, &page)
+			if err == nil {
+				break
+			}
+			if !paged || limit == 1 || !errors.Is(err, ErrFrameTooLarge) {
+				return nil, err
+			}
+			// The wire reader drains oversized replies. A smaller native page
+			// preserves complete messages and uses the same original cursor.
+			limit = max(1, limit/2)
+			params["limit"] = limit
 		}
 		s.mu.Lock()
 		same := s.client == c && s.epoch == epoch && !s.closed && s.state.Connection == "ready" &&
@@ -103,8 +117,14 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		if !same {
 			return nil, errors.New("original native Worker changed during history read")
 		}
-		if page.Data == nil || len(page.Data) > 20 || len(page.Data) == 0 && page.NextCursor != "" {
+		if page.Data == nil || len(page.Data) > limit || len(page.Data) == 0 && page.NextCursor != "" {
 			return nil, ErrProtocol
+		}
+		if paged {
+			if cursor != "" && page.NextCursor == cursor {
+				return nil, ErrProtocol
+			}
+			slices.Reverse(page.Data)
 		}
 		for _, turn := range page.Data {
 			if turn.ID == "" {
@@ -127,11 +147,14 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 					turn.Status == "completed" && index == len(turn.Items)-1
 				done := completed[opaque(turn.ID, item.ID)] || completedInHistory
 				ended := terminal(turn.Status)
-				hydrate := read == nil && ended
+				hydrate := read == nil && !paged && ended
 				if item.ID != "" && (history != nil || hydrate) {
-					row := projectWorkerItem(t, turn.ID, item, ended || done || item.Type == "userMessage")
+					row := projectWorkerHistoryItem(t, turn.ID, item, ended || done || item.Type == "userMessage", history != nil)
 					if row.ID != "" {
 						if history != nil {
+							if paged && (row.Kind == "user" || row.Kind == "assistant") {
+								row.Artifacts, _ = workArtifacts(t.View.Workspace, row.Text)
+							}
 							historyItems = append(historyItems, row)
 						}
 						// Rehydrate the separate, bounded observation after reconnect.
@@ -139,6 +162,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 							timeline = append(timeline, row)
 						}
 					}
+				}
+				if paged {
+					continue
 				}
 				role := ""
 				switch item.Type {
@@ -192,7 +218,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 		if len(timeline) > workerTimelineLimit {
 			timeline = slices.Clone(timeline[len(timeline)-workerTimelineLimit:])
 		}
-		if page.NextCursor == "" {
+		if paged || page.NextCursor == "" {
 			if len(timeline) > 0 {
 				s.mu.Lock()
 				if s.client == c && s.epoch == epoch && !s.closed && s.binding.Tasks[id] == t && t.Thread == thread {
@@ -200,7 +226,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 				s.mu.Unlock()
 			}
-			if archived && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun]) {
+			if archived && (paged && cursor == "" && len(historyItems) == 0 || !paged && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun])) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
 			}
 			if observation.markRead != nil && len(covered) > 0 {
@@ -213,7 +239,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 			if history != nil {
-				*history = api.WorkerHistory{Items: historyItems, ElapsedMS: elapsed}
+				*history = api.WorkerHistory{Items: historyItems, ElapsedMS: elapsed, Paged: paged, Before: page.NextCursor}
 			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil

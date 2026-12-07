@@ -25,17 +25,18 @@ async page=>{
   WorkerTasks:[task],
   WorkerTaskConversation:conversation,
   WorkerTaskObservation:observation,
+  WorkerTaskUpdates:{observation,rows:observation.items.map(row=>({id:row.id,revision:row.id}))},
  };
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:source.replace(
-  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskConversation':case 'WorkerTaskObservation':return (${JSON.stringify(methods)})[method];case 'UpdateWorkerTaskWindowTitle':return;`
+  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':case 'WorkerTaskUpdates':return (${JSON.stringify(methods)})[method==='WorkerTaskHistory'?'WorkerTaskConversation':method];case 'UpdateWorkerTaskWindowTitle':return;`
  )}));
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-history',capabilities:{web:true},fixture:true}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  const method=names[path],args=route.request().postDataJSON()?.args??[];
+  const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
   if(Object.hasOwn(methods,method))return route.fulfill({json:{value:methods[method]}});
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
@@ -45,10 +46,12 @@ async page=>{
  const earlier=page.locator('.worker-chat-earlier');
  const firstInput=page.locator('[data-worker-message="native-turn-1-user"]');
  const verify=async surface=>{
-  await earlier.waitFor();
+  await page.locator('[data-worker-message="native-turn-22-final"]').waitFor();
+  check(!await earlier.count(),'manual history control is still present');
   check(await firstInput.count()===0,surface+' rendered beyond the initial page');
   check(await page.locator('[data-worker-message="native-turn-22-final"]').count()===1,surface+' duplicated the latest result');
-  await earlier.click();
+  await page.locator('.worker-chat-scroll').hover();
+  await page.mouse.wheel(0,-100000);
   await firstInput.waitFor();
   const turns=await page.locator('.worker-turn').evaluateAll(nodes=>nodes.map(node=>({
    ids:[...node.querySelectorAll('article[data-worker-message]')].map(row=>row.dataset.workerMessage),

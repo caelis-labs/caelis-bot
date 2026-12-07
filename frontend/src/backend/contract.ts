@@ -678,6 +678,8 @@ export interface WorkerDiff {
   patch?: string;
 }
 export interface WorkerHistory {
+  paged?: boolean;
+  before?: string;
   items: Array<Item>;
   elapsedMs?: Record<string, number>;
 }
@@ -711,6 +713,10 @@ export interface WorkerSharing {
   managed: boolean;
   peer: string;
 }
+export interface WorkerTaskChanges {
+  observation: WorkerTaskObservation;
+  rows: Array<WorkerTaskRow>;
+}
 export interface WorkerTaskObservation {
   task: Task;
   items: Array<Item>;
@@ -722,6 +728,10 @@ export interface WorkerTaskObservation {
   stopToken?: string;
   pendingFollowup?: string;
   followupReceipt?: Receipt | null;
+}
+export interface WorkerTaskRow {
+  id: string;
+  revision: string;
 }
 export interface WorkerTool {
   kind?: string;

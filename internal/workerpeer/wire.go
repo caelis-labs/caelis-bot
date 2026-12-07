@@ -96,6 +96,7 @@ type Request struct {
 	Files             []api.WorkFileContent  `json:"files,omitempty"`
 	InputMetadata     []api.WorkFileMetadata `json:"inputMetadata,omitempty"`
 	Ref               string                 `json:"ref,omitempty"`
+	HistoryBefore     *string                `json:"historyBefore,omitempty"`
 	WantHistory       bool                   `json:"wantHistory,omitempty"`
 	WantResultReceipt bool                   `json:"wantResultReceipt,omitempty"`
 	ResultReceipt     string                 `json:"resultReceipt,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -196,6 +197,54 @@ func TestWorkerConversationRecoversHistoricalProgressWithoutLocalItemReceipts(t 
 	for i := range before {
 		if before[i].ID != after[i].ID {
 			t.Fatal("restart changed native message identity", i)
+		}
+	}
+}
+
+func TestWorkerHistoryPageRetainsOriginalCodexText(t *testing.T) {
+	s, fixture, _, manager := taskPair(t)
+	sendSynthetic(t, s, "paged-history-parent")
+	task := newTask(t, manager, "paged-worker-history")
+	s.mu.Lock()
+	thread := s.binding.Tasks[task.ID].Thread
+	s.mu.Unlock()
+	longText := strings.Repeat("完整正文 alphabet ", 12000)
+	var turns []nativeTurn
+	for i := range 17 {
+		turns = append(turns, nativeTurn{ID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []nativeItem{
+			{ID: "input", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: fmt.Sprintf("input %02d %s", i, longText)}}},
+			{ID: "progress", Type: "agentMessage", Phase: "commentary", Text: "progress"},
+			{ID: "steer", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "steer"}}},
+			{ID: "result", Type: "agentMessage", Phase: "final_answer", Text: fmt.Sprintf("result %02d %s", i, longText)},
+		}})
+	}
+	fixture.mu.Lock()
+	worker := fixture.workers[thread]
+	worker.Turns = turns
+	fixture.workers[thread] = worker
+	fixture.mu.Unlock()
+	for _, cursor := range []string{"", "8", "16"} {
+		out, err := manager.ReadTaskConversation(workerread.WithPage(testContext(t), cursor), task.ID)
+		if err != nil || len(out.Messages) != 0 || out.History == nil || !out.History.Paged {
+			t.Fatal("workbench did not use Codex's native cursor", cursor, err)
+		}
+		first, last, next := 9, 16, "8"
+		if cursor == "8" {
+			first, last, next = 1, 8, "16"
+		} else if cursor == "16" {
+			first, last, next = 0, 0, ""
+		}
+		rows := out.History.Items
+		if out.History.Before != next || len(rows) != (last-first+1)*4 {
+			t.Fatal("unexpected Codex page boundary", cursor, out.History.Before, len(rows))
+		}
+		for i := first; i <= last; i++ {
+			offset := (i - first) * 4
+			if rows[offset].Text != fmt.Sprintf("input %02d %s", i, longText) ||
+				rows[offset+1].Text != "progress" || rows[offset+2].Text != "steer" ||
+				rows[offset+3].Text != fmt.Sprintf("result %02d %s", i, longText) {
+				t.Fatal("Codex history clipped or reordered an authored message", i)
+			}
 		}
 	}
 }

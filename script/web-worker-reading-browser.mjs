@@ -23,12 +23,13 @@ async page=>{
   if(path==='/api/v1/tasks/worker-list'&&listFails)return route.fulfill({status:503,json:{error:'fixture_read_failure'}});
   if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:tasks}});
   const args=route.request().postDataJSON()?.args??[],selected=tasks.find(t=>t.id===args[0]);
-  if(path==='/api/v1/tasks/worker-observation'){
+  if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
+ if(path==='/api/v1/tasks/worker-observation'){
    const observation=JSON.stringify({id:selected?.id,status:selected?.status,text,itemStatus});
    if(observation!==lastObservation){lastObservation=observation;revision++;}
    return route.fulfill({json:{value:{task:selected,items:args[0]==='current'?[{id:'live',historyId:'reply',kind:'assistant',text,status:itemStatus}]:[],revision:String(revision)}}});
   }
-  if(path==='/api/v1/tasks/worker-conversation')return route.fulfill({json:{value:{status:selected?.status,messages:args[0]==='current'?[]:[{id:'past-reply',role:'assistant',text:'保留的完整历史内容'}]}}});
+  if(path==='/api/v1/tasks/worker-conversation'||path==='/api/v1/tasks/worker-history')return route.fulfill({json:{value:{status:selected?.status,messages:args[0]==='current'?[]:[{id:'past-reply',role:'assistant',text:'保留的完整历史内容'}]}}});
   const method=names[path];if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(async({method,args})=>fixtureCall.ByName(method,...args),{method,args});
   return route.fulfill({json:{value}});

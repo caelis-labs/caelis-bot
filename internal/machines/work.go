@@ -302,6 +302,9 @@ func (s *Service) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	}
 	history := workerread.History(ctx)
 	in := workerpeer.Request{Action: "messages", Runtime: runtime, ID: id, WantHistory: history != nil}
+	if before, paged := workerread.Page(ctx); paged {
+		in.HistoryBefore = &before
+	}
 	read := workerread.FromContext(ctx)
 	if read != nil {
 		receipt, ok := read.Snapshot.(peerResultRead)

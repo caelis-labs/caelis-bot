@@ -8,7 +8,7 @@ import {InteractionDrawer} from './InteractionDrawer';
 import {interactionQueue} from './interaction-queue';
 import {displayedWorkerTask,workerTitleDetails} from './worker-title';
 
-const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
+const readHistory=(id:string,before:string)=>backend<TaskConversation>('WorkerTaskHistory',id,before);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
 export function WorkerTaskWindow(){
  const {t}=useI18n();

@@ -108,10 +108,19 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 	if !ok {
 		return api.TaskConversation{}, errors.New("native task messages are unavailable for this Runtime")
 	}
-	view, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-	view, err = m.capture(id, view, err)
-	if err != nil {
-		return api.TaskConversation{}, err
+	var view api.Task
+	if _, paged := workerread.Page(ctx); paged {
+		// The workbench observes current status independently. In particular,
+		// Codex's legacy state read can hydrate all turns before it returns.
+		m.mu.Lock()
+		view = m.state.Records[id].View
+		m.mu.Unlock()
+	} else {
+		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
+		view, err = m.capture(id, current, err)
+		if err != nil {
+			return api.TaskConversation{}, err
+		}
 	}
 	messages, err := workerIO(m, machine, func() ([]api.TaskConversationMessage, error) { return reader.ReadWorkConversation(ctx, id) })
 	if err != nil {

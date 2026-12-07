@@ -59,7 +59,8 @@
   display: none;
 }
 
-.worker-turn + .worker-turn {
+.worker-turn + .worker-turn,
+[data-worker-page] + [data-worker-page] > .worker-turn:first-child {
   margin-top: 22px;
 }
 
@@ -124,6 +125,19 @@
 .worker-disclosure-label {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.worker-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-group-count {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .worker-caret {
