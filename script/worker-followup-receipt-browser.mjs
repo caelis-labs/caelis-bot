@@ -8,6 +8,7 @@ async page => {
  const workerMethods=`switch(method){
   case 'WorkerTasks':return [${JSON.stringify(task)}];
   case 'WorkerTaskHistory':case 'WorkerTaskConversation':return {status:'completed',messages:[]};
+  case 'WorkerTaskUpdates':return null;
   case 'WorkerTaskObservation':return window.followupFixture.observation();
   case 'ContinueWorkerTask':return window.followupFixture.send(args[1]);
   case 'WorkerTaskReceipt':return window.followupFixture.receipt(args[1]);

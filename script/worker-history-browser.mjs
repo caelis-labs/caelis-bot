@@ -25,10 +25,11 @@ async page=>{
   WorkerTasks:[task],
   WorkerTaskConversation:conversation,
   WorkerTaskObservation:observation,
+  WorkerTaskUpdates:{observation,rows:observation.items.map(row=>({id:row.id,revision:row.id}))},
  };
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:source.replace(
-  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':return (${JSON.stringify(methods)})[method==='WorkerTaskHistory'?'WorkerTaskConversation':method];case 'UpdateWorkerTaskWindowTitle':return;`
+  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':case 'WorkerTaskUpdates':return (${JSON.stringify(methods)})[method==='WorkerTaskHistory'?'WorkerTaskConversation':method];case 'UpdateWorkerTaskWindowTitle':return;`
  )}));
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
