@@ -3,7 +3,7 @@ import type {TaskConversation, WorkerTaskChanges, WorkerTaskObservation} from '.
 import {backend} from './desktop';
 import {useI18n} from './i18n';
 import {createWorkerOutputReader,type WorkerObservation} from './worker-output-read';
-import {connectWorkerHistory,isEarlierWorkerHistoryAvailable,prependWorkerHistory,updateWorkerHistory,workerHistoryPageKey,type WorkerHistoryPages} from './worker-history-pages';
+import {connectWorkerHistory,isEarlierWorkerHistoryAvailable,prependWorkerHistory,readWorkerHistoryPage,updateWorkerHistory,workerHistoryPageKey,type WorkerHistoryPages} from './worker-history-pages';
 
 const retain=<T,>(old:Record<string,T>,id:string,value:T)=>Object.fromEntries([...Object.entries(old).filter(([key])=>key!==id).slice(-4),[id,value]]);
 
@@ -22,18 +22,19 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
   setHistoryFailures(old=>retainFlag(old,id,false));setObservationFailures(old=>retainFlag(old,id,false));
   let pages=histories[id],live=true,readingEarlier=false;
   let bridge:TaskConversation[]=[];
+  const readPage=(cursor:string)=>readWorkerHistoryPage(cursor,before=>{
+   if(!live)throw new Error('worker_history_reader_closed');
+   return readHistory(id,before);
+  });
   const publish=(next:WorkerHistoryPages)=>{pages=next;setHistories(old=>retain(old,id,next));};
   earlierRef.current=async beforeCommit=>{
    if(!pages||!live||readingEarlier||!isEarlierWorkerHistoryAvailable(pages))return false;
    readingEarlier=true;
    const before=pages.before;
    try{
-    const next=before?await readHistory(id,before):pages.remaining[0];
+    const next=before?await readPage(before):pages.remaining[0];
     if(!live||!pages||pages.before!==before)return false;
-    if(before&&(!next.history?.paged||next.history.before===before||!workerHistoryPageKey(next)&&next.history.before)){
-     throw new Error('worker_history_page_unavailable');
-    }
-    beforeCommit();
+    if(workerHistoryPageKey(next))beforeCommit();
     publish(prependWorkerHistory(pages,next));
     setHistoryFailures(old=>retainFlag(old,id,false));
     return true;
@@ -42,7 +43,7 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     return false;
    }finally{readingEarlier=false;}
   };
-   let rows=new Map<string,WorkerTaskObservation['items'][number]>();
+  let rows=new Map<string,WorkerTaskObservation['items'][number]>();
   let checkpoint:Record<string,string>={};
   let incremental=true;
   const reader=createWorkerOutputReader({id,stableReads,
@@ -65,11 +66,8 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     return {...changes.observation,items:original};
    },
    readHistory:async()=>{
-    const next=await readHistory(id,'');
-    bridge=await connectWorkerHistory(pages?.latest,next,before=>{
-     if(!live)throw new Error('worker_history_reader_closed');
-     return readHistory(id,before);
-    });
+    const next=await readPage('');
+    bridge=await connectWorkerHistory(pages?.latest,next,readPage);
     return next;
    },
    initialHistory:pages?.latest,initialObservation:observations[id],

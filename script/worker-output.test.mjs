@@ -483,3 +483,17 @@ test('a suspended Worker history read bridges a gap in native order',async()=>{
  const result=updateWorkerHistory(previous,next,bridge);
  assert.deepEqual([...result.earlier,result.latest].flatMap(entry=>entry.history.items.map(row=>row.id)),['a','b','c','d','e','f']);
 });
+
+test('empty native presentation pages advance to the next original cursor',async()=>{
+ const {readWorkerHistoryPage}=await import('../frontend/src/worker-history-pages.ts');
+ const empty=before=>({status:'completed',messages:[],history:{paged:true,before,items:[]}});
+ const head={...empty(''),history:{paged:true,items:[{id:'old',kind:'user',status:'completed',text:'full'}]}};
+ const reads=[];
+ const page=await readWorkerHistoryPage('earlier',async cursor=>{
+  reads.push(cursor);
+  return cursor==='earlier'?empty('still-earlier'):head;
+ });
+ assert.deepEqual(reads,['earlier','still-earlier']);
+ assert.equal(page,head);
+ await assert.rejects(readWorkerHistoryPage('same',async()=>empty('same')),/worker_history_boundary_changed/);
+});

@@ -65,7 +65,23 @@ export function isEarlierWorkerHistoryAvailable(pages?:WorkerHistoryPages){
 }
 
 export function prependWorkerHistory(pages:WorkerHistoryPages,page:TaskConversation):WorkerHistoryPages{
- return {...pages,earlier:[page,...pages.earlier],before:page.history?.before??'',remaining:pages.remaining.slice(1)};
+ return {...pages,earlier:workerHistoryPageKey(page)?[page,...pages.earlier]:pages.earlier,before:page.history?.before??'',remaining:pages.remaining.slice(1)};
+}
+
+// Native cursors can pass lifecycle-only turns. Skip empty presentation pages
+// without exposing a dead end or treating a repeated cursor as progress.
+export async function readWorkerHistoryPage(before:string,read:(before:string)=>Promise<TaskConversation>){
+ const tried=new Set<string>();
+ for(;;){
+  if(tried.has(before))throw new Error('worker_history_boundary_changed');
+  tried.add(before);
+  const page=await read(before);
+  if(before&&!page.history?.paged)throw new Error('worker_history_page_unavailable');
+  const next=page.history?.before;
+  if(next&&tried.has(next))throw new Error('worker_history_boundary_changed');
+  if(!page.history?.paged||!next||workerHistoryPageKey(page))return page;
+  before=next;
+ }
 }
 
 // If a suspended reader missed more than a page of turns, follow the new
