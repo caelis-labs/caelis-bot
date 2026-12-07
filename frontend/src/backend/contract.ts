@@ -715,9 +715,8 @@ export interface WorkerSharing {
 }
 export interface WorkerTaskChanges {
   observation: WorkerTaskObservation;
-  rows: Array<{id:string;revision:string}>;
+  rows: Array<WorkerTaskRow>;
 }
-
 export interface WorkerTaskObservation {
   task: Task;
   items: Array<Item>;
@@ -729,6 +728,10 @@ export interface WorkerTaskObservation {
   stopToken?: string;
   pendingFollowup?: string;
   followupReceipt?: Receipt | null;
+}
+export interface WorkerTaskRow {
+  id: string;
+  revision: string;
 }
 export interface WorkerTool {
   kind?: string;
