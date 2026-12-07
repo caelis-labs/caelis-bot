@@ -16,7 +16,8 @@ For a structured ACP command, inspect the exact command, working directory,
 `command.bypassSandbox` and the scope of the native choice. A command that
 bypasses the sandbox requires authorization for that execution scope.
 Choose an offered option only when you can determine what it authorizes. If you
-cannot, ask the user to choose on the original approval card and leave it pending.
+cannot, ask the user to choose on the original approval card in the notification bell.
+The card stays available until the original request is decided.
 Marked-secret, URL and opaque requests keep their original direct user card.
 Do not use the Worker route for your own approval.
 

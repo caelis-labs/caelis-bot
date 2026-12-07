@@ -194,7 +194,7 @@ func (r *Runtime) tickEvents(ctx context.Context) error {
 			return nil
 		},
 		Submit: func(ctx context.Context, wake eventplan.Wake) (string, error) {
-			receipt, err := r.submitSystemBeforeLocked(ctx, api.SystemMessage{ID: wake.ID, Text: wake.Text, Source: api.SystemCallback, OriginRequests: wake.OriginRequests, Grants: []string{wake.Grant}}, wake.Deadline)
+			receipt, err := r.submitSystemBeforeLocked(ctx, api.SystemMessage{ID: wake.ID, Text: wake.Text, Source: api.SystemCallback, OriginRequests: wake.OriginRequests, Grants: []string{wake.Grant}}, wake.Deadline, nil)
 			if receipt.ID != wake.ID {
 				return "unknown", errors.New("wake receipt identity mismatch")
 			}

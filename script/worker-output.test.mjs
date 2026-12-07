@@ -351,12 +351,13 @@ test('Worker request records retain their exact anchor through growth, paging, a
  const old={id:'old-answer',historyId:'native-old',kind:'assistant',turnKey:'turn',text:'before'};
  const later={id:'later-answer',historyId:'native-later',kind:'assistant',turnKey:'turn',text:'after'};
  const notice={id:'original-notice',kind:'approvalNotice',interactionAfter:'native-old',turnKey:'turn',text:'approval',status:'pending'};
+ const question={...notice,id:'question-notice',text:'question'};
  const closed={...notice,status:'resolved'};
  const display=rows=>rows.map(row=>row.id);
- assert.deepEqual(display(workerMessages(undefined,[old,later,notice])),['native-old','original-notice','native-later']);
+ assert.deepEqual(display(workerMessages(undefined,[old,later,notice,question])),['native-old','question-notice','native-later']);
  assert.deepEqual(display(workerMessages(undefined,[later,closed])),['native-later']);
  const history={messages:[],history:{items:[old,later]}};
- assert.deepEqual(display(workerMessages(history,[later,closed])),['native-old','original-notice','native-later']);
+ assert.deepEqual(display(workerMessages(history,[later,closed])),['native-old','native-later']);
  const more=Array.from({length:205},(_,i)=>({...later,id:'later-'+i,historyId:'native-later-'+i}));
  const retained=retainWorkerOutput([old,notice],[...more,closed]);
  assert.equal(retained.find(row=>row.id===notice.id)?.status,'resolved');

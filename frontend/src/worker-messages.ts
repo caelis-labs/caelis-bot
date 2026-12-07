@@ -116,7 +116,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  const positions=new Map<string,WorkerMessage[]>();
  const start:WorkerMessage[]=[];
  for(const item of items){
-  if(item.kind!=='approvalNotice')continue;
+  if(item.kind!=='approvalNotice'||item.text!=='question')continue;
   const anchor=byID.get(item.interactionAfter??'');
   if(item.interactionAfter&&!anchor)continue;
   const entry:WorkerMessage={id:item.id,role:'assistant',text:'',artifacts:[],turnKey:anchor?.turnKey||item.turnKey,interactionNotice:item};

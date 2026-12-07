@@ -25,7 +25,7 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
-	if !card.GuardianEligible() || card.GuardianCanHideCard() || card.ID == "" || card.TaskID != work.ID || card.Command == nil || card.Available == nil || !*card.Available {
+	if !card.GuardianEligible() || card.ID == "" || card.TaskID != work.ID || card.Command == nil || card.Available == nil || !*card.Available {
 		t.Fatalf("invalid Worker command projection: %+v", card)
 	}
 	directory, err := filepath.EvalSymlinks(work.Workspace)

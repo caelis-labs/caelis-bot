@@ -2,11 +2,11 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowLeftIcon} from '@phosphor-icons/react/dist/csr/ArrowLeft';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {WorkerTerminalButton} from './WorkerTerminalButton';
-import type {Task,TaskConversation,WorkerTaskObservation} from './backend/contract';
+import type {Task} from './backend/contract';
 import {backend,desktop} from './desktop';
 import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
-import {knownWorkerTaskStatusKey,useWorkerOutput} from './WorkerOutput';
+import {knownWorkerTaskStatusKey,type useWorkerOutput} from './WorkerOutput';
 import {WorkerSpinner} from './WorkerTools';
 import {displayedWorkerTask} from './worker-title';
 
@@ -15,11 +15,8 @@ const recentTaskWindow=24*60*60*1000;
 const taskListTarget=8;
 const isRunning=(task:Task)=>knownWorkerTaskStatusKey(task.status)==='native.taskRunning';
 
-const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
-const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
-
-export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:{
- taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;native:boolean;canEdit:boolean;
+export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,output}:{
+ taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
 }){
  const {t}=useI18n();
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
@@ -34,7 +31,6 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit}:
   focus.current=undefined;
  },[list,visible,taskID]);
  const reading=visible&&!list;
- const output=useWorkerOutput(taskID,reading,readHistory,readObservation,undefined,true);
  const listed=tasks?.find(task=>task.id===taskID);
  const observed=output.observation?.task;
  const current=displayedWorkerTask(observed,listed);
