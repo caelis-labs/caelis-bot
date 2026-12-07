@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/scheduledata"
 	tc "github.com/caelis-labs/caelis-bot/internal/toolcontract"
 )
 
@@ -166,6 +165,9 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 		}
 		return compactError("unavailable", errors.New("original calendar arrangement unavailable"))
 	}
+	if out, handled := r.callbackSchedule(ctx, name, q); handled {
+		return out
+	}
 	if out, handled := r.eventSchedule(ctx, name, q); handled {
 		return out
 	}
@@ -173,20 +175,11 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 	if name == "bot_schedule" {
 		switch kind {
 		case "context":
-			return compactValue(map[string]any{"ok": true, "data": r.Clock(), "shellObservationAvailable": r.shellObservationAvailable(ctx)}, false)
+			return compactValue(map[string]any{"ok": true, "data": r.Clock(), "eventCallbackAvailable": r.eventCallbackAvailable(), "unreadCallbacks": r.unreadCallbackCount()}, false)
 		case "list":
 			return r.schedulePage(q)
-		case "test":
-			sample, _ := q["sample"].(map[string]any)
-			zone := str(q, "timeZone")
-			if zone == "" {
-				zone = "UTC"
-			}
-			matched, err := scheduledata.Test(ctx, str(q, "when"), zone, sample, r.now())
-			if err != nil {
-				return compactError("invalid_condition", err)
-			}
-			return compactValue(map[string]any{"ok": true, "data": map[string]bool{"matches": matched}}, false)
+		case "read":
+			return compactError("unavailable", errors.New("handle unavailable or history retention elapsed"))
 		}
 	}
 	var out api.ToolResult
@@ -227,17 +220,19 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 func (r *Runtime) schedulePage(q map[string]any) api.ToolResult {
 	kind, query := str(q, "kind"), strings.ToLower(str(q, "query"))
 	items := []map[string]any{}
-	for _, s := range r.State().Schedules {
-		if s.Runtime != r.provider || kind == "registered" {
-			continue
+	if kind == "" || kind == "calendar" {
+		for _, s := range r.State().Schedules {
+			if s.Runtime != r.provider {
+				continue
+			}
+			if query != "" && !strings.Contains(strings.ToLower(s.ID+" "+s.Label), query) {
+				continue
+			}
+			s.Prompt = "" // Read the exact calendar handle for the saved full context.
+			items = append(items, map[string]any{"automation": "calendar:" + s.ID, "kind": "calendar", "id": s.ID, "label": s.Label, "next": s.Next, "enabled": s.Enabled, "schedule": s})
 		}
-		if query != "" && !strings.Contains(strings.ToLower(s.ID+" "+s.Label), query) {
-			continue
-		}
-		s.Prompt = "" // Read the exact calendar handle for the saved full context.
-		items = append(items, map[string]any{"automation": "calendar:" + s.ID, "kind": "calendar", "id": s.ID, "label": s.Label, "next": s.Next, "enabled": s.Enabled, "schedule": s})
 	}
-	if kind != "calendar" && r.events != nil {
+	if (kind == "" || kind == "registered") && r.events != nil {
 		state := r.events.Snapshot()
 		labels := make(map[string]string, len(state.Events))
 		for _, event := range state.Events {
@@ -248,8 +243,26 @@ func (r *Runtime) schedulePage(q map[string]any) api.ToolResult {
 			if !p.Finished.IsZero() || query != "" && !strings.Contains(strings.ToLower(p.ID+" "+p.Event+" "+label), query) {
 				continue
 			}
-			item := map[string]any{"automation": "schedule:" + p.ID, "kind": "registered", "id": p.ID, "label": label, "event": "event:" + p.Event, "next": p.Next, "status": p.Status}
+			item := map[string]any{"automation": "schedule:" + p.ID, "kind": "registered", "id": p.ID, "label": label, "next": p.Next, "status": p.Status}
 			items = append(items, item)
+		}
+	}
+	if (kind == "" || kind == "callback") && r.eventCallbackService() != nil {
+		if tickets, err := r.eventCallbackService().ListTickets(r.provider); err == nil {
+			for _, t := range tickets {
+				if query != "" && !strings.Contains(strings.ToLower(t.ID+" "+t.Label), query) {
+					continue
+				}
+				items = append(items, map[string]any{
+					"automation": "callback:" + t.ID,
+					"kind":       "callback",
+					"id":         t.ID,
+					"label":      t.Label,
+					"status":     t.Status,
+					"expiresAt":  t.ExpiresAt,
+					"unread":     t.Unread,
+				})
+			}
 		}
 	}
 	slices.SortFunc(items, func(a, b map[string]any) int { return strings.Compare(str(a, "automation"), str(b, "automation")) })

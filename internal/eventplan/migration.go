@@ -18,61 +18,77 @@ type Migration struct {
 	Completed time.Time `json:"completed"`
 }
 
-// Upgrade the prior unified ledger. Only clock and Notebook definitions can
-// run. Wake intents already submitted retain their IDs, even if their source
-// is now retired.
+// Upgrade prior v1/v2 ledgers to v3. Clock arrangements survive untouched.
+// Retired Notebook Shell and legacy collector plans are cancelled cleanly without
+// replaying commands; in-flight/unknown wake intents retain their original IDs
+// and grants until reconciled.
 func (e *Engine) upgrade(raw []byte, now time.Time) {
+	oldVersion := e.state.Version
 	var legacy struct {
 		Events []struct {
 			ID       string
+			Kind     string
 			Archived time.Time
 			Retired  bool
 		}
 		Plans []struct {
-			ID, Kind string
-			Retired  bool
+			ID, Kind, When string
+			Retired        bool
 		}
 		Occurrences []struct {
 			ID, AttentionFor string
+			CollectionNotice json.RawMessage
 		}
 	}
 	_ = json.Unmarshal(raw, &legacy)
 	archived := map[string]bool{}
 	retiredEvents := map[string]bool{}
+	legacyEventKind := map[string]string{}
 	for _, v := range legacy.Events {
 		archived[v.ID] = !v.Archived.IsZero()
 		retiredEvents[v.ID] = v.Retired
+		legacyEventKind[v.ID] = v.Kind
 	}
+	planWhen := map[string]string{}
 	for _, p := range legacy.Plans {
-		if current := e.plan(p.ID); current != nil {
-			if p.Retired {
-				current.GrantID = ""
-			} else if current.GrantID == "" {
-				// Older runtimes keyed schedule grants by this handle rather
-				// than storing an explicit grant ID in the plan.
-				current.GrantID = current.Authorization()
+		planWhen[p.ID] = p.When
+		if oldVersion == 1 {
+			if current := e.plan(p.ID); current != nil {
+				if p.Retired {
+					current.GrantID = ""
+				} else if current.GrantID == "" {
+					// Older runtimes keyed schedule grants by this handle rather
+					// than storing an explicit grant ID in the plan.
+					current.GrantID = current.Authorization()
+				}
 			}
 		}
 	}
 	for i := range e.state.Plans {
 		p := &e.state.Plans[i]
 		v, exists := e.event(p.Event)
-		executable := exists && !archived[p.Event] && validateEvent(v) == nil && validTiming(*p)
+		when := planWhen[p.ID]
+		conditionSafe := when == "" || when == "true"
+		executable := exists && !archived[p.Event] && v.Kind == "wake" && conditionSafe && validateEvent(v) == nil && validTiming(*p)
 		if !executable && p.Finished.IsZero() {
 			p.Status, p.Finished = "cancelled", now
-
+			if legacyEventKind[p.Event] == "shell" || !conditionSafe {
+				p.Issue = "shell_observation_retired"
+			}
 		}
-		if executable && p.Until == "" && (repeats(*p, v) || v.Kind == "shell") {
+		if executable && oldVersion == 1 && p.Until == "" && repeats(*p) {
 			p.Expires = time.Time{}
 		}
-		if executable && p.Fingerprint == "" {
+		if executable {
 			v.Created = time.Time{}
 			p.Fingerprint = fingerprint(*p, &v)
 		}
 	}
 	maintenance := map[string]bool{}
+	collectionNotice := map[string]bool{}
 	for _, o := range legacy.Occurrences {
 		maintenance[o.ID] = o.AttentionFor != ""
+		collectionNotice[o.ID] = len(o.CollectionNotice) > 0 && string(o.CollectionNotice) != "null"
 	}
 	for i := range e.state.Occurrences {
 		o := &e.state.Occurrences[i]
@@ -90,25 +106,25 @@ func (e *Engine) upgrade(raw []byte, now time.Time) {
 		case "dispatching", "unknown_wake", "unknown":
 			// Keep unresolved original receipts for this Runtime.
 		case "pending":
-			if !p.Finished.IsZero() || maintenance[o.ID] {
+			if !p.Finished.IsZero() || maintenance[o.ID] || collectionNotice[o.ID] {
 				o.Status, o.Finished = "cancelled", now
 			}
 		case "collecting":
-			if !p.Finished.IsZero() {
-				o.Status, o.Issue = "unknown", "collection_unconfirmed"
+			o.Status, o.Issue = "unknown", "collection_unconfirmed"
+		}
+	}
+	// Older v1 registrations held separate event-source grants. Their collectors
+	// are retired. Wake submission used the plan grant, reconciled above.
+	if oldVersion == 1 {
+		for _, v := range e.state.Events {
+			if slices.Contains([]string{"tool", "script", "task"}, v.Kind) && !retiredEvents[v.ID] && identifier.MatchString(v.ID) {
+				id := legacyPlanID("grant:" + v.ID)
+				e.state.Plans = append(e.state.Plans, Plan{ID: id, Event: v.ID, GrantID: "event:" + v.ID, Status: "cancelled", Created: now, Finished: now})
 			}
 		}
 	}
-	// Older registrations held separate event-source grants. Their collectors
-	// are retired. Wake submission used the plan grant, reconciled above.
-	for _, v := range e.state.Events {
-		if slices.Contains([]string{"tool", "script", "task"}, v.Kind) && !retiredEvents[v.ID] && identifier.MatchString(v.ID) {
-			id := legacyPlanID("grant:" + v.ID)
-			e.state.Plans = append(e.state.Plans, Plan{ID: id, Event: v.ID, GrantID: "event:" + v.ID, Status: "cancelled", Created: now, Finished: now})
-		}
-	}
 	e.state.Events = slices.DeleteFunc(e.state.Events, func(v Event) bool { return archived[v.ID] || validateEvent(v) != nil })
-	e.state.Version = 2
+	e.state.Version = currentVersion
 	e.cleanup(now)
 }
 

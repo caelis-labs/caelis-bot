@@ -18,6 +18,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/botmemory"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/machines"
@@ -84,6 +85,7 @@ type Application struct {
 	workers                 sync.WaitGroup
 	companion               *bot.Runtime
 	bridge                  *bot.Bridge
+	eventCallbacks          *eventcallback.Service
 	residentMu              sync.RWMutex
 	residents               map[string]*residentRuntime
 	tasks                   *tasks.Manager
@@ -568,6 +570,15 @@ func (a *Application) startRuntime() error {
 	if err != nil && manager != nil {
 		return err
 	}
+	if a.eventCallbacks == nil {
+		if svc, cbErr := eventcallback.Start(a.root, eventcallback.Options{}); cbErr != nil {
+			if a.host.ReportError != nil {
+				a.host.ReportError(cbErr)
+			}
+		} else {
+			a.eventCallbacks = svc
+		}
+	}
 	engine := a.currentEngine()
 	entry, err := a.bindResident(engine, a.Backend.RuntimeSettings(), resident)
 	if err != nil {
@@ -778,6 +789,9 @@ func (a *Application) Close() error {
 			} else {
 				a.closeErr = errors.Join(a.closeErr, a.localWork.Close())
 			}
+		}
+		if a.eventCallbacks != nil {
+			a.closeErr = errors.Join(a.closeErr, a.eventCallbacks.Close())
 		}
 		if a.notebook != nil {
 			a.closeErr = errors.Join(a.closeErr, a.notebook.Close())

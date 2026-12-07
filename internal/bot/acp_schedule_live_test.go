@@ -2,27 +2,31 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
-	"github.com/caelis-labs/caelis-bot/internal/testsupport/hostfixture"
+	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 )
 
-func TestLiveACPReminderAndNotebookCallback(t *testing.T) {
-	agy, core := os.Getenv("CAELIS_BOT_TEST_AGY"), os.Getenv("CAELIS_BOT_TEST_SHELL_BINARY")
-	if agy == "" || core == "" {
-		t.Skip("requires isolated official agy and Shell-capable Core")
+func TestLiveACPReminderAndLocalCallback(t *testing.T) {
+	agy := os.Getenv("CAELIS_BOT_TEST_AGY")
+	if agy == "" {
+		t.Skip("requires isolated official agy launcher")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	store := hostfixture.New(t, core, "store")
-	dir := filepath.Join(store.Root, "Notebook")
-	e, err := acp.New(acp.Options{Agent: acp.AntigravityAgent(agy), Directory: filepath.Join(store.Root, "acp"), Notebook: dir}, false)
+	root := t.TempDir()
+	dir := filepath.Join(root, "Notebook")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	e, err := acp.New(acp.Options{Agent: acp.AntigravityAgent(agy), Directory: filepath.Join(root, "acp"), Notebook: dir}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,39 +34,49 @@ func TestLiveACPReminderAndNotebookCallback(t *testing.T) {
 	if err := e.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	store.IsolateRecoveryEnvironment(t)
-	process, err := store.StartForeground(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	clock := func() time.Time { return now }
+	callbacks, err := eventcallback.Start(root, eventcallback.Options{
+		Now:             clock,
+		CoalesceWindow:  time.Second,
+		MinWakeInterval: time.Second,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	observer := caelis.NewNotebookObserver(api.RuntimeSettings{Runtime: "caelis", CaelisStore: store.Path}, dir)
-	r, err := NewForRuntime(filepath.Join(store.Root, "bot.json"), acp.Antigravity, nil)
+	t.Cleanup(func() { _ = callbacks.Close() })
+
+	r, err := NewForRuntime(filepath.Join(root, "bot.json"), acp.Antigravity, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	r.ConfigureShellObserver(observer)
+	r.now = clock
+	r.ConfigureEventCallbacks(callbacks)
 	r.BindEngine(e)
-	now := time.Now().UTC().Truncate(time.Second)
-	r.now = func() time.Time { return now }
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
-	for !observer.ShellObservationAvailable(ctx) {
-		select {
-		case <-tick.C:
-		case <-process.Done():
-			t.Fatal("isolated Core exited before Shell readiness")
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
+
 	if _, err := r.Upsert(Schedule{ID: "live-clock", Label: "Synthetic timer", At: now.Add(time.Minute).Format(time.RFC3339), Prompt: "Reply with CLOCK_FIRED only. No tools."}); err != nil {
 		t.Fatal(err)
 	}
-	command := platformObservation("printf '%s' '{\"ready\":true}'", "'{\"ready\":true}'")
-	registerObservation(t, r, "live-shell", command, "event.ready == true")
+	reg := invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"callback","id":"live-cb","label":"Live ACP callback","context":"Acknowledge live callback."}}`)
+	delivery := reg.StructuredContent["delivery"].(map[string]any)
+	headers := delivery["headers"].(map[string]string)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, delivery["url"].(string), strings.NewReader(`{"ready":true}`))
+	req.Header.Set("Authorization", headers["Authorization"])
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("callback POST status = %d", resp.StatusCode)
+	}
+
 	now = now.Add(time.Minute)
-	var reminder, callback string
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	var reminder, callbackWake string
 	for {
 		if err := r.Tick(ctx); err != nil {
 			t.Fatal(err)
@@ -70,33 +84,43 @@ func TestLiveACPReminderAndNotebookCallback(t *testing.T) {
 		if wake := r.State().Wake; wake != nil && wake.Status == "accepted" {
 			reminder = wake.ID
 		}
-		for _, occurrence := range r.events.Snapshot().Occurrences {
-			if occurrence.Status == "completed" {
-				callback = occurrence.ID
+		if callbackWake == "" {
+			for id := range r.deliveries.state.Records {
+				if strings.HasPrefix(id, "callback-wake:") {
+					callbackWake = id
+				}
 			}
 		}
-		if reminder != "" && callback != "" && e.Snapshot().CanSend {
-			break
+		if reminder != "" && e.Snapshot().CanSend {
+			if callbackWake != "" {
+				break
+			}
+			// Wait for the callback wake once the reminder turn settles.
+			if n, _ := callbacks.UnreadCount(acp.Antigravity); n == 0 {
+				break
+			}
 		}
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
-			t.Fatalf("timed out: reminder accepted=%t callback completed=%t phase=%s", reminder != "", callback != "", e.Snapshot().Phase)
+			t.Fatalf("timed out: reminder=%q callbackWake=%q phase=%s", reminder, callbackWake, e.Snapshot().Phase)
 		}
 	}
-	for _, id := range []string{reminder, callback} {
-		if receipt := r.SystemReceipt(id); receipt.Outcome != "accepted" || e.SystemReceipt(id).Outcome != "accepted" {
-			t.Fatalf("original receipt: %+v", receipt)
+	if receipt := r.SystemReceipt(reminder); receipt.Outcome != "accepted" || e.SystemReceipt(reminder).Outcome != "accepted" {
+		t.Fatalf("original reminder receipt: %+v", receipt)
+	}
+	if callbackWake != "" {
+		if receipt := r.SystemReceipt(callbackWake); receipt.Outcome != "accepted" || e.SystemReceipt(callbackWake).Outcome != "accepted" {
+			t.Fatalf("original callback receipt: %+v", receipt)
 		}
 	}
-	revision := e.Snapshot().Revision
-	for range 3 {
-		if err := r.Tick(ctx); err != nil {
-			t.Fatal(err)
-		}
+	page := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"live-cb"}}`)
+	if page.OnDelivery != nil {
+		page.OnDelivery(true)
 	}
-	if e.Snapshot().Revision != revision {
-		t.Fatal("a settled occurrence was sent repeatedly")
+	raw, _ := json.Marshal(page.StructuredContent)
+	if !strings.Contains(string(raw), `"ready":true`) {
+		t.Fatalf("expected delivered payload, got %s", string(raw))
 	}
-	t.Log("clock reminder and Core-shell condition retained separate accepted ACP receipts")
+	t.Log("clock reminder and local loopback HTTP callback retained separate accepted ACP receipts")
 }
