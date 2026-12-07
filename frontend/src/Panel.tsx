@@ -2,6 +2,7 @@ import {isWebSurface} from './transport';
 import {SetupLoading} from './SetupLoading';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {interactionQueue} from './interaction-queue';
+import {questionIdentity} from './question-presentation';
 import {Recovery} from './SurfaceBoundary';
 import {ChatFeedback} from './ChatFeedback';
 import { surfaceReady, surfaceMounted } from './surface-ready';
@@ -10,7 +11,7 @@ import { hasUnconfirmedWork, sharedRecoveryNotice } from './connection-notice';
 import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
-import type { ChatUpdate, Draft, Item, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
+import type { ChatUpdate, Draft, Item, QuestionCard, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
 import { readComposer, writeComposer, composerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
 import { handleComposerKey } from './composer-keyboard';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
@@ -562,7 +563,11 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionTarget,canAutoFocusComposer,onPresentation}:{composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionTarget?:HTMLElement|null;canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void}={}) {
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionTarget,interactionVisible=composerVisible,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
+ composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionTarget?:HTMLElement|null;interactionVisible?:boolean;
+ workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
+ canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void;
+}={}) {
  const {t,locale} = useI18n();
  const presentationChanged=useEffectEvent((visible:boolean)=>onPresentation?.(visible));
  const [active,setActive]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unread,setUnread]=useState(false);
@@ -623,7 +628,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   resize.observe(viewport);resize.observe(content.current!);
   return()=>resize.disconnect();
  },[active]);
- const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||visibleAssistant(i)),[snapshot?.items,outgoing]);
+ const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'&&i.text==='question'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||visibleAssistant(i)),[snapshot?.items,outgoing]);
  const timeAnchors=useRef<ReadonlyMap<string,ChatTimeAnchor>>(new Map());
  const timeline=useMemo(()=>chatTimeline(messages,timeAnchors.current),[messages]);
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
@@ -636,9 +641,16 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const cached=runtimeUnavailable?approvalsBeforeDisconnect.current.filter(approval=>approval.available==null&&!observedApprovalIDs.has(approval.id)):[];
  const approvalQueue=[...currentApprovals,...cached];
  useEffect(()=>{if(!observationFailed)approvalsBeforeDisconnect.current=approvalQueue;},[observationFailed,approvalQueue]);
- const queue=interactionQueue(approvalQueue,snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[]))
-  .map(entry=>({...entry,unavailable:!(entry.approval?.available??!runtimeUnavailable)}));
- const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});},[refresh]);
+ const chatQuestions=snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[])??[];
+ const chatQuestionIDs=new Set(chatQuestions.map(questionIdentity));
+ const localWorkerQuestions=workerQuestions?.filter(card=>!chatQuestionIDs.has(questionIdentity(card)))??[];
+ const queue=interactionQueue(approvalQueue,[...chatQuestions,...localWorkerQuestions]).map(entry=>{
+  if(entry.question&&!chatQuestionIDs.has(questionIdentity(entry.question))){
+   return {...entry,unavailable:workerQuestionsUnavailable,readOnly:workerQuestionsReadOnly};
+  }
+  return {...entry,unavailable:observationFailed||!(entry.approval?.available??!runtimeUnavailable)};
+ });
+ const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});refreshWorker?.();},[refresh,refreshWorker]);
  const activity=chatActivity(snapshot,outgoing,settledTurn);
  const avatar=useAvatarPresentation(snapshot,active);
  const activeReply=active?animatedReplyID(snapshot,avatar.completion):null;
@@ -672,7 +684,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  },[contentKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
  const earlier=async()=>{if(earlierBusy)return;setEarlierBusy(true);setError('');const el=scroll.current!;position.current!.following=false;const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(item=>item.getBoundingClientRect().bottom>el.getBoundingClientRect().top);if(anchor)prepend.current={id:anchor.dataset.messageId!,top:anchor.getBoundingClientRect().top};try{await backend('LoadEarlier');await refresh();}catch{prepend.current=null;setError(t('chat.loadEarlierFailed'));}finally{setEarlierBusy(false);}};
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
- const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&composerVisible} unavailable={observationFailed}/>;
+ const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&interactionVisible}/>;
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
   {interactionTarget ? createPortal(interactions,interactionTarget) : interactionTarget===undefined&&<div className="chat-settings-entry">{interactions}</div>}
 

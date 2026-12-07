@@ -74,7 +74,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  const index=Math.max(0,live.findIndex(entry=>entry.key===selected));
  const current=live[index]?.key;
  const ownerOffline=(entry:Interaction)=>unavailable||!!entry.unavailable||entry.approval?.available===false;
- const pageAvailable=!!page&&!readOnly&&live.some(entry=>entry.approval?.id===page&&!ownerOffline(entry));
+ const pageAvailable=!!page&&!readOnly&&live.some(entry=>entry.approval?.id===page&&!entry.readOnly&&!ownerOffline(entry));
  const open=enabled&&expanded;
  useEffect(()=>{if(current&&current!==selected)setSelected(current);},[current,selected]);
  // Close when the last row disappears. An explicit click can still open the
@@ -89,7 +89,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  useLayoutEffect(()=>{
   const node=surface.current;
   if(!open||!node)return;
-  const viewport=node.closest('.desktop-chat-pane, .history-surface, .worker-chat')
+  const viewport=node.closest('.desktop-chat')??node.closest('.history-surface, .worker-chat')
    ?.querySelector('.chat-scroll, .worker-chat-body');
   if(!viewport)return;
   const fit=()=>node.style.setProperty('--interaction-room',
@@ -180,7 +180,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
    {live.map(entry=>{
     const kind=interactionKind(entry);
     const offline=kind!=='notice'&&ownerOffline(entry);
-    const disabled=kind!=='notice'&&(offline||readOnly);
+    const disabled=kind!=='notice'&&(offline||readOnly||entry.readOnly);
     const close=kind==='notice'?()=>{
      focusAfterDismiss.current=true;
      setSelected(live[index+1]?.key??live[index-1]?.key??'');
@@ -204,19 +204,13 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  </div>;
 }
 
-export function InteractionHistory({item}:{item:Pick<Item,'kind'|'status'|'text'|'questionCards'>}){
+export function InteractionHistory({item}:{item:Pick<Item,'status'|'questionCards'>}){
  const {t}=useI18n();
  if(item.questionCards?.length)return <div className="interaction-history">
   {item.questionCards.map(card=>card.state==='unknown'
    ? <QuestionResult key={questionIdentity(card)} card={card} state={card.state}/>
    : <p key={questionIdentity(card)}><span title={card.title}>{card.title||t('chat.questionHistory')}</span><small>{t(card.state?questionStatusKey(card.state):'chat.questionEyebrow')}</small></p>)}
  </div>;
- const state=item.text==='question'&&item.status!=='pending'?questionStatusKey(item.status):
-  item.status==='expired'?'chat.questionExpired':
-  item.status==='superseded'||item.status==='replaced'?'chat.questionSuperseded':
-  item.status==='revoked'||item.status==='cancelled'?'chat.approvalCancelled':
-  item.status==='resolved'?'chat.approvalResolved':
-  item.status==='unknown'?'chat.approvalHistoryUnknown':undefined;
- return <div className="interaction-history"><p><span>{t(item.text==='approval'?'chat.approvalHistory':'chat.questionHistory')}</span>
-  {state&&<small>{t(state)}</small>}</p></div>;
+ return <div className="interaction-history"><p><span>{t('chat.questionHistory')}</span>
+  {item.status!=='pending'&&<small>{t(questionStatusKey(item.status))}</small>}</p></div>;
 }

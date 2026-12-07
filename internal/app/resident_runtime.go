@@ -183,7 +183,6 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				priorAdmission = admission
 				entry.bot.RequestTick()
 			}
-			snapshot = a.userVisibleApprovals(snapshot)
 			for i, item := range snapshot.Items {
 				if len(item.AsyncQuestions) == 0 {
 					continue
@@ -202,7 +201,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				snapshot.Items[i] = card
 			}
 			if a.Weixin != nil {
-				a.Weixin.ObserveTurn(snapshot)
+				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))
 			}
 			a.Backend.ObserveChat(snapshot)
 			if snapshot.Connection == "ready" && snapshot.ChatOwner != "" && snapshot.RuntimeOwner != historyRepairOwner {
@@ -216,6 +215,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			}
 			a.observePluginReadiness(snapshot.Connection, &priorConnection, &priorPluginRecoveryPending)
 			snapshot.Approvals = append(snapshot.Approvals, a.retainedWorkerApprovals()...)
+			snapshot = a.approvalsForNotifications(snapshot)
 			if err := a.textControl.Reconcile(snapshot); err != nil && a.host.ReportError != nil {
 				a.host.ReportError(err)
 			}

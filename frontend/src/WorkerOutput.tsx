@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {TaskConversation, WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
 import {createWorkerOutputReader} from './worker-output-read';
@@ -27,7 +27,8 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string)
   const timer=window.setInterval(()=>void reader.read(),1000);
   return()=>{readerRef.current=undefined;reader.close();window.clearTimeout(start);window.clearInterval(timer);};
  },[id,active,readHistory,readObservation,statusHint,stableReads]);
- return {environmentUnavailable:environmentFailures[id]??false,conversation:histories[id],observation:observations[id],historyFailed:historyFailures[id]??false,observationFailed:observationFailures[id]??false,retry:()=>void readerRef.current?.retry(),refresh:()=>void readerRef.current?.refresh()};
+ const refresh=useCallback(()=>void readerRef.current?.refresh(),[]);
+ return {environmentUnavailable:environmentFailures[id]??false,conversation:histories[id],observation:observations[id],historyFailed:historyFailures[id]??false,observationFailed:observationFailures[id]??false,retry:()=>void readerRef.current?.retry(),refresh};
 }
 
 export function knownWorkerTaskStatusKey(status?:string){

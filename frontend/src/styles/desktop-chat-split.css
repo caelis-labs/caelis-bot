@@ -1,7 +1,7 @@
 .desktop-chat {
   --chat-toolbar-edge: 14px;
   --chat-toolbar-height: 48px;
-  --window-tools-space: 86px;
+  --window-tools-space: 122px;
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -11,10 +11,18 @@
 .desktop-window-tools {
   position: absolute;
   inset-block-start: calc((var(--chat-toolbar-height) - 30px) / 2);
-  inset-inline-end: var(--chat-toolbar-edge);
+  inset-inline: 0;
   z-index: 3;
   display: flex;
+  justify-content: flex-end;
   gap: 4px;
+  padding-inline: var(--chat-toolbar-edge);
+  pointer-events: none;
+}
+
+.desktop-window-tools > button,
+.desktop-window-tools .interaction-bell {
+  pointer-events: auto;
 }
 
 .desktop-chat-toolbar {
@@ -26,10 +34,6 @@
   min-block-size: var(--chat-toolbar-height);
   padding-inline: var(--chat-toolbar-edge);
   box-shadow: inset 0 -1px var(--caelis-border-subtle);
-}
-
-.desktop-chat-panels:not([data-split]) .desktop-chat-toolbar {
-  padding-inline-end: var(--window-tools-space);
 }
 
 .desktop-split-toggle[aria-expanded="true"] {
@@ -115,7 +119,7 @@
 .desktop-chat-panels[data-split] .desktop-worker-pane {
   --caelis-chat: var(--worker-pane-background);
   --worker-pane-bottom-inset: 6px;
-  --window-tools-space: 76px;
+  --window-tools-space: 110px;
   height: auto;
   margin: 0 10px var(--worker-pane-bottom-inset) 4px;
   border-radius: var(--radius-lg);

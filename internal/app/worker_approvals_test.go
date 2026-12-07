@@ -146,8 +146,8 @@ func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.
 	}
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
 	visible := a.Backend.Snapshot().Approvals
-	if len(visible) != 1 || visible[0].ID != "bot-own" {
-		t.Fatalf("Worker card leaked into user-facing snapshot: %+v", visible)
+	if len(visible) != 2 || visible[0].ID != worker.ID || visible[1].ID != "bot-own" {
+		t.Fatalf("pending Worker card was hidden after the notice: %+v", visible)
 	}
 	listed := a.WorkerApprovals()
 	if len(listed) != 1 || listed[0].ID != worker.ID || listed[0].Choices[0].ID != "allowOnce" || listed[0].Choices[0].Scope != "once" || listed[0].Sections[0].Text != "App: Obsidian" || len(listed[0].Questions) != 1 {
@@ -181,10 +181,10 @@ func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
 			a, _ := fixtureApp(t, e, Host{})
 			startNoticeResident(t, a)
 			a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-			if !a.workerInteractionNoticeAccepted("approval", card.ID) {
+			if a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome != "accepted" {
 				t.Fatal("notice was not accepted")
 			}
-			for _, cards := range [][]api.Approval{a.WorkerApprovals(), a.Backend.Snapshot().Approvals, a.userVisibleApprovals(e.snapshot).Approvals} {
+			for _, cards := range [][]api.Approval{a.WorkerApprovals(), a.Backend.Snapshot().Approvals} {
 				if len(cards) != 1 || cards[0].ID != card.ID || cards[0].Choices[0].ID != "native-once" {
 					t.Fatalf("original approval lost: %+v", cards)
 				}
@@ -325,7 +325,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
 	if len(e.reports) != 1 || e.reports[0].ID != api.WorkerInteractionMessageID("approval", original.ID) ||
-		!a.workerInteractionNoticeAccepted("approval", original.ID) {
+		a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", original.ID)).Outcome != "accepted" {
 		t.Fatalf("the original notice was not accepted exactly once: %+v", e.reports)
 	}
 	if cards := a.Backend.Snapshot().Approvals; len(cards) != 2 || cards[0].ID != original.ID || cards[1].ID != opaque.ID {

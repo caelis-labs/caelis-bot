@@ -1,7 +1,7 @@
 import type {Approval,QuestionCard} from './backend/contract';
 import {questionIdentity} from './question-presentation.ts';
 
-export type Interaction = {key:string;unavailable?:boolean} & (
+export type Interaction = {key:string;unavailable?:boolean;readOnly?:boolean} & (
  {approval:Approval;question?:never} | {question:QuestionCard;approval?:never}
 );
 
