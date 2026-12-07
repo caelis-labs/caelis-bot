@@ -631,7 +631,7 @@ export const Call={ByName:async(name,...args)=>{
   const frame=window.fixtureLongWorker[stage];
   const approval={id:'fixture-long-approval',owner:'task',taskId:frame.observation.task.id,taskTitle:frame.observation.task.title,
    title:'检查隔离记录',status:'pending',questions:[],choices:[{id:'reject',label:'拒绝',scope:'reject_once'}]};
-  if(method==='WorkerTasks')return [frame.observation.task];
+  if(method==='WorkerTasks')return [{...frame.observation.task,result:undefined}];
   if(method==='WorkerTaskObservation'){return longWorkerReply(method,stage,undefined,{...frame.observation,approvals:[approval]});}
   if(method==='WorkerTaskUpdates'){
    const known=args[1];
@@ -640,7 +640,7 @@ export const Call={ByName:async(name,...args)=>{
     const revision=window.fixtureLongWorkerHashes[stage][item.id];
     rows.push({id:item.id,revision});return known[item.id]!==revision;
    });
-   return longWorkerReply(method,stage,undefined,{observation:{...frame.observation,approvals:[approval],items},rows});
+   return longWorkerReply(method,stage,undefined,{observation:{...frame.observation,task:{...frame.observation.task,result:undefined},approvals:[approval],items},rows});
   }
   if(method==='WorkerTaskConversation')return longWorkerReply(method,stage,undefined,frame.full);
   if(method==='WorkerTaskHistory'){

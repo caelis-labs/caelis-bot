@@ -141,7 +141,7 @@ func TestWorkerContinuationUsesActiveLifecycleWhenHistoryIsUnknown(t *testing.T)
 func TestWorkerTaskUpdatesTransmitsChangedRowsInOriginalWindow(t *testing.T) {
 	s := NewService(nil, nil, nil, nil, nil)
 	observe := &workerViewFixture{observation: api.WorkObservation{
-		State: api.WorkState{Task: api.Task{ID: "task", Status: "running"}},
+		State: api.WorkState{Task: api.Task{ID: "task", Status: "running", Result: "full transcript must be paged"}},
 		Items: []api.Item{
 			{ID: "evicted", Kind: "user", Text: "earlier"},
 			{ID: "read", Kind: "user", Text: strings.Repeat("retained text ", 12000)},
@@ -150,7 +150,7 @@ func TestWorkerTaskUpdatesTransmitsChangedRowsInOriginalWindow(t *testing.T) {
 	}}
 	s.ConfigureWorkerTaskView(observe)
 	full, err := s.WorkerTaskUpdates(t.Context(), "task", nil)
-	if err != nil || len(full.Observation.Items) != 3 || len(full.Rows) != 3 {
+	if err != nil || len(full.Observation.Items) != 3 || len(full.Rows) != 3 || full.Observation.Task.Result != "" {
 		t.Fatal("initial observation did not establish the entire hot window", err)
 	}
 	known := map[string]string{}

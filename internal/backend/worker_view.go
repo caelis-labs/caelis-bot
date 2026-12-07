@@ -45,6 +45,7 @@ func (s *Service) WorkerTasks() []api.Task {
 	}
 	for i := range tasks {
 		task := &tasks[i]
+		task.Result = "" // The original text is read through the history page, not the watchlist.
 		if name := names[task.Machine]; name != "" {
 			task.MachineName = name
 		}
@@ -130,6 +131,7 @@ func (s *Service) WorkerTaskUpdates(ctx context.Context, id string, known map[st
 			changed = append(changed, item)
 		}
 	}
+	observation.Task.Result = "" // The legacy aggregate can contain the whole transcript.
 	observation.Items = changed
 	return api.WorkerTaskChanges{Observation: observation, Rows: rows}, nil
 }
