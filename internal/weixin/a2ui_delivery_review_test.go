@@ -120,14 +120,21 @@ func TestA2UILegacyProjectionDoesNotHoldIngressOrReuseOldWindow(t *testing.T) {
 	observed := make(chan struct{})
 	f.b.host.RecordInput = func(textchannel.Inbound, bool) { close(observed) }
 	var calls atomic.Int32
+	stopPolling := make(chan struct{})
 	incoming := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
 			_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"new-cursor","msgs":[{"message_id":"new","from_user_id":"owner","to_user_id":"bot","message_type":1,"context_token":"new-token","item_list":[{"type":1,"text_item":{"text":"next input"}}]}]}`))
 			return
 		}
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-stopPolling:
+		}
 	}))
-	defer incoming.Close()
+	defer func() {
+		close(stopPolling)
+		incoming.Close()
+	}()
 	sent := make(chan struct{})
 	go func() { defer close(sent); f.poll() }()
 	select {
