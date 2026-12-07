@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {TaskConversation, WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
-import {createWorkerOutputReader} from './worker-output-read';
+import {createWorkerOutputReader,type WorkerObservation} from './worker-output-read';
 
 const retain=<T,>(old:Record<string,T>,id:string,value:T)=>Object.fromEntries([...Object.entries(old).filter(([key])=>key!==id).slice(-4),[id,value]]);
 
@@ -10,7 +10,7 @@ const retain=<T,>(old:Record<string,T>,id:string,value:T)=>Object.fromEntries([.
 const retainFlag=(old:Record<string,boolean>,id:string,value:boolean)=>(old[id]??false)===value?old:retain(old,id,value);
 
 export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string)=>Promise<TaskConversation>,readObservation:(id:string)=>Promise<WorkerTaskObservation>,statusHint?:string,stableReads=false){
- const [histories,setHistories]=useState<Record<string,TaskConversation>>({}),[observations,setObservations]=useState<Record<string,WorkerTaskObservation>>({});
+ const [histories,setHistories]=useState<Record<string,TaskConversation>>({}),[observations,setObservations]=useState<Record<string,WorkerObservation>>({});
  const [environmentFailures,setEnvironmentFailures]=useState<Record<string,boolean>>({});
  const [historyFailures,setHistoryFailures]=useState<Record<string,boolean>>({}),[observationFailures,setObservationFailures]=useState<Record<string,boolean>>({});
  const readerRef=useRef<ReturnType<typeof createWorkerOutputReader>>(undefined);

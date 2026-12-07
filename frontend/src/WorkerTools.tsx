@@ -10,7 +10,7 @@ import {TerminalWindowIcon} from '@phosphor-icons/react/dist/csr/TerminalWindow'
 import {WrenchIcon} from '@phosphor-icons/react/dist/csr/Wrench';
 import {useI18n} from './i18n';
 import {ArtifactLink} from './ArtifactLink';
-import {workerItemActive,type WorkerMessage} from './worker-messages';
+import {isWorkerInvocation,workerItemActive,type WorkerMessage} from './worker-messages';
 
 export function WorkerDisclosure({label,children,className,defaultOpen=false,onInteract,name,title,lazy=false,itemId}:{
  label:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;onInteract:()=>void;
@@ -51,7 +51,25 @@ function toolPresentation(row:WorkerMessage){
  const name=path?.split(/[/\\]/).at(-1);
  const title=(kind==='read'||kind==='edit'||kind==='list'||kind==='search'?item.activity?.target||name:undefined)
   ||data?.title||item.activity?.target;
- return {...presentation,kind,title,detail:path||data?.title||title};
+ return {...presentation,kind,title,detail:path||data?.title||title,file:kind==='read'&&data?.kind==='read'?data.title:undefined};
+}
+
+function toolGroupHeading(tools:ReturnType<typeof toolPresentation>[],t:ReturnType<typeof useI18n>['t']){
+ const files=new Set(tools.map(tool=>tool.file));
+ if(files.size>1&&tools.every(tool=>tool.file&&/^(?:[a-z]:)?[/\\]?(?:[\p{L}\p{N}_.-]+[/\\])*[\p{L}\p{N}_.-]+\.[\p{L}\p{N}_.-]+$/iu.test(tool.file))){
+  return t('chat.workbenchReadFiles',{count:files.size})+' · '+tools[0].file;
+ }
+ const examples=new Map<string,typeof tools[number]>();
+ for(const tool of tools){
+  if(!examples.get(tool.kind)?.title)examples.set(tool.kind,tool);
+ }
+ return [...examples.values()].slice(0,2).map(tool=>{
+  const target=tool.title?.trim().replace(/\s+/g,' ');
+  if(tool.kind==='execute'&&target&&/^go test(?: |$)/.test(target)){
+   return t('chat.workbenchGoTests')+(target.length>7?' · '+target.slice(8):'');
+  }
+  return target&&target!==t(tool.label)?t('chat.workbenchActionTarget',{action:t(tool.label),target}):t(tool.label);
+ }).join(' · ');
 }
 
 export function WorkerSpinner({label}:{label?:string}={}){
@@ -94,14 +112,16 @@ function ToolOutput({output,label}:{output:string;label:string}){
 export function WorkerTools({rows,report,onInteract}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void}){
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
- const labels=[...new Set(rows.map(row=>t(toolPresentation(row).label)))];
- const heading=labels.length>2?t('chat.workbenchActivityCount',{count:rows.length}):labels.join(' · ');
- const GroupIcon=labels.length===1?toolPresentation(rows[0]).Icon:FolderOpenIcon;
- return <WorkerDisclosure className="worker-tool-group" defaultOpen={running} onInteract={onInteract}
-  label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-disclosure-label">{heading}</span>
-  {running&&<WorkerSpinner/>}</>}>
-  <div className="worker-tool-rows">{rows.map(row=>{
-   const item=row.tool!,data=item.workerTool,{kind,title,detail,label,Icon}=toolPresentation(row);
+ const tools=rows.map(toolPresentation);
+ const heading=toolGroupHeading(tools,t);
+ const partial=rows.some(row=>row.incomplete);
+ const count=isWorkerInvocation(rows[0])?t(partial?'chat.workbenchLoadedToolCount':'chat.workbenchToolCount',{count:rows.length}):'';
+ const GroupIcon=tools.every(tool=>tool.kind===tools[0].kind)?tools[0].Icon:FolderOpenIcon;
+ return <WorkerDisclosure className="worker-tool-group" defaultOpen={running} onInteract={onInteract} title={heading}
+  label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
+  {count&&<span className="worker-group-count">{count}</span>}{running&&<WorkerSpinner/>}</>}>
+  <div className="worker-tool-rows">{rows.map((row,index)=>{
+   const item=row.tool!,data=item.workerTool,{kind,title,detail,label,Icon}=tools[index];
    const output=data?.output||item.details||item.text;
    const name=title?`${t(label)} · ${title}`:t(label);
    const description=<><Icon size={15} aria-hidden="true"/>

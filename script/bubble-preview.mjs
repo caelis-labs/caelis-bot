@@ -602,6 +602,18 @@ window.fixtureSendRegression=async(modes=['accepted','attachments-accepted','att
 };
 export const Call={ByName:async(name,...args)=>{
  const method=name.split('.').at(-1);
+ if(window.fixtureToolReplay&&['WorkerTasks','WorkerTaskObservation','WorkerTaskConversation'].includes(method)){
+  const stage=Number(sessionStorage.getItem('fixture-tool-replay-stage')||0);
+  const frame=window.fixtureToolReplay[stage];
+  if(method==='WorkerTasks')return [frame.observation.task];
+  if(args[0]!==frame.observation.task.id)throw Error('wrong original Worker target');
+  if(method==='WorkerTaskObservation')return structuredClone(frame.observation);
+  (window.fixtureToolReplayReads??=[]).push(frame.name);
+  if(sessionStorage.getItem('fixture-tool-replay-hold-history')==='1'){
+   await new Promise(resolve=>{window.fixtureReleaseToolHistory=resolve;});
+  }
+  return structuredClone(window.fixtureToolReplay[stage<3?0:stage].conversation);
+ }
  if(method==='PreviewArtifact'&&window.fixtureA2uiFileRead)return window.fixtureA2uiFileRead(args[0]);
  if(method==='LanguagePreferences')return {preference:previewParams.get('lang')==='en'?'en':'zh-CN',locale:previewParams.get('lang')==='en'?'en':'zh-CN',revision:1};
  if(method==='Appearance')return {revision:1,selection:{character:'builtin:caelis',avatar:'follow'},model:'',avatar:'',basic:false,key:'builtin:caelis'};
@@ -686,9 +698,12 @@ const root=resolve(process.env.BOT_PREVIEW_ASSETS||'frontend/dist');
 const localFiles=process.env.BOT_PREVIEW_FIXTURE==='chat-local-files'
  ? '\nwindow.localChatFileData='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_CHAT_FILE_CAPTURE_INPUT,'utf8')))+';\n'+localChatFilesFixture
  : '';
+const toolReplay=process.env.BOT_WORKER_TIMELINE_REPLAY
+ ? '\nwindow.fixtureToolReplay='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_WORKER_TIMELINE_REPLAY,'utf8')).frames)+';'
+ : '';
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles);return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles+toolReplay);return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}

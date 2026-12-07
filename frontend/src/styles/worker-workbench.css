@@ -126,6 +126,19 @@
   overflow-wrap: anywhere;
 }
 
+.worker-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-group-count {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .worker-caret {
   color: var(--muted);
 }

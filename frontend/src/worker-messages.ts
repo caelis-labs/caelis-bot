@@ -11,6 +11,8 @@ export type WorkerMessage = {
  interactionNotice?:Item;
  text:string;
  status?:string;
+ windowStart?:boolean;
+ incomplete?:boolean;
  artifacts:Artifact[];
 };
 
@@ -33,9 +35,11 @@ function historical(message:TaskConversationMessage):WorkerMessage[] {
   ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[]}]:[];
 }
 
+export const workerItemIdentity=(item:Item)=>item.historyId||`observed:${item.id}`;
+
 function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  if(!item.id)return;
- const id=item.historyId||`observed:${item.id}`;
+ const id=workerItemIdentity(item);
  const artifacts=[...new Map([...(stored?.artifacts??[]),...(item.artifacts??[])].map(file=>[file.id,file])).values()];
  const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts};
  if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
@@ -71,7 +75,7 @@ export function mergeWorkerOrder(history:string[],observation:string[]):string[]
 
 const workerTurnID=(row:WorkerMessage)=>row.turnKey?`turn:${row.turnKey}`:`message:${row.id}`;
 
-export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):WorkerMessage[] {
+export function workerMessages(conversation?:TaskConversation,items:Item[]=[],windowStartsAt?:string):WorkerMessage[] {
  const messages=new Map<string,WorkerMessage>();
  for(const message of conversation?.messages??[])for(const row of historical(message))messages.set(row.id,row);
  const history=new Map<string,WorkerMessage>();
@@ -86,7 +90,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
  const observed=new Map<string,WorkerMessage>();
  for(const item of items){
   if(item.kind==='approvalNotice')continue;
-  const id=item.historyId||`observed:${item.id}`,stored=history.get(id);
+  const id=workerItemIdentity(item),stored=history.get(id);
   if(stored?.turnKey&&item.turnKey&&stored.turnKey!==item.turnKey)continue;
   const row=projectItem(item,stored);
   if(!row)continue;
@@ -102,6 +106,12 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[]):W
  // earlier. An item update never supplies a new position for a known ID.
  const rows=mergeWorkerOrder([...history.keys()],[...observed.keys()])
   .map(id=>(observed.get(id)??history.get(id))!);
+ if(rows[0]?.tool)rows[0]={...rows[0],incomplete:true};
+ const windowIndex=windowStartsAt&&!history.has(windowStartsAt)?rows.findIndex(row=>row.id===windowStartsAt):-1;
+ if(windowIndex>=0){
+  rows[windowIndex]={...rows[windowIndex],windowStart:true,incomplete:!!rows[windowIndex].tool};
+  if(rows[windowIndex-1]?.tool)rows[windowIndex-1]={...rows[windowIndex-1],incomplete:true};
+ }
  const byID=new Map(rows.map(row=>[row.id,row]));
  const positions=new Map<string,WorkerMessage[]>();
  const start:WorkerMessage[]=[];
@@ -176,13 +186,13 @@ export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
  for(const row of rows){
   const previous=groups.at(-1);
   const turn=row.turnKey||row.tool?.turnKey;
-  if(row.tool&&turn&&previous?.[0].tool&&(previous[0].turnKey||previous[0].tool.turnKey)===turn&&toolInvocation(row)&&toolInvocation(previous[0]))previous.push(row);
+  if(row.tool&&!row.windowStart&&turn&&previous?.[0].tool&&(previous[0].turnKey||previous[0].tool.turnKey)===turn&&isWorkerInvocation(row)&&isWorkerInvocation(previous[0]))previous.push(row);
   else groups.push([row]);
  }
  return groups;
 }
 
-function toolInvocation(row:WorkerMessage):boolean {
+export function isWorkerInvocation(row:WorkerMessage):boolean {
  const kind=row.tool?.workerTool?.kind||row.tool?.activity?.kind;
  return kind!=='plan'&&kind!=='terminal'&&kind!=='compact';
 }

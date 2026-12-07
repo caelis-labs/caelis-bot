@@ -400,3 +400,55 @@ test('an original tool settling after its turn renews terminal history once',asy
  items=[{...items[0],text:'more output for the same tool'}];
  f.advance();await f.poll.read();assert.equal(reads,before+1);
 });
+
+test('a cache advance reopens native history before it cuts a finished tool group',async()=>{
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const row=(id,kind,other={})=>({id,historyId:id,turnKey:'large-turn',kind,status:'completed',text:id,...other});
+ const tool=(prefix,i,bytes)=>row(prefix+'-'+i,'tool',{text:'',workerTool:{kind:'execute',title:prefix,output:'x'.repeat(bytes)}});
+ const input=row('input','user'),firstBoundary=row('cloning','assistant'),secondBoundary=row('testing','assistant');
+ const first=Array.from({length:110},(_,i)=>tool('clone',i,3450));
+ const second=Array.from({length:34},(_,i)=>tool('test',i,10));
+ const updated=second.map((_,i)=>tool('test',i,3550));
+ updated[0]={...updated[0],status:'failed'};
+ const start=[input,firstBoundary];
+ const views=[start,[...start,...first.slice(0,70)],[...start,...first,secondBoundary,...second],
+  [...start,...first,secondBoundary,...updated]];
+ let frame=0,reads=0,historyUnavailable=false;
+ const f=reader({stableReads:true,readObservation:async()=>({...observation(views[frame].slice(-100)),
+  revision:String(frame),activeTurnKey:'large-turn',canContinue:frame===3}),
+  readHistory:async()=>{
+   reads++;
+   if(historyUnavailable)throw Error('isolated history read unavailable');
+   return {messages:[],status:'running',history:{items:frame<3?start:views[frame]}};
+  }});
+ const groups=()=>groupWorkerTimeline(workerMessages(f.histories.at(-1),f.observations.at(-1).items)).filter(group=>group[0].tool);
+ for(frame=0;frame<3;frame++){await f.poll.read();f.advance();}
+ const before=groups().map(group=>group.map(row=>row.id));
+ assert.deepEqual(before.map(ids=>ids.length),[110,34]);
+ historyUnavailable=true;
+ await f.poll.read();
+ assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before,'failed history read must not truncate the visible group');
+ assert.equal(f.observations.at(-1).canContinue,true,'the original controls still observe their current state');
+ assert.equal(f.historyFailures.at(-1),true);
+ const priorReads=reads;
+ historyUnavailable=false;
+ f.advance();await f.poll.read();
+ assert.equal(reads,priorReads+1,'the same live revision can recover with an original history read');
+ assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before);
+ assert.equal(groups()[1][0].status,'failed');
+ assert.equal(groups()[1][0].tool.workerTool.output.length,3550);
+});
+
+test('a window that starts on a tool reports loaded calls, and tool updates keep their original slot',async()=>{
+ const {groupWorkerTimeline,workerItemIdentity}=await import('../frontend/src/worker-messages.ts');
+ const tool=(id,status)=>({id,historyId:id,turnKey:'one',kind:'tool',status,text:'',workerTool:{kind:'execute',title:id}});
+ const first=tool('first','completed'),second=tool('second','completed');
+ const clipped=workerMessages(undefined,[second]);
+ assert.equal(clipped[0].incomplete,true);
+ const original=workerMessages({messages:[],history:{items:[{id:'input',historyId:'input',kind:'user',turnKey:'one',text:'Start'},first]}},[second],workerItemIdentity(second));
+ assert.deepEqual(groupWorkerTimeline(original).map(group=>group.map(row=>row.id)),[['input'],['first'],['second']]);
+ assert.equal(original[1].incomplete,true);
+ assert.equal(original[2].incomplete,true);
+ const late={...first,status:'in_progress'};
+ assert.equal(retainWorkerOutput([first,second],[second,late],undefined,true)[0].status,'completed');
+});

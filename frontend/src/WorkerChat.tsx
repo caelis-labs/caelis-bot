@@ -21,7 +21,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
- const messages=useMemo(()=>workerMessages(output.conversation,output.observation?.items),[output.conversation,output.observation]);
+ const messages=useMemo(()=>workerMessages(output.conversation,output.observation?.items,output.observation?.windowStartsAt),[output.conversation,output.observation]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
  const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
  const pendingQuestion=output.observation?.questions?.some(card=>!card.state&&!questionExpiredInQueue(card));
