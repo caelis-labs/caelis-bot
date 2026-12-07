@@ -47,7 +47,7 @@ func testServerConfig(t *testing.T, configure func(*Config), engines ...api.Engi
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", root)
 	t.Setenv("XDG_DATA_HOME", root)
-	core, surface, err := desktop.NewHeadlessProduct(filepath.Join(root, "product"))
+	core, surface, err := desktop.NewHeadlessProduct(filepath.Join(root, "product"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

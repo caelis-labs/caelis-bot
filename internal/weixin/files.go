@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // The native file item has no MIME field. Use the generic FILE media type for
@@ -37,7 +38,7 @@ func (b *Bridge) turnArtifactNames(snapshot api.Snapshot, turn string) []api.Art
 	seen := map[string]bool{}
 	b.mu.Lock()
 	for _, record := range b.state.Outputs {
-		if record.FileTurnKey == turn && record.ArtifactID != "" && fileName(record.FileName) && !seen[record.ArtifactID] {
+		if record.FileTurnKey == turn && record.ArtifactID != "" && fileName(record.FileName) && !textchannel.IsCardArtifact(api.Artifact{Name: record.FileName}) && !seen[record.ArtifactID] {
 			seen[record.ArtifactID] = true
 			names = append(names, api.Artifact{ID: record.ArtifactID, Name: record.FileName})
 		}
@@ -48,7 +49,7 @@ func (b *Bridge) turnArtifactNames(snapshot api.Snapshot, turn string) []api.Art
 			continue
 		}
 		for _, artifact := range item.Artifacts {
-			if !seen[artifact.ID] && fileName(artifact.Name) {
+			if !seen[artifact.ID] && fileName(artifact.Name) && !textchannel.IsCardArtifact(artifact) {
 				seen[artifact.ID] = true
 				names = append(names, artifact)
 			}
@@ -68,7 +69,7 @@ func artifactNames(artifacts []api.Artifact) []string {
 	seen := map[string]bool{}
 	for _, artifact := range artifacts {
 		name := artifact.Name
-		if artifact.ID == "" || !fileName(name) || seen[name] {
+		if artifact.ID == "" || !fileName(name) || seen[name] || textchannel.IsCardArtifact(artifact) {
 			continue
 		}
 		seen[name] = true

@@ -111,9 +111,13 @@ func assistantMessages(body string) []outgoingText {
 			continue
 		}
 		reserve := len(fenceClose) + 4
+		if i == tableUntil-1 {
+			// A header and its delimiter start the table together.
+			reserve += utf16Length(tableDivider)
+		}
 		if raw.Len() > 0 && utf16Length(formatted.String())+lineUnits+reserve > limit {
 			flush()
-			if tableUntil >= 0 && i > tableUntil {
+			if tableUntil >= 0 && i > tableUntil && utf16Length(tableHeader+tableDivider)+lineUnits+reserve <= limit {
 				formatted.WriteString(tableHeader)
 				formatted.WriteString(tableDivider)
 			}

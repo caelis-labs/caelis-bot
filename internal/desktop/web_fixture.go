@@ -13,7 +13,7 @@ import (
 // NewWebFixture reuses real attachment, preference, projection and draft code.
 // It exists only in explicitly tagged fixture builds, never the shipped binary.
 func NewWebFixture(root string, engine api.Engine) (*backend.Service, *Service, error) {
-	core, s, err := NewHeadlessProduct(root)
+	core, s, err := NewHeadlessProduct(root, nil)
 	if err != nil {
 		return nil, nil, err
 	}

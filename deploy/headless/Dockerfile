@@ -10,6 +10,7 @@ COPY internal/desktop/assets ./internal/desktop/assets
 COPY internal/i18n ./internal/i18n
 COPY resources ./resources
 COPY tsconfig.json vite.config.ts ./
+COPY script/build-a2ui-authoring.mjs script/check-chat-a2ui.mjs ./script/
 RUN npm run build
 
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime

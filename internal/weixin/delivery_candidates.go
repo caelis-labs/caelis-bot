@@ -10,12 +10,40 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
-func (b *Bridge) observeDelivery(s api.Snapshot) {
+func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 	kinds := b.outputKinds(s)
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	d := &b.state.Delivery
+	window, owner, bot := b.state.Window, b.state.OwnerID, b.state.BotID
+	startAt := b.state.Delivery.StartAt
+	if startAt == 0 {
+		startAt = window.InputAt
+	}
 	legacyResults := b.migrateDeliveryLocked(kinds)
+	var candidates []api.Item
+	if window.InputID != "" && owner != "" {
+		for _, item := range s.Items {
+			if !readyDeliveryItem(item) || item.ID == "" || item.Kind != "assistant" && !textchannel.IsCardTool(item) {
+				continue
+			}
+			key := outputKey(item)
+			_, observed := b.state.Delivery.Seen[key]
+			fresh := item.SeenAt != 0 && item.SeenAt >= startAt*1000
+			if b.state.Outputs[key].State != "skip" && (fresh || observed || legacyResults[item.ID]) {
+				candidates = append(candidates, item)
+			}
+		}
+	}
+	b.mu.Unlock()
+	bodies := make(map[string]string, len(candidates))
+	for _, item := range candidates {
+		bodies[outputKey(item)] = b.readableReply(item)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if window.InputID != b.state.Window.InputID || owner != b.state.OwnerID || bot != b.state.BotID {
+		return nil
+	}
+	d := &b.state.Delivery
 	if d.StartAt == 0 {
 		d.StartAt = b.state.Window.InputAt
 	}
@@ -24,18 +52,24 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 	}
 	b.rotateDeliveriesLocked()
 	for _, item := range s.Items {
-		if item.Kind == "assistant" {
-			item.Text = readableReply(item)
-		}
+		cardTool := textchannel.IsCardTool(item)
+		item.Artifacts = slices.DeleteFunc(slices.Clone(item.Artifacts), textchannel.IsCardArtifact)
 		if item.ID == "" || item.Kind != "assistant" && item.Kind != "tool" {
 			continue
 		}
+		if window.InputID == "" && legacyResults[item.ID] {
+			continue // wait for a window before consuming a known pending result
+		}
 		key := outputKey(item)
+		body, projected := bodies[key]
+		if projected {
+			item.Text = body
+		}
 		encoded, _ := json.Marshal(struct {
 			Text, Status string
 			Artifacts    []api.Artifact
 		}{item.Text, item.Status, item.Artifacts})
-		ready := item.Status == "completed" || item.Status == "accepted" || item.Status == "failed"
+		ready := readyDeliveryItem(item)
 		seen, observed := d.Seen[key]
 		priority := progressPriority
 		if kinds[item.ID] == "final" || kinds[item.ID] == "task" || item.Status == "failed" {
@@ -86,7 +120,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 		}
 		oldFiles := !observed && item.SeenAt < b.state.Window.InputAt*1000
 		held := legacyResults[item.ID] || oldFiles && d.PausedWindow != ""
-		if item.Kind == "assistant" && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
+		if projected && (item.Kind == "assistant" || cardTool) && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
 			body := item.Text
 			// iLink has only plain text, with no underline entity or safe markup.
 			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
@@ -157,6 +191,11 @@ func (b *Bridge) observeDelivery(s api.Snapshot) {
 		d.Seen = keep
 	}
 	_ = b.saveLocked()
+	return bodies
+}
+
+func readyDeliveryItem(item api.Item) bool {
+	return item.Status == "completed" || item.Status == "accepted" || item.Status == "failed"
 }
 
 func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {

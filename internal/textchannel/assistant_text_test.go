@@ -1,13 +1,16 @@
 package textchannel
 
 import (
+	"os"
 	"strings"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"testing"
 )
 
 func TestReadableAssistantText(t *testing.T) {
 	const block = "<a2ui>\nroot = Text(\"desktop\")\n</a2ui>"
-	const hint = "Open chat"
+	const hint = "**Card** · Unavailable"
 	example := "```text\n" + block + "\n```"
 	indented := "    " + strings.ReplaceAll(block, "\n", "\n    ")
 	quote := "> " + strings.ReplaceAll(block, "\n", "\n> ")
@@ -15,23 +18,66 @@ func TestReadableAssistantText(t *testing.T) {
 		name, input, want string
 		receiving         bool
 	}{
-		{"complete", "Before\n\n" + block + " \t\n\nAfter", "Before\n\n\n\nAfter", false},
+		{"complete", "Before\n\n" + block + " \t\n\nAfter", "Before\n\n" + hint + "\n\nAfter", false},
 		{"partial", "Before\n\n" + strings.TrimSuffix(block, "</a2ui>"), "Before", true},
 		{"partial marker", "<a2u", "", true},
 		{"desktop-only", block, hint, false},
-		{"desktop-only streaming", block, "", true},
+		{"closed card while streaming", block, hint, true},
 		{"CRLF", strings.ReplaceAll(block, "\n", "\r\n"), hint, false},
 		{"lone CR", strings.ReplaceAll(block, "\n", "\r"), hint, false},
 		{"literal examples", example + "\n\n" + indented + "\n\n" + quote + "\n\n`<a2ui>`", example + "\n\n" + indented + "\n\n" + quote + "\n\n`<a2ui>`", false},
-		{"preserve indentation", indented + "\n\n" + block, indented, false},
-		{"recover heading", strings.TrimSuffix(block, "</a2ui>") + "\n## Keep this\n\n- And this", "## Keep this\n\n- And this", false},
-		{"recover next block", strings.TrimSuffix(block, "</a2ui>") + block + "\n\nAfter", "After", true},
-		{"complete malformed", "<a2ui>\ninvalid DSL\n\n## Still inside\n</a2ui>\n\nAfter", "After", false},
+		{"preserve indentation", indented + "\n\n" + block, indented + "\n\n" + hint, false},
+		{"recover heading", strings.TrimSuffix(block, "</a2ui>") + "\n## Keep this\n\n- And this", hint + "\n\n## Keep this\n\n- And this", false},
+		{"recover next block", strings.TrimSuffix(block, "</a2ui>") + block + "\n\nAfter", hint + "\n\nAfter", true},
+		{"complete malformed", "<a2ui>\ninvalid DSL\n\n## Still inside\n</a2ui>\n\nAfter", hint + "\n\nAfter", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ReadableAssistantText(tc.input, tc.receiving, hint); got != tc.want {
+			if got := (&replyCards{}).projectReplyBody(tc.input, nil, tc.receiving); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBundledCardProjector(t *testing.T) {
+	assets := os.DirFS("../../frontend/dist")
+	if _, err := os.Stat("../../frontend/dist/a2ui-channel.js"); err != nil {
+		t.Skip("build frontend assets first")
+	}
+	projector := NewCardProjector(assets)
+	item := api.Item{Kind: "assistant", Status: "completed", Text: "<a2ui>\nroot = Text(\"Rendered\")\n</a2ui>"}
+	if got := projector.ProjectReply(item, nil, false); got != "**Card**\n\nRendered" {
+		t.Fatalf("bundled projector: %q", got)
+	}
+}
+
+func TestCardLinkProjectionKeepsProseAndFences(t *testing.T) {
+	projector := NewCardProjector(os.DirFS("../../frontend/dist"))
+	fixture := "../../script/fixtures/a2ui/channel-comparison.a2ui"
+	const private = "/Users/synthetic/private/card(draft).a2ui#sha256=abc"
+	const report = "/Users/synthetic/private/report.txt"
+	const camera = "/Users/synthetic/private/unowned.a2ui"
+	file := api.Artifact{ID: "owned", A2UI: true, Name: "comparison.a2ui"}
+	source := "Before [ordinary](" + report + ")\n\n[comparison](<" + private + ">)\n\nMiddle [reference][unowned] after.\n\n[unowned]: <" + camera + ">\n\n```md\n[sample](example.a2ui)\n```"
+	item := api.Item{Kind: "assistant", Status: "completed", Text: "Before ordinary", ChatText: source,
+		Links:     []api.ChatLink{{Destination: private, File: file}, {Destination: report, File: api.Artifact{ID: "ordinary"}}},
+		Artifacts: []api.Artifact{file}}
+	reads := 0
+	body := projector.ProjectReply(item, func(id string) (string, error) {
+		reads++
+		if id != file.ID {
+			t.Fatalf("read unowned link %q", id)
+		}
+		return fixture, nil
+	}, true)
+	for _, leak := range []string{private, report, camera, "SYNTHETIC_OBSCURED", "Event("} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("leaked %q: %s", leak, body)
+		}
+	}
+	if reads != 1 || strings.Count(body, "**卡片**") != 2 || !strings.Contains(body, "**周末工作坊**") ||
+		!strings.Contains(body, "Before ordinary") || !strings.Contains(body, "Middle ") ||
+		!strings.Contains(body, "[sample](example.a2ui)") || !strings.Contains(body, " after.") {
+		t.Fatalf("card link projection changed placement or code: %q (reads %d)", body, reads)
 	}
 }

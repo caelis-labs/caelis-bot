@@ -2,10 +2,14 @@ package textchannel
 
 import (
 	"bytes"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/yuin/goldmark"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
+
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
@@ -17,15 +21,167 @@ const assistantPreviewTag = "<a2ui>"
 var (
 	assistantPreviewKind = ast.NewNodeKind("AssistantDesktopPreview")
 	markdownAfterPreview = regexp.MustCompile("^(?:#{1,6}[ \t]|[-+*][ \t]|[0-9]+[.)][ \t]|\\[[^\\]]+\\](?:\\(|:)|>|\x60{3}|~{3})")
-	assistantMarkdown    = goldmark.New(goldmark.WithParserOptions(parser.WithBlockParsers(
-		util.Prioritized(previewParser{}, 850),
-	))).Parser()
+	assistantMarkdown    = newAssistantMarkdownParser()
 )
 
-// ReadableAssistantText projects the reply for a text channel. Use the Markdown
-// parser for block ownership so literal syntax in samples stays intact.
-func ReadableAssistantText(source string, receiving bool, placeholder string) string {
-	if !strings.Contains(source, "<a2") {
+// IsCardArtifact also identifies older exports that predate the typed flag.
+// Only a typed, owned artifact can be read as a card.
+func IsCardArtifact(file api.Artifact) bool {
+	return file.A2UI || cardDestination(file.Name)
+}
+
+// IsCardTool identifies a tool item whose published artifacts include a card.
+func IsCardTool(item api.Item) bool {
+	return item.Kind == "tool" && slices.ContainsFunc(item.Artifacts, IsCardArtifact)
+}
+
+func cardDestination(destination string) bool {
+	name, _, _ := strings.Cut(markdownfile.Decode(destination), "#")
+	name, _, _ = strings.Cut(name, "?")
+	return strings.EqualFold(path.Ext(name), ".a2ui")
+}
+
+func newAssistantMarkdownParser() parser.Parser {
+	inlines := parser.DefaultInlineParsers()
+	for i, entry := range inlines {
+		if entry.Value == parser.NewLinkParser() {
+			inlines[i].Value = replyLinkParser{parser.NewLinkParser()}
+		}
+	}
+	return parser.NewParser(
+		parser.WithBlockParsers(append(parser.DefaultBlockParsers(), util.Prioritized(previewParser{}, 850))...),
+		parser.WithInlineParsers(inlines...),
+		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+	)
+}
+
+// Goldmark tracks the link start. Record its original closing label and end
+// while the Markdown parser still owns the reader. This leaves code examples,
+// fenced blocks and escaped syntax untouched.
+type replyLinkParser struct{ parser.InlineParser }
+type replyLinkRange struct{ labelEnd, stop int }
+
+func (p replyLinkParser) Parse(parent ast.Node, reader text.Reader, ctx parser.Context) ast.Node {
+	_, before := reader.Position()
+	node := p.InlineParser.Parse(parent, reader, ctx)
+	switch node.(type) {
+	case *ast.Link, *ast.Image:
+		_, after := reader.Position()
+		node.SetAttributeString("reply-link-range", replyLinkRange{before.Start, after.Start})
+	}
+	return node
+}
+
+func (p replyLinkParser) CloseBlock(parent ast.Node, reader text.Reader, ctx parser.Context) {
+	p.InlineParser.(parser.CloseBlocker).CloseBlock(parent, reader, ctx)
+}
+
+// ProjectReply preserves Markdown block ownership and the order of inline and
+// published cards. Ordinary file delivery still uses the caller's own ledger.
+func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string, error), chinese bool) string {
+	if item.Kind != "assistant" && item.Kind != "tool" {
+		return item.Text
+	}
+	cards := replyCards{projector: p, resolve: resolve, chinese: chinese}
+	receiving := item.Status == "inProgress"
+	body := ""
+	if item.Kind == "assistant" {
+		var links map[string]api.Artifact
+		var useChatText bool
+		for _, link := range item.Links {
+			if links == nil {
+				links = make(map[string]api.Artifact)
+			}
+			links[markdownfile.Decode(link.Destination)] = link.File
+			useChatText = useChatText || IsCardArtifact(link.File) && item.ChatText != ""
+		}
+		source := item.Text
+		if useChatText {
+			source = item.ChatText
+		} else {
+			for destination, file := range links {
+				if !IsCardArtifact(file) {
+					delete(links, destination)
+				}
+			}
+		}
+		body = cards.projectReplyBody(source, links, receiving)
+	}
+	if !receiving {
+		for _, file := range item.Artifacts {
+			if IsCardArtifact(file) {
+				if card := cards.file(file); card != "" {
+					if body != "" {
+						body = strings.TrimRight(body, "\r\n") + "\n\n"
+					}
+					body += card
+				}
+			}
+		}
+	}
+	return body
+}
+
+const replyCardLimit = 6
+
+type replyCards struct {
+	projector *CardProjector
+	resolve   func(string) (string, error)
+	chinese   bool
+	count     int
+	rendered  map[string]bool
+}
+
+func (r *replyCards) appendCard(render func() string) string {
+	r.count++
+	if r.count <= replyCardLimit {
+		return cardMarkdown(render(), r.chinese)
+	}
+	if r.count == replyCardLimit+1 {
+		if r.chinese {
+			return "**卡片** · 其余卡片已省略"
+		}
+		return "**Card** · Additional cards omitted"
+	}
+	return ""
+}
+
+func (r *replyCards) file(file api.Artifact) string {
+	if file.ID != "" && r.rendered[file.ID] {
+		return ""
+	}
+	return r.appendCard(func() string {
+		// Record only an actual replacement at this Markdown position, or a
+		// card emitted from the attachment list. Link registration alone is
+		// not proof that the link appeared in the reply.
+		if file.ID != "" {
+			if r.rendered == nil {
+				r.rendered = make(map[string]bool)
+			}
+			r.rendered[file.ID] = true
+		}
+		if !file.A2UI {
+			return ""
+		}
+		return r.projector.projectFile(file.ID, r.resolve, r.chinese)
+	})
+}
+
+func cardMarkdown(body string, chinese bool) string {
+	if chinese {
+		if body == "" {
+			return "**卡片** · 暂无法显示"
+		}
+		return "**卡片**\n\n" + body
+	}
+	if body == "" {
+		return "**Card** · Unavailable"
+	}
+	return "**Card**\n\n" + body
+}
+
+func (r *replyCards) projectReplyBody(source string, links map[string]api.Artifact, receiving bool) string {
+	if !strings.Contains(source, "<a2") && !strings.Contains(strings.ToLower(source), "a2ui") && len(links) == 0 {
 		return source
 	}
 	input := []byte(source)
@@ -38,28 +194,103 @@ func ReadableAssistantText(source string, receiving bool, placeholder string) st
 	root := assistantMarkdown.Parse(text.NewReader(input))
 	var prose strings.Builder
 	end := 0
-	for child := root.FirstChild(); child != nil; child = child.NextSibling() {
-		if block, ok := child.(*previewBlock); ok {
-			prose.WriteString(source[end:block.start])
-			end = block.end
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
 		}
-	}
-	if end == 0 {
-		return source
-	}
+		if block, ok := node.(*previewBlock); ok {
+			prose.WriteString(source[end:block.start])
+			if block.close >= 0 || !receiving {
+				prose.WriteString(r.appendCard(func() string {
+					if block.close < 0 {
+						return ""
+					}
+					value, _ := r.projector.project(strings.TrimSpace(source[block.body:block.close]), r.chinese)
+					return value
+				}))
+				if block.end < len(source) && source[block.end] != '\r' && source[block.end] != '\n' {
+					prose.WriteString("\n\n")
+				}
+			}
+			end = block.end
+			return ast.WalkSkipChildren, nil
+		}
+		if definition, ok := node.(*ast.LinkReferenceDefinition); ok {
+			destination, _ := markdownfile.LinkTarget(definition.Destination)
+			if _, bound := links[markdownfile.Decode(destination)]; bound || cardDestination(destination) {
+				lines := definition.Lines()
+				start, stop := lines.At(0).Start, lines.At(lines.Len()-1).Stop
+				if start >= end && stop <= len(source) {
+					prose.WriteString(source[end:start])
+					end = stop
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		var target []byte
+		switch link := node.(type) {
+		case *ast.Link:
+			target = link.Destination
+		case *ast.Image:
+			target = link.Destination
+		default:
+			return ast.WalkContinue, nil
+		}
+		destination, _ := markdownfile.LinkTarget(target)
+		file, bound := links[markdownfile.Decode(destination)]
+		card := IsCardArtifact(file) || cardDestination(destination)
+		if !card && !bound {
+			return ast.WalkContinue, nil
+		}
+		at, ok := node.AttributeString("reply-link-range")
+		if !ok {
+			return ast.WalkContinue, nil
+		}
+		link := at.(replyLinkRange)
+		start := node.Pos()
+		if start < end || link.stop <= start || link.stop > len(source) {
+			return ast.WalkContinue, nil
+		}
+		prose.WriteString(source[end:start])
+		if card {
+			if !receiving {
+				// Insert a Markdown block even when the link was embedded in
+				// a sentence. The prose and subsequent cards keep their order.
+				standalone := node.Parent().Kind() == ast.KindParagraph && node.Parent().ChildCount() == 1
+				if !standalone {
+					prose.WriteString("\n\n")
+				}
+				prose.WriteString(r.file(file))
+				if !standalone {
+					prose.WriteString("\n\n")
+				}
+			}
+		} else {
+			labelStart := start + 1
+			if node.Kind() == ast.KindImage {
+				labelStart++
+			}
+			if labelStart <= link.labelEnd {
+				prose.WriteString(source[labelStart:link.labelEnd])
+			}
+		}
+		end = link.stop
+		return ast.WalkSkipChildren, nil
+	})
 	prose.WriteString(source[end:])
-	if body := strings.Trim(prose.String(), "\r\n"); strings.TrimSpace(body) != "" {
-		return body
-	}
-	if receiving {
+	body := prose.String()
+	if end != 0 && strings.TrimSpace(body) == "" {
 		return ""
 	}
-	return placeholder
+	if end != 0 {
+		return strings.Trim(body, "\r\n")
+	}
+	return body
 }
 
 type previewBlock struct {
 	ast.BaseBlock
-	start, end int
+	start, body, close, end int
 }
 
 func (*previewBlock) Kind() ast.NodeKind { return assistantPreviewKind }
@@ -80,17 +311,17 @@ func (previewParser) Open(parent ast.Node, reader text.Reader, _ parser.Context)
 	if parent.Kind() != ast.KindDocument || reader.LineOffset() != 0 {
 		return nil, parser.NoChildren
 	}
-	end := segment.Stop
+	end, closeAt := segment.Stop, -1
 	switch {
 	case string(bytes.TrimRight(line, " \t\r\n")) == assistantPreviewTag:
-		end = previewEnd(reader.Source(), end)
+		end, closeAt = previewEnd(reader.Source(), end)
 	case segment.Stop == len(reader.Source()) && len(line) >= 3 && bytes.HasPrefix([]byte(assistantPreviewTag), line):
 		// A streamed prefix at EOF belongs to the preview.
 	default:
 		return nil, parser.NoChildren
 	}
 	reader.AdvanceToEOL()
-	return &previewBlock{start: segment.Start, end: end}, parser.NoChildren
+	return &previewBlock{start: segment.Start, body: segment.Stop, close: closeAt, end: end}, parser.NoChildren
 }
 
 func (previewParser) Continue(node ast.Node, reader text.Reader, _ parser.Context) parser.State {
@@ -105,7 +336,7 @@ func (previewParser) Continue(node ast.Node, reader text.Reader, _ parser.Contex
 // Match the desktop envelope. A complete block owns every line up to its
 // close. A following opener or explicit Markdown boundary can recover a
 // truncated block without interpreting any of its DSL.
-func previewEnd(source []byte, start int) int {
+func previewEnd(source []byte, start int) (end, closeAt int) {
 	recovery := len(source)
 	blank := false
 	for start < len(source) {
@@ -114,9 +345,9 @@ func previewEnd(source []byte, start int) int {
 		trimmed := bytes.TrimRight(line, " \t")
 		switch string(trimmed) {
 		case assistantPreviewTag:
-			return min(recovery, start)
+			return min(recovery, start), -1
 		case "</a2ui>":
-			return start + len(line)
+			return start + len(line), start
 		}
 		if blank && markdownAfterPreview.Match(line) {
 			recovery = min(recovery, start)
@@ -127,5 +358,5 @@ func previewEnd(source []byte, start int) int {
 		}
 		start = len(source) - len(rest)
 	}
-	return recovery
+	return recovery, -1
 }
