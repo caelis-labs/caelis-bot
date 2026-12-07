@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -56,7 +57,7 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 	if current == nil {
 		return api.Approval{}, fmt.Errorf("original Worker approval is unavailable")
 	}
-	if current.Status != "pending" {
+	if current.HistoryOnly || current.Status != "pending" {
 		for _, v := range a.WorkerApprovals() {
 			if v.ID == d.ID {
 				return v, nil
@@ -96,24 +97,6 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 	return api.Approval{ID: d.ID, Owner: "task", Status: "unknown"}, err
 }
 
-func (a *Application) userVisibleApprovals(snapshot api.Snapshot) api.Snapshot {
-	visible := make([]api.Approval, 0, len(snapshot.Approvals))
-	for _, approval := range snapshot.Approvals {
-		if !approval.GuardianCanHideCard() || !a.workerInteractionNoticeAccepted("approval", approval.ID) {
-			visible = append(visible, approval)
-		}
-	}
-	snapshot.Approvals = visible
-	return snapshot
-}
-
-func (a *Application) workerInteractionNoticeAccepted(kind, nativeID string) bool {
-	a.mu.Lock()
-	resident := a.companion
-	a.mu.Unlock()
-	return resident != nil && resident.SystemReceipt(api.WorkerInteractionMessageID(kind, nativeID)).Outcome == "accepted"
-}
-
 // A host report wakes the resident Bot once per original pending Worker
 // request. A dispatching/unknown receipt is never replayed after a crash.
 func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot api.Snapshot) {
@@ -121,15 +104,24 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 		return
 	}
 	for _, approval := range snapshot.Approvals {
-		if !approval.GuardianEligible() || approval.Status != "pending" {
+		if !canNotifyWorkerApproval(approval) {
 			continue
 		}
 		text := fmt.Sprintf("Worker approval %s is pending. Read the original request with bot_interactions.", approval.ID)
-		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text)
+		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text, func() bool {
+			return slices.ContainsFunc(a.allApprovalSnapshot().Approvals, func(current api.Approval) bool {
+				return current.ID == approval.ID && canNotifyWorkerApproval(current)
+			})
+		})
 	}
 }
 
-func (a *Application) deliverWorkerInteraction(ctx context.Context, kind, nativeID, text string) {
+func canNotifyWorkerApproval(approval api.Approval) bool {
+	return approval.ID != "" && approval.Status == "pending" && !approval.HistoryOnly &&
+		(approval.Available == nil || *approval.Available) && approval.GuardianEligible()
+}
+
+func (a *Application) deliverWorkerInteraction(ctx context.Context, kind, nativeID, text string, pending func() bool) {
 	a.mu.Lock()
 	resident := a.companion
 	a.mu.Unlock()
@@ -140,7 +132,7 @@ func (a *Application) deliverWorkerInteraction(ctx context.Context, kind, native
 	if kind == "question" {
 		source = api.SystemWorkerQuestion
 	}
-	_, err := resident.SubmitSystem(ctx, api.SystemMessage{ID: api.WorkerInteractionMessageID(kind, nativeID), Source: source, Text: text})
+	_, err := resident.SubmitSystemWhen(ctx, api.SystemMessage{ID: api.WorkerInteractionMessageID(kind, nativeID), Source: source, Text: text}, pending)
 	if err != nil && a.host.ReportError != nil {
 		a.host.ReportError(err)
 	}

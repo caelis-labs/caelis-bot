@@ -212,11 +212,19 @@ func (r *Runtime) SubmitSystem(ctx context.Context, message api.SystemMessage) (
 	return r.submitSystemLocked(ctx, message)
 }
 
-func (r *Runtime) submitSystemLocked(ctx context.Context, message api.SystemMessage) (api.Receipt, error) {
-	return r.submitSystemBeforeLocked(ctx, message, time.Time{})
+// SubmitSystemWhen checks whether the original request still needs a notice
+// after the resident admission lock is acquired.
+func (r *Runtime) SubmitSystemWhen(ctx context.Context, message api.SystemMessage, pending func() bool) (api.Receipt, error) {
+	r.step.Lock()
+	defer r.step.Unlock()
+	return r.submitSystemBeforeLocked(ctx, message, time.Time{}, pending)
 }
 
-func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.SystemMessage, deadline time.Time) (api.Receipt, error) {
+func (r *Runtime) submitSystemLocked(ctx context.Context, message api.SystemMessage) (api.Receipt, error) {
+	return r.submitSystemBeforeLocked(ctx, message, time.Time{}, nil)
+}
+
+func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.SystemMessage, deadline time.Time, pending func() bool) (api.Receipt, error) {
 	rejected := api.Receipt{ID: message.ID, Outcome: "rejected"}
 	if !message.Valid() {
 		return rejected, errors.New("invalid system message")
@@ -240,8 +248,9 @@ func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.Syst
 	receipt := r.SystemReceipt(message.ID)
 	d := r.deliveries
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if _, exists := d.state.Records[message.ID]; exists {
+	_, exists := d.state.Records[message.ID]
+	d.mu.Unlock()
+	if exists {
 		return receipt, nil
 	}
 	rejected.Deferred = true
@@ -265,6 +274,14 @@ func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.Syst
 	native, ok := r.engine.(api.SystemDelivery)
 	if !ok {
 		return rejected, errors.New("runtime has no system input adapter")
+	}
+	if pending != nil && !pending() {
+		return rejected, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if recorded, exists := d.state.Records[message.ID]; exists {
+		return api.Receipt{ID: message.ID, Outcome: recorded.Outcome}, nil
 	}
 	original := systemDeliveryRecord{Source: message.Source, Provider: r.provider, Fingerprint: fingerprint, Outcome: "unknown"}
 	if err := d.record(message.ID, original); err != nil {

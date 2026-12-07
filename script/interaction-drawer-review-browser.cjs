@@ -16,7 +16,7 @@ async page=>{
     const args=await panel.evaluate(()=>window.fixtureWorkerContinue);
     if(args?.[0]!=='fixture-drawer-worker'||args[2]!=='给原 Worker 的后续消息')throw Error('Worker continuation lost original target');
     if(await panel.locator('[data-interaction-drawer]').count())throw Error('settled unknown appeared in the drawer');
-    await panel.locator('.interaction-history').getByText('审批结果待核对').waitFor({timeout:6000});
+    if(await panel.locator('.interaction-history').count())throw Error('approval history left a timeline row');
    }finally{await panel.close();}
   })(),
   (async()=>{

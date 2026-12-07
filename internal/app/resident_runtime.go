@@ -183,7 +183,6 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				priorAdmission = admission
 				entry.bot.RequestTick()
 			}
-			snapshot = a.userVisibleApprovals(snapshot)
 			for i, item := range snapshot.Items {
 				if len(item.AsyncQuestions) == 0 {
 					continue
