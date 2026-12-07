@@ -16,6 +16,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	tableast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/renderer"
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
@@ -70,7 +71,7 @@ func assistantMessages(body string) []outgoingText {
 	var result []outgoingText
 	var raw, formatted strings.Builder
 	fenceOpen, fenceClose := "", ""
-	tableHeader, tableDivider, tableUntil := "", "", -1
+	tableHeaders := markdownTableContinuations(body)
 	flush := func() {
 		if raw.Len() == 0 {
 			return
@@ -87,17 +88,14 @@ func assistantMessages(body string) []outgoingText {
 		}
 	}
 	lines := strings.SplitAfter(body, "\n")
-	for i, line := range lines {
+	offset := 0
+	for _, line := range lines {
+		tableHeader := tableHeaders[offset]
+		offset += len(line)
 		if line == "" {
 			continue
 		}
-		if i+1 < len(lines) && strings.Contains(line, "|") && isMarkdownTableDivider(lines[i+1]) {
-			tableHeader, tableDivider, tableUntil = line, lines[i+1], i+1
-		} else if i > tableUntil && tableUntil >= 0 {
-			if strings.TrimSpace(line) == "" || !strings.Contains(line, "|") {
-				tableHeader, tableDivider, tableUntil = "", "", -1
-			}
-		}
+
 		lineUnits := len(utf16.Encode([]rune(line)))
 		if lineUnits > limit-64 {
 			flush()
@@ -109,9 +107,8 @@ func assistantMessages(body string) []outgoingText {
 		reserve := len(fenceClose) + 4
 		if raw.Len() > 0 && utf16Length(formatted.String())+lineUnits+reserve > limit {
 			flush()
-			if tableUntil >= 0 && i > tableUntil {
+			if tableHeader != "" && utf16Length(tableHeader)+lineUnits+reserve <= limit {
 				formatted.WriteString(tableHeader)
-				formatted.WriteString(tableDivider)
 			}
 		}
 		raw.WriteString(line)
@@ -188,17 +185,28 @@ func asyncQuestionCard(body string) bool {
 	return strings.Contains(body, "\n提示：发送 /answer ") || strings.Contains(body, "\n回答请输入") || strings.Contains(body, "\n回答已提交。") || strings.Contains(body, "\n回答投递结果待核对")
 }
 
-func isMarkdownTableDivider(line string) bool {
-	line = strings.TrimSpace(line)
-	if !strings.Contains(line, "|") || !strings.Contains(line, "-") {
-		return false
-	}
-	for _, r := range line {
-		if r != '|' && r != '-' && r != ':' && r != ' ' && r != '\t' {
-			return false
+// Use the same grammar as the HTML adapter. Table rows can lack a pipe,
+// and an aligned single-column delimiter can as well.
+func markdownTableContinuations(body string) map[int]string {
+	result := make(map[int]string)
+	doc := telegramMarkdown.Parser().Parse(text.NewReader([]byte(body)))
+	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
+		table, ok := node.(*tableast.Table)
+		if !ok || table.ChildCount() < 2 {
+			continue
+		}
+		header, firstRow := table.FirstChild(), table.FirstChild().NextSibling()
+		// The delimiter has no AST node. Retain its original bytes together
+		// with the header, including any trailing line break characters.
+		lineStart := strings.LastIndexByte(body[:header.Pos()], '\n') + 1
+		dataStart := strings.LastIndexByte(body[:firstRow.Pos()], '\n') + 1
+		prefix := body[lineStart:dataStart]
+		for row := firstRow; row != nil; row = row.NextSibling() {
+			rowStart := strings.LastIndexByte(body[:row.Pos()], '\n') + 1
+			result[rowStart] = prefix
 		}
 	}
-	return true
+	return result
 }
 
 func isFormatRejection(err error) bool {
