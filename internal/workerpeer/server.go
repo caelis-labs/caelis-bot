@@ -737,7 +737,12 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if read != nil {
 			ctx = workerread.WithScope(ctx, read)
 		}
-		if in.WantHistory {
+		if in.HistoryBefore != nil {
+			if read != nil || len(*in.HistoryBefore) > 4096 {
+				return fail(errors.New("worker_history_cursor_invalid"))
+			}
+			ctx = workerread.WithPage(ctx, *in.HistoryBefore)
+		} else if in.WantHistory {
 			ctx = workerread.WithHistory(ctx)
 		}
 		out.Messages, err = p.ReadWorkConversation(ctx, id)

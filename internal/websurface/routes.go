@@ -7,7 +7,9 @@ func (s *Server) registerActions() {
 	for _, entry := range []action{
 		{Path: "/api/v1/tasks/worker-list", Function: b.WorkerTasks, Read: true},
 		{Path: "/api/v1/tasks/worker-conversation", Function: b.WorkerTaskConversation, Read: true},
+		{Path: "/api/v1/tasks/worker-history", Function: b.WorkerTaskHistory, Read: true},
 		{Path: "/api/v1/tasks/worker-observation", Function: b.WorkerTaskObservation, Read: true},
+		{Path: "/api/v1/tasks/worker-updates", Function: b.WorkerTaskUpdates, Read: true},
 		// The Worker Manager owns the human follow-up receipt and execution
 		// fence for stop. Keep the Web composer lease at admission and use
 		// the original Worker ledger for reconciliation.

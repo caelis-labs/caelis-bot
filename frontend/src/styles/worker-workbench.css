@@ -59,7 +59,8 @@
   display: none;
 }
 
-.worker-turn + .worker-turn {
+.worker-turn + .worker-turn,
+[data-worker-page] + [data-worker-page] > .worker-turn:first-child {
   margin-top: 22px;
 }
 

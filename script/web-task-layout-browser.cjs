@@ -53,7 +53,8 @@ async page=>{
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
-  if(path==='/api/v1/tasks/worker-observation')return json({
+  if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
+ if(path==='/api/v1/tasks/worker-observation')return json({
    task:selected===legacy?{...legacy,status:'failed'}:selected,
    items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
    pendingFollowup:selected===running?'fixture-pending-receipt':undefined,
@@ -62,7 +63,7 @@ async page=>{
    sends.push(args);
    return json({id:args[1],outcome:'accepted'});
   }
-  if(path==='/api/v1/tasks/worker-conversation')return json({status:selected?.status,messages:selected===legacy?[{id:'legacy-reply',role:'assistant',text:'旧记录仍可阅读。'}]:[]});
+  if(path==='/api/v1/tasks/worker-conversation'||path==='/api/v1/tasks/worker-history')return json({status:selected?.status,messages:selected===legacy?[{id:'legacy-reply',role:'assistant',text:'旧记录仍可阅读。'}]:[]});
   const method=names[path];
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(async({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});

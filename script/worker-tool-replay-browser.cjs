@@ -55,9 +55,10 @@ async page=>{
  await clone.locator('> button').click();
 
  // The earlier page adds a different group and does not shift or renumber either later group.
- await page.locator('.worker-chat-earlier').click();
+ await page.locator('.worker-chat-scroll').hover();
+ await page.mouse.wheel(0,-100000);
  await page.getByText('读取 3 个文件 · go.mod',{exact:true}).waitFor();
- await page.getByText('工具调用（4）',{exact:true}).waitFor();
+
  await assertGroup(clone,cloneIDs,'closed group after earlier page');
  await assertGroup(go,testIDs,'test group after earlier page');
  await page.getByText('读取 3 个文件 · go.mod',{exact:true}).scrollIntoViewIfNeeded();

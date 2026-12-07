@@ -21,7 +21,11 @@ export type WorkerMessage = {
 // row for the same native ID must not shrink back to that bounded projection.
 export function historyCoversObservation(full:string,observed:string):boolean {
  if(full.startsWith(observed))return true;
- if(full.length>observed.length-1&&observed.endsWith('…')&&Array.from(observed).length===16001&&full.startsWith(observed.slice(0,-1)))return true;
+ if(full.length>observed.length-1&&observed.endsWith('…')&&full.startsWith(observed.slice(0,-1))){
+  if(Array.from(observed).length===16001)return true;
+  const bytes=new TextEncoder().encode(observed.slice(0,-1)).length;
+  if(bytes>=(32<<10)-3&&bytes<=32<<10)return true;
+ }
  if(observed.length>=((128<<10)-3)/3&&full.endsWith(observed)){
   const bytes=new TextEncoder().encode(observed).length;
   return bytes>=(128<<10)-3&&bytes<=(128<<10);
@@ -75,17 +79,27 @@ export function mergeWorkerOrder(history:string[],observation:string[]):string[]
 
 const workerTurnID=(row:WorkerMessage)=>row.turnKey?`turn:${row.turnKey}`:`message:${row.id}`;
 
-export function workerMessages(conversation?:TaskConversation,items:Item[]=[],windowStartsAt?:string):WorkerMessage[] {
+const workerHistoryIndex=new WeakMap<TaskConversation,Map<string,WorkerMessage>>();
+function historyRows(conversation?:TaskConversation){
+ const cached=conversation&&workerHistoryIndex.get(conversation);
+ if(cached)return cached;
  const messages=new Map<string,WorkerMessage>();
  for(const message of conversation?.messages??[])for(const row of historical(message))messages.set(row.id,row);
  const history=new Map<string,WorkerMessage>();
  for(const item of conversation?.history?.items??[]){
-  const row=projectItem(item,messages.get(item.historyId??''));
+  const stored=messages.get(item.historyId??'');
+  const row=projectItem(item,stored);
   if(row)history.set(row.id,row);
  }
  // Older owners may return only the messages. Preserve their order and join
  // any observation with the same native ID.
  if(!conversation?.history)for(const [id,row] of messages)history.set(id,row);
+ if(conversation)workerHistoryIndex.set(conversation,history);
+ return history;
+}
+
+export function workerMessages(conversation?:TaskConversation,items:Item[]=[],windowStartsAt?:string):WorkerMessage[] {
+ const history=historyRows(conversation);
 
  const observed=new Map<string,WorkerMessage>();
  for(const item of items){

@@ -36,7 +36,11 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	var historyPages [][]api.Item
 	elapsed := map[string]int64{}
 	seen := map[string]bool{}
-	before := ""
+	before, paged := workerread.Page(ctx)
+	limit := 64
+	if paged {
+		limit = workerread.PageSize
+	}
 	readTurns := map[string]bool{}
 	cursors := map[string]bool{}
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
@@ -76,7 +80,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			}
 			return nil
 		}
-		path := "/sessions/" + idPath(sid) + "/reconnect?history_turns=" + strconv.Itoa(64)
+		path := "/sessions/" + idPath(sid) + "/reconnect?history_turns=" + strconv.Itoa(limit)
 		if before != "" {
 			path += "&history_before=" + url.QueryEscape(before)
 		}
@@ -163,15 +167,17 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			}
 			cursors[next] = true
 		}
-		var older []api.TaskConversationMessage
-		for _, item := range projection.completed() {
-			if seen[item.ID] {
-				continue
+		if !paged {
+			var older []api.TaskConversationMessage
+			for _, item := range projection.completed() {
+				if seen[item.ID] {
+					continue
+				}
+				seen[item.ID] = true
+				older = append(older, item)
 			}
-			seen[item.ID] = true
-			older = append(older, item)
+			ordered = append(older, ordered...)
 		}
-		ordered = append(older, ordered...)
 		if history != nil {
 			rows := append(projection.current(), activity.Items...)
 			projection.sortItems(rows)
@@ -182,13 +188,13 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 		}
-		if next == "" {
+		if paged || next == "" {
 			if history != nil {
 				items := []api.Item{}
 				for i := len(historyPages) - 1; i >= 0; i-- {
 					items = append(items, historyPages[i]...)
 				}
-				*history = api.WorkerHistory{Items: items, ElapsedMS: elapsed}
+				*history = api.WorkerHistory{Items: items, ElapsedMS: elapsed, Paged: paged, Before: next}
 			}
 			if ordered == nil {
 				return []api.TaskConversationMessage{}, nil

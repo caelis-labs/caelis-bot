@@ -7,7 +7,7 @@ async page => {
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  const workerMethods=`switch(method){
   case 'WorkerTasks':return [${JSON.stringify(task)}];
-  case 'WorkerTaskConversation':return {status:'completed',messages:[]};
+  case 'WorkerTaskHistory':case 'WorkerTaskConversation':return {status:'completed',messages:[]};
   case 'WorkerTaskObservation':return window.followupFixture.observation();
   case 'ContinueWorkerTask':return window.followupFixture.send(args[1]);
   case 'WorkerTaskReceipt':return window.followupFixture.receipt(args[1]);
@@ -35,7 +35,7 @@ async page => {
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-followup',capabilities:{web:true},fixture:true}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  const method=names[path],args=route.request().postDataJSON()?.args??[];
+  const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
   return route.fulfill({json:{value}});

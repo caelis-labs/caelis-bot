@@ -1,6 +1,7 @@
 // Disposable UI fixture: serves the built React surfaces with synthetic facts.
 // No application data, native backend connection or model requests.
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {a2uiFixture} from './chat-a2ui-fixture.mjs';
@@ -618,9 +619,39 @@ window.fixtureSendRegression=async(modes=['accepted','attachments-accepted','att
   return window.fixtureSendResult={ok:true,results};
  }catch(error){return window.fixtureSendResult={ok:false,error:String(error),results,failed:activeCase};}
 };
+const longWorkerReply=(method,stage,before,value)=>{
+ const reads=window.fixtureLongWorkerReads??=[];
+ reads.push({method,stage,before,bytes:new TextEncoder().encode(JSON.stringify(value)).length,at:performance.now()});
+ return structuredClone(value);
+};
 export const Call={ByName:async(name,...args)=>{
  const method=name.split('.').at(-1);
- if(window.fixtureToolReplay&&['WorkerTasks','WorkerTaskObservation','WorkerTaskConversation'].includes(method)){
+ if(window.fixtureLongWorker&&previewParams.get('fixture')==='worker-long-history'){
+  const stage=Number(sessionStorage.getItem('fixture-long-worker-stage')||0);
+  const frame=window.fixtureLongWorker[stage];
+  const approval={id:'fixture-long-approval',owner:'task',taskId:frame.observation.task.id,taskTitle:frame.observation.task.title,
+   title:'检查隔离记录',status:'pending',questions:[],choices:[{id:'reject',label:'拒绝',scope:'reject_once'}]};
+  if(method==='WorkerTasks')return [frame.observation.task];
+  if(method==='WorkerTaskObservation'){return longWorkerReply(method,stage,undefined,{...frame.observation,approvals:[approval]});}
+  if(method==='WorkerTaskUpdates'){
+   const known=args[1];
+   const rows=[];
+   const items=frame.observation.items.filter(item=>{
+    const revision=window.fixtureLongWorkerHashes[stage][item.id];
+    rows.push({id:item.id,revision});return known[item.id]!==revision;
+   });
+   return longWorkerReply(method,stage,undefined,{observation:{...frame.observation,approvals:[approval],items},rows});
+  }
+  if(method==='WorkerTaskConversation')return longWorkerReply(method,stage,undefined,frame.full);
+  if(method==='WorkerTaskHistory'){
+   const before=args[1]||'',index=before?frame.pages.findIndex(page=>page.history.before===before)+1:0;
+   if((before&&index===0)||!frame.pages[index])throw Error('fixture cursor not available');
+   if(before&&window.fixtureHoldWorkerPage)await new Promise(resolve=>{window.fixtureReleaseWorkerPage=resolve;});
+   return longWorkerReply(method,stage,before,frame.pages[index]);
+  }
+  snapshot.approvals=[approval];
+ }
+ if(window.fixtureToolReplay&&['WorkerTasks','WorkerTaskObservation','WorkerTaskConversation','WorkerTaskHistory'].includes(method)){
   const stage=Number(sessionStorage.getItem('fixture-tool-replay-stage')||0);
   const frame=window.fixtureToolReplay[stage];
   if(method==='WorkerTasks')return [frame.observation.task];
@@ -684,7 +715,7 @@ export const Call={ByName:async(name,...args)=>{
   if(method==='WorkerTaskSelection')return window.fixtureWorkerDrawer.selected;
   if(method==='WorkerTasks')return window.fixtureWorkerDrawer.list();
   if(method==='WorkerTaskObservation')return structuredClone(window.fixtureWorkerDrawer.observation(args[0]));
-  if(method==='WorkerTaskConversation')return window.fixtureWorkerDrawer.conversation();
+  if(method==='WorkerTaskConversation'||method==='WorkerTaskHistory')return window.fixtureWorkerDrawer.conversation();
  }
  if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
  if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){window.fixtureRememberApproval?.(p.id,args[0].choice);p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
@@ -719,9 +750,15 @@ const localFiles=process.env.BOT_PREVIEW_FIXTURE==='chat-local-files'
 const toolReplay=process.env.BOT_WORKER_TIMELINE_REPLAY
  ? '\nwindow.fixtureToolReplay='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_WORKER_TIMELINE_REPLAY,'utf8')).frames)+';'
  : '';
+const longFrames=process.env.BOT_WORKER_LONG_HISTORY_REPLAY
+ ? JSON.parse(readFileSync(process.env.BOT_WORKER_LONG_HISTORY_REPLAY,'utf8')).frames
+ : null;
+const longWorker=longFrames?'\nwindow.fixtureLongWorker='+JSON.stringify(longFrames)+
+ ';window.fixtureLongWorkerHashes='+JSON.stringify(longFrames.map(frame=>Object.fromEntries(frame.observation.items.map(item=>
+  [item.id,createHash('sha256').update(JSON.stringify(item)).digest('hex')]))))+';':'';
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles+toolReplay);return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles+toolReplay+longWorker);return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}

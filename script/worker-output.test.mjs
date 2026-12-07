@@ -453,3 +453,33 @@ test('a window that starts on a tool reports loaded calls, and tool updates keep
  const late={...first,status:'in_progress'};
  assert.equal(retainWorkerOutput([first,second],[second,late],undefined,true)[0].status,'completed');
 });
+
+test('native history keeps the earlier cursor through a moving head and a temporarily smaller page',async()=>{
+ const {updateWorkerHistory,prependWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
+  id,historyId:id,turnKey:id,kind:'user',text:id,status:'completed'
+ }))}});
+ const ids=state=>[...state.earlier,state.latest].flatMap(entry=>entry.history.items.map(row=>row.id));
+ let state=updateWorkerHistory(undefined,page(['b','c','d'],'to-a'));
+ state=prependWorkerHistory(state,page(['a'],''));
+ state=updateWorkerHistory(state,page(['d','e'],'latest-tail'));
+ assert.deepEqual(ids(state),['a','b','c','d','e']);
+ assert.equal(state.before,'');
+ state=updateWorkerHistory(state,page(['c','d','e'],'to-b'));
+ assert.deepEqual(ids(state),['a','b','c','d','e']);
+});
+
+test('a suspended Worker history read bridges a gap in native order',async()=>{
+ const {connectWorkerHistory,updateWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
+  id,turnKey:id,kind:'user',text:id,status:'completed'
+ }))}});
+ const previous=updateWorkerHistory(undefined,page(['a','b'],''));
+ const next=page(['e','f'],'before-e');
+ const bridge=await connectWorkerHistory(previous.latest,next,async before=>{
+  assert.equal(before,'before-e');
+  return page(['b','c','d'],'earlier');
+ });
+ const result=updateWorkerHistory(previous,next,bridge);
+ assert.deepEqual([...result.earlier,result.latest].flatMap(entry=>entry.history.items.map(row=>row.id)),['a','b','c','d','e','f']);
+});

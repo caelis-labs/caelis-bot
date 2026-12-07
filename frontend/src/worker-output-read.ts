@@ -51,6 +51,17 @@ function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
   .map(id=>items.get(id)!);
 }
 
+// A native page scopes the hot overlay. Older observations can overlap many
+// pages and are not entitled to introduce a second copy of their turns.
+export function observationForHistory(items:Item[],history?:TaskConversation,activeTurn?:string){
+ const page=history?.history;
+ if(!page?.paged||!page.items.length)return items;
+ const turns=new Set(page.items.map(item=>item.turnKey).filter(Boolean));
+ const members=new Set(page.items.map(workerItemIdentity));
+ return items.filter(item=>item.kind==='approvalNotice'||(item.turnKey?
+  turns.has(item.turnKey)||item.turnKey===activeTurn:members.has(workerItemIdentity(item))));
+}
+
 function needsTimelineRead(previous:Item[],current:Item[],retained:Item[],history?:TaskConversation){
  const originalRows=(items:Item[])=>items.filter(item=>item.id&&item.kind!=='approvalNotice');
  const persisted=new Map((history?.history?.items??[]).map(item=>[workerItemIdentity(item),item]));
@@ -106,7 +117,7 @@ export function createWorkerOutputReader(io:{
     io.observationFailed(false);
     return;
    }
-   const before=previous?.items??[],current=next.items;
+   const before=observationForHistory(previous?.items??[],lastTranscript,previous?.activeTurnKey),current=observationForHistory(next.items,lastTranscript,next.activeTurnKey);
    const retained=retainWorkerOutput(before,current,lastTranscript,io.stableReads);
    const first=retained.find(item=>item.kind!=='approvalNotice');
    let windowStartsAt=previous?.windowStartsAt;
@@ -161,9 +172,14 @@ export function createWorkerOutputReader(io:{
     if(!live)return false;
     if(!value||!Array.isArray(value.messages))throw new Error('worker_history_unavailable');
     lastTranscript=value;
-    if(!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status))historyRequestedFor=generation;
+    if(value.history?.paged||!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status)){
+     // Observation may have identified the active turn while this page was
+     // in flight. A page already containing it needs no second startup read.
+     const active=previous?.activeTurnKey;
+     historyRequestedFor=active&&value.history?.paged&&value.history.items.some(item=>item.turnKey===active)?historyGeneration():generation;
+    }
     io.history(value);io.historyFailed(false);
-    historySettled=generation===historyGeneration()&&workerTerminal.has(value.status)&&workerTerminal.has(status);
+    historySettled=generation===historyGeneration()&&(value.history?.paged||workerTerminal.has(value.status))&&workerTerminal.has(status);
     return true;
    }catch(error){if(live){unavailableError(error);io.historyFailed(true)}return false;}
   };

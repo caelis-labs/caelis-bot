@@ -646,12 +646,6 @@ body[data-surface="worker-task"] .worker-chat {
   margin: 24px 0;
 }
 
-.worker-chat-earlier {
-  display: block;
-  margin: 0 auto 20px;
-  font-size: 12px;
-}
-
 .worker-chat button:focus-visible {
   outline: 2px solid var(--caelis-focus);
   outline-offset: 2px;

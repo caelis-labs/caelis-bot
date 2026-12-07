@@ -27,7 +27,7 @@ export function WorkerDisclosure({label,children,className,defaultOpen=false,onI
   <div id={id} hidden={!open} onClickCapture={event=>{
    // Opening a nested output keeps its ancestors visible when work completes.
    if(event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))setManual(true);
-  }}>{(!lazy||manual!==undefined)&&children}</div>
+  }}>{(!lazy||open||manual!==undefined)&&children}</div>
  </div>;
 }
 
@@ -109,15 +109,15 @@ function ToolOutput({output,label}:{output:string;label:string}){
  </div>;
 }
 
-export function WorkerTools({rows,report,onInteract}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void}){
+export function WorkerTools({rows,report,onInteract,historic=false}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;historic?:boolean}){
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
  const tools=rows.map(toolPresentation);
  const heading=toolGroupHeading(tools,t);
  const partial=rows.some(row=>row.incomplete);
- const count=isWorkerInvocation(rows[0])?t(partial?'chat.workbenchLoadedToolCount':'chat.workbenchToolCount',{count:rows.length}):'';
+ const count=!historic&&isWorkerInvocation(rows[0])?t(partial?'chat.workbenchLoadedToolCount':'chat.workbenchToolCount',{count:rows.length}):'';
  const GroupIcon=tools.every(tool=>tool.kind===tools[0].kind)?tools[0].Icon:FolderOpenIcon;
- return <WorkerDisclosure className="worker-tool-group" defaultOpen={running} onInteract={onInteract} title={heading}
+ return <WorkerDisclosure className="worker-tool-group" defaultOpen={running&&!historic} lazy={historic} onInteract={onInteract} title={heading}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
   {count&&<span className="worker-group-count">{count}</span>}{running&&<WorkerSpinner/>}</>}>
   <div className="worker-tool-rows">{rows.map((row,index)=>{

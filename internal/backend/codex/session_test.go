@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,13 +157,16 @@ func (f *sessionFixture) serve(peer net.Conn) {
 				ItemsView     string `json:"itemsView"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
-			if p.ItemsView == "full" && p.SortDirection == "asc" && p.Limit == 20 {
+			if p.ItemsView == "full" && (p.SortDirection == "asc" && p.Limit == 20 || p.SortDirection == "desc" && p.Limit > 0 && p.Limit <= 8) {
 				f.mu.Lock()
 				turns := append([]nativeTurn(nil), f.history...)
 				if worker, exists := f.workers[p.ThreadID]; exists {
 					turns = append([]nativeTurn(nil), worker.Turns...)
 				}
 				f.mu.Unlock()
+				if p.SortDirection == "desc" {
+					slices.Reverse(turns)
+				}
 				start := 0
 				if p.Cursor != "" {
 					start, _ = strconv.Atoi(p.Cursor)
@@ -171,7 +175,7 @@ func (f *sessionFixture) serve(peer net.Conn) {
 					f.emitTo(peer, wireMessage{ID: m.ID, Error: &NativeError{Code: -32602, Message: "invalid cursor"}})
 					continue
 				}
-				end := min(start+20, len(turns))
+				end := min(start+p.Limit, len(turns))
 				next := ""
 				if end < len(turns) {
 					next = strconv.Itoa(end)

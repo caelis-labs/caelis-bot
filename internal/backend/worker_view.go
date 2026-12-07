@@ -61,6 +61,16 @@ func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.Ta
 	}
 	return s.workerView.ReadTaskConversation(workerread.WithHistory(ctx), id)
 }
+
+// WorkerTaskHistory reads a window from the original transcript without
+// changing the model-facing result contract or acknowledging native read state.
+func (s *Service) WorkerTaskHistory(ctx context.Context, id, before string) (api.TaskConversation, error) {
+	if s.workerView == nil || len(before) > 4096 {
+		return api.TaskConversation{}, errors.New("worker_view_unavailable")
+	}
+	return s.workerView.ReadTaskConversation(workerread.WithPage(ctx, before), id)
+}
+
 func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.WorkerTaskObservation, error) {
 	if s.workerView == nil {
 		return api.WorkerTaskObservation{}, errors.New("worker_view_unavailable")
@@ -99,6 +109,29 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		out.StopToken = api.WorkerStopToken(v.State)
 	}
 	return out, nil
+}
+
+// WorkerTaskUpdates is stateless. Each checkpoint describes only the caller's
+// previous bounded display rows and never selects another owner or a mutation.
+func (s *Service) WorkerTaskUpdates(ctx context.Context, id string, known map[string]string) (api.WorkerTaskChanges, error) {
+	if len(known) > 512 {
+		return api.WorkerTaskChanges{}, errors.New("worker_observation_checkpoint_invalid")
+	}
+	observation, err := s.WorkerTaskObservation(ctx, id)
+	if err != nil {
+		return api.WorkerTaskChanges{}, err
+	}
+	rows := make([]api.WorkerTaskRow, 0, len(observation.Items))
+	changed := []api.Item{}
+	for _, item := range observation.Items {
+		revision := api.WorkFingerprint(item)
+		rows = append(rows, api.WorkerTaskRow{ID: item.ID, Revision: revision})
+		if known[item.ID] != revision {
+			changed = append(changed, item)
+		}
+	}
+	observation.Items = changed
+	return api.WorkerTaskChanges{Observation: observation, Rows: rows}, nil
 }
 
 type workerWorkbenchControls interface {

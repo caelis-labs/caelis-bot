@@ -8,7 +8,7 @@ import {backend} from './desktop';
 import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
 
-const readHistory=(id:string)=>backend<TaskConversation>('WorkerTaskConversation',id);
+const readHistory=(id:string,before:string)=>backend<TaskConversation>('WorkerTaskHistory',id,before);
 const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
 
 const desktopLayoutKey='caelis.chat.split';
