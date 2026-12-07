@@ -97,6 +97,26 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 	return api.Approval{ID: d.ID, Owner: "task", Status: "unknown"}, err
 }
 
+func (a *Application) channelSnapshot() api.Snapshot {
+	return a.approvalsForNotifications(a.Backend.Snapshot())
+}
+
+// Phone and OS notifications suppress requests already delivered to the Bot.
+// The desktop inbox keeps the original card available while it is pending.
+func (a *Application) approvalsForNotifications(snapshot api.Snapshot) api.Snapshot {
+	a.mu.Lock()
+	resident := a.companion
+	a.mu.Unlock()
+	if resident == nil {
+		return snapshot
+	}
+	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), func(card api.Approval) bool {
+		return card.GuardianEligible() && !(card.Action == "permission" && card.Target == "") &&
+			resident.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome == "accepted"
+	})
+	return snapshot
+}
+
 // A host report wakes the resident Bot once per original pending Worker
 // request. A dispatching/unknown receipt is never replayed after a crash.
 func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot api.Snapshot) {

@@ -303,7 +303,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	cards := textchannel.NewCardProjector(app.host.ProductAssets)
 	if app.Telegram == nil {
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
-			Snapshot:    app.Backend.Snapshot,
+			Snapshot:    app.channelSnapshot,
 			Cards:       cards,
 			Diagnostics: app.host.Diagnostics.Write,
 			Recovery:    app.Backend.RecoveryState,
@@ -331,7 +331,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	if app.Weixin == nil {
 		remote, remoteErr := weixin.Open(app.root, weixin.Host{
 			Diagnostics: app.host.Diagnostics,
-			Snapshot:    app.Backend.Snapshot,
+			Snapshot:    app.channelSnapshot,
 			Cards:       cards,
 			WorkStates:  app.workerStates,
 			Recovery:    app.Backend.RecoveryState,
