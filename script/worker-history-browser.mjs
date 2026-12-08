@@ -55,16 +55,19 @@ async page=>{
   await firstInput.waitFor();
   const turns=await page.locator('.worker-turn').evaluateAll(nodes=>nodes.map(node=>({
    ids:[...node.querySelectorAll('article[data-worker-message]')].map(row=>row.dataset.workerMessage),
-   elapsed:node.querySelector('.worker-turn-duration')?.textContent,
+   process:node.querySelector('.worker-turn-process > button')?.textContent,
+   expanded:node.querySelector('.worker-turn-process > button')?.getAttribute('aria-expanded'),
   })));
   check(turns.length===22,surface+' lost or fragmented a turn on pagination');
   for(const [i,turn] of turns.entries()){
    const prefix='native-turn-'+(i+1);
    check(turn.ids.join()===prefix+'-user,'+prefix+'-final',surface+' reordered turn '+(i+1));
-   const expected=i===0?'用时 1 分 3 秒':i===21?'用时 2 分 5 秒':undefined;
-   check(turn.elapsed===expected,surface+' displayed an incorrect or unsupported duration on turn '+(i+1));
+   check(turn.expanded==='false',surface+' did not default completed turn '+(i+1)+' to collapsed');
+   const expected=i===0?'已完成，用时 1 分 3 秒':i===21?'已完成，用时 2 分 5 秒':'已完成';
+   check(turn.process===expected,surface+' displayed an incorrect or unsupported process summary on turn '+(i+1)+': '+turn.process);
   }
   const first=page.locator('.worker-turn').first();
+  await first.locator('.worker-turn-process > button').click();
   await first.locator('.worker-tool-group > button').click();
   await first.locator('.worker-tool-details > button').click();
   check(await first.getByText('合成工具输出 1',{exact:true}).isVisible(),surface+' lost the historical tool output');

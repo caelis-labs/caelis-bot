@@ -570,3 +570,151 @@ test('empty native presentation pages advance to the next original cursor',async
  assert.equal(page,head);
  await assert.rejects(readWorkerHistoryPage('same',async()=>empty('same')),/worker_history_boundary_changed/);
 });
+
+test('Worker tool action summaries deduplicate action kinds and omit tool names, commands, paths and counts',async()=>{
+ const {translator}=await import('../frontend/src/i18n/core.ts');
+ const {groupWorkerTimeline,workerMessages}=await import('../frontend/src/worker-messages.ts');
+ const {workerToolGroupSummary,workerToolGroupActionKinds}=await import('../frontend/src/worker-turn-presentation.ts');
+ const zh=translator('zh-CN').t,en=translator('en').t;
+ const tool=(id,workerTool,activity)=>({
+  id,role:'tool',turnKey:'turn-1',text:'',status:'completed',artifacts:[],
+  tool:{id,kind:'tool',turnKey:'turn-1',text:'',status:'completed',details:'',requestId:'',artifacts:[],activity:activity??null,workerTool},
+ });
+ const reads=[
+  tool('r1',{kind:'read',title:'go.mod'},{kind:'read',target:'go.mod'}),
+  tool('r2',{kind:'read',title:'README.md'},{kind:'read',target:'README.md'}),
+  tool('r3',{kind:'execute',title:'sed -n 1,20p main.go'},{kind:'read',target:'main.go'}),
+ ];
+ assert.deepEqual(workerToolGroupActionKinds(reads),['read']);
+ assert.equal(workerToolGroupSummary(reads,zh),'已读取文件');
+ assert.equal(workerToolGroupSummary(reads,en),'Read files');
+ assert.ok(!/go\.mod|README|sed|3/.test(workerToolGroupSummary(reads,zh)));
+
+ const edits=[
+  tool('e1',{kind:'edit',title:'frontend/src/WorkerChat.tsx'}),
+  tool('e2',{kind:'delete',title:'old.ts'}),
+  tool('e3',{kind:'move',title:'a.ts -> b.ts'}),
+ ];
+ assert.equal(workerToolGroupSummary(edits,zh),'已编辑文件');
+ assert.equal(workerToolGroupSummary(edits,en),'Edited files');
+
+ const readAndRun=[
+  tool('rr1',{kind:'read',title:'package.json'}),
+  tool('rr2',{kind:'execute',title:'go test ./internal/...'}),
+  tool('rr3',{kind:'read',title:'Makefile'}),
+  tool('rr4',{kind:'terminal',title:'npm run build'}),
+ ];
+ assert.deepEqual(workerToolGroupActionKinds(readAndRun),['read','execute']);
+ assert.equal(workerToolGroupSummary(readAndRun,zh),'已读取文件并运行命令');
+ assert.equal(workerToolGroupSummary(readAndRun,en),'Read files and ran commands');
+ assert.ok(!/go test|npm|package\.json|4/.test(workerToolGroupSummary(readAndRun,zh)));
+
+ const multi=[
+  tool('m1',{kind:'read',title:'a.go'}),
+  tool('m2',{kind:'edit',title:'a.go'}),
+  tool('m3',{kind:'execute',title:'go test ./...'}),
+ ];
+ assert.equal(workerToolGroupSummary(multi,zh),'已读取文件、编辑文件并运行命令');
+ assert.equal(workerToolGroupSummary(multi,en),'Read files, edited files, and ran commands');
+
+ const unknown=[
+  tool('u1',{kind:'other',title:'mcp__custom_lookup'},{kind:'tool',target:'mcp__custom_lookup'}),
+  tool('u2',{title:'mystery_tool'}),
+ ];
+ assert.equal(workerToolGroupSummary(unknown,zh),'已调用工具');
+ assert.equal(workerToolGroupSummary(unknown,en),'Used tools');
+ assert.ok(!/mcp__custom_lookup|mystery_tool|2/.test(workerToolGroupSummary(unknown,zh)));
+
+ const webRefined=[tool('w1',{kind:'other',title:'WebSearch'},{kind:'web',target:''})];
+ assert.equal(workerToolGroupSummary(webRefined,zh),'已搜索网络');
+
+ // Consecutive tools including terminal merge until an assistant progress row divides them.
+ const rawItems=[
+  {id:'t1',historyId:'t1',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'read',title:'a.go'}},
+  {id:'t2',historyId:'t2',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'terminal',title:'go test'}},
+  {id:'p1',historyId:'p1',turnKey:'turn-1',kind:'assistant',workerPhase:'commentary',text:'正在修复测试。',status:'completed'},
+  {id:'t3',historyId:'t3',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'edit',title:'a.go'}},
+ ];
+ const groups=groupWorkerTimeline(workerMessages({status:'running',messages:[],history:{items:rawItems}},[]));
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['t1','t2'],['p1'],['t3']]);
+ assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件并运行命令');
+ assert.equal(workerToolGroupSummary(groups[2],zh),'已编辑文件');
+});
+
+test('Worker turns stay expanded while running, fold completed process outside the single final reply, and preserve failed or cancelled reasons',async()=>{
+ const {translator}=await import('../frontend/src/i18n/core.ts');
+ const {workerMessages,workerTurns}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel}=await import('../frontend/src/worker-turn-presentation.ts');
+ const zh=translator('zh-CN').t,en=translator('en').t;
+ const row=(id,turnKey,kind,text,extra={})=>({id,historyId:id,turnKey,kind,text,status:'completed',artifacts:[],...extra});
+ const attachment={id:'task-file:t:report',name:'report.md'};
+ const image={id:'task-file:t:shot',name:'result.png'};
+ const link={destination:'https://example.com/report',file:attachment};
+
+ const completedItems=[
+  row('u1','t1','user','检查构建并附上报告'),
+  row('c1','t1','assistant','先读取配置并执行构建。',{workerPhase:'commentary'}),
+  row('tool1','t1','tool','',{workerTool:{kind:'read',title:'go.mod'}}),
+  row('steer1','t1','user','顺便导出结果截图'),
+  row('tool2','t1','tool','',{workerTool:{kind:'execute',title:'make build'}}),
+  row('f1','t1','assistant','构建完成，见附件与链接。',{workerPhase:'final_answer',artifacts:[attachment,image],links:[link]}),
+  row('cleanup1','t1','tool','',{workerTool:{kind:'execute',title:'cleanup'},status:'failed'}),
+ ];
+ const [completedTurn]=workerTurns(workerMessages({status:'completed',messages:[],history:{items:completedItems}},[]));
+
+ const runningPart=partitionWorkerTurn(completedTurn,{activeTurn:'t1',taskStatus:'running',isLatestTurn:true});
+ assert.equal(runningPart.running,true);
+ assert.equal(runningPart.input?.id,'u1');
+ assert.equal(runningPart.finalReply,undefined);
+ assert.deepEqual(runningPart.process.map(r=>r.id),['c1','tool1','steer1','tool2','f1','cleanup1']);
+
+ const donePart=partitionWorkerTurn(completedTurn,{activeTurn:undefined,taskStatus:'completed',isLatestTurn:true});
+ assert.equal(donePart.running,false);
+ assert.equal(donePart.terminalState,'completed');
+ assert.equal(donePart.input?.id,'u1');
+ assert.equal(donePart.finalReply?.id,'f1');
+ assert.deepEqual(donePart.finalReply?.artifacts,[attachment,image]);
+ assert.deepEqual(donePart.finalReply?.links,[link]);
+ assert.deepEqual(donePart.process.map(r=>r.id),['c1','tool1','steer1','tool2','cleanup1'],'final reply is shown once outside and not duplicated inside process');
+
+ assert.equal(workerTurnProcessLabel('completed',63212,zh),'已完成，用时 1 分 3 秒');
+ assert.equal(workerTurnProcessLabel('completed',7100,zh),'已完成，用时 7 秒');
+ assert.equal(workerTurnProcessLabel('completed',undefined,zh),'已完成');
+ assert.equal(workerTurnProcessLabel('completed',63212,en),'Completed in 1m 3s');
+ assert.equal(workerTurnProcessLabel('completed',7100,en),'Completed in 7s');
+
+ // Legacy turn without workerPhase still identifies the trailing assistant message as finalReply.
+ const legacyItems=[
+  row('lu','t-legacy','user','Run check'),
+  row('lp','t-legacy','assistant','Inspecting files...'),
+  row('lt','t-legacy','tool','',{workerTool:{kind:'read',title:'README.md'}}),
+  row('lf','t-legacy','assistant','All checks passed.'),
+ ];
+ const [legacyTurn]=workerTurns(workerMessages({status:'completed',messages:[],history:{items:legacyItems}},[]));
+ const legacyPart=partitionWorkerTurn(legacyTurn,{taskStatus:'completed',isLatestTurn:true});
+ assert.equal(legacyPart.finalReply?.id,'lf');
+ assert.deepEqual(legacyPart.process.map(r=>r.id),['lp','lt']);
+
+ // Failed and cancelled turns without finalReply preserve terminal status and available reason.
+ const failedItems=[
+  row('fu','t-fail','user','部署到测试环境'),
+  row('fc','t-fail','assistant','正在连接远端服务…',{workerPhase:'commentary'}),
+  row('ft','t-fail','tool','',{workerTool:{kind:'execute',title:'deploy'},status:'failed'}),
+ ];
+ const [failedTurn]=workerTurns(workerMessages({status:'failed',messages:[],history:{items:failedItems}},[]));
+ const failedPart=partitionWorkerTurn(failedTurn,{taskStatus:'failed',isLatestTurn:true});
+ assert.equal(failedPart.running,false);
+ assert.equal(failedPart.terminalState,'failed');
+ assert.equal(failedPart.finalReply,undefined);
+ assert.deepEqual(failedPart.process.map(r=>r.id),['fc','ft']);
+ assert.equal(workerTurnProcessLabel('failed',12400,zh),'未完成，用时 12 秒');
+ assert.equal(workerFailureReason({source:'codex',execution:'x',code:'rateLimitExceeded',reason:'The native model request reached a rate limit.',retryable:true,willRetry:false,retryExhausted:true},zh),'模型请求触发频率限制。');
+ assert.equal(workerFailureReason({source:'codex',execution:'x',code:'rateLimitExceeded',reason:'The native model request reached a rate limit.',retryable:true,willRetry:false,retryExhausted:true},en),'The model request reached a rate limit.');
+ assert.equal(workerFailureReason({source:'caelis',execution:'x',code:'unknown',reason:'The native turn failed; no reliable error category is available.',retryable:null,willRetry:null,retryExhausted:null},zh),undefined);
+ assert.equal(workerFailureReason({source:'acp',execution:'x',code:'custom_quota',reason:'自定义额度不足',retryable:null,willRetry:null,retryExhausted:null},zh),'自定义额度不足');
+
+ const cancelledPart=partitionWorkerTurn(failedTurn,{taskStatus:'cancelled',isLatestTurn:true});
+ assert.equal(cancelledPart.terminalState,'cancelled');
+ assert.equal(cancelledPart.finalReply,undefined);
+ assert.equal(workerTurnProcessLabel('cancelled',5200,zh),'已停止，用时 5 秒');
+});
