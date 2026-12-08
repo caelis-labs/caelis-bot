@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,9 +87,15 @@ func TestRuntimeProfilesAndDraftsStaySeparate(t *testing.T) {
 	}
 }
 func TestRestartGuardPreservesUnknownWork(t *testing.T) {
-	e := newTestEngine()
-	a, _ := fixtureApp(t, e, Host{})
-	defer a.Close()
+	var fileReads, dispatches int
+	a, _ := fixtureApp(t, newTestEngine(), Host{ResolveFiles: func([]string) ([]api.InputFile, error) {
+		fileReads++
+		return nil, nil
+	}})
+	a.Backend.SetUserSubmitter(func(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
+		dispatches++
+		return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
+	})
 	if err := a.Backend.PrepareRestart(func() error { return os.ErrPermission }); err == nil {
 		t.Fatal("guard ignored")
 	}
@@ -97,7 +104,22 @@ func TestRestartGuardPreservesUnknownWork(t *testing.T) {
 	if err := a.Backend.PrepareRestart(func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Backend.Submit(t.Context(), api.Submission{ID: "no-dispatch"}); err == nil {
-		t.Fatal("admission stayed open")
+	assertRestartSubmissionRejected(t, t.Context(), a, api.Submission{ID: "no-dispatch", Text: "blocked input", FileIDs: []string{"fixture-file"}})
+	if fileReads != 0 || dispatches != 0 {
+		t.Fatalf("restart refusal resolved files or dispatched input: reads=%d dispatches=%d", fileReads, dispatches)
+	}
+	a.Backend.CancelRestart()
+	next := api.Submission{ID: "explicit-next", Text: "next input"}
+	receipt, err := a.Backend.Submit(t.Context(), next)
+	if err != nil || receipt.ID != next.ID || receipt.Outcome != "accepted" || dispatches != 1 {
+		t.Fatalf("cancel restart did not admit the next explicit input once: %+v, %v, dispatches=%d", receipt, err, dispatches)
+	}
+}
+
+func assertRestartSubmissionRejected(t *testing.T, ctx context.Context, a *Application, in api.Submission) {
+	t.Helper()
+	receipt, err := a.Backend.Submit(ctx, in)
+	if err != nil || receipt.ID != in.ID || receipt.Outcome != "rejected" {
+		t.Fatalf("restart admission did not return the original rejection for %q: %+v, %v", in.ID, receipt, err)
 	}
 }

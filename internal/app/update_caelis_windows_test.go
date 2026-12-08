@@ -232,9 +232,7 @@ func TestWindowsCaelisApplicationUpdatePreservesActiveWork(t *testing.T) {
 	if err := a.PrepareUpdate(); err != nil {
 		t.Fatal("active application update preparation", err)
 	}
-	if _, err := a.Backend.Submit(ctx, api.Submission{ID: "must-stay-fenced", Text: "must not execute"}); err == nil {
-		t.Fatal("update admission remained open")
-	}
+	assertRestartSubmissionRejected(t, ctx, a, api.Submission{ID: "must-stay-fenced", Text: "must not execute"})
 	if err := a.Close(); err != nil {
 		t.Fatal("application update detach", err)
 	}

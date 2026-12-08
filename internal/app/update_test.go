@@ -60,18 +60,14 @@ func TestUpdateAdmitsUnresolvedConversationAndFreezesAdmission(t *testing.T) {
 		if e.closed != 0 {
 			t.Fatal("update cancelled backend work")
 		}
-		if _, err := a.Backend.Submit(t.Context(), api.Submission{ID: "must-not-run"}); err == nil {
-			t.Fatal("admission remained open")
-		}
+		assertRestartSubmissionRejected(t, t.Context(), a, api.Submission{ID: "must-not-run"})
 		a.CancelUpdate()
 	}
 	e.snapshot = api.Snapshot{}
 	if err := a.PrepareUpdate(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Backend.Submit(t.Context(), api.Submission{ID: "must-not-run"}); err == nil {
-		t.Fatal("admission remained open")
-	}
+	assertRestartSubmissionRejected(t, t.Context(), a, api.Submission{ID: "must-not-run"})
 	a.CancelUpdate()
 }
 
