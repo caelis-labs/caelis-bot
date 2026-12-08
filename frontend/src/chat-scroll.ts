@@ -22,6 +22,7 @@ export class ChatScroll {
  }
 
  get following() { return this.pinned; }
+ get autoAdjusting() { return this.inputFrame === 0 && this.layoutFrame !== 0; }
  set following(value: boolean) {
   this.pinned = value;
   this.element.toggleAttribute?.('data-following', value);

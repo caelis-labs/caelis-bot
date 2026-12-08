@@ -140,6 +140,8 @@
     --caelis-focus: #363875;
     --caelis-link: #363875;
     --caelis-selected: #e2e2f2;
+    --scrollbar-thumb: color-mix(in oklab, var(--caelis-text) 78%, transparent);
+    --scrollbar-thumb-hover: var(--caelis-text);
     --line: currentColor;
     --muted: var(--ink);
   }
@@ -149,6 +151,8 @@
     --caelis-focus: #d0d1ff;
     --caelis-link: #d0d1ff;
     --caelis-selected: #484862;
+    --scrollbar-thumb: color-mix(in oklab, var(--caelis-text) 78%, transparent);
+    --scrollbar-thumb-hover: var(--caelis-text);
     --line: currentColor;
     --muted: var(--ink);
   }
