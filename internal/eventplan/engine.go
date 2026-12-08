@@ -58,7 +58,15 @@ func Open(path string, now time.Time) (*Engine, error) {
 		switch o.Status {
 		case "collecting":
 			o.Status, o.Issue = "unknown", "collection_unconfirmed"
+			if o.Finished.IsZero() {
+				o.Finished = now
+			}
 			changed = true
+		case "unknown":
+			if o.Finished.IsZero() {
+				o.Finished = now
+				changed = true
+			}
 		case "dispatching":
 			o.Status = "unknown_wake"
 			changed = true

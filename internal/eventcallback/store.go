@@ -28,13 +28,16 @@ var callbackIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 const maxMergedReadRanges = 64
 
 type Store struct {
-	mu       sync.Mutex
-	db       *sql.DB
-	path     string
-	opts     Options
-	closed   bool
-	notified map[string]map[string]bool // provider -> set of receiptIDs covered by an accepted wake in this process
-	wakers   map[string]func()          // provider -> non-blocking wake signal
+	mu           sync.Mutex
+	db           *sql.DB
+	path         string
+	opts         Options
+	closed       bool
+	notified     map[string]map[string]bool // provider -> set of receiptIDs covered by an accepted wake in this process
+	nextWakerID  uint64
+	wakers       map[string]map[uint64]func() // provider -> id -> non-blocking wake signal
+	ticking      map[string]bool              // provider -> serialized Tick in flight
+	deferredWake map[string]string            // provider -> wakeID confirmed deferred whose DB clear failed
 }
 
 func Open(path string, opts Options) (*Store, error) {
@@ -71,11 +74,13 @@ func Open(path string, opts Options) (*Store, error) {
 	}
 
 	s := &Store{
-		db:       db,
-		path:     path,
-		opts:     opts,
-		notified: map[string]map[string]bool{},
-		wakers:   map[string]func(){},
+		db:           db,
+		path:         path,
+		opts:         opts,
+		notified:     map[string]map[string]bool{},
+		wakers:       map[string]map[uint64]func(){},
+		ticking:      map[string]bool{},
+		deferredWake: map[string]string{},
 	}
 	if err := s.recoverStartup(); err != nil {
 		_ = db.Close()
@@ -131,10 +136,45 @@ func initSchema(db *sql.DB) error {
 			pending_wake_id TEXT NOT NULL DEFAULT '',
 			pending_wake_count INTEGER NOT NULL DEFAULT 0,
 			pending_wake_status TEXT NOT NULL DEFAULT '',
-			pending_wake_origins_json TEXT NOT NULL DEFAULT '[]'
+			pending_wake_origins_json TEXT NOT NULL DEFAULT '[]',
+			pending_wake_receipts_json TEXT NOT NULL DEFAULT '[]'
 		);
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	return ensureCallbackWakeColumns(db)
+}
+
+func ensureCallbackWakeColumns(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(callback_wakes)`)
+	if err != nil {
+		return err
+	}
+	hasReceipts := false
+	for rows.Next() {
+		var (
+			cid, notNull, pk int
+			name, colType    string
+			dflt             sql.NullString
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if name == "pending_wake_receipts_json" {
+			hasReceipts = true
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if !hasReceipts {
+		if _, err := db.Exec(`ALTER TABLE callback_wakes ADD COLUMN pending_wake_receipts_json TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) recoverStartup() error {
@@ -175,21 +215,47 @@ func (s *Store) Options() Options {
 	return s.opts
 }
 
-func (s *Store) SetWakeNotifier(provider string, notify func()) {
-	s.mu.Lock()
-	if notify == nil {
-		delete(s.wakers, provider)
-	} else {
-		s.wakers[provider] = notify
+// RegisterWakeNotifier subscribes a non-blocking wake signal for provider and
+// returns an idempotent unregister function that removes only this registration.
+func (s *Store) RegisterWakeNotifier(provider string, notify func()) func() {
+	if provider == "" || notify == nil {
+		return func() {}
 	}
+	s.mu.Lock()
+	s.nextWakerID++
+	id := s.nextWakerID
+	if s.wakers[provider] == nil {
+		s.wakers[provider] = map[uint64]func(){}
+	}
+	s.wakers[provider][id] = notify
 	s.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if group := s.wakers[provider]; group != nil {
+				delete(group, id)
+				if len(group) == 0 {
+					delete(s.wakers, provider)
+				}
+			}
+			s.mu.Unlock()
+		})
+	}
 }
 
 func (s *Store) notifyProvider(provider string) {
 	s.mu.Lock()
-	fn := s.wakers[provider]
+	var fns []func()
+	if group := s.wakers[provider]; len(group) > 0 {
+		fns = make([]func(), 0, len(group))
+		for _, fn := range group {
+			fns = append(fns, fn)
+		}
+	}
 	s.mu.Unlock()
-	if fn != nil {
+	for _, fn := range fns {
 		fn()
 	}
 }
@@ -224,27 +290,19 @@ func (s *Store) Register(provider string, req RegisterRequest) (Registration, er
 		return Registration{}, fmt.Errorf("%w: specify either ttlSeconds or until, not both", ErrInvalidArguments)
 	}
 
-	now := s.opts.Now().UTC()
-	var expiresAt time.Time
-	switch {
-	case req.Until != "":
+	var parsedUntil time.Time
+	if req.Until != "" {
 		parsed, err := time.Parse(time.RFC3339, req.Until)
 		if err != nil {
 			return Registration{}, fmt.Errorf("%w: until must be RFC3339 with offset", ErrInvalidArguments)
 		}
-		ttl := parsed.Sub(now)
-		if ttl < MinTicketTTL || ttl > MaxTicketTTL {
-			return Registration{}, fmt.Errorf("%w: until must be between 30s and 7d in the future", ErrInvalidArguments)
-		}
-		expiresAt = parsed.UTC()
-	case req.TTLSeconds != 0:
+		parsedUntil = parsed.UTC()
+	}
+	if req.TTLSeconds != 0 {
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl < MinTicketTTL || ttl > MaxTicketTTL {
 			return Registration{}, fmt.Errorf("%w: ttlSeconds must be between 30 and 604800", ErrInvalidArguments)
 		}
-		expiresAt = now.Add(ttl)
-	default:
-		expiresAt = now.Add(s.opts.DefaultTicketTTL)
 	}
 
 	fp := registrationFingerprint(req)
@@ -254,6 +312,7 @@ func (s *Store) Register(provider string, req RegisterRequest) (Registration, er
 	if s.closed {
 		return Registration{}, ErrStoreClosed
 	}
+	now := s.opts.Now().UTC()
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -275,6 +334,23 @@ func (s *Store) Register(provider string, req RegisterRequest) (Registration, er
 			return Registration{}, err
 		}
 		return Registration{Ticket: existing, Duplicate: true}, nil
+	}
+
+	// Dynamic relative TTL bounds apply only when minting a new ticket so
+	// idempotent retries of an existing until-based registration still resolve
+	// against its original identity without re-disclosing the token.
+	var expiresAt time.Time
+	switch {
+	case req.Until != "":
+		ttl := parsedUntil.Sub(now)
+		if ttl < MinTicketTTL || ttl > MaxTicketTTL {
+			return Registration{}, fmt.Errorf("%w: until must be between 30s and 7d in the future", ErrInvalidArguments)
+		}
+		expiresAt = parsedUntil
+	case req.TTLSeconds != 0:
+		expiresAt = now.Add(time.Duration(req.TTLSeconds) * time.Second)
+	default:
+		expiresAt = now.Add(s.opts.DefaultTicketTTL)
 	}
 
 	var activeCount int
@@ -372,6 +448,57 @@ func (s *Store) Remove(provider, callbackID string) error {
 	}
 	if removedLetter {
 		s.notifyProvider(provider)
+	}
+	return nil
+}
+
+// AuthorizeDelivery performs a read-only pre-flight credential and lifecycle
+// check before the HTTP layer allocates and reads a request body. Deliver still
+// re-verifies credentials and ticket state inside the durable write transaction.
+func (s *Store) AuthorizeDelivery(ticketID, token string) error {
+	if ticketID == "" || token == "" {
+		return ErrInvalidTicket
+	}
+	tokenHash := sha256Hex([]byte(token))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrStoreClosed
+	}
+	now := s.opts.Now().UTC()
+
+	var (
+		storedHash, status, receiptID string
+		expiresNano                   int64
+	)
+	err := s.db.QueryRow(`
+		SELECT token_hash, status, expires_at, receipt_id
+		FROM callback_tickets
+		WHERE ticket_id = ?`, ticketID).Scan(&storedHash, &status, &expiresNano, &receiptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidTicket
+	}
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(tokenHash), []byte(storedHash)) != 1 {
+		return ErrInvalidTicket
+	}
+	// Tickets that already accepted a letter must proceed to body reading so
+	// Deliver can distinguish an identical-body idempotent retry (200) from a
+	// conflicting body (409).
+	if receiptID != "" {
+		return nil
+	}
+	switch status {
+	case StatusRevoked:
+		return ErrTicketRevoked
+	case StatusExpired:
+		return ErrTicketExpired
+	}
+	if !now.Before(time.Unix(0, expiresNano).UTC()) {
+		return ErrTicketExpired
 	}
 	return nil
 }

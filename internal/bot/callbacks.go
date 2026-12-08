@@ -16,17 +16,44 @@ import (
 
 func (r *Runtime) ConfigureEventCallbacks(svc *eventcallback.Service) {
 	r.mu.Lock()
-	old := r.callbacks
+	oldUnreg := r.callbackUnreg
+	if r.stopped {
+		r.callbacks = nil
+		r.callbackUnreg = nil
+		r.mu.Unlock()
+		if oldUnreg != nil {
+			oldUnreg()
+		}
+		return
+	}
+	if r.callbacks == svc && (svc == nil || r.callbackUnreg != nil) {
+		r.mu.Unlock()
+		if svc != nil {
+			r.RequestTick()
+		}
+		return
+	}
 	r.callbacks = svc
+	r.callbackUnreg = nil
 	provider := r.provider
 	r.mu.Unlock()
-	if old != nil && old != svc {
-		old.SetWakeNotifier(provider, nil)
+
+	if oldUnreg != nil {
+		oldUnreg()
 	}
-	if svc != nil {
-		svc.SetWakeNotifier(provider, r.RequestTick)
-		r.RequestTick()
+	if svc == nil {
+		return
 	}
+	unreg := svc.RegisterWakeNotifier(provider, r.RequestTick)
+	r.mu.Lock()
+	if r.stopped || r.callbacks != svc {
+		r.mu.Unlock()
+		unreg()
+		return
+	}
+	r.callbackUnreg = unreg
+	r.mu.Unlock()
+	r.RequestTick()
 }
 
 func (r *Runtime) eventCallbackService() *eventcallback.Service {

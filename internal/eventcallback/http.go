@@ -178,6 +178,13 @@ func (s *Server) handler() http.Handler {
 			return
 		}
 
+		// Authenticate the ticket and check non-body lifecycle gates before
+		// parsing Content-Type or allocating/reading request body bytes.
+		if err := s.store.AuthorizeDelivery(ticketID, token); err != nil {
+			s.writeDeliveryError(w, err)
+			return
+		}
+
 		contentType, ok := normalizeContentType(r.Header.Get("Content-Type"))
 		if !ok {
 			writeHTTPError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json, text/*, or application/x-www-form-urlencoded")
@@ -185,6 +192,10 @@ func (s *Server) handler() http.Handler {
 		}
 
 		maxBytes := int64(s.store.Options().MaxBodyBytes)
+		if r.ContentLength > maxBytes {
+			writeHTTPError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "callback body exceeds the maximum allowed size")
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {

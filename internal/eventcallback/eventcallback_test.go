@@ -3,10 +3,12 @@ package eventcallback
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -771,5 +773,621 @@ with urllib.request.urlopen(req, timeout=5) as resp:
 	}
 	if tested == 0 {
 		t.Fatal("expected at least one standard client (curl/python3/node) on host")
+	}
+}
+
+func TestRegisterUntilIdempotentRetryAfterTTLShrinkAndConflictSemantics(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	until := now.Add(45 * time.Second).Format(time.RFC3339)
+	req := RegisterRequest{ID: "until-job", Label: "Until Job", Context: "Check job", Until: until}
+	first, err := store.Register("codex", req)
+	if err != nil {
+		t.Fatalf("initial until register failed: %v", err)
+	}
+	if first.Duplicate || first.DeliveryToken == "" {
+		t.Fatalf("expected fresh ticket with token, got %+v", first)
+	}
+
+	// 20s later, remaining TTL is 25s (< MinTicketTTL 30s). Retrying the exact
+	// original request must succeed idempotently without re-disclosing the token.
+	now = now.Add(20 * time.Second)
+	retry, err := store.Register("codex", req)
+	if err != nil {
+		t.Fatalf("idempotent until retry after 20s failed: %v", err)
+	}
+	if !retry.Duplicate || retry.DeliveryToken != "" || retry.Ticket.TicketID != first.Ticket.TicketID || !retry.Ticket.ExpiresAt.Equal(first.Ticket.ExpiresAt) || retry.Ticket.Status != StatusPending {
+		t.Fatalf("unexpected idempotent retry result: %+v", retry)
+	}
+
+	// Same ID with changed until or context must still fail with ErrIDConflict.
+	changedUntil := req
+	changedUntil.Until = first.Ticket.ExpiresAt.Add(-time.Second).Format(time.RFC3339)
+	if _, err := store.Register("codex", changedUntil); !errors.Is(err, ErrIDConflict) {
+		t.Fatalf("changed until on existing ID expected ErrIDConflict, got %v", err)
+	}
+	changedCtx := req
+	changedCtx.Context = "different context"
+	if _, err := store.Register("codex", changedCtx); !errors.Is(err, ErrIDConflict) {
+		t.Fatalf("changed context on existing ID expected ErrIDConflict, got %v", err)
+	}
+
+	// A brand-new ID with only 25s remaining must still be rejected by dynamic TTL bounds.
+	freshShort := req
+	freshShort.ID = "brand-new-short"
+	if _, err := store.Register("codex", freshShort); !errors.Is(err, ErrInvalidArguments) {
+		t.Fatalf("new ticket with 25s until expected ErrInvalidArguments, got %v", err)
+	}
+
+	// After expiry (t+50s), original retry preserves identity and reports StatusExpired
+	// without re-disclosing the token; conflicting args still return ErrIDConflict.
+	now = now.Add(30 * time.Second)
+	expiredRetry, err := store.Register("codex", req)
+	if err != nil {
+		t.Fatalf("expired original retry failed: %v", err)
+	}
+	if !expiredRetry.Duplicate || expiredRetry.DeliveryToken != "" || expiredRetry.Ticket.Status != StatusExpired {
+		t.Fatalf("expected idempotent expired ticket without token, got %+v", expiredRetry)
+	}
+	if _, err := store.Register("codex", changedCtx); !errors.Is(err, ErrIDConflict) {
+		t.Fatalf("conflicting retry on retained expired ID expected ErrIDConflict, got %v", err)
+	}
+
+	// Once settled retention elapses and the tombstone is pruned, the old past
+	// until timestamp is treated as a new registration and rejected.
+	now = now.Add(store.Options().SettledRetention + time.Minute)
+	if _, err := store.Register("codex", req); !errors.Is(err, ErrInvalidArguments) {
+		t.Fatalf("past until after tombstone retention expected ErrInvalidArguments, got %v", err)
+	}
+}
+
+func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQLite(t *testing.T) {
+	t.Run("same-process-unknown-accepted-no-rewake-and-new-letter-wakes", func(t *testing.T) {
+		now := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+			Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+
+		deliver := func(id, body string) {
+			t.Helper()
+			reg, err := store.Register("codex", RegisterRequest{ID: id, Label: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Case 1: L1 arrives -> W1 returns unknown -> reconciled accepted -> no duplicate wake for L1.
+		deliver("L1", "body-1")
+		now = now.Add(2 * time.Second)
+		var wakes []Wake
+		var settledIDs []string
+		receiptOutcome := "unknown"
+		d := WakeDelivery{
+			Ready: func() bool { return true },
+			Submit: func(_ context.Context, w Wake) (string, error) {
+				wakes = append(wakes, w)
+				if len(wakes) == 1 {
+					return "unknown", nil
+				}
+				return "accepted", nil
+			},
+			Receipt: func(id string) string { return receiptOutcome },
+			Settled: func(ids []string) { settledIDs = append(settledIDs, ids...) },
+		}
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 1 || wakes[0].UnreadCount != 1 {
+			t.Fatalf("expected W1 with unread=1, got %+v", wakes)
+		}
+
+		// Reconcile W1 as accepted without any new letters -> must NOT re-wake L1.
+		receiptOutcome = "accepted"
+		now = now.Add(time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(settledIDs) != 1 || settledIDs[0] != wakes[0].ID {
+			t.Fatalf("expected W1 settled, got %+v", settledIDs)
+		}
+		now = now.Add(30 * time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 1 {
+			t.Fatalf("old unread letter L1 was woken again after unknown->accepted: %+v", wakes)
+		}
+
+		// Case 2: L2 arrives -> W2 returns unknown -> L3 arrives WHILE W2 is pending/unknown ->
+		// W2 reconciles accepted (marks L1+L2, NOT L3) -> L3 must trigger W3!
+		deliver("L2", "body-2")
+		now = now.Add(2 * time.Second)
+		receiptOutcome = "unknown"
+		d.Submit = func(_ context.Context, w Wake) (string, error) {
+			wakes = append(wakes, w)
+			if len(wakes) == 2 {
+				return "unknown", nil
+			}
+			return "accepted", nil
+		}
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 2 || wakes[1].UnreadCount != 2 {
+			t.Fatalf("expected W2 with unread=2, got %+v", wakes)
+		}
+
+		// New letter L3 arrives while W2 is still unknown.
+		now = now.Add(time.Second)
+		deliver("L3", "body-3")
+
+		// Reconcile W2 as accepted; L3 must remain unnotified and trigger W3 once rate limit passes.
+		receiptOutcome = "accepted"
+		now = now.Add(time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 2 {
+			t.Fatalf("W3 fired before rate limit elapsed: %+v", wakes)
+		}
+		now = now.Add(10 * time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 3 || wakes[2].UnreadCount != 3 {
+			t.Fatalf("expected W3 covering new letter L3 (unread=3), got %+v", wakes)
+		}
+		// No further duplicate wakes after W3 accepted.
+		now = now.Add(30 * time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 3 {
+			t.Fatalf("unexpected extra wake after W3: %+v", wakes)
+		}
+	})
+
+	t.Run("restart-reconciles-original-set-without-marking-new-letter", func(t *testing.T) {
+		now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		dbPath := filepath.Join(t.TempDir(), "event-callbacks.sqlite")
+		s1, err := Open(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg1, err := s1.Register("caelis", RegisterRequest{ID: "r1", Label: "r1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s1.Deliver(reg1.Ticket.TicketID, reg1.DeliveryToken, "text/plain", []byte("one")); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(2 * time.Second)
+		var firstWake Wake
+		if err := s1.Tick(t.Context(), "caelis", now, WakeDelivery{
+			Ready:  func() bool { return true },
+			Submit: func(_ context.Context, w Wake) (string, error) { firstWake = w; return "unknown", nil },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if firstWake.ID == "" {
+			t.Fatal("expected first wake ID")
+		}
+		if err := s1.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Restart with the persisted unknown wake; reconcile accepted -> r1 must NOT re-wake.
+		s2, err := Open(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s2.Close()
+
+		// Deliver r2 after restart while firstWake is still unreconciled.
+		reg2, err := s2.Register("caelis", RegisterRequest{ID: "r2", Label: "r2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s2.Deliver(reg2.Ticket.TicketID, reg2.DeliveryToken, "text/plain", []byte("two")); err != nil {
+			t.Fatal(err)
+		}
+
+		var postRestartWakes []Wake
+		var settled []string
+		d2 := WakeDelivery{
+			Ready: func() bool { return true },
+			Receipt: func(id string) string {
+				if id == firstWake.ID {
+					return "accepted"
+				}
+				return "unknown"
+			},
+			Submit: func(_ context.Context, w Wake) (string, error) {
+				postRestartWakes = append(postRestartWakes, w)
+				return "accepted", nil
+			},
+			Settled: func(ids []string) { settled = append(settled, ids...) },
+		}
+		now = now.Add(time.Second)
+		if err := s2.Tick(t.Context(), "caelis", now, d2); err != nil {
+			t.Fatal(err)
+		}
+		if len(settled) != 1 || settled[0] != firstWake.ID {
+			t.Fatalf("expected original wake settled after restart, got %+v", settled)
+		}
+		// Advance past MinWakeInterval: r2 arrived after firstWake was created, so it must wake!
+		now = now.Add(10 * time.Second)
+		if err := s2.Tick(t.Context(), "caelis", now, d2); err != nil {
+			t.Fatal(err)
+		}
+		if len(postRestartWakes) != 1 || postRestartWakes[0].UnreadCount != 2 {
+			t.Fatalf("expected single wake for post-pending arrival r2 (unread=2), got %+v", postRestartWakes)
+		}
+	})
+
+	t.Run("write-failure-during-reconcile-and-post-submit-recovers-cleanly", func(t *testing.T) {
+		now := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+			Now: clock, CoalesceWindow: time.Second, MinWakeInterval: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+
+		reg, err := store.Register("codex", RegisterRequest{ID: "wf-1", Label: "wf-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("wf")); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+
+		// Inject a SQLite write failure right before Step 6 settles an accepted Submit.
+		var wakes []Wake
+		var settled []string
+		d := WakeDelivery{
+			Ready: func() bool { return true },
+			Submit: func(_ context.Context, w Wake) (string, error) {
+				wakes = append(wakes, w)
+				if _, err := store.db.Exec(`CREATE TRIGGER block_wake_update BEFORE UPDATE ON callback_wakes BEGIN SELECT RAISE(ABORT, 'injected_write_failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+				return "accepted", nil
+			},
+			Receipt: func(id string) string {
+				if len(wakes) > 0 && id == wakes[0].ID {
+					return "accepted"
+				}
+				return "unknown"
+			},
+			Settled: func(ids []string) { settled = append(settled, ids...) },
+		}
+		if err := store.Tick(t.Context(), "codex", now, d); err == nil {
+			t.Fatal("expected write failure error from Step 6")
+		}
+		if len(settled) != 0 {
+			t.Fatalf("Settled must not fire when reconciliation write fails: %+v", settled)
+		}
+
+		// While write failure persists, reconciling again fails cleanly without duplicating wakes or calling Settled.
+		now = now.Add(time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err == nil {
+			t.Fatal("expected write failure error during Step 1 reconcile")
+		}
+		if len(wakes) != 1 || len(settled) != 0 {
+			t.Fatalf("unexpected side effect during failed reconcile: wakes=%d settled=%v", len(wakes), settled)
+		}
+
+		// Remove the write fault: next Tick reconciles the leftover dispatching row via Receipt,
+		// marks wf-1 notified, calls Settled once, and never re-wakes wf-1!
+		if _, err := store.db.Exec(`DROP TRIGGER block_wake_update`); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatalf("recovery reconcile failed: %v", err)
+		}
+		if len(settled) != 1 || settled[0] != wakes[0].ID {
+			t.Fatalf("expected single Settled callback after recovery, got %+v", settled)
+		}
+		now = now.Add(30 * time.Second)
+		if err := store.Tick(t.Context(), "codex", now, d); err != nil {
+			t.Fatal(err)
+		}
+		if len(wakes) != 1 {
+			t.Fatalf("duplicate wake after recovered reconciliation: %+v", wakes)
+		}
+	})
+
+	t.Run("concurrent-ticks-serialized-and-legacy-sqlite-upgraded", func(t *testing.T) {
+		// Create a pre-upgrade SQLite database lacking pending_wake_receipts_json.
+		dbPath := filepath.Join(t.TempDir(), "legacy-callbacks.sqlite")
+		rawDB, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = rawDB.Exec(`
+			CREATE TABLE callback_tickets (
+				provider TEXT NOT NULL, callback_id TEXT NOT NULL, ticket_id TEXT NOT NULL UNIQUE,
+				token_hash TEXT NOT NULL, fingerprint TEXT NOT NULL, label TEXT NOT NULL, context TEXT NOT NULL,
+				origin_requests_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+				created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, settled_at INTEGER NOT NULL DEFAULT 0,
+				receipt_id TEXT NOT NULL DEFAULT '', received_at INTEGER NOT NULL DEFAULT 0,
+				content_type TEXT NOT NULL DEFAULT '', body_bytes INTEGER NOT NULL DEFAULT 0, body_sha256 TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (provider, callback_id)
+			);
+			CREATE TABLE callback_letters (
+				provider TEXT NOT NULL, callback_id TEXT NOT NULL, receipt_id TEXT NOT NULL UNIQUE,
+				received_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, content_type TEXT NOT NULL,
+				body TEXT NOT NULL, body_bytes INTEGER NOT NULL, body_sha256 TEXT NOT NULL,
+				read_ranges_json TEXT NOT NULL DEFAULT '[]',
+				PRIMARY KEY (provider, callback_id)
+			);
+			CREATE TABLE callback_wakes (
+				provider TEXT PRIMARY KEY,
+				coalesce_until INTEGER NOT NULL DEFAULT 0,
+				last_wake_at INTEGER NOT NULL DEFAULT 0,
+				pending_wake_id TEXT NOT NULL DEFAULT '',
+				pending_wake_count INTEGER NOT NULL DEFAULT 0,
+				pending_wake_status TEXT NOT NULL DEFAULT '',
+				pending_wake_origins_json TEXT NOT NULL DEFAULT '[]'
+			);
+			INSERT INTO callback_wakes (provider, pending_wake_id, pending_wake_count, pending_wake_status)
+			VALUES ('codex', 'callback-wake:LEGACY1', 1, 'unknown');
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rawDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+		store, err := Open(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
+		if err != nil {
+			t.Fatalf("failed to open legacy SQLite schema: %v", err)
+		}
+		defer store.Close()
+
+		// Reconcile legacy pending wake.
+		var legacySettled []string
+		if err := store.Tick(t.Context(), "codex", now, WakeDelivery{
+			Ready:   func() bool { return true },
+			Receipt: func(id string) string { return "accepted" },
+			Settled: func(ids []string) { legacySettled = append(legacySettled, ids...) },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(legacySettled) != 1 || legacySettled[0] != "callback-wake:LEGACY1" {
+			t.Fatalf("legacy wake did not settle: %+v", legacySettled)
+		}
+
+		// Deliver a letter and race 8 concurrent Ticks while Submit blocks briefly.
+		reg, err := store.Register("codex", RegisterRequest{ID: "race-1", Label: "race-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("race")); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		now = now.Add(2 * time.Second)
+		tickNow := now
+		mu.Unlock()
+
+		var submitCount atomic.Int32
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		d := WakeDelivery{
+			Ready: func() bool { return true },
+			Submit: func(_ context.Context, w Wake) (string, error) {
+				submitCount.Add(1)
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+				return "accepted", nil
+			},
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := store.Tick(t.Context(), "codex", tickNow, d); err != nil {
+					t.Errorf("concurrent Tick failed: %v", err)
+				}
+			}()
+		}
+		<-entered
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+		wg.Wait()
+		if submitCount.Load() != 1 {
+			t.Fatalf("expected exactly 1 Submit across 8 concurrent Ticks, got %d", submitCount.Load())
+		}
+	})
+}
+
+type countingBody struct {
+	data   []byte
+	offset int
+	reads  atomic.Int32
+	onRead func()
+	onOnce sync.Once
+	closed atomic.Bool
+}
+
+func (c *countingBody) Read(p []byte) (int, error) {
+	c.reads.Add(1)
+	if c.onRead != nil {
+		c.onOnce.Do(c.onRead)
+	}
+	if c.offset >= len(c.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, c.data[c.offset:])
+	c.offset += n
+	return n, nil
+}
+
+func (c *countingBody) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+
+func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) {
+	now := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+
+	store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+		Now:          clock,
+		MaxBodyBytes: 1024,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	srv := &Server{store: store, addr: "127.0.0.1:45678", port: "45678"}
+	handler := srv.handler()
+
+	invoke := func(ticketID, token, contentType string, body *countingBody, contentLength int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:45678/v1/callbacks/"+ticketID, body)
+		req.RemoteAddr = "127.0.0.1:55555"
+		req.Host = "127.0.0.1:45678"
+		req.ContentLength = contentLength
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	reg, err := store.Register("codex", RegisterRequest{ID: "preauth-ok", Label: "PreAuth", TTLSeconds: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Unknown ticket + huge body -> 401 without reading body.
+	big := bytes.Repeat([]byte("A"), 4096)
+	b1 := &countingBody{data: big}
+	if rec := invoke("cbtk_UNKNOWN", reg.DeliveryToken, "application/json", b1, int64(len(big))); rec.Code != http.StatusUnauthorized || b1.reads.Load() != 0 {
+		t.Fatalf("unknown ticket: status=%d reads=%d body=%s", rec.Code, b1.reads.Load(), rec.Body.String())
+	}
+
+	// 2. Wrong token + oversized body -> 401 (not 413) without reading body.
+	b2 := &countingBody{data: big}
+	if rec := invoke(reg.Ticket.TicketID, "cbsec_WRONGTOKEN", "application/json", b2, int64(len(big))); rec.Code != http.StatusUnauthorized || b2.reads.Load() != 0 {
+		t.Fatalf("wrong token + oversized: status=%d reads=%d body=%s", rec.Code, b2.reads.Load(), rec.Body.String())
+	}
+
+	// 3. Wrong token + bad Content-Type -> 401 (not 415) without reading body.
+	b3 := &countingBody{data: []byte("hello")}
+	if rec := invoke(reg.Ticket.TicketID, "cbsec_WRONGTOKEN", "application/octet-stream", b3, 5); rec.Code != http.StatusUnauthorized || b3.reads.Load() != 0 {
+		t.Fatalf("wrong token + bad CT: status=%d reads=%d", rec.Code, b3.reads.Load())
+	}
+
+	// 4. Revoked unused ticket + valid token -> 410 without reading body.
+	revokedReg, err := store.Register("codex", RegisterRequest{ID: "preauth-revoked", Label: "Revoked", TTLSeconds: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove("codex", "preauth-revoked"); err != nil {
+		t.Fatal(err)
+	}
+	b4 := &countingBody{data: big}
+	if rec := invoke(revokedReg.Ticket.TicketID, revokedReg.DeliveryToken, "application/json", b4, int64(len(big))); rec.Code != http.StatusGone || b4.reads.Load() != 0 {
+		t.Fatalf("revoked unused ticket: status=%d reads=%d", rec.Code, b4.reads.Load())
+	}
+
+	// 5. Expired unused ticket + valid token -> 410 without reading body.
+	expReg, err := store.Register("codex", RegisterRequest{ID: "preauth-expired", Label: "Expired", TTLSeconds: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	now = now.Add(35 * time.Second)
+	mu.Unlock()
+	b5 := &countingBody{data: big}
+	if rec := invoke(expReg.Ticket.TicketID, expReg.DeliveryToken, "application/json", b5, int64(len(big))); rec.Code != http.StatusGone || b5.reads.Load() != 0 {
+		t.Fatalf("expired unused ticket: status=%d reads=%d", rec.Code, b5.reads.Load())
+	}
+
+	// 6. Valid token + oversized Content-Length -> 413 without reading body.
+	b6 := &countingBody{data: big}
+	if rec := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", b6, int64(len(big))); rec.Code != http.StatusRequestEntityTooLarge || b6.reads.Load() != 0 {
+		t.Fatalf("valid token + oversized ContentLength: status=%d reads=%d", rec.Code, b6.reads.Load())
+	}
+
+	// 7. Valid token + chunked (ContentLength = -1) oversized stream -> 413 via MaxBytesReader.
+	b7 := &countingBody{data: big}
+	if rec := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", b7, -1); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("valid token + chunked oversized: status=%d", rec.Code)
+	}
+
+	// 8. Valid delivery -> 200; identical retry -> 200 same receipt; different body -> 409 (even after expiry!).
+	payload := []byte(`{"ok":true}`)
+	rFirst := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
+	if rFirst.Code != http.StatusOK {
+		t.Fatalf("valid delivery failed: %d %s", rFirst.Code, rFirst.Body.String())
+	}
+	var firstResp map[string]any
+	_ = json.Unmarshal(rFirst.Body.Bytes(), &firstResp)
+
+	mu.Lock()
+	now = now.Add(2 * time.Minute) // past ticket expiry, but already delivered once
+	mu.Unlock()
+	rRetry := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
+	var retryResp map[string]any
+	_ = json.Unmarshal(rRetry.Body.Bytes(), &retryResp)
+	if rRetry.Code != http.StatusOK || retryResp["receiptId"] != firstResp["receiptId"] {
+		t.Fatalf("idempotent retry after delivery failed: %d %s vs %v", rRetry.Code, rRetry.Body.String(), firstResp["receiptId"])
+	}
+	diff := []byte(`{"ok":false}`)
+	rConflict := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: diff}, int64(len(diff)))
+	if rConflict.Code != http.StatusConflict {
+		t.Fatalf("conflicting retry expected 409, got %d %s", rConflict.Code, rConflict.Body.String())
+	}
+
+	// 9. TOCTOU: ticket revoked concurrently AFTER pre-auth while body is being read -> final Deliver must reject with 410.
+	raceReg, err := store.Register("codex", RegisterRequest{ID: "preauth-toctou", Label: "TOCTOU", TTLSeconds: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bRace := &countingBody{
+		data: []byte(`{"late":true}`),
+		onRead: func() {
+			_ = store.Remove("codex", "preauth-toctou")
+		},
+	}
+	if rec := invoke(raceReg.Ticket.TicketID, raceReg.DeliveryToken, "application/json", bRace, int64(len(bRace.data))); rec.Code != http.StatusGone {
+		t.Fatalf("expected final Deliver 410 when revoked mid-body-read, got %d %s", rec.Code, rec.Body.String())
 	}
 }

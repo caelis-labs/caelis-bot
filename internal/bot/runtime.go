@@ -88,6 +88,7 @@ type Runtime struct {
 	events           *eventplan.Engine
 	eventsErr        error
 	callbacks        *eventcallback.Service
+	callbackUnreg    func()
 	dream            *dreamController  // guarded by step
 	idle             *idleConversation // guarded by step
 	handoff          *handoffStore     // application-private context seed
@@ -362,11 +363,11 @@ func (r *Runtime) Stop() {
 	r.mu.Lock()
 	r.stopped = true
 	cancel := r.cancel
-	callbacks := r.callbacks
-	provider := r.provider
+	unreg := r.callbackUnreg
+	r.callbackUnreg = nil
 	r.mu.Unlock()
-	if callbacks != nil {
-		callbacks.SetWakeNotifier(provider, nil)
+	if unreg != nil {
+		unreg()
 	}
 	if cancel != nil {
 		cancel()

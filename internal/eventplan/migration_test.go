@@ -131,8 +131,8 @@ func TestUpgradeV2RetiresShellObservationsAndPreservesClocksAndReceipts(t *testi
 		byOcc[o.ID] = o
 	}
 	if byOcc["occurrence:notice"].Status != "cancelled" ||
-		byOcc["occurrence:collecting"].Status != "unknown" || byOcc["occurrence:collecting"].Issue != "collection_unconfirmed" ||
-		byOcc["occurrence:dispatched"].Status != "unknown_wake" {
+		byOcc["occurrence:collecting"].Status != "unknown" || byOcc["occurrence:collecting"].Issue != "collection_unconfirmed" || byOcc["occurrence:collecting"].Finished.IsZero() ||
+		byOcc["occurrence:dispatched"].Status != "unknown_wake" || !byOcc["occurrence:dispatched"].Finished.IsZero() {
 		t.Fatalf("unexpected upgraded occurrence states: %+v", byOcc)
 	}
 
@@ -172,6 +172,150 @@ func TestUpgradeV2RetiresShellObservationsAndPreservesClocksAndReceipts(t *testi
 	tick(t, restored, now.Add(2*time.Minute), d)
 	if len(wakes) != 2 || revoked != 1 {
 		t.Fatalf("expected second clock wake and retired grant revocation: wakes=%d revoked=%d", len(wakes), revoked)
+	}
+}
+
+func TestUpgradeV2CollectingAndLegacyUnknownAllowGrantRevocationAndHistoryReclaim(t *testing.T) {
+	e, now := setup(t)
+	raw := []byte(`{
+		"version":2,
+		"events":[
+			{"id":"shell-collecting","label":"Collecting","kind":"shell","command":"echo 1","when":"event.ok == true","created":"2026-10-19T08:00:00Z"},
+			{"id":"shell-legacy-unknown","label":"Prior Unknown","kind":"shell","command":"echo 2","when":"event.ok == true","created":"2026-10-19T08:00:00Z"},
+			{"id":"shell-mixed","label":"Mixed","kind":"shell","command":"echo 3","when":"event.ok == true","created":"2026-10-19T08:00:00Z"}
+		],
+		"plans":[
+			{"id":"shell-collecting","event":"shell-collecting","kind":"interval","seconds":60,"when":"event.ok == true","grantId":"schedule:shell-collecting","status":"active","created":"2026-10-19T08:00:00Z","next":"2026-10-19T08:01:00Z"},
+			{"id":"shell-legacy-unknown","event":"shell-legacy-unknown","kind":"interval","seconds":60,"when":"event.ok == true","grantId":"schedule:shell-legacy-unknown","status":"suspended","issue":"collection_unconfirmed","created":"2026-10-19T08:00:00Z","next":"2026-10-19T08:01:00Z"},
+			{"id":"shell-mixed","event":"shell-mixed","kind":"after","seconds":10,"when":"event.ok == true","grantId":"schedule:shell-mixed","status":"active","created":"2026-10-19T08:00:00Z","next":"2026-10-19T08:00:10Z"}
+		],
+		"occurrences":[
+			{"id":"occurrence:col-1","plan":"shell-collecting","event":"shell-collecting","at":"2026-10-19T08:00:00Z","status":"collecting"},
+			{"id":"occurrence:unk-2","plan":"shell-legacy-unknown","event":"shell-legacy-unknown","at":"2026-10-19T08:00:00Z","status":"unknown","issue":"collection_unconfirmed"},
+			{"id":"occurrence:col-3","plan":"shell-mixed","event":"shell-mixed","at":"2026-10-19T08:00:00Z","status":"collecting"},
+			{"id":"occurrence:disp-3","plan":"shell-mixed","event":"shell-mixed","at":"2026-10-19T08:00:00Z","status":"dispatching"}
+		]
+	}`)
+	if err := os.WriteFile(e.path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(e.path, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+
+	// Only shell-mixed has a real unresolved wake delivery (occurrence:disp-3),
+	// so only shell-mixed may consume an active plan slot.
+	if got := restored.activePlans(); got != 1 {
+		t.Fatalf("expected activePlans=1 (only shell-mixed with unknown_wake), got %d", got)
+	}
+
+	s := restored.Snapshot()
+	byOcc := map[string]Occurrence{}
+	for _, o := range s.Occurrences {
+		byOcc[o.ID] = o
+	}
+	for _, id := range []string{"occurrence:col-1", "occurrence:unk-2", "occurrence:col-3"} {
+		if byOcc[id].Status != "unknown" || byOcc[id].Issue != "collection_unconfirmed" || byOcc[id].Finished.IsZero() {
+			t.Fatalf("retired collection occurrence %s not finalized for retention/grant release: %+v", id, byOcc[id])
+		}
+	}
+	if byOcc["occurrence:disp-3"].Status != "unknown_wake" || !byOcc["occurrence:disp-3"].Finished.IsZero() {
+		t.Fatalf("real unresolved wake delivery lost pending state: %+v", byOcc["occurrence:disp-3"])
+	}
+
+	revoked := map[string]int{}
+	mixedSettled := false
+	d := Delivery{
+		Ready: func() bool { return true },
+		Submit: func(_ context.Context, w Wake) (string, error) {
+			t.Fatalf("retired observation replayed wake: %+v", w)
+			return "rejected", nil
+		},
+		Receipt: func(id string) string {
+			if id != "occurrence:disp-3" {
+				t.Fatalf("unexpected receipt query for non-wake occurrence %q", id)
+			}
+			if mixedSettled {
+				return "accepted"
+			}
+			return "unknown"
+		},
+		Revoke: func(id string) error {
+			revoked[id]++
+			return nil
+		},
+	}
+
+	// Step past the 5s grant-revocation spacing to revoke both retired collection grants.
+	tick(t, restored, now.Add(10*time.Second), d)
+	tick(t, restored, now.Add(20*time.Second), d)
+	tick(t, restored, now.Add(30*time.Second), d)
+	if revoked["schedule:shell-collecting"] != 1 || revoked["schedule:shell-legacy-unknown"] != 1 {
+		t.Fatalf("retired collection grants remained blocked: %+v", revoked)
+	}
+	if revoked["schedule:shell-mixed"] != 0 {
+		t.Fatalf("grant with real unresolved wake delivery revoked early: %+v", revoked)
+	}
+
+	// History remains auditable during retention window before expiry.
+	if len(restored.Snapshot().Occurrences) != 4 {
+		t.Fatalf("expected all 4 occurrences retained within retention window, got %d", len(restored.Snapshot().Occurrences))
+	}
+
+	// Once the real unresolved wake delivery settles, shell-mixed's grant is revoked.
+	mixedSettled = true
+	tick(t, restored, now.Add(40*time.Second), d)
+	if revoked["schedule:shell-mixed"] != 1 {
+		t.Fatalf("mixed plan grant not revoked after unknown_wake settled: %+v", revoked)
+	}
+	if got := restored.activePlans(); got != 0 {
+		t.Fatalf("expected activePlans=0 after all grants/wakes settled, got %d", got)
+	}
+
+	// After retention elapses, retired collection occurrences and plans are reclaimed.
+	tick(t, restored, now.Add(Retention+time.Hour), d)
+	after := restored.Snapshot()
+	if len(after.Occurrences) != 0 || len(after.Plans) != 0 {
+		t.Fatalf("expected retired occurrences and plans reclaimed after retention, got occ=%d plans=%d", len(after.Occurrences), len(after.Plans))
+	}
+
+	// Also verify an already-v3 ledger left with an unfinished unknown collection
+	// occurrence is healed on Open without blocking grant revocation or reclaim.
+	v3Path := filepath.Join(t.TempDir(), "events-v3-stuck.json")
+	stuckV3 := []byte(`{
+		"version":3,
+		"events":[],
+		"plans":[{"id":"stuck-plan","event":"stuck-plan","grantId":"schedule:stuck-plan","status":"cancelled","issue":"shell_observation_retired","created":"2026-10-19T08:00:00Z","finished":"2026-10-19T08:00:00Z"}],
+		"occurrences":[{"id":"occurrence:stuck","plan":"stuck-plan","event":"stuck-plan","at":"2026-10-19T08:00:00Z","status":"unknown","issue":"collection_unconfirmed"}]
+	}`)
+	if err := os.WriteFile(v3Path, stuckV3, 0600); err != nil {
+		t.Fatal(err)
+	}
+	healed, err := Open(v3Path, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer healed.Close()
+	if healed.activePlans() != 0 {
+		t.Fatalf("healed v3 stuck plan still consumed active slot: %d", healed.activePlans())
+	}
+	stuckRevoked := 0
+	tick(t, healed, now.Add(10*time.Second), Delivery{
+		Revoke: func(id string) error {
+			if id == "schedule:stuck-plan" {
+				stuckRevoked++
+			}
+			return nil
+		},
+	})
+	if stuckRevoked != 1 {
+		t.Fatalf("expected stuck v3 grant revoked once, got %d", stuckRevoked)
+	}
+	tick(t, healed, now.Add(Retention+time.Hour), Delivery{})
+	if s := healed.Snapshot(); len(s.Occurrences) != 0 || len(s.Plans) != 0 {
+		t.Fatalf("healed v3 stuck history not reclaimed: %+v", s)
 	}
 }
 

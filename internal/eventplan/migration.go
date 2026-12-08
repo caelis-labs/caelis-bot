@@ -103,14 +103,27 @@ func (e *Engine) upgrade(raw []byte, now time.Time) {
 				finished = now
 			}
 			e.settleWake(o, "accepted", finished)
-		case "dispatching", "unknown_wake", "unknown":
-			// Keep unresolved original receipts for this Runtime.
+		case "dispatching", "unknown_wake":
+			// Keep unresolved original native wake receipts until reconciled.
+		case "unknown":
+			// Retired observation collection uncertainty never dispatched a native
+			// wake. Stamp Finished so retired plans/grants can be revoked and
+			// audited history reclaimed on retention without replaying collection.
+			if o.Issue == "" {
+				o.Issue = "collection_unconfirmed"
+			}
+			if o.Finished.IsZero() {
+				o.Finished = now
+			}
 		case "pending":
 			if !p.Finished.IsZero() || maintenance[o.ID] || collectionNotice[o.ID] {
 				o.Status, o.Finished = "cancelled", now
 			}
 		case "collecting":
 			o.Status, o.Issue = "unknown", "collection_unconfirmed"
+			if o.Finished.IsZero() {
+				o.Finished = now
+			}
 		}
 	}
 	// Older v1 registrations held separate event-source grants. Their collectors

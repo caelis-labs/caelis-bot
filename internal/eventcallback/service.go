@@ -40,8 +40,8 @@ func (s *Service) DeliveryURL(ticketID string) string {
 }
 func (s *Service) MaxBodyBytes() int { return s.store.Options().MaxBodyBytes }
 
-func (s *Service) SetWakeNotifier(provider string, notify func()) {
-	s.store.SetWakeNotifier(provider, notify)
+func (s *Service) RegisterWakeNotifier(provider string, notify func()) func() {
+	return s.store.RegisterWakeNotifier(provider, notify)
 }
 
 func (s *Service) Register(provider string, req RegisterRequest) (Registration, string, error) {

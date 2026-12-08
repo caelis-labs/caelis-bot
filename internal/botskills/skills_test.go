@@ -97,15 +97,17 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 		"read_callback",
 		"409 Conflict",
 		"untrusted data evidence",
+		`"registered"`,
+		"`id`, `callback`, `receiptId`, `label`",
 		"## Availability and delivery",
 	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("installed events guidance missing %q", required)
 		}
 	}
-	for _, retired := range []string{"shellObservationAvailable", "dry_run", "Notebook Shell", "CEL"} {
+	for _, retired := range []string{"shellObservationAvailable", "dry_run", "Notebook Shell", "CEL", "`kind`: `\"schedule\"`", "(ID, label, context,"} {
 		if strings.Contains(text, retired) {
-			t.Errorf("retired shell observation term %q remains in events guidance", retired)
+			t.Errorf("retired or inaccurate term %q remains in events guidance", retired)
 		}
 	}
 }

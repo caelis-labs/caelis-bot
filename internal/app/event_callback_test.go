@@ -170,3 +170,59 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 		t.Fatalf("expected 0 unread after reading both letters, got %+v", ctxAfter.StructuredContent)
 	}
 }
+
+func TestBindResidentFailurePreservesActiveEventCallbackNotifier(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte(`{"runtime":"fixture","cliPath":""}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	activeEngine := newCallbackAppEngine(true)
+	a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+		return providerFactory{
+			ID:   id,
+			Open: func(providerConfig) (api.Engine, error) { return activeEngine, nil },
+		}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	// Simulate a same-provider candidate preparePeer whose bindResident fails
+	// in ConfigureBotTools and then closes its candidate bot.Runtime.
+	failingEngine := newTestEngine()
+	failingEngine.bindErr = os.ErrPermission
+	if _, err := a.preparePeer(failingEngine, api.RuntimeSettings{Runtime: "fixture"}); err == nil {
+		t.Fatal("expected preparePeer to fail when ConfigureBotTools fails")
+	}
+
+	// Register and deliver a callback on the active resident; it must still wake!
+	reg := a.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(
+		`{"request":{"type":"callback","id":"still-alive","label":"Still Alive","context":"Verify active notifier"}}`,
+	))
+	if reg.IsError {
+		t.Fatalf("register still-alive failed: %+v", reg.StructuredContent)
+	}
+	d := reg.StructuredContent["delivery"].(map[string]any)
+	h := d["headers"].(map[string]string)
+	req, _ := http.NewRequest(http.MethodPost, d["url"].(string), strings.NewReader(`{"alive":true}`))
+	req.Header.Set("Authorization", h["Authorization"])
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("deliver still-alive failed: resp=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	select {
+	case woke := <-activeEngine.woke:
+		if woke.Source != api.SystemCallback || !strings.Contains(woke.Text, "You have 1 unread local event callback.") {
+			t.Fatalf("unexpected wake message: %+v", woke)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("active resident stopped receiving callback wakes after candidate bind failure")
+	}
+}

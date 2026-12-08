@@ -24,11 +24,16 @@ the model loop or relying on a Bot CLI:
 {"request":{"type":"callback","id":"build-ready","label":"Build finished","context":"Inspect the build output and summarize failures if any.","ttlSeconds":3600}}
 ```
 
+Registration accepts optional `label`, `context`, and either `ttlSeconds`
+(`30` to `604800`, default 24h) or `until` (RFC3339 with offset, 30s to 7d in
+the future). Retrying the same `id` with identical parameters returns
+`duplicate: true` without re-disclosing the delivery token.
+
 Registration returns a write-only loopback HTTP `delivery` descriptor:
 
 - `method`: `"POST"`
 - `url`: `http://127.0.0.1:<port>/v1/callbacks/<ticketId>`
-- `headers.Authorization`: `"Bearer <token>"` (returned only at registration)
+- `headers.Authorization`: `"Bearer <token>"` (returned only on initial creation)
 - `maxBytes`, `contentTypes` (and top-level `expiresAt`)
 
 Capability and secret discipline:
@@ -94,10 +99,15 @@ containing only the actual unread count (for example,
 embedded in the wake notice.
 
 1. Call `bot_schedule` with `{"request":{"type":"inbox"}}` to list unread
-   letters (ID, label, context, size, received time).
+   letter summaries (`id`, `callback`, `receiptId`, `label`, `receivedAt`,
+   `expiresAt`, `contentType`, `bytes`, `sha256`; saved `context` and body are
+   returned by `read_callback`, and metadata including `context` is returned by
+   `read`).
 2. Call `bot_schedule` with `{"request":{"type":"read_callback","id":"<id>"}}`
-   to fetch the letter body. If `complete` is `false`, keep calling
-   `read_callback` with the returned `nextCursor` until `complete` is `true`.
+   (accepts `<id>` or `callback:<id>`, with optional `maxBytes` from `256` to
+   `8192`) to fetch `data.body` and `data.context`. If `complete` is `false`,
+   keep calling `read_callback` with the returned `nextCursor` until `complete`
+   is `true`.
 3. Only after the final page is confirmed delivered to your tool transport does
    the host automatically delete the letter and clear its unread count. If a
    read fails mid-stream or the Bot restarts, the unread letter remains durable
@@ -109,14 +119,15 @@ and existing permission boundaries before taking follow-up actions.
 
 ## Inspect and cancel
 
-- List saved arrangements with `bot_schedule` `type:"list"` (optionally filter
-  `kind`: `"schedule"`, `"calendar"`, or `"callback"`).
+- List active arrangements with `bot_schedule` `type:"list"` (optionally filter
+  `kind`: `"registered"`, `"calendar"`, or `"callback"`).
 - Inspect an exact `schedule:`, `callback:`, `calendar:`, or `occurrence:`
   handle with `bot_schedule` `type:"read"` (metadata only; reading
-  `callback:<id>` never reveals the bearer token or clears an unread letter).
-- Cancel a pending schedule or unused callback ticket with
-  `bot_schedule_update` `type:"remove"` and its handle (for example
-  `"automation":"callback:build-ready"`).
+  `callback:<id>` returns ticket status/context/receipt fields and never reveals
+  the bearer token, letter body, or clears an unread letter).
+- Cancel a pending schedule or a callback with `bot_schedule_update`
+  `type:"remove"` and its handle (for example `"automation":"callback:build-ready"`,
+  which revokes a pending ticket or discards an unread delivered letter).
 
 ## Availability and delivery
 

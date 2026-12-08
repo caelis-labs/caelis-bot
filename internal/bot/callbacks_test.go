@@ -388,3 +388,125 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		t.Fatalf("letter was not auto-cleaned after final stdio confirmation: unread=%d", n)
 	}
 }
+
+func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
+	root := t.TempDir()
+	svc, err := eventcallback.Start(root, eventcallback.Options{
+		CoalesceWindow:  20 * time.Millisecond,
+		MinWakeInterval: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	newResident := func(name string) (*Runtime, *fakeEngine) {
+		r, err := NewForRuntime(filepath.Join(root, name+"-bot.json"), "codex", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"}
+		r.BindEngine(e)
+		return r, e
+	}
+
+	// Case A: Old instance Stop must NOT clear a newer same-provider instance's notifier.
+	rOld, _ := newResident("old")
+	rNew, _ := newResident("new")
+	defer rNew.Close()
+	rOld.ConfigureEventCallbacks(svc)
+	rNew.ConfigureEventCallbacks(svc)
+	rOld.Stop()
+	select {
+	case <-rNew.wakeup:
+	default:
+	}
+	regA, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: "wake-a", Label: "A", Context: "ctx-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Store().Deliver(regA.Ticket.TicketID, regA.DeliveryToken, "text/plain", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rNew.wakeup:
+	case <-time.After(time.Second):
+		t.Fatal("old Runtime.Stop cleared new same-provider Runtime wake notifier")
+	}
+
+	// Case B: Candidate registration fails and calls Close -> original active instance must STILL receive wakes!
+	rCand, _ := newResident("cand")
+	rCand.ConfigureEventCallbacks(svc)
+	rCand.Close()
+	select {
+	case <-rNew.wakeup:
+	default:
+	}
+	regB, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: "wake-b", Label: "B", Context: "ctx-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Store().Deliver(regB.Ticket.TicketID, regB.DeliveryToken, "text/plain", []byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rNew.wakeup:
+	case <-time.After(time.Second):
+		t.Fatal("candidate Runtime.Close dropped original active Runtime wake notifier")
+	}
+
+	// Case C: Verify actual list/inbox/read/read_callback schema & output contract matches events.md.
+	if badKind := rNew.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"list","kind":"schedule"}}`)); !badKind.IsError {
+		t.Fatalf("unexpectedly accepted invalid list kind 'schedule': %+v", badKind)
+	}
+	for _, validKind := range []string{"registered", "calendar", "callback"} {
+		res := rNew.CallTool(t.Context(), "bot_schedule", json.RawMessage(fmt.Sprintf(`{"request":{"type":"list","kind":%q}}`, validKind)))
+		if res.IsError {
+			t.Fatalf("list kind %q rejected: %+v", validKind, res)
+		}
+	}
+	inbox := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"inbox"}}`)
+	inboxItems := inbox.StructuredContent["data"].(map[string]any)["items"].([]eventcallback.LetterSummary)
+	rawInbox, _ := json.Marshal(inboxItems)
+	if strings.Contains(string(rawInbox), `"context"`) {
+		t.Fatalf("inbox summary unexpectedly contained context: %s", string(rawInbox))
+	}
+	meta := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"read","handle":"callback:wake-a"}}`)
+	rawMeta, _ := json.Marshal(meta.StructuredContent)
+	if !strings.Contains(string(rawMeta), `"context":"ctx-a"`) || strings.Contains(string(rawMeta), regA.DeliveryToken) {
+		t.Fatalf("read callback metadata mismatch or leaked token: %s", string(rawMeta))
+	}
+	page := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"read_callback","id":"wake-a"}}`)
+	rawPage, _ := json.Marshal(page.StructuredContent)
+	if !strings.Contains(string(rawPage), `"context":"ctx-a"`) || !strings.Contains(string(rawPage), `"body":"a"`) {
+		t.Fatalf("read_callback output mismatch: %s", string(rawPage))
+	}
+
+	// Case D: Concurrent ConfigureEventCallbacks / Stop / Deliver must be race-free and never wake stopped runtimes.
+	rRace, _ := newResident("race")
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			rRace.ConfigureEventCallbacks(svc)
+			rRace.ConfigureEventCallbacks(nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		time.Sleep(time.Millisecond)
+		rRace.Stop()
+		rRace.ConfigureEventCallbacks(svc)
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 20 {
+			id := fmt.Sprintf("race-cb-%d", i)
+			if reg, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: id, Label: id}); err == nil {
+				_, _, _ = svc.Store().Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("x"))
+			}
+		}
+	}()
+	wg.Wait()
+}
