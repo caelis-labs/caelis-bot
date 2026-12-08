@@ -37,11 +37,12 @@ async page=>{
  await current.locator('summary').click();
  check((await current.locator('details pre').textContent()).includes('"BypassSandbox": true'),'original data missing');
  await page.setViewportSize({width:390,height:450});
- check(await panel.evaluate(node=>{
+ await page.waitForFunction(()=>{
+  const node=document.querySelector('.approval-dock-panel');
   const regions=node.querySelectorAll('.interaction-form:not([hidden]) pre');
   return node.scrollHeight>node.clientHeight&&node.scrollWidth<=node.clientWidth+1&&
    regions.length===2&&[...regions].every(region=>region.scrollHeight<=region.clientHeight+1);
- }),'expanded command and details should scroll in the panel without clipping or nested overflow');
+ });
  await current.getByRole('button',{name:'拒绝',exact:true}).click({trial:true});
  await page.setViewportSize({width:900,height:760});
  await current.locator('summary').click();
@@ -77,7 +78,7 @@ async page=>{
  await page.screenshot({path:out+'/narrow-question.png'});
  await stage('closed');
  await trigger.waitFor({state:'detached'});
- check(await page.locator('.interaction-history').count()===2,'history was removed with the final request');
+ check(await page.locator('.interaction-history').count()===1,'question history was removed or approval history rendered');
  check(await page.locator('.history-messages button').count()===0,'closed history contains actionable controls');
  await page.setViewportSize({width:800,height:700});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer');

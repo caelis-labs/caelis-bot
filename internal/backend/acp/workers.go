@@ -290,11 +290,41 @@ func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.Tas
 	if s == nil {
 		return nil, errors.New("Original ACP Worker is unavailable.")
 	}
+	items := s.Items
 	if history := workerread.History(ctx); history != nil {
-		history.Items = projectWorkerItems(s.Items)
+		before, paged := workerread.Page(ctx)
+		if paged {
+			end := len(items)
+			if before != "" {
+				for end > 0 && items[end-1].ID != before {
+					end--
+				}
+				if end == 0 {
+					return nil, errors.New("Original ACP history cursor is unavailable.")
+				}
+				end--
+			}
+			start := end
+			for turns := 0; start > 0 && turns < workerread.PageSize; turns++ {
+				start--
+				turn := items[start].TurnKey
+				for start > 0 && turn != "" && items[start-1].TurnKey == turn {
+					start--
+				}
+			}
+			history.Paged = true
+			if start > 0 {
+				history.Before = items[start].ID
+			}
+			items = items[start:end]
+		}
+		history.Items = projectWorkerItems(items, false)
+		if paged {
+			return []api.TaskConversationMessage{}, nil
+		}
 	}
 	out := []api.TaskConversationMessage{}
-	for _, item := range s.Items {
+	for _, item := range items {
 		switch {
 		case item.Kind == "tool" && item.HasToolResult():
 			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: "assistant", Artifacts: item.Artifacts})
@@ -347,17 +377,19 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	if s == nil {
 		return api.WorkObservation{}, errors.New("Original ACP Worker is unavailable.")
 	}
-	items := projectWorkerItems(s.Items[max(0, len(s.Items)-100):])
+	items := projectWorkerItems(s.Items[max(0, len(s.Items)-100):], true)
 	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
 }
 
-func projectWorkerItems(source []api.Item) []api.Item {
+func projectWorkerItems(source []api.Item, bounded bool) []api.Item {
 	items := append([]api.Item{}, source...)
 	for i := range items {
 		if items[i].Kind == "assistant" && items[i].Status == "running" {
 			items[i].Status = "inProgress"
 		}
-		items[i].Text = api.BoundWorkerText(items[i].Text, 32<<10)
+		if bounded || items[i].Kind != "assistant" && items[i].Kind != "user" {
+			items[i].Text = api.BoundWorkerText(items[i].Text, 32<<10)
+		}
 		items[i].HistoryID = items[i].ID
 	}
 	return items

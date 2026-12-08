@@ -59,7 +59,8 @@
   display: none;
 }
 
-.worker-turn + .worker-turn {
+.worker-turn + .worker-turn,
+[data-worker-page] + [data-worker-page] > .worker-turn:first-child {
   margin-top: 22px;
 }
 
@@ -73,6 +74,14 @@
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.worker-input-status {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.worker-input-status[data-state="rejected"] {
+  color: var(--error);
 }
 
 .worker-workbench .worker-message.summary {
@@ -124,6 +133,19 @@
 .worker-disclosure-label {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.worker-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-group-count {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .worker-caret {

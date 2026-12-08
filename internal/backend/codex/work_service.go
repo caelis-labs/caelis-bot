@@ -408,6 +408,10 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 }
 
 func projectWorkerItem(t *taskRecord, run string, item nativeItem, complete bool) api.Item {
+	return projectWorkerHistoryItem(t, run, item, complete, false)
+}
+
+func projectWorkerHistoryItem(t *taskRecord, run string, item nativeItem, complete, fullText bool) api.Item {
 	view := api.Item{ID: opaque(t.Thread, run, item.ID), HistoryID: "msg-" + opaque(t.Thread, run, item.ID), TurnKey: opaque(t.Thread, run), Status: item.Status, Activity: itemActivity(item)}
 	if view.Status == "" {
 		view.Status = "inProgress"
@@ -421,7 +425,10 @@ func projectWorkerItem(t *taskRecord, run string, item nativeItem, complete bool
 		if item.Phase == "commentary" || item.Phase == "final_answer" {
 			view.WorkerPhase = item.Phase
 		}
-		view.Text = boundedText(item.Text, 16000)
+		view.Text = item.Text
+		if !fullText {
+			view.Text = boundedText(view.Text, 16000)
+		}
 		if item.Delivery == "async" && len(item.Questions) > 0 {
 			view.AsyncCallID = item.ID
 			for _, q := range item.Questions {
@@ -439,7 +446,10 @@ func projectWorkerItem(t *taskRecord, run string, item nativeItem, complete bool
 				parts = append(parts, "附件："+filepath.Base(p.Path))
 			}
 		}
-		view.Text = boundedText(strings.Join(parts, "\n"), 16000)
+		view.Text = strings.Join(parts, "\n")
+		if !fullText {
+			view.Text = boundedText(view.Text, 16000)
+		}
 	case "reasoning":
 		view.Kind = "reasoningSummary"
 		view.Text = api.BoundWorkerText(strings.Join(item.Summary, "\n\n"), 16<<10)

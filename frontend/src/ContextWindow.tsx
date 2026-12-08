@@ -3,7 +3,13 @@ import {SidebarSimpleIcon} from '@phosphor-icons/react/dist/csr/SidebarSimple';
 import {History} from './Panel';
 import {ChatSettingsButton} from './ChatSettingsButton';
 import {WorkerPane} from './WorkerPane';
+import {useWorkerOutput} from './WorkerOutput';
+import {backend} from './desktop';
+import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
+
+const readHistory=(id:string,before:string)=>backend<TaskConversation>('WorkerTaskHistory',id,before);
+const readObservation=(id:string)=>backend<WorkerTaskObservation>('WorkerTaskObservation',id);
 
 const desktopLayoutKey='caelis.chat.split';
 const webLayoutKey='caelis.web.chat.split';
@@ -82,6 +88,10 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
 
  const showChat=!open||!compact;
  const showWorker=open;
+ const workerList=web?!web.task:list||!taskID;
+ const workerVisible=presented&&showWorker&&!web?.covered;
+ const readingWorker=workerVisible&&!workerList;
+ const output=useWorkerOutput(taskID,readingWorker,readHistory,readObservation,undefined,true);
  useLayoutEffect(()=>{
   if(!isWeb||!compact||document.activeElement!==document.body)return;
   // A hash navigation can make the previous pane inert before it can move focus.
@@ -117,14 +127,17 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <div className="desktop-window-tools">
+    <div ref={setInteractionTarget}/>
     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
     <ChatSettingsButton/>
    </div>
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
-     <header className="desktop-chat-toolbar" ref={setInteractionTarget}/>
-     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionTarget={interactionTarget} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
+     <div className="desktop-chat-toolbar" aria-hidden="true"/>
+     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionTarget={interactionTarget} interactionVisible={!web?.covered}
+      workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationFailed}
+      workerQuestionsReadOnly={web?.editing===false} refreshWorker={output.refresh} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
     {open&&!compact&&<div ref={divider} className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"
      aria-valuemin={28} aria-valuemax={72} aria-valuenow={Math.round(layout.ratio*100)} data-dragging={dragging||undefined} onKeyDown={moveDividerByKey}
@@ -135,8 +148,8 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      }}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
-     <WorkerPane taskID={taskID} list={web?!web.task:list||!taskID} select={select}
-      showList={web?.showList??(()=>setList(true))} visible={presented&&showWorker&&!web?.covered} native={!web} canEdit={web?.editing??true}/>
+     <WorkerPane taskID={taskID} list={workerList} select={select} output={output}
+      showList={web?.showList??(()=>setList(true))} visible={workerVisible} native={!web} canEdit={web?.editing??true}/>
     </aside>
    </div>
   </div>

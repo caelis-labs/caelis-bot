@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -178,5 +179,92 @@ func TestWorkerFollowupReopensOriginalReceiptWithoutSendingAgain(t *testing.T) {
 	out, err := m.ReconcileTaskRequest(t.Context(), task.ID, in.RequestID)
 	if err != nil || out.Outcome != "conflicted" || m.WorkerPendingFollowup(task.ID) != "" || f.calls != 1 {
 		t.Fatalf("receipt did not settle without another send: %+v, %v, calls %d", out, err, f.calls)
+	}
+}
+
+type polledReceiptRuntime struct {
+	*fixtureRuntime
+	read  func(api.WorkOperationQuery, int) (api.WorkOperation, error)
+	reads int
+}
+
+func (f *polledReceiptRuntime) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) (api.WorkOperation, error) {
+	f.reads++
+	return f.read(q, f.reads)
+}
+
+func TestAwaitACPInputDistinguishesIdentityFromReadFailures(t *testing.T) {
+	for _, mode := range []string{"missing digest", "wrong identity", "unsupported", "temporary read", "temporary observer", "read error at cancellation"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			f := &polledReceiptRuntime{fixtureRuntime: newRuntime()}
+			m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "antigravity", f, f, f.Snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := start(t, m, "fixture-original-start")
+			task.Outcome = "unknown"
+			q := api.WorkOperationQuery{TaskID: task.ID, RequestID: "fixture-original-send", Kind: "send", Fingerprint: "fixture-digest"}
+			if mode != "missing digest" {
+				m.state.Records[task.ID].Operations[q.RequestID] = q
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			observed := 0
+			if mode == "temporary observer" {
+				m.SetOperationObserver(func(api.WorkOperation) error {
+					observed++
+					if observed == 1 {
+						return errors.New("fixture observer temporarily unavailable")
+					}
+					return nil
+				})
+			}
+			f.read = func(got api.WorkOperationQuery, attempt int) (api.WorkOperation, error) {
+				if got != q {
+					t.Fatalf("poll used a different original request: %+v", got)
+				}
+				if attempt == 1 {
+					switch mode {
+					case "wrong identity":
+						got.RequestID = "another-request"
+					case "unsupported":
+						return api.WorkOperation{}, api.ErrWorkOperationUnsupported
+					case "temporary read":
+						// Text alone must not turn a read error into a capability verdict.
+						return api.WorkOperation{}, errors.New(api.ErrWorkOperationUnsupported.Error())
+					case "read error at cancellation":
+						cancel()
+						return api.WorkOperation{}, &api.WorkMessageRejection{Cause: errors.New("fixture owner temporarily unreachable")}
+					}
+				}
+				return api.WorkOperation{WorkOperationQuery: got, Outcome: "accepted"}, nil
+			}
+			got, err := m.awaitACPInput(ctx, task, q.RequestID, nil)
+			var rejection *api.WorkMessageRejection
+			switch mode {
+			case "missing digest", "wrong identity":
+				var identityErr originalOperationReadError
+				if got.Outcome != "unknown" || !errors.As(err, &identityErr) || f.reads > 1 {
+					t.Fatalf("identity error retried or changed the receipt: %+v reads=%d err=%v", got, f.reads, err)
+				}
+			case "unsupported":
+				if got.Outcome != "unknown" || err != nil || f.reads != 1 {
+					t.Fatalf("known unsupported read was retried: %+v reads=%d err=%v", got, f.reads, err)
+				}
+			case "temporary read":
+				if got.Outcome != "accepted" || err != nil || f.reads != 2 {
+					t.Fatalf("temporary read did not recover: %+v reads=%d err=%v", got, f.reads, err)
+				}
+			case "temporary observer":
+				if got.Outcome != "accepted" || err != nil || f.reads != 1 || observed != 2 {
+					t.Fatalf("observer did not recover from the durable receipt: %+v reads=%d calls=%d err=%v", got, f.reads, observed, err)
+				}
+			case "read error at cancellation":
+				if got.Outcome != "unknown" || err == nil || !strings.Contains(err.Error(), "temporarily unreachable") || errors.As(err, &rejection) {
+					t.Fatalf("last read error was lost or presented as submission rejection: %+v err=%v", got, err)
+				}
+			}
+		})
 	}
 }

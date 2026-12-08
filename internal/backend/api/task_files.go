@@ -70,6 +70,19 @@ type WorkerTaskObservation struct {
 	PendingFollowup string         `json:"pendingFollowup,omitempty"`
 	FollowupReceipt *Receipt       `json:"followupReceipt,omitempty"`
 }
+
+// WorkerTaskChanges carries the original bounded window's order and only the
+// projected rows whose content differs from the browser's last read.
+type WorkerTaskChanges struct {
+	Observation WorkerTaskObservation `json:"observation"`
+	Rows        []WorkerTaskRow       `json:"rows"`
+}
+
+type WorkerTaskRow struct {
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
+}
+
 type WorkerTaskViewer interface {
 	ListTasks() []Task
 	ReadTaskConversation(context.Context, string) (TaskConversation, error)

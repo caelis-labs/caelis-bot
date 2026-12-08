@@ -1,0 +1,75 @@
+// Built desktop renderer with the isolated interaction-drawer fixture.
+async page=>{
+ const out='output/playwright/approval-inbox';
+ const url=new URL('/?surface=context&lang=zh-CN&fixture=interaction-drawer&questionCase=inbox',page.url()).href;
+ const check=(ok,label)=>{if(!ok)throw Error(label);};
+ const trigger=page.locator('.interaction-trigger');
+ const panel=page.locator('.approval-dock-panel');
+ const active=panel.locator('.interaction-form:not([hidden])');
+ const worker=page.locator('.desktop-worker-pane');
+ const next=()=>panel.getByRole('button',{name:'下一项'}).click();
+ const count=n=>page.waitForFunction(n=>document.querySelectorAll('.interaction-trigger').length===1&&
+  Number(document.querySelector('.interaction-badge')?.textContent??0)===n,n);
+ const decide=async(id,label,choice)=>{
+  check(await active.locator('[data-approval-id]').getAttribute('data-approval-id')===id,'wrong original approval displayed');
+  await active.getByRole('button',{name:label,exact:true}).click();
+  const original=await page.evaluate(()=>window.fixtureDecision);
+  check(original.id===id&&original.choice===choice,'decision lost the original ID or option');
+ };
+ const cleanTimeline=async()=>{
+  check(await page.locator('.interaction-history,[data-message-id="fixture-command-notice"],[data-worker-message="fixture-worker-approval-row"]').count()===0,'legacy approval left a timeline row');
+  check(await worker.locator('.worker-message').count()===1,'approval occupied a Worker message slot');
+  await worker.locator('.worker-tool-group').waitFor();
+ };
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.setViewportSize({width:1240,height:760});
+ await page.goto(url);
+ await page.evaluate(()=>{
+  sessionStorage.removeItem('fixture-approval-inbox');
+  localStorage.removeItem('caelis.chat.split');
+ });
+ await page.reload();
+ await count(4);
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:fixture-drawer-worker'}})));
+ await worker.getByText('等待审批',{exact:true}).waitFor();
+ await page.getByText('请核对这次发布演练。',{exact:true}).waitFor();
+ await cleanTimeline();
+ await trigger.click();
+ check((await active.textContent()).includes('Neon 独立验收'),'Worker source title absent');
+ check((await active.locator('pre code').textContent()).includes('git push --dry-run fixture HEAD'),'original command absent');
+ await page.screenshot({path:out+'/split-pending.png'});
+
+ await page.setViewportSize({width:430,height:760});
+ await page.reload();
+ await worker.getByText('等待审批',{exact:true}).waitFor();
+ await count(4);
+ check(!await page.locator('.desktop-chat-pane').isVisible(),'single column did not switch to the Worker');
+ await trigger.click();
+ check(await panel.isVisible(),'global drawer hidden by the single Worker column');
+ check(await panel.evaluate(node=>node.getBoundingClientRect().left>=0&&node.getBoundingClientRect().right<=innerWidth),'drawer overflowed the narrow viewport');
+ await next();
+ check((await active.textContent()).includes('访问令牌'),'user-only form missing');
+ await page.screenshot({path:out+'/single-column-reloaded.png'});
+ await next();
+ check((await active.textContent()).includes('主对话')||(await active.textContent()).includes('当前对话'),'resident source label missing');
+ await next();
+ check((await active.textContent()).includes('其他任务'),'approval for unselected Worker absent');
+ await decide('fixture-drawer-other-approval','拒绝','fixture-deny');
+ await count(3);
+ await decide('fixture-drawer-command','拒绝','fixture-deny');
+ await count(2);
+ await decide('fixture-drawer-form','取消','cancel');
+ await count(1);
+ await decide('fixture-drawer-url','取消','cancel');
+ await count(0);
+ await page.setViewportSize({width:1240,height:760});
+ await page.reload();
+ await count(0);
+ await worker.getByText('已核对演练分支，准备检查推送计划。',{exact:true}).waitFor();
+ await cleanTimeline();
+ check(!await worker.getByText('等待审批',{exact:true}).count(),'Worker retained stale waiting status');
+ await page.screenshot({path:out+'/split-settled-reopened.png'});
+ check(errors.length===0,errors.join('\n'));
+ console.log('PASS split and single column; four original approvals counted once; decisions, reload and clean timelines');
+}

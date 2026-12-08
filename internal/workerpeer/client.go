@@ -165,6 +165,9 @@ func check(c Connection, out Response, action string) error {
 		if action == "observe" && out.Error == api.ErrWorkObservationChanged.Error() {
 			return api.ErrWorkObservationChanged
 		}
+		if action == "operation" && out.Error == api.ErrWorkOperationUnsupported.Error() {
+			return api.ErrWorkOperationUnsupported
+		}
 		if action == "info" || action == "recover" {
 			return peerError(out.Error)
 		}

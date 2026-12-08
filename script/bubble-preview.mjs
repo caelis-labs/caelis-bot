@@ -1,6 +1,7 @@
 // Disposable UI fixture: serves the built React surfaces with synthetic facts.
 // No application data, native backend connection or model requests.
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {a2uiFixture} from './chat-a2ui-fixture.mjs';
@@ -396,7 +397,9 @@ if(previewParams.get('fixture')==='interaction-drawer'){
  const task={id:'fixture-drawer-worker',title:'Neon 独立验收',status:'running'};
  const item=(id,text,offset,extra={})=>({id,kind:'assistant',text,status:'completed',seenAt:time+offset,artifacts:[],...extra});
  const history=Array.from({length:23},(_,i)=>item('fixture-drawer-message-'+i,i<21?'验收记录 '+(i+1)+'。环境、结果与原请求均来自隔离 fixture。':i===21?'我会核对原 Neon Worker 的接单回执。':'已确认原 Neon Worker 接单，独立验收正在进行。',i));
- const commandLine='pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
+ const inbox=previewParams.get('questionCase')==='inbox';
+ const other={id:'fixture-drawer-other',title:'其他任务',status:'running'};
+ const commandLine=inbox?'git push --dry-run fixture HEAD':'pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
  const choices=[{id:'fixture-allow',label:'允许这一次',scope:'allow_once'},{id:'fixture-deny',label:'拒绝',scope:'reject_once'}];
  const command={id:'fixture-drawer-command',owner:'task',taskTitle:task.title,action:'permission',title:commandLine,status:'pending',choices,questions:[],
   command:{tool:'run_command',line:commandLine,bypassSandbox:true,directory:'/fixture/neon',waitMsBeforeAsync:10000},
@@ -405,6 +408,12 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   choices:[{id:'accept',label:'提交',scope:'once'},{id:'cancel',label:'取消',scope:'deny'}]};
  const url={id:'fixture-drawer-url',title:'连接测试服务',url:'https://fixture.invalid/authorize',status:'pending',choices:[{id:'accept',label:'授权完成',scope:'once'},{id:'cancel',label:'取消',scope:'deny'}],questions:[]};
  const question=(id,title,options)=>({shortId:id,binding:'fixture-drawer-generation-'+id,answerScope:'preview',taskTitle:task.title,title,options,state:'',expiresAt:Math.floor(Date.now()/1000)+3600});
+ const otherApproval={id:'fixture-drawer-other-approval',owner:'task',taskTitle:other.title,title:'确认另一项操作',status:'pending',choices,questions:[]};
+ const completed=inbox?JSON.parse(sessionStorage.getItem('fixture-approval-inbox')||'{}'):{};
+ if(inbox)window.fixtureRememberApproval=(id,choice)=>{
+  completed[id]=choice;
+  sessionStorage.setItem('fixture-approval-inbox',JSON.stringify(completed));
+ };
  const rawQuestions=[question('Q1','验收记录用哪种格式？',['简洁摘要','完整记录']),question('Q2','需要补充哪一项验证？',[])];
  window.fixtureInteractionStage=stage=>{
   const cards=structuredClone(rawQuestions);
@@ -420,22 +429,32 @@ if(previewParams.get('fixture')==='interaction-drawer'){
    if(stage.startsWith('receipts-expiring'))cards.at(-1).expiresAt=Math.floor(Date.now()/1000)+4;
   }
   if(stage==='closed')cards.forEach(card=>card.state='expired');
-  if(stage==='history-unknown'||retained)cards.length=0;
+  if(stage==='history-unknown'||stage==='inbox'||retained)cards.length=0;
   if(stage==='answered'){cards.length=1;cards[0].state='answered';}
   const approvals=retained?[{...structuredClone(command),available:stage!=='retained-offline'}]:
    stage==='history-unknown'?[{id:command.id,taskTitle:task.title,owner:'task',status:'unknown',historyOnly:true,choices:[],questions:[]}]:
    stage==='empty'||stage==='offline'||stage==='answered'||stage==='closed'?[]:
+   stage==='inbox'?structuredClone([command,form,{...url,owner:'conversation'},otherApproval]).map(a=>completed[a.id]?{...a,status:'resolved',historyOnly:true}:a):
    stage==='all'?structuredClone([command,form,url]):structuredClone([command,form,url]).map(a=>({...a,status:'resolved'}));
   snapshot.approvals=approvals;
   snapshot.items=stage==='empty'?history:[...history,item('fixture-command-notice','approval',30,{kind:'approvalNotice',status:approvals[0]?.status??'pending'}),
    item('fixture-question-notice','[Q1] 原请求',31,{questionCards:cards}),item('fixture-later-message','继续核对另一项验收结果。',32)];
+  if(stage==='inbox')snapshot.items=[
+   item('fixture-command-notice','approval',-3,{kind:'approvalNotice',status:approvals[0].status}),
+   item('fixture-user','请核对这次发布演练。',-2,{kind:'user'}),
+   item('fixture-bot','Neon 正在核对演练仓库。我会整理随后返回的结果。',-1),
+  ];
   snapshot.interactionQuestions=stage==='empty'?[]:cards;
   revision++;
  };
  window.fixtureWorkerDrawer={
-  selected:task.id,list:()=>[task,{id:'fixture-drawer-other',title:'其他任务',status:'running'}],
+  selected:task.id,list:()=>[task,other],
   observation:id=>({task:window.fixtureWorkerDrawer.list().find(t=>id===t.id),revision:String(revision),items:id===task.id?
-   [...history.slice(-2),...snapshot.approvals.filter(a=>a.historyOnly).map(a=>item(a.id,'approval',30,{kind:'approvalNotice',status:a.status})),
+   [...(inbox?[
+    item('fixture-worker-progress','已核对演练分支，准备检查推送计划。',-2),
+    item('fixture-worker-command',commandLine,-1,{kind:'tool',workerTool:{kind:'execute',title:'检查演练仓库',target:commandLine}}),
+    item('fixture-worker-approval-row','approval',0,{kind:'approvalNotice',status:snapshot.approvals[0].status}),
+   ]:history.slice(-2)),...snapshot.approvals.filter(a=>a.historyOnly).map(a=>item(a.id,'approval',30,{kind:'approvalNotice',status:a.status})),
     ...snapshot.interactionQuestions.filter(q=>q.state==='answered').map(q=>item(q.binding,'question',31,{kind:'approvalNotice',status:q.state}))]:[],canContinue:true,
    approvals:id===task.id?snapshot.approvals.filter(a=>a.taskTitle===task.title):[],questions:id===task.id?snapshot.interactionQuestions:[]}),
   conversation:()=>({status:'running',messages:[]}),
@@ -600,8 +619,50 @@ window.fixtureSendRegression=async(modes=['accepted','attachments-accepted','att
   return window.fixtureSendResult={ok:true,results};
  }catch(error){return window.fixtureSendResult={ok:false,error:String(error),results,failed:activeCase};}
 };
+const longWorkerReply=(method,stage,before,value)=>{
+ const reads=window.fixtureLongWorkerReads??=[];
+ reads.push({method,stage,before,bytes:new TextEncoder().encode(JSON.stringify(value)).length,at:performance.now()});
+ return structuredClone(value);
+};
 export const Call={ByName:async(name,...args)=>{
  const method=name.split('.').at(-1);
+ if(window.fixtureLongWorker&&previewParams.get('fixture')==='worker-long-history'){
+  const stage=Number(sessionStorage.getItem('fixture-long-worker-stage')||0);
+  const frame=window.fixtureLongWorker[stage];
+  const approval={id:'fixture-long-approval',owner:'task',taskId:frame.observation.task.id,taskTitle:frame.observation.task.title,
+   title:'检查隔离记录',status:'pending',questions:[],choices:[{id:'reject',label:'拒绝',scope:'reject_once'}]};
+  if(method==='WorkerTasks')return [{...frame.observation.task,result:undefined}];
+  if(method==='WorkerTaskObservation'){return longWorkerReply(method,stage,undefined,{...frame.observation,approvals:[approval]});}
+  if(method==='WorkerTaskUpdates'){
+   const known=args[1];
+   const rows=[];
+   const items=frame.observation.items.filter(item=>{
+    const revision=window.fixtureLongWorkerHashes[stage][item.id];
+    rows.push({id:item.id,revision});return known[item.id]!==revision;
+   });
+   return longWorkerReply(method,stage,undefined,{observation:{...frame.observation,task:{...frame.observation.task,result:undefined},approvals:[approval],items},rows});
+  }
+  if(method==='WorkerTaskConversation')return longWorkerReply(method,stage,undefined,frame.full);
+  if(method==='WorkerTaskHistory'){
+   const before=args[1]||'',index=before?frame.pages.findIndex(page=>page.history.before===before)+1:0;
+   if((before&&index===0)||!frame.pages[index])throw Error('fixture cursor not available');
+   if(before&&window.fixtureHoldWorkerPage)await new Promise(resolve=>{window.fixtureReleaseWorkerPage=resolve;});
+   return longWorkerReply(method,stage,before,frame.pages[index]);
+  }
+  snapshot.approvals=[approval];
+ }
+ if(window.fixtureToolReplay&&['WorkerTasks','WorkerTaskObservation','WorkerTaskConversation','WorkerTaskHistory'].includes(method)){
+  const stage=Number(sessionStorage.getItem('fixture-tool-replay-stage')||0);
+  const frame=window.fixtureToolReplay[stage];
+  if(method==='WorkerTasks')return [frame.observation.task];
+  if(args[0]!==frame.observation.task.id)throw Error('wrong original Worker target');
+  if(method==='WorkerTaskObservation')return structuredClone(frame.observation);
+  (window.fixtureToolReplayReads??=[]).push(frame.name);
+  if(sessionStorage.getItem('fixture-tool-replay-hold-history')==='1'){
+   await new Promise(resolve=>{window.fixtureReleaseToolHistory=resolve;});
+  }
+  return structuredClone(window.fixtureToolReplay[stage<3?0:stage].conversation);
+ }
  if(method==='PreviewArtifact'&&window.fixtureA2uiFileRead)return window.fixtureA2uiFileRead(args[0]);
  if(method==='LanguagePreferences')return {preference:previewParams.get('lang')==='en'?'en':'zh-CN',locale:previewParams.get('lang')==='en'?'en':'zh-CN',revision:1};
  if(method==='Appearance')return {revision:1,selection:{character:'builtin:caelis',avatar:'follow'},model:'',avatar:'',basic:false,key:'builtin:caelis'};
@@ -654,10 +715,10 @@ export const Call={ByName:async(name,...args)=>{
   if(method==='WorkerTaskSelection')return window.fixtureWorkerDrawer.selected;
   if(method==='WorkerTasks')return window.fixtureWorkerDrawer.list();
   if(method==='WorkerTaskObservation')return structuredClone(window.fixtureWorkerDrawer.observation(args[0]));
-  if(method==='WorkerTaskConversation')return window.fixtureWorkerDrawer.conversation();
+  if(method==='WorkerTaskConversation'||method==='WorkerTaskHistory')return window.fixtureWorkerDrawer.conversation();
  }
  if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
- if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
+ if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){window.fixtureRememberApproval?.(p.id,args[0].choice);p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
  if(method==='ReadQuestionReceipt'){
   (window.fixtureReceiptReads??=[]).push(args);
   return snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1])?.state??'';
@@ -686,9 +747,18 @@ const root=resolve(process.env.BOT_PREVIEW_ASSETS||'frontend/dist');
 const localFiles=process.env.BOT_PREVIEW_FIXTURE==='chat-local-files'
  ? '\nwindow.localChatFileData='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_CHAT_FILE_CAPTURE_INPUT,'utf8')))+';\n'+localChatFilesFixture
  : '';
+const toolReplay=process.env.BOT_WORKER_TIMELINE_REPLAY
+ ? '\nwindow.fixtureToolReplay='+JSON.stringify(JSON.parse(readFileSync(process.env.BOT_WORKER_TIMELINE_REPLAY,'utf8')).frames)+';'
+ : '';
+const longFrames=process.env.BOT_WORKER_LONG_HISTORY_REPLAY
+ ? JSON.parse(readFileSync(process.env.BOT_WORKER_LONG_HISTORY_REPLAY,'utf8')).frames
+ : null;
+const longWorker=longFrames?'\nwindow.fixtureLongWorker='+JSON.stringify(longFrames)+
+ ';window.fixtureLongWorkerHashes='+JSON.stringify(longFrames.map(frame=>Object.fromEntries(frame.observation.items.map(item=>
+  [item.id,createHash('sha256').update(JSON.stringify(item)).digest('hex')]))))+';':'';
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles);return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles+toolReplay+longWorker);return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}

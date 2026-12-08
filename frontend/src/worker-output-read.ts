@@ -1,6 +1,9 @@
 import type {Item,TaskConversation,WorkerTaskObservation} from './backend/contract';
-import {historyCoversObservation,mergeWorkerOrder} from './worker-messages.ts';
+import {historyCoversObservation,mergeWorkerOrder,workerItemActive,workerItemIdentity} from './worker-messages.ts';
 import {workerTitleIdentity} from './worker-title.ts';
+
+// A renderer-only marker for a bounded legacy view without an ordered transcript.
+export type WorkerObservation=WorkerTaskObservation&{windowStartsAt?:string};
 
 export const workerTerminal=new Set(['completed','failed','cancelled','canceled','interrupted','stopped']);
 
@@ -40,10 +43,42 @@ function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
  const items=new Map(previous.map(item=>[item.id,item]));
  for(const item of current){
   const prior=items.get(item.id);
-  if(!prior?.turnKey||!item.turnKey||prior.turnKey===item.turnKey)items.set(item.id,item);
+  if(prior?.turnKey&&item.turnKey&&prior.turnKey!==item.turnKey)continue;
+  if(prior?.status&&!workerItemActive(prior.status)&&workerItemActive(item.status))continue;
+  items.set(item.id,item);
  }
  return mergeWorkerOrder(previous.map(item=>item.id),[...new Set(current.map(item=>item.id))])
   .map(id=>items.get(id)!);
+}
+
+// A native page scopes the hot overlay. Older observations can overlap many
+// pages and are not entitled to introduce a second copy of their turns.
+export function observationForHistory(items:Item[],history?:TaskConversation,activeTurn?:string){
+ const page=history?.history;
+ if(!page?.paged||!page.items.length)return items;
+ const turns=new Set(page.items.map(item=>item.turnKey).filter(Boolean));
+ const members=new Set(page.items.map(workerItemIdentity));
+ return items.filter(item=>item.kind==='approvalNotice'||(item.turnKey?
+  turns.has(item.turnKey)||item.turnKey===activeTurn:members.has(workerItemIdentity(item))));
+}
+
+function needsTimelineRead(previous:Item[],current:Item[],retained:Item[],history?:TaskConversation){
+ const originalRows=(items:Item[])=>items.filter(item=>item.id&&item.kind!=='approvalNotice');
+ const persisted=new Map((history?.history?.items??[]).map(item=>[workerItemIdentity(item),item]));
+ const retainedIDs=new Set(retained.map(workerItemIdentity));
+ const before=originalRows(previous),incoming=originalRows(current);
+ const covered=(item:Item)=>{
+  const original=persisted.get(workerItemIdentity(item));
+  if(!original||item.turnKey&&original.turnKey&&item.turnKey!==original.turnKey)return false;
+  if(workerItemActive(item.status)&&!workerItemActive(original.status)&&original.status)return true;
+  const content=item.workerTool?.output||item.text;
+  return item.status===original.status&&(!content||historyCoversObservation(original.workerTool?.output||original.text||'',content));
+ };
+ if(reconcileWorkerWindow(before,incoming).some(item=>!retainedIDs.has(workerItemIdentity(item))&&!covered(item)))return true;
+ // Non-overlapping windows can skip an unseen tool or message boundary.
+ if(!before.length||!incoming.length)return false;
+ const previousIDs=new Set(before.map(workerItemIdentity));
+ return !incoming.some(item=>previousIDs.has(workerItemIdentity(item))||persisted.has(workerItemIdentity(item)));
 }
 
 // One reader belongs to one mounted task view. Reads are bounded by transport;
@@ -53,18 +88,20 @@ export function createWorkerOutputReader(io:{
  id:string;
  readHistory:(id:string)=>Promise<TaskConversation>;
  readObservation:(id:string)=>Promise<WorkerTaskObservation>;
- observation:(value:WorkerTaskObservation)=>void;
+ observation:(value:WorkerObservation)=>void;
  history:(value:TaskConversation)=>void;
  environmentUnavailable?:(unavailable:boolean)=>void;
  observationFailed:(failed:boolean)=>void;
  historyFailed:(failed:boolean)=>void;
- initialObservation?:WorkerTaskObservation;
+ initialObservation?:WorkerObservation;
  initialHistory?:TaskConversation;
  now?:()=>number;
  stableReads?:boolean;
 }) {
- let live=true,observing=false,readingHistory=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
+ let live=true,observing=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
  let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false,visibleRevision="",historyRequestedFor="";
+ let readingHistory:Promise<boolean>|undefined;
+ const historyContains=(id:string)=>lastTranscript?.history?.items?.some(item=>workerItemIdentity(item)===id);
  const unavailableError=(error:unknown)=>{if(error instanceof Error&&error.message==='original_machine_unavailable'){unavailable=true;io.environmentUnavailable?.(true);}};
  const observe=async()=>{
   if(!live||observing||unavailable)return;
@@ -75,8 +112,41 @@ export function createWorkerOutputReader(io:{
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
    const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
-   if(fingerprint&&fingerprint===visibleRevision){io.observationFailed(false);return;}
-   next.items=retainWorkerOutput(previous?.items??[],next.items,lastTranscript,io.stableReads);
+   // A continuation can start and finish between observations. In that case
+   // the active-turn overlay is absent and the old page still looks complete.
+   const latestInput=next.items.filter(item=>item.kind==='user'&&item.historyId).at(-1);
+   if(io.stableReads&&latestInput&&lastTranscript?.history?.paged&&!historyContains(workerItemIdentity(latestInput)))void history(true);
+   if(fingerprint&&fingerprint===visibleRevision){
+    if(previous?.windowStartsAt&&lastTranscript?.history&&!historyContains(previous.windowStartsAt))void history(true);
+    io.observationFailed(false);
+    return;
+   }
+   const before=observationForHistory(previous?.items??[],lastTranscript,previous?.activeTurnKey),current=observationForHistory(next.items,lastTranscript,next.activeTurnKey);
+   const retained=retainWorkerOutput(before,current,lastTranscript,io.stableReads);
+   const first=retained.find(item=>item.kind!=='approvalNotice');
+   let windowStartsAt=previous?.windowStartsAt;
+   if(!before.length&&first&&(first.kind==='tool'||first.kind==='activity'))windowStartsAt=workerItemIdentity(first);
+   if(windowStartsAt&&historyContains(windowStartsAt))windowStartsAt=undefined;
+   if(io.stableReads&&needsTimelineRead(before,current,retained,lastTranscript)){
+    // Keep the last ordered timeline during a pending, failed or throttled
+    // history read. Controls still receive the current native observation.
+    io.observation({...next,items:before,windowStartsAt:previous?.windowStartsAt});
+    io.observationFailed(false);
+    const read=await history(true);
+    if(!live)return;
+    if(needsTimelineRead(before,current,retained,lastTranscript)){
+     if(!read||lastTranscript?.history){
+      if(read)io.historyFailed(true);
+      return;
+     }
+     // Older owners can supply a bounded observation and chat messages only.
+     if(first)windowStartsAt=workerItemIdentity(first);
+    }
+   }else if(windowStartsAt&&lastTranscript?.history){
+    // The first live window can arrive before a canonical read covers its edge.
+    void history(true);
+   }
+   next.items=retained;
    const settled=next.items.flatMap(item=>{
     if((item.kind==='user'||item.kind==='assistant')&&item.status==='completed')return [[item.id,item.text,item.artifacts]];
     // A native command can settle after its turn. Reload the persisted order
@@ -88,26 +158,37 @@ export function createWorkerOutputReader(io:{
    if(completedRevision&&completedRevision!==completed)historySettled=false;
    completedRevision=completed;
    if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;
-   status=next.task.status;previous=next;
+   status=next.task.status;previous={...next,windowStartsAt};
    visibleRevision=fingerprint;
-   io.observation(next);io.observationFailed(false);
+   io.observation(previous);io.observationFailed(false);
   }catch(error){if(live){unavailableError(error);io.observationFailed(true)}}finally{observing=false}
  };
  const historyGeneration=()=>workerTerminal.has(status)?status+':'+completedRevision:previous?.activeTurnKey??'active';
- const history=async()=>{
+ const history=(refreshWindow=false):Promise<boolean>=>{
+  if(readingHistory)return refreshWindow?readingHistory:Promise.resolve(false);
   const now=(io.now??Date.now)();
   const generation=historyGeneration();
-  if(!live||unavailable||readingHistory||historySettled||now-lastHistory<2500||io.stableReads&&historyRequestedFor===generation)return;
-  readingHistory=true;lastHistory=now;
-  try{
-   const value=await io.readHistory(io.id);
-   if(!live)return;
-   if(!value||!Array.isArray(value.messages))throw new Error('worker_history_unavailable');
-   lastTranscript=value;
-   if(!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status))historyRequestedFor=generation;
-   io.history(value);io.historyFailed(false);
-   historySettled=generation===historyGeneration()&&workerTerminal.has(value.status)&&workerTerminal.has(status);
-  }catch(error){if(live){unavailableError(error);io.historyFailed(true)}}finally{readingHistory=false}
+  if(!live||unavailable||now-lastHistory<2500||!refreshWindow&&(historySettled||io.stableReads&&historyRequestedFor===generation))return Promise.resolve(false);
+  lastHistory=now;
+  const read=async()=>{
+   try{
+    const value=await io.readHistory(io.id);
+    if(!live)return false;
+    if(!value||!Array.isArray(value.messages))throw new Error('worker_history_unavailable');
+    lastTranscript=value;
+    if(value.history?.paged||!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status)){
+     // Observation may have identified the active turn while this page was
+     // in flight. A page already containing it needs no second startup read.
+     const active=previous?.activeTurnKey;
+     historyRequestedFor=active&&value.history?.paged&&value.history.items.some(item=>item.turnKey===active)?historyGeneration():generation;
+    }
+    io.history(value);io.historyFailed(false);
+    historySettled=generation===historyGeneration()&&(value.history?.paged||workerTerminal.has(value.status))&&workerTerminal.has(status);
+    return true;
+   }catch(error){if(live){unavailableError(error);io.historyFailed(true)}return false;}
+  };
+  readingHistory=read().finally(()=>{readingHistory=undefined;});
+  return readingHistory;
  };
  // History can traverse several native pages. It must not hold live updates
  // behind that read, and neither channel may overlap its own previous request.

@@ -249,3 +249,48 @@ func TestWorkerConversationRejectsSplitTurnsAndChangedOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerHistoryPageUsesCaelisNativeCursorAndRetainsText(t *testing.T) {
+	reads := 0
+	longText := strings.Repeat("Caelis 原始正文。", 16000)
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		reads++
+		q := r.URL.Query()
+		if r.Method != "GET" || q.Get("history_turns") != "8" {
+			t.Errorf("unexpected native read %s %s", r.Method, r.URL)
+		}
+		if q.Get("history_before") == "" {
+			workerHistoryFrames(w, []wire.Envelope{
+				workerHistoryMessage("u2", "turn2", "user_message_chunk", "newest "+longText, true),
+				workerHistoryMessage("a2", "turn2", "agent_message_chunk", longText+" newest end", true),
+			}, "original-older")
+		} else {
+			if q.Get("history_before") != "original-older" {
+				t.Error("native cursor was altered")
+			}
+			workerHistoryFrames(w, []wire.Envelope{
+				workerHistoryMessage("u1", "turn1", "user_message_chunk", "first "+longText, true),
+				workerHistoryMessage("a1", "turn1", "agent_message_chunk", longText+" first end", true),
+			}, "")
+		}
+	})
+	s.state.Workers["task"] = worker{Task: api.Task{ID: "task", Status: "completed"}, Binding: wire.SessionBinding{SessionId: "work"}}
+	for _, cursor := range []string{"", "original-older"} {
+		ctx := workerread.WithPage(t.Context(), cursor)
+		messages, err := s.ReadWorkConversation(ctx, "task")
+		page := workerread.History(ctx)
+		if err != nil || len(messages) != 0 || !page.Paged || len(page.Items) != 2 {
+			t.Fatal("original Caelis page unavailable", cursor, err)
+		}
+		prefix, next := "newest", "original-older"
+		if cursor != "" {
+			prefix, next = "first", ""
+		}
+		if page.Before != next || page.Items[0].Text != prefix+" "+longText || page.Items[1].Text != longText+" "+prefix+" end" {
+			t.Fatal("original Caelis page clipped or reordered text", cursor)
+		}
+	}
+	if reads != 2 {
+		t.Fatal("history read traversed unrequested pages", reads)
+	}
+}

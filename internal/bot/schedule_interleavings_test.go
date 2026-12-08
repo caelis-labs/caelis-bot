@@ -32,7 +32,7 @@ func TestClockDeadlineRecheckedAfterSystemDeliveryIntent(t *testing.T) {
 		return *now
 	}
 	msg := api.SystemMessage{ID: "deadline-fixture", Source: api.SystemCallback, Text: "Clock wake", Grants: []string{"schedule:clock"}}
-	receipt, err := r.submitSystemBeforeLocked(t.Context(), msg, deadline)
+	receipt, err := r.submitSystemBeforeLocked(t.Context(), msg, deadline, nil)
 	if err != nil || receipt.ID != msg.ID || receipt.Outcome != "rejected" || !receipt.Deferred ||
 		len(engine.submissions) != 0 || len(r.deliveries.state.Records) != 0 {
 		t.Fatal("expired native submission left a delivery effect or fence", receipt, err)

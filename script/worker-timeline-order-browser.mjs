@@ -45,9 +45,10 @@ async page=>{
   const finished=stage===2,current={...task,status:finished?'completed':'running'};
   const nativeRows=finished?settled:[...before,third[0]];
   const observed=finished?[doneTool,final]:stage===1?[...third,updated]:[second.at(-1),...third];
+  const observation={task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished,
+   approvals:finished?[]:[approval],questions:[expiredReceipt]};
   return {WorkerTasks:[current],WorkerTaskConversation:conversation(current.status,nativeRows,finished?{...elapsed,c:7100}:elapsed),
-   WorkerTaskObservation:{task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished,
-    approvals:finished?[]:[approval],questions:[expiredReceipt]}};
+   WorkerTaskObservation:observation,WorkerTaskUpdates:{observation,rows:observed.map(row=>({id:row.id,revision:stage+':'+row.id}))}};
  });
  let stage=0;
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
@@ -55,17 +56,20 @@ async page=>{
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:source.replace(
-  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskConversation':case 'WorkerTaskObservation':return (${JSON.stringify(fixtures)})[Number(sessionStorage.getItem('timeline-stage')||0)][method];case 'UpdateWorkerTaskWindowTitle':return;`
+  'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':case 'WorkerTaskUpdates':return (${JSON.stringify(fixtures)})[Number(sessionStorage.getItem('timeline-stage')||0)][method==='WorkerTaskHistory'?'WorkerTaskConversation':method];case 'UpdateWorkerTaskWindowTitle':return;`
  )}));
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-timeline',capabilities:{web:true},fixture:true}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  const method=names[path],args=route.request().postDataJSON()?.args??[];
+  const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
   if(Object.hasOwn(fixtures[stage],method))return route.fulfill({json:{value:fixtures[stage][method]}});
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  if(method==='ChatSnapshot'&&value.snapshot){
+   value.snapshot.approvals=fixtures[stage].WorkerTaskObservation.approvals;
+  }
   return route.fulfill({json:{value}});
  });
  const setStage=async next=>{stage=next;await page.evaluate(v=>sessionStorage.setItem('timeline-stage',v),String(next));};
@@ -73,8 +77,10 @@ async page=>{
  const scroll=page.locator('.worker-chat .worker-chat-scroll');
  const ids=()=>page.locator('.worker-chat [data-worker-message]').evaluateAll(rows=>rows.map(row=>row.dataset.workerMessage));
  const verify=async rows=>{
+  await at(rows[0].id).waitFor();
   await at(rows.at(-1).id).waitFor();
-  check(JSON.stringify(await ids())===JSON.stringify(rows.map(i=>i.id)),'rendered sequence differs from replay');
+  const rendered=await ids();
+  check(JSON.stringify(rendered)===JSON.stringify(rows.map(i=>i.id)),'rendered sequence differs from replay: '+rendered.join(','));
   for(const id of ['a-input','a-steer','a-progress','a-final','b-input','c-input','c-steer'])await at(id).waitFor();
   check(await page.locator('.worker-turn-process,.worker-turn-steps').count()===0,'turn-wide disclosure still wraps the timeline');
   check(await page.locator('.worker-chat').evaluate(chat=>{
@@ -93,16 +99,16 @@ async page=>{
  };
  const live=async surface=>{
   await verify([...before,...third]);
-  const heading=page.locator('.worker-chat-heading');
-  const bell=heading.locator('.interaction-trigger');
+  const bell=page.locator('.interaction-trigger');
+  const drawer=page.locator('.approval-dock-panel');
   await bell.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
-  check(await page.locator('.worker-chat').locator('.interaction-trigger').count()===1,'Worker approval entry duplicated outside the header');
+  check(await bell.count()===1,'Worker approval entry duplicated outside the header');
   await bell.click();
-  await heading.locator('.approval-dock-panel').getByRole('button',{name:'拒绝',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'拒绝',exact:true}).waitFor();
   await verify([...before,...third]);
   await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
   await page.keyboard.press('Escape');
-  await heading.locator('.approval-dock-panel').waitFor({state:'hidden'});
+  await drawer.waitFor({state:'hidden'});
   await openOutput('a-tool');
   await page.evaluate(()=>window.originalTool=document.querySelector('[data-worker-message="a-tool"]'));
   await setStage(1);

@@ -9,6 +9,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "--worker-permission-fixture" {
+		if runWorkerPermissionFixture(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--bot-tools" {
 		if bot.RunStdioArgs(os.Args[2:], os.Stdin, os.Stdout) != nil {
 			os.Exit(1)

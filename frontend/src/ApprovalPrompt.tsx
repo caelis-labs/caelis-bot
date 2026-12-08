@@ -48,7 +48,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
   };
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
     <h3>{title}</h3>
-    {value.taskTitle ? <p>{t('chat.approvalTask',{name:value.taskTitle})}</p> : onDismissNotice&&<p>{t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>}
+    {value.taskTitle ? <p>{t('chat.approvalTask',{name:value.taskTitle})}</p> : <p>{t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>}
     {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
     {value.description && <p>{value.description}</p>}
     {command ? <>

@@ -9,6 +9,12 @@ import (
 	"slices"
 )
 
+// These failures concern the ledger identity itself. Temporary owner or
+// persistence failures use their original errors so the caller can retry.
+type originalOperationReadError string
+
+func (e originalOperationReadError) Error() string { return string(e) }
+
 func (r *record) unsettledFollowup() string {
 	switch r.RequestOutcomes[r.UserFollowup] {
 	case "", "unknown":
@@ -156,37 +162,35 @@ func (m *Manager) ReadTaskFile(ctx context.Context, id, ref string) (api.WorkFil
 	return p.ReadWorkFile(ctx, id, ref)
 }
 func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperationQuery) (api.WorkOperation, error) {
-	if err := m.owned(in.TaskID); err != nil {
-		return api.WorkOperation{}, err
-	}
 	m.mu.Lock()
 	r := m.state.Records[in.TaskID]
+	if !m.owns(r) {
+		m.mu.Unlock()
+		return api.WorkOperation{}, originalOperationReadError(m.text("host.onlyOperateBotCreatedTasks"))
+	}
 	refused := r.StartRejection != ""
 	original := r.Operations[in.RequestID]
 	m.mu.Unlock()
 	if refused {
 		// The durable start receipt has no native binding to query.
 		if in.Kind != "start" || in.Fingerprint == "" || original != in {
-			return api.WorkOperation{}, errors.New("original operation identity mismatch")
+			return api.WorkOperation{}, originalOperationReadError("original operation identity mismatch")
 		}
 		return api.WorkOperation{WorkOperationQuery: original, Outcome: "rejected"}, nil
 	}
 	p, ok := m.work.(api.WorkOperationReader)
 	if !ok {
-		return api.WorkOperation{}, errors.New("worker_reconcile_unsupported")
+		return api.WorkOperation{}, api.ErrWorkOperationUnsupported
 	}
 	return p.ReadWorkOperation(ctx, in)
 }
 
 func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) (api.WorkOperation, error) {
-	if err := m.owned(id); err != nil {
-		return api.WorkOperation{}, err
-	}
 	m.mu.Lock()
 	r := m.state.Records[id]
 	if !m.owns(r) {
 		m.mu.Unlock()
-		return api.WorkOperation{}, errors.New("original operation identity changed")
+		return api.WorkOperation{}, originalOperationReadError(m.text("host.onlyOperateBotCreatedTasks"))
 	}
 	q, ok := r.Operations[request]
 	refusedStart := r.StartRejection != "" && q.Kind == "start"
@@ -194,7 +198,7 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	observer := m.operationObserver
 	m.mu.Unlock()
 	if !ok {
-		return api.WorkOperation{}, errors.New("original_operation_digest_unavailable")
+		return api.WorkOperation{}, originalOperationReadError("original_operation_digest_unavailable")
 	}
 	if refusedStart {
 		return m.ReconcileTaskOperation(ctx, q)
@@ -212,13 +216,13 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		return v, err
 	}
 	if v.WorkOperationQuery != q {
-		return api.WorkOperation{}, errors.New("original operation identity mismatch")
+		return api.WorkOperation{}, originalOperationReadError("original operation identity mismatch")
 	}
 	m.mu.Lock()
 	r = m.state.Records[id]
 	if !m.owns(r) || r.Operations[request] != q {
 		m.mu.Unlock()
-		return api.WorkOperation{}, errors.New("original operation identity changed")
+		return api.WorkOperation{}, originalOperationReadError("original operation identity changed")
 	}
 	previous, had := r.RequestOutcomes[request]
 	if input && settledRequestOutcome(previous) {
