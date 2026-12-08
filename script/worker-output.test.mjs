@@ -531,6 +531,32 @@ test('a paged cache replaces the pending turn through its original input ID',asy
  }
 });
 
+test('a bridged page can begin inside a turn without erasing its earlier pages',async()=>{
+ const {connectWorkerHistory,prependWorkerHistory,updateWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const input={...continuationInput,status:'completed'};
+ const tool=id=>({...continuationTool,id,historyId:id});
+ const first=tool('first-tool'),second=tool('second-tool'),overlap=tool('bridge-tool');
+ const stale=tool('withdrawn-tool'),fresh=tool('added-tool');
+ const other=id=>({...input,id,historyId:id,turnKey:id});
+ let cached=updateWorkerHistory(undefined,continuationPage([overlap,stale],'before-bridge-tool'));
+ cached=prependWorkerHistory(cached,continuationPage([second],'before-second-tool'));
+ cached=prependWorkerHistory(cached,continuationPage([input,first],'before-original-input'));
+
+ const next=continuationPage([other('latest')],'before-latest');
+ const native={
+  'before-latest':continuationPage([other('middle')],'before-middle'),
+  'before-middle':continuationPage([overlap,fresh],'before-bridge-tool')
+ };
+ const bridge=await connectWorkerHistory(cached.latest,next,async cursor=>native[cursor]);
+ let state=updateWorkerHistory(cached,next,bridge);
+ const ids=()=>[...state.earlier,state.latest].flatMap(page=>workerMessages(page).map(row=>row.id));
+ const expected=['original-input','first-tool','second-tool','bridge-tool','added-tool','middle','latest'];
+ assert.deepEqual(ids(),expected);
+ assert.equal(state.before,'before-original-input');
+ state=updateWorkerHistory(state,next);
+ assert.deepEqual(ids(),expected);
+});
+
 test('empty native presentation pages advance to the next original cursor',async()=>{
  const {readWorkerHistoryPage}=await import('../frontend/src/worker-history-pages.ts');
  const empty=before=>({status:'completed',messages:[],history:{paged:true,before,items:[]}});

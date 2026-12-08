@@ -81,3 +81,29 @@ func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
 		})
 	}
 }
+
+func TestACPV1ResidentSubmitHasNoWorkerPendingRowOnDisk(t *testing.T) {
+	options := fixtureOptions(t, "receipt")
+	e := fixtureEngine(t, options, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	in := api.Submission{ID: "resident-original", Text: "fixture-input-receipt:resident"}
+	got, err := e.Submit(t.Context(), in, nil)
+	if err != nil || got.Outcome != "unknown" {
+		t.Fatalf("unexpected pre-response resident receipt: %+v %v", got, err)
+	}
+	waitReceiptMarker(t, filepath.Join(options.Notebook, "resident.entered"))
+	state, err := readSession(filepath.Join(options.Directory, "acp-resident.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Phase != "unknown" || state.Operations[in.ID].Kind != "submit" ||
+		slices.ContainsFunc(state.Items, func(item api.Item) bool { return item.RequestID == in.ID }) {
+		t.Fatalf("resident input was written as a Worker follow-up: %+v", state.LastReceipt)
+	}
+	releaseReceipt(t, options.Notebook, "resident", "accept")
+	waitFor(t, e, func(snapshot api.Snapshot) bool {
+		return snapshot.Phase == "completed" && snapshot.LastReceipt.Outcome == "accepted"
+	})
+}

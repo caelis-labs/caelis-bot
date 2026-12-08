@@ -41,27 +41,37 @@ function legacyPages(conversation:TaskConversation,shown:number):WorkerHistoryPa
 export function updateWorkerHistory(previous:WorkerHistoryPages|undefined,next:TaskConversation,bridge:TaskConversation[]=[]):WorkerHistoryPages{
  if(!next.history?.paged)return legacyPages(next,previous?.earlier.length??0);
  if(!previous?.latest.history?.paged||!previous.latest.history.items.length)return {latest:next,earlier:[],remaining:[],before:next.history.before??''};
+ if(bridge.length){
+  const refreshed=new Set(bridge.flatMap(page=>page.history?.items.map(workerItemIdentity)??[]));
+  const earlier:TaskConversation[]=[];
+  // The bridge rereads a contiguous suffix. Its first page can start inside
+  // a turn, so only a shared row establishes where to replace cached history.
+  for(const page of [...previous.earlier,previous.latest]){
+   const items=page.history?.items;
+   const overlap=items?.findIndex(item=>refreshed.has(workerItemIdentity(item)))??-1;
+   if(overlap<0){earlier.push(page);continue;}
+   if(overlap>0&&items)earlier.push(selectItems(page,items.slice(0,overlap)));
+   break;
+  }
+  return {...previous,earlier:[...earlier,...bridge],latest:next};
+ }
  const firstIncoming=workerHistoryPageKey(next);
  const oldItems=previous.latest.history.items;
  const firstOverlap=oldItems.findIndex(item=>workerItemIdentity(item)===firstIncoming);
  // The native cursor of the initial head still precedes all retained pages.
  const nextIDs=new Set(next.history.items.map(workerItemIdentity));
- const bridgedRows=bridge.flatMap(page=>page.history?.items??[]);
- const refreshedIDs=new Set(bridgedRows.map(workerItemIdentity));
- const refreshedTurns=new Set(bridgedRows.map(item=>item.turnKey).filter(Boolean));
- const outsideBridge=(item:Item)=>!refreshedIDs.has(workerItemIdentity(item))&&!refreshedTurns.has(item.turnKey);
- const prefix=(firstOverlap>=0?oldItems.slice(0,firstOverlap):oldItems.filter(item=>!nextIDs.has(workerItemIdentity(item)))).filter(outsideBridge);
+ const prefix=firstOverlap>=0?oldItems.slice(0,firstOverlap):oldItems.filter(item=>!nextIDs.has(workerItemIdentity(item)));
  const displaced=prefix.length?[selectItems(previous.latest,prefix)]:[];
  // A native read can grow back to a wider window after an oversized page.
  const expanded=firstOverlap<0&&oldItems.some(item=>nextIDs.has(workerItemIdentity(item)));
- const earlier=expanded||bridge.length?previous.earlier.flatMap(page=>{
+ const earlier=expanded?previous.earlier.flatMap(page=>{
   const items=page.history?.items;
   if(!items)return [page];
-  const kept=items.filter(item=>!nextIDs.has(workerItemIdentity(item))&&outsideBridge(item));
+  const kept=items.filter(item=>!nextIDs.has(workerItemIdentity(item)));
   if(kept.length===items.length)return [page];
   return kept.length?[selectItems(page,kept)]:[];
  }):previous.earlier;
- return {...previous,earlier:[...earlier,...displaced,...bridge],latest:next,
+ return {...previous,earlier:[...earlier,...displaced],latest:next,
   before:expanded&&!earlier.length?next.history.before??'':previous.before};
 }
 

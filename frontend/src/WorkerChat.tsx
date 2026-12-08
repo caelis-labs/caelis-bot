@@ -178,14 +178,17 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,l
   if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
   if(message.status==='rejected')return t('chat.workbenchInputRejected');
  };
- const renderMessage=(message:WorkerMessage)=><article key={message.id} data-worker-message={message.id}
-  className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
-  {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
-  {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
-   <MessageContent text={message.text} report={report} animate={live?.has(message.id)}/></>}
-  {inputStatus(message)&&<p className="worker-input-status">{inputStatus(message)}</p>}
-  {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
- </article>;
+ const renderMessage=(message:WorkerMessage)=>{
+  const status=inputStatus(message);
+  return <article key={message.id} data-worker-message={message.id}
+   className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
+   {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
+   {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
+    <MessageContent text={message.text} report={report} animate={live?.has(message.id)}/></>}
+   {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
+   {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
+  </article>;
+ };
  return turns.map(turn=>{
   const ms=elapsed?.[turn.turnKey];
   const duration=turn.first&&turn.turnKey!==activeTurn&&typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0?

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -340,6 +341,64 @@ func assertNativeReceipt(t *testing.T, e *Engine, id, request, outcome string) {
 	}
 	if (outcome == "accepted" && count != 1) || (outcome != "accepted" && count != 0) {
 		t.Fatalf("persisted user-message count=%d for %s", count, outcome)
+	}
+}
+
+func TestACPUnconfirmedInputCheckpointSurvivesSettlementWriteFailure(t *testing.T) {
+	for _, stop := range []struct {
+		name   string
+		reason wire.StopReason
+		err    error
+	}{
+		{name: "accepted response", reason: wire.StopReasonEndTurn},
+		{name: "native rejection", err: wire.NewInvalidParams(nil)},
+	} {
+		t.Run(stop.name, func(t *testing.T) {
+			e := fixtureEngine(t, fixtureOptions(t, ""), true)
+			root := t.TempDir()
+			path := filepath.Join(root, "worker.json")
+			tr := &turn{id: "new-turn", request: "original-request", done: make(chan struct{})}
+			tr.user = api.Item{ID: tr.request, RequestID: tr.request, Kind: "user", Text: "Synthetic follow-up"}
+			outgoing := tr.user
+			outgoing.TurnKey, outgoing.Status = tr.id, "pending"
+			s := &session{path: path, active: tr, savedSession: savedSession{
+				Version: 1, Task: api.Task{ID: "fixture-task", Status: "running", Outcome: "unknown"},
+				Phase: "working", Turn: tr.id, LastReceipt: api.Receipt{ID: tr.request, Outcome: "unknown"},
+				Operations: map[string]operation{tr.request: {Kind: "send", Outcome: "unknown", Turn: tr.id}},
+				Items: []api.Item{
+					{ID: "earlier-input", Kind: "user", TurnKey: "older-turn", Status: "completed"},
+					outgoing,
+					{ID: "tentative-tool", Kind: "tool", TurnKey: tr.id, Status: "running"},
+				},
+			}}
+			if err := s.save(); err != nil {
+				t.Fatal(err)
+			}
+			priorItems := s.Items
+			priorValues := slices.Clone(priorItems)
+			// A file in the parent position deterministically prevents the
+			// next checkpoint write, independent of filesystem permissions.
+			blocker := filepath.Join(root, "not-a-directory")
+			if err := os.WriteFile(blocker, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			s.path = filepath.Join(blocker, "worker.json")
+			e.settle(s, tr, stop.reason, stop.err, false)
+			if !reflect.DeepEqual(priorItems, priorValues) {
+				t.Fatalf("failed settlement mutated the prior item slice: %+v", priorItems)
+			}
+			reopened, err := readSession(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, state := range []*session{s, reopened} {
+				items := projectWorkerItems(state.Items, false)
+				if len(items) != 2 || items[0].ID != "earlier-input" || state.Operations[tr.request].Outcome != "unknown" || state.Phase != "unknown" {
+					t.Fatalf("uncertain checkpoint did not preserve its original binding: %+v", items)
+				}
+				requireContinuationRows(t, items, tr.request, tr.id, "unknown", false)
+			}
+		})
 	}
 }
 

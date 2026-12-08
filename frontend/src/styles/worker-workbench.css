@@ -80,6 +80,9 @@
   color: var(--muted);
   font-size: 0.85em;
 }
+.worker-input-status[data-state="rejected"] {
+  color: var(--error);
+}
 
 .worker-workbench .worker-message.summary {
   color: var(--muted);

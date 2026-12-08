@@ -216,7 +216,7 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
 	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id}
 	s.Operations[id] = record
-	if kind == "send" && !c.usingV2() {
+	if kind == "send" && s.Task.ID != "" && !c.usingV2() {
 		// ACP v1 can stream tools for the entire turn before its prompt
 		// response. Reserve the outgoing message's position with the intent.
 		pending := item
@@ -475,7 +475,8 @@ func (s *session) finishUnconfirmedInput(turnID, requestID, outcome string) {
 	if turnID == "" {
 		return
 	}
-	s.Items = slices.DeleteFunc(s.Items, func(item api.Item) bool {
+	// A caller may still hold the prior savedSession as a rollback checkpoint.
+	s.Items = slices.DeleteFunc(slices.Clone(s.Items), func(item api.Item) bool {
 		return item.TurnKey == turnID && !(item.ID == requestID && item.RequestID == requestID && item.Kind == "user" && item.Status != "completed")
 	})
 	for i := range s.Items {

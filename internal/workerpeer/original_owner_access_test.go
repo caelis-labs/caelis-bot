@@ -2,10 +2,23 @@ package workerpeer
 
 import (
 	"context"
+	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"testing"
 	"time"
 )
+
+func TestPeerReceiptUnsupportedComesFromOriginalPeer(t *testing.T) {
+	c := Connection{Peer: "original-peer"}
+	out := Response{Contract: api.WorkerContract, Peer: c.Peer, Error: api.ErrWorkOperationUnsupported.Error()}
+	if err := check(c, out, "operation"); !errors.Is(err, api.ErrWorkOperationUnsupported) {
+		t.Fatalf("received an untyped capability error: %v", err)
+	}
+	out.Peer = "different-peer"
+	if err := check(c, out, "operation"); err == nil || errors.Is(err, api.ErrWorkOperationUnsupported) {
+		t.Fatalf("another peer supplied a capability verdict: %v", err)
+	}
+}
 
 func auditServer(t *testing.T, o Owner) (*Server, context.Context) {
 	t.Helper()

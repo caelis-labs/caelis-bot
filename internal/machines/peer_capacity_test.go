@@ -15,6 +15,18 @@ import (
 
 const fixtureSubscriptionLimit = 8
 
+func TestReceiptRetainsOriginalPeerLookupFailure(t *testing.T) {
+	s := &Service{state: disk{Routes: map[string]string{"fixture-task": "original-machine"}}}
+	q := api.WorkOperationQuery{TaskID: "fixture-task", RequestID: "original-request", Kind: "send", Fingerprint: "fixture-digest"}
+	if receipt, err := s.ReadWorkOperation(t.Context(), q); err == nil || errors.Is(err, api.ErrWorkOperationUnsupported) || receipt.Outcome != "" {
+		t.Fatalf("owner lookup became an unsupported receipt: %+v %v", receipt, err)
+	}
+	q.TaskID = "fixture-local"
+	if _, err := s.ReadWorkOperation(t.Context(), q); !errors.Is(err, api.ErrWorkOperationUnsupported) {
+		t.Fatalf("missing local reader did not report its capability: %v", err)
+	}
+}
+
 type subscriptionPeerOwner struct {
 	*dualPeerNative
 }
