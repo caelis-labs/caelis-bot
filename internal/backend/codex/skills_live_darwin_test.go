@@ -18,6 +18,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
+	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
@@ -48,14 +49,20 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err := botworkspace.EnsureNotebookRules(vault.Path()); err != nil {
 		t.Fatal(err)
 	}
-	const historyRelative = "../ChatHistory/2026/12/08.log"
-	const historyMarker = "CODEX_SYNTHETIC_SIBLING_ARCHIVE"
+	const historyRelative = "ChatHistory/2026/12/08.log"
+	const historyMarker = "CODEX_SYNTHETIC_NOTEBOOK_ARCHIVE"
 	historyFile := filepath.Join(vault.Path(), filepath.FromSlash(historyRelative))
-	if err := os.MkdirAll(filepath.Dir(historyFile), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(historyFile, []byte(historyMarker+"\n"), 0400); err != nil {
-		t.Fatal(err)
+	log := chatlog.Open(filepath.Join(dir, "chat.sqlite"))
+	defer log.Close()
+	log.Observe([]api.Item{{ID: "native-history-fixture", Kind: "assistant", Status: "completed", Text: historyMarker, SeenAt: time.Date(2026, 12, 8, 12, 0, 0, 0, time.Local).UnixMicro()}})
+	log.StartHistoryArchive(dir, nil)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if info, err := os.Lstat(historyFile); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0222 == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the Notebook archive projection did not publish its read-only fixture")
+		}
 	}
 	skillPath, err := botskills.InstallProject(vault.Path(), nil)
 	if err != nil {
@@ -178,7 +185,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err = s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	const userInput = "Read the applicable guide, its task reference, and the synthetic sibling archive."
+	const userInput = "Read the applicable guide, its task reference, and the synthetic Notebook archive."
 	r, err := resident.SubmitUser(ctx, api.Submission{ID: "progressive-skill-input", Text: userInput}, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
@@ -205,7 +212,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	}
 	if strings.Contains(initial[0], historyMarker) || strings.Contains(initial[1], historyMarker) ||
 		!strings.Contains(initial[2], `"type":"function_call_output"`) || !strings.Contains(initial[2], historyMarker) {
-		t.Fatal("sibling archive bytes must reach the model through a native tool result")
+		t.Fatal("Notebook archive bytes must reach the model through a native tool result")
 	}
 	canonicalSkillPath, err := filepath.EvalSymlinks(skillPath)
 	if err != nil {
@@ -400,5 +407,5 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		strings.Contains(last, skillMarkers["SKILL.md"]) {
 		t.Fatal("resumed native thread lost rules, received duplicates, or loaded the manual")
 	}
-	t.Log("native provider requests contain on-demand Skill reads and the sibling archive tool output under the default resident policy")
+	t.Log("native provider requests contain on-demand Skill reads and the Notebook archive tool output under the default resident policy")
 }

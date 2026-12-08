@@ -364,18 +364,22 @@ A native observation can restore an older row's durable Session provenance. A ca
 quote references its displayed row, and the host resolves that row to its
 original Session before dispatch. Unavailable or unproven sources receive a
 local refusal. Ordinary input keeps the selected ingress route.
-The app projects settled user and Bot text into read-only `ChatHistory/YYYY/MM/DD.log`
-files by local date, with `baseline.log` for undated history. The archive keeps
-display order and the original multiline text. Controls, host activity, task
-and question cards, and unfinished stream updates stay out of the archive. SQLite queues affected
+The app projects settled user and Bot text into read-only
+`Notebook/ChatHistory/YYYY/MM/DD.log` files by local date, with `baseline.log`
+for undated history. The archive keeps display order and the original multiline
+text. Controls, host activity, task and question cards, and unfinished stream
+updates stay out of the archive. SQLite remains the source and queues affected
 days in the same transaction as transcript changes. Startup backfills existing
 history, repairs missing files and resumes pending work, then a five-minute batch
 reads the affected date ranges and atomically replaces files whose contents change.
-A changed local calendar triggers a one-time reprojection on restart. The legacy
-`conversation.jsonl` retires after catch-up. The resident can find the archive
-beside the Notebook for targeted native reads under the runtime's file access and
-approval policy. Worker configuration and prompts omit the archive. Original
-Worker handles, reminders and delivery receipts remain in their owner records
+A changed local calendar triggers a one-time reprojection on restart. Upgrades
+rebuild from SQLite and verify all new files before retiring old daily files
+that match both the previous inventory and the verified bytes. Unknown files,
+including unverified `conversation.jsonl`, stay in place. The Notebook archive
+uses real directories. A collision stays queued without replacing user data
+or following links. The resident uses native reads under its existing policy.
+Worker configuration and prompts omit the archive. Original Worker handles,
+reminders and delivery receipts remain in their owner records
 across a resident replacement.
 
 Calendar and event arrangements can be registered from any resident tool turn admitted

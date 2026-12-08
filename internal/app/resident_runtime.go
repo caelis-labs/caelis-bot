@@ -13,6 +13,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
@@ -30,7 +31,7 @@ type residentRuntime struct {
 func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettings, resident *bot.Runtime) (*residentRuntime, error) {
 	resident.BindEngine(engine)
 
-	notebookDir := filepath.Join(a.root, "Notebook")
+	notebookDir := filepath.Join(a.root, notebook.DirectoryName)
 	if err := botworkspace.EnsureNotebookRules(notebookDir); err != nil {
 		return nil, fmt.Errorf("prepare Notebook rules: %w", err)
 	}
@@ -372,8 +373,4 @@ func (a *Application) residentSubmitter(engine api.Engine) func(context.Context,
 		}
 	}
 	return nil
-}
-
-func (a *Application) chatHistoryDirectory() string {
-	return filepath.Join(a.root, "ChatHistory")
 }

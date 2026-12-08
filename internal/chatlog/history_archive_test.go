@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 func TestHistoryArchiveBackfillsOnlySentTextInDisplayOrder(t *testing.T) {
@@ -69,9 +70,7 @@ func TestHistoryArchiveBackfillsOnlySentTextInDisplayOrder(t *testing.T) {
 	if !strings.HasPrefix(history, "[07:30]\nold 000\n") || !strings.HasSuffix(history, "\nold 203\n") {
 		t.Fatal("existing rows outside the loaded page were lost or reordered")
 	}
-	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("legacy JSONL still present", err)
-	}
+	checkArchive(t, legacy, "old-format-only")
 	if latest, known, err := log.ConversationActivity(t.Context(), "next", archive.exclude); err != nil || known || !latest.Equal(day.Add(35*time.Minute)) {
 		t.Fatalf("conversation activity changed: %v %v %v", latest, known, err)
 	}
@@ -88,7 +87,7 @@ func TestHistoryArchiveBatchesCommittedUpdatesAndSkipsIdleWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	ticks := make(chan time.Time)
-	log.projection.Go(func() { log.runHistoryArchive(archive.root, nil, ticks) })
+	log.projection.Go(func() { log.runHistoryArchive(archive.dataRoot, nil, ticks) })
 
 	localDay := localArchiveDay(now)
 	path := archive.path(localDay)
@@ -164,20 +163,23 @@ func TestHistoryArchiveRestartsAndRetriesOnlyOutstandingDates(t *testing.T) {
 	syncArchive(t, db, archive)
 	checkArchive(t, next, "[12:00]\nnext\n")
 	assertArchiveUnchanged(t, path, first)
-	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("legacy file did not retire after recovery", err)
-	}
+	checkArchive(t, legacy, "old-format-only")
 
 	// A complete message can commit before the next scheduled batch, even
 	// while there is no archive worker running.
 	putArchiveItems(t, db, archiveItem("next", "assistant", "completed", "updated after sync", now.AddDate(0, 0, 1)))
 	log.Close()
-	if err := removeArchiveFile(path); err != nil {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := deleteHistoryFile(dir, filepath.Base(path)); err != nil {
 		t.Fatal(err)
 	}
 	reopened := Open(log.path)
 	t.Cleanup(reopened.Close)
-	reopened.StartHistoryArchive(archive.root, nil)
+	reopened.StartHistoryArchive(archive.dataRoot, nil)
 	awaitArchive(t, next, "updated after sync")
 	awaitArchive(t, path, "first")
 	checkArchive(t, next, "[12:00]\nupdated after sync\n")
@@ -203,10 +205,16 @@ func TestHistoryArchiveDoesNotAcknowledgeConcurrentSQLiteChange(t *testing.T) {
 	item.Text = "committed while publishing"
 	item.SeenAt = now.AddDate(0, 0, 1).UnixMicro()
 	putArchiveItems(t, db, item)
-	if err := publishArchiveDay(archive.path(day), content); err != nil {
+	root, err := os.OpenRoot(archive.rootPath())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := archive.acknowledge(t.Context(), db, pending, map[int64]bool{day: true}); err != nil {
+	defer root.Close()
+	digest, err := publishArchiveDay(t.Context(), db, root, day, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.acknowledge(t.Context(), db, pending, map[int64]string{day: digest}); err != nil {
 		t.Fatal(err)
 	}
 	syncArchive(t, db, archive)
@@ -233,7 +241,7 @@ func TestHistoryArchiveRepartitionsAfterLocalCalendarChanges(t *testing.T) {
 	checkArchive(t, oldPath, "[20:00]\nnear midnight\n")
 
 	loc := time.FixedZone("UTC", 8*60*60) // Even an unchanged zone name can have different rules.
-	reopened := &historyArchive{root: original.root, location: loc}
+	reopened := &historyArchive{dataRoot: original.dataRoot, location: loc}
 	syncArchive(t, db, reopened)
 	checkArchive(t, reopened.path(localArchiveDay(at.In(loc))), "[04:00]\nnear midnight\n")
 	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
@@ -254,8 +262,22 @@ func archiveFixture(t *testing.T, loc *time.Location) (*Log, *sql.DB, *historyAr
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	return log, db, &historyArchive{root: filepath.Join(root, "ChatHistory"), location: loc}
+	return log, db, testArchive(t, root, loc)
 }
+
+func testArchive(t *testing.T, root string, loc *time.Location) *historyArchive {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, notebook.DirectoryName), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return &historyArchive{dataRoot: root, location: loc}
+}
+
+func (a *historyArchive) rootPath() string {
+	return filepath.Join(a.dataRoot, notebook.DirectoryName, notebook.HistoryDirectory)
+}
+
+func (a *historyArchive) path(day int64) string { return filepath.Join(a.rootPath(), archiveName(day)) }
 
 func archiveItem(id, kind, status, text string, at time.Time) api.Item {
 	return api.Item{ID: id, Kind: kind, Status: status, Text: text, SeenAt: at.UnixMicro()}
@@ -285,10 +307,11 @@ func putArchiveItems(t *testing.T, db *sql.DB, items ...api.Item) {
 
 func writeLegacyArchive(t *testing.T, a *historyArchive) string {
 	t.Helper()
-	if err := os.MkdirAll(a.root, 0700); err != nil {
+	root := filepath.Join(a.dataRoot, notebook.HistoryDirectory)
+	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(a.root, "conversation.jsonl")
+	path := filepath.Join(root, "conversation.jsonl")
 	if err := os.WriteFile(path, []byte("old-format-only"), 0400); err != nil {
 		t.Fatal(err)
 	}

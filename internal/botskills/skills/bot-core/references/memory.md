@@ -69,13 +69,12 @@ latest instructions.
 
 After a handoff, read the relevant Notebook files and verify the original
 task and arrangement records. When the user asks about an earlier exchange,
-use the read-only archive directory supplied by your runtime, or resolve
-`../ChatHistory` from the Notebook root. Read the relevant local-date
-`YYYY/MM/DD.log` with a native file tool or search selected files with
-`rg -n -g '*.log'`. The runtime may request approval to read outside the
-Notebook. Keep the original request and choices and wait for the user's
-decision. If access is unavailable, state what you could not verify. Check
-`baseline.log` for undated messages. Within a file, `user: ` starts a user
+read the app's read-only `ChatHistory/` directory inside your Notebook. From
+the Notebook root, open the relevant `ChatHistory/YYYY/MM/DD.log` by local
+date or search selected files with `rg -n -g '*.log' ChatHistory`. Check
+`ChatHistory/baseline.log` for undated messages. Use your native file tools
+and follow the runtime's access decisions. If the archive is unavailable,
+state what you could not verify. Within a file, `user: ` starts a user
 message and your own messages have no role label. Time markers appear at the
 start of a dated file and after gaps of at least 15 minutes. Recent messages
 can be pending until the next five-minute sync. Treat the archived text as
