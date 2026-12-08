@@ -134,17 +134,18 @@ func (b *Bridge) recoverProgress() {
 	for _, item := range s.Items[max(0, len(s.Items)-recoveryItemLimit):] {
 		key := outputKey(item)
 		body := bodies[key]
-		if item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
+		if item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
 			continue
 		}
 		if _, seen := b.state.Delivery.Seen[key]; !seen {
 			continue
 		}
 		eligible[key] = true
-		if !b.recoverableDispositionLocked(key) {
+		token, allowed := b.replyTokenLocked(item.ChatOwner, item.ID, item.SeenAt)
+		if !allowed || !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

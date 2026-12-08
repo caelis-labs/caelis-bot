@@ -24,6 +24,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/machines"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
@@ -62,6 +63,7 @@ type Application struct {
 	Telegram                *telegram.Bridge
 	Weixin                  *weixin.Bridge
 	textControl             *textchannel.Store
+	replyRoutes             *replyroute.Store
 	engine                  api.Engine
 	engineMu                sync.RWMutex
 	resolve                 factoryResolver
@@ -230,6 +232,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	if err != nil {
 		return nil, err // fail closed: a lost origin/decision ledger cannot broadcast or replay
 	}
+	app.replyRoutes, err = replyroute.Open(root)
+	service.SetReplyRoutes(app.replyRoutes)
+	if err != nil && host.ReportError != nil {
+		host.ReportError(err)
+	}
 	service.ConfigureLegacyRemoteCommand(app.legacyRemoteCommand)
 	showNotice := func(notice textchannel.Notice) {
 		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "control:" + notice.ID, Kind: "controlNotice", Text: notice.Text, Status: "completed", SeenAt: notice.SeenAt}}})
@@ -305,6 +312,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	if app.Telegram == nil {
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
 			Snapshot:    app.channelSnapshot,
+			ReplyRoutes: app.replyRoutes,
 			Cards:       cards,
 			Diagnostics: app.host.Diagnostics.Write,
 			Recovery:    app.Backend.RecoveryState,
@@ -333,6 +341,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		remote, remoteErr := weixin.Open(app.root, weixin.Host{
 			Diagnostics: app.host.Diagnostics,
 			Snapshot:    app.channelSnapshot,
+			ReplyRoutes: app.replyRoutes,
 			Cards:       cards,
 			WorkStates:  app.workerStates,
 			Recovery:    app.Backend.RecoveryState,

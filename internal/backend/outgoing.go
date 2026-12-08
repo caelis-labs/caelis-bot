@@ -71,6 +71,9 @@ func (s *Service) recordInput(input api.Submission, files []api.InputFile, recei
 	}
 	item := api.Item{ID: "outgoing:" + input.ID, RequestID: input.ID, Kind: "user", Text: strings.TrimSpace(text), Status: receipt.Outcome}
 	item.Quoted, item.ChatOwner = api.BoundQuote(input.Quoted), input.SystemOwner
+	if item.ChatOwner == "" && receipt.ID == input.ID {
+		item.ChatOwner = receipt.ChatOwner
+	}
 	s.mu.Lock()
 	for _, pending := range s.outbox {
 		if pending.item.RequestID == input.ID {

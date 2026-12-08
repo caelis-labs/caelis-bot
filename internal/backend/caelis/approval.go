@@ -2,6 +2,8 @@ package caelis
 
 import (
 	"encoding/json"
+	"time"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
@@ -19,6 +21,13 @@ func (s *Session) requestRefreshLocked(keys ...string) {
 // approval event or a replaced view fences an in-flight state read.
 func reconcileApproval(v, before *view, version uint64, state wire.SessionState) {
 	if v == before && v.ApprovalVersion == version || before == nil && v.ApprovalVersion == 0 {
+		old, next := v.State.Approval.Active, state.Approval.Active
+		switch {
+		case next == nil:
+			v.ApprovalSeenAt = 0
+		case old == nil || old.RequestId != next.RequestId:
+			v.ApprovalSeenAt = time.Now().UnixMicro()
+		}
 		v.State.Approval = state.Approval
 		v.ApprovalDirty = false
 	}

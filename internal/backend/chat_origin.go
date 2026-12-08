@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type chatSubmitter = func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
@@ -12,6 +13,8 @@ type chatSubmitter = func(context.Context, api.Submission, []api.InputFile) (api
 func (s *Service) SetResidentSubmitter(find func(api.Engine) chatSubmitter) {
 	s.residentSubmitter = find
 }
+
+func (s *Service) SetReplyRoutes(routes *replyroute.Store) { s.replyRoutes = routes }
 
 func chatSnapshotOwner(v api.Snapshot) string {
 	if v.ChatOwner != "" {
@@ -21,11 +24,13 @@ func chatSnapshotOwner(v api.Snapshot) string {
 }
 
 func (s *Service) observeChatItem(owner string, item api.Item) api.Item {
-	if item.ChatOwner == "" {
-		item.ChatOwner = owner
+	// Preserve the display key for legacy rows, but only the adapter may
+	// authorize a native output or a reply to its original conversation.
+	if item.ChatOwner != "" {
+		owner = item.ChatOwner
 	}
-	item.ID = api.ChatID(item.ChatOwner, item.ID)
-	item.BeforeItem = api.ChatID(item.ChatOwner, item.BeforeItem)
+	item.ID = api.ChatID(owner, item.ID)
+	item.BeforeItem = api.ChatID(owner, item.BeforeItem)
 	return s.retainChatImages(item)
 }
 
@@ -82,7 +87,9 @@ func (s *Service) submitOriginal(ctx context.Context, target api.Engine, in api.
 			return s.submitAndObserve(ctx, submit, in, files)
 		}
 	}
-	return s.submitAndObserve(ctx, target.Submit, in, files)
+	return s.submitAndObserve(ctx, func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+		return s.replyRoutes.Submit(ctx, target, in, files)
+	}, in, files)
 }
 
 func originalChatRefusal(id string) api.Receipt {

@@ -436,6 +436,9 @@ func (s *sdkClient) sendFormatted(ctx context.Context, chat int64, message outgo
 		if keys != nil {
 			params.ReplyMarkup = keys
 		}
+		if err := checkReplyDestination(ctx); err != nil {
+			return 0, err
+		}
 		v, err := s.bot.SendMessage(ctx, params)
 		safe := safeMethodError("sendMessage", err)
 		reportDeliveryAttempt(ctx, "sendMessage", "html", safe, false)
@@ -449,6 +452,9 @@ func (s *sdkClient) sendFormatted(ctx context.Context, chat int64, message outgo
 	params := &telego.SendMessageParams{ChatID: telego.ChatID{ID: chat}, Text: message.Text}
 	if keys != nil {
 		params.ReplyMarkup = keys
+	}
+	if err := checkReplyDestination(ctx); err != nil {
+		return 0, err
 	}
 	v, err := s.bot.SendMessage(ctx, params)
 	safe := safeMethodError("sendMessage", err)
@@ -465,6 +471,9 @@ func (s *sdkClient) editFormatted(ctx context.Context, chat int64, id int, messa
 		if keys != nil {
 			params.ReplyMarkup = keys
 		}
+		if err := checkReplyDestination(ctx); err != nil {
+			return err
+		}
 		_, err := s.bot.EditMessageText(ctx, params)
 		safe := safeMethodError("editMessageText", err)
 		reportDeliveryAttempt(ctx, "editMessageText", "html", safe, false)
@@ -478,6 +487,9 @@ func (s *sdkClient) editFormatted(ctx context.Context, chat int64, id int, messa
 	params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: chat}, MessageID: id, Text: message.Text}
 	if keys != nil {
 		params.ReplyMarkup = keys
+	}
+	if err := checkReplyDestination(ctx); err != nil {
+		return err
 	}
 	_, err := s.bot.EditMessageText(ctx, params)
 	safe := safeMethodError("editMessageText", err)

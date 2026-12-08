@@ -55,7 +55,7 @@ func (b *Bridge) scopeWindowLocked(ctx context.Context) bool {
 		return false
 	}
 	index := b.nextDeliveryLocked()
-	return index >= 0 && b.state.Delivery.Queue[index].Key == scope.deliveryKey
+	return index >= 0 && b.state.Delivery.Queue[index].Key == scope.deliveryKey && b.replyCurrentLocked(b.state.Delivery.Queue[index])
 }
 
 func (b *Bridge) commandContext(ctx context.Context, id string) context.Context {

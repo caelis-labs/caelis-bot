@@ -312,6 +312,9 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 	}
 	err := api.CommitRenewal(ctx, response.Thread.ID, func() error {
 		old := s.binding
+		if old.LastReceipt != nil {
+			s.binding.LastReceiptOwner = s.receiptOwnerLocked()
+		}
 		s.binding.ThreadID, s.binding.RenewedBy = response.Thread.ID, id
 		if journalCreate {
 			s.binding.ToolRenewal = nil

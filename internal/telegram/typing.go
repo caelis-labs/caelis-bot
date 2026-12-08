@@ -7,6 +7,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 const (
@@ -95,13 +96,20 @@ func (b *Bridge) typing(ctx context.Context, c client) {
 		if currentChat != chat {
 			chat, active, next = currentChat, false, time.Time{}
 		}
+		typingCtx := ctx
 		state := "bridge_inactive"
 		if enabled && chat != 0 {
 			recovery := b.recoveryState()
 			if recovery.Automatic || recovery.InProgress {
 				state = "recovery"
 			} else {
-				state = typingMainState(b.host.Snapshot())
+				snapshot := b.host.Snapshot()
+				state = typingMainState(snapshot)
+				if routed, _, ok := b.replyContext(ctx, replyroute.Session(snapshot)); ok {
+					typingCtx = routed
+				} else {
+					state = "bridge_inactive"
+				}
 			}
 		}
 		if state != lastState {
@@ -114,8 +122,14 @@ func (b *Bridge) typing(ctx context.Context, c client) {
 		} else if !time.Now().Before(rateLimitUntil) && (!active || !time.Now().Before(next)) {
 			active = true
 			started := time.Now()
-			callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := c.ChatAction(callCtx, chat)
+			callCtx, cancel := context.WithTimeout(typingCtx, 2*time.Second)
+			b.mu.Lock()
+			current := b.replyCurrentLocked(callCtx)
+			b.mu.Unlock()
+			var err error
+			if current {
+				err = c.ChatAction(callCtx, chat)
+			}
 			timedOut := errors.Is(callCtx.Err(), context.DeadlineExceeded)
 			cancel()
 			if ctx.Err() != nil {

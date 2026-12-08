@@ -85,12 +85,24 @@ func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 	if s.BotPluginGeneration() == beforeGeneration {
 		t.Fatal("fresh thread retained the old MCP directory generation")
 	}
-	if len(s.Snapshot().Items) != 5 || s.binding.Context.Injected {
+	after := s.Snapshot()
+	if len(after.Items) != 5 || s.binding.Context.Injected {
 		t.Fatal("chat lost or new context skipped")
+	}
+	if after.ChatOwner == view.ChatOwner || after.LastReceipt.ChatOwner != view.ChatOwner {
+		t.Fatal("native renewal reassigned the original receipt", after)
+	}
+	for _, item := range after.Items {
+		if item.ChatOwner != view.ChatOwner {
+			t.Fatal("retained Codex output moved to the successor", item.ChatOwner)
+		}
 	}
 	restored := NewSession(s.opts)
 	if restored.ConversationState().RuntimeVersion != "new-version" || restored.ConversationState().DesiredRuntimeVersion != "new-version" || restored.binding.ThreadID != "next-thread" || len(restored.binding.PastThreads) != 1 {
 		t.Fatal("binding not durable")
+	}
+	if restored.Snapshot().LastReceipt.ChatOwner != view.ChatOwner {
+		t.Fatal("restart lost the original receipt owner")
 	}
 }
 

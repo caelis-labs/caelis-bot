@@ -64,8 +64,8 @@ func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
 				view := waitFor(t, e, func(v api.Snapshot) bool {
 					return v.Phase == "completed" && v.LastReceipt.ID == id
 				})
-				if view.LastReceipt.Outcome != "accepted" || !slices.ContainsFunc(view.Items, func(item api.Item) bool {
-					return item.Kind == "assistant" && strings.HasSuffix(item.Text, contextText+in.Text) &&
+				if view.LastReceipt.Outcome != "accepted" || view.LastReceipt.ChatOwner != owner || view.CurrentTurn != "" || !slices.ContainsFunc(view.Items, func(item api.Item) bool {
+					return item.Kind == "assistant" && item.ChatOwner == owner && strings.HasSuffix(item.Text, contextText+in.Text) &&
 						(strings.Count(item.Text, rules) == 1) == expectRules &&
 						strings.Contains(item.Text, tools.SkillInstructions) == expectRules
 				}) {

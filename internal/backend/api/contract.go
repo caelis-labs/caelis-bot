@@ -71,6 +71,7 @@ type ScheduledSource struct {
 }
 
 type InputSource struct {
+	ChatOwner    string `json:",omitempty"` // durable native conversation for this source
 	RuntimeOwner string
 	TurnKey      string
 	RequestID    string
@@ -101,6 +102,8 @@ type Review struct {
 }
 type Item struct {
 	// ChatOwner is opaque provenance from the native adapter. Only the host's
+	// ChatHistoryOnly marks recovered native output without publishable freshness.
+	ChatHistoryOnly bool `json:"-"`
 	// persisted transcript can authoritatively resolve it for a chat action.
 	ChatOwner string `json:"-"`
 	// HistoryID joins Worker live output to its original native transcript.
@@ -438,6 +441,7 @@ type Submission struct {
 	Quoted            *QuotedMessage `json:"quoted,omitempty"` // channel-neutral user context, never decision authority
 }
 type Receipt struct {
+	ChatOwner string `json:"-"` // native conversation that owns this receipt
 	// Deferred means admission refused before creating any native operation.
 	// Only meaningful with rejected; the same ID may safely wait and try again.
 	Deferred bool   `json:"deferred,omitempty"`

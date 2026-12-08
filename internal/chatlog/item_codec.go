@@ -10,11 +10,12 @@ import (
 // omits native ownership, including when the same item is sent to a renderer.
 type storedItem struct {
 	api.Item
-	Source string `json:"chatSource,omitempty"`
+	Source      string `json:"chatSource,omitempty"`
+	HistoryOnly bool   `json:"chatHistoryOnly,omitempty"`
 }
 
 func encodeItem(item api.Item) []byte {
-	body, _ := json.Marshal(storedItem{Item: item, Source: item.ChatOwner})
+	body, _ := json.Marshal(storedItem{Item: item, Source: item.ChatOwner, HistoryOnly: item.ChatHistoryOnly})
 	return body
 }
 
@@ -24,6 +25,6 @@ func decodeItem(body []byte, item *api.Item) error {
 		return err
 	}
 	*item = row.Item
-	item.ChatOwner = row.Source
+	item.ChatOwner, item.ChatHistoryOnly = row.Source, row.HistoryOnly
 	return nil
 }

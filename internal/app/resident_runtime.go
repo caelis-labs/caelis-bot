@@ -29,6 +29,7 @@ type residentRuntime struct {
 // Called with the application lifecycle locked. Both residents use the same
 // Notebook, the same task manager, and provider-specific native bindings.
 func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettings, resident *bot.Runtime) (*residentRuntime, error) {
+	resident.ConfigureReplyRoutes(a.replyRoutes)
 	resident.BindEngine(engine)
 
 	notebookDir := filepath.Join(a.root, notebook.DirectoryName)
@@ -203,6 +204,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			if a.Weixin != nil {
 				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))
 			}
+			a.replyRoutes.Observe(snapshot)
 			a.Backend.ObserveChat(snapshot)
 			if snapshot.Connection == "ready" && snapshot.ChatOwner != "" && snapshot.RuntimeOwner != historyRepairOwner {
 				historyRepairOwner = snapshot.RuntimeOwner

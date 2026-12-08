@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -111,6 +112,20 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 		s.lastTurn = turn.ID
 	}
 	anchors := imageReplyAnchors(turn)
+	// A terminal summary read is not itself a new publication. An exact
+	// pending input proves we're reading back the ongoing dispatch, not old
+	// history. Otherwise require a native completion time for new rows.
+	originalReadback := false
+	if history && s.binding.Pending != nil {
+		pending := s.binding.Pending
+		originalReadback = pending.TurnID == turn.ID
+		for _, item := range turn.Items {
+			if item.Type == "userMessage" && item.ClientID == pending.ID {
+				originalReadback = true
+				break
+			}
+		}
+	}
 	for _, item := range turn.Items {
 		if history && terminal(turn.Status) && item.Type == "agentMessage" {
 			// A recovered summary can lag live deltas from this owner. A shorter
@@ -122,7 +137,19 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 				}
 			}
 		}
+		key := opaque(turn.ID, item.ID)
+		_, alreadyObserved := s.items[key]
 		s.applyItem(thread, turn.ID, item, terminal(turn.Status))
+		if index, ok := s.items[key]; history && !originalReadback && !alreadyObserved && ok {
+			row := &s.state.Items[index]
+			if row.Kind == "assistant" || row.Kind == "tool" {
+				if turn.CompletedAt != nil && *turn.CompletedAt > 0 && *turn.CompletedAt <= math.MaxInt64/1_000_000 {
+					row.SeenAt = time.Unix(*turn.CompletedAt, 0).UnixMicro()
+				} else {
+					row.ChatHistoryOnly = true
+				}
+			}
+		}
 		if before := anchors[item.ID]; before != "" {
 			if index, ok := s.items[opaque(turn.ID, item.ID)]; ok && s.state.Items[index].ImageOutput != nil {
 				s.state.Items[index].BeforeItem = before
@@ -248,6 +275,7 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 			s.state.LastReceipt = api.Receipt{ID: p.ID, Outcome: "accepted"}
 			receipt := s.state.LastReceipt
 			s.binding.LastReceipt = &receipt
+			s.binding.LastReceiptOwner = view.ChatOwner
 			s.binding.Pending = nil
 			s.binding.Context.Resolve(item.ClientID, "accepted")
 			if s.save() != nil {
@@ -352,14 +380,16 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 		if s.inputSources == nil {
 			s.inputSources = map[string]api.InputSource{}
 		}
-		source := api.InputSource{RuntimeOwner: opaque("codex", thread), TurnKey: view.TurnKey, RequestID: view.RequestID}
+		source := api.InputSource{ChatOwner: view.ChatOwner, RuntimeOwner: opaque("codex", thread), TurnKey: view.TurnKey, RequestID: view.RequestID}
 		if old, exists := s.inputSources[key]; exists && old != source {
 			source = api.InputSource{} // conflicting identities remain unproven
 		}
 		s.inputSources[key] = source
 	}
 	if index, ok := s.items[key]; ok {
-		view.BeforeItem = s.state.Items[index].BeforeItem
+		prior := s.state.Items[index]
+		view.BeforeItem, view.SeenAt = prior.BeforeItem, prior.SeenAt
+		view.ChatHistoryOnly = prior.ChatHistoryOnly
 		s.state.Items[index] = view
 	} else {
 		s.items[key] = len(s.state.Items)

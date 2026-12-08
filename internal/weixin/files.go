@@ -355,7 +355,11 @@ func (b *Bridge) deliverArtifact(ctx context.Context, p *protocol, artifact api.
 	}
 	b.mu.Lock()
 	owner := b.state.OwnerID
+	current := b.scopeWindowLocked(ctx)
 	b.mu.Unlock()
+	if !current {
+		return
+	}
 	file, reason := p.uploadFile(work, owner, plain)
 	if reason != "" {
 		if reason != "upload_cancelled" {
@@ -423,6 +427,14 @@ func (b *Bridge) sendFileOne(ctx context.Context, p *protocol, key string, file 
 		b.state.Window = window
 		b.state.Delivery.LastSent = oldLastSent
 		b.state.Outputs[key] = prior
+		b.mu.Unlock()
+		return
+	}
+	if !b.scopeWindowLocked(ctx) {
+		b.state.Window = window
+		b.state.Delivery.LastSent = oldLastSent
+		b.state.Outputs[key] = prior
+		_ = b.saveLocked()
 		b.mu.Unlock()
 		return
 	}
