@@ -3,6 +3,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 // Check the original JSON before the SDK's typed projection can drop extensions.
 // Leave unsupported shapes on the existing native card and keep extensions
 // outside the resident Bot projection.
-func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage, directory string) (api.Approval, *wire.ToolCallUpdate, error) {
+func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage, directory, agentID string) (api.Approval, *wire.ToolCallUpdate, error) {
 	card := api.Approval{Title: "Agent permission request", Action: "permission"}
 	if in.ToolCall.Title != nil {
 		card.Title = *in.ToolCall.Title
@@ -40,17 +41,25 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	}
 	tool := in.ToolCall
 	common := []string{"kind", "name", "title", "status", "toolCallId"}
-	if fields := permissionObject(envelope["toolCall"], append(slices.Clone(common), "rawInput")...); fields != nil {
-		if command := shellPermission(tool, fields["rawInput"], directory); command != nil {
-			card.Command = command
-			if knownOptions && once {
-				// The full native operation remains in the disclosure. Only a
-				// fully represented, one-time choice enters the resident bridge.
-				card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: card.Details}}
-				card.Details = ""
-			}
-			return card, nil, nil
+	commandKeys := append(slices.Clone(common), "rawInput")
+	fields := permissionObject(envelope["toolCall"], commandKeys...)
+	if fields == nil && agentID == Antigravity {
+		// agy can embed a tool_call update with a second copy of its input.
+		fields = permissionObject(envelope["toolCall"], append(commandKeys, "sessionUpdate", "args")...)
+		var update string
+		if json.Unmarshal(fields["sessionUpdate"], &update) != nil || update != "tool_call" || fields["args"] == nil {
+			fields = nil
 		}
+	}
+	if command := shellPermission(tool, fields, directory); command != nil {
+		card.Command = command
+		if knownOptions && once {
+			// The full native operation remains in the disclosure. Only a
+			// fully represented, one-time choice enters the resident bridge.
+			card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: card.Details}}
+			card.Details = ""
+		}
+		return card, nil, nil
 	}
 	// A named read tool or an extended location can have additional effects
 	// the old file-only projection cannot describe.
@@ -64,25 +73,35 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	return card, &in.ToolCall, nil
 }
 
-func shellPermission(tool wire.ToolCallUpdate, input json.RawMessage, directory string) *api.ApprovalCommand {
+func shellPermission(tool wire.ToolCallUpdate, fields map[string]json.RawMessage, directory string) *api.ApprovalCommand {
 	if tool.Kind == nil || *tool.Kind != wire.ToolKindExecute || tool.Name == nil || *tool.Name != "run_command" ||
 		tool.ToolCallId == "" || directory == "" {
 		return nil
 	}
-	fields := permissionObject(input, "CommandLine", "BypassSandbox", "WaitMsBeforeAsync", "toolSummary")
+	keys := []string{"CommandLine", "BypassSandbox", "WaitMsBeforeAsync", "toolSummary"}
+	input := permissionObject(fields["rawInput"], keys...)
+	if input == nil {
+		return nil
+	}
+	if raw := fields["args"]; raw != nil {
+		args := permissionObject(raw, keys...)
+		if args == nil || !maps.EqualFunc(input, args, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+			return nil
+		}
+	}
 	command := api.ApprovalCommand{Tool: *tool.Name, Directory: directory}
 	var bypass *bool
-	if json.Unmarshal(fields["CommandLine"], &command.Line) != nil || strings.TrimSpace(command.Line) == "" ||
-		json.Unmarshal(fields["BypassSandbox"], &bypass) != nil || bypass == nil {
+	if json.Unmarshal(input["CommandLine"], &command.Line) != nil || strings.TrimSpace(command.Line) == "" ||
+		json.Unmarshal(input["BypassSandbox"], &bypass) != nil || bypass == nil {
 		return nil
 	}
 	command.BypassSandbox = *bypass
-	if raw, present := fields["WaitMsBeforeAsync"]; present {
+	if raw, present := input["WaitMsBeforeAsync"]; present {
 		if json.Unmarshal(raw, &command.WaitMsBeforeAsync) != nil || command.WaitMsBeforeAsync == nil || *command.WaitMsBeforeAsync < 0 {
 			return nil
 		}
 	}
-	if raw, present := fields["toolSummary"]; present {
+	if raw, present := input["toolSummary"]; present {
 		var summary *string
 		if json.Unmarshal(raw, &summary) != nil || summary == nil {
 			return nil
