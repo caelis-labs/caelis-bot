@@ -62,8 +62,14 @@ func TestNotebookWorkspaceChecksResolvedDirectoryAncestors(t *testing.T) {
 		check(t, dangling, true)
 		check(t, filepath.Join(dangling, "child"), true)
 		check(t, filepath.Join(loop, "child"), true)
+		m.ConfigureNotebook(dangling)
+		check(t, external, true)
 	})
 
 	m.ConfigureNotebook(filepath.Join(root, "unavailable-notebook"))
+	check(t, external, false)
+	check(t, filepath.Join(external, "not-created"), false)
+	check(t, file, true)
+	m.ConfigureNotebook(file)
 	check(t, external, true)
 }
