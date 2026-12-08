@@ -114,6 +114,10 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	if err != nil {
 		return out, err
 	}
+	if receipt := v.State.InputReceipt; out.FollowupReceipt == nil && out.PendingFollowup != "" && receipt != nil &&
+		receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && receipt.Outcome == "unknown" {
+		out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
+	}
 	if s.workerQuestions != nil {
 		out.Questions = s.workerQuestions(id)
 	}
@@ -175,7 +179,11 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 	defer s.beginUserActivity()()
 	in := api.TaskMessage{ID: id, RequestID: request, Prompt: text}
 	task, err := v.SendTask(api.WithWorkerUserMessage(ctx, in), in)
-	return api.Receipt{ID: request, Outcome: workbenchOutcome(task, err)}
+	outcome := workbenchOutcome(task, err)
+	if outcome == "unknown" && ctx.Err() == nil {
+		return s.WorkerTaskReceipt(ctx, id, request)
+	}
+	return api.Receipt{ID: request, Outcome: outcome}
 }
 
 func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
@@ -198,10 +206,10 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
 	op, err := v.ReconcileTaskRequest(ctx, id, request)
-	if err != nil {
+	if err != nil || op.TaskID != id || op.RequestID != request || op.Kind != "send" {
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
-	return api.Receipt{ID: request, Outcome: op.Outcome}
+	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending}
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {

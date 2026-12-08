@@ -1,4 +1,5 @@
 import {isWebSurface} from './transport';
+import {webOperationNotSent} from './web-operations';
 import {SetupLoading} from './SetupLoading';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {interactionQueue} from './interaction-queue';
@@ -33,7 +34,7 @@ import { ScreenMessage } from './ScreenMessage';
 import { MediaMessage } from './MediaMessage';
 import { ChatScroll } from './chat-scroll';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
-import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
+import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreAcceptedDraft, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
 import { useI18n } from './i18n';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
@@ -237,7 +238,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const [pluginLabels,setPluginLabels]=useState<Record<string,string>>({});
  const [multiline,setMultiline]=useState(false);
  const [busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false);
- const [sendBlocked,setSendBlocked]=useState(false),[cleanupPending,setCleanupPending]=useState(false),[syncReadFailed,setSyncReadFailed]=useState(false),[filesLoaded,setFilesLoaded]=useState(false);
+ const [sendBlocked,setSendBlocked]=useState(false),[cleanupPending,setCleanupPending]=useState(false),[syncReadFailed,setSyncReadFailedState]=useState(false),[filesLoaded,setFilesLoaded]=useState(false);
  const [dragging,setDragging]=useState(false),[feedback,setFeedback]=useState<'duplicate'|''>('');
  const visible=useRef(active);visible.current=active;
  useEffect(()=>{setExpanded(false);},[active,focusRevision]);
@@ -256,16 +257,28 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const pending=useRef<{request:Submission;files:DraftFile[];outgoing:Item;progress:SubmissionProgress;generation:number;draftRevision:number;editRevision:number;referencePositions:ReferencePosition[]}|null>(null);
  const lifetime=useRef(0),working=useRef(false);
  const fileOrder=useRef(new FileObservationOrder()),editGeneration=useRef(0),unsavedAfterAccepted=useRef(false),stopFileRead=useRef<()=>void>(()=>{});
+ const syncReadFailedRef=useRef(false);
+ const setSyncReadFailed=(failed:boolean)=>{syncReadFailedRef.current=failed;setSyncReadFailedState(failed);};
  const saved=useRef<Draft>({revision:0,text:'',referenceIds:[],notice:''});
  const presentFiles=(value:DraftFile[])=>{
   const visible=visibleDraftFiles(value,saved.current),attempt=pending.current;
-  return attempt?.progress.outcome==='sending'?visible.filter(file=>!attempt.request.fileIds.includes(file.id)):visible;
+  const outcome=attempt?.progress.outcome;
+  return attempt&&(outcome==='sending'||outcome==='pending'||outcome==='accepted')?visible.filter(file=>!attempt.request.fileIds.includes(file.id)):visible;
  };
+ const latestReceipt=useRef<Receipt|undefined>(undefined);
+ const quotedReceipt=snapshot?.quotedReceipt;
+ const requestID=pending.current?.request.id;
+ const observedReceipt=quotedReceipt&&(!requestID||quotedReceipt.id===requestID)?quotedReceipt:snapshot?.lastReceipt;
+ latestReceipt.current=observedReceipt;
+ const draftFeedback=(value:Draft)=>value.cleanupPending?t('chat.acceptedCleanupPending'):
+  value.rejectedCleanupPending?t('chat.rejectedCleanupPending'):
+  value.pendingSend?(value.receiptPending?'':t('chat.sendPending')):value.notice;
  const writes=useRef(new DraftQueue()), conflicted=useRef(false),composing=useRef(false);
  useEffect(()=>{
   const flush=async()=>{
    if(composing.current||unsavedAfterAccepted.current)throw new Error('draft is not ready to close');
    await writes.current.flush();
+   if(unsavedAfterAccepted.current)throw new Error('draft is not ready to close');
    if(conflicted.current)throw new Error('draft save conflict');
   };
   flushVisibleComposer=flush;
@@ -287,16 +300,16 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  useEffect(()=>{
   lifetime.current++;working.current=false;pending.current=null;setBusy(false);
   setLoaded(false);setFilesLoaded(false);setSendBlocked(false);setCleanupPending(false);setSyncReadFailed(false);fileOrder.current.reset();
-  const readFiles=()=>{stopFileRead.current();const ticket=fileOrder.current.request();setFilesLoaded(false);stopFileRead.current=retryRead(()=>desktop<DraftFile[]>('DraftFiles'),value=>{if(!fileOrder.current.accept(ticket))return;const visible=presentFiles(value);setFiles(visible);setFilesLoaded(true);setError(previous=>previous===t('chat.fileSelectionReadFailed')?(saved.current.cleanupPending?t('chat.acceptedCleanupPending'):saved.current.rejectedCleanupPending?t('chat.rejectedCleanupPending'):saved.current.pendingSend?t('chat.originalAttachmentPending'):saved.current.notice):previous);if(!visible.length)setFeedback('');},()=>setError(previous=>previous||t('chat.fileSelectionReadFailed')));};
+  const readFiles=()=>{stopFileRead.current();const ticket=fileOrder.current.request();setFilesLoaded(false);stopFileRead.current=retryRead(()=>desktop<DraftFile[]>('DraftFiles'),value=>{if(!fileOrder.current.accept(ticket))return;const visible=presentFiles(value);setFiles(visible);setFilesLoaded(true);setError(previous=>previous===t('chat.fileSelectionReadFailed')?(draftFeedback(saved.current)):previous);if(!visible.length)setFeedback('');},()=>setError(previous=>previous||t('chat.fileSelectionReadFailed')));};
   const stopDraft=retryRead(async()=>{
    await writes.current.flush();
    return backend<Draft>('Draft');
-  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(d.cleanupPending?t('chat.acceptedCleanupPending'):d.rejectedCleanupPending?t('chat.rejectedCleanupPending'):d.pendingSend?t('chat.originalAttachmentPending'):d.notice);setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},()=>setError(draftLoadFailed()));
+  },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(draftFeedback(d));setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},()=>setError(draftLoadFailed()));
   const changed=(event:Event)=>{
    const detail=(event as CustomEvent<string|{error:string;added:number}>).detail;
    readFiles();setDragging(false);
    const failure=typeof detail==='string'?detail:detail?.error??'';
-   setError(previous=>previous===t('chat.sentDraftSyncFailed')?previous:failure||(saved.current.cleanupPending?t('chat.acceptedCleanupPending'):saved.current.rejectedCleanupPending?t('chat.rejectedCleanupPending'):saved.current.pendingSend?t('chat.originalAttachmentPending'):saved.current.notice));setFeedback('');
+   setError(previous=>previous===t('chat.sentDraftSyncFailed')?previous:failure||(draftFeedback(saved.current)));setFeedback('');
   };
   window.addEventListener('files-changed',changed);
   return()=>{void flushDraft();lifetime.current++;stopDraft();stopFileRead.current();fileOrder.current.reset();window.removeEventListener('files-changed',changed);};
@@ -347,12 +360,14 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   editGeneration.current++;
   setDraftValue(text,composing.current,referenceIds);setRefs(current=>current.length===referenceIds.length&&current.every((id,index)=>id===referenceIds[index])?current:referenceIds);
   if(quotedRef.current!==nextQuote){quotedRef.current=nextQuote;setQuoted(nextQuote);}
-  if(syncReadFailed){unsavedAfterAccepted.current=true;setError(t('chat.sentDraftSyncFailed'));return;}
+  if(syncReadFailedRef.current){unsavedAfterAccepted.current=true;setError(t('chat.sentDraftSyncFailed'));return;}
   if(composing.current)return;
   const referencePositions=input.current?readComposer(input.current).referencePositions:[];
+  const afterSubmissionId=pending.current?.request.id;
   void writes.current.enqueue(async()=>{
+   if(syncReadFailedRef.current){unsavedAfterAccepted.current=true;return;}
    if(conflicted.current)throw new Error('draft_write_unresolved');
-   try{saved.current=await backend<Draft>('SaveDraft',{revision:saved.current.revision,text,referenceIds,referencePositions,quoted:nextQuote});}
+   try{saved.current=await backend<Draft>('SaveDraft',{revision:saved.current.revision,text,referenceIds,referencePositions,quoted:nextQuote,afterSubmissionId});}
    catch(e){conflicted.current=true;setError(e instanceof Error?e.message:t('chat.draftSaveFailed'));throw e;}
   });
  };
@@ -366,7 +381,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   setExpanded(false);setBusy(true);setError('');setFeedback('');
   const ticket=fileOrder.current.request(),generation=lifetime.current;
   try{
-   const selected=visibleDraftFiles(await desktop<DraftFile[]>('PickFiles'),saved.current);
+   const selected=presentFiles(await desktop<DraftFile[]>('PickFiles'));
    if(generation!==lifetime.current)return;
    if(fileOrder.current.accept(ticket)){setFiles(selected);setFilesLoaded(true);}
    setExpanded(false);
@@ -384,7 +399,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   try{
    const result=await desktop<PasteResult>('PasteAttachments');
    if(generation!==lifetime.current)return;
-   if(result.handled){const before=files.length;const visible=visibleDraftFiles(result.files,saved.current);if(fileOrder.current.accept(fileTicket)){setFiles(visible);setFilesLoaded(true);setFeedback(visible.length>before?'':'duplicate');}}
+   if(result.handled){const before=files.length;const visible=presentFiles(result.files);if(fileOrder.current.accept(fileTicket)){setFiles(visible);setFilesLoaded(true);setFeedback(visible.length>before?'':'duplicate');}}
    else if(text){setBusy(false);requestAnimationFrame(()=>{if(generation===lifetime.current&&input.current)insertComposerText(input.current,text,range);});}
    else setError(t('chat.clipboardNoFiles'));
   }catch(err){if(generation===lifetime.current)setError(err instanceof Error?err.message:t('chat.pasteFailed'));}
@@ -394,26 +409,33 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   attempt.progress.observe('accepted');
   setFeedback('');
   onOutgoing?.({...attempt.outgoing,status:'accepted'});
-  try{await attempt.progress.synchronize(async()=>{
-    stopFileRead.current();
-    const fileTicket=fileOrder.current.request(),editTicket=editGeneration.current;
-    const [next,nextFiles]=await readDraftAndFiles(()=>backend<Draft>('Draft'),()=>desktop<DraftFile[]>('DraftFiles'));
-    if(lifetime.current!==attempt.generation||pending.current!==attempt)return;
-    if(!acceptedDraftSettled(attempt.request,attempt.draftRevision,next))throw new Error('accepted draft still settling');
-    saved.current=next;
-    if(editTicket===editGeneration.current){setDraftValue(next.text,false,next.referenceIds??[],next.referencePositions??[]);setRefs(next.referenceIds??[]);quotedRef.current=next.quoted??null;setQuoted(quotedRef.current);}
-    const filesCurrent=fileOrder.current.accept(fileTicket),visible=visibleDraftFiles(nextFiles,next);
-    if(filesCurrent){setFiles(visible);setFilesLoaded(true);setFeedback('');}
-    setError(next.cleanupPending?t('chat.acceptedCleanupPending'):next.rejectedCleanupPending?t('chat.rejectedCleanupPending'):next.pendingSend?t('chat.originalAttachmentPending'):next.notice);setSendBlocked(!!(next.pendingSend||next.rejectedCleanupPending));setCleanupPending(!!(next.cleanupPending||next.rejectedCleanupPending));setSyncReadFailed(false);setLoaded(true);
-  });}catch{
-   if(lifetime.current===attempt.generation&&pending.current===attempt){
-    if(draft.current===attempt.request.text)setDraftValue('',false,[],[]);
-    if(quotedRef.current===attempt.request.quoted){quotedRef.current=null;setQuoted(null);}
-    setRefs(current=>current.length===attempt.request.referenceIds.length&&current.every((id,index)=>id===attempt.request.referenceIds[index])?[]:current);
-    setFiles(current=>current.filter(file=>!attempt.request.fileIds.includes(file.id)));
-    setFeedback('');setLoaded(true);setSendBlocked(true);setSyncReadFailed(true);setError(t('chat.sentDraftSyncFailed'));
-   }
-  }
+  const isCurrent=()=>lifetime.current===attempt.generation&&pending.current===attempt;
+  const canRestore=()=>canRestoreAcceptedDraft(attempt.editRevision,editGeneration.current,composing.current);
+  await attempt.progress.synchronize(async()=>{
+   if(!isCurrent())return;
+   stopFileRead.current();
+   const fileTicket=fileOrder.current.request();
+   await writes.current.read(async()=>{
+    if(!isCurrent())return;
+    try{
+     const [next,nextFiles]=await readDraftAndFiles(()=>backend<Draft>('Draft'),()=>desktop<DraftFile[]>('DraftFiles'));
+     if(!isCurrent())return;
+     if(!acceptedDraftSettled(attempt.request,attempt.draftRevision,next))throw new Error('accepted draft still settling');
+     saved.current=next;
+     if(canRestore()){setDraftValue(next.text,false,next.referenceIds??[],next.referencePositions??[]);setRefs(next.referenceIds??[]);quotedRef.current=next.quoted??null;setQuoted(quotedRef.current);}
+     if(fileOrder.current.accept(fileTicket)){setFiles(presentFiles(nextFiles));setFilesLoaded(true);setFeedback('');}
+     else if(attempt.request.fileIds.length)setFiles(current=>current.filter(file=>!attempt.request.fileIds.includes(file.id)));
+     setError(previous=>conflicted.current?previous||t('chat.draftSaveFailed'):draftFeedback(next));setSendBlocked(!!(next.pendingSend||next.rejectedCleanupPending));setCleanupPending(!!(next.cleanupPending||next.rejectedCleanupPending));setSyncReadFailed(false);setLoaded(true);
+    }catch(error){
+     if(isCurrent()){
+      if(canRestore()){setDraftValue('',false,[],[]);setRefs([]);quotedRef.current=null;setQuoted(null);}
+      setFiles(current=>current.filter(file=>!attempt.request.fileIds.includes(file.id)));
+      setFeedback('');setLoaded(true);setSendBlocked(true);setSyncReadFailed(true);setError(t('chat.sentDraftSyncFailed'));
+     }
+     throw error;
+    }
+   });
+  }).catch(()=>{/* The original receipt stays accepted while local reads recover. */});
  };
  const restoreSubmittedDraft=(attempt:NonNullable<typeof pending.current>)=>{
   // The original durable draft is untouched until native acceptance. Restore
@@ -431,7 +453,16 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    if(pending.current?.progress.outcome==='unknown'){
     // A successful local draft read alone is not a terminal send receipt.
     // Let the exact native request settle before enabling another submission.
-    await backend<Draft>('Draft');await refresh();return;
+    const attempt=pending.current;
+    if(isWebSurface()){
+     const receipt=await backend<Receipt|undefined>('SubmitReceipt',attempt.request.id).catch(()=>undefined);
+     if(generation!==lifetime.current||pending.current!==attempt)return;
+     if(receipt?.outcome==='accepted'){await accepted(attempt);return;}
+     if(receipt?.outcome==='rejected'){
+      attempt.progress.observe('rejected');onOutgoing?.({...attempt.outgoing,status:'rejected'});
+     }
+    }
+    if(attempt.progress.outcome==='unknown'){await backend<Draft>('Draft');await refresh();return;}
    }
    let next=await backend<Draft>('Draft');
    if(generation!==lifetime.current)return;
@@ -439,16 +470,19 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    if(syncReadFailed&&unsavedAfterAccepted.current&&next.pendingSend){setError(t('chat.sentDraftSyncFailed'));return;}
    if(syncReadFailed&&unsavedAfterAccepted.current&&!next.pendingSend){
     const local=await backend<Draft>('SaveDraft',{revision:next.revision,text:draft.current,referenceIds:refs,referencePositions:input.current?readComposer(input.current).referencePositions:[],quoted:quotedRef.current});
-    saved.current=local;unsavedAfterAccepted.current=false;
+    if(generation!==lifetime.current)return;
+    saved.current=local;
+    if(editTicket!==editGeneration.current)return;
+    unsavedAfterAccepted.current=false;
     next=await backend<Draft>('Draft');
     if(generation!==lifetime.current||editTicket!==editGeneration.current)return;
    }else if(!unsavedAfterAccepted.current&&!conflicted.current){setDraftValue(next.text,false,next.referenceIds??[],next.referencePositions??[]);setRefs(next.referenceIds??[]);quotedRef.current=next.quoted??null;setQuoted(quotedRef.current);}
    if(conflicted.current){setError(t('chat.draftSaveFailed'));return;}
    saved.current=next;
    const nextFiles=await desktop<DraftFile[]>('DraftFiles');
-   if(generation!==lifetime.current)return;
-   if(fileOrder.current.accept(fileTicket)){const visible=visibleDraftFiles(nextFiles,next);setFiles(visible);setFilesLoaded(true);if(!visible.length)setFeedback('');}
-   setError(next.cleanupPending?t('chat.acceptedCleanupPending'):next.rejectedCleanupPending?t('chat.rejectedCleanupPending'):next.pendingSend?t('chat.originalAttachmentPending'):next.notice);setSendBlocked(!!(next.pendingSend||next.rejectedCleanupPending));setCleanupPending(!!(next.cleanupPending||next.rejectedCleanupPending));setSyncReadFailed(false);conflicted.current=false;setLoaded(true);
+   if(generation!==lifetime.current||(syncReadFailed&&editTicket!==editGeneration.current))return;
+   if(fileOrder.current.accept(fileTicket)){const visible=presentFiles(nextFiles);setFiles(visible);setFilesLoaded(true);if(!visible.length)setFeedback('');}
+   setError(draftFeedback(next));setSendBlocked(!!(next.pendingSend||next.rejectedCleanupPending));setCleanupPending(!!(next.cleanupPending||next.rejectedCleanupPending));setSyncReadFailed(false);conflicted.current=false;setLoaded(true);
   }catch{if(generation===lifetime.current){setSendBlocked(true);setError(t(syncReadFailed||cleanupPending||pending.current?.progress.outcome==='accepted'?'chat.sentDraftSyncFailed':'chat.fileSelectionReadFailed'));}}
  };
  const submit=async()=>{
@@ -470,30 +504,57 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    if(conflicted.current){attempt.progress.observe('rejected');onOutgoing?.({...outgoing,status:'rejected'});restoreSubmittedDraft(attempt);return;}
    let receipt:Receipt;
    try{receipt=await backend<Receipt>('Submit',request);}
-   catch{receipt={id:request.id,outcome:'unknown',message:t('chat.sendPendingChat')};}
+   catch(err){
+    if(webOperationNotSent(err)){
+     if(lifetime.current!==attempt.generation)return;
+     attempt.progress.observe('rejected');
+     onOutgoing?.({...outgoing,status:'rejected'},true);
+     restoreSubmittedDraft(attempt);
+     pending.current=null;
+     const code=(err as {code?:string})?.code;
+     if(code==='previous_operation_resolved'){setSendBlocked(false);setError(err instanceof Error?err.message:'');}
+     else if(code==='operation_unconfirmed'){setSendBlocked(true);setError(t('chat.sendPending'));}
+     else setError(err instanceof Error?err.message:'');
+     return;
+    }
+    receipt={id:request.id,outcome:'unknown',message:t('chat.sendPendingChat')};
+   }
    if(lifetime.current!==attempt.generation)return;
-   const outcome=attempt.progress.observe(receipt.outcome);
+   const latest=latestReceipt.current;
+   if(receipt.outcome==='unknown'&&latest?.id===request.id)receipt=latest;
+   const waiting=receipt.outcome==='unknown'&&!!receipt.pending;
+   const outcome=attempt.progress.observe(waiting?'pending':receipt.outcome);
    const originalUnavailable=outcome==='rejected'&&!!request.quoted?.localId&&!!receipt.deferred;
-   onOutgoing?.({...outgoing,status:outcome},originalUnavailable);
+   if(outcome!=='pending')onOutgoing?.({...outgoing,status:outcome},originalUnavailable);
    if(outcome==='accepted')await accepted(attempt);
+   else if(outcome==='pending'){setSendBlocked(true);setError('');}
    else {restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');setError(outcome==='rejected'?(originalUnavailable?t('chat.originalChatUnavailable'):''):t('chat.sendPending'));}
   }finally{
    // Keep the disabled state until the authoritative send/stop action is fresh.
    try{await refresh();}catch{/* A read failure does not change the send receipt. */}
-   if(lifetime.current===attempt.generation&&pending.current===attempt){working.current=false;setBusy(false);}
+   if(lifetime.current===attempt.generation){working.current=false;setBusy(false);}
   }
  };
  useEffect(()=>{
+  const receipt=observedReceipt;
+  if(!receipt?.id)return;
   const attempt=pending.current;
-  if(!attempt||snapshot?.lastReceipt.id!==attempt.request.id)return;
-  if(snapshot.lastReceipt.outcome==='accepted')void accepted(attempt);
-  else if(snapshot.lastReceipt.outcome==='rejected'&&attempt.progress.observe('rejected')==='rejected'){
-   restoreSubmittedDraft(attempt);setSendBlocked(false);setError('');onOutgoing?.({...attempt.outgoing,status:'rejected'});
+  if(attempt&&receipt.id===attempt.request.id){
+   if(receipt.outcome==='accepted')void accepted(attempt);
+   else if(receipt.outcome==='rejected'&&attempt.progress.observe('rejected')==='rejected'){
+    restoreSubmittedDraft(attempt);setSendBlocked(false);setError('');onOutgoing?.({...attempt.outgoing,status:'rejected'});
+   }else if(receipt.outcome==='unknown'&&!receipt.pending&&attempt.progress.outcome==='pending'){
+    attempt.progress.observe('unknown');
+    restoreSubmittedDraft(attempt);setSendBlocked(true);setError(t('chat.sendPending'));onOutgoing?.({...attempt.outgoing,status:'unknown'});
+   }
+   return;
   }
- },[snapshot?.lastReceipt.id,snapshot?.lastReceipt.outcome]);
+  if(!attempt&&loaded&&sendBlocked&&!receipt.pending)void retryLocalCleanup();
+ },[loaded,observedReceipt?.id,observedReceipt?.outcome,observedReceipt?.pending]);
  const showRecovery=!!error;
  useEffect(()=>{
-  if(!active||!(sendBlocked||cleanupPending||syncReadFailed||loaded&&!filesLoaded))return;
+  const awaitingNative=pending.current?.progress.outcome==='pending'||saved.current.receiptPending;
+  if(!active||awaitingNative||!(sendBlocked||cleanupPending||syncReadFailed||loaded&&!filesLoaded))return;
   let cancelled=false,timer:ReturnType<typeof setTimeout>,attempts=0;
   const read=async()=>{
    if(cancelled)return;
@@ -502,7 +563,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   };
   timer=setTimeout(()=>void read(),1000);
   return()=>{cancelled=true;clearTimeout(timer);};
- },[active,sendBlocked,cleanupPending,syncReadFailed,loaded,filesLoaded]);
+ },[active,sendBlocked,cleanupPending,syncReadFailed,loaded,filesLoaded,error]);
  const primaryAction=composerAction(snapshot,!!(hasText||files.length||refs.length));
  const stopping=snapshot?.phase==='interrupting';
  // Background draft cleanup does not add a second progress row or obscure Stop.
@@ -531,7 +592,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   {(!!quoted||!!files.length)&&<div className="composer-context">
   {quoted&&<div className="composer-quote"><p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
   {!!files.length&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
-   {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}><DraftThumbnail file={f} returnFocus={input.current}/><button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(visibleDraftFiles(value,saved.current));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
+   {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}><DraftThumbnail file={f} returnFocus={input.current}/><button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
 
   </ul>}
   </div>}

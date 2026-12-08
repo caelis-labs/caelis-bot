@@ -459,6 +459,7 @@ func (e *Engine) snapshot() api.Snapshot {
 		v.Phase = s.Phase
 		v.LastReceipt = s.LastReceipt
 		v.LastReceipt.ChatOwner = v.ChatOwner
+		v.LastReceipt.Pending = s.receiptPendingLocked(s.LastReceipt.ID)
 		v.CanSend = e.canSend(s)
 		v.CanInterrupt = s.active != nil && s.connection != nil && !s.active.stopSent
 		if s.active != nil {

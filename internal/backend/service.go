@@ -65,6 +65,7 @@ type Service struct {
 	runtimeLoadError            error
 	pendingDraft                *api.Submission
 	pendingDraftRevision        uint64
+	quotedDraftReceipt          api.Receipt
 	draftSend                   *draftSend
 	draftReconcileMu            sync.Mutex
 	outbox                      []outgoingMessage
@@ -74,6 +75,7 @@ type Service struct {
 	mu                          sync.Mutex
 	presentationRevision        uint64 // Local visible state independent of the engine and chat log.
 	draft                       api.Draft
+	draftClear                  draftClear
 	draftFile                   string
 	draftLoadError              error
 	draftNotice                 string
@@ -363,16 +365,21 @@ func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 	}
 	s.mu.Unlock()
 	if pendingSend.ID != "" && pendingSend.Outcome == "" {
-		s.reconcileDraftReceipt(draftReceipt(v, pendingSend.ID))
+		s.observeDraftReceipt(pendingSend, s.readDraftReceipt(s.currentEngine(), v, pendingSend))
 	}
 	s.mu.Lock()
+	if s.quotedDraftReceipt.ID != "" {
+		receipt := s.quotedDraftReceipt
+		v.QuotedReceipt = &receipt
+	}
 	v = s.presentOutgoing(v)
 	pending := s.pendingDraft
 	pendingRevision := s.pendingDraftRevision
 	status := s.botStatus
-	if pending != nil && v.LastReceipt.ID == pending.ID && v.LastReceipt.Outcome == "accepted" {
+	if pending != nil && v.LastReceipt.ID == pending.ID && (v.LastReceipt.Outcome == "accepted" || v.LastReceipt.Outcome == "rejected") {
 		s.pendingDraft = nil
-	} else {
+	}
+	if pending == nil || v.LastReceipt.ID != pending.ID || v.LastReceipt.Outcome != "accepted" {
 		pending = nil
 	}
 	s.mu.Unlock()
@@ -817,7 +824,10 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			s.admission.RUnlock()
 		}
 	}()
-	if s.restarting || s.setupRequired {
+	if s.restarting {
+		return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
+	}
+	if s.setupRequired {
 		if !fromComposer {
 			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
 		}
@@ -845,10 +855,12 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 
 	s.mu.Lock()
-	blocked := s.draftSend != nil && (len(input.FileIDs) > 0 || s.draftSend.ID == input.ID)
+	_, readsNativeReceipt := target.(api.SubmissionReceiptReader)
+	journalsDraft := fromComposer && (len(input.FileIDs) > 0 || readsNativeReceipt && s.draftFile != "")
+	blocked := s.draftSend != nil && (journalsDraft || s.draftSend.ID == input.ID)
 	s.mu.Unlock()
 	if blocked {
-		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "先核对或清理上一条附件消息，不能再次发送原附件"}, nil
+		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "请先核对上一条消息的发送结果"}, nil
 	}
 
 	var files []api.InputFile
@@ -870,19 +882,23 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	if err := s.retainMessageMedia(projected, files); err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "图片预览存储暂不可用，消息未发送"}, nil
 	}
-	if len(input.FileIDs) > 0 {
-		if err := s.reserveDraftSend(input); err != nil {
+	if journalsDraft {
+		if err := s.reserveDraftSend(input, draftRevision); err != nil {
 			s.messageMedia.Resolve(input.ID)
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
 	}
 	s.mu.Lock()
-	if fromComposer && len(input.FileIDs) == 0 {
+	if fromComposer && !journalsDraft {
+		s.quotedDraftReceipt = api.Receipt{}
 		s.pendingDraft = &input
 		s.pendingDraftRevision = s.draft.Revision
 	}
 	s.mu.Unlock()
 	if !s.stageOutgoing(projected, files) && source != "" {
+		if journalsDraft {
+			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "unknown"})
+		}
 		return api.Receipt{ID: input.ID, Outcome: "unknown"}, nil
 	}
 	if source != "" {
@@ -900,8 +916,8 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 	if errors.Is(err, api.ErrRecoveryPending) || source != "" && receipt.Outcome == "rejected" && receipt.Deferred {
 		s.discardOutgoing(input.ID)
-		if len(input.FileIDs) > 0 {
-			s.reconcileDraftReceipt(api.Receipt{ID: input.ID, Outcome: "rejected"})
+		if journalsDraft {
+			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "rejected"})
 		} else if fromComposer {
 			s.mu.Lock()
 			if s.pendingDraft != nil && s.pendingDraft.ID == input.ID {
@@ -916,8 +932,12 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 	s.finishOutgoing(input.ID, receipt)
 	s.recordInput(input, files, receipt)
-	if len(input.FileIDs) > 0 {
-		s.reconcileDraftReceipt(receipt)
+	if journalsDraft {
+		original := receipt
+		if receipt.ID != input.ID {
+			original = api.Receipt{ID: input.ID, Outcome: "unknown"}
+		}
+		s.finishDraftDispatch(original)
 		return receipt, err
 	}
 	if fromComposer && receipt.Outcome == "accepted" {

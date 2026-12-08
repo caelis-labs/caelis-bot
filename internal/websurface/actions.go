@@ -69,17 +69,18 @@ func bind(function any) (func(context.Context, []json.RawMessage) (any, error), 
 			args[i+offset] = v.Elem()
 		}
 		out := f.Call(args)
+		var callErr error
 		if len(out) > 0 && out[len(out)-1].Type() == errType {
 			e := out[len(out)-1]
 			out = out[:len(out)-1]
 			if !e.IsNil() {
-				return nil, e.Interface().(error)
+				callErr = e.Interface().(error)
 			}
 		}
 		if len(out) == 0 {
-			return nil, nil
+			return nil, callErr
 		}
-		return out[0].Interface(), nil
+		return out[0].Interface(), callErr
 	}, nil
 }
 
@@ -254,21 +255,40 @@ func (s *Server) register(a action) {
 		defer cancel()
 		// Capture the execution owner, not a browser-supplied identity. Retain
 		// that engine across dispatch so a later binding cannot claim its reply.
-		var before api.Snapshot
+		var beforeOwner string
 		var engine api.Engine
 		if a.NativeReceipt {
 			engine = s.services.Backend.CurrentRuntimeBinding().Engine
-			before = engine.Snapshot()
+			beforeOwner = engine.Snapshot().RuntimeOwner
 		}
 		if authorization != nil {
 			ctx = context.WithValue(ctx, botConnectionCallKey{}, authorization)
 		}
 		value, e := invoke(api.WithSetupAccess(ctx, "web:"+owner), in.Args)
 		var native *nativeReceipt
-		if receipt, ok := value.(api.Receipt); ok && e == nil && receipt.Outcome == "unknown" && engine != nil {
-			after := engine.Snapshot()
-			if after.RuntimeOwner != "" && after.LastReceipt.ID == receipt.ID && (after.RuntimeOwner == before.RuntimeOwner || before.RuntimeOwner == "") {
-				native = &nativeReceipt{Owner: after.RuntimeOwner, ID: receipt.ID}
+		var submission api.Submission
+		if receipt, ok := value.(api.Receipt); ok && a.NativeReceipt && receipt.ID != "" &&
+			len(in.Args) == 1 && json.Unmarshal(in.Args[0], &submission) == nil && receipt.ID == submission.ID {
+			// A typed terminal submission receipt remains authoritative when the
+			// adapter also returned a diagnostic error.
+			if receipt.Outcome == "rejected" || receipt.Outcome == "accepted" {
+				if e != nil {
+					receipt.Message = ""
+					value = receipt
+				}
+				e = nil
+			}
+			if receipt.Outcome == "unknown" {
+				owner := receipt.ChatOwner
+				if owner == "" {
+					after := engine.Snapshot()
+					if after.LastReceipt.ID == receipt.ID && (beforeOwner == "" || after.RuntimeOwner == beforeOwner) {
+						owner = after.RuntimeOwner
+					}
+				}
+				if proof := backend.ReadChatSubmissionReceipt(s.services.Backend, owner, receipt.ID); proof.ID == receipt.ID {
+					native = &nativeReceipt{Owner: owner, ID: receipt.ID}
+				}
 			}
 		}
 		result, _ := json.Marshal(receiptValue(value))
@@ -309,7 +329,9 @@ func (s *Server) register(a action) {
 			if errors.As(e, &blocked) && (blocked.Code == "runtime_recovery_required" || blocked.Code == "runtime_not_ready") {
 				record.Error = "setup_blocked_" + blocked.Code
 			}
-			record.Value = nil
+			if native == nil || record.Error != "operation_unconfirmed" {
+				record.Value = nil
+			}
 		}
 		s.operations[in.ID] = record
 		persistErr := s.saveOperations()
@@ -397,6 +419,12 @@ func receiptValue(value any) any {
 	if state, ok := value.(api.SetupState); ok {
 		state.Login = nil
 		return state
+	}
+	// Pending is live in-flight state only; persisted receipts must remain
+	// conservatively unknown across restarts until native confirmation arrives.
+	if receipt, ok := value.(api.Receipt); ok && receipt.Pending {
+		receipt.Pending = false
+		return receipt
 	}
 	return value
 }

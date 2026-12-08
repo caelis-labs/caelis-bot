@@ -29,9 +29,7 @@ func TestManagedUpdateWaitsForOriginalWorkAndUnknown(t *testing.T) {
 	if err := a.PrepareIdleUpdate(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Backend.Submit(t.Context(), api.Submission{ID: "racing-input"}); err == nil {
-		t.Fatal("admission not fenced")
-	}
+	assertRestartSubmissionRejected(t, t.Context(), a, api.Submission{ID: "racing-input"})
 	a.CancelUpdate()
 	if a.updatePrepared {
 		t.Fatal("cancel retained fence")

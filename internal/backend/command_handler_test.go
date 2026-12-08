@@ -36,8 +36,9 @@ func TestDesktopControlCommandBypassesOrdinarySubmitGate(t *testing.T) {
 	if draft := s.Draft(); draft.Text != "" || draft.Revision <= before || draft.Notice != "" {
 		t.Fatalf("accepted command left desktop draft unsettled: %+v", draft)
 	}
-	if _, err := s.Submit(t.Context(), api.Submission{ID: "ordinary-input", Text: "hello"}); err == nil {
-		t.Fatal("ordinary input bypassed restart gate")
+	receipt, err = s.Submit(t.Context(), api.Submission{ID: "ordinary-input", Text: "hello"})
+	if err != nil || receipt.ID != "ordinary-input" || receipt.Outcome != "rejected" {
+		t.Fatalf("ordinary input did not retain its refusal from the restart gate: %+v %v", receipt, err)
 	}
 }
 

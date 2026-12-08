@@ -6,8 +6,8 @@ import type {Receipt,WorkerTaskObservation} from './backend/contract';
 import {backend} from './desktop';
 import {useI18n} from './i18n';
 import {interactionKind,interactionQueue} from './interaction-queue';
-type Feedback='sending'|'checking'|'accepted'|'rejected'|'unknown';
-export type WorkerDraft={text:string};
+type Feedback='sending'|'checking'|'pending'|'accepted'|'rejected'|'unknown';
+export type WorkerDraft={text:string;request?:string};
 
 export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft,saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:WorkerDraft;saveDraft?:(value:WorkerDraft,expected?:WorkerDraft)=>void}){
  const {t}=useI18n();
@@ -17,18 +17,12 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const [requestID,setRequestID]=useState('');
  const [stop,setStop]=useState<{token:string;outcome:string}>();
  const busy=useRef(false);
- const submitted=useRef<{request:string;draft:WorkerDraft}>(undefined);
  const composing=useRef(false),sendButton=useRef<HTMLButtonElement>(null);
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
- const canContinue=canEdit&&!unavailable&&value?.canContinue&&feedback!=='unknown'&&!pending;
+ const canContinue=canEdit&&!unavailable&&value?.canContinue&&feedback!=='unknown'&&feedback!=='pending'&&!pending;
  const outstanding=value?.pendingFollowup;
- useEffect(()=>{
-  if(!outstanding||busy.current||requestID===outstanding)return;
-  setRequestID(outstanding);
-  setFeedback('unknown');
- },[outstanding,requestID]);
  const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>{
   const edit={text};
@@ -36,41 +30,49 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   setDraft(edit);
   if(!composing.current)saveDraft?.(edit);
  };
- const applyOutcome=useCallback((request:string,outcome:string)=>{
+ const applyOutcome=useCallback((request:string,outcome:string,pending=false)=>{
   if(outcome==='accepted'){
-   const original=submitted.current;
-   if(original?.request===request){
-    submitted.current=undefined;
-    // Each edit has its own identity, even when the text returns to the
-    // submitted value. The parent also checks that identity after remounts.
-    if(!composing.current&&currentDraft.current===original.draft){
-     const empty={text:''};
-     currentDraft.current=empty;
-     setDraft(empty);
-     saveDraft?.(empty,original.draft);
-    }
+   const original=currentDraft.current;
+   if(!composing.current&&original.request===request){
+    const empty={text:''};
+    currentDraft.current=empty;
+    setDraft(empty);
+    saveDraft?.(empty,original);
    }
    setFeedback('accepted');
-  }else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':'unknown');
+  }else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown');
  },[saveDraft]);
  const readback=value?.followupReceipt;
  useEffect(()=>{
-  if(feedback==='unknown'&&readback?.id===requestID&&!busy.current){
-   applyOutcome(requestID,readback.outcome);
+  if(busy.current)return;
+  const original=outstanding||requestID||currentDraft.current.request;
+  if(!original)return;
+  if(readback?.id===original){
+   if(readback.outcome==='unknown'&&requestID===original&&(feedback==='accepted'||feedback==='rejected'))return;
+   setRequestID(original);
+   applyOutcome(original,readback.outcome,readback.pending);
+  }else if(outstanding){
+   setRequestID(outstanding);
+   setFeedback('unknown');
   }
- },[applyOutcome,feedback,readback,requestID]);
+ },[applyOutcome,feedback,outstanding,readback,requestID]);
  const send=async(check:boolean)=>{
   const edit=currentDraft.current;
   if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!edit.text.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current=true;
-  if(!check)submitted.current={request,draft:edit};
+  if(!check){
+   const original={text:edit.text,request};
+   currentDraft.current=original;
+   setDraft(original);
+   saveDraft?.(original,edit);
+  }
   setRequestID(request);
   setFeedback(check?'checking':'sending');
   try {
    const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,edit.text.trim()));
-   applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown');
+   applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending);
   }catch{setFeedback('unknown');}
   finally{busy.current=false;refresh();}
  };
@@ -82,7 +84,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   catch{setStop({token,outcome:'unknown'});}
   finally{busy.current=false;refresh();}
  };
- const status=feedback==='sending'||feedback==='checking'?'chat.statusSending':
+ const status=feedback==='sending'||feedback==='checking'||feedback==='pending'?'chat.statusSending':
    feedback==='accepted'?'chat.workbenchSent':feedback==='rejected'?'chat.replyRejected':
    feedback==='unknown'?'chat.decisionUnconfirmed':undefined;
  const action=canContinue&&draft.text.trim()?'send':token?'stop':'send';

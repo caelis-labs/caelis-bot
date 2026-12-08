@@ -234,6 +234,14 @@ func TestACPWorkerFollowupLateReceipt(t *testing.T) {
 			if got := m.WorkerPendingFollowup(task.ID); got != request {
 				t.Fatalf("pending followup=%q, want original %q", got, request)
 			}
+			view, err := service.WorkerTaskObservation(t.Context(), task.ID)
+			if err != nil || view.PendingFollowup != request || view.FollowupReceipt == nil ||
+				view.FollowupReceipt.ID != request || view.FollowupReceipt.Outcome != "unknown" || !view.FollowupReceipt.Pending {
+				t.Fatalf("workbench live original receipt: %+v, %v", view.FollowupReceipt, err)
+			}
+			if got := service.WorkerTaskReceipt(t.Context(), task.ID, request); got.ID != request || got.Outcome != "unknown" || !got.Pending {
+				t.Fatalf("explicit read lost live waiting: %+v", got)
+			}
 		}
 		releaseReceipt(t, task.Workspace, name, "accept")
 		if name == "followup" {

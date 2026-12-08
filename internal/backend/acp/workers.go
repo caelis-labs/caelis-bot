@@ -264,7 +264,7 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
 	if id := s.LastReceipt.ID; id != "" {
 		op := s.Operations[id]
-		if (op.Kind == "start" || op.Kind == "send") && (op.Outcome == "accepted" || op.Outcome == "rejected") {
+		if op.Kind == "send" || op.Kind == "start" && (op.Outcome == "accepted" || op.Outcome == "rejected") {
 			q := api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}
 			v.InputReceipt = new(workerOperation(s, q, op))
 		}
@@ -349,7 +349,7 @@ func (e *Engine) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) 
 
 func workerOperation(s *session, q api.WorkOperationQuery, op operation) api.WorkOperation {
 	return api.WorkOperation{WorkOperationQuery: q, Outcome: op.Outcome,
-		Pending: op.Outcome == "unknown" && s.active != nil && s.active.request == q.RequestID}
+		Pending: op.Outcome == "unknown" && s.receiptPendingLocked(q.RequestID)}
 }
 func (e *Engine) WorkCapabilities(_ context.Context, id string) (api.WorkCapabilities, error) {
 	e.mu.Lock()
