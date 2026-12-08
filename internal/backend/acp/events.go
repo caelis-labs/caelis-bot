@@ -220,7 +220,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 }
 
 func (c *connection) requestPermission(ctx context.Context, in wire.RequestPermissionRequest, raw json.RawMessage) (wire.RequestPermissionResponse, error) {
-	card, readTool, err := stablePermissionCard(in, raw, c.directory)
+	card, readTool, err := stablePermissionCard(in, raw, c.directory, c.engine.options.Agent.ID)
 	if err != nil {
 		return wire.RequestPermissionResponse{}, err
 	}

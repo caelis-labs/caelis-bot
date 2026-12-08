@@ -12,7 +12,8 @@ import (
 
 // The agent fixture exchanges options only. It never executes the command.
 const fixtureApprovalCommand = `pnpx modern-web-guidance@latest search "toolbar button icons accessibility"`
-const fixtureCommandTool = `{"kind":"execute","name":"run_command","rawInput":{"BypassSandbox":true,"CommandLine":"pnpx modern-web-guidance@latest search \"toolbar button icons accessibility\"","WaitMsBeforeAsync":10000,"toolSummary":"Search modern web guidance for toolbar buttons"},"status":"pending","toolCallId":"fixture-tool"}`
+const fixtureCommandInput = `{"BypassSandbox":true,"CommandLine":"pnpx modern-web-guidance@latest search \"toolbar button icons accessibility\"","WaitMsBeforeAsync":10000,"toolSummary":"Search modern web guidance for toolbar buttons"}`
+const fixtureCommandTool = `{"kind":"execute","name":"run_command","rawInput":` + fixtureCommandInput + `,"status":"pending","toolCallId":"fixture-tool"}`
 const fixtureCommandPermission = `{"sessionId":"fixture-session","toolCall":` + fixtureCommandTool +
 	`,"options":[{"optionId":"fixture-allow","name":"Allow once","kind":"allow_once"},{"optionId":"fixture-reject","name":"Reject","kind":"reject_once"}]}`
 
@@ -88,7 +89,7 @@ func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
 			if err := json.Unmarshal(raw, &in); err != nil {
 				t.Fatal(err)
 			}
-			card, read, err := stablePermissionCard(in, raw, "/fixture/worker")
+			card, read, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
 			card.Owner = "task"
 			if err != nil || read != nil || card.GuardianEligible() || len(card.Choices) != 2 ||
 				card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
@@ -105,9 +106,44 @@ func TestACPWorkerCommandExplicitSandboxFalse(t *testing.T) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	card, _, err := stablePermissionCard(in, raw, "/fixture/worker")
+	card, _, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
 	if err != nil || card.Command == nil || card.Command.BypassSandbox {
 		t.Fatalf("explicit false lost: %+v %v", card.Command, err)
+	}
+}
+
+func TestAntigravityWorkerCommandRequiresMatchingNativeArguments(t *testing.T) {
+	const update = `"sessionUpdate":"tool_call",`
+	const args = `"args":` + fixtureCommandInput + `,`
+	for _, tc := range []struct {
+		name, agentID, fields string
+		eligible              bool
+	}{
+		{"matching", Antigravity, update + args, true},
+		{"another-agent", "other", update + args, false},
+		{"missing-args", Antigravity, update, false},
+		{"missing-tag", Antigravity, args, false},
+		{"different-tag", Antigravity, `"sessionUpdate":"tool_call_update",` + args, false},
+		{"different-sandbox-scope", Antigravity, update + strings.Replace(args, `"BypassSandbox":true`, `"BypassSandbox":false`, 1), false},
+		{"unknown-args-field", Antigravity, update + strings.Replace(args, `"BypassSandbox":true`, `"BypassSandbox":true,"Environment":{"TOKEN":"fixture-only"}`, 1), false},
+		{"duplicate-args-field", Antigravity, update + strings.Replace(args, `"BypassSandbox":true`, `"BypassSandbox":true,"BypassSandbox":true`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(strings.Replace(fixtureCommandPermission, `"rawInput":`, tc.fields+`"rawInput":`, 1))
+			var in wire.RequestPermissionRequest
+			if err := json.Unmarshal(raw, &in); err != nil {
+				t.Fatal(err)
+			}
+			card, read, err := stablePermissionCard(in, raw, "/fixture/worker", tc.agentID)
+			card.Owner = "task"
+			if err != nil || read != nil || card.GuardianEligible() != tc.eligible || (card.Command != nil) != tc.eligible ||
+				len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" {
+				t.Fatalf("incorrect classification or native options: %+v %v", card, err)
+			}
+			if !tc.eligible && !strings.Contains(card.Details, "fixture-tool") {
+				t.Fatal("user lost the original permission payload")
+			}
+		})
 	}
 }
 
