@@ -69,6 +69,77 @@
   margin-block-end: 10px;
 }
 
+.worker-turn-process {
+  min-width: 0;
+  margin-block-end: 10px;
+}
+
+.worker-turn-process > .worker-disclosure {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-turn-process-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-turn-process-body {
+  margin: 4px 0 8px 5px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--caelis-border-subtle);
+}
+
+.worker-turn-process-body .worker-message {
+  margin-bottom: 10px;
+}
+
+.worker-turn-process-body > :last-child {
+  margin-bottom: 0;
+}
+
+.worker-turn-terminal {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--caelis-border-subtle);
+  background: var(--caelis-content);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.worker-turn-terminal[data-state="failed"] {
+  border-color: color-mix(in oklab, var(--error) 28%, var(--caelis-border-subtle));
+  background: color-mix(in oklab, var(--error) 6%, var(--caelis-content));
+}
+
+.worker-turn-terminal-status {
+  margin: 0;
+  font-weight: 500;
+}
+
+.worker-turn-terminal[data-state="failed"] .worker-turn-terminal-status {
+  color: var(--error);
+}
+
+.worker-turn-terminal[data-state="cancelled"] .worker-turn-terminal-status {
+  color: var(--muted);
+}
+
+.worker-turn-terminal-reason {
+  margin: 4px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .worker-turn-duration {
   margin: 0 0 8px;
   color: var(--muted);
@@ -211,13 +282,25 @@
 
 .worker-run-failed {
   color: var(--error);
-}
-
-.worker-run-failed {
   width: min(calc(100% - 2 * var(--worker-gutter)), calc(var(--worker-measure) - 2 * var(--worker-gutter)));
   margin-block: 0;
   padding-block: 8px;
   border-top: 1px solid var(--caelis-border-subtle);
+}
+
+.worker-run-failed[data-state="cancelled"] {
+  color: var(--muted);
+}
+
+.worker-run-failed p {
+  margin: 0;
+}
+
+.worker-run-failed-reason {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .worker-run-failed + .worker-controls {
