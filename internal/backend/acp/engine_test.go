@@ -16,6 +16,7 @@ import (
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/acp-go-sdk/transport/stdio"
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -399,9 +400,10 @@ func TestACPQuestionWriteCanCompleteAfterTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		card := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
+		service := backend.NewService(e, nil, nil, nil, nil)
 		result := make(chan error, 1)
 		go func() {
-			result <- e.Decide(t.Context(), api.Decision{ID: card.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}})
+			result <- service.Decide(t.Context(), api.Decision{ID: card.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}})
 		}()
 		var reply struct {
 			Result wire.CreateElicitationResponse
@@ -417,6 +419,11 @@ func TestACPQuestionWriteCanCompleteAfterTurn(t *testing.T) {
 		case err := <-result:
 			t.Fatalf("decision returned before its write was confirmed: %v", err)
 		default:
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := service.CommitRuntime(ctx, backend.RuntimeBinding{Engine: &Engine{}}, false, func() error { return nil }, nil, nil); err != nil {
+			t.Fatalf("Runtime switch held by an unconfirmed question response: %v", err)
 		}
 		release <- struct{}{}
 		if err := <-result; err != nil {

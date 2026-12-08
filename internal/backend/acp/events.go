@@ -373,6 +373,9 @@ func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecis
 	e.signal()
 	disconnected := s.connection.rpc.Done()
 	e.mu.Unlock()
+	// The original callback now owns the response and its receipt. The active
+	// Runtime can change while the peer drains this connection.
+	api.ReleaseDecisionAdmission(ctx)
 	turnDone := i.turn.done
 	for {
 		select {
