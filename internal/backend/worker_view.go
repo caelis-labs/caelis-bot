@@ -60,7 +60,11 @@ func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.Ta
 	if s.workerView == nil {
 		return api.TaskConversation{}, errors.New("worker_view_unavailable")
 	}
-	return s.workerView.ReadTaskConversation(workerread.WithHistory(ctx), id)
+	conversation, err := s.workerView.ReadTaskConversation(workerread.WithHistory(ctx), id)
+	if err == nil {
+		presentWorkerConversation(&conversation)
+	}
+	return conversation, err
 }
 
 // WorkerTaskHistory reads a window from the original transcript without
@@ -69,7 +73,22 @@ func (s *Service) WorkerTaskHistory(ctx context.Context, id, before string) (api
 	if s.workerView == nil || len(before) > 4096 {
 		return api.TaskConversation{}, errors.New("worker_view_unavailable")
 	}
-	return s.workerView.ReadTaskConversation(workerread.WithPage(ctx, before), id)
+	conversation, err := s.workerView.ReadTaskConversation(workerread.WithPage(ctx, before), id)
+	if err == nil {
+		presentWorkerConversation(&conversation)
+	}
+	return conversation, err
+}
+
+func presentWorkerConversation(conversation *api.TaskConversation) {
+	if conversation == nil || conversation.History == nil || len(conversation.History.Items) == 0 {
+		return
+	}
+	items := slices.Clone(conversation.History.Items)
+	for i := range items {
+		items[i] = presentInlineChatLinks(items[i])
+	}
+	conversation.History.Items = items
 }
 
 func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.WorkerTaskObservation, error) {
@@ -101,6 +120,9 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	// Remote approval IDs have already been scoped by the machine route.
 	out.Approvals = v.Approvals
 	out.Items = s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions)
+	for i := range out.Items {
+		out.Items[i] = presentInlineChatLinks(out.Items[i])
+	}
 	if v.State.Activity == "active" {
 		out.ActiveTurnKey = v.State.TurnKey
 	}

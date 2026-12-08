@@ -11,7 +11,7 @@ import (
 	"errors"
 	"image"
 	_ "image/gif"
-	"image/jpeg"
+	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"net/http"
@@ -89,29 +89,11 @@ func supported(data []byte, mime string) (int, int, bool) {
 	}
 	return cfg.Width, cfg.Height, true
 }
-func thumbnail(data []byte, width, height int) ([]byte, error) {
-	decoded, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	w, h := width, height
-	if w > 420 || h > 280 {
-		factor := min(420.0/float64(w), 280.0/float64(h))
-		w = max(1, int(float64(w)*factor))
-		h = max(1, int(float64(h)*factor))
-	}
-	preview := image.NewNRGBA(image.Rect(0, 0, w, h))
-	bounds := decoded.Bounds()
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			preview.Set(x, y, decoded.At(bounds.Min.X+x*width/w, bounds.Min.Y+y*height/h))
-		}
-	}
-	var encoded bytes.Buffer
-	if err := jpeg.Encode(&encoded, preview, &jpeg.Options{Quality: 82}); err != nil {
-		return nil, err
-	}
-	return encoded.Bytes(), nil
+
+const maxThumbnailBytes = 1 << 20
+
+func thumbnail(data []byte, mime string, width, height int) ([]byte, string, error) {
+	return EncodeThumbnail(data, mime, width, height, MaxThumbnailWidth, MaxThumbnailHeight)
 }
 func (s *Store) read(name string, limit int64) ([]byte, error) {
 	root, err := os.OpenRoot(s.root)
@@ -230,10 +212,10 @@ func (s *Store) save(k, caption string, files []api.InputFile, open func(string)
 		img.Unavailable = !valid
 		if valid {
 			if mime != "image/webp" {
-				preview, err := thumbnail(data, img.Width, img.Height)
+				preview, _, err := thumbnail(data, mime, img.Width, img.Height)
 				if err != nil {
 					img.Unavailable = true
-				} else if err := os.WriteFile(filepath.Join(dir, string(rune('0'+len(r.Images)))+".thumb"), preview, 0600); err != nil {
+				} else if err := os.WriteFile(filepath.Join(dir, string(rune('0'+len(r.Images)))+".thumb2"), preview, 0600); err != nil {
 					return errors.New("image presentation storage unavailable")
 				}
 			}
@@ -392,9 +374,11 @@ func (s *Store) DataURL(id string, thumbnail bool) (string, error) {
 	mime := r.MIMEs[i]
 	limit := int64(maxImage)
 	if thumbnail && mime != "image/webp" {
-		name += ".thumb"
-		mime = "image/jpeg"
-		limit = 512 << 10
+		data, thumbMIME, err := s.thumbnailBytes(match[1], match[2], mime)
+		if err != nil {
+			return "", errors.New("image unavailable")
+		}
+		return "data:" + thumbMIME + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 	}
 	data, err := s.read(name, limit)
 	if err != nil || int64(len(data)) > limit {
@@ -404,6 +388,58 @@ func (s *Store) DataURL(id string, thumbnail bool) (string, error) {
 		return "", errors.New("image unavailable")
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func (s *Store) thumbnailBytes(k, idx, originalMIME string) ([]byte, string, error) {
+	base := k + "/" + idx
+	if data, err := s.read(base+".thumb2", maxThumbnailBytes); err == nil && int64(len(data)) <= maxThumbnailBytes {
+		mime := http.DetectContentType(data)
+		if _, _, ok := supported(data, mime); ok {
+			return data, mime, nil
+		}
+	}
+	// Lazily upgrade legacy low-res .thumb entries from their stored original
+	// without exposing full-size originals to the renderer.
+	if original, err := s.read(base, maxImage); err == nil && int64(len(original)) <= maxImage {
+		w, h, ok := supported(original, originalMIME)
+		if ok {
+			if preview, mime, err := thumbnail(original, originalMIME, w, h); err == nil && int64(len(preview)) <= maxThumbnailBytes {
+				_ = writeAtomic(filepath.Join(s.root, k, idx+".thumb2"), preview)
+				return preview, mime, nil
+			}
+		}
+	}
+	data, err := s.read(base+".thumb", maxThumbnailBytes)
+	if err != nil || int64(len(data)) > maxThumbnailBytes {
+		return nil, "", errors.New("image unavailable")
+	}
+	mime := http.DetectContentType(data)
+	if _, _, ok := supported(data, mime); !ok {
+		return nil, "", errors.New("image unavailable")
+	}
+	return data, mime, nil
+}
+
+func writeAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".thumb-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // FileDataURL displays a checked open file without retaining another copy.
@@ -417,17 +453,69 @@ func FileDataURL(file *os.File, preview bool) (string, error) {
 	if err != nil {
 		return "", errors.New("image unavailable")
 	}
-	mime := http.DetectContentType(data)
+	return BytesDataURL(data, preview)
+}
+
+// BytesDataURL validates image bytes and encodes either a crisp Retina
+// thumbnail (preview=true) or the original bytes (preview=false).
+func BytesDataURL(data []byte, preview bool) (string, error) {
+	mime := detectImageMIME(data)
 	width, height, ok := supported(data, mime)
 	if !ok {
 		return "", errors.New("image unavailable")
 	}
 	if preview && mime != "image/webp" {
-		data, err = thumbnail(data, width, height)
+		var err error
+		data, mime, err = thumbnail(data, mime, width, height)
 		if err != nil {
 			return "", errors.New("image unavailable")
 		}
-		mime = "image/jpeg"
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// CachedFileDataURL serves an already-authorized regular file, caching its
+// bounded thumbnail at cachePath (when non-empty and preview=true) so repeated
+// refreshes and reopens avoid re-decoding large originals.
+func CachedFileDataURL(file *os.File, cachePath string, preview bool) (string, error) {
+	if preview && cachePath != "" {
+		if info, err := os.Lstat(cachePath); err == nil && info.Mode().IsRegular() && info.Size() <= maxThumbnailBytes {
+			if cached, err := os.ReadFile(cachePath); err == nil && int64(len(cached)) <= maxThumbnailBytes {
+				mime := detectImageMIME(cached)
+				if _, _, ok := supported(cached, mime); ok {
+					return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(cached), nil
+				}
+			}
+		}
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImage {
+		return "", errors.New("image unavailable")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	if err != nil {
+		return "", errors.New("image unavailable")
+	}
+	mime := detectImageMIME(data)
+	width, height, ok := supported(data, mime)
+	if !ok {
+		return "", errors.New("image unavailable")
+	}
+	if preview && mime != "image/webp" {
+		data, mime, err = thumbnail(data, mime, width, height)
+		if err != nil {
+			return "", errors.New("image unavailable")
+		}
+		if cachePath != "" && int64(len(data)) <= maxThumbnailBytes {
+			_ = writeAtomic(cachePath, data)
+		}
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func detectImageMIME(data []byte) string {
+	if len(data) >= 16 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return http.DetectContentType(data)
 }

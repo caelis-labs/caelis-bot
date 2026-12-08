@@ -407,3 +407,28 @@ func TestWorkerServiceNativeOutputFilesRemainTaskScopedAcrossBindingReload(t *te
 		t.Fatal("same owner file escaped task scope")
 	}
 }
+
+func TestWorkCitationsSupportsFileURIAndPercentEncodedWorkspacePaths(t *testing.T) {
+	base := t.TempDir()
+	workspace := filepath.Join(base, "Application Support", "Caelis Bot", "Tasks", "task-codex")
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(workspace, "preview shot.png")
+	if err := os.WriteFile(shot, []byte("png"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside.png")
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	encoded := "file://" + strings.ReplaceAll(filepath.ToSlash(shot), " ", "%20")
+	outsideURI := "file://" + strings.ReplaceAll(filepath.ToSlash(outside), " ", "%20")
+	artifacts, links, paths := workCitations(workspace, "[预览图]("+encoded+") [越权]("+outsideURI+")")
+	if len(artifacts) != 1 || len(links) != 1 || links[0].Image == nil || links[0].File.ID != artifacts[0].ID {
+		t.Fatalf("expected 1 authorized image link, got artifacts=%+v links=%+v", artifacts, links)
+	}
+	if paths[artifacts[0].ID] == "" {
+		t.Fatalf("missing resolved path for %s", artifacts[0].ID)
+	}
+}

@@ -150,6 +150,7 @@ type TaskConversationMessage struct {
 	Role      string     `json:"role"`
 	Text      string     `json:"text"`
 	Artifacts []Artifact `json:"artifacts,omitempty"`
+	Links     []ChatLink `json:"links,omitempty"`
 }
 
 // TaskHistoryCatalog is the model-facing, creation-time ordered view of all

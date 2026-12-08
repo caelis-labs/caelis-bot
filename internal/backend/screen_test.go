@@ -118,8 +118,8 @@ func TestScreenMediaRestoresPresentationWithoutChangingRuntime(t *testing.T) {
 	if view.RequestID != input.ID || view.Text != "Translate" || view.Screen == nil || view.Screen.Application != "Example browser" || len(view.Screen.Images) != 1 {
 		t.Fatal(view)
 	}
-	if url, err := restored.ScreenImage(view.Screen.Images[0].ID, true); err != nil || !strings.HasPrefix(url, "data:image/jpeg;") {
-		t.Fatal(err)
+	if url, err := restored.ScreenImage(view.Screen.Images[0].ID, true); err != nil || (!strings.HasPrefix(url, "data:image/png;base64,") && !strings.HasPrefix(url, "data:image/jpeg;base64,")) {
+		t.Fatal(url, err)
 	}
 	if ScreenSnapshot(restored).Items[0].Text != raw || e.input.Text != raw {
 		t.Fatal("presentation changed model input")

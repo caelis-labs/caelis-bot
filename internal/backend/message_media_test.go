@@ -1,8 +1,12 @@
 package backend
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"errors"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -10,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 )
 
 func testMessagePNG(t *testing.T, name string) api.InputFile {
@@ -103,7 +108,7 @@ func TestOrdinaryImagePresentationFollowsReceiptAndRestoresByRequest(t *testing.
 					t.Fatal(err)
 				}
 			}
-			if thumb, err := restored.MediaImage(item.Media.Images[0].ID, true); err != nil || !strings.HasPrefix(thumb, "data:image/jpeg;base64,") {
+			if thumb, err := restored.MediaImage(item.Media.Images[0].ID, true); err != nil || (!strings.HasPrefix(thumb, "data:image/png;base64,") && !strings.HasPrefix(thumb, "data:image/jpeg;base64,")) {
 				t.Fatal("thumbnail unavailable", err)
 			}
 			if _, err := restored.MediaImage("/etc/passwd", false); err == nil {
@@ -133,5 +138,88 @@ func TestOrdinaryImageUnavailableDoesNotMasqueradeAsCapture(t *testing.T) {
 	}
 	if _, err := s.MediaImage(view.Media.Images[0].ID, false); err == nil {
 		t.Fatal("invalid bytes exposed")
+	}
+}
+
+type taskImageFixture struct {
+	files   *workerfiles.Outputs
+	allowed map[string]api.WorkFileContent
+	reads   int
+}
+
+func (f *taskImageFixture) ReadTaskFile(_ context.Context, task, ref string) (api.WorkFileContent, error) {
+	f.reads++
+	v, ok := f.allowed[task+"\x00"+ref]
+	if !ok {
+		return api.WorkFileContent{}, errors.New("not owned")
+	}
+	return v, nil
+}
+
+func (f *taskImageFixture) MaterializeTaskFile(ctx context.Context, task, ref string, refresh bool) (api.TaskFileCopy, error) {
+	return f.files.Materialize(ctx, task, ref, refresh, func(ctx context.Context) (api.WorkFileContent, error) {
+		return f.ReadTaskFile(ctx, task, ref)
+	})
+}
+
+func TestMediaImageServesAuthorizedWorkerArtifactThumbAndFullWithoutWideningAccess(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 1440, 900))
+	for y := 0; y < 900; y++ {
+		for x := 0; x < 1440; x++ {
+			if y%8 == 0 {
+				src.SetNRGBA(x, y, color.NRGBA{R: 30, G: 60, B: 120, A: 255})
+			} else {
+				src.SetNRGBA(x, y, color.NRGBA{R: 245, G: 247, B: 250, A: 255})
+			}
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, src); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	fixture := &taskImageFixture{
+		files: workerfiles.OpenOutputs(filepath.Join(root, "outputs")),
+		allowed: map[string]api.WorkFileContent{
+			"task-owned\x00acp-work-file-1": {Name: "demo.png", MediaType: "image/png", Data: pngBuf.Bytes()},
+		},
+	}
+	s := NewService(&screenEngine{outcome: "accepted"}, nil, nil, nil, nil)
+	s.ConfigureWorkerFiles(filepath.Join(root, "worker-files"), fixture)
+
+	ownedID := api.TaskArtifactID("task-owned", "acp-work-file-1")
+	thumb, err := s.MediaImage(ownedID, true)
+	if err != nil || (!strings.HasPrefix(thumb, "data:image/png;base64,") && !strings.HasPrefix(thumb, "data:image/jpeg;base64,")) {
+		t.Fatalf("worker thumbnail failed: %v", err)
+	}
+	_, encodedThumb, _ := strings.Cut(thumb, ";base64,")
+	rawThumb, err := base64.StdEncoding.DecodeString(encodedThumb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumbImg, _, err := image.Decode(bytes.NewReader(rawThumb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thumbImg.Bounds().Dx() != 960 || thumbImg.Bounds().Dy() != 600 {
+		t.Fatalf("expected 960x600 worker thumbnail, got %v", thumbImg.Bounds())
+	}
+	full, err := s.MediaImage(ownedID, false)
+	if err != nil || full != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(pngBuf.Bytes()) {
+		t.Fatalf("worker full image mismatch: %v", err)
+	}
+	// Cached copy survives removal of the upstream file; unowned/missing fails.
+	delete(fixture.allowed, "task-owned\x00acp-work-file-1")
+	if _, err := s.MediaImage(ownedID, true); err != nil {
+		t.Fatalf("cached worker image should remain readable after refresh: %v", err)
+	}
+	if _, err := s.MediaImage(api.TaskArtifactID("task-foreign", "acp-work-file-1"), true); err == nil {
+		t.Fatal("foreign task artifact was readable")
+	}
+	if _, err := s.MediaImage(api.TaskArtifactID("task-owned", "missing-unmaterialized"), true); err == nil {
+		t.Fatal("missing unmaterialized worker artifact was readable")
+	}
+	if _, err := s.MediaImage("/etc/passwd", false); err == nil {
+		t.Fatal("arbitrary filesystem path was readable")
 	}
 }

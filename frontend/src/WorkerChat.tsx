@@ -3,6 +3,8 @@ import {ArrowDownIcon} from '@phosphor-icons/react/dist/csr/ArrowDown';
 import type {Task,TaskConversation} from './backend/contract';
 import {CopyText,MessageContent} from './MessageContent';
 import {ArtifactLink} from './ArtifactLink';
+import {MessageImage} from './MediaMessage';
+import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
 import {WorkerTools} from './WorkerTools';
@@ -180,13 +182,18 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,l
  };
  const renderMessage=(message:WorkerMessage)=>{
   const status=inputStatus(message);
+  const inlineIDs=new Set(message.links?.map(link=>link.file.id).filter(Boolean));
+  const extraArtifacts=message.artifacts.filter(file=>!inlineIDs.has(file.id));
+  const imageArtifacts=extraArtifacts.filter(file=>file.id&&isPreviewImageName(file.name));
+  const fileArtifacts=extraArtifacts.filter(file=>!file.id||!isPreviewImageName(file.name));
   return <article key={message.id} data-worker-message={message.id}
    className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
    {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
    {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
-    <MessageContent text={message.text} report={report} animate={live?.has(message.id)}/></>}
+    <MessageContent text={message.text} links={message.links} report={report} animate={live?.has(message.id)}/></>}
    {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
-   {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
+   {!!imageArtifacts.length&&<div className="worker-artifact-images">{imageArtifacts.map(file=><MessageImage key={file.id} value={{id:file.id,name:file.name,width:0,height:0}} label={file.name} inline report={report}/>)}</div>}
+   {!!fileArtifacts.length&&<div className="artifacts">{fileArtifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
   </article>;
  };
  return turns.map(turn=>{

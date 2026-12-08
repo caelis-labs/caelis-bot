@@ -615,6 +615,7 @@ export interface TaskConversationMessage {
   role: string;
   text: string;
   artifacts?: Array<Artifact>;
+  links?: Array<ChatLink>;
 }
 export interface TaskFailure {
   source: string;

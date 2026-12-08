@@ -17,11 +17,19 @@ function useImage(id:string,thumbnail:boolean) {
  },[id,thumbnail]);
  return {url,failed,fail:()=>setFailed(true)};
 }
-function Thumbnail({image,label,onClick}:{image:ScreenImage;label:string;onClick:()=>void}) {
- const {t}=useI18n();const {url,failed,fail}=useImage(image.id,true);
- return <button className="screen-selection" onClick={onClick} aria-label={label} title={label}>
-  {url&&!failed?<img src={url} alt="" width={image.width} height={image.height} onError={fail}/>:<span className="screen-image-placeholder">{failed?t('chat.screenImageUnavailable'):t('common.loading')}</span>}
- </button>;
+function Thumbnail({image,label,source,onClick}:{image:ScreenImage;label:string;source:string;onClick:()=>void}) {
+ const {url,failed,fail}=useImage(image.id,true);
+ if(failed){
+  return <button className="screen-selection screen-selection-fallback" type="button" onClick={onClick} aria-label={label} title={label}>
+   <span className="screen-source">{source}</span>
+  </button>;
+ }
+ return <>
+  <button className="screen-selection" type="button" disabled={!url} onClick={onClick} aria-label={label} title={label}>
+   {url?<img src={url} alt="" width={image.width} height={image.height} onError={fail}/>:<span className="screen-image-placeholder media-thumbnail-loading" aria-busy="true"/>}
+  </button>
+  <div className="screen-source">{source}</div>
+ </>;
 }
 function ImageViewer({image,close,report}:{image:ScreenImage;close:()=>void;report:(message:string)=>void}) {
  const {t}=useI18n(),dialog=useRef<HTMLDialogElement>(null),{url,failed,fail}=useImage(image.id,false);
@@ -39,9 +47,9 @@ export function ScreenMessage({value,note,report}:{value:ScreenPresentation;note
  const {t}=useI18n(),[open,setOpen]=useState<ScreenImage|null>(null);
  useEffect(()=>{const close=()=>setOpen(null);window.addEventListener('history-close',close);return()=>window.removeEventListener('history-close',close);},[]);
  const selection=value.images?.find(i=>i.role==='selection');
+ const source=value.application||t('chat.screenSelection');
  return <div className="screen-message">
-  {selection?<div className="screen-image-card"><Thumbnail image={selection} label={t('chat.screenSelection')} onClick={()=>setOpen(selection)}/>
-   <div className="screen-source">{value.application||t('chat.screenSelection')}</div></div>:<div className="screen-missing">{t('chat.screenImageUnavailable')}</div>}
+  {selection?<div className="screen-image-card"><Thumbnail image={selection} label={t('chat.screenSelection')} source={source} onClick={()=>setOpen(selection)}/></div>:<div className="screen-source">{source}</div>}
   {note&&<p className="screen-note">{note}</p>}
   {open&&<ImageViewer image={open} close={()=>setOpen(null)} report={report}/>}
  </div>;

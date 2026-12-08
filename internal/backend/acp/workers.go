@@ -318,7 +318,7 @@ func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.Tas
 			}
 			items = items[start:end]
 		}
-		history.Items = projectWorkerItems(items, false)
+		history.Items = projectWorkerSessionItems(s, items, false)
 		if paged {
 			return []api.TaskConversationMessage{}, nil
 		}
@@ -327,9 +327,11 @@ func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.Tas
 	for _, item := range items {
 		switch {
 		case item.Kind == "tool" && item.HasToolResult():
-			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: "assistant", Artifacts: item.Artifacts})
+			projected := projectWorkerItemMedia(s, item)
+			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: "assistant", Artifacts: projected.Artifacts, Links: projected.Links})
 		case (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed":
-			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: item.Kind, Text: item.Text, Artifacts: item.Artifacts})
+			projected := projectWorkerItemMedia(s, item)
+			out = append(out, api.TaskConversationMessage{ID: item.ID, Role: item.Kind, Text: item.Text, Artifacts: projected.Artifacts, Links: projected.Links})
 		}
 	}
 	return out, nil
@@ -377,8 +379,16 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	if s == nil {
 		return api.WorkObservation{}, errors.New("Original ACP Worker is unavailable.")
 	}
-	items := projectWorkerItems(s.Items[max(0, len(s.Items)-100):], true)
+	items := projectWorkerSessionItems(s, s.Items[max(0, len(s.Items)-100):], true)
 	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
+}
+
+func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []api.Item {
+	items := projectWorkerItems(source, bounded)
+	for i := range items {
+		items[i] = projectWorkerItemMedia(s, items[i])
+	}
+	return items
 }
 
 func projectWorkerItems(source []api.Item, bounded bool) []api.Item {

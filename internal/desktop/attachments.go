@@ -19,6 +19,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 )
 
 const maxDraftFile = 20 << 20
@@ -523,21 +524,9 @@ func (s *Service) DraftImage(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	bounds := decoded.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	w, h := width, height
-	if w > 160 || h > 120 {
-		factor := min(160.0/float64(w), 120.0/float64(h))
-		w, h = max(1, int(float64(w)*factor)), max(1, int(float64(h)*factor))
-	}
-	preview := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			preview.Set(x, y, decoded.At(bounds.Min.X+x*width/w, bounds.Min.Y+y*height/h))
-		}
-	}
+	preview := messageimage.Resize(decoded, 160, 120)
 	var encoded bytes.Buffer
-	if err := jpeg.Encode(&encoded, preview, &jpeg.Options{Quality: 78}); err != nil {
+	if err := jpeg.Encode(&encoded, preview, &jpeg.Options{Quality: 86}); err != nil {
 		return "", err
 	}
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes()), nil

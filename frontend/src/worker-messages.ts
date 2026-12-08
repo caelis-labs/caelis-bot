@@ -1,4 +1,4 @@
-import type {Artifact, Item, TaskConversation, TaskConversationMessage} from './backend/contract';
+import type {Artifact, ChatLink, Item, TaskConversation, TaskConversationMessage} from './backend/contract';
 
 // Shared presentation. Turn identity groups rows and message identity joins
 // versions of the same row.
@@ -14,6 +14,7 @@ export type WorkerMessage = {
  windowStart?:boolean;
  incomplete?:boolean;
  artifacts:Artifact[];
+ links?:ChatLink[];
 };
 
 // Existing Runtime observation bounds: Codex keeps 16,000 runes plus an
@@ -33,10 +34,25 @@ export function historyCoversObservation(full:string,observed:string):boolean {
  return false;
 }
 
+function decodedLinkKey(destination:string):string {
+ try { return decodeURIComponent(destination); } catch { return destination; }
+}
+
+function mergeWorkerLinks(stored?:ChatLink[],incoming?:ChatLink[]):ChatLink[]|undefined {
+ if(!stored?.length&&!incoming?.length)return undefined;
+ const merged=new Map<string,ChatLink>();
+ for(const link of [...(stored??[]),...(incoming??[])]){
+  const key=decodedLinkKey(link.destination);
+  const prev=merged.get(key);
+  if(!prev||(!prev.file.id&&link.file.id)||(!prev.image&&link.image))merged.set(key,link);
+ }
+ return [...merged.values()];
+}
+
 function historical(message:TaskConversationMessage):WorkerMessage[] {
  const chat=message.role==='user'||message.role==='assistant';
  return message.id && (chat||message.artifacts?.length)
-  ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[]}]:[];
+  ?[{...message,role:chat?message.role as WorkerMessage['role']:'assistant',text:chat?message.text:'',status:'completed',artifacts:message.artifacts??[],...(message.links?.length?{links:message.links}:{})}]:[];
 }
 
 export const workerItemIdentity=(item:Item)=>item.historyId||`observed:${item.id}`;
@@ -45,7 +61,8 @@ function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  if(!item.id)return;
  const id=workerItemIdentity(item);
  const artifacts=[...new Map([...(stored?.artifacts??[]),...(item.artifacts??[])].map(file=>[file.id,file])).values()];
- const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts};
+ const links=mergeWorkerLinks(stored?.links,item.links);
+ const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts,...(links?.length?{links}:{})};
  if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
   const earlier=stored?.tool;
   const workerTool=item.workerTool&&earlier?.workerTool?{...earlier.workerTool,...item.workerTool}:item.workerTool??earlier?.workerTool;
@@ -110,7 +127,8 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
   if(!row)continue;
   // Bounded observations can arrive after a newer persisted completion.
   if(conversation?.history&&stored?.status&&!workerItemActive(stored.status)&&workerItemActive(row.status)){
-   observed.set(id,{...stored,artifacts:row.artifacts});
+   const links=mergeWorkerLinks(stored.links,row.links);
+   observed.set(id,{...stored,artifacts:row.artifacts,...(links?.length?{links}:{})});
   }else{
    observed.set(id,row);
   }

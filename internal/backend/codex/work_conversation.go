@@ -152,8 +152,8 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 					row := projectWorkerHistoryItem(t, turn.ID, item, ended || done || item.Type == "userMessage", history != nil)
 					if row.ID != "" {
 						if history != nil {
-							if paged && (row.Kind == "user" || row.Kind == "assistant") {
-								row.Artifacts, _ = workArtifacts(t.View.Workspace, row.Text)
+							if row.Kind == "user" || row.Kind == "assistant" {
+								row.Artifacts, row.Links, _ = workCitations(t.View.Workspace, row.Text)
 							}
 							historyItems = append(historyItems, row)
 						}
@@ -196,8 +196,8 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 					continue
 				}
 				seen[key] = true
-				artifacts, _ := workArtifacts(t.View.Workspace, text)
-				message := api.TaskConversationMessage{Artifacts: artifacts, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text}
+				artifacts, links, _ := workCitations(t.View.Workspace, text)
+				message := api.TaskConversationMessage{Artifacts: artifacts, Links: links, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text}
 				messages = append(messages, message)
 				if inUnreadRange && role == "assistant" && (item.Phase == "" || item.Phase == "final_answer") && item.Delivery != "async" {
 					result = message

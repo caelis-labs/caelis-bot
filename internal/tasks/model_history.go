@@ -134,8 +134,9 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		messages[i].Artifacts = slices.Clone(messages[i].Artifacts)
 		for j := range messages[i].Artifacts {
 			a := &messages[i].Artifacts[j]
-			a.ID = api.TaskArtifactID(id, a.ID)
+			a.ID = scopeWorkerArtifactID(id, a.ID)
 		}
+		messages[i].Links = scopeWorkerLinks(id, messages[i].Links)
 	}
 	out := api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}
 	if history := workerread.History(ctx); history != nil && history.Items != nil {

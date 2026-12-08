@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -268,40 +266,29 @@ func (s *Session) WorkApprovalURL(ctx context.Context, task, id string) (string,
 // The task's original transcript proves the reference; a global resident artifact
 // map or a client-supplied path is never sufficient proof.
 func workArtifacts(workspace, text string) ([]api.Artifact, map[string]string) {
+	artifacts, _, paths := workCitations(workspace, text)
+	return artifacts, paths
+}
+
+func workCitations(workspace, text string) ([]api.Artifact, []api.ChatLink, map[string]string) {
 	artifacts := []api.Artifact{}
+	links := []api.ChatLink{}
 	paths := map[string]string{}
-	root, err := filepath.EvalSymlinks(workspace)
-	if err != nil {
-		return artifacts, paths
-	}
-	for _, m := range artifactLink.FindAllStringSubmatch(text, -1) {
-		path := strings.Trim(m[2], "<>")
-		if u, e := url.Parse(path); !filepath.IsAbs(path) && e == nil && (u.Scheme != "" || strings.HasPrefix(path, "#")) {
-			continue
+	for _, c := range markdownfile.ResolveWorkspaceCitations(workspace, text) {
+		id := opaque("work-artifact", workspace, c.RealPath)
+		file := api.Artifact{ID: id, Name: c.Name}
+		link := api.ChatLink{Destination: c.Destination, File: file}
+		if c.Image {
+			link.Image = &api.MediaImage{ID: id, Name: c.Name}
 		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(workspace, path)
-		}
-		file, valid := markdownfile.RegularFile(path)
-		if !valid {
-			continue
-		}
-		real, e := filepath.EvalSymlinks(file)
-		if e != nil {
-			continue
-		}
-		rel, e := filepath.Rel(root, real)
-		if e != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.HasPrefix(rel, ".attachments"+string(filepath.Separator)) {
-			continue
-		}
-		id := opaque("work-artifact", workspace, path)
+		links = append(links, link)
 		if _, exists := paths[id]; exists {
 			continue
 		}
-		artifacts = append(artifacts, api.Artifact{ID: id, Name: filepath.Base(file)})
-		paths[id] = real
+		artifacts = append(artifacts, file)
+		paths[id] = c.RealPath
 	}
-	return artifacts, paths
+	return artifacts, links, paths
 }
 func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFileContent, error) {
 	if err := ctx.Err(); err != nil {
@@ -336,14 +323,7 @@ func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFi
 	}
 	// Revalidate the resolved native artifact inside this task's workspace before
 	// opening bytes, including persisted proof after a host restart.
-	root, e := filepath.EvalSymlinks(workspace)
-	real, e2 := filepath.EvalSymlinks(path)
-	rel, e3 := filepath.Rel(root, real)
-	if e != nil || e2 != nil || e3 != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return api.WorkFileContent{}, errors.New("original Worker file unavailable")
-	}
-	path = real
-	f, err := os.Open(path)
+	f, real, err := markdownfile.OpenContainedFile(workspace, path)
 	if err != nil {
 		return api.WorkFileContent{}, err
 	}
@@ -356,7 +336,7 @@ func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFi
 	if err != nil || len(data) > api.MaxWorkFileBytes {
 		return api.WorkFileContent{}, errors.New("Worker file exceeds limit")
 	}
-	return api.WorkFileContent{Name: filepath.Base(path), MediaType: http.DetectContentType(data), Data: data}, nil
+	return api.WorkFileContent{Name: filepath.Base(real), MediaType: http.DetectContentType(data), Data: data}, nil
 }
 
 var _ api.WorkCapabilityProvider = (*Session)(nil)
@@ -385,11 +365,15 @@ func (s *Session) observeWorkItemLocked(t *taskRecord, run string, item nativeIt
 	if complete {
 		paths := map[string]string{}
 		if item.Type == "agentMessage" {
-			view.Artifacts, paths = workArtifacts(t.View.Workspace, item.Text)
+			view.Artifacts, view.Links, paths = workCitations(t.View.Workspace, item.Text)
 		}
 		for _, path := range workerArtifactPaths(item) {
-			as, ps := workArtifacts(t.View.Workspace, "[native output]("+path+")")
-			view.Artifacts = append(view.Artifacts, as...)
+			as, ps := workArtifacts(t.View.Workspace, "[native output](<"+path+">)")
+			for _, a := range as {
+				if _, exists := paths[a.ID]; !exists {
+					view.Artifacts = append(view.Artifacts, a)
+				}
+			}
 			for id, resolved := range ps {
 				paths[id] = resolved
 			}
@@ -571,6 +555,9 @@ func (s *Session) hydrateWorkerTimelineLocked(task string, history []api.Item) {
 		}
 		row := &history[position]
 		row.Artifacts = live.Artifacts
+		if len(row.Links) == 0 {
+			row.Links = live.Links
+		}
 		if row.WorkerPhase == "" {
 			row.WorkerPhase = live.WorkerPhase
 		}
