@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,visibleDraftFiles,readDraftAndFiles,retryRead,sameComposerSnapshot} from '../frontend/src/chat-observation.ts';
+import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreAcceptedDraft,visibleDraftFiles,readDraftAndFiles,retryRead,sameComposerSnapshot} from '../frontend/src/chat-observation.ts';
 import {settingsDestination,settingsSections} from '../frontend/src/settings-navigation.ts';
 
 test('a late poll cannot replace a refreshed outbox at the same backend revision',()=>{
@@ -99,6 +99,76 @@ test('a slow accepted Draft read cannot overwrite a newer files-changed selectio
  assert.deepEqual(visible,[{id:'new-image'}]);
  order.reset();assert.equal(order.accept(eventTicket),false);
 });
+test('late acceptance does not restore the submitted draft over newer text or attachments',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const queue=new DraftQueue(),fileOrder=new FileObservationOrder(),progress=new SubmissionProgress();
+ const filesStarted=Promise.withResolvers(),oldFiles=Promise.withResolvers();
+ const submittedEdit=5,currentEdit=6;
+ let visibleText='next text',visibleFiles=[],savedRevision=12;
+ const saves=[];
+ queue.enqueue(async()=>{saves.push([savedRevision,visibleText]);});
+ const accepted=progress.observe('accepted');
+ assert.equal(accepted,'accepted');
+ const fileTicket=fileOrder.request();
+ const synchronization=progress.synchronize(()=>queue.read(async()=>{
+  const [draft,files]=await readDraftAndFiles(async()=>({revision:13,text:''}),()=>{
+   filesStarted.resolve();
+   return oldFiles.promise;
+  });
+  savedRevision=draft.revision;
+  if(canRestoreAcceptedDraft(submittedEdit,currentEdit,false))visibleText=draft.text;
+  if(fileOrder.accept(fileTicket))visibleFiles=files;
+ }));
+ await filesStarted.promise;
+ const selected=[{id:'new-file'}];
+ if(fileOrder.accept(fileOrder.request()))visibleFiles=selected;
+ t.mock.timers.tick(2000);
+ const flush=queue.flush();
+ assert.deepEqual(saves,[]);
+ oldFiles.resolve([]);
+ await Promise.all([synchronization,flush]);
+ assert.equal(visibleText,'next text');
+ assert.deepEqual(visibleFiles,selected);
+ assert.deepEqual(saves,[[13,'next text']]);
+ assert.equal(canRestoreAcceptedDraft(5,5,true),false);
+ assert.equal(canRestoreAcceptedDraft(5,5,false),true);
+});
+
+test('draft reconciliation reads after an active save and before the next queued replacement',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const queue=new DraftQueue(),firstStarted=Promise.withResolvers(),releaseFirst=Promise.withResolvers();
+ const events=[];
+ queue.enqueue(async()=>{
+  firstStarted.resolve();
+  await releaseFirst.promise;
+  events.push('first save');
+ });
+ t.mock.timers.tick(400);
+ await firstStarted.promise;
+ queue.enqueue(async()=>{events.push('newest save');});
+ const read=queue.read(async()=>{events.push('accepted read');});
+ const flush=queue.flush();
+ assert.deepEqual(events,[]);
+ releaseFirst.resolve();
+ await Promise.all([read,flush]);
+ assert.deepEqual(events,['first save','accepted read','newest save']);
+});
+
+test('a failed reconciliation read releases the draft queue for recovery',async()=>{
+ const queue=new DraftQueue(),release=Promise.withResolvers(),events=[];
+ const failed=assert.rejects(queue.read(async()=>{
+  await release.promise;
+  throw new Error('attachment read failed');
+ }),/attachment read failed/);
+ queue.enqueue(async()=>{events.push('handled pending edit');});
+ const flush=queue.flush();
+ assert.deepEqual(events,[]);
+ release.resolve();
+ await Promise.all([failed,flush]);
+ await queue.read(async()=>{events.push('recovered draft read');});
+ assert.deepEqual(events,['handled pending edit','recovered draft read']);
+});
+
 test('a failed initial observation recovers without reopening the surface and stops after success',async(t)=>{
  t.mock.timers.enable({apis:['setTimeout']});let reads=0,failures=0;const observed=[];
  const cancel=retryRead(async()=>{if(++reads===1)throw new Error('host unavailable');return 'original draft';},v=>observed.push(v),()=>failures++);
