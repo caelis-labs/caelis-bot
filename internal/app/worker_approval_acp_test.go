@@ -49,13 +49,14 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 			if strings.Contains(string(request.Params), "persistent-option") {
 				choices = append(choices, map[string]string{"optionId": "native-allow-always", "kind": "allow_always", "name": "Always allow"})
 			}
+			command := map[string]any{"CommandLine": "git push --dry-run fixture HEAD", "BypassSandbox": true, "WaitMsBeforeAsync": 10000, "toolSummary": "Check the fixture push"}
 			if err := writer.Encode(map[string]any{
 				"jsonrpc": "2.0", "id": "fixture-native-reverse-id", "method": "session/request_permission",
 				"params": map[string]any{
 					"sessionId": "fixture", "options": choices,
 					"toolCall": map[string]any{
 						"kind": "execute", "name": "run_command", "status": "pending", "toolCallId": "fixture-shell",
-						"rawInput": map[string]any{"CommandLine": "git push --dry-run fixture HEAD", "BypassSandbox": true, "WaitMsBeforeAsync": 10000, "toolSummary": "Check the fixture push"},
+						"rawInput": command, "args": command, "sessionUpdate": "tool_call",
 					},
 				},
 			}); err != nil {
@@ -178,6 +179,10 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID {
 		t.Fatalf("resident could not read original approval: %+v", read)
 	}
+	restricted := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+userOnly.ID+`"}}`))
+	if !restricted.IsError {
+		t.Fatal("resident could read the user-only approval")
+	}
 	if _, err := a.DecideWorkerApproval(ctx, decision(userOnly)); err == nil {
 		t.Fatal("persistent-choice payload reached the resident decision path")
 	}
@@ -186,10 +191,11 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	}
 	checkReceipt(userOnly)
 	for range 2 {
-		result, err := a.DecideWorkerApproval(ctx, decision(bridgeable))
-		if err != nil || result.ID != bridgeable.ID || result.Status != "resolved" ||
+		reply := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+bridgeable.ID+`","choice":"native-reject-once"}}`))
+		result, ok := reply.StructuredContent["data"].(api.Approval)
+		if reply.IsError || !ok || result.ID != bridgeable.ID || result.Status != "resolved" ||
 			result.Resolution == nil || result.Resolution.ChoiceID != "native-reject-once" {
-			t.Fatalf("resident lost native decision readback: %+v %v", result, err)
+			t.Fatalf("resident lost native decision readback: %+v", reply)
 		}
 	}
 	checkReceipt(bridgeable)

@@ -1,23 +1,21 @@
 type Viewport = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'> &
- Partial<Pick<HTMLElement, 'toggleAttribute' | 'addEventListener'>>;
-type Layout = {top:number;height:number;viewport:number};
+ Partial<Pick<HTMLElement, 'toggleAttribute' | 'addEventListener' | 'ownerDocument'>>;
+const scrollTolerance = 1;
 
-// Browser layout can reset or clamp scrollTop before delivering either scroll
-// or resize. Keep following through that adjustment unless the reader moved.
 export class ChatScroll {
  private pinned = true;
  private preferQuestions = true;
- private previous?: Layout;
+ private previousTop?: number;
+ private inputDirection?: number;
  private inputFrame = 0;
- private layoutFrame = 0;
- private watching = false;
-
+ private keyboardTimer?: ReturnType<typeof setTimeout>;
+ private scrollbarPointer?: number;
  private readonly element: Viewport;
- private readonly questionStart?:()=>number|undefined;
+ private readonly questionStart?: () => number | undefined;
 
- constructor(element: Viewport, questionStart?:()=>number|undefined) {
-  this.element=element;
-  this.questionStart=questionStart;
+ constructor(element: Viewport, questionStart?: () => number | undefined) {
+  this.element = element;
+  this.questionStart = questionStart;
   this.following = true;
  }
 
@@ -29,99 +27,130 @@ export class ChatScroll {
  }
 
  private target(bottom: number) {
-  return Math.min(bottom,(this.preferQuestions?this.questionStart?.():undefined)??bottom);
+  return Math.min(bottom, (this.preferQuestions ? this.questionStart?.() : undefined) ?? bottom);
  }
 
- private clearLayoutGuard() {
-  if (!this.layoutFrame) return;
-  cancelAnimationFrame(this.layoutFrame);
-  this.layoutFrame=0;
- }
-
- private armLayoutGuard() {
-  if (!this.watching || typeof requestAnimationFrame!=='function') return;
-  // WebKit async overflow scrolling can deliver a stale pre-layout scrollTop
-  // one frame after a resize or programmatic scrollTop write.
-  this.clearLayoutGuard();
-  this.layoutFrame=requestAnimationFrame(()=>{
-   this.layoutFrame=requestAnimationFrame(()=>{this.layoutFrame=0;});
-  });
+ private clearInput() {
+  if (this.inputFrame) cancelAnimationFrame(this.inputFrame);
+  clearTimeout(this.keyboardTimer);
+  this.keyboardTimer = undefined;
+  this.inputFrame = 0;
+  this.inputDirection = undefined;
  }
 
  watchInput() {
-  this.watching=true;
-  const controller=new AbortController();
-  const options={capture:true,passive:true,signal:controller.signal};
-  const note=(event:Event)=>{
-   if(event.type==='wheel'&&((event as WheelEvent).ctrlKey||(event as WheelEvent).deltaY===0))return;
-   if(event.type==='keydown'&&!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ','Tab'].includes((event as KeyboardEvent).key))return;
-   // Input and the resulting native scroll can straddle a rendering update.
-   this.clearLayoutGuard();
-   cancelAnimationFrame(this.inputFrame);
-   this.inputFrame=requestAnimationFrame(()=>{
-    this.inputFrame=requestAnimationFrame(()=>{this.inputFrame=0;});
+  const controller = new AbortController();
+  const options = {capture: true, passive: true, signal: controller.signal};
+  const note = (direction: number, keyboard = false) => {
+   this.clearInput();
+   this.inputDirection = direction;
+   // Keyboard scrolling starts with a smooth animation, whose first frames
+   // can move by less than a CSS pixel.
+   if (keyboard) {
+    this.keyboardTimer = setTimeout(() => this.clearInput(), 250);
+    return;
+   }
+   // The native scroll can arrive on the next rendering update.
+   this.inputFrame = requestAnimationFrame(() => {
+    this.inputFrame = requestAnimationFrame(() => this.clearInput());
    });
   };
-  for(const type of ['wheel','touchmove','pointerdown','keydown'])this.element.addEventListener?.(type,note,options);
-  return ()=>{this.watching=false;controller.abort();cancelAnimationFrame(this.inputFrame);this.inputFrame=0;this.clearLayoutGuard();};
+  this.element.addEventListener?.('wheel', event => {
+   if (!event.ctrlKey && event.deltaY) note(Math.sign(event.deltaY));
+  }, options);
+  this.element.addEventListener?.('keydown', event => {
+   const target = event.target;
+   if (event.defaultPrevented || event.isComposing ||
+       target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return;
+   switch (event.key) {
+   case 'ArrowUp': case 'PageUp': case 'Home':
+    note(-1, true);
+    break;
+   case 'ArrowDown': case 'PageDown': case 'End':
+    note(1, true);
+    break;
+   case ' ':
+    if (target === event.currentTarget) note(event.shiftKey ? -1 : 1, true);
+    break;
+   }
+  }, options);
+
+  let touchY: number | undefined;
+  this.element.addEventListener?.('touchstart', event => {
+   touchY = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+  }, options);
+  this.element.addEventListener?.('touchmove', event => {
+   const y = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+   if (y !== undefined && touchY !== undefined && y !== touchY) note(Math.sign(touchY - y));
+   touchY = y;
+  }, options);
+
+  // A native scrollbar drag can span several frames without delivering a
+  // pointermove to the document. Its pointerdown targets the scrollport.
+  this.element.addEventListener?.('pointerdown', event => {
+   if (event.button === 0 && event.pointerType === 'mouse' && event.target === event.currentTarget) {
+    this.scrollbarPointer = event.pointerId;
+   }
+  }, options);
+  const endDrag = (event: PointerEvent) => {
+   if (this.scrollbarPointer !== event.pointerId) return;
+   this.scrollbarPointer = undefined;
+   note(0);
+  };
+  const view = this.element.ownerDocument?.defaultView;
+  view?.addEventListener('pointerup', endDrag, options);
+  view?.addEventListener('pointercancel', endDrag, options);
+  view?.addEventListener('blur', event => {
+   if (event.target !== view) return;
+   this.scrollbarPointer = undefined;
+   this.clearInput();
+  }, options);
+  return () => {
+   controller.abort();
+   this.scrollbarPointer = undefined;
+   this.clearInput();
+  };
  }
 
- private measure():Layout {
-  return {top:this.element.scrollTop,height:this.element.scrollHeight,viewport:this.element.clientHeight};
- }
-
- private moved(layout:Layout,bottom:number,allowLayoutless=true) {
-  const old=this.previous;
-  return !!old && (this.inputFrame!==0 || (allowLayoutless && this.layoutFrame===0 && layout.height===old.height && layout.viewport===old.viewport)) &&
-   Math.abs(layout.top-Math.min(bottom,old.top))>1;
- }
-
- latest(readQuestions=false) {
-  this.preferQuestions=readQuestions;
-  this.previous=undefined;
-  this.following=true;
+ latest(readQuestions = false) {
+  this.preferQuestions = readQuestions;
+  this.scrollbarPointer = undefined;
+  this.clearInput();
+  this.following = true;
   this.layout();
  }
 
- layout() {
-  const layout=this.measure();
-  if (!layout.viewport) return;
-  const bottom=Math.max(0,layout.height-layout.viewport);
-  const old=this.previous;
-  const resized=!old || layout.height!==old.height || layout.viewport!==old.viewport;
-  if (this.following) {
-   // A transient DOM shrink/regrow during layout commit can clamp scrollTop
-   // while leaving final height unchanged. Only treat a layout-pass offset
-   // shift as a manual scroll when recent user input was observed.
-   if (this.moved(layout,bottom,false)) this.following=false;
-   else {
-    const target=this.target(bottom);
-    const adjusted=Math.abs(layout.top-target)>1;
-    if (adjusted) this.element.scrollTop=target;
-    if (adjusted || resized) this.armLayoutGuard();
+ private update(scrolled: boolean) {
+  const height = this.element.clientHeight;
+  if (!height) return this.following;
+  const top = this.element.scrollTop;
+  const bottom = Math.max(0, this.element.scrollHeight - height);
+  const target = this.target(bottom);
+  const atTarget = Math.abs(top - target) <= scrollTolerance;
+  if (this.following && !atTarget) {
+   // Layout can clamp or roll back scrollTop without changing the final
+   // dimensions. Only matching input can turn that offset into a reading position.
+   const direction = this.scrollbarPointer === undefined ? this.inputDirection : 0;
+   const movement = top - Math.min(bottom, this.previousTop ?? top);
+   if (direction !== undefined && Math.abs(movement) > scrollTolerance &&
+       (direction === 0 || Math.sign(movement) === direction)) {
+    this.clearInput();
+    this.following = false;
+   } else {
+    this.element.scrollTop = target;
+   }
+  } else if (!this.following && scrolled) {
+   if (Math.abs(top - bottom) <= scrollTolerance) {
+    this.preferQuestions = false;
+    this.following = true;
+   } else if (atTarget) {
+    this.following = true;
    }
   }
-  this.previous={...layout,top:this.element.scrollTop};
- }
-
- scrolled() {
-  const layout=this.measure();
-  if (!layout.viewport) return this.following;
-  const bottom=Math.max(0,layout.height-layout.viewport);
-  if (this.moved(layout,bottom,true)) this.following=false;
-  if (this.following) {
-   if (this.inputFrame===0 && this.layoutFrame!==0) {
-    const target=this.target(bottom);
-    if (Math.abs(layout.top-target)>1) this.element.scrollTop=target;
-    this.previous={...layout,top:this.element.scrollTop};
-   }
-  } else {
-   if (Math.abs(bottom-layout.top)<=1) {
-    this.preferQuestions=false;
-    this.following=true;
-   } else if (Math.abs(this.target(bottom)-layout.top)<=1) this.following=true;
-   this.previous=layout;
-  }
+  this.previousTop = this.following ? target : top;
   return this.following;
  }
+
+ layout() { this.update(false); }
+ scrolled() { return this.update(true); }
 }
