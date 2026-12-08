@@ -264,7 +264,9 @@ work survived. Activity evidence is separate from receipts. An idle
 Worker may still have an unresolved input outcome. Completed/not-loaded is not a permanent Worker ban.
 
 Draft restoration never sends. Exact receipts reconcile optimistic messages; rejection/
-uncertainty retains content without overwriting newer edits. Screen submissions have
+uncertainty retains content without overwriting newer edits. An in-flight draft save can
+cross the automatic clear for its named accepted submission when no user edit has
+advanced that revision. Screen submissions have
 independent receipts. Stop records its exact target before dispatch and cannot affect a
 newer execution. Cancellation after dispatch may be unknown, never presumed unexecuted.
 

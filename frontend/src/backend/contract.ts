@@ -90,6 +90,7 @@ export interface Decision {
   answers: Record<string, Array<string>>;
 }
 export interface Draft {
+  afterSubmissionId?: string;
   referencePositions?: Array<DraftReferencePosition>;
   notice: string;
   cleanupPending?: boolean;

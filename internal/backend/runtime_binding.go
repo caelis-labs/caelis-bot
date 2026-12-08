@@ -65,7 +65,7 @@ func readBindingDraft(path string) (api.Draft, *draftSend, error) {
 	if len(data) > 1024*1024 || json.Unmarshal(data, &stored) != nil || (stored.Version != 1 && stored.Version != 2) || len(stored.Draft.Text) > 256*1024 || len(stored.Draft.ReferenceIDs) > 64 || (stored.Send != nil && (stored.Send.ID == "" || len(stored.Send.FileIDs) > 8 || !slices.Contains([]string{"", "accepted", "rejected"}, stored.Send.Outcome))) {
 		return empty, nil, errors.New("目标连接的草稿无法读取，原文件已保留")
 	}
-	stored.Draft.Notice = ""
+	stored.Draft.Notice, stored.Draft.AfterSubmissionID = "", ""
 	if send, draft := stored.Send, stored.Draft; send != nil && send.Outcome == "accepted" && send.matches(draft) {
 		stored.Draft = api.Draft{Revision: draft.Revision + 1, ReferenceIDs: []string{}}
 	}
@@ -139,6 +139,7 @@ func (s *Service) bindRuntimeLocked(b RuntimeBinding) {
 	s.executionFile, s.executionSettings = b.ExecutionFile, b.Execution
 	s.workExecutionFile, s.workExecutionSettings = b.WorkFile, b.Work
 	s.draftFile, s.draft, s.draftSend = b.DraftFile, b.Draft, b.DraftSend
+	s.draftClear = draftClear{}
 	s.draftLoadError, s.draftNotice, s.pendingDraft = nil, "", nil
 	s.quotedDraftReceipt = api.Receipt{}
 	s.presentationFile, s.dismissed = b.PresentationFile, b.Dismissed

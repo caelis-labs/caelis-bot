@@ -110,7 +110,12 @@ func (s *Service) SaveDraft(d api.Draft) (api.Draft, error) {
 	if s.draftLoadError != nil {
 		return s.draft, s.draftLoadError
 	}
-	if d.Revision != s.draft.Revision {
+	// A save already on the wire can cross only the host's own clear for
+	// that exact submission. Any intervening user edit advances the revision.
+	clear := s.draftClear
+	if d.Revision != s.draft.Revision &&
+		(clear.submissionID == "" || d.AfterSubmissionID != clear.submissionID ||
+			d.Revision != clear.fromRevision || s.draft.Revision != clear.fromRevision+1) {
 		return s.draft, errors.New("草稿已在另一处更新，请重新打开输入框")
 	}
 	if len(d.Text) > 256*1024 || len(d.ReferenceIDs) > 64 || len(d.ReferencePositions) > 64 {
@@ -122,7 +127,8 @@ func (s *Service) SaveDraft(d api.Draft) (api.Draft, error) {
 		}
 	}
 	d.Quoted = api.BoundQuote(d.Quoted)
-	d.Revision++
+	d.Revision = s.draft.Revision + 1
+	d.AfterSubmissionID = ""
 	// Only the host supplies cleanup and original receipt state.
 	d.Notice, d.CleanupPending, d.RejectedCleanupPending, d.PendingSend, d.ReceiptPending, d.ConsumedFileIDs = "", false, false, false, false, nil
 	d.ReferenceIDs = slices.Clone(d.ReferenceIDs)
@@ -133,7 +139,7 @@ func (s *Service) SaveDraft(d api.Draft) (api.Draft, error) {
 	if s.draftSend == nil {
 		s.draftNotice = ""
 	}
-	s.draft = d
+	s.draft, s.draftClear = d, draftClear{}
 	return d, nil
 }
 func (s *Service) clearDraft(input api.Submission) {
@@ -151,6 +157,7 @@ func (s *Service) clearDraftAtRevision(input api.Submission, revision uint64) {
 			s.draftNotice = "消息已发送，但草稿清理未能保存；请勿重复发送。"
 			return
 		}
+		s.draftClear = draftClear{submissionID: input.ID, fromRevision: revision}
 		s.draft, s.draftNotice = d, ""
 	}
 }
@@ -166,6 +173,12 @@ type draftDocument struct {
 	Version int        `json:"version"`
 	Draft   api.Draft  `json:"draft"`
 	Send    *draftSend `json:"send,omitempty"`
+}
+
+// This evidence is local to the live draft binding that performed the clear.
+type draftClear struct {
+	submissionID string
+	fromRevision uint64
 }
 
 // Stored before native dispatch. Until the same request's receipt is reconciled,
@@ -241,6 +254,7 @@ func (s *Service) reconcileDraftReceipt(receipt api.Receipt) {
 	if receipt.Outcome == "accepted" {
 		send.Outcome = "accepted"
 		if send.matches(s.draft) {
+			s.draftClear = draftClear{submissionID: send.ID, fromRevision: send.Revision}
 			s.draft = api.Draft{Revision: s.draft.Revision + 1, ReferenceIDs: []string{}}
 		}
 		// Keep a durable accepted marker until both stores have been cleaned.
@@ -285,6 +299,7 @@ func (s *Service) ConfigureDraft(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.draftFile = path
+	s.draftClear = draftClear{}
 	draft, send, err := readBindingDraft(path)
 	if err != nil {
 		s.draftLoadError = errors.New("本机草稿无法读取，原文件已保留；请检查 draft.json 后重新启动")

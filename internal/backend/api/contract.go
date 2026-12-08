@@ -387,6 +387,8 @@ type DraftReferencePosition struct {
 	Offset int    `json:"offset"`
 }
 type Draft struct {
+	// AfterSubmissionID is a write-only hint for an edit queued after a send.
+	AfterSubmissionID  string                   `json:"afterSubmissionId,omitempty"`
 	ReferencePositions []DraftReferencePosition `json:"referencePositions,omitempty"`
 	Notice             string                   `json:"notice"`
 	// CleanupPending is a confirmed send whose local cleanup has not persisted.

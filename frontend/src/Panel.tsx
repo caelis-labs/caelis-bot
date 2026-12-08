@@ -362,10 +362,11 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   if(syncReadFailedRef.current){unsavedAfterAccepted.current=true;setError(t('chat.sentDraftSyncFailed'));return;}
   if(composing.current)return;
   const referencePositions=input.current?readComposer(input.current).referencePositions:[];
+  const afterSubmissionId=pending.current?.request.id;
   void writes.current.enqueue(async()=>{
    if(syncReadFailedRef.current){unsavedAfterAccepted.current=true;return;}
    if(conflicted.current)throw new Error('draft_write_unresolved');
-   try{saved.current=await backend<Draft>('SaveDraft',{revision:saved.current.revision,text,referenceIds,referencePositions,quoted:nextQuote});}
+   try{saved.current=await backend<Draft>('SaveDraft',{revision:saved.current.revision,text,referenceIds,referencePositions,quoted:nextQuote,afterSubmissionId});}
    catch(e){conflicted.current=true;setError(e instanceof Error?e.message:t('chat.draftSaveFailed'));throw e;}
   });
  };

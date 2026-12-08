@@ -75,6 +75,7 @@ type Service struct {
 	mu                          sync.Mutex
 	presentationRevision        uint64 // Local visible state independent of the engine and chat log.
 	draft                       api.Draft
+	draftClear                  draftClear
 	draftFile                   string
 	draftLoadError              error
 	draftNotice                 string

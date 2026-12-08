@@ -71,6 +71,91 @@ func TestQuoteChangeKeepsNewDraftAfterOldSubmissionClears(t *testing.T) {
 		t.Fatalf("new quoted draft cleared by old submission: %+v", got)
 	}
 }
+
+func TestDraftWriteCrossesOnlyItsSubmissionClear(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		hint       string
+		settlement string
+		editBefore bool
+		editAfter  bool
+		reopen     bool
+		allow      bool
+	}{
+		{name: "exact clear", hint: "original", settlement: "accepted", allow: true},
+		{name: "wrong receipt", hint: "other", settlement: "accepted"},
+		{name: "missing receipt", settlement: "accepted"},
+		{name: "new edit before settlement", hint: "original", settlement: "accepted", editBefore: true},
+		{name: "new edit after settlement", hint: "original", settlement: "accepted", editAfter: true},
+		{name: "unknown and intervening edit", hint: "original", settlement: "unknown", editBefore: true},
+		{name: "reloaded binding", hint: "original", settlement: "accepted", reopen: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "draft.json")
+			s := NewService(snapshotEngine{}, nil, nil, nil, nil)
+			if err := s.ConfigureDraft(path); err != nil {
+				t.Fatal(err)
+			}
+			first, err := s.SaveDraft(api.Draft{Text: "first turn"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := api.Submission{ID: "original", Text: first.Text}
+			if err := s.reserveDraftSend(original, first.Revision); err != nil {
+				t.Fatal(err)
+			}
+			saveOtherEdit := func(revision uint64) {
+				t.Helper()
+				if _, err := s.SaveDraft(api.Draft{Revision: revision, Text: "other editor"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.editBefore {
+				saveOtherEdit(first.Revision)
+			}
+			s.finishDraftDispatch(api.Receipt{ID: original.ID, Outcome: tc.settlement})
+			if tc.editAfter {
+				saveOtherEdit(first.Revision + 1)
+			}
+			if tc.reopen {
+				if err := s.ConfigureDraft(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _, err := readBindingDraft(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delayed := api.Draft{Revision: first.Revision, AfterSubmissionID: tc.hint, Text: first.Text,
+				ReferenceIDs: []string{"new-reference"}, Quoted: &api.QuotedMessage{Text: "new quote"}}
+			saved, err := s.SaveDraft(delayed)
+			if (err == nil) != tc.allow {
+				t.Fatalf("unexpected save result: %+v %v", saved, err)
+			}
+			if tc.allow {
+				if saved.Revision != before.Revision+1 || saved.AfterSubmissionID != "" {
+					t.Fatalf("saved from the wrong base revision: %+v", saved)
+				}
+				if _, err := s.SaveDraft(delayed); err == nil {
+					t.Fatal("a repeated stale save crossed a real edit")
+				}
+			}
+			onDisk, _, err := readBindingDraft(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.allow {
+				if onDisk.Revision != saved.Revision || onDisk.Text != delayed.Text || onDisk.Quoted == nil ||
+					onDisk.Quoted.Text != delayed.Quoted.Text || len(onDisk.ReferenceIDs) != 1 || onDisk.ReferenceIDs[0] != delayed.ReferenceIDs[0] {
+					t.Fatalf("next edit was not durable: %+v", onDisk)
+				}
+			} else if onDisk.Revision != before.Revision || onDisk.Text != before.Text {
+				t.Fatalf("refused write displaced the current draft: %+v", onDisk)
+			}
+		})
+	}
+}
+
 func TestCorruptDraftAndWriteFailureDoNotReplaceStoredContents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "draft.json")
 	if err := os.WriteFile(path, []byte("incomplete"), 0600); err != nil {
