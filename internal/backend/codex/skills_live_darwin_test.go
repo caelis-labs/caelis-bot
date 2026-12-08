@@ -48,6 +48,15 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err := botworkspace.EnsureNotebookRules(vault.Path()); err != nil {
 		t.Fatal(err)
 	}
+	const historyRelative = "../ChatHistory/2026/12/08.log"
+	const historyMarker = "CODEX_SYNTHETIC_SIBLING_ARCHIVE"
+	historyFile := filepath.Join(vault.Path(), filepath.FromSlash(historyRelative))
+	if err := os.MkdirAll(filepath.Dir(historyFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(historyFile, []byte(historyMarker+"\n"), 0400); err != nil {
+		t.Fatal(err)
+	}
 	skillPath, err := botskills.InstallProject(vault.Path(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -89,8 +98,8 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		var item map[string]any
 		if n == 2 {
 			var items []any
-			for index, ref := range []string{"tasks.md", "interactions.md", "telegram-setup.md"} {
-				path := filepath.Join(filepath.Dir(skillPath), "references", ref)
+			references := filepath.Join(filepath.Dir(skillPath), "references")
+			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), historyRelative} {
 				args, _ := json.Marshal(map[string]any{"cmd": "cat '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'", "max_output_tokens": 8000})
 				item := map[string]any{"id": fmt.Sprintf("%s-%d", id, index), "type": "function_call", "name": "exec_command", "call_id": fmt.Sprintf("%s-%d", id, index), "arguments": string(args)}
 				items = append(items, item)
@@ -169,7 +178,8 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err = s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r, err := resident.SubmitUser(ctx, api.Submission{ID: "progressive-skill-input", Text: "Read the applicable guide and its task reference."}, nil)
+	const userInput = "Read the applicable guide, its task reference, and the synthetic sibling archive."
+	r, err := resident.SubmitUser(ctx, api.Submission{ID: "progressive-skill-input", Text: userInput}, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
 	}
@@ -192,6 +202,10 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Unlock()
 	if len(initial) != 3 {
 		t.Fatalf("expected two native file-read stages: %d model requests", len(initial))
+	}
+	if strings.Contains(initial[0], historyMarker) || strings.Contains(initial[1], historyMarker) ||
+		!strings.Contains(initial[2], `"type":"function_call_output"`) || !strings.Contains(initial[2], historyMarker) {
+		t.Fatal("sibling archive bytes must reach the model through a native tool result")
 	}
 	canonicalSkillPath, err := filepath.EvalSymlinks(skillPath)
 	if err != nil {
@@ -220,7 +234,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	for _, item := range s.Snapshot().Items {
 		if item.Kind == "user" && item.RequestID == "progressive-skill-input" {
 			correlated = true
-			if item.Text != "Read the applicable guide and its task reference." {
+			if item.Text != userInput {
 				t.Fatal("context prefix leaked into native chat projection")
 			}
 		}
@@ -270,7 +284,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	nextRequests := append([]string{}, requests...)
 	mu.Unlock()
-	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], "Read the applicable guide and its task reference.") {
+	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], userInput) {
 		t.Fatal("new session context did not reset and restore")
 	}
 	if strings.Count(nextRequests[4], "# Personal Agent") != 1 || strings.Count(nextRequests[4], userRules) != 1 ||
@@ -386,5 +400,5 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		strings.Contains(last, skillMarkers["SKILL.md"]) {
 		t.Fatal("resumed native thread lost rules, received duplicates, or loaded the manual")
 	}
-	t.Log("native provider requests contain metadata first, then only the explicitly loaded body/reference")
+	t.Log("native provider requests contain on-demand Skill reads and the sibling archive tool output under the default resident policy")
 }

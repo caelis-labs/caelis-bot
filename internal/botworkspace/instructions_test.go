@@ -96,6 +96,21 @@ func TestConcurrentRuleInstallationKeepsNotebookData(t *testing.T) {
 	}
 }
 
+func TestNotebookRulesEndMarkerWithNoTemplateNewline(t *testing.T) {
+	const prefix = "\xef\xbb\xbfCustom before.\r\n"
+	const suffix = "Custom after.\r\nNo trailing newline"
+	template := []byte("Synthetic rules without a final newline.")
+	prior := []byte(prefix + rulesStart + "\r\nold\r\n" + rulesEnd + "\r\n" + suffix)
+	want := []byte(prefix + rulesStart + "\n" + string(template) + "\n" + rulesEnd + "\n" + suffix)
+	replaced, err := mergeNotebookRules(prior, template)
+	if err != nil || !bytes.Equal(replaced, want) {
+		t.Fatalf("managed block must end on its own line and preserve user bytes: %q, %v", replaced, err)
+	}
+	if next, err := mergeNotebookRules(replaced, template); err != nil || !bytes.Equal(next, replaced) {
+		t.Fatalf("second installation changed the file: %q, %v", next, err)
+	}
+}
+
 func TestMalformedNotebookRuleMarkersKeepOriginal(t *testing.T) {
 	notebook := t.TempDir()
 	path := filepath.Join(notebook, notebookRulesFile)

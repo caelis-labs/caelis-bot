@@ -371,10 +371,12 @@ and question cards, and unfinished stream updates stay out of the archive. SQLit
 days in the same transaction as transcript changes. Startup backfills existing
 history, repairs missing files and resumes pending work, then a five-minute batch
 reads the affected date ranges and atomically replaces files whose contents change.
-A changed local calendar triggers a one-time reprojection on restart. The legacy `conversation.jsonl` retires after catch-up. The resident receives the
-archive directory for targeted Read or rg queries. Worker configuration and prompts
-omit it. Original Worker handles, reminders and delivery
-receipts remain in their owner records across a resident replacement.
+A changed local calendar triggers a one-time reprojection on restart. The legacy
+`conversation.jsonl` retires after catch-up. The resident can find the archive
+beside the Notebook for targeted native reads under the runtime's file access and
+approval policy. Worker configuration and prompts omit the archive. Original
+Worker handles, reminders and delivery receipts remain in their owner records
+across a resident replacement.
 
 Calendar and event arrangements can be registered from any resident tool turn admitted
 by the native policy. The Bot owns the saved arrangement, due time and cancellation.

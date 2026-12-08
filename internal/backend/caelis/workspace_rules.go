@@ -2,6 +2,8 @@ package caelis
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
@@ -33,11 +35,15 @@ func (s *Session) workspaceRules(ctx context.Context, sid string) (string, error
 		var err error
 		config, err = s.configuration(ctx, sid)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("reconnect Caelis to confirm the session profile: %w", err)
 		}
 	}
-	if strings.HasPrefix(strings.ToLower(config.Profile.Model), "acp:antigravity:") ||
-		config.Profile.Inherit != nil && value(config.Profile.Inherit.CwdInstructions) {
+	profile := config.Profile
+	if profile == nil {
+		return "", errors.New("reconnect Caelis to confirm the session profile before sending")
+	}
+	if strings.HasPrefix(strings.ToLower(profile.Model), "acp:antigravity:") ||
+		profile.Inherit != nil && value(profile.Inherit.CwdInstructions) {
 		return "", nil // The effective Session uses native CWD instructions.
 	}
 	// The explicit Application profile does not implement CWD instruction

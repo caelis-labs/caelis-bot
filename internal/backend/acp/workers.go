@@ -119,7 +119,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		e.mu.Unlock()
 		return task, err
 	}
-	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, residentInput{})
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, api.ContextSeed{})
 	return e.workerDispatchResult(s, receipt, err)
 }
 
@@ -216,7 +216,7 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = "rejected"
 		return task, err
 	}
-	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, residentInput{})
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, api.ContextSeed{})
 	return e.workerDispatchResult(s, receipt, err)
 }
 

@@ -30,6 +30,11 @@ func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	if name, _ := metadata(string(body)); name != "bot-core" {
 		t.Fatal("project Skill lost its canonical name")
 	}
+	guide := Instructions(path)
+	if !strings.Contains(guide, "\n- bot-core: ") || strings.Contains(guide, "\n- caelis-bot-core: ") ||
+		!strings.Contains(guide, "(file: "+path+")") || strings.Contains(guide, "# Caelis Bot tool manual") {
+		t.Fatal("on-demand guidance must name bot-core and locate the installed SKILL.md without embedding its body")
+	}
 	users := filepath.Join(notebook, ".agents", "skills", "user-skill")
 	if err := os.Mkdir(users, 0700); err != nil {
 		t.Fatal(err)

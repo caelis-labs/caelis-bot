@@ -37,7 +37,7 @@ func EnsureNotebookRules(notebook string) error {
 	if err != nil {
 		return err
 	}
-	next, err := mergeNotebookRules(prior)
+	next, err := mergeNotebookRules(prior, personalAgentRules)
 	if err != nil || bytes.Equal(prior, next) {
 		return err
 	}
@@ -77,7 +77,7 @@ func openNotebookRoot(notebook string) (*os.Root, error) {
 	return root, nil
 }
 
-func mergeNotebookRules(prior []byte) ([]byte, error) {
+func mergeNotebookRules(prior, rules []byte) ([]byte, error) {
 	const bom = "\xef\xbb\xbf"
 	var merged bytes.Buffer
 	if bytes.HasPrefix(prior, []byte(bom)) {
@@ -87,7 +87,10 @@ func mergeNotebookRules(prior []byte) ([]byte, error) {
 	prefixSize := merged.Len()
 	writeRules := func(out *bytes.Buffer) {
 		fmt.Fprintln(out, rulesStart)
-		out.Write(personalAgentRules)
+		out.Write(rules)
+		if len(rules) != 0 && rules[len(rules)-1] != '\n' {
+			out.WriteByte('\n')
+		}
 		fmt.Fprintln(out, rulesEnd)
 	}
 	inside, installed := false, false

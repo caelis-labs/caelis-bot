@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -154,20 +153,16 @@ func installFile(path string, body []byte) error {
 	return nil
 }
 
-// Instructions exposes standard skill metadata and a file locator to clients.
-// Use this for ACP peers without native workspace discovery.
-func Instructions(skillPath string) string {
-	var out strings.Builder
-	out.WriteString("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n")
-	for _, skill := range []string{"bot-core"} {
-		body, err := files.ReadFile(path.Join("skills", skill, "SKILL.md"))
-		if err != nil {
-			panic(err)
-		}
-		name, description := metadata(string(body))
-		fmt.Fprintf(&out, "- %s: %s (file: %s)\n", name, description, skillPath)
+// Instructions exposes bot-core metadata to clients without native discovery.
+// skillFile is the installed SKILL.md returned by the installer. Its parent
+// directory may have a different name from the Skill's frontmatter identity.
+func Instructions(skillFile string) string {
+	body, err := files.ReadFile("skills/bot-core/SKILL.md")
+	if err != nil {
+		panic(err)
 	}
-	return out.String()
+	name, description := metadata(string(body))
+	return fmt.Sprintf("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n- %s: %s (file: %s)\n", name, description, skillFile)
 }
 
 // The bundled frontmatter deliberately uses simple single-line scalar values.
