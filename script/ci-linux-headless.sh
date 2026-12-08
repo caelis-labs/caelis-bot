@@ -17,10 +17,19 @@ const {publicKey,privateKey}=generateKeyPairSync('ed25519'),base=process.argv[2]
 writeFileSync(base+'/qa.key',privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
 writeFileSync(base+'/qa.pub',publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64'),{mode:0o600});
 JS
+pids=()
 for arch in amd64 arm64; do
- BOT_UPDATE_VERSION=0.17.1-qa.1 BOT_UPDATE_ARCH="$arch" BOT_UPDATE_OUTPUT="$base/$arch-a" bash script/build-managed-headless.sh
- node script/linux-release.mjs prepare "$base/$arch-a" "$arch" "$base/qa.key" "$base/qa.pub"
+ (
+  BOT_UPDATE_VERSION=0.17.1-qa.1 BOT_UPDATE_ARCH="$arch" BOT_UPDATE_OUTPUT="$base/$arch-a" bash script/build-managed-headless.sh
+  node script/linux-release.mjs prepare "$base/$arch-a" "$arch" "$base/qa.key" "$base/qa.pub"
+ ) &
+ pids+=("$!")
 done
+status=0
+for pid in "${pids[@]}"; do
+ wait "$pid" || status=$?
+done
+test "$status" -eq 0
 arch="$(go env GOARCH)"
 # Compile only the changed entrypoint for B, reusing the verified identical CLI,
 # web assets and build cache. BAD is an explicit failed-health fixture ELF.

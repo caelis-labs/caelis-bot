@@ -45,5 +45,8 @@ if (platform === 'windows') {
 const selected = [...targeted].filter(pkg => !full.some(path => pkg.endsWith(path.slice(1))));
 if (!cases.size || !selected.length) throw new Error('No platform Go tests discovered');
 const options = {stdio: 'inherit'};
+// Precompile across all available CPUs so -p 1 serializes test execution
+// without throttling compilation of native packages and dependencies to 1 core.
+go(['test', ...tags, '-run', '^$', ...full, ...selected], options);
 go(['test', ...tags, '-p', '1', '-timeout', '180s', ...full], options);
 go(['test', ...tags, '-p', '1', '-timeout', '180s', '-count=1', '-run', `^(${[...cases].join('|')})$`, ...selected], options);

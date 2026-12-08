@@ -2,14 +2,19 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {pathToFileURL} from 'node:url';
+import {frontendTests} from './frontend-tests.mjs';
 import {validateTag} from './release-version.mjs';
 
 const releaseFiles = new Set(['package.json', 'package-lock.json', '.release-please-manifest.json', 'CHANGELOG.md']);
-const jobs = ['shared', 'macos', 'windows'];
+const jobs = ['shared', 'go', 'linux-upgrade', 'macos', 'windows'];
 const full = ['shared', 'go', 'macos', 'macos-capture', 'windows', 'worker', 'ssh', 'linux-upgrade', 'art', 'workflow', 'release-fixtures'];
+const frontendTestFiles = new Set(['script/frontend-tests.mjs', 'script/i18n.test.mjs', ...frontendTests]);
 const documentation = path => (/\.md$/i.test(path) && !path.startsWith('internal/botskills/')) || path.startsWith('docs/');
 const macosOnly = path => path.startsWith('resources/macos/') || /_darwin(?:_test)?\.(?:go|m|h)$/.test(path) ||
-  /^script\/(?:capture-native|hotkey-native|dmg|sign|notariz|sparkle|package|build_and_run|app-identity|development-signing|verify-signature|verify-dmg|updater-native)[^/]*\.(?:sh|mjs|m|py|swift)$/.test(path);
+  /^script\/(?:build\.sh|build_and_run\.sh|dmg-requirements\.txt|prepare-appcast\.sh|telegram-keychain\.test\.mjs|desktop-probe\.swift|export-ui-icons\.swift|verify-caelis-runtime\.sh|verify-native-dependencies\.sh|verify-notarization-run\.mjs|updater-feed-test\.sh)$/.test(path) ||
+  /^script\/(?:capture-native|hotkey-native|attachment-clipboard-native|pet-visibility-native|dmg|sign|notariz|sparkle|package|app-identity|development-signing|verify-signature|verify-dmg|updater-native)[^/]*\.(?:sh|mjs|m|py|swift)$/.test(path) ||
+  /^script\/[^/]+-preview\.(?:m|sh)$/.test(path);
+const macosReleaseFixture = path => /^script\/(?:dmg|sign|notariz|sparkle|package|development-signing|verify-signature|verify-dmg|verify-notarization-run|prepare-appcast|updater-(?:native|feed))/.test(path);
 const windowsOnly = path => path.startsWith('resources/windows/') || /_windows(?:_(?:live_)?test)?\.(?:go|rc)$/.test(path) ||
   /^script\/(?:windows-|diagnose-windows|verify-windows)[^/]*\.(?:ps1|mjs)$/.test(path) ||
   /^script\/(?:build|build_and_run|check|smoke|package(?:-nsis|-zip)?)-windows\.ps1$/.test(path);
@@ -18,9 +23,13 @@ const linuxOnly = path => /_linux(?:_test)?\.go$|^deploy\/|^internal\/(?:headles
 const dependency = path => ['go.mod', 'go.sum', 'package.json', 'package-lock.json', '.node-version', '.npmrc', '.gitattributes'].includes(path);
 const sharedGo = path => /^(?:internal|cmd|protocol)\//.test(path) || path === 'main.go';
 const workerRelated = path => /^(?:internal\/(?:app|backend|bot|botskills|chatlog|tasks|textchannel|workerpeer)\/|internal\/desktop\/worker|script\/worker-report-resident)/.test(path);
-const sshRelated = path => /^(?:internal\/(?:machines|sshtransport|tasks|taskterminal|backend)\/|script\/ssh-auth-fixture)/.test(path);
-const releaseScript = path => /^script\/(?:check-release-fixtures|release-|stable-release|github-release|publication|download-release|(?:publish|sync)-.*|r2-client|update-manifest)/.test(path) ||
+const sshRelated = path => /^(?:internal\/(?:machines|sshtransport|tasks|workerpeer|testsupport\/sshd)\/|internal\/backend\/(?:ssh\.go|api\/)|script\/ssh-auth-fixture)/.test(path);
+const releaseScript = path => /^script\/(?:check-release-fixtures|release-|stable-release|github-release|publication|download-release|(?:publish|sync)-.*|r2-client|update(?:\.test|-manifest))/.test(path) ||
   path === 'release-please-config.json';
+const frontendScript = path => frontendTestFiles.has(path) ||
+  /^script\/(?:a2ui-chat-examples|build-a2ui-authoring|check-chat-a2ui|generate-chat-a2ui-reference|i18n-catalogs|i18n-inventory)\.mjs$/.test(path) ||
+  /^script\/[^/]+-(?:browser(?:-check)?\.(?:cjs|mjs)|fixture\.(?:tsx|mjs)|preview\.mjs)$/.test(path) ||
+  path.startsWith('script/fixtures/a2ui/');
 const all = () => ({kind: 'full', checks: [...full]});
 
 function selectChecks(paths) {
@@ -36,13 +45,19 @@ function selectChecks(paths) {
       add('workflow', 'release-fixtures');
     } else if (dependency(path)) {
       for (const check of full) if (check !== 'workflow') add(check);
+    } else if (path === 'script/build-worker-report-bot.mjs') {
+      add('macos', 'worker');
+    } else if (path === 'script/check-caelis-protocol.mjs') {
+      add('shared', 'go', 'macos', 'windows');
+    } else if (path === 'script/test_caelis_runtime.py') {
+      add('shared', 'go', 'macos', 'windows', 'linux-upgrade');
     } else if (linuxOnly(path)) {
       add('shared', 'go', 'linux-upgrade');
       if (path.startsWith('script/')) add('release-fixtures');
     } else if (macosOnly(path)) {
       add('macos');
       if (workerRelated(path)) add('worker');
-      if (/^script\/(?:dmg|sign|notariz|sparkle|package|development-signing|verify-signature|verify-dmg|updater-native)/.test(path)) add('release-fixtures');
+      if (macosReleaseFixture(path)) add('release-fixtures');
     } else if (windowsOnly(path)) {
       add('windows');
       if (path.startsWith('script/') || path.startsWith('resources/')) add('release-fixtures');
@@ -57,7 +72,7 @@ function selectChecks(paths) {
       if (path.startsWith('resources/caelis-runtime/') || path.startsWith('script/caelis-runtime') || path === 'main.go') add('linux-upgrade');
     } else if (/^(?:art\/|frontend\/public\/models\/|resources\/character-pack\.json$|script\/(?:asset-pack|smoke-assets))/.test(path)) {
       add('shared', 'art');
-    } else if (/^script\/(?:capture-(?:editor|recovery)|chat-[\w-]+|composer-document|streaming-text|markdown-chunks|web-approval-url)\.test\.mjs$/.test(path) || /^(?:frontend\/|vite\.config\.ts$|tsconfig\.json$)/.test(path)) {
+    } else if (frontendScript(path) || /^(?:frontend\/|vite\.config\.ts$|tsconfig\.json$)/.test(path)) {
       add('shared');
     } else {
       return all();
@@ -111,8 +126,11 @@ export function requireResults(checks, scope, results) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === '--gate') {
     requireResults(JSON.parse(process.env.CI_CHECKS || 'null'), process.env.CI_SCOPE_RESULT, {
-      macos:process.env.CI_MACOS_RESULT,
-      windows:process.env.CI_WINDOWS_RESULT, shared:process.env.CI_SHARED_RESULT,
+      shared: process.env.CI_SHARED_RESULT,
+      go: process.env.CI_SHARED_RACE_RESULT,
+      'linux-upgrade': process.env.CI_LINUX_UPGRADE_RESULT,
+      macos: process.env.CI_MACOS_RESULT,
+      windows: process.env.CI_WINDOWS_RESULT,
     });
     console.log('Required product checks passed.');
   } else {

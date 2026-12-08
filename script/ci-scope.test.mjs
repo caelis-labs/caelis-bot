@@ -53,8 +53,11 @@ test('scope selects affected platforms and fixtures and combines mixed changes',
     'internal/i18n/locales/en/settings.json'];
   for (const [paths, expected] of [
     [['frontend/src/Panel.tsx', 'script/chat-presentation.test.mjs'], ['shared']],
+    [['script/media-preview.test.mjs', 'script/frontend-tests.mjs', 'script/web-task-layout-browser.cjs'], ['shared']],
     [['frontend/public/models/example.glb'], ['art', 'shared']],
     [['internal/telegram/proxy_darwin.go'], ['macos']],
+    [['script/telegram-keychain.test.mjs', 'script/build.sh'], ['macos']],
+    [['script/build-worker-report-bot.mjs'], ['macos', 'worker']],
     [['internal/desktop/runtime_windows.go'], ['windows']],
     [['cmd/caelis-terminal/main_windows.go'], ['windows']],
     [['script/package-nsis-windows.ps1'], ['release-fixtures', 'windows']],
@@ -62,9 +65,11 @@ test('scope selects affected platforms and fixtures and combines mixed changes',
     [['internal/backend/codex/owned_tools_linux_test.go'], ['go', 'linux-upgrade', 'shared']],
     [['internal/managedupdate/manager.go'], ['go', 'linux-upgrade', 'shared']],
     [['.github/workflows/windows-preview.yml'], ['release-fixtures', 'workflow']],
-    [['release-please-config.json'], ['release-fixtures']],
+    [['release-please-config.json', 'script/update.test.mjs'], ['release-fixtures']],
     [['internal/botskills/skills/bot-core/SKILL.md'], ['go', 'macos', 'shared', 'windows', 'worker']],
-    [['internal/backend/codex/transport.go'], ['go', 'macos', 'shared', 'ssh', 'windows', 'worker']],
+    [['internal/backend/codex/transport.go'], ['go', 'macos', 'shared', 'windows', 'worker']],
+    [['internal/machines/ssh.go'], ['go', 'macos', 'shared', 'ssh', 'windows']],
+    [['internal/backend/ssh.go'], ['go', 'macos', 'shared', 'ssh', 'windows', 'worker']],
     [mixedCapture, ['go', 'macos', 'macos-capture', 'shared', 'windows']],
   ]) {
     assert.deepEqual(scope([...paths, 'docs/release.md']).checks, expected, paths.join(', '));
@@ -74,16 +79,16 @@ test('scope selects affected platforms and fixtures and combines mixed changes',
 });
 
 test('the required gate rejects failed, missing, cancelled and unexpectedly skipped jobs', () => {
-  const jobs = ['macos', 'windows', 'shared'];
-  const all = {macos:'success', windows:'success', shared:'success'};
+  const jobs = ['shared', 'go', 'linux-upgrade', 'macos', 'windows'];
+  const all = {shared:'success', go:'success', 'linux-upgrade':'success', macos:'success', windows:'success'};
   requireResults(jobs, 'success', all);
-  requireResults(['macos'], 'success', {...all, windows:'skipped', shared:'skipped'});
+  requireResults(['macos'], 'success', {...all, shared:'skipped', go:'skipped', 'linux-upgrade':'skipped', windows:'skipped'});
   requireResults([], 'success', Object.fromEntries(jobs.map(job => [job, 'skipped'])));
   for (const status of ['failure', 'cancelled', '', 'skipped']) {
     assert.throws(() => requireResults(jobs, status, all));
     for (const job of jobs) assert.throws(() => requireResults(jobs, 'success', {...all, [job]: status}));
   }
-  assert.throws(() => requireResults(jobs, 'success', {macos:'success', windows:'success'}));
+  assert.throws(() => requireResults(jobs, 'success', {shared:'success', go:'success', macos:'success', windows:'success'}));
   assert.throws(() => requireResults(jobs, 'success', {...all, preview:'success'}));
   assert.throws(() => requireResults([], 'success', all));
   for (const bad of [null, ['unknown'], ['shared', 'shared']]) {
@@ -151,9 +156,15 @@ test('PR workflow has only scoped product jobs; publishing owns package creation
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   assert.doesNotMatch(workflow, /^  (?:macos|windows)-preview:/m);
   assert.doesNotMatch(workflow, /inputs\.preview|windowsPreview|CI_PREVIEW/);
-  assert.match(workflow, /needs: \[scope, shared-product, macos-product, windows-product\][\s\S]*?if: always\(\)/);
-  for (const [job, check] of [['shared-product', 'shared'], ['macos-product', 'macos'], ['windows-product', 'windows']]) {
-    assert.ok(workflow.includes(`  ${job}:\n    needs: scope\n    if: contains(fromJSON(needs.scope.outputs.checks), '${check}')`));
+  assert.match(workflow, /needs: \[scope, shared-product, shared-race, linux-upgrade, macos-product, windows-product\][\s\S]*?if: always\(\)/);
+  for (const [job, check] of [
+    ['shared-product', 'shared'],
+    ['shared-race', 'go'],
+    ['linux-upgrade', 'linux-upgrade'],
+    ['macos-product', 'macos'],
+    ['windows-product', 'windows'],
+  ]) {
+    assert.ok(workflow.includes(`  ${job}:\n    needs: scope\n    if: contains(fromJSON(needs.scope.outputs.checks), '${check}')`), `missing gated job ${job}`);
   }
   const release = readFileSync('.github/workflows/windows-preview.yml', 'utf8');
   assert.match(release, /workflow_call:/);
@@ -162,4 +173,19 @@ test('PR workflow has only scoped product jobs; publishing owns package creation
   assert.doesNotMatch(release, /check-windows\.ps1/);
   assert.match(release, /package-nsis-windows/);
   assert.match(release, /package-zip-windows/);
+});
+
+test('portable Go race partitions are non-empty and pairwise disjoint', () => {
+  const script = readFileSync('script/check-portable-go.sh', 'utf8');
+  const extract = name => {
+    const match = script.match(new RegExp(`${name}=\\(([^)]*)\\)`));
+    assert.ok(match, `missing ${name} array`);
+    return match[1].trim().split(/\s+/).filter(Boolean);
+  };
+  const heavy = extract('race_heavy');
+  const light = extract('race_light');
+  assert.ok(heavy.length > 0 && light.length > 0);
+  const overlap = heavy.filter(pkg => light.includes(pkg));
+  assert.deepEqual(overlap, []);
+  assert.equal(new Set([...heavy, ...light]).size, heavy.length + light.length);
 });
