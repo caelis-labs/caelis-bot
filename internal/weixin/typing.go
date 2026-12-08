@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 // typing is disposable presentation state. It never affects ingress, sends, or
@@ -28,8 +29,15 @@ func (b *Bridge) typing(ctx context.Context, p *protocol) {
 		b.mu.Lock()
 		owner, contextToken := b.state.OwnerID, b.state.ContextToken
 		enabled := b.state.Enabled && b.issue != "auth_expired" && b.issue != "storage" && b.state.PauseUntil <= time.Now().UnixMilli()
+		endpoint := b.endpointLocked()
 		activeWindow := b.remainingLocked(true) > 0
 		b.mu.Unlock()
+		var token replyroute.Token
+		if b.host.ReplyRoutes != nil {
+			var current bool
+			token, current = b.host.ReplyRoutes.Current(replyroute.Session(snapshot), endpoint)
+			enabled = enabled && current
+		}
 		recovery := b.host.Recovery()
 		working := enabled && owner != "" && activeWindow && weixinTypingTurn(snapshot) &&
 			!recovery.Automatic && !recovery.InProgress && !recovery.Manual
@@ -49,7 +57,8 @@ func (b *Bridge) typing(ctx context.Context, p *protocol) {
 				nextConfig = time.Now().Add(24 * time.Hour)
 			}
 		}
-		if working && ticket != "" && !time.Now().Before(nextSend) {
+		if working && ticket != "" && !time.Now().Before(nextSend) &&
+			(b.host.ReplyRoutes == nil || b.host.ReplyRoutes.Matches(token)) {
 			started := time.Now()
 			work, stop := context.WithTimeout(ctx, 3*time.Second)
 			err := p.sendTyping(work, owner, ticket, true)

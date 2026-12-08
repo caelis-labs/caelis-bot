@@ -32,6 +32,7 @@ type operation struct {
 	Kind, Fingerprint, Outcome string
 	Source                     api.SystemSource
 	Turn, Terminal             string
+	WorkspaceRules             bool `json:",omitempty"`
 }
 
 type savedSession struct {
@@ -87,22 +88,23 @@ type turn struct {
 }
 
 type connection struct {
-	directory        string
-	scope, scopePath string
-	engine           *Engine
-	session          *session
-	process          *stdio.Process
-	rpc              *wire.Connection
-	draft            *v2.ClientSideConnection
-	draftState       string // guarded by engine.mu
-	tools            *api.ToolConnection
-	id               wire.SessionId
-	capabilities     wire.AgentCapabilities
-	systemPrompt     bool
-	build            string
-	agentName        string
-	configMu         sync.Mutex
-	config           []wire.SessionConfigOption
+	directory          string
+	scope, scopePath   string
+	engine             *Engine
+	session            *session
+	process            *stdio.Process
+	rpc                *wire.Connection
+	draft              *v2.ClientSideConnection
+	draftState         string // guarded by engine.mu
+	tools              *api.ToolConnection
+	id                 wire.SessionId
+	capabilities       wire.AgentCapabilities
+	promptInstructions string
+	workspaceRulesOnce bool
+	build              string
+	agentName          string
+	configMu           sync.Mutex
+	config             []wire.SessionConfigOption
 
 	freshStableSession bool // consumed at the first prompt dispatch under engine.mu
 }
@@ -453,8 +455,10 @@ func (e *Engine) snapshot() api.Snapshot {
 	v := api.Snapshot{Revision: e.revision, ProcessEpoch: e.epoch, Connection: e.state, ConnectionIssue: e.issue, Phase: "idle", BotStatus: "idle"}
 	if s := e.resident; s != nil {
 		v.RuntimeOwner = e.owner(s)
+		v.ChatOwner = v.RuntimeOwner
 		v.Phase = s.Phase
 		v.LastReceipt = s.LastReceipt
+		v.LastReceipt.ChatOwner = v.ChatOwner
 		v.CanSend = e.canSend(s)
 		v.CanInterrupt = s.active != nil && s.connection != nil && !s.active.stopSent
 		if s.active != nil {
@@ -472,7 +476,10 @@ func (e *Engine) snapshot() api.Snapshot {
 		for _, item := range s.Items {
 			v.Items = append(v.Items, e.chatItem(s, item))
 		}
-		v.InputSources = append(v.InputSources, s.Inputs...)
+		for _, source := range s.Inputs {
+			source.ChatOwner = e.owner(s)
+			v.InputSources = append(v.InputSources, source)
+		}
 		v.ReportSources = append(v.ReportSources, s.Reports...)
 		v.ScheduledSources = append(v.ScheduledSources, s.Schedules...)
 		v.Approvals = append(v.Approvals, publicApprovals(s)...)

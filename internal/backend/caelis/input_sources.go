@@ -35,7 +35,7 @@ func (s *Session) appendInputSources(out *api.Snapshot, v *view, sid string) {
 			continue
 		}
 		if owner := scope.owner(); owner != "" {
-			out.InputSources = append(out.InputSources, api.InputSource{RuntimeOwner: owner, TurnKey: item.TurnKey, RequestID: item.RequestID})
+			out.InputSources = append(out.InputSources, api.InputSource{ChatOwner: s.chatOwner(sid), RuntimeOwner: owner, TurnKey: item.TurnKey, RequestID: item.RequestID})
 		}
 	}
 }

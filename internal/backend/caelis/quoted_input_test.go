@@ -26,6 +26,7 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 		calls++
 		writeFixture(w, wire.CommandResult{OperationId: value(request.OperationId), Outcome: "accepted", Target: &wire.CommandTarget{TurnId: pointer("original-turn")}})
 	})
+	s.state.StoreID, s.state.PrincipalID = "synthetic-store", "original-principal"
 	s.tools = &api.ToolConnection{
 		PrepareContext: func(context.Context) (api.ContextSeed, error) {
 			return api.ContextSeed{Text: "[private seed]\n"}, nil
@@ -60,9 +61,17 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 		t.Fatalf("original input or receipt was regenerated on reopen: %+v %v, posts=%d", receipt, err, calls)
 	}
 	v := reopened.state.Views[reopened.state.Session.SessionId]
-	v.Items = append(v.Items, api.Item{ID: "quoted-user", Kind: "user", TurnKey: "original-turn", Text: modelText})
+	v.Items = append(v.Items, api.Item{ID: "quoted-user", Kind: "user", TurnKey: "original-turn", Text: modelText},
+		api.Item{ID: "completed-answer", Kind: "assistant", TurnKey: "original-turn", Text: "final reply", Status: "completed"})
 	found := false
-	for _, item := range reopened.Snapshot().Items {
+	view := reopened.Snapshot()
+	if view.ChatOwner == "" || view.LastReceipt.ChatOwner != view.ChatOwner {
+		t.Fatal("terminal native receipt lost its original ChatOwner", view)
+	}
+	for _, item := range view.Items {
+		if item.ID == "completed-answer" && item.ChatOwner != view.ChatOwner {
+			t.Fatal("final reply lost its original ChatOwner", item)
+		}
 		if item.ID == "quoted-user" {
 			found = true
 			if item.Text != in.Text {

@@ -123,7 +123,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 	if in.SystemOwner != "" {
 		// A chat interaction has already bound a native Session. Continuity
 		// work can run on ordinary input without replacing this target.
-		return r.engine.Submit(ctx, in, files)
+		return r.replyRoutes.Submit(ctx, r.engine, in, files)
 	}
 	if r.idle != nil {
 		return r.submitIdleConversation(ctx, in, files)
@@ -199,7 +199,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 			_ = d.save() // native binding and original receipt remain authoritative
 		}
 	}
-	return r.engine.Submit(ctx, in, files)
+	return r.replyRoutes.Submit(ctx, r.engine, in, files)
 }
 
 func terminalConversationStatus(status string) bool {

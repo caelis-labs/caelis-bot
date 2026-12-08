@@ -1,0 +1,391 @@
+// Package replyroute owns the resident Bot's push destination per native conversation.
+package replyroute
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
+)
+
+// Endpoint identifies a trusted ingress. Binding identifies one pairing lifetime.
+type Endpoint struct {
+	Channel string `json:"channel"`
+	Binding string `json:"binding,omitempty"`
+}
+
+type sourceKey struct{}
+
+func WithSource(ctx context.Context, endpoint Endpoint) context.Context {
+	return context.WithValue(ctx, sourceKey{}, endpoint)
+}
+
+func FromLocal(ctx context.Context) context.Context {
+	return WithSource(ctx, Endpoint{Channel: "local"})
+}
+
+// Token binds deferred sends to one destination generation. Since is the
+// earliest eligible publication (the original admission's Unix microseconds).
+type Token struct {
+	Session    string   `json:"session"`
+	Endpoint   Endpoint `json:"endpoint"`
+	Generation uint64   `json:"generation"`
+	Since      int64    `json:"since"`
+}
+
+func Session(v api.Snapshot) string {
+	if v.ChatOwner != "" {
+		return v.ChatOwner
+	}
+	return v.RuntimeOwner
+}
+
+type input struct {
+	Session  string   `json:"session"`
+	Endpoint Endpoint `json:"endpoint"`
+	At       int64    `json:"at"`
+	Order    uint64   `json:"order"`
+	Accepted bool     `json:"accepted,omitempty"`
+	Before   []string `json:"before,omitempty"`
+	Captured bool     `json:"captured,omitempty"`
+}
+
+type destination struct {
+	Token
+	Request  string   `json:"request"`
+	Order    uint64   `json:"order"`
+	Before   []string `json:"before,omitempty"`
+	Captured bool     `json:"captured,omitempty"`
+}
+
+type document struct {
+	Order    uint64                 `json:"order"`
+	Archived bool                   `json:"archived,omitempty"`
+	Inputs   map[string]input       `json:"inputs"`
+	Routes   map[string]destination `json:"routes"`
+}
+
+type Store struct {
+	mu      sync.Mutex
+	path    string
+	state   document
+	dirty   bool
+	loadErr error
+	pending map[string]input
+	active  map[string]bool
+	now     func() time.Time
+}
+
+func Open(root string) (*Store, error) {
+	s := &Store{pending: map[string]input{}, active: map[string]bool{}, now: time.Now,
+		path: filepath.Join(root, "reply-destinations.json")}
+	s.loadErr = s.load()
+	return s, s.loadErr
+}
+
+// Load into a separate document. A failed read cannot replace a known route.
+func (s *Store) load() error {
+	state := document{Inputs: map[string]input{}, Routes: map[string]destination{}}
+	body, err := localstate.ReadAfterWrites(s.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(body, &state); err != nil || state.Inputs == nil || state.Routes == nil {
+			return errors.New("resident reply destinations are unavailable")
+		}
+	}
+	pending := make(map[string]input)
+	for id, in := range state.Inputs {
+		if !in.Accepted {
+			pending[id] = in
+		}
+	}
+	s.state, s.pending = state, pending
+	return nil
+}
+
+type engine interface {
+	Snapshot() api.Snapshot
+	Submit(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
+}
+
+// Submit runs inside resident user admission, after any foreground conversation
+// renewal. Save the source before native dispatch, then only promote a matching
+// receipt. Unknown dispatches are reconciled from native evidence, without replay.
+func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+	endpoint, ok := ctx.Value(sourceKey{}).(Endpoint)
+	if s == nil || !ok || in.ID == "" || in.HostNotice || in.Scheduled || in.Dream || in.SystemSource != "" {
+		return target.Submit(ctx, in, files)
+	}
+	if err := ctx.Err(); err != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
+	}
+	at := s.now().UnixMicro()
+	before := target.Snapshot()
+	owner := Session(before)
+	if in.SystemOwner != "" && in.SystemOwner != owner && in.SystemOwner != before.RuntimeOwner {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, api.ErrRecoveryPending
+	}
+	preexisting := publicationBoundary(before, owner, at)
+	original, err := s.beginInput(in.ID, input{Session: owner, Endpoint: endpoint, At: at, Before: preexisting, Captured: true}, true)
+	if err != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "消息来源暂无法保存，请稍后重试"}, err
+	}
+	if original.Outcome != "" {
+		return original, nil
+	}
+	receipt := api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}
+	submitErr := ctx.Err()
+	if submitErr == nil {
+		receipt, submitErr = target.Submit(ctx, in, files)
+	}
+	after := target.Snapshot()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, in.ID)
+	// A definite refusal settles this invocation even if the active session
+	// changed. Empty/mismatched identity is otherwise never evidence of dispatch.
+	refused := errors.Is(submitErr, api.ErrRecoveryPending) && receipt.Outcome != "unknown" && receipt.Outcome != "accepted" ||
+		receipt.Outcome == "rejected" && (receipt.ID == in.ID || receipt.ID == "")
+	if refused {
+		s.settle(in.ID, "rejected")
+		receipt.ID, receipt.Outcome = in.ID, "rejected"
+	} else if receipt.ID == in.ID {
+		receiptOwner := receipt.ChatOwner
+		if receiptOwner == "" && owner != "" && Session(after) == owner {
+			receiptOwner = owner // stable binding for adapters without an explicit receipt owner
+		}
+		if receiptOwner != "" && s.bind(in.ID, receiptOwner) {
+			s.settle(in.ID, receipt.Outcome)
+		}
+	}
+	if !refused {
+		s.observeLocked(after)
+		if p, ok := s.state.Inputs[in.ID]; ok && p.Accepted {
+			receipt.ID, receipt.Outcome, receipt.ChatOwner = in.ID, "accepted", p.Session
+		} else if p, ok := s.pending[in.ID]; ok {
+			receipt = api.Receipt{ID: in.ID, Outcome: "unknown", ChatOwner: p.Session}
+		} else {
+			receipt.ID, receipt.Outcome = in.ID, "rejected"
+		}
+	}
+	if s.dirty {
+		_ = s.save()
+	}
+	return receipt, submitErr
+}
+
+// The native snapshot captures already visible outputs whose timestamp alone
+// cannot place them before admission, including undated rows first seen by IM.
+func publicationBoundary(v api.Snapshot, owner string, at int64) []string {
+	var ids []string
+	for _, item := range v.Items {
+		if item.ID == "" || item.ChatOwner != "" && item.ChatOwner != owner || item.SeenAt != 0 && item.SeenAt < at {
+			continue
+		}
+		if item.Kind == "assistant" || item.Kind == "tool" {
+			ids = append(ids, api.NativeChatID(owner, item.ID))
+		}
+	}
+	for _, approval := range v.Approvals {
+		if approval.SeenAt >= at {
+			ids = append(ids, "approval:"+approval.ID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func (s *Store) beginInput(id string, next input, active bool) (api.Receipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		s.loadErr = s.load()
+		if s.loadErr != nil {
+			return api.Receipt{}, s.loadErr
+		}
+	}
+	if existing, ok := s.state.Inputs[id]; ok {
+		outcome := "unknown"
+		if existing.Endpoint != next.Endpoint || existing.Session != "" && next.Session != "" && existing.Session != next.Session {
+			outcome = "rejected"
+		} else if existing.Accepted {
+			outcome = "accepted"
+		}
+		return api.Receipt{ID: id, Outcome: outcome, ChatOwner: existing.Session}, nil
+	}
+	if s.state.Archived {
+		if receipt, err := s.archivedReceipt(id, next); receipt.ID != "" || err != nil {
+			return receipt, err
+		}
+	}
+	s.state.Order++
+	next.Order = s.state.Order
+	s.state.Inputs[id] = next
+	if err := s.save(); err != nil {
+		delete(s.state.Inputs, id)
+		s.dirty = true
+		return api.Receipt{}, err
+	}
+	s.pending[id] = next
+	if active {
+		s.active[id] = true
+	}
+	return api.Receipt{}, nil
+}
+
+// Observe settles only original native request evidence. Shared transcript
+// rows carry no receipt authority. In-flight calls settle their own result.
+func (s *Store) Observe(v api.Snapshot) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		s.loadErr = s.load()
+		if s.loadErr != nil {
+			return
+		}
+	}
+	s.observeLocked(v)
+	if s.dirty {
+		_ = s.save()
+	}
+}
+
+func (s *Store) observeLocked(v api.Snapshot) {
+	receipt := v.LastReceipt
+	if receipt.ChatOwner != "" && s.bind(receipt.ID, receipt.ChatOwner) {
+		s.settle(receipt.ID, receipt.Outcome)
+	}
+	for _, source := range v.InputSources {
+		owner := source.ChatOwner
+		if owner == "" && source.RuntimeOwner != "" && source.RuntimeOwner == v.RuntimeOwner {
+			if p := s.pending[source.RequestID]; p.Session == Session(v) {
+				owner = p.Session
+			}
+		}
+		if owner != "" && source.TurnKey != "" && s.bind(source.RequestID, owner) {
+			s.settle(source.RequestID, "accepted")
+		}
+	}
+}
+
+func (s *Store) bind(id, owner string) bool {
+	p, ok := s.pending[id]
+	if !ok || s.active[id] || p.Session != "" && p.Session != owner {
+		return false
+	}
+	if p.Session == "" {
+		p.Session = owner
+		s.pending[id], s.state.Inputs[id] = p, p
+		s.dirty = true
+	}
+	return true
+}
+
+func (s *Store) settle(id, outcome string) bool {
+	p, ok := s.pending[id]
+	if !ok {
+		return false
+	}
+	switch outcome {
+	case "rejected":
+		delete(s.state.Inputs, id)
+	case "accepted":
+		if p.Session == "" {
+			return false
+		}
+		p.Accepted = true
+		current := s.state.Routes[p.Session]
+		if p.Order > current.Order {
+			if p.Endpoint != current.Endpoint {
+				current.Token = Token{Session: p.Session, Endpoint: p.Endpoint, Generation: p.Order, Since: p.At}
+				current.Before, current.Captured = p.Before, p.Captured
+			}
+			current.Request, current.Order = id, p.Order
+			s.state.Routes[p.Session] = current
+		}
+		p.Before = nil
+		s.state.Inputs[id] = p
+	default:
+		return false
+	}
+	delete(s.pending, id)
+	s.dirty = true
+	return true
+}
+
+func (s *Store) save() error {
+	err := s.compactAccepted()
+	if err == nil {
+		err = localstate.WriteAdmission(s.path, s.state)
+	}
+	s.dirty = err != nil
+	return err
+}
+
+// Current returns a remotely deliverable generation. A newer unresolved
+// cross-endpoint input freezes pushes until its original result is known.
+func (s *Store) Current(session string, endpoint Endpoint) (Token, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.state.Routes[session]
+	if s.loadErr != nil || s.dirty || current.Endpoint != endpoint || current.Generation == 0 {
+		return Token{}, false
+	}
+	for _, p := range s.pending {
+		if (p.Session == "" || p.Session == session) && p.Order > current.Order && p.Endpoint != endpoint {
+			return Token{}, false
+		}
+	}
+	return current.Token, true
+}
+
+func (s *Store) Matches(token Token) bool {
+	current, ok := s.Current(token.Session, token.Endpoint)
+	return ok && current == token
+}
+
+// Obsolete distinguishes an ended generation from a temporarily fenced one.
+func (s *Store) Obsolete(token Token) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadErr == nil && !s.dirty && s.state.Routes[token.Session].Generation > token.Generation
+}
+
+// Includes checks publication identity at the admission boundary. Legacy
+// generations keep their strict timestamp rule until the next takeover.
+func (s *Store) Includes(token Token, id string, seenAt int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	route := s.state.Routes[token.Session]
+	if route.Token != token || seenAt == 0 || seenAt < token.Since {
+		return false
+	}
+	if !route.Captured {
+		return seenAt > token.Since
+	}
+	if id == "" {
+		return seenAt > token.Since
+	}
+	_, before := slices.BinarySearch(route.Before, api.NativeChatID(token.Session, id))
+	return !before
+}
+
+// IsInput ties a technical status to the prompt that currently owns delivery.
+func (s *Store) IsInput(token Token, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.state.Routes[token.Session]
+	return current.Token == token && current.Request == id
+}

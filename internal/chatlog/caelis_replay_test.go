@@ -47,7 +47,7 @@ func TestCaelisReplayRepairsLegacyCopiesAcrossTwoRestarts(t *testing.T) {
 	for i := range pageSize + 3 {
 		insert(api.Item{ID: fmt.Sprintf("ordinary-%d", i), Kind: "assistant", Text: "other history", Status: "completed", SeenAt: first + 10 + int64(i)})
 	}
-	archive := &historyArchive{root: filepath.Join(filepath.Dir(path), "isolated-history"), location: time.UTC}
+	archive := testArchive(t, filepath.Dir(path), time.UTC)
 	if err := archive.sync(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestCaelisReplayKeepsEvictedUserInOriginalPosition(t *testing.T) {
 			newInput.ID = api.ChatID(owner, newInput.TurnKey+"/user")
 			otherInput := newInput
 			otherInput.ID, otherInput.TurnKey, otherInput.RequestID, otherInput.ChatOwner = api.ChatID(otherOwner, turn+"/user"), turn, "other-request", otherOwner
-			archive := &historyArchive{root: filepath.Join(filepath.Dir(path), "isolated-history"), location: time.UTC}
+			archive := testArchive(t, filepath.Dir(path), time.UTC)
 			originalDay := archive.path(localArchiveDay(time.UnixMicro(at).UTC()))
 			damagedDay := archive.path(localArchiveDay(time.UnixMicro(at).UTC().AddDate(0, 0, 1)))
 			if err := archive.sync(t.Context(), db); err != nil {

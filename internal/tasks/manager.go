@@ -95,6 +95,7 @@ type Manager struct {
 	inflight             map[string]bool // protected by mu; op still serializes submissions
 	paused               bool            // protected by op; updater admission fence
 	path, root, provider string
+	notebook             string // set before publishing the manager
 	work                 api.WorkRuntime
 	reports              api.SystemDelivery
 	reportWake           func() // guarded by mu; non-blocking notification only
@@ -742,6 +743,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		if err != nil {
 			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "workspace_invalid", Cause: err}
 		}
+		if err := m.checkNotebookWorkspace(workspace); err != nil {
+			return api.Task{Outcome: "rejected"}, err
+		}
 	}
 	if e := workerAction(m, in.Machine, func() error { return m.validateWorkerInputs(ctx, id, in.Files) }); e != nil {
 		return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "input_validation_failed", Cause: e}
@@ -1027,9 +1031,16 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New(m.text("host.workerStartRejected")))
 	}
-	alreadyRecorded := slices.Contains(m.state.Records[in.ID].Requests, in.RequestID)
+	record := m.state.Records[in.ID]
+	alreadyRecorded := slices.Contains(record.Requests, in.RequestID)
+	workspace := record.View.Workspace
 	m.mu.Unlock()
 	if !alreadyRecorded {
+		if machine == "" && api.WorkerQuestionAnswer(ctx) == "" {
+			if err := m.checkNotebookWorkspace(workspace); err != nil {
+				return api.Task{Outcome: "rejected"}, err
+			}
+		}
 		if e := workerAction(m, machine, func() error { return m.validateWorkerInputs(ctx, in.ID, in.Files) }); e != nil {
 			return m.rejectMessage(in, e)
 		}

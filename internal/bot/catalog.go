@@ -45,20 +45,21 @@ func calendarTrigger() tc.Schema {
 		}}}, "schedule", "timeZone")
 }
 func scheduleDefinitions() []api.ToolDefinition {
-	observe := tc.Schema{"type": "string", "minLength": 1, "maxLength": 4096, "description": "Shell command in the Notebook. Requires a CEL when expression over a JSON object on stdout. Check context.shellObservationAvailable first."}
-	when, zone := text(2048), text(128)
 	updates := []tc.Schema{
 		tc.Branch("save", tc.Schema{"id": tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}, "label": text(160), "prompt": text(4096), "trigger": calendarTrigger()}, "id", "label", "prompt", "trigger"),
+		tc.Branch("callback", tc.Schema{
+			"id":         tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+			"label":      text(160),
+			"context":    text(4096),
+			"ttlSeconds": tc.Integer(30, 604800),
+			"until":      tc.String("Optional RFC3339 expiry with offset (mutually exclusive with ttlSeconds; 30s to 7d)"),
+		}, "id"),
 		tc.Branch("remove", tc.Schema{"automation": text(256)}, "automation"),
-		tc.Branch("dry_run", tc.Schema{"observe": observe, "when": when, "timeZone": zone}, "observe", "when"),
 	}
 	for _, kind := range []string{"after", "at", "interval"} {
 		fields := tc.Schema{
 			"id": text(64), "label": text(160), "context": text(4096),
-			"when": when, "timeZone": zone, "until": tc.String("Optional RFC3339 expiry"),
-			"retain":  tc.Schema{"type": "boolean", "description": "Keep this Notebook observation definition after the one-shot wakes."},
-			"event":   tc.String("Reuse an existing event: handle with a new arrangement ID."),
-			"observe": observe,
+			"until": tc.String("Optional RFC3339 expiry"),
 		}
 		timing := "seconds"
 		if kind == "at" {
@@ -70,15 +71,14 @@ func scheduleDefinitions() []api.ToolDefinition {
 		updates = append(updates, tc.Branch(kind, fields, "id", timing))
 	}
 	page := tc.Schema{"limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}
-	sample := tc.Schema{"type": "object", "additionalProperties": true}
 	return []api.ToolDefinition{
-		tc.Definition("bot_schedule", "Read time, Shell observation availability, arrangement health and original results, or test a pure CEL condition. Reads never execute collectors or wake Bot. See bot-core events guidance.", tc.Request(
+		tc.Definition("bot_schedule", "Read local time, active arrangements, unread local event callback inbox, arrangement metadata, or retrieve a delivered callback body in lossless pages. read_callback marks a letter read and auto-cleans its stored body only after all pages are confirmed delivered. See bot-core events guidance.", tc.Request(
 			tc.Branch("context", tc.Schema{}),
-			tc.Branch("list", tc.Schema{"kind": tc.Enum("calendar", "registered"), "query": tc.String("Search label or ID"), "limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}),
-			tc.Branch("test", tc.Schema{"when": text(2048), "timeZone": text(128), "sample": sample}, "when", "sample"),
-			tc.Branch("events", page),
-			tc.Branch("read", tc.Schema{"handle": text(256), "cursor": tc.String("Opaque nextCursor for original JSON")}, "handle"))),
-		tc.Definition("bot_schedule_update", "Arrange a Bot wake with after, at or interval. Omit observe for a clock-only wake. A Shell observation runs in the Notebook until the first accepted condition match. dry_run ACTUALLY executes the supplied observation once under the same permissions, with no retry, registration or wake. Never repeat an unconfirmed execution automatically. Use save for calendar times; remove by exact handle. Stable IDs preserve the original deadline and receipt. See bot-core events guidance.", tc.Request(updates...)),
+			tc.Branch("list", tc.Schema{"kind": tc.Enum("calendar", "registered", "callback"), "query": tc.String("Search label or ID"), "limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}),
+			tc.Branch("inbox", page),
+			tc.Branch("read", tc.Schema{"handle": text(256), "cursor": tc.String("Opaque nextCursor for original JSON")}, "handle"),
+			tc.Branch("read_callback", tc.Schema{"id": text(128), "cursor": tc.String("Opaque nextCursor for the next body page"), "maxBytes": tc.Integer(256, 8192)}, "id"))),
+		tc.Definition("bot_schedule_update", "Arrange a timed Bot wake (after, at, interval), save a calendar reminder (save), register a one-shot local event callback (callback, minting a single-use loopback HTTP delivery URL and bearer ticket), or cancel by exact handle (remove). Stable IDs make retries idempotent; delivery tokens are disclosed only once on creation. See bot-core events guidance.", tc.Request(updates...)),
 	}
 }
 func toolDefinitions() []api.ToolDefinition {

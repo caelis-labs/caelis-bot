@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -154,31 +153,16 @@ func installFile(path string, body []byte) error {
 	return nil
 }
 
-// Bootstrap is the resident Bot's short, application-scoped session instruction.
-func Bootstrap() string {
-	return "You are the user's personal assistant. Speak naturally and professionally in the first person by default. Follow the user's explicit preferences for tone, language and format. When delegating, give the Worker an objective assignment on the user's behalf: goal, context, constraints and acceptance criteria. Carry only style instructions that apply to the assignment itself.\n"
-}
-
-func LoadCore() string {
-	return "At the start of each new Bot session, read the bot-core Skill before handling user work. Load its references only when relevant.\n"
-}
-
-// Instructions exposes standard skill metadata and a file locator to clients.
-// Caelis uses native skill roots. Reading the body/references remains a model
-// tool action, never automatic prefix assembly.
-func Instructions(skillPath string) string {
-	var out strings.Builder
-	out.WriteString("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n")
-	for _, skill := range []string{"bot-core"} {
-		body, err := files.ReadFile(path.Join("skills", skill, "SKILL.md"))
-		if err != nil {
-			panic(err)
-		}
-		name, description := metadata(string(body))
-		location := filepath.Join(filepath.Dir(filepath.Dir(skillPath)), skill, "SKILL.md")
-		fmt.Fprintf(&out, "- %s: %s (file: %s)\n", name, description, location)
+// Instructions exposes bot-core metadata to clients without native discovery.
+// skillFile is the installed SKILL.md returned by the installer. Its parent
+// directory may have a different name from the Skill's frontmatter identity.
+func Instructions(skillFile string) string {
+	body, err := files.ReadFile("skills/bot-core/SKILL.md")
+	if err != nil {
+		panic(err)
 	}
-	return out.String()
+	name, description := metadata(string(body))
+	return fmt.Sprintf("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n- %s: %s (file: %s)\n", name, description, skillFile)
 }
 
 // The bundled frontmatter deliberately uses simple single-line scalar values.
@@ -202,26 +186,9 @@ func metadata(body string) (name, description string) {
 	return
 }
 
-// InstallNotebook uses the same bundled Skill installer inside the resident
-// workspace. ACP's native agent can read the files without leaving its cwd.
-func InstallNotebook(notebook string, authoring fs.FS) (string, error) {
-	dir := filepath.Join(notebook, ".bot-runtime")
-	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return "", err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("Notebook runtime directory must be a real directory")
-	}
-	return InstallWithAuthoring(dir, authoring)
-}
-
-// InstallCaelisNotebook exposes the same bundled Skill to Core and to native
-// Agent discovery rooted at the Notebook. It only updates the Bot-owned entry.
-func InstallCaelisNotebook(notebook string, authoring fs.FS) (string, error) {
+// InstallProject uses the Notebook's native Skill directory. The stable path
+// also preserves earlier Caelis installations of the Bot-owned entry.
+func InstallProject(notebook string, authoring fs.FS) (string, error) {
 	dir := notebook
 	for _, name := range []string{".agents", "skills"} {
 		dir = filepath.Join(dir, name)

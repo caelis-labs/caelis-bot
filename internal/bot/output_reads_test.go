@@ -113,12 +113,8 @@ func TestMutationOutputOverflowKeepsTypedOriginalReceipt(t *testing.T) {
 func TestRegisteredEventAndWorkerMessageReadsUseBoundedOriginalJSON(t *testing.T) {
 	r, _, _ := fixture(t)
 	value := strings.Repeat("×<&>", 780)
-	r.ConfigureShellObserver(shellFunc(func(context.Context, string) (json.RawMessage, error) {
-		t.Fatal("read executed Shell")
-		return nil, nil
-	}))
 	invokeCompact(t, r, "bot_schedule_update", string(encoded(map[string]any{"request": map[string]any{
-		"type": "after", "id": "large-original", "seconds": 1, "context": value, "observe": value, "when": "true",
+		"type": "after", "id": "large-original", "seconds": 1, "context": value,
 	}})))
 	original := r.events.Snapshot().Events[0]
 	got := collectBoundedJSON(t, func(cursor string) api.ToolResult {

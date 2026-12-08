@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,23 +9,10 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
-type noWorkerShell struct{ t *testing.T }
-
-func (s noWorkerShell) ShellObservationAvailable(context.Context) bool {
-	s.t.Error("Worker ingress probed Shell")
-	return false
-}
-
-func (s noWorkerShell) ObserveShell(context.Context, string) (json.RawMessage, error) {
-	s.t.Error("Worker ingress invoked Shell")
-	return nil, nil
-}
-
-func TestWorkerWakeRoutesUseOriginalReceiptsWithoutShell(t *testing.T) {
+func TestWorkerWakeRoutesUseOriginalReceipts(t *testing.T) {
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
 	a, root := fixtureApp(t, e, Host{})
 	startNoticeResident(t, a)
-	a.companion.ConfigureShellObserver(noWorkerShell{t})
 	owner := &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}
 	pool := workPool(root, "codex", map[string]*workerFixture{"codex": owner})
 	wireTestWorkers(t, a, pool)

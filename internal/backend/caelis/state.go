@@ -42,6 +42,7 @@ type journal struct {
 	PendingInput   *pendingInput      `json:"pendingInput,omitempty"`
 	TurnID         string             `json:"turnID,omitempty"`
 	Scheduled      bool               `json:"scheduled,omitempty"`
+	WorkspaceRules bool               `json:"workspaceRules,omitempty"`
 	Digest         string             `json:"digest"`
 	Path           string             `json:"path"`
 	Body           json.RawMessage    `json:"body,omitempty"`
@@ -79,6 +80,7 @@ type view struct {
 	LiveReviews     map[string]reviewFact            `json:"-"`
 	CommandCaughtUp bool                             `json:"-"`
 	CommandResults  map[string]commandResultEvidence `json:"commandResults,omitempty"`
+	ApprovalSeenAt  int64                            `json:"approvalSeenAt,omitempty"`
 	ApprovalDirty   bool                             `json:"approvalDirty,omitempty"`
 	ApprovalVersion uint64                           `json:"-"`
 	Turns           map[string]string                `json:"turns,omitempty"`

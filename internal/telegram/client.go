@@ -209,6 +209,9 @@ func (s *sdkClient) Updates(ctx context.Context, offset int) ([]tg.Update, error
 	return v, safeError(e)
 }
 func (s *sdkClient) Send(ctx context.Context, chat int64, message outgoingText, keys *tg.InlineKeyboardMarkup) (int, error) {
+	if err := checkReplyDestination(ctx); err != nil {
+		return 0, err
+	}
 	if message.Markdown != "" {
 		if hasRawHTML(message.Markdown) {
 			return s.sendFormatted(ctx, chat, message, keys)
@@ -241,6 +244,9 @@ func (s *sdkClient) Send(ctx context.Context, chat int64, message outgoingText, 
 	return v.MessageID, nil
 }
 func (s *sdkClient) Edit(ctx context.Context, chat int64, id int, message outgoingText, keys *tg.InlineKeyboardMarkup) error {
+	if err := checkReplyDestination(ctx); err != nil {
+		return err
+	}
 	if message.Markdown != "" {
 		if hasRawHTML(message.Markdown) {
 			return s.editFormatted(ctx, chat, id, message, keys)
@@ -273,6 +279,9 @@ func (s *sdkClient) Edit(ctx context.Context, chat int64, id int, message outgoi
 	return err
 }
 func (s *sdkClient) EditMarkup(ctx context.Context, chat int64, id int, keys *tg.InlineKeyboardMarkup) error {
+	if err := checkReplyDestination(ctx); err != nil {
+		return err
+	}
 	_, e := s.bot.EditMessageReplyMarkup(ctx, &tg.EditMessageReplyMarkupParams{ChatID: tg.ChatID{ID: chat}, MessageID: id, ReplyMarkup: keys})
 	err := safeMethodError("editMessageReplyMarkup", e)
 	reportDeliveryAttempt(ctx, "editMessageReplyMarkup", "markup", err, false)
@@ -290,6 +299,9 @@ func (s *sdkClient) Document(ctx context.Context, chat int64, path string) error
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() || info.Size() > maxOutputBytes {
 		return errors.New("file_too_large")
+	}
+	if err := checkReplyDestination(ctx); err != nil {
+		return err
 	}
 	_, e = s.bot.SendDocument(ctx, &tg.SendDocumentParams{ChatID: tg.ChatID{ID: chat}, Document: tg.InputFile{File: f}})
 	return safeError(e)

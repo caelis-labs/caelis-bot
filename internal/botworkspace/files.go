@@ -94,7 +94,10 @@ func replace(root *os.Root, path string, prior, body []byte) error {
 // the complete read/merge/publish sequence. Closing the file releases the lock.
 func lockConfig(root *os.Root) (*os.File, error) {
 	const path = ".bot-extension.lock"
-	f, err := root.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if errors.Is(err, os.ErrExist) {
+		f, err = root.OpenFile(path, os.O_RDWR, 0600)
+	}
 	if err != nil {
 		return nil, err
 	}

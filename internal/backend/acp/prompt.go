@@ -43,8 +43,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	}{in, in.AttachmentOffsets, in.SystemSource, files})
 	for _, owner := range e.residents() {
 		if old, ok := owner.Operations[in.ID]; ok {
+			scope := e.owner(owner)
 			e.mu.Unlock()
-			return existingReceipt(in.ID, fp, old)
+			receipt, err := existingReceipt(in.ID, fp, old)
+			receipt.ChatOwner = scope
+			return receipt, err
 		}
 	}
 	if !e.canSend(s) {
@@ -83,11 +86,10 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 			}
 		}
-		instructions := ""
-		if !c.systemPrompt {
-			instructions = residentInstructions(tools) + "\n"
+		prefix = seed.Text
+		if !c.workspaceRulesOnce && c.promptInstructions != "" {
+			prefix = c.promptInstructions + "\n\n" + prefix
 		}
-		prefix = instructions + seed.Text
 		if prefix != "" {
 			prefix += "\n"
 		}
@@ -104,7 +106,23 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		kind = "hostNotice"
 	}
 	item := api.Item{ID: in.ID, RequestID: in.ID, Kind: kind, Text: in.Text, Quoted: in.Quoted}
-	return e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	receipt, err := e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	e.mu.Lock()
+	receipt.ChatOwner = e.owner(s)
+	e.mu.Unlock()
+	return receipt, err
+}
+
+// A delivered or uncertain first prompt stays with its original ACP session.
+// A definitively rejected prompt leaves the next authorized input eligible.
+// Caller holds engine.mu.
+func (s *session) workspaceRulesAttemptedLocked() bool {
+	for _, op := range s.Operations {
+		if op.WorkspaceRules && op.Outcome != "rejected" {
+			return true
+		}
+	}
+	return false
 }
 
 func existingReceipt(id, fp string, old operation) (api.Receipt, error) {
@@ -179,7 +197,7 @@ func inputBlock(c *connection, file api.InputFile) (wire.ContentBlock, error) {
 	return wire.ContentBlock{ResourceLink: &wire.ContentBlockResourceLink{Type: "resource_link", Name: file.Name, Uri: uri, MimeType: &media}}, nil
 }
 
-func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, seeds ...api.ContextSeed) (api.Receipt, error) {
+func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, seed api.ContextSeed) (api.Receipt, error) {
 	rejected := api.Receipt{ID: id, Outcome: "rejected"}
 	if ctx.Err() != nil {
 		return rejected, ctx.Err()
@@ -188,8 +206,21 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		rejected.Deferred = true
 		return rejected, api.ErrSystemDispatchExpired
 	}
+	e.mu.Lock()
+	if s.connection != c || s.active != nil || c.draftState == "busy" || e.closed {
+		e.mu.Unlock()
+		rejected.Deferred = true
+		return rejected, nil
+	}
+	// The receipt and the encoded prompt share the admission lock. Prompt
+	// preparation is local and the transport write happens after unlocking.
+	workspaceRules := kind == "submit" && c.workspaceRulesOnce && c.promptInstructions != "" && !s.workspaceRulesAttemptedLocked()
+	if workspaceRules {
+		blocks = append([]wire.ContentBlock{wire.TextBlock(c.promptInstructions + "\n\n")}, blocks...)
+	}
 	req, err := c.preparePrompt(id, blocks)
 	if err != nil {
+		e.mu.Unlock()
 		return rejected, err
 	}
 	defer func() {
@@ -197,24 +228,15 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 			req.Abandon()
 		}
 	}()
-	e.mu.Lock()
-	if s.connection != c || s.active != nil || c.draftState == "busy" || e.closed {
-		e.mu.Unlock()
-		req.Abandon()
-		rejected.Deferred = true
-		return rejected, nil
-	}
 	prev, wasLost := s.savedSession, s.lost
 	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelPermission: make(chan struct{}), draftDone: make(chan struct{})}
-	if len(seeds) > 0 {
-		t.seed = seeds[0]
-	}
+	t.seed = seed
 	t.tools = c.tools
 	s.active = t
 	s.Turn, s.Phase, s.IdleConfirmed = t.id, "working", false
 	s.StopResolution, s.StopConfirmed = "", false
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
-	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id}
+	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id, WorkspaceRules: workspaceRules}
 	s.Operations[id] = record
 	if kind == "send" && s.Task.ID != "" && !c.usingV2() {
 		// ACP v1 can stream tools for the entire turn before its prompt

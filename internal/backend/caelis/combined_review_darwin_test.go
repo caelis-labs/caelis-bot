@@ -93,7 +93,7 @@ func TestNativeCombinedReview(t *testing.T) {
 	if err := resident.ConfigureDream(vault, ""); err != nil {
 		t.Fatal(err)
 	}
-	config := &api.ToolConnection{NotebookDirectory: vault.Path(), Instructions: botskills.Bootstrap(), SkillInstructions: botskills.Instructions(skillPath), BuiltinSkillRoots: []string{filepath.Dir(skillPath)}}
+	config := &api.ToolConnection{NotebookDirectory: vault.Path(), SkillInstructions: botskills.Instructions(skillPath), BuiltinSkillRoots: []string{filepath.Dir(skillPath)}}
 	config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
 		seed, err := vault.PrepareContext(ctx)
 		if err != nil {

@@ -127,6 +127,17 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 		b.mu.Unlock()
 		return "", "unavailable"
 	}
+	if !b.scopeWindowLocked(ctx) {
+		b.state.Window = oldWindow
+		b.state.Delivery.LastSent = oldLastSent
+		delete(b.state.Outputs, key)
+		if undoNote != nil {
+			undoNote()
+		}
+		_ = b.saveLocked()
+		b.mu.Unlock()
+		return "", "superseded"
+	}
 	owner := b.state.OwnerID
 	b.mu.Unlock()
 	work, cancel := context.WithTimeout(ctx, 15*time.Second)

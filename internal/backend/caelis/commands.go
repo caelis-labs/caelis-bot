@@ -86,6 +86,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	}
 	if len(scheduled) > 0 {
 		j := s.state.Operations[op]
+		j.WorkspaceRules, _ = ctx.Value(workspaceRulesKey{}).(bool)
 		j.Dream = scheduled[0].Dream
 		j.HostNotice = scheduled[0].HostNotice
 		j.SystemSource = scheduled[0].SystemSource
@@ -280,15 +281,16 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	original, retry := s.state.Operations[in.ID]
 	if retry && source == "user" && s.pastResidentOperationLocked(original.Path) {
 		fingerprint := s.state.ContextRequests[in.ID]
+		owner := s.operationChatOwner(original.Path)
 		s.mu.Unlock()
 		if fingerprint == "" {
-			return api.Receipt{ID: in.ID, Outcome: "unknown"}, nil
+			return api.Receipt{ID: in.ID, Outcome: "unknown", ChatOwner: owner}, nil
 		}
 		if fingerprint != submissionFingerprint(in, files) {
 			receipt.Message = "同一标识不能用于不同消息"
 			return receipt, nil
 		}
-		return api.Receipt{ID: in.ID, Outcome: productOutcome(wire.Outcome(original.Outcome))}, nil
+		return api.Receipt{ID: in.ID, Outcome: productOutcome(wire.Outcome(original.Outcome)), ChatOwner: owner}, nil
 	}
 	if retry && in.HostNotice && original.hostNotice() {
 		// Reconcile the original intent, including legacy summary sources.
@@ -296,6 +298,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		source = original.Source.Kind
 	}
 	sid := s.state.Session.SessionId
+	receipt.ChatOwner = v.ChatOwner
 	s.mu.Unlock()
 	if !retry && !v.CanSend && !(source == "user" && v.CanSteer) {
 		receipt.Deferred = true
@@ -353,6 +356,16 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	}
 	var out wire.CommandResult
 	var e error
+	var rules string
+	if !retry && v.CanSend {
+		rules, e = s.workspaceRules(ctx, sid)
+		if e != nil {
+			return receipt, e
+		}
+		if rules != "" {
+			ctx = context.WithValue(ctx, workspaceRulesKey{}, true)
+		}
+	}
 	if !retry {
 		s.mu.Lock()
 		if s.state.ContextInputs == nil {
@@ -374,6 +387,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		var seed string
 		s.cleanupContextLocked()
 		seed, e = s.state.Context.Prepare(api.WithContextSession(ctx, sid, s.state.RenewedBy), s.tools, in.ID)
+		seed = rules + seed
 		if e == nil && seed != "" {
 			if s.state.ContextInputs == nil {
 				s.state.ContextInputs = map[string]int{}
@@ -400,7 +414,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 				return receipt, nil
 			}
 			s.mu.Unlock()
-			return api.Receipt{ID: in.ID, Outcome: productOutcome(wire.Outcome(j.Outcome))}, nil
+			return api.Receipt{ID: in.ID, Outcome: productOutcome(wire.Outcome(j.Outcome)), ChatOwner: receipt.ChatOwner}, nil
 		}
 		s.mu.Unlock()
 	}
@@ -436,7 +450,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	s.bumpLocked()
 	s.mu.Unlock()
 	if save != nil {
-		return api.Receipt{ID: in.ID, Outcome: "unknown", Message: "发送回执未能保存，请重新连接核对"}, nil
+		return api.Receipt{ID: in.ID, Outcome: "unknown", Message: "发送回执未能保存，请重新连接核对", ChatOwner: receipt.ChatOwner}, nil
 	}
 	return receipt, nil
 }

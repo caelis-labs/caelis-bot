@@ -19,8 +19,10 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type Schedule struct {
@@ -75,6 +77,7 @@ type residentState struct {
 
 type Runtime struct {
 	*residentState
+	replyRoutes     *replyroute.Store
 	review          *reviewController // guarded by step
 	diagnostics     *diagnosticlog.Logger
 	deliveries      *systemDeliveryLog
@@ -86,7 +89,8 @@ type Runtime struct {
 	userWaiting      atomic.Int32
 	events           *eventplan.Engine
 	eventsErr        error
-	shellObserver    ShellObserver
+	callbacks        *eventcallback.Service
+	callbackUnreg    func()
 	dream            *dreamController  // guarded by step
 	idle             *idleConversation // guarded by step
 	handoff          *handoffStore     // application-private context seed
@@ -361,7 +365,12 @@ func (r *Runtime) Stop() {
 	r.mu.Lock()
 	r.stopped = true
 	cancel := r.cancel
+	unreg := r.callbackUnreg
+	r.callbackUnreg = nil
 	r.mu.Unlock()
+	if unreg != nil {
+		unreg()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -463,9 +472,10 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 		}
 		return nil
 	}
-	// A failed event store must not disable independently persisted reminders.
+	// A failed event or callback store must not disable independently persisted reminders.
 	scheduleErr := r.tickEvents(ctx)
-	defer func() { err = errors.Join(err, scheduleErr) }()
+	callbackErr := r.tickCallbacks(ctx)
+	defer func() { err = errors.Join(err, scheduleErr, callbackErr) }()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

@@ -50,10 +50,14 @@ func (e *routingEngine) Connect(ctx context.Context) error {
 		return err
 	}
 	e.testEngine.mu.Lock()
-	bound := e.tools != nil
+	tools := e.tools
 	e.testEngine.mu.Unlock()
-	if !bound {
+	if tools == nil {
 		return errors.New("missing fixture tool connection")
+	}
+	rules, err := os.ReadFile(filepath.Join(tools.NotebookDirectory, "AGENTS.md"))
+	if err != nil || strings.Count(string(rules), "# Personal Agent") != 1 {
+		return errors.New("resident connected before Notebook rules were ready")
 	}
 	e.mu.Lock()
 	gate := e.connectGate
@@ -258,6 +262,15 @@ func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
 	codex.publish()
 	codex.mu.Unlock()
 	memory := filepath.Join(a.root, "Notebook", "MEMORY.md")
+	rulesPath := filepath.Join(a.root, "Notebook", "AGENTS.md")
+	rules, err := os.ReadFile(rulesPath)
+	if err != nil || strings.Count(string(rules), "# Personal Agent") != 1 {
+		t.Fatal("rules unavailable on first runtime", err)
+	}
+	rules = append(rules, []byte("\nFixture user rule.\n")...)
+	if err := os.WriteFile(rulesPath, rules, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(memory, []byte("# Fixture shared memory\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +286,20 @@ func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
 	agy.mu.Unlock()
 
 	selectModel("caelis", "caelis-chat")
+	if rulesAfterSwitch, err := os.ReadFile(rulesPath); err != nil || string(rulesAfterSwitch) != string(rules) {
+		t.Fatal("runtime switch changed the shared Notebook rules", err)
+	}
+	child := filepath.Join(filepath.Dir(memory), "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, workspace := range []string{filepath.Dir(memory), child} {
+		task, err := a.tasks.StartTask(t.Context(), api.TaskStart{RequestID: "private-workspace-" + filepath.Base(workspace), Workspace: workspace, Prompt: "Synthetic Worker input."})
+		var rejected *api.WorkMessageRejection
+		if task.Outcome != "rejected" || !errors.As(err, &rejected) || rejected.Code != "workspace_invalid" {
+			t.Fatalf("Worker entered the resident workspace: %+v %v", task, err)
+		}
+	}
 	if a.Backend.ProviderInfo().ID != "caelis" || codex.Snapshot().Phase != "working" || agy.Snapshot().Phase != "working" {
 		t.Fatal("new selection did not take effect while original was active")
 	}
