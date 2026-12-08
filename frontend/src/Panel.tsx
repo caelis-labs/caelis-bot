@@ -32,6 +32,7 @@ import { botMenuPlugins, nativeMenuPlugins } from './attachment-menu-model';
 import { ScreenMessage } from './ScreenMessage';
 import { MediaMessage } from './MediaMessage';
 import { ChatScroll } from './chat-scroll';
+import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
 import { useI18n } from './i18n';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
@@ -593,6 +594,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [earlierBusy,setEarlierBusy]=useState(false);
  const prepend=useRef<{id:string;top:number}|null>(null);
  const scroll=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),position=useRef<ChatScroll|null>(null);
+ const scrollbar=useAutoHideScrollbar(scroll,{enabled:active,isProgrammatic:()=>position.current?.autoAdjusting??false});
  useLayoutEffect(()=>{const intent=new ChatScroll(scroll.current!);position.current=intent;
   const stopInput=intent.watchInput();
   return()=>{stopInput();position.current=null;};
@@ -611,7 +613,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  },[]);
  useLayoutEffect(()=>{
   if(!active)return;
-  prepend.current=null;position.current!.latest(true);setUnread(false);
+  prepend.current=null;position.current!.latest(true);scrollbar.current?.suppress();setUnread(false);
  },[activation]);
  useLayoutEffect(()=>{
   if(!active)return;
@@ -622,6 +624,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    const reserved=`${viewport.offsetWidth-viewport.clientWidth}px`;
    if(surface.style.getPropertyValue('--chat-scrollbar-width')!==reserved)surface.style.setProperty('--chat-scrollbar-width',reserved);
    position.current?.layout();
+   scrollbar.current?.sync();
   };
   layout();
   const resize=new ResizeObserver(layout);
@@ -675,7 +678,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   if(prepend.current){
    if(earlierBusy)return;
    const anchor=el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(prepend.current.id)}"]`);
-   if(anchor)el.scrollTop+=anchor.getBoundingClientRect().top-prepend.current.top;
+   if(anchor){el.scrollTop+=anchor.getBoundingClientRect().top-prepend.current.top;scrollbar.current?.suppress();}
    prepend.current=null;
   }else{
    position.current!.layout();

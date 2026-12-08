@@ -6,6 +6,7 @@ import {ArtifactLink} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
 import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
+import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools} from './WorkerTools';
 import {WorkerControls,type WorkerDraft} from './WorkerControls';
@@ -57,6 +58,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const drafts=useRef(new Map<string,WorkerDraft>());
  const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
+ const scrollbar=useAutoHideScrollbar(viewport,{enabled:active,isProgrammatic:()=>scroll.current?.autoAdjusting??false});
  const reading=useRef(new Map<string,{top:number;following:boolean}>());
  const prepend=useRef<{id:string;node:HTMLElement;top:number}>(undefined);
  const restore=useRef<number|undefined>(undefined);
@@ -69,10 +71,10 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   restore.current=old&&!old.following?old.top:undefined;
   if(restore.current!==undefined)intent.following=false;
   const stopInput=intent.watchInput();
-  intent.layout();setFollowing(intent.following);
+  intent.layout();scrollbar.current?.suppress();setFollowing(intent.following);
   wasAt.current=element.scrollTop;
   const observer=new ResizeObserver(()=>{
-   intent.layout();setFollowing(intent.following);setScrollable(element.scrollHeight-element.clientHeight>2);
+   intent.layout();scrollbar.current?.sync();setFollowing(intent.following);setScrollable(element.scrollHeight-element.clientHeight>2);
   });
   observer.observe(element);if(content.current)observer.observe(content.current);
   return()=>{
@@ -81,13 +83,14 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  },[id,active]);
  useLayoutEffect(()=>{
   const element=viewport.current;if(!active||!element)return;
-  if(restore.current!==undefined){element.scrollTop=restore.current;restore.current=undefined;}
+  if(restore.current!==undefined){element.scrollTop=restore.current;scrollbar.current?.suppress();restore.current=undefined;}
   const anchor=prepend.current;
   if(anchor?.id===id){
-   if(anchor.node.isConnected)element.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.top;
+   if(anchor.node.isConnected){element.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.top;scrollbar.current?.suppress();}
    prepend.current=undefined;
   }
   scroll.current?.layout();
+  scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
  },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{

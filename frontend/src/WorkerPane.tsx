@@ -6,6 +6,7 @@ import type {Task} from './backend/contract';
 import {backend,desktop} from './desktop';
 import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
+import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {knownWorkerTaskStatusKey,type useWorkerOutput} from './WorkerOutput';
 import {WorkerSpinner} from './WorkerTools';
 import {displayedWorkerTask} from './worker-title';
@@ -23,7 +24,8 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const [now,setNow]=useState(Date.now);
  const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState('');
  const [terminalError,setTerminalError]=useState('');
- const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null);
+ const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null),listScroll=useRef<HTMLDivElement>(null);
+ useAutoHideScrollbar(listScroll,{enabled:visible&&list});
  const focus=useRef<'detail'|'list'>(undefined);
  useLayoutEffect(()=>{
   if(!visible||focus.current!==(list?'list':'detail'))return;
@@ -88,7 +90,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  return <>
   <div className="desktop-worker-list" hidden={!list}>
    <h2 ref={heading} tabIndex={-1} className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
-   <div className="desktop-worker-list-scroll">
+   <div className="desktop-worker-list-scroll" ref={listScroll}>
     {visibleTasks.map(row)}
     {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>setRetry(value=>value+1)}>{t('chat.taskRetryRead')}</button></p>:
      !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}

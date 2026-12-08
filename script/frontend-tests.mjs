@@ -31,6 +31,7 @@ export const frontendTests = [
   'script/capture-editor.test.mjs',
   'script/capture-recovery.test.mjs',
   'script/worker-output.test.mjs',
+  'script/scrollbar-visibility.test.mjs',
   'script/media-preview.test.mjs',
   'script/web-approval-url.test.mjs',
   'script/pet-hit-mask.test.mjs',
