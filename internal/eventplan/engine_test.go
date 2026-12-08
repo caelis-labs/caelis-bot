@@ -3,7 +3,6 @@ package eventplan
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,10 +11,10 @@ import (
 	"time"
 )
 
-func setup(t *testing.T, run Runner) (*Engine, *time.Time) {
+func setup(t *testing.T) (*Engine, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC)
-	e, err := Open(filepath.Join(t.TempDir(), "events.json"), run, now)
+	e, err := Open(filepath.Join(t.TempDir(), "events.json"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,91 +31,51 @@ func tick(t *testing.T, e *Engine, now time.Time, d Delivery) {
 	}
 }
 
-func collect(t *testing.T, e *Engine, now time.Time, d Delivery) {
-	t.Helper()
-	tick(t, e, now, d)
-	e.workers.Wait()
-	tick(t, e, now, d)
-}
-
 func saveTestPlan(e *Engine, p Plan, now time.Time) (Plan, error) {
 	v := Event{ID: p.ID, Label: p.ID, Kind: "wake"}
-	if p.Event == "mail" && e.runner != nil {
-		v.Kind, v.Command, p.When = "shell", "fixture", "true"
-	}
-	return e.Save(p, &v, now, nil)
+	return e.Save(p, &v, now)
 }
 
-func TestSharedObservationCollectsUntilAcceptedAndCanBeReused(t *testing.T) {
-	for _, retain := range []bool{false, true} {
-		t.Run(fmt.Sprintf("retain=%t", retain), func(t *testing.T) {
-			samples := 0
-			e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-				samples++
-				return json.RawMessage(fmt.Sprintf(`{"version":%d}`, samples)), nil
-			})
-			def := Event{ID: "index", Label: "New index", Command: "read-index", Kind: "shell", Retain: retain}
-			request := Plan{ID: "original", Kind: "interval", Seconds: 60, When: "event.version >= 2"}
-			original, err := e.Save(request, &def, *now, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			shared, err := e.Save(Plan{ID: "shared", Event: def.ID, Kind: "after", Seconds: 121}, nil, *now, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var wakes []Wake
-			d := Delivery{Ready: func() bool { return true }, Submit: func(_ context.Context, w Wake) (string, error) {
-				wakes = append(wakes, w)
-				return "accepted", nil
-			}}
-			collect(t, e, original.Next, d)
-			if len(wakes) != 0 {
-				t.Fatal("nonmatch woke")
-			}
-			collect(t, e, original.Next.Add(time.Minute), d)
-			s := e.Snapshot()
-			if len(wakes) != 1 || !strings.Contains(wakes[0].Text, `{"version":2}`) || len(s.Events) != 1 ||
-				s.Plans[0].Finished.IsZero() || !s.Plans[1].Finished.IsZero() {
-				t.Fatal("acceptance deleted a shared definition or did not consume the original", s)
-			}
-			if err := e.RemoveEvent(def.ID); err == nil {
-				t.Fatal("removed an event with a consumer")
-			}
-			collect(t, e, shared.Next, d)
-			s = e.Snapshot()
-			if len(wakes) != 2 || len(s.Events) != map[bool]int{true: 1, false: 0}[retain] {
-				t.Fatal("wrong definition retention after last reference", s)
-			}
-			again, err := e.Save(request, &def, shared.Next, func() bool { t.Fatal("duplicate probed capability"); return false })
-			if err != nil || again.Finished.IsZero() {
-				t.Fatal("duplicate registration did not return original settlement", again, err)
-			}
-			if retain {
-				next, err := e.Save(Plan{ID: "reuse", Event: def.ID, Kind: "after", Seconds: 1}, nil, shared.Next, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				collect(t, e, next.Next, d)
-				if len(wakes) != 3 || wakes[2].ID == wakes[0].ID {
-					t.Fatal("reuse did not create an independent occurrence", wakes)
-				}
-				if err := e.RemoveEvent(def.ID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			tick(t, e, shared.Next.Add(8*24*time.Hour), d)
-			s = e.Snapshot()
-			if len(s.Events)+len(s.Plans)+len(s.Occurrences) != 0 {
-				t.Fatal("storage did not return to idle", s)
-			}
-			t.Logf("%d samples, %d wakes, one shot per arrangement, no definition after final cleanup", samples, len(wakes))
-		})
+func TestClockPlansConsumeOneShotAndRepeatInterval(t *testing.T) {
+	e, now := setup(t)
+	oneShot, err := saveTestPlan(e, Plan{ID: "one", Kind: "after", Seconds: 30}, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	periodic, err := saveTestPlan(e, Plan{ID: "periodic", Kind: "interval", Seconds: 60}, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wakes []Wake
+	d := Delivery{Ready: func() bool { return true }, Submit: func(_ context.Context, w Wake) (string, error) {
+		wakes = append(wakes, w)
+		return "accepted", nil
+	}}
+	tick(t, e, oneShot.Next, d)
+	if len(wakes) != 1 || wakes[0].Plan != "one" {
+		t.Fatalf("expected one-shot wake: %+v", wakes)
+	}
+	again, err := saveTestPlan(e, Plan{ID: "one", Kind: "after", Seconds: 30}, oneShot.Next)
+	if err != nil || again.Finished.IsZero() {
+		t.Fatalf("duplicate registration did not return original settlement: %+v, err=%v", again, err)
+	}
+	tick(t, e, periodic.Next, d)
+	tick(t, e, periodic.Next.Add(time.Minute), d)
+	if len(wakes) != 3 || wakes[1].ID == wakes[2].ID {
+		t.Fatalf("periodic clock failed to produce distinct occurrences: %+v", wakes)
+	}
+	if err := e.Remove(periodic.ID, periodic.Next.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, e, periodic.Next.Add(8*24*time.Hour), d)
+	s := e.Snapshot()
+	if len(s.Events)+len(s.Plans)+len(s.Occurrences) != 0 {
+		t.Fatalf("storage did not return to idle: %+v", s)
 	}
 }
 
 func TestFormerSharedBudgetDoesNotBlockIndependentReminders(t *testing.T) {
-	e, now := setup(t, nil)
+	e, now := setup(t)
 	for i := range 2 {
 		id := fmt.Sprintf("clock-%d", i)
 		if _, err := saveTestPlan(e, Plan{ID: id, Kind: "after", Seconds: 10 + i}, *now); err != nil {
@@ -137,7 +96,7 @@ func TestFormerSharedBudgetDoesNotBlockIndependentReminders(t *testing.T) {
 	if err = os.WriteFile(e.path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Open(e.path, nil, *now)
+	restored, err := Open(e.path, *now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +123,7 @@ func TestFormerSharedBudgetDoesNotBlockIndependentReminders(t *testing.T) {
 }
 
 func TestUnconfirmedWakeRestartsWithOriginalIdentity(t *testing.T) {
-	e, now := setup(t, nil)
+	e, now := setup(t)
 	plan, err := saveTestPlan(e, Plan{ID: "original", Kind: "after", Seconds: 1}, *now)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +136,7 @@ func TestUnconfirmedWakeRestartsWithOriginalIdentity(t *testing.T) {
 		return "unknown", nil
 	}}
 	tick(t, e, plan.Next, d)
-	restored, err := Open(e.path, nil, plan.Next)
+	restored, err := Open(e.path, plan.Next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +162,7 @@ func TestUnconfirmedWakeRestartsWithOriginalIdentity(t *testing.T) {
 }
 
 func TestBusyDeferralAndRejectedAttemptRetainLifecycle(t *testing.T) {
-	e, now := setup(t, nil)
+	e, now := setup(t)
 	plan, err := saveTestPlan(e, Plan{ID: "busy", Kind: "after", Seconds: 1}, *now)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +188,7 @@ func TestBusyDeferralAndRejectedAttemptRetainLifecycle(t *testing.T) {
 func TestOneShotStorageFallsBackToBoundedDedup(t *testing.T) {
 	for _, persist := range []bool{false, true} {
 		t.Run(fmt.Sprintf("persist=%t", persist), func(t *testing.T) {
-			e, now := setup(t, nil)
+			e, now := setup(t)
 			total := MaxHistory * 5
 			if persist {
 				total = 12
@@ -265,40 +224,6 @@ func TestOneShotStorageFallsBackToBoundedDedup(t *testing.T) {
 			if !e.NextCheck(after).IsZero() {
 				t.Fatal("idle scheduler kept a timer")
 			}
-			t.Logf("%d one-shot wakes, 0 active, 0 retained after expiry", total)
 		})
-	}
-}
-
-func TestInterruptedCollectionNeverReplaysOrWakes(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-		close(started)
-		<-release
-		return nil, errors.New("unknown output")
-	})
-	defer close(release)
-	p, err := saveTestPlan(e, Plan{ID: "observation", Event: "mail", Kind: "interval", Seconds: 60}, *now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tick(t, e, p.Next, noDelivery())
-	<-started
-	restored, err := Open(e.path, func(context.Context, Event) (json.RawMessage, error) {
-		t.Error("interrupted sample replayed")
-		return nil, nil
-	}, p.Next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	d := Delivery{Ready: func() bool { return true }, Submit: func(context.Context, Wake) (string, error) {
-		t.Error("unconfirmed sample dispatched")
-		return "accepted", nil
-	}}
-	tick(t, restored, p.Next.Add(time.Hour), d)
-	s := restored.Snapshot()
-	if len(s.Occurrences) != 1 || s.Occurrences[0].Status != "unknown" || s.Plans[0].Status != "suspended" {
-		t.Fatal("interrupted identity not preserved", s)
 	}
 }

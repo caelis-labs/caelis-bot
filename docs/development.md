@@ -286,16 +286,20 @@ settles the original pending callback receipt.
 For a worktree under the platform temporary directory, set
 `CAELIS_BOT_TEST_EFFECT_DIRECTORY` to a disposable writable directory outside
 that boundary so the Guardian file-write cases exercise native approval.
-For the Notebook scheduling matrix, use the executable extracted from the
-pinned Core release archive after verifying both digests against
-`resources/caelis-runtime/release.json`. The fixture starts an isolated
-Host, uses a controlled Bot clock and reads files and a loopback service.
-Use the v0.88.0 executable separately for the capability absence check.
+For the local event callback and clock scheduling matrix (including loopback
+HTTP protocol, concurrent retries, burst coalescing, pagination interruption
+and restart recovery, and write-only capability isolation), run:
 
 ```bash
-GOWORK=off CAELIS_BOT_TEST_SHELL_BINARY=/absolute/path/to/pinned/caelis   go test -race -v -count=1 -run 'Test(ClockOnly|ScheduleObservation|NotebookSchedule)' ./internal/bot
-GOWORK=off CAELIS_BOT_TEST_PREVIOUS_SHELL_BINARY=/absolute/path/to/previous/caelis   go test -v -count=1 -run TestNativeNotebookShellCapabilityAbsentOnPreviousRelease ./internal/backend/caelis
+GOWORK=off go test -race -v -count=1 ./internal/eventcallback ./internal/eventplan
+GOWORK=off go test -race -v -count=1 -run 'Test(ClockOnly|RetiredShell|LocalEventCallback|PrivateBridgeCallback)' ./internal/bot
+GOWORK=off go test -race -v -count=1 -run TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart ./internal/app
 ```
+
+To verify same-machine real runtime cross-turn background shell delivery with
+an isolated temporary store and synthetic local provider, set
+`CAELIS_BOT_TEST_BINARY` (for Caelis Host) or `CAELIS_BOT_TEST_CODEX` (for
+Codex App Server) and run the corresponding `TestNativeEventCallback*` test.
 
 `make smoke-caelis-live` is separately opt-in and billable; it requires an
 isolated configured `CAELIS_BOT_LIVE_STORE` and `CAELIS_BOT_LIVE_MODEL`.
@@ -326,9 +330,9 @@ The Antigravity case sends a synthetic image to its selected model.
 
 `TestCoreACPBotWaitsForRealV2ForegroundSettlement` uses
 `CAELIS_BOT_TEST_BINARY` and a synthetic provider on an isolated Core Host.
-With the isolated agy launcher and `CAELIS_BOT_TEST_SHELL_BINARY`,
-`TestLiveACPReminderAndNotebookCallback` exercises both Bot schedule
-producers and the real ACP receipt path.
+With an isolated agy launcher, `TestLiveACPReminderAndLocalCallback` exercises
+calendar reminder and local event callback wake delivery over the real ACP
+receipt path.
 
 ### Private Caelis Host fixtures
 

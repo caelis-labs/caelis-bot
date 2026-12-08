@@ -185,9 +185,11 @@ func TestCompactScheduleRegistrationAndNamespaces(t *testing.T) {
 	if !r.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"list","kind":"calendar","cursor":"`+cursor+`"}}`)).IsError {
 		t.Fatal("cursor filters not fenced")
 	}
-	invokeCompact(t, r, "bot_schedule", `{"request":{"type":"test","when":"true","sample":{}}}`)
-	if len(base.submissions) != 0 {
-		t.Fatal("pure test dispatched")
+	if !r.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"test","when":"true","sample":{}}}`)).IsError {
+		t.Fatal("retired CEL condition test accepted")
+	}
+	if !r.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"dry_run","observe":"echo {}","when":"true"}}`)).IsError {
+		t.Fatal("retired dry_run accepted")
 	}
 	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"remove","automation":"calendar:same-id"}}`)
 	if len(r.State().Schedules) != 0 || len(r.events.Snapshot().Plans) != 1 {

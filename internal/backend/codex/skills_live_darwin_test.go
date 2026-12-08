@@ -287,13 +287,13 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if strings.Contains(workerRequest, skillPath) || strings.Contains(workerRequest, skillMarkers["SKILL.md"]) {
 		t.Fatal("resident skill leaked into native worker")
 	}
-	nativeEngine, err := eventplan.Open(filepath.Join(dir, "events.json"), nil, time.Now())
+	nativeEngine, err := eventplan.Open(filepath.Join(dir, "events.json"), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
 	definition := eventplan.Event{ID: "native-event", Label: "Native fixture", Kind: "wake", Context: "Synthetic scheduled activation"}
-	plan, err := nativeEngine.Save(eventplan.Plan{ID: definition.ID, Kind: "after", Seconds: 1}, &definition, now, nil)
+	plan, err := nativeEngine.Save(eventplan.Plan{ID: definition.ID, Kind: "after", Seconds: 1}, &definition, now)
 	if err != nil {
 		t.Fatal(err)
 	}

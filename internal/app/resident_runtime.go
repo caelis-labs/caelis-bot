@@ -26,9 +26,6 @@ type residentRuntime struct {
 // Called with the application lifecycle locked. Both residents use the same
 // Notebook, the same task manager, and provider-specific native bindings.
 func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettings, resident *bot.Runtime) (*residentRuntime, error) {
-	if profile, err := a.setup.Profile("caelis"); err == nil {
-		resident.ConfigureShellObserver(caelis.NewNotebookObserver(profile, filepath.Join(a.root, "Notebook")))
-	}
 	resident.BindEngine(engine)
 	configuredPluginRevision := uint64(0)
 	bridge, err := bot.Serve(resident)
@@ -142,6 +139,9 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 			bridge.Close()
 		}
 		return nil, err
+	}
+	if a.eventCallbacks != nil {
+		resident.ConfigureEventCallbacks(a.eventCallbacks)
 	}
 	return &residentRuntime{settings: settings, engine: engine, bot: resident, bridge: bridge, pluginRevision: configuredPluginRevision}, nil
 }

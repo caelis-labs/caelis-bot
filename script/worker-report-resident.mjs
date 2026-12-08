@@ -277,10 +277,10 @@ async function scenario(mode) {
   const created = new Date().toISOString();
   const migration = { version: 1, digest: 'absent', completed: created };
   const originalLedger = mode === 'fault' ? {
-    version: 2, migration, occurrences: [],
+    version: 3, migration, occurrences: [],
     events: [{ id: recoveryPlan, label: 'Isolated recovery wake', context: recoveryPlan, kind: 'wake', created }],
     plans: [{
-      id: recoveryPlan, event: recoveryPlan, kind: 'after', seconds: 1, when: 'true', timeZone: 'UTC',
+      id: recoveryPlan, event: recoveryPlan, kind: 'after', seconds: 1,
       created, next: new Date(due).toISOString(), expires: new Date(due + 3600000).toISOString(), status: 'active',
     }],
   } : {
@@ -337,7 +337,7 @@ async function scenario(mode) {
       assert.match(fault.reason, /kind=filesystem.*os_code=[1-9]\d*.*outcome=failed/);
       assert.deepEqual(await readJSON(ledger + '.saved'), originalLedger);
     } else {
-      await until('legacy ledger upgraded', async () => (await readJSON(ledger)).version === 2);
+      await until('legacy ledger upgraded', async () => (await readJSON(ledger)).version === 3);
       assert.equal((await readJSON(ledger)).wakeAttempts, undefined, 'the obsolete budget must leave the ledger');
       const cleaned = await stat(ledger);
       assert.notEqual(cleaned.ino, original.ino, 'upgrade should atomically replace the document');
