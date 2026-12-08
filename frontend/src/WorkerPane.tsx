@@ -59,11 +59,11 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
  // WorkerTasks already orders by recorded activity, with a stable tie-break.
- const eligible=(list?tasks:undefined)?.filter(task=>
-  !task.awaitingInput&&task.outcome!=='unknown'&&task.outcome!=='unconfirmed')??[];
+ const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput)??[];
+ // A live turn can be running while its input receipt is still unresolved.
  const running=eligible.filter(isRunning);
  const recent=eligible.filter(task=>{
-  if(task.status!=='completed')return false;
+  if(task.status!=='completed'||task.outcome==='unknown'||task.outcome==='unconfirmed')return false;
   const at=Date.parse(task.lastActivityAt??task.createdAt??'');
   return at>=now-recentTaskWindow&&at<=now;
  }).slice(0,Math.max(0,taskListTarget-running.length));
