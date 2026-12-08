@@ -367,13 +367,13 @@ func (s *Service) ReadWorkOperation(ctx context.Context, in api.WorkOperationQue
 	if s.route(in.TaskID) == "" {
 		p, ok := s.local.(api.WorkOperationReader)
 		if !ok {
-			return api.WorkOperation{}, errors.New("worker_reconcile_unsupported")
+			return api.WorkOperation{}, api.ErrWorkOperationUnsupported
 		}
 		return p.ReadWorkOperation(ctx, in)
 	}
 	c, runtime, err := s.connection(in.TaskID)
 	if err != nil {
-		return api.WorkOperation{}, api.ErrWorkOperationUnsupported
+		return api.WorkOperation{}, err
 	}
 	out, err := s.peerCall(ctx, c, workerpeer.Request{Action: "operation", Runtime: runtime, Query: in})
 	return out.Operation, err

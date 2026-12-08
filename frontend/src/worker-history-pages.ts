@@ -41,6 +41,20 @@ function legacyPages(conversation:TaskConversation,shown:number):WorkerHistoryPa
 export function updateWorkerHistory(previous:WorkerHistoryPages|undefined,next:TaskConversation,bridge:TaskConversation[]=[]):WorkerHistoryPages{
  if(!next.history?.paged)return legacyPages(next,previous?.earlier.length??0);
  if(!previous?.latest.history?.paged||!previous.latest.history.items.length)return {latest:next,earlier:[],remaining:[],before:next.history.before??''};
+ if(bridge.length){
+  const refreshed=new Set(bridge.flatMap(page=>page.history?.items.map(workerItemIdentity)??[]));
+  const earlier:TaskConversation[]=[];
+  // The bridge rereads a contiguous suffix. Its first page can start inside
+  // a turn, so only a shared row establishes where to replace cached history.
+  for(const page of [...previous.earlier,previous.latest]){
+   const items=page.history?.items;
+   const overlap=items?.findIndex(item=>refreshed.has(workerItemIdentity(item)))??-1;
+   if(overlap<0){earlier.push(page);continue;}
+   if(overlap>0&&items)earlier.push(selectItems(page,items.slice(0,overlap)));
+   break;
+  }
+  return {...previous,earlier:[...earlier,...bridge],latest:next};
+ }
  const firstIncoming=workerHistoryPageKey(next);
  const oldItems=previous.latest.history.items;
  const firstOverlap=oldItems.findIndex(item=>workerItemIdentity(item)===firstIncoming);
@@ -49,14 +63,15 @@ export function updateWorkerHistory(previous:WorkerHistoryPages|undefined,next:T
  const prefix=firstOverlap>=0?oldItems.slice(0,firstOverlap):oldItems.filter(item=>!nextIDs.has(workerItemIdentity(item)));
  const displaced=prefix.length?[selectItems(previous.latest,prefix)]:[];
  // A native read can grow back to a wider window after an oversized page.
- const expanded=firstOverlap<0&&prefix.length<oldItems.length;
+ const expanded=firstOverlap<0&&oldItems.some(item=>nextIDs.has(workerItemIdentity(item)));
  const earlier=expanded?previous.earlier.flatMap(page=>{
   const items=page.history?.items;
-  if(!items?.some(item=>nextIDs.has(workerItemIdentity(item))))return [page];
+  if(!items)return [page];
   const kept=items.filter(item=>!nextIDs.has(workerItemIdentity(item)));
+  if(kept.length===items.length)return [page];
   return kept.length?[selectItems(page,kept)]:[];
  }):previous.earlier;
- return {...previous,earlier:[...earlier,...displaced,...bridge],latest:next,
+ return {...previous,earlier:[...earlier,...displaced],latest:next,
   before:expanded&&!earlier.length?next.history.before??'':previous.before};
 }
 
@@ -99,10 +114,14 @@ export async function connectWorkerHistory(previous:TaskConversation|undefined,n
   page=await read(before);
   if(!page.history?.paged)throw new Error('worker_history_boundary_changed');
   if(page.history.items.some(item=>old.has(workerItemIdentity(item)))){
-   let lastOverlap=page.history.items.length-1;
-   while(!old.has(workerItemIdentity(page.history.items[lastOverlap])))lastOverlap--;
-   const gap=page.history.items.slice(lastOverlap+1);
-   if(gap.length)pages.unshift(selectItems(page,gap));
+   const items=page.history.items;
+   let overlap=items.length-1;
+   while(!old.has(workerItemIdentity(items[overlap])))overlap--;
+   // A pending input and its settled version have the same ID. Replace the
+   // overlapping turn from native history, including any retracted activity.
+   const turn=items[overlap].turnKey;
+   while(overlap>0&&turn&&items[overlap-1].turnKey===turn)overlap--;
+   pages.unshift(selectItems(page,items.slice(overlap)));
    break;
   }
   pages.unshift(page);
