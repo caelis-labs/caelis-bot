@@ -21,11 +21,8 @@ to preserve decisions and important constraints without growing a transcript or
 reducing memory to vague labels. Do not fill a quota or discard useful facts just
 to make the file shorter.
 
-At the first input of a new Bot session, the app supplies readable `MEMORY.md` as
-saved context. It does not reload the file on every turn or inject note bodies or
-`INDEX.md`. Read the latest file when updating it or checking a change; do not
-assume a missing or unreadable file was supplied. Preserve unrelated edits and
-confirm a memory update only after the write succeeds.
+Read the current `MEMORY.md` when checking a change or preparing an update.
+Preserve unrelated edits and confirm a memory update after reading it back.
 
 ## Find and save continuing work
 
@@ -70,8 +67,8 @@ latest instructions.
 
 ## Resume after automatic context renewal
 
-The app may start a fresh context when the user returns after a long absence.
-Use the supplied `MEMORY.md` and read linked Notebook files as needed. If a user
+After a handoff, read the relevant Notebook files and verify the original
+task and arrangement records. If a user
 asks about an earlier exchange, use the read-only archive directory supplied by
 your resident runtime, or the `ChatHistory` directory beside the Notebook when
 no path is supplied. Follow the runtime's file access and approval policy.

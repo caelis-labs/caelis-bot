@@ -17,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
@@ -33,8 +34,21 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", dir)
 	t.Setenv("CODEX_HOME", home)
-	skillPath, err := botskills.Install(dir)
+	vault, err := notebook.OpenVault(filepath.Join(dir, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	const userRules = "Isolated user rule for native discovery."
+	if err := os.WriteFile(filepath.Join(vault.Path(), "AGENTS.md"), []byte(userRules), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := botworkspace.EnsureNotebookRules(vault.Path()); err != nil {
+		t.Fatal(err)
+	}
+	skillPath, err := botskills.InstallProject(vault.Path(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +68,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		}
 	}
 
-	vault, err := notebook.OpenVault(filepath.Join(dir, "Notebook"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer vault.Close()
 	os.WriteFile(filepath.Join(vault.Path(), "MEMORY.md"), []byte("# Memory\nNative core identity."), 0600)
 	handoffPath := filepath.Join(vault.Path(), notebook.HandoffName)
 	var mu sync.Mutex
@@ -130,7 +139,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	tools.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	tools.Env["CAELIS_BOT_MCP_HELPER"] = "1"
 	tools.Env["FIXTURE_AUTH"] = "synthetic-only"
-	tools.Instructions = botskills.Instructions(skillPath)
+	tools.NotebookDirectory = vault.Path()
 	tools.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
 		seed, err := vault.PrepareContext(ctx)
 		if err != nil {
@@ -184,8 +193,17 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if len(initial) != 3 {
 		t.Fatalf("expected two native file-read stages: %d model requests", len(initial))
 	}
-	if !strings.Contains(initial[0], skillPath) || strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
-		t.Fatal("metadata absent or eager body injection")
+	canonicalSkillPath, err := filepath.EvalSymlinks(skillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(initial[0], "# Personal Agent") != 1 || strings.Count(initial[0], userRules) != 1 {
+		t.Fatal("Codex did not load the Notebook rules and custom guidance exactly once")
+	}
+	if !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
+		!strings.Contains(initial[0], "Operate Caelis Bot tools for Worker tasks") ||
+		strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
+		t.Fatal("native skill metadata absent or body eagerly loaded")
 	}
 	if !strings.Contains(initial[1], skillMarkers["SKILL.md"]) || strings.Contains(initial[1], skillMarkers["references/tasks.md"]) || !strings.Contains(initial[2], skillMarkers["references/tasks.md"]) {
 		t.Fatal("native file tools did not progressively load skill")
@@ -255,6 +273,10 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], "Read the applicable guide and its task reference.") {
 		t.Fatal("new session context did not reset and restore")
 	}
+	if strings.Count(nextRequests[4], "# Personal Agent") != 1 || strings.Count(nextRequests[4], userRules) != 1 ||
+		strings.Contains(nextRequests[4], skillMarkers["SKILL.md"]) {
+		t.Fatal("new native thread lost workspace discovery or eagerly loaded the manual")
+	}
 	if resident.PrepareHandoffContext().HandoffDigest != "" {
 		t.Fatal("accepted private handoff was not consumed")
 	}
@@ -284,7 +306,9 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	workerRequest := requests[5]
 	mu.Unlock()
-	if strings.Contains(workerRequest, skillPath) || strings.Contains(workerRequest, skillMarkers["SKILL.md"]) {
+	if strings.Contains(workerRequest, canonicalSkillPath) || strings.Contains(workerRequest, "caelis-bot-core/SKILL.md") ||
+		strings.Contains(workerRequest, skillMarkers["SKILL.md"]) ||
+		strings.Contains(workerRequest, "# Personal Agent") || strings.Contains(workerRequest, userRules) {
 		t.Fatal("resident skill leaked into native worker")
 	}
 	nativeEngine, err := eventplan.Open(filepath.Join(dir, "events.json"), nil, time.Now())
@@ -327,6 +351,40 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	}
 	if nativeEngine.Snapshot().Occurrences[0].Status != "completed" {
 		t.Fatal("original native completion not retained")
+	}
+	sessionID := s.ConversationState().Session
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewSession(SessionOptions{Binary: binary, Directory: vault.Path(), StateFile: filepath.Join(dir, "binding.json"), BotTools: tools})
+	t.Cleanup(func() { _ = reopened.Close(context.Background()) })
+	if err := reopened.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ConversationState().Session != sessionID {
+		t.Fatal("Codex replaced the original native thread during reconnect")
+	}
+	receipt, err := reopened.Submit(ctx, api.Submission{ID: "after-reconnect", Text: "Verify resumed workspace discovery."}, nil)
+	if err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	for revision := uint64(0); ; {
+		view, err := reopened.WaitSnapshot(ctx, revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Phase == "completed" && view.CanSend {
+			break
+		}
+		revision = view.Revision
+	}
+	mu.Lock()
+	last := requests[len(requests)-1]
+	mu.Unlock()
+	if !strings.Contains(last, "Verify resumed workspace discovery.") ||
+		strings.Count(last, "# Personal Agent") != 1 || strings.Count(last, userRules) != 1 ||
+		strings.Contains(last, skillMarkers["SKILL.md"]) {
+		t.Fatal("resumed native thread lost rules, received duplicates, or loaded the manual")
 	}
 	t.Log("native provider requests contain metadata first, then only the explicitly loaded body/reference")
 }

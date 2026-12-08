@@ -302,13 +302,32 @@ can restore missing tool displays and recover the original Markdown of matching
 older IM rows after reconnect. It only patches known replies and does not replay
 the native turn.
 
-[Packaged English skills](../internal/botskills/skills.go) install owned bundles under
-private `app-skills`, preserving Notebook/plugin/custom skills. Discovery exposes only
-name, description and location; native file tools load bodies/references on demand.
-Codex uses resident developer metadata. Caelis uses the Notebook's selected
-`skill_dirs` for discovery. Neither installs globally or copies the private catalog/Notebook
-into ordinary sessions/Workers. Running Workers retain start context. Behavior changes
-require checking Bot guidance; architecture-only edits do not.
+The resident binding installs the English Personal Agent rules in
+`Notebook/AGENTS.md` before connecting or switching runtimes. The app locks
+the Notebook while it updates its marked block and publishes the combined file
+atomically. Bytes outside the marked block remain user-owned.
+
+Codex and official `agy acp` discover instructions in their Notebook cwd.
+Caelis v0.92.1 discovers project Skills in its explicit Application profile.
+That profile does not support CWD instruction inheritance, so the Bot
+includes the root document with the first applicable resident input. The
+same path covers Core-managed ACP peers without known native discovery.
+Core-managed Antigravity uses native discovery from the Notebook cwd.
+The direct ACP adapter uses native discovery for official `agy acp`, an
+advertised appended system prompt for compatible peers, or a prompt context
+block on the first applicable input. The compatibility input follows the
+original session's receipt through restart. An uncertain input is never
+repeated. These paths preserve existing turns and keep dynamic context,
+approval policy and execution with their existing owners. Runtime caches and
+an earlier session's history can limit when an edited rule becomes effective.
+
+[Packaged English skills](../internal/botskills/skills.go) are installed for the
+resident in `Notebook/.agents/skills`. The app retains its private bundled copy
+for host workflows. Discovery exposes metadata and the model reads the manual
+and its references on demand. Worker scopes receive their own native rules and
+skills. New Worker input cannot use the private Notebook as its workspace,
+including a nested directory. Original approval, question, and receipt access
+stays with the existing owner.
 
 Resident project Skills live under `Notebook/.agents/skills`. Codex discovers
 this directory natively. The Bot adapter registers it as a Skill directory for

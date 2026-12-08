@@ -1,0 +1,112 @@
+package botworkspace
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+func TestNotebookRulesCreateUpgradeAndPreserveUserBytes(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		prior  string
+		custom string
+	}{
+		{name: "new Notebook"},
+		{name: "unmanaged", prior: "\xef\xbb\xbfCustom rule.\r\n\r\nNo trailing newline", custom: "Custom rule.\r\n\r\nNo trailing newline"},
+		{name: "upgrade", prior: "Custom before.\r\n" + rulesStart + "\r\nold\r\n" + rulesEnd + "\r\nCustom after.\n", custom: "Custom before.\r\nCustom after.\n"},
+		{name: "duplicate from earlier installation", prior: rulesStart + "\nold\n" + rulesEnd + "\nCustom rule.\n" + rulesStart + "\nolder\n" + rulesEnd, custom: "Custom rule.\n"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			notebook := filepath.Join(t.TempDir(), "Notebook")
+			path := filepath.Join(notebook, notebookRulesFile)
+			if scenario.prior != "" {
+				if err := os.Mkdir(notebook, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(scenario.prior), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := EnsureNotebookRules(notebook); err != nil {
+				t.Fatal(err)
+			}
+			want, err := ReadNotebookRules(notebook)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, end := bytes.Index([]byte(want), []byte(rulesStart)), bytes.Index([]byte(want), []byte(rulesEnd))
+			if start < 0 || end <= start || bytes.Count([]byte(want), []byte(rulesStart)) != 1 ||
+				!bytes.Equal([]byte(want[start+len(rulesStart)+1:end]), personalAgentRules) {
+				t.Fatalf("expected one current managed block: %q", want)
+			}
+			prefix := ""
+			if bytes.HasPrefix([]byte(scenario.prior), []byte("\xef\xbb\xbf")) {
+				prefix = "\xef\xbb\xbf"
+			}
+			if custom := want[:start] + want[end+len(rulesEnd)+1:]; custom != prefix+scenario.custom {
+				t.Fatalf("custom bytes changed: %q", custom)
+			}
+			priorInfo, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := EnsureNotebookRules(notebook); err != nil {
+				t.Fatal(err)
+			}
+			afterInfo, err := os.Stat(path)
+			if err != nil || !os.SameFile(priorInfo, afterInfo) {
+				t.Fatal("idempotent install replaced the existing file", err)
+			}
+		})
+	}
+}
+
+func TestConcurrentRuleInstallationKeepsNotebookData(t *testing.T) {
+	notebook := t.TempDir()
+	saved := map[string]string{notebookRulesFile: "Custom rules", "MEMORY.md": "Private memories", "baseline.log": "Private history"}
+	for name, content := range saved {
+		if err := os.WriteFile(filepath.Join(notebook, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var writers sync.WaitGroup
+	for range 8 {
+		writers.Go(func() {
+			if err := EnsureNotebookRules(notebook); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	writers.Wait()
+	for name, content := range saved {
+		body, err := os.ReadFile(filepath.Join(notebook, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == notebookRulesFile {
+			if bytes.Count(body, personalAgentRules) != 1 || !bytes.HasSuffix(body, []byte(content)) {
+				t.Fatal("concurrent writers lost rules or added a duplicate managed block")
+			}
+		} else if string(body) != content {
+			t.Fatalf("installation changed %s", name)
+		}
+	}
+}
+
+func TestMalformedNotebookRuleMarkersKeepOriginal(t *testing.T) {
+	notebook := t.TempDir()
+	path := filepath.Join(notebook, notebookRulesFile)
+	original := "User text\n" + rulesStart + "\nRead-only recovery"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureNotebookRules(notebook); err == nil {
+		t.Fatal("accepted ambiguous managed content")
+	}
+	if body, err := os.ReadFile(path); err != nil || string(body) != original {
+		t.Fatal("failed recovery changed the user's document", err)
+	}
+}

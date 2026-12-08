@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,6 +171,50 @@ func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.
 	}
 	if _, err := a.DecideWorkerApproval(t.Context(), decision); err != nil || len(e.decisions) != 1 {
 		t.Fatal("sent Worker decision repeated", err, e.decisions)
+	}
+}
+
+func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
+	choices := []api.Choice{{ID: "host-allow", Scope: "allow_once"}, {ID: "host-reject", Scope: "reject_once"}}
+	requests := []api.Approval{
+		{ID: "authorized-read", Owner: "task", Status: "pending", Action: "read", Target: "assigned fixture", Choices: choices},
+		{ID: "unneeded-delete", Owner: "task", Status: "pending", Action: "delete", Target: "unrelated fixture", Choices: choices},
+		{ID: "needed-risk", Owner: "task", Status: "pending", Action: "execute", Target: "necessary privileged fixture operation", Choices: choices},
+		{ID: "ambiguous", Owner: "task", Status: "pending", Action: "permission", Title: "Allow access?", Choices: choices},
+		{ID: "user-only", Owner: "task", Status: "pending", URL: "https://example.test/login", Choices: choices},
+	}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: requests}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+	a.observeWorkerApprovalNotice(t.Context(), a.allApprovalSnapshot())
+	for _, selection := range [][2]string{{"authorized-read", "host-allow"}, {"unneeded-delete", "host-reject"}} {
+		// The test supplies the resident's judgment. The fixture only observes
+		// original approval dispatch and never applies the described action.
+		input, err := json.Marshal(map[string]any{"request": map[string]string{
+			"type": "decide", "approval": selection[0], "choice": selection[1],
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := a.companion.CallTool(t.Context(), "bot_interactions", input)
+		if result.IsError || result.StructuredContent["outcome"] != "sent" {
+			t.Fatalf("native decision delivery failed: %+v", result)
+		}
+	}
+	for _, id := range []string{"needed-risk", "ambiguous", "user-only"} {
+		if !slices.ContainsFunc(a.Backend.Snapshot().Approvals, func(card api.Approval) bool {
+			return card.ID == id && card.Status == "pending"
+		}) {
+			t.Fatalf("original approval card unavailable for %s", id)
+		}
+	}
+	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: "user-only", Choice: "host-allow"}); err == nil {
+		t.Fatal("resident accepted a user-only approval")
+	}
+	if len(e.decisions) != 2 || e.decisions[0].ID != "authorized-read" || e.decisions[0].Choice != "host-allow" ||
+		e.decisions[1].ID != "unneeded-delete" || e.decisions[1].Choice != "host-reject" {
+		t.Fatalf("approval dispatch crossed the original decisions: %+v", e.decisions)
 	}
 }
 

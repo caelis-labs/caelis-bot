@@ -196,7 +196,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	connection := bridge.Config(executable)
 	connection.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	connection.Env["CAELIS_BOT_MCP_HELPER"], connection.Env["FIXTURE_AUTH"] = "1", "synthetic-only"
-	connection.Instructions, connection.SkillInstructions = botskills.Bootstrap(), botskills.Instructions(skill)
+	connection.SkillInstructions = botskills.Instructions(skill)
 	connection.Instructions += "\nRead-only fixture conversation: " + history
 	connection.PrepareContext = vault.PrepareContext
 	connection.NotebookDirectory = notebook

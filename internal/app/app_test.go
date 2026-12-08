@@ -488,20 +488,20 @@ func TestNotebookSkillIsResidentOnlyAndRegeneratesExternalNotes(t *testing.T) {
 	e.mu.Lock()
 	binding := e.tools.Clone()
 	e.mu.Unlock()
-	if binding.NotebookDirectory != filepath.Join(root, "Notebook") || !strings.Contains(binding.SkillInstructions, a.skillPath) || !strings.Contains(binding.Instructions, "read the bot-core Skill") || strings.Contains(binding.Instructions, a.skillPath) || strings.Contains(binding.WorkerInstructions, "bot-core") {
-		t.Fatal("Notebook/skill not bound")
+	if binding.NotebookDirectory != filepath.Join(root, "Notebook") || binding.Instructions != "" ||
+		binding.SkillInstructions != "" || strings.Contains(binding.WorkerInstructions, "bot-core") {
+		t.Fatal("native resident injected rules or manual metadata")
 	}
-	if strings.Contains(binding.WorkerInstructions, "Notebook") || strings.Contains(binding.WorkerInstructions, a.skillPath) {
-		t.Fatal("skill forwarded to worker")
+	rules, err := os.ReadFile(filepath.Join(binding.NotebookDirectory, "AGENTS.md"))
+	if err != nil || strings.Count(string(rules), "# Personal Agent") != 1 {
+		t.Fatal("resident rules were unavailable", err)
 	}
-	content, err := os.ReadFile(a.skillPath)
-	if err != nil || !strings.Contains(string(content), "MEMORY.md") {
+	skillPath := filepath.Join(binding.NotebookDirectory, ".agents", "skills", "caelis-bot-core")
+	content, err := os.ReadFile(filepath.Join(skillPath, "SKILL.md"))
+	if err != nil || !strings.Contains(string(content), "(references/memory.md)") {
 		t.Fatal("packaged skill missing", err)
 	}
-	if strings.Contains(binding.SkillInstructions, "# Restore your context") || strings.Contains(binding.SkillInstructions, "MEMORY.md") {
-		t.Fatal("skill body or memory eagerly injected")
-	}
-	if _, err = os.ReadFile(filepath.Join(filepath.Dir(a.skillPath), "references", "tasks.md")); err != nil {
+	if _, err = os.ReadFile(filepath.Join(skillPath, "references", "tasks.md")); err != nil {
 		t.Fatal(err)
 	}
 	note := filepath.Join(binding.NotebookDirectory, "external.md")

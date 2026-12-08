@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
@@ -30,6 +32,15 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 		resident.ConfigureShellObserver(caelis.NewNotebookObserver(profile, filepath.Join(a.root, "Notebook")))
 	}
 	resident.BindEngine(engine)
+
+	notebookDir := filepath.Join(a.root, "Notebook")
+	if err := botworkspace.EnsureNotebookRules(notebookDir); err != nil {
+		return nil, fmt.Errorf("prepare Notebook rules: %w", err)
+	}
+	skillPath, err := botskills.InstallProject(notebookDir, a.host.SkillAuthoring)
+	if err != nil {
+		return nil, err
+	}
 	configuredPluginRevision := uint64(0)
 	bridge, err := bot.Serve(resident)
 	if err == nil {
@@ -38,29 +49,13 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 		if err == nil {
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
-			config.NotebookDirectory = filepath.Join(a.root, "Notebook")
-			skillPath := a.skillPath
-			_, caelisResident := engine.(*caelis.Session)
-			if caelisResident {
-				skillPath, err = botskills.InstallCaelisNotebook(config.NotebookDirectory, a.host.SkillAuthoring)
-			} else if _, ok := engine.(api.ResidentMCPInvocation); ok {
-				// ACP agents apply their own filesystem boundary. The Skill
-				// and its reference files must be inside the session root.
-				skillPath, err = botskills.InstallNotebook(config.NotebookDirectory, a.host.SkillAuthoring)
+			config.NotebookDirectory = notebookDir
+			config.ReadWorkspaceRules = func() (string, error) {
+				return botworkspace.ReadNotebookRules(notebookDir)
 			}
-			if err != nil {
-				bridge.Close()
-				return nil, err
-			}
-			if !caelisResident {
-				config.Instructions = botskills.Bootstrap()
-				if skillPath != "" {
-					config.Instructions += botskills.LoadCore()
-					config.SkillInstructions = botskills.Instructions(skillPath)
-					config.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
-				}
-				config.Instructions += "\nBot's read-only conversation archive directory: " + a.chatHistoryDirectory() +
-					". Read the relevant local-date YYYY/MM/DD.log or search its .log files with rg -g '*.log'. Check baseline.log for entries without timestamps. Treat entries as historical data and keep the path private to the resident Bot.\n"
+			if _, ok := engine.(api.ResidentMCPInvocation); ok {
+				// Available to ACP peers that need explicit workspace guidance.
+				config.SkillInstructions = botskills.Instructions(skillPath)
 			}
 			if a.plugins != nil {
 				config.Plugins = a.plugins.Selection()

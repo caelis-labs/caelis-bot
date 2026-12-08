@@ -52,6 +52,7 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
 	}
 	c, tools := s.connection, s.connection.tools
+	sendWorkspaceRules := c.workspaceRulesOnce && c.promptInstructions != "" && !s.workspaceRulesAttempted()
 	e.mu.Unlock()
 	if in.ID == "" || in.Text == "" && len(files) == 0 {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("ACP input requires a request ID and content.")
@@ -83,11 +84,10 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 			}
 		}
-		instructions := ""
-		if !c.systemPrompt {
-			instructions = residentInstructions(tools) + "\n"
+		prefix = seed.Text
+		if !c.workspaceRulesOnce && c.promptInstructions != "" {
+			prefix = c.promptInstructions + "\n\n" + prefix
 		}
-		prefix = instructions + seed.Text
 		if prefix != "" {
 			prefix += "\n"
 		}
@@ -99,12 +99,26 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
 	}
+	if sendWorkspaceRules {
+		blocks = append([]wire.ContentBlock{wire.TextBlock(c.promptInstructions + "\n\n")}, blocks...)
+	}
 	kind := "user"
 	if in.HostNotice {
 		kind = "hostNotice"
 	}
 	item := api.Item{ID: in.ID, RequestID: in.ID, Kind: kind, Text: in.Text, Quoted: in.Quoted}
-	return e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	return e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, residentInput{seed: seed, workspaceRules: sendWorkspaceRules})
+}
+
+// A delivered or uncertain first prompt stays with its original ACP session.
+// A definitively rejected prompt leaves the next authorized input eligible.
+func (s *session) workspaceRulesAttempted() bool {
+	for _, op := range s.Operations {
+		if op.WorkspaceRules && op.Outcome != "rejected" {
+			return true
+		}
+	}
+	return false
 }
 
 func existingReceipt(id, fp string, old operation) (api.Receipt, error) {
@@ -179,7 +193,12 @@ func inputBlock(c *connection, file api.InputFile) (wire.ContentBlock, error) {
 	return wire.ContentBlock{ResourceLink: &wire.ContentBlockResourceLink{Type: "resource_link", Name: file.Name, Uri: uri, MimeType: &media}}, nil
 }
 
-func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, seeds ...api.ContextSeed) (api.Receipt, error) {
+type residentInput struct {
+	seed           api.ContextSeed
+	workspaceRules bool
+}
+
+func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, input residentInput) (api.Receipt, error) {
 	rejected := api.Receipt{ID: id, Outcome: "rejected"}
 	if ctx.Err() != nil {
 		return rejected, ctx.Err()
@@ -206,15 +225,13 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	}
 	prev, wasLost := s.savedSession, s.lost
 	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelPermission: make(chan struct{}), draftDone: make(chan struct{})}
-	if len(seeds) > 0 {
-		t.seed = seeds[0]
-	}
+	t.seed = input.seed
 	t.tools = c.tools
 	s.active = t
 	s.Turn, s.Phase, s.IdleConfirmed = t.id, "working", false
 	s.StopResolution, s.StopConfirmed = "", false
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
-	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id}
+	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id, WorkspaceRules: input.workspaceRules}
 	s.Operations[id] = record
 	if s.Task.ID != "" {
 		s.Task.Status, s.Task.Outcome, s.Task.Result = "running", "unknown", ""

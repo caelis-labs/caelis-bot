@@ -16,7 +16,7 @@ import (
 
 func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	notebook := t.TempDir()
-	path, err := InstallCaelisNotebook(notebook, nil)
+	path, err := InstallProject(notebook, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	if err := os.Mkdir(users, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := InstallCaelisNotebook(notebook, nil); err != nil || got != path {
+	if got, err := InstallProject(notebook, nil); err != nil || got != path {
 		t.Fatalf("reinstall = %q, %v", got, err)
 	}
 	if _, err := os.Stat(users); err != nil {
@@ -43,7 +43,7 @@ func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	if err := os.Remove(filepath.Join(filepath.Dir(path), ".caelis-bot-bundled-skill")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallCaelisNotebook(notebook, nil); err == nil {
+	if _, err := InstallProject(notebook, nil); err == nil {
 		t.Fatal("installation replaced an entry without Bot ownership")
 	}
 	if after, err := os.ReadFile(path); err != nil || string(after) != string(body) {
