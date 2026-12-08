@@ -31,8 +31,11 @@ if (platform === 'windows') {
   full.push('./internal/windowsupdate');
   // Exercise the Windows atomic-write and process restart paths through the
   // same state owners as production. Keep the original deadlines and assertions.
-  targeted.add('./internal/textchannel').add('./internal/weixin').add('./internal/workerpeer');
+  targeted.add('./internal/chatlog').add('./internal/textchannel').add('./internal/weixin').add('./internal/workerpeer');
   for (const name of [
+    'TestHistoryArchiveBatchesCommittedUpdatesAndSkipsIdleWrites',
+    'TestHistoryArchiveUpgradeRetiresOnlyVerifiedCopiesAfterCatchUp',
+    'TestHistoryArchiveRecoversPublishedFileBeforeSQLiteAcknowledgement',
     'TestRealAnswerReceiptsSettleRecycleAndRestartWithoutAccumulation',
     'TestAnswerSaveFailureRetainsOriginalReceiptAcrossRestart',
     'TestDeliveryPartialRestartAndNewWindowKeepOriginalPartReceipts',

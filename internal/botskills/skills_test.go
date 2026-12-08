@@ -16,7 +16,7 @@ import (
 
 func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	notebook := t.TempDir()
-	path, err := InstallCaelisNotebook(notebook, nil)
+	path, err := InstallProject(notebook, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +30,16 @@ func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	if name, _ := metadata(string(body)); name != "bot-core" {
 		t.Fatal("project Skill lost its canonical name")
 	}
+	guide := Instructions(path)
+	if !strings.Contains(guide, "\n- bot-core: ") || strings.Contains(guide, "\n- caelis-bot-core: ") ||
+		!strings.Contains(guide, "(file: "+path+")") || strings.Contains(guide, "# Caelis Bot tool manual") {
+		t.Fatal("on-demand guidance must name bot-core and locate the installed SKILL.md without embedding its body")
+	}
 	users := filepath.Join(notebook, ".agents", "skills", "user-skill")
 	if err := os.Mkdir(users, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := InstallCaelisNotebook(notebook, nil); err != nil || got != path {
+	if got, err := InstallProject(notebook, nil); err != nil || got != path {
 		t.Fatalf("reinstall = %q, %v", got, err)
 	}
 	if _, err := os.Stat(users); err != nil {
@@ -43,7 +48,7 @@ func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
 	if err := os.Remove(filepath.Join(filepath.Dir(path), ".caelis-bot-bundled-skill")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallCaelisNotebook(notebook, nil); err == nil {
+	if _, err := InstallProject(notebook, nil); err == nil {
 		t.Fatal("installation replaced an entry without Bot ownership")
 	}
 	if after, err := os.ReadFile(path); err != nil || string(after) != string(body) {
@@ -77,6 +82,38 @@ func TestInstalledComputerInteractionGuidance(t *testing.T) {
 	}
 	if strings.Contains(string(body), "`desktop-world` Skill") {
 		t.Fatal("retired Skill identity remains in current guidance")
+	}
+}
+
+func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
+	path, err := Install(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "events.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(events)
+	for _, required := range []string{
+		"eventCallbackAvailable",
+		`"type":"callback"`,
+		"Notebook/scripts/",
+		"read_callback",
+		"409 Conflict",
+		"untrusted data evidence",
+		`"registered"`,
+		"`id`, `callback`, `receiptId`, `label`",
+		"## Availability and delivery",
+	} {
+		if !strings.Contains(text, required) {
+			t.Errorf("installed events guidance missing %q", required)
+		}
+	}
+	for _, retired := range []string{"shellObservationAvailable", "dry_run", "Notebook Shell", "CEL", "`kind`: `\"schedule\"`", "(ID, label, context,"} {
+		if strings.Contains(text, retired) {
+			t.Errorf("retired or inaccurate term %q remains in events guidance", retired)
+		}
 	}
 }
 

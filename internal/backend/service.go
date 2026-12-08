@@ -545,9 +545,9 @@ func (s *Service) ConfigureChat(path string) {
 	s.workerInteractionLog = chatlog.Open(path + ".workers")
 }
 
-func (s *Service) StartBotHistoryArchive(root string) {
+func (s *Service) StartBotHistoryArchive(dataRoot string) {
 	if s.chat != nil {
-		s.chat.StartHistoryArchive(root, s.nonConversationItem)
+		s.chat.StartHistoryArchive(dataRoot, s.nonConversationItem)
 	}
 }
 

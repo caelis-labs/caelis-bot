@@ -42,6 +42,7 @@ type journal struct {
 	PendingInput   *pendingInput      `json:"pendingInput,omitempty"`
 	TurnID         string             `json:"turnID,omitempty"`
 	Scheduled      bool               `json:"scheduled,omitempty"`
+	WorkspaceRules bool               `json:"workspaceRules,omitempty"`
 	Digest         string             `json:"digest"`
 	Path           string             `json:"path"`
 	Body           json.RawMessage    `json:"body,omitempty"`

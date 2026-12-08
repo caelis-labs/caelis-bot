@@ -3,7 +3,6 @@ package codex
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -22,14 +21,13 @@ func TestTaskMCPBudgetCoversFileBridgeWithoutChangingOtherServices(t *testing.T)
 	}
 }
 
-func TestScheduleDryRunBudgetCoversObservationInScopedAndAggregateConnections(t *testing.T) {
+func TestScheduleUpdateRemainsReviewedInScopedAndAggregateConnections(t *testing.T) {
 	catalog, _ := json.Marshal([]api.ToolDefinition{{Name: "bot_schedule"}, {Name: "bot_schedule_update"}})
 	c := &api.ToolConnection{Env: map[string]string{"CAELIS_BOT_TOOL_CATALOG": string(catalog)}, ApprovedTools: []string{"bot_schedule"}}
 	scoped := serviceToolConfig(c, api.ToolService{Name: "caelis_schedule", Tools: []string{"bot_schedule", "bot_schedule_update"}})
 	for _, config := range []map[string]any{toolConfig(c), scoped} {
-		if time.Duration(config["tool_timeout_sec"].(int))*time.Second <= api.ShellObservationTimeout+5*time.Second ||
-			config["tools"].(map[string]any)["bot_schedule_update"] != nil {
-			t.Fatal("dry run lost its observation budget or review boundary", config)
+		if config["tool_timeout_sec"] != 15 || config["tools"].(map[string]any)["bot_schedule_update"] != nil {
+			t.Fatal("schedule review boundary or timeout changed", config)
 		}
 	}
 }

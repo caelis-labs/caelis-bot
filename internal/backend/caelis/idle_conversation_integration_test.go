@@ -14,6 +14,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 func TestNativeIdleResidentRenewal(t *testing.T) {
@@ -27,16 +28,15 @@ func TestNativeIdleResidentRenewal(t *testing.T) {
 
 func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	t.Helper()
-	root := t.TempDir()
-	archive := filepath.Join(root, "ChatHistory")
 	now := time.Now()
-	history := filepath.Join(archive, filepath.FromSlash(now.Format("2006/01/02")+".log"))
 	var service *backend.Service
 	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime) {
 		r.ConfigureIdleConversation(func(ctx context.Context, id string) (time.Time, bool, error) {
 			return service.BotConversationActivity(ctx, id)
 		})
 	})
+	root := filepath.Dir(s.tools.NotebookDirectory)
+	history := filepath.Join(s.tools.NotebookDirectory, notebook.HistoryDirectory, filepath.FromSlash(now.Format("2006/01/02")+".log"))
 	service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
 	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
 	defer service.Shutdown()
@@ -46,7 +46,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-49 * time.Hour).UnixMicro()},
 		{ID: "test-history", Kind: "assistant", Text: "CORE_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()},
 	}})
-	service.StartBotHistoryArchive(archive)
+	service.StartBotHistoryArchive(root)
 	waitAcceptance(t, ctx, func() bool {
 		body, _ := os.ReadFile(history)
 		return strings.Contains(string(body), "CORE_NATIVE_HISTORY_FOUND")

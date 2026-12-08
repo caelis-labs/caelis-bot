@@ -11,7 +11,7 @@ value, not merely because a source can be monitored.
 | Waiting for | Use |
 | --- | --- |
 | An active Worker's result | Its existing completion notice. |
-| An external change | A conditional observation through [Events](events.md). |
+| An external change | A one-shot local event callback with a native background shell watcher through [Events](events.md). |
 | A useful later checkpoint | A timed callback through [Events](events.md). |
 | A calendar time or recurring reminder | [Reminders](reminders.md). |
 | A necessary user decision | The original question; continue independent work without repeated reminders. |

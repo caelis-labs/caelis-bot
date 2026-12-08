@@ -18,7 +18,7 @@ renderer / browser → typed product operations and snapshots
 | `internal/app` | One application, configuration, admission, start/quit and service assembly |
 | `internal/backend/api` | Product DTOs and explicit capability ports; private host tool connections |
 | `internal/backend/{codex,caelis,acp}` | Native protocol projection, execution bindings, policy, receipts and recovery |
-| `internal/bot`, `tasks`, `eventplan`, `scheduledata` | Identity, delegation, follow-ups, schedules and durable occurrences |
+| `internal/bot`, `tasks`, `eventplan`, `eventcallback` | Identity, delegation, follow-ups, clock schedules and local event callbacks |
 | `internal/notebook`, `botskills` | Editable Markdown and application-scoped skill installation |
 | `internal/machines`, `taskterminal` | Peer routing and owned external task-observation lifecycles |
 | `internal/textchannel`, `telegram`, `weixin` | Shared interaction controls and independent authenticated channel ledgers |
@@ -95,6 +95,11 @@ A transport loss preserves original request and outcome evidence.
 V1 can confirm the first prompt of a fresh session from prompt activity.
 Further prompts and prompts in loaded sessions require their own RPC response
 for confirmation because V1 streams updates at session scope.
+The Worker timeline records a v1 follow-up at its original position with a
+delivery-pending label. The matching response updates the same row. A native
+rejection or loss of the unresolved connection preserves the outgoing input
+with its delivery status and discards activity that could not be attributed
+to that turn.
 Worker start and follow-up can briefly wait for their original ACP input
 receipt after dispatch. Late receipts settle that same input in the task ledger
 and presentation. Session creation, activity and execution completion are
@@ -302,13 +307,32 @@ can restore missing tool displays and recover the original Markdown of matching
 older IM rows after reconnect. It only patches known replies and does not replay
 the native turn.
 
-[Packaged English skills](../internal/botskills/skills.go) install owned bundles under
-private `app-skills`, preserving Notebook/plugin/custom skills. Discovery exposes only
-name, description and location; native file tools load bodies/references on demand.
-Codex uses resident developer metadata. Caelis uses the Notebook's selected
-`skill_dirs` for discovery. Neither installs globally or copies the private catalog/Notebook
-into ordinary sessions/Workers. Running Workers retain start context. Behavior changes
-require checking Bot guidance; architecture-only edits do not.
+The resident binding installs the English Personal Agent rules in
+`Notebook/AGENTS.md` before connecting or switching runtimes. The app locks
+the Notebook while it updates its marked block and publishes the combined file
+atomically. Bytes outside the marked block remain user-owned.
+
+Codex and official `agy acp` discover instructions in their Notebook cwd.
+Caelis v0.92.1 discovers project Skills in its explicit Application profile.
+That profile does not support CWD instruction inheritance, so the Bot
+includes the root document with the first applicable resident input. The
+same path covers Core-managed ACP peers without known native discovery.
+Core-managed Antigravity uses native discovery from the Notebook cwd.
+The direct ACP adapter uses native discovery for official `agy acp`, an
+advertised appended system prompt for compatible peers, or a prompt context
+block on the first applicable input. The compatibility input follows the
+original session's receipt through restart. An uncertain input is never
+repeated. These paths preserve existing turns and keep dynamic context,
+approval policy and execution with their existing owners. Runtime caches and
+an earlier session's history can limit when an edited rule becomes effective.
+
+[Packaged English skills](../internal/botskills/skills.go) are installed for the
+resident in `Notebook/.agents/skills`. The app retains its private bundled copy
+for host workflows. Discovery exposes metadata and the model reads the manual
+and its references on demand. Worker scopes receive their own native rules and
+skills. New Worker input cannot use the private Notebook as its workspace,
+including a nested directory. Original approval, question, and receipt access
+stays with the existing owner.
 
 Resident project Skills live under `Notebook/.agents/skills`. Codex discovers
 this directory natively. The Bot adapter registers it as a Skill directory for
@@ -340,17 +364,23 @@ A native observation can restore an older row's durable Session provenance. A ca
 quote references its displayed row, and the host resolves that row to its
 original Session before dispatch. Unavailable or unproven sources receive a
 local refusal. Ordinary input keeps the selected ingress route.
-The app projects settled user and Bot text into read-only `ChatHistory/YYYY/MM/DD.log`
-files by local date, with `baseline.log` for undated history. The archive keeps
-display order and the original multiline text. Controls, host activity, task
-and question cards, and unfinished stream updates stay out of the archive. SQLite queues affected
+The app projects settled user and Bot text into read-only
+`Notebook/ChatHistory/YYYY/MM/DD.log` files by local date, with `baseline.log`
+for undated history. The archive keeps display order and the original multiline
+text. Controls, host activity, task and question cards, and unfinished stream
+updates stay out of the archive. SQLite remains the source and queues affected
 days in the same transaction as transcript changes. Startup backfills existing
 history, repairs missing files and resumes pending work, then a five-minute batch
 reads the affected date ranges and atomically replaces files whose contents change.
-A changed local calendar triggers a one-time reprojection on restart. The legacy `conversation.jsonl` retires after catch-up. The resident receives the
-archive directory for targeted Read or rg queries. Worker configuration and prompts
-omit it. Original Worker handles, reminders and delivery
-receipts remain in their owner records across a resident replacement.
+A changed local calendar triggers a one-time reprojection on restart. Upgrades
+rebuild from SQLite and verify all new files before retiring old daily files
+that match both the previous inventory and the verified bytes. Unknown files,
+including unverified `conversation.jsonl`, stay in place. The Notebook archive
+uses real directories. A collision stays queued without replacing user data
+or following links. The resident uses native reads under its existing policy.
+Worker configuration and prompts omit the archive. Original Worker handles,
+reminders and delivery receipts remain in their owner records
+across a resident replacement.
 
 Calendar and event arrangements can be registered from any resident tool turn admitted
 by the native policy. The Bot owns the saved arrangement, due time and cancellation.
@@ -433,61 +463,64 @@ Original URL receipts remain readable through the frozen binding without replaci
 
 ## Scheduling and message channels
 
-[eventplan](../internal/eventplan/engine.go) owns durable arrangements,
-observations and occurrences. A clock wake creates an occurrence directly.
-A timed Shell observation saves its command with the arrangement in one write.
-The owning resident Runtime reviews registration through its existing MCP policy.
+[eventplan](../internal/eventplan/engine.go) owns durable clock schedules and
+occurrences (`after`, `at`, `interval`, with explicit `until` deadlines).
+[eventcallback](../internal/eventcallback/service.go) owns local one-shot event
+callbacks backed by a durable SQLite store (`event-callbacks.sqlite`,
+`synchronous=FULL`) and a loopback-only write-only HTTP listener
+(`127.0.0.1`). The owning resident Runtime reviews registration through its
+existing MCP policy (`bot_schedule_update`) and reads unread letters through
+its approved read tool (`bot_schedule`).
 
-Bot assembly binds observation to the Notebook and the configured local Core
-profile. Bot checks `shell-execution-v1` in authenticated Control discovery
-before registration and execution. The Core adapter uses the managed loopback
-Host and `POST /api/control/v1/shell/execute`. Core supplies the platform sandbox,
-process lifetime and exit receipt. The command is the only execution input
-provided by the model. The adapter keeps Host credentials and the Notebook
-path outside the tool contract.
+When the resident registers a one-shot callback (`type:"callback"`), the host
+issues a random `ticketId`, a high-entropy bearer token (returned once and
+stored only as a SHA-256 digest), and a loopback URL
+`POST http://127.0.0.1:<port>/v1/callbacks/<ticketId>`. The listener remembers
+its port across application restarts when available so in-flight background
+watchers can still deliver. The resident runs bounded watchers in its current
+local Runtime's native background shell using ordinary Python, Node, or `curl`
+scripts (with reusable parameterized helpers kept in `Notebook/scripts/`).
+Delivery capability is strictly write-only: non-`POST` methods (`405`), unknown
+paths (`404`), browser cross-origin headers (`403`), non-loopback `Host`/peer
+requests, invalid tokens (`401`), expired/cancelled tickets (`410`), and
+oversized bodies (`413`) are rejected; delivery credentials can never read the
+inbox, inspect letters, or renew tickets. Each ticket accepts at most one
+letter: retrying the exact same bytes on the same ticket returns `200 OK` with
+the original `receiptId` (even after the letter has been read), while retrying
+with different bytes returns `409 Conflict`.
 
-The scheduler applies the existing CEL predicate to bounded JSON output. Read
-the schedule to inspect the last sample, the last valid collection time and any
-fixed diagnostic with its confirmed process exit code. Nonmatches, invalid
-output and condition errors remain eligible for the next check. Only confirmed
-collection failures contribute to the streak. The third queues a separate
-collection notice on the existing callback path and the schedule continues
-sampling. The streak and notice are checkpointed together. An unresolved notice
-keeps its original receipt and prevents another outstanding notice for that
-schedule. The first condition match enqueues the business wake with the saved
-purpose and untrusted result.
+Burst deliveries coalesce inside a fixed window (default 2s) and enforce a
+minimum wake interval (default 15s). The wake reminder is always English and
+reports only the actual unread count, never embedding labels or letter bodies.
+Busy or restarted residents retain unread letters and trigger a fresh wake when
+idle again; uncertain Runtime wake receipts (`unknown`) are reconciled by their
+original delivery ID before resending. Letters are fetched in UTF-8-safe,
+budget-bounded pages through `bot_schedule` (`inbox` and `read_callback`).
+Auto-deletion of a letter is gated on transport-level tool delivery
+confirmation (`OnDelivery` via `localipc`), so a mid-read disconnect or crash
+preserves the unread letter for cursor resume or reread. Active tickets, unread
+letters, total bytes, and settled history are bounded with automatic expiry
+cleanup.
 
-The reviewed `bot_schedule_update` operation `dry_run` executes one inline
-observation using the same Notebook binding, sandbox, time budget, JSON parser
-and CEL evaluator. It returns sampled time, duration, outcome and safe diagnostic
-facts. It creates no arrangement, occurrence or wake. If Control loses an
-execution result, a scheduled sample stays unresolved and that observation is
-suspended. An unconfirmed dry run also forbids automatic replay. The scheduler
-records the occurrence before submitting, then checks only its original Runtime
-receipt.
-A busy admission leaves the same occurrence pending. A clock wake with an
-explicit deadline expires before submission. Caelis limits the wait for a
-Control connection and rechecks it before handing that connection to the
-HTTP writer. Codex checks the deadline after acquiring its native writer.
-The deadline governs local admission. An in-flight wake retains its original
-receipt. Committed cancellation stops the observation request and prevents
-results from waking the resident.
-Acceptance of a clock or condition wake consumes a one-shot arrangement
-immediately. A clock interval schedules later occurrences.
-Shell intervals govern sampling cadence. A definition survives if another
-arrangement still references it or registration explicitly chose retention.
-Settled occurrence and registration deduplication records have bounded
-retention. The scheduler uses timed deadlines and result/admission signals.
+Clock wakes record their occurrence before submitting and check only their
+original Runtime receipt. A busy admission leaves the same occurrence pending.
+A clock wake with an explicit deadline expires before submission: Caelis limits
+the wait for a Control connection and rechecks it before handing that
+connection to the HTTP writer; Codex checks the deadline after acquiring its
+native writer. Acceptance of a one-shot clock wake consumes it immediately,
+while a clock interval schedules later occurrences.
 
-Upgrade preserves calendar reminders, explicit clock intervals and original
-unresolved wake identities. Managed Shell replaces legacy script and plugin
-collectors. Retired desktop signals and Worker polling cannot enqueue new
-occurrences. Older care files are read only for original delivery and grant
+Upgrade (`eventplan` v1/v2 → v3) preserves calendar reminders, explicit clock
+schedules, and original unresolved wake receipts/grants, while cleanly
+cancelling retired Notebook Shell and legacy conditional/collector plans
+(`shell_observation_retired`) and stripping persisted shell commands. Retired
+Shell observation interfaces (`dry_run`, `observe`, `when`, `test`, `events`)
+are removed. Older care files are read only for original delivery and grant
 retirement. Worker approvals, asynchronous questions and completion reports
 still use their native ingress and original delivery identities. Only settled
-callback receipts move out of the shared delivery log after their occurrence
-checkpoint; Worker receipts remain with their producer. Desktop input owns its
-own permissions and availability.
+callback receipts move out of the shared delivery log after their checkpoint;
+Worker receipts remain with their producer. Desktop input owns its own
+permissions and availability.
 
 [textchannel](../internal/textchannel/control.go) provides shared `/approve` and `/answer`
 controls with durable short references and immutable native option catalogs. Transport

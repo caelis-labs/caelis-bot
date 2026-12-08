@@ -86,9 +86,12 @@ func (c *connection) pluginServers() ([]wire.McpServer, []plugins.Issue) {
 	return servers, issues
 }
 
-func residentInstructions(tools *api.ToolConnection) string {
+func residentInstructions(tools *api.ToolConnection, nativeDiscovery bool) string {
 	var out strings.Builder
-	out.WriteString(tools.Instructions + "\n" + tools.SkillInstructions)
+	out.WriteString(tools.Instructions)
+	if !nativeDiscovery && tools.SkillInstructions != "" {
+		out.WriteString(tools.SkillInstructions)
+	}
 	if len(tools.Plugins.SkillRoots) > 0 {
 		out.WriteString("\nSelected Bot skills. Read the named SKILL.md only when relevant.\n")
 		for _, root := range tools.Plugins.SkillRoots {

@@ -18,6 +18,7 @@ func (a *Application) configureTaskFiles(m *tasks.Manager) {
 	}
 	backend.ConfigureWorkerInputs(a.Backend, filepath.Join(a.root, "WorkerInputs"))
 	a.Backend.ConfigureUploadArtifactCopies(workerfiles.OpenOutputs(filepath.Join(a.root, "Tasks", ".files")))
+	m.ConfigureNotebook(filepath.Join(a.root, "Notebook"))
 	m.ConfigureInputResolver(a.residentWorkerFile)
 	a.Backend.ConfigureWorkerTaskView(m)
 	a.Backend.ConfigureWorkerTaskApprovals(func() []api.Approval {

@@ -9,7 +9,7 @@ func (e *Engine) NextCheck(now time.Time) time.Time {
 	if e.stopped || e.writing {
 		return time.Time{}
 	}
-	if e.retry != nil || len(e.results) > 0 {
+	if e.retry != nil {
 		return now
 	}
 	var next time.Time
@@ -27,7 +27,7 @@ func (e *Engine) NextCheck(now time.Time) time.Time {
 		}
 	}
 	for _, p := range e.state.Plans {
-		if e.blocksSchedule(p.ID) || !p.Finished.IsZero() && e.pending(p.ID) {
+		if e.pending(p.ID) {
 			continue
 		}
 		if !p.Finished.IsZero() {
@@ -39,8 +39,7 @@ func (e *Engine) NextCheck(now time.Time) time.Time {
 			continue
 		}
 		offer(p.Expires)
-		v, _ := e.event(p.Event)
-		if p.Status == "active" && (v.Kind == "wake" || e.running == "" && !e.observationUnresolved(v.ID)) {
+		if p.Status == "active" {
 			offer(p.Next)
 		}
 	}

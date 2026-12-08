@@ -133,6 +133,15 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			return wire.PromptResponse{}, err
 		}
 		_ = marker.Close()
+		if a.mode == "continuation" && gate == "followup" {
+			call := wire.SessionUpdate{ToolCall: &wire.SessionUpdateToolCall{
+				SessionUpdate: "tool_call", ToolCallId: wire.ToolCallId(rand.Text()), Title: "Read synthetic verification file",
+				Kind: wire.ToolKindRead, Status: wire.ToolCallStatusInProgress,
+			}}
+			if err := a.rpc().SessionUpdate(ctx, wire.SessionNotification{SessionId: in.SessionId, Update: call}); err != nil {
+				return wire.PromptResponse{}, err
+			}
+		}
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for {

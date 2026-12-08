@@ -25,13 +25,15 @@ const Antigravity = "antigravity"
 type Agent struct {
 	ID, Name, Command string
 	Args              []string
+	// Workspace rules and project Skills are native to the official agy CLI.
+	nativeWorkspaceDiscovery bool
 }
 
 func AntigravityAgent(binary string) Agent {
 	if binary == "" {
 		binary = "agy"
 	}
-	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}}
+	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, nativeWorkspaceDiscovery: true}
 }
 
 func (a Agent) binary() (string, error) {
@@ -93,9 +95,20 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		servers = append(servers, wire.McpServer{Stdio: &wire.McpServerStdio{Name: "caelis_tasks", Command: tools.Command, Args: append(append([]string{}, tools.Args...), path), Env: []wire.EnvVariable{}}})
 		selected, _ := client.pluginServers()
 		servers = append(servers, selected...)
-		if client.capabilities.SessionCapabilities.SystemPrompt != nil {
-			system = &wire.SystemPrompt{Mode: wire.SystemPromptModeAppend, Content: []wire.ContentBlock{wire.TextBlock(residentInstructions(tools))}}
-			client.systemPrompt = true
+		nativeDiscovery := e.options.Agent.nativeWorkspaceDiscovery
+		instructions := residentInstructions(tools, nativeDiscovery)
+		if !nativeDiscovery && tools.ReadWorkspaceRules != nil {
+			rules, err := tools.ReadWorkspaceRules()
+			if err != nil {
+				return nil, err
+			}
+			instructions = "Workspace rules from Notebook/AGENTS.md\n\n" + rules + "\n" + instructions
+			client.workspaceRulesOnce = true
+		}
+		if instructions != "" && client.capabilities.SessionCapabilities.SystemPrompt != nil {
+			system = &wire.SystemPrompt{Mode: wire.SystemPromptModeAppend, Content: []wire.ContentBlock{wire.TextBlock(instructions)}}
+		} else {
+			client.promptInstructions = instructions
 		}
 	}
 	if err := client.openSession(ctx, cwd, id, servers, system); err != nil {

@@ -17,6 +17,11 @@ import (
 
 const IndexNotice = "<!-- 此文件由 Caelis Bot 自动生成，请勿编辑；重新生成时会覆盖此文件。 -->\n"
 
+const (
+	DirectoryName    = "Notebook"
+	HistoryDirectory = "ChatHistory"
+)
+
 // Vault owns only generated navigation, never the user's editable note bodies.
 type Vault struct {
 	mu   sync.Mutex

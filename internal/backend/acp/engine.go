@@ -32,6 +32,7 @@ type operation struct {
 	Kind, Fingerprint, Outcome string
 	Source                     api.SystemSource
 	Turn, Terminal             string
+	WorkspaceRules             bool `json:",omitempty"`
 }
 
 type savedSession struct {
@@ -87,22 +88,23 @@ type turn struct {
 }
 
 type connection struct {
-	directory        string
-	scope, scopePath string
-	engine           *Engine
-	session          *session
-	process          *stdio.Process
-	rpc              *wire.Connection
-	draft            *v2.ClientSideConnection
-	draftState       string // guarded by engine.mu
-	tools            *api.ToolConnection
-	id               wire.SessionId
-	capabilities     wire.AgentCapabilities
-	systemPrompt     bool
-	build            string
-	agentName        string
-	configMu         sync.Mutex
-	config           []wire.SessionConfigOption
+	directory          string
+	scope, scopePath   string
+	engine             *Engine
+	session            *session
+	process            *stdio.Process
+	rpc                *wire.Connection
+	draft              *v2.ClientSideConnection
+	draftState         string // guarded by engine.mu
+	tools              *api.ToolConnection
+	id                 wire.SessionId
+	capabilities       wire.AgentCapabilities
+	promptInstructions string
+	workspaceRulesOnce bool
+	build              string
+	agentName          string
+	configMu           sync.Mutex
+	config             []wire.SessionConfigOption
 
 	freshStableSession bool // consumed at the first prompt dispatch under engine.mu
 }
@@ -198,6 +200,9 @@ func readSession(path string) (*session, error) {
 		s.lost = true
 		if s.Task.ID != "" {
 			s.Task.Status = "unknown"
+			if request := s.LastReceipt.ID; s.LastReceipt.Outcome == "unknown" && s.Operations[request].Kind == "send" {
+				s.finishUnconfirmedInput(s.Operations[request].Turn, request, "unknown")
+			}
 		}
 	}
 	return s, nil

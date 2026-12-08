@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"reflect"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,39 +40,33 @@ func requireRenameFailure(t *testing.T, err error) {
 }
 
 func TestConfirmedFailureRollsBackAndIndependentEventRuns(t *testing.T) {
-	var launches atomic.Int32
-	e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-		launches.Add(1)
-		return json.RawMessage(`{"count":1}`), nil
-	})
+	e, now := setup(t)
 	before := e.Snapshot()
 	restore := obstructLedger(t, e.path)
-	_, err := saveTestPlan(e, Plan{ID: "failed", Event: "mail", Kind: "after", Seconds: 1}, *now)
+	_, err := saveTestPlan(e, Plan{ID: "failed", Kind: "after", Seconds: 1}, *now)
 	requireRenameFailure(t, err)
 	if got := e.Snapshot(); !reflect.DeepEqual(before, got) {
 		t.Fatalf("failed save published state: %+v", got)
 	}
 	restore()
-	p, err := saveTestPlan(e, Plan{ID: "independent", Event: "mail", Kind: "after", Seconds: 1}, *now)
+	p, err := saveTestPlan(e, Plan{ID: "independent", Kind: "after", Seconds: 1}, *now)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	restore = obstructLedger(t, e.path)
 	requireRenameFailure(t, e.Tick(t.Context(), p.Next, noDelivery()))
-	if launches.Load() != 0 || len(e.Snapshot().Occurrences) != 0 {
-		t.Fatal("failed intent published an occurrence or invoked a collector")
+	if len(e.Snapshot().Occurrences) != 0 {
+		t.Fatal("failed intent published an occurrence")
 	}
 	restore()
-	collect(t, e, p.Next, noDelivery())
+	tick(t, e, p.Next, noDelivery())
 	got := e.Snapshot()
-	if launches.Load() != 1 || len(got.Occurrences) != 1 || got.Occurrences[0].Plan != p.ID || got.Occurrences[0].Status != "pending" {
-		t.Fatalf("independent event did not collect once: %+v", got.Occurrences)
+	if len(got.Occurrences) != 1 || got.Occurrences[0].Plan != p.ID || got.Occurrences[0].Status != "pending" {
+		t.Fatalf("independent clock did not queue once: %+v", got.Occurrences)
 	}
 }
 
-// Delay the first writer's reply while the ordered-write tests use the actual
-// filesystem writer. localstate separately exercises its real deadline path.
 func delayLedgerWrite(e *Engine) chan struct{} {
 	release := make(chan struct{})
 	e.write = func(path string, value any) error {
@@ -112,13 +105,13 @@ func settleDelayedLedger(t *testing.T, e *Engine, release chan struct{}, wantSta
 func TestLateMutationSerializesOtherWriters(t *testing.T) {
 	for _, outcome := range []string{"committed", "failed"} {
 		t.Run(outcome, func(t *testing.T) {
-			e, now := setup(t, nil)
+			e, now := setup(t)
 			release := delayLedgerWrite(e)
-			original := Plan{ID: "original", Event: "mail", Kind: "after", Seconds: 1}
+			original := Plan{ID: "original", Kind: "after", Seconds: 1}
 			if _, err := saveTestPlan(e, original, *now); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("original deadline = %v", err)
 			}
-			next := Plan{ID: "independent", Event: "mail", Kind: "after", Seconds: 2}
+			next := Plan{ID: "independent", Kind: "after", Seconds: 2}
 			concurrent := make(chan error, 1)
 			go func() { _, err := saveTestPlan(e, next, *now); concurrent <- err }()
 			if err := <-concurrent; !errors.Is(err, ErrWritePending) {
@@ -140,7 +133,7 @@ func TestLateMutationSerializesOtherWriters(t *testing.T) {
 			if _, err := saveTestPlan(e, next, *now); err != nil {
 				t.Fatal(err)
 			}
-			onDisk, err := Open(e.path, nil, *now)
+			onDisk, err := Open(e.path, *now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,14 +153,12 @@ func TestLateMutationSerializesOtherWriters(t *testing.T) {
 }
 
 func TestLateIntentIsClearedBeforeFreshWakeAdmission(t *testing.T) {
-	e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-		return json.RawMessage(`{"count":1}`), nil
-	})
-	p, err := saveTestPlan(e, Plan{ID: "wake", Event: "mail", Kind: "after", Seconds: 1}, *now)
+	e, now := setup(t)
+	p, err := saveTestPlan(e, Plan{ID: "wake", Kind: "after", Seconds: 1}, *now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	collect(t, e, p.Next, noDelivery())
+	tick(t, e, p.Next, noDelivery())
 	original := e.Snapshot().Occurrences[0].ID
 	d := noDelivery()
 	d.Ready = func() bool { return true }
@@ -186,7 +177,7 @@ func TestLateIntentIsClearedBeforeFreshWakeAdmission(t *testing.T) {
 	settleDelayedLedger(t, e, release, "")
 	d.Ready = func() bool { return false }
 	tick(t, e, p.Next, d)
-	restored, err := Open(e.path, nil, p.Next)
+	restored, err := Open(e.path, p.Next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,31 +194,20 @@ func TestLateIntentIsClearedBeforeFreshWakeAdmission(t *testing.T) {
 	}
 }
 
-func TestFailedObservationCheckpointDoesNotInvokeActionsAgain(t *testing.T) {
+func TestFailedWakeCheckpointDoesNotInvokeActionsAgain(t *testing.T) {
 	for _, outcome := range []string{"accepted", "unknown", "deferred"} {
 		t.Run(outcome, func(t *testing.T) {
-			var collections atomic.Int32
-			e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-				collections.Add(1)
-				return json.RawMessage(`{"count":1}`), nil
-			})
-			p, err := saveTestPlan(e, Plan{ID: "observe", Event: "mail", Kind: "after", Seconds: 1}, *now)
+			e, now := setup(t)
+			p, err := saveTestPlan(e, Plan{ID: "clock", Kind: "after", Seconds: 1}, *now)
 			if err != nil {
 				t.Fatal(err)
 			}
-			tick(t, e, p.Next, noDelivery())
-			e.workers.Wait()
-			restore := obstructLedger(t, e.path)
-			requireRenameFailure(t, e.Tick(t.Context(), p.Next, noDelivery()))
-			if e.Snapshot().Occurrences[0].Status != "collecting" {
-				t.Fatal("lost original collection intent")
-			}
-			restore()
 			tick(t, e, p.Next, noDelivery())
 			original := e.Snapshot().Occurrences[0].ID
 			d := noDelivery()
 			d.Ready = func() bool { return true }
 			calls := 0
+			var restore func()
 			d.Submit = func(_ context.Context, w Wake) (string, error) {
 				if w.ID != original || calls != 0 {
 					t.Fatalf("unexpected delivery: %s or duplicate (%d)", w.ID, calls)
@@ -246,22 +226,20 @@ func TestFailedObservationCheckpointDoesNotInvokeActionsAgain(t *testing.T) {
 			tick(t, e, p.Next, d)
 			s := e.Snapshot()
 			want := map[string]string{"accepted": "completed", "unknown": "unknown_wake", "deferred": "pending"}[outcome]
-			if calls != 1 || collections.Load() != 1 || s.Occurrences[0].Status != want {
-				t.Fatalf("original effects changed: %+v, calls=%d collections=%d", s, calls, collections.Load())
+			if calls != 1 || s.Occurrences[0].Status != want {
+				t.Fatalf("original effects changed: %+v, calls=%d", s, calls)
 			}
 		})
 	}
 }
 
 func TestLateWakeReceiptKeepsOriginalAndAllowsIndependentWake(t *testing.T) {
-	e, now := setup(t, func(context.Context, Event) (json.RawMessage, error) {
-		return json.RawMessage(`{"count":1}`), nil
-	})
-	p, err := saveTestPlan(e, Plan{ID: "observe", Event: "mail", Kind: "after", Seconds: 1}, *now)
+	e, now := setup(t)
+	p, err := saveTestPlan(e, Plan{ID: "first", Kind: "after", Seconds: 1}, *now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	collect(t, e, p.Next, noDelivery())
+	tick(t, e, p.Next, noDelivery())
 	original := e.Snapshot().Occurrences[0].ID
 	d := noDelivery()
 	d.Ready = func() bool { return true }
@@ -309,7 +287,7 @@ func TestLateWakeReceiptKeepsOriginalAndAllowsIndependentWake(t *testing.T) {
 }
 
 func TestParentSyncFailurePreservesAlreadyRenamedMutation(t *testing.T) {
-	e, now := setup(t, nil)
+	e, now := setup(t)
 	e.write = func(path string, value any) error {
 		e.write = localstate.Write
 		if err := localstate.Write(path, value); err != nil {
@@ -317,11 +295,11 @@ func TestParentSyncFailurePreservesAlreadyRenamedMutation(t *testing.T) {
 		}
 		return &localstate.WriteError{Stage: "parent_sync", Err: os.ErrPermission}
 	}
-	p, err := saveTestPlan(e, Plan{ID: "renamed", Event: "mail", Kind: "after", Seconds: 1}, *now)
+	p, err := saveTestPlan(e, Plan{ID: "renamed", Kind: "after", Seconds: 1}, *now)
 	if localstate.DescribeFailure(err).Stage != "parent_sync" || len(e.Snapshot().Plans) != 0 {
 		t.Fatalf("unconfirmed directory sync was acknowledged: %v", err)
 	}
-	next := Plan{ID: "second", Event: "mail", Kind: "after", Seconds: 2}
+	next := Plan{ID: "second", Kind: "after", Seconds: 2}
 	if _, err := saveTestPlan(e, next, *now); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +311,7 @@ func TestParentSyncFailurePreservesAlreadyRenamedMutation(t *testing.T) {
 }
 
 func TestFailedRetirementCheckpointKeepsRevocationResult(t *testing.T) {
-	e, now := setup(t, nil)
+	e, now := setup(t)
 	e.state.Plans = []Plan{{ID: "legacy", Event: "legacy", GrantID: "care:mail", Created: *now, Next: *now, Status: "cancelled", Finished: *now}}
 	if err := e.persist(); err != nil {
 		t.Fatal(err)

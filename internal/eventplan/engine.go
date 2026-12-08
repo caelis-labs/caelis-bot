@@ -1,7 +1,6 @@
 package eventplan
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,21 +13,13 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
-	"github.com/caelis-labs/caelis-bot/internal/scheduledata"
 )
 
-var ErrObservationUnavailable = errors.New("Notebook Shell observation unavailable")
+const currentVersion = 3
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-type completion struct {
-	id     string
-	output json.RawMessage
-	err    error
-}
-
 type Engine struct {
-	workers      sync.WaitGroup
 	mu           sync.Mutex
 	state        State
 	saved        State
@@ -36,30 +27,26 @@ type Engine struct {
 	retry        *State
 	path         string
 	write        func(string, any) error
-	runner       Runner
-	results      chan completion
 	changes      chan struct{}
-	running      string
-	cancel       context.CancelFunc
 	stopped      bool
 	firstFailure error
 	lastRevoke   time.Time
 }
 
-func Open(path string, run Runner, now time.Time) (*Engine, error) {
-	e := &Engine{path: path, write: localstate.Write, runner: run, results: make(chan completion, 1), changes: make(chan struct{}, 1), state: State{Version: 2}}
+func Open(path string, now time.Time) (*Engine, error) {
+	e := &Engine{path: path, write: localstate.Write, changes: make(chan struct{}, 1), state: State{Version: currentVersion}}
 	raw, err := localstate.ReadAfterWrites(path)
 	changed := errors.Is(err, os.ErrNotExist)
 	switch {
 	case err == nil:
-		if len(raw) > 16<<20 || json.Unmarshal(raw, &e.state) != nil || (e.state.Version != 1 && e.state.Version != 2) {
+		if len(raw) > 16<<20 || json.Unmarshal(raw, &e.state) != nil || (e.state.Version != 1 && e.state.Version != 2 && e.state.Version != currentVersion) {
 			return nil, errors.New("event arrangements unavailable; preserve saved state")
 		}
 	case !changed:
 		return nil, err
 	}
 	e.saved = copyState(e.state)
-	if e.state.Version == 1 {
+	if e.state.Version < currentVersion {
 		e.upgrade(raw, now)
 		changed = true
 	}
@@ -71,11 +58,15 @@ func Open(path string, run Runner, now time.Time) (*Engine, error) {
 		switch o.Status {
 		case "collecting":
 			o.Status, o.Issue = "unknown", "collection_unconfirmed"
-			if p := e.plan(o.Plan); p.Finished.IsZero() {
-				p.Status, p.Issue = "suspended", o.Issue
-				p.recordSample(unconfirmedSample(o.At))
+			if o.Finished.IsZero() {
+				o.Finished = now
 			}
 			changed = true
+		case "unknown":
+			if o.Finished.IsZero() {
+				o.Finished = now
+				changed = true
+			}
 		case "dispatching":
 			o.Status = "unknown_wake"
 			changed = true
@@ -112,7 +103,7 @@ func (e *Engine) validateSaved() error {
 			return errors.New("invalid saved arrangement state")
 		}
 		if p.Finished.IsZero() {
-			if p.Next.IsZero() || !events[p.Event] || !validTiming(p) || validateCondition(p) != nil {
+			if p.Next.IsZero() || !events[p.Event] || !validTiming(p) {
 				return errors.New("invalid active arrangement")
 			}
 		}
@@ -167,23 +158,17 @@ func clone[T any](v T) T {
 	_ = json.Unmarshal(b, &out)
 	return out
 }
+
 func (e *Engine) Snapshot() State { e.mu.Lock(); defer e.mu.Unlock(); return clone(e.state) }
 
 func validateEvent(v Event) error {
 	if !identifier.MatchString(v.ID) || strings.TrimSpace(v.Label) == "" || len(v.Label) > 200 || len(v.Context) > 4096 {
 		return errors.New("event needs a stable id, label and bounded context")
 	}
-	switch v.Kind {
-	case "wake":
-		if v.Command == "" {
-			return nil
-		}
-	case "shell":
-		if validShellCommand(v.Command) {
-			return nil
-		}
+	if v.Kind == "wake" {
+		return nil
 	}
-	return errors.New("invalid observation definition")
+	return errors.New("unsupported arrangement definition")
 }
 
 func (e *Engine) event(id string) (Event, bool) {
@@ -208,27 +193,7 @@ func validTiming(p Plan) bool {
 	return false
 }
 
-func normalizeCondition(p Plan) Plan {
-	if p.TimeZone == "" {
-		p.TimeZone = "UTC"
-	}
-	if p.When == "" {
-		p.When = "true"
-	}
-	return p
-}
-
-func validateCondition(p Plan) error {
-	p = normalizeCondition(p)
-	return scheduledata.Validate(p.When, p.TimeZone)
-}
-
-func testCondition(p Plan, data map[string]any, now time.Time) (bool, error) {
-	p = normalizeCondition(p)
-	return scheduledata.Test(context.Background(), p.When, p.TimeZone, data, now)
-}
-
-func scheduleTimes(p Plan, v Event, now time.Time) (Plan, error) {
+func scheduleTimes(p Plan, now time.Time) (Plan, error) {
 	if !validTiming(p) {
 		return p, errors.New("invalid schedule timing")
 	}
@@ -239,7 +204,7 @@ func scheduleTimes(p Plan, v Event, now time.Time) (Plan, error) {
 			return p, errors.New("at must be a future RFC3339 timestamp with offset")
 		}
 	}
-	if p.Kind != "interval" && v.Kind == "wake" {
+	if p.Kind != "interval" {
 		p.Expires = p.Next.Add(time.Hour)
 	}
 	if p.Until != "" {
@@ -253,106 +218,59 @@ func scheduleTimes(p Plan, v Event, now time.Time) (Plan, error) {
 }
 
 func fingerprint(p Plan, inline *Event) string {
-	p = normalizeCondition(p)
 	b, _ := json.Marshal(struct {
-		ID, Event, Kind, At, When, TimeZone, Until string
-		Seconds                                    int
-		Inline                                     *Event
-	}{p.ID, p.Event, p.Kind, p.At, p.When, p.TimeZone, p.Until, p.Seconds, inline})
+		ID, Event, Kind, At, Until string
+		Seconds                    int
+		Inline                     *Event
+	}{p.ID, p.Event, p.Kind, p.At, p.Until, p.Seconds, inline})
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
-// Save atomically saves a timed arrangement and its inline definition, or reuses
-// an existing definition by handle. Retries retain the original schedule ID.
-func (e *Engine) Save(p Plan, inline *Event, now time.Time, shellAvailable func() bool) (Plan, error) {
-	if inline != nil {
-		p.Event = inline.ID
-		if err := validateEvent(*inline); err != nil {
-			return p, err
-		}
+// Save atomically saves a timed clock arrangement and its inline definition.
+// Retries with identical arguments retain the original schedule ID and deadline.
+func (e *Engine) Save(p Plan, inline *Event, now time.Time) (Plan, error) {
+	if inline == nil {
+		return p, errors.New("timed arrangement requires an inline definition")
+	}
+	p.Event = inline.ID
+	if err := validateEvent(*inline); err != nil {
+		return p, err
 	}
 	if !identifier.MatchString(p.ID) || !identifier.MatchString(p.Event) {
-		return p, errors.New("use a stable arrangement id and a valid observation handle")
+		return p, errors.New("use a stable arrangement id")
 	}
 	p.Fingerprint = fingerprint(p, inline)
 	e.mu.Lock()
-	candidate, definition, existing, err := e.checkSave(p, inline, now)
-	if err == nil && !existing && definition.Kind == "shell" && shellAvailable != nil {
-		// A Control handshake may wait on another process. Revalidate against
-		// the current ledger before committing the checked registration.
-		e.mu.Unlock()
-		available := shellAvailable()
-		e.mu.Lock()
-		var current Event
-		candidate, current, existing, err = e.checkSave(p, inline, now)
-		if err == nil && !existing {
-			switch {
-			case current != definition:
-				err = errors.New("observation changed during registration")
-			case !available:
-				err = ErrObservationUnavailable
-			}
-		}
-	}
 	defer e.mu.Unlock()
-	if err != nil || existing {
-		return candidate, err
+	if err := e.prepareWrite(); err != nil {
+		return p, err
 	}
-	if inline != nil {
-		definition.Created = now
-		if definition.Kind == "shell" {
-			definition.When, definition.TimeZone = candidate.When, candidate.TimeZone
+	if old := e.plan(p.ID); old != nil {
+		if old.Fingerprint == p.Fingerprint {
+			return *old, nil
 		}
-		e.state.Events = append(e.state.Events, definition)
+		return p, errors.New("arrangement id already bound; use a new id")
 	}
+	if e.activePlans() >= MaxActive || len(e.state.Plans) >= 1024 {
+		return p, errors.New("active arrangement limit reached")
+	}
+	if _, exists := e.event(p.Event); exists {
+		return p, errors.New("arrangement id already bound; use a new id")
+	}
+	if len(e.state.Events) >= MaxActive {
+		return p, errors.New("active arrangement limit reached")
+	}
+	candidate, err := scheduleTimes(p, now)
+	if err != nil {
+		return p, err
+	}
+	definition := *inline
+	definition.Created = now
+	e.state.Events = append(e.state.Events, definition)
 	candidate.OriginRequests = slices.Clone(candidate.OriginRequests)
 	candidate.Created, candidate.Status = now, "active"
 	e.state.Plans = append(e.state.Plans, candidate)
 	return candidate, e.saveChanges()
-}
-
-func (e *Engine) checkSave(p Plan, inline *Event, now time.Time) (Plan, Event, bool, error) {
-	if err := e.prepareWrite(); err != nil {
-		return p, Event{}, false, err
-	}
-	if old := e.plan(p.ID); old != nil {
-		if old.Fingerprint == p.Fingerprint {
-			return *old, Event{}, true, nil
-		}
-		return p, Event{}, false, errors.New("arrangement id already bound; use a new id")
-	}
-	if e.activePlans() >= MaxActive || len(e.state.Plans) >= 1024 {
-		return p, Event{}, false, errors.New("active arrangement limit reached")
-	}
-	v, exists := e.event(p.Event)
-	if inline != nil {
-		if exists {
-			return p, Event{}, false, errors.New("observation id already bound; reference it or use a new id")
-		}
-		if len(e.state.Events) >= MaxActive {
-			return p, Event{}, false, errors.New("observation definition limit reached")
-		}
-		v = *inline
-	} else if !exists {
-		return p, Event{}, false, errors.New("observation unavailable")
-	}
-	if v.Kind == "shell" {
-		if p.When == "" {
-			p.When = v.When
-			if p.TimeZone == "" {
-				p.TimeZone = v.TimeZone
-			}
-		}
-		if strings.TrimSpace(p.When) == "" {
-			return p, Event{}, false, errors.New("Shell observation requires a wake condition")
-		}
-	}
-	p = normalizeCondition(p)
-	p, err := scheduleTimes(p, v, now)
-	if err == nil {
-		err = validateCondition(p)
-	}
-	return p, v, false, err
 }
 
 func (e *Engine) activePlans() int {
@@ -367,12 +285,6 @@ func (e *Engine) activePlans() int {
 
 func (e *Engine) pending(id string) bool {
 	return slices.ContainsFunc(e.state.Occurrences, func(o Occurrence) bool { return o.Plan == id && o.Finished.IsZero() })
-}
-
-func (e *Engine) blocksSchedule(id string) bool {
-	return slices.ContainsFunc(e.state.Occurrences, func(o Occurrence) bool {
-		return o.Plan == id && o.Finished.IsZero() && o.CollectionNotice == nil
-	})
 }
 
 func (e *Engine) Remove(id string, now time.Time) error {
@@ -398,29 +310,8 @@ func (e *Engine) Remove(id string, now time.Time) error {
 	return e.saveChanges()
 }
 
-func (e *Engine) RemoveEvent(id string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.prepareWrite(); err != nil {
-		return err
-	}
-	if e.eventInUse(id) {
-		return errors.New("observation still has active or unresolved arrangements")
-	}
-	before := len(e.state.Events)
-	e.state.Events = slices.DeleteFunc(e.state.Events, func(v Event) bool { return v.ID == id })
-	if len(e.state.Events) == before {
-		return errors.New("observation unavailable")
-	}
-	return e.saveChanges()
-}
-
 func (e *Engine) Close() {
 	e.mu.Lock()
 	e.stopped = true
-	if e.cancel != nil {
-		e.cancel()
-	}
 	e.mu.Unlock()
-	e.workers.Wait()
 }

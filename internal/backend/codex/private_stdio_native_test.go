@@ -62,13 +62,13 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	var workerInput, workerFollowup, reportRead, isolated = false, false, false, true
 	var reminderFired int
 	var memoryFresh, historyFound bool
-	archive := filepath.Join(root, "ChatHistory")
+	archive := filepath.Join(notebook, notebookvault.HistoryDirectory)
 	now := time.Now()
 	history := filepath.Join(archive, filepath.FromSlash(now.Format("2006/01/02")+".log"))
 	log := chatlog.Open(filepath.Join(root, "chat.sqlite"))
 	defer log.Close()
 	log.Observe([]api.Item{{ID: "history-test", Kind: "assistant", Text: "CODEX_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()}})
-	log.StartHistoryArchive(archive, nil)
+	log.StartHistoryArchive(root, nil)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		body := string(raw)
@@ -196,7 +196,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 	connection := bridge.Config(executable)
 	connection.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	connection.Env["CAELIS_BOT_MCP_HELPER"], connection.Env["FIXTURE_AUTH"] = "1", "synthetic-only"
-	connection.Instructions, connection.SkillInstructions = botskills.Bootstrap(), botskills.Instructions(skill)
+	connection.SkillInstructions = botskills.Instructions(skill)
 	connection.Instructions += "\nRead-only fixture conversation: " + history
 	connection.PrepareContext = vault.PrepareContext
 	connection.NotebookDirectory = notebook
