@@ -19,6 +19,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 	notebookvault "github.com/caelis-labs/caelis-bot/internal/notebook"
 )
@@ -178,8 +179,10 @@ func TestNativeCodexEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 
 	t.Setenv("HOME", root)
 	t.Setenv("CODEX_HOME", home)
-	skill, err := botskills.Install(root)
-	if err != nil {
+	if err := botworkspace.EnsureNotebookRules(notebook); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := botskills.InstallProject(notebook, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -353,7 +356,6 @@ func TestNativeCodexEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	connection := bridge.Config(executable)
 	connection.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	connection.Env["CAELIS_BOT_MCP_HELPER"], connection.Env["FIXTURE_AUTH"] = "1", "synthetic-only"
-	connection.Instructions, connection.SkillInstructions = botskills.Bootstrap(), botskills.Instructions(skill)
 	connection.PrepareContext = vault.PrepareContext
 	connection.NotebookDirectory = notebook
 

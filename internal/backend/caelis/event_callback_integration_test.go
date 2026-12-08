@@ -21,6 +21,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 )
 
@@ -330,8 +331,10 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	}
 	defer callbacks.Close()
 
-	skill, err := botskills.Install(root)
-	if err != nil {
+	if err := botworkspace.EnsureNotebookRules(notebook); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := botskills.InstallProject(notebook, nil); err != nil {
 		t.Fatal(err)
 	}
 	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "caelis", nil)
@@ -363,7 +366,7 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	cfg := bridge.Config(executable)
 	cfg.Args = []string{"-test.run=^TestCaelisTaskStdioHelper$", "--"}
 	cfg.NotebookDirectory = notebook
-	cfg.Instructions, cfg.BuiltinSkillRoots = botskills.Bootstrap(), []string{filepath.Dir(skill)}
+	cfg.ReadWorkspaceRules = func() (string, error) { return botworkspace.ReadNotebookRules(notebook) }
 	if err := s.ConfigureBotTools(cfg); err != nil {
 		t.Fatal(err)
 	}

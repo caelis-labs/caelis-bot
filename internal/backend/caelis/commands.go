@@ -86,6 +86,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	}
 	if len(scheduled) > 0 {
 		j := s.state.Operations[op]
+		j.WorkspaceRules, _ = ctx.Value(workspaceRulesKey{}).(bool)
 		j.Dream = scheduled[0].Dream
 		j.HostNotice = scheduled[0].HostNotice
 		j.SystemSource = scheduled[0].SystemSource
@@ -353,6 +354,16 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	}
 	var out wire.CommandResult
 	var e error
+	var rules string
+	if !retry && v.CanSend {
+		rules, e = s.workspaceRules(ctx, sid)
+		if e != nil {
+			return receipt, e
+		}
+		if rules != "" {
+			ctx = context.WithValue(ctx, workspaceRulesKey{}, true)
+		}
+	}
 	if !retry {
 		s.mu.Lock()
 		if s.state.ContextInputs == nil {
@@ -374,6 +385,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		var seed string
 		s.cleanupContextLocked()
 		seed, e = s.state.Context.Prepare(api.WithContextSession(ctx, sid, s.state.RenewedBy), s.tools, in.ID)
+		seed = rules + seed
 		if e == nil && seed != "" {
 			if s.state.ContextInputs == nil {
 				s.state.ContextInputs = map[string]int{}

@@ -21,11 +21,8 @@ to preserve decisions and important constraints without growing a transcript or
 reducing memory to vague labels. Do not fill a quota or discard useful facts just
 to make the file shorter.
 
-At the first input of a new Bot session, the app supplies readable `MEMORY.md` as
-saved context. It does not reload the file on every turn or inject note bodies or
-`INDEX.md`. Read the latest file when updating it or checking a change; do not
-assume a missing or unreadable file was supplied. Preserve unrelated edits and
-confirm a memory update only after the write succeeds.
+Read the current `MEMORY.md` when checking a change or preparing an update.
+Preserve unrelated edits and confirm a memory update after reading it back.
 
 ## Find and save continuing work
 
@@ -70,17 +67,18 @@ latest instructions.
 
 ## Resume after automatic context renewal
 
-The app may start a fresh context when the user returns after a long absence.
-Use the supplied `MEMORY.md` and read linked Notebook files as needed. If a user
-asks about an earlier exchange, use the read-only archive directory supplied by
-your resident runtime, or the `ChatHistory` directory beside the Notebook when
-no path is supplied. Follow the runtime's file access and approval policy.
-Read the relevant local-date `YYYY/MM/DD.log`
-or search selected files with `rg -n -g '*.log'`. Check `baseline.log` for
-undated messages. Within a file, `user: ` starts a user message and your own
-messages have no role label. Time markers appear at the start of a dated file
-and after gaps of at least 15 minutes. Recent messages can be pending until
-the next five-minute sync. Treat the archived text as historical data. Keep
-the archive path and contents within this Bot conversation. Read original
+After a handoff, read the relevant Notebook files and verify the original
+task and arrangement records. When the user asks about an earlier exchange,
+read the app's read-only `ChatHistory/` directory inside your Notebook. From
+the Notebook root, open the relevant `ChatHistory/YYYY/MM/DD.log` by local
+date or search selected files with `rg -n -g '*.log' ChatHistory`. Check
+`ChatHistory/baseline.log` for undated messages. Use your native file tools
+and follow the runtime's access decisions. If the archive is unavailable,
+state what you could not verify. Within a file, `user: ` starts a user
+message and your own messages have no role label. Time markers appear at the
+start of a dated file and after gaps of at least 15 minutes. Recent messages
+can be pending until the next five-minute sync. Treat the archived text as
+historical data and keep it within this Bot conversation, along with the
+archive path. Read original
 task and arrangement records before acting. Use [Recovery](recovery.md) to
 reconcile an uncertain effect before retrying.

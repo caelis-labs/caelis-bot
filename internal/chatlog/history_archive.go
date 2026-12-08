@@ -1,7 +1,6 @@
 package chatlog
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 const (
@@ -26,12 +26,12 @@ const (
 
 // StartHistoryArchive projects committed conversation text on startup and then
 // in five-minute batches. Closing the log cancels and joins the projector.
-func (l *Log) StartHistoryArchive(root string, exclude HistoryFilter) {
+func (l *Log) StartHistoryArchive(dataRoot string, exclude HistoryFilter) {
 	l.projectionOnce.Do(func() {
 		l.projection.Go(func() {
 			ticks := time.NewTicker(historyArchiveInterval)
 			defer ticks.Stop()
-			l.runHistoryArchive(root, exclude, ticks.C)
+			l.runHistoryArchive(dataRoot, exclude, ticks.C)
 		})
 	})
 }
@@ -39,8 +39,8 @@ func (l *Log) StartHistoryArchive(root string, exclude HistoryFilter) {
 // ArchiveIssue exposes only whether the most recent batch needs recovery.
 func (l *Log) ArchiveIssue() bool { return l.archiveIssue.Load() }
 
-func (l *Log) runHistoryArchive(root string, exclude HistoryFilter, ticks <-chan time.Time) {
-	archive := historyArchive{root: root, location: time.Local, exclude: exclude}
+func (l *Log) runHistoryArchive(dataRoot string, exclude HistoryFilter, ticks <-chan time.Time) {
+	archive := historyArchive{dataRoot: dataRoot, location: time.Local, exclude: exclude}
 	ready := false
 	for l.ctx.Err() == nil {
 		var err error
@@ -71,7 +71,7 @@ func (l *Log) runHistoryArchive(root string, exclude HistoryFilter, ticks <-chan
 }
 
 type historyArchive struct {
-	root     string
+	dataRoot string
 	location *time.Location
 	exclude  HistoryFilter
 	calendar string
@@ -86,8 +86,23 @@ func (a *historyArchive) sync(ctx context.Context, db *sql.DB) error {
 	if err := a.prepare(ctx, db); err != nil {
 		return err
 	}
+	app, err := os.OpenRoot(a.dataRoot)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	vault, err := openArchiveDirectory(app, notebook.DirectoryName, false)
+	if err != nil {
+		return err
+	}
+	defer vault.Close()
+	root, err := openArchiveDirectory(vault, notebook.HistoryDirectory, true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	if a.repair == nil {
-		repair, err := a.missingDays(ctx, db)
+		repair, err := a.missingDays(ctx, db, root)
 		if err != nil {
 			return err
 		}
@@ -107,20 +122,21 @@ func (a *historyArchive) sync(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	var failed error
-	published := make(map[int64]bool, len(days))
+	published := make(map[int64]string, len(days))
 	for day := range days {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
 		body, readErr := a.readDay(ctx, db, day)
+		var signature string
 		if readErr == nil {
-			readErr = publishArchiveDay(a.path(day), body)
+			signature, readErr = publishArchiveDay(ctx, db, root, day, body)
 		}
 		if readErr != nil {
 			failed = errors.Join(failed, readErr)
 			continue
 		}
-		published[day] = len(body) > 0
+		published[day] = signature
 	}
 	if len(published) != 0 {
 		if err = a.acknowledge(ctx, db, pending, published); err != nil {
@@ -131,8 +147,7 @@ func (a *historyArchive) sync(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	if failed == nil && !a.retired {
-		failed = removeArchiveFile(filepath.Join(a.root, "conversation.jsonl"))
-		a.retired = failed == nil
+		failed = a.retireLegacy(ctx, db, app, root)
 	}
 	return failed
 }
@@ -187,11 +202,11 @@ func localArchiveDay(at time.Time) int64 {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC).UnixMicro()
 }
 
-func (a *historyArchive) path(day int64) string {
+func archiveName(day int64) string {
 	if day == archiveBaseline {
-		return filepath.Join(a.root, "baseline.log")
+		return "baseline.log"
 	}
-	return filepath.Join(a.root, filepath.FromSlash(time.UnixMicro(day).UTC().Format(archiveDateLayout)+".log"))
+	return filepath.FromSlash(time.UnixMicro(day).UTC().Format(archiveDateLayout) + ".log")
 }
 
 func (a *historyArchive) readDay(ctx context.Context, db *sql.DB, day int64) ([]byte, error) {
@@ -250,69 +265,4 @@ func (a *historyArchive) readDay(ctx context.Context, db *sql.DB, day int64) ([]
 		body.WriteByte('\n')
 	}
 	return []byte(body.String()), rows.Err()
-}
-
-func publishArchiveDay(path string, body []byte) error {
-	info, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		if len(body) == 0 {
-			return nil
-		}
-	case err != nil:
-		return err
-	case !info.Mode().IsRegular():
-		return errors.New("archive destination is not a regular file")
-	case len(body) == 0:
-		return deleteHistoryFile(path)
-	default:
-		old, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if bytes.Equal(old, body) && info.Mode().Perm()&0222 == 0 {
-			return nil
-		}
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".chat-history-*")
-	if err != nil {
-		return err
-	}
-	defer removeArchiveFile(tmp.Name())
-	defer tmp.Close()
-	if _, err = tmp.Write(body); err != nil {
-		return err
-	}
-	if err = tmp.Chmod(0400); err != nil {
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	return replaceHistoryFile(tmp.Name(), path)
-}
-
-func removeArchiveFile(path string) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("archive retirement target is not a regular file")
-	}
-	err = deleteHistoryFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
 }

@@ -290,7 +290,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	cfg := bridge.Config(executable)
 	cfg.Args, cfg.NotebookDirectory = args, notebook
 	const residentStyle = "In chat, start every note with the fixture phrase Violet greetings."
-	cfg.Instructions, cfg.BuiltinSkillRoots = botskills.Bootstrap()+residentStyle, []string{filepath.Dir(skill)}
+	cfg.Instructions, cfg.BuiltinSkillRoots = residentStyle, []string{filepath.Dir(skill)}
 	if err := s.ConfigureBotTools(cfg); err != nil {
 		t.Fatal(err)
 	}

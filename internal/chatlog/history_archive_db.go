@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // The partial expression index orders the same way as the original projection:
@@ -31,19 +32,22 @@ func markArchiveChanges(times string) string {
 }
 
 func (a *historyArchive) prepare(ctx context.Context, db *sql.DB) error {
-	var ready bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema
-		WHERE type='table' AND name='chat_archive_dirty')`).Scan(&ready)
-	if err != nil || (ready && a.repair != nil) {
+	var ready, notebookReady bool
+	err := db.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_archive_dirty'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_archive_notebook_files')`).Scan(&ready, &notebookReady)
+	if err != nil {
 		return err
 	}
+	projection := "notebook:" + a.calendar
 	if ready {
 		var calendar string
 		err = db.QueryRowContext(ctx, "SELECT calendar FROM chat_archive_calendar").Scan(&calendar)
-		if err != nil || calendar == a.calendar {
+		if err != nil || (notebookReady && calendar == projection) {
 			return err
 		}
 	}
+	a.repair, a.retired = nil, false
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -54,13 +58,20 @@ func (a *historyArchive) prepare(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	// First import and calendar changes are the only full scans. Older output
-	// days retain their previous calendar key until rechecked successfully.
+	if _, err = tx.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS chat_archive_notebook_files (
+			day INTEGER PRIMARY KEY, calendar TEXT NOT NULL, signature TEXT NOT NULL, pending TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS chat_archive_notebook_retired (id INTEGER PRIMARY KEY CHECK(id=1));`); err != nil {
+		return err
+	}
+	// First import, the Notebook cutover and calendar changes queue all source
+	// dates. The old on-disk inventory remains available for retirement checks.
 	if _, err = tx.ExecContext(ctx, markArchiveChanges("SELECT "+archiveTime("body")+" AS seen FROM messages WHERE "+archiveCandidate("body"))); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO chat_archive_calendar(id,calendar) VALUES(1,?)
-		ON CONFLICT(id) DO UPDATE SET calendar=excluded.calendar`, a.calendar); err != nil {
+		ON CONFLICT(id) DO UPDATE SET calendar=excluded.calendar`, projection); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -116,51 +127,67 @@ func pendingArchiveBuckets(ctx context.Context, db *sql.DB) ([]archiveBucket, er
 	return pending, rows.Err()
 }
 
-func (a *historyArchive) missingDays(ctx context.Context, db *sql.DB) (map[int64]struct{}, error) {
-	rows, err := db.QueryContext(ctx, "SELECT day, calendar FROM chat_archive_files")
+type archiveEntry struct {
+	day                          int64
+	calendar, signature, pending string
+}
+
+func notebookArchiveEntries(ctx context.Context, db *sql.DB) ([]archiveEntry, error) {
+	rows, err := db.QueryContext(ctx, "SELECT day, calendar, signature, pending FROM chat_archive_notebook_files")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	known := make(map[int64]string)
+	var known []archiveEntry
 	for rows.Next() {
-		var day int64
-		var calendar string
-		if err = rows.Scan(&day, &calendar); err != nil {
+		var entry archiveEntry
+		if err = rows.Scan(&entry.day, &entry.calendar, &entry.signature, &entry.pending); err != nil {
 			return nil, err
 		}
-		known[day] = calendar
+		known = append(known, entry)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Finish the SQLite read before filesystem checks so a slow path cannot
-	// keep the IM writer waiting on this inventory.
-	if err := rows.Close(); err != nil {
+	return known, rows.Err()
+}
+
+func (a *historyArchive) missingDays(ctx context.Context, db *sql.DB, root *os.Root) (map[int64]struct{}, error) {
+	known, err := notebookArchiveEntries(ctx, db)
+	if err != nil {
 		return nil, err
 	}
 	missing := make(map[int64]struct{})
-	for day, calendar := range known {
-		info, err := os.Lstat(a.path(day))
-		if calendar != a.calendar || err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0222 != 0 {
-			missing[day] = struct{}{}
+	for _, entry := range known {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if entry.calendar != a.calendar || entry.pending != "" || !archiveFilePresent(root, archiveName(entry.day)) {
+			missing[entry.day] = struct{}{}
 		}
 	}
 	return missing, nil
 }
 
-func (a *historyArchive) acknowledge(ctx context.Context, db *sql.DB, pending []archiveBucket, published map[int64]bool) error {
+func archiveFilePresent(root *os.Root, path string) bool {
+	dir, err := openArchiveDirectory(root, filepath.Dir(path), false)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(filepath.Base(path))
+	return err == nil && archiveReadOnly(info)
+}
+
+func (a *historyArchive) acknowledge(ctx context.Context, db *sql.DB, pending []archiveBucket, published map[int64]string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for day, exists := range published {
-		if exists {
-			_, err = tx.ExecContext(ctx, `INSERT INTO chat_archive_files(day,calendar) VALUES(?,?)
-				ON CONFLICT(day) DO UPDATE SET calendar=excluded.calendar WHERE calendar<>excluded.calendar`, day, a.calendar)
+	for day, signature := range published {
+		if signature != "" {
+			_, err = tx.ExecContext(ctx, `INSERT INTO chat_archive_notebook_files(day,calendar,signature,pending) VALUES(?,?,?,'')
+				ON CONFLICT(day) DO UPDATE SET calendar=excluded.calendar,signature=excluded.signature,pending=''`, day, a.calendar, signature)
 		} else {
-			_, err = tx.ExecContext(ctx, "DELETE FROM chat_archive_files WHERE day=?", day)
+			_, err = tx.ExecContext(ctx, "DELETE FROM chat_archive_notebook_files WHERE day=?", day)
 		}
 		if err != nil {
 			return err

@@ -24,6 +24,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
@@ -277,7 +278,12 @@ func TestNativeHostIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer vault.Close()
-	_ = os.WriteFile(filepath.Join(vault.Path(), "AGENTS.md"), []byte("UNINHERITED_CONTEXT_SENTINEL"), 0600)
+	if err := os.WriteFile(filepath.Join(vault.Path(), "AGENTS.md"), []byte("UNINHERITED_CONTEXT_SENTINEL"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := botworkspace.EnsureNotebookRules(vault.Path()); err != nil {
+		t.Fatal(err)
+	}
 	h := &acceptanceTools{defs: fixtureDefinitions("string")}
 	var s *Session
 	nativeEngine, nativeErr := eventplan.Open(filepath.Join(root, "events.json"), time.Now())
@@ -584,22 +590,37 @@ Use this fixture only when asked about private Notebook skill discovery.
 		// Exercise the production native-root path independently of the legacy
 		// instruction guide used by the surrounding compatibility scenarios.
 		skillConfig := *config
-		skillConfig.Instructions = botskills.Bootstrap()
-		skillConfig.SkillInstructions = botskills.Instructions(skillPath)
-		skillConfig.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
-		s := New(Options{Directory: filepath.Join(root, "native-skill-bot"), Settings: settings})
-		registerNativeFixture(t, s)
-		if err := s.ConfigureBotTools(&skillConfig); err != nil {
+		skillConfig.ReadWorkspaceRules = func() (string, error) { return botworkspace.ReadNotebookRules(vault.Path()) }
+		projectSkillPath, err := botskills.InstallProject(vault.Path(), nil)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Connect(ctx); err != nil {
-			t.Fatal(err)
+		for relative := range skillMarkers {
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(skillPath), relative))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(projectSkillPath), relative), b, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
-
-		waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })
-		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}, {Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(skillPath), "references", "tasks.md")}}}
+		openResident := func() *Session {
+			t.Helper()
+			resident := New(Options{Directory: filepath.Join(root, "native-skill-bot"), Settings: settings})
+			registerNativeFixture(t, resident)
+			if err := resident.ConfigureBotTools(&skillConfig); err != nil {
+				t.Fatal(err)
+			}
+			if err := resident.Connect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitAcceptance(t, ctx, func() bool { return resident.Snapshot().CanSend })
+			return resident
+		}
+		s := openResident()
+		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}, {Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", "tasks.md")}}}
 		for _, ref := range []string{"interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md"} {
-			steps = append(steps, modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(skillPath), "references", ref)}})
+			steps = append(steps, modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", ref)}})
 		}
 		model.set("CASE_SKILL", steps...)
 		submitAcceptance(t, ctx, s, "CASE_SKILL")
@@ -619,6 +640,9 @@ Use this fixture only when asked about private Notebook skill discovery.
 		first, _ := json.Marshal(requests[0])
 		second, _ := json.Marshal(requests[1])
 		third, _ := json.Marshal(requests[2])
+		if strings.Count(string(first), "# Personal Agent") != 1 || strings.Count(string(first), "UNINHERITED_CONTEXT_SENTINEL") != 1 {
+			t.Fatal("Caelis did not receive exactly one Notebook rule block and user rule")
+		}
 		if !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
 			t.Fatal("skill metadata absent or body eagerly injected")
 		}
@@ -631,6 +655,24 @@ Use this fixture only when asked about private Notebook skill discovery.
 			if strings.Contains(string(before), marker) || !strings.Contains(string(after), marker) {
 				t.Fatal("conditional guide did not load", marker)
 			}
+		}
+		sessionID := s.ConversationState().Session
+		if err := s.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		s = openResident()
+		if s.ConversationState().Session != sessionID {
+			t.Fatal("reconnect opened a replacement Session")
+		}
+		const resumed = "CASE_RULES_RESUME"
+		submitAcceptance(t, ctx, s, resumed)
+		requests = model.seen(resumed)
+		if len(requests) != 1 {
+			t.Fatalf("unexpected provider requests after resume: %d", len(requests))
+		}
+		raw, _ := json.Marshal(requests[0])
+		if strings.Count(string(raw), "# Personal Agent") != 1 {
+			t.Fatal("Core resume lost rules or sent another copy")
 		}
 		ordinary := filepath.Join(root, "ordinary-skill-scope")
 		if err := os.Mkdir(ordinary, 0700); err != nil {

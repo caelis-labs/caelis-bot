@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/chatlog"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 func TestCaelisReplacementReplayKeepsChatOwnerAndOriginalRoute(t *testing.T) {
@@ -98,7 +100,10 @@ func TestCaelisReplacementReplayKeepsChatOwnerAndOriginalRoute(t *testing.T) {
 		service.ObserveChat(snapshot)
 		if i == 2 {
 			// Wait for the asynchronous transcript writer, then use the stored ID.
-			service.StartBotHistoryArchive(filepath.Join(dir, "isolated-history"))
+			if err := os.MkdirAll(filepath.Join(dir, notebook.DirectoryName), 0700); err != nil {
+				t.Fatal(err)
+			}
+			service.StartBotHistoryArchive(dir)
 			ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			defer stop()
 			waitAcceptance(t, ctx, func() bool {

@@ -231,7 +231,6 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		return nil, err // fail closed: a lost origin/decision ledger cannot broadcast or replay
 	}
 	service.ConfigureLegacyRemoteCommand(app.legacyRemoteCommand)
-	service.StartBotHistoryArchive(app.chatHistoryDirectory())
 	showNotice := func(notice textchannel.Notice) {
 		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "control:" + notice.ID, Kind: "controlNotice", Text: notice.Text, Status: "completed", SeenAt: notice.SeenAt}}})
 	}
@@ -439,8 +438,9 @@ func (a *Application) preparePersonalLocked() error {
 		}
 	}
 	if a.notebook == nil {
-		vault, err := notebook.OpenVault(filepath.Join(a.root, "Notebook"))
+		vault, err := notebook.OpenVault(filepath.Join(a.root, notebook.DirectoryName))
 		if err == nil {
+			a.Backend.StartBotHistoryArchive(a.root)
 			marker := filepath.Join(a.root, "notebook-migration.json")
 			if _, e := os.Stat(marker); errors.Is(e, os.ErrNotExist) && a.personal != nil {
 				profile, e := a.personal.LegacyProfile(context.Background())

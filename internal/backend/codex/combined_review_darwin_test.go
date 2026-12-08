@@ -125,7 +125,6 @@ func nativeCombinedReview(t *testing.T, dream bool) {
 		t.Fatal(err)
 	}
 	config := bridge.Config(executable)
-	config.Instructions = botskills.Bootstrap()
 	config.SkillInstructions = botskills.Instructions(skillPath)
 	config.BuiltinSkillRoots = []string{filepath.Dir(skillPath)}
 	config.Args = []string{"-test.run=^TestDreamMCPHelper$"}

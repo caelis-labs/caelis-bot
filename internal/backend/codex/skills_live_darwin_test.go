@@ -17,6 +17,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
+	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
@@ -33,8 +35,36 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", dir)
 	t.Setenv("CODEX_HOME", home)
-	skillPath, err := botskills.Install(dir)
+	vault, err := notebook.OpenVault(filepath.Join(dir, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	const userRules = "Isolated user rule for native discovery."
+	if err := os.WriteFile(filepath.Join(vault.Path(), "AGENTS.md"), []byte(userRules), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := botworkspace.EnsureNotebookRules(vault.Path()); err != nil {
+		t.Fatal(err)
+	}
+	const historyRelative = "ChatHistory/2026/12/08.log"
+	const historyMarker = "CODEX_SYNTHETIC_NOTEBOOK_ARCHIVE"
+	historyFile := filepath.Join(vault.Path(), filepath.FromSlash(historyRelative))
+	log := chatlog.Open(filepath.Join(dir, "chat.sqlite"))
+	defer log.Close()
+	log.Observe([]api.Item{{ID: "native-history-fixture", Kind: "assistant", Status: "completed", Text: historyMarker, SeenAt: time.Date(2026, 12, 8, 12, 0, 0, 0, time.Local).UnixMicro()}})
+	log.StartHistoryArchive(dir, nil)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if info, err := os.Lstat(historyFile); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0222 == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the Notebook archive projection did not publish its read-only fixture")
+		}
+	}
+	skillPath, err := botskills.InstallProject(vault.Path(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +84,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		}
 	}
 
-	vault, err := notebook.OpenVault(filepath.Join(dir, "Notebook"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer vault.Close()
 	os.WriteFile(filepath.Join(vault.Path(), "MEMORY.md"), []byte("# Memory\nNative core identity."), 0600)
 	handoffPath := filepath.Join(vault.Path(), notebook.HandoffName)
 	var mu sync.Mutex
@@ -80,8 +105,8 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		var item map[string]any
 		if n == 2 {
 			var items []any
-			for index, ref := range []string{"tasks.md", "interactions.md", "telegram-setup.md"} {
-				path := filepath.Join(filepath.Dir(skillPath), "references", ref)
+			references := filepath.Join(filepath.Dir(skillPath), "references")
+			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), historyRelative} {
 				args, _ := json.Marshal(map[string]any{"cmd": "cat '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'", "max_output_tokens": 8000})
 				item := map[string]any{"id": fmt.Sprintf("%s-%d", id, index), "type": "function_call", "name": "exec_command", "call_id": fmt.Sprintf("%s-%d", id, index), "arguments": string(args)}
 				items = append(items, item)
@@ -130,7 +155,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	tools.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	tools.Env["CAELIS_BOT_MCP_HELPER"] = "1"
 	tools.Env["FIXTURE_AUTH"] = "synthetic-only"
-	tools.Instructions = botskills.Instructions(skillPath)
+	tools.NotebookDirectory = vault.Path()
 	tools.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
 		seed, err := vault.PrepareContext(ctx)
 		if err != nil {
@@ -160,7 +185,8 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err = s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r, err := resident.SubmitUser(ctx, api.Submission{ID: "progressive-skill-input", Text: "Read the applicable guide and its task reference."}, nil)
+	const userInput = "Read the applicable guide, its task reference, and the synthetic Notebook archive."
+	r, err := resident.SubmitUser(ctx, api.Submission{ID: "progressive-skill-input", Text: userInput}, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
 	}
@@ -184,8 +210,21 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if len(initial) != 3 {
 		t.Fatalf("expected two native file-read stages: %d model requests", len(initial))
 	}
-	if !strings.Contains(initial[0], skillPath) || strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
-		t.Fatal("metadata absent or eager body injection")
+	if strings.Contains(initial[0], historyMarker) || strings.Contains(initial[1], historyMarker) ||
+		!strings.Contains(initial[2], `"type":"function_call_output"`) || !strings.Contains(initial[2], historyMarker) {
+		t.Fatal("Notebook archive bytes must reach the model through a native tool result")
+	}
+	canonicalSkillPath, err := filepath.EvalSymlinks(skillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(initial[0], "# Personal Agent") != 1 || strings.Count(initial[0], userRules) != 1 {
+		t.Fatal("Codex did not load the Notebook rules and custom guidance exactly once")
+	}
+	if !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
+		!strings.Contains(initial[0], "Operate Caelis Bot tools for Worker tasks") ||
+		strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
+		t.Fatal("native skill metadata absent or body eagerly loaded")
 	}
 	if !strings.Contains(initial[1], skillMarkers["SKILL.md"]) || strings.Contains(initial[1], skillMarkers["references/tasks.md"]) || !strings.Contains(initial[2], skillMarkers["references/tasks.md"]) {
 		t.Fatal("native file tools did not progressively load skill")
@@ -202,7 +241,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	for _, item := range s.Snapshot().Items {
 		if item.Kind == "user" && item.RequestID == "progressive-skill-input" {
 			correlated = true
-			if item.Text != "Read the applicable guide and its task reference." {
+			if item.Text != userInput {
 				t.Fatal("context prefix leaked into native chat projection")
 			}
 		}
@@ -252,8 +291,12 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	nextRequests := append([]string{}, requests...)
 	mu.Unlock()
-	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], "Read the applicable guide and its task reference.") {
+	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], userInput) {
 		t.Fatal("new session context did not reset and restore")
+	}
+	if strings.Count(nextRequests[4], "# Personal Agent") != 1 || strings.Count(nextRequests[4], userRules) != 1 ||
+		strings.Contains(nextRequests[4], skillMarkers["SKILL.md"]) {
+		t.Fatal("new native thread lost workspace discovery or eagerly loaded the manual")
 	}
 	if resident.PrepareHandoffContext().HandoffDigest != "" {
 		t.Fatal("accepted private handoff was not consumed")
@@ -284,7 +327,9 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	workerRequest := requests[5]
 	mu.Unlock()
-	if strings.Contains(workerRequest, skillPath) || strings.Contains(workerRequest, skillMarkers["SKILL.md"]) {
+	if strings.Contains(workerRequest, canonicalSkillPath) || strings.Contains(workerRequest, "caelis-bot-core/SKILL.md") ||
+		strings.Contains(workerRequest, skillMarkers["SKILL.md"]) ||
+		strings.Contains(workerRequest, "# Personal Agent") || strings.Contains(workerRequest, userRules) {
 		t.Fatal("resident skill leaked into native worker")
 	}
 	nativeEngine, err := eventplan.Open(filepath.Join(dir, "events.json"), time.Now())
@@ -328,5 +373,39 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if nativeEngine.Snapshot().Occurrences[0].Status != "completed" {
 		t.Fatal("original native completion not retained")
 	}
-	t.Log("native provider requests contain metadata first, then only the explicitly loaded body/reference")
+	sessionID := s.ConversationState().Session
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewSession(SessionOptions{Binary: binary, Directory: vault.Path(), StateFile: filepath.Join(dir, "binding.json"), BotTools: tools})
+	t.Cleanup(func() { _ = reopened.Close(context.Background()) })
+	if err := reopened.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ConversationState().Session != sessionID {
+		t.Fatal("Codex replaced the original native thread during reconnect")
+	}
+	receipt, err := reopened.Submit(ctx, api.Submission{ID: "after-reconnect", Text: "Verify resumed workspace discovery."}, nil)
+	if err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	for revision := uint64(0); ; {
+		view, err := reopened.WaitSnapshot(ctx, revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Phase == "completed" && view.CanSend {
+			break
+		}
+		revision = view.Revision
+	}
+	mu.Lock()
+	last := requests[len(requests)-1]
+	mu.Unlock()
+	if !strings.Contains(last, "Verify resumed workspace discovery.") ||
+		strings.Count(last, "# Personal Agent") != 1 || strings.Count(last, userRules) != 1 ||
+		strings.Contains(last, skillMarkers["SKILL.md"]) {
+		t.Fatal("resumed native thread lost rules, received duplicates, or loaded the manual")
+	}
+	t.Log("native provider requests contain on-demand Skill reads and the Notebook archive tool output under the default resident policy")
 }

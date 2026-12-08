@@ -110,12 +110,15 @@ type ApprovalMode struct {
 // per-tool approval into its own policy; no global/server approval is implied.
 // It deliberately has no JSON/UI contract and must never enter diagnostics.
 type ToolConnection struct {
-	// Role instructions and lifecycle hooks are application-owned. Native
-	// MCP servers are launched through the adapter's standard mechanism.
+	// Supplemental instructions and lifecycle hooks are application-owned.
+	// The resident role is defined by the Notebook's AGENTS.md.
 	Instructions, WorkerInstructions string
 	// SkillInstructions is the resident metadata guide for adapters that do not
 	// publish selected Skill metadata themselves. Skill bodies stay on disk.
 	SkillInstructions string
+	// ReadWorkspaceRules supports resident paths without native AGENTS.md
+	// loading. Native discovery paths leave the document to the runtime.
+	ReadWorkspaceRules func() (string, error)
 	// Notebook is the resident Bot's work directory, never a worker workspace.
 	NotebookDirectory string
 	// RuntimeVersion identifies the product assembly used for new resident contexts.
