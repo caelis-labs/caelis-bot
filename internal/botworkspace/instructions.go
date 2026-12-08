@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-//go:embed AGENTS.md
+//go:embed personal-agent.md
 var personalAgentRules []byte
 
 const (
