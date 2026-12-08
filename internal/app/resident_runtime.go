@@ -50,10 +50,14 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
 			config.NotebookDirectory = notebookDir
-			config.ReadWorkspaceRules = func() (string, error) {
-				return botworkspace.ReadNotebookRules(notebookDir)
+			_, nativeApplication := engine.(*caelis.Session)
+			_, directACP := engine.(api.ResidentMCPInvocation)
+			if nativeApplication || directACP {
+				config.ReadWorkspaceRules = func() (string, error) {
+					return botworkspace.ReadNotebookRules(notebookDir)
+				}
 			}
-			if _, ok := engine.(api.ResidentMCPInvocation); ok {
+			if directACP {
 				// Available to ACP peers that need explicit workspace guidance.
 				config.SkillInstructions = botskills.Instructions(skillPath)
 			}
