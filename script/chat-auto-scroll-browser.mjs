@@ -450,9 +450,10 @@ async function runCase(browserName, surface) {
   return !el.hasAttribute('data-following') && el.scrollHeight - el.clientHeight - el.scrollTop > el.clientHeight * 0.8;
  });
  await record('13-keyboard-page-up', false);
- await page.keyboard.press('End');
+ await scroller.hover({ position: { x: 60, y: 80 } });
+ await page.mouse.wheel(0, 1200);
  await page.waitForFunction(() => document.querySelector('.chat-scroll').hasAttribute('data-following'));
- await record('14-keyboard-return-to-bottom', true);
+ await record('14-wheel-return-to-bottom', true);
 
  check(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);
  await browser.close();
