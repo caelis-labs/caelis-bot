@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.29.0](https://github.com/caelis-labs/caelis-bot/compare/v0.28.3...v0.29.0) (2026-12-08)
+
+
+### Features
+
+* add local loopback HTTP event callbacks and retire shell observation ([#375](https://github.com/caelis-labs/caelis-bot/issues/375)) ([364f9ff](https://github.com/caelis-labs/caelis-bot/commit/364f9ffd1154721295a8b9a54c6cbd70bfbf1f80))
+* **ui:** transparent chat top bar, merged plugin menu, and F1 capture brush/pointer tools ([#383](https://github.com/caelis-labs/caelis-bot/issues/383)) ([87499ca](https://github.com/caelis-labs/caelis-bot/commit/87499caa72b3cea3a79b9f935fce2f21fe74d543))
+
+
+### Bug Fixes
+
+* **chat:** keep main chat auto-scrolling through streaming and completion ([#371](https://github.com/caelis-labs/caelis-bot/issues/371)) ([d62a7ab](https://github.com/caelis-labs/caelis-bot/commit/d62a7ab9c8bd0024a098b04027e4e8e33aa402a7))
+* **media:** sharpen Retina thumbnails, wire trusted Worker image previews, and remove passive unavailable noise ([#384](https://github.com/caelis-labs/caelis-bot/issues/384)) ([44041f8](https://github.com/caelis-labs/caelis-bot/commit/44041f8841e4a276eeeb93259288cb6ccd6ed4fe))
+* receive Weixin images and files in private chats ([#368](https://github.com/caelis-labs/caelis-bot/issues/368)) ([5a13168](https://github.com/caelis-labs/caelis-bot/commit/5a13168b75cef99a3a46f92e7f103433909c9235))
+
 ## [0.28.3](https://github.com/caelis-labs/caelis-bot/compare/v0.28.2...v0.28.3) (2026-12-03)
 
 
