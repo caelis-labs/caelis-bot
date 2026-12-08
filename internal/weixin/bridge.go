@@ -709,7 +709,17 @@ func (b *Bridge) receive(ctx context.Context, p *protocol) {
 			if msg.Type != 1 || msg.Group != "" || msg.From != b.state.OwnerID || (msg.To != "" && msg.To != b.state.BotID) || msg.MessageID == "" {
 				continue
 			}
-			key := "weixin:" + b.state.BotID + ":" + string(msg.MessageID)
+			legacy := "weixin:" + b.state.BotID + ":" + string(msg.MessageID)
+			key := legacy
+			if b.state.Binding != "" {
+				key = b.inputIDLocked(msg.MessageID)
+				if b.host.TextControl != nil {
+					origin, seen := b.host.TextControl.OriginOf(legacy)
+					if owner, _, _ := strings.Cut(origin.Conversation, "\x00"); seen && origin.Channel == "weixin" && owner == b.state.OwnerID {
+						continue
+					}
+				}
+			}
 			if _, seen := b.state.Inputs[key]; seen {
 				continue
 			}

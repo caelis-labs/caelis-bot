@@ -858,6 +858,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	b.mu.Lock()
 	chat, owner, bot := b.state.ChatID, b.state.UserID, b.state.BotID
 	endpoint := b.endpointLocked()
+	request := b.inputIDLocked(m.MessageID)
 	if chat == 0 {
 		// Validate and bind under one lock: a renewed/consumed nonce must not
 		// accept an update validated against the previous pairing attempt.
@@ -879,7 +880,12 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	if m.Chat.ID != chat || m.From.ID != owner {
 		return true, false
 	}
-	request := fmt.Sprintf("telegram:%d:%d", bot, m.MessageID)
+	legacy := fmt.Sprintf("telegram:%d:%d", bot, m.MessageID)
+	if request != legacy && b.host.TextControl != nil {
+		if origin, seen := b.host.TextControl.OriginOf(legacy); seen && origin.Channel == "telegram" && origin.Conversation == fmt.Sprint(chat) {
+			return true, false // Same original message across an upgrade and re-pair.
+		}
+	}
 	command := ingressCommandName(m.Text)
 	controlIn := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text, ControlCommand: RecognizedCommand(m.Text)}
 	if m.ReplyToMessage != nil {
@@ -1122,12 +1128,12 @@ func (b *Bridge) quotedMessage(m *tg.Message, bot, owner int64) *api.QuotedMessa
 	} else {
 		q.LocalID = ""
 	}
-	input := fmt.Sprintf("telegram:%d:%d", bot, old.MessageID)
+	input := b.inputIDLocked(old.MessageID)
 	acceptedInput := b.state.Inputs[input] == "accepted"
 	b.mu.Unlock()
 	if old.From != nil {
 		if old.From.ID == owner {
-			q.Role, q.LocalID = "user", fmt.Sprintf("telegram:%d:%d", bot, old.MessageID)
+			q.Role, q.LocalID = "user", input
 		}
 		if old.From.ID == bot && old.From.IsBot {
 			q.Role = "assistant"

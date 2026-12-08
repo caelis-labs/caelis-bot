@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
@@ -28,17 +29,15 @@ func (replyDestinationEngine) Submit(_ context.Context, in api.Submission, _ []a
 
 func TestWebMainChatReadAndDraftPreservePhoneDestination(t *testing.T) {
 	engine := replyDestinationEngine{}
-	server := testServer(t, engine)
-	service := server.services.Backend
+	initial := testServer(t, engine)
+	initial.Close() // Configure the service before any Web observer reads it.
+	service := initial.services.Backend
 	root := t.TempDir()
 	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
 	if err := service.ConfigureDraft(filepath.Join(root, "draft.json")); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		server.Close()
-		_ = service.Shutdown()
-	})
+	t.Cleanup(func() { _ = service.Shutdown() })
 	routes, err := replyroute.Open(root)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +59,11 @@ func TestWebMainChatReadAndDraftPreservePhoneDestination(t *testing.T) {
 		{ID: "reply-to-weixin", Kind: "assistant", Text: "Weixin reply", Status: "completed"},
 		{ID: "late-worker", Kind: "assistant", Text: "Worker result", Status: "completed"},
 	}})
+	server, err := New(initial.config, initial.services, fstest.MapFS{"web.html": {Data: []byte("CaelisBot")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
 	client := pairClient(t, server)
 	read := func() []api.Item {
 		t.Helper()

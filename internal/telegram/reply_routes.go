@@ -17,6 +17,16 @@ func (b *Bridge) endpointLocked() replyroute.Endpoint {
 	return replyroute.Endpoint{Channel: "telegram", Binding: binding}
 }
 
+// Telegram message IDs are scoped to a chat. Preserve the legacy spelling
+// on existing pairings. New pairings bind native deduplication to the chat,
+// so pairing the same chat again still identifies the original input.
+func (b *Bridge) inputIDLocked(messageID int) string {
+	if b.state.Binding == "" {
+		return fmt.Sprintf("telegram:%d:%d", b.state.BotID, messageID)
+	}
+	return fmt.Sprintf("telegram:%d:%d:%d", b.state.BotID, b.state.ChatID, messageID)
+}
+
 type routeKey struct{}
 type sendRoute struct {
 	bridge *Bridge

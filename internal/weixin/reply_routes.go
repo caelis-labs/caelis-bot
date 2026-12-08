@@ -15,6 +15,12 @@ func (b *Bridge) endpointLocked() replyroute.Endpoint {
 	return replyroute.Endpoint{Channel: "weixin", Binding: binding}
 }
 
+// Keep original ingress stable across a repeat pairing of the same recipient.
+func (b *Bridge) inputIDLocked(id wireID) string {
+	account := textDigest(b.state.BotID + "\x00" + b.state.OwnerID)[:32]
+	return "weixin:" + account + ":" + string(id)
+}
+
 func (b *Bridge) replyTokenLocked(owner string, seenAt int64) (replyroute.Token, bool) {
 	if b.host.ReplyRoutes == nil {
 		return replyroute.Token{}, true
