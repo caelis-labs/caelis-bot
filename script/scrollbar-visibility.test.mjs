@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { ChatScroll } from '../frontend/src/chat-scroll.ts';
 import { attachAutoHideScrollbar } from '../frontend/src/scrollbar-visibility.ts';
 
 function createFakeViewport({
@@ -151,6 +152,39 @@ test('sync tracks dynamic overlay/legacy switches and non-scrollable content', (
  handle.sync();
  assert.equal(el.hasAttribute('data-scrollbar-autohide'), false);
  handle.dispose();
+});
+
+test('ChatScroll programmatic tail-follow suppresses thumb flashes while user wheel input still reveals', () => {
+ const prevRAF = globalThis.requestAnimationFrame;
+ const prevCAF = globalThis.cancelAnimationFrame;
+ let frameId = 0;
+ globalThis.requestAnimationFrame = () => ++frameId;
+ globalThis.cancelAnimationFrame = () => {};
+ const el = createFakeViewport({ offsetWidth: 400, clientWidth: 387, scrollHeight: 1600, clientHeight: 500, scrollTop: 0 });
+ const chatScroll = new ChatScroll(el);
+ const stopInput = chatScroll.watchInput();
+ const handle = attachAutoHideScrollbar(el, {
+  idleDelayMs: 40,
+  isProgrammatic: () => chatScroll.autoAdjusting,
+ });
+ try {
+  // Streaming growth pins scrollTop to bottom without flashing the scrollbar.
+  chatScroll.layout();
+  assert.equal(el.scrollTop, 1100);
+  assert.equal(chatScroll.autoAdjusting, true);
+  el.dispatch('scroll');
+  assert.equal(el.hasAttribute('data-scrollbar-active'), false);
+
+  // Explicit user scroll clears autoAdjusting and reveals the thumb immediately.
+  el.dispatch('wheel', { deltaY: -80, deltaX: 0, ctrlKey: false });
+  assert.equal(chatScroll.autoAdjusting, false);
+  assert.equal(el.hasAttribute('data-scrollbar-active'), true);
+ } finally {
+  stopInput();
+  handle.dispose();
+  globalThis.requestAnimationFrame = prevRAF;
+  globalThis.cancelAnimationFrame = prevCAF;
+ }
 });
 
 test('chat and worker workbench CSS enforce transparent tracks, stable gutters, and idle-hidden thumbs', () => {
