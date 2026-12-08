@@ -208,7 +208,9 @@ async page=>{
  await page.setViewportSize({width:420,height:850});
  await page.emulateMedia({colorScheme:'dark'});
  await page.waitForFunction(()=>document.documentElement.dataset.mode==='dark');
- await scroll.evaluate(n=>{n.scrollTop=0});
+ await chat.waitFor({state:'hidden'});
+ await scroll.hover();
+ await page.mouse.wheel(0,-2000);
  await latest.waitFor();
  check(!await chat.isVisible()&&await toggle.getAttribute('aria-label')==='返回聊天','narrow navigation did not switch');
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow horizontal overflow');
