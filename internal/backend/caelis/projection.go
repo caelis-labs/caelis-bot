@@ -494,7 +494,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		return
 	}
 	var content struct{ Type, Text string }
-	if json.Unmarshal(update.Content, &content) != nil || content.Type != "text" || content.Text == "" {
+	if json.Unmarshal(update.Content, &content) != nil || content.Type != "text" {
 		return
 	}
 	turn := value(e.TurnId)
@@ -506,6 +506,23 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		requestID = value(e.InputOperationId)
 	}
 	id := messageProjectionID(turn, kind, requestID, update.MessageID)
+	var seenAt int64
+	if (e.SessionId == nil || value(e.SessionId) == v.State.SessionId) &&
+		(kind == "assistant" || e.Delivery.Mode != wire.DeliveryModeTransient) &&
+		e.OccurredAt != nil && !e.OccurredAt.IsZero() {
+		seenAt = e.OccurredAt.UnixMicro()
+	}
+	if content.Text == "" {
+		if kind == "assistant" && seenAt != 0 && update.MessageID != "" {
+			for i := len(v.Items) - 1; i >= 0; i-- {
+				if v.Items[i].ID == id && v.Items[i].SeenAt == 0 {
+					v.Items[i].SeenAt = seenAt
+					break
+				}
+			}
+		}
+		return
+	}
 	if kind == "user" && value(e.TurnId) != "" && scope.owner() != "" && scope.SessionID == v.State.SessionId && (e.SessionId == nil || value(e.SessionId) == scope.SessionID) {
 		scope.TurnID = value(e.TurnId)
 		if v.InputScopes == nil {
@@ -526,11 +543,6 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		if !value(e.Final) {
 			status = "inProgress"
 		}
-	}
-	var seenAt int64
-	if (e.SessionId == nil || value(e.SessionId) == v.State.SessionId) &&
-		e.Delivery.Mode != wire.DeliveryModeTransient && e.OccurredAt != nil && !e.OccurredAt.IsZero() {
-		seenAt = e.OccurredAt.UnixMicro()
 	}
 	for i := len(v.Items) - 1; i >= 0; i-- {
 		if v.Items[i].ID == id {
