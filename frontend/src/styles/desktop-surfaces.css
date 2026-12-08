@@ -1214,7 +1214,7 @@ body[data-surface="capture"] {
 .capture-palette {
   position: absolute;
   z-index: 2;
-  width: min(476px, calc(100vw - 16px));
+  width: min(508px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow: auto;
   box-sizing: border-box;

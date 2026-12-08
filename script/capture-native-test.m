@@ -131,8 +131,8 @@ static void checkInteraction(NSString *root) {
     [canvas.textEditor setString:@"   \n  "];[canvas commitText];
     assert(canvas.document.marks.count==count);
     [canvas undoAction:nil];assert(canvas.document.marks.count==count+1&&[canvas.document.marks[count][@"text"] isEqual:@"中文标注-已修改\n第二行"]);
-    // Verify Snipaste-style tool order: select, rectangle, arrow, mosaic, redact, text.
-    NSArray *expectedTools=@[@"select",@"rectangle",@"arrow",@"mosaic",@"redact",@"text"];
+    // Verify tool order: pointer select, rectangle, arrow, brush, mosaic, redact, text.
+    NSArray *expectedTools=@[@"select",@"rectangle",@"arrow",@"brush",@"mosaic",@"redact",@"text"];
     assert(canvas.toolButtons.count==expectedTools.count);
     for(NSUInteger i=0;i<expectedTools.count;i++)assert([canvas.toolButtons[i].identifier isEqual:expectedTools[i]]);
     // Nudging selection with arrow keys while textEditor is open commits first so draft never detaches.
@@ -607,6 +607,136 @@ static void checkIncludeBotExclusion(NSString *output, BOOL fixtureOnly) {
     [petPanel close];[promptPanel close];
 }
 
+static void checkBrushAndPointerEditing(NSString *output) {
+    NSImage *image=[[NSImage alloc] initWithSize:NSMakeSize(1280,800)];
+    [image lockFocusFlipped:YES];
+    [NSColor.whiteColor setFill];NSRectFill(NSMakeRect(0,0,1280,800));
+    [image unlockFocus];
+    BotCaptureDocument *doc=[BotCaptureDocument new];
+    doc.image=image;doc.canvasSize=image.size;doc.pixelScale=2;
+    doc.selection=NSMakeRect(300,200,560,300);
+    BotCapture *owner=[BotCapture new];
+    owner.overlay=capturePanel(NSMakeRect(100,100,1280,800),YES);
+    owner.canvas=[[BotCaptureCanvas alloc] initWithFrame:NSMakeRect(0,0,1280,800)];
+    BotCaptureCanvas *canvas=owner.canvas;
+    canvas.owner=owner;canvas.document=doc;
+    canvas.ink=[NSColor colorWithSRGBRed:0.9 green:0.1 blue:0.1 alpha:1.0];
+    canvas.stroke=4.0;
+    owner.overlay.contentView=canvas;[canvas buildToolbar];
+    [owner.overlay makeKeyAndOrderFront:nil];
+
+    NSEvent *(^mouse)(NSEventType,NSPoint,NSInteger)=^NSEvent *(NSEventType type,NSPoint p,NSInteger clicks){
+        return [NSEvent mouseEventWithType:type location:[canvas convertPoint:p toView:nil] modifierFlags:0 timestamp:0 windowNumber:owner.overlay.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
+    };
+
+    // 1. Draw two independent freehand brush strokes and verify undo/redo.
+    canvas.tool=@"brush";[canvas updateTools];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(340,250),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(375,275),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(420,260),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(455,295),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(455,295),1)];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(350,340),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(400,360),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(440,345),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(440,345),1)];
+    assert(doc.marks.count==2);
+    assert([doc.marks[0][@"kind"] isEqual:@"brush"] && [doc.marks[0][@"points"] count]>=4);
+    assert([doc.marks[1][@"kind"] isEqual:@"brush"] && [doc.marks[1][@"points"] count]>=3);
+    [canvas undoAction:nil];assert(doc.marks.count==1);
+    [canvas redoAction:nil];assert(doc.marks.count==2);
+
+    // 2. Add an arrow and a text mark, then switch to pointer select tool.
+    canvas.tool=@"arrow";[canvas updateTools];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(520,260),1)];
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(640,310),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(640,310),1)];
+    canvas.tool=@"text";[canvas updateTools];
+    [canvas beginTextEditAt:NSMakePoint(540,360) existingIndex:-1];
+    [canvas.textEditor insertText:@"可拖动文字" replacementRange:NSMakeRange(0,0)];
+    [canvas commitText];
+    assert(doc.marks.count==4);
+
+    // 3. Pointer tool selects and drags arrow, text, and brush marks with single-step undo.
+    canvas.tool=@"select";[canvas updateTools];
+    NSPoint arrowBeforeA=[doc.marks[2][@"a"] pointValue];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(580,285),1)];
+    assert(canvas.selectedMarkIndex==2 && canvas.movingMark && !canvas.toolbar.hidden);
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(620,305),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(620,305),1)];
+    NSPoint arrowAfterA=[doc.marks[2][@"a"] pointValue];
+    assert(fabs((arrowAfterA.x-arrowBeforeA.x)-40.0)<1.0 && fabs((arrowAfterA.y-arrowBeforeA.y)-20.0)<1.0);
+    [canvas undoAction:nil];
+    assert(fabs([doc.marks[2][@"a"] pointValue].x-arrowBeforeA.x)<0.5);
+    [canvas redoAction:nil];
+    assert(fabs([doc.marks[2][@"a"] pointValue].x-arrowAfterA.x)<0.5);
+
+    NSPoint textBefore=[doc.marks[3][@"a"] pointValue];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(565,375),1)];
+    assert(canvas.selectedMarkIndex==3 && canvas.movingMark);
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(615,395),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(615,395),1)];
+    NSPoint textAfter=[doc.marks[3][@"a"] pointValue];
+    assert(fabs((textAfter.x-textBefore.x)-50.0)<1.0 && fabs((textAfter.y-textBefore.y)-20.0)<1.0);
+
+    NSPoint brushBefore=[doc.marks[0][@"a"] pointValue];
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(375,275),1)];
+    assert(canvas.selectedMarkIndex==0 && canvas.movingMark);
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(395,295),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(395,295),1)];
+    NSPoint brushAfter=[doc.marks[0][@"a"] pointValue];
+    assert(fabs((brushAfter.x-brushBefore.x)-20.0)<1.0 && fabs((brushAfter.y-brushBefore.y)-20.0)<1.0);
+
+    // 4. Hit priority: empty selection interior drags selection; corner handle resizes selection, preserving marks.
+    NSRect selBefore=doc.selection;
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(800,450),1)];
+    assert(canvas.moving && !canvas.movingMark && canvas.selectedMarkIndex==-1);
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(820,465),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(820,465),1)];
+    assert(fabs(doc.selection.origin.x-(selBefore.origin.x+20.0))<1.0 && fabs(doc.selection.origin.y-(selBefore.origin.y+15.0))<1.0);
+    assert(doc.marks.count==4);
+
+    // Corner resize beats mark touching the corner.
+    NSPoint brCorner=NSMakePoint(NSMaxX(doc.selection),NSMaxY(doc.selection));
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,brCorner,1)];
+    assert(canvas.resizeEdges==(2|8) && !canvas.movingMark);
+    [canvas mouseDragged:mouse(NSEventTypeLeftMouseDragged,NSMakePoint(brCorner.x+40,brCorner.y+30),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(brCorner.x+40,brCorner.y+30),1)];
+    assert(fabs(doc.selection.size.width-(selBefore.size.width+40.0))<1.0 && fabs(doc.selection.size.height-(selBefore.size.height+30.0))<1.0);
+    assert(doc.marks.count==4);
+
+    // 5. Verify pixel-level alignment between preview and exported PNG for brush strokes + moved arrow + moved text.
+    canvas.selectedMarkIndex=-1;
+    [canvas displayIfNeeded];
+    NSBitmapImageRep *previewRep=[canvas bitmapImageRepForCachingDisplayInRect:canvas.bounds];
+    [canvas cacheDisplayInRect:canvas.bounds toBitmapImageRep:previewRep];
+    if(output.length)[[previewRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".brush-pointer-preview.png"] atomically:YES];
+    CGFloat psx=(CGFloat)previewRep.pixelsWide/canvas.bounds.size.width;
+    CGFloat psy=(CGFloat)previewRep.pixelsHigh/canvas.bounds.size.height;
+    NSRect selPreviewPx=NSMakeRect(doc.selection.origin.x*psx,doc.selection.origin.y*psy,doc.selection.size.width*psx,doc.selection.size.height*psy);
+    NSRect prevBox=redInkBoundsInBitmap(previewRep,selPreviewPx,doc.selection.size.width,doc.selection.size.height);
+
+    NSBitmapImageRep *exportRep=[doc renderWithMaximumEdge:0];
+    if(output.length)[[exportRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[output stringByAppendingString:@".brush-pointer-export.png"] atomically:YES];
+    NSRect expBox=redInkBoundsInBitmap(exportRep,NSMakeRect(0,0,exportRep.pixelsWide,exportRep.pixelsHigh),doc.selection.size.width,doc.selection.size.height);
+    printf("BRUSH+POINTER ALIGNMENT: preview=(%.1f,%.1f %.1fx%.1f) export=(%.1f,%.1f %.1fx%.1f)\n",
+        prevBox.origin.x,prevBox.origin.y,prevBox.size.width,prevBox.size.height,
+        expBox.origin.x,expBox.origin.y,expBox.size.width,expBox.size.height);
+    assert(fabs(prevBox.origin.x-expBox.origin.x)<=1.5 && fabs(prevBox.origin.y-expBox.origin.y)<=1.5);
+    assert(fabs(prevBox.size.width-expBox.size.width)<=2.0 && fabs(prevBox.size.height-expBox.size.height)<=2.0);
+
+    // 6. Backspace deletes selected mark cleanly and Undo restores it.
+    [canvas mouseDown:mouse(NSEventTypeLeftMouseDown,NSMakePoint(620,305),1)];
+    [canvas mouseUp:mouse(NSEventTypeLeftMouseUp,NSMakePoint(620,305),1)];
+    assert(canvas.selectedMarkIndex==2);
+    [canvas keyDown:testKey(@"\x7f",51,0,owner.overlay)];
+    assert(doc.marks.count==3 && canvas.selectedMarkIndex==-1);
+    [canvas undoAction:nil];
+    assert(doc.marks.count==4);
+
+    [owner stop];
+}
+
 int main(int argc,char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -638,6 +768,7 @@ int main(int argc,char **argv) {
         checkToolbarPosition(owner.canvas);
         checkToolbarAppearance(owner.canvas,outputPath);
         checkInteraction(root);
+        checkBrushAndPointerEditing(outputPath);
         checkTextPositionAlignment(outputPath);
         checkTextContrast(outputPath);
         checkReleaseAfterClose();

@@ -1,7 +1,8 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {ComponentProps,CSSProperties} from 'react';
-import {SelectionIcon} from '@phosphor-icons/react/dist/csr/Selection';
+import {CursorIcon} from '@phosphor-icons/react/dist/csr/Cursor';
 import {ArrowUpRightIcon} from '@phosphor-icons/react/dist/csr/ArrowUpRight';
+import {PencilSimpleIcon} from '@phosphor-icons/react/dist/csr/PencilSimple';
 import {RectangleIcon} from '@phosphor-icons/react/dist/csr/Rectangle';
 import {TextTIcon} from '@phosphor-icons/react/dist/csr/TextT';
 import {CheckerboardIcon} from '@phosphor-icons/react/dist/csr/Checkerboard';
@@ -19,15 +20,26 @@ import {desktop} from './desktop';
 import {useI18n} from './i18n';
 import {
  CAPTURE_TEXT_CORNER_RADIUS,CAPTURE_TEXT_FONT_FAMILY,CAPTURE_TEXT_MIN_WIDTH,CAPTURE_TEXT_PAD_X,CAPTURE_TEXT_PAD_Y,
- addCaptureMark,applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
- captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureTextBackdrop,captureTextFont,captureTextFontSize,
+ addCaptureMark,appendCaptureBrushPoint,applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
+ captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureMarkBounds,captureResizeCursor,captureTextBackdrop,captureTextFont,captureTextFontSize,
  captureTextLineHeight,captureToolbarPosition,commitCaptureTextDraft,emptyHistory,estimateCaptureTextWidth,
- fitCaptureTextDraftInSelection,hitTestCaptureTextMark,paintCaptureMark,
+ fitCaptureTextDraftInSelection,hitTestCaptureMark,hitTestCaptureTextMark,moveCaptureSelection,paintCaptureMark,
+ removeCaptureMark,replaceCaptureMark,resizeCaptureSelection,resolveCapturePointerHit,translateCaptureMark,
 } from './capture-editor';
 import type {CaptureHistory,CaptureMark,CaptureRect,CaptureTextDraft,Point} from './capture-editor';
 import {captureDocumentReader,captureImage,confirmCapture} from './capture-recovery';
 import type {CaptureDocument as Document} from './capture-recovery';
 const clamp=(n:number,max:number)=>Math.max(0,Math.min(n,max));
+const clampToSelection=(p:Point,sel:CaptureRect):Point=>({
+ x:Math.max(sel.x,Math.min(sel.x+sel.width,p.x)),
+ y:Math.max(sel.y,Math.min(sel.y+sel.height,p.y)),
+});
+type CaptureDragState=
+ |{mode:'draw';mark:CaptureMark}
+ |{mode:'new-selection';start:Point;end:Point}
+ |{mode:'move-selection';start:Point;original:CaptureRect}
+ |{mode:'resize-selection';edges:number;original:CaptureRect}
+ |{mode:'move-mark';index:number;start:Point;original:CaptureMark;preview:CaptureMark;moved:boolean};
 function CaptureButton({label,children,...props}:ComponentProps<'button'>&{label:string}) {
  return <button type="button" className="capture-icon-button" title={label} aria-label={label} {...props}>{children}</button>;
 }
@@ -50,7 +62,8 @@ function WindowsCaptureEditor({id}:{id:string}){
  const [doc,setDoc]=useState<Document|null>(null),[selection,setSelection]=useState<CaptureRect|null>(null),[history,setHistory]=useState<CaptureHistory>(emptyHistory);
  const [kind,setKind]=useState('select'),[note,setNote]=useState(''),[actionError,setError]=useState(''),[busy,setBusy]=useState(false);
  const [activeText,setActiveText]=useState<CaptureTextDraft|null>(null),[ink,setInk]=useState('#e63854'),[width,setWidth]=useState(3),[pointer,setPointer]=useState<Point|null>(null);
- const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLCanvasElement>(null),magnifier=useRef<HTMLCanvasElement>(null),source=useRef<HTMLImageElement|null>(null),drag=useRef<CaptureMark|null>(null);
+ const [selectedMark,setSelectedMark]=useState(-1),[canvasCursor,setCanvasCursor]=useState('crosshair');
+ const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLCanvasElement>(null),magnifier=useRef<HTMLCanvasElement>(null),source=useRef<HTMLImageElement|null>(null),drag=useRef<CaptureDragState|null>(null);
  const textArea=useRef<HTMLTextAreaElement>(null),composingRef=useRef(false);
  const [canvasBox,setCanvasBox]=useState<{left:number;top:number;width:number;height:number}|null>(null);
  const initialized=useRef(false),performing=useRef(false),acknowledged=useRef(0);
@@ -117,10 +130,16 @@ function WindowsCaptureEditor({id}:{id:string}){
   }).catch(()=>{if(!signal.aborted)setRecovery(value=>({...value,image:doc.presentation}));});
   return()=>controller.abort();
  },[doc?.image,doc?.presentation,id]);
- const paintSelection=(ctx:CanvasRenderingContext2D,r:CaptureRect,marks=history.marks,hiddenIndex=activeText?.index??-1)=>{
+ const paintSelection=(ctx:CanvasRenderingContext2D,r:CaptureRect,marks=history.marks,hiddenIndex=activeText?.index??-1,includeLiveDrag=false)=>{
   ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.width,r.height);ctx.clip();
-  marks.forEach((m,i)=>{if(i!==hiddenIndex)paintCaptureMark(ctx,m);});
-  if(drag.current&&drag.current.kind!=='select')paintCaptureMark(ctx,drag.current);ctx.restore();
+  const activeDrag=includeLiveDrag?drag.current:null;
+  marks.forEach((m,i)=>{
+   if(i===hiddenIndex)return;
+   if(activeDrag?.mode==='move-mark'&&activeDrag.index===i){paintCaptureMark(ctx,activeDrag.preview);return;}
+   paintCaptureMark(ctx,m);
+  });
+  if(activeDrag?.mode==='draw')paintCaptureMark(ctx,activeDrag.mark);
+  ctx.restore();
  };
  const measureText=(value:string,strokeWidth:number)=>{
   const ctx=canvas.current?.getContext('2d');
@@ -142,6 +161,7 @@ function WindowsCaptureEditor({id}:{id:string}){
   composingRef.current=false;
   const res=applyCaptureHistoryCommand(history,activeText,redo,selection,measureText);
   setActiveText(res.draft);
+  setSelectedMark(-1);
   setHistory(res.history);
  };
  const cancelActiveText=()=>{
@@ -178,19 +198,40 @@ function WindowsCaptureEditor({id}:{id:string}){
   const ctx=c.getContext('2d')!;ctx.drawImage(im,0,0,d.width,d.height);
   // The initial full-screen selection is only a keyboard default. Until the
   // user confirms or drags a region, dim the whole image to signal capture mode.
-  const highlight=selecting?(drag.current&&dragRect(drag.current)):confirmed?selection:null;
+  const newSel=drag.current?.mode==='new-selection'?dragRect(drag.current.start,drag.current.end):null;
+  const highlight=selecting?(drag.current?.mode==='new-selection'?newSel:selection):confirmed?selection:null;
   if(!highlight){ctx.fillStyle='#0006';ctx.fillRect(0,0,d.width,d.height);return;}
   if(selection){
-   paintSelection(ctx,selection);ctx.fillStyle='#0006';ctx.fillRect(0,0,d.width,selection.y);ctx.fillRect(0,selection.y+selection.height,d.width,d.height-selection.y-selection.height);ctx.fillRect(0,selection.y,selection.x,selection.height);ctx.fillRect(selection.x+selection.width,selection.y,d.width-selection.x-selection.width,selection.height);
+   paintSelection(ctx,selection,history.marks,activeText?.index??-1,true);
+   ctx.fillStyle='#0006';ctx.fillRect(0,0,d.width,selection.y);ctx.fillRect(0,selection.y+selection.height,d.width,d.height-selection.y-selection.height);ctx.fillRect(0,selection.y,selection.x,selection.height);ctx.fillRect(selection.x+selection.width,selection.y,d.width-selection.x-selection.width,selection.height);
    // Keep the outline visible against both light and dark pixels and inside
    // the screen edges. Its width is stable in CSS pixels at every DPI.
    const unit=d.width/Math.max(1,c.getBoundingClientRect().width),inset=Math.min(unit*1.5,selection.width/2,selection.height/2);
    const r={x:selection.x+inset,y:selection.y+inset,width:Math.max(0,selection.width-inset*2),height:Math.max(0,selection.height-inset*2)};
    ctx.strokeStyle='#163b65';ctx.lineWidth=3*unit;ctx.strokeRect(r.x,r.y,r.width,r.height);
    ctx.strokeStyle='#70c8ff';ctx.lineWidth=unit;ctx.strokeRect(r.x,r.y,r.width,r.height);
+   // Draw 8 selection corner/edge resize handles in preview (never exported).
+   const handle=6*unit;
+   for(let hx=0;hx<3;hx++)for(let hy=0;hy<3;hy++)if(hx!==1||hy!==1){
+    const cx=selection.x+hx*selection.width/2,cy=selection.y+hy*selection.height/2;
+    ctx.fillStyle='#ffffff';ctx.fillRect(cx-handle/2,cy-handle/2,handle,handle);
+    ctx.strokeStyle='#163b65';ctx.lineWidth=unit;ctx.strokeRect(cx-handle/2,cy-handle/2,handle,handle);
+   }
+   // Preview-only highlight around the selected annotation in Select mode.
+   if(kind==='select'&&selectedMark>=0&&selectedMark<history.marks.length&&!selecting){
+    const activeMark=drag.current?.mode==='move-mark'&&drag.current.index===selectedMark?drag.current.preview:history.marks[selectedMark];
+    const box=captureMarkBounds(activeMark,measureText,d.width);
+    const pad=4*unit;
+    ctx.save();
+    ctx.beginPath();ctx.rect(selection.x,selection.y,selection.width,selection.height);ctx.clip();
+    ctx.strokeStyle='#70c8ff';ctx.lineWidth=1.5*unit;ctx.setLineDash([5*unit,3*unit]);
+    ctx.strokeRect(box.x-pad,box.y-pad,box.width+pad*2,box.height+pad*2);
+    ctx.setLineDash([]);
+    ctx.restore();
+   }
   }
  };
- useLayoutEffect(()=>{if(imageLoaded&&doc)render();},[doc,selection,history,activeText?.index,imageLoaded,confirmed,selecting]);
+ useLayoutEffect(()=>{if(imageLoaded&&doc)render();},[doc,selection,history,activeText?.index,imageLoaded,confirmed,selecting,kind,selectedMark]);
  useLayoutEffect(()=>{
   if(!imageLoaded||!doc||acknowledged.current===doc.presentation)return;
   const controller=new AbortController(),signal=controller.signal,presentation=doc.presentation;
@@ -210,9 +251,10 @@ function WindowsCaptureEditor({id}:{id:string}){
   ctx.drawImage(im,pointer.x-16,pointer.y-16,32,32,0,0,128,128);ctx.strokeStyle='#57aaff';ctx.lineWidth=1;
   ctx.beginPath();ctx.moveTo(64,0);ctx.lineTo(64,128);ctx.moveTo(0,64);ctx.lineTo(128,64);ctx.stroke();
  },[pointer,doc]);
+ const canvasScale=()=>canvas.current&&doc?(canvas.current.getBoundingClientRect().width||doc.width)/doc.width:1;
  const point=(e:{currentTarget:HTMLCanvasElement;clientX:number;clientY:number})=>{const r=e.currentTarget.getBoundingClientRect();return{x:Math.round(clamp((e.clientX-r.left)*doc!.width/r.width,doc!.width)),y:Math.round(clamp((e.clientY-r.top)*doc!.height/r.height,doc!.height))};};
- const dragRect=(m:CaptureMark)=>captureDragRect(m.start,m.end,(canvas.current?.getBoundingClientRect().width||doc!.width)/doc!.width);
- const select=(r:CaptureRect)=>{setActiveText(null);setSelection(r);setConfirmed(true);setHistory(emptyHistory());setError('');};
+ const dragRect=(start:Point,end:Point)=>captureDragRect(start,end,canvasScale());
+ const select=(r:CaptureRect)=>{setActiveText(null);setSelectedMark(-1);setSelection(r);setConfirmed(true);setHistory(emptyHistory());setError('');};
  const perform=async(action:string)=>{
   if(!doc||!selection||selection.width<1||selection.height<1||performing.current||locked)return;
   if(action==='send'&&(doc.imageCapability!=='supported'||doc.outcome==='pinned')){report('send_unavailable');return;}
@@ -288,6 +330,11 @@ function WindowsCaptureEditor({id}:{id:string}){
     else if(action!=='all'&&(action!=='pin'||doc?.outcome!=='pinned'))void perform(action);
    }
    else if(e.key===' '&&doc?.outcome==='pinned'){e.preventDefault();void desktop('EditWindowsCapture',id);}
+   else if((e.key==='Backspace'||e.key==='Delete')&&doc?.outcome==='draft'&&kind==='select'&&selectedMark>=0&&selectedMark<history.marks.length){
+    e.preventDefault();
+    setHistory(h=>removeCaptureMark(h,selectedMark));
+    setSelectedMark(-1);
+   }
    else if(selection&&doc?.outcome==='draft'&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
     e.preventDefault();
     const step=e.shiftKey?10:1;
@@ -297,7 +344,7 @@ function WindowsCaptureEditor({id}:{id:string}){
     setActiveText(moved.draft);setHistory(moved.history);setSelection(moved.selection);
    }
   };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
- },[doc,selection,history,activeText,ink,width,note,busy]);
+ },[doc,selection,history,activeText,ink,width,note,busy,kind,selectedMark]);
  const activeCanvasBox=canvasBox??(canvas.current?(()=>{const r=canvas.current.getBoundingClientRect();return r.width>0&&r.height>0?{left:r.left,top:r.top,width:r.width,height:r.height}:null;})():null);
  const textEditorBox=(()=>{
   if(!activeText||!activeCanvasBox||!selection||!doc||doc.outcome==='pinned')return null;
@@ -370,7 +417,7 @@ function WindowsCaptureEditor({id}:{id:string}){
  {showDimensions&&selection&&<span ref={dimensionsBadge} className="capture-dimensions-badge" aria-hidden="true" style={dimensionsBadgePoint?{left:dimensionsBadgePoint.x,top:dimensionsBadgePoint.y}:{left:-9999,top:-9999,visibility:'hidden'}}>{selection.width} × {selection.height}</span>}
  {showToolbar&&<div ref={toolbar} className="capture-palette" style={{left:toolbarRect?.x??0,top:toolbarRect?.y??0,visibility:toolbarRect?'visible':'hidden'}}>
   <div className="capture-toolbar" role="toolbar" aria-label={t('native.capture.edit')}>
-   {([['select',SelectionIcon],['rectangle',RectangleIcon],['arrow',ArrowUpRightIcon],['mosaic',CheckerboardIcon],['redact',EyeSlashIcon],['text',TextTIcon]] as const).map(([k,Icon])=><CaptureButton key={k} label={t(`native.capture.tool.${k}`)} disabled={locked} aria-pressed={kind===k} onClick={()=>{commitActiveText();setKind(k);setWidthOpen(false);}}><Icon weight="regular"/></CaptureButton>)}
+   {([['select',CursorIcon],['rectangle',RectangleIcon],['arrow',ArrowUpRightIcon],['brush',PencilSimpleIcon],['mosaic',CheckerboardIcon],['redact',EyeSlashIcon],['text',TextTIcon]] as const).map(([k,Icon])=><CaptureButton key={k} label={t(`native.capture.tool.${k}`)} disabled={locked} aria-pressed={kind===k} onClick={()=>{commitActiveText();setKind(k);setSelectedMark(-1);setWidthOpen(false);}}><Icon weight="regular"/></CaptureButton>)}
    <span className="capture-separator"/>
    <label className="capture-color" title={t('native.capture.color')}><span className="capture-color-dot" style={{backgroundColor:ink}} aria-hidden="true"/><input type="color" aria-label={t('native.capture.color')} value={ink} disabled={locked} onChange={e=>{const v=e.target.value;setInk(v);setActiveText(c=>c?{...c,ink:v}:c);}}/></label>
    <CaptureButton label={t('native.capture.width')} disabled={locked} aria-expanded={widthOpen} onClick={()=>setWidthOpen(v=>!v)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/><path d="M3 10h14" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"/><path d="M3 15.5h14" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round"/></svg></CaptureButton>
@@ -395,17 +442,18 @@ function WindowsCaptureEditor({id}:{id:string}){
   </div>
   {(error||doc.message||doc.outcome==='unknown')&&<p className="capture-notice" role="status">{error||doc.message||t('native.capture.unknown')}</p>}
  </div>}
- <div className="capture-canvas-area"><canvas ref={canvas} aria-label={selectionHint}
+ <div className="capture-canvas-area"><canvas ref={canvas} aria-label={selectionHint} style={{cursor:canvasCursor}}
   onDoubleClick={e=>{
    const p=point(e);
    if(kind==='select'&&selection&&p.x>=selection.x&&p.y>=selection.y&&p.x<selection.x+selection.width&&p.y<selection.y+selection.height){
     const hit=hitTestCaptureTextMark(history.marks,p,-1,measureText,doc.width);
-    if(hit>=0){setKind('text');openTextEdit(p,hit);return;}
+    if(hit>=0){setKind('text');setSelectedMark(-1);openTextEdit(p,hit);return;}
+    if(hitTestCaptureMark(history.marks,p,-1,measureText,doc.width,6/Math.max(0.1,canvasScale()))>=0)return;
     void perform('copy');
    }
   }}
   onContextMenu={e=>{
-   e.preventDefault();if(locked)return;drag.current=null;setSelecting(false);
+   e.preventDefault();if(locked)return;drag.current=null;setSelecting(false);setSelectedMark(-1);
    if(activeText){commitActiveText();return;}
    if(kind!=='select'){setKind('select');render();return;}
    if(confirmed){select({x:0,y:0,width:doc.width,height:doc.height});setConfirmed(false);}
@@ -415,24 +463,106 @@ function WindowsCaptureEditor({id}:{id:string}){
    const hadText=activeText!==null;
    const nextHistory=commitActiveText(history);
    if(e.button===0)workspace.current?.focus({preventScroll:true});
-   if(locked||e.button!==0)return;const p=point(e);if(kind!=='select'&&(!selection||p.x<selection.x||p.y<selection.y||p.x>selection.x+selection.width||p.y>selection.y+selection.height))return;
+   if(locked||e.button!==0)return;const p=point(e);
+   if(kind==='select'){
+    setWidthOpen(false);
+    if(!confirmed||!selection){
+     setSelectedMark(-1);
+     e.currentTarget.setPointerCapture(e.pointerId);
+     drag.current={mode:'new-selection',start:p,end:p};
+     setSelecting(true);
+     return;
+    }
+    const hit=resolveCapturePointerHit(selection,nextHistory.marks,p,{measure:measureText,canvasWidth:doc.width,scale:canvasScale()});
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if(hit.target==='resize'){
+     setSelectedMark(-1);
+     drag.current={mode:'resize-selection',edges:hit.edges,original:selection};
+     setSelecting(true);
+     setCanvasCursor(captureResizeCursor(hit.edges));
+    }else if(hit.target==='mark'){
+     const orig=nextHistory.marks[hit.index];
+     setSelectedMark(hit.index);
+     drag.current={mode:'move-mark',index:hit.index,start:p,original:orig,preview:orig,moved:false};
+     setCanvasCursor('grabbing');
+    }else if(hit.target==='move-selection'){
+     setSelectedMark(-1);
+     drag.current={mode:'move-selection',start:p,original:selection};
+     setSelecting(true);
+     setCanvasCursor('grabbing');
+    }else{
+     setSelectedMark(-1);
+     drag.current={mode:'new-selection',start:p,end:p};
+     setSelecting(true);
+     setCanvasCursor('crosshair');
+    }
+    return;
+   }
+   if(!selection||p.x<selection.x||p.y<selection.y||p.x>selection.x+selection.width||p.y>selection.y+selection.height)return;
+   setSelectedMark(-1);
    if(kind==='text'){
     const hit=hitTestCaptureTextMark(nextHistory.marks,p,-1,measureText,doc.width);
     if(hit>=0)openTextEdit(p,hit,nextHistory);
     else if(!hadText)openTextEdit(p,-1,nextHistory);
     return;
    }
-   e.currentTarget.setPointerCapture(e.pointerId);drag.current={kind,start:p,end:p,ink,width};
-   if(kind==='select'){setSelecting(true);setWidthOpen(false);}
+   e.currentTarget.setPointerCapture(e.pointerId);
+   const start=clampToSelection(p,selection);
+   drag.current={mode:'draw',mark:kind==='brush'?{kind:'brush',start,end:start,points:[start],ink,width}:{kind,start,end:start,ink,width}};
+   if(kind==='brush')render();
   }} onPointerMove={e=>{
-   const p=point(e);setPointer(p);if(!drag.current)return;drag.current.end=p;
-   if(drag.current.kind==='select'){const r=dragRect(drag.current);if(r){setSelection(r);setHistory(emptyHistory());}}else render();
+   const p=point(e);setPointer(p);
+   if(!drag.current){
+    if(kind==='text'){
+     setCanvasCursor(selection&&p.x>=selection.x&&p.y>=selection.y&&p.x<=selection.x+selection.width&&p.y<=selection.y+selection.height?'text':'default');
+    }else if(kind!=='select'){
+     setCanvasCursor('crosshair');
+    }else if(!confirmed||!selection){
+     setCanvasCursor('crosshair');
+    }else{
+     const hit=resolveCapturePointerHit(selection,history.marks,p,{measure:measureText,canvasWidth:doc.width,scale:canvasScale()});
+     setCanvasCursor(hit.target==='resize'?captureResizeCursor(hit.edges):hit.target==='mark'||hit.target==='move-selection'?'move':'crosshair');
+    }
+    return;
+   }
+   const active=drag.current;
+   if(active.mode==='new-selection'){
+    active.end=p;
+    const r=dragRect(active.start,active.end);
+    if(r){setSelection(r);setHistory(emptyHistory());}
+   }else if(active.mode==='move-selection'){
+    setSelection(moveCaptureSelection(active.original,p.x-active.start.x,p.y-active.start.y,doc.width,doc.height));
+   }else if(active.mode==='resize-selection'){
+    setSelection(resizeCaptureSelection(active.original,active.edges,p,doc.width,doc.height));
+   }else if(active.mode==='move-mark'){
+    const nextMark=translateCaptureMark(active.original,p.x-active.start.x,p.y-active.start.y,selection,measureText,doc.width);
+    active.preview=nextMark;
+    active.moved=active.moved||nextMark.start.x!==active.original.start.x||nextMark.start.y!==active.original.start.y;
+    render();
+   }else if(active.mode==='draw'){
+    const clamped=selection?clampToSelection(p,selection):p;
+    if(active.mark.kind==='brush')active.mark=appendCaptureBrushPoint(active.mark,clamped);
+    else active.mark={...active.mark,end:clamped};
+    render();
+   }
   }} onPointerLeave={()=>setPointer(null)} onPointerUp={e=>{
-   if(!drag.current)return;const m=drag.current;m.end=point(e);drag.current=null;
-   if(m.kind==='select'){
-    const r=dragRect(m);if(r)select(r);
+   if(!drag.current)return;const active=drag.current;const p=point(e);drag.current=null;
+   if(active.mode==='new-selection'){
+    const r=dragRect(active.start,p);if(r)select(r);
     setConfirmed(true);setSelecting(false);
-   }else setHistory(h=>addCaptureMark(h,m));
+   }else if(active.mode==='move-selection'||active.mode==='resize-selection'){
+    setConfirmed(true);setSelecting(false);
+   }else if(active.mode==='move-mark'){
+    if(active.moved){
+     setHistory(h=>replaceCaptureMark(h,active.index,active.preview));
+    }
+    setCanvasCursor('move');
+    render();
+   }else if(active.mode==='draw'){
+    const clamped=selection?clampToSelection(p,selection):p;
+    const finalMark=active.mark.kind==='brush'?appendCaptureBrushPoint(active.mark,clamped,0.5):{...active.mark,end:clamped};
+    setHistory(h=>addCaptureMark(h,finalMark));
+   }
   }} onPointerCancel={()=>{drag.current=null;setSelecting(false);render();}}/>{activeText&&textEditorBox&&<textarea ref={textArea} data-capture-text="true" className="capture-text-editor" aria-label={t('native.capture.tool.text')} value={activeText.value} maxLength={400} style={textEditorBox.style}
    onCompositionStart={()=>{composingRef.current=true;}}
    onCompositionEnd={()=>{composingRef.current=false;}}

@@ -3,12 +3,16 @@ import { createPortal } from 'react-dom';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { PuzzlePieceIcon } from '@phosphor-icons/react/dist/csr/PuzzlePiece';
 import { desktop, backend } from './desktop';
-import { attachmentMenuDescription, botMenuPlugins, nativeMenuPlugins, type MenuPlugin } from './attachment-menu-model';
+import {
+  attachmentMenuDescription,
+  sameMenuPlugins,
+  sharedAttachmentMenuStore,
+  type BotPluginCatalog,
+  type MenuPlugin,
+  type NativePluginItem,
+} from './attachment-menu-model';
 import { attachmentMenuLayout, type MenuLayout } from './attachment-menu-layout';
 import { useI18n } from './i18n';
-
-type BotCatalog={items:Array<{id:string;title:string;titleZh?:string;description:string;installed:boolean;enabled:boolean;status:string}>;syncState?:string};
-type NativePlugin={id:string;name:string;description:string;source:string};
 
 export function AttachmentMenu({trigger,selected,onClose,onPick,onSelect}: {
  trigger:RefObject<HTMLButtonElement|null>;selected:string[];
@@ -16,12 +20,19 @@ export function AttachmentMenu({trigger,selected,onClose,onPick,onSelect}: {
 }) {
  const {t,locale}=useI18n();
  const menu=useRef<HTMLElement>(null),[layout,setLayout]=useState<MenuLayout|null>(null);
- const [bot,setBot]=useState<MenuPlugin[]>([]),[native,setNative]=useState<MenuPlugin[]>([]);
+ const [plugins,setPlugins]=useState<MenuPlugin[]>(()=>sharedAttachmentMenuStore.cached(locale)??[]);
  const close=useRef(onClose);close.current=onClose;
  useEffect(()=>{
   let alive=true;
-  void desktop<BotCatalog>('Plugins').then(value=>{if(alive&&value.syncState!=='pending')setBot(botMenuPlugins(value.items,locale));}).catch(()=>{});
-  void backend<NativePlugin[]>('NativePlugins').then(value=>{if(alive)setNative(nativeMenuPlugins(value));}).catch(()=>{});
+  const cached=sharedAttachmentMenuStore.cached(locale);
+  if(cached)setPlugins(previous=>sameMenuPlugins(previous,cached)?previous:cached);
+  void sharedAttachmentMenuStore.load(locale,{
+   loadBot:()=>desktop<BotPluginCatalog>('Plugins'),
+   loadNative:()=>backend<NativePluginItem[]>('NativePlugins'),
+  }).then(({plugins:next,stale})=>{
+   if(!alive||stale)return;
+   setPlugins(previous=>sameMenuPlugins(previous,next)?previous:next);
+  }).catch(()=>{});
   return()=>{alive=false;};
  },[locale]);
  useLayoutEffect(()=>{
@@ -59,16 +70,18 @@ export function AttachmentMenu({trigger,selected,onClose,onPick,onSelect}: {
    window.removeEventListener('pointerdown',outside,true);window.removeEventListener('keydown',key,true);
    window.removeEventListener('blur',blur);window.removeEventListener('task-dock-expanded',taskExpanded);
   };
- },[trigger,bot.length,native.length]);
- const row=(plugin:MenuPlugin)=><button role="menuitem" key={plugin.id} className="attachment-menu-row" disabled={selected.includes(plugin.id)}
-  title={plugin.description||plugin.name} onClick={()=>onSelect(plugin)}>
-  <PuzzlePieceIcon size={17} aria-hidden="true"/>
-  <span className="attachment-menu-copy"><strong>{plugin.name}</strong>{plugin.description&&<small>{attachmentMenuDescription(plugin.description)}</small>}</span>
- </button>;
+ },[trigger,plugins.length]);
+ const row=(plugin:MenuPlugin)=>{
+  const summary=plugin.description?attachmentMenuDescription(plugin.description):'';
+  return <button role="menuitem" key={plugin.id} className="attachment-menu-row" disabled={selected.includes(plugin.id)}
+   title={plugin.description?`${plugin.name} — ${plugin.description}`:plugin.name} onClick={()=>onSelect(plugin)}>
+   <PuzzlePieceIcon size={16} aria-hidden="true"/>
+   <span className="attachment-menu-copy"><strong>{plugin.name}</strong>{summary&&<small>{summary}</small>}</span>
+  </button>;
+ };
  return createPortal(<section ref={menu} id="attachment-menu" className="attachment-menu" role="menu" aria-label={t('chat.attachmentMenuAriaLabel')}
   style={layout?{left:layout.left,top:layout.top,width:layout.width,maxHeight:layout.height}:{visibility:'hidden'}}>
-  <button role="menuitem" className="attachment-menu-row attachment-file" onClick={onPick}><PaperclipIcon size={17} aria-hidden="true"/><span className="attachment-menu-copy"><strong>{t('chat.addFile')}</strong></span></button>
-  {!!bot.length&&<div className="attachment-menu-group"><p className="menu-caption">{t('chat.plugins')} · Bot</p>{bot.map(row)}</div>}
-  {!!native.length&&<div className="attachment-menu-group"><p className="menu-caption">{t('chat.plugins')} · Codex</p>{native.map(row)}</div>}
+  <button role="menuitem" className="attachment-menu-row attachment-file" onClick={onPick}><PaperclipIcon size={16} aria-hidden="true"/><span className="attachment-menu-copy"><strong>{t('chat.addFile')}</strong></span></button>
+  {!!plugins.length&&<div className="attachment-menu-group"><p className="menu-caption">{t('chat.plugins')}</p>{plugins.map(row)}</div>}
  </section>,document.body);
 }
