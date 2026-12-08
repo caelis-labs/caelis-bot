@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.30.0](https://github.com/caelis-labs/caelis-bot/compare/v0.29.0...v0.30.0) (2026-12-08)
+
+
+### Features
+
+* **worker:** collapse completed turns and summarize tools by action ([#386](https://github.com/caelis-labs/caelis-bot/issues/386)) ([#395](https://github.com/caelis-labs/caelis-bot/issues/395)) ([d17e735](https://github.com/caelis-labs/caelis-bot/commit/d17e73590d146fff842a7abfab94ccf8152060db))
+
+
+### Bug Fixes
+
+* **chat:** keep following streamed replies after send ([#393](https://github.com/caelis-labs/caelis-bot/issues/393)) ([0c543d6](https://github.com/caelis-labs/caelis-bot/commit/0c543d64f4e2c6c5100b005cef4e1421e96da0ed))
+* **chat:** preserve callback turn progress order across live merge and replay ([#389](https://github.com/caelis-labs/caelis-bot/issues/389)) ([ca72f61](https://github.com/caelis-labs/caelis-bot/commit/ca72f61a8471f6290c22545c3c0934295faa0135))
+* **ui:** transparent scrollbar tracks and idle auto-hide for chat and workbench ([#388](https://github.com/caelis-labs/caelis-bot/issues/388)) ([#396](https://github.com/caelis-labs/caelis-bot/issues/396)) ([25f69a0](https://github.com/caelis-labs/caelis-bot/commit/25f69a0096fbffca4a1b186eb95ef16f87afa93a))
+
 ## [0.29.0](https://github.com/caelis-labs/caelis-bot/compare/v0.28.3...v0.29.0) (2026-12-08)
 
 
