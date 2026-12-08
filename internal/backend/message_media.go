@@ -2,9 +2,12 @@ package backend
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 )
 
@@ -23,9 +26,32 @@ func ConfigureMessageMedia(s *Service, root string) error {
 const restoredOutgoingTail = "__restored_outgoing_tail__"
 
 // MediaImage is an opaque, read-only, App-owned byte lookup for ordinary chat
-// images. It cannot be used to address an arbitrary local file.
+// images and task-owned Worker image artifacts. It cannot be used to address an
+// arbitrary local file.
 func (s *Service) MediaImage(id string, thumbnail bool) (string, error) {
+	if copy, handled, err := s.taskArtifactCopy(id); handled {
+		if err != nil || copy.Path == "" {
+			return "", errors.New("image unavailable")
+		}
+		return s.taskImageDataURL(copy, thumbnail)
+	}
 	return s.messageMedia.DataURL(id, thumbnail)
+}
+
+func (s *Service) taskImageDataURL(copy api.TaskFileCopy, thumbnail bool) (string, error) {
+	f, err := os.Open(copy.Path)
+	if err != nil {
+		return "", errors.New("image unavailable")
+	}
+	defer f.Close()
+	cachePath := ""
+	if thumbnail && copy.SHA256 != "" && s.workerFileRoot != "" {
+		dir := filepath.Join(s.workerFileRoot, "thumbs")
+		if localstate.EnsurePrivateDirectory(dir) == nil {
+			cachePath = filepath.Join(dir, copy.SHA256+".thumb2")
+		}
+	}
+	return messageimage.CachedFileDataURL(f, cachePath, thumbnail)
 }
 
 func (s *Service) retainMessageMedia(in api.Submission, files []api.InputFile) error {

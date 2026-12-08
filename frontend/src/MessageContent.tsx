@@ -4,7 +4,7 @@ import Markdown, {type ExtraProps, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CheckIcon } from './SettingsIcons';
 import { backend, desktop } from './desktop';
-import { isLocalChatFile, messageURL } from './message-url';
+import { cleanMediaLabel, isLocalChatFile, messageURL } from './message-url';
 import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
 import { markdownChunks } from './markdown-chunks';
@@ -78,9 +78,14 @@ function MarkdownLink({href, label, image=false}:{href: string|undefined; label:
  const {t} = useI18n();
  const {report, links} = useContext(MarkdownChunkContext);
  const target = linkTargetOf(href, links);
- if(target?.image)return <MessageImage value={target.image} label={plain(label)||target.file.name||t('chat.imageOpen')} inline/>;
+ const rawLabel = plain(label);
+ if(target?.image){
+  const display = cleanMediaLabel(rawLabel, target.file.name || t('chat.imageOpen')) || t('chat.imageOpen');
+  return <MessageImage value={target.image} label={display} inline report={report}/>;
+ }
  if(href===unavailableImage || target && !target.file.id && localImageDestination(target.destination,image)){
-  return <span className="message-link-unavailable">{label} <small>({t('chat.mediaUnavailable')})</small></span>;
+  const display = cleanMediaLabel(rawLabel, target?.file.name ?? '');
+  return <span className="message-media-label">{display || label}</span>;
  }
  if(target&&isLocalChatFile(target.file.id)){
   return <button type="button" role="link" className="message-link" title={target.file.name} onClick={()=>void desktop('OpenLocalChatFile',target.file.id).catch(()=>report(t('chat.artifactUnavailable')))}>{label}</button>;

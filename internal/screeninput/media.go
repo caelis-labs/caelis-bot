@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/jpeg"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 )
 
 // Media retains presentation bytes independently of temporary capture exports.
@@ -131,32 +134,15 @@ func (m *Media) Save(request string, files []api.InputFile) error {
 		if err != nil || (kind != "png" && kind != "jpeg") || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 16384 || cfg.Height > 16384 || int64(cfg.Width)*int64(cfg.Height) > 64e6 {
 			return errors.New("invalid screen image")
 		}
-		img, _, err := image.Decode(bytes.NewReader(data))
+		preview, _, err := messageimage.EncodeThumbnail(data, "image/"+kind, cfg.Width, cfg.Height, messageimage.MaxThumbnailWidth, messageimage.MaxThumbnailHeight)
 		if err != nil {
-			return err
-		}
-		w, h := cfg.Width, cfg.Height
-		if w > 420 || h > 280 {
-			factor := min(420.0/float64(w), 280.0/float64(h))
-			w = max(1, int(float64(w)*factor))
-			h = max(1, int(float64(h)*factor))
-		}
-		thumb := image.NewNRGBA(image.Rect(0, 0, w, h))
-		bounds := img.Bounds()
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				thumb.Set(x, y, img.At(bounds.Min.X+x*cfg.Width/w, bounds.Min.Y+y*cfg.Height/h))
-			}
-		}
-		var preview bytes.Buffer
-		if err := jpeg.Encode(&preview, thumb, &jpeg.Options{Quality: 85}); err != nil {
 			return err
 		}
 		name := strconv.Itoa(i)
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, name+".thumb"), preview.Bytes(), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name+".thumb2"), preview, 0600); err != nil {
 			return err
 		}
 		record.Images = append(record.Images, api.ScreenImage{ID: fmt.Sprintf("%s-%d", key, i), Role: "selection", Width: cfg.Width, Height: cfg.Height})
@@ -186,9 +172,28 @@ func (m *Media) Bytes(id string, thumbnail bool) ([]byte, string, error) {
 	mime := r.MIMEs[i]
 	limit := int64(8 << 20)
 	if thumbnail {
-		name += ".thumb"
-		mime = "image/jpeg"
-		limit = 512 << 10
+		const thumbLimit = int64(1 << 20)
+		if data, err := m.read(name+".thumb2", thumbLimit); err == nil {
+			detected := http.DetectContentType(data)
+			if detected == "image/png" || detected == "image/jpeg" {
+				return data, detected, nil
+			}
+		}
+		if original, err := m.read(name, limit); err == nil {
+			if preview, detected, err := messageimage.EncodeThumbnail(original, mime, r.Images[i].Width, r.Images[i].Height, messageimage.MaxThumbnailWidth, messageimage.MaxThumbnailHeight); err == nil && int64(len(preview)) <= thumbLimit {
+				_ = os.WriteFile(filepath.Join(m.root, match[1], match[2]+".thumb2"), preview, 0600)
+				return preview, detected, nil
+			}
+		}
+		data, err := m.read(name+".thumb", thumbLimit)
+		if err != nil {
+			return nil, "", err
+		}
+		detected := http.DetectContentType(data)
+		if detected != "image/png" && detected != "image/jpeg" {
+			detected = "image/jpeg"
+		}
+		return data, detected, nil
 	}
 	data, err := m.read(name, limit)
 	return data, mime, err

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 )
 
@@ -93,9 +95,13 @@ func (e *Engine) appendContent(s *session, t *turn, id, kind string, block wire.
 	}
 	t.artifactBytes += len(data)
 	item.Artifacts = append(item.Artifacts, artifact)
-	if image && s.Task.ID == "" {
+	if image {
 		destination := "acp-attachment:" + artifact.ID
-		item.Links = append(item.Links, api.ChatLink{Destination: destination, File: artifact})
+		link := api.ChatLink{Destination: destination, File: artifact}
+		if s.Task.ID != "" {
+			link.Image = &api.MediaImage{ID: artifact.ID, Name: artifact.Name}
+		}
+		item.Links = append(item.Links, link)
 		if item.ChatText == "" {
 			item.ChatText = item.Text
 		}
@@ -257,16 +263,119 @@ func (e *Engine) artifact(s *session, id string) (string, error) {
 	}
 	return "", errors.New("ACP attachment is unavailable from its original session.")
 }
+
+const workerWorkspaceArtifactPrefix = "acp-work-file-"
+
+// workerWorkspaceCitations resolves only Markdown file citations proven inside
+// this Worker's own assigned workspace. Resident sessions never call this.
+func workerWorkspaceCitations(s *session, text string) ([]api.Artifact, []api.ChatLink, map[string]string) {
+	if s == nil || s.Task.ID == "" || s.Workspace == "" {
+		return nil, nil, nil
+	}
+	citations := markdownfile.ResolveWorkspaceCitations(s.Workspace, text)
+	if len(citations) == 0 {
+		return nil, nil, nil
+	}
+	artifacts := make([]api.Artifact, 0, len(citations))
+	links := make([]api.ChatLink, 0, len(citations))
+	paths := make(map[string]string, len(citations))
+	for _, c := range citations {
+		id := workerWorkspaceArtifactPrefix + api.WorkFingerprint([]string{s.Task.ID, c.RelPath})
+		file := api.Artifact{ID: id, Name: c.Name}
+		link := api.ChatLink{Destination: c.Destination, File: file}
+		if c.Image {
+			link.Image = &api.MediaImage{ID: id, Name: c.Name}
+		}
+		links = append(links, link)
+		if _, exists := paths[id]; exists {
+			continue
+		}
+		artifacts = append(artifacts, file)
+		paths[id] = c.RealPath
+	}
+	return artifacts, links, paths
+}
+
+func projectWorkerItemMedia(s *session, item api.Item) api.Item {
+	if s == nil || s.Task.ID == "" {
+		return item
+	}
+	item.Artifacts = slices.Clone(item.Artifacts)
+	item.Links = slices.Clone(item.Links)
+	artifactIDs := make(map[string]bool, len(item.Artifacts))
+	for _, a := range item.Artifacts {
+		artifactIDs[a.ID] = true
+	}
+	linkKeys := make(map[string]bool, len(item.Links))
+	for i := range item.Links {
+		link := &item.Links[i]
+		if strings.HasPrefix(link.Destination, "acp-attachment:") && link.Image == nil && link.File.ID != "" && markdownfile.IsImageExt(link.File.Name) {
+			link.Image = &api.MediaImage{ID: link.File.ID, Name: link.File.Name}
+		}
+		linkKeys[markdownfile.Decode(link.Destination)] = true
+	}
+	if (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed" {
+		artifacts, links, _ := workerWorkspaceCitations(s, item.Text)
+		for _, a := range artifacts {
+			if !artifactIDs[a.ID] {
+				item.Artifacts = append(item.Artifacts, a)
+				artifactIDs[a.ID] = true
+			}
+		}
+		for _, link := range links {
+			key := markdownfile.Decode(link.Destination)
+			if !linkKeys[key] {
+				item.Links = append(item.Links, link)
+				linkKeys[key] = true
+			}
+		}
+	}
+	return item
+}
+
 func (e *Engine) ReadWorkFile(ctx context.Context, taskID, id string) (api.WorkFileContent, error) {
-	e.mu.Lock()
-	path, err := e.artifact(e.workers[taskID], id)
-	e.mu.Unlock()
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return api.WorkFileContent{}, err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || ctx.Err() != nil {
-		return api.WorkFileContent{}, errors.Join(err, ctx.Err())
+	e.mu.Lock()
+	s := e.workers[taskID]
+	path, err := e.artifact(s, id)
+	workspace, workPath := "", ""
+	if err != nil && s != nil && s.Workspace != "" && strings.HasPrefix(id, workerWorkspaceArtifactPrefix) {
+		workspace = s.Workspace
+		for _, item := range s.Items {
+			if (item.Kind == "assistant" || item.Kind == "user") && item.Status == "completed" {
+				_, _, paths := workerWorkspaceCitations(s, item.Text)
+				if p := paths[id]; p != "" {
+					workPath = p
+					break
+				}
+			}
+		}
 	}
-	return api.WorkFileContent{Name: filepath.Base(path), MediaType: http.DetectContentType(data), Data: data}, nil
+	e.mu.Unlock()
+	if err == nil {
+		data, readErr := os.ReadFile(path)
+		if readErr != nil || ctx.Err() != nil {
+			return api.WorkFileContent{}, errors.Join(readErr, ctx.Err())
+		}
+		return api.WorkFileContent{Name: filepath.Base(path), MediaType: http.DetectContentType(data), Data: data}, nil
+	}
+	if workPath == "" {
+		return api.WorkFileContent{}, err
+	}
+	f, real, openErr := markdownfile.OpenContainedFile(workspace, workPath)
+	if openErr != nil {
+		return api.WorkFileContent{}, openErr
+	}
+	defer f.Close()
+	info, statErr := f.Stat()
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() > api.MaxWorkFileBytes {
+		return api.WorkFileContent{}, errors.New("Worker file is not a bounded regular file")
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, api.MaxWorkFileBytes+1))
+	if readErr != nil || len(data) > api.MaxWorkFileBytes || ctx.Err() != nil {
+		return api.WorkFileContent{}, errors.Join(readErr, ctx.Err(), errors.New("Worker file exceeds limit"))
+	}
+	return api.WorkFileContent{Name: filepath.Base(real), MediaType: http.DetectContentType(data), Data: data}, nil
 }

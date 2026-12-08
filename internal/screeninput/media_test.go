@@ -43,8 +43,8 @@ func TestMediaSurvivesExportCleanupAndRestart(t *testing.T) {
 		t.Fatal("original not retained", err)
 	}
 	for _, image := range images {
-		if data, mime, err = m.Bytes(image.ID, true); err != nil || mime != "image/jpeg" || len(data) == 0 {
-			t.Fatal("thumbnail missing", err)
+		if data, mime, err = m.Bytes(image.ID, true); err != nil || (mime != "image/png" && mime != "image/jpeg") || len(data) == 0 {
+			t.Fatal("thumbnail missing", mime, err)
 		}
 	}
 	if err = m.Save("screen-persist", files); err == nil {

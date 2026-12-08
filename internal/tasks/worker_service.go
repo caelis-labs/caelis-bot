@@ -134,14 +134,45 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 	return v, err
 }
 
+func scopeWorkerArtifactID(taskID, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if parsed, ok := api.ParseTaskArtifactID(raw); ok && parsed.TaskID == taskID {
+		return raw
+	}
+	return api.TaskArtifactID(taskID, raw)
+}
+
+func scopeWorkerLinks(taskID string, links []api.ChatLink) []api.ChatLink {
+	if len(links) == 0 {
+		return links
+	}
+	out := slices.Clone(links)
+	for i := range out {
+		if out[i].File.ID != "" {
+			out[i].File.ID = scopeWorkerArtifactID(taskID, out[i].File.ID)
+		}
+		if out[i].Image != nil {
+			img := *out[i].Image
+			if img.ID != "" {
+				img.ID = scopeWorkerArtifactID(taskID, img.ID)
+			}
+			out[i].Image = &img
+		}
+	}
+	return out
+}
+
 func scopeWorkerItems(id string, items []api.Item) []api.Item {
 	items = slices.Clone(items)
 	for i := range items {
 		items[i].Artifacts = slices.Clone(items[i].Artifacts)
 		for j := range items[i].Artifacts {
 			a := &items[i].Artifacts[j]
-			a.ID = api.TaskArtifactID(id, a.ID)
+			a.ID = scopeWorkerArtifactID(id, a.ID)
 		}
+		items[i].Links = scopeWorkerLinks(id, items[i].Links)
 	}
 	return items
 }

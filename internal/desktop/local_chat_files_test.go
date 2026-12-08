@@ -110,7 +110,7 @@ func TestLocalChatFileDelivery(t *testing.T) {
 		want := originalBytes[link.File.Name]
 		id := link.Image.ID
 		thumb, err := desktop.LocalChatImage(id, true)
-		if err != nil || !strings.HasPrefix(thumb, "data:image/jpeg;base64,") {
+		if err != nil || (!strings.HasPrefix(thumb, "data:image/png;base64,") && !strings.HasPrefix(thumb, "data:image/jpeg;base64,")) {
 			t.Fatal("native thumbnail unavailable", err)
 		}
 		full, err := desktop.LocalChatImage(id, false)
