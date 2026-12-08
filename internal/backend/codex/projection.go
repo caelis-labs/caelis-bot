@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,6 +157,7 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 			}
 		}
 	}
+	s.orderTurnItems(turn.ID, turn.Items)
 	if turn.Status == "inProgress" {
 		s.run = turn.ID
 		s.state.Phase = "working"
@@ -394,6 +396,46 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 	} else {
 		s.items[key] = len(s.state.Items)
 		s.state.Items = append(s.state.Items, view)
+	}
+}
+
+// orderTurnItems keeps items present in an authoritative turn payload in that
+// turn's native sequence when an earlier item (such as commentary) is recovered
+// after a later item (such as the final answer) was already observed.
+func (s *Session) orderTurnItems(turnID string, items []nativeItem) {
+	if len(items) < 2 {
+		return
+	}
+	desired := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	positions := make([]int, 0, len(items))
+	for _, item := range items {
+		if item.ID == "" {
+			continue
+		}
+		key := opaque(turnID, item.ID)
+		if seen[key] {
+			continue
+		}
+		pos, ok := s.items[key]
+		if !ok {
+			continue
+		}
+		seen[key] = true
+		desired = append(desired, key)
+		positions = append(positions, pos)
+	}
+	if len(positions) < 2 || slices.IsSorted(positions) {
+		return
+	}
+	ordered := make([]api.Item, len(desired))
+	for i, key := range desired {
+		ordered[i] = s.state.Items[s.items[key]]
+	}
+	slices.Sort(positions)
+	for i, pos := range positions {
+		s.state.Items[pos] = ordered[i]
+		s.items[desired[i]] = pos
 	}
 }
 

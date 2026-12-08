@@ -115,6 +115,7 @@ func (l *Log) Observe(items []api.Item) {
 		return
 	}
 	l.mu.Lock()
+	var ready []api.Item
 	for _, item := range items {
 		if !visibleItem(item) {
 			continue
@@ -132,7 +133,10 @@ func (l *Log) Observe(items []api.Item) {
 			}
 			item = l.bindCaelisReplay(item)
 		}
-		l.observeLocked(item, true)
+		ready = append(ready, item)
+	}
+	if len(ready) > 0 {
+		l.observeBatchLocked(ready)
 	}
 	pending := len(l.pendingInputs) > 0 || len(l.startupChat) > 0
 	l.mu.Unlock()
@@ -141,6 +145,125 @@ func (l *Log) Observe(items []api.Item) {
 		case l.wake <- struct{}{}:
 		default:
 		}
+	}
+}
+
+func (l *Log) existingItemLocked(item api.Item) (api.Item, bool) {
+	k := key(item)
+	if waiting, ok := l.pendingInputs[k]; ok {
+		return waiting, true
+	}
+	for _, old := range l.items {
+		if key(old) == k || old.ChatOwner != "" && old.ChatOwner == item.ChatOwner && api.ChatID(old.ChatOwner, old.ID) == item.ID {
+			return old, true
+		}
+	}
+	return api.Item{}, false
+}
+
+// observeBatchLocked preserves the authoritative relative order of items within
+// an observed snapshot batch and within a turn. Untimed progress items are never
+// stamped after a timed later item in the same batch, and a coarse/skewed later
+// timestamp (such as second-level Codex CompletedAt) never pulls a new item
+// ahead of earlier items in the same turn or same second.
+func (l *Log) observeBatchLocked(batch []api.Item) {
+	existed := make([]bool, len(batch))
+	effectiveSeen := make([]int64, len(batch))
+	keys := make([]string, len(batch))
+	for i, item := range batch {
+		keys[i] = key(item)
+		if old, ok := l.existingItemLocked(item); ok {
+			existed[i] = true
+			effectiveSeen[i] = mergeObservedItem(item, old).SeenAt
+		} else {
+			effectiveSeen[i] = item.SeenAt
+		}
+	}
+	now := time.Now().UnixMicro()
+	for i := range batch {
+		item := &batch[i]
+		if existed[i] || item.Kind == "controlNotice" {
+			l.observeLocked(*item, true)
+			continue
+		}
+		afterKeys := make(map[string]bool, len(batch)-i-1)
+		var capAt int64
+		capStrict := false
+		for j := i + 1; j < len(batch); j++ {
+			if keys[j] == keys[i] {
+				continue
+			}
+			afterKeys[keys[j]] = true
+			if batch[j].Kind == "controlNotice" || batch[j].ChatOwner != item.ChatOwner {
+				continue
+			}
+			later := effectiveSeen[j]
+			if later <= 0 {
+				continue
+			}
+			if capAt == 0 || later < capAt {
+				capAt = later
+				capStrict = existed[j]
+			} else if later == capAt && existed[j] {
+				capStrict = true
+			}
+		}
+
+		var floor int64
+		considerFloor := func(prev api.Item, prevSeen int64) {
+			if prev.Kind == "controlNotice" || prev.ChatOwner != item.ChatOwner || prevSeen <= floor {
+				return
+			}
+			sameTurn := item.TurnKey != "" && prev.TurnKey == item.TurnKey
+			sameCoarseSecond := (item.Kind == "assistant" || item.Kind == "tool") &&
+				item.SeenAt > 0 && item.SeenAt%1_000_000 == 0 && prevSeen/1_000_000 == item.SeenAt/1_000_000
+			sameCappedSecond := item.SeenAt == 0 && capAt > 0 && capAt%1_000_000 == 0 && prevSeen/1_000_000 == capAt/1_000_000
+			if sameTurn || sameCoarseSecond || sameCappedSecond {
+				floor = prevSeen
+			}
+		}
+		for j := 0; j < i; j++ {
+			considerFloor(batch[j], effectiveSeen[j])
+		}
+		if item.Kind == "assistant" || item.Kind == "tool" {
+			for _, old := range l.items {
+				if afterKeys[key(old)] || (old.ChatOwner != "" && afterKeys[api.ChatID(old.ChatOwner, old.ID)]) {
+					continue
+				}
+				if waiting, ok := l.pendingInputs[key(old)]; ok {
+					considerFloor(waiting, waiting.SeenAt)
+				} else {
+					considerFloor(old, old.SeenAt)
+				}
+			}
+		}
+
+		seenAt := item.SeenAt
+		if seenAt == 0 {
+			seenAt = now
+			if capAt > 0 {
+				upper := capAt
+				if capStrict && upper > 1 && upper-1 >= floor {
+					upper--
+				}
+				if seenAt > upper {
+					seenAt = upper
+				}
+			}
+			if seenAt < floor {
+				seenAt = floor
+			}
+		} else {
+			if capAt > 0 && capStrict && seenAt >= capAt && capAt > 1 && capAt-1 >= floor {
+				seenAt = capAt - 1
+			}
+			if seenAt < floor {
+				seenAt = floor
+			}
+		}
+		item.SeenAt = seenAt
+		effectiveSeen[i] = seenAt
+		l.observeLocked(*item, true)
 	}
 }
 
@@ -176,7 +299,7 @@ func (l *Log) observeLocked(item api.Item, lookup bool) {
 		break
 	}
 	if !found {
-		if lookup && (api.IsCaelisChatOwner(item.ChatOwner) || item.Kind == "user" && item.RequestID != "" || item.Kind == "approvalNotice") {
+		if lookup && (l.earlier || api.IsCaelisChatOwner(item.ChatOwner) || item.Kind == "user" && item.RequestID != "" || item.Kind == "approvalNotice") {
 			k := key(item)
 			l.pendingOrder = append(l.pendingOrder, k)
 			if item.SeenAt == 0 {
@@ -245,7 +368,13 @@ func mergeObservedItem(item, old api.Item) api.Item {
 			item.Quoted = old.Quoted
 		}
 	}
-	if old.SeenAt == 0 || item.SeenAt == 0 || old.SeenAt < item.SeenAt {
+	// Preserve the established first-seen timestamp once recorded. Only a
+	// canonical Caelis user-input replay may recover an earlier occurrence time
+	// for a previously displaced user row (0.28.1 repair). Assistant and tool
+	// replays (including coarse second-level Codex summary timestamps) must
+	// never pull an existing row backwards ahead of earlier progress or inputs.
+	if old.SeenAt == 0 || item.SeenAt == 0 || old.SeenAt <= item.SeenAt ||
+		!(item.Kind == "user" && api.IsCaelisChatOwner(item.ChatOwner)) {
 		item.SeenAt = old.SeenAt
 	}
 	return item
@@ -473,11 +602,15 @@ func (l *Log) flush(ctx context.Context) error {
 		l.mu.Lock()
 		l.caelisReplay = replay
 		l.caelisAliases = map[string]string{}
-		for _, item := range l.startupChat {
-			l.observeLocked(l.bindCaelisReplay(item), true)
+		if len(l.startupChat) > 0 {
+			replayed := make([]api.Item, len(l.startupChat))
+			for i, item := range l.startupChat {
+				replayed[i] = l.bindCaelisReplay(item)
+			}
+			l.startupChat = nil
+			clear(l.startupIndex)
+			l.observeBatchLocked(replayed)
 		}
-		l.startupChat = nil
-		clear(l.startupIndex)
 		l.mu.Unlock()
 	}
 	if err = l.resolvePendingInputs(ctx, db); err != nil {
@@ -586,6 +719,9 @@ func (l *Log) updateEvictedCaelis(storageKey string, item, previous api.Item) {
 	l.items = slices.DeleteFunc(l.items, func(row api.Item) bool { return key(row) == storageKey })
 	if same(item, previous) {
 		return
+	}
+	if l.offPage == nil {
+		l.offPage = map[string]api.Item{}
 	}
 	l.dirty[storageKey], l.offPage[storageKey] = item, item
 	l.revision++
