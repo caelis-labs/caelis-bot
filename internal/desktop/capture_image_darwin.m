@@ -82,6 +82,25 @@ static NSRect markRect(NSDictionary *mark) {
     NSPoint a=[mark[@"a"] pointValue],b=[mark[@"b"] pointValue];
     return NSMakeRect(MIN(a.x,b.x),MIN(a.y,b.y),fabs(a.x-b.x),fabs(a.y-b.y));
 }
+static NSArray<NSValue *> *brushPointsForMark(NSDictionary *mark) {
+    NSArray<NSValue *> *points=mark[@"points"];
+    if(points.count>0)return points;
+    if(mark[@"a"]&&mark[@"b"])return @[mark[@"a"],mark[@"b"]];
+    if(mark[@"a"])return @[mark[@"a"]];
+    return @[];
+}
+static CGFloat pointToSegmentDistance(NSPoint p,NSPoint a,NSPoint b) {
+    CGFloat dx=b.x-a.x,dy=b.y-a.y;
+    CGFloat lenSq=dx*dx+dy*dy;
+    if(lenSq<=1e-6)return hypot(p.x-a.x,p.y-a.y);
+    CGFloat t=MAX(0.0,MIN(1.0,((p.x-a.x)*dx+(p.y-a.y)*dy)/lenSq));
+    return hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));
+}
+static void arrowWingPoints(NSPoint a,NSPoint b,CGFloat width,NSPoint *w1,NSPoint *w2) {
+    CGFloat angle=atan2(b.y-a.y,b.x-a.x),length=MAX(10.0,width*4.0);
+    if(w1)*w1=NSMakePoint(b.x-length*cos(angle-0.5),b.y-length*sin(angle-0.5));
+    if(w2)*w2=NSMakePoint(b.x-length*cos(angle+0.5),b.y-length*sin(angle+0.5));
+}
 static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
     return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:MAX(1,width) pixelsHigh:MAX(1,height)
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
@@ -148,6 +167,138 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
         if(NSPointInRect(point,NSInsetRect(box,-2,-2)))return i;
     }
     return -1;
+}
+- (NSRect)boundsForMark:(NSDictionary *)mark {
+    NSString *kind=mark[@"kind"];
+    CGFloat width=MAX(1.0,[mark[@"width"] doubleValue]);
+    if([kind isEqual:@"text"]) {
+        NSPoint a=[mark[@"a"] pointValue];
+        CGFloat maxWidth=[mark[@"maxWidth"] doubleValue];
+        if(maxWidth<=0)maxWidth=MAX(1.0,self.canvasSize.width-a.x);
+        return botCaptureTextBoxRect(mark[@"text"]?:@"",a,width,maxWidth);
+    }
+    if([kind isEqual:@"brush"]) {
+        NSArray<NSValue *> *points=brushPointsForMark(mark);
+        if(!points.count)return NSZeroRect;
+        CGFloat minX=CGFLOAT_MAX,minY=CGFLOAT_MAX,maxX=-CGFLOAT_MAX,maxY=-CGFLOAT_MAX;
+        for(NSValue *v in points) {
+            NSPoint p=v.pointValue;
+            if(p.x<minX)minX=p.x;
+            if(p.y<minY)minY=p.y;
+            if(p.x>maxX)maxX=p.x;
+            if(p.y>maxY)maxY=p.y;
+        }
+        CGFloat pad=MAX(1.0,width/2.0);
+        return NSMakeRect(minX-pad,minY-pad,MAX(width,maxX-minX+pad*2.0),MAX(width,maxY-minY+pad*2.0));
+    }
+    if([kind isEqual:@"arrow"]) {
+        NSPoint a=[mark[@"a"] pointValue],b=[mark[@"b"] pointValue],w1=NSZeroPoint,w2=NSZeroPoint;
+        arrowWingPoints(a,b,width,&w1,&w2);
+        CGFloat minX=MIN(MIN(a.x,b.x),MIN(w1.x,w2.x));
+        CGFloat maxX=MAX(MAX(a.x,b.x),MAX(w1.x,w2.x));
+        CGFloat minY=MIN(MIN(a.y,b.y),MIN(w1.y,w2.y));
+        CGFloat maxY=MAX(MAX(a.y,b.y),MAX(w1.y,w2.y));
+        CGFloat pad=MAX(1.0,width/2.0);
+        return NSMakeRect(minX-pad,minY-pad,MAX(width,maxX-minX+pad*2.0),MAX(width,maxY-minY+pad*2.0));
+    }
+    return markRect(mark);
+}
+- (BOOL)mark:(NSDictionary *)mark hitsPoint:(NSPoint)point {
+    NSString *kind=mark[@"kind"];
+    CGFloat width=MAX(1.0,[mark[@"width"] doubleValue]);
+    CGFloat strokeTol=MAX(6.0,width/2.0+4.0);
+    if([kind isEqual:@"text"]) {
+        NSRect box=[self boundsForMark:mark];
+        return NSPointInRect(point,NSInsetRect(box,-2.0,-2.0));
+    }
+    if([kind isEqual:@"brush"]) {
+        NSArray<NSValue *> *points=brushPointsForMark(mark);
+        if(points.count==1) {
+            NSPoint p0=points[0].pointValue;
+            return hypot(point.x-p0.x,point.y-p0.y)<=strokeTol;
+        }
+        for(NSUInteger k=0;k+1<points.count;k++) {
+            if(pointToSegmentDistance(point,points[k].pointValue,points[k+1].pointValue)<=strokeTol)return YES;
+        }
+        return NO;
+    }
+    if([kind isEqual:@"rectangle"]) {
+        NSRect r=markRect(mark);
+        CGFloat rectTol=MAX(7.0,width/2.0+4.0);
+        if(!NSPointInRect(point,NSInsetRect(r,-rectTol,-rectTol)))return NO;
+        if(r.size.width<=rectTol*2.0 || r.size.height<=rectTol*2.0)return YES;
+        NSPoint tl=NSMakePoint(NSMinX(r),NSMinY(r)),tr=NSMakePoint(NSMaxX(r),NSMinY(r));
+        NSPoint br=NSMakePoint(NSMaxX(r),NSMaxY(r)),bl=NSMakePoint(NSMinX(r),NSMaxY(r));
+        CGFloat dist=MIN(MIN(pointToSegmentDistance(point,tl,tr),pointToSegmentDistance(point,tr,br)),
+                         MIN(pointToSegmentDistance(point,br,bl),pointToSegmentDistance(point,bl,tl)));
+        return dist<=rectTol;
+    }
+    if([kind isEqual:@"mosaic"] || [kind isEqual:@"redact"]) {
+        return NSPointInRect(point,NSInsetRect(markRect(mark),-2.0,-2.0));
+    }
+    // Arrow: shaft or arrowhead wings.
+    NSPoint a=[mark[@"a"] pointValue],b=[mark[@"b"] pointValue],w1=NSZeroPoint,w2=NSZeroPoint;
+    arrowWingPoints(a,b,width,&w1,&w2);
+    CGFloat dist=MIN(pointToSegmentDistance(point,a,b),MIN(pointToSegmentDistance(point,w1,b),pointToSegmentDistance(point,w2,b)));
+    return dist<=strokeTol;
+}
+- (NSInteger)hitTestMarkAtPoint:(NSPoint)point {
+    // Match visual paint order: redact marks always render on top of other marks.
+    for(NSInteger pass=0;pass<2;pass++) {
+        BOOL wantRedact=(pass==0);
+        for(NSInteger i=(NSInteger)self.marks.count-1;i>=0;i--) {
+            if(i==self.hiddenMarkIndex)continue;
+            NSDictionary *mark=self.marks[i];
+            BOOL isRedact=[mark[@"kind"] isEqual:@"redact"];
+            if(isRedact!=wantRedact)continue;
+            if([self mark:mark hitsPoint:point])return i;
+        }
+    }
+    return -1;
+}
+- (NSDictionary *)translatedMark:(NSDictionary *)mark dx:(CGFloat)dx dy:(CGFloat)dy withinRect:(NSRect)bounds {
+    if(!mark)return nil;
+    CGFloat cdx=dx,cdy=dy;
+    if(!NSIsEmptyRect(bounds)) {
+        NSRect box=[self boundsForMark:mark];
+        if(box.size.width<=bounds.size.width) {
+            cdx=MAX(NSMinX(bounds)-NSMinX(box),MIN(NSMaxX(bounds)-NSMaxX(box),cdx));
+        } else {
+            cdx=MAX(NSMinX(bounds)-NSMaxX(box)+12.0,MIN(NSMaxX(bounds)-NSMinX(box)-12.0,cdx));
+        }
+        if(box.size.height<=bounds.size.height) {
+            cdy=MAX(NSMinY(bounds)-NSMinY(box),MIN(NSMaxY(bounds)-NSMaxY(box),cdy));
+        } else {
+            cdy=MAX(NSMinY(bounds)-NSMaxY(box)+12.0,MIN(NSMaxY(bounds)-NSMinY(box)-12.0,cdy));
+        }
+    }
+    NSMutableDictionary *copy=[mark mutableCopy];
+    NSPoint a=[mark[@"a"] pointValue],b=[mark[@"b"] pointValue];
+    NSPoint nextA=NSMakePoint(a.x+cdx,a.y+cdy),nextB=NSMakePoint(b.x+cdx,b.y+cdy);
+    copy[@"a"]=[NSValue valueWithPoint:nextA];
+    copy[@"b"]=[NSValue valueWithPoint:nextB];
+    NSString *kind=mark[@"kind"];
+    if([kind isEqual:@"brush"]) {
+        NSArray<NSValue *> *points=brushPointsForMark(mark);
+        NSMutableArray<NSValue *> *moved=[NSMutableArray arrayWithCapacity:points.count];
+        for(NSValue *v in points) {
+            NSPoint p=v.pointValue;
+            [moved addObject:[NSValue valueWithPoint:NSMakePoint(p.x+cdx,p.y+cdy)]];
+        }
+        copy[@"points"]=[moved copy];
+        if(moved.count>0) {
+            copy[@"a"]=moved.firstObject;
+            copy[@"b"]=moved.lastObject;
+        }
+    } else if([kind isEqual:@"text"] && !NSIsEmptyRect(bounds)) {
+        NSRect box=[self boundsForMark:mark];
+        CGFloat avail=MAX(1.0,NSMaxX(bounds)-nextA.x);
+        CGFloat origMax=[mark[@"maxWidth"] doubleValue];
+        if(origMax<=0)origMax=avail;
+        copy[@"maxWidth"]=@(MAX(MIN(box.size.width,avail),MIN(origMax,avail)));
+        copy[@"b"]=[NSValue valueWithPoint:nextA];
+    }
+    return [copy copy];
 }
 - (void)undo {
     if(self.undoStack.count) {
@@ -219,14 +370,44 @@ static NSBitmapImageRep *bitmap(NSInteger width,NSInteger height) {
             NSImageInterpolation previous=old.imageInterpolation;old.imageInterpolation=NSImageInterpolationNone;
             [pixelated drawInRect:NSInsetRect(r,-0.5,-0.5) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
             old.imageInterpolation=previous;
+        } else if([kind isEqual:@"brush"]) {
+            NSArray<NSValue *> *points=brushPointsForMark(mark);
+            if(!points.count)continue;
+            CGFloat strokeW=MAX(1.0,width);
+            if(points.count==1) {
+                NSPoint p0=points[0].pointValue;
+                CGFloat rad=strokeW/2.0;
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p0.x-rad,p0.y-rad,strokeW,strokeW)] fill];
+            } else {
+                NSBezierPath *path=[NSBezierPath new];
+                path.lineWidth=strokeW;path.lineCapStyle=NSLineCapStyleRound;path.lineJoinStyle=NSLineJoinStyleRound;
+                NSPoint p0=points[0].pointValue;
+                [path moveToPoint:p0];
+                if(points.count==2) {
+                    [path lineToPoint:points[1].pointValue];
+                } else {
+                    NSPoint prev=p0;
+                    for(NSUInteger k=1;k+1<points.count;k++) {
+                        NSPoint ctrl=points[k].pointValue;
+                        NSPoint next=points[k+1].pointValue;
+                        NSPoint mid=NSMakePoint((ctrl.x+next.x)/2.0,(ctrl.y+next.y)/2.0);
+                        NSPoint c1=NSMakePoint(prev.x+(2.0/3.0)*(ctrl.x-prev.x),prev.y+(2.0/3.0)*(ctrl.y-prev.y));
+                        NSPoint c2=NSMakePoint(mid.x+(2.0/3.0)*(ctrl.x-mid.x),mid.y+(2.0/3.0)*(ctrl.y-mid.y));
+                        [path curveToPoint:mid controlPoint1:c1 controlPoint2:c2];
+                        prev=mid;
+                    }
+                    [path lineToPoint:points.lastObject.pointValue];
+                }
+                [path stroke];
+            }
         } else {
             NSBezierPath *path=[NSBezierPath new];path.lineWidth=width;path.lineCapStyle=NSLineCapStyleRound;path.lineJoinStyle=NSLineJoinStyleRound;
             if([kind isEqual:@"rectangle"]) [path appendBezierPathWithRect:r];
             else {
                 [path moveToPoint:a];[path lineToPoint:b];
-                CGFloat angle=atan2(b.y-a.y,b.x-a.x),length=MAX(10,width*4);
-                [path moveToPoint:NSMakePoint(b.x-length*cos(angle-0.5),b.y-length*sin(angle-0.5))];
-                [path lineToPoint:b];[path lineToPoint:NSMakePoint(b.x-length*cos(angle+0.5),b.y-length*sin(angle+0.5))];
+                NSPoint w1=NSZeroPoint,w2=NSZeroPoint;
+                arrowWingPoints(a,b,width,&w1,&w2);
+                [path moveToPoint:w1];[path lineToPoint:b];[path lineToPoint:w2];
             }
             [path stroke];
         }

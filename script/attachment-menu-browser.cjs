@@ -31,7 +31,8 @@ async(page)=>{
    const sc=document.querySelector('.composer-scroll').getBoundingClientRect(),send=document.querySelector('.send'),sr=send.getBoundingClientRect();
    return {scrollRight:c.right-sc.right,actionsBelow:sr.top>=sc.bottom,sendHit:send.contains(document.elementFromPoint(sr.x+sr.width/2,sr.y+sr.height/2)),menu:m.toJSON(),card:c.toJSON(),rowHit:row.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),addHit:button.contains(document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)),scroll:menu.scrollHeight>menu.clientHeight,overflow:document.documentElement.scrollWidth>innerWidth,viewport:innerWidth};
   });
-  check(g.menu.width>200&&Math.abs(g.menu.left-g.card.left)<2&&Math.abs(g.menu.width-g.card.width)<2,label+' width/alignment '+JSON.stringify(g));
+  const expectedWidth=Math.min(g.card.width,440,g.viewport-24);
+  check(g.menu.width>200&&Math.abs(g.menu.left-g.card.left)<2&&Math.abs(g.menu.width-expectedWidth)<2,label+' width/alignment '+JSON.stringify(g));
   check(g.menu.top>=11&&g.menu.bottom<=g.card.top-6,label+' overlaps composer or viewport');
   check(g.rowHit&&g.addHit&&g.sendHit&&!g.overflow,label+' hit target/overflow');
   if(label.endsWith('-long')||label.endsWith('-scrolled'))check(g.scrollRight<=14&&g.actionsBelow,label+' scrollbar/action boundary');results.push({label,...g});

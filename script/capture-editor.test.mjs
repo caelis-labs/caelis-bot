@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
- applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
- captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureTextBackdrop,captureTextBox,
+ CAPTURE_RESIZE_BOTTOM,CAPTURE_RESIZE_LEFT,CAPTURE_RESIZE_RIGHT,CAPTURE_RESIZE_TOP,
+ addCaptureMark,appendCaptureBrushPoint,applyCaptureHistoryCommand,applyCaptureSelectionMove,canRedoCapture,canUndoCapture,captureCommandKey,
+ captureDimensionsBadgePosition,captureDragRect,captureKeyAction,captureMarkBounds,captureResizeCursor,captureTextBackdrop,captureTextBox,
  captureTextFontSize,captureTextLayout,captureToolbarPosition,commitCaptureTextDraft,emptyHistory,
- addCaptureMark,fitCaptureTextDraftInSelection,hitTestCaptureTextMark,moveCaptureSelection,
- redoCaptureMark,removeCaptureMark,replaceCaptureMark,undoCaptureMark,wrapCaptureText,
+ fitCaptureTextDraftInSelection,hitTestCaptureMark,hitTestCaptureTextMark,moveCaptureSelection,
+ redoCaptureMark,removeCaptureMark,replaceCaptureMark,resizeCaptureSelection,resolveCapturePointerHit,translateCaptureMark,undoCaptureMark,wrapCaptureText,
 } from '../frontend/src/capture-editor.ts';
 
 test('clicks retain the default or current selection; drags use CSS-pixel thresholds at every DPI',()=>{
@@ -201,4 +202,88 @@ test('dimensions badge sits tightly above selection and hides on top-edge or too
  assert.equal(captureDimensionsBadgePosition({x:300,y:580,width:480,height:120},viewport,badge,{x:304,y:482,width:476,height:88}),null);
  // Toolbar flipped above selection far to the right without overlapping badge -> still visible.
  assert.deepEqual(captureDimensionsBadgePosition({x:100,y:580,width:700,height:120},viewport,badge,{x:324,y:482,width:476,height:88}),{x:100,y:552});
+});
+
+test('freehand brush supports multi-stroke drawing, hit-testing, moving, and undo/redo',()=>{
+ let stroke1={kind:'brush',start:{x:120,y:120},end:{x:120,y:120},points:[{x:120,y:120}],ink:'#e63854',width:4};
+ stroke1=appendCaptureBrushPoint(stroke1,{x:120.2,y:120.2}); // below threshold -> ignored
+ assert.equal(stroke1.points.length,1);
+ stroke1=appendCaptureBrushPoint(stroke1,{x:150,y:135});
+ stroke1=appendCaptureBrushPoint(stroke1,{x:190,y:160});
+ assert.equal(stroke1.points.length,3);
+ let stroke2={kind:'brush',start:{x:240,y:200},end:{x:240,y:200},points:[{x:240,y:200}],ink:'#1b73e8',width:3};
+ stroke2=appendCaptureBrushPoint(stroke2,{x:280,y:220});
+ let h=addCaptureMark(addCaptureMark(emptyHistory(),stroke1),stroke2);
+ assert.equal(h.marks.length,2);
+ assert.equal(hitTestCaptureMark(h.marks,{x:155,y:138}),0);
+ assert.equal(hitTestCaptureMark(h.marks,{x:260,y:210}),1);
+ assert.equal(hitTestCaptureMark(h.marks,{x:400,y:400}),-1);
+ const sel={x:100,y:100,width:300,height:200};
+ const moved=translateCaptureMark(h.marks[0],30,20,sel);
+ assert.deepEqual(moved.points,[{x:150,y:140},{x:180,y:155},{x:220,y:180}]);
+ assert.deepEqual(moved.start,{x:150,y:140});
+ assert.deepEqual(moved.end,{x:220,y:180});
+ h=replaceCaptureMark(h,0,moved);
+ assert.equal(hitTestCaptureMark(h.marks,{x:180,y:155}),0);
+ const undone=undoCaptureMark(h);
+ assert.deepEqual(undone.marks[0].points,stroke1.points);
+ assert.equal(redoCaptureMark(undone).marks[0].points[0].x,150);
+});
+
+test('pointer hit priority resolves resize handles > topmost mark > selection interior > outside',()=>{
+ const measure=(value)=>Array.from(value).length*10;
+ const sel={x:100,y:100,width:400,height:240};
+ const rect={kind:'rectangle',start:{x:140,y:140},end:{x:360,y:280},ink:'#e63854',width:3};
+ const arrow={kind:'arrow',start:{x:180,y:180},end:{x:280,y:220},ink:'#e63854',width:3};
+ const text={kind:'text',start:{x:200,y:185},end:{x:200,y:185},text:'标注文字',ink:'#1b73e8',width:3,maxWidth:200};
+ const cornerArrow={kind:'arrow',start:{x:100,y:100},end:{x:140,y:140},ink:'#e63854',width:3};
+ const marks=[rect,arrow,text,cornerArrow];
+
+ // 1. Top-left corner handle beats an arrow starting right on the corner.
+ const cornerHit=resolveCapturePointerHit(sel,marks,{x:101,y:101},{measure,canvasWidth:1280});
+ assert.deepEqual(cornerHit,{target:'resize',edges:CAPTURE_RESIZE_LEFT|CAPTURE_RESIZE_TOP});
+ assert.equal(captureResizeCursor(cornerHit.edges),'nwse-resize');
+ const trHit=resolveCapturePointerHit(sel,marks,{x:500,y:100},{measure,canvasWidth:1280});
+ assert.deepEqual(trHit,{target:'resize',edges:CAPTURE_RESIZE_RIGHT|CAPTURE_RESIZE_TOP});
+ assert.equal(captureResizeCursor(trHit.edges),'nesw-resize');
+ const rightEdgeHit=resolveCapturePointerHit(sel,marks,{x:502,y:220},{measure,canvasWidth:1280});
+ assert.deepEqual(rightEdgeHit,{target:'resize',edges:CAPTURE_RESIZE_RIGHT});
+ assert.equal(captureResizeCursor(rightEdgeHit.edges),'ew-resize');
+
+ // 2. Topmost mark beats underlying overlapping marks and selection interior.
+ const textHit=resolveCapturePointerHit(sel,marks,{x:215,y:198},{measure,canvasWidth:1280});
+ assert.deepEqual(textHit,{target:'mark',index:2});
+ const arrowHit=resolveCapturePointerHit(sel,marks,{x:185,y:182},{measure,canvasWidth:1280});
+ assert.deepEqual(arrowHit,{target:'mark',index:1});
+ // Hollow rectangle outline hits rectangle; empty interior inside rectangle falls through to move-selection.
+ const rectBorderHit=resolveCapturePointerHit(sel,marks,{x:360,y:200},{measure,canvasWidth:1280});
+ assert.deepEqual(rectBorderHit,{target:'mark',index:0});
+
+ // 3. Empty space inside selection (even inside hollow rectangle) moves selection.
+ const interiorHit=resolveCapturePointerHit(sel,marks,{x:320,y:250},{measure,canvasWidth:1280});
+ assert.deepEqual(interiorHit,{target:'move-selection'});
+
+ // 4. Outside selection starts a new selection.
+ const outsideHit=resolveCapturePointerHit(sel,marks,{x:40,y:40},{measure,canvasWidth:1280});
+ assert.deepEqual(outsideHit,{target:'new-selection'});
+});
+
+test('selection corner/edge resize and mark translation clamp cleanly inside bounds',()=>{
+ const sel={x:100,y:100,width:300,height:200};
+ assert.deepEqual(resizeCaptureSelection(sel,CAPTURE_RESIZE_RIGHT|CAPTURE_RESIZE_BOTTOM,{x:480,y:360},1280,800),{x:100,y:100,width:380,height:260});
+ assert.deepEqual(resizeCaptureSelection(sel,CAPTURE_RESIZE_LEFT|CAPTURE_RESIZE_TOP,{x:60,y:70},1280,800),{x:60,y:70,width:340,height:230});
+ // Clamping to canvas edges and minimum size.
+ const tiny=resizeCaptureSelection(sel,CAPTURE_RESIZE_LEFT|CAPTURE_RESIZE_TOP,{x:400,y:300},1280,800);
+ assert.ok(tiny.width>=4&&tiny.height>=4);
+ // Moving arrow and text marks clamps inside selection without losing geometry.
+ const arrow={kind:'arrow',start:{x:150,y:150},end:{x:220,y:190},ink:'#e63854',width:3};
+ const movedArrow=translateCaptureMark(arrow,500,500,sel);
+ const arrowBounds=captureMarkBounds(movedArrow);
+ assert.ok(arrowBounds.x+arrowBounds.width<=sel.x+sel.width+0.5);
+ assert.ok(arrowBounds.y+arrowBounds.height<=sel.y+sel.height+0.5);
+ const measure=(value)=>Array.from(value).length*10;
+ const text={kind:'text',start:{x:140,y:140},end:{x:140,y:140},text:'移动文本',ink:'#e63854',width:3,maxWidth:200};
+ const movedText=translateCaptureMark(text,40,30,sel,measure,1280);
+ assert.deepEqual(movedText.start,{x:180,y:170});
+ assert.ok((movedText.maxWidth??0)<=sel.x+sel.width-movedText.start.x);
 });

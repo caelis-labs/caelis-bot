@@ -25,15 +25,54 @@
   pointer-events: auto;
 }
 
+.desktop-window-tools .chat-settings {
+  border: 1px solid color-mix(in oklab, var(--caelis-border) 72%, transparent);
+  background: color-mix(in oklab, var(--caelis-popover) 82%, transparent);
+  color: color-mix(in oklab, var(--ink) 80%, var(--muted));
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+
+.desktop-window-tools .chat-settings:hover,
+.desktop-window-tools .chat-settings[aria-busy="true"] {
+  border-color: var(--caelis-border);
+  background: var(--caelis-popover);
+  color: var(--ink);
+}
+
+.desktop-window-tools .chat-settings:active {
+  background: var(--caelis-pressed);
+}
+
+.desktop-window-tools .desktop-split-toggle[aria-expanded="true"],
+.desktop-window-tools .interaction-trigger[aria-expanded="true"] {
+  border-color: color-mix(in oklab, var(--caelis-action) 34%, var(--caelis-border));
+  background: color-mix(in oklab, var(--caelis-action) 16%, var(--caelis-popover));
+  color: var(--accent);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .desktop-window-tools .chat-settings {
+    background: var(--caelis-popover);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .desktop-chat-toolbar {
-  position: relative;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   min-block-size: var(--chat-toolbar-height);
   padding-inline: var(--chat-toolbar-edge);
-  box-shadow: inset 0 -1px var(--caelis-border-subtle);
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
 }
 
 .desktop-split-toggle[aria-expanded="true"] {
@@ -65,8 +104,14 @@
 }
 
 .desktop-chat-pane {
+  position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.desktop-chat-pane .chat-scroll {
+  padding-block-start: calc(var(--chat-toolbar-height) + 10px);
+  scroll-padding-block-start: calc(var(--chat-toolbar-height) + 10px);
 }
 
 .desktop-chat-pane[data-inactive],

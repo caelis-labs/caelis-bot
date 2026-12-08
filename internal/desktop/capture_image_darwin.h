@@ -33,6 +33,9 @@ NSRect botCaptureTextBoxRect(NSString *text, NSPoint origin, CGFloat strokeWidth
 - (void)removeMarkAtIndex:(NSUInteger)index;
 - (void)clearMarks;
 - (NSInteger)hitTestTextMarkAtPoint:(NSPoint)point;
+- (NSInteger)hitTestMarkAtPoint:(NSPoint)point;
+- (NSRect)boundsForMark:(NSDictionary *)mark;
+- (NSDictionary *)translatedMark:(NSDictionary *)mark dx:(CGFloat)dx dy:(CGFloat)dy withinRect:(NSRect)bounds;
 - (void)undo;
 - (void)redo;
 - (void)drawMarks;

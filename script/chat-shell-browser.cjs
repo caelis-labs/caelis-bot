@@ -49,11 +49,17 @@ async page=>{
  await toggle.waitFor();
  check(await toolbar.locator('.chat-settings').count()===3&&await toolbar.locator('.interaction-trigger').count()===1,'toolbar retained a title or extra controls');
  check(await page.evaluate(()=>{
-  const top=document.querySelector('.desktop-chat-toolbar').getBoundingClientRect().bottom;
+  const bar=document.querySelector('.desktop-chat-toolbar');
+  const top=bar.getBoundingClientRect();
   const scroller=document.querySelector('.chat-scroll');
-  const hit=document.elementFromPoint(40,top+18);
-  return Math.abs(scroller.getBoundingClientRect().top-top)<1&&scroller.contains(hit);
- }),'the transcript must start below the toolbar and receive pointer input');
+  const style=getComputedStyle(bar);
+  const hit=document.elementFromPoint(40,top.top+18);
+  return Math.abs(scroller.getBoundingClientRect().top-top.top)<1
+   && style.pointerEvents==='none'
+   && style.boxShadow==='none'
+   && (style.backgroundColor==='rgba(0, 0, 0, 0)' || style.backgroundColor==='transparent')
+   && scroller.contains(hit);
+ }),'the transcript must extend beneath the transparent top bar and receive pointer input');
  await settings.click();
  await page.waitForFunction(()=>window.fixtureCalls.includes('OpenSettings'));
  await toggle.click();

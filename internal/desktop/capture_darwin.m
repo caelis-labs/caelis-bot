@@ -170,7 +170,13 @@ static BOOL composing(NSTextView *editor) {
 @property NSInteger resizeEdges;
 @property BOOL selecting;
 @property BOOL moving;
+@property NSInteger selectedMarkIndex;
+@property BOOL movingMark;
+@property BOOL movedMarkDuringDrag;
+@property NSDictionary *movingOriginalMark;
+@property NSDictionary *movingPreviewMark;
 @property NSDictionary *previewMark;
+@property NSMutableArray<NSValue *> *previewBrushPoints;
 @property NSView *toolbar;
 @property BotCapturePanel *toolbarPanel;
 @property NSTextField *statusLabel;
@@ -397,6 +403,47 @@ static BotCapturePanel *capturePanel(NSRect frame,BOOL overlay) {
 - (void)separator:(CGFloat)x {
     NSBox *line=[[NSBox alloc] initWithFrame:NSMakeRect(x,55,1,18)];line.boxType=NSBoxSeparator;[self.toolbar addSubview:line];
 }
+static NSImage *botCapturePointerIcon(void) {
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [NSColor.blackColor setStroke];
+        NSBezierPath *cursor=[NSBezierPath new];
+        cursor.lineWidth=1.45;cursor.lineCapStyle=NSLineCapStyleRound;cursor.lineJoinStyle=NSLineJoinStyleRound;
+        [cursor moveToPoint:NSMakePoint(4.2,15.2)];
+        [cursor lineToPoint:NSMakePoint(4.2,3.4)];
+        [cursor lineToPoint:NSMakePoint(7.8,6.8)];
+        [cursor lineToPoint:NSMakePoint(10.3,2.7)];
+        [cursor lineToPoint:NSMakePoint(12.2,3.7)];
+        [cursor lineToPoint:NSMakePoint(9.8,7.8)];
+        [cursor lineToPoint:NSMakePoint(14.3,7.8)];
+        [cursor closePath];
+        [cursor stroke];
+        return YES;
+    }];
+    image.template=YES;
+    return image;
+}
+static NSImage *botCaptureBrushIcon(void) {
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [NSColor.blackColor setStroke];
+        NSBezierPath *pen=[NSBezierPath new];
+        pen.lineWidth=1.4;pen.lineCapStyle=NSLineCapStyleRound;pen.lineJoinStyle=NSLineJoinStyleRound;
+        [pen moveToPoint:NSMakePoint(3.4,3.4)];
+        [pen lineToPoint:NSMakePoint(4.4,7.4)];
+        [pen lineToPoint:NSMakePoint(12.2,15.0)];
+        [pen lineToPoint:NSMakePoint(15.0,12.2)];
+        [pen lineToPoint:NSMakePoint(7.4,4.4)];
+        [pen closePath];
+        [pen stroke];
+        NSBezierPath *collar=[NSBezierPath new];
+        collar.lineWidth=1.3;collar.lineCapStyle=NSLineCapStyleRound;
+        [collar moveToPoint:NSMakePoint(10.2,13.0)];
+        [collar lineToPoint:NSMakePoint(13.0,10.2)];
+        [collar stroke];
+        return YES;
+    }];
+    image.template=YES;
+    return image;
+}
 static NSImage *botCaptureTextIcon(void) {
     NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
         [NSColor.blackColor setStroke];
@@ -454,7 +501,11 @@ static NSImage *botCaptureSaveIcon(void) {
     NSString *label=[self.owner text:key fallback:fallback];
     BotCaptureToolbarButton *b=[[BotCaptureToolbarButton alloc] initWithFrame:NSMakeRect(x,50,28,28)];b.cell=[BotCaptureIconCell new];
     b.target=self;b.action=action;b.imagePosition=NSImageOnly;
-    if([symbol isEqual:@"@text"]) {
+    if([symbol isEqual:@"@pointer"]) {
+        b.image=botCapturePointerIcon();
+    } else if([symbol isEqual:@"@brush"]) {
+        b.image=botCaptureBrushIcon();
+    } else if([symbol isEqual:@"@text"]) {
         b.image=botCaptureTextIcon();
     } else if([symbol isEqual:@"@mosaic"]) {
         b.image=botCaptureMosaicIcon();
@@ -469,7 +520,7 @@ static NSImage *botCaptureSaveIcon(void) {
     [self.toolbar addSubview:b];return b;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
-    if((self=[super initWithFrame:frame])){_tool=@"select";_ink=NSColor.systemRedColor;_stroke=3;_editingMarkIndex=-1;}
+    if((self=[super initWithFrame:frame])){_tool=@"select";_ink=NSColor.systemRedColor;_stroke=3;_editingMarkIndex=-1;_selectedMarkIndex=-1;}
     return self;
 }
 - (void)viewDidChangeEffectiveAppearance {
@@ -523,6 +574,13 @@ static NSImage *botCaptureSaveIcon(void) {
     [transform scaleXBy:self.bounds.size.width/region.size.width yBy:self.bounds.size.height/region.size.height];
     [transform translateXBy:-region.origin.x yBy:-region.origin.y];[transform concat];
     [doc.image drawInRect:NSMakeRect(0,0,doc.canvasSize.width,doc.canvasSize.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+    NSDictionary *swappedMark=nil;
+    NSInteger swappedIndex=-1;
+    if(self.movingMark && self.movingPreviewMark && self.selectedMarkIndex>=0 && self.selectedMarkIndex<(NSInteger)doc.marks.count) {
+        swappedIndex=self.selectedMarkIndex;
+        swappedMark=doc.marks[swappedIndex];
+        doc.marks[swappedIndex]=self.movingPreviewMark;
+    }
     if(self.previewMark)[doc.marks addObject:self.previewMark];
     if(!self.pinned && !NSIsEmptyRect(doc.selection)) {
         [NSGraphicsContext saveGraphicsState];
@@ -533,6 +591,25 @@ static NSImage *botCaptureSaveIcon(void) {
         [doc drawMarks];
     }
     if(self.previewMark)[doc.marks removeLastObject];
+    if(swappedIndex>=0 && swappedMark) {
+        doc.marks[swappedIndex]=swappedMark;
+    }
+    // Draw preview-only selection outline around the active annotation in Select mode.
+    if([self.tool isEqual:@"select"] && self.selectedMarkIndex>=0 && self.selectedMarkIndex<(NSInteger)doc.marks.count && !self.selecting && !self.moving && !self.resizeEdges) {
+        NSDictionary *activeMark=(self.movingMark && self.movingPreviewMark)?self.movingPreviewMark:doc.marks[self.selectedMarkIndex];
+        NSRect markBox=[doc boundsForMark:activeMark];
+        if(!NSIsEmptyRect(markBox)) {
+            [NSGraphicsContext saveGraphicsState];
+            if(!self.pinned && !NSIsEmptyRect(doc.selection))[NSBezierPath clipRect:doc.selection];
+            NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(markBox,-4,-4) xRadius:4 yRadius:4];
+            CGFloat dash[2]={5,3};
+            [outline setLineDash:dash count:2 phase:0];
+            outline.lineWidth=1.5;
+            [NSColor.controlAccentColor setStroke];
+            [outline stroke];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
     [NSGraphicsContext restoreGraphicsState];
     if(!self.pinned) {
         NSRect r=doc.selection;
@@ -546,6 +623,7 @@ static NSImage *botCaptureSaveIcon(void) {
             for(int x=0;x<3;x++)for(int y=0;y<3;y++)if(x!=1||y!=1) {
                 NSRect dot=NSMakeRect(r.origin.x+x*r.size.width/2-3,r.origin.y+y*r.size.height/2-3,6,6);
                 [NSColor.whiteColor setFill];NSRectFill(dot);
+                [NSColor.controlAccentColor setStroke];NSFrameRectWithWidth(dot,1.0);
             }
             NSRect badge=NSZeroRect;NSString *size=nil;
             if([self dimensionsBadgeForSelection:r rect:&badge text:&size]) {
@@ -576,7 +654,7 @@ static NSImage *botCaptureSaveIcon(void) {
 }
 - (void)buildToolbar {
     [self.widthPopover close];self.widthPopover=nil;
-    [self.toolbar removeFromSuperview];CGFloat width=467;
+    [self.toolbar removeFromSuperview];CGFloat width=497;
     BotCaptureSurface *toolbar=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(0,0,width,88)];
     self.toolbar=toolbar;toolbar.wantsLayer=YES;toolbar.fillColor=NSColor.windowBackgroundColor;
     toolbar.strokeColor=[NSColor.separatorColor colorWithAlphaComponent:0.65];
@@ -588,25 +666,25 @@ static NSImage *botCaptureSaveIcon(void) {
     } else { ((BotCapturePanel *)self.window).captureCanvas=self;[self addSubview:self.toolbar]; }
     self.toolButtons=[NSMutableArray new];
     // Snipaste-style compact functional zones:
-    // [Selection & Annotation] | [Style] | [Undo/Redo] | [Cancel · Pin · Save · Copy]
-    NSArray *symbols=@[@"rectangle.dashed",@"rectangle",@"arrow.up.right",@"@mosaic",@"eye.slash",@"@text"];
-    NSArray *keys=@[@"select",@"rectangle",@"arrow",@"mosaic",@"redact",@"text"];
+    // [Select & Annotation] | [Style] | [Undo/Redo] | [Cancel · Pin · Save · Copy]
+    NSArray *symbols=@[@"@pointer",@"rectangle",@"arrow.up.right",@"@brush",@"@mosaic",@"eye.slash",@"@text"];
+    NSArray *keys=@[@"select",@"rectangle",@"arrow",@"brush",@"mosaic",@"redact",@"text"];
     for(NSUInteger i=0;i<keys.count;i++) {
         BotCaptureToolbarButton *b=[self icon:symbols[i] key:[@"capture.tool." stringByAppendingString:keys[i]] fallback:keys[i] action:@selector(chooseTool:) x:8+i*30];
         b.identifier=keys[i];[self.toolButtons addObject:b];
     }
-    [self separator:192];
-    self.colorButton=[self icon:nil key:@"capture.color" fallback:@"Color" action:@selector(changeColor:) x:199];
+    [self separator:222];
+    self.colorButton=[self icon:nil key:@"capture.color" fallback:@"Color" action:@selector(changeColor:) x:229];
     self.colorButton.identifier=@"color";
-    self.widthButton=[self icon:nil key:@"capture.width" fallback:@"Stroke width" action:@selector(changeWidth:) x:229];
-    [self separator:263];
-    self.undoButton=[self icon:@"arrow.uturn.backward" key:@"capture.undo" fallback:@"Undo (⌘Z)" action:@selector(undoAction:) x:270];
-    self.redoButton=[self icon:@"arrow.uturn.forward" key:@"capture.redo" fallback:@"Redo (⇧⌘Z)" action:@selector(redoAction:) x:300];
-    [self separator:334];
-    [self icon:@"xmark" key:@"capture.close" fallback:@"Cancel (Esc)" action:@selector(closeAction:) x:341];
-    [self icon:@"pin" key:@"capture.pin" fallback:@"Pin (F3)" action:@selector(pinAction:) x:371];
-    [self icon:@"@save" key:@"capture.save" fallback:@"Save (⌘S)" action:@selector(saveAction:) x:401];
-    [self icon:@"doc.on.doc" key:@"capture.copy" fallback:@"Copy (⌘C)" action:@selector(copyAction:) x:431];
+    self.widthButton=[self icon:nil key:@"capture.width" fallback:@"Stroke width" action:@selector(changeWidth:) x:259];
+    [self separator:293];
+    self.undoButton=[self icon:@"arrow.uturn.backward" key:@"capture.undo" fallback:@"Undo (⌘Z)" action:@selector(undoAction:) x:300];
+    self.redoButton=[self icon:@"arrow.uturn.forward" key:@"capture.redo" fallback:@"Redo (⇧⌘Z)" action:@selector(redoAction:) x:330];
+    [self separator:364];
+    [self icon:@"xmark" key:@"capture.close" fallback:@"Cancel (Esc)" action:@selector(closeAction:) x:371];
+    [self icon:@"pin" key:@"capture.pin" fallback:@"Pin (F3)" action:@selector(pinAction:) x:401];
+    [self icon:@"@save" key:@"capture.save" fallback:@"Save (⌘S)" action:@selector(saveAction:) x:431];
+    [self icon:@"doc.on.doc" key:@"capture.copy" fallback:@"Copy (⌘C)" action:@selector(copyAction:) x:461];
     BotCaptureSurface *composer=[[BotCaptureSurface alloc] initWithFrame:NSMakeRect(10,8,width-20,34)];composer.wantsLayer=YES;
     composer.layer.cornerRadius=8;composer.fillColor=NSColor.textBackgroundColor;
     composer.layer.borderWidth=0.5;composer.strokeColor=NSColor.separatorColor;
@@ -672,12 +750,12 @@ static NSImage *botCaptureSaveIcon(void) {
 }
 - (void)chooseTool:(NSButton *)sender {
     if(self.document.identifier.length)return;
-    [self commitText];self.tool=sender.identifier;
-    if(self.pinned&&[self.tool isEqual:@"select"]){self.editing=NO;[self.toolbarPanel orderOut:nil];return;}
+    [self commitText];self.tool=sender.identifier;self.selectedMarkIndex=-1;
     if(self.pinned){self.editing=YES;[self.window makeKeyWindow];}
     self.adjustingSelection=[self.tool isEqual:@"select"];
     [self updateTools];
-    if(self.adjustingSelection)[self.window makeFirstResponder:self];else [self focusNote];
+    self.needsDisplay=YES;
+    if(self.adjustingSelection||self.pinned)[self.window makeFirstResponder:self];else [self focusNote];
 }
 - (void)changeColor:(NSButton *)sender {
     NSArray *colors=@[NSColor.systemRedColor,NSColor.systemYellowColor,NSColor.systemBlueColor,NSColor.whiteColor,NSColor.blackColor];
@@ -709,8 +787,8 @@ static NSImage *botCaptureSaveIcon(void) {
     self.widthPopover.behavior=NSPopoverBehaviorTransient;self.widthPopover.animates=NO;
     [self updateWidthPreview];[self.widthPopover showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSRectEdgeMaxY];
 }
-- (void)undoAction:(id)sender {if(self.document.identifier.length)return;[self commitText];[self.document undo];[self updateHistoryButtons];self.needsDisplay=YES;}
-- (void)redoAction:(id)sender {if(self.document.identifier.length)return;[self commitText];[self.document redo];[self updateHistoryButtons];self.needsDisplay=YES;}
+- (void)undoAction:(id)sender {if(self.document.identifier.length)return;[self commitText];self.selectedMarkIndex=-1;[self.document undo];[self updateHistoryButtons];self.needsDisplay=YES;}
+- (void)redoAction:(id)sender {if(self.document.identifier.length)return;[self commitText];self.selectedMarkIndex=-1;[self.document redo];[self updateHistoryButtons];self.needsDisplay=YES;}
 
 - (void)copyAction:(id)sender {[self copyImage];}
 - (void)saveAction:(id)sender {[self save];}
@@ -898,6 +976,54 @@ static NSImage *botCaptureSaveIcon(void) {
     [self.window makeFirstResponder:self];
     self.needsDisplay=YES;
 }
+- (NSInteger)resizeEdgesForPoint:(NSPoint)point selection:(NSRect)r tolerance:(CGFloat)tolerance {
+    if(NSIsEmptyRect(r) || !NSPointInRect(point,NSInsetRect(r,-tolerance,-tolerance)))return 0;
+    NSInteger edges=0;
+    if(fabs(point.x-NSMinX(r))<=tolerance)edges|=1;
+    else if(fabs(point.x-NSMaxX(r))<=tolerance)edges|=2;
+    if(fabs(point.y-NSMinY(r))<=tolerance)edges|=4;
+    else if(fabs(point.y-NSMaxY(r))<=tolerance)edges|=8;
+    return edges;
+}
+- (void)updateCursorForPoint:(NSPoint)p {
+    if(self.pinned && !self.editing){[NSCursor.arrowCursor set];return;}
+    if(self.toolbar && !self.toolbar.hidden && !self.pinned) {
+        NSPoint viewPt=p;
+        if(NSPointInRect(viewPt,self.toolbar.frame)){[NSCursor.arrowCursor set];return;}
+    }
+    if([self.tool isEqual:@"text"]) {
+        if(NSPointInRect(p,self.document.selection))[NSCursor.IBeamCursor set];
+        else [NSCursor.arrowCursor set];
+        return;
+    }
+    if(![self.tool isEqual:@"select"]) {
+        if(NSPointInRect(p,self.document.selection))[NSCursor.crosshairCursor set];
+        else [NSCursor.arrowCursor set];
+        return;
+    }
+    if(!self.pinned && !NSIsEmptyRect(self.document.selection)) {
+        NSInteger edges=[self resizeEdgesForPoint:p selection:self.document.selection tolerance:7.0];
+        if(edges) {
+            if((edges&3)!=0 && (edges&12)==0)[NSCursor.resizeLeftRightCursor set];
+            else if((edges&12)!=0 && (edges&3)==0)[NSCursor.resizeUpDownCursor set];
+            else [NSCursor.crosshairCursor set];
+            return;
+        }
+        if(NSPointInRect(p,self.document.selection)) {
+            if([self.document hitTestMarkAtPoint:p]>=0)[NSCursor.openHandCursor set];
+            else [NSCursor.openHandCursor set];
+            return;
+        }
+        [NSCursor.crosshairCursor set];
+        return;
+    }
+    if(self.pinned && self.editing && NSPointInRect(p,self.document.selection)) {
+        if([self.document hitTestMarkAtPoint:p]>=0)[NSCursor.openHandCursor set];
+        else [NSCursor.arrowCursor set];
+        return;
+    }
+    [NSCursor.crosshairCursor set];
+}
 - (void)mouseMoved:(NSEvent *)event {
     self.last=[self documentPoint:event];
     if(!self.pinned && NSIsEmptyRect(self.document.selection)) {
@@ -905,6 +1031,7 @@ static NSImage *botCaptureSaveIcon(void) {
         for(NSValue *value in self.document.windows)if(NSPointInRect(self.last,value.rectValue)){self.hoverRect=value.rectValue;break;}
         self.needsDisplay=YES;
     }
+    [self updateCursorForPoint:self.last];
 }
 - (void)mouseDown:(NSEvent *)event {
     BOOL hadTextEditor=self.textEditor!=nil;
@@ -916,25 +1043,57 @@ static NSImage *botCaptureSaveIcon(void) {
     if(self.document.identifier.length){self.gestureActive=NO;return;}
     self.start=self.last=[self documentPoint:event];
     self.originalSelection=self.document.selection;self.resizeEdges=0;self.moving=NO;self.selecting=NO;
-    if([self.tool isEqual:@"select"]&&!self.pinned) {
+    self.movingMark=NO;self.movedMarkDuringDrag=NO;self.movingOriginalMark=nil;self.movingPreviewMark=nil;
+    if([self.tool isEqual:@"select"]) {
+        // Preserve double-click to edit existing text annotations.
         if(event.clickCount==2 && NSPointInRect(self.start,self.document.selection)) {
             NSInteger hit=[self.document hitTestTextMarkAtPoint:self.start];
             if(hit>=0) {
+                self.selectedMarkIndex=-1;
                 self.tool=@"text";[self updateTools];
                 [self beginTextEditAt:self.start existingIndex:hit];
                 self.gestureActive=NO;return;
             }
         }
-        NSRect r=self.document.selection;CGFloat tolerance=7;
-        if(!NSIsEmptyRect(r) && NSPointInRect(self.start,NSInsetRect(r,-tolerance,-tolerance))) {
-            if(fabs(self.start.x-NSMinX(r))<tolerance)self.resizeEdges|=1;
-            if(fabs(self.start.x-NSMaxX(r))<tolerance)self.resizeEdges|=2;
-            if(fabs(self.start.y-NSMinY(r))<tolerance)self.resizeEdges|=4;
-            if(fabs(self.start.y-NSMaxY(r))<tolerance)self.resizeEdges|=8;
-            self.moving=self.resizeEdges==0;
-        } else {self.selecting=YES;self.document.selection=NSZeroRect;[self.document clearMarks];[self updateHistoryButtons];}
-        self.toolbar.hidden=YES;
+        // Explicit hit priority in Select mode:
+        // 1. Selection corner/edge resize handles (overlay only)
+        // 2. Topmost existing annotation inside the selection (select & drag)
+        // 3. Selection interior (drag selection box, overlay only)
+        // 4. Outside selection (drag a new selection, overlay only)
+        NSRect r=self.document.selection;
+        NSInteger edges=self.pinned?0:[self resizeEdgesForPoint:self.start selection:r tolerance:7.0];
+        if(edges) {
+            self.selectedMarkIndex=-1;
+            self.resizeEdges=edges;
+            self.toolbar.hidden=YES;
+        } else if(!NSIsEmptyRect(r) && NSPointInRect(self.start,r)) {
+            NSInteger hitMark=[self.document hitTestMarkAtPoint:self.start];
+            if(hitMark>=0) {
+                self.selectedMarkIndex=hitMark;
+                self.movingMark=YES;
+                self.movedMarkDuringDrag=NO;
+                self.movingOriginalMark=self.document.marks[hitMark];
+                self.movingPreviewMark=self.movingOriginalMark;
+                [NSCursor.closedHandCursor set];
+            } else if(!self.pinned) {
+                self.selectedMarkIndex=-1;
+                self.moving=YES;
+                self.toolbar.hidden=YES;
+                [NSCursor.closedHandCursor set];
+            } else {
+                self.selectedMarkIndex=-1;
+                self.gestureActive=NO;
+            }
+        } else if(!self.pinned) {
+            self.selectedMarkIndex=-1;
+            self.selecting=YES;self.document.selection=NSZeroRect;[self.document clearMarks];[self updateHistoryButtons];
+            self.toolbar.hidden=YES;
+        } else {
+            self.selectedMarkIndex=-1;
+            self.gestureActive=NO;
+        }
     } else if(NSPointInRect(self.start,self.document.selection)) {
+        self.selectedMarkIndex=-1;
         if([self.tool isEqual:@"text"]) {
             NSInteger hit=[self.document hitTestTextMarkAtPoint:self.start];
             if(hit>=0) {
@@ -943,6 +1102,9 @@ static NSImage *botCaptureSaveIcon(void) {
                 [self beginTextEditAt:self.start existingIndex:-1];
             }
             self.gestureActive=NO;
+        } else if([self.tool isEqual:@"brush"]) {
+            self.previewBrushPoints=[NSMutableArray arrayWithObject:[NSValue valueWithPoint:self.start]];
+            self.previewMark=@{@"kind":@"brush",@"a":[NSValue valueWithPoint:self.start],@"b":[NSValue valueWithPoint:self.start],@"points":self.previewBrushPoints,@"width":@(self.stroke),@"color":self.ink};
         } else self.previewMark=@{@"kind":self.tool,@"a":[NSValue valueWithPoint:self.start],@"b":[NSValue valueWithPoint:self.start],@"width":@(self.stroke),@"color":self.ink};
     } else {
         self.gestureActive=NO;
@@ -954,7 +1116,14 @@ static NSImage *botCaptureSaveIcon(void) {
     NSPoint p=[self documentPoint:event];self.last=p;
     NSRect bounds=NSMakeRect(0,0,self.document.canvasSize.width,self.document.canvasSize.height);
     if(self.selecting)self.document.selection=selectionBetween(self.start,p,bounds);
-    else if(self.moving) {
+    else if(self.movingMark && self.movingOriginalMark) {
+        NSDictionary *moved=[self.document translatedMark:self.movingOriginalMark dx:(p.x-self.start.x) dy:(p.y-self.start.y) withinRect:self.document.selection];
+        if(moved) {
+            NSPoint origA=[self.movingOriginalMark[@"a"] pointValue],movedA=[moved[@"a"] pointValue];
+            if(fabs(movedA.x-origA.x)>0.01 || fabs(movedA.y-origA.y)>0.01)self.movedMarkDuringDrag=YES;
+            self.movingPreviewMark=moved;
+        }
+    } else if(self.moving) {
         NSRect r=self.originalSelection;r.origin.x+=p.x-self.start.x;r.origin.y+=p.y-self.start.y;
         r.origin.x=MAX(0,MIN(bounds.size.width-r.size.width,r.origin.x));r.origin.y=MAX(0,MIN(bounds.size.height-r.size.height,r.origin.y));
         self.document.selection=r;
@@ -962,27 +1131,62 @@ static NSImage *botCaptureSaveIcon(void) {
         NSRect r=self.originalSelection;NSPoint a=r.origin,b=NSMakePoint(NSMaxX(r),NSMaxY(r));
         if(self.resizeEdges&1)a.x=p.x;if(self.resizeEdges&2)b.x=p.x;
         if(self.resizeEdges&4)a.y=p.y;if(self.resizeEdges&8)b.y=p.y;
-        self.document.selection=selectionBetween(a,b,bounds);
+        NSRect resized=selectionBetween(a,b,bounds);
+        if(resized.size.width>=4 && resized.size.height>=4)self.document.selection=resized;
     } else if(self.previewMark) {
         NSRect r=self.document.selection;p.x=MAX(NSMinX(r),MIN(NSMaxX(r),p.x));p.y=MAX(NSMinY(r),MIN(NSMaxY(r),p.y));
-        NSMutableDictionary *mark=[self.previewMark mutableCopy];mark[@"b"]=[NSValue valueWithPoint:p];self.previewMark=mark;
+        if([self.previewMark[@"kind"] isEqual:@"brush"] && self.previewBrushPoints) {
+            NSPoint prev=self.previewBrushPoints.lastObject.pointValue;
+            if(hypot(p.x-prev.x,p.y-prev.y)>=1.0) {
+                [self.previewBrushPoints addObject:[NSValue valueWithPoint:p]];
+                NSMutableDictionary *mark=[self.previewMark mutableCopy];
+                mark[@"b"]=[NSValue valueWithPoint:p];
+                self.previewMark=mark;
+            }
+        } else {
+            NSMutableDictionary *mark=[self.previewMark mutableCopy];mark[@"b"]=[NSValue valueWithPoint:p];self.previewMark=mark;
+        }
     }
     self.needsDisplay=YES;
 }
 - (void)mouseUp:(NSEvent *)event {
+    BOOL wasMarkInteraction=self.movingMark;
     if(self.selecting&&NSIsEmptyRect(self.document.selection)&&!NSIsEmptyRect(self.hoverRect))self.document.selection=self.hoverRect;
-    if(self.previewMark){[self.document addMark:self.previewMark];self.previewMark=nil;[self updateHistoryButtons];}
+    if(self.movingMark) {
+        if(self.movedMarkDuringDrag && self.movingPreviewMark && self.selectedMarkIndex>=0 && self.selectedMarkIndex<(NSInteger)self.document.marks.count) {
+            [self.document replaceMarkAtIndex:(NSUInteger)self.selectedMarkIndex withMark:self.movingPreviewMark];
+            [self updateHistoryButtons];
+        }
+        self.movingMark=NO;self.movedMarkDuringDrag=NO;self.movingOriginalMark=nil;self.movingPreviewMark=nil;
+    }
+    if(self.previewMark){
+        NSDictionary *committed=self.previewMark;
+        if([committed[@"kind"] isEqual:@"brush"] && self.previewBrushPoints) {
+            NSPoint p=[self documentPoint:event];
+            NSRect r=self.document.selection;
+            p.x=MAX(NSMinX(r),MIN(NSMaxX(r),p.x));p.y=MAX(NSMinY(r),MIN(NSMaxY(r),p.y));
+            NSPoint prev=self.previewBrushPoints.lastObject.pointValue;
+            if(hypot(p.x-prev.x,p.y-prev.y)>=0.5)[self.previewBrushPoints addObject:[NSValue valueWithPoint:p]];
+            NSMutableDictionary *copy=[committed mutableCopy];
+            copy[@"points"]=[self.previewBrushPoints copy];
+            copy[@"b"]=self.previewBrushPoints.lastObject;
+            committed=[copy copy];
+            self.previewBrushPoints=nil;
+        }
+        [self.document addMark:committed];self.previewMark=nil;[self updateHistoryButtons];
+    }
     self.selecting=NO;self.moving=NO;self.resizeEdges=0;
     if(self.document.selection.size.width>=1 && self.document.selection.size.height>=1) {
         if(!self.toolbar)[self buildToolbar];self.toolbar.hidden=self.pinned&&!self.editing;[self positionToolbar];
     }
     self.needsDisplay=YES;
     self.gestureActive=NO;
-    if(!self.pinned&&!self.adjustingSelection)[self focusNote];
+    [self updateCursorForPoint:[self documentPoint:event]];
+    if(!self.pinned&&!self.adjustingSelection&&!wasMarkInteraction&&![self.tool isEqual:@"select"])[self focusNote];
 }
 - (void)rightMouseDown:(NSEvent *)event {
     if(self.textEditor){[self commitText];return;}
-    if(!self.pinned){self.tool=@"select";[self updateTools];return;}
+    if(!self.pinned){self.tool=@"select";self.selectedMarkIndex=-1;[self updateTools];self.needsDisplay=YES;return;}
     NSMenu *menu=[NSMenu new];
     NSArray *names=@[[self.owner text:@"capture.copy" fallback:@"Copy"],[self.owner text:@"capture.save" fallback:@"Save"],[self.owner text:@"capture.edit" fallback:@"Annotate"],@"Ask Bot",[self.owner text:@"capture.hidePin" fallback:@"Hide"],[self.owner text:@"capture.closePin" fallback:@"Close"]];
     NSArray *actions=@[NSStringFromSelector(@selector(copyAction:)),NSStringFromSelector(@selector(saveAction:)),NSStringFromSelector(@selector(editPin:)),NSStringFromSelector(@selector(askAction:)),NSStringFromSelector(@selector(closeAction:)),NSStringFromSelector(@selector(destroyPin:))];
@@ -1030,7 +1234,16 @@ static NSImage *botCaptureSaveIcon(void) {
     if(cmd&&[key isEqual:@"z"]){if(event.modifierFlags&NSEventModifierFlagShift)[self redoAction:nil];else [self undoAction:nil];return;}
     if(event.keyCode==53){if(self.textEditor){[self cancelTextEdit];}else if(self.pinned&&self.editing)[self editPin:nil];else [self closeAction:nil];return;}
     if(self.pinned&&[key isEqual:@" "]){[self editPin:nil];return;}
-    if((event.keyCode==51||event.keyCode==117)&&!self.document.identifier.length){[self undoAction:nil];return;}
+    if((event.keyCode==51||event.keyCode==117)&&!self.document.identifier.length){
+        if([self.tool isEqual:@"select"]&&self.selectedMarkIndex>=0&&self.selectedMarkIndex<(NSInteger)self.document.marks.count) {
+            [self.document removeMarkAtIndex:(NSUInteger)self.selectedMarkIndex];
+            self.selectedMarkIndex=-1;
+            [self updateHistoryButtons];
+            self.needsDisplay=YES;
+            return;
+        }
+        [self undoAction:nil];return;
+    }
     if(event.keyCode>=123&&event.keyCode<=126&&!self.pinned&&!self.document.identifier.length) {
         [self commitText];
         NSRect r=self.document.selection;double step=(event.modifierFlags&NSEventModifierFlagShift)?10:1/self.document.pixelScale;
