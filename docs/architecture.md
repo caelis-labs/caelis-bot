@@ -95,6 +95,10 @@ A transport loss preserves original request and outcome evidence.
 V1 can confirm the first prompt of a fresh session from prompt activity.
 Further prompts and prompts in loaded sessions require their own RPC response
 for confirmation because V1 streams updates at session scope.
+The resident and Worker presenters show a live wait for that exact in-flight
+response. A lost connection leaves the original outcome unknown when native
+acceptance is missing. The Web and draft stores retain the original request
+through reload, and only its terminal receipt can resolve the draft.
 The Worker timeline records a v1 follow-up at its original position with a
 delivery-pending label. The matching response updates the same row. A native
 rejection or loss of the unresolved connection preserves the outgoing input
@@ -260,7 +264,9 @@ work survived. Activity evidence is separate from receipts. An idle
 Worker may still have an unresolved input outcome. Completed/not-loaded is not a permanent Worker ban.
 
 Draft restoration never sends. Exact receipts reconcile optimistic messages; rejection/
-uncertainty retains content without overwriting newer edits. Screen submissions have
+uncertainty retains content without overwriting newer edits. An in-flight draft save can
+cross the automatic clear for its named accepted submission when no user edit has
+advanced that revision. Screen submissions have
 independent receipts. Stop records its exact target before dispatch and cannot affect a
 newer execution. Cancellation after dispatch may be unknown, never presumed unexecuted.
 
@@ -363,7 +369,9 @@ display ID and time, and preserves references through the former display IDs.
 A native observation can restore an older row's durable Session provenance. A card or
 quote references its displayed row, and the host resolves that row to its
 original Session before dispatch. Unavailable or unproven sources receive a
-local refusal. Ordinary input keeps the selected ingress route.
+local refusal. The quoted submission's draft and Web receipt follow that
+original Session even while a different Runtime remains selected. Ordinary
+input keeps the selected ingress route.
 The app projects settled user and Bot text into read-only
 `Notebook/ChatHistory/YYYY/MM/DD.log` files by local date, with `baseline.log`
 for undated history. The archive keeps display order and the original multiline

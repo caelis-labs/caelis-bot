@@ -4,9 +4,9 @@ import {createWebOperations,webOperationNotSent} from '../frontend/src/web-opera
 function fixture(){
  const saved=new Map(),posts=[],receipts=new Map();let counter=0,reply;
  const failure=(code,detail)=>Object.assign(Error(detail||code),{code,detail});
- const call=createWebOperations({storage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},identity:()=>String(++counter).padStart(32,'0'),failure,
+ const reopen=()=>createWebOperations({storage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},identity:()=>String(++counter).padStart(32,'0'),failure,
  post:async(path,body)=>{posts.push(body);return await reply(body)},receipt:async id=>receipts.get(id)||{state:'pending'}});
- return {call,posts,receipts,saved,failure,setReply:v=>reply=v};
+ return {call:reopen(),reopen,posts,receipts,saved,failure,setReply:v=>reply=v};
 }
 test('known refusal reads original receipt, correction uses a new explicit ID',async()=>{
  const f=fixture();f.setReply(async b=>{f.receipts.set(b.id,{state:'complete',error:'operation_rejected'});throw f.failure('operation_rejected')});
@@ -93,6 +93,95 @@ test('inflight remote question answer leaves another original question usable',a
 });
 
 const answerPath='/api/v1/conversation/answer-question',pendingKey='caelisbot.pending-operations';
+test('resident submit keeps its ingress ID during a live wait and on lost delivery',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const original={id:'native-original',text:'🙂'};
+ const next={id:'native-next',text:'Which model and tools are available?'};
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'unknown',pending:true}}));
+ assert.deepEqual(await f.call(path,[original],false),{id:original.id,outcome:'unknown',pending:true});
+ const ingress=f.posts[0].id;
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'unknown',pending:true}});
+ assert.equal((await f.call.reconcileSubmit(original.id)).pending,true);
+ assert.equal((await f.call(path,[original],false)).pending,true);
+ await assert.rejects(f.call(path,[next],false),error=>error.webOperationNotSent&&error.code==='operation_unconfirmed');
+ const reopened=f.reopen();
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'unknown'}});
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'unknown');
+ await assert.rejects(reopened(path,[next],false),error=>error.webOperationNotSent&&error.code==='operation_unconfirmed');
+ assert.equal(f.posts.length,1);
+ assert.equal(JSON.parse(f.saved.get(pendingKey))[path],ingress);
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'accepted'}});
+ assert.equal(await reopened.reconcileSubmit(next.id),undefined);
+ assert.equal(JSON.parse(f.saved.get(pendingKey))[path],ingress);
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'accepted');
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'accepted');
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.equal((await reopened(path,[next],false)).id,next.id);
+ assert.equal(f.posts.length,2);
+});
+
+test('dropped resident submit response can read its live receipt without a second POST',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const original={id:'native-original',text:'fixture'};
+ f.setReply(async body=>{
+  f.receipts.set(body.id,{state:'complete',value:{id:original.id,outcome:'unknown',pending:true}});
+  throw f.failure('network');
+ });
+ assert.equal((await f.call(path,[original],false)).pending,true);
+ assert.equal(f.posts.length,1);
+});
+
+test('restart refusal releases the resident send slot after reload, including a lost POST response',async()=>{
+ for(const dropResponse of [false,true]){
+  const f=fixture(),path='/api/v1/conversation/submit';
+  const blocked={id:'native-restart-refused',text:'keep this draft'};
+  const rejection={id:blocked.id,outcome:'rejected'};
+  f.setReply(async body=>{
+   f.receipts.set(body.id,{state:'complete',value:rejection});
+   if(dropResponse)throw f.failure('network');
+   return {value:rejection};
+  });
+  assert.deepEqual(await f.call(path,[blocked],false),rejection);
+  assert.equal(f.posts.length,1);
+  assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+
+  const reopened=f.reopen();
+  const next={...blocked,id:'native-after-restart-cancelled'};
+  f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+  assert.deepEqual(await reopened(path,[next],false),{id:next.id,outcome:'accepted'});
+  assert.deepEqual(f.posts.map(({args})=>args[0]),[blocked,next]);
+  assert.notEqual(f.posts[0].id,f.posts[1].id);
+ }
+});
+
+test('draft read on reload releases a saved restart refusal without posting again',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const ingress='original-web-id',rejected={id:'original-input-id',outcome:'rejected'};
+ f.saved.set(pendingKey,JSON.stringify({[path]:ingress}));
+ f.receipts.set(ingress,{state:'complete',value:rejected});
+ const reopened=f.reopen();
+ assert.deepEqual(await reopened.reconcileSubmit(),rejected);
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ assert.equal(f.posts.length,0);
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.equal((await reopened(path,[{id:'explicit-after-reload',text:'keep this draft'}],false)).outcome,'accepted');
+ assert.equal(f.posts.length,1);
+ assert.notEqual(f.posts[0].id,ingress);
+});
+
+test('operation capacity refuses the current submit before dispatch and releases its slot on reload',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ f.setReply(async()=>{throw f.failure('operation_capacity');});
+ await assert.rejects(f.call(path,[{id:'at-capacity',text:'draft'}],false),error=>error.code==='operation_capacity'&&webOperationNotSent(error));
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ const reopened=f.reopen();
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.deepEqual(await reopened(path,[{id:'explicit-after-capacity',text:'draft'}],false),{id:'explicit-after-capacity',outcome:'accepted'});
+ assert.equal(f.posts.length,2);
+ assert.notEqual(f.posts[0].id,f.posts[1].id);
+});
+
 function answerFixture(slots,receipts){
  const saved=new Map([[pendingKey,JSON.stringify(slots)]]),reads=[],posts=[];
  const reload=()=>createWebOperations({

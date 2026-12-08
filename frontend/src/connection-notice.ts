@@ -9,7 +9,7 @@ export function sharedRecoveryNotice(state: ConnectionState | null) {
 }
 
 export function hasUnconfirmedWork(state: ConnectionState | null) {
- return state?.phase==='unknown' || state?.lastReceipt?.outcome==='unknown';
+ return state?.phase==='unknown' || (state?.lastReceipt?.outcome==='unknown' && !state.lastReceipt.pending);
 }
 
 // Presentation only. Send/stop/approval admission always uses the original

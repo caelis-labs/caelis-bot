@@ -53,12 +53,8 @@ func (s *Service) chatActionOwner(ctx context.Context, source string, card bool)
 // A native adapter rechecks the owner under its ingress lock. Lookup and
 // target preparation never migrate a reply to a successor Session.
 func (s *Service) originalResident(in *api.Submission) (api.Engine, error) {
-	owners := []api.Engine{s.currentEngine()}
-	if s.residentEngines != nil {
-		owners = s.residentEngines()
-	}
 	var target api.Engine
-	for _, engine := range owners {
+	for _, engine := range s.chatEngines() {
 		snapshot := engine.Snapshot()
 		if snapshot.RuntimeOwner != in.SystemOwner && snapshot.ChatOwner != in.SystemOwner {
 			continue
@@ -79,6 +75,44 @@ func (s *Service) originalResident(in *api.Submission) (api.Engine, error) {
 		return nil, api.ErrRecoveryPending
 	}
 	return target, nil
+}
+
+func (s *Service) chatEngines() []api.Engine {
+	if s.residentEngines != nil {
+		if engines := s.residentEngines(); len(engines) > 0 {
+			return engines
+		}
+	}
+	return []api.Engine{s.currentEngine()}
+}
+
+// ReadChatSubmissionReceipt reads only the original resident's native record.
+// Retained engines can answer even while a different conversation is selected.
+func ReadChatSubmissionReceipt(s *Service, owner, id string) api.Receipt {
+	if owner == "" || id == "" {
+		return api.Receipt{}
+	}
+	var result api.Receipt
+	for _, engine := range s.chatEngines() {
+		var receipt api.Receipt
+		if reader, ok := engine.(api.SubmissionReceiptReader); ok {
+			receipt = reader.ReadSubmissionReceipt(id)
+		} else {
+			v := engine.Snapshot()
+			receipt = v.LastReceipt
+			if receipt.ChatOwner == "" && (v.RuntimeOwner == owner || v.ChatOwner == owner) {
+				receipt.ChatOwner = owner
+			}
+		}
+		if receipt.ID != id || receipt.ChatOwner != owner || receipt.Outcome == "" {
+			continue
+		}
+		if result.ID != "" {
+			return api.Receipt{}
+		}
+		result = receipt
+	}
+	return result
 }
 
 func (s *Service) submitOriginal(ctx context.Context, target api.Engine, in api.Submission, files []api.InputFile) (api.Receipt, error) {

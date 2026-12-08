@@ -67,7 +67,7 @@ func TestPetUpdateStillReconcilesOriginalDraftReceipt(t *testing.T) {
 	}}}}
 	s := NewService(e, nil, nil, nil, nil)
 	first := s.PetSnapshot()
-	s.draftSend = &draftSend{ID: "original"}
+	s.draftSend = &draftSend{ID: "original", FileIDs: []string{"original-attachment"}}
 	s.PetSnapshotUpdate(first.Revision, first.BotStatus, first.ProcessEpoch)
 	if e.calls != 1 || s.draftSend == nil || s.draftSend.Outcome != "accepted" {
 		t.Fatal("original accepted evidence outside the preview boundary was not reconciled", e.calls, s.draftSend)

@@ -1,12 +1,15 @@
 // Opaque IDs only persist. Arguments (including credentials) stay in memory.
 // Every subsequent invocation first reads its original receipt; a changed body
 // must never inherit that receipt's value or silently dispatch a second effect.
+import type {Receipt} from './backend/contract';
+
 const rejectionDetails=new Set(['peer_authorization_revoked','peer_authentication_required','original_peer_proof_required','worker_not_ready','bot_worker_contract_incompatible','bot_peer_identity_changed','invalid_bot_address','worker_listener_invalid','worker_reachable_address_required','worker_listener_managed_headless','invalid_bot_name','duplicate_bot_name','invalid_name','machine_has_tasks','pairing_request_conflict','pairing_request_pending','pairing_requests_full','invalid_pairing_request','invalid_peer_name','bot_connection_changed','bot_connection_target_unconfirmed','pairing_request_not_dispatched','bot_peer_unreachable']);
 export function safeWebRejectionDetail(value:unknown){return typeof value==='string'&&rejectionDetails.has(value)?value:undefined;}
 type BotRecovery={operationId:string;profileId:string};
 type WebOperation={state:string;error?:string;detail?:string;value?:unknown;recovery?:BotRecovery};
 export type WebAnswerReceipt={requestID:string;outcome:'accepted'|'rejected'};
 const connectPath='/api/v1/machines/connect-bot';
+const submitPath='/api/v1/conversation/submit';
 const answerPath='/api/v1/conversation/answer-question';
 const answerSlot=(shortID:unknown,binding:unknown,scope:string)=>answerPath+'@'+JSON.stringify([shortID,binding,scope]);
 const rejectionDetail=(op:WebOperation)=>op.error==='operation_rejected'?safeWebRejectionDetail(op.detail):undefined;
@@ -51,6 +54,27 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(!same)throw io.failure('previous_operation_resolved');
   return resultOf(op);
  };
+ const submissionReceipt=(op:WebOperation):Receipt|undefined=>{
+  const value=op.value as Receipt|null;
+  return value?.id&&['accepted','rejected','unknown'].includes(value.outcome)?value:undefined;
+ };
+ let submitRead:{id:string;result:Promise<WebOperation>}|undefined;
+ let settledSubmit:Receipt|undefined;
+ const reconcileSubmit=async(expectedNativeID?:string):Promise<Receipt|undefined>=>{
+  if(expectedNativeID&&settledSubmit?.id===expectedNativeID)return settledSubmit;
+  const prior=pending[submitPath];
+  if(!prior||active.has(submitPath))return;
+  if(submitRead?.id!==prior){
+   const result=io.receipt(prior).finally(()=>{if(submitRead?.result===result)submitRead=undefined;});
+   submitRead={id:prior,result};
+  }
+  const op=await submitRead.result;
+  const value=submissionReceipt(op);
+  if(expectedNativeID&&value?.id!==expectedNativeID)return;
+  if(pending[submitPath]!==prior||active.has(submitPath))return;
+  if(terminal(op)){settledSubmit=value;finish(submitPath);}
+  return value;
+ };
  const invoke=async(path:string,args:unknown[],read:boolean,onAnswerID?:(id:string)=>void)=>{
   if(read)return (await io.post(path,{id:io.identity(),args},8000)).value;
   const argument=args[0] as {id?:string}|undefined;
@@ -65,7 +89,7 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(answerID)scope=answerSlot(args[0],args[1],answerID.split('.')[0]);
   else if([answerPath,'/api/v1/conversation/dismiss-question'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
   if(['/api/v1/machines/recover-bot-work','/api/v1/machines/remove-machine','/api/v1/machines/revoke-worker-peer'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
-  if(active.has(scope))throw answerID&&active.get(scope)!==answerID?notSent(uncertain()):uncertain();
+  if(active.has(scope))throw path===submitPath||answerID&&active.get(scope)!==answerID?notSent(uncertain()):uncertain();
   active.set(scope,answerID);
   try{
    const prior=pending[scope],body=JSON.stringify(args);
@@ -76,9 +100,13 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
     const same=answerID?prior===answerID&&(savedBody===undefined||savedBody===body):savedBody===body;
     try{
      const op=await io.receipt(prior,!!answerID);
+     if(path===submitPath&&same&&!terminal(op)){
+      const receipt=submissionReceipt(op);
+      if(receipt?.id===profile)return receipt;
+     }
      if(!answerID||op.state!=='missing')return settle(scope,op,same);
     }
-    catch(error){throw answerID&&!same?notSent(error):error;}
+    catch(error){throw (answerID||path===submitPath)&&!same?notSent(error):error;}
     // An unavailable receipt does not prove the original POST missed the
     // server. An explicit retry may use its ID under the server's existing
     // owner and body checks, including when a prior request is still in flight.
@@ -105,9 +133,9 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
     return result.value;
    }catch(error){
     const code=(error as {code?:string})?.code;
-    const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched'].includes(code);
+    const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched','operation_capacity'].includes(code);
     if(answerID&&code==='request_conflict')throw notSent(error);
-    if(refused){if(!resuming)finish(scope);throw answerID?notSent(error):error}
+    if(refused){if(!resuming)finish(scope);throw answerID||path===submitPath?notSent(error):error}
     let last:WebOperation|undefined;
     for(let attempt=0;attempt<3;attempt++){
      try{last=await io.receipt(id)}catch{/* Read again, never replay. */}
@@ -118,6 +146,10 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
       if(answerOutcome(last)==='rejected'){finish(scope);throw notSent(io.failure('operation_rejected'));}
       break;
      }
+     if(path===submitPath&&last){
+      const receipt=submissionReceipt(last);
+      if(receipt?.id===profile)return receipt;
+     }
      if(attempt<2)await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
     }
     if(last?.recovery&&path===connectPath){const alias=connectionScope(last.recovery.profileId);if(!pending[alias]){pending[alias]=id;remember()}}
@@ -126,5 +158,5 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
    }
   }finally{active.delete(scope)}
  };
- return Object.assign(invoke,{checkAnswer});
+ return Object.assign(invoke,{checkAnswer,reconcileSubmit});
 }

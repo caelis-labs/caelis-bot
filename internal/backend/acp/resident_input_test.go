@@ -2,13 +2,17 @@ package acp
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
@@ -209,7 +213,7 @@ func TestACPV1ResidentSubmitHasNoWorkerPendingRowOnDisk(t *testing.T) {
 	}
 	in := api.Submission{ID: "resident-original", Text: "fixture-input-receipt:resident"}
 	got, err := e.Submit(t.Context(), in, nil)
-	if err != nil || got.Outcome != "unknown" {
+	if err != nil || got.Outcome != "unknown" || !got.Pending {
 		t.Fatalf("unexpected pre-response resident receipt: %+v %v", got, err)
 	}
 	waitReceiptMarker(t, filepath.Join(options.Notebook, "resident.entered"))
@@ -217,7 +221,7 @@ func TestACPV1ResidentSubmitHasNoWorkerPendingRowOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Phase != "unknown" || state.Operations[in.ID].Kind != "submit" ||
+	if state.Phase != "unknown" || state.LastReceipt.Pending || state.Operations[in.ID].Kind != "submit" ||
 		slices.ContainsFunc(state.Items, func(item api.Item) bool { return item.RequestID == in.ID }) {
 		t.Fatalf("resident input was written as a Worker follow-up: %+v", state.LastReceipt)
 	}
@@ -225,4 +229,140 @@ func TestACPV1ResidentSubmitHasNoWorkerPendingRowOnDisk(t *testing.T) {
 	waitFor(t, e, func(snapshot api.Snapshot) bool {
 		return snapshot.Phase == "completed" && snapshot.LastReceipt.Outcome == "accepted"
 	})
+}
+
+func TestACPResidentDraftFollowsOriginalReceiptThroughReplyRouting(t *testing.T) {
+	options := fixtureOptions(t, "receipt")
+	e := fixtureEngine(t, options, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	root := options.Directory
+	routes, err := replyroute.Open(filepath.Join(root, "reply-routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	openService := func() *backend.Service {
+		t.Helper()
+		s := backend.NewService(e, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
+		s.SetReplyRoutes(routes)
+		if err := s.ConfigureDraft(filepath.Join(root, "draft.json")); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := openService()
+	for _, tc := range []struct{ id, resolution, outcome string }{
+		{"first", "accept", "accepted"},
+		{"second", "accept", "accepted"},
+		{"third", "reject", "rejected"},
+		{"fourth", "disconnect", "unknown"},
+	} {
+		in := api.Submission{ID: tc.id, Text: "fixture-input-receipt:" + tc.id}
+		if _, err := s.SaveDraft(api.Draft{Revision: s.Draft().Revision, Text: in.Text}); err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := s.Submit(t.Context(), in)
+		if err != nil || receipt.ID != in.ID || receipt.Outcome != "unknown" || !receipt.Pending {
+			t.Fatalf("%s live receipt: %+v, %v", tc.id, receipt, err)
+		}
+		waitReceiptMarker(t, filepath.Join(options.Notebook, tc.id+".entered"))
+		// A replacement renderer/service reads the same persisted draft and
+		// original live call. Any second click is refused before dispatch.
+		s = openService()
+		if d := s.Draft(); !d.PendingSend || !d.ReceiptPending || d.Text != in.Text {
+			t.Fatalf("live draft after reopen: %+v", d)
+		}
+		if other, err := s.Submit(t.Context(), api.Submission{ID: tc.id + "-other", Text: in.Text}); err != nil || other.Outcome != "rejected" {
+			t.Fatalf("reopened draft was re-dispatched: %+v, %v", other, err)
+		}
+		if tc.id == "second" {
+			if _, err := s.SaveDraft(api.Draft{Revision: s.Draft().Revision, Text: "New draft"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		releaseReceipt(t, options.Notebook, tc.id, tc.resolution)
+		waitFor(t, e, func(v api.Snapshot) bool {
+			return v.LastReceipt.ID == tc.id && v.LastReceipt.Outcome == tc.outcome && !v.LastReceipt.Pending
+		})
+		d := openService().Draft()
+		want := in.Text
+		if tc.id == "first" {
+			want = ""
+		} else if tc.id == "second" {
+			want = "New draft"
+		}
+		if d.Text != want || d.ReceiptPending || d.PendingSend != (tc.outcome == "unknown") {
+			t.Fatalf("%s settled draft: %+v", tc.id, d)
+		}
+		if _, err := os.Stat(filepath.Join(options.Notebook, tc.id+".replayed")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("original native prompt replayed: %v", err)
+		}
+	}
+}
+
+func TestACPTextDraftSurvivesRuntimeSwitchWhileReceiptWaits(t *testing.T) {
+	options := fixtureOptions(t, "receipt")
+	e := fixtureEngine(t, options, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func(runtime string) backend.RuntimeBinding {
+		t.Helper()
+		// A separate binding has an independent draft file. No input is sent
+		// through the alternate binding in this fixture.
+		b, err := backend.PrepareRuntimeBinding(options.Directory, api.RuntimeSettings{Runtime: runtime}, api.ExecutionSettings{}, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	s := backend.NewService(e, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
+	s.BindRuntime(prepare(Antigravity))
+	in := api.Submission{ID: "original-text-switch", Text: "fixture-input-receipt:switched"}
+	if _, err := s.SaveDraft(api.Draft{Text: in.Text}); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := s.Submit(t.Context(), in); err != nil || receipt.ID != in.ID || !receipt.Pending {
+		t.Fatalf("original dispatch: %+v %v", receipt, err)
+	}
+	waitReceiptMarker(t, filepath.Join(options.Notebook, "switched.entered"))
+	s.BindRuntime(prepare("codex"))
+	if d := s.Draft(); d.Text != "" || d.PendingSend {
+		t.Fatalf("ACP draft moved to alternate binding: %+v", d)
+	}
+	s.BindRuntime(prepare(Antigravity))
+	if d := s.Draft(); !d.PendingSend || !d.ReceiptPending || d.Text != in.Text {
+		t.Fatalf("live ACP draft after return: %+v", d)
+	}
+	if receipt, err := s.Submit(t.Context(), api.Submission{ID: "duplicate-text-switch", Text: in.Text}); err != nil || receipt.Outcome != "rejected" {
+		t.Fatalf("new request bypassed the pending original: %+v %v", receipt, err)
+	}
+	releaseReceipt(t, options.Notebook, "switched", "accept")
+	waitFor(t, e, func(v api.Snapshot) bool { return v.LastReceipt.ID == in.ID && v.LastReceipt.Outcome == "accepted" })
+	if d := s.Draft(); d.Text != "" || d.PendingSend {
+		t.Fatalf("accepted ACP draft after return: %+v", d)
+	}
+	if _, err := os.Stat(filepath.Join(options.Notebook, "switched.replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replayed original input: %v", err)
+	}
+}
+
+func TestACPAttachmentPreparationRefusesBeforeNativeDispatch(t *testing.T) {
+	options := fixtureOptions(t, "receipt")
+	e := fixtureEngine(t, options, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	in := api.Submission{ID: "original-bad-attachment", Text: "fixture-input-receipt:attachment"}
+	file := api.InputFile{Path: filepath.Join(options.Directory, "missing.txt"), Name: "missing.txt"}
+	if receipt, err := e.Submit(t.Context(), in, []api.InputFile{file}); err == nil || receipt.ID != in.ID || receipt.Outcome != "rejected" {
+		t.Fatalf("attachment refusal lost original receipt: %+v %v", receipt, err)
+	}
+	if e.ReadSubmissionReceipt(in.ID).ID != "" {
+		t.Fatal("invalid attachment allocated a native operation")
+	}
+	if _, err := os.Stat(filepath.Join(options.Notebook, "attachment.entered")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid attachment entered native dispatch: %v", err)
+	}
 }

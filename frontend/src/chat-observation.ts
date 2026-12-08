@@ -75,6 +75,10 @@ export function acceptedDraftSettled(request: {text:string;fileIds:string[];refe
  return !sameDraft || next.revision>revision;
 }
 
+export function canRestoreAcceptedDraft(submittedEdit:number,currentEdit:number,composing:boolean):boolean {
+ return submittedEdit===currentEdit&&!composing;
+}
+
 export function visibleDraftFiles<T extends {id:string}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}): T[] {
  if(!draft.cleanupPending)return [...files];
  const consumed=new Set(draft.consumedFileIds??[]);
@@ -96,12 +100,15 @@ export function retryRead<T>(read:()=>Promise<T>,accept:(value:T)=>void,failed:(
 // Chat rows and streaming text do not change the editor's controls. Compare only
 // the snapshot facts consumed by Composer, so a new history projection cannot
 // schedule an editor render.
-export function sameComposerSnapshot(a:{connection:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:{id:string;outcome:string};references:unknown[]}|null,b:typeof a):boolean {
+type ComposerReceipt={id:string;outcome:string;pending?:boolean};
+const sameReceipt=(a?:ComposerReceipt,b?:ComposerReceipt)=>a?.id===b?.id&&a?.outcome===b?.outcome&&!!a?.pending===!!b?.pending;
+
+export function sameComposerSnapshot(a:{connection:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:ComposerReceipt;quotedReceipt?:ComposerReceipt|null;references:unknown[]}|null,b:typeof a):boolean {
  if(a===b)return true;
  if(!a||!b)return false;
  return a.connection===b.connection&&a.phase===b.phase&&a.maintenance===b.maintenance&&
   a.canSend===b.canSend&&a.canSteer===b.canSteer&&a.canInterrupt===b.canInterrupt&&
-  a.lastReceipt.id===b.lastReceipt.id&&a.lastReceipt.outcome===b.lastReceipt.outcome&&
+  sameReceipt(a.lastReceipt,b.lastReceipt)&&sameReceipt(a.quotedReceipt??undefined,b.quotedReceipt??undefined)&&
   JSON.stringify(a.references)===JSON.stringify(b.references);
 }
 
@@ -111,6 +118,7 @@ export function sameComposerSnapshot(a:{connection:string;phase:string;maintenan
 export class DraftQueue {
  private pending: (() => Promise<void>) | null = null;
  private writing: Promise<void> | null = null;
+ private reading: Promise<void> | null = null;
  private timer: ReturnType<typeof setTimeout> | null = null;
  private maxTimer: ReturnType<typeof setTimeout> | null = null;
  private maxDue = false;
@@ -130,28 +138,46 @@ export class DraftQueue {
    this.start();
   },this.maxDelay);
  }
+ // Wait for the active save, then reconcile the draft before queued writes
+ // take their base revision. Edits can still replace the pending write.
+ read(read: () => Promise<void>): Promise<void> {
+  const previous=this.reading??this.writing;
+  const reading=Promise.resolve(previous).catch(()=>{}).then(read);
+  this.reading=reading;
+  const done=()=>{
+   if(this.reading!==reading)return;
+   this.reading=null;
+   this.advance();
+  };
+  void reading.then(done,done);
+  return reading;
+ }
  flush(): Promise<void> {
   if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
   if(this.maxTimer!==null){clearTimeout(this.maxTimer);this.maxTimer=null;}
   this.maxDue=false;
   this.flushing=true;
   this.start();
-  if(!this.writing&&!this.pending){this.flushing=false;const failure=this.failure;this.failure=null;return failure===null?Promise.resolve():Promise.reject(failure);}
+  if(!this.writing&&!this.reading&&!this.pending){this.flushing=false;const failure=this.failure;this.failure=null;return failure===null?Promise.resolve():Promise.reject(failure);}
   return new Promise((resolve,reject)=>this.waiters.push({resolve,reject}));
  }
  private start() {
-  if(this.writing||!this.pending)return;
+  if(this.writing||this.reading||!this.pending)return;
   if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
   if(this.maxTimer!==null){clearTimeout(this.maxTimer);this.maxTimer=null;}
   this.maxDue=false;
   const write=this.pending;this.pending=null;
   this.writing=Promise.resolve().then(write).catch(error=>{this.failure=error;}).then(()=>{
    this.writing=null;
-   if(this.pending&&(this.flushing||this.timer===null)){this.start();return;}
-   if(this.pending)return;
-   this.flushing=false;
-   const waiters=this.waiters.splice(0),failure=this.failure;this.failure=null;
-   for(const waiter of waiters)failure===null?waiter.resolve():waiter.reject(failure);
+   this.advance();
   });
+ }
+ private advance() {
+  if(this.writing||this.reading)return;
+  if(this.pending&&(this.flushing||this.timer===null)){this.start();return;}
+  if(this.pending)return;
+  this.flushing=false;
+  const waiters=this.waiters.splice(0),failure=this.failure;this.failure=null;
+  for(const waiter of waiters)failure===null?waiter.resolve():waiter.reject(failure);
  }
 }

@@ -90,11 +90,13 @@ export interface Decision {
   answers: Record<string, Array<string>>;
 }
 export interface Draft {
+  afterSubmissionId?: string;
   referencePositions?: Array<DraftReferencePosition>;
   notice: string;
   cleanupPending?: boolean;
   rejectedCleanupPending?: boolean;
   pendingSend?: boolean;
+  receiptPending?: boolean;
   consumedFileIds?: Array<string>;
   revision: number;
   text: string;
@@ -252,6 +254,7 @@ export interface Receipt {
   deferred?: boolean;
   id: string;
   outcome: string;
+  pending?: boolean;
   message: string;
 }
 export interface Reference {
@@ -574,6 +577,7 @@ export interface Snapshot {
   references: Array<Reference>;
   loginPending: boolean;
   lastReceipt: Receipt;
+  quotedReceipt?: Receipt | null;
 }
 export interface Submission {
   id: string;

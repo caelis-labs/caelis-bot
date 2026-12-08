@@ -15,6 +15,7 @@ type workbenchActions struct {
 	humanInput bool
 	stopped    [2]string
 	checked    [2]string
+	waiting    bool
 }
 
 func (*workbenchActions) WorkerPendingFollowup(string) string { return "" }
@@ -32,7 +33,11 @@ func (w *workbenchActions) StopTaskAt(_ context.Context, task, token string) (ap
 
 func (w *workbenchActions) ReconcileTaskRequest(_ context.Context, task, request string) (api.WorkOperation, error) {
 	w.checked = [2]string{task, request}
-	return api.WorkOperation{Outcome: "accepted"}, nil
+	r := api.WorkOperation{WorkOperationQuery: api.WorkOperationQuery{TaskID: task, RequestID: request, Kind: "send"}, Outcome: "accepted"}
+	if w.waiting {
+		r.Outcome, r.Pending = "unknown", true
+	}
+	return r, nil
 }
 
 func TestWorkbenchActionsRequireCurrentEditor(t *testing.T) {
@@ -77,6 +82,13 @@ func TestWorkbenchActionsRequireCurrentEditor(t *testing.T) {
 				t.Fatalf("%s changed the original receipt: %+v, %v", tc.path, result.Value, err)
 			}
 		}
+	}
+	worker.waiting = true
+	response := next.request("/api/v1/tasks/worker-receipt", map[string]any{"args": []string{task, request}})
+	var receipt struct{ Value api.Receipt }
+	if err := json.Unmarshal(response.Body.Bytes(), &receipt); response.Code != http.StatusOK || err != nil ||
+		receipt.Value.ID != request || receipt.Value.Outcome != "unknown" || !receipt.Value.Pending {
+		t.Fatalf("worker-receipt lost the original live wait: %+v, %v", receipt.Value, err)
 	}
 	if !worker.humanInput || worker.input.ID != task || worker.input.RequestID != request ||
 		worker.input.Prompt != prompt || worker.checked != [2]string{task, request} ||

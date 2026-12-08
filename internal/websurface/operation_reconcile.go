@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -20,11 +22,15 @@ func (s *Server) reconcileOperation(id string, op operation) (operation, error) 
 	if operationTerminal(op) || op.State != "complete" || op.Native == nil || op.Native.Owner == "" || op.Native.ID == "" {
 		return op, nil
 	}
-	v := s.services.Backend.CurrentRuntimeBinding().Engine.Snapshot()
-	receipt := v.LastReceipt
-	if v.RuntimeOwner != op.Native.Owner || receipt.ID != op.Native.ID || (receipt.Outcome != "accepted" && receipt.Outcome != "rejected") {
+	receipt := backend.ReadChatSubmissionReceipt(s.services.Backend, op.Native.Owner, op.Native.ID)
+	if receipt.Outcome != "accepted" && receipt.Outcome != "rejected" {
+		// The journal stays unknown. Only a live owner can project waiting.
+		if receipt.Outcome == "unknown" && receipt.Pending {
+			op.Value, _ = json.Marshal(receipt)
+		}
 		return op, nil
 	}
+	receipt.Pending = false
 	next := op
 	next.Value, _ = json.Marshal(receipt)
 	next.Error = ""
