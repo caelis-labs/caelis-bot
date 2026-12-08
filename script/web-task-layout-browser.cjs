@@ -19,15 +19,16 @@ async page=>{
  const cancelled={id:'cancelled',title:'检查旧文档',status:'canceled',lastActivityAt:time(-240000)};
  const boundary={id:'boundary',title:'核对 24 小时临界记录',status:'completed',lastActivityAt:time(-24*hour)};
  const older={id:'older',title:'归档上周的测试',status:'completed',lastActivityAt:time(-24*hour-1)};
- const resumed={id:'resumed',title:'续跑旧任务',status:'completed',createdAt:time(-50*hour)};
+ const resumed={id:'resumed',title:'续跑旧任务',status:'completed',createdAt:time(-90*hour)};
  const blocked={id:'blocked',title:'等待原生审批',status:'running',awaitingInput:true,lastActivityAt:time(-10000)};
  const unknown={id:'unknown',title:'核对远端执行状态',status:'unknown',lastActivityAt:time(-20000)};
- const unconfirmed={id:'unconfirmed',title:'等待原始回执',status:'working',outcome:'unknown',lastActivityAt:time(-30000)};
+ const unconfirmed={id:'unconfirmed',title:'等待原始回执',status:'unknown',outcome:'unknown',lastActivityAt:time(-30000)};
+ const unconfirmedDone={id:'unconfirmed-done',title:'等待完成回执',status:'completed',outcome:'unconfirmed',lastActivityAt:time(-35000)};
  const pending={id:'pending',title:'等待 Worker 启动',status:'pending',lastActivityAt:time(-40000)};
- const mixed=[running,approval,input,failed,cancelled,blocked,unknown,unconfirmed,pending];
+ const mixed=[running,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending];
  const tasks=[task,legacy,boundary,older,resumed,...mixed];
  const manyCompleted=Array.from({length:16},(_,i)=>({id:'completed-'+i,title:'近期回归记录 '+String(i+1).padStart(2,'0'),status:'completed',lastActivityAt:time(-360000-i*300000)}));
- const moreRunning=Array.from({length:9},(_,i)=>({id:'running-'+i,title:'正在运行 '+String(i+1).padStart(2,'0'),status:'working',createdAt:time(-72*hour-i*1000)}));
+ const moreRunning=Array.from({length:9},(_,i)=>({id:'running-'+i,title:'正在运行 '+String(i+1).padStart(2,'0'),status:'working',outcome:'unconfirmed',createdAt:time(-72*hour-i*1000)}));
  const activity=task=>Date.parse(task.lastActivityAt??task.createdAt??'')||0;
  const row=(id,kind,text,extra={})=>({id,historyId:id,kind,text,status:'completed',turnKey:'second-turn',...extra});
  const items=[
@@ -52,7 +53,7 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-workbench',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
+  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
  if(path==='/api/v1/tasks/worker-observation')return json({
    task:selected===legacy?{...legacy,status:'failed'}:selected,
@@ -93,10 +94,24 @@ async page=>{
  check(await taskRow(running).locator('.desktop-worker-machine').count()===0,'local work has a machine badge');
  await page.clock.setFixedTime(new Date(fixed+1));
  await expectRows([running,task]);
- resumed.status='working';
+ // The original owner can report a live ACP turn while its input receipt is
+ // pending. Leave the old activity timestamp in place until native activity arrives.
+ resumed.status='running';
+ resumed.outcome='unknown';
+ await expectRows([running,resumed,task]);
+ await taskRow(resumed).getByRole('img',{name:'运行中',exact:true}).waitFor();
+ await toggle.click();
+ await pane.waitFor({state:'hidden'});
+ await toggle.click();
+ await expectRows([running,resumed,task]);
+ await page.reload();
+ await toggle.waitFor();
+ if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+ await expectRows([running,resumed,task]);
  resumed.lastActivityAt=time(1);
  await expectRows([resumed,running,task]);
  resumed.status='completed';
+ resumed.outcome='accepted';
  await expectRows([running,resumed,task]);
  tasks.push(...manyCompleted);
  await expectRows([running,resumed,task,...manyCompleted.slice(0,5)]);
@@ -150,10 +165,10 @@ async page=>{
  check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
  check(await pane.locator('.worker-run-failed').count()===0,'operation failure looked like a task failure');
  await groups.last().click();
- const command=pane.getByRole('button',{name:/npm test -- timezone/});
+ const command=pane.getByRole('button',{name:/^npm test -- timezone/});
  await command.click();
  await pane.locator('.worker-tool-output').getByText(/12 tests passed/).waitFor();
- await pane.getByRole('button',{name:/npm test -- missing-suite.*操作失败/}).click();
+ await pane.getByRole('button',{name:/^npm test -- missing-suite.*操作失败/}).click();
  await pane.locator('.worker-tool-output').getByText('Fixture error: suite not found',{exact:true}).waitFor();
  check((await pane.locator('.worker-exit-code').innerText()).includes('2'),'failed operation lost its exit code');
  await pane.getByRole('textbox',{name:`回复「${task.title}」`,exact:true}).waitFor();

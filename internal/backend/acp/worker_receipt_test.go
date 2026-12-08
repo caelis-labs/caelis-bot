@@ -463,6 +463,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			}
 			type frame struct {
 				Observation  api.WorkerTaskObservation `json:"observation"`
+				Tasks        []api.Task                `json:"tasks"`
 				Conversation api.TaskConversation      `json:"conversation"`
 				Earlier      api.TaskConversation      `json:"earlier"`
 			}
@@ -478,6 +479,12 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 					t.Fatal(err)
 				}
 				f := frame{Observation: obs, Conversation: head}
+				if result.action == "accept" {
+					f.Tasks = service.WorkerTasks()
+					if len(f.Tasks) != 1 || f.Tasks[0].ID != first.ID || f.Tasks[0].Status != obs.Task.Status || f.Tasks[0].Outcome != obs.Task.Outcome {
+						t.Fatalf("%s: workbench catalog lost or changed the original task: %+v", name, f.Tasks)
+					}
+				}
 				if before := head.History.Before; before != "" {
 					f.Earlier, err = service.WorkerTaskHistory(t.Context(), first.ID, before)
 					if err != nil {
@@ -487,7 +494,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				frames[name] = f
 				return f
 			}
-			capture("before")
+			before := capture("before")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			owner.fail.Store(true)
@@ -540,6 +547,20 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				if data["outcome"] != "unknown" || data["requestId"] != request {
 					t.Fatalf("cancelled wait: %v", data)
 				}
+				listed := live.Tasks[0]
+				if listed.Status != "running" || listed.Outcome != "unknown" || listed.AwaitingInput || live.Observation.ActiveTurnKey != turnID ||
+					listed.CreatedAt != before.Tasks[0].CreatedAt || listed.LastActivityAt == "" {
+					t.Fatalf("original active turn and unresolved input must coexist in the workbench: %+v", listed)
+				}
+				out := b.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"list","limit":1}}`))
+				if out.IsError {
+					t.Fatalf("Bot list: %v", out.StructuredContent)
+				}
+				entries := out.StructuredContent["data"].(map[string]any)["tasks"].([]api.TaskHistoryEntry)
+				if len(entries) != 1 || entries[0].ID != listed.ID || entries[0].Status != listed.Status {
+					t.Fatalf("Bot history disagrees with workbench: %+v", entries)
+				}
+				t.Logf("%s: list=%s/%s receipt=unknown/pending activity=%s", listed.ID, listed.Status, listed.Outcome, listed.LastActivityAt)
 			}
 			releaseReceipt(t, first.Workspace, "followup", result.action)
 			if result.action != "accept" {
@@ -560,6 +581,9 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				status = "completed"
 			}
 			final := capture("settled")
+			if result.action == "accept" && (final.Tasks[0].Status != "completed" || final.Tasks[0].Outcome != "accepted" || final.Observation.ActiveTurnKey != "") {
+				t.Fatalf("settlement did not return the original workbench row to completed: %+v", final.Tasks[0])
+			}
 			requireContinuationRows(t, final.Conversation.History.Items, request, turnID, status, result.outcome == "accepted")
 			assertNativeReceipt(t, e, first.ID, request, result.outcome)
 			reopened := fixtureEngine(t, options, true)
