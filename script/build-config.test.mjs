@@ -83,3 +83,104 @@ test('portable Go test partitions cover every package exactly once', {skip:proce
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('check-portable-go fails closed when initial go list fails or returns an incomplete list', {skip:process.platform === 'win32'}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-go-enum-fail-'));
+  try {
+    const scriptPath = resolve('script/check-portable-go.sh');
+    const racePackages = [
+      'internal/backend/codex', 'internal/app', 'internal/backend/caelis',
+      'internal/machines', 'internal/sshtransport', 'internal/tasks',
+      'internal/taskterminal', 'internal/weixin', 'internal/secretstore',
+      'internal/chatlog', 'internal/plugins', 'internal/managedupdate',
+      'internal/headless', 'internal/websurface', 'internal/localproxy',
+    ];
+    const fullList = ['example.invalid/bot', 'example.invalid/bot/internal/bot', ...racePackages.map(pkg => `example.invalid/bot/${pkg}`)].join('\n');
+    const runCase = (name, mode, goScript) => {
+      const caseDir = join(dir, name);
+      const bin = join(caseDir, 'bin');
+      const testLog = join(caseDir, 'go-test.log');
+      mkdirSync(bin, {recursive: true});
+      writeFileSync(join(bin, 'go'), `#!/usr/bin/env bash\nset -euo pipefail\n${goScript}\n`, {mode: 0o700});
+      const result = spawnSync('bash', [scriptPath, mode], {
+        cwd: caseDir,
+        encoding: 'utf8',
+        env: {...process.env, PATH: bin + delimiter + process.env.PATH, TEST_LOG: testLog, FULL_LIST: fullList},
+      });
+      assert.notEqual(result.status, 0, `${name} (${mode}) unexpectedly succeeded:\nstdout=${result.stdout}\nstderr=${result.stderr}`);
+      const ranTests = spawnSync('test', ['-f', testLog]).status === 0;
+      assert.equal(ranTests, false, `${name} (${mode}) must not invoke go test after enumeration failure`);
+    };
+
+    for (const mode of ['all', 'portable', 'list-partitions']) {
+      // Only the first `go list ./...` fails (exit 1, empty stdout); subsequent calls succeed.
+      runCase(`first-empty-fail-${mode}`, mode, `
+if [[ "$1" == list && "$2" == "./..." ]]; then
+  if [[ ! -f "$PWD/listed-once" ]]; then
+    touch "$PWD/listed-once"
+    exit 1
+  fi
+  printf '%s\\n' "$FULL_LIST"
+  exit 0
+fi
+if [[ "$1" == list && "$2" == "-m" ]]; then echo "example.invalid/bot"; exit 0; fi
+if [[ "$1" == test ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; exit 0; fi
+exit 99`);
+
+      // First `go list ./...` prints partial output then exits non-zero; subsequent calls succeed.
+      runCase(`first-partial-fail-${mode}`, mode, `
+if [[ "$1" == list && "$2" == "./..." ]]; then
+  if [[ ! -f "$PWD/listed-once" ]]; then
+    touch "$PWD/listed-once"
+    echo "example.invalid/bot/internal/bot"
+    exit 1
+  fi
+  printf '%s\\n' "$FULL_LIST"
+  exit 0
+fi
+if [[ "$1" == list && "$2" == "-m" ]]; then echo "example.invalid/bot"; exit 0; fi
+if [[ "$1" == test ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; exit 0; fi
+exit 99`);
+
+      // Enumeration exits 0 with empty stdout.
+      runCase(`empty-list-${mode}`, mode, `
+if [[ "$1" == list && "$2" == "./..." ]]; then exit 0; fi
+if [[ "$1" == list && "$2" == "-m" ]]; then echo "example.invalid/bot"; exit 0; fi
+if [[ "$1" == test ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; exit 0; fi
+exit 99`);
+
+      // Enumeration exits 0 with an incomplete package list missing declared race packages.
+      runCase(`incomplete-list-${mode}`, mode, `
+if [[ "$1" == list && "$2" == "./..." ]]; then echo "example.invalid/bot/internal/bot"; exit 0; fi
+if [[ "$1" == list && "$2" == "-m" ]]; then echo "example.invalid/bot"; exit 0; fi
+if [[ "$1" == test ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; exit 0; fi
+exit 99`);
+    }
+
+    // Complete enumeration runs portable packages with -p 4 plus web-fixture.
+    const okDir = join(dir, 'ok-portable');
+    const okBin = join(okDir, 'bin');
+    const okLog = join(okDir, 'go-test.log');
+    mkdirSync(okBin, {recursive: true});
+    writeFileSync(join(okBin, 'go'), `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == list && "$2" == "./..." ]]; then printf '%s\\n' "$FULL_LIST"; exit 0; fi
+if [[ "$1" == list && "$2" == "-m" ]]; then echo "example.invalid/bot"; exit 0; fi
+if [[ "$1" == test ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; exit 0; fi
+exit 99
+`, {mode: 0o700});
+    const ok = spawnSync('bash', [scriptPath, 'portable'], {
+      cwd: okDir,
+      encoding: 'utf8',
+      env: {...process.env, PATH: okBin + delimiter + process.env.PATH, TEST_LOG: okLog, FULL_LIST: fullList},
+    });
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    const invocations = execFileSync('cat', [okLog], {encoding: 'utf8'}).trim().split('\n');
+    assert.deepEqual(invocations, [
+      'test -p 4 example.invalid/bot example.invalid/bot/internal/bot',
+      'test -tags webfixture ./cmd/web-fixture',
+    ]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
