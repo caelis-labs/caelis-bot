@@ -103,12 +103,20 @@ export function createWebTransport(bootstrap:WebBootstrap){
  };
  const pick=()=>new Promise<unknown>((resolve,reject)=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.addEventListener('cancel',()=>{input.remove();call('desktop.DraftFiles',[]).then(resolve,reject)},{once:true});input.addEventListener('change',()=>{const files=[...(input.files??[])];input.remove();upload(files).then(resolve,reject)},{once:true});input.click();});
  let pasted:File[]=[];const onPaste=(event:ClipboardEvent)=>{pasted=[...(event.clipboardData?.files??[])];};document.addEventListener('paste',onPaste,true);
+ const reconcileFromSnapshot=(update:ChatUpdate|undefined)=>{
+  const receipt=update?.snapshot?.lastReceipt;
+  if(receipt?.id&&(receipt.outcome==='accepted'||receipt.outcome==='rejected')){
+   void invoke.reconcileSubmit(receipt.id).catch(()=>{});
+  }
+ };
  const transport:ProductTransport=async<T>(service:string,method:string,args:unknown[],signal?:AbortSignal)=>{
   const key=service+'.'+method;
   if(service==='backend'){
+   if(method==='SubmitReceipt')return await invoke.reconcileSubmit(String(args[0])) as T;
    // An opaque epoch from queued SSE data cannot establish a Runtime switch.
    // Confirm foreign epochs through the existing uncached HTTP owner first.
-   if(method==='ChatSnapshot'&&cached&&(cached.snapshot.processEpoch??'')===(args[2]??'')){const same=cached.snapshot.revision===args[0]&&cached.snapshot.botStatus===args[1]&&cached.snapshot.processEpoch===args[2];return (same?{changed:false}:cached) as T;}
+   if(method==='ChatSnapshot'&&cached&&(cached.snapshot.processEpoch??'')===(args[2]??'')){reconcileFromSnapshot(cached);const same=cached.snapshot.revision===args[0]&&cached.snapshot.botStatus===args[1]&&cached.snapshot.processEpoch===args[2];return (same?{changed:false}:cached) as T;}
+   if(method==='Draft')await invoke.reconcileSubmit().catch(()=>{});
    if(method==='OpenMessageLink'){openURL(String(args[0]));return undefined as T;}
    if(method==='OpenApprovalURL'){openURL(await call<string>('backend.ApprovalURL',[args[0]]));return undefined as T;}
   }
@@ -146,6 +154,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    // OpenTelegramSetup is native-only, never a settings-navigation alias.
   }
   const result=await call<T>(key,args,signal);
+  if(key==='backend.ChatSnapshot')reconcileFromSnapshot(result as ChatUpdate);
   if(key==='desktop.Plugins'||key==='desktop.PluginAction'){
    const catalog=result as {items:Array<{id:string;status:string;connection?:{state:string}}>};
    return {...catalog,items:catalog.items.filter(item=>item.id!=='desktop-world'&&item.status!=='unavailable'&&item.connection?.state!=='unsupported')} as T;
@@ -157,7 +166,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
  };
  return {transport,navigation,restoreNavigation,request,fixture:bootstrap.version.startsWith('FIXTURE'),
   async claim(takeOver=false){const result=await request('/api/v1/composer/claim',{takeOver});epoch=result.epoch;return result.editing as boolean;},
-  start(){stream=new EventSource('/api/v1/events');stream.addEventListener('reset',()=>{cached=undefined;window.dispatchEvent(new Event('conversation-reset'));});stream.addEventListener('snapshot',event=>{cached=JSON.parse((event as MessageEvent).data)});stream.onerror=()=>{cached=undefined};},
+  start(){stream=new EventSource('/api/v1/events');stream.addEventListener('reset',()=>{cached=undefined;window.dispatchEvent(new Event('conversation-reset'));});stream.addEventListener('snapshot',event=>{cached=JSON.parse((event as MessageEvent).data);reconcileFromSnapshot(cached);});stream.onerror=()=>{cached=undefined};},
   close(){stream?.close();document.removeEventListener('paste',onPaste,true);window.removeEventListener('popstate',restoreNavigation);window.removeEventListener('hashchange',restoreNavigation);},
  };
 }

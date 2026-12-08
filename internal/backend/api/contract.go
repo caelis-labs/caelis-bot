@@ -392,6 +392,7 @@ type Draft struct {
 	CleanupPending         bool           `json:"cleanupPending,omitempty"`
 	RejectedCleanupPending bool           `json:"rejectedCleanupPending,omitempty"`
 	PendingSend            bool           `json:"pendingSend,omitempty"`
+	ReceiptPending         bool           `json:"receiptPending,omitempty"` // the original submission still has a live response pending
 	ConsumedFileIDs        []string       `json:"consumedFileIds,omitempty"`
 	Revision               uint64         `json:"revision"`
 	Text                   string         `json:"text"`
@@ -447,7 +448,16 @@ type Receipt struct {
 	Deferred bool   `json:"deferred,omitempty"`
 	ID       string `json:"id"`
 	Outcome  string `json:"outcome"` // accepted, rejected or unknown; never inferred from prose.
-	Message  string `json:"message"`
+	// Pending is true only while the original live Runtime call is still actively
+	// in flight waiting for native confirmation; never persisted across restarts.
+	Pending bool   `json:"pending,omitempty"`
+	Message string `json:"message"`
+}
+
+// SubmissionReceiptReader reads an existing native submission by its original ID.
+// A result includes its native owner. A missing record returns an empty receipt.
+type SubmissionReceiptReader interface {
+	ReadSubmissionReceipt(id string) Receipt
 }
 type Decision struct {
 	ID      string              `json:"id"`

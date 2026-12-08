@@ -35,7 +35,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
  const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
  const pendingQuestion=output.observation?.questions?.some(card=>!card.state&&!questionExpiredInQueue(card));
- const pendingReceipt=!!output.observation?.pendingFollowup;
+ const pendingReceipt=!!output.observation?.pendingFollowup&&!output.observation.followupReceipt?.pending;
  const awaitingApproval=pendingApproval||knownWorkerTaskStatusKey(status)==='native.taskApproval';
  const statusTone=awaitingApproval?'approval':status==='failed'&&!pendingReceipt?'failed':undefined;
  const details=workerTitleDetails(task,t);

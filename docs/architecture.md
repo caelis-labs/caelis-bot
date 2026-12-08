@@ -95,6 +95,10 @@ A transport loss preserves original request and outcome evidence.
 V1 can confirm the first prompt of a fresh session from prompt activity.
 Further prompts and prompts in loaded sessions require their own RPC response
 for confirmation because V1 streams updates at session scope.
+The resident and Worker presenters show a live wait for that exact in-flight
+response. A lost connection leaves the original outcome unknown when native
+acceptance is missing. The Web and draft stores retain the original request
+through reload, and only its terminal receipt can resolve the draft.
 The Worker timeline records a v1 follow-up at its original position with a
 delivery-pending label. The matching response updates the same row. A native
 rejection or loss of the unresolved connection preserves the outgoing input

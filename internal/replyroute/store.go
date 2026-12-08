@@ -171,10 +171,13 @@ func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, fi
 		s.observeLocked(after)
 		if p, ok := s.state.Inputs[in.ID]; ok && p.Accepted {
 			receipt.ID, receipt.Outcome, receipt.ChatOwner = in.ID, "accepted", p.Session
+			receipt.Pending = false
 		} else if p, ok := s.pending[in.ID]; ok {
-			receipt = api.Receipt{ID: in.ID, Outcome: "unknown", ChatOwner: p.Session}
+			pending := after.LastReceipt.ID == in.ID && after.LastReceipt.Outcome == "unknown" && after.LastReceipt.Pending && Session(after) == p.Session
+			receipt = api.Receipt{ID: in.ID, Outcome: "unknown", ChatOwner: p.Session, Pending: pending}
 		} else {
 			receipt.ID, receipt.Outcome = in.ID, "rejected"
+			receipt.Pending = false
 		}
 	}
 	if s.dirty {

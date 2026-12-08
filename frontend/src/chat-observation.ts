@@ -96,12 +96,13 @@ export function retryRead<T>(read:()=>Promise<T>,accept:(value:T)=>void,failed:(
 // Chat rows and streaming text do not change the editor's controls. Compare only
 // the snapshot facts consumed by Composer, so a new history projection cannot
 // schedule an editor render.
-export function sameComposerSnapshot(a:{connection:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:{id:string;outcome:string};references:unknown[]}|null,b:typeof a):boolean {
+export function sameComposerSnapshot(a:{connection:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:{id:string;outcome:string;pending?:boolean};references:unknown[]}|null,b:typeof a):boolean {
  if(a===b)return true;
  if(!a||!b)return false;
  return a.connection===b.connection&&a.phase===b.phase&&a.maintenance===b.maintenance&&
   a.canSend===b.canSend&&a.canSteer===b.canSteer&&a.canInterrupt===b.canInterrupt&&
   a.lastReceipt.id===b.lastReceipt.id&&a.lastReceipt.outcome===b.lastReceipt.outcome&&
+  !!a.lastReceipt.pending===!!b.lastReceipt.pending&&
   JSON.stringify(a.references)===JSON.stringify(b.references);
 }
 

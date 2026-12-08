@@ -265,10 +265,22 @@ func (s *Server) register(a action) {
 		}
 		value, e := invoke(api.WithSetupAccess(ctx, "web:"+owner), in.Args)
 		var native *nativeReceipt
-		if receipt, ok := value.(api.Receipt); ok && e == nil && receipt.Outcome == "unknown" && engine != nil {
-			after := engine.Snapshot()
-			if after.RuntimeOwner != "" && after.LastReceipt.ID == receipt.ID && (after.RuntimeOwner == before.RuntimeOwner || before.RuntimeOwner == "") {
-				native = &nativeReceipt{Owner: after.RuntimeOwner, ID: receipt.ID}
+		if receipt, ok := value.(api.Receipt); ok && receipt.ID != "" && engine != nil {
+			// A typed terminal submission receipt remains authoritative when the
+			// adapter also returned a diagnostic error.
+			if receipt.Outcome == "rejected" || receipt.Outcome == "accepted" {
+				e = nil
+			}
+			if receipt.Outcome == "unknown" {
+				after := engine.Snapshot()
+				if after.RuntimeOwner != "" && after.LastReceipt.ID == receipt.ID && (after.RuntimeOwner == before.RuntimeOwner || before.RuntimeOwner == "") {
+					native = &nativeReceipt{Owner: after.RuntimeOwner, ID: receipt.ID}
+				} else if receipt.ChatOwner != "" {
+					ref := nativeReceipt{Owner: receipt.ChatOwner, ID: receipt.ID}
+					if ref.read(engine).ID == receipt.ID {
+						native = &ref
+					}
+				}
 			}
 		}
 		result, _ := json.Marshal(receiptValue(value))
@@ -285,7 +297,9 @@ func (s *Server) register(a action) {
 		// Bound confirmed display payloads only. An unknown native receipt may
 		// contain its original reconciliation target; never trim that evidence.
 		if len(result) > 32<<10 && operationTerminal(record) {
-			record.Value = nil
+			if native == nil || record.Error != "operation_unconfirmed" {
+				record.Value = nil
+			}
 			record.Error = "operation_retired"
 		}
 		if e != nil {
@@ -397,6 +411,12 @@ func receiptValue(value any) any {
 	if state, ok := value.(api.SetupState); ok {
 		state.Login = nil
 		return state
+	}
+	// Pending is live in-flight state only; persisted receipts must remain
+	// conservatively unknown across restarts until native confirmation arrives.
+	if receipt, ok := value.(api.Receipt); ok && receipt.Pending {
+		receipt.Pending = false
+		return receipt
 	}
 	return value
 }

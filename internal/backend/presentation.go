@@ -25,10 +25,12 @@ func (s *Service) Draft() api.Draft {
 		pending = *s.draftSend
 	}
 	s.mu.Unlock()
+	var receipt api.Receipt
 	if pending.ID != "" {
-		receipt := api.Receipt{ID: pending.ID, Outcome: pending.Outcome}
+		receipt = api.Receipt{ID: pending.ID, Outcome: pending.Outcome}
 		if receipt.Outcome == "" {
-			receipt = draftReceipt(s.currentEngine().Snapshot(), pending.ID)
+			engine := s.currentEngine()
+			receipt = readDraftReceipt(engine, engine.Snapshot(), pending.ID)
 			if receipt.Outcome == "" {
 				receipt = api.Receipt{ID: pending.ID, Outcome: s.messageMedia.ReceiptStatus(pending.ID)}
 			}
@@ -53,9 +55,7 @@ func (s *Service) Draft() api.Draft {
 			}
 		} else {
 			d.PendingSend = true
-			if d.Notice == "" {
-				d.Notice = "上一条附件消息的原发送结果待核对；请勿用新请求重发。"
-			}
+			d.ReceiptPending = s.draftSend.dispatching || receipt.ID == s.draftSend.ID && receipt.Pending
 		}
 	}
 	d.ReferenceIDs = slices.Clone(d.ReferenceIDs)
@@ -70,6 +70,17 @@ func draftReceipt(v api.Snapshot, id string) api.Receipt {
 	}
 	if v.LastReceipt.ID == id {
 		return v.LastReceipt
+	}
+	return api.Receipt{}
+}
+
+func readDraftReceipt(engine api.Engine, v api.Snapshot, id string) api.Receipt {
+	receipt := draftReceipt(v, id)
+	if receipt.Outcome != "" {
+		return receipt
+	}
+	if reader, ok := engine.(api.SubmissionReceiptReader); ok {
+		return reader.ReadSubmissionReceipt(id)
 	}
 	return api.Receipt{}
 }
@@ -92,7 +103,8 @@ func (s *Service) SaveDraft(d api.Draft) (api.Draft, error) {
 	}
 	d.Quoted = api.BoundQuote(d.Quoted)
 	d.Revision++
-	d.Notice = "" // Only the host can issue persistence notices.
+	// Only the host supplies cleanup and original receipt state.
+	d.Notice, d.CleanupPending, d.RejectedCleanupPending, d.PendingSend, d.ReceiptPending, d.ConsumedFileIDs = "", false, false, false, false, nil
 	d.ReferenceIDs = slices.Clone(d.ReferenceIDs)
 	d.ReferencePositions = slices.Clone(d.ReferencePositions)
 	if err := s.persistDraft(d, s.draftSend); err != nil {
@@ -136,9 +148,10 @@ type draftDocument struct {
 	Send    *draftSend `json:"send,omitempty"`
 }
 
-// Stored before native dispatch. Until the same request's terminal receipt is
-// reconciled, these file IDs cannot be attached to a replacement send.
+// Stored before native dispatch. Until the same request's receipt is reconciled,
+// the draft and any selected files remain tied to the original submission.
 type draftSend struct {
+	dispatching  bool
 	ID           string             `json:"id"`
 	FileIDs      []string           `json:"fileIds"`
 	Text         string             `json:"text"`
@@ -149,13 +162,13 @@ type draftSend struct {
 }
 
 func (s *Service) persistDraft(d api.Draft, send *draftSend) error {
-	d.Notice, d.CleanupPending, d.RejectedCleanupPending, d.PendingSend, d.ConsumedFileIDs = "", false, false, false, nil
+	d.Notice, d.CleanupPending, d.RejectedCleanupPending, d.PendingSend, d.ReceiptPending, d.ConsumedFileIDs = "", false, false, false, false, nil
 	if err := localstate.Write(s.draftFile, draftDocument{Version: 2, Draft: d, Send: send}); err != nil {
 		return errors.New("草稿暂未保存，请保留当前内容后重试")
 	}
 	return nil
 }
-func (s *Service) reserveDraftSend(input api.Submission) error {
+func (s *Service) reserveDraftSend(input api.Submission, revision uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if input.ID == "" {
@@ -170,12 +183,21 @@ func (s *Service) reserveDraftSend(input api.Submission) error {
 	if s.draftSend != nil {
 		return errors.New("上一条附件消息仍待核对或清理")
 	}
-	send := &draftSend{ID: input.ID, FileIDs: slices.Clone(input.FileIDs), Text: input.Text, ReferenceIDs: slices.Clone(input.ReferenceIDs), Quoted: api.BoundQuote(input.Quoted), Revision: s.draft.Revision}
+	send := &draftSend{ID: input.ID, FileIDs: slices.Clone(input.FileIDs), Text: input.Text, ReferenceIDs: slices.Clone(input.ReferenceIDs), Quoted: api.BoundQuote(input.Quoted), Revision: revision, dispatching: true}
 	if err := s.persistDraft(s.draft, send); err != nil {
 		return err
 	}
 	s.draftSend = send
 	return nil
+}
+
+func (s *Service) finishDraftDispatch(receipt api.Receipt) {
+	s.mu.Lock()
+	if s.draftSend != nil && s.draftSend.ID == receipt.ID {
+		s.draftSend.dispatching = false
+	}
+	s.mu.Unlock()
+	s.reconcileDraftReceipt(receipt)
 }
 
 func (s *Service) reconcileDraftReceipt(receipt api.Receipt) {
@@ -206,7 +228,7 @@ func (s *Service) reconcileDraftReceipt(receipt api.Receipt) {
 		send.Outcome = "rejected"
 	}
 	s.mu.Unlock()
-	if receipt.Outcome == "accepted" {
+	if receipt.Outcome == "accepted" && len(send.FileIDs) > 0 {
 		err := errors.New("attachment consumer unavailable")
 		if s.consumeFiles != nil {
 			err = s.consumeFiles(send.FileIDs)
@@ -242,7 +264,7 @@ func (s *Service) ConfigureDraft(path string) error {
 		return nil
 	}
 	var stored draftDocument
-	if err != nil || len(b) > 1024*1024 || json.Unmarshal(b, &stored) != nil || (stored.Version != 1 && stored.Version != 2) || len(stored.Draft.Text) > 256*1024 || len(stored.Draft.ReferenceIDs) > 64 || (stored.Send != nil && (stored.Send.ID == "" || len(stored.Send.FileIDs) == 0 || len(stored.Send.FileIDs) > 8 || (stored.Send.Outcome != "" && stored.Send.Outcome != "accepted" && stored.Send.Outcome != "rejected"))) {
+	if err != nil || len(b) > 1024*1024 || json.Unmarshal(b, &stored) != nil || (stored.Version != 1 && stored.Version != 2) || len(stored.Draft.Text) > 256*1024 || len(stored.Draft.ReferenceIDs) > 64 || (stored.Send != nil && (stored.Send.ID == "" || len(stored.Send.FileIDs) > 8 || (stored.Send.Outcome != "" && stored.Send.Outcome != "accepted" && stored.Send.Outcome != "rejected"))) {
 		s.draftLoadError = errors.New("本机草稿无法读取，原文件已保留；请检查 draft.json 后重新启动")
 		s.draftNotice = s.draftLoadError.Error()
 		return s.draftLoadError
@@ -250,7 +272,7 @@ func (s *Service) ConfigureDraft(path string) error {
 	s.draft = stored.Draft
 	s.draft.Notice = ""
 	s.draftSend = stored.Send
-	if send := s.draftSend; send != nil && send.Outcome == "accepted" && s.draft.Revision == send.Revision && s.draft.Text == send.Text && slices.Equal(s.draft.ReferenceIDs, send.ReferenceIDs) {
+	if send := s.draftSend; send != nil && send.Outcome == "accepted" && s.draft.Revision == send.Revision && s.draft.Text == send.Text && slices.Equal(s.draft.ReferenceIDs, send.ReferenceIDs) && sameDraftQuote(s.draft.Quoted, send.Quoted) {
 		s.draft = api.Draft{Revision: s.draft.Revision + 1, ReferenceIDs: []string{}}
 	}
 	return nil

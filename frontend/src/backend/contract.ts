@@ -95,6 +95,7 @@ export interface Draft {
   cleanupPending?: boolean;
   rejectedCleanupPending?: boolean;
   pendingSend?: boolean;
+  receiptPending?: boolean;
   consumedFileIds?: Array<string>;
   revision: number;
   text: string;
@@ -252,6 +253,7 @@ export interface Receipt {
   deferred?: boolean;
   id: string;
   outcome: string;
+  pending?: boolean;
   message: string;
 }
 export interface Reference {

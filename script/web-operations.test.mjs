@@ -4,9 +4,9 @@ import {createWebOperations,webOperationNotSent} from '../frontend/src/web-opera
 function fixture(){
  const saved=new Map(),posts=[],receipts=new Map();let counter=0,reply;
  const failure=(code,detail)=>Object.assign(Error(detail||code),{code,detail});
- const call=createWebOperations({storage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},identity:()=>String(++counter).padStart(32,'0'),failure,
+ const reopen=()=>createWebOperations({storage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},identity:()=>String(++counter).padStart(32,'0'),failure,
  post:async(path,body)=>{posts.push(body);return await reply(body)},receipt:async id=>receipts.get(id)||{state:'pending'}});
- return {call,posts,receipts,saved,failure,setReply:v=>reply=v};
+ return {call:reopen(),reopen,posts,receipts,saved,failure,setReply:v=>reply=v};
 }
 test('known refusal reads original receipt, correction uses a new explicit ID',async()=>{
  const f=fixture();f.setReply(async b=>{f.receipts.set(b.id,{state:'complete',error:'operation_rejected'});throw f.failure('operation_rejected')});
@@ -93,6 +93,45 @@ test('inflight remote question answer leaves another original question usable',a
 });
 
 const answerPath='/api/v1/conversation/answer-question',pendingKey='caelisbot.pending-operations';
+test('resident submit keeps its ingress ID during a live wait and on lost delivery',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const original={id:'native-original',text:'🙂'};
+ const next={id:'native-next',text:'Which model and tools are available?'};
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'unknown',pending:true}}));
+ assert.deepEqual(await f.call(path,[original],false),{id:original.id,outcome:'unknown',pending:true});
+ const ingress=f.posts[0].id;
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'unknown',pending:true}});
+ assert.equal((await f.call.reconcileSubmit(original.id)).pending,true);
+ assert.equal((await f.call(path,[original],false)).pending,true);
+ await assert.rejects(f.call(path,[next],false),error=>error.webOperationNotSent&&error.code==='operation_unconfirmed');
+ const reopened=f.reopen();
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'unknown'}});
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'unknown');
+ await assert.rejects(reopened(path,[next],false),error=>error.webOperationNotSent&&error.code==='operation_unconfirmed');
+ assert.equal(f.posts.length,1);
+ assert.equal(JSON.parse(f.saved.get(pendingKey))[path],ingress);
+ f.receipts.set(ingress,{state:'complete',value:{id:original.id,outcome:'accepted'}});
+ assert.equal(await reopened.reconcileSubmit(next.id),undefined);
+ assert.equal(JSON.parse(f.saved.get(pendingKey))[path],ingress);
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'accepted');
+ assert.equal((await reopened.reconcileSubmit(original.id)).outcome,'accepted');
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.equal((await reopened(path,[next],false)).id,next.id);
+ assert.equal(f.posts.length,2);
+});
+
+test('dropped resident submit response can read its live receipt without a second POST',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const original={id:'native-original',text:'fixture'};
+ f.setReply(async body=>{
+  f.receipts.set(body.id,{state:'complete',value:{id:original.id,outcome:'unknown',pending:true}});
+  throw f.failure('network');
+ });
+ assert.equal((await f.call(path,[original],false)).pending,true);
+ assert.equal(f.posts.length,1);
+});
+
 function answerFixture(slots,receipts){
  const saved=new Map([[pendingKey,JSON.stringify(slots)]]),reads=[],posts=[];
  const reload=()=>createWebOperations({

@@ -44,9 +44,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	for _, owner := range e.residents() {
 		if old, ok := owner.Operations[in.ID]; ok {
 			scope := e.owner(owner)
+			pending := owner.receiptPendingLocked(in.ID)
 			e.mu.Unlock()
 			receipt, err := existingReceipt(in.ID, fp, old)
 			receipt.ChatOwner = scope
+			receipt.Pending = pending && err == nil
 			return receipt, err
 		}
 	}
@@ -304,8 +306,35 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	}()
 	e.mu.Lock()
 	out := s.LastReceipt
+	out.Pending = s.receiptPendingLocked(id)
 	e.mu.Unlock()
 	return out, nil
+}
+
+// Caller holds engine.mu. Pending is strictly a live in-flight observation on
+// the active connection; persisted disk records always clear it on restart.
+func (s *session) receiptPendingLocked(id string) bool {
+	if id == "" || s.active == nil || s.connection == nil || s.active.request != id ||
+		s.LastReceipt.ID != id || s.LastReceipt.Outcome != "unknown" {
+		return false
+	}
+	select {
+	case <-s.connection.rpc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+func (e *Engine) ReadSubmissionReceipt(id string) api.Receipt {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.residents() {
+		if op, ok := s.Operations[id]; ok && op.Kind == "submit" {
+			return api.Receipt{ID: id, Outcome: op.Outcome, ChatOwner: e.owner(s), Pending: s.receiptPendingLocked(id)}
+		}
+	}
+	return api.Receipt{}
 }
 
 func (e *Engine) accept(s *session, t *turn) {

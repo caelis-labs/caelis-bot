@@ -42,15 +42,22 @@ func (s *Service) stageOutgoing(input api.Submission, files []api.InputFile) boo
 	return true
 }
 
+func outgoingStatus(receipt api.Receipt) string {
+	if receipt.Outcome == "" {
+		return "unknown"
+	}
+	if receipt.Outcome == "unknown" && receipt.Pending {
+		return "sending"
+	}
+	return receipt.Outcome
+}
+
 func (s *Service) finishOutgoing(id string, receipt api.Receipt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.outbox {
 		if s.outbox[i].item.RequestID == id {
-			status := receipt.Outcome
-			if status == "" {
-				status = "unknown"
-			}
+			status := outgoingStatus(receipt)
 			s.outbox[i].item.Status = status
 			s.presentationRevision++
 			_ = s.messageMedia.Mark(id, s.outbox[i].item.Text, status)
@@ -62,7 +69,7 @@ func (s *Service) finishOutgoing(id string, receipt api.Receipt) {
 // A later native echo updates this same request ID instead of creating a second
 // chat message. The quoted model input and internal plugin hints stay out of it.
 func (s *Service) recordInput(input api.Submission, files []api.InputFile, receipt api.Receipt) {
-	if s.chat == nil || input.ID == "" || receipt.Outcome != "accepted" && receipt.Outcome != "rejected" && receipt.Outcome != "unknown" {
+	if s.chat == nil || input.ID == "" || receipt.Outcome == "unknown" && receipt.Pending || receipt.Outcome != "accepted" && receipt.Outcome != "rejected" && receipt.Outcome != "unknown" {
 		return
 	}
 	text := input.Text
@@ -144,7 +151,19 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 			}
 		}
 		if v.LastReceipt.ID == pending.item.RequestID && v.LastReceipt.Outcome != "" {
-			pending.item.Status = v.LastReceipt.Outcome
+			status := outgoingStatus(v.LastReceipt)
+			if pending.item.Status != status {
+				pending.item.Status = status
+				s.presentationRevision++
+				_ = s.messageMedia.Mark(pending.item.RequestID, pending.item.Text, status)
+				if s.chat != nil && (status == "unknown" || status == "rejected") {
+					recorded := pending.item
+					if recorded.ChatOwner == "" {
+						recorded.ChatOwner = v.LastReceipt.ChatOwner
+					}
+					s.chat.Observe([]api.Item{recorded})
+				}
+			}
 		}
 		// A terminal local bubble may remain beside its original anchor, but
 		// a bounded history replacement must not append it as new input.
