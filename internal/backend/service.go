@@ -65,6 +65,7 @@ type Service struct {
 	runtimeLoadError            error
 	pendingDraft                *api.Submission
 	pendingDraftRevision        uint64
+	quotedDraftReceipt          api.Receipt
 	draftSend                   *draftSend
 	draftReconcileMu            sync.Mutex
 	outbox                      []outgoingMessage
@@ -363,9 +364,13 @@ func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 	}
 	s.mu.Unlock()
 	if pendingSend.ID != "" && pendingSend.Outcome == "" {
-		s.reconcileDraftReceipt(readDraftReceipt(s.currentEngine(), v, pendingSend.ID))
+		s.observeDraftReceipt(pendingSend, s.readDraftReceipt(s.currentEngine(), v, pendingSend))
 	}
 	s.mu.Lock()
+	if s.quotedDraftReceipt.ID != "" {
+		receipt := s.quotedDraftReceipt
+		v.QuotedReceipt = &receipt
+	}
 	v = s.presentOutgoing(v)
 	pending := s.pendingDraft
 	pendingRevision := s.pendingDraftRevision
@@ -881,6 +886,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 	s.mu.Lock()
 	if fromComposer && !journalsDraft {
+		s.quotedDraftReceipt = api.Receipt{}
 		s.pendingDraft = &input
 		s.pendingDraftRevision = s.draft.Revision
 	}

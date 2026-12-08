@@ -132,6 +132,18 @@ test('dropped resident submit response can read its live receipt without a secon
  assert.equal(f.posts.length,1);
 });
 
+test('operation capacity refuses the current submit before dispatch and releases its slot on reload',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ f.setReply(async()=>{throw f.failure('operation_capacity');});
+ await assert.rejects(f.call(path,[{id:'at-capacity',text:'draft'}],false),error=>error.code==='operation_capacity'&&webOperationNotSent(error));
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ const reopened=f.reopen();
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.deepEqual(await reopened(path,[{id:'explicit-after-capacity',text:'draft'}],false),{id:'explicit-after-capacity',outcome:'accepted'});
+ assert.equal(f.posts.length,2);
+ assert.notEqual(f.posts[0].id,f.posts[1].id);
+});
+
 function answerFixture(slots,receipts){
  const saved=new Map([[pendingKey,JSON.stringify(slots)]]),reads=[],posts=[];
  const reload=()=>createWebOperations({

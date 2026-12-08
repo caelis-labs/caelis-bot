@@ -121,7 +121,8 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 		confirmed := false
 		awaitingHistory := false
 		for _, item := range v.Items {
-			if item.Kind == "user" && item.RequestID == pending.item.RequestID {
+			if item.Kind == "user" && item.RequestID == pending.item.RequestID &&
+				(pending.item.ChatOwner == "" || pending.item.ChatOwner == item.ChatOwner || item.ChatOwner == "" && pending.item.ChatOwner == chatSnapshotOwner(v)) {
 				confirmed = true
 				break
 			}
@@ -150,8 +151,13 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 				continue
 			}
 		}
-		if v.LastReceipt.ID == pending.item.RequestID && v.LastReceipt.Outcome != "" {
-			status := outgoingStatus(v.LastReceipt)
+		receipt := v.LastReceipt
+		if pending.item.ChatOwner != "" && v.QuotedReceipt != nil && v.QuotedReceipt.ID == pending.item.RequestID {
+			receipt = *v.QuotedReceipt
+		}
+		if receipt.ID == pending.item.RequestID && receipt.Outcome != "" &&
+			(pending.item.ChatOwner == "" || receipt.ChatOwner == pending.item.ChatOwner) {
+			status := outgoingStatus(receipt)
 			if pending.item.Status != status {
 				pending.item.Status = status
 				s.presentationRevision++
@@ -159,7 +165,7 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 				if s.chat != nil && (status == "unknown" || status == "rejected") {
 					recorded := pending.item
 					if recorded.ChatOwner == "" {
-						recorded.ChatOwner = v.LastReceipt.ChatOwner
+						recorded.ChatOwner = receipt.ChatOwner
 					}
 					s.chat.Observe([]api.Item{recorded})
 				}

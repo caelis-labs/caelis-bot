@@ -576,6 +576,7 @@ export interface Snapshot {
   references: Array<Reference>;
   loginPending: boolean;
   lastReceipt: Receipt;
+  quotedReceipt?: Receipt | null;
 }
 export interface Submission {
   id: string;

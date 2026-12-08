@@ -367,7 +367,9 @@ display ID and time, and preserves references through the former display IDs.
 A native observation can restore an older row's durable Session provenance. A card or
 quote references its displayed row, and the host resolves that row to its
 original Session before dispatch. Unavailable or unproven sources receive a
-local refusal. Ordinary input keeps the selected ingress route.
+local refusal. The quoted submission's draft and Web receipt follow that
+original Session even while a different Runtime remains selected. Ordinary
+input keeps the selected ingress route.
 The app projects settled user and Bot text into read-only
 `Notebook/ChatHistory/YYYY/MM/DD.log` files by local date, with `baseline.log`
 for undated history. The archive keeps display order and the original multiline

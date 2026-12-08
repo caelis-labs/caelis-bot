@@ -262,7 +262,10 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   return attempt?.progress.outcome==='sending'||attempt?.progress.outcome==='pending'?visible.filter(file=>!attempt.request.fileIds.includes(file.id)):visible;
  };
  const latestReceipt=useRef<Receipt|undefined>(undefined);
- latestReceipt.current=snapshot?.lastReceipt;
+ const quotedReceipt=snapshot?.quotedReceipt;
+ const requestID=pending.current?.request.id;
+ const observedReceipt=quotedReceipt&&(!requestID||quotedReceipt.id===requestID)?quotedReceipt:snapshot?.lastReceipt;
+ latestReceipt.current=observedReceipt;
  const draftFeedback=(value:Draft)=>value.cleanupPending?t('chat.acceptedCleanupPending'):
   value.rejectedCleanupPending?t('chat.rejectedCleanupPending'):
   value.pendingSend?(value.receiptPending?'':t('chat.sendPending')):value.notice;
@@ -516,7 +519,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   }
  };
  useEffect(()=>{
-  const receipt=snapshot?.lastReceipt;
+  const receipt=observedReceipt;
   if(!receipt?.id)return;
   const attempt=pending.current;
   if(attempt&&receipt.id===attempt.request.id){
@@ -530,7 +533,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    return;
   }
   if(!attempt&&loaded&&sendBlocked&&!receipt.pending)void retryLocalCleanup();
- },[loaded,snapshot?.lastReceipt.id,snapshot?.lastReceipt.outcome,snapshot?.lastReceipt.pending]);
+ },[loaded,observedReceipt?.id,observedReceipt?.outcome,observedReceipt?.pending]);
  const showRecovery=!!error;
  useEffect(()=>{
   const awaitingNative=pending.current?.progress.outcome==='pending'||saved.current.receiptPending;

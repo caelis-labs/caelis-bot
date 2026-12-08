@@ -57,6 +57,8 @@ type Snapshot struct {
 	References           []Reference     `json:"references"`
 	LoginPending         bool            `json:"loginPending"`
 	LastReceipt          Receipt         `json:"lastReceipt"`
+	// QuotedReceipt belongs to a composer submission routed to its quoted conversation.
+	QuotedReceipt *Receipt `json:"quotedReceipt,omitempty"`
 }
 
 type ReportSource struct {

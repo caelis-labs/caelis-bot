@@ -208,6 +208,17 @@ test('history and streaming snapshots preserve Composer props until a control fa
  assert.equal(sameComposerSnapshot(before,{...stream,references:[{id:'reference'}]}),false);
 });
 
+test('the selected runtime staying idle does not hide changes in a quoted receipt',()=>{
+ const current={connection:'ready',phase:'idle',canSend:true,canSteer:false,canInterrupt:false,lastReceipt:{id:'selected-runtime',outcome:'accepted'},references:[]};
+ const waiting={...current,quotedReceipt:{id:'original-quote',outcome:'unknown',pending:true}};
+ const lost={...current,quotedReceipt:{id:'original-quote',outcome:'unknown'}};
+ const accepted={...current,quotedReceipt:{id:'original-quote',outcome:'accepted'}};
+ assert.equal(sameComposerSnapshot(current,waiting),false);
+ assert.equal(sameComposerSnapshot(waiting,{...waiting}),true);
+ assert.equal(sameComposerSnapshot(waiting,lost),false);
+ assert.equal(sameComposerSnapshot(lost,accepted),false);
+});
+
 test('a failed draft write rejects the send and window-switch barrier',async()=>{
  const queue=new DraftQueue();
  queue.enqueue(async()=>{throw new Error('disk failed');});

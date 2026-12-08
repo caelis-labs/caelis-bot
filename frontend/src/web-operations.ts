@@ -133,7 +133,7 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
     return result.value;
    }catch(error){
     const code=(error as {code?:string})?.code;
-    const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched'].includes(code);
+    const refused=code&&['composer_owned_elsewhere','request_id_required','invalid_request','csrf_denied','origin_denied','pair_required','not_dispatched','operation_capacity'].includes(code);
     if(answerID&&code==='request_conflict')throw notSent(error);
     if(refused){if(!resuming)finish(scope);throw answerID||path===submitPath?notSent(error):error}
     let last:WebOperation|undefined;

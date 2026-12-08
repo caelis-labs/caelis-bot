@@ -104,9 +104,10 @@ export function createWebTransport(bootstrap:WebBootstrap){
  const pick=()=>new Promise<unknown>((resolve,reject)=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.addEventListener('cancel',()=>{input.remove();call('desktop.DraftFiles',[]).then(resolve,reject)},{once:true});input.addEventListener('change',()=>{const files=[...(input.files??[])];input.remove();upload(files).then(resolve,reject)},{once:true});input.click();});
  let pasted:File[]=[];const onPaste=(event:ClipboardEvent)=>{pasted=[...(event.clipboardData?.files??[])];};document.addEventListener('paste',onPaste,true);
  const reconcileFromSnapshot=(update:ChatUpdate|undefined)=>{
-  const receipt=update?.snapshot?.lastReceipt;
-  if(receipt?.id&&(receipt.outcome==='accepted'||receipt.outcome==='rejected')){
-   void invoke.reconcileSubmit(receipt.id).catch(()=>{});
+  for(const receipt of [update?.snapshot?.quotedReceipt,update?.snapshot?.lastReceipt]){
+   if(receipt?.id&&(receipt.outcome==='accepted'||receipt.outcome==='rejected')){
+    void invoke.reconcileSubmit(receipt.id).catch(()=>{});
+   }
   }
  };
  const transport:ProductTransport=async<T>(service:string,method:string,args:unknown[],signal?:AbortSignal)=>{

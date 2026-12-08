@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -21,7 +22,7 @@ func (s *Server) reconcileOperation(id string, op operation) (operation, error) 
 	if operationTerminal(op) || op.State != "complete" || op.Native == nil || op.Native.Owner == "" || op.Native.ID == "" {
 		return op, nil
 	}
-	receipt := op.Native.read(s.services.Backend.CurrentRuntimeBinding().Engine)
+	receipt := backend.ReadChatSubmissionReceipt(s.services.Backend, op.Native.Owner, op.Native.ID)
 	if receipt.Outcome != "accepted" && receipt.Outcome != "rejected" {
 		// The journal stays unknown. Only a live owner can project waiting.
 		if receipt.Outcome == "unknown" && receipt.Pending {
@@ -40,20 +41,6 @@ func (s *Server) reconcileOperation(id string, op operation) (operation, error) 
 		return op, err
 	}
 	return next, nil
-}
-
-func (ref nativeReceipt) read(engine api.Engine) api.Receipt {
-	if reader, ok := engine.(api.SubmissionReceiptReader); ok {
-		receipt := reader.ReadSubmissionReceipt(ref.ID)
-		if receipt.ChatOwner == ref.Owner && receipt.ID == ref.ID {
-			return receipt
-		}
-	}
-	v := engine.Snapshot()
-	if v.RuntimeOwner == ref.Owner && v.LastReceipt.ID == ref.ID {
-		return v.LastReceipt
-	}
-	return api.Receipt{}
 }
 
 // Resolve the original pairing proof outside the Web journal lock. This only
