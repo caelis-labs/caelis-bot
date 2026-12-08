@@ -13,7 +13,7 @@ for(const [dir,version,failed] of [[b,'0.17.1-qa.2',false],[bad,'0.17.1-qa.3',tr
  if(failed)writeFileSync(join(dir,'bad.go'),'package main\nimport "os"\nfunc main(){os.Exit(42)}\n');
  execFileSync('go',['build','-tags','managed_update_qa','-trimpath','-ldflags',ldflags,'-o',join(dir,'package/caelisbot'),failed?join(dir,'bad.go'):'.'],{env:{...process.env,CGO_ENABLED:'0',GOOS:'linux',GOARCH:arch},stdio:'inherit'});
  chmodSync(join(dir,'package/caelisbot'),0o755);
- execFileSync('python3',['-c',`import pathlib,tarfile,sys\nr=pathlib.Path(sys.argv[1])\nwith tarfile.open(sys.argv[2],'w:gz',format=tarfile.USTAR_FORMAT) as tar:\n for p in sorted(r.rglob('*')):\n  if p.is_file():\n   i=tar.gettarinfo(str(p),p.relative_to(r).as_posix());i.uid=i.gid=0;i.uname=i.gname=''\n   with p.open('rb') as f:tar.addfile(i,f)`,join(dir,'package'),join(dir,n.archive)]);
+ execFileSync('python3',['-c',`import pathlib,tarfile,sys\nr=pathlib.Path(sys.argv[1])\nwith tarfile.open(sys.argv[2],'w:gz',format=tarfile.USTAR_FORMAT,compresslevel=1) as tar:\n for p in sorted(r.rglob('*')):\n  if p.is_file():\n   i=tar.gettarinfo(str(p),p.relative_to(r).as_posix());i.uid=i.gid=0;i.uname=i.gname=''\n   with p.open('rb') as f:tar.addfile(i,f)`,join(dir,'package'),join(dir,n.archive)]);
  writeFileSync(join(dir,n.manifest),JSON.stringify(create(join(dir,'package'),join(dir,n.archive),version,source,n.platform,'qa'),null,2)+'\n');
  prepareLinux(dir,arch,privateKey,publicKey);
 }

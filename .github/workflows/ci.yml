@@ -58,8 +58,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: ${{ contains(fromJSON(needs.scope.outputs.checks), 'worker') && 'npm' || '' }}
-          cache-dependency-path: package-lock.json
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -80,11 +78,9 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.checks), 'worker')
         timeout-minutes: 5
         run: |
-          npm ci
-          npm run build
           npm install --prefix "$RUNNER_TEMP/worker-report-codex" --no-audit --no-fund --ignore-scripts --no-package-lock --no-save @openai/codex@0.173.0
           source script/env.sh
-          go build -tags production -o .cache/worker-report-bot .
+          node script/build-worker-report-bot.mjs .cache/worker-report-bot
           CAELIS_BOT_TEST_PRODUCT="$PWD/.cache/worker-report-bot" \
             CAELIS_BOT_TEST_CODEX="$RUNNER_TEMP/worker-report-codex/node_modules/.bin/codex" \
             node script/worker-report-resident.mjs
@@ -123,21 +119,56 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-          cache-dependency-path: |
-            go.sum
-            script/env.sh
       - name: Run portable contracts once on Linux
         env:
           CI_CHECK_ART: ${{ contains(fromJSON(needs.scope.outputs.checks), 'art') }}
           CI_CHECK_GO: ${{ contains(fromJSON(needs.scope.outputs.checks), 'go') }}
         run: |
           if [[ "$CI_CHECK_GO" == true ]]; then
-            bash script/check.sh portable
+            bash script/check.sh portable-shared
           else
             bash script/check.sh frontend
           fi
+  shared-race:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'go')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: "off"
+      GOCACHE: ${{ github.workspace }}/.cache/go-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run heavy portable Go race suites in parallel
+        run: bash script/check-portable-go.sh race-heavy
+  linux-upgrade:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.checks), 'linux-upgrade')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+      GOCACHE: ${{ github.workspace }}/.cache/go-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci && npm run build
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Build both managed architectures and run native Linux upgrade recovery at umask 077
-        if: contains(fromJSON(needs.scope.outputs.checks), 'linux-upgrade')
         run: bash script/ci-linux-headless.sh
   windows-product:
     needs: scope
@@ -173,7 +204,7 @@ jobs:
   # Keep the existing required check name. Failed/cancelled/missing jobs must
   # fail this gate. The selection defines which jobs may be skipped.
   product:
-    needs: [scope, shared-product, macos-product, windows-product]
+    needs: [scope, shared-product, shared-race, linux-upgrade, macos-product, windows-product]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -183,6 +214,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             script/ci-scope.mjs
+            script/frontend-tests.mjs
             script/release-version.mjs
             .node-version
           sparse-checkout-cone-mode: false
@@ -193,7 +225,9 @@ jobs:
         env:
           CI_CHECKS: ${{ needs.scope.outputs.checks }}
           CI_SCOPE_RESULT: ${{ needs.scope.result }}
+          CI_SHARED_RESULT: ${{ needs.shared-product.result }}
+          CI_SHARED_RACE_RESULT: ${{ needs.shared-race.result }}
+          CI_LINUX_UPGRADE_RESULT: ${{ needs.linux-upgrade.result }}
           CI_MACOS_RESULT: ${{ needs.macos-product.result }}
           CI_WINDOWS_RESULT: ${{ needs.windows-product.result }}
-          CI_SHARED_RESULT: ${{ needs.shared-product.result }}
         run: node script/ci-scope.mjs --gate

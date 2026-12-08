@@ -93,15 +93,16 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 }
 
 type interaction struct {
-	readTool   *wire.ToolCallUpdate
-	turn       *turn
-	card       api.Approval
-	fields     map[string]wire.ElicitationPropertySchemaString
-	answer     chan api.Decision
-	written    chan bool
-	requestID  string
-	selected   string
-	recordCard bool
+	readTool     *wire.ToolCallUpdate
+	turn         *turn
+	card         api.Approval
+	fields       map[string]wire.ElicitationPropertySchemaString
+	answer       chan api.Decision
+	writeStarted chan struct{}
+	written      chan bool
+	requestID    string
+	selected     string
+	recordCard   bool
 }
 
 func publicApprovals(s *session) []api.Approval {
@@ -159,8 +160,9 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		s.approvals = map[string]*interaction{}
 	}
 	i.answer = make(chan api.Decision, 1)
+	i.writeStarted = make(chan struct{})
 	i.written = make(chan bool, 1)
-	if err := wire.OnResponseWrite(ctx, func() {}, func(written bool) {
+	if err := wire.OnResponseWrite(ctx, func() { close(i.writeStarted) }, func(written bool) {
 		e.mu.Lock()
 		accepted := written && i.selected != ""
 		if accepted && i.requestID != "" {
@@ -371,14 +373,29 @@ func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecis
 	e.signal()
 	disconnected := s.connection.rpc.Done()
 	e.mu.Unlock()
-	select {
-	case written := <-i.written:
-		if written {
-			return nil
+	// The original callback now owns the response and its receipt. The active
+	// Runtime can change while the peer drains this connection.
+	api.ReleaseDecisionAdmission(ctx)
+	turnDone := i.turn.done
+	for {
+		select {
+		case written := <-i.written:
+			if written {
+				return nil
+			}
+		case <-ctx.Done():
+		case <-disconnected:
+		case <-turnDone:
+			select {
+			case <-i.writeStarted:
+				// The peer can finish the turn before the write callback
+				// confirms the response it just read.
+				turnDone = nil
+				continue
+			default:
+			}
 		}
-	case <-ctx.Done():
-	case <-disconnected:
-	case <-i.turn.done:
+		break
 	}
 	select {
 	case written := <-i.written:

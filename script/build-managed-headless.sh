@@ -34,10 +34,13 @@ cp docs/release.md "$BOT_UPDATE_OUTPUT/package/README.md"
 chmod 644 "$BOT_UPDATE_OUTPUT/package/ASSET-LICENSE.md" "$BOT_UPDATE_OUTPUT/package/LICENSE" "$BOT_UPDATE_OUTPUT/package/README.md" "$BOT_UPDATE_OUTPUT/package/Resources/"*
 chmod 755 "$BOT_UPDATE_OUTPUT/package/caelisbot" "$BOT_UPDATE_OUTPUT/package/Helpers/caelis"
 BOT_UPDATE_ARCHIVE="$BOT_UPDATE_OUTPUT/caelisbot-$BOT_UPDATE_VERSION-linux-$BOT_UPDATE_ARCH.tar.gz"
-python3 - "$BOT_UPDATE_OUTPUT/package" "$BOT_UPDATE_ARCHIVE" <<'PY'
+BOT_UPDATE_GZIP_LEVEL=9
+if [[ "$BOT_UPDATE_KIND" == qa ]]; then BOT_UPDATE_GZIP_LEVEL=1; fi
+python3 - "$BOT_UPDATE_OUTPUT/package" "$BOT_UPDATE_ARCHIVE" "$BOT_UPDATE_GZIP_LEVEL" <<'PY'
 import pathlib,sys,tarfile
 root=pathlib.Path(sys.argv[1])
-with tarfile.open(sys.argv[2],'w:gz',format=tarfile.USTAR_FORMAT) as tar:
+level=int(sys.argv[3])
+with tarfile.open(sys.argv[2],'w:gz',format=tarfile.USTAR_FORMAT,compresslevel=level) as tar:
     for member in sorted(root.rglob('*')):
         if member.is_file():
             info=tar.gettarinfo(str(member),member.relative_to(root).as_posix())
