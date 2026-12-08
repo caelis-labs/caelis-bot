@@ -58,3 +58,28 @@ test('Codex schema generation rejects a CLI outside the manifest baseline before
     assert.match(result.stderr, /Expected codex-cli 7\.8\.9/);
   });
 });
+
+test('portable Go test partitions cover every package exactly once', {skip:process.platform === 'win32'}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-go-partitions-'));
+  try {
+    const fixtureFile = join(dir, 'embed.txt');
+    const overlay = join(dir, 'overlay.json');
+    writeFileSync(fixtureFile, 'partition check\n');
+    writeFileSync(overlay, JSON.stringify({Replace: {'frontend/dist/ci-compile-only.txt': fixtureFile}}));
+    const env = {...process.env, GOWORK: 'off', GOFLAGS: `-overlay=${overlay}`};
+    const all = execFileSync('go', ['list', './...'], {env, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean).sort();
+    const rows = execFileSync('bash', ['script/check-portable-go.sh', 'list-partitions'], {env, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean);
+    const seen = new Map();
+    for (const row of rows) {
+      const [partition, pkg] = row.split('\t');
+      assert.ok(['portable', 'race-light', 'race-heavy'].includes(partition), `unexpected partition: ${partition}`);
+      assert.ok(!seen.has(pkg), `duplicate package ${pkg} in ${seen.get(pkg)} and ${partition}`);
+      seen.set(pkg, partition);
+    }
+    assert.deepEqual([...seen.keys()].sort(), all);
+    assert.ok([...seen.values()].includes('race-heavy'));
+    assert.ok([...seen.values()].includes('race-light'));
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

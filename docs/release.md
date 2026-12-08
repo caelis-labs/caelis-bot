@@ -24,11 +24,13 @@ Product CI selects checks from the exact pull request diff.
 | Dependencies, CI routing, unknown paths or manual Product checks dispatch | Broad validation |
 
 The same selection controls the jobs and the required `product` gate. A failed scope or a missing, failed,
-cancelled or unexpectedly skipped job fails the gate. The shared Linux job runs portable Go tests once,
-including race tests for process ownership, recovery and persistence. Desktop jobs exercise platform Go
-adapters and a small number of native integration contracts. Windows also compile-links both release
-entrypoints using a temporary embed fixture. Synthetic macOS capture, Worker delivery,
-native SSH and the Linux upgrade fixture run for their related changes. PR and manual Product checks use no release credentials.
+cancelled or unexpectedly skipped job fails the gate. The shared Linux jobs run portable Go tests once in
+disjoint partitions (`shared-product` for frontend, portable contracts and lighter race suites; `shared-race`
+in parallel for the longest race suites covering process ownership, recovery and persistence). Desktop jobs
+exercise platform Go adapters and a small number of native integration contracts, precompiling target
+packages before serialized `-p 1` execution. Windows also compile-links both release entrypoints using a
+temporary embed fixture. Synthetic macOS capture, Worker delivery, native SSH and the parallel
+`linux-upgrade` fixture run for their related changes. PR and manual Product checks use no release credentials.
 
 Release-please maintains one version PR. Merging it through the protected gate authorizes release-please to
 create the stable tag and draft. The same workflow matches the tag against release-please's SHA and package
