@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
@@ -356,6 +358,73 @@ func TestACPDistinguishesPermissionAndQuestion(t *testing.T) {
 	}
 	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
 }
+
+type delayedResponseWriter struct {
+	frames  chan string
+	release <-chan struct{}
+}
+
+func (w delayedResponseWriter) Write(p []byte) (int, error) {
+	w.frames <- string(p)
+	<-w.release
+	return len(p), nil
+}
+
+func TestACPQuestionWriteCanCompleteAfterTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		active := &turn{id: "turn", done: make(chan struct{})}
+		s := &session{active: active}
+		e := &Engine{resident: s, changed: make(chan struct{})}
+		c := &connection{engine: e, session: s, id: "session"}
+		peerOutput, peerInput := io.Pipe()
+		release := make(chan struct{}, 1)
+		writer := delayedResponseWriter{frames: make(chan string, 1), release: release}
+		rpc, err := wire.NewUnstartedConnection(func(ctx context.Context, _ string, raw json.RawMessage) (any, *wire.RequestError) {
+			return stableCallback(ctx, raw, c.CreateElicitation)
+		}, writer, peerOutput, wire.ConnectionOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			close(release)
+			_ = rpc.Close()
+			_ = rpc.Wait(context.Background())
+		}()
+		c.rpc, s.connection = rpc, c
+		rpc.Start()
+		const question = `{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{` +
+			`"mode":"form","message":"Choose a value","sessionId":"session",` +
+			`"requestedSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}}`
+		if _, err := io.WriteString(peerInput, question+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		card := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
+		result := make(chan error, 1)
+		go func() {
+			result <- e.Decide(t.Context(), api.Decision{ID: card.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}})
+		}()
+		var reply struct {
+			Result wire.CreateElicitationResponse
+		}
+		if frame := <-writer.frames; json.Unmarshal([]byte(frame), &reply) != nil || reply.Result.Accept == nil || reply.Result.Accept.Content["value"] != "one" {
+			t.Fatalf("unexpected answer on the wire: %s", frame)
+		}
+		// The peer can finish the prompt as soon as it reads the response.
+		// Hold the writer's return so its callback cannot publish the receipt yet.
+		close(active.done)
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("decision returned before its write was confirmed: %v", err)
+		default:
+		}
+		release <- struct{}{}
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {
 	options := fixtureOptions(t, "bridge")
 	e := fixtureEngine(t, options, true)
