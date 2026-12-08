@@ -132,6 +132,44 @@ test('dropped resident submit response can read its live receipt without a secon
  assert.equal(f.posts.length,1);
 });
 
+test('restart refusal releases the resident send slot after reload, including a lost POST response',async()=>{
+ for(const dropResponse of [false,true]){
+  const f=fixture(),path='/api/v1/conversation/submit';
+  const blocked={id:'native-restart-refused',text:'keep this draft'};
+  const rejection={id:blocked.id,outcome:'rejected'};
+  f.setReply(async body=>{
+   f.receipts.set(body.id,{state:'complete',value:rejection});
+   if(dropResponse)throw f.failure('network');
+   return {value:rejection};
+  });
+  assert.deepEqual(await f.call(path,[blocked],false),rejection);
+  assert.equal(f.posts.length,1);
+  assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+
+  const reopened=f.reopen();
+  const next={...blocked,id:'native-after-restart-cancelled'};
+  f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+  assert.deepEqual(await reopened(path,[next],false),{id:next.id,outcome:'accepted'});
+  assert.deepEqual(f.posts.map(({args})=>args[0]),[blocked,next]);
+  assert.notEqual(f.posts[0].id,f.posts[1].id);
+ }
+});
+
+test('draft read on reload releases a saved restart refusal without posting again',async()=>{
+ const f=fixture(),path='/api/v1/conversation/submit';
+ const ingress='original-web-id',rejected={id:'original-input-id',outcome:'rejected'};
+ f.saved.set(pendingKey,JSON.stringify({[path]:ingress}));
+ f.receipts.set(ingress,{state:'complete',value:rejected});
+ const reopened=f.reopen();
+ assert.deepEqual(await reopened.reconcileSubmit(),rejected);
+ assert.deepEqual(JSON.parse(f.saved.get(pendingKey)),{});
+ assert.equal(f.posts.length,0);
+ f.setReply(async body=>({value:{id:body.args[0].id,outcome:'accepted'}}));
+ assert.equal((await reopened(path,[{id:'explicit-after-reload',text:'keep this draft'}],false)).outcome,'accepted');
+ assert.equal(f.posts.length,1);
+ assert.notEqual(f.posts[0].id,ingress);
+});
+
 test('operation capacity refuses the current submit before dispatch and releases its slot on reload',async()=>{
  const f=fixture(),path='/api/v1/conversation/submit';
  f.setReply(async()=>{throw f.failure('operation_capacity');});

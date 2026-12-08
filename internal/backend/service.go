@@ -823,7 +823,10 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			s.admission.RUnlock()
 		}
 	}()
-	if s.restarting || s.setupRequired {
+	if s.restarting {
+		return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
+	}
+	if s.setupRequired {
 		if !fromComposer {
 			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
 		}

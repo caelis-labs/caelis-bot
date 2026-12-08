@@ -138,6 +138,52 @@ func webSubmission(server *Server, client *client, operationID string) *httptest
 	return w
 }
 
+func TestWebSubmissionRefusedBeforeRestartDispatch(t *testing.T) {
+	engine := &receiptEngine{}
+	engine.set("original-owner", "", "")
+	s := testServer(t, engine)
+	c := pairClient(t, s)
+	c.claim(t, false)
+	b := s.services.Backend
+	if err := b.PrepareRestart(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.CancelRestart)
+	submit := func(webID, requestID string) *httptest.ResponseRecorder {
+		return c.request("/api/v1/conversation/submit", map[string]any{"id": webID, "args": []any{api.Submission{ID: requestID, Text: "fixture"}}})
+	}
+	assertReceipt := func(w *httptest.ResponseRecorder, id, outcome string) {
+		t.Helper()
+		var response struct{ Value api.Receipt }
+		if err := json.Unmarshal(w.Body.Bytes(), &response); w.Code != 200 || err != nil || response.Value.ID != id || response.Value.Outcome != outcome {
+			t.Errorf("want %s for %s: %d %s", outcome, id, w.Code, w.Body)
+		}
+	}
+
+	const blockedOperation, blockedInput = "web-restart-blocked", "restart-blocked"
+	post := submit(blockedOperation, blockedInput)
+	if engine.calls != 0 {
+		t.Fatal("restart admission dispatched the blocked input")
+	}
+	b.CancelRestart()
+	assertReceipt(post, blockedInput, "rejected")
+	assertReceipt(webSubmission(s, c, blockedOperation), blockedInput, "rejected")
+	assertReceipt(submit(blockedOperation, blockedInput), blockedInput, "rejected")
+	if engine.calls != 0 || !s.UpdateQuiescent() {
+		t.Fatal("original rejection replayed or continued blocking updates")
+	}
+
+	// A fresh explicit send is admitted once. Losing confirmation after
+	// dispatch still leaves the original input unknown, even on a second read.
+	const nextOperation, nextInput = "web-restart-next", "restart-next"
+	assertReceipt(submit(nextOperation, nextInput), nextInput, "unknown")
+	assertReceipt(webSubmission(s, c, nextOperation), nextInput, "unknown")
+	assertReceipt(submit(nextOperation, nextInput), nextInput, "unknown")
+	if engine.calls != 1 || s.UpdateQuiescent() {
+		t.Fatal("explicit input was skipped, replayed, or falsely settled", engine.calls)
+	}
+}
+
 type attachmentRefusalEngine struct {
 	receiptEngine
 	refusals   int
