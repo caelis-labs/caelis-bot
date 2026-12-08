@@ -1,6 +1,6 @@
 ---
 name: bot-core
-description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, Notebook workflows, media, desktop chat, and channel or extension setup.
+description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, local event callbacks, Notebook workflows, media, desktop chat, and channel or extension setup.
 ---
 
 # Caelis Bot tool manual
@@ -16,7 +16,8 @@ to confirm the current name, input schema, and availability before calling.
 | --- | --- | --- |
 | Start or steer work, choose a model or machine, exchange files, or manage a task card | `bot_delegate`, `bot_tasks` · [Tasks](references/tasks.md) | Read the original task and collect every page or chunk of its result. |
 | Handle a Worker approval or question | `bot_interactions` · [Interactions](references/interactions.md) | Read the exact original request and choices. Follow its receipt and the original task. |
-| Wait on work, arrange a wake or manage a reminder | `bot_schedule`, `bot_schedule_update` · [Follow-ups](references/follow-ups.md), [Events](references/events.md), [Reminders](references/reminders.md) | Check the original Worker notice or read back the saved arrangement before promising a wake. |
+| Wait on work, schedule a clock wake, or manage a reminder | `bot_schedule`, `bot_schedule_update` · [Follow-ups](references/follow-ups.md), [Events](references/events.md), [Reminders](references/reminders.md) | Check the original Worker notice or read back the saved arrangement before promising a wake. |
+| Register a one-shot local callback, start its watcher, or handle an unread callback notice | `bot_schedule_update`, `bot_schedule` · [Events](references/events.md#register-a-one-shot-local-event-callback) | Check `eventCallbackAvailable` and save the returned handle. On wakeup, use `inbox` and page each `read_callback` through `complete: true`. The host clears the letter after confirmed delivery of the final page. |
 | Find out whether an action took effect | [Recovery](references/recovery.md) | Read the original owner, request, or receipt. An accepted input can precede execution or completion. |
 | Find earlier context or save useful notes | [Memory](references/memory.md) | Read the current file or original record. Verify edits by reading them back. |
 | Reuse or clean up workspaces, artifacts, caches, or downloads | [Resources](references/resources.md) | Check the resource owner and active users before reclaiming it. |

@@ -80,6 +80,38 @@ func TestInstalledComputerInteractionGuidance(t *testing.T) {
 	}
 }
 
+func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
+	path, err := Install(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "events.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(events)
+	for _, required := range []string{
+		"eventCallbackAvailable",
+		`"type":"callback"`,
+		"Notebook/scripts/",
+		"read_callback",
+		"409 Conflict",
+		"untrusted data evidence",
+		`"registered"`,
+		"`id`, `callback`, `receiptId`, `label`",
+		"## Availability and delivery",
+	} {
+		if !strings.Contains(text, required) {
+			t.Errorf("installed events guidance missing %q", required)
+		}
+	}
+	for _, retired := range []string{"shellObservationAvailable", "dry_run", "Notebook Shell", "CEL", "`kind`: `\"schedule\"`", "(ID, label, context,"} {
+		if strings.Contains(text, retired) {
+			t.Errorf("retired or inaccurate term %q remains in events guidance", retired)
+		}
+	}
+}
+
 func TestInstallProjectsReviewedPluginCatalog(t *testing.T) {
 	root := t.TempDir()
 	oldScripts := filepath.Join(root, "app-skills", "bot-core", "scripts")

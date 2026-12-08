@@ -200,6 +200,9 @@ func readSession(path string) (*session, error) {
 		s.lost = true
 		if s.Task.ID != "" {
 			s.Task.Status = "unknown"
+			if request := s.LastReceipt.ID; s.LastReceipt.Outcome == "unknown" && s.Operations[request].Kind == "send" {
+				s.finishUnconfirmedInput(s.Operations[request].Turn, request, "unknown")
+			}
 		}
 	}
 	return s, nil

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -241,8 +240,6 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	if err := os.Mkdir(notebook, 0700); err != nil {
 		t.Fatal(err)
 	}
-	observer := NewNotebookObserver(settings, notebook)
-	resident.ConfigureShellObserver(observer)
 	s := New(opts)
 	defer closeNativeFixture(t, s)
 	manager, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "caelis", &reportLoopRuntime{Session: s}, resident, s.Snapshot)
@@ -686,7 +683,6 @@ return 'RESIDENT_SCOPE_OK';
 	if err := resident.ConfigureTasks(manager, nil); err != nil {
 		t.Fatal(err)
 	}
-	resident.ConfigureShellObserver(observer)
 	restartedBridge, err := bot.Serve(resident)
 	if err != nil {
 		t.Fatal(err)
@@ -759,15 +755,6 @@ return 'RESIDENT_SCOPE_OK';
 	run("CASE_STDIO_NATIVE_SCHEDULE_CONTEXT", "bot_schedule", map[string]any{"request": map[string]any{"type": "context"}}, nil)
 	run("CASE_STDIO_NATIVE_GESTURE", "bot_gesture", map[string]any{"action": "nod"}, nil)
 	schedule := map[string]any{"type": "after", "id": "native-reviewed-schedule", "seconds": 3600, "context": "Read the original fixture result."}
-	shellAvailable := observer.ShellObservationAvailable(ctx)
-	if shellAvailable {
-		schedule["seconds"] = 1
-		schedule["observe"] = "printf '%s' '{\"ready\":true}'"
-		if runtime.GOOS == "windows" {
-			schedule["observe"] = "'{\"ready\":true}'"
-		}
-		schedule["when"] = "event.ready == true"
-	}
 	scheduleArgs := map[string]any{"request": schedule}
 	review(`{"option_id":"cancel","rationale":"Reject the synthetic registration."}`, nil)
 	run("CASE_STDIO_NATIVE_SCHEDULE_DENIED", "bot_schedule_update", scheduleArgs, nil)
@@ -778,28 +765,6 @@ return 'RESIDENT_SCOPE_OK';
 	run("CASE_STDIO_NATIVE_SCHEDULE_ALLOWED", "bot_schedule_update", scheduleArgs, nil)
 	if out := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"read","handle":"schedule:native-reviewed-schedule"}}`)); out.IsError {
 		t.Fatal("approved native MCP registration did not persist the schedule", out.StructuredContent)
-	}
-	if shellAvailable {
-		var occurrence string
-		waitAcceptance(t, ctx, func() bool {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			for id, record := range s.state.Operations {
-				if strings.HasPrefix(id, "occurrence:") && record.Source.Kind == "external_material" &&
-					succeeded(wire.Outcome(record.Outcome)) && s.fixtureScheduledTurnTerminal(record.TurnID) {
-					occurrence = id
-					return true
-				}
-			}
-			return false
-		})
-		read, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "read", "handle": occurrence}})
-		out := resident.CallTool(ctx, "bot_schedule", read)
-		data, _ := json.Marshal(out.StructuredContent)
-		if out.IsError || !strings.Contains(string(data), `"ready":true`) || !strings.Contains(string(data), "native-reviewed-schedule") {
-			t.Fatal("native resident wake lost its original Shell observation")
-		}
-		t.Log("reviewed MCP registration, managed Core Shell, original occurrence and native resident turn completed")
 	}
 	run("CASE_STDIO_NATIVE_SCHEDULE_REMOVE", "bot_schedule_update", map[string]any{"request": map[string]any{
 		"type": "remove", "automation": "schedule:native-reviewed-schedule",

@@ -19,7 +19,9 @@ submission. Do not create a replacement to recover a missing receipt.
 
 Accepted or rejected input stays settled after a later display/read timeout.
 Never resend input or approval to repair a stale surface. Inspect original
-arrangements and external action receipts under the same rule. A stop after
+arrangements and external action receipts under the same rule. An interrupted
+`bot_schedule` `read_callback` leaves the unread letter intact; resume with its
+cursor or reread from `bot_schedule` `inbox` without re-issuing the watcher. A stop after
 dispatch may leave effects unknown; it cannot undo completed effects. Native
 approval decisions follow [Interactions](interactions.md).
 

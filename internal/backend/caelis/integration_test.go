@@ -286,7 +286,7 @@ func TestNativeHostIntegration(t *testing.T) {
 	}
 	h := &acceptanceTools{defs: fixtureDefinitions("string")}
 	var s *Session
-	nativeEngine, nativeErr := eventplan.Open(filepath.Join(root, "events.json"), nil, time.Now())
+	nativeEngine, nativeErr := eventplan.Open(filepath.Join(root, "events.json"), time.Now())
 	if nativeErr != nil {
 		t.Fatal(nativeErr)
 	}
@@ -760,7 +760,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 	if !t.Run("B00_native_event_activation", func(t *testing.T) {
 		now := time.Now()
 		definition := eventplan.Event{ID: "native-event", Label: "Native event", Kind: "wake", Context: "CASE_NATIVE_EVENT_FIRE"}
-		plan, err := nativeEngine.Save(eventplan.Plan{ID: definition.ID, Kind: "after", Seconds: 1}, &definition, now, nil)
+		plan, err := nativeEngine.Save(eventplan.Plan{ID: definition.ID, Kind: "after", Seconds: 1}, &definition, now)
 		if err != nil {
 			t.Fatal("seed scheduler fixture", err)
 		}

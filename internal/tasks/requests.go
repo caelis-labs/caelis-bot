@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -28,12 +29,10 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 	defer cancel()
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
+	var readErr error
 	for ctx.Err() == nil {
 		receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
-		if err != nil {
-			return task, callErr
-		}
-		if settledRequestOutcome(receipt.Outcome) {
+		if err == nil && settledRequestOutcome(receipt.Outcome) {
 			task.Outcome = receipt.Outcome
 			if receipt.Outcome != "accepted" {
 				if receipt.Kind == "start" {
@@ -43,15 +42,27 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 			}
 			return task, nil
 		}
-		if !receipt.Pending {
-			break
+		// A transient owner read failure says nothing about an already
+		// dispatched prompt. Keep reading the original operation within budget.
+		var identityErr originalOperationReadError
+		switch {
+		case errors.As(err, &identityErr):
+			return task, err
+		case errors.Is(err, api.ErrWorkOperationUnsupported), err == nil && !receipt.Pending:
+			return task, nil
 		}
+		readErr = err
 		select {
 		case <-ctx.Done():
 		case <-tick.C:
 		}
 	}
-	return task, callErr
+	if readErr != nil {
+		// A read failure can carry an adapter's validation error. It cannot
+		// be passed up as a rejection of the original submission.
+		return task, fmt.Errorf("original Worker receipt read failed: %v", readErr)
+	}
+	return task, nil
 }
 
 // Only exact native input receipts may resolve the original task intent.

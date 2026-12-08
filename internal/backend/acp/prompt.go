@@ -233,6 +233,13 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
 	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id, WorkspaceRules: input.workspaceRules}
 	s.Operations[id] = record
+	if kind == "send" && s.Task.ID != "" && !c.usingV2() {
+		// ACP v1 can stream tools for the entire turn before its prompt
+		// response. Reserve the outgoing message's position with the intent.
+		pending := item
+		pending.TurnKey, pending.Status, pending.SeenAt = t.id, "pending", time.Now().UnixMicro()
+		s.Items = append(s.Items, pending)
+	}
 	if s.Task.ID != "" {
 		s.Task.Status, s.Task.Outcome, s.Task.Result = "running", "unknown", ""
 		s.Task.Failure = nil
@@ -308,15 +315,18 @@ func (e *Engine) accept(s *session, t *turn) {
 	op.Outcome = "accepted"
 	s.Operations[t.request] = op
 	item := t.user
-	item.TurnKey = t.id
-	item.Status = "completed"
-	item.SeenAt = time.Now().UnixMicro()
-	// V1 can show live output while its prompt response is still pending.
+	item.TurnKey, item.Status, item.SeenAt = t.id, "completed", time.Now().UnixMicro()
 	first := slices.IndexFunc(s.Items, func(i api.Item) bool { return i.TurnKey == t.id })
-	if first < 0 {
+	switch {
+	case first < 0:
 		s.Items = append(s.Items, item)
-	} else {
-		// Keep the previous slice intact in case confirm has to roll back.
+	case s.Items[first].ID == item.ID && s.Items[first].Kind == "user" && s.Items[first].Status == "pending":
+		item.SeenAt = s.Items[first].SeenAt
+		s.Items = slices.Clone(s.Items)
+		s.Items[first] = item
+	default:
+		// Older records and other ACP paths can project output before the user
+		// row. Keep the previous slice intact in case confirm rolls back.
 		s.Items = slices.Insert(slices.Clone(s.Items), first, item)
 	}
 	owner := e.owner(s)
@@ -361,14 +371,14 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	defer close(t.done)
 	// A cancellation can be confirmed before the agent emitted any evidence
 	// that it inserted the user message.
-	if err == nil && reason != wire.StopReasonCancelled {
+	if err == nil && reason != "" && reason != wire.StopReasonCancelled {
 		err = e.confirm(s, t)
 	}
 	priorOutcome := s.LastReceipt.Outcome
 	switch {
 	case err != nil:
 		var rpc *wire.RequestError
-		if s.LastReceipt.Outcome == "unknown" && (preWrite || errors.As(err, &rpc) && (rpc.Code == wire.NewInvalidParams(nil).Code || rpc.Code == wire.NewAuthRequired(nil).Code)) {
+		if s.LastReceipt.Outcome == "unknown" && (preWrite || errors.As(err, &rpc) && (rpc.Code == wire.NewInvalidParams(nil).Code || rpc.Code == wire.NewAuthRequired(nil).Code || rpc.Code == wire.NewMethodNotFound("").Code)) {
 			s.LastReceipt.Outcome = "rejected"
 			op := s.Operations[t.request]
 			op.Outcome = "rejected"
@@ -378,7 +388,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 			s.Phase = "unknown"
 			s.lost = true
 		}
-	case reason == unknownStopReason:
+	case reason == "" || reason == unknownStopReason:
 		s.Phase, s.IdleConfirmed = "unknown", true
 	case reason == wire.StopReasonEndTurn:
 		s.Phase = "completed"
@@ -390,7 +400,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	if s.LastReceipt.Outcome != "accepted" && !t.stableFirstPrompt {
 		// Session-scoped updates observed during an unconfirmed continuation
 		// can belong to an earlier turn. Do not retain them as its result.
-		s.Items = slices.DeleteFunc(s.Items, func(item api.Item) bool { return item.TurnKey == t.id })
+		s.finishUnconfirmedInput(t.id, t.request, s.LastReceipt.Outcome)
 		s.Task.Result = ""
 	}
 	for i := range s.Items {
@@ -463,6 +473,9 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		if s.Task.ID != "" {
 			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
 		}
+		if priorOutcome == "unknown" && !t.stableFirstPrompt {
+			s.finishUnconfirmedInput(t.id, t.request, priorOutcome)
+		}
 	}
 	e.signal()
 	tools := t.tools
@@ -470,6 +483,23 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	e.consumeSeed(s, tools)
 	if tools != nil && tools.FinishTurn != nil {
 		tools.FinishTurn()
+	}
+}
+
+// Preserve the outgoing input and its stable history cursor. Session-scoped
+// output collected before confirmation has no durable attribution to this turn.
+func (s *session) finishUnconfirmedInput(turnID, requestID, outcome string) {
+	if turnID == "" {
+		return
+	}
+	// A caller may still hold the prior savedSession as a rollback checkpoint.
+	s.Items = slices.DeleteFunc(slices.Clone(s.Items), func(item api.Item) bool {
+		return item.TurnKey == turnID && !(item.ID == requestID && item.RequestID == requestID && item.Kind == "user" && item.Status != "completed")
+	})
+	for i := range s.Items {
+		if item := &s.Items[i]; item.TurnKey == turnID {
+			item.Status = outcome
+		}
 	}
 }
 func scheduledInput(source api.SystemSource) bool {

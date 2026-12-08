@@ -104,6 +104,11 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 	if scheduled && r.events != nil && !(legacyBlocked && wake.Runtime == r.provider && (wake.Status == "unknown" || wake.Status == "dispatching")) {
 		offer(r.events.NextCheck(now))
 	}
+	if scheduled && !(legacyBlocked && wake.Runtime == r.provider && (wake.Status == "unknown" || wake.Status == "dispatching")) {
+		if svc := r.eventCallbackService(); svc != nil {
+			offer(svc.NextCheck(r.provider, now))
+		}
+	}
 	// A still-due producer can be deferred by admission or storage. It can
 	// retry on an external edge or the next bounded attempt without spinning.
 	if !next.IsZero() && !next.After(now) {
