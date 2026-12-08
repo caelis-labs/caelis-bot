@@ -484,6 +484,53 @@ test('a suspended Worker history read bridges a gap in native order',async()=>{
  assert.deepEqual([...result.earlier,result.latest].flatMap(entry=>entry.history.items.map(row=>row.id)),['a','b','c','d','e','f']);
 });
 
+const continuationInput={id:'original-input',historyId:'original-input',turnKey:'continuation',kind:'user',status:'pending',text:'Same request text'};
+const continuationTool={id:'tool-run',historyId:'tool-run',turnKey:'continuation',kind:'activity',status:'completed',workerTool:{kind:'read'}};
+const continuationPage=(items,before='')=>({status:'completed',messages:[],history:{paged:true,before,items}});
+
+test('delivery updates keep the original order and retire unconfirmed cached output',()=>{
+ const history=continuationPage([continuationInput,continuationTool]);
+ const accepted={...continuationInput,status:'completed'};
+ const sameText={...accepted,id:'new-input',historyId:'new-input',turnKey:'new-continuation'};
+ assert.deepEqual(workerMessages(history,[accepted,continuationTool,sameText]).map(row=>[row.id,row.status]),
+  [['original-input','completed'],['tool-run','completed'],['new-input','completed']]);
+ for(const status of ['unknown','rejected']){
+  const settled={...continuationInput,status};
+  assert.deepEqual(workerMessages(history,[settled]).map(row=>[row.id,row.status]),[['original-input',status]]);
+  assert.deepEqual(workerMessages(continuationPage([settled]),[continuationInput,continuationTool]).map(row=>[row.id,row.status]),[['original-input',status]]);
+ }
+});
+
+test('a settled continuation refreshes a completed cached head even if no running read was seen',async()=>{
+ const old={...continuationInput,id:'old-input',historyId:'old-input',turnKey:'old',status:'completed'};
+ const settled={...continuationInput,status:'completed'};
+ let head=continuationPage([old]),current={...observation([old],'completed'),revision:'before'};
+ const f=reader({stableReads:true,readObservation:async()=>current,readHistory:async()=>head});
+ await f.poll.read();
+ f.advance();
+ head=continuationPage([old,settled,continuationTool]);
+ current={...observation(head.history.items,'completed'),revision:'settled'};
+ await f.poll.read();
+ assert.equal(f.histories.at(-1),head);
+ assert.deepEqual(workerMessages(f.histories.at(-1),f.observations.at(-1).items).map(row=>row.id),['old-input','original-input','tool-run']);
+});
+
+test('a paged cache replaces the pending turn through its original input ID',async()=>{
+ const {connectWorkerHistory,updateWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const old={...continuationInput,id:'old-input',historyId:'old-input',turnKey:'old',status:'completed'};
+ const latest={...old,id:'latest',historyId:'latest',turnKey:'latest'};
+ const previous=updateWorkerHistory(undefined,continuationPage([old,continuationInput,continuationTool]));
+ const next=continuationPage([latest],'before-latest');
+ for(const status of ['completed','rejected','unknown']){
+  const settled={...continuationInput,status};
+  const bridge=await connectWorkerHistory(previous.latest,next,async()=>continuationPage(
+   status==='completed'?[settled,continuationTool]:[settled]));
+  const state=updateWorkerHistory(previous,next,bridge);
+  assert.deepEqual([...state.earlier,state.latest].flatMap(page=>page.history.items.map(row=>[row.id,row.status])),
+   [['old-input','completed'],['original-input',status],...(status==='completed'?[['tool-run','completed']]:[]),['latest','completed']]);
+ }
+});
+
 test('empty native presentation pages advance to the next original cursor',async()=>{
  const {readWorkerHistoryPage}=await import('../frontend/src/worker-history-pages.ts');
  const empty=before=>({status:'completed',messages:[],history:{paged:true,before,items:[]}});

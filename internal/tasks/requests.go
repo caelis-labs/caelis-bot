@@ -30,10 +30,7 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
-		if err != nil {
-			return task, callErr
-		}
-		if settledRequestOutcome(receipt.Outcome) {
+		if err == nil && settledRequestOutcome(receipt.Outcome) {
 			task.Outcome = receipt.Outcome
 			if receipt.Outcome != "accepted" {
 				if receipt.Kind == "start" {
@@ -43,7 +40,9 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 			}
 			return task, nil
 		}
-		if !receipt.Pending {
+		// A transient owner read failure says nothing about an already
+		// dispatched prompt. Keep reading the original operation within budget.
+		if (err == nil && !receipt.Pending) || errors.Is(err, api.ErrWorkOperationUnsupported) {
 			break
 		}
 		select {

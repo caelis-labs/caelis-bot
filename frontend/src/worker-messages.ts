@@ -118,8 +118,13 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  // A late row can belong to an earlier turn without preceding the next
  // input in the observed stream. Only the persisted sequence can place it
  // earlier. An item update never supplies a new position for a known ID.
- const rows=mergeWorkerOrder([...history.keys()],[...observed.keys()])
+ let rows=mergeWorkerOrder([...history.keys()],[...observed.keys()])
   .map(id=>(observed.get(id)??history.get(id))!);
+ // ACP v1 can show provisional activity while delivery is pending. Once its
+ // exact input is rejected or becomes unconfirmed, discard cached output
+ // from that turn while retaining the outgoing row and its original position.
+ const unresolved=new Set(rows.filter(row=>row.turnKey&&row.role==='user'&&(row.status==='unknown'||row.status==='rejected')).map(row=>row.turnKey));
+ if(unresolved.size)rows=rows.filter(row=>row.role==='user'||!unresolved.has(row.turnKey));
  if(rows[0]?.tool)rows[0]={...rows[0],incomplete:true};
  const windowIndex=windowStartsAt&&!history.has(windowStartsAt)?rows.findIndex(row=>row.id===windowStartsAt):-1;
  if(windowIndex>=0){

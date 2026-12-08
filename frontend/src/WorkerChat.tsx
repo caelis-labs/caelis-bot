@@ -172,11 +172,18 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,l
 }){
  const {t}=useI18n();
  const turns=useMemo(()=>workerTurns(messages),[messages]);
+ const inputStatus=(message:WorkerMessage)=>{
+  if(message.role!=='user')return;
+  if(message.status==='pending')return t('chat.workbenchInputPending');
+  if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
+  if(message.status==='rejected')return t('chat.workbenchInputRejected');
+ };
  const renderMessage=(message:WorkerMessage)=><article key={message.id} data-worker-message={message.id}
   className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
   {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
   {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
    <MessageContent text={message.text} report={report} animate={live?.has(message.id)}/></>}
+  {inputStatus(message)&&<p className="worker-input-status">{inputStatus(message)}</p>}
   {!!message.artifacts.length&&<div className="artifacts">{message.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </article>;
  return turns.map(turn=>{
