@@ -80,6 +80,7 @@ type Service struct {
 	dismissed, presentationFile string
 	engine                      api.Engine
 	engineMu                    sync.RWMutex
+	replyRoutes                 *replyroute.Store
 	residentSubmitter           func(api.Engine) func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 	residentEngines             func() []api.Engine
 	botPlugins                  func(context.Context) (plugins.Snapshot, error)
@@ -914,9 +915,6 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		return receipt, err
 	}
 	s.finishOutgoing(input.ID, receipt)
-	if source == "" {
-		input.SystemOwner = target.Snapshot().RuntimeOwner
-	}
 	s.recordInput(input, files, receipt)
 	if len(input.FileIDs) > 0 {
 		s.reconcileDraftReceipt(receipt)
@@ -993,7 +991,10 @@ func (s *Service) submit(ctx context.Context, in api.Submission, files []api.Inp
 	submit := s.submitUser
 	s.mu.Unlock()
 	if submit == nil {
-		submit = s.currentEngine().Submit
+		target := s.currentEngine()
+		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+			return s.replyRoutes.Submit(ctx, target, in, files)
+		}
 	}
 	return s.submitAndObserve(ctx, submit, in, files)
 }

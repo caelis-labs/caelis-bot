@@ -90,7 +90,7 @@ func TestChatAnswersKeepUncertaintyAndRecognizePreDispatchRefusal(t *testing.T) 
 
 func seedAnswerSource(t *testing.T, s *Service) string {
 	t.Helper()
-	s.ObserveChat(api.Snapshot{RuntimeOwner: "card-owner", Items: []api.Item{{ID: "original-card", Kind: "assistant", Text: "Original card", Status: "completed"}}})
+	s.ObserveChat(api.Snapshot{RuntimeOwner: "card-owner", Items: []api.Item{{ID: "original-card", ChatOwner: "card-owner", Kind: "assistant", Text: "Original card", Status: "completed"}}})
 	id := api.ChatID("card-owner", "original-card")
 	deadline := time.After(5 * time.Second)
 	for {

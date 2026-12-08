@@ -89,8 +89,10 @@ func (e *replyEngineFixture) Submit(_ context.Context, in api.Submission, files 
 		e.files = append(e.files, string(content))
 	}
 	e.view.CanSend, e.view.CanSteer, e.view.Phase = false, true, "working"
-	e.view.Items = append(e.view.Items, api.Item{ID: "native:" + in.ID, RequestID: in.ID, Kind: "user", Text: in.Text, Status: "accepted"})
-	e.view.LastReceipt = api.Receipt{ID: in.ID, Outcome: "accepted"}
+	e.view.RuntimeOwner, e.view.ChatOwner = fixtureReplySession, fixtureReplySession
+	e.view.CurrentTurn = "fixture-turn"
+	e.view.Items = append(e.view.Items, api.Item{ID: "native:" + in.ID, ChatOwner: fixtureReplySession, RequestID: in.ID, Kind: "user", Text: in.Text, Status: "accepted"})
+	e.view.LastReceipt = api.Receipt{ID: in.ID, Outcome: "accepted", ChatOwner: fixtureReplySession}
 	e.update()
 	return e.view.LastReceipt, nil
 }
@@ -98,9 +100,10 @@ func (e *replyEngineFixture) Submit(_ context.Context, in api.Submission, files 
 func (e *replyEngineFixture) reply(id, body string, idle bool) {
 	e.guard.Lock()
 	defer e.guard.Unlock()
-	e.view.Items = append(e.view.Items, api.Item{ID: id, Kind: "assistant", Text: body, Status: "completed", SeenAt: time.Now().UnixMicro(), TurnKey: "fixture-turn"})
+	e.view.Items = append(e.view.Items, api.Item{ID: id, ChatOwner: fixtureReplySession, Kind: "assistant", Text: body, Status: "completed", SeenAt: time.Now().UnixMicro(), TurnKey: "fixture-turn"})
 	if idle {
 		e.view.CanSend, e.view.CanSteer, e.view.Phase = true, false, "completed"
+		e.view.CurrentTurn = ""
 	}
 	e.update()
 }
@@ -275,7 +278,7 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 		}
 		return a
 	}
-	engine := newReplyEngine(api.Snapshot{Revision: 1, RuntimeOwner: fixtureReplySession, Connection: "ready", CanSend: true, CurrentTurn: "fixture-turn"})
+	engine := newReplyEngine(api.Snapshot{Revision: 1, Connection: "ready", CanSend: true})
 	a := open(engine)
 	defer func() {
 		if t.Failed() {

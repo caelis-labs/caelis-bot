@@ -28,6 +28,7 @@ func (s *Session) Snapshot() api.Snapshot {
 	if snapshot := s.cached.Load(); snapshot != nil {
 		out := clone(*snapshot)
 		out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
+		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
 		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
 		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
@@ -149,6 +150,9 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	out := api.Snapshot{Revision: s.revision, Connection: "offline", ConnectionIssue: "connection_lost", Phase: "disconnected", Message: s.issue, Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}, LastReceipt: s.state.LastReceipt}
 	out.RuntimeOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()
 	out.ChatOwner = s.chatOwner(s.state.Session.SessionId)
+	if op, ok := s.state.Operations[out.LastReceipt.ID]; ok {
+		out.LastReceipt.ChatOwner = s.operationChatOwner(op.Path)
+	}
 	if s.connected && !s.closed {
 		out.Connection = "ready"
 		out.ConnectionIssue = ""
@@ -524,7 +528,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		}
 	}
 	var seenAt int64
-	if kind == "user" && (e.SessionId == nil || value(e.SessionId) == v.State.SessionId) &&
+	if (e.SessionId == nil || value(e.SessionId) == v.State.SessionId) &&
 		e.Delivery.Mode != wire.DeliveryModeTransient && e.OccurredAt != nil && !e.OccurredAt.IsZero() {
 		seenAt = e.OccurredAt.UnixMicro()
 	}

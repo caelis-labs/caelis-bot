@@ -539,12 +539,19 @@ main composer or native capture prompt selects local delivery. Commands, decisio
 observation, drafts, and native Worker and scheduler inputs leave that record alone.
 An upgraded profile starts with local delivery. A newer uncertain cross-surface
 input fences remote pushes while native evidence settles the original receipt.
+An unavailable or uncommitted route checkpoint also fences delivery and keeps
+the queued generation. Recent accepted receipts stay in a bounded checkpoint.
+Older accepted IDs keep a compact indexed digest for exact replay prevention.
 
 Telegram and Weixin keep independent durable inbox/outbox ledgers. Business
 output uses the destination active for new shared IM items, including late Worker
-results. Enqueue and send admission check the original destination generation.
-A switch retires old unsent parts silently and retains original attempt receipts.
+results. The adapters attach the original native conversation to output and
+receipt evidence. Enqueue and send admission check the destination generation.
+Publication at the admission timestamp uses the native item ID to distinguish
+output already seen before dispatch. A switch retires old unsent parts silently and retains original attempt receipts.
 The original transport handles command feedback and existing approval callbacks.
+After a destination change Telegram may remove stale buttons on the confirmed
+original question message, using its recorded pairing and message ID.
 Channel limits keep their own budgets and do not redirect output.
 Authenticated ingress commits before cursor advance; accepted/unknown sends never replay.
 Callback/control/ordinary input and output loops remain independent. Telegram pairs one

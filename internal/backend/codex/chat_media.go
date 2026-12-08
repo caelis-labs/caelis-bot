@@ -272,14 +272,18 @@ func (s *Session) observeRecentChatMedia(c *Client, epoch uint64, thread string)
 			key := opaque(turn.ID, item.ID)
 			switch {
 			case item.Type == "agentMessage" && terminal(turn.Status) && len(item.Questions) == 0 && len(repairs) < 100:
-				reply := api.Item{ID: key, TurnKey: opaque(turn.ID), Text: item.Text}
+				reply := api.Item{ID: key, TurnKey: opaque(turn.ID), Text: item.Text, ChatOwner: opaque("codex", thread)}
 				s.projectChatLinks(&reply)
 				if len(reply.Links) > 0 {
 					repairs = append(repairs, reply)
 				}
 			case item.Type == "imageGeneration" && item.Status == "completed":
+				_, alreadyObserved := s.items[key]
 				s.applyItem(thread, turn.ID, item, true)
 				if index, ok := s.items[key]; ok && s.state.Items[index].ImageOutput != nil {
+					if !alreadyObserved {
+						s.state.Items[index].ChatHistoryOnly = true
+					}
 					if before := anchors[item.ID]; before != "" {
 						s.state.Items[index].BeforeItem = before
 					}

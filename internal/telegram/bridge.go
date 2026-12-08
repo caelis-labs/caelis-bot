@@ -57,14 +57,18 @@ type Status struct {
 	Issue     string `json:"issue"`
 }
 type delivery struct {
-	IDs          []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
-	Hashes       []string `json:"hashes,omitempty"`
-	Rejected     []string `json:"rejected,omitempty"` // Exact known-rejected edit; retry only if content/markup changes.
-	Keyboard     string   `json:"keyboard,omitempty"`
-	Closed       bool     `json:"closed,omitempty"`       // Native terminal/disappeared; old callback stays fenced.
-	Terminal     string   `json:"terminal,omitempty"`     // Short terminal status, not native payload.
-	ApprovalBody []string `json:"approvalBody,omitempty"` // Private, bounded original approval card parts for original-message edits.
-	Skip         bool     `json:"skip,omitempty"`
+	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
+	Hashes            []string `json:"hashes,omitempty"`
+	Rejected          []string `json:"rejected,omitempty"` // Exact known-rejected edit; retry only if content/markup changes.
+	Keyboard          string   `json:"keyboard,omitempty"`
+	AsyncPair         string   `json:"asyncPair,omitempty"`
+	AsyncBinding      string   `json:"asyncBinding,omitempty"`
+	AsyncEditRejected bool     `json:"asyncEditRejected,omitempty"`
+	AsyncButtons      []string `json:"asyncButtons,omitempty"`
+	Closed            bool     `json:"closed,omitempty"`       // Native terminal/disappeared; old callback stays fenced.
+	Terminal          string   `json:"terminal,omitempty"`     // Short terminal status, not native payload.
+	ApprovalBody      []string `json:"approvalBody,omitempty"` // Private, bounded original approval card parts for original-message edits.
+	Skip              bool     `json:"skip,omitempty"`
 }
 type document struct {
 	Binding        string              `json:"binding,omitempty"`
@@ -85,6 +89,7 @@ type document struct {
 }
 type Bridge struct {
 	configMu            sync.Mutex
+	asyncEdits          map[string]bool // confirmed message markup edits in this pairing
 	mu                  sync.Mutex
 	path, root, account string
 	host                Host
@@ -781,6 +786,7 @@ func (b *Bridge) reflectOutput(ctx context.Context, c client) {
 		b.mirrorRecovery(replyCtx, c, s)
 	}
 	b.mirrorNotices(ctx, c)
+	b.syncAsyncQuestionMarkup(ctx, c)
 	if state := b.recoveryState(); state.Automatic || state.InProgress {
 		return
 	}
@@ -1427,7 +1433,8 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 				}
 				b.mu.Lock()
 				record := b.state.Messages["item:"+itemID]
-				bound := !record.Skip && record.Keyboard != "" && record.Keyboard == keyboardDigest(keys) && len(record.IDs) == 1 && record.IDs[0] == message.MessageID
+				bound := !record.Skip && (record.AsyncPair == "" || record.AsyncPair == b.endpointLocked().Binding) && record.Keyboard != "" && record.Keyboard == keyboardDigest(keys) && len(record.IDs) == 1 && record.IDs[0] == message.MessageID
+				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: "item:" + itemID, chat: chat, message: message.MessageID, keyboard: record.Keyboard, showAnswer: true}
 				b.mu.Unlock()
 				if !bound {
 					b.answer(ctx, c, query.ID, b.text("This question was handled or changed.", "问题已处理或已变化。"))
@@ -1440,10 +1447,7 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 					work, stop := context.WithTimeout(ctx, 16*time.Second)
 					defer stop()
 					b.host.TextControl.Handle(work, textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: "callback:" + query.ID, Text: fmt.Sprintf("/answer %s %d", question.ShortID, index+1)}, b.host.Snapshot())
-					if body, currentKeys, ok := asyncQuestionButtons(b.host.TextControl.AsyncButtonQuestions(itemID)); ok {
-						b.sendText(work, c, "item:"+itemID, chat, body, currentKeys)
-					}
-					b.mirror(work, c, b.host.Snapshot())
+					b.syncOriginalAsyncMarkup(work, c, edit)
 				}()
 				return true
 			}
@@ -1574,7 +1578,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		if b.host.ReplyRoutes != nil && i.Kind == "user" {
 			continue
 		}
-		ctx, allowed := b.itemReplyContext(ctx, s, i)
+		ctx, allowed := b.itemReplyContext(ctx, i)
 		if !allowed {
 			continue
 		}
@@ -1610,10 +1614,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			body := b.readableReply(i)
 			rendered := false
 			if b.host.TextControl != nil {
-				if text, keys, ok := asyncQuestionButtons(b.host.TextControl.AsyncButtonQuestions(i.ID)); ok {
-					b.sendText(ctx, c, itemKey(i), chat, text, keys)
-					rendered = true
-				}
+				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, b.host.TextControl.AsyncButtonQuestions(i.ID))
 			}
 			if !rendered && body != "" && i.Task != nil && i.Task.ID != "" {
 				b.sendTaskText(ctx, c, itemKey(i), chat, body, i.Task.Title)
@@ -1698,7 +1699,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			}
 		}
 		ctx, token, current := b.replyContext(ctx, replyroute.Session(s))
-		if !current || token.Generation != 0 && !token.Includes(a.SeenAt) {
+		if !current || token.Generation != 0 && !b.host.ReplyRoutes.Includes(token, "approval:"+a.ID, a.SeenAt) {
 			continue
 		}
 		if closed {
@@ -2189,7 +2190,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		b.mu.Lock()
 		record := b.state.Messages[key]
-		if record.Skip || !b.replyCurrentLocked(ctx) {
+		if record.Skip || b.asyncEdits[key] || !b.replyCurrentLocked(ctx) {
 			b.mu.Unlock()
 			return
 		}
@@ -2216,6 +2217,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 			record.IDs[part] = -1
 		}
 		b.state.Messages[key] = record
+		pair, boundChat := b.endpointLocked().Binding, b.state.ChatID
 		e := b.saveLocked()
 		current := b.replyCurrentLocked(ctx)
 		if e == nil && !current && id == 0 {
@@ -2236,12 +2238,22 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 			e = c.Edit(attemptCtx, chat, id, value, partKeys)
 		}
 		b.mu.Lock()
+		if b.endpointLocked().Binding != pair || b.state.ChatID != boundChat {
+			b.mu.Unlock()
+			return
+		}
 		record = b.state.Messages[key]
 		if e == nil {
 			record.IDs[part], record.Hashes[part] = id, hash
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard
+				record.AsyncEditRejected = false
+				if source, ok := ctx.Value(asyncSendKey{}).(asyncSend); ok {
+					record.AsyncPair, record.AsyncBinding, record.AsyncButtons = pair, source.binding, source.buttons
+				} else if keyboard == "" {
+					record.AsyncPair, record.AsyncBinding, record.AsyncButtons = "", "", nil
+				}
 			}
 			if b.issue == "network" || b.issue == "rate_limited" || b.issue == "telegram_error" {
 				b.issue = ""

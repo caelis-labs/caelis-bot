@@ -43,8 +43,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	}{in, in.AttachmentOffsets, in.SystemSource, files})
 	for _, owner := range e.residents() {
 		if old, ok := owner.Operations[in.ID]; ok {
+			scope := e.owner(owner)
 			e.mu.Unlock()
-			return existingReceipt(in.ID, fp, old)
+			receipt, err := existingReceipt(in.ID, fp, old)
+			receipt.ChatOwner = scope
+			return receipt, err
 		}
 	}
 	if !e.canSend(s) {
@@ -103,7 +106,11 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		kind = "hostNotice"
 	}
 	item := api.Item{ID: in.ID, RequestID: in.ID, Kind: kind, Text: in.Text, Quoted: in.Quoted}
-	return e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	receipt, err := e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	e.mu.Lock()
+	receipt.ChatOwner = e.owner(s)
+	e.mu.Unlock()
+	return receipt, err
 }
 
 // A delivered or uncertain first prompt stays with its original ACP session.

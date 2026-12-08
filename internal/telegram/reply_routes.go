@@ -52,18 +52,22 @@ func (b *Bridge) replyCurrentLocked(ctx context.Context) bool {
 		scope.token.Endpoint == b.endpointLocked() && b.host.ReplyRoutes.Matches(scope.token)
 }
 
-func (b *Bridge) itemReplyContext(ctx context.Context, s api.Snapshot, item api.Item) (context.Context, bool) {
-	owner := item.ChatOwner
-	if owner == "" && item.TurnKey != "" && item.TurnKey == s.CurrentTurn {
-		owner = replyroute.Session(s)
-	}
-	ctx, token, ok := b.replyContext(ctx, owner)
-	return ctx, ok && (token.Generation == 0 || token.Includes(item.SeenAt))
+func (b *Bridge) itemReplyContext(ctx context.Context, item api.Item) (context.Context, bool) {
+	ctx, token, ok := b.replyContext(ctx, item.ChatOwner)
+	return ctx, ok && (token.Generation == 0 || !item.ChatHistoryOnly && b.host.ReplyRoutes.Includes(token, item.ID, item.SeenAt))
 }
 
 // The client can send multiple HTTP requests for one display attempt when a
 // format is explicitly rejected. Each fallback needs fresh admission.
 func checkReplyDestination(ctx context.Context) error {
+	if edit, ok := ctx.Value(asyncEditKey{}).(asyncEdit); ok {
+		edit.bridge.mu.Lock()
+		defer edit.bridge.mu.Unlock()
+		if !edit.currentLocked() {
+			return errDestinationChanged
+		}
+		return nil
+	}
 	scope, routed := ctx.Value(routeKey{}).(sendRoute)
 	if !routed {
 		return nil

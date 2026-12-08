@@ -24,11 +24,11 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 	routes := map[string]replyroute.Token{}
 	if window.InputID != "" && owner != "" {
 		for _, item := range s.Items {
-			if !readyDeliveryItem(item) || item.ID == "" || item.Kind != "assistant" && !textchannel.IsCardTool(item) {
+			if !readyDeliveryItem(item) || item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.ID == "" || item.Kind != "assistant" && !textchannel.IsCardTool(item) {
 				continue
 			}
 			key := outputKey(item)
-			token, current := b.replyTokenLocked(itemReplyOwner(s, item), item.SeenAt)
+			token, current := b.replyTokenLocked(item.ChatOwner, item.ID, item.SeenAt)
 			if !current {
 				continue
 			}
@@ -172,7 +172,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 	// The old source-bound progress spool is intentionally not resumed. A known
 	// unattempted terminal result above is retained for explicit /r recovery.
 	if d.Initialized && d.Phase != "" && d.Phase != s.Phase {
-		token, allowed := b.replyTokenLocked(replyroute.Session(s), b.now().UnixMicro())
+		token, allowed := b.replyTokenLocked(replyroute.Session(s), "", b.now().UnixMicro())
 		body := map[string]string{"failed": "Bot 未能完成当前工作。", "interrupted": "当前工作已停止。"}[s.Phase]
 		if body != "" && allowed && (b.host.ReplyRoutes == nil || b.host.ReplyRoutes.IsInput(token, s.LastReceipt.ID)) {
 			b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: "status:" + textDigest(s.RuntimeOwner+"\x00"+s.CurrentTurn+"\x00"+s.LastReceipt.ID+"\x00"+s.Phase), Body: body, Priority: resultPriority})
@@ -340,8 +340,8 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 	}
 	b.state.Delivery.Queue = keep
 	for _, q := range current {
-		seenAt, owner := interactionPublication(q, s)
-		token, allowed := b.replyTokenLocked(owner, seenAt)
+		seenAt, owner, id := interactionPublication(q, s)
+		token, allowed := b.replyTokenLocked(owner, id, seenAt)
 		if !allowed {
 			continue
 		}

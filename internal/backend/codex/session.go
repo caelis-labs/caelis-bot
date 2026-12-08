@@ -75,9 +75,10 @@ type binding struct {
 	Version        int                    `json:"version"`
 	ThreadID       string                 `json:"threadId"`
 	// True only for a newly created thread that has never reached native turn/start.
-	LastReceipt *api.Receipt       `json:"lastReceipt,omitempty"`
-	Unsubmitted bool               `json:"unsubmitted,omitempty"`
-	Pending     *pendingSubmission `json:"pending,omitempty"`
+	LastReceipt      *api.Receipt       `json:"lastReceipt,omitempty"`
+	LastReceiptOwner string             `json:"lastReceiptOwner,omitempty"`
+	Unsubmitted      bool               `json:"unsubmitted,omitempty"`
+	Pending          *pendingSubmission `json:"pending,omitempty"`
 }
 type toolRenewalRecord struct {
 	CallID, Source, Turn, NewThread string
@@ -430,6 +431,18 @@ func (s *Session) update() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
+func (s *Session) receiptOwnerLocked() string {
+	if s.binding.LastReceiptOwner != "" {
+		return s.binding.LastReceiptOwner
+	}
+	// A legacy receipt may predate a native renewal. Only an original
+	// binding without earlier threads can recover its missing journal field.
+	if s.binding.ThreadID != "" && len(s.binding.PastThreads) == 0 {
+		return opaque("codex", s.binding.ThreadID)
+	}
+	return ""
+}
+
 func (s *Session) publishSnapshot() {
 	b, _ := json.Marshal(s.state)
 	var out api.Snapshot
@@ -437,9 +450,12 @@ func (s *Session) publishSnapshot() {
 	out.ChatLinkRepairs = s.state.ChatLinkRepairs
 	if s.binding.ThreadID != "" {
 		out.RuntimeOwner = opaque("codex", s.binding.ThreadID)
+		out.ChatOwner = out.RuntimeOwner
+		out.LastReceipt.ChatOwner = s.receiptOwnerLocked()
 	}
 	for i := range out.Items {
 		out.Items[i].ChatOwner = s.state.Items[i].ChatOwner
+		out.Items[i].ChatHistoryOnly = s.state.Items[i].ChatHistoryOnly
 		out.Items[i].AsyncCallID = s.state.Items[i].AsyncCallID
 		out.Items[i].AsyncQuestions = s.state.Items[i].AsyncQuestions
 		out.Items[i].AsyncExpiresAt = s.state.Items[i].AsyncExpiresAt
@@ -493,10 +509,13 @@ func (s *Session) Snapshot() api.Snapshot {
 		out.RuntimeOwner = snapshot.RuntimeOwner
 		out.ChatLinkRepairs = slices.Clone(snapshot.ChatLinkRepairs)
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
+		out.ChatOwner = snapshot.ChatOwner
+		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
 		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
 		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
 		for i := range out.Items {
 			out.Items[i].ChatOwner = snapshot.Items[i].ChatOwner
+			out.Items[i].ChatHistoryOnly = snapshot.Items[i].ChatHistoryOnly
 			out.Items[i].AsyncCallID = snapshot.Items[i].AsyncCallID
 			out.Items[i].AsyncQuestions = snapshot.Items[i].AsyncQuestions
 			out.Items[i].AsyncExpiresAt = snapshot.Items[i].AsyncExpiresAt
@@ -1128,6 +1147,10 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	}
 	if s.state.LastReceipt.ID == in.ID {
 		r = s.state.LastReceipt
+		r.ChatOwner = s.receiptOwnerLocked()
+		if r.ChatOwner == "" && r.Outcome == "accepted" {
+			r.Outcome = "unknown"
+		}
 		s.mu.Unlock()
 		return r, nil
 	}
@@ -1138,6 +1161,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 		return r, nil
 	}
 	c, threadID, run := s.client, s.binding.ThreadID, s.run
+	r.ChatOwner = opaque("codex", threadID)
 	refs := make([]nativeReference, 0, len(in.ReferenceIDs))
 	for _, id := range in.ReferenceIDs {
 		ref, ok := s.refs[id]
@@ -1346,6 +1370,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	// A correlated native user message may already have proved acceptance.
 	if s.state.LastReceipt.ID == in.ID && s.state.LastReceipt.Outcome == "accepted" {
 		r = s.state.LastReceipt
+		r.ChatOwner = opaque("codex", threadID)
 		s.binding.Pending = nil
 	}
 	if r.Outcome == "accepted" && s.binding.CapacityStopRequest == in.ID && s.binding.CapacityStopThread == threadID {
@@ -1361,6 +1386,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 		}
 	}
 	s.binding.LastReceipt = &r
+	s.binding.LastReceiptOwner = r.ChatOwner
 	s.binding.Context.Resolve(in.ID, r.Outcome)
 	if err := s.save(); err != nil {
 		s.state.Message = "对话记录未能保存，请勿重复发送；下次启动需核对历史"

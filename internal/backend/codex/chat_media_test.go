@@ -248,7 +248,7 @@ func TestRecentCodexImageRecoveryUsesFullPageWithoutReplayingTurn(t *testing.T) 
 	s.observeRecentChatMedia(c, epoch, thread)
 	s.observeRecentChatMedia(c, epoch, thread)
 	got := s.Snapshot()
-	if len(got.Items) != 1 || got.Items[0].ImageOutput == nil || got.Items[0].BeforeItem != opaque(turn, "older-reply") || got.Items[0].ID != opaque(turn, "generated") {
+	if len(got.Items) != 1 || !got.Items[0].ChatHistoryOnly || got.Items[0].ImageOutput == nil || got.Items[0].BeforeItem != opaque(turn, "older-reply") || got.Items[0].ID != opaque(turn, "generated") {
 		t.Fatal("the original native result and reply boundary were not restored")
 	}
 	if len(got.ChatLinkRepairs) != 2 || got.ChatLinkRepairs[0].ChatText != originalText {

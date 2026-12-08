@@ -222,8 +222,20 @@ func (b *Bridge) rotateDeliveriesLocked() {
 		return
 	}
 	keep := make([]queuedDelivery, 0, len(d.Queue))
+	frozen := false
 	for _, q := range d.Queue {
-		if q.Priority == progressPriority && q.InputID != b.state.Window.InputID {
+		if q.InputID == b.state.Window.InputID {
+			keep = append(keep, q)
+			continue
+		}
+		if !b.replyCurrentLocked(q) {
+			// A route can be fenced while the Weixin input window rotates.
+			// Revisit the original queue after the route becomes authoritative.
+			frozen = true
+			keep = append(keep, q)
+			continue
+		}
+		if q.Priority == progressPriority {
 			if len(q.Parts) > 0 && b.deliveryAttemptedLocked(q.Key) {
 				q.Held, q.InputID = true, b.state.Window.InputID
 				keep = append(keep, q) // keep frozen original part identities for /r
@@ -251,7 +263,10 @@ func (b *Bridge) rotateDeliveriesLocked() {
 		q.InputID = b.state.Window.InputID
 		keep = append(keep, q)
 	}
-	d.Queue, d.WindowID = keep, b.state.Window.InputID
+	d.Queue = keep
+	if !frozen {
+		d.WindowID = b.state.Window.InputID
+	}
 }
 
 func (b *Bridge) holdMissedResultsLocked() {

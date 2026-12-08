@@ -134,14 +134,14 @@ func (b *Bridge) recoverProgress() {
 	for _, item := range s.Items[max(0, len(s.Items)-recoveryItemLimit):] {
 		key := outputKey(item)
 		body := bodies[key]
-		if item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
+		if item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
 			continue
 		}
 		if _, seen := b.state.Delivery.Seen[key]; !seen {
 			continue
 		}
 		eligible[key] = true
-		token, allowed := b.replyTokenLocked(itemReplyOwner(s, item), item.SeenAt)
+		token, allowed := b.replyTokenLocked(item.ChatOwner, item.ID, item.SeenAt)
 		if !allowed || !b.recoverableDispositionLocked(key) {
 			continue
 		}

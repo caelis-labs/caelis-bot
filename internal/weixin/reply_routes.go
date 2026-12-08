@@ -21,19 +21,12 @@ func (b *Bridge) inputIDLocked(id wireID) string {
 	return "weixin:" + account + ":" + string(id)
 }
 
-func (b *Bridge) replyTokenLocked(owner string, seenAt int64) (replyroute.Token, bool) {
+func (b *Bridge) replyTokenLocked(owner, id string, seenAt int64) (replyroute.Token, bool) {
 	if b.host.ReplyRoutes == nil {
 		return replyroute.Token{}, true
 	}
 	token, ok := b.host.ReplyRoutes.Current(owner, b.endpointLocked())
-	return token, ok && token.Includes(seenAt)
-}
-
-func itemReplyOwner(s api.Snapshot, item api.Item) string {
-	if item.ChatOwner == "" && item.TurnKey != "" && item.TurnKey == s.CurrentTurn {
-		return replyroute.Session(s)
-	}
-	return item.ChatOwner
+	return token, ok && b.host.ReplyRoutes.Includes(token, id, seenAt)
 }
 
 func isControlDelivery(q queuedDelivery) bool {
@@ -62,16 +55,16 @@ func (b *Bridge) retireSwitchedDeliveriesLocked() {
 	d.Queue = keep
 }
 
-func interactionPublication(q queuedDelivery, s api.Snapshot) (int64, string) {
+func interactionPublication(q queuedDelivery, s api.Snapshot) (int64, string, string) {
 	for _, a := range s.Approvals {
 		if a.ID == q.ApprovalID {
-			return a.SeenAt, replyroute.Session(s)
+			return a.SeenAt, replyroute.Session(s), "approval:" + a.ID
 		}
 	}
 	for _, item := range s.Items {
-		if item.ID == q.QuestionID {
-			return item.SeenAt, itemReplyOwner(s, item)
+		if item.ID == q.QuestionID && !item.ChatHistoryOnly {
+			return item.SeenAt, item.ChatOwner, item.ID
 		}
 	}
-	return 0, ""
+	return 0, "", ""
 }

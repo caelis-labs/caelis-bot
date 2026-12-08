@@ -211,6 +211,7 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	if item.ChatOwner == "" {
 		item.ChatOwner = old.ChatOwner
 	}
+	item.ChatHistoryOnly = item.ChatHistoryOnly || old.ChatHistoryOnly
 	if api.IsCaelisChatOwner(item.ChatOwner) {
 		preserveCaelisDisplay(&item, old)
 	}

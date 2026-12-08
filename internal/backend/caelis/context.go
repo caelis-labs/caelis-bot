@@ -456,6 +456,17 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	return recordOutcome(err)
 }
 
+// A receipt stays with the native session in its recorded operation path.
+func (s *Session) operationChatOwner(path string) string {
+	for sid := range s.state.Views {
+		prefix := "/sessions/" + idPath(sid) + "/"
+		if path == prefix+"prompt" || path == prefix+"steer" {
+			return s.chatOwner(sid)
+		}
+	}
+	return ""
+}
+
 func (s *Session) pastResidentOperationLocked(path string) bool {
 	for _, sid := range s.state.PastSessions {
 		if strings.HasPrefix(path, "/sessions/"+idPath(sid)+"/") {

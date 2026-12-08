@@ -81,7 +81,7 @@ func TestInputSourcesRequireNativeThreadAndSurviveCacheAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.Snapshot()
-	want := []api.InputSource{{RuntimeOwner: opaque("codex", "thread-native"), TurnKey: opaque("recovered-turn"), RequestID: "recovered-request"}}
+	want := []api.InputSource{{ChatOwner: opaque("codex", "thread-native"), RuntimeOwner: opaque("codex", "thread-native"), TurnKey: opaque("recovered-turn"), RequestID: "recovered-request"}}
 	if !reflect.DeepEqual(got.InputSources, want) {
 		t.Fatal("scoped native read lost input evidence", got.InputSources)
 	}

@@ -233,6 +233,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		return nil, err // fail closed: a lost origin/decision ledger cannot broadcast or replay
 	}
 	app.replyRoutes, err = replyroute.Open(root)
+	service.SetReplyRoutes(app.replyRoutes)
 	if err != nil && host.ReportError != nil {
 		host.ReportError(err)
 	}

@@ -61,9 +61,6 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		return api.Receipt{}, err
 	}
 	s.finishOutgoing(in.ID, r)
-	if in.SystemOwner == "" {
-		in.SystemOwner = s.currentEngine().Snapshot().RuntimeOwner
-	}
 	s.recordInput(in, files, r)
 	return r, err
 }

@@ -46,7 +46,7 @@ func TestTakeoverOrderAndOriginalReceiptAcrossRestart(t *testing.T) {
 	if !ok {
 		t.Fatal("first input did not take over")
 	}
-	if _, err := store.begin(view.ChatOwner, "old-unresolved-tg", tg); err != nil {
+	if _, err := store.beginInput("old-unresolved-tg", input{Session: view.ChatOwner, Endpoint: tg}, false); err != nil {
 		t.Fatal(err)
 	}
 	if store.Matches(old) || store.Obsolete(old) {
@@ -77,7 +77,7 @@ func TestTakeoverOrderAndOriginalReceiptAcrossRestart(t *testing.T) {
 	}
 	submit(tg, "tg-new")
 	token, ok := store.Current(view.ChatOwner, tg)
-	if !ok || token.Generation <= old.Generation || token.Includes(old.Since) {
+	if !ok || token.Generation <= old.Generation || store.Includes(token, "", old.Since-1) {
 		t.Fatal("new destination did not fence previous transcript", token)
 	}
 	submit(tg, "tg-same-pair")
