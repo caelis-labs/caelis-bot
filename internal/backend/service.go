@@ -1034,7 +1034,9 @@ func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) erro
 
 func (s *Service) decide(ctx context.Context, d api.Decision) error {
 	s.admission.RLock()
-	defer s.admission.RUnlock()
+	release := sync.OnceFunc(s.admission.RUnlock)
+	defer release()
+	ctx = api.WithDecisionAdmissionRelease(ctx, release)
 	if owner, ok := s.workerInteractionOwner().(interface {
 		DecideRetainedApproval(context.Context, api.Decision) (bool, error)
 	}); ok {
