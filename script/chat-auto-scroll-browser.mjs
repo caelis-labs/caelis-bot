@@ -6,7 +6,9 @@
 //   CHAT_SCROLL_BROWSERS=webkit,chromium
 //   CHAT_SCROLL_SURFACES=desktop,web
 //   CHAT_SCROLL_BASELINE=1 (report failures without exiting non-zero)
+//   CHAT_SCROLL_TRACE=1 (print measurements as they happen)
 import {createServer} from 'vite';
+import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -18,6 +20,7 @@ const pw = await import(pathToFileURL(pwModule).href);
 const browsers = (process.env.CHAT_SCROLL_BROWSERS || 'webkit,chromium').split(',').map(s => s.trim()).filter(Boolean);
 const surfaces = (process.env.CHAT_SCROLL_SURFACES || 'desktop,web').split(',').map(s => s.trim()).filter(Boolean);
 const baseline = process.env.CHAT_SCROLL_BASELINE === '1';
+const image = `data:image/png;base64,${readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')}`;
 
 const syntheticRuntime = `
 export const Call = {
@@ -56,6 +59,7 @@ async function runCase(browserName, surface) {
  const browser = await pw[browserName].launch({ headless: true });
  const context = await browser.newContext({ viewport: { width: 1120, height: 640 }, deviceScaleFactor: 2 });
  const page = await context.newPage();
+ page.setDefaultTimeout(15000);
  const pageErrors = [];
  page.on('pageerror', err => pageErrors.push(err.message));
 
@@ -75,8 +79,16 @@ async function runCase(browserName, surface) {
  };
  let reads = 0;
  let turnSeq = 0;
+ let submitGate;
+ let imageGate;
 
- const submitReq = (req) => {
+ const saveDraft = (req) => {
+  draft = { ...draft, revision: draft.revision + 1, text: req.text ?? '', referenceIds: req.referenceIds ?? [], referencePositions: req.referencePositions ?? [], quoted: req.quoted ?? null };
+  return structuredClone(draft);
+ };
+
+ const submitReq = async (req) => {
+  await submitGate;
   const turnKey = `turn-submit-${++turnSeq}`;
   const userItem = msg(`user-${req.id}`, 'user', req.text, { requestId: req.id, turnKey, status: 'completed' });
   draft = { ...draft, revision: draft.revision + 1, text: '', referenceIds: [], referencePositions: [], quoted: null };
@@ -95,22 +107,21 @@ async function runCase(browserName, surface) {
   await page.route('**/api/v1/**', async route => {
    const path = new URL(route.request().url()).pathname;
    const json = value => route.fulfill({ json: { value } });
-   if (path === '/api/v1/bootstrap') return route.fulfill({ json: { csrf: 'fixture', version: 'auto-scroll', capabilities: {} } });
+   if (path === '/api/v1/bootstrap') return route.fulfill({ json: { csrf: 'fixture', version: 'FIXTURE-auto-scroll', capabilities: {} } });
    if (path === '/api/v1/composer/claim') return route.fulfill({ json: { editing: true, epoch: 'fixture' } });
+   if (path === '/api/v1/connections/setup-overview') return json({ hasRuntimeChoice: true });
    if (path === '/api/v1/preferences/language-preferences') return json({ preference: 'zh-CN', locale: 'zh-CN', revision: 1 });
    if (path === '/api/v1/preferences/appearance') return json({ revision: 1, selection: { character: 'builtin:caelis', avatar: 'follow' }, model: '', avatar: '', key: 'builtin:caelis' });
-   if (path === '/api/v1/preferences/display') return json({ theme: 'dark', motion: 'system', revision: 1 });
-   if (path === '/api/v1/conversation/draft') {
-    if (route.request().method() !== 'GET') {
-     const body = route.request().postDataJSON() ?? {};
-     draft = { ...draft, revision: draft.revision + 1, text: body.text ?? '', referenceIds: body.referenceIds ?? [], referencePositions: body.referencePositions ?? [], quoted: body.quoted ?? null };
-    }
-    return json(structuredClone(draft));
-   }
+   if (path === '/api/v1/preferences/display-preferences') return json({ theme: 'dark', motion: 'system', revision: 1 });
+   if (path === '/api/v1/plugins/plugins') return json({ items: [] });
+   if (path === '/api/v1/conversation/draft') return json(structuredClone(draft));
+   if (path === '/api/v1/conversation/save-draft') return json(saveDraft(route.request().postDataJSON().args[0]));
    if (path === '/api/v1/files/draft-files') return json([]);
    if (path === '/api/v1/tasks/worker-list') return json([]);
    if (path === '/api/v1/conversation/chat-snapshot') { reads++; return json({ changed: true, snapshot: structuredClone(state) }); }
-   if (path === '/api/v1/conversation/submit') return json(submitReq(route.request().postDataJSON() ?? {}));
+   if (path === '/api/v1/conversation/composer-snapshot') return json(structuredClone(state));
+   if (path === '/api/v1/conversation/submit') return json(await submitReq(route.request().postDataJSON().args[0]));
+   if (path === '/api/v1/connections/media-image') { await imageGate; return json(image); }
    return json({});
   });
  } else {
@@ -122,16 +133,13 @@ async function runCase(browserName, surface) {
     case 'Appearance': return { revision: 1, selection: { character: 'builtin:caelis', avatar: 'follow' }, model: '', avatar: '', key: 'builtin:caelis' };
     case 'DisplayPreferences': return { theme: 'dark', motion: 'system', revision: 1 };
     case 'Draft': return structuredClone(draft);
-    case 'SaveDraft': {
-     const req = args[0] ?? {};
-     draft = { ...draft, revision: draft.revision + 1, text: req.text ?? '', referenceIds: req.referenceIds ?? [], referencePositions: req.referencePositions ?? [], quoted: req.quoted ?? null };
-     return structuredClone(draft);
-    }
+    case 'SaveDraft': return saveDraft(args[0]);
     case 'DraftFiles': case 'NativePlugins': case 'WorkerList': return [];
     case 'Plugins': return { items: [] };
     case 'LocalChatSnapshot': case 'ChatSnapshot': reads++; return { changed: true, snapshot: structuredClone(state) };
     case 'Snapshot': return structuredClone(state);
     case 'Submit': return submitReq(args[0]);
+    case 'MediaImage': return Promise.resolve(imageGate).then(() => image);
     default: return {};
    }
   });
@@ -173,7 +181,7 @@ async function runCase(browserName, surface) {
     gap: Number((el.scrollHeight - el.clientHeight - el.scrollTop).toFixed(1)),
     following: el.hasAttribute('data-following'),
     unreadBtn: !!btn,
-    lastVisible: lr ? lr.bottom <= sr.bottom + 1 : null,
+    lastVisible: lr ? lr.bottom > sr.top && lr.bottom <= sr.bottom + 1 : null,
     lastClipPx: lr ? Number((lr.bottom - sr.bottom).toFixed(1)) : null,
     anchorY: anchor ? Number(anchor.getBoundingClientRect().top.toFixed(1)) : null,
    };
@@ -186,6 +194,7 @@ async function runCase(browserName, surface) {
  const record = async (label, expectFollow = true) => {
   const m = await measure(label);
   steps.push(m);
+  if (process.env.CHAT_SCROLL_TRACE === '1') console.log(browserName, surface, JSON.stringify(m));
   if (expectFollow) {
    check(m.following, `${label}: expected data-following=true`);
    check(Math.abs(m.gap) <= 1.5, `${label}: scroll gap ${m.gap}px > 1.5px`);
@@ -328,6 +337,8 @@ async function runCase(browserName, surface) {
    `${tag}-draft-kept-position: draft edit shifted reading position (top ${unreadShown.top}->${afterDraft.top}, anchorY ${unreadShown.anchorY}->${afterDraft.anchorY})`);
 
   // Submit without clicking .new-messages (either via Enter or clicking the Send button).
+  let releaseSubmit;
+  submitGate = new Promise(resolve => { releaseSubmit = resolve; });
   if (submitMode === 'enter') {
    await page.keyboard.press('Enter');
   } else {
@@ -335,11 +346,9 @@ async function runCase(browserName, surface) {
    await sendButton.waitFor();
    await sendButton.click();
   }
-  await page.waitForFunction(() => {
-   const el = document.querySelector('.chat-scroll');
-   return el && el.hasAttribute('data-following') && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1 && !document.querySelector('.new-messages');
-  });
+  await page.locator('[data-message-id^="outgoing:"]').waitFor();
   await record(`${tag}-submit-immediate-bottom`, true);
+  releaseSubmit();
 
   await waitReads(2);
   check(await page.locator('.working-message').count() === 1, `${tag}-working-pinned: missing working indicator`);
@@ -373,32 +382,77 @@ async function runCase(browserName, surface) {
   await waitReads(2);
   await record(`${tag}-worker-card`, true);
 
-  const twoPara = `${s1}\n\n${s2}`;
-  for (const len of [28, s1.length, twoPara.length - 5]) {
+  let reply = '';
+  const start = await measure(`${tag}-before-reply`);
+  for (let part = 1; part <= 8; part++) {
+   const marker = `流式第 ${part} 段`;
+   reply += `${reply ? '\n\n' : ''}${s2.repeat(3)} ${marker}`;
    state = {
     ...state, revision: state.revision + 1,
-    items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', twoPara.slice(0, len), { turnKey: activeTurn, status: 'inProgress' })],
+    items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', reply, { turnKey: activeTurn, status: 'inProgress' })],
    };
-   await waitReads(1);
+   await page.locator(`[data-message-id="${streamID}"]`).getByText(marker, {exact: false}).waitFor();
+   await record(`${tag}-stream-${part}`, true);
+   if (part === 3) {
+    const clamp = await scroller.evaluate(async el => {
+     // Flush the scroll write, then let the browser clamp the offset on an
+     // intermediate layout that has reverted by the time scroll is delivered.
+     for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+     const footer = el.parentElement.querySelector('footer');
+     const before = el.scrollTop, height = el.clientHeight, display = footer.style.display;
+     footer.style.display = 'none';
+     const clamped = el.scrollTop;
+     footer.style.display = display;
+     return {before, clamped, height, restored: el.clientHeight};
+    });
+    check(clamp.clamped < clamp.before - 1 && clamp.height === clamp.restored,
+     `${tag}-layout-clamp: fixture did not clamp and restore viewport: ${JSON.stringify(clamp)}`);
+    await record(`${tag}-layout-clamp`, true);
+   }
   }
-  await page.locator(`[data-message-id="${streamID}"]`).getByText('增长时底部').waitFor();
-  await page.waitForTimeout(140);
-  await record(`${tag}-stream-reply`, true);
+  const streamed = await measure(`${tag}-stream-end`);
+  check(streamed.max - start.max > await scroller.evaluate(el => el.clientHeight),
+   `${tag}-stream-end: reply did not grow by more than one viewport`);
 
   state = {
    ...state, revision: state.revision + 1, phase: 'completed', currentTurn: '', canInterrupt: false, canSteer: false, canSend: true, activity: null,
-   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', twoPara, { turnKey: activeTurn, status: 'completed' })],
+   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', reply, { turnKey: activeTurn, status: 'completed' })],
   };
   await waitReads(2);
   await record(`${tag}-completed-same-line`, true);
 
   state = {
    ...state, revision: state.revision + 1,
-   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', `${twoPara}\n\n${s3}`, { turnKey: activeTurn, status: 'completed' })],
+   items: [...state.items.filter(i => i.id !== streamID), msg(streamID, 'assistant', `${reply}\n\n${s3}`, { turnKey: activeTurn, status: 'completed' })],
   };
   await waitReads(2);
   await record(`${tag}-completed-final-growth`, true);
+
+  let releaseImage;
+  imageGate = new Promise(resolve => { releaseImage = resolve; });
+  const imageID = `image-${submitMode}`;
+  state = { ...state, revision: state.revision + 1, items: [...state.items, msg(imageID, 'tool', '', {
+   turnKey: activeTurn, media: { images: [{ id: imageID, name: 'preview.png', width: 0, height: 0 }] },
+  })] };
+  const imageRow = page.locator(`[data-message-id="${imageID}"]`);
+  await imageRow.locator('.media-thumbnail-loading').waitFor();
+  const loading = await record(`${tag}-image-loading`, true);
+  releaseImage();
+  await imageRow.locator('img[alt="preview.png"]').evaluate(img => img.decode());
+  const loaded = await record(`${tag}-image-loaded`, true);
+  check(loaded.max > loading.max + 1, `${tag}-image-loaded: image did not increase scroll height`);
  }
+
+ await scroller.focus();
+ await page.keyboard.press('PageUp');
+ await page.waitForFunction(() => {
+  const el = document.querySelector('.chat-scroll');
+  return !el.hasAttribute('data-following') && el.scrollHeight - el.clientHeight - el.scrollTop > el.clientHeight * 0.8;
+ });
+ await record('13-keyboard-page-up', false);
+ await page.keyboard.press('End');
+ await page.waitForFunction(() => document.querySelector('.chat-scroll').hasAttribute('data-following'));
+ await record('14-keyboard-return-to-bottom', true);
 
  check(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);
  await browser.close();

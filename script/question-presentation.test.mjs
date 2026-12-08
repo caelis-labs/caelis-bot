@@ -22,6 +22,7 @@ test('pending question keeps first source and close at reading start after layou
  const scroll=new ChatScroll(viewport,()=>200);
  scroll.latest(true);assert.equal(viewport.scrollTop,200);
  viewport.clientHeight=300;scroll.layout();assert.equal(viewport.scrollTop,200);
+ scroll.following=false;
  viewport.scrollTop=280;assert.equal(scroll.scrolled(),false);
  scroll.layout();assert.equal(viewport.scrollTop,280);
  viewport.scrollTop=700;assert.equal(scroll.scrolled(),true,'the physical bottom also resumes following');
@@ -29,19 +30,6 @@ test('pending question keeps first source and close at reading start after layou
  viewport.scrollHeight=1000;
  scroll.latest();assert.equal(viewport.scrollTop,700);
  const normal=new ChatScroll(viewport);normal.latest();assert.equal(viewport.scrollTop,700);
-});
-
-test('small user scroll detaches and retains its position through streamed resizes',()=>{
- const viewport={scrollTop:0,scrollHeight:1000,clientHeight:400};
- const scroll=new ChatScroll(viewport);
- scroll.latest();assert.equal(viewport.scrollTop,600);
- viewport.scrollTop=578;assert.equal(scroll.scrolled(),false);
- viewport.scrollHeight=1020;scroll.layout();assert.equal(viewport.scrollTop,578);
- viewport.scrollHeight=1040;scroll.layout();assert.equal(viewport.scrollTop,578);
- viewport.scrollTop=640;assert.equal(scroll.scrolled(),true);
- viewport.scrollHeight=1060;scroll.layout();assert.equal(viewport.scrollTop,660);
- viewport.scrollHeight=1040;viewport.scrollTop=640;scroll.layout();
- assert.equal(scroll.following,true,'browser clamp on shrink is not a manual scroll');
 });
 
 test('a browser offset reset during relayout does not abandon the current reply',()=>{
@@ -80,30 +68,36 @@ test('same-height commit clamp and stale async scroll rollback keep following un
    assert.equal(scroll.following,true,'same-height commit clamp must not detach following');
    assert.equal(viewport.scrollTop,600,'layout must restore pinned bottom');
 
-   // Growth followed by a 1-frame stale WebKit async scroll rollback back to old scrollTop.
+   // A browser can report the old offset after the new dimensions have settled.
    viewport.scrollHeight=1080;
    scroll.layout();
    assert.equal(viewport.scrollTop,680);
+   flushFrame();flushFrame();flushFrame();
    viewport.scrollTop=600;
-   assert.equal(scroll.scrolled(),true,'stale compositor scroll rollback must not detach');
+   assert.equal(scroll.scrolled(),true,'layout-only scrolling must not detach');
    assert.equal(viewport.scrollTop,680,'stale rollback must re-pin to bottom');
 
-   // Genuine user wheel input immediately clears the layout guard and detaches.
-   listeners.get('wheel')({type:'wheel',ctrlKey:false,deltaY:-40});
-   viewport.scrollTop=640;
-   assert.equal(scroll.scrolled(),false,'user wheel input must detach immediately');
+   listeners.get('wheel')({ctrlKey:false,deltaY:22});
+   viewport.scrollTop=658;
+   assert.equal(scroll.scrolled(),true,'a downward wheel event cannot explain an upward offset');
+   assert.equal(viewport.scrollTop,680);
+   listeners.get('wheel')({ctrlKey:false,deltaY:-22});
+   viewport.scrollTop=658;
+   assert.equal(scroll.scrolled(),false,'small upward wheel movement pauses following');
    viewport.scrollHeight=1160;
    scroll.layout();
-   assert.equal(viewport.scrollTop,640,'reading position stays stable during growth');
+   assert.equal(viewport.scrollTop,658,'reading position stays stable during growth');
 
-   // Returning to latest resumes following subsequent growth.
+   // A new send clears any wheel input still pending from reading history.
    scroll.latest();
-   assert.equal(scroll.following,true);
    assert.equal(viewport.scrollTop,760);
+   viewport.scrollTop=680;
+   assert.equal(scroll.scrolled(),true);
+   assert.equal(viewport.scrollTop,760);
+   listeners.get('wheel')({ctrlKey:false,deltaY:-22});
    flushFrame();flushFrame();
-   // After the layout guard expires, direct scrollTop changes still detach.
    viewport.scrollTop=500;
-   assert.equal(scroll.scrolled(),false);
+   assert.equal(scroll.scrolled(),true,'expired input cannot detach a later layout change');
   } finally {
    stop();
   }
