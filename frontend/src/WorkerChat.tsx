@@ -1,13 +1,13 @@
 import {memo,useCallback,useLayoutEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
 import {ArrowDownIcon} from '@phosphor-icons/react/dist/csr/ArrowDown';
-import type {Task,TaskConversation} from './backend/contract';
+import type {Task,TaskConversation,TaskFailure} from './backend/contract';
 import {CopyText,MessageContent} from './MessageContent';
 import {ArtifactLink} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
 import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
 import {useI18n} from './i18n';
-import {WorkerTools} from './WorkerTools';
+import {WorkerDisclosure,WorkerTools} from './WorkerTools';
 import {WorkerControls,type WorkerDraft} from './WorkerControls';
 import {InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
@@ -15,12 +15,15 @@ import {workerHistoryPageKey} from './worker-history-pages';
 import {questionExpiredInQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
+import {classifyWorkerTerminalStatus,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel} from './worker-turn-presentation';
 import {knownWorkerTaskStatusKey,WorkerTaskStatus,type useWorkerOutput} from './WorkerOutput';
+
+const emptyExpanded:Record<string,boolean>={};
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
 export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trailing}:{
- id:string;task?:Pick<Task,'title'|'status'>&WorkerTitleTask;
+ id:string;task?:Pick<Task,'title'|'status'|'failure'>&WorkerTitleTask;
  output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
@@ -33,6 +36,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
+ const failure=output.observation?.task.failure??output.conversation?.failure??task?.failure;
  const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
  const pendingQuestion=output.observation?.questions?.some(card=>!card.state&&!questionExpiredInQueue(card));
  const pendingReceipt=!!output.observation?.pendingFollowup;
@@ -45,6 +49,11 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const live=useMemo(()=>active&&!workerTerminal.has(status??'')?workerLiveReplies(previous.current?.id===id&&previous.current.active&&previous.current.observed?previous.current.messages:undefined,messages,previous.current?.live??new Set()):new Set<string>(),[id,active,messages,status]);
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[following,setFollowing]=useState(true);
+ const [expanded,setExpanded]=useState<{id:string;turns:Record<string,boolean>}>({id,turns:{}});
+ const expandedTurns=expanded.id===id?expanded.turns:emptyExpanded;
+ const toggleTurn=useCallback((key:string,next:boolean)=>{
+  setExpanded(old=>({id,turns:{...(old.id===id?old.turns:{}),[key]:next}}));
+ },[id]);
  const drafts=useRef(new Map<string,WorkerDraft>());
  const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
@@ -80,7 +89,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   }
   scroll.current?.layout();
   wasAt.current=element.scrollTop;
- },[id,active,messages,output.earlier]);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
   reading.current.set(id,{top:element.scrollTop,following:intent.following});
@@ -107,7 +116,18 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  },[remember]);
 
  const earlierPages=useMemo(()=>output.earlier?.map(page=>
-  <EarlierWorkerPage key={workerHistoryPageKey(page)} page={page} report={setError} onInteract={holdTimeline}/>),[output.earlier,holdTimeline]);
+  <EarlierWorkerPage key={workerHistoryPageKey(page)} page={page} report={setError} onInteract={holdTimeline}
+   expandedTurns={expandedTurns} onToggleTurn={toggleTurn}/>),[output.earlier,holdTimeline,expandedTurns,toggleTurn]);
+ const latestTurnShowsTerminal=useMemo(()=>{
+  if(!messages.length)return false;
+  const last=workerTurns(messages).at(-1);
+  if(!last?.first)return false;
+  const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true});
+  return !part.running&&!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
+ },[messages,output.observation?.activeTurnKey,status]);
+ const taskTerminalState=classifyWorkerTerminalStatus(status);
+ const footerFailureReason=workerFailureReason(failure,t);
+ const showFooterTerminal=!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!messages.length));
  const failed=output.historyFailed||output.observationFailed;
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
   <header className="worker-chat-heading">
@@ -131,14 +151,18 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
    onScroll={()=>{
     const element=viewport.current,intent=scroll.current;
     if(!active||!element||!intent)return;
-    const up=element.scrollTop<wasAt.current;
-    intent.scrolled();remember(intent,element);wasAt.current=element.scrollTop;
+    const top=element.scrollTop;
+    // Ignore layout-driven scroll clamps while the user is reading an earlier turn.
+    if(!intent.following&&Math.abs(top-wasAt.current)<=1)return;
+    const up=top<wasAt.current;
+    intent.scrolled();remember(intent,element);wasAt.current=top;
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
     {earlierPages}
     <div data-worker-page="latest">
      <WorkerTimeline messages={messages} elapsed={output.conversation?.history?.elapsedMs} activeTurn={output.observation?.activeTurnKey}
+      taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
       live={live} report={setError} onInteract={holdTimeline}/>
     </div>
     {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}
@@ -148,7 +172,10 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     <ArrowDownIcon size={16} weight="bold" aria-hidden="true"/>
    </button>}
   </div>
-  {status==='failed'&&<p className="worker-run-failed" role="status">{t('chat.workbenchFailed')}</p>}
+  {showFooterTerminal&&<div className="worker-run-failed" data-state={taskTerminalState} role="status">
+   <p>{t(taskTerminalState==='failed'?'chat.workbenchFailed':'chat.workbenchCancelled')}</p>
+   {footerFailureReason&&<p className="worker-run-failed-reason">{footerFailureReason}</p>}
+  </div>}
   <WorkerControls key={id} id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
    initialDraft={drafts.current.get(id)} saveDraft={(value,expected)=>{
     if(expected!==undefined&&drafts.current.get(id)!==expected)return;
@@ -160,17 +187,20 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
 }
 
 
-const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract}:{
+const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract,expandedTurns,onToggleTurn}:{
  page:TaskConversation;report:(message:string)=>void;onInteract:()=>void;
+ expandedTurns:Record<string,boolean>;onToggleTurn:(key:string,next:boolean)=>void;
 }){
  const messages=useMemo(()=>workerMessages(page),[page]);
  return <div data-worker-page="earlier"><WorkerTimeline messages={messages} elapsed={page.history?.elapsedMs}
+  expandedTurns={expandedTurns} onToggleTurn={onToggleTurn}
   historic report={report} onInteract={onInteract}/></div>;
 });
 
-const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,live,report,onInteract,historic}:{
- messages:WorkerMessage[];elapsed?:Record<string,number>;activeTurn?:string;live?:ReadonlySet<string>;
- report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
+const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,report,onInteract,historic}:{
+ messages:WorkerMessage[];elapsed?:Record<string,number>;activeTurn?:string;taskStatus?:string;failure?:TaskFailure|null;
+ expandedTurns?:Record<string,boolean>;onToggleTurn?:(key:string,next:boolean)=>void;
+ live?:ReadonlySet<string>;report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
 }){
  const {t}=useI18n();
  const turns=useMemo(()=>workerTurns(messages),[messages]);
@@ -196,17 +226,40 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,l
    {!!fileArtifacts.length&&<div className="artifacts">{fileArtifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
   </article>;
  };
- return turns.map(turn=>{
-  const ms=elapsed?.[turn.turnKey];
-  const duration=turn.first&&turn.turnKey!==activeTurn&&typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0?
-   t('chat.workbenchElapsed',{minutes:Math.floor(ms/60000),seconds:Math.floor(ms/1000)%60}):undefined;
-  const first=turn.rows[0].role==='user'?turn.rows[0]:undefined;
-  return <div className="worker-turn" key={turn.key}>
-   {first&&renderMessage(first)}
-   {duration&&<p className="worker-turn-duration">{duration}</p>}
-   {groupWorkerTimeline(first?turn.rows.slice(1):turn.rows).map(group=>group[0].tool
-    ?<WorkerTools key={group[0].id} rows={group} historic={historic} report={report} onInteract={onInteract}/>
-    :renderMessage(group[0]))}
-  </div>;
+ const renderGroups=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool
+  ?<WorkerTools key={group[0].id} rows={group} historic={historic} report={report} onInteract={onInteract}/>
+  :renderMessage(group[0]));
+
+ return turns.map((turn,turnIndex)=>{
+  const isLatestTurn=!historic&&turnIndex===turns.length-1;
+  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic});
+  const nodes:ReactNode[]=[];
+  if(part.input)nodes.push(renderMessage(part.input));
+  if(part.running){
+   nodes.push(...renderGroups(part.process));
+   return <div className="worker-turn" data-turn-state="running" key={turn.key}>{nodes}</div>;
+  }
+  const ms=turn.first?elapsed?.[turn.turnKey]:undefined;
+  const state=part.terminalState??'completed';
+  const processLabel=workerTurnProcessLabel(state,ms,t);
+  const detachedTools=!turn.first&&!part.finalReply&&part.process.length>0&&part.process.every(row=>!!row.tool);
+  const showTerminal=!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
+  const reason=showTerminal&&isLatestTurn?workerFailureReason(failure,t):undefined;
+  const staticDuration=!part.process.length&&part.terminalState&&formatWorkerTurnDuration(ms,t)?processLabel:undefined;
+  if(part.process.length>0){
+   if(detachedTools)nodes.push(...renderGroups(part.process));
+   else nodes.push(<WorkerDisclosure key="process" className="worker-turn-process" state={state}
+    open={!!expandedTurns?.[turn.key]} onToggle={next=>onToggleTurn?.(turn.key,next)} lazy onInteract={onInteract}
+    label={<span className="worker-turn-process-label">{processLabel}</span>}>
+    <div className="worker-turn-process-body">{renderGroups(part.process)}</div>
+   </WorkerDisclosure>);
+  }
+  if(staticDuration)nodes.push(<p key="duration" className="worker-turn-duration">{staticDuration}</p>);
+  if(part.finalReply)nodes.push(renderMessage(part.finalReply));
+  if(showTerminal)nodes.push(<div key="terminal" className="worker-turn-terminal" data-state={part.terminalState} role="status">
+   <p className="worker-turn-terminal-status">{t(part.terminalState==='failed'?'chat.workbenchFailed':'chat.workbenchCancelled')}</p>
+   {reason&&<p className="worker-turn-terminal-reason">{reason}</p>}
+  </div>);
+  return <div className="worker-turn" data-turn-state={state} key={turn.key}>{nodes}</div>;
  });
 });
