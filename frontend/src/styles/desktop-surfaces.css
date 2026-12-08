@@ -486,8 +486,7 @@ body[data-surface="worker-task"] .worker-chat {
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklab, var(--muted) 30%, transparent) transparent;
+  scrollbar-gutter: stable;
 }
 
 .worker-chat-content {

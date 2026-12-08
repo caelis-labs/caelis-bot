@@ -8,6 +8,7 @@ export class ChatScroll {
  private previousTop?: number;
  private inputDirection?: number;
  private inputFrame = 0;
+ private autoAdjustedUntil = 0;
  private keyboardTimer?: ReturnType<typeof setTimeout>;
  private scrollbarPointer?: number;
  private readonly element: Viewport;
@@ -20,6 +21,9 @@ export class ChatScroll {
  }
 
  get following() { return this.pinned; }
+ get autoAdjusting() {
+  return this.inputDirection === undefined && this.scrollbarPointer === undefined && Date.now() <= this.autoAdjustedUntil;
+ }
  set following(value: boolean) {
   this.pinned = value;
   this.element.toggleAttribute?.('data-following', value);
@@ -41,6 +45,7 @@ export class ChatScroll {
   const controller = new AbortController();
   const options = {capture: true, passive: true, signal: controller.signal};
   const note = (direction: number, keyboard = false) => {
+   this.autoAdjustedUntil = 0;
    this.clearInput();
    this.inputDirection = direction;
    // Keyboard scrolling starts with a smooth animation, whose first frames
@@ -88,6 +93,7 @@ export class ChatScroll {
   // pointermove to the document. Its pointerdown targets the scrollport.
   this.element.addEventListener?.('pointerdown', event => {
    if (event.button === 0 && event.pointerType === 'mouse' && event.target === event.currentTarget) {
+    this.autoAdjustedUntil = 0;
     this.scrollbarPointer = event.pointerId;
    }
   }, options);
@@ -136,6 +142,7 @@ export class ChatScroll {
     this.clearInput();
     this.following = false;
    } else {
+    this.autoAdjustedUntil = Date.now() + 120;
     this.element.scrollTop = target;
    }
   } else if (!this.following && scrolled) {

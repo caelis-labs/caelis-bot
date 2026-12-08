@@ -167,33 +167,66 @@ textarea::placeholder {
 }
 
 /* Thin subtle scrollbars without transitioning scrollbar-color (WebKit flicker). */
-:is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
+:is(.composer-scroll, .settings-content, .artifact-preview-scroll) {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-:is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover {
+:is(.composer-scroll, .settings-content, .artifact-preview-scroll):hover {
+  scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
+}
+
+/* Conversation and workbench scrollers keep a transparent track and hide their
+   thumb while idle without changing inline measure. Overlay scrollbars stay
+   native; classic/reserved scrollbars toggle via data-scrollbar-autohide. */
+:is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide] {
+  scrollbar-color: transparent transparent;
+}
+
+:is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide][data-scrollbar-active] {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide][data-scrollbar-edge] {
   scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
 }
 
 @supports not (scrollbar-color: auto) {
-  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll) {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .desktop-worker-list-scroll, .settings-content, .artifact-preview-scroll) {
     scrollbar-width: auto;
   }
-  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .desktop-worker-list-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar {
     width: 8px;
     height: 8px;
+    background: transparent;
   }
-  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-track {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .desktop-worker-list-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-track,
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .desktop-worker-list-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-corner {
     background: var(--scrollbar-track);
   }
-  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-thumb {
+  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .desktop-worker-list-scroll, .settings-content, .artifact-preview-scroll)::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
     background: var(--scrollbar-thumb);
     background-clip: padding-box;
     border-radius: 8px;
   }
-  :is(.chat-scroll, .composer-scroll, .worker-chat-scroll, .settings-content, .artifact-preview-scroll):hover::-webkit-scrollbar-thumb {
+  :is(.composer-scroll, .settings-content, .artifact-preview-scroll):hover::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb-hover);
+    background-clip: padding-box;
+  }
+  :is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide]::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+  :is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide][data-scrollbar-active]::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    background-clip: padding-box;
+  }
+  :is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)[data-scrollbar-autohide][data-scrollbar-edge]::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb-hover);
     background-clip: padding-box;
   }
