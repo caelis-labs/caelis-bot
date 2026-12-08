@@ -141,10 +141,11 @@ func (b *Bridge) recoverProgress() {
 			continue
 		}
 		eligible[key] = true
-		if !b.recoverableDispositionLocked(key) {
+		token, allowed := b.replyTokenLocked(itemReplyOwner(s, item), item.SeenAt)
+		if !allowed || !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

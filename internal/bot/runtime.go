@@ -21,6 +21,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type Schedule struct {
@@ -75,6 +76,7 @@ type residentState struct {
 
 type Runtime struct {
 	*residentState
+	replyRoutes     *replyroute.Store
 	review          *reviewController // guarded by step
 	diagnostics     *diagnosticlog.Logger
 	deliveries      *systemDeliveryLog

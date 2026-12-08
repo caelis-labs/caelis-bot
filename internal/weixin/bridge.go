@@ -2,6 +2,7 @@ package weixin
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -18,12 +19,14 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
 type Host struct {
+	ReplyRoutes *replyroute.Store
 	Cards       *textchannel.CardProjector
 	Diagnostics *diagnosticlog.Logger
 	Snapshot    func() api.Snapshot
@@ -100,6 +103,7 @@ type pendingProgress struct {
 	Text    string `json:"text"`
 }
 type document struct {
+	Binding          string              `json:"binding,omitempty"`
 	Delivery         deliverySchedule    `json:"delivery,omitempty"`
 	Version          int                 `json:"version"`
 	Enabled          bool                `json:"enabled"`
@@ -450,6 +454,7 @@ func (b *Bridge) Confirm() (Status, error) {
 	initial := b.host.Snapshot()
 	state := emptyDocument()
 	state.Enabled = true
+	state.Binding = rand.Text()
 	state.BotID = candidate.BotID
 	state.OwnerID = candidate.UserID
 	state.BaseURL = candidate.BaseURL
@@ -933,6 +938,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		return
 	}
 	owner := b.state.OwnerID
+	endpoint := b.endpointLocked()
 	b.mu.Unlock()
 	if b.host.RecordInput != nil {
 		b.recordInput(owner, in, "")
@@ -1003,7 +1009,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		}
 	}
 	work, stop := context.WithTimeout(ctx, 30*time.Second)
-	receipt, err := b.host.Submit(work, api.Submission{ID: in.ID, Text: in.Text, IngressFence: recovery.Fence, AttachmentOffsets: offsets}, files)
+	receipt, err := b.host.Submit(replyroute.WithSource(work, endpoint), api.Submission{ID: in.ID, Text: in.Text, IngressFence: recovery.Fence, AttachmentOffsets: offsets}, files)
 	stop()
 	b.mu.Lock()
 	if errors.Is(err, api.ErrRecoveryPending) {

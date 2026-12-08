@@ -29,6 +29,7 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 	if profile, err := a.setup.Profile("caelis"); err == nil {
 		resident.ConfigureShellObserver(caelis.NewNotebookObserver(profile, filepath.Join(a.root, "Notebook")))
 	}
+	resident.ConfigureReplyRoutes(a.replyRoutes)
 	resident.BindEngine(engine)
 	configuredPluginRevision := uint64(0)
 	bridge, err := bot.Serve(resident)
@@ -203,6 +204,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			if a.Weixin != nil {
 				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))
 			}
+			a.replyRoutes.Observe(snapshot)
 			a.Backend.ObserveChat(snapshot)
 			if snapshot.Connection == "ready" && snapshot.ChatOwner != "" && snapshot.RuntimeOwner != historyRepairOwner {
 				historyRepairOwner = snapshot.RuntimeOwner

@@ -192,6 +192,7 @@ func (s *Session) snapshotLocked() api.Snapshot {
 			_ = json.Unmarshal(raw, &p)
 			item := approvalDisplay(a, p)
 			item.ID, item.NativeID = approvalID(s.state.InstanceID, sid, a), a.RequestId
+			item.SeenAt = v.ApprovalSeenAt
 			item.NoticeKey = "chat.caelisApproval"
 			if sid != "" && sid == s.state.Session.SessionId {
 				item.Owner = "conversation"

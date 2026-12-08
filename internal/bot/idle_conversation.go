@@ -49,7 +49,7 @@ func (r *Runtime) submitIdleConversation(ctx context.Context, in api.Submission,
 			stop()
 		}
 	}
-	receipt, err := r.engine.Submit(ctx, in, files)
+	receipt, err := r.replyRoutes.Submit(ctx, r.engine, in, files)
 	if !known && realUser && receipt.ID == in.ID && receipt.Outcome == "accepted" {
 		idle.last, idle.lastRequest = now, in.ID
 	}

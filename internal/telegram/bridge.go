@@ -25,12 +25,14 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	tg "github.com/mymmrac/telego"
 )
 
 type Host struct {
+	ReplyRoutes *replyroute.Store
 	Cards       *textchannel.CardProjector
 	Snapshot    func() api.Snapshot
 	Diagnostics func(diagnosticlog.Record)
@@ -65,6 +67,7 @@ type delivery struct {
 	Skip         bool     `json:"skip,omitempty"`
 }
 type document struct {
+	Binding        string              `json:"binding,omitempty"`
 	Version        int                 `json:"version"`
 	Enabled        bool                `json:"enabled"`
 	BotID          int64               `json:"botId"`
@@ -331,6 +334,7 @@ func (b *Bridge) Confirm() (Status, error) {
 	}
 	m := b.candidate
 	b.state.ChatID, b.state.UserID, b.state.Owner = m.Chat.ID, m.From.ID, ownerName(m.From)
+	b.state.Binding = rand.Text()
 	// Pairing grants access only to subsequent conversation, not old private history.
 	b.baselineLocked(b.host.Snapshot())
 	if b.host.TextControl != nil {
@@ -396,7 +400,7 @@ func (b *Bridge) text(en, zh string) string {
 // Accepted runs before the desktop consumes selected files. Stage private copies
 // immediately; the bridge cannot retain arbitrary mutable composer paths.
 func (b *Bridge) Accepted(in api.Submission, files []api.InputFile, _ api.Receipt) {
-	if strings.HasPrefix(in.ID, "telegram:") || in.Dream || in.Scheduled || in.ScreenInput {
+	if b.host.ReplyRoutes != nil || strings.HasPrefix(in.ID, "telegram:") || in.Dream || in.Scheduled || in.ScreenInput {
 		return
 	}
 	b.mu.Lock()
@@ -488,6 +492,9 @@ func safeName(s string) string {
 	return s
 }
 func (b *Bridge) baselineLocked(s api.Snapshot) {
+	if b.host.ReplyRoutes != nil {
+		return // The destination generation fences history, including after restart.
+	}
 	for _, i := range s.Items {
 		key := itemKey(i)
 		if _, ok := b.state.Messages[key]; !ok {
@@ -770,7 +777,9 @@ func (b *Bridge) reflectOutput(ctx context.Context, c client) {
 		return
 	}
 	s := b.host.Snapshot()
-	b.mirrorRecovery(ctx, c, s)
+	if replyCtx, _, ok := b.replyContext(ctx, replyroute.Session(s)); ok {
+		b.mirrorRecovery(replyCtx, c, s)
+	}
 	b.mirrorNotices(ctx, c)
 	if state := b.recoveryState(); state.Automatic || state.InProgress {
 		return
@@ -815,6 +824,9 @@ func (b *Bridge) mirrorNotices(ctx context.Context, c client) {
 		return
 	}
 	for _, notice := range b.host.TextControl.Notices() {
+		if b.host.ReplyRoutes != nil && (notice.Origin.Channel != "telegram" || notice.Origin.Conversation != fmt.Sprint(chat)) {
+			continue
+		}
 		out := textchannel.Outbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: "notice:" + notice.ID, Text: notice.Text}
 		b.sendText(ctx, c, out.ID, chat, out.Text, nil)
 	}
@@ -845,6 +857,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	}
 	b.mu.Lock()
 	chat, owner, bot := b.state.ChatID, b.state.UserID, b.state.BotID
+	endpoint := b.endpointLocked()
 	if chat == 0 {
 		// Validate and bind under one lock: a renewed/consumed nonce must not
 		// accept an update validated against the previous pairing attempt.
@@ -1041,7 +1054,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 					b.sendInputFeedback(ctx, c, chat, request, b.text("The quoted text is unavailable. Send the text you want me to use as a new message.", "引用内容无法读取，请把需要我参考的文字作为新消息发送。"))
 					break
 				}
-				receipt, submitErr := b.host.Submit(ctx, api.Submission{ID: request, Text: text, Quoted: quoted, IngressFence: ingressFence}, files)
+				receipt, submitErr := b.host.Submit(replyroute.WithSource(ctx, endpoint), api.Submission{ID: request, Text: text, Quoted: quoted, IngressFence: ingressFence}, files)
 				if errors.Is(submitErr, api.ErrRecoveryPending) {
 					b.mu.Lock()
 					b.state.Inputs[request] = "deferred"
@@ -1538,6 +1551,9 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 	// Prepending older history in the desktop must not publish it as new output.
 	b.mu.Lock()
 	for index, item := range s.Items {
+		if b.host.ReplyRoutes != nil {
+			break
+		}
 		if _, known := b.state.Messages[itemKey(item)]; known {
 			for _, old := range s.Items[:index] {
 				if _, seen := b.state.Messages[itemKey(old)]; !seen {
@@ -1549,6 +1565,13 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 	}
 	b.mu.Unlock()
 	for _, i := range s.Items {
+		if b.host.ReplyRoutes != nil && i.Kind == "user" {
+			continue
+		}
+		ctx, allowed := b.itemReplyContext(ctx, s, i)
+		if !allowed {
+			continue
+		}
 		if i.Kind == "hostNotice" || i.Kind == "activation" {
 			continue // Never mirror internal trigger text or attached bytes.
 		}
@@ -1636,6 +1659,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		}
 	}
 	if key := phaseNoticeKey(s); key != "" {
+		ctx, token, current := b.replyContext(ctx, replyroute.Session(s))
 		notice := ""
 		switch s.Phase {
 		case "failed":
@@ -1645,7 +1669,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		case "unknown":
 			notice = b.text("The result is uncertain. Check the original request on your Mac before resending.", "结果暂不确定。请在 Mac 查看原请求后再决定是否重发。")
 		}
-		if notice != "" {
+		if current && notice != "" && (b.host.ReplyRoutes == nil || b.host.ReplyRoutes.IsInput(token, s.LastReceipt.ID)) {
 			b.sendText(ctx, c, key, chat, notice, nil)
 		}
 	}
@@ -1666,6 +1690,10 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			if _, claimed := b.host.TextControl.Claimed(a.ID); claimed && decision == "" {
 				decision = "submitted"
 			}
+		}
+		ctx, token, current := b.replyContext(ctx, replyroute.Session(s))
+		if !current || token.Generation != 0 && !token.Includes(a.SeenAt) {
+			continue
 		}
 		if closed {
 			continue // A terminal fence cannot be reopened by stale recovery state.
@@ -2155,7 +2183,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		b.mu.Lock()
 		record := b.state.Messages[key]
-		if record.Skip {
+		if record.Skip || !b.replyCurrentLocked(ctx) {
 			b.mu.Unlock()
 			return
 		}
@@ -2183,8 +2211,14 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		b.state.Messages[key] = record
 		e := b.saveLocked()
+		current := b.replyCurrentLocked(ctx)
+		if e == nil && !current && id == 0 {
+			record.IDs[part] = 0 // No request left this process.
+			b.state.Messages[key] = record
+			_ = b.saveLocked()
+		}
 		b.mu.Unlock()
-		if e != nil {
+		if e != nil || !current {
 			return
 		}
 		attemptCtx := withDeliveryTrace(ctx, b.host.Diagnostics, key, part)
@@ -2205,6 +2239,10 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 			}
 			if b.issue == "network" || b.issue == "rate_limited" || b.issue == "telegram_error" {
 				b.issue = ""
+			}
+		} else if errors.Is(e, errDestinationChanged) {
+			if record.IDs[part] == -1 {
+				record.IDs[part] = 0
 			}
 		} else {
 			b.issue = issueOf(e)
@@ -2257,19 +2295,26 @@ func (b *Bridge) sendFile(ctx context.Context, c client, key, path string) {
 	b.mu.Lock()
 	chat := b.state.ChatID
 	_, seen := b.state.Messages[key]
-	if chat == 0 || seen {
+	if chat == 0 || seen || !b.replyCurrentLocked(ctx) {
 		b.mu.Unlock()
 		return
 	}
 	b.state.Messages[key] = delivery{IDs: []int{-1}}
 	e := b.saveLocked()
+	current := b.replyCurrentLocked(ctx)
+	if e == nil && !current {
+		delete(b.state.Messages, key)
+		_ = b.saveLocked()
+	}
 	b.mu.Unlock()
-	if e != nil {
+	if e != nil || !current {
 		return
 	}
 	e = c.Document(ctx, chat, path)
 	b.mu.Lock()
-	if e != nil {
+	if errors.Is(e, errDestinationChanged) {
+		delete(b.state.Messages, key)
+	} else if e != nil {
 		b.issue = "file_delivery_uncertain"
 		if b.outputRateLimitedLocked(e) {
 			delete(b.state.Messages, key)
@@ -2303,15 +2348,18 @@ func (b *Bridge) flushFiles(ctx context.Context, c client) {
 			continue
 		}
 		path := filepath.Join(b.root, relative)
-		b.sendFile(ctx, c, key, path)
+		if b.host.ReplyRoutes == nil {
+			b.sendFile(ctx, c, key, path)
+		}
 		b.mu.Lock()
 		_, attempted := b.state.Messages[key]
-		if attempted {
+		retire := attempted || b.host.ReplyRoutes != nil
+		if retire {
 			delete(b.state.PendingFiles, key)
 			_ = b.saveLocked()
 		}
 		b.mu.Unlock()
-		if attempted {
+		if retire {
 			os.Remove(path)
 			os.Remove(filepath.Dir(path))
 			os.Remove(filepath.Dir(filepath.Dir(path)))

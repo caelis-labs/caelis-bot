@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -25,22 +26,23 @@ const progressDivider = "\n\n——\n\n"
 // IDs, native interaction handles and the existing Outputs receipts remain the
 // authorities. Frozen parts make restart, batching and partial sends idempotent.
 type queuedDelivery struct {
-	Key             string        `json:"key"`
-	Members         []string      `json:"members,omitempty"`
-	Body            string        `json:"body,omitempty"`
-	BodyExcerpt     bool          `json:"bodyExcerpt,omitempty"`
-	Parts           []string      `json:"parts,omitempty"`
-	Priority        int           `json:"priority"`
-	InputID         string        `json:"inputId"`
-	At              int64         `json:"at"`
-	Held            bool          `json:"held,omitempty"`
-	ApprovalID      string        `json:"approvalId,omitempty"`
-	NoticeFor       string        `json:"noticeFor,omitempty"` // legacy standalone hint
-	DesktopNotified bool          `json:"desktopNotified,omitempty"`
-	DesktopFiles    []string      `json:"desktopFiles,omitempty"`
-	QuestionID      string        `json:"questionId,omitempty"`
-	Artifact        *api.Artifact `json:"artifact,omitempty"`
-	TurnKey         string        `json:"turnKey,omitempty"`
+	Route           replyroute.Token `json:"route,omitzero"`
+	Key             string           `json:"key"`
+	Members         []string         `json:"members,omitempty"`
+	Body            string           `json:"body,omitempty"`
+	BodyExcerpt     bool             `json:"bodyExcerpt,omitempty"`
+	Parts           []string         `json:"parts,omitempty"`
+	Priority        int              `json:"priority"`
+	InputID         string           `json:"inputId"`
+	At              int64            `json:"at"`
+	Held            bool             `json:"held,omitempty"`
+	ApprovalID      string           `json:"approvalId,omitempty"`
+	NoticeFor       string           `json:"noticeFor,omitempty"` // legacy standalone hint
+	DesktopNotified bool             `json:"desktopNotified,omitempty"`
+	DesktopFiles    []string         `json:"desktopFiles,omitempty"`
+	QuestionID      string           `json:"questionId,omitempty"`
+	Artifact        *api.Artifact    `json:"artifact,omitempty"`
+	TurnKey         string           `json:"turnKey,omitempty"`
 }
 type deliveryObservation struct {
 	Digest   string `json:"digest"`
@@ -214,6 +216,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 }
 
 func (b *Bridge) rotateDeliveriesLocked() {
+	b.retireSwitchedDeliveriesLocked()
 	d := &b.state.Delivery
 	if d.WindowID == b.state.Window.InputID {
 		return
@@ -266,7 +269,7 @@ func (b *Bridge) holdMissedResultsLocked() {
 func (b *Bridge) nextDeliveryLocked() int {
 	index := -1
 	for i, q := range b.state.Delivery.Queue {
-		if q.Held {
+		if q.Held || !b.replyCurrentLocked(q) {
 			continue
 		}
 		if index < 0 || q.Priority < b.state.Delivery.Queue[index].Priority {
@@ -386,7 +389,7 @@ func (b *Bridge) projectQueueLocked(index int) bool {
 }
 
 func mergeableDelivery(first, next queuedDelivery) bool {
-	return !next.Held && next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+	return !next.Held && first.Route == next.Route && next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
 }
 
 func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {

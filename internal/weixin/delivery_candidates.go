@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -20,12 +21,18 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 	}
 	legacyResults := b.migrateDeliveryLocked(kinds)
 	var candidates []api.Item
+	routes := map[string]replyroute.Token{}
 	if window.InputID != "" && owner != "" {
 		for _, item := range s.Items {
 			if !readyDeliveryItem(item) || item.ID == "" || item.Kind != "assistant" && !textchannel.IsCardTool(item) {
 				continue
 			}
 			key := outputKey(item)
+			token, current := b.replyTokenLocked(itemReplyOwner(s, item), item.SeenAt)
+			if !current {
+				continue
+			}
+			routes[key] = token
 			_, observed := b.state.Delivery.Seen[key]
 			fresh := item.SeenAt != 0 && item.SeenAt >= startAt*1000
 			if b.state.Outputs[key].State != "skip" && (fresh || observed || legacyResults[item.ID]) {
@@ -61,6 +68,10 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			continue // wait for a window before consuming a known pending result
 		}
 		key := outputKey(item)
+		token := routes[key]
+		if b.host.ReplyRoutes != nil && (token.Generation == 0 || !b.host.ReplyRoutes.Matches(token)) {
+			continue
+		}
 		body, projected := bodies[key]
 		if projected {
 			item.Text = body
@@ -126,7 +137,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
 				body = item.Task.Title + "\n\n" + body
 			}
-			candidate := queuedDelivery{Key: key, Body: body, Priority: priority, Held: held}
+			candidate := queuedDelivery{Route: token, Key: key, Body: body, Priority: priority, Held: held}
 			if oldFiles || b.remainingProgressLocked() <= 0 {
 				candidate.DesktopFiles = artifactNames(item.Artifacts)
 			}
@@ -143,7 +154,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots {
 			if names := artifactNames(item.Artifacts); len(names) > 0 {
 				deferred := artifactNames(item.Artifacts[fileSlots:])
-				b.enqueueDeliveryLocked(queuedDelivery{Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held})
+				b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held})
 			}
 		}
 		if oldFiles {
@@ -155,15 +166,16 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 				continue
 			}
 			file := artifact
-			b.enqueueDeliveryLocked(queuedDelivery{Key: artifactKey(item.TurnKey, artifact.ID), Priority: progressPriority, Artifact: &file, TurnKey: item.TurnKey})
+			b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: artifactKey(item.TurnKey, artifact.ID), Priority: progressPriority, Artifact: &file, TurnKey: item.TurnKey})
 		}
 	}
 	// The old source-bound progress spool is intentionally not resumed. A known
 	// unattempted terminal result above is retained for explicit /r recovery.
 	if d.Initialized && d.Phase != "" && d.Phase != s.Phase {
+		token, allowed := b.replyTokenLocked(replyroute.Session(s), b.now().UnixMicro())
 		body := map[string]string{"failed": "Bot 未能完成当前工作。", "interrupted": "当前工作已停止。"}[s.Phase]
-		if body != "" {
-			b.enqueueDeliveryLocked(queuedDelivery{Key: "status:" + textDigest(s.RuntimeOwner+"\x00"+s.CurrentTurn+"\x00"+s.LastReceipt.ID+"\x00"+s.Phase), Body: body, Priority: resultPriority})
+		if body != "" && allowed && (b.host.ReplyRoutes == nil || b.host.ReplyRoutes.IsInput(token, s.LastReceipt.ID)) {
+			b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: "status:" + textDigest(s.RuntimeOwner+"\x00"+s.CurrentTurn+"\x00"+s.LastReceipt.ID+"\x00"+s.Phase), Body: body, Priority: resultPriority})
 		}
 	}
 	b.state.Progress, b.state.ProgressBatch = nil, nil
@@ -199,6 +211,9 @@ func readyDeliveryItem(item api.Item) bool {
 }
 
 func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
+	if !b.replyCurrentLocked(q) {
+		return
+	}
 	if old := b.state.Outputs[q.Key+":compact"]; old.State != "" {
 		b.state.Outputs[q.Key] = outbound{State: old.State, Reason: "delivery:" + q.Key + ":compact"}
 		return
@@ -325,6 +340,12 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 	}
 	b.state.Delivery.Queue = keep
 	for _, q := range current {
+		seenAt, owner := interactionPublication(q, s)
+		token, allowed := b.replyTokenLocked(owner, seenAt)
+		if !allowed {
+			continue
+		}
+		q.Route = token
 		if q.QuestionID != "" {
 			b.bindLegacyQuestionLocked(q)
 		}

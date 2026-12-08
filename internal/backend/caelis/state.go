@@ -79,6 +79,7 @@ type view struct {
 	LiveReviews     map[string]reviewFact            `json:"-"`
 	CommandCaughtUp bool                             `json:"-"`
 	CommandResults  map[string]commandResultEvidence `json:"commandResults,omitempty"`
+	ApprovalSeenAt  int64                            `json:"approvalSeenAt,omitempty"`
 	ApprovalDirty   bool                             `json:"approvalDirty,omitempty"`
 	ApprovalVersion uint64                           `json:"-"`
 	Turns           map[string]string                `json:"turns,omitempty"`

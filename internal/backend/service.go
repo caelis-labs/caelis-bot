@@ -19,6 +19,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 )
@@ -800,7 +801,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	s.mu.Unlock()
 	// An explicit command in the new body stays a command. Quoted text is only
 	// model context and is never parsed as a decision.
-	if fromComposer && source == "" && commandHandler != nil && len(input.FileIDs) == 0 && len(input.ReferenceIDs) == 0 {
+	if fromComposer && commandHandler != nil && len(input.FileIDs) == 0 && len(input.ReferenceIDs) == 0 {
 		if receipt, handled, err := commandHandler(ctx, input); handled {
 			if err == nil && receipt.Outcome == "accepted" {
 				s.clearDraftAtRevision(input, draftRevision)
@@ -888,6 +889,9 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		// selection change or another user input to the newly selected Session.
 		s.admission.RUnlock()
 		routeLocked = false
+	}
+	if fromComposer {
+		ctx = replyroute.FromLocal(ctx)
 	}
 	receipt, err := submit(ctx, projected, files)
 	if source != "" && receipt.ID == "" && !errors.Is(err, api.ErrRecoveryPending) {

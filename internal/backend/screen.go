@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
 )
 
@@ -75,7 +76,7 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 		}
 	}
 	s.stageOutgoing(input, files)
-	r, err = s.submit(ctx, input, files)
+	r, err = s.submit(replyroute.FromLocal(ctx), input, files)
 	s.finishOutgoing(input.ID, r)
 	return r, err
 }

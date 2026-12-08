@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -181,17 +182,21 @@ func TestWeixinInboundMediaFailureAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	routes, err := replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var inputs []textchannel.Inbound
 	submits := 0
 	ready := false
-	h := Host{TextControl: control, Snapshot: func() api.Snapshot {
+	h := Host{TextControl: control, ReplyRoutes: routes, Snapshot: func() api.Snapshot {
 		if ready {
 			return api.Snapshot{Connection: "ready"}
 		}
 		return api.Snapshot{Connection: "disconnected"}
 	}, Recovery: func() api.RecoveryState { return api.RecoveryState{InProgress: !ready} },
 		RecordInput: func(in textchannel.Inbound, _ bool) { inputs = append(inputs, in) },
-		Submit: func(_ context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+		Submit: func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 			submits++
 			if len(files) != 1 {
 				t.Fatalf("native input had %d files", len(files))
@@ -200,7 +205,7 @@ func TestWeixinInboundMediaFailureAndRecovery(t *testing.T) {
 			if err != nil || len(got) == 0 {
 				t.Fatalf("submit did not receive an accessible copy: %v", err)
 			}
-			return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
+			return routes.Submit(ctx, routeReceiptEngine{}, in, files)
 		}}
 	b, err := Open(root, h)
 	if err != nil {
@@ -254,6 +259,9 @@ func TestWeixinInboundMediaFailureAndRecovery(t *testing.T) {
 		inputs[len(inputs)-1].InputStatus != "rejected" || len(control.Notices()) != 1 {
 		t.Fatal("failed CDN read did not settle visibly", b.Status(), submits, badGets, control.Notices())
 	}
+	if _, ok := routes.Current("runtime", b.endpointLocked()); ok {
+		t.Fatal("failed media acquired the reply destination")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	loseConnection = cancel
 	b.dispatch(ctx, p)
@@ -271,6 +279,9 @@ func TestWeixinInboundMediaFailureAndRecovery(t *testing.T) {
 	mediaFixtureBatch(t, b, "two", "three", img("2"))
 	if len(b.state.Inbox) != 0 || gets != 2 || submits != 1 {
 		t.Fatal("expected one native delivery across reconnect and replay", gets, submits)
+	}
+	if token, ok := routes.Current("runtime", b.endpointLocked()); !ok || !routes.IsInput(token, "weixin:bot:2") {
+		t.Fatal("accepted image-only prompt did not acquire the reply destination")
 	}
 	mediaFixtureBatch(t, b, "three", "four", img("3"))
 	b.state.Inputs["weixin:bot:3"] = "dispatching"
