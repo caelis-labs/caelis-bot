@@ -688,7 +688,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
   {interactionTarget ? createPortal(interactions,interactionTarget) : interactionTarget===undefined&&<div className="chat-settings-entry">{interactions}</div>}
 
-  <div className="chat-scroll" ref={scroll} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
+  <div className="chat-scroll" ref={scroll} tabIndex={0} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
    {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!queue.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
