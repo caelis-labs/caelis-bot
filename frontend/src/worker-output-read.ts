@@ -106,6 +106,7 @@ export function createWorkerOutputReader(io:{
  history:(value:TaskConversation)=>void;
  environmentUnavailable?:(unavailable:boolean)=>void;
  observationFailed:(failed:boolean)=>void;
+ observationStale?:(stale:boolean)=>void;
  historyFailed:(failed:boolean)=>void;
  initialObservation?:WorkerObservation;
  initialHistory?:TaskConversation;
@@ -128,6 +129,7 @@ export function createWorkerOutputReader(io:{
  };
  const acceptObservation=()=>{
   io.environmentUnavailable?.(false);
+  io.observationStale?.(false);
   observationFailure.recover();
  };
  const observe=async()=>{
@@ -193,6 +195,7 @@ export function createWorkerOutputReader(io:{
    io.observation(previous);
   }catch(error){
    if(live&&!unavailable){
+    io.observationStale?.(true);
     if(unavailableError(error))io.observationFailed(true);
     else observationFailure.fail();
    }

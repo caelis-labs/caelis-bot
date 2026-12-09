@@ -190,16 +190,18 @@ test('reconnect keeps a refresh pending behind the in-flight read and coalesces 
 
 test('an unchanged native revision clears the exhausted observation notice',async()=>{
  const baseline=observation([{id:'live',kind:'assistant',text:'received',status:'inProgress'}]);
- let offline=false;
- const f=reader({stableReads:true,readObservation:async()=>{
+ let offline=false,stale=false;
+ const f=reader({stableReads:true,observationStale:value=>{stale=value;},readObservation:async()=>{
   if(offline)throw Error('connection dropped');
   return baseline;
  }});
  await f.poll.read();offline=true;
  await f.poll.read();assert.equal(f.observationFailures.includes(true),false);
+ assert.equal(stale,true,'a single missed observation still disables actions on the stale snapshot');
  await f.poll.read();assert.equal(f.observationFailures.at(-1),true);
  offline=false;await f.poll.read();
  assert.equal(f.observationFailures.at(-1),false);
+ assert.equal(stale,false);
  assert.equal(f.observations.length,1,'recovery never needs to repaint the identical output');
 });
 

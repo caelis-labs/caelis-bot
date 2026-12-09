@@ -76,11 +76,11 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  },[visible,list]);
  useEffect(()=>{
   setTerminalTask('');
-  if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationFailed)return;
+  if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationUnavailable)return;
   let live=true;
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
- },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
+ },[native,taskID,currentID,reading,remote,status,output.observationUnavailable]);
  // WorkerTasks already orders by recorded activity, with a stable tie-break.
  const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput||task.canPromptWhileActive)??[];
  // A live turn can be running while its input receipt is still unresolved.

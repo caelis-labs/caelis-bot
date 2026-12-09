@@ -193,7 +193,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     if(expected!==undefined&&drafts.current.get(id)!==expected)return;
     if(value.text)drafts.current.set(id,value);else drafts.current.delete(id);
    }}
-   unavailable={output.observationFailed} canEdit={canEdit} refresh={output.refresh}/>
+   unavailable={output.observationUnavailable} canEdit={canEdit} refresh={output.refresh}/>
   {error&&<div className="worker-chat-notice" role="status"><span>{error}</span><button className="text-action" onClick={()=>setError('')}>{t('chat.taskDismiss')}</button></div>}
  </section>;
 }

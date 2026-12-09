@@ -14,6 +14,7 @@ const retainFlag=(old:Record<string,boolean>,id:string,value:boolean)=>(old[id]?
 export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,before:string)=>Promise<TaskConversation>,readObservation:(id:string)=>Promise<WorkerTaskObservation>,statusHint?:string,stableReads=false){
  const [histories,setHistories]=useState<Record<string,WorkerHistoryPages>>({}),[observations,setObservations]=useState<Record<string,WorkerObservation>>({});
  const [environmentFailures,setEnvironmentFailures]=useState<Record<string,boolean>>({});
+ const [staleObservations,setStaleObservations]=useState<Record<string,boolean>>({});
  const [earlierFailures,setEarlierFailures]=useState<Record<string,boolean>>({});
  const [historyFailures,setHistoryFailures]=useState<Record<string,boolean>>({}),[observationFailures,setObservationFailures]=useState<Record<string,boolean>>({});
  const readerRef=useRef<{
@@ -95,6 +96,7 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     setEnvironmentFailures(old=>retainFlag(old,id,value));
    },
    observation:next=>setObservations(old=>retain(old,id,next)),history:next=>publish(updateWorkerHistory(pages,next,bridge)),
+   observationStale:stale=>setStaleObservations(old=>retainFlag(old,id,stale)),
    observationFailed:failed=>setObservationFailures(old=>retainFlag(old,id,failed)),historyFailed:failed=>setHistoryFailures(old=>retainFlag(old,id,failed))});
   const tick=()=>{void reader.read();void readEarlier();};
   const reconnect=()=>{void reader.reconnect();void readEarlier();};
@@ -127,7 +129,8 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
  const pages=histories[id],environmentUnavailable=environmentFailures[id]??false;
  return {earlier:pages?.earlier,hasEarlier:isEarlierWorkerHistoryAvailable(pages),loadEarlier,environmentUnavailable,
   conversation:pages?.latest,observation:observations[id],historyFailed:!!(historyFailures[id]||earlierFailures[id]),
-  observationFailed:environmentUnavailable||!!observationFailures[id],retry,refresh};
+  observationFailed:environmentUnavailable||!!observationFailures[id],
+  observationUnavailable:environmentUnavailable||!!staleObservations[id],retry,refresh};
 }
 
 export function knownWorkerTaskStatusKey(status?:string){
