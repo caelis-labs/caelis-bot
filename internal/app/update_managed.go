@@ -4,10 +4,18 @@ import "errors"
 
 var ErrManagedChannelHandoff = errors.New("channel handoff pending")
 
-// PrepareIdleUpdate is intentionally stricter than the native explicit-update
-// detach path. The first managed Linux release never authorizes active work to
-// outlive a supervisor replacement. Failed preflight leaves admission open.
+// PrepareIdleUpdate waits for the resident and task ledger to settle before
+// admitting scheduled installation. Failed preflight leaves admission open.
 func (a *Application) PrepareIdleUpdate() error {
+	return a.prepareManagedUpdate(updateManagedIdle)
+}
+
+// PrepareManualUpdate handles the explicit managed Web install action.
+func (a *Application) PrepareManualUpdate() error {
+	return a.prepareManagedUpdate(updateManagedManual)
+}
+
+func (a *Application) prepareManagedUpdate(mode updateMode) error {
 	if a.setup != nil {
 		if !a.setup.mu.TryLock() {
 			return errors.New("runtime operation pending")
@@ -17,7 +25,7 @@ func (a *Application) PrepareIdleUpdate() error {
 			return errors.New("runtime installation pending")
 		}
 	}
-	return a.prepareUpdate(true)
+	return a.prepareUpdate(mode)
 }
 
 func (a *Application) guardManagedUpdate() error {

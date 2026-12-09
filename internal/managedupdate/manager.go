@@ -180,7 +180,7 @@ func (m *Manager) commandLocked(c Command) (Receipt, error) {
 			start = "download"
 		}
 	case "install":
-		if c.When != "now" && c.When != "idle" {
+		if c.When != InstallNow && c.When != InstallIdle {
 			return Receipt{}, problem("invalid_schedule")
 		}
 		if m.state.Transaction != nil && m.activeTransaction() {
@@ -213,7 +213,7 @@ func (m *Manager) commandLocked(c Command) (Receipt, error) {
 		r.TransactionID = m.state.Transaction.ID
 		m.state.Status.TransactionID = r.TransactionID
 		m.state.Status.State = "waiting_idle"
-		m.state.Status.Scheduled = c.When == "idle"
+		m.state.Status.Scheduled = c.When == InstallIdle
 	case "cancel":
 		tx := m.state.Transaction
 		if tx == nil || tx.ID != c.TransactionID || c.Revision != m.state.Status.Revision {
@@ -357,7 +357,7 @@ func (m *Manager) Handoff(boot string) (Handoff, error) {
 			return Handoff{}, e
 		}
 	}
-	return Handoff{BootID: boot, TransactionID: tx.ID, State: "requested"}, nil
+	return Handoff{BootID: boot, TransactionID: tx.ID, State: "requested", When: tx.When}, nil
 }
 func (m *Manager) FinishHandoff(h Handoff) error {
 	m.mu.Lock()

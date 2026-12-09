@@ -522,7 +522,9 @@ func (e *Engine) RecoveryState() api.RecoveryState {
 	return api.RecoveryState{Supervised: true, Fence: e.epoch, Automatic: e.reconnecting, InProgress: e.reconnecting, Manual: e.state != "ready" && !e.reconnecting}
 }
 
-func (e *Engine) Close(ctx context.Context) error {
+func (e *Engine) Close(ctx context.Context) error { return e.close(ctx, false) }
+
+func (e *Engine) close(ctx context.Context, updating bool) error {
 	if err := lockwait.Lock(ctx, &e.op); err != nil {
 		return err
 	}
@@ -531,6 +533,12 @@ func (e *Engine) Close(ctx context.Context) error {
 	if e.closed {
 		e.mu.Unlock()
 		return nil
+	}
+	if updating {
+		if err := e.checkUpdateDetachLocked(); err != nil {
+			e.mu.Unlock()
+			return err
+		}
 	}
 	e.closed = true
 	e.cancel()

@@ -32,7 +32,8 @@ async(page)=>{
  await page.screenshot({path:out+'/channel-pending-390.png'});
  await page.getByRole('button',{name:'取消',exact:true}).click();await page.getByRole('button',{name:'安装并重启',exact:true}).waitFor();
  drop=true;await page.getByRole('button',{name:'安装并重启',exact:true}).click();await page.getByText('消息渠道还有待完成的交互，完成后会继续安装。',{exact:true}).waitFor();await page.reload();await page.getByText('已安排安装，尚未重启。',{exact:false}).waitFor();
- if(commands.filter(c=>c.action==='install').length!==2)throw Error('lost reply/reload repeated install');
+ const installs=commands.filter(c=>c.action==='install');
+ if(installs.length!==2||installs[0].when!=='idle'||installs[1].when!=='now')throw Error('install intent changed or lost reply repeated install');
  status={...status,state:'downloading',reason:'',receivedBytes:1048576,totalBytes:4194304};await page.getByRole('progressbar').waitFor();await page.waitForFunction(()=>document.querySelector('progress')?.value===25);await page.screenshot({path:out+'/download-390.png'});
  status={...status,totalBytes:0};await page.waitForFunction(()=>!document.querySelector('progress')?.hasAttribute('value'));
  status={...status,state:'rolled_back',reason:'new_version_unhealthy'};await page.getByText('已恢复到上方显示的原版本，用户数据保留。',{exact:true}).waitFor();await page.screenshot({path:out+'/rollback-390.png'});

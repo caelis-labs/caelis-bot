@@ -263,11 +263,12 @@ An optional `cmd/caelisbot-local-proxy` uses private proof for host-loopback acc
 
 ### Update ownership, publication and rollback
 
-Settings → Updates checks/downloads signed offers and installs through the original idle handoff after
-confirmation. `--upgrade` uses that handoff and replaces the launcher only after candidate health; a busy
-owner may leave installation scheduled. External/manual directories are operator-managed; container images are
-image-managed. Never share a live profile or create one service per version. A same-user launcher owns the
-private root, profile lock, atomic selector and immutable version directories.
+Settings → Updates verifies signed offers. Install and restart stops admission and can interrupt the current
+Bot conversation while preserving independent Worker owners and original receipts. The `--upgrade` installer
+uses the idle handoff and replaces the launcher after candidate health. A running version still applies its own
+handoff policy until the launcher selects the candidate. External/manual directories and container images
+are operator-managed. Use one live profile with one same-user launcher, which owns the profile lock,
+atomic selector and immutable version directories.
 
 `linux-release.yml` builds both architectures from exact stable main-tag source without credentials.
 `LINUX_RELEASE_ED25519_PRIVATE_KEY` in `linux-release` signs against `internal/managedupdate/release-key.txt`;
@@ -280,7 +281,8 @@ delete another platform's assets. Reuse original signed bytes on recovery.
 
 Accepted commands are not installation success: reconcile the original command receipt and read back the
 expected signed identity and new boot. Preserve original operation IDs/receipts; do not delete unknown journals
-or replay effects. Unknown effects, approvals and running work block unsafe handoff. Candidate health checks local state/listener/lock and applicable Runtime
+or replay effects. The idle handoff waits for unsettled work. Explicit restart checkpoints uncertainty and
+requires that original owners can safely detach. Candidate health checks local state/listener/lock and applicable Runtime
 handshake, not model authentication or task success. A failed candidate restarts the previous Bot once; failed
 rollback stops as unknown. Code fallback never rolls back user data or downgrades a shared Caelis Host. Core
 owns idle Host replacement; bundled and actually running Host versions remain distinct until authenticated

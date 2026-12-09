@@ -141,19 +141,9 @@ func (h *managedHost) watch(ctx context.Context, core *app.Application, server *
 		if !h.gate.TryLock() {
 			continue
 		}
-		quiescent := server.UpdateQuiescent()
-		var prepareErr error
-		if quiescent {
-			prepareErr = core.PrepareIdleUpdate()
-		}
-		if !quiescent || prepareErr != nil {
-			if !quiescent {
-				request.Reason = "operation_unconfirmed"
-			} else if errors.Is(prepareErr, app.ErrManagedChannelHandoff) {
-				request.Reason = "channel_handoff_required"
-			}
+		if reason := prepareManagedHandoff(request, h.client.Status, core, server); reason != "" {
 			h.gate.Unlock()
-			request.State = "busy"
+			request.State, request.Reason = "busy", reason
 			_ = h.client.Finish(request)
 			continue
 		}
@@ -169,4 +159,45 @@ func (h *managedHost) watch(ctx context.Context, core *app.Application, server *
 		done <- errors.Join(e, ack)
 		return
 	}
+}
+
+type managedUpdateApplication interface {
+	PrepareIdleUpdate() error
+	PrepareManualUpdate() error
+}
+
+type managedUpdateSurface interface {
+	UpdateQuiescent() bool
+	CheckpointForUpdate() error
+}
+
+func prepareManagedHandoff(request managedupdate.Handoff, status func() managedupdate.Status, core managedUpdateApplication, server managedUpdateSurface) string {
+	manual := request.When == managedupdate.InstallNow
+	if request.When == "" {
+		// Earlier stable launchers sent no intent in the handoff. Their status
+		// exposes the persisted choice for this exact transaction and boot.
+		current := status()
+		manual = current.Mode == "managed" && current.State == "waiting_idle" && !current.Scheduled &&
+			request.TransactionID != "" && current.TransactionID == request.TransactionID &&
+			request.BootID != "" && current.BootID == request.BootID
+	}
+	var err error
+	if manual {
+		if err := server.CheckpointForUpdate(); err != nil {
+			return "operation_unconfirmed"
+		}
+		err = core.PrepareManualUpdate()
+	} else {
+		if !server.UpdateQuiescent() {
+			return "operation_unconfirmed"
+		}
+		err = core.PrepareIdleUpdate()
+	}
+	if errors.Is(err, app.ErrManagedChannelHandoff) {
+		return "channel_handoff_required"
+	}
+	if err != nil {
+		return "work_pending"
+	}
+	return ""
 }
