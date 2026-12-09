@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/caelis-labs/caelis-bot/compare/v0.31.0...v0.31.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **chat:** restore image history and legacy attachment actions ([#406](https://github.com/caelis-labs/caelis-bot/issues/406)) ([2202dae](https://github.com/caelis-labs/caelis-bot/commit/2202dae2330537d75138dfd9754b7518a9fc9756))
+
 ## [0.31.0](https://github.com/caelis-labs/caelis-bot/compare/v0.30.0...v0.31.0) (2026-12-09)
 
 
