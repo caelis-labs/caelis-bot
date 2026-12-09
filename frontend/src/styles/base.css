@@ -232,6 +232,43 @@ textarea::placeholder {
   }
 }
 
+/* The macOS WebKit compositor can paint a classic scrollbar with system
+   colors even when the page computes a transparent scrollbar-color. */
+:root[data-platform="macos"] :is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll) {
+  scrollbar-width: none;
+}
+
+:root[data-platform="macos"] :is(.chat-scroll, .worker-chat-scroll, .desktop-worker-list-scroll)::-webkit-scrollbar {
+  display: none;
+}
+
+.conversation-scroll-thumb {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  width: 12px;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.conversation-scroll-thumb::after {
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  content: "";
+}
+
+.conversation-scroll-thumb[data-visible] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.conversation-scroll-thumb:is(:hover, [data-dragging])::after {
+  background: var(--scrollbar-thumb-hover);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;
