@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {createServer} from 'vite';
 import {cleanMediaLabel,isPreviewImageName} from '../frontend/src/message-url.ts';
 import {workerMessages} from '../frontend/src/worker-messages.ts';
 
@@ -71,4 +74,41 @@ test('MessageContent and MediaMessage never auto-display mediaUnavailable or raw
  assert.equal(mediaMessage.includes("common.loading"), false);
  const workerChat = readFileSync(new URL('../frontend/src/WorkerChat.tsx', import.meta.url), 'utf8');
  assert.equal(workerChat.includes('links={message.links}'), true);
+});
+
+test('SentAttachments renders restored image history with a null file list', async () => {
+ const server = await createServer({server:{middlewareMode:true,watch:null,hmr:false}});
+ try {
+  const {SentAttachments} = await server.ssrLoadModule('/src/SentAttachments.tsx');
+  const image = {id:'retained-image',name:'retained.png',width:16,height:12};
+  const file = {id:'retained-file',name:'notes.txt'};
+  const media = {images:[image]};
+  const render = props => renderToStaticMarkup(createElement(SentAttachments,{report:()=>{},...props}));
+
+  // Go sends an explicit JSON null for a nil artifact slice. Image-only
+  // history still has media, so this branch runs even without any file rows.
+  const imageOnly = render({files:null,media});
+  assert.match(imageOnly,/class="media-grid"/);
+  assert.match(imageOnly,/aria-label="retained\.png"/);
+  assert.equal(render({media}),imageOnly);
+  assert.equal(render({files:[],media}),imageOnly);
+
+  const mixed = render({files:[file],media:{...media,attachmentOrder:[file.id,image.id]}});
+  assert.match(mixed,/class="sent-files"/);
+  const fileAt = mixed.indexOf('aria-label="notes.txt"');
+  assert.ok(fileAt >= 0 && fileAt < mixed.indexOf('aria-label="retained.png"'));
+  assert.equal(render({files:null}),'');
+
+  // The original upload remains openable even when it has no separate
+  // thumbnail in the image store. File extensions do not grant that lookup.
+  const upload = {id:'upload-file:retained-reference',name:'older.png'};
+  assert.match(render({files:[upload]}),/<button[^>]+class="sent-file"[^>]+aria-label="older\.png"/);
+  assert.doesNotMatch(render({files:[upload]}),/media-thumbnail/);
+
+  const taskImage = {id:'task-file:retained-image',name:'worker.png'};
+  assert.match(render({files:[taskImage]}),/media-thumbnail/);
+
+ } finally {
+  await server.close();
+ }
 });
