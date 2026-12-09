@@ -718,3 +718,15 @@ test('Worker turns stay expanded while running, fold completed process outside t
  assert.equal(cancelledPart.finalReply,undefined);
  assert.equal(workerTurnProcessLabel('cancelled',5200,zh),'已停止，用时 5 秒');
 });
+
+test('an exact ACP input can move from the sending row into its observed foreground position',()=>{
+ const first={id:'first',historyId:'first',kind:'user',status:'completed',turnKey:'foreground',text:'Initial instruction'};
+ const reply={id:'reply',historyId:'reply',kind:'assistant',status:'inProgress',turnKey:'foreground',text:'Existing response'};
+ const held={id:'followup',historyId:'followup',requestId:'followup',kind:'user',status:'pending',turnKey:'waiting-input',text:'Follow up'};
+ const history={status:'running',messages:[],history:{items:[first,held,reply]}};
+ const reconciled={...held,status:'completed',turnKey:'foreground'};
+ assert.deepEqual(retainWorkerOutput([first,held,reply],[first,reply,reconciled],undefined,true),[first,reply,reconciled]);
+ assert.deepEqual(workerMessages(history,[first,reply,reconciled]).map(row=>[row.id,row.status]),[
+  ['first','completed'],['reply','inProgress'],['followup','completed']
+ ]);
+});

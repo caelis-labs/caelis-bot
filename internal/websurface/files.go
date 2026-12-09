@@ -34,6 +34,20 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 413, "file_too_large")
 		return
 	}
+	if request := r.FormValue("paste"); request != "" {
+		data, err := io.ReadAll(io.LimitReader(file, (20<<20)+1))
+		if err != nil {
+			fail(w, 400, "file_unavailable")
+			return
+		}
+		files, err := s.services.Surface.StagePastedText(request, string(data))
+		if err != nil {
+			fail(w, 400, "file_unavailable")
+			return
+		}
+		jsonOut(w, 200, map[string]any{"value": files})
+		return
+	}
 	var used int64
 	root := filepath.Join(s.config.Directory, "uploads")
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, e error) error {

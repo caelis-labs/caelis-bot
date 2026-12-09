@@ -1,9 +1,10 @@
 import {ExpressParser} from '@a2ui/agent';
-import {getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
+import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
 import {MAX_FUNC_CALL_DEPTH, MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
+import {cartesianBoundsIssue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
@@ -129,6 +130,42 @@ function gridIssue(body: string, components: ChatComponent[]) {
  }
 }
 
+function usesRelativePath(value: unknown): boolean {
+ if (!value || typeof value !== 'object') return false;
+ if (Array.isArray(value)) return value.some(usesRelativePath);
+ const record = value as Record<string, unknown>;
+ if (typeof record['@path'] === 'string' && !record['@path'].startsWith('/')) return true;
+ return Object.values(record).some(usesRelativePath);
+}
+
+function chartIssue(body: string, components: ChatComponent[], surface: SurfaceModel): ChatA2uiDiagnostic | undefined {
+ const context = new DataContext(surface, '/');
+ for (const component of components) {
+  let property: string | undefined;
+  const resolve = (key: string) => {
+   property = key;
+   return context.resolveDynamicValue<unknown>(component[key]);
+  };
+  try {
+   if (component.component === 'LineChart' || component.component === 'BarChart') {
+    // Template data is resolved per row, but axis bounds are always static.
+    const failure = usesRelativePath(component.categories) || usesRelativePath(component.series)
+     ? cartesianBoundsIssue(component.yMin, component.yMax)
+     : normalizeCartesianChart({
+      categories: resolve('categories'), series: resolve('series'),
+      yMin: component.yMin, yMax: component.yMax, unit: component.unit,
+     }).failure;
+    if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
+   } else if (component.component === 'PieChart' && !usesRelativePath(component.slices)) {
+    const {failure} = normalizePieChart({slices: resolve('slices'), unit: component.unit});
+    if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
+   }
+  } catch {
+   return componentIssue(body, component, {code: 'chart-data', property, reason: 'Chart data could not be resolved.'});
+  }
+ }
+}
+
 // The strict processor has already checked graph integrity. Use catalog refs
 // to count rendered instances, allowing for a template reaching the list cap.
 function renderBudget(components: ChatComponent[]) {
@@ -209,9 +246,11 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
   if (!renderBudget(components)) {
    return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxNodes}};
   }
-  if (visit) {
-   const surface = processor.model.surfacesMap.get(opening.surfaceId);
-   if (surface) visit(create, surface);
+  const surface = processor.model.surfacesMap.get(opening.surfaceId);
+  if (surface) {
+   const chart = chartIssue(body, components, surface);
+   if (chart) return {diagnostic: chart};
+   if (visit) visit(create, surface);
   }
   return {message: create};
  } finally { processor.dispose(); }

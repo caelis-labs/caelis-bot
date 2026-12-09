@@ -40,7 +40,7 @@ func (m *Manager) WorkerFollowupReceipt(id string) *api.Receipt {
 	if r := m.state.Records[id]; m.owns(r) && r.UserFollowup != "" {
 		outcome := r.RequestOutcomes[r.UserFollowup]
 		if outcome != "" && outcome != "unknown" {
-			return &api.Receipt{ID: r.UserFollowup, Outcome: outcome}
+			return &api.Receipt{ID: r.UserFollowup, Outcome: outcome, Rejection: r.RequestRejections[r.UserFollowup]}
 		}
 	}
 	return nil
@@ -48,14 +48,37 @@ func (m *Manager) WorkerFollowupReceipt(id string) *api.Receipt {
 
 func (m *Manager) WorkerStartOutcome(id string) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r := m.state.Records[id]; m.owns(r) && len(r.Requests) > 0 {
-		request := r.Requests[0]
-		if r.Operations[request].Kind == "start" {
-			return r.RequestOutcomes[request]
+	r := m.state.Records[id]
+	if !m.owns(r) || len(r.Requests) == 0 {
+		m.mu.Unlock()
+		return ""
+	}
+	request := r.Requests[0]
+	q, runtime, machine, outcome := r.Operations[request], r.Runtime, r.View.Machine, r.RequestOutcomes[request]
+	m.mu.Unlock()
+	if runtime == "" && machine == "" {
+		runtime = m.provider
+	}
+	if q.Kind != "start" {
+		return ""
+	}
+	if settledRequestOutcome(outcome) {
+		return outcome
+	}
+	for _, state := range m.work.WorkStates() {
+		if state.Task.ID != id || state.Task.Machine != machine || state.Runtime != runtime {
+			continue
+		}
+		for _, op := range []*api.WorkOperation{state.StartReceipt, state.InputReceipt} {
+			if op != nil && op.WorkOperationQuery == q {
+				if op.Pending {
+					return "pending"
+				}
+				return op.Outcome
+			}
 		}
 	}
-	return ""
+	return outcome
 }
 
 func (m *Manager) stopWork(ctx context.Context, id, expected string) (api.Task, error) {
@@ -199,15 +222,15 @@ func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperati
 		m.mu.Unlock()
 		return api.WorkOperation{}, originalOperationReadError(m.text("host.onlyOperateBotCreatedTasks"))
 	}
-	refused := r.StartRejection != ""
+	refusal := r.StartRejection
 	original := r.Operations[in.RequestID]
 	m.mu.Unlock()
-	if refused {
+	if refusal != "" {
 		// The durable start receipt has no native binding to query.
 		if in.Kind != "start" || in.Fingerprint == "" || original != in {
 			return api.WorkOperation{}, originalOperationReadError("original operation identity mismatch")
 		}
-		return api.WorkOperation{WorkOperationQuery: original, Outcome: "rejected"}, nil
+		return api.WorkOperation{WorkOperationQuery: original, Outcome: "rejected", Rejection: refusal}, nil
 	}
 	p, ok := m.work.(api.WorkOperationReader)
 	if !ok {
@@ -217,6 +240,10 @@ func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperati
 }
 
 func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) (api.WorkOperation, error) {
+	return m.reconcileTaskRequest(ctx, id, request, true)
+}
+
+func (m *Manager) reconcileTaskRequest(ctx context.Context, id, request string, notify bool) (api.WorkOperation, error) {
 	m.mu.Lock()
 	r := m.state.Records[id]
 	if !m.owns(r) {
@@ -225,7 +252,7 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	}
 	q, ok := r.Operations[request]
 	refusedStart := r.StartRejection != "" && q.Kind == "start"
-	prior := r.RequestOutcomes[request]
+	prior, priorRejection := r.RequestOutcomes[request], r.RequestRejections[request]
 	observer := m.operationObserver
 	m.mu.Unlock()
 	if !ok {
@@ -235,18 +262,27 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		return m.ReconcileTaskOperation(ctx, q)
 	}
 	input := q.Kind == "start" || q.Kind == "send"
-	if input && settledRequestOutcome(prior) {
-		v := api.WorkOperation{WorkOperationQuery: q, Outcome: prior}
-		if observer != nil {
+	publish := func(v api.WorkOperation) (api.WorkOperation, error) {
+		if notify && observer != nil && settledRequestOutcome(v.Outcome) {
 			return v, observer(v)
 		}
 		return v, nil
 	}
-	v, err := m.ReconcileTaskOperation(ctx, q)
-	if err != nil {
-		return v, err
+	cached := api.WorkOperation{WorkOperationQuery: q, Outcome: prior, Rejection: priorRejection}
+	settled := input && settledRequestOutcome(prior)
+	if settled && (prior != "rejected" || priorRejection != "") {
+		return publish(cached)
 	}
-	if v.WorkOperationQuery != q {
+	v, err := m.ReconcileTaskOperation(ctx, q)
+	if err != nil || v.WorkOperationQuery != q {
+		// Older settled refusals may have no reason. Query only to enrich
+		// that receipt, and keep its outcome if the owner cannot supply proof.
+		if settled {
+			return publish(cached)
+		}
+		if err != nil {
+			return v, err
+		}
 		return api.WorkOperation{}, originalOperationReadError("original operation identity mismatch")
 	}
 	m.mu.Lock()
@@ -255,10 +291,16 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 		m.mu.Unlock()
 		return api.WorkOperation{}, originalOperationReadError("original operation identity changed")
 	}
-	previous, had := r.RequestOutcomes[request]
-	if input && settledRequestOutcome(previous) {
-		v.Outcome, v.Pending = previous, false
+	if input {
+		if v.Outcome != "rejected" {
+			v.Rejection = ""
+		}
+		err = m.saveInputReceipt(r, v)
+		if prior := r.RequestOutcomes[request]; settledRequestOutcome(prior) {
+			v.Outcome, v.Pending, v.Rejection = prior, false, r.RequestRejections[request]
+		}
 	} else if settledRequestOutcome(v.Outcome) {
+		previous, had := r.RequestOutcomes[request]
 		if r.RequestOutcomes == nil {
 			r.RequestOutcomes = map[string]string{}
 		}
@@ -275,10 +317,7 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	if err != nil {
 		return v, err
 	}
-	if observer != nil && settledRequestOutcome(v.Outcome) {
-		err = observer(v)
-	}
-	return v, err
+	return publish(v)
 }
 
 func settledRequestOutcome(outcome string) bool {

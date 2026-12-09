@@ -216,8 +216,10 @@ type AsyncQuestion struct {
 // MediaPresentation describes App-owned images retained for a chat item.
 // IDs are opaque byte handles; paths and model inputs never enter the renderer.
 type MediaPresentation struct {
-	Images  []MediaImage `json:"images"`
-	Caption string       `json:"caption,omitempty"`
+	Images          []MediaImage `json:"images"`
+	Caption         string       `json:"caption,omitempty"`
+	AttachmentOrder []string     `json:"attachmentOrder,omitempty"`
+	InputIndices    []int        `json:"-"`
 }
 
 // ChatLink describes a Markdown destination already present in the message.
@@ -452,10 +454,10 @@ type Receipt struct {
 	Deferred bool   `json:"deferred,omitempty"`
 	ID       string `json:"id"`
 	Outcome  string `json:"outcome"` // accepted, rejected or unknown; never inferred from prose.
-	// Pending is true only while the original live Runtime call is still actively
-	// in flight waiting for native confirmation; never persisted across restarts.
-	Pending bool   `json:"pending,omitempty"`
-	Message string `json:"message"`
+	// Pending reports an unresolved request under live observation. It is never persisted across restarts.
+	Pending   bool   `json:"pending,omitempty"`
+	Rejection string `json:"rejection,omitempty"` // sanitized classification of a Worker input refusal
+	Message   string `json:"message"`
 }
 
 // SubmissionReceiptReader reads an existing native submission by its original ID.

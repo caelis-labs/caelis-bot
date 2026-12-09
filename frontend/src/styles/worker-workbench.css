@@ -380,6 +380,10 @@
   right: 9px;
 }
 
+.worker-workbench .worker-message.user .worker-message-actions {
+  z-index: 1;
+}
+
 .worker-workbench .worker-message-actions .copy-text:focus-visible,
 .worker-interactions button:focus-visible {
   outline: 2px solid var(--caelis-focus);
@@ -582,4 +586,25 @@
 .worker-interactions .question-prompt-entry button:disabled {
   color: var(--muted);
   opacity: .65;
+}
+
+.worker-user-text {
+  --worker-copy-gutter: 26px;
+  padding-inline-end: var(--worker-copy-gutter);
+}
+
+.worker-user-text .user-message-toggle {
+  inset-inline-end: var(--worker-copy-gutter);
+}
+
+.worker-user-text .markdown-body {
+  display: flow-root;
+}
+
+.worker-user-text .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.worker-message.user .sent-files {
+  margin-block-start: 6px;
 }

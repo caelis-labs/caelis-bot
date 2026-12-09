@@ -29,7 +29,7 @@ async page=>{
  const fillerParagraphs=Array.from({length:8},(_,i)=>`核对记录段落 ${i+1}：保留完整的历史最终回复，不因后续轮次自动折叠而跳动阅读位置。`).join('\n\n');
 
  const turn1=[
-  row('t1-input','turn-1','user','整理第一阶段变更，核对依赖并输出发布说明。'),
+  row('t1-input','turn-1','user',`整理第一阶段变更，核对依赖并输出发布说明。\n\n${fillerParagraphs}`),
   reply('t1-progress-1','turn-1','先读取配置文件并调整版本说明。','commentary'),
   tool('t1-read-1','turn-1','read','go.mod','module github.com/caelis-labs/caelis-bot'),
   tool('t1-read-2','turn-1','read','package.json','{"name":"@caelis/bot"}'),
@@ -195,6 +195,15 @@ async page=>{
 
  // 1. Verify Stage 0: Turn 1 is collapsed; Turn 2 is running and fully visible in order.
  await turn2El.locator('[data-worker-message="t2-progress-3"]').waitFor();
+ const longInput=turn1El.locator('[data-worker-message="t1-input"]');
+ const userDisclosure=longInput.locator('.user-message-toggle');
+ await userDisclosure.waitFor();
+ check(await userDisclosure.getAttribute('aria-expanded')==='false','historic user text starts folded');
+ check(await longInput.evaluate(node=>{
+  const toggle=node.querySelector('.user-message-toggle').getBoundingClientRect();
+  const copy=node.querySelector('.worker-message-actions .copy-text').getBoundingClientRect();
+  return toggle.right<=copy.left;
+ }),'user disclosure overlaps the full-message copy action');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 1 should default to collapsed');
  check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已完成，用时 1 分 3 秒','turn 1 collapsed trigger label mismatch');
  check(await turn1El.locator('[data-worker-message="t1-progress-1"]').count()===0,'collapsed turn 1 leaked intermediate progress outside');
@@ -320,6 +329,11 @@ async page=>{
  await page.locator('.desktop-worker-pane [data-worker-message="t2-final"]').waitFor();
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'web narrow overflows horizontally');
  await page.screenshot({path:`${out}/09-web-narrow-collapsed-dark.png`});
+ const narrowScroll=page.locator('.desktop-worker-pane .worker-chat-scroll');
+ await narrowScroll.hover();
+ await page.mouse.wheel(0,-5000);
+ await page.waitForFunction(()=>document.querySelector('.desktop-worker-pane .worker-chat-scroll').scrollTop<1);
+ await narrowScroll.locator('[data-worker-message="t1-input"] .worker-message-actions .copy-text').click({trial:true});
 
  check(errors.length===0,'uncaught renderer errors: '+errors.join('\n'));
  return {

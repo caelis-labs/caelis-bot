@@ -4,6 +4,8 @@ import type {Task,TaskConversation,TaskFailure} from './backend/contract';
 import {CopyText,MessageContent} from './MessageContent';
 import {ArtifactLink} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
+import {SentAttachments} from './SentAttachments';
+import {UserMessageText} from './UserMessageText';
 import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
@@ -33,7 +35,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   const activeTurn=output.observation?.activeTurnKey;
   const turn=activeTurn??observed.filter(row=>row.kind!=='approvalNotice').at(-1)?.turnKey;
   const items=output.conversation?observationForHistory(observed,output.conversation,activeTurn):
-   observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn);
+   observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn||row.kind==='user'&&['pending','unknown','rejected'].includes(row.status??''));
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
@@ -212,7 +214,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
  const turns=useMemo(()=>workerTurns(messages),[messages]);
  const inputStatus=(message:WorkerMessage)=>{
   if(message.role!=='user')return;
-  if(message.status==='pending')return t('chat.workbenchInputPending');
+  if(message.status==='pending')return t('chat.statusSending');
   if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
   if(message.status==='rejected')return t('chat.workbenchInputRejected');
  };
@@ -220,16 +222,21 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
   const status=inputStatus(message);
   const inlineIDs=new Set(message.links?.map(link=>link.file.id).filter(Boolean));
   const extraArtifacts=message.artifacts.filter(file=>!inlineIDs.has(file.id));
+  const user=message.role==='user';
   const imageArtifacts=extraArtifacts.filter(file=>file.id&&isPreviewImageName(file.name));
   const fileArtifacts=extraArtifacts.filter(file=>!file.id||!isPreviewImageName(file.name));
   return <article key={message.id} data-worker-message={message.id}
    className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
    {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
    {message.text&&<>{message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
-    <MessageContent text={message.text} links={message.links} report={report} animate={live?.has(message.id)}/></>}
+    {user?<UserMessageText className="worker-user-text" text={message.text} onToggle={onInteract}>
+     <MessageContent text={message.text} links={message.links} report={report}/>
+    </UserMessageText>:<MessageContent text={message.text} links={message.links} report={report} animate={live?.has(message.id)}/>}</>}
    {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
+   {user?extraArtifacts.length>0&&<SentAttachments files={extraArtifacts} report={report}/>:<>
    {!!imageArtifacts.length&&<div className="worker-artifact-images">{imageArtifacts.map(file=><MessageImage key={file.id} value={{id:file.id,name:file.name,width:0,height:0}} label={file.name} inline report={report}/>)}</div>}
    {!!fileArtifacts.length&&<div className="artifacts">{fileArtifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
+   </>}
   </article>;
  };
  const renderGroups=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool

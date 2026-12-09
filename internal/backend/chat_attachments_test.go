@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,5 +77,37 @@ func TestSentAttachmentsUseRetainedMetadataAfterReload(t *testing.T) {
 	}
 	if _, err := ResolveRemoteArtifactCopy(reopened, first.ID); err == nil {
 		t.Fatal("stale openable copy masked a corrupt original")
+	}
+}
+
+func TestSentAttachmentOrderInterleavesImagesAndFiles(t *testing.T) {
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	s := NewService(&selectedUploadEngine{}, nil, nil, nil, nil)
+	ConfigureWorkerInputs(s, filepath.Join(root, "uploads"))
+	if err := ConfigureMessageMedia(s, filepath.Join(root, "media")); err != nil {
+		t.Fatal(err)
+	}
+	const id = "mixed-upload"
+	input := api.Submission{ID: id, Text: "Original draft"}
+	files := []api.InputFile{
+		selectedUploadFixture(t, "duplicate.txt", []byte("original text")),
+		selectedUploadFixture(t, "duplicate.txt", img.Bytes()),
+		selectedUploadFixture(t, "pasted-text.txt", []byte("original pasted text")),
+	}
+	if receipt, err := SubmitRemote(t.Context(), s, input, files); err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	raw := api.Item{Kind: "user", RequestID: id, Text: "Original draft\nduplicate.txt\nduplicate.txt\npasted-text.txt"}
+	item := s.presentChatAttachments(s.presentChatItem(raw))
+	if item.Text != input.Text || item.Media == nil || len(item.Media.Images) != 1 || len(item.Artifacts) != 2 {
+		t.Fatalf("incorrect mixed presentation: %+v", item)
+	}
+	want := []string{item.Artifacts[0].ID, item.Media.Images[0].ID, item.Artifacts[1].ID}
+	if !reflect.DeepEqual(item.Media.AttachmentOrder, want) || item.Artifacts[0].Name != files[0].Name || item.Artifacts[1].Name != files[2].Name {
+		t.Fatal("mixed attachments reordered or renamed")
 	}
 }

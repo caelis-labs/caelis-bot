@@ -5,10 +5,11 @@ import type {MediaImage,MediaPresentation} from './backend/contract';
 import {useI18n} from './i18n';
 import {cleanMediaLabel,isLocalChatFile} from './message-url';
 import { XIcon } from './SettingsIcons';
+import { AttachmentPreview } from './AttachmentPreview';
 
 const imageURL=(id:string,thumbnail:boolean)=>isLocalChatFile(id)?desktop<string>('LocalChatImage',id,thumbnail):backend<string>('MediaImage',id,thumbnail);
 
-export function MessageImage({value,label=value.name,inline=false,report}:{value:MediaImage;label?:string;inline?:boolean;report?:(message:string)=>void}) {
+export function MessageImage({value,label=value.name,inline=false,hideName=false,report}:{value:MediaImage;label?:string;inline?:boolean;hideName?:boolean;report?:(message:string)=>void}) {
  const {t}=useI18n();
  const safeLabel=cleanMediaLabel(label,cleanMediaLabel(value.name,t('chat.imageOpen')))||t('chat.imageOpen');
  const [url,setURL]=useState('');
@@ -48,12 +49,12 @@ export function MessageImage({value,label=value.name,inline=false,report}:{value
  };
  if(status==='failed'){
   return <span className={`media-fallback${inline?' media-inline-fallback':''}`}>
-   <button ref={trigger} type="button" className="media-fallback-label" onClick={openFailedMedia} title={safeLabel}>{safeLabel}</button>
+   <button ref={trigger} type="button" className={hideName?"sent-file":"media-fallback-label"} onClick={openFailedMedia} aria-label={safeLabel} title={hideName?undefined:safeLabel}>{hideName?<AttachmentPreview name={safeLabel} image/>:safeLabel}</button>
    {openFeedback&&<small className="media-fallback-feedback" role="status">{t('chat.mediaUnavailable')}</small>}
    {open&&createPortal(<dialog className="screen-viewer" ref={dialog} aria-label={safeLabel} onCancel={e=>{e.preventDefault();dismiss();}}
     onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}}}
     onClick={e=>{if(e.target===e.currentTarget)dismiss();}}>
-    <div className="screen-viewer-toolbar"><span>{safeLabel}</span><button type="button" onClick={dismiss} aria-label={t('common.close')}><XIcon size={17} aria-hidden="true"/></button></div>
+    <div className="screen-viewer-toolbar"><span>{hideName?t('chat.imageOpen'):safeLabel}</span><button type="button" onClick={dismiss} aria-label={t('common.close')}><XIcon size={17} aria-hidden="true"/></button></div>
     {full&&!fullFailed?<img className="screen-full-image" src={full} alt={safeLabel} onError={()=>setFullFailed(true)}/>:fullFailed?<p role="status">{t('chat.mediaUnavailable')}</p>:<span className="media-viewer-loading" aria-busy="true"/>}
    </dialog>,document.body)}
   </span>;
@@ -61,13 +62,13 @@ export function MessageImage({value,label=value.name,inline=false,report}:{value
  const aspectStyle:CSSProperties|undefined=value.width>0&&value.height>0?{aspectRatio:`${value.width} / ${value.height}`}:undefined;
  return <span className={`media-image${inline?' media-inline-image':''}`}>
   {status==='ready'&&url?<button ref={trigger} className="media-thumbnail" type="button" onClick={()=>setOpen(true)} aria-label={t('chat.mediaOpen',{name:safeLabel})}>
-   <img src={url} alt={safeLabel} onError={()=>setStatus('failed')}/>
+   <img src={url} alt={hideName?'':safeLabel} onError={()=>setStatus('failed')}/>
   </button>:<span className="media-thumbnail media-thumbnail-loading" aria-busy="true" aria-label={safeLabel} style={aspectStyle}/>}
-  <span className="media-name" title={safeLabel}>{safeLabel}</span>
+  {!hideName&&<span className="media-name" title={safeLabel}>{safeLabel}</span>}
   {open&&createPortal(<dialog className="screen-viewer" ref={dialog} aria-label={safeLabel} onCancel={e=>{e.preventDefault();dismiss();}}
    onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}}}
    onClick={e=>{if(e.target===e.currentTarget)dismiss();}}>
-   <div className="screen-viewer-toolbar"><span>{safeLabel}</span><button type="button" onClick={dismiss} aria-label={t('common.close')}><XIcon size={17} aria-hidden="true"/></button></div>
+   <div className="screen-viewer-toolbar"><span>{hideName?t('chat.imageOpen'):safeLabel}</span><button type="button" onClick={dismiss} aria-label={t('common.close')}><XIcon size={17} aria-hidden="true"/></button></div>
    {full&&!fullFailed?<img className="screen-full-image" src={full} alt={safeLabel} onError={()=>setFullFailed(true)}/>:fullFailed?<p role="status">{t('chat.mediaUnavailable')}</p>:<img className="screen-full-image" src={url} alt={safeLabel}/>}
   </dialog>,document.body)}
  </span>;

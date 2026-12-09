@@ -118,6 +118,9 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && receipt.Outcome == "unknown" {
 		out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
 	}
+	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
+		out.FollowupReceipt = new(s.WorkerTaskReceipt(ctx, id, out.PendingFollowup))
+	}
 	if s.workerQuestions != nil {
 		out.Questions = s.workerQuestions(id)
 	}
@@ -130,8 +133,10 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	if v.State.Activity == "active" {
 		out.ActiveTurnKey = v.State.TurnKey
 	}
-	out.CanContinue = out.PendingFollowup == "" && v.Owner.Observe && v.State.Activity == "idle" && !v.State.StopPending &&
-		!hasPendingWorkerQuestion(out.Questions) && !slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
+	idle := v.State.Activity == "idle" &&
+		!slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
+	out.CanContinue = v.Owner.Observe && !v.State.StopPending && !hasPendingWorkerQuestion(out.Questions) &&
+		(out.Task.CanPromptWhileActive || out.PendingFollowup == "" && idle)
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}
@@ -180,10 +185,21 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 	in := api.TaskMessage{ID: id, RequestID: request, Prompt: text}
 	task, err := v.SendTask(api.WithWorkerUserMessage(ctx, in), in)
 	outcome := workbenchOutcome(task, err)
+	if outcome == "unknown" && task.InputPending {
+		return api.Receipt{ID: request, Outcome: outcome, Pending: true}
+	}
 	if outcome == "unknown" && ctx.Err() == nil {
 		return s.WorkerTaskReceipt(ctx, id, request)
 	}
-	return api.Receipt{ID: request, Outcome: outcome}
+	receipt := api.Receipt{ID: request, Outcome: outcome}
+	var rejection *api.WorkMessageRejection
+	if outcome == "rejected" {
+		receipt.Rejection = task.InputRejection
+		if errors.As(err, &rejection) && rejection.Code != "" {
+			receipt.Rejection = rejection.Code
+		}
+	}
+	return receipt
 }
 
 func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
@@ -209,7 +225,7 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 	if err != nil || op.TaskID != id || op.RequestID != request || op.Kind != "send" {
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
-	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending}
+	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending, Rejection: op.Rejection}
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {

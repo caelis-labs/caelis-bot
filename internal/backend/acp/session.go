@@ -71,7 +71,11 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		// to this Notebook child, including when the same Session is loaded.
 		args = append(slices.Clone(args), "--sandbox", "--dangerously-skip-permissions")
 	}
-	client := &connection{directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools}
+	client := &connection{
+		directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools,
+		worker: s != nil && !resident, workerResume: s != nil && !resident && id != "",
+		workerReady: make(chan struct{}), stopFence: rand.Text(),
+	}
 	if err := client.start(ctx, binary, args, cwd); err != nil {
 		return nil, err
 	}
