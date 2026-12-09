@@ -30,6 +30,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
+ const failed=output.historyFailed||output.observationFailed;
  const messages=useMemo(()=>{
   const observed=output.observation?.items??[];
   const activeTurn=output.observation?.activeTurnKey;
@@ -90,13 +91,16 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   if(restore.current!==undefined){element.scrollTop=restore.current;scrollbar.current?.suppress();restore.current=undefined;}
   const anchor=prepend.current;
   if(anchor?.id===id){
-   if(anchor.node.isConnected){element.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.top;scrollbar.current?.suppress();}
+   if(anchor.node.isConnected){
+    element.scrollTop+=anchor.node.getBoundingClientRect().top-element.getBoundingClientRect().top-anchor.top;
+    scrollbar.current?.suppress();
+   }
    prepend.current=undefined;
   }
   scroll.current?.layout();
   scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
- },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns]);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,failed]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
   reading.current.set(id,{top:element.scrollTop,following:intent.following});
@@ -112,9 +116,10 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   if(!active||!element||!output.hasEarlier||element.scrollTop>Math.min(160,element.clientHeight/3))return;
   void output.loadEarlier(()=>{
    const node=content.current?.querySelector<HTMLElement>('[data-worker-page]');
-   if(!node||!scroll.current)return;
+   if(!node||!scroll.current||scroll.current.following)return;
    scroll.current.following=false;remember(scroll.current,element);
-   prepend.current={id,node,top:node.getBoundingClientRect().top};
+   // The notice may disappear in this same commit and move the viewport.
+   prepend.current={id,node,top:node.getBoundingClientRect().top-element.getBoundingClientRect().top};
   });
  };
  const holdTimeline=useCallback(()=>{
@@ -135,7 +140,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const taskTerminalState=classifyWorkerTerminalStatus(status);
  const footerFailureReason=workerFailureReason(failure,t);
  const showFooterTerminal=!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!messages.length));
- const failed=output.historyFailed||output.observationFailed;
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
   <header className="worker-chat-heading">
    {leading}

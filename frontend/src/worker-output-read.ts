@@ -5,6 +5,15 @@ import {workerTitleIdentity} from './worker-title.ts';
 // A renderer-only marker for a bounded legacy view without an ordered transcript.
 export type WorkerObservation=WorkerTaskObservation&{windowStartsAt?:string};
 
+// Existing poll cadences provide the retry delay. One missed read stays silent.
+export function workerReadFailure(report:(failed:boolean)=>void){
+ let failures=0;
+ return {
+  fail(){if(failures<2&&++failures===2)report(true);},
+  recover(){failures=0;report(false);},
+ };
+}
+
 export const workerTerminal=new Set(['completed','failed','cancelled','canceled','interrupted','stopped']);
 
 // A missing collection from an older host must not crash polling or erase text
@@ -106,14 +115,27 @@ export function createWorkerOutputReader(io:{
  let live=true,observing=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
  let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false,visibleRevision="",historyRequestedFor="";
  let readingHistory:Promise<boolean>|undefined;
+ let historyRefresh=0,refreshedHistory=0;
+ let historyReadFailed=false,timelineFailed=false;
+ const observationFailure=workerReadFailure(io.observationFailed);
+ const historyFailure=workerReadFailure(failed=>{historyReadFailed=failed;io.historyFailed(failed||timelineFailed);});
+ const timelineFailure=workerReadFailure(failed=>{timelineFailed=failed;io.historyFailed(failed||historyReadFailed);});
  const historyContains=(id:string)=>lastTranscript?.history?.items?.some(item=>workerItemIdentity(item)===id);
- const unavailableError=(error:unknown)=>{if(error instanceof Error&&error.message==='original_machine_unavailable'){unavailable=true;io.environmentUnavailable?.(true);}};
+ const unavailableError=(error:unknown)=>{
+  if(!(error instanceof Error)||error.message!=='original_machine_unavailable')return false;
+  unavailable=true;io.environmentUnavailable?.(true);
+  return true;
+ };
+ const acceptObservation=()=>{
+  io.environmentUnavailable?.(false);
+  observationFailure.recover();
+ };
  const observe=async()=>{
   if(!live||observing||unavailable)return;
   observing=true;
   try{
    const value=await io.readObservation(io.id);
-   if(!live)return;
+   if(!live||unavailable)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
    const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
@@ -123,7 +145,8 @@ export function createWorkerOutputReader(io:{
    if(io.stableReads&&latestInput&&lastTranscript?.history?.paged&&!historyContains(workerItemIdentity(latestInput)))void history(true);
    if(fingerprint&&fingerprint===visibleRevision){
     if(previous?.windowStartsAt&&lastTranscript?.history&&!historyContains(previous.windowStartsAt))void history(true);
-    io.observationFailed(false);
+    timelineFailure.recover();
+    acceptObservation();
     return;
    }
    const before=observationForHistory(previous?.items??[],lastTranscript,previous?.activeTurnKey),current=observationForHistory(next.items,lastTranscript,next.activeTurnKey);
@@ -132,16 +155,17 @@ export function createWorkerOutputReader(io:{
    let windowStartsAt=previous?.windowStartsAt;
    if(!before.length&&first&&(first.kind==='tool'||first.kind==='activity'))windowStartsAt=workerItemIdentity(first);
    if(windowStartsAt&&historyContains(windowStartsAt))windowStartsAt=undefined;
-   if(io.stableReads&&needsTimelineRead(before,current,retained,lastTranscript)){
+   const needsHistory=io.stableReads&&needsTimelineRead(before,current,retained,lastTranscript);
+   acceptObservation();
+   if(needsHistory){
     // Keep the last ordered timeline during a pending, failed or throttled
     // history read. Controls still receive the current native observation.
     io.observation({...next,items:before,windowStartsAt:previous?.windowStartsAt});
-    io.observationFailed(false);
     const read=await history(true);
-    if(!live)return;
+    if(!live||unavailable)return;
     if(needsTimelineRead(before,current,retained,lastTranscript)){
      if(!read||lastTranscript?.history){
-      if(read)io.historyFailed(true);
+      if(read)timelineFailure.fail();
       return;
      }
      // Older owners can supply a bounded observation and chat messages only.
@@ -151,6 +175,7 @@ export function createWorkerOutputReader(io:{
     // The first live window can arrive before a canonical read covers its edge.
     void history(true);
    }
+   timelineFailure.recover();
    next.items=retained;
    const settled=next.items.flatMap(item=>{
     if((item.kind==='user'||item.kind==='assistant')&&item.status==='completed')return [[item.id,item.text,item.artifacts]];
@@ -165,20 +190,27 @@ export function createWorkerOutputReader(io:{
    if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;
    status=next.task.status;previous={...next,windowStartsAt};
    visibleRevision=fingerprint;
-   io.observation(previous);io.observationFailed(false);
-  }catch(error){if(live){unavailableError(error);io.observationFailed(true)}}finally{observing=false}
+   io.observation(previous);
+  }catch(error){
+   if(live&&!unavailable){
+    if(unavailableError(error))io.observationFailed(true);
+    else observationFailure.fail();
+   }
+  }finally{observing=false;}
  };
  const historyGeneration=()=>workerTerminal.has(status)?status+':'+completedRevision:previous?.activeTurnKey??'active';
  const history=(refreshWindow=false):Promise<boolean>=>{
   if(readingHistory)return refreshWindow?readingHistory:Promise.resolve(false);
   const now=(io.now??Date.now)();
   const generation=historyGeneration();
-  if(!live||unavailable||now-lastHistory<2500||!refreshWindow&&(historySettled||io.stableReads&&historyRequestedFor===generation))return Promise.resolve(false);
+  const refresh=historyRefresh;
+  if(!live||unavailable||now-lastHistory<2500||!refreshWindow&&refresh===refreshedHistory&&
+   (historySettled||io.stableReads&&historyRequestedFor===generation))return Promise.resolve(false);
   lastHistory=now;
   const read=async()=>{
    try{
     const value=await io.readHistory(io.id);
-    if(!live)return false;
+    if(!live||unavailable)return false;
     if(!value||!Array.isArray(value.messages))throw new Error('worker_history_unavailable');
     lastTranscript=value;
     if(value.history?.paged||!io.stableReads||!workerTerminal.has(status)||workerTerminal.has(value.status)){
@@ -187,10 +219,24 @@ export function createWorkerOutputReader(io:{
      const active=previous?.activeTurnKey;
      historyRequestedFor=active&&value.history?.paged&&value.history.items.some(item=>item.turnKey===active)?historyGeneration():generation;
     }
-    io.history(value);io.historyFailed(false);
+    io.history(value);
+    refreshedHistory=refresh;
+    io.environmentUnavailable?.(false);
+    historyFailure.recover();
     historySettled=generation===historyGeneration()&&(value.history?.paged||workerTerminal.has(value.status))&&workerTerminal.has(status);
     return true;
-   }catch(error){if(live){unavailableError(error);io.historyFailed(true)}return false;}
+   }catch(error){
+    if(live&&!unavailable){
+     if(unavailableError(error))io.historyFailed(true);
+     else{
+      // A failed forced read invalidates the last successful generation too.
+      // An unchanged live observation cannot satisfy that history read.
+      historyRefresh++;
+      historyFailure.fail();
+     }
+    }
+    return false;
+   }
   };
   readingHistory=read().finally(()=>{readingHistory=undefined;});
   return readingHistory;
@@ -198,5 +244,14 @@ export function createWorkerOutputReader(io:{
  // History can traverse several native pages. It must not hold live updates
  // behind that read, and neither channel may overlap its own previous request.
  const read=async()=>{await Promise.all([observe(),history()])};
- return {read,refresh:observe,retry:()=>{unavailable=false;historySettled=false;historyRequestedFor='';lastHistory=-Infinity;return read();},close:()=>{live=false}};
+ const reconnect=()=>{
+  // A stream can reconnect while an older read is still in flight. Preserve
+  // this refresh until a read started after the reconnect actually succeeds.
+  historyRefresh++;
+  return read();
+ };
+ return {read,refresh:observe,reconnect,retry:()=>{
+  unavailable=false;lastHistory=-Infinity;
+  return reconnect();
+ },close:()=>{live=false;}};
 }
