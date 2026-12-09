@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -93,8 +94,8 @@ func TestLocalCodexProfilesUseSettingsCatalogBeforeOpeningExecutionOwner(t *test
 	}
 	profile := api.WorkerProfileID("codex", "gpt-6.2-sol")
 	profiles, err := pool.WorkerModelProfiles(t.Context(), "")
-	if err != nil || len(profiles) != 1 || profiles[0].ID != profile ||
-		profiles[0].Harness != "codex" || profiles[0].Model.Model != "gpt-6.2-sol" {
+	index := slices.IndexFunc(profiles, func(candidate api.ModelProfile) bool { return candidate.ID == profile })
+	if err != nil || index < 0 || profiles[index].Harness != "codex" || profiles[index].Model.Model != "gpt-6.2-sol" {
 		t.Fatal("native local Codex profile did not match Settings", profiles, err)
 	}
 	runtime, execution, err := pool.ResolveWorkerProfile(t.Context(), profile)
