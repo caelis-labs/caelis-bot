@@ -15,16 +15,23 @@ import (
 func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 	for _, test := range []struct {
 		name, observedModel, observedEffort, observedTier string
+		requestedEffort                                   string
+		catalogEfforts                                    []string
 		verifyFailure                                     bool
 	}{
 		{name: "selected execution", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "fast"},
 		{name: "different endpoint", observedModel: "elsewhere@local/codex/selected", observedEffort: "xhigh", observedTier: "fast", verifyFailure: true},
 		{name: "different effort", observedModel: "endpoint@local/codex/selected", observedEffort: "high", observedTier: "fast", verifyFailure: true},
 		{name: "different speed", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "default", verifyFailure: true},
+		{name: "fixed no reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", catalogEfforts: []string{"none"}},
+		{name: "unconfirmed optional reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", catalogEfforts: []string{"none", "high"}, verifyFailure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var creates, prompts, status, receipts, presentation atomic.Int32
 			execution := api.WorkExecutionSettings{Model: "endpoint@local/codex/selected", Effort: "xhigh", ServiceTier: "priority"}
+			if test.requestedEffort != "" {
+				execution.Effort = test.requestedEffort
+			}
 			execution.Profile = api.WorkerProfileID("caelis", execution.Model)
 			input := api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), ExecutionOverride: &execution, TaskStart: api.TaskStart{
 				RequestID: "fixture-original-request", Profile: execution.Profile, Prompt: "synthetic first prompt", Title: "Fixture"}}
@@ -49,10 +56,14 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 					}
 					options := wire.PresentationConfigOptionList{
 						{Id: "model", Type: "select", Category: pointer("model"), CurrentValue: test.observedModel},
-						{Id: "thought_level", Type: "select", Category: pointer("thought_level"), CurrentValue: test.observedEffort},
 						{Id: "service_tier", Type: "select", CurrentValue: test.observedTier},
 					}
+					if test.observedEffort != "" {
+						options = append(options, wire.PresentationConfigOption{Id: "thought_level", Type: "select", Category: pointer("thought_level"), CurrentValue: test.observedEffort})
+					}
 					writeFixture(w, wire.PresentationSnapshot{Models: &wire.PresentationModelState{CurrentModelId: test.observedModel}, ConfigOptions: &options})
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/completion/slash-arguments") && test.catalogEfforts != nil:
+					writeFixture(w, wire.SlashArgCandidateList{{Value: test.observedModel, ModelSelection: &wire.ModelSelection{Effort: "none", Efforts: test.catalogEfforts}}})
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):
 					if prompts.Add(1) != 1 || r.Header.Get("Idempotency-Key") != promptID {
 						t.Error("first prompt was replayed or changed")
