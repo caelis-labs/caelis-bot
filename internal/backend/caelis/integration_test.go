@@ -303,7 +303,12 @@ func TestNativeHostIntegration(t *testing.T) {
 				parent, _ := filepath.EvalSymlinks(root)
 				dir = filepath.Join(parent, "worker-"+id)
 				_ = os.Mkdir(dir, 0700)
-				_, err = s.StartWork(callCtx, api.WorkStart{ID: "task-" + id, Workspace: dir, Instructions: "Independent worker without resident skills", TaskStart: api.TaskStart{RequestID: "fixture-worker-" + id, Title: id, Prompt: "CASE_WORKER_" + strings.ToUpper(id), Workspace: dir}})
+				start := api.WorkStart{ID: "task-" + id, Workspace: dir, Instructions: "Independent worker without resident skills", TaskStart: api.TaskStart{RequestID: "fixture-worker-" + id, Title: id, Prompt: "CASE_WORKER_" + strings.ToUpper(id), Workspace: dir}}
+				if id == "b" {
+					start.Profile = api.WorkerProfileID("caelis", miniSelector)
+					start.ExecutionOverride = &api.WorkExecutionSettings{Profile: start.Profile, Model: miniSelector, Effort: "medium"}
+				}
+				_, err = s.StartWork(callCtx, start)
 				if err != nil {
 					taskError.Store(err.Error())
 					break
@@ -973,8 +978,21 @@ Use this fixture only when asked about private Notebook skill discovery.
 			}
 			key := "CASE_WORKER_" + strings.ToUpper(strings.TrimPrefix(id, "task-"))
 			requests := model.seen(key)
-			if len(requests) == 0 || requests[0]["model"] != "gpt-5.4" {
-				t.Fatal("worker did not inherit Runtime model")
+			wantModel := "gpt-5.4"
+			if id == "task-b" {
+				wantModel = "gpt-5.4-mini"
+				s.mu.Lock()
+				execution := s.state.Workers[id].Task.Execution
+				s.mu.Unlock()
+				if execution == nil || execution.Model != miniSelector || execution.Effort != "medium" {
+					t.Fatal("explicit native execution was not read back and saved", execution)
+				}
+				if len(requests) != 1 {
+					t.Fatalf("first explicit native prompt reached the provider %d times", len(requests))
+				}
+			}
+			if len(requests) == 0 || requests[0]["model"] != wantModel {
+				t.Fatalf("Worker did not use %s", wantModel)
 			}
 			payload, _ := json.Marshal(requests[0])
 			if strings.Contains(string(payload), skillPath) || strings.Contains(string(payload), "- bot-core:") || strings.Contains(string(payload), skillMarkers["SKILL.md"]) || strings.Contains(string(payload), "Native identity sentinel") {

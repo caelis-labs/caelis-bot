@@ -135,7 +135,7 @@ func (s *Session) workerViewLocked(w worker) api.Task {
 	p := s.state.Views[w.Binding.SessionId]
 	currentTurn := observedTurn(p)
 	receipt, recorded := s.state.Operations[w.PromptID]
-	if out.Status == "failed" && (out.Outcome == "rejected" || out.Outcome == "conflicted") && (w.Binding.SessionId == "" || recorded && (receipt.Outcome == "rejected" || receipt.Outcome == "conflicted")) {
+	if out.Status == "failed" && (out.Outcome == "rejected" || out.Outcome == "conflicted") && (!recorded || receipt.Outcome == "rejected" || receipt.Outcome == "conflicted") {
 		return out
 	}
 	operationTurn := receipt.TurnID
@@ -302,11 +302,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		w.NativeScope = digest([]byte(s.workSourceIdentity + "\x00" + rand.Text()))
 	}
 	w.PromptID = w.operationID("prompt", in.RequestID)
-	s.mu.Lock()
-	s.state.Workers[in.ID] = w
-	e = s.saveLocked()
-	s.mu.Unlock()
-	if e != nil {
+	if e = s.saveWorker(w); e != nil {
 		return w.Task, e
 	}
 	out, e := s.advanceWorker(ctx, w)
@@ -334,6 +330,8 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 	c := s.client
 	op := w.operationID("create", w.Task.ID)
 	_, createRecorded := s.state.Operations[op]
+	prompt, promptRecorded := s.state.Operations[w.PromptID]
+	principal := s.state.PrincipalID
 	s.mu.Unlock()
 	if w.Binding.SessionId == "" {
 		if w.Start.PrivateMCP && !createRecorded {
@@ -352,6 +350,9 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 			path = "/sessions"
 			request = wire.CreateSessionRequest{OperationId: &op, Cwd: &w.Task.Workspace, Title: &w.Task.Title, Model: &w.Start.Profile.Model, ReasoningEffort: w.Start.Profile.ReasoningEffort, FastMode: pointer(value(w.Start.Profile.ServiceTier) == "priority")}
 		}
+		if createRecorded {
+			_ = s.recoverOperation(ctx, op)
+		}
 		result, e := s.command(ctx, op, path, request)
 		if e != nil || !succeeded(result.Outcome) {
 			if result.Outcome == "rejected" || result.Outcome == "conflicted" {
@@ -368,9 +369,9 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		if sid == "" && result.Resource != nil {
 			sid = value(result.Resource.Ref)
 		}
-		s.mu.Lock()
-		principal := s.state.PrincipalID
-		s.mu.Unlock()
+		if sid == "" {
+			return w.Task, errors.New("独立任务创建回执缺少 Session")
+		}
 		if w.Native {
 			var state wire.SessionState
 			if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); e != nil {
@@ -380,44 +381,60 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return w.Task, errors.New("独立任务状态不匹配")
 			}
 			w.Binding = wire.SessionBinding{SessionId: sid, PrincipalId: principal}
-			if w.Task.Profile != "" {
-				config, err := s.configuration(ctx, sid)
-				if err != nil {
-					return w.Task, err
-				}
-				if config.Profile == nil {
-					return w.Task, errors.New("Caelis did not return the selected model profile.")
-				}
-				actual := api.WorkExecutionSettings{Model: config.Profile.Model, Effort: value(config.Profile.ReasoningEffort), ServiceTier: value(config.Profile.ServiceTier)}
-				actual.Profile = api.WorkerProfileID("caelis", actual.Model)
-				if actual.Profile != w.Task.Profile || value(w.Start.Profile.ReasoningEffort) != "" && value(w.Start.Profile.ReasoningEffort) != actual.Effort || value(w.Start.Profile.ServiceTier) != actual.ServiceTier {
-					w.Task.Status, w.Task.Outcome, w.Start = "failed", "rejected", nil
-					return w.Task, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.Join(errors.New("Caelis did not confirm the selected model profile."), s.saveWorker(w))}
-				}
-				w.Task.Execution = &actual
-			}
 		} else if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &w.Binding, "", ""); e != nil {
 			return w.Task, e
 		}
 		if w.Binding.SessionId != sid || w.Binding.PrincipalId != principal {
 			return w.Task, errors.New("独立任务绑定不匹配")
 		}
-		// Capture presentation facts once, before the first prompt. An older
-		// Host or a failed optional read leaves the title with the known facts.
-		captureWorkerModel(ctx, c, &w)
+		if !w.Native || w.Task.Profile == "" {
+			captureWorkerModel(ctx, c, &w)
+		}
 		if e = s.saveWorker(w); e != nil {
 			return w.Task, e
 		}
 	}
 	sid := w.Binding.SessionId
+	if w.Binding.PrincipalId != principal {
+		return w.Task, errors.New("独立任务绑定不匹配")
+	}
+	if promptRecorded {
+		// Read the original receipt without preparing attachments or checking
+		// a configuration that might have changed since actual dispatch.
+		if prompt.Path != "/sessions/"+idPath(sid)+"/prompt" || prompt.Work != nil && w.HostStart != nil && *prompt.Work != *w.HostStart {
+			return w.Task, errors.New("original Worker start receipt target differs")
+		}
+		err := s.recoverOperation(ctx, w.PromptID)
+		s.mu.Lock()
+		outcome := wire.Outcome(s.state.Operations[w.PromptID].Outcome)
+		s.mu.Unlock()
+		return s.finishWorkerStart(w, outcome, err)
+	}
+	if w.Native && w.Task.Profile != "" {
+		actual, err := readNativeWorkerExecution(ctx, c, sid)
+		if err != nil {
+			return w.Task, err
+		}
+		if actual.Profile != w.Task.Profile || actual.Model != w.Start.Profile.Model ||
+			value(w.Start.Profile.ReasoningEffort) != "" && value(w.Start.Profile.ReasoningEffort) != actual.Effort ||
+			value(w.Start.Profile.ServiceTier) != actual.ServiceTier {
+			rejected, err := s.finishWorkerStart(w, "rejected", nil)
+			if err != nil {
+				return rejected, err
+			}
+			return rejected, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("Caelis did not confirm the selected model profile.")}
+		}
+		w.Task.Execution = &actual
+		captureWorkerModel(ctx, c, &w)
+		if err := s.saveWorker(w); err != nil {
+			return w.Task, err
+		}
+	}
 	var result wire.CommandResult
 	parts, e := s.encodeWorkerInputs(ctx, sid, w.PromptID, w.Start.Files, w.Start.PrivateMCP)
 	if e != nil {
 		return w.Task, e
 	}
-	s.mu.Lock()
-	_, promptRecorded := s.state.Operations[w.PromptID]
-	s.mu.Unlock()
 	if w.Native {
 		result, e = s.command(ctx, w.PromptID, "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &w.PromptID, SessionId: &sid, Input: &w.Start.Prompt, ContentParts: parts})
 	} else {
@@ -427,25 +444,44 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		}
 		result, e = s.command(ctx, w.PromptID, "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &w.PromptID, SessionId: &sid, SourceKind: pointer("authorized_background"), GrantId: &grant.Id, Input: &w.Start.Prompt, ContentParts: parts})
 	}
-	w.Task.Outcome = productOutcome(result.Outcome)
-	if succeeded(result.Outcome) {
-		w.Task.Status, w.Start = "pending", nil
-	} else if result.Outcome == "rejected" || result.Outcome == "conflicted" {
-		w.Task.Status, w.Task.Outcome, w.Start = "failed", string(result.Outcome), nil
+	task, saveErr := s.finishWorkerStart(w, result.Outcome, e)
+	if task.Status == "failed" && result.OperationId == w.PromptID {
+		saveErr = nativeWorkerRefusal(result, saveErr)
 	}
-	save := s.saveWorker(w)
-	if save == nil && !promptRecorded && result.OperationId == w.PromptID && (result.Outcome == "rejected" || result.Outcome == "conflicted") {
-		e = nativeWorkerRefusal(result, e)
-	}
-	return w.Task, errors.Join(e, save)
+	return task, saveErr
 }
+
+func (s *Session) finishWorkerStart(w worker, outcome wire.Outcome, cause error) (api.Task, error) {
+	before := w.Task
+	switch outcome {
+	case "accepted", "committed":
+		w.Task.Status, w.Task.Outcome, w.Start = "pending", "accepted", nil
+	case "rejected", "conflicted":
+		w.Task.Status, w.Task.Outcome, w.Start = "failed", string(outcome), nil
+	default:
+		return before, cause
+	}
+	if err := s.saveWorker(w); err != nil {
+		return before, errors.Join(cause, err)
+	}
+	return w.Task, cause
+}
+
 func (s *Session) saveWorker(w worker) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	previous, exists := s.state.Workers[w.Task.ID]
 	s.state.Workers[w.Task.ID] = w
-	e := s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		if exists {
+			s.state.Workers[w.Task.ID] = previous
+		} else {
+			delete(s.state.Workers, w.Task.ID)
+		}
+		return err
+	}
 	s.bumpLocked()
-	return e
+	return nil
 }
 
 func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {

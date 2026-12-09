@@ -26,6 +26,13 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--acp-fixture" {
+		if dir := os.Getenv("BOT_TEST_ACP_LAUNCH_LOG"); dir != "" {
+			cwd, _ := os.Getwd()
+			launch, _ := json.Marshal(acpFixtureLaunch{Cwd: cwd, Args: os.Args[1:]})
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", os.Getpid())), launch, 0600); err != nil {
+				os.Exit(1)
+			}
+		}
 		a := &fixtureAgent{ready: make(chan struct{}), cancelled: make(chan struct{}, 1), mode: os.Args[2], model: "alpha", effort: "medium"}
 		c, err := stdio.NewAgentConnection(a, wire.ConnectionOptions{})
 		if err != nil {

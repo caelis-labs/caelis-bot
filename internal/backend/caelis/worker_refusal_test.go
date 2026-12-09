@@ -138,7 +138,7 @@ func TestWorkerKnownStartRefusalIsNotFreshRejection(t *testing.T) {
 				op, path := w.operationID("create", w.Task.ID), "/sessions"
 				var request any = wire.CreateSessionRequest{OperationId: &op, Cwd: &w.Task.Workspace, Title: &w.Task.Title, Model: &w.Start.Profile.Model, FastMode: pointer(false)}
 				if stage == "prompt" {
-					w.Binding.SessionId = "work"
+					w.Binding = wire.SessionBinding{SessionId: "work", PrincipalId: "owner"}
 					op, path = w.PromptID, "/sessions/work/prompt"
 					request = wire.PromptRequest{OperationId: &op, SessionId: &w.Binding.SessionId, Input: &w.Start.Prompt}
 				}

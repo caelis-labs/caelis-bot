@@ -134,6 +134,7 @@ type Session struct {
 	workspaceMCPRevision [32]byte
 	workItems            map[string][]api.Item // bounded, task-owned live snapshot; not a journal
 	workerOnly           bool                  // trusted target owner; no resident API is exposed
+	localRetained        bool
 
 	residentExecution      api.WorkExecutionSettings
 	usage                  api.ContextUsage

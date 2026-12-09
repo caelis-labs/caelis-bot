@@ -76,3 +76,32 @@ func TestWorkerModelProfilesPreserveDefaultAndOriginalOwner(t *testing.T) {
 		t.Fatalf("owner changed: agy=%d codex=%d", agy.sends, codex.sends)
 	}
 }
+
+func TestLocalCodexProfilesUseSettingsCatalogBeforeOpeningExecutionOwner(t *testing.T) {
+	root := t.TempDir()
+	source := &workerFixture{runtime: "caelis", states: map[string]api.WorkState{}}
+	pool := workPool(root, "caelis", map[string]*workerFixture{"caelis": source})
+	codexOpens := 0
+	pool.open = func(runtime string) (retainedWorker, error) {
+		if runtime == "codex" {
+			codexOpens++
+		}
+		return nil, errors.New("synthetic disconnected original execution endpoint")
+	}
+	pool.codexModels = func(context.Context) ([]api.ModelOption, error) {
+		return []api.ModelOption{{Model: "gpt-6.2-sol", Name: "Sol", DefaultEffort: "high", Efforts: []string{"high"}}}, nil
+	}
+	profile := api.WorkerProfileID("codex", "gpt-6.2-sol")
+	profiles, err := pool.WorkerModelProfiles(t.Context(), "")
+	if err != nil || len(profiles) != 1 || profiles[0].ID != profile ||
+		profiles[0].Harness != "codex" || profiles[0].Model.Model != "gpt-6.2-sol" {
+		t.Fatal("native local Codex profile did not match Settings", profiles, err)
+	}
+	runtime, execution, err := pool.ResolveWorkerProfile(t.Context(), profile)
+	if err != nil || runtime != "codex" || execution != (api.WorkExecutionSettings{Profile: profile, Model: "gpt-6.2-sol", Effort: "high"}) {
+		t.Fatal("local profile could not resolve before connection", runtime, execution, err)
+	}
+	if codexOpens != 0 {
+		t.Fatal("catalog attempted to connect to the stale Codex execution owner")
+	}
+}

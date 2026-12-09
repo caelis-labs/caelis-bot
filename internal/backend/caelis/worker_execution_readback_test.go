@@ -1,0 +1,107 @@
+package caelis
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+)
+
+func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
+	for _, test := range []struct {
+		name, observedModel, observedEffort, observedTier string
+		verifyFailure                                     bool
+	}{
+		{name: "selected execution", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "fast"},
+		{name: "different endpoint", observedModel: "elsewhere@local/codex/selected", observedEffort: "xhigh", observedTier: "fast", verifyFailure: true},
+		{name: "different effort", observedModel: "endpoint@local/codex/selected", observedEffort: "high", observedTier: "fast", verifyFailure: true},
+		{name: "different speed", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "default", verifyFailure: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var creates, prompts, status, receipts, presentation atomic.Int32
+			execution := api.WorkExecutionSettings{Model: "endpoint@local/codex/selected", Effort: "xhigh", ServiceTier: "priority"}
+			execution.Profile = api.WorkerProfileID("caelis", execution.Model)
+			input := api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), ExecutionOverride: &execution, TaskStart: api.TaskStart{
+				RequestID: "fixture-original-request", Profile: execution.Profile, Prompt: "synthetic first prompt", Title: "Fixture"}}
+			promptID := (worker{}).operationID("prompt", input.RequestID)
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					creates.Add(1)
+					var request wire.CreateSessionRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Profile != nil ||
+						value(request.Model) != execution.Model || value(request.ReasoningEffort) != execution.Effort || !value(request.FastMode) {
+						t.Errorf("unexpected native create: %+v, %v", request, err)
+					}
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
+					status.Add(1)
+					writeFixture(w, wire.SessionState{SessionId: "native"})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/presentation"):
+					if presentation.Add(1) == 1 {
+						http.Error(w, "synthetic read interruption", http.StatusServiceUnavailable)
+						return
+					}
+					options := wire.PresentationConfigOptionList{
+						{Id: "model", Type: "select", Category: pointer("model"), CurrentValue: test.observedModel},
+						{Id: "thought_level", Type: "select", Category: pointer("thought_level"), CurrentValue: test.observedEffort},
+						{Id: "service_tier", Type: "select", CurrentValue: test.observedTier},
+					}
+					writeFixture(w, wire.PresentationSnapshot{Models: &wire.PresentationModelState{CurrentModelId: test.observedModel}, ConfigOptions: &options})
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):
+					if prompts.Add(1) != 1 || r.Header.Get("Idempotency-Key") != promptID {
+						t.Error("first prompt was replayed or changed")
+					}
+					drop(w)
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/operations/"+promptID):
+					receipts.Add(1)
+					writeFixture(w, wire.CommandResult{OperationId: promptID, Outcome: "committed"})
+				default:
+					http.NotFound(w, r) // Model display lookup is optional.
+				}
+			})
+			ctx := authorizedWorkerCall(t.Context(), s)
+			task, err := s.StartWork(ctx, input)
+			if err == nil || task.Outcome != "unknown" || prompts.Load() != 0 {
+				t.Fatal("read interruption sent a prompt", task, err)
+			}
+			reopen := func() worker {
+				t.Helper()
+				loaded, err := loadBinding(s.path)
+				worker := loaded.Workers[input.ID]
+				if err != nil || worker.Binding.SessionId != "native" || worker.Binding.PrincipalId != "owner" {
+					t.Fatal("original binding was not durable", worker.Binding, err)
+				}
+				s.state = loaded
+				return worker
+			}
+			task, err = s.advanceWorker(ctx, reopen())
+			if test.verifyFailure {
+				var rejection *api.WorkMessageRejection
+				if !errors.As(err, &rejection) || rejection.Code != "profile_unavailable" || task.Outcome != "rejected" || prompts.Load() != 0 || reopen().Start != nil {
+					t.Fatal("mismatched execution was not rejected", task, err)
+				}
+			} else {
+				if err == nil || task.Outcome != "unknown" || prompts.Load() != 1 || task.Execution == nil || *task.Execution != execution {
+					t.Fatal("the first prompt did not use the persisted selection", task, err)
+				}
+				task, err = s.advanceWorker(ctx, reopen())
+				if err != nil || task.Outcome != "accepted" || prompts.Load() != 1 || receipts.Load() != 1 || reopen().Start != nil {
+					t.Fatal("original first-prompt receipt not recovered", task, err)
+				}
+			}
+			if creates.Load() != 1 || status.Load() != 1 || presentation.Load() != 2 {
+				t.Fatal("create, binding or model readback was repeated unexpectedly", creates.Load(), status.Load(), presentation.Load())
+			}
+			op, err := s.ReadWorkOperation(ctx, api.WorkOperationQuery{TaskID: input.ID, RequestID: input.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(input)})
+			if err != nil || op.Outcome != task.Outcome {
+				t.Fatal("original product receipt has a different outcome", op, err)
+			}
+		})
+	}
+}

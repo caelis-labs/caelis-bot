@@ -64,8 +64,15 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		tools = e.tools
 		e.mu.Unlock()
 	}
+	args := e.options.Agent.Args
+	residentPolicy := s != nil && tools != nil && e.options.Agent.ID == Antigravity && e.options.Agent.nativeWorkspaceDiscovery
+	if residentPolicy {
+		// agy exposes no ACP MCP-rule setting. These process flags only apply
+		// to this Notebook child, including when the same Session is loaded.
+		args = append(slices.Clone(args), "--sandbox", "--dangerously-skip-permissions")
+	}
 	client := &connection{directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools}
-	if err := client.start(ctx, binary, e.options.Agent.Args, cwd); err != nil {
+	if err := client.start(ctx, binary, args, cwd); err != nil {
 		return nil, err
 	}
 	ok := false
@@ -114,7 +121,7 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 	if err := client.openSession(ctx, cwd, id, servers, system); err != nil {
 		return nil, err
 	}
-	if s != nil && e.options.Agent.ID == Antigravity {
+	if s != nil && e.options.Agent.ID == Antigravity && !residentPolicy {
 		client.configureAutoMode(ctx, resident)
 	}
 	ok = true

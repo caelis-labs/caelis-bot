@@ -84,6 +84,28 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 	}()
 	return s.client, nil
 }
+
+// WorkerModels projects the same account and complete native catalog as Settings
+// without contacting an inactive conversation's retained execution endpoint.
+func (s *Setup) WorkerModels(ctx context.Context, path string) ([]api.ModelOption, error) {
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		return nil, err
+	}
+	defer s.op.Unlock()
+	c, err := s.clientFor(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	auth, err := c.ReadAuthStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !auth.AccountPresent && auth.RequiresOpenAIAuth {
+		return nil, errModelCatalog
+	}
+	return c.models(ctx, &auth)
+}
+
 func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
