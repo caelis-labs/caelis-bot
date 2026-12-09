@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFileSync} from 'node:fs';
+import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createElement} from 'react';
@@ -10,11 +12,13 @@ import remarkGfm from 'remark-gfm';
 import {readableChatReply, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
 import {chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
-import {DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
+import {projectChannelCard} from '../frontend/src/chat-a2ui-channel.ts';
+import {computeAxisScale, formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from '../frontend/src/chat-a2ui-chart-data.ts';
+import {DataContext, DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
 import {canRenderChatA2ui} from '../frontend/src/chat-a2ui-capabilities.ts';
 import {applyChatState, fillChatTemplate} from '../frontend/src/chat-a2ui-actions.ts';
 import {markdownChunks} from '../frontend/src/markdown-chunks.ts';
-import {budget, calculator, collection, comparison, draft, exam, practice, weather} from './a2ui-chat-examples.mjs';
+import {budget, calculator, charts, collection, comparison, draft, exam, practice, weather} from './a2ui-chat-examples.mjs';
 
 function render(text, receiving = false, enabled = true, blockOffset = 0) {
  const blocks = [];
@@ -71,7 +75,7 @@ test('CRLF and escaped close-tag text survive source extraction', () => {
 });
 
 test('the examples compile to one v1.0 surface each and are accepted by the pinned processor', () => {
- for (const body of [comparison, collection, draft, exam, budget, calculator, weather, practice, 'root = Text("Saved heading", "title")']) {
+ for (const body of [comparison, collection, draft, exam, budget, calculator, weather, practice, charts, 'root = Text("Saved heading", "title")']) {
   const message = compileChatSurface(body);
   assert.equal(message?.version, '1.0');
   const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
@@ -426,4 +430,158 @@ test('local mutations are atomic and reject undeclared or forbidden paths', () =
  data.subscribe('/cost', () => observed.push(data.get('/items/0')));
  assert.equal(applyChatState(data, {'/cost': 2, '/items/0': 'y'}), true);
  assert.deepEqual(observed, ['y']);
+});
+
+test('chart components validate data strictly at compile time and diagnose malformed inputs', () => {
+ const resourceSource = fileSource('resource-utilization');
+ assert.ok(compileChatSurface(resourceSource));
+ assert.ok(compileChatSurface(charts));
+
+ const badCases = [
+  ['mismatched series length', 'root = BarChart(categories=["A","B"],series=[{name:"S1",values:[10]}])', 'series.0.values'],
+  ['empty categories', 'root = LineChart(categories=[],series=[{name:"S1",values:[]}])', 'categories'],
+  ['too many series', `root = BarChart(categories=["A"],series=[${Array.from({length: 7}, (_, i) => `{name:"S${i}",values:[${i}]}`).join(',')}])`, 'series'],
+  ['inverted y bounds', 'root = BarChart(categories=["A"],series=[{name:"S1",values:[10]}],yMin=100,yMax=50)', 'yMax'],
+  ['non-numeric series value', 'root = LineChart(categories=["A","B"],series=[{name:"S1",values:[1,"two"]}])', 'series.0.values.1'],
+  ['invalid tone', 'root = BarChart(categories=["A"],series=[{name:"S1",values:[1],tone:"neon"}])', 'series.0.tone'],
+  ['negative pie slice', 'root = PieChart(slices=[{label:"A",value:-1},{label:"B",value:5}])', 'slices.0.value'],
+  ['zero total pie', 'root = PieChart(slices=[{label:"A",value:0},{label:"B",value:0}])', 'slices'],
+  ['empty pie slices', 'root = PieChart(slices=[])', 'slices'],
+ ];
+ for (const [label, body, property] of badCases) {
+  const {diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic?.code, 'chart-data', label);
+  assert.equal(diagnostic?.property, property, label);
+ }
+});
+
+test('template charts defer relative data but still validate static axis bounds', () => {
+ for (const componentType of ['BarChart', 'LineChart']) {
+  const template = [
+   '$/rows = [{categories:["A"],series:[{name:"One",values:[4]}]}]',
+   'root = List(_template($/rows,chart))',
+   `chart = ${componentType}(categories=$categories,series=$series,yMin=2,yMax=6)`,
+  ].join('\n');
+  assert.ok(compileChatSurface(template));
+  const {diagnostic} = inspectChatSurface(template.replace('yMax=6', 'yMax=1'));
+  assert.deepEqual(diagnostic, {
+   code: 'chart-data', property: 'yMax', reason: 'yMax must be greater than yMin.',
+   component: 'chart', componentType, line: 3, column: 1,
+  });
+ }
+});
+
+test('chart resolution exceptions become field diagnostics at the compiler boundary', t => {
+ const resolve = DataContext.prototype.resolveDynamicValue;
+ t.mock.method(DataContext.prototype, 'resolveDynamicValue', function(value, ...args) {
+  if (value?.['@path'] === '/unavailable') throw Error('private expression failure');
+  return resolve.call(this, value, ...args);
+ });
+ for (const [componentType, args, property] of [
+  ['BarChart', 'categories=$/unavailable,series=[{name:"One",values:[4]}]', 'categories'],
+  ['LineChart', 'categories=["A"],series=$/unavailable', 'series'],
+  ['PieChart', 'slices=$/unavailable', 'slices'],
+ ]) {
+  const {diagnostic} = inspectChatSurface(`root = ${componentType}(${args})`);
+  assert.deepEqual(diagnostic, {
+   code: 'chart-data', property, reason: 'Chart data could not be resolved.',
+   component: 'root', componentType, line: 1, column: 1,
+  });
+ }
+ assert.ok(compileChatSurface(charts));
+});
+
+test('deliverable resource-utilization.a2ui passes packaged checker and embeds offline preview', () => {
+ const bundle = new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url);
+ const dir = mkdtempSync(join(tmpdir(), 'a2ui-chart-preview-'));
+ try {
+  const previewPath = join(dir, 'resource-preview.html');
+  const result = spawnSync(process.execPath, [fileURLToPath(bundle), fileURLToPath(calculatorFile('resource-utilization')), '--preview', previewPath], {encoding: 'utf8'});
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.ok, true);
+  assert.match(output.fragment, /^#sha256=[0-9a-f]{64}$/);
+  assert.equal(output.preview, previewPath);
+  const html = readFileSync(previewPath, 'utf8');
+  assert.match(html, /id="a2ui-source">[A-Za-z0-9+/=]+<\/script>/);
+  assert.match(html, /container:chat-content \/ inline-size/);
+  assert.doesNotMatch(html, /max-width:600px/);
+ } finally {
+  rmSync(dir, {recursive: true, force: true});
+ }
+});
+
+test('chart data normalization, axis scaling, and formatting preserve small values and bounds', () => {
+ const res = normalizeCartesianChart({
+  categories: ['内存', 'CPU', 'Ceph', 'SFS', 'OSS'],
+  series: [
+   {name: '当前利用率', values: [68.8, 63.7, 56.2, 33.3, 0.77]},
+   {name: '30天预测', values: [62.6, 59.4, 60.4, 30.4, 0.73]},
+  ],
+  unit: '%',
+  yMin: 0,
+  yMax: 100,
+ });
+ assert.ok(res.data);
+ assert.equal(formatChartValue(68.8, '%'), '68.8%');
+ assert.equal(formatChartValue(0.77, '%'), '0.77%');
+ assert.equal(formatChartValue(118, 'ms'), '118 ms');
+ const axis = computeAxisScale(res.data.series.flatMap(s => s.values), {includeZero: true, yMin: 0, yMax: 100, tickCount: 5});
+ assert.deepEqual(axis, {min: 0, max: 100, ticks: [0, 20, 40, 60, 80, 100]});
+
+ const overflowAxis = computeAxisScale([12, 115], {includeZero: true, yMin: 0, yMax: 100, tickCount: 5});
+ assert.equal(overflowAxis.max >= 115, true);
+
+ const pie = normalizePieChart({
+  slices: [{label: 'Hot', value: 142}, {label: 'Warm', value: 88}],
+  unit: 'TB',
+ });
+ assert.ok(pie.data);
+ assert.equal(pie.data.total, 230);
+ assert.equal(formatChartPercent(pie.data.slices[0].share), '61.7%');
+ assert.equal(formatChartPercent(0.0005), '<0.1%');
+
+ const single = normalizePieChart({slices: [{label: 'Only', value: 10}]});
+ assert.ok(single.data);
+ assert.equal(single.data.slices[0].share, 1);
+});
+
+test('static channel projection converts LineChart, BarChart and PieChart to readable Markdown tables', () => {
+ const resourceZh = projectChannelCard(fileSource('resource-utilization'), true);
+ assert.match(resourceZh, /上升 4\.2 个百分点/);
+ assert.match(resourceZh, /\*\*当前利用率 vs 30 天预测\*\*/);
+ assert.match(resourceZh, /\| 项目 \| 当前利用率 \| 30天预测 \|/);
+ assert.match(resourceZh, /\| 内存 \| 68\.8% \| 62\.6% \|/);
+ assert.match(resourceZh, /\| OSS \| 0\.77% \| 0\.73% \|/);
+ assert.match(resourceZh, /\| 内存 \| 68\.8% \| 62\.6% \| -6\.2 个百分点 \|/);
+ assert.match(resourceZh, /\| Ceph \| 56\.2% \| 60\.4% \| \+4\.2 个百分点 \|/);
+ assert.match(resourceZh, /\| OSS \| 0\.77% \| 0\.73% \| -0\.04 个百分点 \|/);
+ for (const wrongUnit of ['+4.2%', '-6.2%', '-4.3%', '-2.9%', '-0.04%', '上升 4.2%']) {
+  assert.equal(resourceZh.includes(wrongUnit), false, `unexpected percentage unit on delta: ${wrongUnit}`);
+ }
+
+ const multiEn = projectChannelCard(charts, false);
+ assert.match(multiEn, /\*\*Utilization vs forecast\*\*/);
+ assert.match(multiEn, /\| Category \| Current \| Forecast \|/);
+ assert.match(multiEn, /\*\*API latency\*\*/);
+ assert.match(multiEn, /\| Jan \| 42 ms \| 118 ms \|/);
+ assert.match(multiEn, /\*\*Storage mix\*\*/);
+ assert.match(multiEn, /\| Item \| Value \| Share \|/);
+ assert.match(multiEn, /\| Hot \| 142 TB \| 45\.8% \|/);
+ assert.doesNotMatch(multiEn, /BarChart\(|LineChart\(|PieChart\(/);
+});
+
+test('A2UI file attachments drop fixed 320px width and wire Web surface rendering safely', () => {
+ const a2uiCss = readFileSync(new URL('../frontend/src/chat-a2ui.css', import.meta.url), 'utf8');
+ assert.doesNotMatch(a2uiCss, /\.chat-a2ui-file\s*\{[^}]*width:\s*320px/);
+ assert.match(a2uiCss, /\.chat-a2ui-card:has\(\.chat-a2ui-grid\[data-bounded\]\)/);
+
+ const chatCss = readFileSync(new URL('../frontend/src/styles/chat.css', import.meta.url), 'utf8');
+ assert.match(chatCss, /> :is\(\.markdown-body, \.artifacts\) :is\([^)]*\.chat-a2ui-chart/);
+
+ const panel = readFileSync(new URL('../frontend/src/Panel.tsx', import.meta.url), 'utf8');
+ assert.doesNotMatch(panel, /a2ui=\{!isWebSurface\(\)/);
+ assert.doesNotMatch(panel, /file\.a2ui && !isWebSurface\(\)/);
+ assert.match(panel, /ChatA2uiSubmission\.Provider value=\{isWebSurface\(\) \? null : a2uiSubmission\}/);
 });

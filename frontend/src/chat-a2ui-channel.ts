@@ -1,10 +1,11 @@
 import {DataContext} from '@a2ui/web_core';
 import {inspectChatSurface} from './chat-a2ui-compile.ts';
 import {fieldText} from './chat-a2ui-functions.ts';
+import {formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const labels = {
- en: {button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No'},
- zh: {button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否'},
+ en: {button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No', category: 'Category', item: 'Item', share: 'Share'},
+ zh: {button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否', category: '项目', item: '项目', share: '占比'},
 };
 
 function literal(value: unknown) {
@@ -62,6 +63,45 @@ export function projectChannelCard(source: string, chinese: boolean): string {
      return join([line(headers), line(headers.map(() => '---')),
       ...(Array.isArray(rows) ? rows.filter(Array.isArray).map(row => line(headers.map((_, index) => literal(row[index])))) : [])], '\n');
     }
+    case 'LineChart':
+    case 'BarChart': {
+     const parsed = normalizeCartesianChart({
+      categories: resolve(node.categories),
+      series: resolve(node.series),
+      yMin: node.yMin,
+      yMax: node.yMax,
+      unit: node.unit,
+     });
+     if (!parsed.data) return '';
+     const {categories, series, unit} = parsed.data;
+     const headers = [literal(copy.category), ...series.map(s => literal(s.name))];
+     const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
+     const table = join([
+      line(headers),
+      line(headers.map(() => '---')),
+      ...categories.map((category, row) => line([literal(category), ...series.map(s => literal(formatChartValue(s.values[row], unit)))])),
+     ], '\n');
+     return join([bold(literal(node.title)), table]);
+    }
+    case 'PieChart': {
+     const parsed = normalizePieChart({
+      slices: resolve(node.slices),
+      unit: node.unit,
+     });
+     if (!parsed.data) return '';
+     const {slices, unit} = parsed.data;
+     const showPercent = node.showPercent !== false;
+     const headers = showPercent ? [literal(copy.item), literal(copy.value), literal(copy.share)] : [literal(copy.item), literal(copy.value)];
+     const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
+     const table = join([
+      line(headers),
+      line(headers.map(() => '---')),
+      ...slices.map(slice => line(showPercent
+       ? [literal(slice.label), literal(formatChartValue(slice.value, unit)), literal(formatChartPercent(slice.share))]
+       : [literal(slice.label), literal(formatChartValue(slice.value, unit))])),
+     ], '\n');
+     return join([bold(literal(node.title)), table]);
+    }
     case 'TextField': return field(display(node.label), node.variant === 'obscured' ? '' : display(node.value) || display(node.placeholder));
     case 'CheckBox': return field(display(node.label), resolve(node.value) === true ? copy.yes : copy.no);
     case 'Slider': return field(display(node.label) || copy.value, display(node.value ?? node.min) || '0');
@@ -86,8 +126,11 @@ export function projectChannelCard(source: string, chinese: boolean): string {
 // before the Go host applies a per-card budget to model input.
 const bootstrapSource = `
 $/form = {day:"Saturday",choice:["a"]}
-root = Card(Column([Text("Sample", "title"), comparison, options, TextField("Day", $/form/day), choice, Button(Text("Reset"), action=Event("set", {"/form/choice":[]}))]))
+root = Card(Column([Text("Sample", "title"), comparison, bar, line, pie, options, TextField("Day", $/form/day), choice, Button(Text("Reset"), action=Event("set", {"/form/choice":[]}))]))
 comparison = Table(headers=["Option"],rows=[["A"],["B"]])
+bar = BarChart(title="Bars",categories=["A","B"],series=[{name:"Now",values:[10,20]}],unit="%")
+line = LineChart(title="Trend",categories=["D1","D2"],series=[{name:"Rate",values:[1,2]}])
+pie = PieChart(title="Share",slices=[{label:"A",value:60},{label:"B",value:40}])
 options = List(_template($/rows, row))
 $/rows = [{label:"A",price:12.5},{label:"B",price:18}]
 row = Row([Text($label),Text(formatNumber($price,2))])

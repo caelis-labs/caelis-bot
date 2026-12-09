@@ -142,7 +142,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'PermissionGuidePending':case 'FeatureGuidePending':return false as T; // Native-only onboarding guides do not apply to this surface.
    case 'LoginAtLoginStatus':return {supported:false,enabled:false,state:'unsupported'} as T;
    case 'WindowsUIPerformance':return undefined as T;
-   case 'ShowArtifactPreview':window.dispatchEvent(new CustomEvent('web-preview',{detail:{id:args[0]}}));return undefined as T;
+   case 'ShowArtifactPreview':window.dispatchEvent(new CustomEvent('web-preview',{detail:{id:args[0],name:typeof args[1]==='string'?args[1]:''}}));return undefined as T;
    case 'OpenArtifact':window.open('/api/v1/artifacts/'+encodeURIComponent(String(args[0]))+'?preview=1','_blank','noopener,noreferrer');return undefined as T;
    case 'SaveArtifactAs':{const a=document.createElement('a');a.href='/api/v1/artifacts/'+encodeURIComponent(String(args[0]));a.download=String(args[1]??'');a.click();return undefined as T;}
    case 'CopyArtifactContent':{const v=await call<{text:string}>('desktop.PreviewArtifact',[args[0]]);await copy(v.text);return undefined as T;}

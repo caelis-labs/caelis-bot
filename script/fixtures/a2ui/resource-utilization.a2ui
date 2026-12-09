@@ -1,0 +1,7 @@
+$/resources = ["内存","CPU","Ceph","SFS","OSS"]
+$/utilization = [{name:"当前利用率",values:[68.8,63.7,56.2,33.3,0.77]},{name:"30天预测",values:[62.6,59.4,60.4,30.4,0.73]}]
+$/rows = [["内存","68.8%","62.6%","-6.2 个百分点"],["CPU","63.7%","59.4%","-4.3 个百分点"],["Ceph","56.2%","60.4%","+4.2 个百分点"],["SFS","33.3%","30.4%","-2.9 个百分点"],["OSS","0.77%","0.73%","-0.04 个百分点"]]
+root = Card(Column([header,chart,detail]))
+header = Column([Text("资源利用率与 30 天预测","title"),Text("未来 30 天内 Ceph 预计上升 4.2 个百分点，内存与 CPU 预计回落，OSS 保持低水位。","caption")])
+chart = BarChart(title="当前利用率 vs 30 天预测",categories=$/resources,series=$/utilization,unit="%",yMin=0,yMax=100,showValues=true)
+detail = Table(headers=["资源","当前利用率","30天预测","30天变化"],rows=$/rows)
