@@ -403,7 +403,8 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		e.mu.Unlock()
 		return
 	}
-	recoverWorker := !resident && !s.recovering && (s.active != nil || len(s.draftPrompts) > 0 ||
+	workerInProgress := s.active != nil || s.Task.Status == "sending"
+	recoverWorker := !resident && !s.recovering && (workerInProgress || len(s.draftPrompts) > 0 ||
 		s.Task.Status == "unknown" && s.LastReceipt.Outcome == "unknown")
 	if recoverWorker {
 		s.recovering = true
@@ -416,9 +417,11 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 			s.markRecoveringInput(s.LastReceipt.ID)
 		}
 	}
-	if !resident && c.usingV2() && s.active != nil {
-		close(s.active.done)
-		s.active = nil
+	if !resident && c.usingV2() && workerInProgress {
+		if s.active != nil {
+			close(s.active.done)
+			s.active = nil
+		}
 		s.Phase, s.Task.Status, s.lost = "unknown", "unknown", true
 		_ = s.save()
 	}

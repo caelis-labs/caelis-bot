@@ -98,6 +98,10 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		}
 	}
 	result := v2.PromptResponse{MessageId: v2.MessageId("echo-" + name)}
+	if name == "accepted-before-state" {
+		// Resume with running after the caller closes the first transport.
+		return result, os.WriteFile("resume.expected", nil, 0600)
+	}
 	echo := func() error {
 		return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId,
 			Update: v2.SessionUpdate{UserMessage: &v2.SessionUpdateUserMessage{SessionUpdate: "user_message", MessageId: result.MessageId}}})
@@ -351,4 +355,38 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	}
 	assertNativeReceipt(t, e, id, original, "accepted")
 	assertNativeReceipt(t, e, id, "lost-followup", "unknown")
+}
+
+func TestACPV2WorkerRecoversAfterReceiptBeforeFirstState(t *testing.T) {
+	e, _, service, callTool := draftWorkerHarness(t)
+	workspace := t.TempDir()
+	const prompt = "accepted-before-state"
+	start := callTool(t.Context(), "bot_delegate", "start", map[string]string{"prompt": "worker-bridge:" + prompt, "workspace": workspace})
+	if start.IsError {
+		t.Fatalf("start rejected: %v", start.StructuredContent)
+	}
+	session, request := bridgeMarker(t, workspace, prompt)
+	id := start.StructuredContent["data"].(map[string]any)["id"].(string)
+	var first *connection
+	waitFor(t, e, func(api.Snapshot) bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s := e.workers[id]
+		first = s.connection
+		return first != nil && s.Task.Status == "sending" && s.active == nil && len(s.draftPrompts) == 0
+	})
+	assertNativeReceipt(t, e, id, request, "accepted")
+	_ = first.close()
+	waitReceiptMarker(t, filepath.Join(workspace, "resumed"))
+	if native, err := os.ReadFile(filepath.Join(workspace, "resumed")); err != nil || string(native) != session {
+		t.Fatalf("recovery reopened another session: %q %v", native, err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		view, _ := service.WorkerTaskObservation(t.Context(), id)
+		return view.Task.Status == "running" && view.StopToken != ""
+	})
+	assertNativeReceipt(t, e, id, request, "accepted")
+	if _, err := os.Stat(filepath.Join(workspace, prompt+".replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery sent the accepted prompt again: %v", err)
+	}
 }
