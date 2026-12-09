@@ -76,7 +76,6 @@ test('MessageContent and MediaMessage never auto-display mediaUnavailable or raw
  assert.equal(workerChat.includes('links={message.links}'), true);
 });
 
-
 test('SentAttachments renders restored image history with a null file list', async () => {
  const server = await createServer({server:{middlewareMode:true,watch:null,hmr:false}});
  try {
@@ -99,6 +98,16 @@ test('SentAttachments renders restored image history with a null file list', asy
   const fileAt = mixed.indexOf('aria-label="notes.txt"');
   assert.ok(fileAt >= 0 && fileAt < mixed.indexOf('aria-label="retained.png"'));
   assert.equal(render({files:null}),'');
+
+  // The original upload remains openable even when it has no separate
+  // thumbnail in the image store. File extensions do not grant that lookup.
+  const upload = {id:'upload-file:retained-reference',name:'older.png'};
+  assert.match(render({files:[upload]}),/<button[^>]+class="sent-file"[^>]+aria-label="older\.png"/);
+  assert.doesNotMatch(render({files:[upload]}),/media-thumbnail/);
+
+  const taskImage = {id:'task-file:retained-image',name:'worker.png'};
+  assert.match(render({files:[taskImage]}),/media-thumbnail/);
+
  } finally {
   await server.close();
  }
