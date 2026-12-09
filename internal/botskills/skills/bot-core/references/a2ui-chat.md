@@ -1,12 +1,14 @@
 # Present results with chat cards
 
-Lead with the useful conclusion or recommendation in Markdown. Put the structured details in a card at the point where they belong in the answer. Use a Table for a compact comparison with shared columns, a List for repeated records, and a form when showing fields together helps the user understand or supply information. Use one compact inline block when it fits. Put its sentinels at column one on their own lines, with blank lines separating the block from prose. Give the card a short, descriptive title and make labels self-contained.
+Lead with the useful conclusion or recommendation in Markdown. Put the structured details in a card at the point where they belong in the answer. Use a Table for a compact comparison with shared columns, a BarChart, LineChart or PieChart for numeric comparisons, trends or shares, a List for repeated records, and a form when showing fields together helps the user understand or supply information. Use one compact inline block when it fits. Put its sentinels at column one on their own lines, with blank lines separating the block from prose. Give the card a short, descriptive title and make labels self-contained.
 
-For a card with several interacting controls, edit a UTF-8 `.a2ui` file in Notebook. Write only the Express body, without the enclosing tags. Open the installed offline preview at `../assets/a2ui-preview.html` relative to this reference and choose the draft. Exercise the controls. For an invalid card, expand the diagnostic, edit the same file and select it again. This works without Node.js or Python. Preview actions stay local.
+For a card with charts, tables or several interacting controls, edit a UTF-8 `.a2ui` file in Notebook. Write only the Express body, without the enclosing tags. Open the installed offline preview at `../assets/a2ui-preview.html` relative to this reference and choose the draft. Exercise the controls and check both wide and narrow layouts. For an invalid card, expand the diagnostic, edit the same file and select it again. This works without Node.js or Python. Preview actions stay local.
 
 For automated checking when Node.js 24 or later is available, run `node "<skill-assets>/a2ui-check.mjs" "card.a2ui"`. It returns JSON diagnostics or the checked file's SHA-256 fragment. Add `--preview "new-preview.html"` for a standalone preview with the source embedded.
 
-When delivering a checked file from Codex, put a Markdown link to the Notebook file in its own paragraph and append the exact `#sha256=…` fragment for the exact bytes you previewed. Use the checker result or obtain the digest with `shasum -a 256` on macOS, `sha256sum` on Linux, or `Get-FileHash -Algorithm SHA256` on Windows (lowercase the hex). For example, link `[Calculator](Calculator.a2ui#sha256=…)`. Send the actual fragment, without elision. The attachment is rendered at that paragraph. In Caelis, use the existing `PublishArtifact` tool to publish the checked file with its `.a2ui` name. The card appears with the published attachment. If the file changes before delivery, check and preview it again.
+When delivering a checked file from Codex, put a Markdown link to the Notebook file in its own paragraph and append the exact `#sha256=…` fragment for the exact bytes you previewed. Use the checker result or obtain the digest with `shasum -a 256` on macOS, `sha256sum` on Linux, or `Get-FileHash -Algorithm SHA256` on Windows (lowercase the hex). For example, link `[Calculator](Calculator.a2ui#sha256=…)`. Send the actual fragment, without elision. The attachment is rendered at that paragraph in both desktop and Web chat. In Caelis, use the existing `PublishArtifact` tool to publish the checked file with its `.a2ui` name. The card appears with the published attachment. If the file changes before delivery, check and preview it again.
+
+Use `BarChart` for single or grouped category comparisons (pass 1 to 6 `series` objects `{name, values, tone?}` matching 1 to 12 `categories`), `LineChart` for trends over ordered `categories`, and `PieChart` for part-to-whole shares (1 to 12 `slices` objects `{label, value, tone?}` with non-negative numeric values and a positive total; set `donut=true` for a ring chart with a centered total). Supply `unit` (such as `"%"`, `"ms"`, or `"TB"`) and optional `yMin`/`yMax` bounds when a fixed scale improves readability. Charts and tables expand across the available message content width in wide windows and adapt cleanly to narrow windows, while compact grids with `maxWidth` stay compact.
 
 Use Grid for equal-width columns and Cell for a child that spans columns. Use the grid's maxWidth and gap to keep groups compact, and its accent for optional orange accents. Leave most colors at their theme defaults. For occasional emphasis, use tone="success" for a positive result, tone="warning" for a caution, or tone="danger" for an error or destructive action on Text or Button. Give the status or action a clear label. On buttons set the tone on Button itself. Use Button tone and shape for control roles and selected for a bound toggle state. Use text align and digits when values should stay right-aligned and tabular. Press through the actual workflow before delivering.
 
@@ -14,9 +16,9 @@ Use the controls for a task the user can do in the card. Give every input a mean
 
 Use `Button(Text("…"), action=Event("set", {"/path": value}))` for local actions. Give each button a single Text label that names its effect. You can bind the label text to local data, including the current item in a repeated template. A set event updates one or more existing absolute paths on the same card. Each value is evaluated against the pre-click data, then all changes publish together. Declare initial values before binding the inputs. Use `Show(condition, child)` and a button's `enabled` to follow the same data. Tab changes preserve bindings. For calculated output, use `display(value,"…")` with a recovery message for invalid input such as division by zero.
 
-To hand something to Bot, use a button with a specific call to action and `Event("submit", {city: $/city, period: $/period}, userMessage="Check the weather in {city} for {period}.")`. Each named placeholder must match a declared field. Field values can come from any tab and can be derived with a catalog function. Use `enabled=and([present($/city),present($/period)])` or relevant checks so all required answers are valid before sending. Declare only the values needed for this request, including when multiple tabs have other inputs or private notes. The user can keep editing while the card is open. Card inputs reset when the user reopens chat. The submitted text returns to the Session that produced the card and appears in history as a user message. If the Session is unavailable, the card reports that the message was not sent. Do not add a sending disclaimer or a copy of the outgoing text to the card.
+To hand something to Bot, use a button with a specific call to action and `Event("submit", {city: $/city, period: $/period}, userMessage="Check the weather in {city} for {period}.")`. Each named placeholder must match a declared field. Field values can come from any tab and can be derived with a catalog function. Use `enabled=and([present($/city),present($/period)])` or relevant checks so all required answers are valid before sending. Declare only the values needed for this request, including when multiple tabs have other inputs or private notes. The user can keep editing while the card is open. Card inputs reset when the user reopens chat. The submitted text returns to the Session that produced the card and appears in history as a user message in desktop chat. If the Session is unavailable, the card reports that the message was not sent. Do not add a sending disclaimer or a copy of the outgoing text to the card.
 
-Weixin and Telegram show the card at the same point in the reply as static text, including table data, tab contents, visible field labels and options, and button labels. Keep the information self-contained. Give any necessary reply instruction in ordinary chat and use the existing approval or question workflow for explicit Runtime decisions. Omit duplicate copies of the card, screenshots of it, and instructions to switch clients. Never request secrets or hidden values.
+Weixin and Telegram show the card at the same point in the reply as static text, including chart data (projected as readable Markdown tables with units and pie shares), table data, tab contents, visible field labels and options, and button labels. Keep the information self-contained. Give any necessary reply instruction in ordinary chat and use the existing approval or question workflow for explicit Runtime decisions. Omit duplicate copies of the card, screenshots of it, and instructions to switch clients. Never request secrets or hidden values.
 
 Use the signatures below. Assign initial data with `$/path = value`. Use double-quoted, single-line strings, and up to 12 items per list or group. The host accepts one `root` tree of up to 40 components per block. A nested expression can contain up to five function calls on any branch. Simplify longer expressions or derive intermediate values. Keep repeated templates shallow. Use only the set and submit button events. Omit surface directives, explicit updates, media and standalone calls.
 
@@ -132,6 +134,23 @@ note = TextField("个人备注",$/quiz/note)
 </a2ui>
 ```
 
+### Visualize metrics with bar, line and pie charts
+
+```text
+<a2ui>
+$/months = ["Jan","Feb","Mar","Apr","May","Jun"]
+$/latency = [{name:"P50",values:[42,39,44,37,35,33]},{name:"P95",values:[118,112,126,104,96,89]}]
+$/regions = ["East","West","North","South"]
+$/load = [{name:"Current",values:[68,54,49,31]},{name:"Forecast",values:[63,58,52,29]}]
+$/share = [{label:"Hot",value:142},{label:"Warm",value:88},{label:"Archive",value:54},{label:"Cache",value:26}]
+root = Card(Column([Text("Cluster overview","title"),bar,bottom]))
+bar = BarChart(title="Utilization vs forecast",categories=$/regions,series=$/load,unit="%",yMin=0,yMax=100,showValues=true)
+bottom = Row([trend,breakdown])
+trend = LineChart(title="API latency",categories=$/months,series=$/latency,unit="ms",weight=1)
+breakdown = PieChart(title="Storage mix",slices=$/share,unit="TB",donut=true,weight=1)
+</a2ui>
+```
+
 ## Protocol and catalog reference
 
 <!-- Generated by @a2ui/agent SkillGenerator from the desktop catalog derived from @a2ui/web_core Basic v1.0. Apache-2.0. Bot narrows the output contract and examples to the supported subset. As installed, the license is in ../assets/A2UI-LICENSE. -->
@@ -188,6 +207,15 @@ These functions are defined by the A2UI protocol, not by a catalog. Call them by
 ## Positional Component Signatures
 
 Use these exact positional signatures to instantiate components. Do not output property keys:
+• BarChart(title? (static), categories, series, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static))
+  - title: Optional chart title.
+  - categories: Ordered array of 1 to 12 category labels on the horizontal axis.
+  - series: Array of 1 to 6 series objects {name, values, tone?}; multiple series render as grouped bars.
+  - unit: Optional value unit suffix, such as % or GB.
+  - yMin: Optional lower bound for the vertical axis.
+  - yMax: Optional upper bound for the vertical axis.
+  - showValues: Show numeric labels above bars when space allows.
+  - weight: Relative weight within a Row or Column.
 • Button(child (static), variant? (static), action (static), weight? (static), shape? (static), tone? (static), selected?, enabled?, checks? (static))
   - child: Use a single Text component as the button label.
   - variant: A hint for the button style. If omitted, a default button style is used. 'primary' indicates this is the main call-to-action button. 'borderless' means the button has no visual border or background, making its child content appear like a clickable link. Must be one of: 'default', 'primary', 'borderless'
@@ -234,11 +262,27 @@ Use these exact positional signatures to instantiate components. Do not output p
   - gap: Must be one of: 'tight', 'normal'
   - maxWidth: Maximum width in CSS pixels.
   - accent: Optional accent palette for this grid and its descendants. Must be one of: 'orange'
+• LineChart(title? (static), categories, series, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static))
+  - title: Optional chart title.
+  - categories: Ordered array of 1 to 12 category labels on the horizontal axis.
+  - series: Array of 1 to 6 series objects {name, values, tone?}, where values matches categories length.
+  - unit: Optional value unit suffix, such as % or ms.
+  - yMin: Optional lower bound for the vertical axis.
+  - yMax: Optional upper bound for the vertical axis.
+  - showValues: Show numeric labels near data points when space allows.
+  - weight: Relative weight within a Row or Column.
 • List(children, direction? (static), align? (static), weight? (static))
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list.
   - direction: The direction in which the list items are laid out. Must be one of: 'vertical', 'horizontal'
   - align: Defines the alignment of children along the cross axis. Must be one of: 'start', 'center', 'end', 'stretch'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+• PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
+  - title: Optional chart title.
+  - slices: Array of 1 to 12 slice objects {label, value, tone?} with non-negative numeric values and positive total.
+  - unit: Optional value unit suffix, such as TB or %.
+  - donut: Render as a ring chart with the total in the center.
+  - showPercent: Show share percentages in the legend. Defaults to true.
+  - weight: Relative weight within a Row or Column.
 • Row(children, justify? (static), align? (static), weight? (static))
   - Description: A layout component that arranges its children horizontally. To create a grid layout, nest Columns within this Row.
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.

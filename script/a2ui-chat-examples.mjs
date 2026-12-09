@@ -79,3 +79,14 @@ send = Button(Text("请 Bot 批改"),variant="primary",enabled=and([present($/qu
 graded = Show($/quiz/graded,Column([Text("上次本地评分","title"),scores]))
 scores = Table(headers=["得分","第一题","第二题"],rows=[[$/quiz/total,$/quiz/savedFirst,$/quiz/savedSecond]])
 note = TextField("个人备注",$/quiz/note)`;
+
+export const charts = `$/months = ["Jan","Feb","Mar","Apr","May","Jun"]
+$/latency = [{name:"P50",values:[42,39,44,37,35,33]},{name:"P95",values:[118,112,126,104,96,89]}]
+$/regions = ["East","West","North","South"]
+$/load = [{name:"Current",values:[68,54,49,31]},{name:"Forecast",values:[63,58,52,29]}]
+$/share = [{label:"Hot",value:142},{label:"Warm",value:88},{label:"Archive",value:54},{label:"Cache",value:26}]
+root = Card(Column([Text("Cluster overview","title"),bar,bottom]))
+bar = BarChart(title="Utilization vs forecast",categories=$/regions,series=$/load,unit="%",yMin=0,yMax=100,showValues=true)
+bottom = Row([trend,breakdown])
+trend = LineChart(title="API latency",categories=$/months,series=$/latency,unit="ms",weight=1)
+breakdown = PieChart(title="Storage mix",slices=$/share,unit="TB",donut=true,weight=1)`;

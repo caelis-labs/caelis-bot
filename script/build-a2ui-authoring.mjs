@@ -32,7 +32,7 @@ writeFileSync(resolve(directory, 'a2ui-preview.html'), `<!doctype html>
 <title>A2UI preview</title>
 <style>${css}
 body{margin:0;color:var(--ink);background:var(--caelis-content);font:15px system-ui,sans-serif}
-main{max-width:600px;padding:20px;margin:auto;box-sizing:border-box}
+main{max-width:min(1120px,100%);padding:20px;margin:auto;box-sizing:border-box;container:chat-content / inline-size}
 label{display:block;margin:0 0 12px}
 </style>
 <div id="root"></div><script type="application/octet-stream" id="a2ui-source"></script><script>${js}</script></html>`);

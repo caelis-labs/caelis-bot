@@ -1750,6 +1750,17 @@ dialog.settings-window-dialog .web-preview {
   line-height: 1.65;
 }
 
+dialog.settings-window-dialog:has(.web-a2ui-preview) {
+  width: min(860px, calc(100vw - 32px));
+}
+
+dialog.settings-window-dialog .web-a2ui-preview {
+  max-height: 68dvh;
+  overflow: auto;
+  margin: 0 0 14px;
+  container: chat-content / inline-size;
+}
+
 @media (max-width: 560px) {
   dialog.runtime-dialog {
     padding: 20px;
