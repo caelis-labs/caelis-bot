@@ -4,7 +4,7 @@ import {MAX_FUNC_CALL_DEPTH, MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
-import {normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
+import {cartesianBoundsIssue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
@@ -141,23 +141,27 @@ function usesRelativePath(value: unknown): boolean {
 function chartIssue(body: string, components: ChatComponent[], surface: SurfaceModel): ChatA2uiDiagnostic | undefined {
  const context = new DataContext(surface, '/');
  for (const component of components) {
-  if (component.component === 'LineChart' || component.component === 'BarChart') {
-   if (usesRelativePath(component.categories) || usesRelativePath(component.series)) continue;
-   const result = normalizeCartesianChart({
-    categories: context.resolveDynamicValue<unknown>(component.categories),
-    series: context.resolveDynamicValue<unknown>(component.series),
-    yMin: component.yMin,
-    yMax: component.yMax,
-    unit: component.unit,
-   });
-   if (result.failure) return componentIssue(body, component, {code: 'chart-data', ...result.failure});
-  } else if (component.component === 'PieChart') {
-   if (usesRelativePath(component.slices)) continue;
-   const result = normalizePieChart({
-    slices: context.resolveDynamicValue<unknown>(component.slices),
-    unit: component.unit,
-   });
-   if (result.failure) return componentIssue(body, component, {code: 'chart-data', ...result.failure});
+  let property: string | undefined;
+  const resolve = (key: string) => {
+   property = key;
+   return context.resolveDynamicValue<unknown>(component[key]);
+  };
+  try {
+   if (component.component === 'LineChart' || component.component === 'BarChart') {
+    // Template data is resolved per row, but axis bounds are always static.
+    const failure = usesRelativePath(component.categories) || usesRelativePath(component.series)
+     ? cartesianBoundsIssue(component.yMin, component.yMax)
+     : normalizeCartesianChart({
+      categories: resolve('categories'), series: resolve('series'),
+      yMin: component.yMin, yMax: component.yMax, unit: component.unit,
+     }).failure;
+    if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
+   } else if (component.component === 'PieChart' && !usesRelativePath(component.slices)) {
+    const {failure} = normalizePieChart({slices: resolve('slices'), unit: component.unit});
+    if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
+   }
+  } catch {
+   return componentIssue(body, component, {code: 'chart-data', property, reason: 'Chart data could not be resolved.'});
   }
  }
 }

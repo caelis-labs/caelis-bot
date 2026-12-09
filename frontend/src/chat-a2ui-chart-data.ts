@@ -37,6 +37,18 @@ export const maxChartCategories = 12;
 export const maxChartSeries = 6;
 export const maxChartSlices = 12;
 
+export function cartesianBoundsIssue(yMin: unknown, yMax: unknown): ChartValidationFailure | undefined {
+ if (yMin !== undefined && (typeof yMin !== 'number' || !Number.isFinite(yMin))) {
+  return {property: 'yMin', reason: 'yMin must be a finite number.'};
+ }
+ if (yMax !== undefined && (typeof yMax !== 'number' || !Number.isFinite(yMax))) {
+  return {property: 'yMax', reason: 'yMax must be a finite number.'};
+ }
+ if (typeof yMin === 'number' && typeof yMax === 'number' && yMin >= yMax) {
+  return {property: 'yMax', reason: 'yMax must be greater than yMin.'};
+ }
+}
+
 const validTones = new Set<ChartTone>(['accent', 'success', 'warning', 'danger']);
 
 function parseTone(raw: unknown): {tone?: ChartTone; valid: boolean} {
@@ -111,20 +123,12 @@ export function normalizeCartesianChart(input: {
   series.push({name, values, ...(parsedTone.tone ? {tone: parsedTone.tone} : {})});
  }
 
- const yMin = input.yMin === undefined ? undefined : typeof input.yMin === 'number' && Number.isFinite(input.yMin) ? input.yMin : NaN;
- const yMax = input.yMax === undefined ? undefined : typeof input.yMax === 'number' && Number.isFinite(input.yMax) ? input.yMax : NaN;
- if (yMin !== undefined && Number.isNaN(yMin)) {
-  return {failure: {property: 'yMin', reason: 'yMin must be a finite number.'}};
- }
- if (yMax !== undefined && Number.isNaN(yMax)) {
-  return {failure: {property: 'yMax', reason: 'yMax must be a finite number.'}};
- }
- if (yMin !== undefined && yMax !== undefined && yMin >= yMax) {
-  return {failure: {property: 'yMax', reason: 'yMax must be greater than yMin.'}};
- }
-
+ const {yMin, yMax} = input;
+ const failure = cartesianBoundsIssue(yMin, yMax);
+ if (failure) return {failure};
  const unit = typeof input.unit === 'string' && input.unit.trim() ? input.unit.trim() : undefined;
- return {data: {categories, series, yMin, yMax, unit}};
+ return {data: {categories, series, yMin: typeof yMin === 'number' ? yMin : undefined,
+  yMax: typeof yMax === 'number' ? yMax : undefined, unit}};
 }
 
 export function normalizePieChart(input: {

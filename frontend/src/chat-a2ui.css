@@ -419,29 +419,25 @@ button.chat-a2ui-submit:disabled {
 }
 
 .chat-a2ui-chart {
+ position: relative;
+ display: grid;
+ grid-template-columns: minmax(0, 1fr) auto;
+ align-items: baseline;
  margin: 0;
  min-width: 0;
  width: 100%;
  container-type: inline-size;
 }
-.chat-a2ui-chart-header {
- display: flex;
- flex-direction: column;
- gap: 6px;
- margin-bottom: 8px;
-}
-.chat-a2ui-chart-title-row {
- display: flex;
- flex-wrap: wrap;
- align-items: baseline;
- justify-content: space-between;
- gap: 4px 12px;
+.chat-a2ui-chart > figcaption {
+ grid-column: 1;
 }
 .chat-a2ui-chart-title {
+ margin-bottom: 6px;
  font-weight: 620;
  font-size: .96em;
  line-height: 1.35;
  color: var(--ink);
+ overflow-wrap: anywhere;
 }
 .chat-a2ui-chart-unit {
  font-weight: 400;
@@ -449,17 +445,22 @@ button.chat-a2ui-submit:disabled {
  font-size: .92em;
 }
 .chat-a2ui-chart-readout {
+ grid-column: 2;
+ max-width: 52cqw;
+ margin: 0 0 6px 12px;
+ overflow-wrap: anywhere;
  font-size: .84em;
  line-height: 1.35;
  color: var(--muted);
  font-variant-numeric: tabular-nums;
 }
 .chat-a2ui-chart-legend {
+ grid-column: 1 / -1;
  display: flex;
  flex-wrap: wrap;
  gap: 6px 14px;
  list-style: none;
- margin: 0;
+ margin: 0 0 8px;
  padding: 0;
  font-size: .86em;
  line-height: 1.35;
@@ -487,6 +488,7 @@ button.chat-a2ui-submit:disabled {
  border-radius: 999px;
 }
 .chat-a2ui-chart-stage {
+ grid-column: 1 / -1;
  width: 100%;
  min-width: 0;
  overflow: hidden;
@@ -546,6 +548,7 @@ button.chat-a2ui-submit:disabled {
 }
 
 .chat-a2ui-pie-body {
+ grid-column: 1 / -1;
  display: grid;
  grid-template-columns: minmax(0, 1fr);
  align-items: center;
@@ -630,6 +633,7 @@ button.chat-a2ui-submit:disabled {
 
 .chat-a2ui-sr-only {
  position: absolute;
+ inset: 0 auto auto 0;
  width: 1px;
  height: 1px;
  padding: 0;

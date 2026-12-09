@@ -14,7 +14,7 @@ import {chatValidation, compileChatSurface, inspectChatSurface} from '../fronten
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
 import {projectChannelCard} from '../frontend/src/chat-a2ui-channel.ts';
 import {computeAxisScale, formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from '../frontend/src/chat-a2ui-chart-data.ts';
-import {DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
+import {DataContext, DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
 import {canRenderChatA2ui} from '../frontend/src/chat-a2ui-capabilities.ts';
 import {applyChatState, fillChatTemplate} from '../frontend/src/chat-a2ui-actions.ts';
 import {markdownChunks} from '../frontend/src/markdown-chunks.ts';
@@ -453,6 +453,42 @@ test('chart components validate data strictly at compile time and diagnose malfo
   assert.equal(diagnostic?.code, 'chart-data', label);
   assert.equal(diagnostic?.property, property, label);
  }
+});
+
+test('template charts defer relative data but still validate static axis bounds', () => {
+ for (const componentType of ['BarChart', 'LineChart']) {
+  const template = [
+   '$/rows = [{categories:["A"],series:[{name:"One",values:[4]}]}]',
+   'root = List(_template($/rows,chart))',
+   `chart = ${componentType}(categories=$categories,series=$series,yMin=2,yMax=6)`,
+  ].join('\n');
+  assert.ok(compileChatSurface(template));
+  const {diagnostic} = inspectChatSurface(template.replace('yMax=6', 'yMax=1'));
+  assert.deepEqual(diagnostic, {
+   code: 'chart-data', property: 'yMax', reason: 'yMax must be greater than yMin.',
+   component: 'chart', componentType, line: 3, column: 1,
+  });
+ }
+});
+
+test('chart resolution exceptions become field diagnostics at the compiler boundary', t => {
+ const resolve = DataContext.prototype.resolveDynamicValue;
+ t.mock.method(DataContext.prototype, 'resolveDynamicValue', function(value, ...args) {
+  if (value?.['@path'] === '/unavailable') throw Error('private expression failure');
+  return resolve.call(this, value, ...args);
+ });
+ for (const [componentType, args, property] of [
+  ['BarChart', 'categories=$/unavailable,series=[{name:"One",values:[4]}]', 'categories'],
+  ['LineChart', 'categories=["A"],series=$/unavailable', 'series'],
+  ['PieChart', 'slices=$/unavailable', 'slices'],
+ ]) {
+  const {diagnostic} = inspectChatSurface(`root = ${componentType}(${args})`);
+  assert.deepEqual(diagnostic, {
+   code: 'chart-data', property, reason: 'Chart data could not be resolved.',
+   component: 'root', componentType, line: 1, column: 1,
+  });
+ }
+ assert.ok(compileChatSurface(charts));
 });
 
 test('deliverable resource-utilization.a2ui passes packaged checker and embeds offline preview', () => {
