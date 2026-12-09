@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/caelis-labs/caelis",
-  "commit": "e0e72aab1d0cf50b80afcb85182549b6d5e6374e",
+  "commit": "8b74b7a22246b4ad0974fed4a388ab0213d426c9",
   "schemaSha256": "b9de13efa9e6e52228d4f87162677ccafd9dc3a25ec62808b7b51732641a145b",
   "wireSha256": "8e16663f5a8a89042874d6a39d15d2394379ceeeac20f3c3765f3f8139bfd75a",
-  "version": "v0.92.1"
+  "version": "v0.93.0"
 }
