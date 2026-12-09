@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/caelis-labs/caelis-bot/compare/v0.30.0...v0.31.0) (2026-12-09)
+
+
+### Features
+
+* **a2ui:** fix .chat-a2ui-file fixed width and add LineChart, BarChart, and PieChart ([#398](https://github.com/caelis-labs/caelis-bot/issues/398)) ([0070173](https://github.com/caelis-labs/caelis-bot/commit/00701732d12c7f76ca55d9bfd7712508a9c87afe))
+
 ## [0.30.0](https://github.com/caelis-labs/caelis-bot/compare/v0.29.0...v0.30.0) (2026-12-08)
 
 
