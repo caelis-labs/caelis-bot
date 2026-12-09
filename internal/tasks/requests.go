@@ -83,14 +83,25 @@ func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
 		return nil
 	}
 	previous, had := r.RequestOutcomes[v.RequestID]
-	if previous != "" && previous != "unknown" {
+	priorRejection := r.RequestRejections[v.RequestID]
+	addRejection := v.Outcome == "rejected" && v.Rejection != "" && priorRejection == ""
+	if settledRequestOutcome(previous) && (previous != v.Outcome || !addRejection) {
 		return nil
 	}
 	if r.RequestOutcomes == nil {
 		r.RequestOutcomes = map[string]string{}
 	}
 	r.RequestOutcomes[v.RequestID] = v.Outcome
+	if addRejection {
+		if r.RequestRejections == nil {
+			r.RequestRejections = map[string]string{}
+		}
+		r.RequestRejections[v.RequestID] = v.Rejection
+	}
 	return func() {
+		if addRejection {
+			delete(r.RequestRejections, v.RequestID)
+		}
 		if had {
 			r.RequestOutcomes[v.RequestID] = previous
 		} else {

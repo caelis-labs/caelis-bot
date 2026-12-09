@@ -431,6 +431,9 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 			s.LastReceipt.Outcome = "rejected"
 			op := s.Operations[t.request]
 			op.Outcome = "rejected"
+			if rpc != nil && rpc.Code == wire.NewAuthRequired(nil).Code {
+				op.Rejection = "worker_auth_required"
+			}
 			s.Operations[t.request] = op
 			s.Phase = "failed"
 		} else {
@@ -515,7 +518,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	s.Operations[t.request] = op
 	if saveErr := s.save(); saveErr != nil {
 		s.LastReceipt.Outcome = priorOutcome
-		op.Outcome = priorOutcome
+		op.Outcome, op.Rejection = priorOutcome, ""
 		s.Operations[t.request] = op
 		s.Phase = "unknown"
 		s.lost = true

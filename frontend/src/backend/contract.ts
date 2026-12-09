@@ -255,6 +255,7 @@ export interface Receipt {
   id: string;
   outcome: string;
   pending?: boolean;
+  rejection?: string;
   message: string;
 }
 export interface Reference {

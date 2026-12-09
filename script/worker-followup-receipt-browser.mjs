@@ -28,6 +28,7 @@ async page => {
    },
    receipt:id=>proof?.id===id?proof:{id,outcome:'unknown'},
    accept:()=>{pending=false;proof={id:request,outcome:'accepted'};if(row)row={...row,status:'completed',turnKey:'active-turn'};},
+   refuse:()=>{pending=false;proof={id:request,outcome:'rejected',rejection:'worker_auth_required'};if(row)row={...row,status:'rejected'};},
    activate:()=>{live=true;task.canPromptWhileActive=true;task.status='awaiting_approval';},
    submissions:()=>submissions,
   };
@@ -75,6 +76,12 @@ async page => {
   await pendingRow.waitFor({state:'hidden'});
   const after=await page.evaluate(()=>window.followupFixture.submissions());
   if(after.length!==3||new Set(after).size!==3)throw Error(surface+' held prompt was replayed');
+  await editor.fill('Preserve this draft after refusal');
+  await send.click();
+  await pendingRow.waitFor();
+  await page.evaluate(()=>window.followupFixture.refuse());
+  await status.getByText(/Sign in to the Worker|请先在原执行环境登录/).waitFor();
+  if(await editor.inputValue()!=='Preserve this draft after refusal')throw Error(surface+' lost the refused input');
 
  };
  await page.goto(origin+'/?surface=worker-task&task='+task.id);
@@ -83,5 +90,5 @@ async page => {
  await page.locator('.desktop-split-toggle').click();
  await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
  await run('Web Workbench');
- return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true};
+ return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true,authenticationRefusal:true};
 }

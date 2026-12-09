@@ -34,6 +34,7 @@ type record struct {
 	Requests            []string                           `json:"requests,omitempty"`
 	ConfirmedRequests   map[string]bool                    `json:"confirmedRequests,omitempty"`
 	UserFollowup        string                             `json:"userFollowup,omitempty"`
+	RequestRejections   map[string]string                  `json:"requestRejections,omitempty"`
 	RequestOutcomes     map[string]string                  `json:"requestOutcomes,omitempty"`
 	RequestFingerprints map[string]string                  `json:"requestFingerprints,omitempty"`
 	StartRejection      string                             `json:"startRejection,omitempty"`

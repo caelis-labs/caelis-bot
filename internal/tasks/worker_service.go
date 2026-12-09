@@ -40,7 +40,7 @@ func (m *Manager) WorkerFollowupReceipt(id string) *api.Receipt {
 	if r := m.state.Records[id]; m.owns(r) && r.UserFollowup != "" {
 		outcome := r.RequestOutcomes[r.UserFollowup]
 		if outcome != "" && outcome != "unknown" {
-			return &api.Receipt{ID: r.UserFollowup, Outcome: outcome}
+			return &api.Receipt{ID: r.UserFollowup, Outcome: outcome, Rejection: r.RequestRejections[r.UserFollowup]}
 		}
 	}
 	return nil
@@ -245,7 +245,7 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	}
 	q, ok := r.Operations[request]
 	refusedStart := r.StartRejection != "" && q.Kind == "start"
-	prior := r.RequestOutcomes[request]
+	prior, priorRejection := r.RequestOutcomes[request], r.RequestRejections[request]
 	observer := m.operationObserver
 	m.mu.Unlock()
 	if !ok {
@@ -256,7 +256,7 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	}
 	input := q.Kind == "start" || q.Kind == "send"
 	if input && settledRequestOutcome(prior) {
-		v := api.WorkOperation{WorkOperationQuery: q, Outcome: prior}
+		v := api.WorkOperation{WorkOperationQuery: q, Outcome: prior, Rejection: priorRejection}
 		if observer != nil {
 			return v, observer(v)
 		}
@@ -277,7 +277,11 @@ func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) 
 	}
 	previous, had := r.RequestOutcomes[request]
 	if input && settledRequestOutcome(previous) {
-		v.Outcome, v.Pending = previous, false
+		v.Outcome, v.Pending, v.Rejection = previous, false, r.RequestRejections[request]
+	} else if rollback := r.applyInputReceipt(v); rollback != nil {
+		if err = m.write(); err != nil {
+			rollback()
+		}
 	} else if settledRequestOutcome(v.Outcome) {
 		if r.RequestOutcomes == nil {
 			r.RequestOutcomes = map[string]string{}

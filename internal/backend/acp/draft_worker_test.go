@@ -35,13 +35,21 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 	if in.IdempotencyKey == nil {
 		return v2.PromptResponse{}, wire.NewInvalidParams(nil)
 	}
-	file, err := os.OpenFile(name+".entered", os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	// The claim stays present for duplicate detection. Publish the request
+	// marker atomically so the controller can never read a partial record.
+	claim, err := os.OpenFile(name+".claim", os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
 		_ = os.WriteFile(name+".replayed", nil, 0600)
 		return v2.PromptResponse{}, wire.NewInvalidParams(nil)
 	}
-	_, err = file.WriteString(string(in.SessionId) + "|" + string(*in.IdempotencyKey))
-	if err = errors.Join(err, file.Close()); err != nil {
+	if err = claim.Close(); err != nil {
+		return v2.PromptResponse{}, err
+	}
+	marker := []byte(string(in.SessionId) + "|" + string(*in.IdempotencyKey))
+	if err = os.WriteFile(name+".tmp", marker, 0600); err != nil {
+		return v2.PromptResponse{}, err
+	}
+	if err = os.Rename(name+".tmp", name+".entered"); err != nil {
 		return v2.PromptResponse{}, err
 	}
 	wait := func(gate string) error {
@@ -73,7 +81,7 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		if err := wait(name); err != nil {
 			return v2.PromptResponse{}, err
 		}
-	case "reject":
+	case "reject", "reject-workbench":
 		return v2.PromptResponse{}, wire.NewAuthRequired(nil)
 	case "disconnect":
 		_ = os.WriteFile("resume.expected", nil, 0600)
@@ -293,6 +301,14 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
 		t.Fatalf("missing actual authentication refusal: %v", refused.StructuredContent)
 	}
+	workbench := service.ContinueWorkerTask(t.Context(), id, "workbench-auth", "worker-bridge:reject-workbench")
+	if workbench.ID != "workbench-auth" || workbench.Outcome == "accepted" {
+		t.Fatalf("workbench accepted the refused input: %+v", workbench)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		got := service.WorkerTaskReceipt(t.Context(), id, workbench.ID)
+		return got.Outcome == "rejected" && got.Rejection == "worker_auth_required"
+	})
 	before, _ := service.WorkerTaskObservation(t.Context(), id)
 	if before.Task.Status != "running" || before.StopToken == "" {
 		t.Fatalf("refusal changed original foreground: %+v", before)

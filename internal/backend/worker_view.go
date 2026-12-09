@@ -191,7 +191,12 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 	if outcome == "unknown" && ctx.Err() == nil {
 		return s.WorkerTaskReceipt(ctx, id, request)
 	}
-	return api.Receipt{ID: request, Outcome: outcome}
+	receipt := api.Receipt{ID: request, Outcome: outcome}
+	var rejection *api.WorkMessageRejection
+	if outcome == "rejected" && errors.As(err, &rejection) {
+		receipt.Rejection = rejection.Code
+	}
+	return receipt
 }
 
 func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
@@ -217,7 +222,7 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 	if err != nil || op.TaskID != id || op.RequestID != request || op.Kind != "send" {
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
-	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending}
+	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending, Rejection: op.Rejection}
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {
