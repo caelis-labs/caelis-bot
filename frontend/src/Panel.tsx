@@ -655,7 +655,9 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [earlierBusy,setEarlierBusy]=useState(false);
  const prepend=useRef<{id:string;top:number}|null>(null);
  const scroll=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),position=useRef<ChatScroll|null>(null);
- const scrollbar=useAutoHideScrollbar(scroll,{enabled:active,isProgrammatic:()=>position.current?.autoAdjusting??false});
+ const thumb=useRef<HTMLDivElement>(null);
+ const scrollbar=useAutoHideScrollbar(scroll,{thumb,enabled:active,isProgrammatic:()=>position.current?.autoAdjusting??false,
+  onUserScroll:()=>position.current?.scrollbarDragged()});
  useLayoutEffect(()=>{const intent=new ChatScroll(scroll.current!);position.current=intent;
   const stopInput=intent.watchInput();
   return()=>{stopInput();position.current=null;};
@@ -785,6 +787,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    <div ref={setFeedbackTarget}/>
    </div>
   </div>
+  <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer>
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}

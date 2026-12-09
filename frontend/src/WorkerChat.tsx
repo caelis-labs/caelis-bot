@@ -58,7 +58,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
  const drafts=useRef(new Map<string,WorkerDraft>());
  const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
- const scrollbar=useAutoHideScrollbar(viewport,{enabled:active,isProgrammatic:()=>scroll.current?.autoAdjusting??false});
+ const thumb=useRef<HTMLDivElement>(null);
+ const scrollbar=useAutoHideScrollbar(viewport,{thumb,enabled:active,isProgrammatic:()=>scroll.current?.autoAdjusting??false,
+  onUserScroll:()=>scroll.current?.scrollbarDragged()});
  const reading=useRef(new Map<string,{top:number;following:boolean}>());
  const prepend=useRef<{id:string;node:HTMLElement;top:number}>(undefined);
  const restore=useRef<number|undefined>(undefined);
@@ -171,6 +173,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}
    </div>
   </div>
+   <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
    {!following&&scrollable&&<button type="button" className="worker-chat-latest" aria-label={t('chat.taskLatest')} onClick={latest}>
     <ArrowDownIcon size={16} weight="bold" aria-hidden="true"/>
    </button>}

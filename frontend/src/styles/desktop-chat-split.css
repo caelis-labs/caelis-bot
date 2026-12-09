@@ -197,6 +197,10 @@
   font-size: 14px;
 }
 
+.desktop-worker-list {
+  position: relative;
+}
+
 .desktop-worker-list-scroll {
   min-height: 0;
   overflow: auto;

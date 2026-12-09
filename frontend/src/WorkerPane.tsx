@@ -25,7 +25,8 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState('');
  const [terminalError,setTerminalError]=useState('');
  const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null),listScroll=useRef<HTMLDivElement>(null);
- useAutoHideScrollbar(listScroll,{enabled:visible&&list});
+ const thumb=useRef<HTMLDivElement>(null);
+ useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
  const focus=useRef<'detail'|'list'>(undefined);
  useLayoutEffect(()=>{
   if(!visible||focus.current!==(list?'list':'detail'))return;
@@ -95,6 +96,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
     {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>setRetry(value=>value+1)}>{t('chat.taskRetryRead')}</button></p>:
      !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
    </div>
+   <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
   </div>
   <div className="desktop-worker-detail" hidden={list}>
    <WorkerChat id={taskID} task={current} active={reading} output={output} canEdit={canEdit}
