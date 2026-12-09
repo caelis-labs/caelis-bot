@@ -601,7 +601,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		if readOriginal {
 			// A failed read leaves the known task and original intent unresolved.
 			// The explicit reconciliation endpoint can report the read error.
-			task, _ = m.readInputReceipt(ctx, task, in.RequestID)
+			var reason string
+			task, reason, _ = m.readInputReceipt(ctx, task, in.RequestID)
+			err = originalInputRejection(reason, nil)
 			return
 		}
 		if logPreDispatchRejection {
@@ -762,7 +764,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	m.mu.Lock()
 	pinned := true
 	now := m.now().UnixMilli()
-	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: now, ActiveAt: now, Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
+	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, RequestOutcomes: map[string]string{in.RequestID: "unknown"}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: now, ActiveAt: now, Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
 	r.FileStorageVersion = 1
 	r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 	m.state.Sequence++
@@ -788,7 +790,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		m.mu.Lock()
 		r.View.Status = "failed"
 		r.View.Outcome = "rejected"
-		rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: "rejected"})
+		rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: "rejected", Rejection: "workspace_preparation_failed"})
 		r.LastActivityAt = max(r.LastActivityAt, m.now().UnixMilli())
 		delete(r.InputPaths, in.RequestID)
 		delete(r.InputReferences, in.RequestID)
@@ -815,12 +817,8 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		result, captureErr = m.capture(id, v, e)
 		if v.ID == id && (v.Outcome == "accepted" && e == nil || v.Outcome == "rejected" && definiteWorkRejection(e)) {
 			m.mu.Lock()
-			if rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome}); rollback != nil {
-				if saveErr := m.write(); saveErr != nil {
-					rollback()
-					captureErr = errors.Join(captureErr, saveErr)
-				}
-			}
+			receipt := api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome, Rejection: inputRejectionCode(e)}
+			captureErr = errors.Join(captureErr, m.saveInputReceipt(r, receipt))
 			m.mu.Unlock()
 		}
 	}
@@ -1075,39 +1073,29 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	}
 	if duplicate {
 		prior := current.View
-		outcome := current.RequestOutcomes[in.RequestID]
+		outcome, reason := current.RequestOutcomes[in.RequestID], current.RequestRejections[in.RequestID]
+		_, hasQuery := current.Operations[in.RequestID]
 		fingerprint, known := current.RequestFingerprints[in.RequestID]
 		m.mu.Unlock()
 		if known && fingerprint != messageFingerprint(in) {
 			return prior, errors.New(m.text("host.sameRequestIdDifferentTask"))
 		}
-		if known && outcome != "" && outcome != "unknown" {
-			prior.Outcome = outcome
-			return prior, nil
+		if known && settledRequestOutcome(outcome) && (outcome != "rejected" || reason != "" || !hasQuery) {
+			prior.Outcome, prior.InputPending = outcome, false
+			return prior, originalInputRejection(reason, nil)
 		}
-		if native, ok := m.work.(api.WorkOperationReader); ok {
-			m.mu.Lock()
-			query, has := current.Operations[in.RequestID]
-			m.mu.Unlock()
-			if has {
-				receipt, readErr := workerIO(m, machine, func() (api.WorkOperation, error) { return native.ReadWorkOperation(ctx, query) })
-				if readErr == nil {
-					prior.Outcome, prior.InputPending = receipt.Outcome, receipt.Pending
-					if receipt.Outcome == "accepted" || receipt.Outcome == "rejected" || receipt.Outcome == "conflicted" {
-						m.mu.Lock()
-						if current.RequestOutcomes == nil {
-							current.RequestOutcomes = map[string]string{}
-						}
-						current.RequestOutcomes[in.RequestID] = receipt.Outcome
-						readErr = m.write()
-						m.mu.Unlock()
-					}
-					return prior, readErr
-				}
-				if !errors.Is(readErr, api.ErrWorkOperationUnsupported) {
-					prior.Outcome = "unknown"
-					return prior, readErr
-				}
+		_, readsReceipts := m.work.(api.WorkOperationReader)
+		if hasQuery && (readsReceipts || settledRequestOutcome(outcome)) {
+			receipt, readErr := workerIO(m, machine, func() (api.WorkOperation, error) {
+				return m.reconcileTaskRequest(ctx, in.ID, in.RequestID, false)
+			})
+			if readErr == nil {
+				prior.Outcome, prior.InputPending = receipt.Outcome, receipt.Pending
+				return prior, originalInputRejection(receipt.Rejection, nil)
+			}
+			if !errors.Is(readErr, api.ErrWorkOperationUnsupported) {
+				prior.Outcome, prior.InputPending = "unknown", false
+				return prior, readErr
 			}
 		}
 		// Older ledgers contain only a boolean confirmation, which cannot
@@ -1127,19 +1115,23 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		v, err = m.captureMessage(in.ID, v, err, true)
 		if v.Outcome == "rejected" || v.Outcome == "conflicted" || err == nil && v.Outcome == "accepted" {
 			m.mu.Lock()
-			if current.RequestOutcomes == nil {
-				current.RequestOutcomes = map[string]string{}
-			}
 			if current.RequestFingerprints == nil {
 				current.RequestFingerprints = map[string]string{}
 			}
-			current.RequestOutcomes[in.RequestID] = v.Outcome
 			current.RequestFingerprints[in.RequestID] = messageFingerprint(in)
 			if current.Operations == nil {
 				current.Operations = map[string]api.WorkOperationQuery{}
 			}
-			current.Operations[in.RequestID] = api.WorkOperationQuery{TaskID: in.ID, RequestID: in.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(in)}
-			err = errors.Join(err, m.write())
+			query := api.WorkOperationQuery{TaskID: in.ID, RequestID: in.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(in)}
+			current.Operations[in.RequestID] = query
+			receipt := api.WorkOperation{WorkOperationQuery: query, Outcome: v.Outcome, Rejection: inputRejectionCode(err)}
+			rollback := current.applyInputReceipt(receipt)
+			if saveErr := m.write(); saveErr != nil {
+				if rollback != nil {
+					rollback()
+				}
+				err = errors.Join(err, saveErr)
+			}
 			m.mu.Unlock()
 		}
 		return v, err
@@ -1191,11 +1183,8 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	}
 	if v.Outcome == "rejected" || v.Outcome == "conflicted" || e == nil && v.Outcome == "accepted" {
 		m.mu.Lock()
-		if r.RequestOutcomes == nil {
-			r.RequestOutcomes = map[string]string{}
-		}
-		r.RequestOutcomes[in.RequestID] = v.Outcome
-		e = errors.Join(e, m.write())
+		receipt := api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: v.Outcome, Rejection: inputRejectionCode(e)}
+		e = errors.Join(e, m.saveInputReceipt(r, receipt))
 		m.mu.Unlock()
 	}
 	return v, e

@@ -27,9 +27,9 @@ type draftWorkerEcho struct {
 func (e *Engine) dispatchDraftWorker(ctx context.Context, s *session, c *connection, id, fingerprint, kind string, item api.Item, blocks []wire.ContentBlock) (api.Receipt, error) {
 	rejected := api.Receipt{ID: id, Outcome: "rejected"}
 	e.mu.Lock()
-	if e.closed || s.connection != c || s.active != nil && s.active.stopSent {
+	if e.closed || s.connection != c || kind == "send" && !s.canPromptWhileActive() {
 		e.mu.Unlock()
-		return rejected, rejectWork("owner_unavailable", "The original Worker is reconnecting or stopping.")
+		return rejected, rejectWork("owner_unavailable", "The original Worker cannot currently accept input.")
 	}
 	req, err := c.preparePrompt(id, blocks)
 	if err != nil {

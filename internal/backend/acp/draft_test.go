@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,13 +26,29 @@ type draftFixture struct {
 
 func runDraftFixture() {
 	a := &draftFixture{ready: make(chan struct{}), cancelled: make(chan struct{}, 1)}
-	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, os.Stdout, os.Stdin, wire.ConnectionOptions{})
+	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, draftFixtureOutput{}, os.Stdin, wire.ConnectionOptions{})
 	if err != nil || c.V2 == nil {
 		os.Exit(1)
 	}
 	a.peer = c.V2
 	close(a.ready)
 	_ = c.V2.Wait(context.Background())
+}
+
+// Publish the marker only after the fixture has transmitted its reverse RPC.
+type draftFixtureOutput struct{}
+
+func (draftFixtureOutput) Write(frame []byte) (int, error) {
+	n, err := os.Stdout.Write(frame)
+	if err == nil {
+		var envelope struct{ Method string }
+		if json.Unmarshal(frame, &envelope) == nil && envelope.Method == v2.ClientMethodSessionRequestPermission {
+			if _, statErr := os.Stat("resume.permission"); statErr == nil {
+				err = os.WriteFile("resume.permission.sent", nil, 0600)
+			}
+		}
+	}
+	return n, err
 }
 
 func (a *draftFixture) Initialize(context.Context, v2.InitializeRequest) (v2.InitializeResponse, error) {
@@ -66,8 +83,12 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 		if err := os.Rename(marker+".tmp", marker); err != nil {
 			return v2.ResumeSessionResponse{}, err
 		}
-		if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
-			return v2.ResumeSessionResponse{}, err
+		if _, err := os.Stat("resume.permission"); err == nil {
+			go a.requestResumedPermission(in.SessionId)
+		} else if _, err := os.Stat("resume.without-state"); errors.Is(err, os.ErrNotExist) {
+			if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
+				return v2.ResumeSessionResponse{}, err
+			}
 		}
 	}
 	return v2.ResumeSessionResponse{}, nil

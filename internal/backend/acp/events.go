@@ -145,12 +145,15 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		target = workerReadTarget(c.directory, i.readTool)
 	}
 	e.mu.Lock()
-	if c.worker && c.usingV2() && s.connection == c && s.active == nil && s.Task.Status == "sending" {
-		// The SDK runs reverse RPC handlers independently of session/update.
-		// Give the preceding foreground snapshot time to reach the projection.
+	awaitingForeground := func() bool {
+		return s.connection == c && s.active == nil && (s.Task.Status == "sending" || c.workerResume)
+	}
+	if c.worker && c.usingV2() && awaitingForeground() {
+		// Reverse RPC handlers and state notifications run independently, including on resume.
+		// Wait for the original foreground before attaching the permission.
 		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		for s.connection == c && s.active == nil && s.Task.Status == "sending" && wait.Err() == nil {
+		for awaitingForeground() && wait.Err() == nil {
 			changed := e.changed
 			e.mu.Unlock()
 			select {
@@ -162,7 +165,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 			e.mu.Lock()
 		}
 	}
-	if s.connection != c || s.active == nil || s.active.stopSent {
+	if s.connection != c || s.active == nil || s.active.stopSent || c.worker && s.unknownDraftWorkerState() {
 		e.mu.Unlock()
 		return api.Decision{}, false
 	}

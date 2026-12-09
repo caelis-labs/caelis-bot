@@ -41,11 +41,7 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 				if receipt.Kind == "start" {
 					task.Status = "failed"
 				}
-				releaseErr := m.releaseRejectedInputFiles(task.ID, request)
-				if receipt.Rejection != "" {
-					return task, &api.WorkMessageRejection{Code: receipt.Rejection, Cause: errors.Join(errors.New("The original Worker rejected this input."), releaseErr)}
-				}
-				return task, releaseErr
+				return task, originalInputRejection(receipt.Rejection, m.releaseRejectedInputFiles(task.ID, request))
 			}
 			return task, nil
 		}
@@ -78,7 +74,7 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 // Only exact native input receipts may resolve the original task intent.
 // Snapshot status and later executions carry no evidence about that request.
 func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
-	if (v.Kind != "start" && v.Kind != "send") || (v.Outcome != "accepted" && v.Outcome != "rejected") ||
+	if (v.Kind != "start" && v.Kind != "send") || !settledRequestOutcome(v.Outcome) ||
 		v.RequestID == "" || v.Fingerprint == "" || r.Operations[v.RequestID] != v.WorkOperationQuery {
 		return nil
 	}
@@ -108,6 +104,32 @@ func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
 			delete(r.RequestOutcomes, v.RequestID)
 		}
 	}
+}
+
+// Caller holds m.mu and has checked the original task binding.
+func (m *Manager) saveInputReceipt(r *record, v api.WorkOperation) error {
+	if rollback := r.applyInputReceipt(v); rollback != nil {
+		if err := m.write(); err != nil {
+			rollback()
+			return err
+		}
+	}
+	return nil
+}
+
+func inputRejectionCode(err error) string {
+	var rejection *api.WorkMessageRejection
+	if errors.As(err, &rejection) {
+		return rejection.Code
+	}
+	return ""
+}
+
+func originalInputRejection(code string, err error) error {
+	if code == "" {
+		return err
+	}
+	return &api.WorkMessageRejection{Code: code, Cause: errors.Join(errors.New("The original Worker rejected this input."), err)}
 }
 
 // ReadTaskRequest resolves only an existing ledger record. A missing/ambiguous
@@ -148,10 +170,11 @@ func (m *Manager) ReadTaskRequest(ctx context.Context, request string) (api.Task
 		task.Outcome = "unknown"
 		return task, err
 	}
-	return m.readInputReceipt(ctx, task, request)
+	task, _, err = m.readInputReceipt(ctx, task, request)
+	return task, err
 }
 
-func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, error) {
+func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, string, error) {
 	// A task outlives any one input. Even a successful current turn cannot
 	// prove that this earlier input was accepted.
 	task.Outcome, task.InputPending = "unknown", false
@@ -159,29 +182,30 @@ func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request s
 	r := m.state.Records[task.ID]
 	if !m.owns(r) {
 		m.mu.Unlock()
-		return task, errors.New("original task unavailable")
+		return task, "", errors.New("original task unavailable")
 	}
-	prior := r.RequestOutcomes[request]
+	prior, reason := r.RequestOutcomes[request], r.RequestRejections[request]
 	q := r.Operations[request]
 	refusedStart := r.StartRejection != "" && q.Kind == "start"
 	m.mu.Unlock()
-	if settledRequestOutcome(prior) {
+	input := q.Kind == "start" || q.Kind == "send"
+	if settledRequestOutcome(prior) && (prior != "rejected" || reason != "" || !input) {
 		task.Outcome = prior
-		return task, nil
+		return task, reason, nil
 	}
-	if q.Kind != "start" && q.Kind != "send" {
-		return task, nil // historical records may have no exact native query
+	if !input {
+		return task, "", nil // historical records may have no exact native query
 	}
-	if _, ok := m.work.(api.WorkOperationReader); !ok && !refusedStart {
-		return task, nil
+	if _, ok := m.work.(api.WorkOperationReader); !ok && !refusedStart && !settledRequestOutcome(prior) {
+		return task, "", nil
 	}
 	receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
 	if errors.Is(err, api.ErrWorkOperationUnsupported) {
-		return task, nil
+		return task, "", nil
 	}
-	if err == nil {
-		task.InputPending = receipt.Pending
-		task.Outcome = receipt.Outcome
+	if err != nil {
+		return task, "", err
 	}
-	return task, err
+	task.Outcome, task.InputPending = receipt.Outcome, receipt.Pending
+	return task, receipt.Rejection, nil
 }

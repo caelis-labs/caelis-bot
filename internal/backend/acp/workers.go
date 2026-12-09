@@ -57,8 +57,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		old, ok := s.Operations[in.RequestID]
 		e.mu.Unlock()
 		if ok && old.Kind == "start" && old.Fingerprint == fp {
-			task.Outcome = old.Outcome
-			return task, nil
+			return e.workerDispatchResult(s, api.Receipt{ID: in.RequestID, Outcome: old.Outcome}, nil)
 		}
 		if !ok && phase == "idle" {
 			task.Status, task.Outcome = "unknown", "unknown"
@@ -181,10 +180,13 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 	if old, ok := s.Operations[in.RequestID]; ok {
 		e.mu.Unlock()
 		r, err := existingReceipt(in.RequestID, fp, old)
+		if err == nil {
+			return e.workerDispatchResult(s, r, nil)
+		}
 		task.Outcome = r.Outcome
 		return task, err
 	}
-	if in.RequestID == "" || s.recovering || (s.active != nil || s.lost) && !s.canPromptWhileActive() {
+	if in.RequestID == "" || s.recovering || s.lost || s.unknownDraftWorkerState() || s.active != nil && !s.canPromptWhileActive() {
 		e.mu.Unlock()
 		task.Outcome = "rejected"
 		return task, rejectWork("native_rejected", "The original ACP Worker is active or its last result is uncertain. Read its original receipt.")
@@ -261,9 +263,16 @@ func (e *Engine) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task
 }
 
 // Caller holds engine.mu.
+func (s *session) unknownDraftWorkerState() bool {
+	c := s.connection
+	return c != nil && c.usingV2() && (s.Task.Status == "unknown" ||
+		c.draftSnapshot != nil && c.draftSnapshot.Unknown != nil)
+}
+
+// Caller holds engine.mu.
 func (s *session) canPromptWhileActive() bool {
 	c := s.connection
-	if c == nil || !c.usingV2() || s.recovering || s.active != nil && s.active.stopSent {
+	if c == nil || !c.usingV2() || s.recovering || s.lost || s.unknownDraftWorkerState() || s.active != nil && s.active.stopSent {
 		return false
 	}
 	select {
@@ -277,7 +286,7 @@ func (s *session) canPromptWhileActive() bool {
 func (e *Engine) workerState(s *session) api.WorkState {
 	canPromptWhileActive := s.canPromptWhileActive()
 	activity := "idle"
-	if c := s.connection; c != nil && c.draftSnapshot != nil && c.draftSnapshot.Unknown != nil {
+	if s.unknownDraftWorkerState() || s.recovering && s.active == nil {
 		activity = ""
 	} else if s.active != nil {
 		activity = "active"
@@ -503,7 +512,8 @@ func (e *Engine) trimIdleWorkers() {
 	var idle []*session
 	for _, s := range e.workers {
 		c := s.connection
-		if c != nil && s.active == nil && len(s.draftPrompts) == 0 && !s.lost && (c.draftState == "" || c.draftState == "idle") {
+		if c != nil && s.active == nil && s.Task.Status != "sending" && len(s.draftPrompts) == 0 &&
+			len(s.recoveryInputs) == 0 && !s.recovering && !s.lost && (c.draftState == "" || c.draftState == "idle") {
 			idle = append(idle, s)
 		}
 	}

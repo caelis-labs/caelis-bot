@@ -404,7 +404,9 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		return
 	}
 	workerInProgress := s.active != nil || s.Task.Status == "sending"
-	recoverWorker := !resident && !s.recovering && (workerInProgress || len(s.draftPrompts) > 0 ||
+	// Prompt settlement can hand an input to recovery before this observer
+	// detaches the transport, after the previous foreground has gone idle.
+	recoverWorker := !resident && !s.recovering && (workerInProgress || len(s.draftPrompts) > 0 || len(s.recoveryInputs) > 0 ||
 		s.Task.Status == "unknown" && s.LastReceipt.Outcome == "unknown")
 	if recoverWorker {
 		s.recovering = true
@@ -417,7 +419,7 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 			s.markRecoveringInput(s.LastReceipt.ID)
 		}
 	}
-	if !resident && c.usingV2() && workerInProgress {
+	if !resident && c.usingV2() && (workerInProgress || recoverWorker) {
 		if s.active != nil {
 			close(s.active.done)
 			s.active = nil
@@ -543,6 +545,7 @@ func (e *Engine) Close(ctx context.Context) error {
 		prepend(s)
 	}
 	for _, s := range e.workers {
+		s.recoveryInputs = nil
 		prepend(s)
 	}
 	e.signal()

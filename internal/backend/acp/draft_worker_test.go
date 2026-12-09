@@ -92,6 +92,10 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		if err := a.sendBridgeState(in.SessionId, "requires_action"); err != nil {
 			return v2.PromptResponse{}, err
 		}
+	case "set-unknown":
+		if err := a.sendBridgeState(in.SessionId, "unknown"); err != nil {
+			return v2.PromptResponse{}, err
+		}
 	case "start-running", "slow-start", "held":
 		if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
 			return v2.PromptResponse{}, err
@@ -127,6 +131,33 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		}()
 	}
 	return result, nil
+}
+
+func (a *draftFixture) requestResumedPermission(id v2.SessionId) {
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if _, err := os.Stat("resume-state.release"); err == nil {
+				_ = a.sendBridgeState(id, "requires_action")
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	res, err := a.rpc().RequestPermission(ctx, v2.RequestPermissionRequest{
+		SessionId: id, Title: "Resumed fixture permission",
+		Options: []v2.PermissionOption{{OptionId: "resumed-deny", Name: "Deny once", Kind: "reject_once"}},
+	})
+	if err == nil && res.Outcome.Selected != nil && res.Outcome.Selected.OptionId == "resumed-deny" {
+		_ = os.WriteFile("resumed.permission.selected", nil, 0600)
+	}
 }
 
 func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service, func(context.Context, string, string, map[string]string) api.ToolResult) {
@@ -309,9 +340,15 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		op, _ := m.ReconcileTaskRequest(t.Context(), id, original)
 		return op.Outcome == "accepted" && cardStatus() == "running"
 	})
-	refused := callTool(t.Context(), "bot_delegate", "reject", map[string]string{"task": id, "prompt": "worker-bridge:reject"})
-	if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
-		t.Fatalf("missing actual authentication refusal: %v", refused.StructuredContent)
+	rejectArgs := map[string]string{"task": id, "prompt": "worker-bridge:reject"}
+	for range 2 {
+		refused := callTool(t.Context(), "bot_delegate", "reject", rejectArgs)
+		if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
+			t.Fatalf("missing actual authentication refusal on original or repeated call: %v", refused.StructuredContent)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "reject.replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rechecking a refusal sent its prompt again: %v", err)
 	}
 	_, refusedRequest := bridgeMarker(t, workspace, "reject")
 	reconcile = callTool(t.Context(), "bot_tasks", "check-rejection", map[string]string{"type": "reconcile", "task": id, "requestId": refusedRequest})
@@ -352,6 +389,14 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "disconnect.replayed")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovery sent the original prompt again: %v", err)
+	}
+	fresh := callTool(t.Context(), "bot_delegate", "fresh-after-resume", map[string]string{"task": id, "prompt": "worker-bridge:immediate"})
+	if fresh.IsError {
+		t.Fatalf("the now-known active Session could not receive a fresh input: %v", fresh.StructuredContent)
+	}
+	resumedSession, _ := bridgeMarker(t, workspace, "immediate")
+	if resumedSession != session {
+		t.Fatalf("fresh input moved from Session %q to %q", session, resumedSession)
 	}
 	assertNativeReceipt(t, e, id, original, "accepted")
 	assertNativeReceipt(t, e, id, "lost-followup", "unknown")
