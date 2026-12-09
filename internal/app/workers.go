@@ -417,6 +417,8 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 	if retained {
 		retainedOwner := owner.(retainedWorker)
 		if err := connectWorkerOwner(ctx, retainedOwner); err != nil {
+			// A switched-away resident Session still owns its conversation and
+			// Workers. Only the reopened Worker facade can recover new work here.
 			codexOwner, ok := retainedOwner.(*codex.WorkOwner)
 			if !ok {
 				return api.Task{}, err

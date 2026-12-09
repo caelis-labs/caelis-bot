@@ -272,13 +272,14 @@ connection retries, including cold start. Five quick probes give way to
 System wake, a newly due reminder and manual reconnect can advance a long wait.
 Authentication, protocol incompatibility, trust decisions and uncertain effects
 retain their existing action or receipt checks. Private owners and retained
-Workers keep their own bounded recovery. When admitting a fresh local task on
-inactive Codex, a verified missing private socket or exited private process
-allows connection to the standard local daemon. First Bot archives the original
-endpoint, process identity, task bindings and receipts. A private process may
-still be running after its socket disappears. Recovery leaves that process
-alone and retains all uncertain effects. Archived history authorizes observation
-only.
+Workers keep their own bounded recovery. When admitting a fresh local task on a
+reopened Codex Worker-only binding, a verified missing private socket or exited
+private process allows connection to the standard local daemon. Bot first
+archives the original endpoint, process identity, task bindings and receipts.
+A private process may still be running after its socket disappears. Recovery
+leaves that process alone and retains all uncertain effects. Archived history
+authorizes observation only. A switched-away or saved resident conversation
+keeps its native owner and reconnects through its original endpoint.
 
 A Caelis Worker binds the committed native Session before it reads the selected
 model, effort and speed through the Session's presentation resource. Readback

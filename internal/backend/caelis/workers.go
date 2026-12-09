@@ -313,6 +313,8 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	return out, e
 }
 
+var errWorkerStartReceiptPending = errors.New("original worker start receipt still needs reconciliation")
+
 // Resume only a persisted, authorized start. command() reads an uncertain
 // operation and never re-dispatches it. Later steps are issued only after the
 // preceding receipt is known, including after a process crash.
@@ -408,6 +410,9 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		s.mu.Lock()
 		outcome := wire.Outcome(s.state.Operations[w.PromptID].Outcome)
 		s.mu.Unlock()
+		if outcome == "" || outcome == "unknown" {
+			return w.Task, errors.Join(errWorkerStartReceiptPending, err)
+		}
 		return s.finishWorkerStart(w, outcome, err)
 	}
 	if w.Native && w.Task.Profile != "" {
@@ -528,7 +533,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	projected := s.workerViewLocked(w)
 	if w.Start != nil {
 		s.mu.Unlock()
-		return projected, errors.New("original worker start receipt still needs reconciliation")
+		return projected, errWorkerStartReceiptPending
 	}
 	w.Activity = "" // Invalidate old idle proof before releasing the owner lock.
 	s.state.Workers[id] = w

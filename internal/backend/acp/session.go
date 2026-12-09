@@ -65,7 +65,7 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		e.mu.Unlock()
 	}
 	args := e.options.Agent.Args
-	residentPolicy := s != nil && tools != nil && e.options.Agent.ID == Antigravity && e.options.Agent.nativeWorkspaceDiscovery
+	residentPolicy := resident && s != nil && tools != nil && e.options.Agent.ID == Antigravity && e.options.Agent.nativeWorkspaceDiscovery
 	if residentPolicy {
 		// agy exposes no ACP MCP-rule setting. These process flags only apply
 		// to this Notebook child, including when the same Session is loaded.

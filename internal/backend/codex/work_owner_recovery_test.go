@@ -287,3 +287,100 @@ func TestLocalWorkerRecoversMissingPrivateEndpointWhileOwnerLives(t *testing.T) 
 		t.Fatal("original and fresh ownership failed to persist")
 	}
 }
+
+func TestLocalWorkerRecoveryKeepsOriginalBindingWhenCloseWins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.sock")
+	process := ownerProcessIdentity{PID: 42, Birth: 123}
+	_, opts := newRecoverableWorkerFixture(t, path, process, true)
+	w, err := NewRetainedWorkOwner(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.engine
+	t.Cleanup(s.cancelLife)
+	s.start = func(context.Context, Options) (*Client, error) {
+		t.Error("recovery tried to start an endpoint after Close")
+		return nil, errors.New("unexpected start")
+	}
+	readBinding := func() []byte {
+		t.Helper()
+		body, err := os.ReadFile(opts.StateFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	before := readBinding()
+	closed := make(chan error, 1)
+	func() {
+		// RecoverLocalNewWork holds op over preparation and endpoint rebinding.
+		s.op.Lock()
+		defer s.op.Unlock()
+		if err := s.prepareDetachLocked(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { closed <- w.Close(testContext(t)) }()
+		select {
+		case <-s.life.Done():
+			// Close marked closing while we still hold op.
+		case <-testContext(t).Done():
+			t.Fatal("Close did not announce its intent")
+		}
+		if err := s.rebindPreparedLocalWorker(testContext(t), "unix://"+path, process, "unix:///fixture/replacement.sock"); err == nil {
+			t.Fatal("recovery archived the original owner after Close won")
+		}
+	}()
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	endpoint, archived := s.binding.OwnerEndpoint, len(s.binding.LostOwners)
+	s.mu.Unlock()
+	if endpoint != "unix://"+path || archived != 0 || string(readBinding()) != string(before) {
+		t.Fatal("Close did not leave the original binding and receipts intact")
+	}
+}
+
+func TestLocalWorkerRecoveryPreservesLiveAndReopenedResidentBinding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.sock")
+	_, opts := newRecoverableWorkerFixture(t, path, ownerProcessIdentity{PID: 42, Birth: 123}, true)
+	resident := NewSession(opts)
+	t.Cleanup(resident.cancelLife)
+	resident.binding.ThreadID = "original-resident-thread"
+	if err := resident.save(); err != nil {
+		t.Fatal(err)
+	}
+	if !HasResidentBinding(opts.StateFile) {
+		t.Fatal("switch-back would not recognize the original resident")
+	}
+	reopened, err := NewRetainedWorkOwner(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reopened.engine.cancelLife)
+	before, err := os.ReadFile(opts.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []*WorkOwner{resident.WorkerExecutionOwner().(*WorkOwner), reopened} {
+		owner.engine.ownerLifecycleProbe = func(ownerProcessIdentity) ownerLifecycle {
+			t.Error("Worker-only recovery evaluated a resident owner for replacement")
+			return ownerGone
+		}
+		owner.engine.start = func(context.Context, Options) (*Client, error) {
+			t.Error("recovery attempted a new endpoint for a resident ledger")
+			return nil, errors.New("unexpected start")
+		}
+		if err := owner.RecoverLocalNewWork(testContext(t), "new-worker-task"); err == nil {
+			t.Fatal("new Worker could replace the resident owner")
+		}
+		if owner.engine.binding.ThreadID != "original-resident-thread" || owner.engine.binding.OwnerEndpoint != "unix://"+path ||
+			len(owner.engine.binding.LostOwners) != 0 {
+			t.Fatal("resident state was replaced")
+		}
+	}
+	after, err := os.ReadFile(opts.StateFile)
+	if err != nil || string(after) != string(before) {
+		t.Fatal("persisted resident state changed", err)
+	}
+}

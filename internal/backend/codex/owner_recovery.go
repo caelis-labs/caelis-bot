@@ -123,8 +123,8 @@ func (s *Session) archiveOwnerLocked(replacement string, newWork bool) error {
 }
 
 // RecoverLocalNewWork prepares the standard local execution endpoint when the
-// inactive Codex owner's private socket is gone. Existing tasks keep their
-// archived ownership even when the old process is still running.
+// reopened Worker-only Codex binding cannot reach its private endpoint.
+// Existing tasks keep their archived ownership even if the process is alive.
 func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error {
 	s := w.engine
 	ctx, cancel := s.operation(ctx, 15*time.Second)
@@ -142,6 +142,12 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 		s.mu.Unlock()
 		return nil
 	}
+	// Startup can open a Worker facade before the saved resident is restored.
+	// Its old conversation must keep its own native endpoint.
+	if s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0 {
+		s.mu.Unlock()
+		return errors.New("original Codex resident owner is required")
+	}
 	old := s.binding.OwnerEndpoint
 	privatePath, unix := strings.CutPrefix(old, "unix://")
 	shared := controlSocket("")
@@ -150,6 +156,7 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 		s.mu.Unlock()
 		return errors.New("original Codex execution endpoint is required")
 	}
+	process := *s.binding.OwnerProcess
 	life := s.probePrivateOwnerLocked()
 	_, pathErr := os.Lstat(privatePath)
 	missing := errors.Is(s.lastConnectCause, os.ErrNotExist) && errors.Is(pathErr, os.ErrNotExist)
@@ -161,12 +168,21 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 	if err := s.prepareDetachLocked(); err != nil {
 		return err
 	}
+	return s.rebindPreparedLocalWorker(ctx, old, process, "unix://"+filepath.ToSlash(shared))
+}
+
+// The caller holds op. Close announces its intent under mu before taking op.
+func (s *Session) rebindPreparedLocalWorker(ctx context.Context, original string, process ownerProcessIdentity, replacement string) error {
 	s.mu.Lock()
-	if s.binding.OwnerEndpoint != old {
+	if s.closed || s.closing || s.binding.OwnerClosing {
+		s.mu.Unlock()
+		return errors.New("original Codex execution owner is closing")
+	}
+	if s.binding.OwnerEndpoint != original || s.binding.OwnerProcess == nil || *s.binding.OwnerProcess != process {
 		s.mu.Unlock()
 		return errors.New("original Codex execution endpoint changed")
 	}
-	if err := s.archiveOwnerLocked("unix://"+filepath.ToSlash(shared), true); err != nil {
+	if err := s.archiveOwnerLocked(replacement, true); err != nil {
 		s.mu.Unlock()
 		return err
 	}

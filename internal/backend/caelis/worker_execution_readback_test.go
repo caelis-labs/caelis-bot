@@ -59,8 +59,14 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 					}
 					drop(w)
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/operations/"+promptID):
-					receipts.Add(1)
-					writeFixture(w, wire.CommandResult{OperationId: promptID, Outcome: "committed"})
+					switch receipts.Add(1) {
+					case 1:
+						http.NotFound(w, r)
+					case 2:
+						writeFixture(w, wire.CommandResult{OperationId: promptID, Outcome: "unknown"})
+					default:
+						writeFixture(w, wire.CommandResult{OperationId: promptID, Outcome: "committed"})
+					}
 				default:
 					http.NotFound(w, r) // Model display lookup is optional.
 				}
@@ -90,8 +96,20 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 				if err == nil || task.Outcome != "unknown" || prompts.Load() != 1 || task.Execution == nil || *task.Execution != execution {
 					t.Fatal("the first prompt did not use the persisted selection", task, err)
 				}
-				task, err = s.advanceWorker(ctx, reopen())
-				if err != nil || task.Outcome != "accepted" || prompts.Load() != 1 || receipts.Load() != 1 || reopen().Start != nil {
+				pending := reopen()
+				original := s.state.Operations[promptID]
+				for _, read := range []string{"404", "unknown"} {
+					task, err = s.advanceWorker(ctx, pending)
+					pending = reopen()
+					journal := s.state.Operations[promptID]
+					if !errors.Is(err, errWorkerStartReceiptPending) || task.Outcome != "unknown" ||
+						pending.Start == nil || pending.PromptID != promptID || journal.Outcome != "unknown" ||
+						journal.Digest != original.Digest || journal.Path != original.Path || prompts.Load() != 1 {
+						t.Fatalf("%s changed or replayed the original start: task=%+v err=%v", read, task, err)
+					}
+				}
+				task, err = s.advanceWorker(ctx, pending)
+				if err != nil || task.Outcome != "accepted" || prompts.Load() != 1 || receipts.Load() != 3 || reopen().Start != nil {
 					t.Fatal("original first-prompt receipt not recovered", task, err)
 				}
 			}
