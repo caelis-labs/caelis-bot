@@ -237,6 +237,9 @@ func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.Close() })
+	// Settings and the local Worker router share the native Codex directory.
+	// Keep this routing fixture on its synthetic catalog too.
+	a.localWork.codexModels = engines["codex"].Models
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}

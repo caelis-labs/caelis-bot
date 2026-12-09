@@ -356,11 +356,7 @@ func (w *localWorkers) validateDefaultModel(ctx context.Context) (api.WorkExecut
 	if err != nil || selection.Work.Model == "" {
 		return api.WorkExecutionSettings{}, err
 	}
-	owner, err := w.settingsOwner(ctx, selection.Runtime)
-	if err != nil {
-		return api.WorkExecutionSettings{}, err
-	}
-	models, err := workerModels(ctx, owner)
+	models, err := w.localWorkerModels(ctx, selection.Runtime)
 	if err != nil {
 		return api.WorkExecutionSettings{}, err
 	}

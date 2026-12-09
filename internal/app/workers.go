@@ -45,6 +45,7 @@ type localWorkers struct {
 	followRoutes        map[string]bool // frozen when a new request is bound
 	workModels          map[string]api.WorkExecutionSettings
 	open                func(string) (retainedWorker, error)
+	codexModels         func(context.Context) ([]api.ModelOption, error)
 }
 
 func (a *Application) configureWorkers() error {
@@ -99,6 +100,13 @@ func (a *Application) configureWorkers() error {
 			return caelis.NewRetainedWorkOwner(caelis.Options{Diagnostics: a.host.Diagnostics, Settings: settings, Directory: dir, WorkExecution: work})
 		}
 		return nil, errors.New("original_task_runtime_unavailable")
+	}
+	a.localWork.codexModels = func(ctx context.Context) ([]api.ModelOption, error) {
+		settings, err := backend.LoadRuntimeSettings(filepath.Join(a.root, "runtime-profiles", "codex.json"), "codex")
+		if err != nil {
+			return nil, err
+		}
+		return a.setup.codex.WorkerModels(ctx, settings.CLIPath)
 	}
 	a.Backend.ConfigureLocalWorkers(a.localWork)
 	return a.localWork.loadErr
@@ -402,9 +410,23 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 	if _, err := w.BindWork(ctx, in.TaskStart, in.ID, ""); err != nil {
 		return api.Task{}, err
 	}
-	owner, err := w.target(ctx, in.ID)
+	owner, retained, err := w.boundOwner(in.ID)
 	if err != nil {
 		return api.Task{}, err
+	}
+	if retained {
+		retainedOwner := owner.(retainedWorker)
+		if err := connectWorkerOwner(ctx, retainedOwner); err != nil {
+			// A switched-away resident Session still owns its conversation and
+			// Workers. Only the reopened Worker facade can recover new work here.
+			codexOwner, ok := retainedOwner.(*codex.WorkOwner)
+			if !ok {
+				return api.Task{}, err
+			}
+			if recoverErr := codexOwner.RecoverLocalNewWork(ctx, in.ID); recoverErr != nil {
+				return api.Task{}, errors.Join(err, recoverErr)
+			}
+		}
 	}
 	w.mu.Lock()
 	follow, model := w.followRoutes[in.ID], w.workModels[in.ID]

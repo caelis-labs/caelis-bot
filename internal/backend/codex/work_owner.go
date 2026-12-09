@@ -47,7 +47,7 @@ func NewRetainedWorkOwner(opts SessionOptions) (*WorkOwner, error) {
 		return nil, errors.New("workers cannot inherit Bot tools")
 	}
 	s := NewSession(opts)
-	s.workerOnly = true
+	s.workerOnly, s.localRetained = true, true
 	s.resetProjection() // Restore task-owned subscriptions after loading the binding.
 	return &WorkOwner{s}, s.loadErr
 }
