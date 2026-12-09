@@ -125,7 +125,7 @@ export class ChatScroll {
   this.layout();
  }
 
- private update(scrolled: boolean) {
+ private update(scrolled: boolean, scrollbarDragged=false) {
   const height = this.element.clientHeight;
   if (!height) return this.following;
   const top = this.element.scrollTop;
@@ -135,7 +135,7 @@ export class ChatScroll {
   if (this.following && !atTarget) {
    // Layout can clamp or roll back scrollTop without changing the final
    // dimensions. Only matching input can turn that offset into a reading position.
-   const direction = this.scrollbarPointer === undefined ? this.inputDirection : 0;
+   const direction = scrollbarDragged || this.scrollbarPointer !== undefined ? 0 : this.inputDirection;
    const movement = top - Math.min(bottom, this.previousTop ?? top);
    if (direction !== undefined && Math.abs(movement) > scrollTolerance &&
        (direction === 0 || Math.sign(movement) === direction)) {
@@ -157,6 +157,10 @@ export class ChatScroll {
   return this.following;
  }
 
+ scrollbarDragged() {
+  this.autoAdjustedUntil = 0;
+  return this.update(true, true);
+ }
  layout() { this.update(false); }
  scrolled() { return this.update(true); }
 }
