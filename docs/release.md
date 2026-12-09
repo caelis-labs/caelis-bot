@@ -133,9 +133,13 @@ workflows consume them in protected publication jobs. Keep secrets out of logs/a
 ### Recover publication
 
 Never move tags or replace published bytes. Reconcile lost upload responses by original name/hash and reuse
-original artifacts. Pending notarization retains signed bytes/submission IDs for 14 days. Inspect the original
-run, query `notarization-status.yml`, verify its checkpoint and resume that completed run. Do not resubmit
-known Apple work or infer failure from missing evidence.
+original artifacts. Pending notarization retains signed bytes and submission IDs for 14 days. Inspect the
+original run, query `notarization-status.yml`, then resume that completed main run with the same immutable tag.
+The recovery workflow validates the source and run on Ubuntu, then starts one macOS packaging job with
+the retained checkpoint. It skips the app build and `unsigned-app` transfer. Recovery requires the signed
+app archive, its digest and Apple submission ID. It checks any recorded DMG submission and its bytes
+before proceeding. Once Apple accepts the app, recovery creates or submits a DMG only if that stage is still
+needed. Missing or uncertain submission evidence must be reconciled before retrying.
 
 ```sh
 gh workflow run release.yml --ref main -f tag=vX.Y.Z -f resume_run_id=COMPLETED_RELEASE_RUN_ID

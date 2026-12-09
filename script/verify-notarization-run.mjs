@@ -3,8 +3,10 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export function validateResumeRun(run, repository, runId) {
+  assert.match(runId, /^[1-9][0-9]*$/);
   assert.equal(String(run.id), runId);
   assert.equal(run.repository?.full_name, repository);
+  assert.equal(run.head_repository?.full_name, repository);
   assert.equal(run.head_branch, 'main');
   assert.equal(run.status, 'completed');
   assert.ok(['push', 'workflow_dispatch'].includes(run.event));
