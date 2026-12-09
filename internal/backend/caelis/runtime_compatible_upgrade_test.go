@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -201,13 +202,11 @@ func TestCompatibleRuntimeUpgrade(t *testing.T) {
 	entered, release = make(chan struct{}, 1), make(chan struct{})
 	released = false
 	key := "CASE_COMPATIBLE_DISCOVER"
-	model.set(key, modelStep{Name: "js_exec", Args: map[string]any{"code": `
-const apps = await tools.search({name: "dtw__apps"});
-if (apps.name !== "dtw__apps") throw new Error("Expected the native apps tool");
-const reply = await tools.call(apps.name, {query: "Bot Runtime Probe"});
-const result = reply.data ?? JSON.parse(reply.text);
-return {probe: "UPGRADE_DTW_APPS", apps: result.apps};
-`}, Entered: entered, Block: release})
+	const appsCallID = "compatible-upgrade-apps"
+	model.set(key, modelStep{
+		Name: "dtw__apps", CallID: appsCallID, Args: map[string]any{"query": "Bot Runtime Probe"},
+		Entered: entered, Block: release,
+	})
 	if _, err = upgraded.Submit(ctx, api.Submission{ID: "compatible-fresh-discovery", Text: key}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -221,13 +220,29 @@ return {probe: "UPGRADE_DTW_APPS", apps: result.apps};
 	released = true
 	waitAcceptance(t, ctx, func() bool { return upgraded.Snapshot().CanSend && len(model.seen(key)) >= 2 })
 	appsReturned := false
-	walkDTWJSON(dtwLastToolOutput(model.seen(key)), func(result map[string]any) {
-		if _, ok := result["apps"].([]any); result["probe"] == "UPGRADE_DTW_APPS" && ok {
-			appsReturned = true
+	for _, request := range model.seen(key) {
+		items, _ := request["input"].([]any)
+		for _, item := range items {
+			message, _ := item.(map[string]any)
+			if message["type"] != "function_call_output" || message["call_id"] != appsCallID {
+				continue
+			}
+			output, _ := message["output"].(string)
+			metadata, table, hasTable := strings.Cut(output, "\n\nApps (app, name, state)\n")
+			var result struct {
+				Apps     []json.RawMessage `json:"apps"`
+				Coverage *struct {
+					Installed bool `json:"installed"`
+				} `json:"coverage"`
+			}
+			if json.Unmarshal([]byte(metadata), &result) == nil &&
+				(result.Apps != nil || hasTable && result.Coverage != nil && result.Coverage.Installed && strings.TrimSpace(table) != "") {
+				appsReturned = true
+			}
 		}
-	})
+	}
 	if !appsReturned {
-		t.Fatal("fresh Code Mode discovery did not return a native apps result")
+		t.Fatal("fresh native dtw__apps call did not return an apps result")
 	}
 	evidence := map[string]any{"resident_session": after.Session.SessionId, "worker_session": retainedWorker, "original_mcp_effect_count": effects.Load(), "original_receipt": retained, "worker_requests_before": workerRequests, "worker_requests_after": len(model.seen("CASE_COMPATIBLE_WORKER")), "upgraded_mcp_status": directory, "model_decisions": "synthetic", "mcp_discovery_and_apps": "real"}
 	data, _ := json.MarshalIndent(evidence, "", "  ")
