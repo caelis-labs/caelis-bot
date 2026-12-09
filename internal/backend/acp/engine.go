@@ -32,7 +32,9 @@ type operation struct {
 	Kind, Fingerprint, Outcome string
 	Source                     api.SystemSource
 	Turn, Terminal             string
-	WorkspaceRules             bool `json:",omitempty"`
+	WorkspaceRules             bool         `json:",omitempty"`
+	MessageID                  v2.MessageId `json:",omitempty"`
+	Rejection                  string       `json:",omitempty"`
 }
 
 type savedSession struct {
@@ -46,6 +48,7 @@ type savedSession struct {
 	Execution                               api.WorkExecutionSettings
 	Operations                              map[string]operation
 	LastReceipt                             api.Receipt
+	StartRequest                            string `json:",omitempty"`
 	StopResolution                          string
 	StopConfirmed                           bool
 	IdleConfirmed                           bool `json:",omitempty"`
@@ -62,6 +65,9 @@ type session struct {
 	active          *turn
 	lastUsed        time.Time
 	lost            bool
+	recovering      bool
+	recoveryInputs  map[string]bool
+	draftPrompts    map[string]*draftWorkerPrompt
 	approvals       map[string]*interaction
 	approvalHistory []api.Approval
 }
@@ -96,8 +102,14 @@ type connection struct {
 	rpc                *wire.Connection
 	draft              *v2.ClientSideConnection
 	draftState         string // guarded by engine.mu
+	draftSnapshot      *v2.StateUpdate
+	draftEchoes        map[v2.MessageId]draftWorkerEcho
 	tools              *api.ToolConnection
 	id                 wire.SessionId
+	worker             bool
+	workerResume       bool
+	workerReady        chan struct{}
+	stopFence          string
 	capabilities       wire.AgentCapabilities
 	promptInstructions string
 	workspaceRulesOnce bool
@@ -195,14 +207,27 @@ func readSession(path string) (*session, error) {
 			s.LastActivityAt = max(s.LastActivityAt, item.SeenAt/1000)
 		}
 	}
-	if s.Phase == "working" || (s.Phase == "unknown" && !s.IdleConfirmed) {
+	if s.StartRequest == "" {
+		for request, op := range s.Operations {
+			if op.Kind == "start" {
+				s.StartRequest = request
+				break
+			}
+		}
+	}
+	if s.Phase == "working" || (s.Phase == "unknown" && !s.IdleConfirmed) || s.Task.Status == "sending" {
 		s.Phase = "unknown"
 		s.lost = true
 		if s.Task.ID != "" {
 			s.Task.Status = "unknown"
-			if request := s.LastReceipt.ID; s.LastReceipt.Outcome == "unknown" && s.Operations[request].Kind == "send" {
+			if request := s.LastReceipt.ID; s.LastReceipt.Outcome == "unknown" && (s.Operations[request].Kind == "send" || s.Operations[request].Kind == "start") {
 				s.finishUnconfirmedInput(s.Operations[request].Turn, request, "unknown")
 			}
+		}
+	}
+	for i := range s.Items {
+		if s.Items[i].Kind == "user" && s.Items[i].Status == "pending" {
+			s.Items[i].Status = "unknown"
 		}
 	}
 	return s, nil
@@ -275,6 +300,10 @@ func (e *Engine) Connect(ctx context.Context) error {
 // original binding and receipts intact and never creates a replacement.
 func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.WorkExecutionSettings, resident bool) error {
 	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return errors.New("ACP backend closed")
+	}
 	id, connected := s.Session, s.connection != nil
 	if !resident {
 		s.lastUsed = time.Now()
@@ -310,10 +339,15 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 	if err != nil {
 		return err
 	}
-	actual, err := c.selectExecution(ctx, want)
-	if err != nil {
-		_ = c.close()
-		return err
+	actual := want
+	// V2 resume restores the original session's configuration. Config
+	// options in its reply are optional; some agents have none to report.
+	if resident || id == "" || !c.usingV2() || c.current() != (api.WorkExecutionSettings{}) {
+		actual, err = c.selectExecution(ctx, want)
+		if err != nil {
+			_ = c.close()
+			return err
+		}
 	}
 	var modelName string
 	if !resident && id == "" {
@@ -341,6 +375,13 @@ func (e *Engine) open(ctx context.Context, s *session, cwd string, want api.Work
 		return err
 	}
 	s.connection = c
+	if c.worker && c.usingV2() {
+		if c.draftSnapshot != nil {
+			e.applyDraftWorkerState(s, *c.draftSnapshot, c.workerResume)
+			c.workerResume = false
+		}
+		close(c.workerReady)
+	}
 	e.signal()
 	e.mu.Unlock()
 	go e.observeConnection(s, c, resident)
@@ -362,6 +403,25 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		e.mu.Unlock()
 		return
 	}
+	recoverWorker := !resident && !s.recovering && (s.active != nil || len(s.draftPrompts) > 0 ||
+		s.Task.Status == "unknown" && s.LastReceipt.Outcome == "unknown")
+	if recoverWorker {
+		s.recovering = true
+		for id, input := range s.draftPrompts {
+			if input.connection == c && s.Operations[id].Outcome == "unknown" {
+				s.markRecoveringInput(id)
+			}
+		}
+		if !c.usingV2() && s.LastReceipt.Outcome == "unknown" {
+			s.markRecoveringInput(s.LastReceipt.ID)
+		}
+	}
+	if !resident && c.usingV2() && s.active != nil {
+		close(s.active.done)
+		s.active = nil
+		s.Phase, s.Task.Status, s.lost = "unknown", "unknown", true
+		_ = s.save()
+	}
 	s.connection = nil
 	// Wait owns prompt settlement, including responses already buffered by SDK.
 	active := s.active
@@ -377,6 +437,47 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 	}
 	if current {
 		e.RequestReconnectProbe()
+	} else if recoverWorker {
+		e.recoverWorker(s)
+	}
+}
+
+func (s *session) markRecoveringInput(id string) {
+	if s.recoveryInputs == nil {
+		s.recoveryInputs = map[string]bool{}
+	}
+	s.recoveryInputs[id] = true
+}
+
+func (e *Engine) recoverWorker(s *session) {
+	e.mu.Lock()
+	workspace, execution := s.Workspace, s.Execution
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		s.recovering = false
+		s.recoveryInputs = nil
+		e.signal()
+		e.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(e.life, 15*time.Second)
+	defer cancel()
+	for _, delay := range []time.Duration{0, time.Second, 3 * time.Second} {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if lockwait.Lock(ctx, &e.op) != nil {
+			return
+		}
+		err := e.open(ctx, s, workspace, execution, false)
+		e.op.Unlock()
+		if err == nil || errors.Is(err, errSessionNotRestorable) {
+			return
+		}
 	}
 }
 

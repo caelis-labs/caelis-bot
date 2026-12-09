@@ -142,6 +142,11 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	data := taskReceipt(task)
 	data["requestId"] = requestID
+	if task.Outcome == "unknown" && task.InputPending {
+		data["outcome"] = "pending"
+		return compactValue(map[string]any{"ok": true, "outcome": "pending", "data": data,
+			"guidance": "The Host is observing the original submission. Describe ordinary progress if needed. Use bot_tasks reconcile with this task and request only when you need the outcome."}, false)
+	}
 	if err != nil || task.Status == "unknown" && task.Outcome != "accepted" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
 		code, message := "unconfirmed", "The original Worker submission is not confirmed. The Host retained its original receipt and will not replay it with a new ID."
 		var rejected *api.WorkMessageRejection
@@ -190,6 +195,12 @@ func delegationRejectionGuidance(reason string) string {
 		return api.ErrTaskWorkspaceUnavailable.Error()
 	case "native_conflict":
 		return "The original Worker submission conflicted with its native owner. Inspect the original task and request before another action."
+	case "worker_auth_required":
+		return "Sign in to the original Worker agent on its execution environment before sending again."
+	case "owner_unavailable":
+		return "The original Worker session is unavailable. Open its task to review the last known state and recover the original connection."
+	case "worker_send_cancelled":
+		return "The original Worker did not insert this request before cancellation. Review the task before sending again."
 	case "native_rejected":
 		return "The native owner rejected this Worker submission. Inspect the original task and refusal before another action; do not bypass a denied approval."
 	default:

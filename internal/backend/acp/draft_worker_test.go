@@ -1,0 +1,324 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	wire "github.com/caelis-labs/acp-go-sdk"
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
+	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
+)
+
+func (a *draftFixture) sendBridgeState(id v2.SessionId, state string) error {
+	var update v2.SessionUpdate
+	fields := `{"sessionUpdate":"state_update","state":"` + state + `"}`
+	if state == "idle" {
+		fields = `{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}`
+	}
+	if err := json.Unmarshal([]byte(fields), &update); err != nil {
+		return err
+	}
+	return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: id, Update: update})
+}
+
+func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, name string) (v2.PromptResponse, error) {
+	if in.IdempotencyKey == nil {
+		return v2.PromptResponse{}, wire.NewInvalidParams(nil)
+	}
+	file, err := os.OpenFile(name+".entered", os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		_ = os.WriteFile(name+".replayed", nil, 0600)
+		return v2.PromptResponse{}, wire.NewInvalidParams(nil)
+	}
+	_, err = file.WriteString(string(in.SessionId) + "|" + string(*in.IdempotencyKey))
+	if err = errors.Join(err, file.Close()); err != nil {
+		return v2.PromptResponse{}, err
+	}
+	wait := func(gate string) error {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if _, err := os.Stat(gate + ".release"); err == nil {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-tick.C:
+			}
+		}
+	}
+	switch name {
+	case "slow-start":
+		if err := wait(name); err != nil {
+			return v2.PromptResponse{}, err
+		}
+	case "held":
+		if err := wait("idle-gap"); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		if err := a.sendBridgeState(in.SessionId, "idle"); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		if err := wait(name); err != nil {
+			return v2.PromptResponse{}, err
+		}
+	case "reject":
+		return v2.PromptResponse{}, wire.NewAuthRequired(nil)
+	case "disconnect":
+		_ = os.WriteFile("resume.expected", nil, 0600)
+		os.Exit(0)
+	}
+	switch name {
+	case "start-blocked":
+		if err := a.sendBridgeState(in.SessionId, "requires_action"); err != nil {
+			return v2.PromptResponse{}, err
+		}
+	case "start-running", "slow-start", "held":
+		if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
+			return v2.PromptResponse{}, err
+		}
+	}
+	result := v2.PromptResponse{MessageId: v2.MessageId("echo-" + name)}
+	echo := func() error {
+		return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId,
+			Update: v2.SessionUpdate{UserMessage: &v2.SessionUpdateUserMessage{SessionUpdate: "user_message", MessageId: result.MessageId}}})
+	}
+	if name == "immediate" {
+		// Exercise response-before-echo separately from the held fixture.
+		err := wire.OnResponseWrite(ctx, func() {}, func(ok bool) {
+			if ok {
+				_ = echo()
+			}
+		})
+		return result, err
+	}
+	if err := echo(); err != nil {
+		return v2.PromptResponse{}, err
+	}
+	if name == "start-blocked" {
+		go func() {
+			_, _ = a.rpc().RequestPermission(context.Background(), v2.RequestPermissionRequest{
+				SessionId: in.SessionId, Title: "Original fixture decision",
+				Options: []v2.PermissionOption{{OptionId: "original-only", Name: "Allow once", Kind: "allow_once"}},
+			})
+		}()
+	}
+	return result, nil
+}
+
+func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service, func(context.Context, string, map[string]string) api.ToolResult) {
+	t.Helper()
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, true)
+	root := options.Directory
+	m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), Antigravity, e, e, e.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := backend.NewService(e, nil, nil, nil, nil)
+	service.ConfigureWorkerTaskView(m)
+	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+	t.Cleanup(func() {
+		if err := service.Shutdown(); err != nil {
+			t.Error(err)
+		}
+	})
+	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), Antigravity, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Stop)
+	if err := r.ConfigureTasks(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	return e, m, service, func(ctx context.Context, call string, args map[string]string) api.ToolResult {
+		invocation := api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: call}
+		data, _ := json.Marshal(args)
+		return r.CallTool(api.WithToolInvocation(ctx, invocation), "bot_delegate", data)
+	}
+}
+
+func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
+	for _, entrance := range []string{"workbench", "delegate"} {
+		for _, mode := range []string{"immediate", "held"} {
+			t.Run(entrance+"/"+mode, func(t *testing.T) {
+				e, m, service, delegate := draftWorkerHarness(t)
+				workspace := t.TempDir()
+				start := "start-running"
+				wantStatus := "running"
+				if mode == "held" {
+					start, wantStatus = "start-blocked", "awaiting_approval"
+				}
+				first := delegate(t.Context(), "first", map[string]string{"prompt": "worker-bridge:" + start, "workspace": workspace})
+				if first.IsError {
+					t.Fatalf("start rejected: %v", first.StructuredContent)
+				}
+				data := first.StructuredContent["data"].(map[string]any)
+				id := data["id"].(string)
+				var initial api.WorkerTaskObservation
+				waitFor(t, e, func(api.Snapshot) bool {
+					initial, _ = service.WorkerTaskObservation(t.Context(), id)
+					return initial.Task.Status == wantStatus && initial.CanContinue && initial.StopToken != "" &&
+						(mode != "held" || len(initial.Approvals) == 1)
+				})
+				result := make(chan api.Receipt, 1)
+				go func() {
+					text := "worker-bridge:" + mode
+					if entrance == "workbench" {
+						result <- service.ContinueWorkerTask(t.Context(), id, "workbench-followup", text)
+						return
+					}
+					out := delegate(t.Context(), "second", map[string]string{"task": id, "prompt": text})
+					data, _ := out.StructuredContent["data"].(map[string]any)
+					request, _ := data["requestId"].(string)
+					outcome, _ := data["outcome"].(string)
+					result <- api.Receipt{ID: request, Outcome: outcome}
+				}()
+				waitReceiptMarker(t, filepath.Join(workspace, mode+".entered"))
+				firstSession, _ := bridgeMarker(t, workspace, start)
+				secondSession, request := bridgeMarker(t, workspace, mode)
+				if firstSession == "" || secondSession != firstSession || request == "" {
+					t.Fatalf("second prompt changed session or lacked identity: %q %q", firstSession, secondSession)
+				}
+				if mode == "held" {
+					during, _ := service.WorkerTaskObservation(t.Context(), id)
+					if during.Task.Status != wantStatus || during.StopToken != initial.StopToken ||
+						len(during.Approvals) != 1 || during.Approvals[0].ID != initial.Approvals[0].ID {
+						t.Fatalf("held input changed existing work or approval: %+v", during)
+					}
+					old, err := m.ReconcileTaskRequest(t.Context(), id, request)
+					if err != nil || old.Outcome != "unknown" || !old.Pending ||
+						!slices.ContainsFunc(during.Items, func(row api.Item) bool { return row.RequestID == request && row.Status == "pending" }) {
+						t.Fatalf("held prompt not presented as sending: %+v %v", old, err)
+					}
+					releaseReceipt(t, workspace, "idle-gap", "finish previous")
+					waitFor(t, e, func(api.Snapshot) bool {
+						view, _ := service.WorkerTaskObservation(t.Context(), id)
+						return view.Task.Status == "sending" && view.StopToken == ""
+					})
+					old, err = m.ReconcileTaskRequest(t.Context(), id, request)
+					if err != nil || !old.Pending || old.Outcome != "unknown" {
+						t.Fatalf("prior idle settled the held prompt: %+v %v", old, err)
+					}
+					releaseReceipt(t, workspace, mode, "insert now")
+				}
+				got := waitReceiptResult(t, result)
+				if got.ID != request || !(got.Outcome == "accepted" || entrance == "workbench" && got.Outcome == "unknown" && got.Pending) {
+					t.Fatalf("wrong submission result: %+v", got)
+				}
+				waitFor(t, e, func(api.Snapshot) bool {
+					op, _ := m.ReconcileTaskRequest(t.Context(), id, request)
+					return op.Outcome == "accepted"
+				})
+				assertNativeReceipt(t, e, id, request, "accepted")
+				current, _ := service.WorkerTaskObservation(t.Context(), id)
+				if (current.StopToken == initial.StopToken) != (mode == "immediate") || current.StopToken == "" {
+					t.Fatalf("wrong foreground cancel target: %q -> %q", initial.StopToken, current.StopToken)
+				}
+				if _, err := os.Stat(filepath.Join(workspace, mode+".replayed")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("prompt was attempted again: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func bridgeMarker(t *testing.T, workspace, name string) (string, string) {
+	t.Helper()
+	path := filepath.Join(workspace, name+".entered")
+	waitReceiptMarker(t, path)
+	raw, err := os.ReadFile(path)
+	session, request, ok := strings.Cut(string(raw), "|")
+	if err != nil || !ok {
+		t.Fatalf("missing peer receipt: %q %v", raw, err)
+	}
+	return session, request
+}
+
+func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T) {
+	e, m, service, delegate := draftWorkerHarness(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	workspace := t.TempDir()
+	result := make(chan api.ToolResult, 1)
+	started := make(chan api.Task, 1)
+	m.ObserveStarts(func(task api.Task) {
+		service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "task-start:" + task.ID, Kind: "assistant", Status: "completed", Text: task.Title,
+			Task: &api.TaskPresentation{ID: task.ID, Title: task.Title, Status: task.Status}}}})
+		started <- task
+	})
+	go func() {
+		result <- delegate(ctx, "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
+	}()
+	session, original := bridgeMarker(t, workspace, "slow-start")
+	cancel() // End the request's UI wait while the Agent is still connected.
+	pending := waitReceiptResult(t, result)
+	data := pending.StructuredContent["data"].(map[string]any)
+	if pending.IsError || data["outcome"] != "pending" || data["requestId"] != original {
+		t.Fatalf("delayed first event treated as failure or acceptance: %v", pending.StructuredContent)
+	}
+	id := data["id"].(string)
+	if card := waitReceiptResult(t, started); card.ID != id || card.Status != "sending" || !card.InputPending {
+		t.Fatalf("main Bot card received an uncertainty state: %+v", card)
+	}
+	cardStatus := func() string {
+		for _, item := range service.ChatSnapshot(0, "", "").Snapshot.Items {
+			if item.Task != nil && item.Task.ID == id {
+				return item.Task.Status
+			}
+		}
+		return ""
+	}
+	if got := cardStatus(); got != "sending" {
+		t.Fatalf("main Bot did not show the pending card: %q", got)
+	}
+	releaseReceipt(t, workspace, "slow-start", "insert")
+	waitFor(t, e, func(api.Snapshot) bool {
+		op, _ := m.ReconcileTaskRequest(t.Context(), id, original)
+		return op.Outcome == "accepted" && cardStatus() == "running"
+	})
+	refused := delegate(t.Context(), "reject", map[string]string{"task": id, "prompt": "worker-bridge:reject"})
+	if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
+		t.Fatalf("missing actual authentication refusal: %v", refused.StructuredContent)
+	}
+	before, _ := service.WorkerTaskObservation(t.Context(), id)
+	if before.Task.Status != "running" || before.StopToken == "" {
+		t.Fatalf("refusal changed original foreground: %+v", before)
+	}
+	if out := service.ContinueWorkerTask(t.Context(), id, "lost-followup", "worker-bridge:disconnect"); out.Outcome == "accepted" {
+		t.Fatalf("disconnect invented acceptance: %+v", out)
+	}
+	waitReceiptMarker(t, filepath.Join(workspace, "resumed"))
+	if native, err := os.ReadFile(filepath.Join(workspace, "resumed")); err != nil || string(native) != session {
+		t.Fatalf("recovery reopened another session: %q %v", native, err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		view, _ := service.WorkerTaskObservation(t.Context(), id)
+		op := service.WorkerTaskReceipt(t.Context(), id, "lost-followup")
+		return view.StopToken != "" && view.StopToken != before.StopToken && view.Task.Status == "running" && op.Outcome == "unknown" && !op.Pending
+	})
+	if got := service.StopWorkerTask(t.Context(), id, before.StopToken); got != "rejected" {
+		t.Fatalf("pre-disconnect stop still targets resumed work: %q", got)
+	}
+	repeated := service.ContinueWorkerTask(t.Context(), id, "lost-followup", "worker-bridge:disconnect")
+	if repeated.Outcome != "unknown" || repeated.Pending {
+		t.Fatalf("repeated call changed the lost original result: %+v", repeated)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "disconnect.replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery sent the original prompt again: %v", err)
+	}
+	assertNativeReceipt(t, e, id, original, "accepted")
+	assertNativeReceipt(t, e, id, "lost-followup", "unknown")
+}

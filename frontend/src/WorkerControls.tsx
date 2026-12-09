@@ -21,7 +21,8 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
- const canContinue=canEdit&&!unavailable&&value?.canContinue&&feedback!=='unknown'&&feedback!=='pending'&&!pending;
+ const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
+ const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
  const outstanding=value?.pendingFollowup;
  const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>{
@@ -45,15 +46,12 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const readback=value?.followupReceipt;
  useEffect(()=>{
   if(busy.current)return;
-  const original=outstanding||requestID||currentDraft.current.request;
+  const original=currentDraft.current.request||outstanding||requestID;
   if(!original)return;
   if(readback?.id===original){
    if(readback.outcome==='unknown'&&requestID===original&&(feedback==='accepted'||feedback==='rejected'))return;
    setRequestID(original);
    applyOutcome(original,readback.outcome,readback.pending);
-  }else if(outstanding){
-   setRequestID(outstanding);
-   setFeedback('unknown');
   }
  },[applyOutcome,feedback,outstanding,readback,requestID]);
  const send=async(check:boolean)=>{
@@ -73,7 +71,12 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   try {
    const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,edit.text.trim()));
    applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending);
-  }catch{setFeedback('unknown');}
+  }catch{
+   try{
+    const receipt=await backend<Receipt>('WorkerTaskReceipt',id,request);
+    applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending);
+   }catch{setFeedback('unknown');}
+  }
   finally{busy.current=false;refresh();}
  };
  const interrupt=async()=>{
@@ -85,8 +88,8 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
   finally{busy.current=false;refresh();}
  };
  const status=feedback==='sending'||feedback==='checking'||feedback==='pending'?'chat.statusSending':
-   feedback==='accepted'?'chat.workbenchSent':feedback==='rejected'?'chat.replyRejected':
-   feedback==='unknown'?'chat.decisionUnconfirmed':undefined;
+   feedback==='accepted'?'chat.workbenchSent':feedback==='rejected'?'chat.workbenchInputRejected':
+   feedback==='unknown'?'chat.workbenchInputUnconfirmed':undefined;
  const action=canContinue&&draft.text.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
  const canSend=!!canContinue&&!!draft.text.trim();

@@ -48,11 +48,31 @@ func (m *Manager) WorkerFollowupReceipt(id string) *api.Receipt {
 
 func (m *Manager) WorkerStartOutcome(id string) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r := m.state.Records[id]; m.owns(r) && len(r.Requests) > 0 {
-		request := r.Requests[0]
-		if r.Operations[request].Kind == "start" {
-			return r.RequestOutcomes[request]
+	r := m.state.Records[id]
+	if !m.owns(r) || len(r.Requests) == 0 {
+		m.mu.Unlock()
+		return ""
+	}
+	request := r.Requests[0]
+	q, runtime, machine, outcome := r.Operations[request], r.Runtime, r.View.Machine, r.RequestOutcomes[request]
+	m.mu.Unlock()
+	if runtime == "" && machine == "" {
+		runtime = m.provider
+	}
+	if q.Kind != "start" || settledRequestOutcome(outcome) {
+		return outcome
+	}
+	for _, state := range m.work.WorkStates() {
+		if state.Task.ID != id || state.Task.Machine != machine || state.Runtime != runtime {
+			continue
+		}
+		for _, op := range []*api.WorkOperation{state.StartReceipt, state.InputReceipt} {
+			if op != nil && op.WorkOperationQuery == q {
+				if op.Pending {
+					return "pending"
+				}
+				return op.Outcome
+			}
 		}
 	}
 	return ""

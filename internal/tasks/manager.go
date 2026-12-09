@@ -314,9 +314,11 @@ func (m *Manager) refresh() error {
 		if retiredExecution(r, v) {
 			continue // A late old native snapshot cannot republish its report.
 		}
-		if receipt := v.InputReceipt; receipt != nil && receipt.TaskID == v.Task.ID {
-			if rollback := r.applyInputReceipt(*receipt); rollback != nil {
-				receiptRollbacks = append(receiptRollbacks, rollback)
+		for _, receipt := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
+			if receipt != nil && receipt.TaskID == v.Task.ID {
+				if rollback := r.applyInputReceipt(*receipt); rollback != nil {
+					receiptRollbacks = append(receiptRollbacks, rollback)
+				}
 			}
 		}
 		reportChanged = reportChanged || r.View.Status != v.Task.Status || (v.ExecutionKey != "" && r.Execution != v.ExecutionKey)
@@ -608,7 +610,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
 		if started != nil && task.Outcome != "rejected" && task.Outcome != "conflicted" {
 			visible := task
-			if err != nil || visible.Outcome == "unknown" {
+			if !visible.InputPending && (err != nil || visible.Outcome == "unknown") {
 				visible.Status, visible.Outcome = "unknown", "unknown"
 			}
 			started(ctx, visible)
@@ -889,6 +891,7 @@ func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error
 	}
 	out := r.View
 	if v.ID == id && v.Outcome != "" {
+		out.InputPending = v.InputPending
 		out.Outcome = v.Outcome
 	}
 	return out, callErr
@@ -986,9 +989,9 @@ func (m *Manager) rejectMessage(in api.TaskMessage, err error) (api.Task, error)
 }
 
 func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Task, err error) {
-	dispatched := false
+	dispatched, allowLiveFollowup := false, false
 	defer func() {
-		if dispatched {
+		if dispatched && (!api.IsWorkerUserMessage(ctx, in) || !allowLiveFollowup) {
 			task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
 		}
 	}()
@@ -1049,8 +1052,20 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 			return m.rejectMessage(in, errors.New(m.text("host.installingUpdateRetryLater")))
 		}
 	}
+	var live api.WorkState
+	for _, state := range m.work.WorkStates() {
+		if state.Task.ID == in.ID && state.Task.Machine == machine {
+			live = state
+			break
+		}
+	}
 	m.mu.Lock()
 	current := m.state.Records[in.ID]
+	runtime := current.Runtime
+	if runtime == "" && machine == "" {
+		runtime = m.provider
+	}
+	allowLiveFollowup = live.Task.CanPromptWhileActive && runtime == live.Runtime && !retiredExecution(current, live)
 	status := current.View.Status
 	duplicate := slices.Contains(current.Requests, in.RequestID)
 	if !duplicate && api.WorkerQuestionAnswer(ctx) != "" && current.FinishedExecution != "" && current.FinishedExecution == current.Execution {
@@ -1076,7 +1091,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 			if has {
 				receipt, readErr := workerIO(m, machine, func() (api.WorkOperation, error) { return native.ReadWorkOperation(ctx, query) })
 				if readErr == nil {
-					prior.Outcome = receipt.Outcome
+					prior.Outcome, prior.InputPending = receipt.Outcome, receipt.Pending
 					if receipt.Outcome == "accepted" || receipt.Outcome == "rejected" || receipt.Outcome == "conflicted" {
 						m.mu.Lock()
 						if current.RequestOutcomes == nil {
@@ -1129,11 +1144,11 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		return v, err
 	}
 	isFollowup := api.IsWorkerUserMessage(ctx, in)
-	if isFollowup && (current.unsettledFollowup() != "" || !terminal(status) && status != "idle") {
+	if isFollowup && !allowLiveFollowup && (current.unsettledFollowup() != "" || !terminal(status) && status != "idle") {
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("the original Worker is not ready to continue"))
 	}
-	if status == "unknown" || status == "pending" {
+	if !allowLiveFollowup && (status == "unknown" || status == "pending" || status == "sending") {
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("original task turn or receipt unresolved; read the original task before continuing"))
 	}

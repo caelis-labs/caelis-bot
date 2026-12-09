@@ -71,7 +71,9 @@ type Task struct {
 	Workspace   string                 `json:"workspace"`
 	Status      string                 `json:"status"`
 	Outcome     string                 `json:"outcome,omitempty"`
-	Result      string                 `json:"result,omitempty"`
+	// InputPending describes only the original mutation returned by an input call.
+	InputPending bool   `json:"inputPending,omitempty"`
+	Result       string `json:"result,omitempty"`
 
 	// ModelSelector and ModelName are presentation metadata captured from the
 	// original owner's session and catalog. They never select an execution route.
@@ -83,6 +85,9 @@ type Task struct {
 	// ModelProvider is the native owner’s provider ID, used by some adapters
 	// to restore execution. The built-in openai ID is shared across connection types.
 	ModelProvider string `json:"modelProvider,omitempty"`
+
+	// CanPromptWhileActive is negotiated by the original live session.
+	CanPromptWhileActive bool `json:"canPromptWhileActive,omitempty"`
 
 	// LastActivityAt and AwaitingInput are optional workbench presentation facts.
 	LastActivityAt string `json:"lastActivityAt,omitempty"`

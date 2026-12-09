@@ -15,14 +15,14 @@ import (
 const acpInputReceiptWait = 8 * time.Second
 
 func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request string, callErr error) (api.Task, error) {
-	if task.ID == "" || task.Outcome != "unknown" || callErr != nil {
+	if task.ID == "" || task.Outcome != "unknown" {
 		return task, callErr
 	}
 	m.mu.Lock()
 	r := m.state.Records[task.ID]
 	acp := r != nil && (r.Runtime == "antigravity" || r.Runtime == "" && m.provider == "antigravity")
 	m.mu.Unlock()
-	if !acp {
+	if !acp && !task.InputPending {
 		return task, callErr
 	}
 	ctx, cancel := context.WithTimeout(ctx, acpInputReceiptWait)
@@ -32,13 +32,20 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 	var readErr error
 	for ctx.Err() == nil {
 		receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
+		if err == nil {
+			task.InputPending = receipt.Pending
+		}
 		if err == nil && settledRequestOutcome(receipt.Outcome) {
 			task.Outcome = receipt.Outcome
 			if receipt.Outcome != "accepted" {
 				if receipt.Kind == "start" {
 					task.Status = "failed"
 				}
-				return task, m.releaseRejectedInputFiles(task.ID, request)
+				releaseErr := m.releaseRejectedInputFiles(task.ID, request)
+				if receipt.Rejection != "" {
+					return task, &api.WorkMessageRejection{Code: receipt.Rejection, Cause: errors.Join(errors.New("The original Worker rejected this input."), releaseErr)}
+				}
+				return task, releaseErr
 			}
 			return task, nil
 		}
@@ -49,7 +56,7 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 		case errors.As(err, &identityErr):
 			return task, err
 		case errors.Is(err, api.ErrWorkOperationUnsupported), err == nil && !receipt.Pending:
-			return task, nil
+			return task, callErr
 		}
 		readErr = err
 		select {
@@ -57,12 +64,15 @@ func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request stri
 		case <-tick.C:
 		}
 	}
+	if task.InputPending {
+		return task, nil
+	}
 	if readErr != nil {
 		// A read failure can carry an adapter's validation error. It cannot
 		// be passed up as a rejection of the original submission.
 		return task, fmt.Errorf("original Worker receipt read failed: %v", readErr)
 	}
-	return task, nil
+	return task, callErr
 }
 
 // Only exact native input receipts may resolve the original task intent.
@@ -133,7 +143,7 @@ func (m *Manager) ReadTaskRequest(ctx context.Context, request string) (api.Task
 func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, error) {
 	// A task outlives any one input. Even a successful current turn cannot
 	// prove that this earlier input was accepted.
-	task.Outcome = "unknown"
+	task.Outcome, task.InputPending = "unknown", false
 	m.mu.Lock()
 	r := m.state.Records[task.ID]
 	if !m.owns(r) {
@@ -158,7 +168,8 @@ func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request s
 	if errors.Is(err, api.ErrWorkOperationUnsupported) {
 		return task, nil
 	}
-	if err == nil && settledRequestOutcome(receipt.Outcome) {
+	if err == nil {
+		task.InputPending = receipt.Pending
 		task.Outcome = receipt.Outcome
 	}
 	return task, err

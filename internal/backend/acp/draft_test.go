@@ -58,6 +58,14 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 	if in.ReplayFrom != nil {
 		return v2.ResumeSessionResponse{}, wire.NewInvalidParams(nil)
 	}
+	if _, err := os.Stat(filepath.Join(string(in.Cwd), "resume.expected")); err == nil {
+		if err := os.WriteFile(filepath.Join(string(in.Cwd), "resumed"), []byte(in.SessionId), 0600); err != nil {
+			return v2.ResumeSessionResponse{}, err
+		}
+		if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
+			return v2.ResumeSessionResponse{}, err
+		}
+	}
 	return v2.ResumeSessionResponse{}, nil
 }
 
@@ -78,6 +86,9 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			image = block.Image
 		}
 	}
+	if _, name, ok := strings.Cut(text, "worker-bridge:"); ok {
+		return a.bridgePrompt(ctx, in, name)
+	}
 	update := func(u v2.SessionUpdate) error {
 		return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId, Update: u})
 	}
@@ -93,7 +104,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 	}
 	end := v2.IdleStateUpdate{EndTurn: &v2.IdleStateUpdateEndTurn{StopReason: "end_turn"}}
 	if text == "early-completion" {
-		if err := errors.Join(echo(inputID), output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "before ACK"}}), idle(end)); err != nil {
+		if err := errors.Join(a.sendBridgeState(in.SessionId, "running"), echo(inputID), output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "before ACK"}}), idle(end)); err != nil {
 			return v2.PromptResponse{}, err
 		}
 		return v2.PromptResponse{MessageId: inputID}, nil
@@ -113,6 +124,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "foreign output"}})
 			_ = idle(end)
 		}
+		_ = a.sendBridgeState(in.SessionId, "running")
 		_ = echo(inputID)
 		if text == "custom-stop" || text == "unspecified-stop" {
 			raw := `{"state":"idle","stopReason":"_custom_completion"}`

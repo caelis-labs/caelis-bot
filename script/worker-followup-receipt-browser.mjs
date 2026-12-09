@@ -16,17 +16,19 @@ async page => {
  const runtime=source.replace('switch(method){',workerMethods);
  await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
  await page.addInitScript(task=>{
-  let request='',pending=false,proof,submissions=[];
+  let request='',pending=false,live=false,proof,submissions=[],row;
   window.followupFixture={
-   observation:()=>({task,items:[],revision:'fixed-native-revision',canContinue:!pending,
-    stopToken:pending?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
+   observation:()=>({task,items:row?[row]:[],revision:'fixed-native-revision',canContinue:live||!pending,
+    stopToken:pending||live?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
    send:id=>{
-    request=id;pending=true;proof=undefined;
+    request=id;pending=true;proof=live?{id,outcome:'unknown',pending:true}:undefined;
+    if(live)row={id,historyId:id,requestId:id,kind:'user',text:'An instruction while waiting',status:'pending',turnKey:'waiting-input'};
     submissions.push(id);
-    return {id,outcome:'unknown'};
+    return proof??{id,outcome:'unknown'};
    },
    receipt:id=>proof?.id===id?proof:{id,outcome:'unknown'},
-   accept:()=>{pending=false;proof={id:request,outcome:'accepted'};},
+   accept:()=>{pending=false;proof={id:request,outcome:'accepted'};if(row)row={...row,status:'completed',turnKey:'active-turn'};},
+   activate:()=>{live=true;task.canPromptWhileActive=true;task.status='awaiting_approval';},
    submissions:()=>submissions,
   };
  },task);
@@ -62,6 +64,18 @@ async page => {
   if(await editor.inputValue()!=='')throw Error(surface+' retained the exact submitted edit');
   const ids=await page.evaluate(()=>window.followupFixture.submissions());
   if(ids.length!==2||ids[0]===ids[1])throw Error(surface+' replayed or lost a submission');
+  await page.evaluate(()=>window.followupFixture.activate());
+  await page.locator('.worker-chat-status').getByText(/approval|审批/i).waitFor();
+  await editor.fill('An instruction while waiting');
+  await send.click();
+  const pendingRow=page.locator('.worker-input-status[data-state="pending"]');
+  await pendingRow.waitFor();
+  if(!/Sending|正在发送/.test(await pendingRow.innerText())||await check.count())throw Error(surface+' exposed uncertainty while sending');
+  await page.evaluate(()=>window.followupFixture.accept());
+  await pendingRow.waitFor({state:'hidden'});
+  const after=await page.evaluate(()=>window.followupFixture.submissions());
+  if(after.length!==3||new Set(after).size!==3)throw Error(surface+' held prompt was replayed');
+
  };
  await page.goto(origin+'/?surface=worker-task&task='+task.id);
  await run('desktop renderer');
@@ -69,5 +83,5 @@ async page => {
  await page.locator('.desktop-split-toggle').click();
  await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
  await run('Web Workbench');
- return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true};
+ return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true};
 }

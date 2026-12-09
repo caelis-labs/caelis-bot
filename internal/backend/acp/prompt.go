@@ -208,6 +208,9 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		rejected.Deferred = true
 		return rejected, api.ErrSystemDispatchExpired
 	}
+	if c.worker && c.usingV2() {
+		return e.dispatchDraftWorker(ctx, s, c, id, fp, kind, item, blocks)
+	}
 	e.mu.Lock()
 	if s.connection != c || s.active != nil || c.draftState == "busy" || e.closed {
 		e.mu.Unlock()
@@ -240,7 +243,10 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	s.LastReceipt = api.Receipt{ID: id, Outcome: "unknown"}
 	record := operation{Kind: kind, Fingerprint: fp, Outcome: "unknown", Source: source, Turn: t.id, WorkspaceRules: workspaceRules}
 	s.Operations[id] = record
-	if kind == "send" && s.Task.ID != "" && !c.usingV2() {
+	if kind == "start" {
+		s.StartRequest = id
+	}
+	if s.Task.ID != "" {
 		// ACP v1 can stream tools for the entire turn before its prompt
 		// response. Reserve the outgoing message's position with the intent.
 		pending := item
@@ -314,13 +320,22 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 // Caller holds engine.mu. Pending is strictly a live in-flight observation on
 // the active connection; persisted disk records always clear it on restart.
 func (s *session) receiptPendingLocked(id string) bool {
-	if id == "" || s.active == nil || s.connection == nil || s.active.request != id ||
+	if id == "" || s.Operations[id].Outcome != "unknown" {
+		return false
+	}
+	if s.recoveryInputs[id] {
+		return true
+	}
+	if _, pending := s.draftPrompts[id]; pending {
+		return true
+	}
+	if s.active == nil || s.connection == nil || s.connection.rpc == nil || s.active.request != id ||
 		s.LastReceipt.ID != id || s.LastReceipt.Outcome != "unknown" {
 		return false
 	}
 	select {
 	case <-s.connection.rpc.Done():
-		return false
+		return s.Task.ID != "" // Worker recovery and settlement own this transition.
 	default:
 		return true
 	}
@@ -431,7 +446,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	default:
 		s.Phase = "failed"
 	}
-	if s.LastReceipt.Outcome != "accepted" && !t.stableFirstPrompt {
+	if s.LastReceipt.Outcome != "accepted" {
 		// Session-scoped updates observed during an unconfirmed continuation
 		// can belong to an earlier turn. Do not retain them as its result.
 		s.finishUnconfirmedInput(t.id, t.request, s.LastReceipt.Outcome)
@@ -507,7 +522,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		if s.Task.ID != "" {
 			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
 		}
-		if priorOutcome == "unknown" && !t.stableFirstPrompt {
+		if priorOutcome == "unknown" {
 			s.finishUnconfirmedInput(t.id, t.request, priorOutcome)
 		}
 	}

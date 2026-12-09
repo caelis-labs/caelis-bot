@@ -130,6 +130,13 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	if c.session == nil || id != c.id {
 		return api.Decision{}, false
 	}
+	if c.worker && c.usingV2() {
+		select {
+		case <-c.workerReady:
+		case <-ctx.Done():
+			return api.Decision{}, false
+		}
+	}
 	e, s := c.engine, c.session
 	target := ""
 	if slices.IndexFunc(i.card.Choices, func(choice api.Choice) bool {
@@ -138,6 +145,23 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		target = workerReadTarget(c.directory, i.readTool)
 	}
 	e.mu.Lock()
+	if c.worker && c.usingV2() && s.connection == c && s.active == nil && s.Task.Status == "sending" {
+		// The SDK runs reverse RPC handlers independently of session/update.
+		// Give the preceding foreground snapshot time to reach the projection.
+		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for s.connection == c && s.active == nil && s.Task.Status == "sending" && wait.Err() == nil {
+			changed := e.changed
+			e.mu.Unlock()
+			select {
+			case <-changed:
+			case <-wait.Done():
+			case <-c.rpc.Done():
+				return api.Decision{}, false
+			}
+			e.mu.Lock()
+		}
+	}
 	if s.connection != c || s.active == nil || s.active.stopSent {
 		e.mu.Unlock()
 		return api.Decision{}, false

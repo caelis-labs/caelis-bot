@@ -402,18 +402,25 @@ func (l *Log) ReconcileTaskStarts(outcome func(string) string) {
 	defer l.mu.Unlock()
 	for n, item := range l.items {
 		if item.Task == nil || item.ID != "task-start:"+item.Task.ID ||
-			(item.Task.Status != "unknown" && !strings.HasPrefix(item.Text, "Worker 状态待确认：")) {
+			(item.Task.Status != "unknown" && item.Task.Status != "sending" && !strings.HasPrefix(item.Text, "Worker 状态待确认：")) {
 			continue
 		}
 		task := *item.Task
 		switch outcome(task.ID) {
 		case "accepted":
-			if task.Status == "unknown" {
+			if task.Status == "unknown" || task.Status == "sending" {
 				task.Status = "running"
 			}
 		case "rejected", "conflicted":
 			task.Status = "failed"
+		case "pending":
+			task.Status = "sending"
+		case "unknown":
+			task.Status = "unknown"
 		default:
+			continue
+		}
+		if task.Status == item.Task.Status && task.Title == item.Text {
 			continue
 		}
 		item.Task, item.Text = &task, task.Title

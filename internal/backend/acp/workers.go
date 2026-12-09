@@ -152,7 +152,7 @@ func (e *Engine) ReadWork(_ context.Context, id string) (api.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if s := e.workers[id]; s != nil {
-		return s.Task, nil
+		return e.workerState(s).Task, nil
 	}
 	return api.Task{}, errors.New("Original ACP Worker is unavailable.")
 }
@@ -184,7 +184,7 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = r.Outcome
 		return task, err
 	}
-	if s.active != nil || s.lost || in.RequestID == "" {
+	if in.RequestID == "" || s.recovering || (s.active != nil || s.lost) && !s.canPromptWhileActive() {
 		e.mu.Unlock()
 		task.Outcome = "rejected"
 		return task, rejectWork("native_rejected", "The original ACP Worker is active or its last result is uncertain. Read its original receipt.")
@@ -223,13 +223,18 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 func (e *Engine) workerDispatchResult(s *session, receipt api.Receipt, err error) (api.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	task := s.Task
+	task := e.workerState(s).Task
 	task.Outcome = receipt.Outcome
 	if op, ok := s.Operations[receipt.ID]; ok {
 		// The same request may already have native confirmation.
 		task.Outcome = op.Outcome
+		task.InputPending = s.receiptPendingLocked(receipt.ID)
+		if op.Rejection != "" {
+			err = rejectWork(op.Rejection, "The original Worker rejected this input.")
+		}
 	}
-	if err != nil && task.Outcome == "rejected" {
+	var rejection *api.WorkMessageRejection
+	if err != nil && task.Outcome == "rejected" && !errors.As(err, &rejection) {
 		err = &api.WorkMessageRejection{Code: "native_rejected", Cause: err}
 	}
 	return task, err
@@ -254,20 +259,46 @@ func (e *Engine) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task
 	e.mu.Unlock()
 	return task, err
 }
+
+// Caller holds engine.mu.
+func (s *session) canPromptWhileActive() bool {
+	c := s.connection
+	if c == nil || !c.usingV2() || s.recovering || s.active != nil && s.active.stopSent {
+		return false
+	}
+	select {
+	case <-c.rpc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
 func (e *Engine) workerState(s *session) api.WorkState {
+	canPromptWhileActive := s.canPromptWhileActive()
 	activity := "idle"
-	if s.active != nil {
+	if c := s.connection; c != nil && c.draftSnapshot != nil && c.draftSnapshot.Unknown != nil {
+		activity = ""
+	} else if s.active != nil {
 		activity = "active"
-	} else if s.lost || s.Phase == "idle" {
+	} else if s.lost && !s.recovering || s.Phase == "idle" && !canPromptWhileActive {
 		activity = api.WorkActivityOwnerUnavailable
 	}
-	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.Turn, Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.workerStopKey(), Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	v.Task.CanPromptWhileActive = canPromptWhileActive
+	if s.recovering && v.Task.Status == "unknown" || s.active == nil && len(s.draftPrompts) > 0 {
+		v.Task.Status = "sending"
+	}
 	if id := s.LastReceipt.ID; id != "" {
 		op := s.Operations[id]
-		if op.Kind == "send" || op.Kind == "start" && (op.Outcome == "accepted" || op.Outcome == "rejected") {
+		if op.Kind == "send" || op.Kind == "start" {
 			q := api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}
 			v.InputReceipt = new(workerOperation(s, q, op))
 		}
+	}
+	if id := s.StartRequest; id != "" {
+		op := s.Operations[id]
+		v.StartReceipt = new(workerOperation(s, api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}, op))
 	}
 	return v
 }
@@ -349,7 +380,7 @@ func (e *Engine) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) 
 
 func workerOperation(s *session, q api.WorkOperationQuery, op operation) api.WorkOperation {
 	return api.WorkOperation{WorkOperationQuery: q, Outcome: op.Outcome,
-		Pending: op.Outcome == "unknown" && s.receiptPendingLocked(q.RequestID)}
+		Pending: op.Outcome == "unknown" && s.receiptPendingLocked(q.RequestID), Rejection: op.Rejection}
 }
 func (e *Engine) WorkCapabilities(_ context.Context, id string) (api.WorkCapabilities, error) {
 	e.mu.Lock()
@@ -386,6 +417,9 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []api.Item {
 	items := projectWorkerItems(source, bounded)
 	for i := range items {
+		if item := &items[i]; item.Kind == "user" && (item.Status == "pending" || item.Status == "unknown") && s.receiptPendingLocked(item.RequestID) {
+			item.Status = "pending"
+		}
 		items[i] = projectWorkerItemMedia(s, items[i])
 	}
 	return items
@@ -415,6 +449,15 @@ func (e *Engine) WorkApprovalURL(context.Context, string, string) (string, error
 	return "", errors.New("This ACP operation has no approval URL.")
 }
 
+// The v2 stop targets the current foreground on this connection. A resume
+// cannot prove that a previous stop token still identifies the same activity.
+func (s *session) workerStopKey() string {
+	if c := s.connection; c != nil && c.usingV2() {
+		return s.Turn + "/" + c.stopFence
+	}
+	return s.Turn
+}
+
 func (e *Engine) stopWork(ctx context.Context, s *session, in api.WorkStop) error {
 	if in.RequestID == "" {
 		return e.interrupt(ctx, s, in.ExecutionKey)
@@ -426,7 +469,7 @@ func (e *Engine) stopWork(ctx context.Context, s *session, in api.WorkStop) erro
 		_, err := existingReceipt(in.RequestID, fp, prior)
 		return err
 	}
-	if s.active == nil || s.connection == nil || in.ExecutionKey == "" || s.active.id != in.ExecutionKey {
+	if s.active == nil || s.connection == nil || in.ExecutionKey == "" || s.workerStopKey() != in.ExecutionKey {
 		e.mu.Unlock()
 		return rejectWork("native_conflict", "The original ACP turn is no longer active.")
 	}
@@ -441,8 +484,9 @@ func (e *Engine) stopWork(ctx context.Context, s *session, in api.WorkStop) erro
 		return err
 	}
 	s.active.stopRequest = in.RequestID
+	turn := s.active.id
 	e.mu.Unlock()
-	return e.interrupt(ctx, s, in.ExecutionKey)
+	return e.interrupt(ctx, s, turn)
 }
 
 // Keep recent continuations warm. Prefer retaining Workers whose agent cannot
@@ -459,7 +503,7 @@ func (e *Engine) trimIdleWorkers() {
 	var idle []*session
 	for _, s := range e.workers {
 		c := s.connection
-		if c != nil && s.active == nil && !s.lost && (c.draftState == "" || c.draftState == "idle") {
+		if c != nil && s.active == nil && len(s.draftPrompts) == 0 && !s.lost && (c.draftState == "" || c.draftState == "idle") {
 			idle = append(idle, s)
 		}
 	}
