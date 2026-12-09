@@ -329,6 +329,11 @@ async page=>{
  await page.locator('.desktop-worker-pane [data-worker-message="t2-final"]').waitFor();
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'web narrow overflows horizontally');
  await page.screenshot({path:`${out}/09-web-narrow-collapsed-dark.png`});
+ const narrowScroll=page.locator('.desktop-worker-pane .worker-chat-scroll');
+ await narrowScroll.hover();
+ await page.mouse.wheel(0,-5000);
+ await page.waitForFunction(()=>document.querySelector('.desktop-worker-pane .worker-chat-scroll').scrollTop<1);
+ await narrowScroll.locator('[data-worker-message="t1-input"] .worker-message-actions .copy-text').click({trial:true});
 
  check(errors.length===0,'uncaught renderer errors: '+errors.join('\n'));
  return {
