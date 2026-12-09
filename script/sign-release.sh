@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign and notarize the app and DMG after the credential-free build job.
+# Sign and notarize a newly built app, or resume its original signed checkpoint.
 set -euo pipefail
 set +x
 BOT_SIGN_ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,18 +14,19 @@ BOT_SIGN_DMG_ID="$BOT_APP_ID.dmg"
 export BOT_NOTARY_REPORTS="$BOT_SIGN_ROOT/dist/notarization"
 [[ "${BOT_RELEASE_SOURCE_SHA:-}" =~ ^[a-f0-9]{40}$ ]]
 : "${BOT_RELEASE_TAG:?Missing immutable release tag}"
-mkdir -p "$BOT_NOTARY_REPORTS"
 if [[ "${BOT_NOTARY_RESUME:-0}" == 1 ]]; then
-  node -e 'const fs=require("node:fs"),assert=require("node:assert/strict");
-    const state=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-    assert.deepEqual(state,{version:1,tag:process.env.BOT_RELEASE_TAG,
-      source:process.env.BOT_RELEASE_SOURCE_SHA,team:process.env.BOT_SIGNING_TEAM_ID});' \
-    "$BOT_NOTARY_REPORTS/context.json"
-  test -f "$BOT_NOTARY_REPORTS/app.zip"
+  checkpoint=${BOT_NOTARY_CHECKPOINT:-$BOT_NOTARY_REPORTS}
+  node "$BOT_SIGN_ROOT/script/notarization-checkpoint.mjs" "$checkpoint"
+  if [[ "$checkpoint" != "$BOT_NOTARY_REPORTS" ]]; then
+    # Do not export an incomplete or mismatched download as a new checkpoint.
+    test ! -e "$BOT_NOTARY_REPORTS"
+    mv "$checkpoint" "$BOT_NOTARY_REPORTS"
+  fi
   rm -rf "$BOT_SIGN_BUNDLE"
   ditto -x -k "$BOT_NOTARY_REPORTS/app.zip" "$BOT_SIGN_ROOT/dist"
 else
   [[ ! -e "$BOT_NOTARY_REPORTS/context.json" ]] || { echo 'Existing notarization state requires explicit resume.' >&2; exit 1; }
+  mkdir -p "$BOT_NOTARY_REPORTS"
 fi
 test -f "$BOT_SIGN_BUNDLE/Contents/MacOS/caelis-bot"
 test "$(/usr/libexec/PlistBuddy -c 'Print CaelisSourceCommit' "$BOT_SIGN_BUNDLE/Contents/Info.plist")" = "$BOT_RELEASE_SOURCE_SHA"
@@ -119,6 +120,19 @@ notarize() {
   fi
   [[ "$code" == 0 ]] || exit "$code"
 }
+verify_dmg_app() {
+  BOT_VERIFY_MOUNT=$(mktemp -d "${TMPDIR:-/tmp}/caelis-signed-dmg.XXXXXX")
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$BOT_VERIFY_MOUNT" "$1" -quiet
+  local app="$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app"
+  bash "$BOT_SIGN_ROOT/script/verify-signature.sh" "$app" developer-id app "$BOT_APP_ID"
+  node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" validate "$app"
+  spctl --assess --type execute --verbose=2 "$app"
+  test "$(/usr/libexec/PlistBuddy -c 'Print CaelisSourceCommit' "$app/Contents/Info.plist")" = "$BOT_RELEASE_SOURCE_SHA"
+  cmp "$BOT_SIGN_BUNDLE/Contents/MacOS/caelis-bot" "$app/Contents/MacOS/caelis-bot"
+  hdiutil detach "$BOT_VERIFY_MOUNT" -quiet
+  rmdir "$BOT_VERIFY_MOUNT"
+  BOT_VERIFY_MOUNT=
+}
 # Staple the app before creating the DMG, so a copied app also works offline.
 notarize "$BOT_NOTARY_REPORTS/app.zip" app
 node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" staple "$BOT_SIGN_BUNDLE"
@@ -126,34 +140,33 @@ node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" validate "$BOT_SIGN_BUNDLE
 BOT_SIGN_VERSION=$(/usr/libexec/PlistBuddy -c 'Print CaelisReleaseVersion' "$BOT_SIGN_BUNDLE/Contents/Info.plist")
 BOT_SIGN_ARCH=$(lipo -archs "$BOT_SIGN_BUNDLE/Contents/MacOS/caelis-bot")
 BOT_SIGN_DMG="$BOT_SIGN_ROOT/dist/releases/Caelis-Bot-$BOT_SIGN_VERSION-macos-$BOT_SIGN_ARCH.dmg"
-if [[ ! -f "$BOT_NOTARY_REPORTS/release.dmg" ]]; then
+checkpoint_dmg="$BOT_NOTARY_REPORTS/release.dmg"
+verify_restored_dmg=false
+if [[ ! -f "$checkpoint_dmg" ]]; then
   [[ ! -e "$BOT_NOTARY_REPORTS/dmg-submission.json" ]] || { echo 'Missing submitted DMG; cannot recreate its bytes.' >&2; exit 1; }
   BOT_SIGNING_MODE=developer-id BOT_REQUIRE_NOTARIZATION=1 bash "$BOT_SIGN_ROOT/script/package.sh" --skip-build
   codesign --force --sign "$BOT_SIGN_MATCHES" --keychain "$BOT_SIGN_KEYCHAIN" \
     --identifier "$BOT_SIGN_DMG_ID" --timestamp "$BOT_SIGN_DMG"
-  cp "$BOT_SIGN_DMG" "$BOT_NOTARY_REPORTS/release.dmg"
+  cp "$BOT_SIGN_DMG" "$checkpoint_dmg"
+elif [[ ! -f "$BOT_NOTARY_REPORTS/dmg-submission.json" ]]; then
+  verify_restored_dmg=true
 fi
-bash "$BOT_SIGN_ROOT/script/verify-signature.sh" "$BOT_NOTARY_REPORTS/release.dmg" developer-id dmg "$BOT_SIGN_DMG_ID"
-notarize "$BOT_NOTARY_REPORTS/release.dmg" dmg
+bash "$BOT_SIGN_ROOT/script/verify-signature.sh" "$checkpoint_dmg" developer-id dmg "$BOT_SIGN_DMG_ID"
+if [[ "$verify_restored_dmg" == true ]]; then
+  # Verify the enclosed app before the first submission of a retained DMG.
+  hdiutil verify -quiet "$checkpoint_dmg"
+  verify_dmg_app "$checkpoint_dmg"
+fi
+notarize "$checkpoint_dmg" dmg
 # Keep the uploaded bytes unchanged for future resumes; staple only the final copy.
 mkdir -p "$(dirname "$BOT_SIGN_DMG")"
-cp "$BOT_NOTARY_REPORTS/release.dmg" "$BOT_SIGN_DMG"
+cp "$checkpoint_dmg" "$BOT_SIGN_DMG"
 node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" staple "$BOT_SIGN_DMG"
 node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" validate "$BOT_SIGN_DMG"
 hdiutil verify -quiet "$BOT_SIGN_DMG"
 bash "$BOT_SIGN_ROOT/script/verify-signature.sh" "$BOT_SIGN_DMG" developer-id dmg "$BOT_SIGN_DMG_ID"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$BOT_SIGN_DMG"
-# Also verify the enclosed app when resuming an already-created DMG.
-BOT_VERIFY_MOUNT=$(mktemp -d "${TMPDIR:-/tmp}/caelis-signed-dmg.XXXXXX")
-hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$BOT_VERIFY_MOUNT" "$BOT_SIGN_DMG" -quiet
-bash "$BOT_SIGN_ROOT/script/verify-signature.sh" "$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app" developer-id app "$BOT_APP_ID"
-node "$BOT_SIGN_ROOT/script/notarization-stapler.mjs" validate "$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app"
-spctl --assess --type execute --verbose=2 "$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app"
-test "$(/usr/libexec/PlistBuddy -c 'Print CaelisSourceCommit' "$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app/Contents/Info.plist")" = "$BOT_RELEASE_SOURCE_SHA"
-cmp "$BOT_SIGN_BUNDLE/Contents/MacOS/caelis-bot" "$BOT_VERIFY_MOUNT/$BOT_APP_NAME.app/Contents/MacOS/caelis-bot"
-hdiutil detach "$BOT_VERIFY_MOUNT" -quiet
-rmdir "$BOT_VERIFY_MOUNT"
-BOT_VERIFY_MOUNT=
+verify_dmg_app "$BOT_SIGN_DMG"
 # Signing and stapling change the DMG bytes. Only this final checksum is published.
 cd "$(dirname "$BOT_SIGN_DMG")"
 shasum -a 256 "$(basename "$BOT_SIGN_DMG")" > "$BOT_SIGN_DMG.sha256"

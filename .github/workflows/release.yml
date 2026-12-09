@@ -49,8 +49,39 @@ concurrency:
   group: release-dmg-${{ inputs.tag }}
   cancel-in-progress: false
 jobs:
+  resume-source:
+    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' && inputs.resume_run_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - id: source
+        name: Resolve immutable release source
+        env:
+          BOT_RELEASE_TAG: ${{ inputs.tag }}
+          BOT_RELEASE_SOURCE_SHA: ${{ inputs.source }}
+        run: node script/stable-release.mjs resolve
+      - name: Verify the original release run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          node script/release-network.mjs gh api "repos/$GH_REPO/actions/runs/$RESUME_RUN_ID" > "$RUNNER_TEMP/resume-run.json"
+          run_sha=$(node script/verify-notarization-run.mjs "$RUNNER_TEMP/resume-run.json" "$GH_REPO" "$RESUME_RUN_ID")
+          git merge-base --is-ancestor "$run_sha" origin/main
   build:
-    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main'
+    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' && inputs.resume_run_id == ''
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -58,7 +89,6 @@ jobs:
       GOCACHE: ${{ github.workspace }}/.cache/go-build
     outputs:
       sha: ${{ steps.source.outputs.sha }}
-      name: ${{ steps.source.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +106,6 @@ jobs:
           git merge-base --is-ancestor "$sha" origin/main
           git checkout --detach "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "name=Caelis-Bot-${RELEASE_TAG#v}-macos-arm64" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -112,53 +141,53 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   package:
-    needs: build
+    needs: [build, resume-source]
+    if: |
+      !cancelled() &&
+      ((inputs.resume_run_id == '' && needs.build.result == 'success' && needs.resume-source.result == 'skipped') ||
+       (inputs.resume_run_id != '' && needs.build.result == 'skipped' && needs.resume-source.result == 'success'))
     runs-on: macos-15
     environment: macos-release
     timeout-minutes: 150
     outputs:
       verified: ${{ steps.verify.outputs.verified }}
+      sha: ${{ env.BOT_RELEASE_SOURCE_SHA }}
     env:
       BOT_RELEASE_TAG: ${{ inputs.tag }}
       BOT_SIGNING_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      BOT_RELEASE_SOURCE_SHA: ${{ needs.build.outputs.sha }}
+      BOT_RELEASE_SOURCE_SHA: ${{ needs.build.outputs.sha || needs.resume-source.outputs.sha }}
       BOT_NOTARY_WAIT_TIMEOUT: 60m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Operational signing fixes must not require moving an immutable app tag.
-          # The downloaded app is still built and verified against the tag's SHA.
+          # The downloaded app is verified against the tag's SHA.
           ref: ${{ github.workflow_sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.resume_run_id == ''
         with:
           name: unsigned-app
           path: dist
       - name: Verify provenance and bundled native dependencies before signing
-        env:
-          RELEASE_SHA: ${{ needs.build.outputs.sha }}
+        if: inputs.resume_run_id == ''
         run: |
           ditto -x -k dist/unsigned-app.zip dist
-          test "$(/usr/libexec/PlistBuddy -c 'Print CaelisSourceCommit' 'dist/Caelis Bot.app/Contents/Info.plist')" = "$RELEASE_SHA"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CaelisSourceCommit' 'dist/Caelis Bot.app/Contents/Info.plist')" = "$BOT_RELEASE_SOURCE_SHA"
           bash script/verify-signature.sh 'dist/Caelis Bot.app' adhoc
       - name: Restore a trusted notarization checkpoint
         if: inputs.resume_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GH_REPO/actions/runs/$RESUME_RUN_ID" > "$RUNNER_TEMP/resume-run.json"
-          source_sha=$(node script/verify-notarization-run.mjs "$RUNNER_TEMP/resume-run.json" "$GH_REPO" "$RESUME_RUN_ID")
-          git merge-base --is-ancestor "$source_sha" origin/main
-          gh run download "$RESUME_RUN_ID" --repo "$GH_REPO" --name notarization-checkpoint --dir dist/notarization
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notarization-checkpoint
+          path: dist/notarization-restore
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
       - name: Sign, notarize and verify app and DMG
         id: verify
         env:
@@ -167,6 +196,7 @@ jobs:
           BOT_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
           BOT_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
           BOT_NOTARY_RESUME: ${{ inputs.resume_run_id != '' && '1' || '0' }}
+          BOT_NOTARY_CHECKPOINT: ${{ github.workspace }}/dist/notarization-restore
         run: |
           bash script/sign-release.sh
       - name: Remove any signing material after cancellation or failure
@@ -208,8 +238,8 @@ jobs:
         if: steps.verify.outputs.verified != 'true'
         run: exit 1
   publish:
-    needs: [build, package]
-    if: needs.package.outputs.verified == 'true'
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' && needs.package.outputs.verified == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -232,15 +262,16 @@ jobs:
         id: stage
         env:
           BOT_STAGE_ONLY: "true"
-
           GH_TOKEN: ${{ github.token }}
           BOT_RELEASE_TAG: ${{ inputs.tag }}
-          BOT_RELEASE_SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          BOT_RELEASE_SOURCE_SHA: ${{ needs.package.outputs.sha }}
           BOT_RELEASE_VALIDATION: developer-id-notarized-stapled-gatekeeper
         run: node script/publication.mjs release macos arm64 stable
   r2:
     needs: publish
-    if: github.event_name == 'workflow_dispatch' && inputs.source == '' && needs.publish.outputs.public == 'true'
+    if: |
+      !cancelled() && needs.publish.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && inputs.source == '' && needs.publish.outputs.public == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/sync-r2.yml
