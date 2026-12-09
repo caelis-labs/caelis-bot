@@ -47,7 +47,7 @@ export function ArtifactLink({ file, report, attachment = false, label }: { file
  if(inline && !file.id)return <span className="message-link-unavailable">{label} <small>({t('chat.artifactUnavailable')})</small></span>;
  if(attachment && !file.id)return <span className="sent-file" title={name}>{attachmentLabel}</span>;
  return <>
-  <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'} title={inline||attachment?name:undefined} aria-label={attachment?name:undefined} onClick={()=>action(isText?'ShowArtifactPreview':'OpenArtifact')} onContextMenu={event=>{
+  <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'} title={inline||attachment?name:undefined} aria-label={attachment?name:undefined} onClick={()=>isText?action('ShowArtifactPreview',...(isWebSurface()?[name]:[])):action('OpenArtifact')} onContextMenu={event=>{
    event.preventDefault();event.stopPropagation();openMenu(event.clientX,event.clientY);
   }} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const box=event.currentTarget.getBoundingClientRect();openMenu(box.left,box.bottom+4);}}}>
    {inline?label:attachment?attachmentLabel:<><span aria-hidden="true">↗</span>{name}</>}

@@ -342,13 +342,14 @@ body[data-surface="artifact-preview"] {
 
 .artifact-preview-markdown,
 .artifact-preview-plain {
-  width: min(100%, 840px);
+  width: min(100%, 960px);
   margin: 0 auto;
   padding: 30px clamp(24px, 5vw, 52px) 72px;
   color: var(--ink);
   font-size: 14px;
   line-height: 1.8;
   user-select: text;
+  container: chat-content / inline-size;
 }
 
 .artifact-preview-markdown pre,

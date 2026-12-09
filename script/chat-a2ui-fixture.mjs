@@ -1,15 +1,17 @@
 import {a2uiFileFixture} from './chat-a2ui-file-fixture.mjs';
+import {a2uiChartsFixture} from './chat-a2ui-charts-fixture.mjs';
 import {chatResponsiveFixture} from './chat-responsive-fixture.mjs';
 import {a2uiInteractiveFixture} from './chat-a2ui-interactive-fixture.mjs';
 import {comparison, collection, draft, exam} from './a2ui-chat-examples.mjs';
 
 // Synthetic snapshots for the existing native chat preview. The panel, Markdown
 // parser, Express compiler and renderer are the production build.
-export const a2uiFixture = a2uiInteractiveFixture + a2uiFileFixture + chatResponsiveFixture + String.raw`
+export const a2uiFixture = a2uiInteractiveFixture + a2uiFileFixture + a2uiChartsFixture + chatResponsiveFixture + String.raw`
 window.fixtureA2ui = async () => {
  let id = 'chat-a2ui-fixture';
  const screenshot = ${JSON.stringify(process.env.BOT_PREVIEW_A2UI_CASE ?? 'draft')};
  if (screenshot === 'calculator-file') return window.fixtureA2uiFile();
+ if (screenshot.startsWith('charts')) return window.fixtureA2uiCharts();
  if (screenshot === 'responsive') return window.fixtureResponsiveChat();
  if (screenshot.startsWith('interactive')) return window.fixtureInteractiveCards();
  const first = '<a2ui>\nroot = Card(summary)\nsummary = Column([Text("Review summary", "title"), Divider(), results])\nresults = Row([Text("2 ready"), Text("1 waiting", "caption")])\n</a2ui>';

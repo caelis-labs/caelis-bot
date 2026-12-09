@@ -81,3 +81,65 @@ func TestCardLinkProjectionKeepsProseAndFences(t *testing.T) {
 		t.Fatalf("card link projection changed placement or code: %q (reads %d)", body, reads)
 	}
 }
+
+func TestBundledChartCardProjection(t *testing.T) {
+	if _, err := os.Stat("../../frontend/dist/a2ui-channel.js"); err != nil {
+		t.Skip("build frontend assets first")
+	}
+	projector := NewCardProjector(os.DirFS("../../frontend/dist"))
+	file := api.Artifact{ID: "res-card", A2UI: true, Name: "resource-utilization.a2ui"}
+	item := api.Item{
+		Kind:      "tool",
+		Status:    "completed",
+		Artifacts: []api.Artifact{file},
+	}
+	gotZh := projector.ProjectReply(item, func(id string) (string, error) {
+		if id != file.ID {
+			t.Fatalf("unexpected artifact id %q", id)
+		}
+		return "../../script/fixtures/a2ui/resource-utilization.a2ui", nil
+	}, true)
+	for _, want := range []string{
+		"**资源利用率与 30 天预测**",
+		"| 项目 | 当前利用率 | 30天预测 |",
+		"| 内存 | 68.8% | 62.6% |",
+		"| CPU | 63.7% | 59.4% |",
+		"| Ceph | 56.2% | 60.4% |",
+		"| SFS | 33.3% | 30.4% |",
+		"| OSS | 0.77% | 0.73% |",
+	} {
+		if !strings.Contains(gotZh, want) {
+			t.Fatalf("resource chart channel projection missing %q:\n%s", want, gotZh)
+		}
+	}
+	for _, leak := range []string{"<a2ui>", "BarChart(", "resource-utilization.a2ui"} {
+		if strings.Contains(gotZh, leak) {
+			t.Fatalf("resource chart channel projection leaked %q:\n%s", leak, gotZh)
+		}
+	}
+
+	inline := api.Item{
+		Kind:   "assistant",
+		Status: "completed",
+		Text: "Summary\n\n<a2ui>\n" +
+			"root = Card(Column([line,pie]))\n" +
+			`line = LineChart(title="Latency",categories=["Mon","Tue"],series=[{name:"P95",values:[110,95]}],unit="ms")` + "\n" +
+			`pie = PieChart(title="Split",slices=[{label:"Read",value:75},{label:"Write",value:25}],unit="%")` + "\n" +
+			"</a2ui>",
+	}
+	gotEn := projector.ProjectReply(inline, nil, false)
+	for _, want := range []string{
+		"**Latency**",
+		"| Category | P95 |",
+		"| Mon | 110 ms |",
+		"| Tue | 95 ms |",
+		"**Split**",
+		"| Item | Value | Share |",
+		"| Read | 75% | 75% |",
+		"| Write | 25% | 25% |",
+	} {
+		if !strings.Contains(gotEn, want) {
+			t.Fatalf("inline chart channel projection missing %q:\n%s", want, gotEn)
+		}
+	}
+}
