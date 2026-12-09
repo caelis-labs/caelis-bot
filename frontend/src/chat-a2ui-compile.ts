@@ -1,6 +1,6 @@
 import {ExpressParser} from '@a2ui/agent';
 import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
-import {MAX_FUNC_CALL_DEPTH, MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
+import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
@@ -11,6 +11,7 @@ const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
 export const maxChatSourceBytes = 8192;
 const maxItems = 12;
 const maxNodes = 160;
+const maxExpressionDepth = 5;
 export const chatValidation = {...STRICT_VALIDATION, targetVersion: 'v1.0'} as const;
 const forbidden = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype', 'surface', 'deleteSurface']);
 
@@ -67,22 +68,34 @@ function dataIssue(value: unknown, property: string): ChatA2uiDiagnostic | undef
  }
 }
 
-function sdkIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
+function expressionLimitExceeded(value: unknown, depth = 0): boolean {
+ if (!value || typeof value !== 'object') return false;
+ const record = value as Record<string, unknown>;
+ const argumentKey = Object.hasOwn(record, 'functionCall') && record.functionCall && typeof record.functionCall === 'object'
+  ? 'functionCall'
+  : (Object.hasOwn(record, '@call') || Object.hasOwn(record, 'call')) && Object.hasOwn(record, 'args') ? 'args' : undefined;
+ if (argumentKey !== undefined && depth >= maxExpressionDepth) return true;
+ return Object.entries(record).some(([key, child]) => expressionLimitExceeded(child, key === argumentKey ? depth + 1 : depth));
+}
+
+function valueIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
+ let diagnostic: ChatA2uiDiagnostic | undefined;
  try { validateRecursionAndPaths(value); }
  catch (error) {
-  // The SDK reports the cause, without a field path. Walk down to the smallest
-  // property whose value still triggers that same validator.
-  if (value && typeof value === 'object') {
-   for (const [key, child] of Object.entries(value)) {
-    const issue = sdkIssue(child, `${property}.${key}`);
-    if (issue) return issue;
-   }
-  }
-  const reason = error instanceof Error ? error.message : 'Invalid A2UI value.';
-  return reason.includes('functionCall depth')
-   ? {code: 'expression-depth', property, reason: `Use at most ${MAX_FUNC_CALL_DEPTH} nested function calls. Simplify this expression or derive intermediate values.`, limit: MAX_FUNC_CALL_DEPTH}
-   : {code: 'sdk-value', property, reason};
+  diagnostic = {code: 'sdk-value', property, reason: error instanceof Error ? error.message : 'Invalid A2UI value.'};
  }
+ // The SDK bounds wire depth. Chat retains its separate expression budget.
+ if (!diagnostic && expressionLimitExceeded(value)) {
+  diagnostic = {code: 'expression-depth', property, limit: maxExpressionDepth,
+   reason: `Use at most ${maxExpressionDepth} nested function calls. Simplify this expression or derive intermediate values.`};
+ }
+ if (diagnostic && value && typeof value === 'object') {
+  for (const [key, child] of Object.entries(value)) {
+   const issue = valueIssue(child, `${property}.${key}`);
+   if (issue) return issue;
+  }
+ }
+ return diagnostic;
 }
 
 function location(body: string, id?: string, type?: string, key?: string) {
@@ -210,13 +223,13 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
  if (!components?.length || components.length > 40) {
   return {diagnostic: {code: 'component-count', reason: 'Use a root tree with up to 40 components.', limit: 40}};
  }
- const initial = dataIssue(opening.dataModel, 'dataModel');
+ const initial = dataIssue(opening.dataModel, 'dataModel') ?? valueIssue(opening.dataModel, 'dataModel');
  if (initial) return {diagnostic: initial};
  const rootForm = components.some(component => component.id === 'root' && component.component === 'Form');
  const sends = rootForm || components.some(component => chatEvent(component.action) === 'submit');
  for (const component of components) {
   for (const [key, value] of Object.entries(component)) {
-   const issue = dataIssue(value, key) ?? sdkIssue(value, key);
+   const issue = dataIssue(value, key) ?? valueIssue(value, key);
    if (issue) return {diagnostic: componentIssue(body, component, issue)};
   }
   const issue = component.component === 'Button' && !chatEvent(component.action)
