@@ -45,8 +45,9 @@ Windows x64 使用原生外壳；Linux 提供无桌面服务与浏览器入口�
 F1 截屏选区、标注与 Ask Bot，F3 剪贴板贴图属于可关闭的附加功能；发送只使用用户确认的文档。
 图片能力须由当前模型明确支持，截图不授权持续采集桌面。普通聊天图片不受附加功能开关限制。
 
-记忆文件与只读观察遵循原生权限；派生/续接 Worker、修改持续安排由 Runtime 自动审查。
-自动审查拒绝、失败或超时不能生成手工 Allow 绕过入口。真正需要用户决定的请求保留原生选项。
+支持自动审查的 Runtime 按原生权限处理记忆、观察、Worker 及持续安排。
+拒绝、失败或超时后保留原生决定和回执。Antigravity 主 Bot 的独占子进程使用官方免交互启动参数，
+覆盖进程内命令、文件操作和 MCP。Antigravity Worker 继续使用原生审批。
 Caelis 的 Computer Use 由 Runtime 内置 Desktop World 提供，按连续任务 Turn、App 授权；
 系统权限独立生效。当前输入共享系统焦点和鼠标，未知操作只能查原回执，不能重复输入。
 Codex 不由 Bot 接入 Desktop World。具体权威边界见[架构](architecture.md)。

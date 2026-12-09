@@ -120,6 +120,8 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/files/draft-image", Function: d.DraftImage, Read: true, Composer: false},
 		{Path: "/api/v1/files/draft-image-preview", Function: d.DraftImagePreview, Read: true, Composer: false},
 		{Path: "/api/v1/files/preview-artifact", Function: d.PreviewArtifact, Read: true, Composer: false},
+		{Path: "/api/v1/files/artifact-excerpt", Function: d.ArtifactExcerpt, Read: true, Composer: false},
+		{Path: "/api/v1/files/draft-text-preview", Function: d.DraftTextPreview, Read: true, Composer: false},
 		{Path: "/api/v1/preferences/save-language", Function: d.SaveLanguage, Read: false, Composer: false},
 		{Path: "/api/v1/preferences/save-display", Function: d.SaveDisplay, Read: false, Composer: false},
 		{Path: "/api/v1/preferences/select-appearance", Function: d.SelectAppearance, Read: false, Composer: false},

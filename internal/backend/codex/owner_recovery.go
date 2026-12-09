@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +55,22 @@ func (s *Session) recoverUnavailableOwner(ctx context.Context, newWork bool) (bo
 		s.mu.Unlock()
 		return true, errors.New("原 owner 已确认退出；请查看状态并明确选择建立新连接")
 	}
+	err = s.archiveOwnerLocked("", newWork)
+	if err != nil {
+		s.mu.Unlock()
+		return true, err
+	}
+	if newWork {
+		s.resetProjection()
+	}
+	s.mu.Unlock()
+	return true, s.connect(ctx)
+}
+
+// archiveOwnerLocked preserves native identities and receipts before any new
+// connection. With a replacement endpoint, subsequent restarts use that same
+// endpoint even if the initial handshake is interrupted.
+func (s *Session) archiveOwnerLocked(replacement string, newWork bool) error {
 	old := s.binding
 	record := lostOwnerRecord{
 		Endpoint: old.OwnerEndpoint, Process: old.OwnerProcess, Thread: old.ThreadID,
@@ -79,7 +97,7 @@ func (s *Session) recoverUnavailableOwner(ctx context.Context, newWork bool) (bo
 		staged.LostOwners[len(staged.LostOwners)-1].TaskIDs = append(staged.LostOwners[len(staged.LostOwners)-1].TaskIDs, id)
 	}
 	slices.Sort(staged.LostOwners[len(staged.LostOwners)-1].TaskIDs)
-	staged.OwnerUnavailable, staged.OwnerClosing, staged.OwnerEndpoint, staged.OwnerProcess = false, false, "", nil
+	staged.OwnerUnavailable, staged.OwnerClosing, staged.OwnerEndpoint, staged.OwnerProcess = false, false, replacement, nil
 	staged.ThreadID, staged.Pending, staged.LastReceipt = "", nil, nil
 	staged.CapacityStopRequest, staged.CapacityStopThread, staged.CapacityStopTurn = "", "", ""
 	staged.CapacityStopPhase, staged.CapacityStopStatus, staged.CapacityStopAccepted = "", "", false
@@ -91,25 +109,101 @@ func (s *Session) recoverUnavailableOwner(ctx context.Context, newWork bool) (bo
 	s.binding = staged
 	if err := s.save(); err != nil {
 		s.binding = old
-		s.mu.Unlock()
-		return true, err
+		return err
 	}
-	if newWork {
-		// The host may have explicitly pinned the private endpoint it recorded
-		// before admission. Only this verified, archived process permits clearing
-		// that stale startup hint. Shared endpoints never enter this branch.
-		if old.OwnerProcess.valid() && s.opts.Socket == strings.TrimPrefix(old.OwnerEndpoint, "unix://") {
-			s.opts.Socket, s.opts.RequiredSocket = "", false
-		}
-		s.resetProjection()
+	if newWork && old.OwnerProcess.valid() && s.opts.Socket == strings.TrimPrefix(old.OwnerEndpoint, "unix://") {
+		s.opts.Socket, s.opts.RequiredSocket = "", false
 	}
 	s.ownerUnavailableVerified = false
 	s.state.ConnectionIssue = ""
 	s.state.Phase = "idle"
 	s.state.Message = "原 owner 的未确认结果已保留；正在建立新连接"
 	s.update()
+	return nil
+}
+
+// RecoverLocalNewWork prepares the standard local execution endpoint when the
+// reopened Worker-only Codex binding cannot reach its private endpoint.
+// Existing tasks keep their archived ownership even if the process is alive.
+func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error {
+	s := w.engine
+	ctx, cancel := s.operation(ctx, 15*time.Second)
+	defer cancel()
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		return err
+	}
+	defer s.op.Unlock()
+	s.mu.Lock()
+	if !s.workerOnly || !s.localRetained || s.closed || s.closing || s.loadErr != nil || s.binding.Tasks[task] != nil {
+		s.mu.Unlock()
+		return errors.New("original Worker owner is required")
+	}
+	if s.state.Connection == "ready" && s.client != nil && s.client.Err() == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	// Startup can open a Worker facade before the saved resident is restored.
+	// Its old conversation must keep its own native endpoint.
+	if s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0 {
+		s.mu.Unlock()
+		return errors.New("original Codex resident owner is required")
+	}
+	old := s.binding.OwnerEndpoint
+	privatePath, unix := strings.CutPrefix(old, "unix://")
+	shared := controlSocket("")
+	if !unix || !filepath.IsAbs(privatePath) || shared == "" || sharedHome(privatePath) != "" ||
+		s.binding.OwnerClosing || !s.binding.OwnerProcess.valid() {
+		s.mu.Unlock()
+		return errors.New("original Codex execution endpoint is required")
+	}
+	process := *s.binding.OwnerProcess
+	life := s.probePrivateOwnerLocked()
+	_, pathErr := os.Lstat(privatePath)
+	missing := errors.Is(s.lastConnectCause, os.ErrNotExist) && errors.Is(pathErr, os.ErrNotExist)
+	if life != ownerGone && (life != ownerAlive || !missing) {
+		s.mu.Unlock()
+		return errors.New("original Codex execution endpoint is still required")
+	}
 	s.mu.Unlock()
-	return true, s.connect(ctx)
+	if err := s.prepareDetachLocked(); err != nil {
+		return err
+	}
+	return s.rebindPreparedLocalWorker(ctx, old, process, "unix://"+filepath.ToSlash(shared))
+}
+
+// The caller holds op. Close announces its intent under mu before taking op.
+func (s *Session) rebindPreparedLocalWorker(ctx context.Context, original string, process ownerProcessIdentity, replacement string) error {
+	s.mu.Lock()
+	if s.closed || s.closing || s.binding.OwnerClosing {
+		s.mu.Unlock()
+		return errors.New("original Codex execution owner is closing")
+	}
+	if s.binding.OwnerEndpoint != original || s.binding.OwnerProcess == nil || *s.binding.OwnerProcess != process {
+		s.mu.Unlock()
+		return errors.New("original Codex execution endpoint changed")
+	}
+	if err := s.archiveOwnerLocked(replacement, true); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	previous, retained := s.client, s.retainedOwner
+	s.client, s.retainedOwner = nil, nil
+	s.epoch++
+	s.reconnectSeq++
+	if s.reconnectCancel != nil {
+		s.reconnectCancel()
+	}
+	s.reconnectActive, s.reconnectCancel = false, nil
+	s.state.Connection = "offline"
+	s.resetProjection()
+	s.mu.Unlock()
+	if previous != nil {
+		previous.detachForReconnect()
+	}
+	if retained != nil && retained != previous {
+		retained.detachForReconnect()
+	}
+	return s.connect(ctx)
 }
 
 func (s *Session) recoverNewWork(ctx context.Context) error {

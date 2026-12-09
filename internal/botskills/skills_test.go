@@ -269,3 +269,20 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledA2uiReferenceDocumentsCharts(t *testing.T) {
+	path, err := Install(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "a2ui-chat.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	for _, required := range []string{"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped"} {
+		if !strings.Contains(text, required) {
+			t.Errorf("installed a2ui-chat.md missing %q", required)
+		}
+	}
+}

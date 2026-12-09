@@ -10,11 +10,15 @@ import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {knownWorkerTaskStatusKey,type useWorkerOutput} from './WorkerOutput';
 import {WorkerSpinner} from './WorkerTools';
 import {displayedWorkerTask} from './worker-title';
+import {workerReadFailure} from './worker-output-read';
 
 const recentTaskWindow=24*60*60*1000;
 // The original pet dock showed eight cards. Only completed work uses this budget.
 const taskListTarget=8;
-const isRunning=(task:Task)=>knownWorkerTaskStatusKey(task.status)==='native.taskRunning';
+const isActive=(task:Task)=>{
+ const state=knownWorkerTaskStatusKey(task.status);
+ return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
+};
 
 export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,output}:{
  taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
@@ -22,10 +26,12 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const {t}=useI18n();
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
  const [now,setNow]=useState(Date.now);
- const [retry,setRetry]=useState(0),[terminalTask,setTerminalTask]=useState('');
+ const [terminalTask,setTerminalTask]=useState('');
+ const retryList=useRef<()=>void>(undefined);
  const [terminalError,setTerminalError]=useState('');
  const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null),listScroll=useRef<HTMLDivElement>(null);
- useAutoHideScrollbar(listScroll,{enabled:visible&&list});
+ const thumb=useRef<HTMLDivElement>(null);
+ useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
  const focus=useRef<'detail'|'list'>(undefined);
  useLayoutEffect(()=>{
   if(!visible||focus.current!==(list?'list':'detail'))return;
@@ -41,29 +47,44 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const status=current?.status;
  useEffect(()=>{
   if(!visible)return;
-  let live=true,timer:number;
+  let live=true,reading=false,timer:number;
+  const failure=workerReadFailure(setFailed);
   const read=async()=>{
-   try{const tasks=await backend<Task[]>('WorkerTasks');if(live){setTasks(tasks);setFailed(false);}}
-   catch{if(live)setFailed(true);}
+   if(!live||reading)return;
+   reading=true;clearTimeout(timer);
+   try{
+    const tasks=await backend<Task[]>('WorkerTasks');
+    if(!Array.isArray(tasks))throw new Error('worker_list_unavailable');
+    if(live){setTasks(tasks);failure.recover();}
+   }catch{if(live)failure.fail();}
+   finally{reading=false;}
    if(live&&list){
     setNow(Date.now());
     timer=window.setTimeout(()=>void read(),3000);
    }
   };
+  const reconnect=()=>{if(list)void read();};
+  retryList.current=reconnect;
   timer=window.setTimeout(()=>void read(),0);
-  return()=>{live=false;clearTimeout(timer);};
- },[visible,list,retry]);
+  window.addEventListener('conversation-reset',reconnect);
+  window.addEventListener('online',reconnect);
+  return()=>{
+   live=false;retryList.current=undefined;clearTimeout(timer);
+   window.removeEventListener('conversation-reset',reconnect);
+   window.removeEventListener('online',reconnect);
+  };
+ },[visible,list]);
  useEffect(()=>{
   setTerminalTask('');
-  if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationFailed)return;
+  if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationUnavailable)return;
   let live=true;
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
- },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
+ },[native,taskID,currentID,reading,remote,status,output.observationUnavailable]);
  // WorkerTasks already orders by recorded activity, with a stable tie-break.
- const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput)??[];
+ const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput||task.canPromptWhileActive)??[];
  // A live turn can be running while its input receipt is still unresolved.
- const running=eligible.filter(isRunning);
+ const running=eligible.filter(isActive);
  const recent=eligible.filter(task=>{
   if(task.status!=='completed'||task.outcome==='unknown'||task.outcome==='unconfirmed')return false;
   const at=Date.parse(task.lastActivityAt??task.createdAt??'');
@@ -73,7 +94,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const row=(task:Task)=>{
   const title=task.title||t('chat.taskTitle');
   const machine=task.machine?task.machineName||t('chat.splitRemote'):'';
-  const state=isRunning(task)?'native.taskRunning':'native.taskFinished';
+  const state=knownWorkerTaskStatusKey(task.status)??'native.taskFinished';
   return <button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>{focus.current='detail';select(task.id);}}>
    <span className="desktop-worker-row-title">
     <strong title={title}>{title}</strong>
@@ -81,7 +102,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
    </span>
    <span className="desktop-worker-row-end">
     <span className="desktop-worker-row-state">
-     {state==='native.taskRunning'?<WorkerSpinner label={t(state)}/>:t(state)}
+     {state==='native.taskRunning'||state==='chat.statusSending'?<WorkerSpinner label={t(state)}/>:t(state)}
     </span>
     <CaretRightIcon size={15} aria-hidden="true"/>
    </span>
@@ -92,9 +113,10 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
    <h2 ref={heading} tabIndex={-1} className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
    <div className="desktop-worker-list-scroll" ref={listScroll}>
     {visibleTasks.map(row)}
-    {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>setRetry(value=>value+1)}>{t('chat.taskRetryRead')}</button></p>:
+    {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>retryList.current?.()}>{t('chat.taskRetryRead')}</button></p>:
      !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
    </div>
+   <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
   </div>
   <div className="desktop-worker-detail" hidden={list}>
    <WorkerChat id={taskID} task={current} active={reading} output={output} canEdit={canEdit}

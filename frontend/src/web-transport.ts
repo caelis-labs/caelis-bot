@@ -1,3 +1,4 @@
+import {pastedTextFilename} from './text-attachment';
 import {createCSRFFetch} from './web-csrf';
 import {webReadDeadline,withinWebDeadline} from './web-deadline';
 import {createWebOperations,safeWebRejectionDetail} from './web-operations';
@@ -96,9 +97,17 @@ export function createWebTransport(bootstrap:WebBootstrap){
  const openURL=(value:string)=>{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('链接不可用');window.open(url.href,'_blank','noopener,noreferrer');};
  const copy=async(text:string)=>{if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text);const node=document.createElement('textarea');node.value=text;document.body.append(node);node.select();const ok=document.execCommand('copy');node.remove();if(!ok)throw new Error('请手动复制内容');};
  const filesChanged=()=>window.dispatchEvent(new Event('files-changed'));
+ const uploadFile=async(file:File,paste?:string)=>{
+  const form=new FormData();form.append('file',file);
+  if(paste)form.append('paste',paste);
+  const h=headers();
+  const response=await sessionFetch('/api/v1/attachments',{method:'POST',headers:{'X-Caelis-Request':h['X-Caelis-Request'],'X-Caelis-Tab':tab,'X-Caelis-Edit-Epoch':epoch},body:form});
+  if(!response.ok)throw new Error('附件未保存，请查看已选文件后再试。');
+  return (await response.json()).value;
+ };
  const upload=async(files:File[])=>{
   let value:unknown=await call('desktop.DraftFiles',[]);
-  for(const file of files){const form=new FormData();form.append('file',file);const h=headers();const response=await sessionFetch('/api/v1/attachments',{method:'POST',headers:{'X-Caelis-Request':h['X-Caelis-Request'],'X-Caelis-Tab':tab,'X-Caelis-Edit-Epoch':epoch},body:form});if(!response.ok)throw new Error('附件未保存，请查看已选文件后再试。');value=(await response.json()).value;}
+  for(const file of files)value=await uploadFile(file);
   filesChanged();return value;
  };
  const pick=()=>new Promise<unknown>((resolve,reject)=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.addEventListener('cancel',()=>{input.remove();call('desktop.DraftFiles',[]).then(resolve,reject)},{once:true});input.addEventListener('change',()=>{const files=[...(input.files??[])];input.remove();upload(files).then(resolve,reject)},{once:true});input.click();});
@@ -135,6 +144,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'OpenWorkerTask':await navigation({view:'task',task:String(args[0])});return undefined as T;
    case 'SurfaceReady':return undefined as T; // Browser has no native presentation handshake.
    case 'PickFiles':return await pick() as T;
+   case 'StagePastedText':return await uploadFile(new File([String(args[1])],pastedTextFilename,{type:'text/plain'}),String(args[0])) as T;
    case 'PasteAttachments':{const files=pasted;pasted=[];return {handled:files.length>0,files:files.length?await upload(files):[]} as T;}
    case 'CopyText':await copy(String(args[0]));return undefined as T;
    case 'PickRuntimeCLI':return (window.prompt('请输入运行 CaelisBot 的主机上的完整路径。浏览器所在电脑的路径不可直接使用。')??'') as T;
@@ -142,7 +152,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'PermissionGuidePending':case 'FeatureGuidePending':return false as T; // Native-only onboarding guides do not apply to this surface.
    case 'LoginAtLoginStatus':return {supported:false,enabled:false,state:'unsupported'} as T;
    case 'WindowsUIPerformance':return undefined as T;
-   case 'ShowArtifactPreview':window.dispatchEvent(new CustomEvent('web-preview',{detail:{id:args[0]}}));return undefined as T;
+   case 'ShowArtifactPreview':window.dispatchEvent(new CustomEvent('web-preview',{detail:{id:args[0],name:typeof args[1]==='string'?args[1]:''}}));return undefined as T;
    case 'OpenArtifact':window.open('/api/v1/artifacts/'+encodeURIComponent(String(args[0]))+'?preview=1','_blank','noopener,noreferrer');return undefined as T;
    case 'SaveArtifactAs':{const a=document.createElement('a');a.href='/api/v1/artifacts/'+encodeURIComponent(String(args[0]));a.download=String(args[1]??'');a.click();return undefined as T;}
    case 'CopyArtifactContent':{const v=await call<{text:string}>('desktop.PreviewArtifact',[args[0]]);await copy(v.text);return undefined as T;}

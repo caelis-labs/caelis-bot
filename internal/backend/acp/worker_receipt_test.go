@@ -552,7 +552,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				// remains pending and can still settle its original receipt.
 				cancel()
 				data := waitReceiptResult(t, returned).StructuredContent["data"].(map[string]any)
-				if data["outcome"] != "unknown" || data["requestId"] != request {
+				if data["outcome"] != "pending" || data["requestId"] != request {
 					t.Fatalf("cancelled wait: %v", data)
 				}
 				listed := live.Tasks[0]

@@ -329,6 +329,8 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/files/draft-image-preview",
   "read": true
  },
+ "desktop.ArtifactExcerpt": {"path":"/api/v1/files/artifact-excerpt","read":true},
+ "desktop.DraftTextPreview": {"path":"/api/v1/files/draft-text-preview","read":true},
  "desktop.PreviewArtifact": {
   "path": "/api/v1/files/preview-artifact",
   "read": true

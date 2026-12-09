@@ -35,14 +35,15 @@ type Store struct {
 	mu   sync.Mutex
 }
 type record struct {
-	Version int              `json:"version"`
-	Created time.Time        `json:"created"`
-	Request string           `json:"request,omitempty"`
-	Text    string           `json:"text,omitempty"`
-	Caption string           `json:"caption,omitempty"`
-	Status  string           `json:"status,omitempty"`
-	Images  []api.MediaImage `json:"images"`
-	MIMEs   []string         `json:"mimes"`
+	Version      int              `json:"version"`
+	Created      time.Time        `json:"created"`
+	Request      string           `json:"request,omitempty"`
+	Text         string           `json:"text,omitempty"`
+	Caption      string           `json:"caption,omitempty"`
+	Status       string           `json:"status,omitempty"`
+	Images       []api.MediaImage `json:"images"`
+	MIMEs        []string         `json:"mimes"`
+	InputIndices []int            `json:"inputIndices,omitempty"`
 }
 
 var imageID = regexp.MustCompile(`^((?:result-)?[a-f0-9]{64})-([0-7])$`)
@@ -124,6 +125,9 @@ func (s *Store) record(k string) (record, error) {
 	if len(r.Text) > 128<<10 || len(r.Caption) > 128<<10 || r.Request != "" && key(r.Request) != k || r.Status != "" && r.Status != "sending" && r.Status != "accepted" && r.Status != "rejected" && r.Status != "unknown" {
 		return record{}, errors.New("invalid image presentation record")
 	}
+	if len(r.InputIndices) != 0 && len(r.InputIndices) != len(r.Images) {
+		return record{}, errors.New("invalid image presentation record")
+	}
 	for i, img := range r.Images {
 		if img.ID != k+"-"+string(rune('0'+i)) || len(img.Name) > 512 || !candidate(img.Name, r.MIMEs[i]) {
 			return record{}, errors.New("invalid image presentation record")
@@ -174,7 +178,7 @@ func (s *Store) save(k, caption string, files []api.InputFile, open func(string)
 	}
 	defer os.RemoveAll(dir)
 	r := record{Version: 1, Created: time.Now(), Caption: caption}
-	for _, file := range files {
+	for index, file := range files {
 		if len(r.Images) == maxImages {
 			break
 		}
@@ -227,6 +231,7 @@ func (s *Store) save(k, caption string, files []api.InputFile, open func(string)
 		}
 		r.Images = append(r.Images, img)
 		r.MIMEs = append(r.MIMEs, mime)
+		r.InputIndices = append(r.InputIndices, index)
 	}
 	if len(r.Images) == 0 {
 		return nil
@@ -324,7 +329,7 @@ func (s *Store) Pending() []api.Item {
 		if status == "sending" {
 			status = "unknown"
 		}
-		rows = append(rows, entry{r.Created, api.Item{ID: "outgoing:" + r.Request, RequestID: r.Request, Kind: "user", Text: r.Text, Status: status, Media: &api.MediaPresentation{Images: r.Images, Caption: r.Caption}}})
+		rows = append(rows, entry{r.Created, api.Item{ID: "outgoing:" + r.Request, RequestID: r.Request, Kind: "user", Text: r.Text, Status: status, Media: &api.MediaPresentation{Images: r.Images, Caption: r.Caption, InputIndices: r.InputIndices}}})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].created.Before(rows[j].created) })
 	out := make([]api.Item, 0, len(rows))
@@ -353,7 +358,7 @@ func (s *Store) presentation(k string) *api.MediaPresentation {
 	if err != nil {
 		return nil
 	}
-	return &api.MediaPresentation{Images: append([]api.MediaImage(nil), r.Images...), Caption: r.Caption}
+	return &api.MediaPresentation{Images: r.Images, Caption: r.Caption, InputIndices: r.InputIndices}
 }
 func (s *Store) DataURL(id string, thumbnail bool) (string, error) {
 	if s == nil {

@@ -88,6 +88,7 @@ const WorkActivityOwnerUnavailable = "owner_unavailable"
 type WorkState struct {
 	// InputReceipt identifies the original prompt independently of execution status.
 	InputReceipt *WorkOperation `json:",omitempty"`
+	StartReceipt *WorkOperation `json:",omitempty"`
 	// LastActivityAt is Unix milliseconds from native activity or its live
 	// durable receipt. An owner without time evidence leaves it zero.
 	LastActivityAt int64 `json:",omitempty"`

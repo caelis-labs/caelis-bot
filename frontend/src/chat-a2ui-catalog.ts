@@ -65,9 +65,49 @@ export const chatTable = {
  }).strict(),
 };
 
+export const chatLineChart = {
+ name: 'LineChart',
+ schema: z.object({
+  title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
+  categories: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Ordered array of 1 to 12 category labels on the horizontal axis.'),
+  series: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 6 series objects {name, values, tone?}, where values matches categories length.'),
+  unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as % or ms.').optional(),
+  yMin: z.number().describe('Optional lower bound for the vertical axis.').optional(),
+  yMax: z.number().describe('Optional upper bound for the vertical axis.').optional(),
+  showValues: z.boolean().describe('Show numeric labels near data points when space allows.').optional(),
+  weight: z.number().describe('Relative weight within a Row or Column.').optional(),
+ }).strict(),
+};
+
+export const chatBarChart = {
+ name: 'BarChart',
+ schema: z.object({
+  title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
+  categories: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Ordered array of 1 to 12 category labels on the horizontal axis.'),
+  series: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 6 series objects {name, values, tone?}; multiple series render as grouped bars.'),
+  unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as % or GB.').optional(),
+  yMin: z.number().describe('Optional lower bound for the vertical axis.').optional(),
+  yMax: z.number().describe('Optional upper bound for the vertical axis.').optional(),
+  showValues: z.boolean().describe('Show numeric labels above bars when space allows.').optional(),
+  weight: z.number().describe('Relative weight within a Row or Column.').optional(),
+ }).strict(),
+};
+
+export const chatPieChart = {
+ name: 'PieChart',
+ schema: z.object({
+  title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
+  slices: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 12 slice objects {label, value, tone?} with non-negative numeric values and positive total.'),
+  unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as TB or %.').optional(),
+  donut: z.boolean().describe('Render as a ring chart with the total in the center.').optional(),
+  showPercent: z.boolean().describe('Show share percentages in the legend. Defaults to true.').optional(),
+  weight: z.number().describe('Relative weight within a Row or Column.').optional(),
+ }).strict(),
+};
+
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable],
+ components: [chatText, 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'formatNumber', 'and', 'or', 'not', ...chatFunctions],
 });

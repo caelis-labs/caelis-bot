@@ -136,7 +136,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
      <div className="desktop-chat-toolbar" aria-hidden="true"/>
      <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionTarget={interactionTarget} interactionVisible={!web?.covered}
-      workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationFailed}
+      workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationUnavailable}
       workerQuestionsReadOnly={web?.editing===false} refreshWorker={output.refresh} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
     {open&&!compact&&<div ref={divider} className="desktop-chat-divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('chat.splitResize')} aria-controls="desktop-worker-pane"

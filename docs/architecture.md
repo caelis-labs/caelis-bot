@@ -99,15 +99,22 @@ The resident and Worker presenters show a live wait for that exact in-flight
 response. A lost connection leaves the original outcome unknown when native
 acceptance is missing. The Web and draft stores retain the original request
 through reload, and only its terminal receipt can resolve the draft.
-The Worker timeline records a v1 follow-up at its original position with a
-delivery-pending label. The matching response updates the same row. A native
-rejection or loss of the unresolved connection preserves the outgoing input
-with its delivery status and discards activity that could not be attributed
-to that turn.
-Worker start and follow-up can briefly wait for their original ACP input
-receipt after dispatch. Late receipts settle that same input in the task ledger
-and presentation. Session creation, activity and execution completion are
-separate facts from input acceptance.
+The Worker timeline shows native input waits as ordinary sending. In v1, a
+native rejection or an unresolved connection loss keeps the outgoing input and
+discards provisional activity without exact turn evidence. In v2, Worker
+prompts can be submitted on the same active Session during running and blocked
+foreground work. Each prompt uses its original request ID as its native
+idempotency key. Its response settles insertion and its matching native message
+places it in the timeline. Foreground state independently drives task status,
+stop targets and completion. A held or rejected prompt leaves existing work and
+native decisions intact.
+
+Worker dispatch can briefly wait for an original receipt. After that wait,
+live input observation remains pending and the task ledger keeps tracking the
+same request. Bounded reconnect attempts reopen the original Worker session
+without sending the prompt again. A v2 resume snapshot can restore foreground
+activity. An unanswered prompt without exact insertion evidence remains
+unknown even when its session resumes.
 
 The resident starts in the Notebook with Bot's scoped stdio MCP and selected
 Skills. Worker Sessions use their own workspace and the Agent's native
@@ -115,6 +122,16 @@ configuration. Agent login belongs to the CLI. Bot-owned MCP and Skill
 selection is captured on the next session open. ACP session options provide
 model and reasoning choices. Worker catalog discovery uses an independent
 session, and selection requires native readback before input is sent.
+
+The Notebook resident gets its own official agy child on first open and when
+loading the original Session after a disconnect. ACP exposes no per-Session MCP
+rule selector. The resident child launches with agy's documented `--sandbox`
+and `--dangerously-skip-permissions` flags. The latter covers all tools in that
+child, including commands, file changes and other MCP servers. The adapter
+supplies no permission replies and writes no agy settings. Workers, catalog
+probes and other ACP agents omit those flags and retain their agent's review
+behavior. A delayed permission or missing prompt response never causes a
+relaunch or a prompt replay.
 
 V1 uses `loadSession` when advertised. V2 requests `session/resume` without
 history replay. Bot retains the local conversation and preserves the original
@@ -207,8 +224,9 @@ Bot coordinates independent Worker requests using the original choices and task 
 A permission with only a title and options keeps its native user card even when Bot
 receives the notice, so either can resolve the same request. Marked-secret, URL and
 opaque payloads retain the direct user path. Uncertain private reports
-cannot hide it. Resident approvals remain under native review/user decision; historical
-decided reviews are display facts and cannot become actionable cards.
+cannot hide it. Where a resident runtime requests native review, Bot preserves the
+original decision path. Historical decided reviews are display facts and cannot
+become actionable cards.
 
 ## Independent lifecycle and recovery
 
@@ -234,10 +252,11 @@ refuses new work on that route. Following the conversation is a separate choice.
 
 Codex settings connect to the public App Server for the local Codex home. Account
 reads, device and API-key login, logout and model discovery use one settings
-connection. The daemon owns sign-in attempts across client disconnects. Bot
-cancels an identified attempt by its native login ID and reports an unconfirmed
-outcome when that ID was lost. Resident model preferences use the same daemon;
-target-only Workers report capabilities from their own execution host.
+connection. Local Codex Worker profiles use that same account and complete model
+list. The daemon owns sign-in attempts across client disconnects. Bot cancels an
+identified attempt by its native login ID and reports an unconfirmed outcome
+when that ID was lost. Peer Workers report capabilities from their own execution
+host.
 
 Recovery reconnects the original owner first. Automatic Caelis recovery starts a service
 only after public status confirms `stopped` for the saved Store/principal. Bundled CLI
@@ -253,9 +272,20 @@ connection retries, including cold start. Five quick probes give way to
 System wake, a newly due reminder and manual reconnect can advance a long wait.
 Authentication, protocol incompatibility, trust decisions and uncertain effects
 retain their existing action or receipt checks. Private owners and retained
-Workers keep their own bounded recovery.
-Explicit lost-owner recovery fences the old owner and retains unknown receipts. Readable
-archived history does not authorize resuming a lost execution or settling its effects.
+Workers keep their own bounded recovery. When admitting a fresh local task on a
+reopened Codex Worker-only binding, a verified missing private socket or exited
+private process allows connection to the standard local daemon. Bot first
+archives the original endpoint, process identity, task bindings and receipts.
+A private process may still be running after its socket disappears. Recovery
+leaves that process alone and retains all uncertain effects. Archived history
+authorizes observation only. A switched-away or saved resident conversation
+keeps its native owner and reconnects through its original endpoint.
+
+A Caelis Worker binds the committed native Session before it reads the selected
+model, effort and speed through the Session's presentation resource. Readback
+failure leaves the start pending with its original binding. Once the first
+prompt is journaled, the original receipt governs recovery even if execution
+settings become unreadable later.
 
 Observers and reads recover with bounded attempts/deadlines; one failed Worker/channel
 cannot gate resident connection or controls. Wire projection drains oversized values;

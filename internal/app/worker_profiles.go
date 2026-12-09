@@ -28,12 +28,19 @@ func profileUnavailable() error {
 	return &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("The selected model profile is unavailable. Refresh the target environment's Worker model profiles.")}
 }
 func (w *localWorkers) profiles(ctx context.Context, runtime string) ([]api.ModelProfile, error) {
+	models, err := w.localWorkerModels(ctx, runtime)
+	return profilesFor(runtime, models), err
+}
+
+func (w *localWorkers) localWorkerModels(ctx context.Context, runtime string) ([]api.ModelOption, error) {
+	if runtime == "codex" && w.codexModels != nil {
+		return w.codexModels(ctx)
+	}
 	owner, err := w.settingsOwner(ctx, runtime)
 	if err != nil {
 		return nil, err
 	}
-	models, err := workerModels(ctx, owner)
-	return profilesFor(runtime, models), err
+	return workerModels(ctx, owner)
 }
 func (w *localWorkers) WorkerModelProfiles(ctx context.Context, _ string) ([]api.ModelProfile, error) {
 	var results [len(api.WorkerHarnesses)][]api.ModelProfile

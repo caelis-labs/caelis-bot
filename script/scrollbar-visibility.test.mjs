@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ChatScroll } from '../frontend/src/chat-scroll.ts';
+import { overlayScrollbarGeometry } from '../frontend/src/overlay-scrollbar.ts';
 import { attachAutoHideScrollbar } from '../frontend/src/scrollbar-visibility.ts';
 
 function createFakeViewport({
@@ -202,4 +203,38 @@ test('chat and worker workbench CSS enforce transparent tracks, stable gutters, 
  assert.match(surfaces, /\.worker-chat-scroll\s*\{[^}]*scrollbar-gutter:\s*stable/);
  assert.doesNotMatch(surfaces, /\.worker-chat-scroll\s*\{[^}]*scrollbar-color:/);
  assert.match(split, /\.desktop-worker-list-scroll\s*\{[^}]*scrollbar-gutter:\s*stable/);
+});
+
+
+test('macOS overlay thumb maps the full reading range without affecting scrollbar layout', () => {
+ assert.equal(overlayScrollbarGeometry(300, 300, 0), undefined);
+ assert.equal(overlayScrollbarGeometry(20, 200, 0), undefined);
+ for (const [height, scrollHeight, size] of [[304, 608, 150], [304, 100000, 24]]) {
+  const range = scrollHeight - height;
+  const top = overlayScrollbarGeometry(height, scrollHeight, -12);
+  const middle = overlayScrollbarGeometry(height, scrollHeight, range / 2);
+  const bottom = overlayScrollbarGeometry(height, scrollHeight, range + 12);
+  assert.equal(top.size, size);
+  assert.equal(top.offset, 0);
+  assert.equal(bottom.offset + size, height - 4);
+  assert.equal(middle.offset, bottom.offset / 2);
+  assert.equal(Math.round(bottom.offset * top.scrollPerPixel), range);
+ }
+});
+
+test('a dragged overlay thumb detaches tail-follow and reaching the bottom resumes it', () => {
+ const el = createFakeViewport({ scrollHeight: 3000, clientHeight: 500 });
+ const chat = new ChatScroll(el);
+ chat.layout();
+ assert.equal(el.scrollTop, 2500);
+ el.scrollTop = 1700;
+ assert.equal(chat.scrollbarDragged(), false);
+ el.scrollHeight = 3400;
+ chat.layout();
+ assert.equal(el.scrollTop, 1700);
+ el.scrollTop = 2900;
+ assert.equal(chat.scrollbarDragged(), true);
+ el.scrollHeight = 3500;
+ chat.layout();
+ assert.equal(el.scrollTop, 3000);
 });

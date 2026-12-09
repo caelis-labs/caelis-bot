@@ -304,8 +304,13 @@ func (s *Session) ReadWorkOperation(ctx context.Context, q api.WorkOperationQuer
 		out.Outcome = outcome
 		return out, nil
 	}
-	if q.Kind == "start" && w.HostStart != nil && *w.HostStart != intent {
-		return out, errors.New("original Worker start digest differs")
+	if q.Kind == "start" && w.HostStart != nil {
+		if *w.HostStart != intent {
+			return out, errors.New("original Worker start digest differs")
+		}
+		if w.Start == nil && (w.Task.Outcome == "rejected" || w.Task.Outcome == "conflicted") {
+			out.Outcome = w.Task.Outcome
+		}
 	}
 	// Absence is unknown, not proof that it is safe to dispatch again.
 	return out, nil
