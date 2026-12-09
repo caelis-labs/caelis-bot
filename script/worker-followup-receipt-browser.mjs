@@ -2,7 +2,7 @@
 async page => {
  const origin=new URL(page.url()).origin;
  const source=await (await page.request.get(origin+'/wails/runtime.js')).text();
- const task={id:'followup-identity',title:'Original Worker',status:'completed',workspace:'',createdAt:'2026-12-03T12:00:00Z'};
+ const task={id:'followup-identity',title:'Original Worker',status:'completed',workspace:'',createdAt:new Date().toISOString()};
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  const workerMethods=`switch(method){
