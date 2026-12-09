@@ -6,6 +6,7 @@ import {Recovery,SurfaceBoundary} from './SurfaceBoundary';
 import {BotSetup} from './BotSetup';
 import {SetupLoading} from './SetupLoading';
 import {SettingsDialog} from './settings/runtime/SettingsDialog';
+import {A2uiFailure, ChatA2uiBlock} from './ChatA2uiBlock';
 import {desktop} from './desktop';
 import {settingsHasModal} from './context-navigation';
 import type {WebClient,WebNavigation} from './web-transport';
@@ -23,7 +24,7 @@ export function WebApp({client}:{client:WebClient}){
  const retainedTasks=useRef<WebNavigation>({view:'tasks'});
  if(taskOpen&&workspaceNav)retainedTasks.current=workspaceNav;
  const navigate=(next:WebNavigation)=>void client.navigation(next).catch(()=>setNavigationFailed(true));
- const [preview,setPreview]=useState<{id:string;text:string;truncated:boolean}|null>(null),[notice,setNotice]=useState('');
+ const [preview,setPreview]=useState<{id:string;name?:string;text:string;truncated:boolean}|null>(null),[notice,setNotice]=useState('');
  const content=useRef<HTMLDivElement>(null),workspace=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null);
  const settingsOpen=nav?.view==='settings'&&!onboarding;
  const [editorGeneration,setEditorGeneration]=useState(0);const editorActive=useRef(false);
@@ -32,7 +33,7 @@ export function WebApp({client}:{client:WebClient}){
   const navigate=(event:Event)=>{setNavigationFailed(false);setNav((event as CustomEvent<WebNavigation>).detail);};
   const navigationFailure=()=>setNavigationFailed(true);
   const editorLost=()=>updateEditor(false);
-  const showPreview=(event:Event)=>{const id=(event as CustomEvent<{id:string}>).detail.id;void desktop<{text:string;truncated:boolean}>('PreviewArtifact',id).then(v=>setPreview({id,...v})).catch(()=>setNotice('此文件暂时无法预览。'));};
+  const showPreview=(event:Event)=>{const {id,name}=(event as CustomEvent<{id:string;name?:string}>).detail;void desktop<{text:string;truncated:boolean}>('PreviewArtifact',id).then(v=>setPreview({id,name,...v})).catch(()=>setNotice('此文件暂时无法预览。'));};
   window.addEventListener('web-navigation',navigate);window.addEventListener('web-preview',showPreview);
   window.addEventListener('web-navigation-failed',navigationFailure);
   window.addEventListener('web-editor-lost',editorLost);
@@ -83,7 +84,7 @@ export function WebApp({client}:{client:WebClient}){
     </div>
    </>}
   </div>
-  {preview&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title="文件预览" onClose={()=>setPreview(null)}><pre className="web-preview">{preview.text}</pre>{preview.truncated&&<p>仅显示开头部分，可下载完整文件。</p>}<button onClick={()=>void desktop('SaveArtifactAs',preview.id)}>下载文件</button></SettingsDialog>}
+  {preview&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title={preview.name||'文件预览'} onClose={()=>setPreview(null)}>{/\.a2ui$/i.test(preview.name??'')?<div className="markdown-body web-a2ui-preview">{preview.truncated?<A2uiFailure attachment/>:<ChatA2uiBlock key={preview.id} source={preview.text} body={preview.text} permitted closed receiving={false}/>}</div>:<pre className="web-preview">{preview.text}</pre>}{preview.truncated&&<p>仅显示开头部分，可下载完整文件。</p>}<button onClick={()=>void desktop('SaveArtifactAs',preview.id,preview.name??'')}>下载文件</button></SettingsDialog>}
   {notice&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title="文件" onClose={()=>setNotice('')}><p>{notice}</p></SettingsDialog>}
  </div></SurfaceBoundary></I18nProvider>;
 }

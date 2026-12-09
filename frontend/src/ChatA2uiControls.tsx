@@ -2,7 +2,8 @@ import {Fragment, useContext, useId, useState, type CSSProperties, type ReactNod
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CardApi, CheckBoxApi, ChoicePickerApi, ColumnApi, DividerApi, ListApi, RowApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {chatButton, chatCell, chatForm, chatGrid, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
+import {chatBarChart, chatButton, chatCell, chatForm, chatGrid, chatLineChart, chatPieChart, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
+import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
 import {chatEvent} from './chat-a2ui-actions';
 import {fieldText} from './chat-a2ui-functions';
@@ -28,8 +29,8 @@ const text = createComponentImplementation(chatText, ({props}) => {
  return <span data-tone={props.tone} style={style}>{props.text}</span>;
 });
 const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
- <div className="chat-a2ui-grid" data-gap={props.gap} data-accent={props.accent}
-  style={{'--grid-columns': props.columns, maxWidth: props.maxWidth} as CSSProperties}>
+ <div className="chat-a2ui-grid" data-gap={props.gap} data-accent={props.accent} data-bounded={props.maxWidth ? '' : undefined}
+  style={{'--grid-columns': props.columns, '--grid-max-width': props.maxWidth ? `${props.maxWidth}px` : undefined} as CSSProperties}>
   {childrenOf(props.children, buildChild)}
  </div>);
 const cell = createComponentImplementation(chatCell, ({props, buildChild}) =>
@@ -78,6 +79,10 @@ const table = createComponentImplementation(chatTable, ({props}) =>
   <tbody>{(Array.isArray(props.rows) ? props.rows : []).map((row, index) => Array.isArray(row) &&
    <tr key={index}>{props.headers.map((_, column) => <td key={column}>{fieldText(row[column])}</td>)}</tr>)}</tbody>
  </table></div>);
+
+const lineChart = createComponentImplementation(chatLineChart, ({props}) => <ChatLineChartView {...props}/>);
+const barChart = createComponentImplementation(chatBarChart, ({props}) => <ChatBarChartView {...props}/>);
+const pieChart = createComponentImplementation(chatPieChart, ({props}) => <ChatPieChartView {...props}/>);
 
 const tabs = createComponentImplementation(TabsApi, ({props, buildChild}) => {
  const id = useId();
@@ -204,4 +209,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table];
+export const chatControls = [text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, lineChart, barChart, pieChart];

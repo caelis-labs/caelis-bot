@@ -44,7 +44,16 @@ absent.
 
 Each `bot_delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
-receipt. For uncertain acceptance, use [Recovery](recovery.md).
+receipt. A submission with outcome `pending` is still being observed. Describe
+ordinary progress if needed and let the Host reconcile it. When you need the
+outcome, read that task and request with `bot_tasks` `reconcile`. Keep the
+original submission and wait for the outcome before describing it as accepted
+or asking the user to take action. For uncertain acceptance, use
+[Recovery](recovery.md).
+
+If the original Worker supports new input during active work, you can send an
+authorized continuation to that same task. Its agent decides when to insert the
+message. Existing approvals and questions keep their original choices and targets.
 
 ## Follow through and finish
 

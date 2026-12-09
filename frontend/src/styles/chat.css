@@ -408,7 +408,7 @@ body[data-surface="history"] {
 }
 
 /* The message keeps the same left edge and avatar gap when a wide block appears. */
-.history-surface .message.assistant:has(> .markdown-body :is(.message-table, .code-block, .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field))) {
+.history-surface .message.assistant:has(> :is(.markdown-body, .artifacts) :is(.message-table, .code-block, .chat-a2ui-chart, .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
   width: 100%;
 }
 

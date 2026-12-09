@@ -21,7 +21,7 @@ to confirm the current name, input schema, and availability before calling.
 | Find out whether an action took effect | [Recovery](references/recovery.md) | Read the original owner, request, or receipt. An accepted input can precede execution or completion. |
 | Find earlier context or save useful notes | [Memory](references/memory.md) | Read the current file or original record. Verify edits by reading them back. |
 | Reuse or clean up workspaces, artifacts, caches, or downloads | [Resources](references/resources.md) | Check the resource owner and active users before reclaiming it. |
-| Build a useful local presentation in desktop chat | [A2UI](references/a2ui-chat.md) | Check the response against the local component catalog and validation workflow. |
+| Build a useful local presentation or chart in desktop and Web chat | [A2UI](references/a2ui-chat.md) | Check the response against the local component catalog and validation workflow. |
 | Use a screen selection or inspect an inbound attachment | [Screen input](references/screen-input.md), [Received media](references/received-media.md) | Inspect the actual referenced selection or attachment before drawing conclusions. |
 | Add a brief desktop gesture | `bot_gesture` · [Expression](references/expression.md) | Use the tool's result for delivery feedback. |
 | Set up a private Skill, MCP server, plugin, or computer interaction | [Extensions](references/plugins.md) | Verify discovery or read the original plugin receipt. |
