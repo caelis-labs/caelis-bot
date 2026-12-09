@@ -11,7 +11,6 @@ import (
 	"time"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
-	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -151,24 +150,23 @@ func TestACPScreenshotCapability(t *testing.T) {
 	}
 }
 
-func TestACPBusyWorkerReceipt(t *testing.T) {
-	opts := fixtureOptions(t, "")
-	opts.Agent.Args = []string{"--acp-draft-fixture"}
+func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
+	opts := fixtureOptions(t, "receipt")
 	e := fixtureEngine(t, opts, true)
-	work := api.WorkStart{ID: "worker", Workspace: filepath.Join(opts.Directory, "workspace"), TaskStart: api.TaskStart{RequestID: "start", Prompt: "first"}}
+	work := api.WorkStart{ID: "worker", Workspace: filepath.Join(opts.Directory, "workspace"),
+		TaskStart: api.TaskStart{RequestID: "start", Prompt: "fixture-input-receipt:busy"}}
 	if _, err := e.StartWork(t.Context(), work); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, e, func(api.Snapshot) bool { v, _ := e.ReadWork(t.Context(), work.ID); return v.Status == "completed" })
-	c := e.workers[work.ID].connection
-	update := v2.SessionUpdate{StateUpdate: &v2.SessionStateUpdate{SessionUpdate: "state_update", StateUpdate: v2.StateUpdate{Running: &v2.StateUpdateRunning{State: "running"}}}}
-	if err := (draftClient{c}).SessionUpdate(t.Context(), v2.UpdateSessionNotification{SessionId: v2.SessionId(c.id), Update: update}); err != nil {
-		t.Fatal(err)
-	}
-	in := api.TaskMessage{ID: work.ID, RequestID: "later", Prompt: "second"}
+	waitReceiptMarker(t, filepath.Join(work.Workspace, "busy.entered"))
+	in := api.TaskMessage{ID: work.ID, RequestID: "later", Prompt: "fixture-input-receipt:second"}
 	task, err := e.SendWork(t.Context(), in)
-	if task.Outcome != "rejected" || e.WorkMessageRecorded(in) || err != nil {
-		t.Errorf("busy Worker outcome=%s, recorded=%t, error=%v", task.Outcome, e.WorkMessageRecorded(in), err)
+	var rejected *api.WorkMessageRejection
+	if task.Outcome != "rejected" || e.WorkMessageRecorded(in) || !errors.As(err, &rejected) {
+		t.Errorf("v1 busy Worker outcome=%s, recorded=%t, error=%v", task.Outcome, e.WorkMessageRecorded(in), err)
+	}
+	if _, err := os.Stat(filepath.Join(work.Workspace, "second.entered")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sent a second v1 prompt while the first was active: %v", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,13 +26,29 @@ type draftFixture struct {
 
 func runDraftFixture() {
 	a := &draftFixture{ready: make(chan struct{}), cancelled: make(chan struct{}, 1)}
-	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, os.Stdout, os.Stdin, wire.ConnectionOptions{})
+	c, err := v2.NegotiateAgentStdio(context.Background(), &fixtureAgent{}, a, draftFixtureOutput{}, os.Stdin, wire.ConnectionOptions{})
 	if err != nil || c.V2 == nil {
 		os.Exit(1)
 	}
 	a.peer = c.V2
 	close(a.ready)
 	_ = c.V2.Wait(context.Background())
+}
+
+// Publish the marker only after the fixture has transmitted its reverse RPC.
+type draftFixtureOutput struct{}
+
+func (draftFixtureOutput) Write(frame []byte) (int, error) {
+	n, err := os.Stdout.Write(frame)
+	if err == nil {
+		var envelope struct{ Method string }
+		if json.Unmarshal(frame, &envelope) == nil && envelope.Method == v2.ClientMethodSessionRequestPermission {
+			if _, statErr := os.Stat("resume.permission"); statErr == nil {
+				err = os.WriteFile("resume.permission.sent", nil, 0600)
+			}
+		}
+	}
+	return n, err
 }
 
 func (a *draftFixture) Initialize(context.Context, v2.InitializeRequest) (v2.InitializeResponse, error) {
@@ -58,6 +75,22 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 	if in.ReplayFrom != nil {
 		return v2.ResumeSessionResponse{}, wire.NewInvalidParams(nil)
 	}
+	if _, err := os.Stat(filepath.Join(string(in.Cwd), "resume.expected")); err == nil {
+		marker := filepath.Join(string(in.Cwd), "resumed")
+		if err := os.WriteFile(marker+".tmp", []byte(in.SessionId), 0600); err != nil {
+			return v2.ResumeSessionResponse{}, err
+		}
+		if err := os.Rename(marker+".tmp", marker); err != nil {
+			return v2.ResumeSessionResponse{}, err
+		}
+		if _, err := os.Stat("resume.permission"); err == nil {
+			go a.requestResumedPermission(in.SessionId)
+		} else if _, err := os.Stat("resume.without-state"); errors.Is(err, os.ErrNotExist) {
+			if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
+				return v2.ResumeSessionResponse{}, err
+			}
+		}
+	}
 	return v2.ResumeSessionResponse{}, nil
 }
 
@@ -78,6 +111,9 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			image = block.Image
 		}
 	}
+	if _, name, ok := strings.Cut(text, "worker-bridge:"); ok {
+		return a.bridgePrompt(ctx, in, name)
+	}
 	update := func(u v2.SessionUpdate) error {
 		return a.rpc().SessionUpdate(context.Background(), v2.UpdateSessionNotification{SessionId: in.SessionId, Update: u})
 	}
@@ -93,7 +129,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 	}
 	end := v2.IdleStateUpdate{EndTurn: &v2.IdleStateUpdateEndTurn{StopReason: "end_turn"}}
 	if text == "early-completion" {
-		if err := errors.Join(echo(inputID), output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "before ACK"}}), idle(end)); err != nil {
+		if err := errors.Join(a.sendBridgeState(in.SessionId, "running"), echo(inputID), output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "before ACK"}}), idle(end)); err != nil {
 			return v2.PromptResponse{}, err
 		}
 		return v2.PromptResponse{MessageId: inputID}, nil
@@ -113,6 +149,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			_ = output(v2.ContentBlock{Text: &v2.ContentBlockText{Type: "text", Text: "foreign output"}})
 			_ = idle(end)
 		}
+		_ = a.sendBridgeState(in.SessionId, "running")
 		_ = echo(inputID)
 		if text == "custom-stop" || text == "unspecified-stop" {
 			raw := `{"state":"idle","stopReason":"_custom_completion"}`

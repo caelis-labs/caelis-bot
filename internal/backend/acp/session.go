@@ -64,7 +64,7 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 		tools = e.tools
 		e.mu.Unlock()
 	}
-	client := &connection{directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools}
+	client := &connection{directory: cwd, engine: e, session: s, id: wire.SessionId(id), tools: tools, worker: s != nil && !resident, workerResume: s != nil && !resident && id != "", workerReady: make(chan struct{}), stopFence: rand.Text()}
 	if err := client.start(ctx, binary, e.options.Agent.Args, cwd); err != nil {
 		return nil, err
 	}

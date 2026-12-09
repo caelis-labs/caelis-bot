@@ -63,7 +63,9 @@ func (c *connection) removeScope() {
 	}
 }
 
-func (c *connection) usingV2() bool { return c.draft.ProtocolVersion() == v2.ProtocolVersionNumber }
+func (c *connection) usingV2() bool {
+	return c.draft != nil && c.draft.ProtocolVersion() == v2.ProtocolVersionNumber
+}
 
 func (c *connection) initialize(ctx context.Context) error {
 	selection, err := c.draft.Negotiate(ctx, v2.InitializeRequest{

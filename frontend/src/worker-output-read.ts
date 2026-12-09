@@ -1,5 +1,5 @@
 import type {Item,TaskConversation,WorkerTaskObservation} from './backend/contract';
-import {historyCoversObservation,mergeWorkerOrder,workerItemActive,workerItemIdentity} from './worker-messages.ts';
+import {exactWorkerInput,historyCoversObservation,mergeWorkerOrder,positionedWorkerInput,workerItemActive,workerItemIdentity} from './worker-messages.ts';
 import {workerTitleIdentity} from './worker-title.ts';
 
 // A renderer-only marker for a bounded legacy view without an ordered transcript.
@@ -41,13 +41,17 @@ export function retainWorkerOutput(previous:Item[],current:Item[],history?:TaskC
 
 function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
  const items=new Map(previous.map(item=>[item.id,item]));
+ const relocated=new Set<string>();
  for(const item of current){
   const prior=items.get(item.id);
-  if(prior?.turnKey&&item.turnKey&&prior.turnKey!==item.turnKey)continue;
+  if(prior?.turnKey&&item.turnKey&&prior.turnKey!==item.turnKey){
+   if(!positionedWorkerInput(item)||prior.kind!=='user')continue;
+   relocated.add(item.id);
+  }
   if(prior?.status&&!workerItemActive(prior.status)&&workerItemActive(item.status))continue;
   items.set(item.id,item);
  }
- return mergeWorkerOrder(previous.map(item=>item.id),[...new Set(current.map(item=>item.id))])
+ return mergeWorkerOrder(previous.filter(item=>!relocated.has(item.id)).map(item=>item.id),[...new Set(current.map(item=>item.id))])
   .map(id=>items.get(id)!);
 }
 
@@ -58,8 +62,9 @@ export function observationForHistory(items:Item[],history?:TaskConversation,act
  if(!page?.paged||!page.items.length)return items;
  const turns=new Set(page.items.map(item=>item.turnKey).filter(Boolean));
  const members=new Set(page.items.map(workerItemIdentity));
- return items.filter(item=>item.kind==='approvalNotice'||(item.turnKey?
-  turns.has(item.turnKey)||item.turnKey===activeTurn:members.has(workerItemIdentity(item))));
+ return items.filter(item=>item.kind==='approvalNotice'||members.has(workerItemIdentity(item))||
+  !!item.turnKey&&(turns.has(item.turnKey)||item.turnKey===activeTurn)||
+  exactWorkerInput(item)&&['pending','unknown','rejected'].includes(item.status));
 }
 
 function needsTimelineRead(previous:Item[],current:Item[],retained:Item[],history?:TaskConversation){
@@ -111,7 +116,7 @@ export function createWorkerOutputReader(io:{
    if(!live)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    // A continuation can start and finish between observations. In that case
    // the active-turn overlay is absent and the old page still looks complete.
    const latestInput=next.items.filter(item=>item.kind==='user'&&item.historyId).at(-1);

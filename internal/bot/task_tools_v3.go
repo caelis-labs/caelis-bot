@@ -142,6 +142,11 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	data := taskReceipt(task)
 	data["requestId"] = requestID
+	if task.Outcome == "unknown" && task.InputPending {
+		data["outcome"] = "pending"
+		return compactValue(map[string]any{"ok": true, "outcome": "pending", "data": data,
+			"guidance": "The Host is observing the original submission. Describe ordinary progress if needed. Use bot_tasks reconcile with this task and request only when you need the outcome."}, false)
+	}
 	if err != nil || task.Status == "unknown" && task.Outcome != "accepted" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
 		code, message := "unconfirmed", "The original Worker submission is not confirmed. The Host retained its original receipt and will not replay it with a new ID."
 		var rejected *api.WorkMessageRejection
@@ -151,19 +156,22 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 				reason = rejected.Code
 				detail = api.WorkRejectionDetail(rejected.Cause)
 				code, message = "submission_rejected", delegationRejectionGuidance(reason)
-				if reason == "capacity_full" && taskID == "" && task.Status == "failed" {
-					message = "The native Worker connection limit is full. Keep this rejected receipt. Start a separate request when capacity becomes available."
-				}
 				if task.Outcome == "conflicted" {
 					code, message = "submission_conflicted", delegationRejectionGuidance("native_conflict")
 				}
 			} else if err == nil {
-				code, reason = "submission_rejected", "native_rejected"
+				code, reason = "submission_rejected", task.InputRejection
+				if reason == "" {
+					reason = "native_rejected"
+				}
 				if task.Outcome == "conflicted" {
 					code, reason = "submission_conflicted", "native_conflict"
 				}
 				message = delegationRejectionGuidance(reason)
 				detail = api.WorkRejectionDetail(nil)
+			}
+			if code == "submission_rejected" && reason == "capacity_full" && taskID == "" && task.Status == "failed" {
+				message = "The native Worker connection limit is full. Keep this rejected receipt. Start a separate request when capacity becomes available."
 			}
 		}
 		data["reason"], data["detail"] = reason, detail
@@ -190,6 +198,12 @@ func delegationRejectionGuidance(reason string) string {
 		return api.ErrTaskWorkspaceUnavailable.Error()
 	case "native_conflict":
 		return "The original Worker submission conflicted with its native owner. Inspect the original task and request before another action."
+	case "worker_auth_required":
+		return "Sign in to the original Worker agent on its execution environment before sending again."
+	case "owner_unavailable":
+		return "The original Worker session is unavailable. Open its task to review the last known state and recover the original connection."
+	case "worker_send_cancelled":
+		return "The original Worker did not insert this request before cancellation. Review the task before sending again."
 	case "native_rejected":
 		return "The native owner rejected this Worker submission. Inspect the original task and refusal before another action; do not bypass a denied approval."
 	default:
@@ -392,7 +406,15 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("original_operation_unavailable", err)
 		}
-		return compactValue(map[string]any{"ok": true, "data": v}, false)
+		value := map[string]any{"ok": true, "data": v}
+		if v.Pending && (v.Kind == "start" || v.Kind == "send") && v.Outcome == "unknown" {
+			value["outcome"] = "pending"
+			value["guidance"] = "The Host is still observing this submission. Describe ordinary sending progress if needed."
+		} else if v.Outcome == "rejected" && v.Rejection != "" {
+			value["outcome"] = "rejected"
+			value["guidance"] = delegationRejectionGuidance(v.Rejection)
+		}
+		return compactValue(value, false)
 	case "file":
 		if p, ok := provider.(api.TaskFileMaterializer); ok {
 			v, err := p.MaterializeTaskFile(bounded, str(q, "task"), str(q, "file"), true)

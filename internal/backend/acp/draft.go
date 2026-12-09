@@ -102,11 +102,18 @@ func (c *connection) preparePrompt(id string, blocks []wire.ContentBlock) (promp
 	if err != nil {
 		return promptRequest{}, err
 	}
-	req, err := c.draft.PreparePrompt(v2.PromptRequest{SessionId: v2.SessionId(c.id), Prompt: content})
+	in := v2.PromptRequest{SessionId: v2.SessionId(c.id), Prompt: content}
+	if c.worker {
+		in.IdempotencyKey = new(v2.IdempotencyKey(id))
+	}
+	req, err := c.draft.PreparePrompt(in)
 	if err != nil {
 		return promptRequest{}, err
 	}
 	if err := req.ObserveResponse(func(_ context.Context, reply wire.RPCResponse) error {
+		if c.worker {
+			return c.observeDraftWorkerResponse(id, reply)
+		}
 		return c.observeInsertion(id, reply)
 	}); err != nil {
 		req.Abandon()
@@ -208,6 +215,7 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 	}
 	u := in.Update
 	if state := u.StateUpdate; state != nil {
+		c.draftSnapshot = &state.StateUpdate
 		if idle := state.StateUpdate.Idle; idle != nil {
 			wasBusy := c.draftState == "busy" || c.draftState == "idle_background"
 			c.draftState = "idle"
@@ -245,6 +253,9 @@ func (d draftClient) SessionUpdate(_ context.Context, in v2.UpdateSessionNotific
 		c.projectDraftWorkerTool(s, original, late)
 		e.signal()
 		return s.save()
+	}
+	if s.Task.ID != "" {
+		return c.projectDraftWorkerUpdate(s, u)
 	}
 	if t != nil && (t.terminal == "" || t.inserted == "") {
 		switch {

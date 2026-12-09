@@ -99,15 +99,22 @@ The resident and Worker presenters show a live wait for that exact in-flight
 response. A lost connection leaves the original outcome unknown when native
 acceptance is missing. The Web and draft stores retain the original request
 through reload, and only its terminal receipt can resolve the draft.
-The Worker timeline records a v1 follow-up at its original position with a
-delivery-pending label. The matching response updates the same row. A native
-rejection or loss of the unresolved connection preserves the outgoing input
-with its delivery status and discards activity that could not be attributed
-to that turn.
-Worker start and follow-up can briefly wait for their original ACP input
-receipt after dispatch. Late receipts settle that same input in the task ledger
-and presentation. Session creation, activity and execution completion are
-separate facts from input acceptance.
+The Worker timeline shows native input waits as ordinary sending. In v1, a
+native rejection or an unresolved connection loss keeps the outgoing input and
+discards provisional activity without exact turn evidence. In v2, Worker
+prompts can be submitted on the same active Session during running and blocked
+foreground work. Each prompt uses its original request ID as its native
+idempotency key. Its response settles insertion and its matching native message
+places it in the timeline. Foreground state independently drives task status,
+stop targets and completion. A held or rejected prompt leaves existing work and
+native decisions intact.
+
+Worker dispatch can briefly wait for an original receipt. After that wait,
+live input observation remains pending and the task ledger keeps tracking the
+same request. Bounded reconnect attempts reopen the original Worker session
+without sending the prompt again. A v2 resume snapshot can restore foreground
+activity. An unanswered prompt without exact insertion evidence remains
+unknown even when its session resumes.
 
 The resident starts in the Notebook with Bot's scoped stdio MCP and selected
 Skills. Worker Sessions use their own workspace and the Agent's native

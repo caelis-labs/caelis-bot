@@ -33,9 +33,10 @@ then follow [Resources](resources.md).
 
 ## Interpret delegation results
 
-Check the top-level outcome first. `unconfirmed` always requires reconciliation
-of the original task/request, regardless of diagnostic detail. A settled refusal
-does not change an earlier accepted or unknown receipt.
+Check the top-level outcome first. If delegation or reconciliation reports
+`pending`, let the Host observe the original request and describe ordinary
+sending progress if needed. Reconcile `unconfirmed` results using the original
+task and request. A settled refusal applies to that input alone.
 
 For confirmed `submission_rejected`, use `error.reason` and safe `error.detail`:
 
@@ -46,7 +47,10 @@ For confirmed `submission_rejected`, use `error.reason` and safe `error.detail`:
 | `workspace_unavailable` | The original workspace is no longer available. Delegate remaining authorized work to a new Worker in a prepared workspace. Keep the old task for history and original receipts; do not recreate its directory or steer it to another cwd to restore the binding. |
 | `source_not_authorized` | Inspect the original invocation binding; waiting or changing directories cannot repair it. |
 | `work_admission_failed` | Inspect the cause; do not assume a transient failure or schedule a retry. |
-| `native_rejected` | Inspect the refusal; do not bypass a denied approval. |
+| `worker_auth_required` | Sign in to the original Worker agent on its execution environment. |
+| `owner_unavailable` | Open the original task to review its last known state and recover its connection. |
+| `worker_send_cancelled` | Review the original task before resubmitting an input cancelled before insertion. |
+| `native_rejected` | Inspect the refusal and preserve the original approval decision. |
 | `input_preparation_failed`, `input_validation_failed`, `workspace_preparation_failed` | Inspect that preparation stage before correcting it; no automatic timed retry. |
 
 For `submission_conflicted` / `native_conflict`, inspect the original task and

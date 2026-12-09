@@ -255,6 +255,7 @@ export interface Receipt {
   id: string;
   outcome: string;
   pending?: boolean;
+  rejection?: string;
   message: string;
 }
 export interface Reference {
@@ -599,12 +600,14 @@ export interface Task {
   workspace: string;
   status: string;
   outcome?: string;
+  inputPending?: boolean;
   result?: string;
   modelSelector?: string;
   modelName?: string;
   modelEndpointOverride?: boolean;
   runtimeName?: string;
   modelProvider?: string;
+  canPromptWhileActive?: boolean;
   lastActivityAt?: string;
   awaitingInput?: boolean;
 }

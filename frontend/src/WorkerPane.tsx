@@ -14,7 +14,10 @@ import {displayedWorkerTask} from './worker-title';
 const recentTaskWindow=24*60*60*1000;
 // The original pet dock showed eight cards. Only completed work uses this budget.
 const taskListTarget=8;
-const isRunning=(task:Task)=>knownWorkerTaskStatusKey(task.status)==='native.taskRunning';
+const isActive=(task:Task)=>{
+ const state=knownWorkerTaskStatusKey(task.status);
+ return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
+};
 
 export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,output}:{
  taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
@@ -62,9 +65,9 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationFailed]);
  // WorkerTasks already orders by recorded activity, with a stable tie-break.
- const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput)??[];
+ const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput||task.canPromptWhileActive)??[];
  // A live turn can be running while its input receipt is still unresolved.
- const running=eligible.filter(isRunning);
+ const running=eligible.filter(isActive);
  const recent=eligible.filter(task=>{
   if(task.status!=='completed'||task.outcome==='unknown'||task.outcome==='unconfirmed')return false;
   const at=Date.parse(task.lastActivityAt??task.createdAt??'');
@@ -74,7 +77,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
  const row=(task:Task)=>{
   const title=task.title||t('chat.taskTitle');
   const machine=task.machine?task.machineName||t('chat.splitRemote'):'';
-  const state=isRunning(task)?'native.taskRunning':'native.taskFinished';
+  const state=knownWorkerTaskStatusKey(task.status)??'native.taskFinished';
   return <button type="button" className="desktop-worker-row" key={task.id} aria-current={task.id===taskID?'true':undefined} onClick={()=>{focus.current='detail';select(task.id);}}>
    <span className="desktop-worker-row-title">
     <strong title={title}>{title}</strong>
@@ -82,7 +85,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
    </span>
    <span className="desktop-worker-row-end">
     <span className="desktop-worker-row-state">
-     {state==='native.taskRunning'?<WorkerSpinner label={t(state)}/>:t(state)}
+     {state==='native.taskRunning'||state==='chat.statusSending'?<WorkerSpinner label={t(state)}/>:t(state)}
     </span>
     <CaretRightIcon size={15} aria-hidden="true"/>
    </span>

@@ -57,6 +57,9 @@ function historical(message:TaskConversationMessage):WorkerMessage[] {
 
 export const workerItemIdentity=(item:Item)=>item.historyId||`observed:${item.id}`;
 
+export const exactWorkerInput=(item:Item)=>item.kind==='user'&&!!item.requestId&&item.requestId===item.id;
+export const positionedWorkerInput=(item:Item)=>exactWorkerInput(item)&&item.status==='completed';
+
 function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  if(!item.id)return;
  const id=workerItemIdentity(item);
@@ -119,10 +122,14 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  const history=historyRows(conversation);
 
  const observed=new Map<string,WorkerMessage>();
+ const relocated=new Set<string>();
  for(const item of items){
   if(item.kind==='approvalNotice')continue;
   const id=workerItemIdentity(item),stored=history.get(id);
-  if(stored?.turnKey&&item.turnKey&&stored.turnKey!==item.turnKey)continue;
+  if(stored?.turnKey&&item.turnKey&&stored.turnKey!==item.turnKey){
+   if(!positionedWorkerInput(item)||stored.role!=='user')continue;
+   relocated.add(id);
+  }
   const row=projectItem(item,stored);
   if(!row)continue;
   // Bounded observations can arrive after a newer persisted completion.
@@ -136,7 +143,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  // A late row can belong to an earlier turn without preceding the next
  // input in the observed stream. Only the persisted sequence can place it
  // earlier. An item update never supplies a new position for a known ID.
- let rows=mergeWorkerOrder([...history.keys()],[...observed.keys()])
+ let rows=mergeWorkerOrder([...history.keys()].filter(id=>!relocated.has(id)),[...observed.keys()])
   .map(id=>(observed.get(id)??history.get(id))!);
  // ACP v1 can show provisional activity while delivery is pending. Once its
  // exact input is rejected or becomes unconfirmed, discard cached output

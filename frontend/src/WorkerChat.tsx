@@ -33,7 +33,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
   const activeTurn=output.observation?.activeTurnKey;
   const turn=activeTurn??observed.filter(row=>row.kind!=='approvalNotice').at(-1)?.turnKey;
   const items=output.conversation?observationForHistory(observed,output.conversation,activeTurn):
-   observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn);
+   observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn||row.kind==='user'&&['pending','unknown','rejected'].includes(row.status??''));
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
@@ -212,7 +212,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
  const turns=useMemo(()=>workerTurns(messages),[messages]);
  const inputStatus=(message:WorkerMessage)=>{
   if(message.role!=='user')return;
-  if(message.status==='pending')return t('chat.workbenchInputPending');
+  if(message.status==='pending')return t('chat.statusSending');
   if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
   if(message.status==='rejected')return t('chat.workbenchInputRejected');
  };
