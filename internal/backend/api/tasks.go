@@ -72,8 +72,11 @@ type Task struct {
 	Status      string                 `json:"status"`
 	Outcome     string                 `json:"outcome,omitempty"`
 	// InputPending describes only the original mutation returned by an input call.
-	InputPending bool   `json:"inputPending,omitempty"`
-	Result       string `json:"result,omitempty"`
+	InputPending bool `json:"inputPending,omitempty"`
+	// InputRejection carries a settled input's reason to the local caller.
+	// It belongs to the original request rather than the persisted task view.
+	InputRejection string `json:"-"`
+	Result         string `json:"result,omitempty"`
 
 	// ModelSelector and ModelName are presentation metadata captured from the
 	// original owner's session and catalog. They never select an execution route.

@@ -193,8 +193,11 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 	}
 	receipt := api.Receipt{ID: request, Outcome: outcome}
 	var rejection *api.WorkMessageRejection
-	if outcome == "rejected" && errors.As(err, &rejection) {
-		receipt.Rejection = rejection.Code
+	if outcome == "rejected" {
+		receipt.Rejection = task.InputRejection
+		if errors.As(err, &rejection) && rejection.Code != "" {
+			receipt.Rejection = rejection.Code
+		}
 	}
 	return receipt
 }

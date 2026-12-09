@@ -601,9 +601,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		if readOriginal {
 			// A failed read leaves the known task and original intent unresolved.
 			// The explicit reconciliation endpoint can report the read error.
-			var reason string
-			task, reason, _ = m.readInputReceipt(ctx, task, in.RequestID)
-			err = originalInputRejection(reason, nil)
+			task, _ = m.readInputReceipt(ctx, task, in.RequestID)
 			return
 		}
 		if logPreDispatchRejection {
@@ -1081,8 +1079,8 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 			return prior, errors.New(m.text("host.sameRequestIdDifferentTask"))
 		}
 		if known && settledRequestOutcome(outcome) && (outcome != "rejected" || reason != "" || !hasQuery) {
-			prior.Outcome, prior.InputPending = outcome, false
-			return prior, originalInputRejection(reason, nil)
+			prior.Outcome, prior.InputPending, prior.InputRejection = outcome, false, reason
+			return prior, nil
 		}
 		_, readsReceipts := m.work.(api.WorkOperationReader)
 		if hasQuery && (readsReceipts || settledRequestOutcome(outcome)) {
@@ -1090,8 +1088,8 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 				return m.reconcileTaskRequest(ctx, in.ID, in.RequestID, false)
 			})
 			if readErr == nil {
-				prior.Outcome, prior.InputPending = receipt.Outcome, receipt.Pending
-				return prior, originalInputRejection(receipt.Rejection, nil)
+				prior.Outcome, prior.InputPending, prior.InputRejection = receipt.Outcome, receipt.Pending, receipt.Rejection
+				return prior, nil
 			}
 			if !errors.Is(readErr, api.ErrWorkOperationUnsupported) {
 				prior.Outcome, prior.InputPending = "unknown", false

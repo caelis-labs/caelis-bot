@@ -170,19 +170,18 @@ func (m *Manager) ReadTaskRequest(ctx context.Context, request string) (api.Task
 		task.Outcome = "unknown"
 		return task, err
 	}
-	task, _, err = m.readInputReceipt(ctx, task, request)
-	return task, err
+	return m.readInputReceipt(ctx, task, request)
 }
 
-func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, string, error) {
+func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request string) (api.Task, error) {
 	// A task outlives any one input. Even a successful current turn cannot
 	// prove that this earlier input was accepted.
-	task.Outcome, task.InputPending = "unknown", false
+	task.Outcome, task.InputPending, task.InputRejection = "unknown", false, ""
 	m.mu.Lock()
 	r := m.state.Records[task.ID]
 	if !m.owns(r) {
 		m.mu.Unlock()
-		return task, "", errors.New("original task unavailable")
+		return task, errors.New("original task unavailable")
 	}
 	prior, reason := r.RequestOutcomes[request], r.RequestRejections[request]
 	q := r.Operations[request]
@@ -190,22 +189,22 @@ func (m *Manager) readInputReceipt(ctx context.Context, task api.Task, request s
 	m.mu.Unlock()
 	input := q.Kind == "start" || q.Kind == "send"
 	if settledRequestOutcome(prior) && (prior != "rejected" || reason != "" || !input) {
-		task.Outcome = prior
-		return task, reason, nil
+		task.Outcome, task.InputRejection = prior, reason
+		return task, nil
 	}
 	if !input {
-		return task, "", nil // historical records may have no exact native query
+		return task, nil // historical records may have no exact native query
 	}
 	if _, ok := m.work.(api.WorkOperationReader); !ok && !refusedStart && !settledRequestOutcome(prior) {
-		return task, "", nil
+		return task, nil
 	}
 	receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
 	if errors.Is(err, api.ErrWorkOperationUnsupported) {
-		return task, "", nil
+		return task, nil
 	}
 	if err != nil {
-		return task, "", err
+		return task, err
 	}
-	task.Outcome, task.InputPending = receipt.Outcome, receipt.Pending
-	return task, receipt.Rejection, nil
+	task.Outcome, task.InputPending, task.InputRejection = receipt.Outcome, receipt.Pending, receipt.Rejection
+	return task, nil
 }

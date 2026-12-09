@@ -87,7 +87,7 @@ func TestOriginalWorkerRejectionSurvivesSynchronousPathAndRestart(t *testing.T) 
 					task, err = m.SendTask(t.Context(), in)
 				}
 			}
-			if task.Outcome != "rejected" || inputRejectionCode(err) != fixtureAuthRejection {
+			if task.Outcome != "rejected" || (inputRejectionCode(err) != fixtureAuthRejection && task.InputRejection != fixtureAuthRejection) {
 				t.Fatalf("missing rejection category: %+v %v", task, err)
 			}
 			reads := f.reads
@@ -97,7 +97,7 @@ func TestOriginalWorkerRejectionSurvivesSynchronousPathAndRestart(t *testing.T) 
 			} else {
 				task, err = m.SendTask(t.Context(), api.TaskMessage{ID: id, RequestID: request, Prompt: "Synthetic follow-up"})
 			}
-			if task.Outcome != "rejected" || inputRejectionCode(err) != fixtureAuthRejection {
+			if err != nil || task.Outcome != "rejected" || task.InputRejection != fixtureAuthRejection {
 				t.Fatalf("duplicate lost rejection category: %+v %v", task, err)
 			}
 			op, err := m.ReconcileTaskRequest(t.Context(), id, request)

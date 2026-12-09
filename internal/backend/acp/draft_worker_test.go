@@ -364,6 +364,13 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		got := service.WorkerTaskReceipt(t.Context(), id, workbench.ID)
 		return got.Outcome == "rejected" && got.Rejection == "worker_auth_required"
 	})
+	repeatRefusal := service.ContinueWorkerTask(t.Context(), id, workbench.ID, "worker-bridge:reject-workbench")
+	if repeatRefusal.Outcome != "rejected" || repeatRefusal.Rejection != "worker_auth_required" {
+		t.Fatalf("workbench retry lost the original refusal: %+v", repeatRefusal)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "reject-workbench.replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("workbench repeated a refused prompt: %v", err)
+	}
 	before, _ := service.WorkerTaskObservation(t.Context(), id)
 	if before.Task.Status != "running" || before.StopToken == "" {
 		t.Fatalf("refusal changed original foreground: %+v", before)

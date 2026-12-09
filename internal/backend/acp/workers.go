@@ -55,10 +55,12 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		task := s.Task
 		phase := s.Phase
 		old, ok := s.Operations[in.RequestID]
-		e.mu.Unlock()
 		if ok && old.Kind == "start" && old.Fingerprint == fp {
-			return e.workerDispatchResult(s, api.Receipt{ID: in.RequestID, Outcome: old.Outcome}, nil)
+			task.Outcome, task.InputPending, task.InputRejection = old.Outcome, s.receiptPendingLocked(in.RequestID), old.Rejection
+			e.mu.Unlock()
+			return task, nil
 		}
+		e.mu.Unlock()
 		if !ok && phase == "idle" {
 			task.Status, task.Outcome = "unknown", "unknown"
 			return task, nil
@@ -178,12 +180,12 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 	}
 	task := s.Task
 	if old, ok := s.Operations[in.RequestID]; ok {
-		e.mu.Unlock()
 		r, err := existingReceipt(in.RequestID, fp, old)
-		if err == nil {
-			return e.workerDispatchResult(s, r, nil)
-		}
 		task.Outcome = r.Outcome
+		if err == nil {
+			task.InputPending, task.InputRejection = s.receiptPendingLocked(in.RequestID), old.Rejection
+		}
+		e.mu.Unlock()
 		return task, err
 	}
 	if in.RequestID == "" || s.recovering || s.lost || s.unknownDraftWorkerState() || s.active != nil && !s.canPromptWhileActive() {
