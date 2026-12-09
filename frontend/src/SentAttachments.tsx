@@ -3,15 +3,16 @@ import {ArtifactLink} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
 import {isPreviewImageName} from './message-url';
 
-export function SentAttachments({files=[],media,report}:{files?:Artifact[];media?:MediaPresentation;report:(message:string)=>void}){
+export function SentAttachments({files,media,report}:{files?:Artifact[]|null;media?:MediaPresentation;report:(message:string)=>void}){
+ const attachments=files??[];
  const entries=[
   ...(media?.images??[]).map(image=>({id:image.id,node:<MessageImage key={image.id} value={image} hideName report={report}/> })),
-  ...files.map((file,index)=>({id:file.id,node:file.id&&isPreviewImageName(file.name)
+  ...attachments.map((file,index)=>({id:file.id,node:file.id&&isPreviewImageName(file.name)
    ?<MessageImage key={file.id} value={{...file,width:0,height:0}} hideName report={report}/>
    :<ArtifactLink key={file.id||index} file={file} report={report} attachment/>})),
  ];
  if(!entries.length)return null;
  const order=new Map(media?.attachmentOrder?.map((id,index)=>[id,index]));
  entries.sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
- return <div className={files.length?'sent-files':'media-grid'}>{entries.map(({node})=>node)}</div>;
+ return <div className={attachments.length?'sent-files':'media-grid'}>{entries.map(({node})=>node)}</div>;
 }
