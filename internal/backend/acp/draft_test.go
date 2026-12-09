@@ -59,7 +59,11 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 		return v2.ResumeSessionResponse{}, wire.NewInvalidParams(nil)
 	}
 	if _, err := os.Stat(filepath.Join(string(in.Cwd), "resume.expected")); err == nil {
-		if err := os.WriteFile(filepath.Join(string(in.Cwd), "resumed"), []byte(in.SessionId), 0600); err != nil {
+		marker := filepath.Join(string(in.Cwd), "resumed")
+		if err := os.WriteFile(marker+".tmp", []byte(in.SessionId), 0600); err != nil {
+			return v2.ResumeSessionResponse{}, err
+		}
+		if err := os.Rename(marker+".tmp", marker); err != nil {
 			return v2.ResumeSessionResponse{}, err
 		}
 		if err := a.sendBridgeState(in.SessionId, "running"); err != nil {
