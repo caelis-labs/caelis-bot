@@ -10,7 +10,7 @@ import (
 
 // Ordinary native Sessions expose execution choices through presentation.
 // Their configuration resource owns plugin selection.
-func readNativeWorkerExecution(ctx context.Context, c *client, sid string) (api.WorkExecutionSettings, error) {
+func readNativeWorkerExecution(ctx context.Context, c *client, sid, requestedEffort string) (api.WorkExecutionSettings, error) {
 	var options wire.PresentationSnapshot
 	if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/presentation", nil, &options, "", ""); err != nil {
 		return api.WorkExecutionSettings{}, err
@@ -51,6 +51,21 @@ func readNativeWorkerExecution(ctx context.Context, c *client, sid string) (api.
 	}
 	if actual.Model == "" || actual.Model != options.Models.CurrentModelId {
 		return api.WorkExecutionSettings{}, incomplete
+	}
+	// Core can omit the thought-level selector for a model with no reasoning
+	// controls. Confirm the fixed value on the exact model before accepting it.
+	if actual.Effort == "" && requestedEffort == "none" {
+		rows, err := rawCatalog(ctx, c, "model")
+		if err != nil {
+			return api.WorkExecutionSettings{}, err
+		}
+		for _, model := range modelOptions(rows) {
+			if model.Model == actual.Model && model.DefaultEffort == requestedEffort &&
+				len(model.Efforts) == 1 && model.Efforts[0] == requestedEffort {
+				actual.Effort = requestedEffort
+				break
+			}
+		}
 	}
 	actual.Profile = api.WorkerProfileID("caelis", actual.Model)
 	return actual, nil
