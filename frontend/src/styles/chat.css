@@ -324,6 +324,65 @@ body[data-surface="history"] {
   margin: 0;
 }
 
+.user-message-text {
+  position: relative;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.user-message-text p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.user-message-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+
+.user-message-rich-clamped {
+  max-height: 5lh;
+  overflow: clip;
+}
+
+.user-message-text[data-overflow] > :first-child {
+  margin-inline-end: 30px;
+}
+
+.user-message-toggle {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
+  display: grid;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  cursor: pointer;
+}
+
+.user-message-toggle:hover,
+.user-message-toggle:focus-visible {
+  color: var(--ink);
+  background: var(--caelis-pressed);
+}
+
+.user-message-toggle:focus-visible {
+  outline: 2px solid var(--caelis-focus);
+  outline-offset: 1px;
+}
+
+.user-message-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 .message.user,
 .message.assistant {
   width: fit-content;
@@ -572,7 +631,7 @@ body[data-surface="history"] {
   max-width: min(100%, 20rem);
   padding: 3px 8px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 999px;
   background: var(--wash);
   color: var(--ink);
   font: inherit;
@@ -587,15 +646,15 @@ body[data-surface="history"] {
   color: var(--muted);
 }
 
-.sent-file-name {
+.attachment-excerpt {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sent-file-extension {
-  flex: none;
+.sent-files > .media-image {
+  width: min(100%, 420px);
 }
 
 button.sent-file:hover {
@@ -2728,4 +2787,30 @@ dialog.screen-viewer[open]::backdrop {
   .message.assistant {
     border-color: currentColor;
   }
+}
+
+.attachments .draft-text-open {
+  gap: 6px;
+}
+
+.draft-text-open svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.pasted-text-dialog pre {
+  max-height: min(55vh, 500px);
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pasted-text-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
 }

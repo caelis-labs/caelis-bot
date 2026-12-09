@@ -24,24 +24,41 @@ func (s *Service) presentChatAttachments(item api.Item) api.Item {
 	if len(refs) == 0 {
 		return item
 	}
-	images := map[string]int{}
+	images := map[int]string{}
+	legacyImages := map[string][]string{}
 	if item.Media != nil {
-		for _, image := range item.Media.Images {
-			images[image.Name]++
+		for i, image := range item.Media.Images {
+			if len(item.Media.InputIndices) == len(item.Media.Images) {
+				images[item.Media.InputIndices[i]] = image.ID
+			} else {
+				legacyImages[image.Name] = append(legacyImages[image.Name], image.ID)
+			}
 		}
 	}
 	names := make([]string, 0, len(refs))
 	files := make([]api.Artifact, 0, len(refs))
-	for _, ref := range refs {
+	order := make([]string, 0, len(refs))
+	for i, ref := range refs {
 		names = append(names, ref.Name)
-		if images[ref.Name] > 0 {
-			images[ref.Name]--
+		image := images[i]
+		if matching := legacyImages[ref.Name]; image == "" && len(matching) > 0 {
+			image = matching[0]
+			legacyImages[ref.Name] = matching[1:]
+		}
+		if image != "" {
+			order = append(order, image)
 			continue
 		}
+		order = append(order, ref.ID)
 		files = append(files, api.Artifact{ID: ref.ID, Name: ref.Name})
 	}
 	if len(files) == 0 {
 		return item
+	}
+	if item.Media != nil {
+		media := *item.Media
+		media.AttachmentOrder = order
+		item.Media = &media
 	}
 	item.Artifacts = append(append([]api.Artifact(nil), item.Artifacts...), files...)
 	if item.Status == "received" {

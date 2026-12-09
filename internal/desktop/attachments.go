@@ -31,6 +31,7 @@ var errClipboardInvalid = errors.New("clipboard image invalid")
 // Paths remain in the host; the adapter copies and reads bytes only on send.
 type DraftFile struct {
 	ID          string `json:"id"`
+	TextPreview string `json:"textPreview,omitempty"`
 	Name        string `json:"name"`
 	Size        int64  `json:"size"`
 	Type        string `json:"type"`
@@ -59,6 +60,10 @@ func (s *Service) draftFiles() []DraftFile {
 		result[i] = f.DraftFile
 		info, err := os.Stat(f.path)
 		result[i].Unavailable = err != nil || !info.Mode().IsRegular() || info.Size() > maxDraftFile
+		if !result[i].Unavailable && f.owned && strings.HasPrefix(f.ID, "paste-") {
+			preview, _ := readArtifactText(f.path, attachmentExcerptLimit, true)
+			result[i].TextPreview = preview.Text
+		}
 	}
 	return result
 }
@@ -300,7 +305,7 @@ func (s *Service) switchSelection(path string, transfer bool) error {
 		s.selectionError = nil
 		s.files = nil
 		s.nextFile = 0
-		s.cleanupOrphanImages()
+		s.cleanupOrphanOwnedDrafts()
 		return nil
 	}
 	var d savedSelection
@@ -332,12 +337,12 @@ func (s *Service) switchSelection(path string, transfer bool) error {
 	s.selectionFile = path
 	s.selectionError = nil
 	s.files, s.nextFile = files, d.Next
-	s.cleanupOrphanImages()
+	s.cleanupOrphanOwnedDrafts()
 	return nil
 }
 
 // The composer is one Bot surface even when its resident Runtime changes.
-// Copy only Bot-owned clipboard images; external file paths remain references.
+// Copy Bot-owned clipboard files; external file paths remain references.
 // The previous selection stays intact for rollback or a later switch back.
 func (s *Service) transferSelection(path string) error {
 	files := slices.Clone(s.files)
@@ -357,11 +362,11 @@ func (s *Service) transferSelection(path string) error {
 			return errors.New(s.text("native.selectionUnreadable", nil))
 		}
 		data, err := os.ReadFile(files[i].path)
-		if err != nil || !validPNG(data) {
+		if err != nil || len(data) > maxDraftFile || (!strings.HasPrefix(files[i].ID, "paste-") && !validPNG(data)) {
 			cleanup()
 			return errors.New(s.text("native.selectionUnreadable", nil))
 		}
-		name, err := writeDraftImageAt(filepath.Join(filepath.Dir(path), "draft-images"), data)
+		name, err := writeOwnedDraftAt(filepath.Join(filepath.Dir(path), "draft-images"), "paste-*"+filepath.Ext(files[i].path), data)
 		if err != nil {
 			cleanup()
 			return errors.New(s.text("native.selectionNotSaved", nil))
@@ -415,6 +420,10 @@ func (s *Service) writeDraftImage(data []byte) (string, error) {
 }
 
 func writeDraftImageAt(dir string, data []byte) (string, error) {
+	return writeOwnedDraftAt(dir, "paste-*.png", data)
+}
+
+func writeOwnedDraftAt(dir, pattern string, data []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -422,16 +431,15 @@ func writeDraftImageAt(dir string, data []byte) (string, error) {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", errors.New("draft storage unavailable")
 	}
-	f, err := os.CreateTemp(dir, "paste-*.png")
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", err
 	}
 	path := f.Name()
-	defer func() { _ = f.Close() }()
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	if err != nil {
+	if err = errors.Join(err, f.Close()); err != nil {
 		_ = os.Remove(path)
 		return "", err
 	}
@@ -446,7 +454,7 @@ func (s *Service) removeOwnedFiles(old, current []draftFile) {
 	}
 }
 
-func (s *Service) cleanupOrphanImages() {
+func (s *Service) cleanupOrphanOwnedDrafts() {
 	if s.selectionFile == "" {
 		return
 	}
@@ -463,7 +471,7 @@ func (s *Service) cleanupOrphanImages() {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "paste-") || !strings.HasSuffix(entry.Name(), ".png") {
+		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "paste-") || (filepath.Ext(entry.Name()) != ".png" && filepath.Ext(entry.Name()) != ".txt") {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())

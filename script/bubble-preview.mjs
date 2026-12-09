@@ -204,7 +204,7 @@ if(combinedChat||previewParams.get('fixture')==='chat-media'){
   const checks=window.fixtureMediaChecks={
    sourcePosition:thumbnail.closest('p')?.textContent===(combinedChat?'预览设计稿':'设计稿如下：预览设计稿，请检查标题。'),
    generatedPosition:!!(match('media-generated')?.compareDocumentPosition(answer)&Node.DOCUMENT_POSITION_FOLLOWING),
-   upload:match('media-fixture')?.querySelectorAll('.media-thumbnail').length===2&&match('media-fixture')?.querySelector('.sent-file')?.textContent==='notes.pdf',
+   upload:match('media-fixture')?.querySelectorAll('.media-thumbnail').length===2&&match('media-fixture')?.querySelector('.sent-file')?.textContent==='PDF'&&match('media-fixture')?.querySelector('.sent-file')?.getAttribute('aria-label')==='notes.pdf',
    missing:answer.querySelector('.message-link-unavailable')?.textContent.includes('旧稿'),
    remoteBlocked:!answer.querySelector('img[src^="https:"]')&&[...answer.querySelectorAll('[role=link]')].some(link=>link.textContent==='外部图片'),
   };
@@ -316,10 +316,47 @@ async function checkCombinedForm(checks,item,match,seek,reopen,nativeAction){
 if(previewParams.get('fixture')==='sent-files'){
  window.fixtureMedia();
  snapshot.items[0].artifacts=[{id:'fixture-summary',name:'review-notes.txt'}];
+ snapshot.items.unshift({id:'long-user',kind:'user',text:[
+  '先核对这份隔离验收材料，再处理以下问题。',
+  '1. 在宽窗和窄窗查看同一条历史消息。',
+  '2. 确认展开后保留当前阅读位置。',
+  '3. 保留原始换行、顺序和完整结尾。',
+  '4. 查看片段，确认附件可以打开。',
+  '5. 刷新后重新查阅这条完整消息。',
+  '这段结尾用于核对原文。',
+ ].join('\n'),status:'completed'});
  snapshot.items.push({id:'file-only',kind:'user',text:'',status:'completed',artifacts:[
   {id:'fixture-long',name:'华东区域季度合规审查与风险评估补充材料—2026年第十一期最终交付版本—附完整明细和审批记录.pdf'},
   {id:'fixture-sheet',name:'costs.csv'},{id:'fixture-package',name:'handoff.zip'},
  ]},{id:'previous-file',kind:'user',text:'昨天发的版本。',status:'completed',artifacts:[{id:'fixture-old',name:'archive-notes.txt'}]});
+ const match=id=>document.querySelector('[data-message-id="'+id+'"]');
+ const frame=()=>new Promise(requestAnimationFrame);
+ void (async()=>{
+  const until=performance.now()+6000;
+  while(performance.now()<until&&(!match('long-user')?.querySelector('.user-message-toggle')||!match('media-fixture')?.querySelector('.media-thumbnail img')?.naturalWidth))await frame();
+  const row=match('long-user'),button=row?.querySelector('.user-message-toggle'),clamped=row?.querySelector('.user-message-clamped');
+  if(!button||!clamped){window.fixtureExpected={ok:false,error:'The long user message did not collapse.'};return;}
+  const visibleLines=clamped.clientHeight/parseFloat(getComputedStyle(clamped).lineHeight);
+  const viewport=document.querySelector('.chat-scroll');
+  if(viewport.scrollTop>0){
+   viewport.dispatchEvent(new WheelEvent('wheel',{deltaY:-viewport.scrollTop}));
+   viewport.scrollTop=0;await frame();await frame();
+  }
+  button.focus({preventScroll:true});
+  const top=viewport.scrollTop;
+  button.click();await frame();await frame();
+  const expandedTop=viewport.scrollTop;
+  const retained=Math.abs(expandedTop-top)<=1;
+  const expanded=button.getAttribute('aria-expanded')==='true'&&clamped.clientHeight>visibleLines*parseFloat(getComputedStyle(clamped).lineHeight)+1;
+  button.click();await frame();
+  const checks={
+   collapsed:Math.abs(visibleLines-5)<0.1&&button.getAttribute('aria-expanded')==='false',
+   expanded,retained,short:!match('previous-file').querySelector('.user-message-toggle'),
+   namesHidden:!match('file-only').innerText.includes('handoff.zip')&&!match('media-fixture').innerText.includes('first.png'),
+   imageOpenable:!!match('media-fixture').querySelector('button.media-thumbnail img')?.naturalWidth,
+  };
+  window.fixtureExpected={ok:Object.values(checks).every(Boolean),checks,visibleLines,scroll:{before:top,expanded:expandedTop},viewport:innerWidth};
+ })();
 }
 window.fixtureAvatar=kind=>{
  clearInterval(streamTimer);cancelAnimationFrame(recordFrame);
@@ -702,6 +739,7 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='RemoveFile'){draftFiles=draftFiles.filter(file=>file.id!==args[0]);return draftFiles;}
  if(method==='PickFiles')return draftFiles;
  if(method==='PasteAttachments')return {handled:true,files:draftFiles};
+ if(method==='ArtifactExcerpt')return '本轮使用独立配置核对历史消息、原始附件与浏览器刷新恢复。\n\n另一段内容不会出现在摘要。';
  if(method==='MediaImage')return args[0]==='media-fixture-one'?'__MEDIA_ONE__':'__MEDIA_TWO__';
  if(method==='LocalChatImage')return window.localChatFileData?.images[args[0]]?.[args[1]?0:1];
  if(method==='OpenLocalChatFile'){window.localChatFileOpens.push(args[0]);return;}

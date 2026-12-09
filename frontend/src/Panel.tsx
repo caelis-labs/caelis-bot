@@ -13,7 +13,7 @@ import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo,
 import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { ChatUpdate, Draft, Item, QuestionCard, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
-import { readComposer, writeComposer, composerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
+import { readComposer, writeComposer, composerSelection, restoreComposerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
 import { handleComposerKey } from './composer-keyboard';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import { MessageContent } from './MessageContent';
@@ -21,6 +21,10 @@ import { ChatA2uiMount } from './ChatA2uiBlock';
 import { ChatA2uiReply, ChatA2uiSubmission, useChatA2uiSubmission } from './chat-a2ui-submit';
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
 import { ArtifactLink } from './ArtifactLink';
+import { DraftTextAttachment } from './DraftTextAttachment';
+import { SentAttachments } from './SentAttachments';
+import { UserMessageText } from './UserMessageText';
+import { loadPastedText, retainPastedText, longPlainPaste, type PastedText } from './text-attachment';
 import { chatTimeline, chatTimeLabel, type ChatTimeAnchor } from './chat-time';
 import { canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, settledChatWaitingTurn, shouldCloseHistoryOnKey, visibleAssistant, withOutgoing } from './chat-presentation';
 import { WorkingMessage } from './WorkingMessage';
@@ -123,8 +127,8 @@ function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string
   <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
  </button>;
 }
-type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,x:number,y:number)=>void; onQuotePreview:(quote:QuotedMessage)=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
-const Message=memo(function Message({ item, report, onContextMenu, onQuotePreview, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
+type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,x:number,y:number)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
+const Message=memo(function Message({ item, report, onContextMenu, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
   const statusLabel = getItemStatusLabel(item.status, t);
   const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
@@ -137,16 +141,16 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
     onMouseDown={e=>{if(e.button===2&&item.text&&window.getSelection()?.isCollapsed)e.preventDefault();}}
     onContextMenu={e=>{if(!item.text)return;e.preventDefault();onContextMenu(item,e.clientX,e.clientY);}}>
     {item.quoted?.text&&<button type="button" className="sent-quote" onClick={()=>onQuotePreview(item.quoted!)}><span>{item.quoted.text}</span></button>}
-    {item.questionReply ? <><p className="interaction-reply-context" title={item.questionReply.title}>{item.questionReply.title}</p><p>{item.questionReply.answer}</p><small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='accepted'?'chat.questionAnswered':item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small></> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report}/> : item.kind==='user'&&item.media ? <MediaMessage value={item.media} note={item.media.caption??''} report={report}/> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && <p>{item.text}</p>}
-    {!!item.artifacts?.length&&<div className={item.kind==='user'?'sent-files':'artifacts'}>{item.artifacts.map((file,index)=>file.a2ui && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
+    {item.questionReply ? <><p className="interaction-reply-context" title={item.questionReply.title}>{item.questionReply.title}</p><UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/><small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='accepted'?'chat.questionAnswered':item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small></> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
+    {item.artifacts?.length?(item.kind==='user'?(!item.media&&<SentAttachments files={item.artifacts} report={report}/>):<div className="artifacts">{item.artifacts.map((file,index)=>file.a2ui && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
      ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
-     : <ArtifactLink file={file} report={report} attachment={item.kind==='user'} key={file.id||index}/>)}</div>}
+     : <ArtifactLink file={file} report={report} key={file.id||index}/>)}</div>):null}
     {incomplete&&<small className="assistant-status" role="status">{t('chat.statusIncomplete')}</small>}
     {delivery&&<small className="message-delivery pending" data-status={item.status} role="status">{delivery}</small>}
    </div>
    </ChatA2uiReply.Provider>
   </article>;
-},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuotePreview===after.onQuotePreview&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
+},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
  (before.animate?before.clip===after.clip:true)&&before.item.id===after.item.id&&before.item.kind===after.item.kind&&
  before.item.text===after.item.text&&before.item.status===after.item.status&&before.item.seenAt===after.item.seenAt&&
  JSON.stringify(before.item.artifacts)===JSON.stringify(after.item.artifacts)&&
@@ -209,7 +213,7 @@ function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:num
   window.addEventListener('scroll',onClose,true);window.addEventListener('resize',onClose);window.addEventListener('blur',onClose);
   return()=>{window.removeEventListener('pointerdown',outside,true);window.removeEventListener('keydown',key,true);window.removeEventListener('scroll',onClose,true);window.removeEventListener('resize',onClose);window.removeEventListener('blur',onClose);};
  },[onClose]);
- const copy=async()=>{onClose();try{await desktop('CopyText',item.text);}catch{report(t('chat.copyFailed'));}};
+ const copy=async()=>{onClose();try{await desktop('CopyText',item.questionReply?.answer??(item.media&&item.kind==='user'?item.media.caption??'':item.text));}catch{report(t('chat.copyFailed'));}};
  return createPortal(<div ref={node} className="message-menu" role="menu" aria-label={t('chat.messageActions')}
   style={{left:Math.max(8,Math.min(x,innerWidth-176)),top:Math.max(8,Math.min(y,innerHeight-94))}}>
   <button role="menuitem" onClick={()=>{onQuote(item);onClose();}}><ArrowBendUpLeftIcon size={16} aria-hidden="true"/><span>{t('chat.quoteMessage')}</span></button>
@@ -234,6 +238,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const draft=useRef(''),hasTextRef=useRef(false),selection=useRef<Range|null>(null);
  const quotedRef=useRef<QuotedMessage|null>(null);
  const [quoted,setQuoted]=useState<QuotedMessage|null>(null);
+ const [unstagedPaste,setUnstagedPaste]=useState(loadPastedText);
  const [hasText,setHasText]=useState(false),[refs,setRefs]=useState<string[]>([]),[files,setFiles]=useState<DraftFile[]>([]);
  const [pluginLabels,setPluginLabels]=useState<Record<string,string>>({});
  const [multiline,setMultiline]=useState(false);
@@ -388,7 +393,41 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   }catch(e){if(generation===lifetime.current)setError(e instanceof Error?e.message:t('chat.pickFilesFailed'));}
   finally{if(generation===lifetime.current){setBusy(false);input.current?.focus();}}
  };
+ const stageText=async(paste:PastedText)=>{
+  setUnstagedPaste(paste);retainPastedText(paste);
+  const ticket=fileOrder.current.request(),generation=lifetime.current;
+  const range=input.current&&composerSelection(input.current);
+  setBusy(true);setFeedback('');setError('');
+  try{
+   const value=await desktop<DraftFile[]>('StagePastedText',paste.id,paste.text)
+    .catch(()=>desktop<DraftFile[]>('DraftFiles'));
+   if(generation!==lifetime.current)return;
+   if(!value.some(file=>file.id===`paste-${paste.id}`))return;
+   if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);}
+   retainPastedText(null);setUnstagedPaste(null);
+  }catch{/* The original remains available in the composer for readback or retry. */}
+  finally{
+   if(generation===lifetime.current){
+    setBusy(false);
+    if(input.current)requestAnimationFrame(()=>{if(generation===lifetime.current&&input.current)restoreComposerSelection(input.current,range);});
+   }
+  }
+ };
+ const removeTextPaste=async(paste:PastedText)=>{
+  const ticket=fileOrder.current.request(),generation=lifetime.current;
+  setBusy(true);
+  try{
+   const value=await desktop<DraftFile[]>('RemoveFile',`paste-${paste.id}`);
+   if(generation!==lifetime.current)return;
+   if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);}
+   retainPastedText(null);setUnstagedPaste(null);
+  }catch{if(generation===lifetime.current)setError(t('chat.attachmentUpdateFailed'));}
+  finally{if(generation===lifetime.current){setBusy(false);input.current?.focus({preventScroll:true});}}
+ };
  const paste=async(e:ClipboardEvent<HTMLDivElement>)=>{
+  const longText=!unstagedPaste&&longPlainPaste(e.clipboardData);
+  if(longText){e.preventDefault();await stageText({id:crypto.randomUUID(),text:longText});return;}
+
   const types=Array.from(e.clipboardData.types);
   if(!e.clipboardData.files.length&&!types.some(type=>type==='Files'||type==='text/uri-list'||type==='public.file-url'||type.startsWith('image/'))){e.preventDefault();pasteComposer(e.currentTarget,e.clipboardData,pluginLabels);return;}
   e.preventDefault();
@@ -486,10 +525,10 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   }catch{if(generation===lifetime.current){setSendBlocked(true);setError(t(syncReadFailed||cleanupPending||pending.current?.progress.outcome==='accepted'?'chat.sentDraftSyncFailed':'chat.fileSelectionReadFailed'));}}
  };
  const submit=async()=>{
-  if(working.current||busy||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!(quotedRef.current?.localId?!!snapshot:canSubmit(snapshot))||(!draft.current.trim()&&!files.length))return;
+  if(working.current||busy||unstagedPaste||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!(quotedRef.current?.localId?!!snapshot:canSubmit(snapshot))||(!draft.current.trim()&&!files.length))return;
   working.current=true;setBusy(true);setError('');setExpanded(false);
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
-  const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:[draft.current,...files.filter(f=>f.image).map(f=>f.name)].filter(Boolean).join('\n'),status:'sending',details:'',activity:null,artifacts:files.filter(f=>!f.image).map(f=>({id:'',name:f.name})),quoted:request.quoted};
+  const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:draft.current,status:'sending',details:'',activity:null,artifacts:files.map(f=>({id:'',name:f.name})),quoted:request.quoted};
   const attempt={request,files:[...files],outgoing,progress:new SubmissionProgress(),generation:lifetime.current,draftRevision:saved.current.revision,editRevision:editGeneration.current,referencePositions:input.current?readComposer(input.current).referencePositions:[]};
   pending.current=attempt;onOutgoing?.(outgoing);
   // Move the message into chat in the same interaction frame. This is only a
@@ -569,7 +608,12 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  // Background draft cleanup does not add a second progress row or obscure Stop.
  // When preparation really blocks a send, show progress in that fixed-size action.
  const preparingSend=primaryAction==='send'&&!showRecovery&&(busy||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0));
- const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!sendBlocked&&!(cleanupPending&&files.length>0)&&(quoted?.localId?!!snapshot:canSubmit(snapshot))&&!!(hasText||files.length));
+ useEffect(()=>{
+  if(unstagedPaste&&files.some(file=>file.id===`paste-${unstagedPaste.id}`)){
+   retainPastedText(null);setUnstagedPaste(null);
+  }
+ },[files,unstagedPaste]);
+ const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!unstagedPaste&&!sendBlocked&&!(cleanupPending&&files.length>0)&&(quoted?.localId?!!snapshot:canSubmit(snapshot))&&!!(hasText||files.length));
  const interrupt=async()=>{
   if(busy||!loaded||!snapshot?.canInterrupt||stopping)return;
   setBusy(true);setError('');
@@ -583,18 +627,27 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const actionLabel=primaryAction==='stop'?(stopping?t('chat.stopping'):t('chat.stopWork')):snapshot?.canSteer&&snapshot.maintenance!=='dreaming'?t('chat.steerWork'):t('chat.send');
  const needsConnection=loaded&&!!(hasText||files.length)&&snapshot?.connection!=='ready'&&!snapshot?.canSteer;
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
- return <div className={`compose-area${multiline||files.length||quoted?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
+ return <div className={`compose-area${multiline||files.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onDragEnter={e=>{if(e.dataTransfer.types.includes('Files'))setDragging(true)}}
   onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true)}}}
   onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}}
   onDrop={()=>setDragging(false)}>
   <div className="composer-scroll">
-  {(!!quoted||!!files.length)&&<div className="composer-context">
+  {(!!quoted||!!files.length||!!unstagedPaste)&&<div className="composer-context">
   {quoted&&<div className="composer-quote"><p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
-  {!!files.length&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
-   {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}><DraftThumbnail file={f} returnFocus={input.current}/><button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
+  {(files.length>0||unstagedPaste)&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
+   {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}>{f.id.startsWith('paste-')?<DraftTextAttachment id={f.id} text={f.textPreview} report={setError}/>:<DraftThumbnail file={f} returnFocus={input.current}/>}<button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
 
+   {unstagedPaste&&<li className="pending-pasted-text">
+    <DraftTextAttachment text={unstagedPaste.text} original={unstagedPaste.text} report={setError}/>
+    <button type="button" disabled={busy} aria-label={t('chat.removeAttachment',{name:t('chat.pastedText')})}
+     onClick={()=>void removeTextPaste(unstagedPaste)}><XIcon size={12} weight="bold" aria-hidden="true"/></button>
+   </li>}
   </ul>}
+  {unstagedPaste&&!busy&&<div className="pasted-text-feedback" role="status">
+   <span>{t('chat.pasteTextSaveFailed')}</span>
+   <button type="button" className="text-action" onClick={()=>void stageText(unstagedPaste)}>{t('chat.retryPastedText')}</button>
+  </div>}
   </div>}
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
@@ -649,6 +702,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const quoteConsumed=useCallback(()=>setQuoteRequest(null),[]);
  const showQuotePreview=useCallback((quote:QuotedMessage)=>setQuotePreview(quote),[]);
  useEffect(()=>{if(!active){setMenu(null);setQuotePreview(null);}},[active]);
+ const holdUserText=useCallback(()=>{if(position.current)position.current.following=false;},[]);
  const stage=useCallback((item:Item,remove=false)=>{if(item.status==='sending'){position.current?.latest();setUnread(false);}setOutgoing(previous=>{const prior=previous.find(p=>p.requestId===item.requestId);const remaining=previous.filter(p=>p.requestId!==item.requestId);return remove?remaining:[...remaining,prior?.status==='accepted'?prior:item];});},[]);
  const a2uiSubmission=useChatA2uiSubmission(snapshot,refresh,stage);
  useEffect(()=>{const known=new Set(snapshot?.items.map(i=>i.requestId).filter(Boolean));setOutgoing(previous=>previous.filter(i=>!known.has(i.requestId)));},[snapshot]);
@@ -760,7 +814,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} report={setError} onContextMenu={showMenu} onQuotePreview={showQuotePreview} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+    <Message item={i} report={setError} onContextMenu={showMenu} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
    </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}

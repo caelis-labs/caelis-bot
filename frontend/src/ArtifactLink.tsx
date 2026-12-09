@@ -4,9 +4,8 @@ import { createPortal } from 'react-dom';
 import { backend, desktop } from './desktop';
 import type { Artifact,TaskFileCopy } from './backend/contract';
 import { useI18n } from './i18n';
-import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
-
-const textFile = (name: string) => /\.(a2ui|txt|md|markdown|json|jsonl|sql|log|csv|tsv|ya?ml|xml|toml|ini|sh|py|go|swift|js|ts|tsx|css|html)$/i.test(name);
+import {AttachmentPreview,textFile} from './AttachmentPreview';
+import {attachmentExcerpt} from './text-attachment';
 const fileLabel = (value: string) => {
  const name = value.replaceAll('\\','/').split('/').at(-1) || 'artifact';
  return name.length > 255 || /[\u0000-\u001f\u007f]/.test(name) ? 'artifact' : name;
@@ -20,11 +19,21 @@ export function ArtifactLink({ file, report, attachment = false, label }: { file
  const openMenu = (x:number, y:number) => setPosition({x:Math.max(8,Math.min(x,innerWidth-210)),y:Math.max(8,Math.min(y,innerHeight-235))});
  const [copyInfo,setCopyInfo]=useState<TaskFileCopy|null>(null),[fetching,setFetching]=useState(false);
  const name = fileLabel(file.name);
- const dot = name.lastIndexOf('.');
- const extension = dot > 0 && name.length - dot <= 12 ? name.slice(dot) : '';
- const attachmentLabel = <><PaperclipIcon size={14} aria-hidden="true"/><span className="sent-file-name">{name.slice(0, name.length - extension.length)}</span>{extension && <span className="sent-file-extension">{extension}</span>}</>;
  const inline = label !== undefined;
  const isText = textFile(name);
+ const [excerpt,setExcerpt]=useState('');
+ useEffect(()=>{
+  if(!attachment||!isText||!file.id||!trigger.current)return;
+  let active=true;
+  const observer=new IntersectionObserver(entries=>{
+   if(!entries.some(entry=>entry.isIntersecting))return;
+   observer.disconnect();
+   void desktop<string>('ArtifactExcerpt',file.id).then(value=>{if(active)setExcerpt(attachmentExcerpt(value));}).catch(()=>{});
+  });
+  observer.observe(trigger.current);
+  return()=>{active=false;observer.disconnect();};
+ },[attachment,file.id,isText]);
+ const attachmentLabel=<AttachmentPreview name={name} summary={excerpt}/>;
  const failure = () => report(t('chat.artifactUnavailable'));
  const action = (method:string,...args:unknown[]) => {
   setPosition(null);
@@ -45,9 +54,9 @@ export function ArtifactLink({ file, report, attachment = false, label }: { file
   return()=>{window.removeEventListener('pointerdown',outside,true);window.removeEventListener('keydown',escape,true);};
  },[position]);
  if(inline && !file.id)return <span className="message-link-unavailable">{label} <small>({t('chat.artifactUnavailable')})</small></span>;
- if(attachment && !file.id)return <span className="sent-file" title={name}>{attachmentLabel}</span>;
+ if(attachment && !file.id)return <span className="sent-file" role="img" aria-label={name}>{attachmentLabel}</span>;
  return <>
-  <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'} title={inline||attachment?name:undefined} aria-label={attachment?name:undefined} onClick={()=>isText?action('ShowArtifactPreview',...(isWebSurface()?[name]:[])):action('OpenArtifact')} onContextMenu={event=>{
+  <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'} title={inline?name:undefined} aria-label={attachment?name:undefined} aria-description={attachment&&excerpt?excerpt:undefined} onClick={()=>isText?action('ShowArtifactPreview',...(isWebSurface()?[name]:[])):action('OpenArtifact')} onContextMenu={event=>{
    event.preventDefault();event.stopPropagation();openMenu(event.clientX,event.clientY);
   }} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const box=event.currentTarget.getBoundingClientRect();openMenu(box.left,box.bottom+4);}}}>
    {inline?label:attachment?attachmentLabel:<><span aria-hidden="true">↗</span>{name}</>}

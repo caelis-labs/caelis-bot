@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	artifactPreviewLimit = 256 << 10
-	artifactCopyLimit    = 1 << 20
+	artifactPreviewLimit   = 256 << 10
+	artifactCopyLimit      = 1 << 20
+	attachmentExcerptLimit = 2048
 )
 
 type ArtifactPreview struct {
@@ -253,4 +254,13 @@ func (s *Service) SaveArtifactAs(id, name string) error {
 		return errors.New("无法保存文件")
 	}
 	return nil
+}
+
+func (s *Service) ArtifactExcerpt(id string) (string, error) {
+	path, err := s.artifactPath(id)
+	if err != nil {
+		return "", err
+	}
+	value, err := readArtifactText(path, attachmentExcerptLimit, true)
+	return value.Text, err
 }
