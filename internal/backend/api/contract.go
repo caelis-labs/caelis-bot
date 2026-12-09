@@ -216,8 +216,10 @@ type AsyncQuestion struct {
 // MediaPresentation describes App-owned images retained for a chat item.
 // IDs are opaque byte handles; paths and model inputs never enter the renderer.
 type MediaPresentation struct {
-	Images  []MediaImage `json:"images"`
-	Caption string       `json:"caption,omitempty"`
+	Images          []MediaImage `json:"images"`
+	Caption         string       `json:"caption,omitempty"`
+	AttachmentOrder []string     `json:"attachmentOrder,omitempty"`
+	InputIndices    []int        `json:"-"`
 }
 
 // ChatLink describes a Markdown destination already present in the message.

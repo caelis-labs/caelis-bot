@@ -4,6 +4,7 @@ import {backend,desktop} from './desktop';
 import type {ScreenImage,ScreenPresentation} from './backend/contract';
 import {useI18n} from './i18n';
 import { XIcon } from './SettingsIcons';
+import {UserMessageText} from './UserMessageText';
 
 function useImage(id:string,thumbnail:boolean) {
  const [url,setURL]=useState(''),[failed,setFailed]=useState(false);
@@ -43,14 +44,14 @@ function ImageViewer({image,close,report}:{image:ScreenImage;close:()=>void;repo
   {url&&!failed?<img className="screen-full-image" src={url} alt={label} onError={fail}/>:<p role="status">{failed?t('chat.screenImageUnavailable'):t('common.loading')}</p>}
  </dialog>;
 }
-export function ScreenMessage({value,note,report}:{value:ScreenPresentation;note:string;report:(message:string)=>void}) {
+export function ScreenMessage({value,note,report,onToggleUserText}:{value:ScreenPresentation;note:string;report:(message:string)=>void;onToggleUserText:()=>void}) {
  const {t}=useI18n(),[open,setOpen]=useState<ScreenImage|null>(null);
  useEffect(()=>{const close=()=>setOpen(null);window.addEventListener('history-close',close);return()=>window.removeEventListener('history-close',close);},[]);
  const selection=value.images?.find(i=>i.role==='selection');
  const source=value.application||t('chat.screenSelection');
  return <div className="screen-message">
   {selection?<div className="screen-image-card"><Thumbnail image={selection} label={t('chat.screenSelection')} source={source} onClick={()=>setOpen(selection)}/></div>:<div className="screen-source">{source}</div>}
-  {note&&<p className="screen-note">{note}</p>}
+  {note&&<UserMessageText className="screen-note" text={note} onToggle={onToggleUserText}/>}
   {open&&<ImageViewer image={open} close={()=>setOpen(null)} report={report}/>}
  </div>;
 }

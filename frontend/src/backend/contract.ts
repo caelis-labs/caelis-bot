@@ -191,6 +191,7 @@ export interface MediaImage {
 export interface MediaPresentation {
   images: Array<MediaImage>;
   caption?: string;
+  attachmentOrder?: Array<string>;
 }
 export interface ModelOption {
   profile?: string;
