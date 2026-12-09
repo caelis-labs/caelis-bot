@@ -125,7 +125,7 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 	return result, nil
 }
 
-func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service, func(context.Context, string, map[string]string) api.ToolResult) {
+func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service, func(context.Context, string, string, map[string]string) api.ToolResult) {
 	t.Helper()
 	options := fixtureOptions(t, "")
 	options.Agent.Args = []string{"--acp-draft-fixture"}
@@ -151,10 +151,14 @@ func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service
 	if err := r.ConfigureTasks(m, nil); err != nil {
 		t.Fatal(err)
 	}
-	return e, m, service, func(ctx context.Context, call string, args map[string]string) api.ToolResult {
+	return e, m, service, func(ctx context.Context, tool, call string, args map[string]string) api.ToolResult {
 		invocation := api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: call}
-		data, _ := json.Marshal(args)
-		return r.CallTool(api.WithToolInvocation(ctx, invocation), "bot_delegate", data)
+		var input any = args
+		if tool == "bot_tasks" {
+			input = map[string]any{"request": args}
+		}
+		data, _ := json.Marshal(input)
+		return r.CallTool(api.WithToolInvocation(ctx, invocation), tool, data)
 	}
 }
 
@@ -162,14 +166,14 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 	for _, entrance := range []string{"workbench", "delegate"} {
 		for _, mode := range []string{"immediate", "held"} {
 			t.Run(entrance+"/"+mode, func(t *testing.T) {
-				e, m, service, delegate := draftWorkerHarness(t)
+				e, m, service, callTool := draftWorkerHarness(t)
 				workspace := t.TempDir()
 				start := "start-running"
 				wantStatus := "running"
 				if mode == "held" {
 					start, wantStatus = "start-blocked", "awaiting_approval"
 				}
-				first := delegate(t.Context(), "first", map[string]string{"prompt": "worker-bridge:" + start, "workspace": workspace})
+				first := callTool(t.Context(), "bot_delegate", "first", map[string]string{"prompt": "worker-bridge:" + start, "workspace": workspace})
 				if first.IsError {
 					t.Fatalf("start rejected: %v", first.StructuredContent)
 				}
@@ -188,7 +192,7 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 						result <- service.ContinueWorkerTask(t.Context(), id, "workbench-followup", text)
 						return
 					}
-					out := delegate(t.Context(), "second", map[string]string{"task": id, "prompt": text})
+					out := callTool(t.Context(), "bot_delegate", "second", map[string]string{"task": id, "prompt": text})
 					data, _ := out.StructuredContent["data"].(map[string]any)
 					request, _ := data["requestId"].(string)
 					outcome, _ := data["outcome"].(string)
@@ -256,7 +260,7 @@ func bridgeMarker(t *testing.T, workspace, name string) (string, string) {
 }
 
 func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T) {
-	e, m, service, delegate := draftWorkerHarness(t)
+	e, m, service, callTool := draftWorkerHarness(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	workspace := t.TempDir()
@@ -268,7 +272,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		started <- task
 	})
 	go func() {
-		result <- delegate(ctx, "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
+		result <- callTool(ctx, "bot_delegate", "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
 	}()
 	session, original := bridgeMarker(t, workspace, "slow-start")
 	cancel() // End the request's UI wait while the Agent is still connected.
@@ -292,14 +296,24 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if got := cardStatus(); got != "sending" {
 		t.Fatalf("main Bot did not show the pending card: %q", got)
 	}
+	reconcile := callTool(t.Context(), "bot_tasks", "check-slow-start", map[string]string{"type": "reconcile", "task": id, "requestId": original})
+	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "pending" {
+		t.Fatalf("reconciling a live submission surfaced uncertainty: %v", reconcile.StructuredContent)
+	}
 	releaseReceipt(t, workspace, "slow-start", "insert")
 	waitFor(t, e, func(api.Snapshot) bool {
 		op, _ := m.ReconcileTaskRequest(t.Context(), id, original)
 		return op.Outcome == "accepted" && cardStatus() == "running"
 	})
-	refused := delegate(t.Context(), "reject", map[string]string{"task": id, "prompt": "worker-bridge:reject"})
+	refused := callTool(t.Context(), "bot_delegate", "reject", map[string]string{"task": id, "prompt": "worker-bridge:reject"})
 	if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
 		t.Fatalf("missing actual authentication refusal: %v", refused.StructuredContent)
+	}
+	_, refusedRequest := bridgeMarker(t, workspace, "reject")
+	reconcile = callTool(t.Context(), "bot_tasks", "check-rejection", map[string]string{"type": "reconcile", "task": id, "requestId": refusedRequest})
+	guidance, _ := reconcile.StructuredContent["guidance"].(string)
+	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "rejected" || !strings.Contains(guidance, "Sign in") {
+		t.Fatalf("reconciling a refusal did not preserve its guidance: %v", reconcile.StructuredContent)
 	}
 	workbench := service.ContinueWorkerTask(t.Context(), id, "workbench-auth", "worker-bridge:reject-workbench")
 	if workbench.ID != "workbench-auth" || workbench.Outcome == "accepted" {

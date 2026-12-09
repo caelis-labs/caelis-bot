@@ -403,7 +403,15 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("original_operation_unavailable", err)
 		}
-		return compactValue(map[string]any{"ok": true, "data": v}, false)
+		value := map[string]any{"ok": true, "data": v}
+		if v.Pending && (v.Kind == "start" || v.Kind == "send") && v.Outcome == "unknown" {
+			value["outcome"] = "pending"
+			value["guidance"] = "The Host is still observing this submission. Describe ordinary sending progress if needed."
+		} else if v.Outcome == "rejected" && v.Rejection != "" {
+			value["outcome"] = "rejected"
+			value["guidance"] = delegationRejectionGuidance(v.Rejection)
+		}
+		return compactValue(value, false)
 	case "file":
 		if p, ok := provider.(api.TaskFileMaterializer); ok {
 			v, err := p.MaterializeTaskFile(bounded, str(q, "task"), str(q, "file"), true)
