@@ -204,7 +204,9 @@ def main():
                        env=env, check=True, timeout=60)
         if args.pending_operation:
             (profile / "Web").mkdir(mode=0o700, exist_ok=True)
-            unknown_bytes = json.dumps({"qa-original-unknown-operation": {"digest": "qa-original-digest", "owner": "qa-original-session", "state": "pending"}}).encode()
+            unknown_bytes = json.dumps({"qa-original-unknown-operation": {
+                "digest": "qa-original-digest", "owner": "qa-original-session", "state": "pending", "at": 1234567890,
+            }}).encode()
             (profile / "Web" / "operations.json").write_bytes(unknown_bytes)
             (profile / "Web" / "operations.json").chmod(0o600)
         # Original business bytes must never be restored from a code backup.
