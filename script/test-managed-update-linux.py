@@ -225,6 +225,10 @@ def main():
             assert time.monotonic() < deadline, "bootstrap timeout"
             time.sleep(0.2)
         first = until(lambda s: s["current"]["version"] == a["version"])
+        if args.pending_operation:
+            journal = profile / "Web" / "operations.json"
+            checkpoint = journal.read_bytes()
+            assert json.loads(checkpoint) == json.loads(unknown_bytes)
         selected = json.loads((install / "current.json").read_text())["release"]
         direct = subprocess.run([str(install / "versions" / selected / "caelisbot"), "serve", "--data-dir", str(root / "forbidden-second-profile"), "--web=false"],
                                 env=env, capture_output=True, timeout=20)
@@ -277,7 +281,7 @@ def main():
             command("cancel", transactionId=pending_receipt["transactionId"], revision=waiting["revision"])
             assert status()["state"] == "ready"
             assert request("/api/v1/updates/receipts/" + pending_body["id"])[1] == pending_receipt
-            assert (profile / "Web" / "operations.json").read_bytes() == unknown_bytes
+            assert journal.read_bytes() == checkpoint
             record("original-unknown-operation-blocks-idle-install-and-survives-cancel")
         # The explicit Web action hands off the same profile with its original
         # unknown Web receipt. The ordinary case still exercises idle install.
@@ -298,7 +302,7 @@ def main():
         assert notebook.read_text() == "original-profile-identity\n"
         record("a-to-b-original-receipt-multitab-health", transaction=tx, current=installed["current"])
         if args.pending_operation:
-            assert json.loads((profile / "Web" / "operations.json").read_bytes()) == json.loads(unknown_bytes)
+            assert journal.read_bytes() == checkpoint
             record("manual-install-preserves-original-unknown-operation")
             evidence["success"] = True
             return
