@@ -94,7 +94,7 @@ test('missing collections and failed reads retain observed text and history whil
  const original=[{id:'output',kind:'assistant',status:'streaming',text:'already received'}];
  let reads=0;
  const f=reader({readObservation:async()=>{
-  reads++;if(reads===3)throw Error('fixture disconnected');
+  reads++;if(reads===3||reads===4)throw Error('fixture disconnected');
   return reads===1?observation(original):reads===2?observation(null):observation([{...original[0],text:'continued original output'}]);
  },readHistory:async()=>{if(reads>1)throw Error('native history temporarily unavailable');return transcript('retained history')}});
  await f.poll.read();await f.poll.read();
@@ -102,6 +102,8 @@ test('missing collections and failed reads retain observed text and history whil
  f.advance();await f.poll.read();
  assert.equal(f.observations.length,2,'failed observation cannot replace the prior successful projection');
  assert.equal(f.histories.at(-1).messages[0].text,'retained history');
+ assert.equal(f.historyFailures.includes(true),false);assert.equal(f.observationFailures.includes(true),false);
+ f.advance();await f.poll.read();
  assert.equal(f.historyFailures.at(-1),true);assert.equal(f.observationFailures.at(-1),true);
  await f.poll.read();assert.equal(f.observations.at(-1).items[0].text,'continued original output');
  assert.equal(f.observationFailures.at(-1),false);
@@ -114,7 +116,7 @@ test('synchronous and malformed observation failures release the in-flight guard
   return Promise.resolve(reads===2?{task:null,items:[]}:observation([]));
  }});
  for(let n=0;n<3;n++)await f.poll.read();
- assert.equal(reads,3);assert.deepEqual(f.observationFailures,[true,true,false]);
+ assert.equal(reads,3);assert.deepEqual(f.observationFailures,[true,false]);
  assert.equal(f.observations.length,1);
 });
 
@@ -129,11 +131,79 @@ test('overlapping ticks do not duplicate reads and a closed task view ignores la
 test('completed is separate from history readability and history read resumes after failure',async()=>{
  let histories=0;
  const f=reader({readObservation:async()=>observation([],'completed'),readHistory:async()=>{if(++histories===1)throw Error('history not ready');return transcript('final native result','completed')}});
- await f.poll.read();assert.equal(f.historyFailures.at(-1),true);assert.equal(f.observations[0].task.status,'completed');
+ await f.poll.read();assert.equal(f.historyFailures.includes(true),false);assert.equal(f.observations[0].task.status,'completed');
  f.advance();await f.poll.read();assert.equal(f.histories.at(-1).messages[0].text,'final native result');
  f.advance();await f.poll.read();assert.equal(histories,2,'settled terminal history does not need repeated reads');
 });
 
+
+test('a failed forced history read recovers even after the live trigger leaves the observation window',async()=>{
+ const row=(id,kind)=>({id,historyId:id,kind,turnKey:'turn',status:'completed',text:id});
+ const anchor=row('anchor','assistant'),input=row('new-input','user'),progress=row('progress','assistant');
+ const page=items=>({status:'running',messages:[],history:{items,paged:true}});
+ let frame=0,reads=0;
+ const views=[[anchor],[anchor,input],[anchor,input,progress],[anchor,progress]];
+ const f=reader({stableReads:true,
+  readObservation:async id=>{
+   assert.equal(id,'original-task');
+   return {...observation(views[frame]),revision:String(frame),activeTurnKey:'turn'};
+  },
+  readHistory:async id=>{
+   assert.equal(id,'original-task');
+   reads++;
+   if(frame===1||frame===2)throw Error('history disconnected');
+   return page(frame===0?[anchor]:[anchor,input,progress]);
+  },
+ });
+ await f.poll.read();assert.equal(reads,1);
+ frame=1;f.advance();await f.poll.read();
+ assert.equal(reads,2);assert.equal(f.historyFailures.includes(true),false);
+ frame=2;f.advance();await f.poll.read();
+ assert.equal(reads,3);assert.equal(f.historyFailures.at(-1),true);
+ assert.equal(f.observationFailures.at(-1),false);
+ frame=3;f.advance();await f.poll.read();
+ assert.equal(reads,4,'a successful old generation cannot suppress outstanding recovery');
+ assert.equal(f.historyFailures.at(-1),false);
+ assert.deepEqual(workerMessages(f.histories.at(-1),f.observations.at(-1).items).map(row=>row.id),['anchor','new-input','progress']);
+ f.advance();await f.poll.read();assert.equal(reads,4,'the healthy generation settles again');
+});
+
+test('reconnect keeps a refresh pending behind the in-flight read and coalesces repeated signals',async()=>{
+ let finish,reads=0;
+ const value=transcript('native history','completed');
+ const f=reader({stableReads:true,readObservation:async()=>observation([],'completed'),
+  readHistory:id=>{
+   assert.equal(id,'original-task');
+   return ++reads===1?new Promise(resolve=>finish=resolve):Promise.resolve(value);
+  },
+ });
+ const pending=f.poll.read();
+ await f.poll.reconnect();await f.poll.reconnect();
+ assert.equal(reads,1);
+ finish(value);await pending;
+ await f.poll.read();assert.equal(reads,1,'reconnect retains the history throttle');
+ f.advance();await f.poll.read();
+ assert.equal(reads,2);
+ f.advance();await f.poll.read();
+ assert.equal(reads,2);
+});
+
+test('an unchanged native revision clears the exhausted observation notice',async()=>{
+ const baseline=observation([{id:'live',kind:'assistant',text:'received',status:'inProgress'}]);
+ let offline=false,stale=false;
+ const f=reader({stableReads:true,observationStale:value=>{stale=value;},readObservation:async()=>{
+  if(offline)throw Error('connection dropped');
+  return baseline;
+ }});
+ await f.poll.read();offline=true;
+ await f.poll.read();assert.equal(f.observationFailures.includes(true),false);
+ assert.equal(stale,true,'a single missed observation still disables actions on the stale snapshot');
+ await f.poll.read();assert.equal(f.observationFailures.at(-1),true);
+ offline=false;await f.poll.read();
+ assert.equal(f.observationFailures.at(-1),false);
+ assert.equal(stale,false);
+ assert.equal(f.observations.length,1,'recovery never needs to repaint the identical output');
+});
 
 test('the unified Worker message protocol joins only exact Runtime identities and includes live user input',()=>{
  const user={id:'native-user-live',historyId:'msg-user',kind:'user',text:'same',status:'completed'};
@@ -430,7 +500,7 @@ test('a cache advance reopens native history before it cuts a finished tool grou
  await f.poll.read();
  assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before,'failed history read must not truncate the visible group');
  assert.equal(f.observations.at(-1).canContinue,true,'the original controls still observe their current state');
- assert.equal(f.historyFailures.at(-1),true);
+ assert.equal(f.historyFailures.includes(true),false,'the first transient failure stays silent');
  const priorReads=reads;
  historyUnavailable=false;
  f.advance();await f.poll.read();

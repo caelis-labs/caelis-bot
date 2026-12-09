@@ -22,6 +22,6 @@ export function WorkerTaskWindow(){
  useEffect(()=>{if(title)void desktop('UpdateWorkerTaskWindowTitle',id,title).catch(()=>{})},[id,title]);
  return <WorkerChat id={id} task={current} output={output} trailing={
   <InteractionDrawer key={id} queue={interactionQueue(output.observation?.approvals,output.observation?.questions)}
-   refresh={output.refresh} unavailable={output.observationFailed}/>
+   refresh={output.refresh} unavailable={output.observationUnavailable}/>
  }/>;
 }
