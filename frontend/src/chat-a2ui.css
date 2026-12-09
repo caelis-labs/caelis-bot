@@ -309,6 +309,10 @@ button.chat-a2ui-submit:disabled {
  text-align: left;
  border-bottom: 1px solid var(--line);
  padding: 7px 11px;
+ word-break: keep-all;
+}
+.chat-a2ui-table th {
+ white-space: nowrap;
 }
 .history-surface .chat-a2ui-table :is(th, td):first-child {
  min-inline-size: auto;

@@ -513,10 +513,17 @@ test('chart data normalization, axis scaling, and formatting preserve small valu
 
 test('static channel projection converts LineChart, BarChart and PieChart to readable Markdown tables', () => {
  const resourceZh = projectChannelCard(fileSource('resource-utilization'), true);
+ assert.match(resourceZh, /上升 4\.2 个百分点/);
  assert.match(resourceZh, /\*\*当前利用率 vs 30 天预测\*\*/);
  assert.match(resourceZh, /\| 项目 \| 当前利用率 \| 30天预测 \|/);
  assert.match(resourceZh, /\| 内存 \| 68\.8% \| 62\.6% \|/);
  assert.match(resourceZh, /\| OSS \| 0\.77% \| 0\.73% \|/);
+ assert.match(resourceZh, /\| 内存 \| 68\.8% \| 62\.6% \| -6\.2 个百分点 \|/);
+ assert.match(resourceZh, /\| Ceph \| 56\.2% \| 60\.4% \| \+4\.2 个百分点 \|/);
+ assert.match(resourceZh, /\| OSS \| 0\.77% \| 0\.73% \| -0\.04 个百分点 \|/);
+ for (const wrongUnit of ['+4.2%', '-6.2%', '-4.3%', '-2.9%', '-0.04%', '上升 4.2%']) {
+  assert.equal(resourceZh.includes(wrongUnit), false, `unexpected percentage unit on delta: ${wrongUnit}`);
+ }
 
  const multiEn = projectChannelCard(charts, false);
  assert.match(multiEn, /\*\*Utilization vs forecast\*\*/);

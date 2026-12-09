@@ -101,18 +101,24 @@ func TestBundledChartCardProjection(t *testing.T) {
 	}, true)
 	for _, want := range []string{
 		"**资源利用率与 30 天预测**",
+		"上升 4.2 个百分点",
 		"| 项目 | 当前利用率 | 30天预测 |",
 		"| 内存 | 68.8% | 62.6% |",
 		"| CPU | 63.7% | 59.4% |",
 		"| Ceph | 56.2% | 60.4% |",
 		"| SFS | 33.3% | 30.4% |",
 		"| OSS | 0.77% | 0.73% |",
+		"| 内存 | 68.8% | 62.6% | -6.2 个百分点 |",
+		"| CPU | 63.7% | 59.4% | -4.3 个百分点 |",
+		"| Ceph | 56.2% | 60.4% | +4.2 个百分点 |",
+		"| SFS | 33.3% | 30.4% | -2.9 个百分点 |",
+		"| OSS | 0.77% | 0.73% | -0.04 个百分点 |",
 	} {
 		if !strings.Contains(gotZh, want) {
 			t.Fatalf("resource chart channel projection missing %q:\n%s", want, gotZh)
 		}
 	}
-	for _, leak := range []string{"<a2ui>", "BarChart(", "resource-utilization.a2ui"} {
+	for _, leak := range []string{"<a2ui>", "BarChart(", "resource-utilization.a2ui", "+4.2%", "-6.2%", "-4.3%", "-2.9%", "-0.04%", "上升 4.2%"} {
 		if strings.Contains(gotZh, leak) {
 			t.Fatalf("resource chart channel projection leaked %q:\n%s", leak, gotZh)
 		}

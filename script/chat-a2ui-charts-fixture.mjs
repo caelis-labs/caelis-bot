@@ -31,7 +31,7 @@ window.fixtureA2uiCharts = async () => {
    turnKey: 'charts-resource-reply',
    kind: 'assistant',
    status: 'completed',
-   text: '核心资源利用率与 30 天预测如下（Ceph 预计上升 4.2%，内存与 CPU 回落，OSS 维持低水位）：\n\n[resource-utilization.a2ui](resource-utilization.a2ui#sha256=fixture)',
+   text: '核心资源利用率与 30 天预测如下（Ceph 预计上升 4.2 个百分点，内存与 CPU 回落，OSS 维持低水位）：\n\n[resource-utilization.a2ui](resource-utilization.a2ui#sha256=fixture)',
    links: [{destination: 'resource-utilization.a2ui#sha256=fixture', file: {id: 'fixture-resource-a2ui', name: 'resource-utilization.a2ui', a2ui: true}}],
    artifacts: [],
   },
