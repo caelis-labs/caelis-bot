@@ -261,6 +261,16 @@ test('authoring and inline chat diagnose the original digit write and retain str
  assert.equal(inspectChatSurface('root = Column([other])\nother = Row([root])').diagnostic?.code, 'graph-cycle');
 });
 
+test('the chat expression budget counts nested calls per branch', () => {
+ const sum = depth => 'sum(['.repeat(depth) + '1' + ',1])'.repeat(depth);
+ const text = depth => `root = Text(display(${sum(depth - 1)},"0"))`;
+ assert.ok(compileChatSurface(text(5)));
+ const {diagnostic} = inspectChatSurface(text(6));
+ assert.deepEqual([diagnostic.code, diagnostic.component, diagnostic.property, diagnostic.limit],
+  ['expression-depth', 'root', 'text', 5]);
+ assert.ok(compileChatSurface(`root = Text(display(sum([${sum(3)},${sum(3)}]),"0"))`));
+});
+
 test('packaged checker accepts and diagnoses the same files', () => {
  const offline = readFileSync(new URL('../frontend/dist/a2ui-authoring/a2ui-preview.html', import.meta.url), 'utf8');
  assert.doesNotMatch(offline, /process\.env\.NODE_ENV/, 'React browser bundle needs a build-time mode');
