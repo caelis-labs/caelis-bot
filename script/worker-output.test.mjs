@@ -421,13 +421,17 @@ test('opening a settled Worker does not repeat a history page that covers the cu
  const input={id:'input',historyId:'input',kind:'user',turnKey:'turn-one',status:'completed',text:'Original input'};
  const answer={...input,id:'answer',historyId:'answer',kind:'assistant',text:'Original result'};
  const next={...input,id:'next',historyId:'next',turnKey:'turn-two',text:'New input'};
- for(const firstPage of [[input,answer],[input]]){
-  const current=firstPage.length===2?[input,answer]:[input,answer,next];
+ const cases=[
+  {current:[input,answer],firstPage:[input,answer],expectedReads:1},
+  {current:[input,answer,next],firstPage:[input,answer],expectedReads:2},
+  {current:[input,answer,next],firstPage:[next],before:'older-turn',expectedReads:1},
+ ];
+ for(const {current,firstPage,before,expectedReads} of cases){
   let reads=0;
   const f=reader({stableReads:true,readObservation:async()=>observation(current,'completed'),
-   readHistory:async()=>({status:'completed',messages:[],history:{items:++reads===1?firstPage:current,paged:true}})});
+   readHistory:async()=>({status:'completed',messages:[],history:{items:++reads===1?firstPage:current,paged:true,before}})});
   await f.poll.read();f.advance();await f.poll.read();
-  assert.equal(reads,firstPage.length===2?1:2,'only the matching terminal page can settle the initial read');
+  assert.equal(reads,expectedReads,'only the matching newest turn can settle the initial read');
  }
 });
 

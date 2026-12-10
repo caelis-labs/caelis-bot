@@ -255,9 +255,12 @@ export function createWorkerOutputReader(io:{
   if(!live||unavailable||!opening||!loaded||!io.stableReads||!workerTerminal.has(status)||
    lastTranscript?.status!==status||!lastTranscript.history?.paged||!observedRows)return;
   // The first parallel read starts before observation establishes a generation.
-  // Settle it only if its native page actually covers the original owner's rows.
-  if((!lastTranscript.history.items.length||observedRows.some(row=>row.kind!=='approvalNotice'))&&
-   !needsTimelineRead([],observedRows,[],lastTranscript)){
+  // The latest page can omit older turns when it has a cursor for them.
+  // Rows from a new continuation must still trigger a read.
+  const newestInput=lastTranscript.history.before?observedRows.filter(row=>row.kind==='user'&&row.turnKey&&row.historyId).at(-1):undefined;
+  const currentRows=newestInput?observedRows.slice(observedRows.indexOf(newestInput)):observedRows;
+  if((!lastTranscript.history.items.length||currentRows.some(row=>row.kind!=='approvalNotice'))&&
+   !needsTimelineRead([],currentRows,[],lastTranscript)){
    historyRequestedFor=historyGeneration();
    historySettled=true;
   }
