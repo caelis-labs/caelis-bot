@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type CSSProperties} from 'react';
 import {Recovery} from '../../SurfaceBoundary';
+import {SettingsSelect} from '../../SettingsSelect';
 import {ArrowClockwiseIcon, CaretUpDownIcon, CheckIcon} from '../../SettingsIcons';
 import type {ModelOption} from '../../backend/contract';
 import {useI18n} from '../../i18n';
@@ -38,6 +39,8 @@ export function ModelPicker({title, description, value, models, inherited = fals
 }) {
  const {t}=useI18n();
  const [source,setSource]=useState(initialSource||sources?.[0]?.id||'');
+ const [focusedSource,setFocusedSource]=useState<string|null>(null);
+ const sourcePanelID=useId();
  const [optimistic,setOptimistic]=useState<ModelSelection|null>(null), [busy,setBusy]=useState(false), [error,setError]=useState(false), [blocked,setBlocked]=useState(false);
  const working=useRef(false), queued=useRef<ModelSelection|null>(null), desired=useRef(value), saveRef=useRef(onSave);
  saveRef.current=onSave;
@@ -97,17 +100,31 @@ export function ModelPicker({title, description, value, models, inherited = fals
  return <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} busy={busy} returnFocus={anchor} onClose={onClose}>
   {follow&&<div className="model-picker-follow"><ModelRows models={[follow]} value={draft.model} disabled={blocked} onSelect={select}/></div>}
   {(sources||onRefresh)&&<div className="model-picker-toolbar">
-   <div className="model-picker-sources" role="group" aria-label={t('settings.connections')}>
-    {sources?.map(item=><button type="button" key={item.id} aria-pressed={item.id===source} onClick={()=>{setSource(item.id);onSource?.(item.id)}}>{item.label}</button>)}
-   </div>
+   {sources&&<div className="model-picker-sources" role="tablist" aria-label={t('runtime.modelSources')}
+    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
+    onKeyDown={event=>{
+     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+     const tabs=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+     const index=tabs.indexOf(event.target as HTMLButtonElement);
+     const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+tabs.length+(event.key==='ArrowRight'?1:-1))%tabs.length;
+     event.preventDefault();
+     tabs[next]?.focus();
+    }}>
+    {sources.map(item=><button type="button" role="tab" key={item.id} id={sourcePanelID+'-'+item.id} aria-controls={sourcePanelID}
+     aria-selected={item.id===source} tabIndex={item.id===(focusedSource||source)?0:-1} onFocus={()=>setFocusedSource(item.id)}
+     onClick={()=>{setSource(item.id);onSource?.(item.id)}}>{item.label}</button>)}
+   </div>}
    {onRefresh&&<button type="button" className="model-picker-refresh" title={t('runtime.refreshModels')} aria-label={t('runtime.refreshModels')} disabled={currentSource?.pending} onClick={()=>onRefresh(source)}><ArrowClockwiseIcon size={16} aria-hidden="true"/></button>}
   </div>}
-  <ModelRows models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={currentSource?.failed?t('settings.runtimeStatusFailed'):emptyMessage} disabled={blocked} onSelect={select}/>
-  {model&&<ModelParameters key={model.model} model={model} value={{...draft,effort,serviceTier:speedUnavailable?draft.serviceTier:tier}} disabled={blocked} onChange={change}/>}
-  {speedUnavailable&&<p role="status" className="settings-note">{t('runtime.savedSpeedUnavailable')}</p>}
-  {draft.model&&draft.model!==follow?.model&&!currentSource?.pending&&(!sources||(modelSources?.[draft.model]||selectedSource)===source)&&!selected&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
-  {model&&draft.effort&&!model.efforts.includes(draft.effort)&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
-  {currentSource?.failed&&visible.length>0&&<p role="status" className="settings-note">{t('settings.runtimeStatusFailed')}</p>}
+  <div id={sources?sourcePanelID:undefined} role={sources?'tabpanel':undefined} aria-labelledby={sources?sourcePanelID+'-'+source:undefined}
+   tabIndex={sources&&!visible.length?0:undefined}>
+   <ModelRows models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={currentSource?.failed?t('settings.runtimeStatusFailed'):emptyMessage} disabled={blocked} onSelect={select}/>
+   {model&&<ModelParameters key={model.model} model={model} value={{...draft,effort,serviceTier:speedUnavailable?draft.serviceTier:tier}} disabled={blocked} onChange={change}/>}
+   {speedUnavailable&&<p role="status" className="settings-note">{t('runtime.savedSpeedUnavailable')}</p>}
+   {draft.model&&draft.model!==follow?.model&&!currentSource?.pending&&(!sources||(modelSources?.[draft.model]||selectedSource)===source)&&!selected&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
+   {model&&draft.effort&&!model.efforts.includes(draft.effort)&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
+   {currentSource?.failed&&visible.length>0&&<p role="status" className="settings-note">{t('settings.runtimeStatusFailed')}</p>}
+  </div>
   {busy&&<p role="status" className="settings-note">{t('runtime.saving')}</p>}
   {error&&<Recovery message={t('runtime.actionFailed')} onRetry={onReload?()=>{void onReload().then(()=>{setError(false);setBlocked(false)}).catch(()=>{});}:undefined}/>}
   {onReset&&<button type="button" disabled={busy||blocked} className="text-action runtime-reset-binding" onClick={()=>void reset()}>{t('runtime.resetRoleDefaultBinding')}</button>}
@@ -128,9 +145,12 @@ export function ModelParameters({model,value,disabled=false,onChange}:{
  if(efforts.length<2&&speeds.length<2)return null;
  return <div className="model-parameters">
   {efforts.length>1&&<EffortScale efforts={efforts} value={value.effort||model?.defaultEffort||''} disabled={disabled} onChange={effort=>onChange({effort})}/>}
-  {speeds.length>1&&<div className="runtime-speed-row" role="group" aria-label={t('runtime.responseSpeed')}>
+  {speeds.length>1&&<div className="runtime-speed-row">
    <span className="runtime-parameter-heading">{t('runtime.responseSpeed')}</span>
-   <div className="model-speed-choices">{speeds.map(tier=><button type="button" key={tier.id} title={tier.description||undefined} aria-pressed={chosenTier===tier.id} disabled={disabled} onClick={()=>onChange({serviceTier:tier.id})}>{tierName(tier.id,tier.name,t)}</button>)}</div>
+   <SettingsSelect align="end" centered={false} aria-label={t('runtime.responseSpeed')} value={chosenTier} disabled={disabled}
+    onChange={event=>onChange({serviceTier:event.target.value})}>
+    {speeds.map(tier=><option key={tier.id} value={tier.id} title={tier.description||undefined}>{tierName(tier.id,tier.name,t)}</option>)}
+   </SettingsSelect>
   </div>}
  </div>;
 }

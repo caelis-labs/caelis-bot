@@ -39,9 +39,9 @@ async page => {
  await summaries.first().click();
  await picker.getByRole('button',{name:'Saved Model'}).waitFor();
  assert(JSON.stringify(requests)===JSON.stringify([['inspect-saved-setup','codex']]),'cold picker read several sources');
- await picker.getByRole('button',{name:'Antigravity'}).click();
+ await picker.getByRole('tab',{name:'Antigravity'}).click();
  await picker.getByText('没有找到可用模型').waitFor();
- await picker.getByRole('button',{name:'Codex'}).click();
+ await picker.getByRole('tab',{name:'Codex'}).click();
  await picker.getByRole('button',{name:'Saved Model'}).waitFor();
  assert(requests.length===2,'warm source was fetched again');
 

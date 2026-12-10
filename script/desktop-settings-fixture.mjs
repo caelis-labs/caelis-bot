@@ -13,8 +13,8 @@ const optionFor=(runtime,alternate=false)=>pickerFixture?{
  ...option,model:alternate?runtime+'/new':runtime==='codex'?option.model:runtime+'/first',
  name:alternate?'Additional '+runtime:runtime==='codex'?option.name:runtime==='caelis'?'Built-in Model':'Gemini Fixture',
  efforts:['low','medium','high','xhigh'],
- serviceTiers:runtime==='codex'?[{id:'default',name:'Standard',description:'Balanced latency'},{id:'priority',name:'Fast',description:'Priority service'},{id:'ultrafast',name:'Ultrafast',description:'Lowest latency'}]:[],
- defaultServiceTier:runtime==='codex'?'default':undefined,
+ serviceTiers:runtime==='codex'?[{id:'default',name:'Standard',description:'Balanced latency'},{id:'priority',name:'Fast',description:'Priority service'},{id:'ultrafast',name:'Ultrafast',description:'Lowest latency'}]:runtime==='antigravity'?[{id:'standard',name:'Standard'}]:[],
+ defaultServiceTier:runtime==='codex'?'default':runtime==='antigravity'?'standard':undefined,
 }:option;
 const selections=[],probes=[];
 window.fixtureSelections=selections;window.fixtureCatalogProbes=probes;
@@ -133,7 +133,12 @@ export const Call={ByName:async(name,...args)=>{
  case 'ExecutionSettings':return {...chatModel,approvalMode:'auto'};
  case 'LocalWorkerSelection':return {runtime:workerRuntime,work:workerModel};
  case 'SaveSelectedModel':
-  selections.push(args);if(window.fixtureSaveDelay)await sleep(window.fixtureSaveDelay);
+  selections.push(args);
+  if(window.fixtureHoldNextSave){
+   window.fixtureHoldNextSave=false;
+   await new Promise(resolve=>{window.fixtureReleaseSave=resolve});
+   window.fixtureReleaseSave=undefined;
+  }
   if(window.fixtureRuntimeFailure===args[1])throw Error('The selected Runtime is unavailable');
   if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
   else{workerRuntime=args[1];workerModel=args[2];}
