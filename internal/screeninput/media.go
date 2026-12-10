@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -198,6 +199,21 @@ func (m *Media) Bytes(id string, thumbnail bool) ([]byte, string, error) {
 	data, err := m.read(name, limit)
 	return data, mime, err
 }
+
+// OriginalFile resolves the persisted selection through its screen media ID.
+func (m *Media) OriginalFile(id string) (api.InputFile, error) {
+	_, mime, err := m.Bytes(id, false)
+	if err != nil {
+		return api.InputFile{}, err
+	}
+	key, index, _ := strings.Cut(id, "-")
+	name := "screenshot.png"
+	if mime == "image/jpeg" {
+		name = "screenshot.jpg"
+	}
+	return api.InputFile{Name: name, Path: filepath.Join(m.root, key, index)}, nil
+}
+
 func (m *Media) DataURL(id string, thumbnail bool) (string, error) {
 	data, mime, err := m.Bytes(id, thumbnail)
 	if err != nil {

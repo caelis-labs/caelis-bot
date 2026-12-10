@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/gif"
+	_ "image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -25,8 +27,10 @@ import (
 )
 
 type WindowsCaptureDocument struct {
-	ID              string           `json:"id"`
-	Image           string           `json:"image"`
+	ID    string `json:"id"`
+	Image string `json:"image"
+ _ "image/gif"
+ _ "image/jpeg"`
 	Width           int              `json:"width"`
 	Height          int              `json:"height"`
 	Window          screeninput.Rect `json:"window"`
@@ -100,7 +104,22 @@ func (c *windowsCapture) shouldHideBotWindows() bool {
 	defer c.mu.Unlock()
 	return !c.includeBot
 }
-func (d *windowsDriver) copyCaptureImage(b []byte) bool {
+func (d *windowsDriver) copyImage(b []byte) bool {
+	if !bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) {
+		config, _, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 16<<20 {
+			return false
+		}
+		decoded, _, err := image.Decode(bytes.NewReader(b))
+		if err != nil {
+			return false
+		}
+		var pngData bytes.Buffer
+		if png.Encode(&pngData, decoded) != nil {
+			return false
+		}
+		b = pngData.Bytes()
+	}
 	dib, err := windowsClipboardDIB(b)
 	if err != nil {
 		return false
@@ -769,7 +788,7 @@ func (s *Service) ExportWindowsCapture(v WindowsCaptureExport) error {
 			}
 			return err
 		}
-		if !driver.copyCaptureImage(data) {
+		if !driver.copyImage(data) {
 			return errors.New("clipboard unavailable")
 		}
 		return nil
@@ -791,7 +810,7 @@ func (s *Service) ExportWindowsCapture(v WindowsCaptureExport) error {
 		return e
 	}
 	if v.Action == "copy" {
-		if !driver.copyCaptureImage(data) {
+		if !driver.copyImage(data) {
 			return errors.New("clipboard unavailable")
 		}
 		closeCompleted = true

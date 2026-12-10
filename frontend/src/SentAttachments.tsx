@@ -11,9 +11,9 @@ function hasImagePreview(file:Artifact):boolean{
 export function SentAttachments({files,media,report}:{files?:Artifact[]|null;media?:MediaPresentation;report:(message:string)=>void}){
  const attachments=files??[];
  const entries=[
-  ...(media?.images??[]).map(image=>({id:image.id,node:<MessageImage key={image.id} value={image} hideName report={report}/> })),
+  ...(media?.images??[]).map(image=>({id:image.id,node:<MessageImage key={image.id} value={image} attachment report={report}/> })),
   ...attachments.map((file,index)=>({id:file.id,node:file.id&&hasImagePreview(file)
-   ?<MessageImage key={file.id} value={{...file,width:0,height:0}} hideName report={report}/>
+   ?<MessageImage key={file.id} value={{...file,width:0,height:0}} attachment report={report}/>
    :<ArtifactLink key={file.id||index} file={file} report={report} attachment/>})),
  ];
  if(!entries.length)return null;

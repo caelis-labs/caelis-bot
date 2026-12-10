@@ -1545,8 +1545,21 @@ void bot_capture_receipt(void *pointer,const char *json) {[( __bridge BotCapture
 void bot_capture_restore(void *pointer,const char *json) {[( __bridge BotCapture *)pointer restore:captureJSON(json)];}
 void bot_capture_stop(void *pointer) {BotCapture *c=(__bridge_transfer BotCapture *)pointer;[c stop];}
 
-int bot_capture_copy_image(const void *bytes,int length) {
-    if(!bytes||length<=0||length>8*1024*1024)return 0;
-    NSImage *image=[[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];if(!image)return 0;
-    [NSPasteboard.generalPasteboard clearContents];return [NSPasteboard.generalPasteboard writeObjects:@[image]];
+int bot_copy_image(const void *bytes,int length) {
+    if(!bytes||length<=0||length>20*1024*1024)return 0;
+    NSData *data=[NSData dataWithBytes:bytes length:length];
+    NSImage *image=[[NSImage alloc] initWithData:data];
+    if(!image||!image.isValid)return 0;
+    NSPasteboard *pasteboard=NSPasteboard.generalPasteboard;
+    const unsigned char pngSignature[]={137,80,78,71,13,10,26,10};
+    if(length>=sizeof(pngSignature)&&memcmp(bytes,pngSignature,sizeof(pngSignature))==0){
+        NSPasteboardItem *item=[NSPasteboardItem new];
+        [item setData:data forType:NSPasteboardTypePNG];
+        NSData *tiff=image.TIFFRepresentation;
+        if(tiff)[item setData:tiff forType:NSPasteboardTypeTIFF];
+        [pasteboard clearContents];
+        return [pasteboard writeObjects:@[item]];
+    }
+    [pasteboard clearContents];
+    return [pasteboard writeObjects:@[image]];
 }

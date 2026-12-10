@@ -245,6 +245,7 @@ export interface QuestionReply {
 export interface QuotedMessage {
   hostId?: string;
   localId?: string;
+  imageId?: string;
   role?: string;
   text?: string;
   excerpt?: boolean;

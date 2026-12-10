@@ -49,7 +49,7 @@ func (s *Service) chatActionOwner(ctx context.Context, source string, card bool)
 	if err != nil || item.ChatOwner == "" || strings.HasPrefix(item.ID, "worker-question:") || (card && (item.Kind != "assistant" || item.Status != "completed")) {
 		return api.Item{}, errors.New("original chat message unavailable")
 	}
-	if !card && item.Kind != "user" && item.Kind != "assistant" {
+	if !card && item.Kind != "user" && item.Kind != "assistant" && !(item.HasToolResult() && item.Media != nil) {
 		return api.Item{}, errors.New("original chat message unavailable")
 	}
 	return item, nil

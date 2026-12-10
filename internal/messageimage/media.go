@@ -360,37 +360,62 @@ func (s *Store) presentation(k string) *api.MediaPresentation {
 	}
 	return &api.MediaPresentation{Images: r.Images, Caption: r.Caption, InputIndices: r.InputIndices}
 }
-func (s *Store) DataURL(id string, thumbnail bool) (string, error) {
+
+// Original resolves only a registered image and validates the full-size bytes.
+func (s *Store) Original(id string) (api.InputFile, []byte, string, error) {
 	if s == nil {
-		return "", errors.New("image unavailable")
-	}
-	match := imageID.FindStringSubmatch(id)
-	if match == nil {
-		return "", errors.New("image unavailable")
+		return api.InputFile{}, nil, "", errors.New("image unavailable")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r, k, index, err := s.lookup(id)
+	if err != nil {
+		return api.InputFile{}, nil, "", err
+	}
+	idx := string(rune('0' + index))
+	data, err := s.read(k+"/"+idx, maxImage)
+	mime := r.MIMEs[index]
+	if _, _, ok := supported(data, mime); err != nil || !ok {
+		return api.InputFile{}, nil, "", errors.New("image unavailable")
+	}
+	return api.InputFile{Name: r.Images[index].Name, Path: filepath.Join(s.root, k, idx)}, data, mime, nil
+}
+
+func (s *Store) lookup(id string) (record, string, int, error) {
+	match := imageID.FindStringSubmatch(id)
+	if match == nil {
+		return record{}, "", 0, errors.New("image unavailable")
+	}
 	r, err := s.record(match[1])
-	i := int(match[2][0] - '0')
-	if err != nil || i >= len(r.Images) || r.Images[i].Unavailable {
-		return "", errors.New("image unavailable")
+	index := int(match[2][0] - '0')
+	if err != nil || index >= len(r.Images) || r.Images[index].Unavailable {
+		return record{}, "", 0, errors.New("image unavailable")
 	}
-	name := match[1] + "/" + match[2]
-	mime := r.MIMEs[i]
-	limit := int64(maxImage)
-	if thumbnail && mime != "image/webp" {
-		data, thumbMIME, err := s.thumbnailBytes(match[1], match[2], mime)
+	return r, match[1], index, nil
+}
+
+func (s *Store) DataURL(id string, thumbnail bool) (string, error) {
+	if thumbnail && s != nil {
+		s.mu.Lock()
+		r, k, index, err := s.lookup(id)
 		if err != nil {
-			return "", errors.New("image unavailable")
+			s.mu.Unlock()
+			return "", err
 		}
-		return "data:" + thumbMIME + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+		mime := r.MIMEs[index]
+		if mime != "image/webp" {
+			data, thumbMIME, err := s.thumbnailBytes(k, string(rune('0'+index)), mime)
+			s.mu.Unlock()
+			if err != nil {
+				return "", err
+			}
+			return "data:" + thumbMIME + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+		}
+		s.mu.Unlock()
 	}
-	data, err := s.read(name, limit)
-	if err != nil || int64(len(data)) > limit {
-		return "", errors.New("image unavailable")
-	}
-	if _, _, ok := supported(data, mime); !ok {
-		return "", errors.New("image unavailable")
+	_, data, mime, err := s.Original(id)
+	if err != nil {
+		return "", err
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }
@@ -450,15 +475,28 @@ func writeAtomic(path string, data []byte) error {
 // FileDataURL displays a checked open file without retaining another copy.
 // Its caller owns the file and authorization for the original path.
 func FileDataURL(file *os.File, preview bool) (string, error) {
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImage {
-		return "", errors.New("image unavailable")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	data, err := readImageFile(file)
 	if err != nil {
-		return "", errors.New("image unavailable")
+		return "", err
 	}
 	return BytesDataURL(data, preview)
+}
+
+// OriginalFileBytes validates the full-size bytes of an already authorized file.
+func OriginalFileBytes(file *os.File) ([]byte, error) {
+	data, err := readImageFile(file)
+	if _, _, ok := supported(data, detectImageMIME(data)); err != nil || !ok {
+		return nil, errors.New("image unavailable")
+	}
+	return data, nil
+}
+
+func readImageFile(file *os.File) ([]byte, error) {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImage {
+		return nil, errors.New("image unavailable")
+	}
+	return io.ReadAll(io.LimitReader(file, maxImage+1))
 }
 
 // BytesDataURL validates image bytes and encodes either a crisp Retina
@@ -493,11 +531,7 @@ func CachedFileDataURL(file *os.File, cachePath string, preview bool) (string, e
 			}
 		}
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImage {
-		return "", errors.New("image unavailable")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	data, err := readImageFile(file)
 	if err != nil {
 		return "", errors.New("image unavailable")
 	}

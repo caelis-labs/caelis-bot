@@ -79,6 +79,12 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 		}
 		return true, errors.New("worker_view_unavailable")
 	}
+	s.originalMediaImage = func(id string) (api.InputFile, []byte, error) { return backend.OriginalMediaImage(back, id) }
+	s.revealMediaFile = host.RevealFile
+	s.originalScreenImage = func(id string) (api.InputFile, error) { return backend.OriginalScreenImage(back, id) }
+	s.submitLocalImageQuote = func(ctx context.Context, input api.Submission, resolve func(api.Item, string) (api.InputFile, error)) (api.Receipt, error) {
+		return backend.SubmitWithLocalImageQuote(ctx, back, input, resolve)
+	}
 	s.resolveArtifact = func(id string) (string, error) { return backend.ResolveRemoteArtifact(back, id) }
 	s.resolveArtifactCopy = func(id string) (api.TaskFileCopy, error) { return backend.ResolveRemoteArtifactCopy(back, id) }
 	s.telegram = core.Telegram

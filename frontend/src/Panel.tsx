@@ -9,7 +9,7 @@ import {ChatFeedback} from './ChatFeedback';
 import { surfaceReady, surfaceMounted } from './surface-ready';
 import { useConnectionNotice } from './use-connection-notice';
 import { hasUnconfirmedWork, sharedRecoveryNotice } from './connection-notice';
-import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { memo, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { ChatUpdate, Draft, Item, QuestionCard, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
@@ -35,7 +35,9 @@ import { SettingsDialog } from './settings/runtime/SettingsDialog';
 import { AttachmentMenu } from './AttachmentMenu';
 import { botMenuPlugins, nativeMenuPlugins } from './attachment-menu-model';
 import { ScreenMessage } from './ScreenMessage';
-import { MediaMessage } from './MediaMessage';
+import { ChatImageQuote, MediaMessage, MessageImage } from './MediaMessage';
+import { ChatActionMenu,type MenuAnchor } from './ChatActionMenu';
+import {isLocalChatFile} from './message-url';
 import { ChatScroll } from './chat-scroll';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreAcceptedDraft, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
@@ -47,6 +49,11 @@ import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
 import { CheckIcon, XIcon, SettingsChevron } from './SettingsIcons';
 import { workerTaskStatusKey } from './WorkerOutput';
 import type { MessageKey } from './i18n/catalogs';
+
+function QuotedImage({id,label}:{id:string;label:string}) {
+ const screen=id.startsWith('screen:');
+ return <MessageImage value={{id:screen?id.slice(7):id,name:label,width:0,height:0}} source={screen?'screen':'media'}/>;
+}
 
 function QuotePreviewDialog({ quote, onClose }: { quote: QuotedMessage; onClose: () => void }) {
  const { t } = useI18n();
@@ -66,7 +73,7 @@ function QuotePreviewDialog({ quote, onClose }: { quote: QuotedMessage; onClose:
     <button type="button" className="quote-preview-close" aria-label={t('common.close')} onClick={onClose}>
      <XIcon size={14} weight="bold" aria-hidden="true" />
     </button>
-    <pre>{quote.text}</pre>
+    {quote.imageId?<QuotedImage id={quote.imageId} label={t('chat.quotedImage')}/>:<pre>{quote.text}</pre>}
    </div>
   </dialog>,
   document.body
@@ -127,19 +134,32 @@ function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string
   <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
  </button>;
 }
-type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,x:number,y:number)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
-const Message=memo(function Message({ item, report, onContextMenu, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
+type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
+const Message=memo(function Message({ item, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
   const statusLabel = getItemStatusLabel(item.status, t);
   const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
   const receiving=item.status==='inProgress'&&!incomplete;
   const asyncCard=item.kind==='assistant'&&/^\[Q[0-9A-Z]+\] /.test(item.text);
+  const text=messageText(item);
+  const images=quoteImages(item);
+  const quoteImage=images.length?(id:string)=>onQuoteImage(item,id):null;
+  const menuAvailable=!!(text||images.length);
+  const showMenu=(event:MouseEvent<HTMLDivElement>|ReactKeyboardEvent<HTMLDivElement>)=>{
+   if(!menuAvailable||event.defaultPrevented)return;
+   event.preventDefault();
+   const target=event.currentTarget;
+   const box=target.getBoundingClientRect();
+   onContextMenu(item,'clientX' in event?{x:event.clientX,y:event.clientY,target}:{x:box.left,y:box.bottom+4,target});
+  };
   return <article data-message-id={item.id} className={`message-row ${item.kind}${item.questionCards?.length?' question-message':''}`}>
    {(item.kind==='assistant'||item.kind==='controlNotice'||item.kind==='tool')&&<BotAvatar animate={animate} clip={clip}/>}
    <ChatA2uiReply.Provider value={item.kind === 'assistant' && item.status === 'completed' ? item.id : undefined}>
-   <div className={`message${item.task?.id?' task-message':''} ${item.kind==='controlNotice'||item.kind==='tool'||item.kind==='approvalNotice'?'assistant controlNotice':item.kind}`}
-    onMouseDown={e=>{if(e.button===2&&item.text&&window.getSelection()?.isCollapsed)e.preventDefault();}}
-    onContextMenu={e=>{if(!item.text)return;e.preventDefault();onContextMenu(item,e.clientX,e.clientY);}}>
+   <ChatImageQuote.Provider value={quoteImage}>
+   <div tabIndex={menuAvailable&&!text?-1:undefined} className={`message${item.task?.id?' task-message':''} ${item.kind==='controlNotice'||item.kind==='tool'||item.kind==='approvalNotice'?'assistant controlNotice':item.kind}`}
+    onMouseDown={e=>{if(e.button===2&&menuAvailable&&window.getSelection()?.isCollapsed)e.preventDefault();}}
+    onContextMenu={showMenu}
+    onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'))showMenu(e);}}>
     {item.quoted?.text&&<button type="button" className="sent-quote" onClick={()=>onQuotePreview(item.quoted!)}><span>{item.quoted.text}</span></button>}
     {item.questionReply ? <><p className="interaction-reply-context">{item.questionReply.title}</p>
      <UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/>
@@ -150,9 +170,10 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
     {incomplete&&<small className="assistant-status" role="status">{t('chat.statusIncomplete')}</small>}
     {delivery&&<small className="message-delivery pending" data-status={item.status} role="status">{delivery}</small>}
    </div>
+   </ChatImageQuote.Provider>
    </ChatA2uiReply.Provider>
   </article>;
-},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
+},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuoteImage===after.onQuoteImage&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
  (before.animate?before.clip===after.clip:true)&&before.item.id===after.item.id&&before.item.kind===after.item.kind&&
  before.item.text===after.item.text&&before.item.status===after.item.status&&before.item.seenAt===after.item.seenAt&&
  JSON.stringify(before.item.artifacts)===JSON.stringify(after.item.artifacts)&&
@@ -205,27 +226,32 @@ export function useConversation(active: boolean, pet=false, chat=false) {
  return {...conversation,refresh,observationFailed};
 }
 
-function MessageMenu({item,x,y,onQuote,onClose,report}:{item:Item;x:number;y:number;onQuote:(item:Item)=>void;onClose:()=>void;report:(message:string)=>void}) {
+function messageText(item:Item){
+ return item.questionReply?.answer??(item.media&&item.kind==='user'?item.media.caption??'':item.text);
+}
+
+function quoteImages(item:Item){
+ return [...new Set([
+  ...(item.media?.images??[]).filter(image=>image.id&&!image.unavailable).map(image=>image.id),
+  ...(item.screen?.images??[]).filter(image=>image.role==='selection').map(image=>'screen:'+image.id),
+  ...(item.links??[]).flatMap(link=>link.image?.id&&!link.image.unavailable?[link.image.id]:[]),
+ ])];
+}
+
+function MessageMenu({item,anchor,onQuote,onClose,report}:{item:Item;anchor:MenuAnchor;onQuote:(item:Item,imageId?:string)=>void;onClose:()=>void;report:(message:string)=>void}) {
  const {t}=useI18n();
- const node=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-  const outside=(event:PointerEvent)=>{if(!node.current?.contains(event.target as Node))onClose();};
-  const key=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();onClose();}};
-  window.addEventListener('pointerdown',outside,true);window.addEventListener('keydown',key,true);
-  window.addEventListener('scroll',onClose,true);window.addEventListener('resize',onClose);window.addEventListener('blur',onClose);
-  return()=>{window.removeEventListener('pointerdown',outside,true);window.removeEventListener('keydown',key,true);window.removeEventListener('scroll',onClose,true);window.removeEventListener('resize',onClose);window.removeEventListener('blur',onClose);};
- },[onClose]);
- const copy=async()=>{onClose();try{await desktop('CopyText',item.questionReply?.answer??(item.media&&item.kind==='user'?item.media.caption??'':item.text));}catch{report(t('chat.copyFailed'));}};
- return createPortal(<div ref={node} className="message-menu" role="menu" aria-label={t('chat.messageActions')}
-  style={{left:Math.max(8,Math.min(x,innerWidth-176)),top:Math.max(8,Math.min(y,innerHeight-94))}}>
-  <button role="menuitem" onClick={()=>{onQuote(item);onClose();}}><ArrowBendUpLeftIcon size={16} aria-hidden="true"/><span>{t('chat.quoteMessage')}</span></button>
-  <button role="menuitem" onClick={()=>void copy()}><CopyIcon size={16} aria-hidden="true"/><span>{t('chat.copyAction')}</span></button>
- </div>,document.body);
+ const text=messageText(item);
+ const images=quoteImages(item);
+ const actions=[{label:t('chat.quoteMessage'),icon:<ArrowBendUpLeftIcon size={16} aria-hidden="true"/>,
+  run:()=>onQuote(item,!text&&images.length===1?images[0]:undefined)}];
+ if(text)actions.push({label:t('chat.copyAction'),icon:<CopyIcon size={16} aria-hidden="true"/>,
+  run:()=>void desktop('CopyText',text).catch(()=>report(t('chat.copyFailed')))});
+ return <ChatActionMenu anchor={anchor} label={t('chat.messageActions')} actions={actions} close={onClose}/>;
 }
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
+type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item;imageId?:string}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
 let flushVisibleComposer=async()=>{};
 const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
  const {t,locale} = useI18n();
@@ -380,8 +406,8 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  };
  useEffect(()=>{
   if(!loaded||!quoteRequest)return;
-  const item=quoteRequest.item;
-  save(draft.current,refs,{localId:item.id,role:item.kind==='user'?'user':'assistant',text:item.text});
+  const {item,imageId}=quoteRequest;
+  save(draft.current,refs,{localId:item.id,role:item.kind==='user'?'user':'assistant',text:imageId?t('chat.quotedImage'):messageText(item)||t('chat.quotedImage'),imageId});
   onQuoteConsumed?.();input.current?.focus();
  },[loaded,quoteRequest]);
  const pick=async()=>{
@@ -544,7 +570,8 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    attempt.draftRevision=saved.current.revision;
    if(conflicted.current){attempt.progress.observe('rejected');onOutgoing?.({...outgoing,status:'rejected'});restoreSubmittedDraft(attempt);return;}
    let receipt:Receipt;
-   try{receipt=await backend<Receipt>('Submit',request);}
+   try{receipt=await (!isWebSurface()&&request.quoted?.imageId&&isLocalChatFile(request.quoted.imageId)?
+    desktop<Receipt>('SubmitLocalImageQuote',request):backend<Receipt>('Submit',request));}
    catch(err){
     if(webOperationNotSent(err)){
      if(lifetime.current!==attempt.generation)return;
@@ -636,7 +663,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   onDrop={()=>setDragging(false)}>
   <div className="composer-scroll">
   {(!!quoted||!!files.length||!!unstagedPaste)&&<div className="composer-context">
-  {quoted&&<div className="composer-quote"><p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
+  {quoted&&<div className="composer-quote">{quoted.imageId&&<QuotedImage id={quoted.imageId} label={t('chat.quotedImage')}/>}<p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
   {(files.length>0||unstagedPaste)&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
    {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}>{f.id.startsWith('paste-')?<DraftTextAttachment id={f.id} text={f.textPreview} report={setError}/>:<DraftThumbnail file={f} returnFocus={input.current}/>}<button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
 
@@ -695,12 +722,12 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const {snapshot,liveReplies,settledTurn,refresh,observationFailed}=useConversation(active,false,true);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
- const [menu,setMenu]=useState<{item:Item;x:number;y:number}|null>(null);
- const [quoteRequest,setQuoteRequest]=useState<{item:Item}|null>(null);
+ const [menu,setMenu]=useState<{item:Item;anchor:MenuAnchor}|null>(null);
+ const [quoteRequest,setQuoteRequest]=useState<{item:Item;imageId?:string}|null>(null);
  const [quotePreview,setQuotePreview]=useState<QuotedMessage|null>(null);
  const closeMenu=useCallback(()=>setMenu(null),[]);
- const showMenu=useCallback((item:Item,x:number,y:number)=>setMenu({item,x,y}),[]);
- const quoteMessage=useCallback((item:Item)=>setQuoteRequest({item}),[]);
+ const showMenu=useCallback((item:Item,anchor:MenuAnchor)=>setMenu({item,anchor}),[]);
+ const quoteMessage=useCallback((item:Item,imageId?:string)=>setQuoteRequest({item,imageId}),[]);
  const quoteConsumed=useCallback(()=>setQuoteRequest(null),[]);
  const showQuotePreview=useCallback((quote:QuotedMessage)=>setQuotePreview(quote),[]);
  useEffect(()=>{if(!active){setMenu(null);setQuotePreview(null);}},[active]);
@@ -815,7 +842,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} report={setError} onContextMenu={showMenu} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+    <Message item={i} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
    </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}
@@ -848,7 +875,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {interactions}
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
-  {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}
+  {menu&&<MessageMenu item={menu.item} anchor={menu.anchor} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}
   {quotePreview&&<QuotePreviewDialog quote={quotePreview} onClose={()=>setQuotePreview(null)}/>}
  </main>;
 }

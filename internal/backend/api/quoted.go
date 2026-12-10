@@ -5,13 +5,14 @@ import (
 	"strings"
 )
 
-// QuotedMessage is the text available in a user's reply to an older message.
+// QuotedMessage is the context in a user's reply to an older message.
 // LocalID is optional and never an authorization handle. An excerpt is not a
 // claim that the original message was fully available to the transport.
 type QuotedMessage struct {
 	HostID    string `json:"hostId,omitempty"` // transport message ID, if supplied; never decision authority
 	LocalID   string `json:"localId,omitempty"`
-	Role      string `json:"role,omitempty"` // user, assistant, or unknown
+	ImageID   string `json:"imageId,omitempty"` // opaque image handle within the original message
+	Role      string `json:"role,omitempty"`    // user, assistant, or unknown
 	Text      string `json:"text,omitempty"`
 	Excerpt   bool   `json:"excerpt,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
@@ -28,6 +29,9 @@ func BoundQuote(q *QuotedMessage) *QuotedMessage {
 		return nil
 	}
 	copy := *q
+	if copy.LocalID == "" || len(copy.ImageID) > 512 {
+		copy.ImageID = ""
+	}
 	if copy.Role != "user" && copy.Role != "assistant" {
 		copy.Role = "unknown"
 	}

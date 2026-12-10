@@ -78,8 +78,8 @@ type CapturePreferences struct {
 	IncludeBot bool   `json:"includeBot"`
 	Notice     string `json:"notice"`
 }
-type captureImageDriver interface {
-	copyCaptureImage([]byte) bool
+type imageClipboardDriver interface {
+	copyImage([]byte) bool
 }
 type captureEnabledDriver interface{ captureEnabled(bool) }
 type captureIncludeBotDriver interface{ captureIncludeBot(bool) }
@@ -193,14 +193,18 @@ func (s *Service) CopyScreenImage(id string) error {
 	if err != nil {
 		return errors.New("screen image unavailable")
 	}
+	return s.copyImage(data)
+}
+
+func (s *Service) copyImage(data []byte) error {
 	s.mu.Lock()
-	d, ok := s.native.(captureImageDriver)
+	d, ok := s.native.(imageClipboardDriver)
 	active := !s.stopped
 	s.mu.Unlock()
-	if ok && active && d.copyCaptureImage(data) {
+	if ok && active && d.copyImage(data) {
 		return nil
 	}
-	return errors.New("could not copy screen image")
+	return errors.New("could not copy image")
 }
 func validateCaptureShortcut(v Shortcut) error {
 	if !shortcutKey.MatchString(v.Key) || (!v.Control && !v.Alt && !v.Meta && v.Key[0] != 'F') {

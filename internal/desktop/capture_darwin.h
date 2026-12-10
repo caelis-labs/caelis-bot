@@ -29,5 +29,5 @@ void bot_capture_availability(void *capture,const char *json);
 void bot_capture_receipt(void *capture,const char *json);
 void bot_capture_restore(void *capture,const char *json);
 void bot_capture_stop(void *capture);
-int bot_capture_copy_image(const void *bytes,int length);
+int bot_copy_image(const void *bytes,int length);
 void bot_bind_capture(void *host,void *capture);
