@@ -431,12 +431,21 @@ if(previewParams.get('fixture')==='quote-worker'){
 }
 if(previewParams.get('fixture')==='interaction-drawer'){
  const time=Date.now()*1000;
- const task={id:'fixture-drawer-worker',title:'Neon 独立验收',status:'running'};
+ const task={id:'fixture-drawer-worker',title:'Neon 独立验收',status:'running',runtime:'acp'};
  const item=(id,text,offset,extra={})=>({id,kind:'assistant',text,status:'completed',seenAt:time+offset,artifacts:[],...extra});
  const history=Array.from({length:23},(_,i)=>item('fixture-drawer-message-'+i,i<21?'验收记录 '+(i+1)+'。环境、结果与原请求均来自隔离 fixture。':i===21?'我会核对原 Neon Worker 的接单回执。':'已确认原 Neon Worker 接单，独立验收正在进行。',i));
- const inbox=previewParams.get('questionCase')==='inbox';
+ const layout=previewParams.get('drawerLayout');
+ const inbox=previewParams.get('questionCase')==='inbox'||!!layout;
+ if(layout){
+  sessionStorage.removeItem('fixture-approval-inbox');
+  localStorage.removeItem('caelis.chat.split');
+ }
+ if(layout==='split'){
+  draftFiles=[{id:'fixture-image',name:'布局验证.png',size:1800,type:'image/png',image:true,unavailable:false}];
+  draft={...draft,text:'第一行合成草稿。\n第二行用于核对附件与多行输入框的位置。'};
+ }
  const other={id:'fixture-drawer-other',title:'其他任务',status:'running'};
- const commandLine=inbox?'git push --dry-run fixture HEAD':'pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
+ const commandLine=layout==='long'?'git -c fixture='+('synthetic-long-argument-'.repeat(24))+' status --short':inbox?'git push --dry-run fixture HEAD':'pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
  const choices=[{id:'fixture-allow',label:'允许这一次',scope:'allow_once'},{id:'fixture-deny',label:'拒绝',scope:'reject_once'}];
  const command={id:'fixture-drawer-command',owner:'task',taskTitle:task.title,action:'permission',title:commandLine,status:'pending',choices,questions:[],
   command:{tool:'run_command',line:commandLine,bypassSandbox:true,directory:'/fixture/neon',waitMsBeforeAsync:10000},
@@ -517,7 +526,74 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   conversation:()=>({status:'running',messages:[]}),
  };
  Object.assign(snapshot,{phase:'idle',canSend:true,canInterrupt:false,canSteer:false});
- window.fixtureInteractionStage(previewParams.get('questionCase')||'all');
+ window.fixtureInteractionStage(layout?'inbox':previewParams.get('questionCase')||'all');
+ if(layout){
+  const rect=node=>{
+   const box=node?.getBoundingClientRect();
+   return box?[box.x,box.y,box.width,box.height]:null;
+  };
+  const visibility=el=>el?.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+  const geometry=()=>({
+   viewport:[innerWidth,innerHeight],
+   composers:[...document.querySelectorAll('.compose-area')].filter(visibility).map(el=>({
+    outer:rect(el),editor:rect(el.querySelector('.composer-editor')),
+    buttons:[...el.querySelectorAll('.composer-actions button')].map(rect),
+    attachment:rect(el.querySelector('.attachments > li')),
+    text:el.querySelector('.composer-editor')?.textContent,
+   })),
+  });
+  const waitFor=async predicate=>{
+   const deadline=performance.now()+10000;
+   while(performance.now()<deadline){const result=predicate();if(result)return result;await new Promise(resolve=>setTimeout(resolve,30));}
+   throw Error('Drawer layout fixture did not reach the requested state');
+  };
+  const visiblePanel=()=>document.querySelector('.approval-dock-panel:not([hidden])');
+  window.fixtureDrawerGeometry=geometry;
+  window.fixtureDrawerLayout=async()=>{
+   try{
+    await waitFor(()=>document.querySelector('.composer-editor[contenteditable=true]'));
+    if(layout==='split'||layout==='narrow')window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+task.id}}));
+    if(layout==='split')await waitFor(()=>document.querySelector('.desktop-chat-panels[data-split] .worker-compose')&&document.querySelector('.compose-area.compose-expanded .attachments li'));
+    if(layout==='narrow')await waitFor(()=>visibility(document.querySelector('.worker-compose')));
+    const settle=async()=>{
+     let last='',stable=0;
+     await waitFor(()=>{
+      const current=JSON.stringify(geometry());
+      stable=current===last?stable+1:0;
+      last=current;
+      return stable>=3;
+     });
+    };
+    await settle();
+    const before=geometry();
+    const state=previewParams.get('drawerState');
+    if(state==='open'||state==='collapsed'){
+     if(!visiblePanel())(await waitFor(()=>document.querySelector('.interaction-trigger'))).click();
+     await waitFor(()=>visiblePanel()?.querySelector('.interaction-form:not([hidden]) [data-approval-id]'));
+     if(state==='collapsed'){
+      visiblePanel().querySelector('.interaction-collapse').click();
+      await waitFor(()=>!visiblePanel());
+     }
+    }else if(state==='empty'){
+     window.fixtureInteractionStage('empty');
+     await waitFor(()=>!document.querySelector('[data-interaction-drawer]'));
+    }
+    await settle();
+    const panel=visiblePanel();
+    const command=panel?.querySelector('.interaction-form:not([hidden]) pre code');
+    const lines=command?(()=>{
+     const r=new Range();
+     r.selectNodeContents(command);
+     const limit=command.parentElement.getBoundingClientRect();
+     const boxes=[...r.getClientRects()];
+     return {count:boxes.length,within:boxes.every(b=>b.left>=limit.left-.5&&b.right<=limit.right+.5),length:command.textContent.length};
+    })():null;
+    return {ok:true,layout,state:previewParams.get('drawerState'),before,after:geometry(),panel:rect(panel),lines,
+     panelControls:[...(panel?.querySelectorAll('.interaction-navigation button, .interaction-form:not([hidden]) .approval-choices button')??[])].map(rect)};
+   }catch(error){return {ok:false,error:String(error)};}
+  };
+  void window.fixtureDrawerLayout().then(result=>{window.fixtureExpected=result;});
+ }
  if(previewParams.has('openNotices')){
   const show=new MutationObserver(()=>{
    const bell=document.querySelector('.interaction-trigger');
@@ -822,4 +898,4 @@ const server=createServer((req,res)=>{
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}
  catch{res.writeHead(404);res.end();}
 });
-server.listen(0,'127.0.0.1',()=>{const url='http://127.0.0.1:'+server.address().port+'/?surface='+(process.env.BOT_PREVIEW_SURFACE||'bubble')+'&lang='+(process.env.BOT_PREVIEW_LANG||'zh-CN')+'&fixture='+(process.env.BOT_PREVIEW_FIXTURE||'')+(process.env.BOT_PREVIEW_OPEN_QUOTE?'&openQuote=1':'')+(process.env.BOT_PREVIEW_OPEN_NOTICES?'&openNotices='+encodeURIComponent(process.env.BOT_PREVIEW_OPEN_NOTICES):'')+'&questionCase='+(process.env.BOT_PREVIEW_QUESTION_CASE||'')+'&width='+(process.env.BOT_PREVIEW_WIDTH||760)+'&height='+(process.env.BOT_PREVIEW_HEIGHT||672)+(process.env.BOT_PREVIEW_MEDIA_VIEWER?'&viewer=1':'')+(process.env.BOT_PREVIEW_COMBINED_SUBMITTED?'&submitted=1':'')+(process.env.BOT_PREVIEW_LOCAL_PROJECT?'&project=1':'');writeFileSync(process.argv[2],url);console.log(url);});
+server.listen(0,'127.0.0.1',()=>{const url='http://127.0.0.1:'+server.address().port+'/?surface='+(process.env.BOT_PREVIEW_SURFACE||'bubble')+'&lang='+(process.env.BOT_PREVIEW_LANG||'zh-CN')+'&fixture='+(process.env.BOT_PREVIEW_FIXTURE||'')+(process.env.BOT_PREVIEW_OPEN_QUOTE?'&openQuote=1':'')+(process.env.BOT_PREVIEW_OPEN_NOTICES?'&openNotices='+encodeURIComponent(process.env.BOT_PREVIEW_OPEN_NOTICES):'')+'&questionCase='+(process.env.BOT_PREVIEW_QUESTION_CASE||'')+'&width='+(process.env.BOT_PREVIEW_WIDTH||760)+'&height='+(process.env.BOT_PREVIEW_HEIGHT||672)+(process.env.BOT_PREVIEW_MEDIA_VIEWER?'&viewer=1':'')+(process.env.BOT_PREVIEW_COMBINED_SUBMITTED?'&submitted=1':'')+(process.env.BOT_PREVIEW_LOCAL_PROJECT?'&project=1':'')+(process.env.BOT_PREVIEW_DRAWER_LAYOUT?'&drawerLayout='+encodeURIComponent(process.env.BOT_PREVIEW_DRAWER_LAYOUT)+'&drawerState='+encodeURIComponent(process.env.BOT_PREVIEW_DRAWER_STATE||'open'):'');writeFileSync(process.argv[2],url);console.log(url);});

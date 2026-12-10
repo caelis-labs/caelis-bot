@@ -101,7 +101,7 @@ async page=>{
  await page.reload();
  await live.getByText(/实时追加 5。/).waitFor();
  check(await approved.count()===1,'narrow shared window duplicated the #377 bell');
- check(await page.locator('.interaction-badge').textContent()==='1','the original approval was counted more than once');
+ check(await page.locator('[data-interaction-drawer]').getAttribute('data-count')==='1','the original approval was counted more than once');
  await approved.click();
  await page.getByText('检查隔离记录',{exact:true}).waitFor();
  await page.screenshot({path:out+'/after-narrow-approval.png'});

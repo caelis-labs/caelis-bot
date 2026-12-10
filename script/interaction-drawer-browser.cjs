@@ -14,7 +14,7 @@ async page=>{
  const next=()=>drawer.getByRole('button',{name:'下一项'}).click();
  const previous=()=>drawer.getByRole('button',{name:'上一项'}).click();
  const stage=name=>page.evaluate(stage=>window.fixtureInteractionStage(stage),name);
- const waitCount=count=>page.waitForFunction(count=>document.querySelector('.interaction-trigger .interaction-badge')?.textContent===String(count),count);
+ const waitCount=count=>page.waitForFunction(count=>document.querySelector('[data-interaction-drawer]')?.dataset.count===String(count),count);
  await page.setViewportSize({width:900,height:760});
  await page.goto(nativeURL+'&questionCase=empty');
  const editor=page.locator('.compose-area [contenteditable="true"]');
@@ -23,18 +23,24 @@ async page=>{
  await transcript.hover({position:{x:180,y:220}});
  await page.mouse.wheel(0,-420);
  await page.waitForFunction(()=>{const el=document.querySelector('.chat-scroll');return el.scrollTop<el.scrollHeight-el.clientHeight-100;});
+ const initialBox=await page.locator('.compose-area').boundingBox();
  const before=await transcript.evaluate(node=>node.scrollTop);
  await stage('all');
  await waitCount(5);
  check(!(await panel.isVisible()),'arrival opened the panel');
  await trigger.click();
  await panel.waitFor();
+ const activeBox=await page.locator('.compose-area').boundingBox(),drawerBox=await panel.boundingBox();
+ check(JSON.stringify(initialBox)===JSON.stringify(activeBox),'new request resized or moved the existing composer');
+ check(Math.abs(drawerBox.x-activeBox.x)<.5&&Math.abs(drawerBox.width-activeBox.width)<.5&&
+  Math.abs(activeBox.y-drawerBox.y-drawerBox.height-8)<.5,'drawer is not aligned with the composer');
  check(await editor.evaluate(node=>node===document.activeElement),'arrival focused the drawer instead of preserving the editor');
  check(Math.abs(await transcript.evaluate(node=>node.scrollTop)-before)<=1,'arrival shifted the chat transcript');
  const command='pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
  check(await current.locator('pre code').textContent()===command,'command content changed');
- check((await current.textContent()).includes('请求绕过沙箱执行'),'sandbox bypass not visible');
- await current.locator('summary').click();
+ check((await current.textContent()).includes('允许在沙箱外运行命令？'),'sandbox bypass not visible');
+ await current.locator('.approval-command-footer > details > summary').click();
+ await current.locator('details details summary').click();
  check((await current.locator('details pre').textContent()).includes('"BypassSandbox": true'),'original data missing');
  await page.setViewportSize({width:390,height:450});
  await page.waitForFunction(()=>{
@@ -45,7 +51,7 @@ async page=>{
  });
  await current.getByRole('button',{name:'拒绝',exact:true}).click({trial:true});
  await page.setViewportSize({width:900,height:760});
- await current.locator('summary').click();
+ await current.locator('.approval-command-footer > details > summary').click();
  await page.screenshot({path:out+'/desktop-command.png'});
  await next();
  const password=current.locator('input[type=password]');
@@ -54,7 +60,7 @@ async page=>{
  await current.getByRole('button',{name:/打开授权/}).waitFor();
  await previous();
  check(await password.inputValue()==='synthetic-only','request switch discarded typed field');
- await trigger.click();
+ await panel.getByRole('button',{name:'收起'}).click();
  check(!(await panel.isVisible())&&await trigger.isVisible(),'collapse hid the pending count');
  await trigger.click();
  check(await password.inputValue()==='synthetic-only','collapse discarded typed field');

@@ -66,7 +66,7 @@ async page=>{
  const panel=page.locator('.approval-dock-panel');
  check(await panel.locator('.approval-choices').count()===0,'sent decision was offered again');
  await panel.getByRole('button',{name:'关闭通知',exact:true}).click();
- await bell.locator('.interaction-badge').waitFor({state:'detached'});
+ await bell.waitFor({state:'detached'});
  await page.reload();
  await page.locator('.composer-editor').waitFor();
  check(await bell.count()===0,'dismissed receipt reappeared or left an empty entry');

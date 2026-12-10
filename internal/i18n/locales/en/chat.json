@@ -89,6 +89,7 @@
   "interactionReadOnly": "Controls are unavailable in this read-only view.",
   "interactionReconnect": "Waiting for the original request to reconnect.",
   "approvalCommandTitle": "Run this command?",
+  "approvalOutsideSandboxTitle": "Run this command outside the sandbox?",
   "approvalCommandDirectory": "Session directory",
   "approvalExecutionScope": "Sandbox scope",
   "approvalBypassSandbox": "Sandbox bypass requested",

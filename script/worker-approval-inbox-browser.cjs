@@ -9,7 +9,7 @@ async page=>{
  const worker=page.locator('.desktop-worker-pane');
  const next=()=>panel.getByRole('button',{name:'下一项'}).click();
  const count=n=>page.waitForFunction(n=>document.querySelectorAll('.interaction-trigger').length===(n?1:0)&&
-  Number(document.querySelector('.interaction-badge')?.textContent??0)===n,n);
+  Number(document.querySelector('[data-interaction-drawer]')?.dataset.count??0)===n,n);
  const decide=async(id,label,choice)=>{
   check(await active.locator('[data-approval-id]').getAttribute('data-approval-id')===id,'wrong original approval displayed');
   await active.getByRole('button',{name:label,exact:true}).click();

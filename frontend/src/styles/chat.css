@@ -1177,15 +1177,13 @@ button.sent-file:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.question-result-copy,
-.interaction-heading {
+.question-result-copy {
   display: grid;
   gap: 3px;
   min-inline-size: 0;
 }
 
-.question-result-copy :is(small, .question-source),
-.interaction-heading small {
+.question-result-copy :is(small, .question-source) {
   color: var(--muted);
   font-size: 11px;
 }
@@ -1214,34 +1212,59 @@ button.sent-file:focus-visible {
 }
 
 .interaction-entry {
-  flex: none;
-  align-self: end;
-  margin-block-end: 8px;
+  --drawer-padding: 16px;
+  --drawer-nav-space: 130px;
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + var(--interaction-gap, 0px));
+  inset-inline: var(--interaction-gutter, 0px);
+  max-inline-size: var(--chat-width);
+  margin-inline: auto;
+}
+
+.interaction-entry[data-count="1"] {
+  --drawer-nav-space: 38px;
+}
+
+.desktop-chat-panels[data-split] .interaction-entry,
+.worker-input-row .interaction-entry {
+  --drawer-padding: 11px;
+}
+
+.interaction-entry [hidden] {
+  display: none;
 }
 
 .interaction-trigger {
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 4px var(--drawer-padding);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--caelis-popover);
+  box-shadow: var(--shadow-composer);
+  text-align: start;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
-.interaction-trigger[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
+.interaction-trigger:hover {
+  background: var(--caelis-pressed);
 }
 
-.interaction-badge {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: -2px;
-  min-width: 14px;
-  padding: 1px 3px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 9px;
-  font-weight: 650;
-  line-height: 12px;
-  text-align: center;
-  pointer-events: none;
+.interaction-trigger small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.interaction-trigger svg {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .interaction-announcement {
@@ -1253,49 +1276,70 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel {
-  position: absolute;
-  inset-block-end: calc(100% + 4px);
-  inset-inline: 0;
-  margin-inline: auto;
-  inline-size: min(560px, calc(100% - 2 * var(--interaction-gutter)));
-  z-index: 3;
-  max-block-size: min(560px, var(--interaction-room, 72dvh));
+  position: relative;
+  container-type: inline-size;
+  max-block-size: var(--interaction-room, 72dvh);
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: 56px 56px;
-  padding: 0 8px 8px;
+  scroll-padding-block: 12px;
+  padding: var(--drawer-padding);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--caelis-popover);
   box-shadow: var(--shadow-composer);
 }
 
-.approval-dock-nav {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  background: var(--caelis-popover);
+.interaction-navigation {
+  position: absolute;
+  inset-block-start: calc(var(--drawer-padding) - 4px);
+  inset-inline-end: calc(var(--drawer-padding) - 4px);
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  padding: 8px 4px;
-  margin-block-end: 4px;
-  border-block-end: 1px solid var(--line);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.interaction-navigation {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
+.interaction-navigation button {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  min-block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
-  font-size: 11px;
+}
+
+.interaction-navigation button:hover:not(:disabled) {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.interaction-navigation button:disabled {
+  opacity: .4;
+}
+
+.interaction-card > :first-child:is(.interaction-category, .interaction-offline),
+.interaction-card > .interaction-form:first-child :is(.approval > h3:first-child, .question-topline, .question-result-copy) {
+  margin-inline-end: var(--drawer-nav-space);
+}
+
+@container (width < 290px) {
+  .interaction-navigation {
+    position: static;
+    justify-content: flex-end;
+  }
+
+  .interaction-card > :first-child:is(.interaction-category, .interaction-offline),
+  .interaction-card > .interaction-form:first-child :is(.approval > h3:first-child, .question-topline, .question-result-copy) {
+    margin-inline-end: 0;
+  }
 }
 
 .interaction-category {
-  margin: 6px 8px 3px;
+  margin: 0 0 6px;
   color: var(--muted);
   font-size: 11px;
 }
@@ -1313,7 +1357,7 @@ button.sent-file:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 4px 8px;
-  margin: 8px 4px 0;
+  margin: 0 0 8px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   background: var(--wash);
@@ -1371,52 +1415,53 @@ button.sent-file:focus-visible {
 
 .approval-dock-panel .question-prompt {
   margin: 0;
-  padding: 6px 8px;
+  padding: 0;
 }
 
-.approval-dock-panel .approval-action {
-  font-size: 12px;
+.approval-dock-panel .approval pre.approval-action {
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 8px 10px;
 }
 
 .approval-dock-panel .approval summary {
-  width: fit-content;
-  max-width: 100%;
-  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: 32px;
   padding-block: 4px;
+  list-style: none;
   color: var(--muted);
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
-.approval-dock-panel .approval h3,
-.approval-dock-panel .approval button {
+.approval-dock-panel .approval summary::-webkit-details-marker {
+  display: none;
+}
+
+.approval-dock-panel .approval summary svg {
+  flex: none;
+}
+
+.approval-dock-panel .approval details[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.approval-dock-panel .approval :is(h3, button) {
   overflow-wrap: anywhere;
   min-width: 0;
   max-width: 100%;
   white-space: normal;
 }
 
-
-.approval-dock-nav button {
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-}
-
-.approval-dock-nav button:hover:not(:disabled) {
-  background: var(--wash);
-  color: var(--ink);
-}
-
 .approval-dock-panel .approval {
   margin: 0;
-  padding: 10px 8px 4px;
-  font-size: 12px;
+  padding: 0;
+  font-size: 13px;
 }
 
 .approval-dock-panel .event-eyebrow {
@@ -1424,13 +1469,35 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel .approval h3 {
-  font-size: 14px;
-  margin: 0 0 5px;
+  font-size: 16px;
+  line-height: 1.35;
+  margin-block: 0 3px;
 }
 
 .approval-dock-panel .approval p {
-  margin: 6px 0;
-  line-height: 1.5;
+  margin: 5px 0;
+  line-height: 1.45;
+}
+
+.approval-dock-panel .approval .approval-source {
+  color: var(--muted);
+  margin-block: 0 6px;
+}
+
+.approval-command-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 12px;
+}
+
+.approval-command-footer details[open] {
+  flex-basis: 100%;
+}
+
+.approval-command-footer .approval-choices {
+  justify-content: flex-end;
+  flex: 1 1 auto;
 }
 
 .history-surface .approval pre {
@@ -1443,6 +1510,8 @@ button.sent-file:focus-visible {
 .approval-dock-panel .approval pre {
   max-block-size: none;
   margin: 6px 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   border-radius: 7px;
 }
 
@@ -1454,15 +1523,15 @@ button.sent-file:focus-visible {
   gap: 6px;
   background: transparent;
   padding: 0;
-  margin: 8px 0 0;
+  margin: 2px 0 0;
   border: 0;
 }
 
 :is(.history-surface, .approval-dock-panel) .approval-choices > button,
 :is(.history-surface, .approval-dock-panel) .permission-option button {
   width: auto;
-  min-height: 30px;
-  padding: 6px 10px;
+  min-height: 32px;
+  padding: 6px 13px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--wash);
@@ -1483,9 +1552,8 @@ button.sent-file:focus-visible {
 }
 
 :is(.history-surface, .approval-dock-panel) .permission-option {
-  width: 100%;
   min-width: 0;
-  padding: 4px;
+  max-width: 100%;
 }
 
 .approval-dock-panel .permission-option p {
@@ -1510,16 +1578,11 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel .approval-choices:not(:has(.permission-option)) {
-  position: sticky;
-  inset-block-end: -8px;
-  margin: 8px -4px -8px;
-  padding: 8px 4px;
-  border-block-start: 1px solid var(--line);
-  background: var(--caelis-popover);
+  justify-content: flex-end;
 }
 
 .interaction-trigger:focus-visible,
-.approval-dock-panel :is(.approval-choices button, .interaction-offline button):focus-visible {
+.approval-dock-panel :is(button, summary):focus-visible {
   outline: 2px solid var(--caelis-focus);
   outline-offset: 2px;
 }
@@ -1635,6 +1698,7 @@ button.sent-file:focus-visible {
 
 .worker-input-row {
   --interaction-gutter: 0px;
+  --interaction-gap: 8px;
   display: flex;
   align-items: end;
   gap: 10px;

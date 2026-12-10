@@ -1,5 +1,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
-import {TrayIcon} from '@phosphor-icons/react/dist/csr/Tray';
+import {CaretDownIcon} from '@phosphor-icons/react/dist/csr/CaretDown';
+import {CaretUpIcon} from '@phosphor-icons/react/dist/csr/CaretUp';
 import {CaretLeftIcon} from '@phosphor-icons/react/dist/csr/CaretLeft';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {ApprovalPrompt} from './ApprovalPrompt';
@@ -35,7 +36,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  const {t}=useI18n();
  const panel=useId();
  const trigger=useRef<HTMLButtonElement>(null),surface=useRef<HTMLElement>(null);
- const activeRow=useRef<HTMLFieldSetElement>(null),panelHeading=useRef<HTMLDivElement>(null);
+ const activeRow=useRef<HTMLFieldSetElement>(null),focusOnOpen=useRef(false);
  const focusAfterDismiss=useRef(false),focusedInPanel=useRef(false),openingEditor=useRef<HTMLElement|null>(null);
  const [expanded,setExpanded]=useState(false);
  const [selected,setSelected]=useState('');
@@ -79,8 +80,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  const pageAvailable=!!page&&!readOnly&&live.some(entry=>entry.approval?.id===page&&!entry.readOnly&&!ownerOffline(entry));
  const open=enabled&&expanded;
  useEffect(()=>{if(current&&current!==selected)setSelected(current);},[current,selected]);
- // Close when the last row disappears. An explicit click can still open the
- // empty state. Collapsing or switching between rows preserves in-progress input.
+ // Collapsing or switching between rows preserves in-progress input.
  useEffect(()=>{if(!live.length||!enabled)setExpanded(false);},[live.length,enabled]);
  useEffect(()=>{
   if(!finished.size)return;
@@ -92,7 +92,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
   const node=surface.current;
   if(!open||!node)return;
   const viewport=node.closest('.history-surface, .worker-chat');
-  const anchor=node.offsetParent;
+  const anchor=node.closest('.worker-input-row, footer');
   if(!viewport||!anchor)return;
   const fit=()=>node.style.setProperty('--interaction-room',
    Math.max(0,Math.floor(anchor.getBoundingClientRect().top-viewport.getBoundingClientRect().top-12))+'px');
@@ -105,11 +105,12 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  useLayoutEffect(()=>{
   if(!open)return;
   if(surface.current)surface.current.scrollTop=0;
+  if(focusOnOpen.current){focusOnOpen.current=false;surface.current?.focus({preventScroll:true});}
   if(focusAfterDismiss.current||focusedInPanel.current&&
     (!document.activeElement||document.activeElement===document.body)){
    focusAfterDismiss.current=false;
    const row=activeRow.current;
-   (current?(row&&!row.disabled?row:panelHeading.current):openingEditor.current)?.focus({preventScroll:true});
+   (current?(row&&!row.disabled?row:surface.current):openingEditor.current)?.focus({preventScroll:true});
    if(!current)focusedInPanel.current=false;
   }
  },[open,current]);
@@ -118,11 +119,11 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
   const keydown=(event:KeyboardEvent)=>{
    if(event.isComposing||event.defaultPrevented||document.querySelector('dialog[open], .attachment-menu, .message-menu'))return;
    if(event.key==='Tab'&&!event.shiftKey&&
-    (document.activeElement===trigger.current||document.activeElement===openingEditor.current)){
+    (document.activeElement===trigger.current||document.activeElement===openingEditor.current||document.activeElement===surface.current)){
     const first=[...(surface.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary')??[])]
      .find(control=>control.getClientRects().length);
     event.preventDefault();
-    (first??panelHeading.current)?.focus();
+    (first??surface.current)?.focus();
    }
    if(event.key!=='Escape')return;
    event.preventDefault();
@@ -147,7 +148,10 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  },[open,panel]);
  const collapse=()=>{
   setExpanded(false);
-  if(surface.current?.contains(document.activeElement)) (trigger.current??openingEditor.current)?.focus({preventScroll:true});
+  if(surface.current?.contains(document.activeElement)) requestAnimationFrame(()=>{
+   const target=trigger.current?.getClientRects().length?trigger.current:openingEditor.current;
+   target?.focus({preventScroll:true});
+  });
   focusedInPanel.current=false;
  };
  const actions=live.filter(entry=>interactionKind(entry)==='action').length;
@@ -162,36 +166,34 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  if(!enabled)return null;
  return <>
   <span className="interaction-announcement" role="status">{counts}</span>
-  {live.length>0&&<div className="interaction-entry" data-interaction-drawer>
-  <button ref={trigger} type="button" className="chat-settings interaction-trigger" aria-label={counts?label+' · '+counts:label}
+  {live.length>0&&<div className="interaction-entry" data-interaction-drawer data-count={live.length}>
+  <button ref={trigger} type="button" className="interaction-trigger" hidden={open} aria-label={counts?label+' · '+counts:label}
    title={label} aria-expanded={open} aria-controls={panel}
    onMouseDown={event=>{if(document.activeElement?.matches('.composer-editor'))event.preventDefault();}}
-   onClick={()=>{
-    if(open){collapse();return;}
+   onClick={event=>{
+    focusOnOpen.current=event.detail===0&&document.activeElement===trigger.current;
     openingEditor.current=trigger.current?.closest('footer')?.querySelector<HTMLElement>('.composer-editor')??null;
     window.dispatchEvent(new CustomEvent(panelOpened,{detail:panel}));
     setExpanded(true);
    }}>
-   <TrayIcon size={18} aria-hidden="true"/>
-   <span className="interaction-badge" aria-hidden="true">{live.length>99?'99+':live.length}</span>
+   <span>{label}</span>
+   <small>{counts}</small>
+   <CaretUpIcon size={15} aria-hidden="true"/>
   </button>
-  <section ref={surface} id={panel} className="approval-dock-panel" aria-label={label} hidden={!open}
+  <section ref={surface} id={panel} className="approval-dock-panel" aria-label={label} tabIndex={-1} hidden={!open}
    onFocusCapture={()=>{focusedInPanel.current=true;}}
    onBlurCapture={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))focusedInPanel.current=false;}}>
-   <div className="approval-dock-nav">
-    <div className="interaction-heading" ref={panelHeading} tabIndex={-1}><strong>{label}</strong>{counts&&<small>{counts}</small>}</div>
-    <div className="interaction-navigation" onKeyDown={event=>{
+   <div className="interaction-navigation" onKeyDown={event=>{
      if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
      const entry=live[index+(event.key==='ArrowLeft'?-1:1)];
      if(entry){event.preventDefault();setSelected(entry.key);}
     }}>
      {live.length>1&&<>
-     <span aria-label={t('chat.interactionPosition',{current:index+1,total:live.length})}>{index+1}/{live.length}</span>
      <button type="button" aria-label={t('chat.interactionPrevious')} disabled={index===0} onClick={()=>setSelected(live[index-1].key)}><CaretLeftIcon size={15} aria-hidden="true"/></button>
+     <span aria-label={t('chat.interactionPosition',{current:index+1,total:live.length})}>{index+1}/{live.length}</span>
      <button type="button" aria-label={t('chat.interactionNext')} disabled={index===live.length-1} onClick={()=>setSelected(live[index+1].key)}><CaretRightIcon size={15} aria-hidden="true"/></button>
      </>}
-     <button type="button" className="interaction-collapse" onClick={collapse}>{t('chat.interactionCollapse')}</button>
-    </div>
+     <button type="button" className="interaction-collapse" aria-label={t('chat.interactionCollapse')} title={t('chat.interactionCollapse')} onClick={collapse}><CaretDownIcon size={15} aria-hidden="true"/></button>
    </div>
    {live.map(entry=>{
     const kind=interactionKind(entry);
@@ -203,7 +205,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
      setSelected(live[index+1]?.key??live[index-1]?.key??'');
      closeNotification(notificationKey(entry));
     }:undefined;
-    return <div key={entry.key} hidden={entry.key!==current}>
+    return <div key={entry.key} className="interaction-card" hidden={entry.key!==current}>
      {kind!=='action'&&<p className="interaction-category">{t(kind==='notice'?'chat.interactionReceiptNotice':'chat.interactionInProgress')}</p>}
      {disabled&&<div className="interaction-offline">
       <span role="status">{t(offline?'chat.interactionReconnect':'chat.interactionReadOnly')}</span>
@@ -211,7 +213,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
      </div>}
      <fieldset className="interaction-form" hidden={entry.key!==current} ref={entry.key===current?activeRow:undefined} tabIndex={-1} disabled={disabled&&!!entry.approval}>
      {entry.approval
-      ? <ApprovalPrompt value={entry.approval} refresh={refresh} disabled={disabled} onOpenPage={setPage} onDismissNotice={close}/>
+      ? <ApprovalPrompt inDrawer value={entry.approval} refresh={refresh} disabled={disabled} onOpenPage={setPage} onDismissNotice={close}/>
       : <QuestionPrompt card={entry.question} refresh={refresh} disabledByOwner={disabled} readOnly={readOnly||entry.readOnly} onDismissNotice={close} onSettled={()=>setFinished(previous=>new Set(previous).add(entry.key))}/>}
      </fieldset>
     </div>;

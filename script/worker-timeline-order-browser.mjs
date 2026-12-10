@@ -113,7 +113,7 @@ async page=>{
   await verifyCollapsed(false);
   const bell=page.locator('.interaction-trigger');
   const drawer=page.locator('.approval-dock-panel');
-  await bell.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
+  await page.locator('[data-interaction-drawer][data-count="1"]').waitFor();
   check(await bell.count()===1,'Worker approval entry duplicated outside the header');
   await bell.click();
   await drawer.getByRole('button',{name:'拒绝',exact:true}).waitFor();
@@ -143,7 +143,7 @@ async page=>{
   await verifyCollapsed(true);
   check(await turnProcess(0).getAttribute('aria-expanded')==='false',surface+' did not default turn a to collapsed on reopen');
   check(await turnProcess(2).getAttribute('aria-expanded')==='false',surface+' did not default turn c to collapsed on reopen');
-  await bell.locator('.interaction-badge').waitFor({state:'detached'});
+  await bell.waitFor({state:'detached'});
   check(await page.getByText('已完成，用时 7 秒',{exact:true}).count()===1,'reopen lost final elapsed time');
  };
  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});

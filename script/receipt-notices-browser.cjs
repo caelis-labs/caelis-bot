@@ -6,7 +6,7 @@ async page=>{
  const check=(value,message)=>{if(!value)throw Error(message);};
  const bell=page.locator('.history-surface > footer .interaction-trigger');
  const panel=page.locator('.history-surface > footer .approval-dock-panel');
- const badge=bell.locator('.interaction-badge');
+ const entry=page.locator('[data-interaction-drawer]');
  const row=panel.locator('.interaction-form:not([hidden])');
  const next=panel.getByRole('button',{name:'下一项',exact:true});
  const editor=page.locator('.history-surface .composer-editor');
@@ -28,8 +28,8 @@ async page=>{
   await editor.waitFor();
  };
  const count=async n=>{
-  if(!n){await badge.waitFor({state:'detached'});return;}
-  await badge.getByText(String(n),{exact:true}).waitFor();
+  if(!n){await entry.waitFor({state:'detached'});return;}
+  await entry.and(page.locator('[data-count="'+n+'"]')).waitFor();
  };
  await page.emulateMedia({colorScheme:'dark'});
  await page.setViewportSize({width:390,height:710});
@@ -101,7 +101,7 @@ async page=>{
   await page.getByRole('button',{name:'打开任务面板'}).click();
   await page.getByText('等待测试确认',{exact:true}).first().click();
   const worker=page.locator('.desktop-worker-pane');
-  await worker.locator('.interaction-trigger .interaction-badge').getByText('2',{exact:true}).waitFor();
+  await worker.locator('[data-interaction-drawer][data-count="2"]').waitFor();
   check(await worker.locator('.interaction-trigger').getAttribute('aria-expanded')==='false','opening task acted on pending items');
   await worker.locator('.interaction-trigger').click();
   await worker.getByRole('button',{name:'拒绝',exact:true}).waitFor();
@@ -109,7 +109,7 @@ async page=>{
  }else{
   await page.goto(url.origin+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer&questionCase=receipts-mixed');
   const worker=page.locator('.worker-controls');
-  await worker.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
+  await worker.locator('[data-interaction-drawer][data-count="1"]').waitFor();
   await worker.locator('.interaction-trigger').click();
   await worker.getByRole('heading',{name:'验收记录用哪种格式？'}).waitFor();
   check(!await page.evaluate(()=>window.fixtureQuestionResult),'restoration submitted a pending question');

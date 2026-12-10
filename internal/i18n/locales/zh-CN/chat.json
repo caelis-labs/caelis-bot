@@ -89,6 +89,7 @@
   "interactionReadOnly": "当前为只读视图，无法处理请求。",
   "interactionReconnect": "等待原请求重新连接。",
   "approvalCommandTitle": "允许运行此命令？",
+  "approvalOutsideSandboxTitle": "允许在沙箱外运行命令？",
   "approvalCommandDirectory": "会话目录",
   "approvalExecutionScope": "沙箱范围",
   "approvalBypassSandbox": "请求绕过沙箱执行",
