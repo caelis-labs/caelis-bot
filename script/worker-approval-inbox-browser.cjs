@@ -56,7 +56,9 @@ async page=>{
   const box=node.getBoundingClientRect(),composer=document.querySelector('.worker-compose').getBoundingClientRect();
   return box.left>=0&&box.right<=innerWidth&&box.bottom<composer.top;
  }),'drawer escaped the viewport or covered the Worker composer');
- await next();
+ await panel.getByRole('button',{name:'下一项'}).focus();
+ await page.keyboard.press('ArrowRight');
+ await panel.locator('[aria-label="第 2 项，共 2 项"]').waitFor();
  check((await active.textContent()).includes('访问令牌'),'user-only form missing');
  await page.screenshot({path:out+'/single-column-reloaded.png'});
  await panel.getByRole('button',{name:'收起',exact:true}).click();
