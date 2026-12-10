@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/caelis-labs/caelis-bot/compare/v0.31.1...v0.31.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* restore Linux Antigravity delegation to native Codex and Caelis workers ([0d0dcd3](https://github.com/caelis-labs/caelis-bot/commit/0d0dcd326a0c83616fee7a7d4316a9d767871bdf))
+
 ## [0.31.1](https://github.com/caelis-labs/caelis-bot/compare/v0.31.0...v0.31.1) (2026-12-09)
 
 
