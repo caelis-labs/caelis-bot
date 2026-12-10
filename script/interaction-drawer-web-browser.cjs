@@ -14,7 +14,7 @@ async page=>{
   await main.goto(origin+'/#/chat');
   await main.locator(drawer).waitFor();
   await page.getByRole('button',{name:'打开任务面板'}).click();
-  await page.getByText('等待测试确认',{exact:true}).click();
+  await page.locator('.desktop-worker-list').getByText('等待测试确认',{exact:true}).click();
   const worker=page.locator('.desktop-worker-pane');
   await worker.getByText('等待审批',{exact:true}).waitFor();
   const bell=page.locator('.history-surface > footer .interaction-trigger');

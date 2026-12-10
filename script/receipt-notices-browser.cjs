@@ -99,7 +99,7 @@ async page=>{
  await page.screenshot({path:out+'/'+(web?'web':'desktop')+'-narrow-pending.png'});
  if(web){
   await page.getByRole('button',{name:'打开任务面板'}).click();
-  await page.getByText('等待测试确认',{exact:true}).first().click();
+  await page.locator('.desktop-worker-list').getByText('等待测试确认',{exact:true}).click();
   const worker=page.locator('.desktop-worker-pane');
   await worker.locator('[data-interaction-drawer][data-count="2"]').waitFor();
   check(await worker.locator('.interaction-trigger').getAttribute('aria-expanded')==='false','opening task acted on pending items');
