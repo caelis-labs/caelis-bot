@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.32.0](https://github.com/caelis-labs/caelis-bot/compare/v0.31.2...v0.32.0) (2026-12-10)
+
+
+### Features
+
+* add browser-style Worker tabs ([#419](https://github.com/caelis-labs/caelis-bot/issues/419)) ([50f6e94](https://github.com/caelis-labs/caelis-bot/commit/50f6e94cc95e4c48ab8bfc914f2c146a1538186c))
+* 统一模型选择器并按来源加载模型目录 ([#415](https://github.com/caelis-labs/caelis-bot/issues/415)) ([389428a](https://github.com/caelis-labs/caelis-bot/commit/389428abc23ec63b6a567b1f4887a65640db3c4b))
+
+
+### Bug Fixes
+
+* bundle Caelis v0.93.3 ([#421](https://github.com/caelis-labs/caelis-bot/issues/421)) ([fca40de](https://github.com/caelis-labs/caelis-bot/commit/fca40deedefdb6e2a299e580ab5b6df1ecd4faae))
+* show current Worker status and recover history quietly ([#417](https://github.com/caelis-labs/caelis-bot/issues/417)) ([51a3368](https://github.com/caelis-labs/caelis-bot/commit/51a3368ef7f1056df724d9a35b0ebe3e47ae83cf))
+* **worker:** show file targets and per-file edit diffs ([#420](https://github.com/caelis-labs/caelis-bot/issues/420)) ([c2cbb3d](https://github.com/caelis-labs/caelis-bot/commit/c2cbb3da8b61e29a85383aa6420c51c54c52d98d))
+
 ## [0.31.2](https://github.com/caelis-labs/caelis-bot/compare/v0.31.1...v0.31.2) (2026-12-10)
 
 
