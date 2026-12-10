@@ -40,7 +40,7 @@ async page=>{
  await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
  listFails=false;
  await pane.locator('.desktop-worker-list-scroll .text-action').click();
- const back=pane.getByRole('button',{name:'返回任务列表',exact:true});
+ const newTab=pane.locator('.worker-tab-add');
  const select=title=>pane.locator('.desktop-worker-row').filter({hasText:title}).click();
  await select(task.title);
  await body.waitFor();
@@ -57,9 +57,9 @@ async page=>{
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'message identity was replaced');
  // Switching to retained history and back restores this task's reading intent
  // and displays its cached prefix directly, rather than replaying its history.
- await back.click();await select('历史记录 17');
+ await newTab.click();await select('历史记录 17');
  await pane.locator('[data-worker-message="past-reply"]').waitFor();
- await back.click();await select(task.title);await body.waitFor();
+ await newTab.click();await select(task.title);await body.waitFor();
  check(Math.abs(await scroll.evaluate(n=>n.scrollTop)-before)<=1,'switching tasks lost the original reading position');
  check((await body.textContent()).replace(/\s/g,'')===text.replace(/\s/g,''),'switching tasks replayed or lost the cached prefix');
  await page.evaluate(()=>{window.replyNode=document.querySelector('[data-worker-message="reply"]')});

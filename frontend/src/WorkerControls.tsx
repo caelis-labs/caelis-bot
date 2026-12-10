@@ -1,4 +1,4 @@
-import {type ReactNode,useCallback,useEffect,useRef,useState} from 'react';
+import {type ReactNode,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
@@ -7,18 +7,30 @@ import {backend} from './desktop';
 import {useI18n} from './i18n';
 import {interactionKind,interactionQueue} from './interaction-queue';
 type Feedback='sending'|'checking'|'pending'|'accepted'|'rejected'|'unknown';
-export type WorkerDraft={text:string;request?:string};
+type ControlState={
+ draft:{text:string;request?:string};
+ feedback?:Feedback;
+ rejection?:string;
+ requestID:string;
+ stop?:{token:string;outcome:string};
+};
+const emptyControls:ControlState={draft:{text:''},requestID:''};
 
-export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft,saveDraft,requests}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;requests?:ReactNode;initialDraft?:WorkerDraft;saveDraft?:(value:WorkerDraft,expected?:WorkerDraft)=>void}){
+export function WorkerControls({id,title,value,unavailable,canEdit,refresh,requests}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;requests?:ReactNode}){
  const {t}=useI18n();
- const [draft,setDraft]=useState(()=>initialDraft??{text:''});
- const currentDraft=useRef(draft);
- const [feedback,setFeedback]=useState<Feedback>();
- const [rejection,setRejection]=useState<string>();
- const [requestID,setRequestID]=useState('');
- const [stop,setStop]=useState<{token:string;outcome:string}>();
- const busy=useRef(false);
- const composing=useRef(false),sendButton=useRef<HTMLButtonElement>(null);
+ // A response keeps the controls of the task that issued it, even if that
+ // task's view has closed or the user has since returned to it.
+ const [controls,setControls]=useState(()=>new Map<string,ControlState>());
+ const {draft,feedback,rejection,requestID,stop}=controls.get(id)??emptyControls;
+ const update=useCallback((change:(old:ControlState)=>ControlState)=>{
+  setControls(states=>{
+   const old=states.get(id)??emptyControls,next=change(old);
+   return old===next?states:new Map(states).set(id,next);
+  });
+ },[id]);
+ const busy=useRef(new Set<string>());
+ const composing=useRef<string>(undefined),sendButton=useRef<HTMLButtonElement>(null);
+ useLayoutEffect(()=>()=>{if(composing.current===id)composing.current=undefined;},[id]);
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
@@ -26,68 +38,47 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
  const outstanding=value?.pendingFollowup;
  const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
- const updateDraft=(text:string)=>{
-  const edit={text};
-  currentDraft.current=edit;
-  setDraft(edit);
-  if(!composing.current)saveDraft?.(edit);
- };
+ const updateDraft=(text:string)=>update(old=>({...old,draft:{text}}));
  const applyOutcome=useCallback((request:string,outcome:string,pending=false,rejection?:string)=>{
-  setRejection(rejection);
-  if(outcome==='accepted'){
-   const original=currentDraft.current;
-   if(!composing.current&&original.request===request){
-    const empty={text:''};
-    currentDraft.current=empty;
-    setDraft(empty);
-    saveDraft?.(empty,original);
-   }
-   setFeedback('accepted');
-  }else setFeedback(outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown');
- },[saveDraft]);
+  const feedback=outcome==='accepted'?'accepted':outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown';
+  const composingHere=composing.current===id;
+  update(old=>{
+   const draft=outcome==='accepted'&&!composingHere&&old.draft.request===request?{text:''}:old.draft;
+   if(draft===old.draft&&feedback===old.feedback&&rejection===old.rejection&&request===old.requestID)return old;
+   return {...old,draft,feedback,rejection,requestID:request};
+  });
+ },[id,update]);
  const readback=value?.followupReceipt;
  useEffect(()=>{
-  if(busy.current)return;
-  const original=currentDraft.current.request||outstanding||requestID;
-  if(!original)return;
-  if(readback?.id===original){
-   if(readback.outcome==='unknown'&&requestID===original&&(feedback==='accepted'||feedback==='rejected'))return;
-   setRequestID(original);
-   applyOutcome(original,readback.outcome,readback.pending,readback.rejection);
-  }
- },[applyOutcome,feedback,outstanding,readback,requestID]);
+  if(busy.current.has(id))return;
+  const original=draft.request||outstanding||requestID;
+  if(!original||readback?.id!==original)return;
+  if(readback.outcome==='unknown'&&requestID===original&&(feedback==='accepted'||feedback==='rejected'))return;
+  applyOutcome(original,readback.outcome,readback.pending,readback.rejection);
+ },[applyOutcome,draft.request,feedback,id,outstanding,readback,requestID]);
  const send=async(check:boolean)=>{
-  const edit=currentDraft.current;
-  if(!canEdit||composing.current||busy.current||(!check&&(!canContinue||!edit.text.trim())))return;
+  if(!canEdit||composing.current===id||busy.current.has(id)||(!check&&(!canContinue||!draft.text.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
-  busy.current=true;
-  if(!check){
-   const original={text:edit.text,request};
-   currentDraft.current=original;
-   setDraft(original);
-   saveDraft?.(original,edit);
-  }
-  setRequestID(request);
-  setFeedback(check?'checking':'sending');
-  try {
-   const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,edit.text.trim()));
-   applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
+  busy.current.add(id);
+  update(old=>({...old,draft:check?old.draft:{text:draft.text,request},requestID:request,feedback:check?'checking':'sending'}));
+  const settle=(receipt:Receipt)=>applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',
+   receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
+  try{
+   settle(await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,draft.text.trim())));
   }catch{
-   try{
-    const receipt=await backend<Receipt>('WorkerTaskReceipt',id,request);
-    applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
-   }catch{setFeedback('unknown');}
-  }
-  finally{busy.current=false;refresh();}
+   try{settle(await backend<Receipt>('WorkerTaskReceipt',id,request));}
+   catch{applyOutcome(request,'unknown');}
+  }finally{busy.current.delete(id);refresh();}
  };
  const interrupt=async()=>{
-  if(!canEdit||busy.current||!token||unavailable||stopState&&stopState!=='rejected')return;
-  busy.current=true;
-  setStop({token,outcome:'sending'});
-  try{setStop({token,outcome:await backend<string>('StopWorkerTask',id,token)});}
-  catch{setStop({token,outcome:'unknown'});}
-  finally{busy.current=false;refresh();}
+  if(!canEdit||busy.current.has(id)||!token||unavailable||stopState&&stopState!=='rejected')return;
+  busy.current.add(id);
+  const settle=(outcome:string)=>update(old=>({...old,stop:{token,outcome}}));
+  settle('sending');
+  try{settle(await backend<string>('StopWorkerTask',id,token));}
+  catch{settle('unknown');}
+  finally{busy.current.delete(id);refresh();}
  };
  const refusal=rejection==='worker_auth_required'?'chat.workbenchInputSignIn':
    rejection==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
@@ -100,7 +91,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(value?.canContinue||token||feedback||stopState||hasInteractions||requests)&&<footer className="worker-controls">
+  {(value?.canContinue||token||feedback||stopState||hasInteractions||requests)&&<footer key={id} className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
@@ -111,9 +102,9 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
      <div className="composer-scroll">
       <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
        onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
-       onCompositionStart={()=>{composing.current=true;}}
-       onCompositionEnd={event=>{composing.current=false;updateDraft(event.currentTarget.value);}}
-       onKeyDown={event=>{if(!composing.current)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
+       onCompositionStart={()=>{composing.current=id;}}
+       onCompositionEnd={event=>{composing.current=undefined;updateDraft(event.currentTarget.value);}}
+       onKeyDown={event=>{if(composing.current!==id)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
      </div>
      <div className="capsule composer-actions">
       <ComposerSubmitButton buttonRef={sendButton} enabled={action==='stop'?canStop:canSend} action={action} busy={pending}

@@ -1,0 +1,253 @@
+// Playwright run-code against script/input-menu-preview.mjs.
+// The real desktop and Web renderers use disposable task data and controlled receipts.
+async page=>{
+ const base=new URL(page.url()).origin;
+ const web=new URL(page.url()).searchParams.get('renderer')!=='desktop';
+ const locale=web?'zh-CN':'en';
+ const source=await(await page.request.get(base+'/wails/runtime.js')).text();
+ const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
+ const routeNames=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
+ const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出','归档验收记录','比对公开资料','汇总回归结果']:
+  ['Verify timestamps across time zones','Review release notes and changes','Check test output','Archive acceptance records','Compare public references','Summarize regression results'];
+ const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
+  createdAt:new Date().toISOString(),runtime:'codex',modelName:'gpt-fixture'}));
+ const [a,b,c]=tasks;
+ const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:web?'确认 B 的原始请求':'Confirm the original request for B',
+  status:'pending',sections:[],questions:[],choices:[{id:'allow',label:web?'本次允许':'Allow once'}]};
+ const history=id=>({status:'completed',messages:Array.from({length:36},(_,i)=>({id:id+'-message-'+i,role:i%2?'assistant':'user',
+  text:id+' · '+(i+1)+'\n\n'+(web?'保留原来的阅读位置，并核对任务切换后的独立草稿。':'Keep the original reading position while switching between task drafts.')}))});
+ const calls=[],errors=[];
+ let heldRead,heldSend,readDelivered=false,readAborted=false;
+ let decide=false,stop=false,receipt;
+ let holdRead=false;
+ const handle=async(method,args)=>{
+  const [id,token]=args,task=tasks.find(task=>task.id===id);
+  calls.push({method,args});
+  switch(method){
+   case 'OpenWorkerTask':return; // Wails presentation is delivered in the renderer below.
+   case 'WorkerTasks':return tasks;
+   case 'WorkerTaskUpdates':{
+    const observation={task,items:[],revision:'fixture',canContinue:true,
+     stopToken:id===b.id&&!stop?'original-stop-b':undefined,followupReceipt:id===a.id?receipt:undefined,
+     approvals:id===b.id&&!decide?[approval]:[]};
+    if(id===a.id&&holdRead){
+     holdRead=false;
+     await new Promise(resolve=>{heldRead=resolve;});
+     readDelivered=true;
+     observation.items=[{id:'late-a',kind:'assistant',text:'Late response from task A',status:'completed',turnKey:'a'}];
+    }
+    return {observation,rows:observation.items.map(item=>({id:item.id,revision:'late'}))};
+   }
+   case 'WorkerTaskHistory':return history(id);
+   case 'WorkerTerminalAvailable':return false;
+   case 'ContinueWorkerTask':{
+    await new Promise(resolve=>{heldSend=resolve;});
+    receipt={id:token,outcome:'accepted'};
+    return receipt;
+   }
+   case 'WorkerTaskReceipt':return receipt??{id:token,outcome:'unknown'};
+   case 'StopWorkerTask':stop=true;return 'accepted';
+   case 'Decide':decide=true;return null;
+  }
+  throw Error('Unexpected Worker operation '+method);
+ };
+ const check=(value,error)=>{if(!value)throw Error(error);};
+ const until=async(assertion,error)=>{
+  const deadline=Date.now()+5000;
+  while(!await assertion()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+  check(await assertion(),error);
+ };
+ const workerMethods=['WorkerTasks','WorkerTaskUpdates','WorkerTaskHistory','ContinueWorkerTask','WorkerTaskReceipt','StopWorkerTask','Decide','WorkerTerminalAvailable'];
+ const runtime=source.replace('switch(method){',[
+  'switch(method){',
+  ...workerMethods.map(method=>'case '+JSON.stringify(method)+':return window.workerTabsCall(method,args);'),
+  "case 'OpenWorkerTask':await window.workerTabsCall(method,args);window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+args[0]}}));return;",
+  "case 'LanguagePreferences':return "+JSON.stringify({preference:locale,locale,revision:1})+';',
+ ].join('\n'))+'\nwindow.fixtureTaskData('+JSON.stringify(tasks)+');';
+ page.on('pageerror',error=>errors.push(error.message));
+ page.on('requestfailed',request=>{
+  if(request.url().endsWith('/tasks/worker-updates')&&request.postDataJSON()?.args?.[0]===a.id)readAborted=true;
+ });
+ await page.exposeFunction('workerTabsCall',handle);
+ if(web){
+  await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
+  await page.route('**/api/v1/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-tabs',capabilities:{web:true}}});
+   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
+   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+   const method=routeNames[path],args=route.request().postDataJSON()?.args??[];
+   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
+   const value=workerMethods.includes(method)?await handle(method,args):
+    await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+   return route.fulfill({json:{value}});
+  });
+ }else{
+  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
+ }
+ const prefix='output/playwright/worker-tabs/'+(web?'web-zh':'desktop-en');
+ await page.setViewportSize({width:1440,height:860});
+ await page.goto(base+(web?'/web.html#/chat':'/index.html?surface=context'));
+ const pane=page.locator('.desktop-worker-pane'),tabs=pane.getByRole('tab'),plus=pane.locator('.worker-tab-add');
+ const toggle=page.locator('.desktop-split-toggle'),editor=pane.locator('textarea.composer-editor'),scroll=pane.locator('.worker-chat-scroll');
+ const tab=task=>pane.getByRole('tab',{name:task.title,exact:true});
+ const active=pane.getByRole('tab',{selected:true});
+ const row=task=>pane.locator('.desktop-worker-row').filter({hasText:task.title});
+ const capsule=task=>page.locator('.task-message-action').filter({hasText:task.title});
+ const contents=task=>pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
+ const methodCalls=method=>calls.filter(call=>call.method===method);
+ const reads=()=>calls.filter(call=>['WorkerTaskUpdates','WorkerTaskHistory'].includes(call.method));
+ const expectActive=async task=>{
+  await contents(task);
+  check(await active.getAttribute('title')===task.title,'wrong selected task');
+ };
+ const add=async()=>{
+  await plus.click();
+  await pane.locator('.desktop-worker-list').waitFor();
+ };
+ await toggle.click();
+ await row(a).waitFor();
+ const initial=await active.getAttribute('id');
+ await page.screenshot({path:prefix+'-new-tab.png'});
+ await row(a).click();
+ await expectActive(a);
+ check(await active.getAttribute('id')===initial,'first task did not fill the new tab');
+ await editor.fill('Draft A before switching');
+ await scroll.getByText(a.id+' · 36',{exact:false}).waitFor();
+ await scroll.hover({position:{x:50,y:130}});
+ await page.mouse.wheel(0,-820);
+ await page.waitForFunction(()=>!document.querySelector('.worker-chat-scroll').hasAttribute('data-following'));
+ const readingTop=await scroll.evaluate(node=>node.scrollTop);
+
+ holdRead=true;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await until(()=>heldRead,'did not start a delayed observation of task A');
+ await add();
+ const listReads=methodCalls('WorkerTasks').length;
+ const noDetailReads=reads().length;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await until(()=>methodCalls('WorkerTasks').length>listReads,'new tab did not read the existing task list');
+ check(reads().length===noDetailReads,'a background task read ran while viewing the list');
+ const blank=await active.getAttribute('id');
+ await row(b).click();
+ await expectActive(b);
+ check(await tab(b).getAttribute('id')===blank,'second task did not fill its list tab');
+ check(await pane.locator('.worker-tab-strip').evaluate(strip=>strip.scrollWidth<=strip.clientWidth+1),'two tabs did not fit the wide strip');
+ await editor.fill('Draft B stays separate');
+ heldRead();
+ await until(()=>readDelivered,'late observation was not released by the fixture');
+ check(!await pane.getByText('Late response from task A').count(),'late observation painted in B');
+ if(web)await until(()=>readAborted,'Web left a retired task read in flight');
+ const onlyB=reads().length;
+ const countB=methodCalls('WorkerTaskUpdates').filter(v=>v.args[0]===b.id).length;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await until(()=>methodCalls('WorkerTaskUpdates').filter(v=>v.args[0]===b.id).length>countB,'foreground observation did not refresh');
+ check(reads().slice(onlyB).every(call=>call.args[0]===b.id),'background tab kept observing');
+ await add();
+ await row(a).click();
+ await expectActive(a);
+ check(await tab(a).count()===1&&await tabs.count()===3,'selecting an open task made a duplicate or removed the new tab');
+ await capsule(b).click();
+ await expectActive(b);
+ check(await tabs.count()===3&&await editor.inputValue()==='Draft B stays separate','capsule duplicated a task or discarded B draft');
+ await capsule(c).click();
+ await expectActive(c);
+ check(await tab(c).count()===1&&await tabs.count()===4,'capsule did not open the third task');
+ // Open enough tabs to exceed the former five-task history cache.
+ for(const task of tasks.slice(3)){
+  await capsule(task).click();
+  await expectActive(task);
+  await scroll.getByText(task.id+' · 36',{exact:false}).waitFor();
+ }
+ await tab(a).click();
+ await expectActive(a);
+ check(await editor.inputValue()==='Draft A before switching','switching back lost A draft');
+ check(!await pane.getByText('Late response from task A').count(),'retired observation reached the reopened task');
+ check(Math.abs(await scroll.evaluate(node=>node.scrollTop)-readingTop)<=1,'switching back lost A reading position');
+ await page.screenshot({path:prefix+'-wide.png'});
+
+ await tab(a).press('ArrowRight');
+ await expectActive(b);
+ check(await active.evaluate(node=>node===document.activeElement),'keyboard navigation left focus behind');
+ await tab(b).press('Home');
+ await expectActive(a);
+ check(await active.evaluate(node=>node===document.activeElement),'Home failed to focus the first tab');
+ await editor.press('Enter');
+ await until(()=>heldSend,'follow-up did not issue an original request');
+ await tab(b).click();
+ await expectActive(b);
+ check(await editor.inputValue()==='Draft B stays separate','A sending reached the editor in B');
+ await tab(a).click();
+ await expectActive(a);
+ check(await editor.getAttribute('readonly')!==null,'returning to A lost its in-flight send guard');
+ await editor.press('Enter');
+ check(methodCalls('ContinueWorkerTask').length===1,'returning to A replayed its input');
+ await tab(a).press('Delete');
+ await expectActive(b);
+ check(await tab(a).count()===0,'switching after Delete left the closed tab in the strip');
+ heldSend();
+ await until(()=>receipt,'late follow-up was not released by the fixture');
+ check(await editor.inputValue()==='Draft B stays separate','late A receipt cleared B draft');
+ check(methodCalls('ContinueWorkerTask').length===1&&methodCalls('ContinueWorkerTask')[0].args[0]===a.id,'follow-up was routed to the wrong task');
+
+ if(web){
+  // A browser traversal is still able to select the original deep link.
+  await page.goBack();
+  await expectActive(a);
+  check(await editor.inputValue()==='','reopened A did not apply its own accepted receipt');
+  await page.goForward();
+  await expectActive(b);
+ }else{
+  await capsule(a).click();
+  await expectActive(a);
+  check(await editor.inputValue()==='','reopened A did not apply its own accepted receipt');
+  await tab(b).click();
+  await expectActive(b);
+ }
+
+ await page.setViewportSize({width:390,height:810});
+ await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
+ await page.screenshot({path:prefix+'-narrow.png'});
+ check(await page.evaluate(()=>{
+  const plus=document.querySelector('.worker-tab-add').getBoundingClientRect();
+  const tools=document.querySelector('.desktop-window-tools button').getBoundingClientRect();
+  const composer=document.querySelector('.worker-compose').getBoundingClientRect();
+  return document.documentElement.scrollWidth<=innerWidth&&plus.right<tools.left&&composer.bottom<=innerHeight;
+ }),'narrow panel overflowed or covered the new-tab button');
+ await editor.fill('');
+ await pane.locator('.worker-compose button').last().click();
+ await until(()=>methodCalls('StopWorkerTask').length===1,'stop was not sent');
+ check(JSON.stringify(methodCalls('StopWorkerTask')[0].args)===JSON.stringify([b.id,'original-stop-b']),'stop used a different execution');
+ await pane.locator('.interaction-trigger').click();
+ await pane.getByRole('button',{name:web?'本次允许':'Allow once',exact:true}).click();
+ await until(()=>methodCalls('Decide').length===1,'approval was not sent');
+ check(methodCalls('Decide')[0].args[0].id===approval.id,'approval used a different request');
+ const writes=methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length;
+ const last=await tabs.last().getAttribute('id');
+ await active.press('End');
+ await until(async()=>await active.getAttribute('id')===last,'End did not focus the last tab');
+ const left=await tabs.nth(await tabs.count()-2).getAttribute('title');
+ await active.press('Delete');
+ await until(async()=>await active.getAttribute('title')===left,'closing the last-in-order tab did not select its left neighbor');
+ // Close a background tab, then every remaining tab, using its own close button.
+ const background=pane.locator('.worker-tab:not([data-active]) .worker-tab-close').last();
+ const selected=await active.getAttribute('id');
+ await background.click();
+ check(await active.getAttribute('id')===selected,'background close changed the foreground task');
+ while(await tabs.count()>1){
+  const previous=await active.getAttribute('id');
+  await active.press('Delete');
+  await until(async()=>await active.getAttribute('id')!==previous,'close did not change selection');
+ }
+ const finalTab=await active.getAttribute('id');
+ await active.press('Delete');
+ await until(async()=>await active.getAttribute('id')!==finalTab,'closing the final tab did not replace it');
+ await pane.locator('.desktop-worker-list').waitFor();
+ await row(a).waitFor();
+ check(await tabs.count()===1&&await active.getAttribute('title')===(web?'新标签页':'New tab'),'last close failed to show one default list');
+ check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
+ check(!errors.length,errors.join('\n'));
+ return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
+  releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
+  approvalTarget:approval.id,draftIsolation:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,finalList:true,errors};
+}

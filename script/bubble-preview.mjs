@@ -463,6 +463,62 @@ if(previewParams.get('fixture')==='quote-worker'){
   const open=setInterval(()=>{const button=document.querySelector('.sent-quote');if(button){clearInterval(open);button.click();}},50);
  }
 }
+if(previewParams.get('fixture')==='worker-tabs'){
+ const tasks=[
+  {id:'native-a',title:'核对报告时间格式',status:'completed',runtime:'codex',modelName:'gpt-fixture',createdAt:new Date().toISOString()},
+  {id:'native-b',title:'整理发布说明',status:'running',runtime:'codex',modelName:'gpt-fixture'},
+ ];
+ localStorage.removeItem('caelis.chat.split');
+ snapshot.items=tasks.map(task=>({id:'capsule-'+task.id,kind:'assistant',text:task.title,task,status:'completed',artifacts:[]}));
+ window.fixtureWorkerDrawer={
+  list:()=>tasks,
+  observation:id=>({task:tasks.find(task=>task.id===id),revision:'worker-tabs',items:[],canContinue:true}),
+  conversation:id=>({status:'completed',messages:[
+   {id:id+'-prompt',role:'user',text:id==='native-a'?'请统一报告中的日期及时间格式。':'请整理本轮发布说明。'},
+   {id:id+'-reply',role:'assistant',text:id==='native-a'?'时间戳已统一为 UTC，跨时区回归通过。':'正在核对变更记录、已知限制和验收结果。'},
+  ]}),
+ };
+ const waitFor=async read=>{
+  const deadline=performance.now()+10000;
+  while(performance.now()<deadline){
+   const value=read();if(value)return value;
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+  }
+  throw Error('Worker tab did not reach the expected state');
+ };
+ const find=id=>document.querySelector(id);
+ const tabs=()=>[...document.querySelectorAll('.worker-tab [role=tab]')];
+ const editor=()=>find('.desktop-worker-detail:not([hidden]) textarea');
+ const type=(node,text)=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(node,text);
+  node.dispatchEvent(new InputEvent('input',{bubbles:true,data:text}));
+ };
+ void (async()=>{
+  try{
+   (await waitFor(()=>find('.desktop-split-toggle'))).click();
+   (await waitFor(()=>find('.desktop-worker-row:nth-child(2)'))).click();
+   type(await waitFor(editor),'保留任务 A 的草稿');
+   find('.worker-tab-add').click();
+   (await waitFor(()=>find('.desktop-worker-list:not([hidden]) .desktop-worker-row'))).click();
+   type(await waitFor(editor),'保留任务 B 的草稿');
+   tabs()[0].click();
+   await waitFor(()=>editor()?.value==='保留任务 A 的草稿');
+   const close=()=>find('.worker-tab[data-active] .worker-tab-close');
+   close().click();
+   await waitFor(()=>tabs().length===1&&editor()?.value==='保留任务 B 的草稿');
+   window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+tasks[0].id}}));
+   await waitFor(()=>tabs().length===2&&editor()?.value==='保留任务 A 的草稿');
+   const strip=find('.worker-tab-strip').getBoundingClientRect();
+   const fullyVisible=tabs().every(tab=>{
+    const rect=tab.parentElement.getBoundingClientRect();
+    return rect.left>=strip.left-1&&rect.right<=strip.right+1;
+   });
+   if(innerWidth>=1100&&!fullyVisible)throw Error('Two tabs should fit in the wide strip');
+   window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.title),draftsRestored:true,closeSelectedNeighbor:true,
+    fullyVisible,viewport:[innerWidth,innerHeight]};
+  }catch(error){window.fixtureExpected={ok:false,error:error.message};}
+ })();
+}
 if(previewParams.get('fixture')==='interaction-drawer'){
  const time=Date.now()*1000;
  const task={id:'fixture-drawer-worker',title:'Neon 独立验收',status:'running',runtime:'acp'};
@@ -883,7 +939,7 @@ export const Call={ByName:async(name,...args)=>{
   if(method==='WorkerTaskSelection')return window.fixtureWorkerDrawer.selected;
   if(method==='WorkerTasks')return window.fixtureWorkerDrawer.list();
   if(method==='WorkerTaskObservation')return structuredClone(window.fixtureWorkerDrawer.observation(args[0]));
-  if(method==='WorkerTaskConversation'||method==='WorkerTaskHistory')return window.fixtureWorkerDrawer.conversation();
+  if(method==='WorkerTaskConversation'||method==='WorkerTaskHistory')return window.fixtureWorkerDrawer.conversation(args[0]);
  }
  if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
  if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){window.fixtureRememberApproval?.(p.id,args[0].choice);p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
