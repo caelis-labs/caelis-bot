@@ -192,17 +192,17 @@ async page=>{
  await latest.waitFor({state:'hidden'});
  check(await width()===before&&await scroll.evaluate(n=>n.scrollHeight-n.clientHeight-n.scrollTop<=2),'latest did not scroll to bottom');
 
- const back=pane.getByRole('button',{name:'返回任务列表'});
- await back.click();
+ const newTab=pane.locator('.worker-tab-add');
+ await newTab.click();
  await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
  await chat.locator('.task-message-action').filter({hasText:legacy.title}).click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
  await pane.locator('.worker-chat-status[data-state="failed"]').waitFor();
  await pane.locator('.worker-run-failed').waitFor();
  check(await pane.locator('.worker-chat-machine').count()===0,'legacy record invented model or machine');
- await back.click();
+ await newTab.click();
  await pane.getByRole('heading',{name:'任务',exact:true}).waitFor();
- await pane.getByRole('button',{name:/统一测试报告/}).click();
+ await taskRow(task).click();
  await composer.waitFor();
  check(await composer.inputValue()==='仅发送给报告任务的草稿','task switch lost draft');
  await page.setViewportSize({width:420,height:850});
@@ -222,14 +222,14 @@ async page=>{
  await composer.press('Enter');
  await page.waitForFunction(()=>document.querySelector('.worker-compose textarea')?.value==='');
  check(sends.length===1&&sends[0][0]===task.id&&sends[0][2]==='仅发送给报告任务的草稿','draft did not reach its original task once');
- await back.click();
+ await newTab.click();
  await taskRow(task).waitFor();
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow list overflows horizontally');
  await page.screenshot({path:out+'/task-list-recent-narrow-dark.png'});
  await pane.getByRole('button',{name:/检查回归测试/}).click();
  await pane.locator('.worker-receipt-check').waitFor();
  check(await pane.locator('.worker-run-failed').count()===0,'pending receipt looked like a task failure');
- listFails=true;await back.click();
+ listFails=true;await newTab.click();
  await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
  listFails=false;hiddenOnly=true;
  await pane.locator('.desktop-worker-list-scroll .text-action').click();

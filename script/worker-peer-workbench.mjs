@@ -40,17 +40,17 @@ export async function workbenchJourney({a,A,B,context,send,nativeStates,until,sh
  await a.mouse.down();await a.mouse.move(before.x-150,before.y+before.height/2,{steps:8});await a.mouse.up();
  const after=await divider.boundingBox();
  assert.ok(after.x<before.x-100,'wide splitter did not resize');
- const back=pane.locator('.worker-chat-heading button').first();
+ const newTab=pane.locator('.worker-tab-add');
  assert.equal(await pane.locator('[title*="终端"],[title*="Terminal"]').count(),0);
  assert.ok(await a.evaluate(()=>['.desktop-chat-toolbar','.history-surface .compose-area','.worker-compose'].every(selector=>{
   const {top,bottom}=document.querySelector(selector).getBoundingClientRect();
   return top>=0&&bottom<=innerHeight;
  })), 'editor banner or split crops the toolbar or composer');
  await shot(a,'workbench-web-wide-detail');
- await back.click();
+ await newTab.click();
  await a.waitForURL('**/#/tasks');
- assert.equal(await pane.locator('.desktop-worker-row').count(),2);
- assert.match(await pane.locator('[aria-current]').innerText(),/B synthetic/);
+ await until('both existing tasks render in the new tab',async()=>await pane.locator('.desktop-worker-row').count()===2);
+ assert.match(await pane.locator('.desktop-worker-row[data-open]').innerText(),/B synthetic/);
  await shot(a,'workbench-web-wide-list');
  const localRow=pane.locator('.desktop-worker-row').filter({hasText:'Review the release notes'});
  await localRow.click();
@@ -68,11 +68,13 @@ export async function workbenchJourney({a,A,B,context,send,nativeStates,until,sh
  await shot(a,'workbench-web-narrow-detail');
  await toggle.click();
  await a.waitForURL('**/#/chat');
+ await pane.waitFor({state:'hidden'});
  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
  assert.equal(await botDraft.innerText(),'Draft for Caelis Bot only');
  assert.ok(await toggle.evaluate(node=>node===document.activeElement));
  await toggle.press('Enter');
  await a.waitForURL('**/#/task/'+id);
+ await workerDraft.waitFor();
  assert.equal(await workerDraft.inputValue(),followup);
  await a.setViewportSize({width:1280,height:1000});
  assert.ok(Math.abs((await divider.boundingBox()).x-after.x)<2,'narrow transition lost split ratio');

@@ -11,7 +11,7 @@ import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools} from './WorkerTools';
-import {WorkerControls,type WorkerDraft} from './WorkerControls';
+import {WorkerControls} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerHistoryPageKey} from './worker-history-pages';
@@ -25,9 +25,9 @@ const emptyExpanded:Record<string,boolean>={};
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
-export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests=false,leading,trailing}:{
+export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests=false,trailing}:{
  id:string;task?:Pick<Task,'title'|'status'|'failure'>&WorkerTitleTask;
- output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;showRequests?:boolean;leading?:ReactNode;trailing?:ReactNode;
+ output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;showRequests?:boolean;trailing?:ReactNode;
 }){
  const {t}=useI18n();
  const messages=useMemo(()=>{
@@ -54,12 +54,11 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const live=useMemo(()=>active&&!output.observationUnavailable&&!workerTerminal.has(status??'')?workerLiveReplies(previous.current?.id===id&&previous.current.active&&previous.current.observed?previous.current.messages:undefined,messages,previous.current?.live??new Set()):new Set<string>(),[id,active,messages,status,output.observationUnavailable]);
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[following,setFollowing]=useState(true);
- const [expanded,setExpanded]=useState<{id:string;turns:Record<string,boolean>}>({id,turns:{}});
- const expandedTurns=expanded.id===id?expanded.turns:emptyExpanded;
+ const [expanded,setExpanded]=useState<Record<string,Record<string,boolean>>>({});
+ const expandedTurns=expanded[id]??emptyExpanded;
  const toggleTurn=useCallback((key:string,next:boolean)=>{
-  setExpanded(old=>({id,turns:{...(old.id===id?old.turns:{}),[key]:next}}));
+  setExpanded(old=>({...old,[id]:{...old[id],[key]:next}}));
  },[id]);
- const drafts=useRef(new Map<string,WorkerDraft>());
  const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
  const thumb=useRef<HTMLDivElement>(null);
@@ -142,7 +141,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
   <header className="worker-chat-heading">
-   {leading}
    <div className="worker-chat-title">
     <div className="worker-chat-title-line">
      <h2>{task?.title||t('chat.taskTitle')}</h2>
@@ -184,11 +182,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    <p>{t(taskTerminalState==='failed'?'chat.workbenchFailed':'chat.workbenchCancelled')}</p>
    {footerFailureReason&&<p className="worker-run-failed-reason">{footerFailureReason}</p>}
   </div>}
-  <WorkerControls key={id} id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
-   initialDraft={drafts.current.get(id)} saveDraft={(value,expected)=>{
-    if(expected!==undefined&&drafts.current.get(id)!==expected)return;
-    if(value.text)drafts.current.set(id,value);else drafts.current.delete(id);
-   }}
+  <WorkerControls id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
    unavailable={output.observationUnavailable} canEdit={canEdit} refresh={output.refresh}
    requests={requests.length>0&&<InteractionDrawer queue={requests}
     enabled={active} refresh={output.refresh} unavailable={output.observationUnavailable} readOnly={!canEdit}/>}/>

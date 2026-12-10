@@ -1,17 +1,24 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {TaskConversation, WorkerTaskChanges, WorkerTaskObservation} from './backend/contract';
-import {backend} from './desktop';
+import {backendRead} from './desktop';
 import {createWorkerOutputReader,type WorkerObservation} from './worker-output-read';
 import {connectWorkerHistory,isEarlierWorkerHistoryAvailable,prependWorkerHistory,readWorkerHistoryPage,updateWorkerHistory,workerHistoryPageKey,type WorkerHistoryPages} from './worker-history-pages';
 import {questionExpiredInQueue} from './interaction-queue';
 
-const retain=<T,>(old:Record<string,T>,id:string,value:T)=>Object.fromEntries([...Object.entries(old).filter(([key])=>key!==id).slice(-4),[id,value]]);
+// Keep open tabs' loaded pages available for scroll restoration. Recently
+// closed tasks still use the bounded cache shared with the standalone window.
+const retain=<T,>(old:Record<string,T>,id:string,value:T,open:ReadonlySet<string>)=>{
+ const entries=Object.entries(old).filter(([key])=>key!==id);
+ const tabs=entries.filter(([key])=>open.has(key));
+ const recent=entries.filter(([key])=>!open.has(key)).slice(-4);
+ return Object.fromEntries([...tabs,...recent,[id,value]]);
+};
 
-// Both surfaces read the original Manager route. A failed history read does not
-// turn completed work into an empty successful transcript or erase cached text.
-const retainFlag=(old:Record<string,boolean>,id:string,value:boolean)=>(old[id]??false)===value?old:retain(old,id,value);
-
-export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,before:string)=>Promise<TaskConversation>,readObservation:(id:string)=>Promise<WorkerTaskObservation>,statusHint?:string,stableReads=false){
+export function useWorkerOutput(id:string,active:boolean,
+ readHistory:(id:string,before:string,signal:AbortSignal)=>Promise<TaskConversation>,
+ readObservation:(id:string,signal:AbortSignal)=>Promise<WorkerTaskObservation>,statusHint?:string,stableReads=false,openTasks?:readonly string[]){
+ const open=useRef(new Set<string>());
+ useLayoutEffect(()=>{open.current=new Set(openTasks);},[openTasks]);
  const [histories,setHistories]=useState<Record<string,WorkerHistoryPages>>({}),[observations,setObservations]=useState<Record<string,WorkerObservation>>({});
  const [environmentFailures,setEnvironmentFailures]=useState<Record<string,boolean>>({});
  const [currentObservationID,setCurrentObservationID]=useState('');
@@ -20,6 +27,8 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
   id:string;reader:ReturnType<typeof createWorkerOutputReader>;
   loadEarlier:(beforeCommit:()=>void)=>Promise<boolean>;
  }>(undefined);
+ const keep=<T,>(old:Record<string,T>,key:string,value:T)=>retain(old,key,value,open.current);
+ const retainFlag=(old:Record<string,boolean>,key:string,value:boolean)=>(old[key]??false)===value?old:keep(old,key,value);
  // Cached output is useful immediately on reopen. Controls and current status
  // need a successful observation from this reader before using it.
  useLayoutEffect(()=>{
@@ -30,14 +39,15 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
  },[id,active,readHistory,readObservation,statusHint,stableReads]);
  useEffect(()=>{
   if(!active||!id)return;
+  const controller=new AbortController(),signal=controller.signal;
   let pages=histories[id],live=true,environmentUnavailable=false,readingEarlier=false,lastEarlier=-Infinity;
   let wantedEarlier:{before:string;beforeCommit:()=>void}|undefined;
   let bridge:TaskConversation[]=[];
   const readPage=(cursor:string)=>readWorkerHistoryPage(cursor,before=>{
    if(!live)throw new Error('worker_history_reader_closed');
-   return readHistory(id,before);
+   return readHistory(id,before,signal);
   });
-  const publish=(next:WorkerHistoryPages)=>{pages=next;setHistories(old=>retain(old,id,next));};
+  const publish=(next:WorkerHistoryPages)=>{pages=next;setHistories(old=>keep(old,id,next));};
   const readEarlier=async()=>{
    if(!wantedEarlier||!pages||!live||environmentUnavailable||readingEarlier||Date.now()-lastEarlier<2500)return false;
    const {before,beforeCommit}=wantedEarlier;
@@ -67,11 +77,11 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
   let incremental=true;
   const reader=createWorkerOutputReader({id,stableReads,
    readObservation:async()=>{
-    if(!incremental)return readObservation(id);
-    const changes=await backend<WorkerTaskChanges>('WorkerTaskUpdates',id,checkpoint);
+    if(!incremental)return readObservation(id,signal);
+    const changes=await backendRead<WorkerTaskChanges>(signal,'WorkerTaskUpdates',id,checkpoint);
     if(!changes?.observation){
      incremental=false;
-     return readObservation(id);
+     return readObservation(id,signal);
     }
     // Never let a reply from a different task seed the next checkpoint.
     if(changes.observation.task?.id!==id)throw new Error('worker_observation_identity_changed');
@@ -79,7 +89,7 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     const items=changes.rows.map(({id})=>updated.get(id)??rows.get(id));
     if(items.some(item=>!item)){
      rows.clear();checkpoint={};
-     return readObservation(id);
+     return readObservation(id,signal);
     }
     const original=items as WorkerTaskObservation['items'];
     rows=new Map(original.map(item=>[item.id,item]));
@@ -96,7 +106,7 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     environmentUnavailable=value;
     setEnvironmentFailures(old=>retainFlag(old,id,value));
    },
-   observation:next=>setObservations(old=>retain(old,id,next)),history:next=>publish(updateWorkerHistory(pages,next,bridge)),
+   observation:next=>setObservations(old=>keep(old,id,next)),history:next=>publish(updateWorkerHistory(pages,next,bridge)),
    observationStale:stale=>setCurrentObservationID(stale?'':id),
    observationFailed:failed=>setObservationFailures(old=>retainFlag(old,id,failed)),historyFailed:failed=>setHistoryFailures(old=>retainFlag(old,id,failed))});
   const tick=()=>{void reader.read();void readEarlier();};
@@ -109,7 +119,7 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
   window.addEventListener('conversation-reset',reconnect);
   window.addEventListener('online',reconnect);
   return()=>{
-   live=false;readerRef.current=undefined;reader.close();
+   live=false;readerRef.current=undefined;reader.close();controller.abort();
    window.clearTimeout(start);window.clearInterval(timer);
    window.removeEventListener('conversation-reset',reconnect);
    window.removeEventListener('online',reconnect);

@@ -152,12 +152,12 @@ async page=>{
  const pendingPage=new Promise(resolve=>{pageStarted=resolve;});
  await scroll.hover();await page.mouse.wheel(0,-10000);
  await pendingPage;
- await chat.locator('.worker-chat-heading button').first().click();
+ const aborted=page.waitForEvent('requestfailed',{predicate:request=>request.url().endsWith('/worker-history')&&request.postDataJSON()?.args?.[1]===olderCursor});
+ await page.locator('.desktop-worker-pane .worker-tab-add').click();
  await select(second.title);
  await chat.locator('[data-worker-message="second-reply"]').waitFor();
- const lateResponse=page.waitForResponse(response=>response.url().endsWith('/worker-history')&&response.request().postDataJSON()?.args?.[1]===olderCursor);
+ await aborted;
  releasePage();
- await (await lateResponse).finished();
  check(await chat.locator('[data-worker-message="late"],[data-worker-message="reply"]').count()===0,'late original page landed on another task');
  check(await notice.count()===0,'original task notice leaked to another task');
  check(errors.length===0,errors.join('\n'));

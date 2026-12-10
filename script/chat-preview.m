@@ -13,12 +13,13 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
  BOOL question=[[NSURL URLWithString:self.url].query containsString:@"fixture=question-lifecycle"];
  BOOL drawer=[[NSURL URLWithString:self.url].query containsString:@"drawerLayout="];
+ BOOL workerTabs=[[NSURL URLWithString:self.url].query containsString:@"fixture=worker-tabs"];
  BOOL a2ui=[[NSURL URLWithString:self.url].query containsString:@"fixture=a2ui"];
  BOOL media=[[NSURL URLWithString:self.url].query containsString:@"fixture=chat-media"]||[[NSURL URLWithString:self.url].query containsString:@"fixture=chat-combined"]||[[NSURL URLWithString:self.url].query containsString:@"fixture=chat-local-files"]||[[NSURL URLWithString:self.url].query containsString:@"fixture=sent-files"];
  CGFloat width=760,height=672;
  for(NSURLQueryItem *item in [NSURLComponents componentsWithString:self.url].queryItems){if([item.name isEqual:@"width"])width=MAX(300,item.value.doubleValue);if([item.name isEqual:@"height"])height=MAX(400,item.value.doubleValue);}
- self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(240,100,width,height+(question||a2ui||media||drawer?0:152)) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
- self.window.title=drawer?@"Caelis Bot Dev — 请求抽屉验收":question?@"Caelis Bot Dev — 问题验收":@"Caelis Chat Preview — 聊天流式验收";self.window.delegate=self;self.window.releasedWhenClosed=NO;
+ self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(240,100,width,height+(question||a2ui||media||drawer||workerTabs?0:152)) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+ self.window.title=workerTabs?@"Caelis Bot Dev — Worker 标签页验收":drawer?@"Caelis Bot Dev — 请求抽屉验收":question?@"Caelis Bot Dev — 问题验收":@"Caelis Chat Preview — 聊天流式验收";self.window.delegate=self;self.window.releasedWhenClosed=NO;
  self.window.appearance=[NSAppearance appearanceNamed:self.dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
  WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
  if(a2ui)[configuration.userContentController addScriptMessageHandler:self name:@"historyLifecycle"];
@@ -27,7 +28,7 @@
  self.web.appearance=self.window.appearance;
  [self.window.contentView addSubview:self.web];
   NSArray *names=@[@"短段流式",@"大块流式",@"一次完成",@"完成前大块",@"重开聊天",@"保存截图",@"打瞌睡",@"醒来",@"打盹审批",@"桌宠打盹",@"返回聊天",@"气泡打盹",@"思考动作",@"查找动作",@"读取动作",@"流式与工具",@"完成动作",@"头像回归",@"发送回归",@"图片预览"];
-  for(NSUInteger i=0;!question&&!a2ui&&!media&&!drawer&&i<names.count;i++){
+  for(NSUInteger i=0;!question&&!a2ui&&!media&&!drawer&&!workerTabs&&i<names.count;i++){
    NSButton *button=[NSButton buttonWithTitle:names[i] target:self action:@selector(select:)];button.tag=i;
    button.frame=NSMakeRect(12+(i%6)*122,682+(i/6)*34,116,28);button.autoresizingMask=NSViewMinYMargin;[self.window.contentView addSubview:button];
   }
@@ -43,7 +44,7 @@
  [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:self.url]]];
  [self.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
  if(self.autoCapture){
-  if(a2ui||media||drawer)[self waitForFixture:[NSDate dateWithTimeIntervalSinceNow:30]];
+  if(a2ui||media||drawer||workerTabs)[self waitForFixture:[NSDate dateWithTimeIntervalSinceNow:30]];
   else dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{[self captureAndExit];});
  }
 }

@@ -69,9 +69,9 @@ export function WebApp({client}:{client:WebClient}){
    {!nav&&!navigationFailed&&<SetupLoading/>}
    {onboarding?<div className="web-settings"><main className="settings-window setup-window"><div className="setup-page"><BotSetup/></div></main></div>:nav&&<>
     <div ref={workspace} className="web-workspace">
-     <ContextWindow web={{open:taskOpen,task:workspaceNav?.task,covered:settingsOpen,editing:editing===true,editorGeneration,
+     <ContextWindow web={{open:taskOpen,route:workspaceNav,covered:settingsOpen,editing:editing===true,editorGeneration,
       toggle:()=>navigate(taskOpen?{view:'chat'}:retainedTasks.current),
-      select:task=>navigate({view:'task',task}),showList:()=>navigate({view:'tasks'})}}/>
+      navigate}}/>
     </div>
     <div className="web-settings-layer" hidden={!settingsOpen} onPointerDown={event=>{if(event.target===event.currentTarget&&!settingsHasModal())void desktop('CloseSettings').catch(()=>setNavigationFailed(true));}}>
      <div className="web-settings web-settings-panel" ref={settingsPanel} role="dialog" aria-modal="true" aria-label="Caelis Bot" data-settings-panel tabIndex={-1} onKeyDown={event=>{
