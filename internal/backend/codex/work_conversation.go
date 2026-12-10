@@ -151,6 +151,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				if item.ID != "" && (history != nil || hydrate) {
 					row := projectWorkerHistoryItem(t, turn.ID, item, ended || done || item.Type == "userMessage", history != nil)
 					if row.ID != "" {
+						if item.Type == "imageView" {
+							row.Artifacts = s.registeredWorkerImage(t, item.Path)
+						}
 						if history != nil {
 							if row.Kind == "user" || row.Kind == "assistant" {
 								row.Artifacts, row.Links, _ = workCitations(t.View.Workspace, row.Text)

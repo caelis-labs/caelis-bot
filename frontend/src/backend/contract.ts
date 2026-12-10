@@ -688,9 +688,16 @@ export interface WorkURLReceipt {
 }
 export interface WorkerDiff {
   path: string;
+  pathKey?: string;
   before?: string | null;
   after?: string;
   patch?: string;
+  stats?: WorkerDiffStats | null;
+  truncated?: boolean;
+}
+export interface WorkerDiffStats {
+  added: number;
+  removed: number;
 }
 export interface WorkerHistory {
   paged?: boolean;

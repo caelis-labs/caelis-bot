@@ -472,13 +472,26 @@ func projectWorkerHistoryItem(t *taskRecord, run string, item nativeItem, comple
 		}
 		view.WorkerTool = &api.WorkerTool{Output: api.WorkerOutputText(output.String())}
 	case "fileChange":
-		tool := &api.WorkerTool{Kind: "edit"}
-		for _, change := range item.Changes[:min(len(item.Changes), 4)] {
-			tool.Diffs = append(tool.Diffs, api.WorkerDiff{Path: api.BoundWorkerText(change.Path, 1024), Patch: api.BoundWorkerText(change.Diff, 8<<10)})
+		view.WorkerTool = &api.WorkerTool{Kind: "edit", Diffs: workerFileDiffs(item.Changes, view.Status == "completed")}
+	case "imageView":
+		if item.Path != "" {
+			view.Activity.Target = api.BoundWorkerText(filepath.Base(item.Path), 1024)
 		}
-		view.WorkerTool = tool
 	}
 	return view
+}
+
+// Replay can show the same link for an image already registered by its Worker.
+func (s *Session) registeredWorkerImage(t *taskRecord, path string) []api.Artifact {
+	if path == "" {
+		return nil
+	}
+	artifacts, paths := workArtifacts(t.View.Workspace, "[native output](<"+path+">)")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(artifacts, func(artifact api.Artifact) bool {
+		return t.Artifacts[artifact.ID] != paths[artifact.ID]
+	})
 }
 
 func workerArtifactPaths(item nativeItem) []string {
@@ -554,7 +567,9 @@ func (s *Session) hydrateWorkerTimelineLocked(task string, history []api.Item) {
 			pending = nil
 		}
 		row := &history[position]
-		row.Artifacts = live.Artifacts
+		if len(row.Artifacts) == 0 {
+			row.Artifacts = live.Artifacts
+		}
 		if len(row.Links) == 0 {
 			row.Links = live.Links
 		}

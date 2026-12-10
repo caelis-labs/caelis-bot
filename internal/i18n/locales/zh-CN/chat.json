@@ -362,6 +362,8 @@
   "workbenchActivityCount": "执行记录（{count}）",
   "workbenchScrollOutput": "滚动查看更多输出",
   "workbenchWaitForRun": "本轮结束后可继续",
+  "workbenchDiffUnavailable": "暂无可显示的差异",
+  "workbenchDiffTruncated": "差异预览已截断",
   "workbenchOutput": "工具输出",
   "workbenchTerminal": "命令输出",
   "workbenchExitCode": "退出码 {code}",
