@@ -46,8 +46,9 @@ import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
+import { BriefcaseIcon } from '@phosphor-icons/react/dist/csr/Briefcase';
 import { CheckIcon, XIcon, SettingsChevron } from './SettingsIcons';
-import { workerTaskStatusKey } from './WorkerOutput';
+import type { workerObservationStatusKey } from './WorkerOutput';
 import type { MessageKey } from './i18n/catalogs';
 
 function QuotedImage({id,label}:{id:string;label:string}) {
@@ -124,18 +125,21 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
  }
 }
 
-function TaskMessageAction({task,text,report}:{task:TaskPresentation;text:string;report:(message:string)=>void}) {
+type WorkerStatusKey=ReturnType<typeof workerObservationStatusKey>;
+
+function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:string;state:WorkerStatusKey;report:(message:string)=>void}) {
  const {t}=useI18n();
  const id=task.id;if(!id)return null;
- const state=workerTaskStatusKey(task.status),status=t(state),title=task.title||text;
- return <button type="button" className="task-message-action" data-state={state} title={`${title} · ${status}`} aria-label={`${title} · ${status}`}
+ const status=state&&t(state),title=task.title||text||t('chat.taskTitle');
+ const label=status?`${title} · ${status}`:title;
+ return <button type="button" className="task-message-action" data-state={state} title={label} aria-label={label}
   onClick={()=>void desktop('OpenWorkerTask',id).catch(()=>report(t('chat.taskUnavailable')))}>
-  <span className="task-message-icon" aria-hidden="true">{state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:state==='native.taskUnknown'?'?':<span/>}</span>
-  <span className="task-message-title">{title}</span><small className="task-message-status">{status}</small><SettingsChevron/>
+  <span className="task-message-icon" aria-hidden="true">{!state?<BriefcaseIcon size={12} weight="bold"/>:state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:<span/>}</span>
+  <span className="task-message-title">{title}</span>{status&&<small className="task-message-status">{status}</small>}<SettingsChevron/>
  </button>;
 }
-type MessageProps={ item: Item; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
-const Message=memo(function Message({ item, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
+type MessageProps={ item: Item; workerStatus?:WorkerStatusKey; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
+const Message=memo(function Message({ item, workerStatus, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
   const statusLabel = getItemStatusLabel(item.status, t);
   const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
@@ -163,7 +167,7 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuoteImage,
     {item.quoted?.text&&<button type="button" className="sent-quote" onClick={()=>onQuotePreview(item.quoted!)}><span>{item.quoted.text}</span></button>}
     {item.questionReply ? <><p className="interaction-reply-context">{item.questionReply.title}</p>
      <UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/>
-     {!questionAnswered(item.questionReply.outcome)&&<small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small>}</> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
+     {!questionAnswered(item.questionReply.outcome)&&<small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small>}</> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} state={workerStatus} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
     {item.artifacts?.length?(item.kind==='user'?(!item.media&&<SentAttachments files={item.artifacts} report={report}/>):<div className="artifacts">{item.artifacts.map((file,index)=>file.a2ui && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
      ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
      : <ArtifactLink file={file} report={report} key={file.id||index}/>)}</div>):null}
@@ -173,7 +177,7 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuoteImage,
    </ChatImageQuote.Provider>
    </ChatA2uiReply.Provider>
   </article>;
-},(before,after)=>before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuoteImage===after.onQuoteImage&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
+},(before,after)=>before.workerStatus===after.workerStatus&&before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuoteImage===after.onQuoteImage&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
  (before.animate?before.clip===after.clip:true)&&before.item.id===after.item.id&&before.item.kind===after.item.kind&&
  before.item.text===after.item.text&&before.item.status===after.item.status&&before.item.seenAt===after.item.seenAt&&
  JSON.stringify(before.item.artifacts)===JSON.stringify(after.item.artifacts)&&
@@ -707,9 +711,9 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,workerStatuses,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
  composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionVisible?:boolean;
- workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
+ workerStatuses?:ReadonlyMap<string,WorkerStatusKey>;workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
  canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void;
 }={}) {
  const {t,locale} = useI18n();
@@ -842,7 +846,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+    <Message item={i} workerStatus={i.task?.id?workerStatuses?.get(i.task.id):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
    </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}

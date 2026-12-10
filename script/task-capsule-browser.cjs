@@ -1,9 +1,12 @@
 // Run on script/input-menu-preview.mjs /acceptance. Production chat UI,
-// synthetic task presentations and a no-op OpenTaskTerminal only.
+// synthetic task presentations and a no-op OpenWorkerTask only.
 async page=>{
  const out='output/playwright/task-capsules',results=[],errors=[];
  const check=(ok,message)=>{if(!ok)throw Error(message)};
  page.on('pageerror',error=>errors.push(error.message));
+ const runtime=await(await page.request.get(new URL('/wails/runtime.js',page.url()).href)).text();
+ await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'application/javascript',
+  body:runtime.replace('switch(method){',"switch(method){case 'OpenWorkerTask':return;")}));
  await page.goto(new URL('/acceptance?view=chat',page.url()).href);
  await page.waitForFunction(()=>document.querySelector('.composer-editor')?.contentEditable==='true');
  const cases=[['original','对齐 ACP SDK 并发布','completed'],['working','聊天光标对齐修复','working'],['approval','确认发布范围','waiting_approval'],['failed','检查合成构建结果','failed'],['interrupted','已停止的合成任务','interrupted'],['unknown','状态待核对的合成任务','unknown'],['long','长标题：'+ '保留任务身份和完整打开交互 · '.repeat(16),'queued']].map(([id,title,status])=>({id,title,status}));
@@ -16,13 +19,13 @@ async page=>{
    return {state:button.dataset.state,title:button.title,text:button.innerText,height:r.height,x:r.x,right:r.right,titleWidth:t.width,truncated:title.scrollWidth>title.clientWidth,radius:getComputedStyle(button).borderRadius,background:getComputedStyle(button).backgroundColor,wrapper:getComputedStyle(button.parentElement).padding,hit:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
   }));
   check(geometry.length===cases.length&&geometry.every(g=>g.height>=34&&g.height<=40&&g.titleWidth>0&&g.right<=width&&g.hit&&g.wrapper==='0px'),'capsule geometry '+JSON.stringify({width,theme,geometry}));
-  check(geometry[0].state==='native.taskFinished'&&geometry[1].state==='native.taskRunning'&&geometry[5].state==='native.taskUnknown','item completion must not override native task status');
+  check(geometry.every((entry,index)=>!entry.state&&entry.text===cases[index].title.trim()),'stored start status appeared as current');
   check(geometry.at(-1).title.includes(cases.at(-1).title)&&geometry.at(-1).truncated,'long title lost full hover text or overflowed');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow');
   // Exercise the existing action with the exact native task ID, once per layout.
-  const before=await page.evaluate(()=>fixturePayloads.filter(p=>p.method==='OpenTaskTerminal').length);
+  const before=await page.evaluate(()=>fixturePayloads.filter(p=>p.method==='OpenWorkerTask').length);
   await page.locator('.task-message-action').first().click();
-  check(await page.evaluate(n=>{const calls=fixturePayloads.filter(p=>p.method==='OpenTaskTerminal');return calls.length===n+1&&calls.at(-1).args[0]==='original'},before),'capsule lost original task ID');
+  check(await page.evaluate(n=>{const calls=fixturePayloads.filter(p=>p.method==='OpenWorkerTask');return calls.length===n+1&&calls.at(-1).args[0]==='original'},before),'capsule lost original task ID');
   await page.screenshot({path:`${out}/${theme}-${width}.png`});
   results.push({theme,width,geometry});
  }
