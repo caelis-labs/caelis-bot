@@ -244,6 +244,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.worker-diff-stats > [data-change="add"] {
+  color: var(--success);
+}
+
+.worker-diff-stats > [data-change="remove"] {
+  color: var(--error);
+}
+
 .worker-diff-note {
   margin: 4px 9px;
   color: var(--muted);

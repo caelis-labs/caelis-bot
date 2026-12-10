@@ -15,9 +15,9 @@ import {ArtifactLink} from './ArtifactLink';
 import {workerItemActive,type WorkerMessage} from './worker-messages';
 import {workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
-export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,lazy=false,itemId,state}:{
+export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,description,lazy=false,itemId,state}:{
  label:ReactNode;afterCaret?:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
- onInteract:()=>void;name?:string;title?:string;lazy?:boolean;itemId?:string;state?:string;
+ onInteract:()=>void;name?:string;title?:string;description?:string;lazy?:boolean;itemId?:string;state?:string;
 }){
  const id=useId();
  const [manual,setManual]=useState<boolean>();
@@ -29,7 +29,7 @@ export function WorkerDisclosure({label,afterCaret,children,className,defaultOpe
   else setManual(next);
  };
  return <div className={className} data-open={open||undefined} data-state={state} data-worker-message={itemId}>
-  <button type="button" className="worker-disclosure" aria-label={name} title={title} aria-expanded={open} aria-controls={id}
+  <button type="button" className="worker-disclosure" aria-label={name} aria-description={description} title={title} aria-expanded={open} aria-controls={id}
    onClick={()=>{onInteract();toggle(!open)}}>
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{afterCaret}
   </button>
@@ -143,7 +143,9 @@ function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&
     <span data-change="add">+{number(diff.stats.added)}</span>
     <span data-change="remove">−{number(diff.stats.removed)}</span>
    </span>;
-   return <WorkerDisclosure key={JSON.stringify([path,occurrence])} title={diff.path||action} className="worker-tool-details"
+   const preview=<DiffPreview diff={diff} showPath={false}/>;
+   return <WorkerDisclosure key={JSON.stringify([path,occurrence])} title={diff.path||action}
+    description={diff.path===filename?undefined:diff.path} className="worker-tool-details"
     lazy onInteract={onInteract} afterCaret={stats} label={<>
      <PencilSimpleIcon size={15} aria-hidden="true"/>
      <span className="worker-tool-action">{action}</span>
@@ -151,8 +153,8 @@ function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&
      {index===0&&<ToolStatus status={row.status} observing={observing}/>}
     </>}>
     {singleFile
-     ?<ToolPayload row={row} observing={observing} isCode={false} report={report}><DiffPreview diff={diff} showPath={filename!==diff.path}/></ToolPayload>
-     :<div className="worker-tool-payload"><DiffPreview diff={diff} showPath={filename!==diff.path}/></div>}
+     ?<ToolPayload row={row} observing={observing} isCode={false} report={report}>{preview}</ToolPayload>
+     :<div className="worker-tool-payload">{preview}</div>}
    </WorkerDisclosure>;
   })}
   {!singleFile&&hasOperationDetails&&<ToolPayload row={row} observing={observing} isCode={false} report={report}/>}
