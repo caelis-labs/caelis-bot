@@ -53,17 +53,27 @@ async page => {
  await dialog.locator('.model-picker-refresh').click();
  await page.waitForFunction(()=>!document.querySelector('.runtime-model-picker .settings-note'));
  assert(await page.evaluate(()=>{const d=document.querySelector('.runtime-model-picker');return d.getBoundingClientRect().right<=innerWidth&&d.scrollWidth<=d.clientWidth+1;}),'picker overflowed narrow screen');
+ await page.evaluate(()=>{window.fixtureRuntimeFailure='codex'});
+ await dialog.getByRole('button',{name:'Standard',exact:true}).click();
+ await dialog.getByRole('button',{name:'Fast',exact:true}).click();
+ await dialog.locator('.operation-error').waitFor();
+ assert((await saves()).length===5,'an edit queued behind a failed save was committed');
+ assert(await dialog.getByRole('button',{name:'Ultrafast',exact:true}).getAttribute('aria-pressed')==='true','save failure lost the last confirmed value');
+ await page.evaluate(()=>{window.fixtureRuntimeFailure=''});
+ await dialog.getByRole('button',{name:'Fast',exact:true}).click();
+ await dialog.locator('.operation-error').waitFor({state:'detached'});
+ await page.waitForFunction(()=>!document.querySelector('.runtime-model-picker [role=status]'));
  await page.screenshot({path:'.cache/evidence/model-picker-'+page.context().browser().browserType().name()+'-narrow.png'});
  await dialog.locator('.runtime-close').click();
 
  await summary.last().click();
  await dialog.getByRole('button',{name:'Antigravity',exact:true}).click();
  await dialog.getByRole('button',{name:'Gemini Fixture'}).click();
- await page.waitForFunction(()=>window.fixtureSelections.length===5);
+ await page.waitForFunction(()=>window.fixtureSelections.length===7);
  assert((await saves()).at(-1)[0]==='work'&&(await saves()).at(-1)[1]==='antigravity','Worker choice lost its target');
  await page.waitForFunction(()=>!document.querySelector('.runtime-model-picker [role=status]'));
  await dialog.locator('.model-picker-follow button').click();
- await page.waitForFunction(()=>window.fixtureSelections.length===6);
+ await page.waitForFunction(()=>window.fixtureSelections.length===8);
  assert((await saves()).at(-1)[1]==='conversation','Worker follow selection was lost');
  await page.waitForFunction(()=>!document.querySelector('.runtime-model-picker [role=status]'));
  await dialog.locator('.runtime-close').click();
@@ -71,7 +81,7 @@ async page => {
  await page.locator('.connection-navigation-row').filter({hasText:'Codex'}).click();
  await page.getByRole('button',{name:'选择模型',exact:true}).first().click();
  await dialog.getByRole('button',{name:'Saved Model'}).waitFor();
- assert((await saves()).length===6,'runtime detail opening saved a model');
+ assert((await saves()).length===8,'runtime detail opening saved a model');
  await dialog.locator('.runtime-close').click();
  const reads=await probes(), writes=await saves();
 

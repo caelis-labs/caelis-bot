@@ -25,7 +25,7 @@ import type { RuntimeSettings as Profile, SetupState, SetupOverview, SetupReques
 import { useI18n } from './i18n';
 import {AntigravitySetup} from './settings/runtime/AntigravitySetup';
 import {runtimeIDs} from './settings/runtime/connections-loader';
-import {advertisedSpeedValue, validSelection} from './settings/runtime/state';
+import {advertisedSpeedValue, onboardingEffort, validSelection} from './settings/runtime/state';
 import {setupStatusKey} from './settings/runtime/setup-status';
 
 const names: Record<string, string> = { caelis: 'built-in', codex: 'Codex', antigravity:'Antigravity' };
@@ -116,9 +116,10 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   if(!model)throw new Error(t('runtime.selectModel'));
   const catalog=await call<SetupState>('InspectSetup',profile);
   const available=catalog.models.filter(m=>!m.noAuth&&residentModelAvailable(profile.runtime,m.value,catalog));
-  const matching=available.filter(m=>m.value===model||m.label===model);
-  const qualified=available.filter(m=>m.value.endsWith('/'+model)&&!state?.models.some(old=>old.value===m.value));
-  const selected=matching.length===1?matching[0]:!matching.length&&qualified.length===1?qualified[0]:undefined;
+  const exact=available.find(m=>m.value===model);
+  const added=available.filter(m=>!state?.models.some(old=>old.value===m.value));
+  const qualified=added.filter(m=>m.label===model||m.value.endsWith('/'+model));
+  const selected=exact||(qualified.length===1?qualified[0]:undefined);
   if(!selected){
    // The connection succeeded. Keep it and ask for an explicit model choice
    // when the Host cannot identify the user's original selector uniquely.
@@ -126,7 +127,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
    return;
   }
   const option=selected.parameters;
-  const selection=option&&parameters?{...parameters,model:selected.value,effort:parameters.effort||option.defaultEffort}:undefined;
+  const selection=option&&parameters?{...parameters,model:selected.value,effort:parameters.effort||option.defaultEffort||onboardingEffort(option.efforts)}:undefined;
   if(selection&&option&&!validSelection(selection,[option])||!option&&(parameters?.effort||parameters?.serviceTier))throw new Error(t('runtime.modelUnavailable'));
   await selectExistingModel(call,profile,catalog,selected.value,selection);
   await call('ActivateRuntime',profile);
@@ -156,7 +157,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const savedParameters=state?.selectedExecution?.model===selectedModel?state.selectedExecution:null;
  const selectedCapability=existingModels.find(m=>m.value===selectedModel)?.parameters;
  const modelParameters=selectedCapability?(draftParameters?.model===selectedModel?draftParameters:{
-  model:selectedModel,effort:savedParameters?.effort||selectedCapability.defaultEffort,
+  model:selectedModel,effort:savedParameters?.effort||selectedCapability.defaultEffort||onboardingEffort(selectedCapability.efforts),
   serviceTier:advertisedSpeedValue(selectedCapability,savedParameters?.serviceTier||'')||savedParameters?.serviceTier||'',
  }):undefined;
  const reuseModels = onboarding && existingModels.length>0;

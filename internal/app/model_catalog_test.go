@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
@@ -171,5 +172,38 @@ func TestBotDiscoversNewAntigravityProfileWithoutSettings(t *testing.T) {
 	clock.Add(int64(6 * time.Second))
 	if !has(read(), "recovered") || has(read(), "ozone") || count() != 6 {
 		t.Fatal("Bot did not recover the ACP catalog after a transient failure")
+	}
+}
+
+func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	path := filepath.Join(t.TempDir(), "models")
+	if err := os.WriteFile(path, []byte("original alternate"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOT_TEST_ACP_CATALOG", path)
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}
+	request := api.SetupRequest{Settings: profile, Action: "use-model", Model: "alternate"}
+	dir, _ := providerDirectory(a.root, acp.Antigravity)
+	prefs := filepath.Join(dir, "execution.json")
+	request.Parameters = &api.WorkExecutionSettings{Model: "alternate", ServiceTier: "ultrafast"}
+	if _, err := a.Backend.ApplySetup(t.Context(), request); err == nil {
+		t.Fatal("unsupported speed was admitted through onboarding")
+	}
+	if _, err := os.Stat(prefs); !os.IsNotExist(err) {
+		t.Fatal("rejected selection wrote preferences", err)
+	}
+	request.Parameters.ServiceTier = ""
+	state, err := a.Backend.ApplySetup(t.Context(), request)
+	if err != nil || state.SelectedExecution == nil || *state.SelectedExecution != *request.Parameters {
+		t.Fatal("onboarding did not confirm its selection", state.SelectedExecution, err)
+	}
+	saved, err := backend.LoadExecutionSettings(prefs, api.ExecutionSettings{})
+	if err != nil || api.WorkModel(saved) != *request.Parameters {
+		t.Fatal("onboarding parameters were not persisted together", saved, err)
 	}
 }

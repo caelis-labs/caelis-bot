@@ -463,10 +463,14 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 	if !found {
 		return out, errors.New(s.app.text("selectAvailableModel", nil))
 	}
-	delete(s.prepared, r.Settings.Runtime)
-	if r.Action != "check-update" {
-		defer s.invalidateModelCatalog(r.Settings.Runtime)
+	if r.Parameters != nil {
+		v := *r.Parameters
+		if capability == nil || v.Model != r.Model || v.Profile != "" ||
+			api.ValidateWorkExecution(v, []api.ModelOption{*capability}) != nil {
+			return out, errors.New(s.app.text("selectAvailableModel", nil))
+		}
 	}
+	delete(s.prepared, r.Settings.Runtime)
 	if r.Settings.Runtime == "caelis" {
 		if e = caelis.ApplySetup(ctx, r); e != nil {
 			return out, e
@@ -519,7 +523,14 @@ func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) erro
 		s.metadataMu.Unlock()
 		return nil
 	}
-	if e = s.app.activateRuntime(ctx, v, !s.app.HasRuntimeChoice()); e != nil {
+	first := !s.app.HasRuntimeChoice()
+	var selection []api.WorkExecutionSettings
+	if first && out.SelectedExecution != nil {
+		// The initial Engine can predate this preference file. Apply and
+		// confirm the chosen parameters before publishing the Runtime binding.
+		selection = append(selection, *out.SelectedExecution)
+	}
+	if e = s.app.activateRuntime(ctx, v, first, selection...); e != nil {
 		delete(s.prepared, v.Runtime)
 		return e
 	}
