@@ -73,9 +73,9 @@ export function WorkerSpinner({label}:{label?:string}={}){
  </span>;
 }
 
-function ToolStatus({status}:{status?:string}){
+function ToolStatus({status,observing}:{status?:string;observing:boolean}){
  const {t}=useI18n();
- if(workerItemActive(status))return <WorkerSpinner/>;
+ if(workerItemActive(status))return observing?<WorkerSpinner/>:null;
  switch(status){
   case 'failed':return <span className="worker-tool-state">{t('chat.workbenchActionFailed')}</span>;
   case 'cancelled':case 'canceled':case 'interrupted':
@@ -103,30 +103,30 @@ function ToolOutput({output,label}:{output:string;label:string}){
  </div>;
 }
 
-export function WorkerTools({rows,report,onInteract,historic=false}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;historic?:boolean}){
+export function WorkerTools({rows,report,onInteract,observing=false}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;observing?:boolean}){
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
  const actionKinds=workerToolGroupActionKinds(rows);
  const heading=workerToolGroupSummary(rows,t);
  const GroupIcon=actionKinds.length===1?actionMeta[actionKinds[0]].Icon:WrenchIcon;
  const details=rows.map(toolDetailPresentation);
- return <WorkerDisclosure className="worker-tool-group" defaultOpen={false} lazy={historic||true} onInteract={onInteract}
+ return <WorkerDisclosure className="worker-tool-group" defaultOpen={false} lazy onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
-  {running&&<WorkerSpinner/>}</>}>
+  {observing&&running&&<WorkerSpinner/>}</>}>
   <div className="worker-tool-rows">{rows.map((row,index)=>{
    const item=row.tool!,data=item.workerTool,{isCode,title,detail,label,Icon}=details[index];
    const output=data?.output||item.details||item.text;
    const name=title?`${t(label)} · ${title}`:t(label);
    const description=<><Icon size={15} aria-hidden="true"/>
     <span className="worker-tool-title" data-code={isCode||undefined}>{title||t(label)}</span>
-    {title&&<span className="worker-sr-only">{t(label)}</span>}<ToolStatus status={row.status}/></>;
+    {title&&<span className="worker-sr-only">{t(label)}</span>}<ToolStatus status={row.status} observing={observing}/></>;
    const tooltip=detail&&detail!==title?`${t(label)} · ${detail}`:name;
    if(!output&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&!data?.exitCode)
     return <div className="worker-tool-summary" title={tooltip} key={row.id} data-worker-message={row.id}>{description}</div>;
    return <WorkerDisclosure key={row.id} itemId={row.id} title={tooltip} label={description}
     className="worker-tool-details" lazy onInteract={onInteract}>
     <div className="worker-tool-payload">
-     {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status}/></div>)}
+     {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status} observing={observing}/></div>)}
      {data?.diffs?.map((diff,index)=><figure className="worker-diff" key={index}>
       {diff.path&&(title!==diff.path||data.diffs!.length>1)&&<figcaption>{diff.path}</figcaption>}
       {diff.patch?<pre tabIndex={0}>{diff.patch.split('\n').map((line,n)=><span key={n} data-change={line.startsWith('+')&&!line.startsWith('+++')?'add':line.startsWith('-')&&!line.startsWith('---')?'remove':undefined}>{line}{'\n'}</span>)}</pre>:

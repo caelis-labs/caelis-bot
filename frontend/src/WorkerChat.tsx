@@ -15,11 +15,11 @@ import {WorkerControls,type WorkerDraft} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerHistoryPageKey} from './worker-history-pages';
-import {interactionQueue,questionExpiredInQueue} from './interaction-queue';
+import {interactionQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
 import {classifyWorkerTerminalStatus,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel} from './worker-turn-presentation';
-import {knownWorkerTaskStatusKey,WorkerTaskStatus,type useWorkerOutput} from './WorkerOutput';
+import {workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
 
 const emptyExpanded:Record<string,boolean>={};
 
@@ -30,7 +30,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;showRequests?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
- const failed=output.historyFailed||output.observationFailed;
  const messages=useMemo(()=>{
   const observed=output.observation?.items??[];
   const activeTurn=output.observation?.activeTurnKey;
@@ -39,19 +38,20 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn||row.kind==='user'&&['pending','unknown','rejected'].includes(row.status??''));
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
+ const hasMessages=!!(messages.length||output.earlier?.length);
+ const historyLoadFailed=!output.conversation&&!hasMessages&&(output.historyFailed||output.environmentUnavailable);
  const requests=showRequests?interactionQueue(output.observation?.approvals,output.observation?.questions):[];
- const status=output.observation?.task.status??output.conversation?.status??task?.status;
- const failure=output.observation?.task.failure??output.conversation?.failure??task?.failure;
- const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
- const pendingQuestion=output.observation?.questions?.some(card=>!card.state&&!questionExpiredInQueue(card));
- const pendingReceipt=!!output.observation?.pendingFollowup&&!output.observation.followupReceipt?.pending;
- const awaitingApproval=pendingApproval||knownWorkerTaskStatusKey(status)==='native.taskApproval';
- const statusTone=awaitingApproval?'approval':status==='failed'&&!pendingReceipt?'failed':undefined;
+ const status=output.observation?.task.status??output.conversation?.status;
+ const failure=output.observation?.task.failure??output.conversation?.failure;
+ const currentTask=output.currentObservation?.task;
+ const currentStatus=currentTask?.statusCurrent?currentTask.status:undefined;
+ const statusKey=workerObservationStatusKey(output.currentObservation);
+ const statusTone=statusKey==='native.taskApproval'?'approval':statusKey==='native.taskFailed'?'failed':undefined;
  const details=workerTitleDetails(task,t);
  // A loading render is not a history baseline; wait for the first observation.
  const observed=!!output.observation;
  const previous=useRef<{id:string;active:boolean;observed:boolean;messages:typeof messages;live:Set<string>}>(undefined);
- const live=useMemo(()=>active&&!workerTerminal.has(status??'')?workerLiveReplies(previous.current?.id===id&&previous.current.active&&previous.current.observed?previous.current.messages:undefined,messages,previous.current?.live??new Set()):new Set<string>(),[id,active,messages,status]);
+ const live=useMemo(()=>active&&!output.observationUnavailable&&!workerTerminal.has(status??'')?workerLiveReplies(previous.current?.id===id&&previous.current.active&&previous.current.observed?previous.current.messages:undefined,messages,previous.current?.live??new Set()):new Set<string>(),[id,active,messages,status,output.observationUnavailable]);
  useLayoutEffect(()=>{previous.current={id,active,observed,messages,live}},[id,active,observed,messages,live]);
  const [error,setError]=useState(''),[following,setFollowing]=useState(true);
  const [expanded,setExpanded]=useState<{id:string;turns:Record<string,boolean>}>({id,turns:{}});
@@ -101,7 +101,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   scroll.current?.layout();
   scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
- },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,failed]);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,historyLoadFailed]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
   reading.current.set(id,{top:element.scrollTop,following:intent.following});
@@ -119,7 +119,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    const node=content.current?.querySelector<HTMLElement>('[data-worker-page]');
    if(!node||!scroll.current||scroll.current.following)return;
    scroll.current.following=false;remember(scroll.current,element);
-   // The notice may disappear in this same commit and move the viewport.
    prepend.current={id,node,top:node.getBoundingClientRect().top-element.getBoundingClientRect().top};
   });
  };
@@ -138,25 +137,21 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true});
   return !part.running&&!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
  },[messages,output.observation?.activeTurnKey,status]);
- const taskTerminalState=classifyWorkerTerminalStatus(status);
+ const taskTerminalState=classifyWorkerTerminalStatus(currentStatus);
  const footerFailureReason=workerFailureReason(failure,t);
- const showFooterTerminal=!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!messages.length));
+ const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
   <header className="worker-chat-heading">
    {leading}
    <div className="worker-chat-title">
     <div className="worker-chat-title-line">
      <h2>{task?.title||t('chat.taskTitle')}</h2>
-     <span className="worker-chat-status" data-state={statusTone} role="status">
-      {output.observationFailed&&<>{t('chat.taskLastStatus')} </>}
-      {awaitingApproval?t('native.taskApproval'):(pendingQuestion||pendingReceipt)?t('chat.statusAttention'):<WorkerTaskStatus status={status}/>}
-     </span>
+     {statusKey&&<span className="worker-chat-status" data-state={statusTone} role="status">{t(statusKey)}</span>}
     </div>
     {details&&<div className="worker-chat-machine" title={details}>{details}</div>}
    </div>
    {trailing}
   </header>
-  {failed&&<div className="worker-chat-notice" role="status"><span>{t(output.environmentUnavailable?'chat.taskEnvironmentDeleted':'chat.taskUpdateUnavailable')}</span>{!output.environmentUnavailable&&<button className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}
   <div className="worker-chat-body"><div className="worker-chat-scroll" ref={viewport} tabIndex={-1}
    onWheel={event=>{if(event.deltaY<0&&!event.ctrlKey)earlier()}}
    onKeyDown={event=>{if(['ArrowUp','PageUp','Home'].includes(event.key))earlier()}}
@@ -175,9 +170,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     <div data-worker-page="latest">
      <WorkerTimeline messages={messages} elapsed={output.conversation?.history?.elapsedMs} activeTurn={output.observation?.activeTurnKey}
       taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
-      live={live} report={setError} onInteract={holdTimeline}/>
+      live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
     </div>
-    {!messages.length&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':failed?'chat.taskHistoryUnavailable':'chat.taskLoading')}</p>}
+    {!hasMessages&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':historyLoadFailed?'chat.taskHistoryLoadFailed':'chat.taskLoading')}</p>}
    </div>
   </div>
    <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
@@ -212,10 +207,10 @@ const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract,
   historic report={report} onInteract={onInteract}/></div>;
 });
 
-const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,report,onInteract,historic}:{
+const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,observing,report,onInteract,historic}:{
  messages:WorkerMessage[];elapsed?:Record<string,number>;activeTurn?:string;taskStatus?:string;failure?:TaskFailure|null;
  expandedTurns?:Record<string,boolean>;onToggleTurn?:(key:string,next:boolean)=>void;
- live?:ReadonlySet<string>;report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
+ live?:ReadonlySet<string>;observing?:boolean;report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
 }){
  const {t}=useI18n();
  const turns=useMemo(()=>workerTurns(messages),[messages]);
@@ -247,7 +242,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
   </article>;
  };
  const renderGroups=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool
-  ?<WorkerTools key={group[0].id} rows={group} historic={historic} report={report} onInteract={onInteract}/>
+  ?<WorkerTools key={group[0].id} rows={group} observing={observing} report={report} onInteract={onInteract}/>
   :renderMessage(group[0]));
 
  return turns.map((turn,turnIndex)=>{

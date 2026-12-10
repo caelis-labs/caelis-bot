@@ -17,7 +17,7 @@ async page=>{
   history:{items,paged:true,before}});
  let attempts=[],earlierFailures=0,observationFailures=0,listFailures=0;
  let sseOffline=true,streamMisses=0,streamResets=0,persisted=false,revision=1;
- let pageStarted,releasePage;
+ let pageStarted,releasePage,onEarlierErrors;
  const read=async(method,args=[])=>{
   const [id,before]=args;
   attempts.push([method,id,before]);
@@ -40,7 +40,7 @@ async page=>{
      return transcript([row('late','assistant','Late original page','older')]);
     }
     if(before===cursor){
-     if(earlierFailures>0){earlierFailures--;throw Error('fixture earlier page timeout');}
+     if(earlierFailures>0){if(--earlierFailures===0)onEarlierErrors?.();throw Error('fixture earlier page timeout');}
      return transcript([earlier],olderCursor);
     }
     check(!before,'unknown native cursor');
@@ -101,8 +101,10 @@ async page=>{
   await visibleReply.getByText('Resumed live observation '+surface,{exact:true}).waitFor();
   check((await page.evaluate(()=>window.workerNoticeSamples)).length===0,surface+' flashed a notice after one observation error');
   earlierFailures=2;
+  const earlierErrors=new Promise(resolve=>{onEarlierErrors=resolve;});
   await scroll.hover();await page.mouse.wheel(0,-10000);
-  await notice.waitFor();
+  await earlierErrors;
+  check(await notice.count()===0,surface+' showed a failed page banner');
   await anchor.waitFor();
   const previous=await relativeTop('[data-worker-message="input"]');
   check(await visibleReply.count()===1,surface+' lost messages while history was unavailable');
@@ -117,6 +119,7 @@ async page=>{
   check(Math.abs(await relativeTop('[data-worker-message="input"]')-previous)<=1,surface+' moved the reading anchor during page recovery');
   check(attempts.filter(([method,id,before])=>method==='WorkerTaskHistory'&&id===task.id&&before===cursor).length===3,
    surface+' did not retry the exact cursor once per attempt');
+  check((await page.evaluate(()=>window.workerNoticeSamples)).length===0,surface+' announced retrying an earlier page');
  };
  await page.goto(base+'/?surface=worker-task&task='+task.id);
  await verifyRecovery('desktop window');

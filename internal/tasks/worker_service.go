@@ -141,20 +141,43 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 		return api.WorkObservation{}, errors.New("worker_observe_unsupported")
 	}
 	v, err := p.ObserveWork(ctx, id)
-	if op := v.State.InputReceipt; err == nil && op != nil && op.TaskID == id && v.State.Task.ID == id {
+	v.State.Task.StatusCurrent = false
+	if err == nil && v.State.Task.ID == id {
 		m.mu.Lock()
 		r := m.state.Records[id]
 		if m.owns(r) && r.View.Machine == v.State.Task.Machine && (r.Runtime == "" || r.Runtime == v.State.Runtime) && !retiredExecution(r, v.State) {
-			if rollback := r.applyInputReceipt(*op); rollback != nil {
-				if err := m.write(); err != nil {
-					rollback()
+			if op := v.State.InputReceipt; op != nil && op.TaskID == id {
+				if rollback := r.applyInputReceipt(*op); rollback != nil {
+					if err := m.write(); err != nil {
+						rollback()
+					}
 				}
 			}
+			v.State.Task.StatusCurrent = m.workerStatusCurrent(r, v.State)
 		}
 		m.mu.Unlock()
 	}
 	v.Items = scopeWorkerItems(id, v.Items)
 	return v, err
+}
+
+// An original owner may still report the prior terminal state while a later
+// input is unconfirmed. A separately observed active turn remains current.
+func (m *Manager) workerStatusCurrent(r *record, v api.WorkState) bool {
+	if v.Activity != "active" && (v.Activity != "idle" || m.inflight[v.Task.ID] || r.unsettledFollowup() != "") {
+		return false
+	}
+	switch v.Task.Status {
+	case "", "unknown", "unconfirmed", "unavailable":
+		return false
+	case "running", "working":
+		return v.Activity == "active"
+	case "completed", "failed", "interrupted", "cancelled", "canceled", "stopped":
+		return v.Activity == "idle" && v.ExecutionKey != "" && !v.StopPending &&
+			v.Task.Outcome != "unknown" && v.Task.Outcome != "unconfirmed"
+	default:
+		return true
+	}
 }
 
 func scopeWorkerArtifactID(taskID, raw string) string {

@@ -616,6 +616,7 @@ export interface Task {
   canPromptWhileActive?: boolean;
   lastActivityAt?: string;
   awaitingInput?: boolean;
+  statusCurrent?: boolean;
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;

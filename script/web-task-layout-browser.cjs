@@ -56,7 +56,7 @@ async page=>{
   if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
  if(path==='/api/v1/tasks/worker-observation')return json({
-   task:selected===legacy?{...legacy,status:'failed'}:selected,
+   task:{...selected,status:selected===legacy?'failed':selected?.status,statusCurrent:true},
    items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
    pendingFollowup:selected===running?'fixture-pending-receipt':undefined,
   });

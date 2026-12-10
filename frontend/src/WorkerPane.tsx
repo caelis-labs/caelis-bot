@@ -20,31 +20,12 @@ const isActive=(task:Task)=>{
  return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
 };
 
-export function WorkerPane({taskID,list,select,showList,visible,showRequests,native,canEdit,output}:{
- taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
-}){
- const {t}=useI18n();
+export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
+ const [current,setCurrent]=useState(false);
  const [now,setNow]=useState(Date.now);
- const [terminalTask,setTerminalTask]=useState('');
  const retryList=useRef<()=>void>(undefined);
- const [terminalError,setTerminalError]=useState('');
- const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null),listScroll=useRef<HTMLDivElement>(null);
- const thumb=useRef<HTMLDivElement>(null);
- useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
- const focus=useRef<'detail'|'list'>(undefined);
- useLayoutEffect(()=>{
-  if(!visible||focus.current!==(list?'list':'detail'))return;
-  (list?heading.current:back.current)?.focus({preventScroll:true});
-  focus.current=undefined;
- },[list,visible,taskID]);
- const reading=visible&&!list;
- const listed=tasks?.find(task=>task.id===taskID);
- const observed=output.observation?.task;
- const current=displayedWorkerTask(observed,listed);
- const remote=!!current?.machine;
- const currentID=current?.id;
- const status=current?.status;
+ useLayoutEffect(()=>{setCurrent(false);setFailed(false);},[visible,list]);
  useEffect(()=>{
   if(!visible)return;
   let live=true,reading=false,timer:number;
@@ -55,8 +36,8 @@ export function WorkerPane({taskID,list,select,showList,visible,showRequests,nat
    try{
     const tasks=await backend<Task[]>('WorkerTasks');
     if(!Array.isArray(tasks))throw new Error('worker_list_unavailable');
-    if(live){setTasks(tasks);failure.recover();}
-   }catch{if(live)failure.fail();}
+    if(live){setTasks(tasks);setCurrent(true);failure.recover();}
+   }catch{if(live){setCurrent(false);failure.fail();}}
    finally{reading=false;}
    if(live&&list){
     setNow(Date.now());
@@ -74,6 +55,32 @@ export function WorkerPane({taskID,list,select,showList,visible,showRequests,nat
    window.removeEventListener('online',reconnect);
   };
  },[visible,list]);
+ return {tasks,currentTasks:visible&&list&&current?tasks:undefined,failed,now,retry:()=>retryList.current?.()};
+}
+
+export function WorkerPane({taskID,list,select,showList,visible,showRequests,native,canEdit,output,taskList}:{
+ taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
+ output:ReturnType<typeof useWorkerOutput>;taskList:ReturnType<typeof useWorkerTasks>;
+}){
+ const {t}=useI18n();
+ const {tasks,failed,now,retry}=taskList;
+ const [terminalTask,setTerminalTask]=useState('');
+ const [terminalError,setTerminalError]=useState('');
+ const heading=useRef<HTMLHeadingElement>(null),back=useRef<HTMLButtonElement>(null),listScroll=useRef<HTMLDivElement>(null);
+ const thumb=useRef<HTMLDivElement>(null);
+ useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
+ const focus=useRef<'detail'|'list'>(undefined);
+ useLayoutEffect(()=>{
+  if(!visible||focus.current!==(list?'list':'detail'))return;
+  (list?heading.current:back.current)?.focus({preventScroll:true});
+  focus.current=undefined;
+ },[list,visible,taskID]);
+ const reading=visible&&!list;
+ const listed=tasks?.find(task=>task.id===taskID);
+ const current=displayedWorkerTask(output.observation?.task,listed);
+ const remote=!!current?.machine;
+ const currentID=current?.id;
+ const status=current?.status;
  useEffect(()=>{
   setTerminalTask('');
   if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationUnavailable)return;
@@ -113,7 +120,7 @@ export function WorkerPane({taskID,list,select,showList,visible,showRequests,nat
    <h2 ref={heading} tabIndex={-1} className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
    <div className="desktop-worker-list-scroll" ref={listScroll}>
     {visibleTasks.map(row)}
-    {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>retryList.current?.()}>{t('chat.taskRetryRead')}</button></p>:
+    {failed?<p role="status">{t('chat.taskListUnavailable')} <button type="button" className="text-action" onClick={retry}>{t('chat.taskRetryRead')}</button></p>:
      !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
    </div>
    <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>

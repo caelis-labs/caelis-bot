@@ -1,9 +1,9 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {TaskConversation, WorkerTaskChanges, WorkerTaskObservation} from './backend/contract';
 import {backend} from './desktop';
-import {useI18n} from './i18n';
-import {createWorkerOutputReader,workerReadFailure,type WorkerObservation} from './worker-output-read';
+import {createWorkerOutputReader,type WorkerObservation} from './worker-output-read';
 import {connectWorkerHistory,isEarlierWorkerHistoryAvailable,prependWorkerHistory,readWorkerHistoryPage,updateWorkerHistory,workerHistoryPageKey,type WorkerHistoryPages} from './worker-history-pages';
+import {questionExpiredInQueue} from './interaction-queue';
 
 const retain=<T,>(old:Record<string,T>,id:string,value:T)=>Object.fromEntries([...Object.entries(old).filter(([key])=>key!==id).slice(-4),[id,value]]);
 
@@ -14,31 +14,35 @@ const retainFlag=(old:Record<string,boolean>,id:string,value:boolean)=>(old[id]?
 export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,before:string)=>Promise<TaskConversation>,readObservation:(id:string)=>Promise<WorkerTaskObservation>,statusHint?:string,stableReads=false){
  const [histories,setHistories]=useState<Record<string,WorkerHistoryPages>>({}),[observations,setObservations]=useState<Record<string,WorkerObservation>>({});
  const [environmentFailures,setEnvironmentFailures]=useState<Record<string,boolean>>({});
- const [staleObservations,setStaleObservations]=useState<Record<string,boolean>>({});
- const [earlierFailures,setEarlierFailures]=useState<Record<string,boolean>>({});
+ const [currentObservationID,setCurrentObservationID]=useState('');
  const [historyFailures,setHistoryFailures]=useState<Record<string,boolean>>({}),[observationFailures,setObservationFailures]=useState<Record<string,boolean>>({});
  const readerRef=useRef<{
   id:string;reader:ReturnType<typeof createWorkerOutputReader>;
-  loadEarlier:(beforeCommit:()=>void)=>Promise<boolean>;retry:()=>void;
+  loadEarlier:(beforeCommit:()=>void)=>Promise<boolean>;
  }>(undefined);
- useEffect(()=>{
+ // Cached output is useful immediately on reopen. Controls and current status
+ // need a successful observation from this reader before using it.
+ useLayoutEffect(()=>{
+  setCurrentObservationID('');
   if(!active||!id)return;
   setHistoryFailures(old=>retainFlag(old,id,false));setObservationFailures(old=>retainFlag(old,id,false));
-  setEarlierFailures(old=>retainFlag(old,id,false));
+  setEnvironmentFailures(old=>retainFlag(old,id,false));
+ },[id,active,readHistory,readObservation,statusHint,stableReads]);
+ useEffect(()=>{
+  if(!active||!id)return;
   let pages=histories[id],live=true,environmentUnavailable=false,readingEarlier=false,lastEarlier=-Infinity;
   let wantedEarlier:{before:string;beforeCommit:()=>void}|undefined;
-  const earlierFailure=workerReadFailure(failed=>setEarlierFailures(old=>retainFlag(old,id,failed)));
   let bridge:TaskConversation[]=[];
   const readPage=(cursor:string)=>readWorkerHistoryPage(cursor,before=>{
    if(!live)throw new Error('worker_history_reader_closed');
    return readHistory(id,before);
   });
   const publish=(next:WorkerHistoryPages)=>{pages=next;setHistories(old=>retain(old,id,next));};
-  const readEarlier=async(force=false)=>{
-   if(!wantedEarlier||!pages||!live||environmentUnavailable||readingEarlier||!force&&Date.now()-lastEarlier<2500)return false;
+  const readEarlier=async()=>{
+   if(!wantedEarlier||!pages||!live||environmentUnavailable||readingEarlier||Date.now()-lastEarlier<2500)return false;
    const {before,beforeCommit}=wantedEarlier;
    if(pages.before!==before){
-    wantedEarlier=undefined;earlierFailure.recover();
+    wantedEarlier=undefined;
     return false;
    }
    readingEarlier=true;lastEarlier=Date.now();
@@ -46,15 +50,12 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     const next=before?await readPage(before):pages.remaining[0];
     if(!live||environmentUnavailable)return false;
     wantedEarlier=undefined;lastEarlier=-Infinity;
-    earlierFailure.recover();
     if(!pages||pages.before!==before)return false;
     if(workerHistoryPageKey(next))beforeCommit();
     publish(prependWorkerHistory(pages,next));
     return true;
-   }catch{
-    if(live&&!environmentUnavailable)earlierFailure.fail();
-    return false;
-   }finally{readingEarlier=false;}
+   }catch{return false;}
+   finally{readingEarlier=false;}
   };
   const loadEarlier=(beforeCommit:()=>void)=>{
    if(!pages||!isEarlierWorkerHistoryAvailable(pages))return Promise.resolve(false);
@@ -96,11 +97,11 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
     setEnvironmentFailures(old=>retainFlag(old,id,value));
    },
    observation:next=>setObservations(old=>retain(old,id,next)),history:next=>publish(updateWorkerHistory(pages,next,bridge)),
-   observationStale:stale=>setStaleObservations(old=>retainFlag(old,id,stale)),
+   observationStale:stale=>setCurrentObservationID(stale?'':id),
    observationFailed:failed=>setObservationFailures(old=>retainFlag(old,id,failed)),historyFailed:failed=>setHistoryFailures(old=>retainFlag(old,id,failed))});
   const tick=()=>{void reader.read();void readEarlier();};
   const reconnect=()=>{void reader.reconnect();void readEarlier();};
-  readerRef.current={id,reader,loadEarlier,retry:()=>{void reader.retry();void readEarlier(true);}};
+  readerRef.current={id,reader,loadEarlier};
   // Let a strict-mode setup/teardown release the reader before any I/O.
   const start=window.setTimeout(tick,0);
   const timer=window.setInterval(tick,1000);
@@ -118,19 +119,17 @@ export function useWorkerOutput(id:string,active:boolean,readHistory:(id:string,
   const mounted=readerRef.current;
   if(active&&mounted?.id===id)void mounted.reader.refresh();
  },[active,id]);
- const retry=()=>{
-  const mounted=readerRef.current;
-  if(active&&mounted?.id===id)mounted.retry();
- };
  const loadEarlier=(beforeCommit:()=>void)=>{
   const mounted=readerRef.current;
   if(active&&mounted?.id===id)return mounted.loadEarlier(beforeCommit);
  };
  const pages=histories[id],environmentUnavailable=environmentFailures[id]??false;
+ const observationCurrent=active&&currentObservationID===id&&!environmentUnavailable;
  return {earlier:pages?.earlier,hasEarlier:isEarlierWorkerHistoryAvailable(pages),loadEarlier,environmentUnavailable,
-  conversation:pages?.latest,observation:observations[id],historyFailed:!!(historyFailures[id]||earlierFailures[id]),
+  conversation:pages?.latest,observation:observations[id],historyFailed:!!historyFailures[id],
+  currentObservation:observationCurrent?observations[id]:undefined,
   observationFailed:environmentUnavailable||!!observationFailures[id],
-  observationUnavailable:environmentUnavailable||!!staleObservations[id],retry,refresh};
+  observationUnavailable:!observationCurrent,refresh};
 }
 
 export function knownWorkerTaskStatusKey(status?:string){
@@ -143,13 +142,14 @@ export function knownWorkerTaskStatusKey(status?:string){
   case 'idle':return 'native.taskIdle';
   case 'sending':return 'chat.statusSending';
   case 'stopping':case 'interrupting':return 'chat.statusInterrupting';
-  case 'unknown':return 'native.taskUnknown';
  }
 }
-export function workerTaskStatusKey(status?:string){
- return knownWorkerTaskStatusKey(status)??'native.taskUnknown';
-}
-export function WorkerTaskStatus({status}:{status?:string}){
- const {t}=useI18n();
- return <>{t(workerTaskStatusKey(status))}</>;
+
+export function workerObservationStatusKey(observation?:WorkerTaskObservation){
+ if(!observation?.task.statusCurrent)return;
+ const state=knownWorkerTaskStatusKey(observation.task.status);
+ if(state==='native.taskApproval'||observation.approvals?.some(approval=>approval.status==='pending'))return 'native.taskApproval';
+ if(observation.questions?.some(card=>!card.state&&!questionExpiredInQueue(card))||
+  observation.pendingFollowup&&!observation.followupReceipt?.pending)return 'chat.statusAttention';
+ return state;
 }

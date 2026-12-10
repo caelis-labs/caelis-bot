@@ -262,6 +262,10 @@ func (m *Manager) ReportWork() (pending, poll bool) {
 // Only already-owned executions can enter this ledger. The host router retains
 // both providers; an unregistered provider remains inert, with no adopted IDs.
 func (m *Manager) refresh() error {
+	return m.refreshTasks(nil)
+}
+
+func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState) error {
 	m.observe.Lock()
 	defer m.observe.Unlock()
 	states := m.work.WorkStates()
@@ -314,6 +318,9 @@ func (m *Manager) refresh() error {
 		}
 		if retiredExecution(r, v) {
 			continue // A late old native snapshot cannot republish its report.
+		}
+		if currentStatuses != nil {
+			currentStatuses[v.Task.ID] = v
 		}
 		for _, receipt := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
 			if receipt != nil && receipt.TaskID == v.Task.ID {
@@ -495,7 +502,8 @@ func (m *Manager) TaskForReportID(reportID string) string {
 func (m *Manager) ListTasks() []api.Task {
 	// Projection is current even if persistence temporarily fails. Mutations and
 	// report dispatch retry persistence and never use this read as admission.
-	_ = m.refresh()
+	currentStatuses := map[string]api.WorkState{}
+	_ = m.refreshTasks(currentStatuses)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type listedTask struct {
@@ -506,6 +514,10 @@ func (m *Manager) ListTasks() []api.Task {
 	for _, r := range m.state.Records {
 		if m.owns(r) {
 			v := r.View
+			current, observed := currentStatuses[v.ID]
+			v.StatusCurrent = observed && v.Status == current.Task.Status && r.Activity == current.Activity &&
+				(current.ExecutionKey == "" || current.ExecutionKey == r.Execution) &&
+				m.workerStatusCurrent(r, current)
 			if r.Runtime != "" {
 				v.Runtime = r.Runtime
 			}
