@@ -131,7 +131,7 @@ test('overlapping ticks do not duplicate reads and a closed task view ignores la
 test('completed is separate from history readability and history read resumes after failure',async()=>{
  let histories=0;
  const f=reader({readObservation:async()=>observation([],'completed'),readHistory:async()=>{if(++histories===1)throw Error('history not ready');return transcript('final native result','completed')}});
- await f.poll.read();assert.equal(f.historyFailures.includes(true),false);assert.equal(f.observations[0].task.status,'completed');
+ await f.poll.read();assert.equal(f.historyFailures.at(-1),true);assert.equal(f.observations[0].task.status,'completed');
  f.advance();await f.poll.read();assert.equal(f.histories.at(-1).messages[0].text,'final native result');
  f.advance();await f.poll.read();assert.equal(histories,2,'settled terminal history does not need repeated reads');
 });
@@ -415,6 +415,24 @@ test('an active turn change refreshes persisted history without polling it for e
  f.advance();await f.poll.read();assert.equal(reads,first);
  activeTurnKey='second';f.advance();await f.poll.read();f.advance();await f.poll.read();
  assert.equal(reads,first+1);
+});
+
+test('opening a settled Worker does not repeat a history page that covers the current turn',async()=>{
+ const input={id:'input',historyId:'input',kind:'user',turnKey:'turn-one',status:'completed',text:'Original input'};
+ const answer={...input,id:'answer',historyId:'answer',kind:'assistant',text:'Original result'};
+ const next={...input,id:'next',historyId:'next',turnKey:'turn-two',text:'New input'};
+ const cases=[
+  {current:[input,answer],firstPage:[input,answer],expectedReads:1},
+  {current:[input,answer,next],firstPage:[input,answer],expectedReads:2},
+  {current:[input,answer,next],firstPage:[next],before:'older-turn',expectedReads:1},
+ ];
+ for(const {current,firstPage,before,expectedReads} of cases){
+  let reads=0;
+  const f=reader({stableReads:true,readObservation:async()=>observation(current,'completed'),
+   readHistory:async()=>({status:'completed',messages:[],history:{items:++reads===1?firstPage:current,paged:true,before}})});
+  await f.poll.read();f.advance();await f.poll.read();
+  assert.equal(reads,expectedReads,'only the matching newest turn can settle the initial read');
+ }
 });
 
 test('Worker request records retain their exact anchor through growth, paging, and reopen',()=>{

@@ -59,7 +59,11 @@ func (s *runtimeSetup) changeProfileConfiguration(ctx context.Context, v api.Run
 			}
 		}
 	}
-	return caelis.ChangeRuntimeConfiguration(ctx, v, r)
+	result, err := caelis.ChangeRuntimeConfiguration(ctx, v, r)
+	if r.Action == "remove-model" || r.Action == "disconnect-agent" {
+		s.invalidateModelCatalog(v.Runtime)
+	}
+	return result, err
 }
 func (s *runtimeSetup) connectionProfile(settings *api.RuntimeSettings) (api.RuntimeSettings, error) {
 	if settings == nil {
@@ -85,17 +89,29 @@ func (s *runtimeSetup) StartRuntimeConnection(ctx context.Context, r api.Runtime
 	if e != nil {
 		return api.RuntimeFlow{}, e
 	}
-	return s.connections.Start(ctx, v, r)
+	flow, err := s.connections.Start(ctx, v, r)
+	if flow.Stage == "complete" {
+		s.invalidateModelCatalog(v.Runtime)
+	}
+	return flow, err
 }
 func (s *runtimeSetup) AdvanceRuntimeConnection(ctx context.Context, r api.RuntimeFlowAction) (api.RuntimeFlow, error) {
 	s.mu.Lock()
 	s.prepared = nil
 	s.mu.Unlock()
 	// A flow pins the explicitly chosen Host, including setup before activation.
-	return s.connections.Advance(ctx, r)
+	flow, err := s.connections.Advance(ctx, r)
+	if flow.Stage == "complete" {
+		s.invalidateModelCatalog("caelis")
+	}
+	return flow, err
 }
 func (s *runtimeSetup) WaitRuntimeConnection(ctx context.Context, id string, after int) (api.RuntimeFlow, error) {
-	return s.connections.Wait(ctx, id, after)
+	flow, err := s.connections.Wait(ctx, id, after)
+	if flow.Stage == "complete" {
+		s.invalidateModelCatalog("caelis")
+	}
+	return flow, err
 }
 func (s *runtimeSetup) CancelRuntimeConnection(ctx context.Context, id string) error {
 	return s.connections.Cancel(ctx, id)

@@ -2,8 +2,8 @@ import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type Keybo
 import {SidebarSimpleIcon} from '@phosphor-icons/react/dist/csr/SidebarSimple';
 import {History} from './Panel';
 import {ChatSettingsButton} from './ChatSettingsButton';
-import {WorkerPane} from './WorkerPane';
-import {useWorkerOutput} from './WorkerOutput';
+import {useWorkerTasks,WorkerPane} from './WorkerPane';
+import {knownWorkerTaskStatusKey,useWorkerOutput,workerObservationStatusKey} from './WorkerOutput';
 import {backendRead} from './desktop';
 import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
@@ -117,6 +117,18 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const readingWorker=workerVisible&&!!taskID;
  const openTasks=useMemo(()=>tabs.tabs.flatMap(tab=>tab.task?[tab.task]:[]),[tabs.tabs]);
  const output=useWorkerOutput(taskID,readingWorker,readHistory,readObservation,undefined,true,openTasks);
+ const taskList=useWorkerTasks(workerVisible,!taskID);
+ const currentWorker=output.currentObservation;
+ // Chat only reads statuses already supplied by the visible workbench.
+ const workerStatuses=useMemo(()=>{
+  const statuses=new Map<string,ReturnType<typeof workerObservationStatusKey>>();
+  for(const task of taskList.currentTasks??[]){
+   if(!task.statusCurrent)continue;
+   statuses.set(task.id,task.awaitingInput?'chat.statusAttention':knownWorkerTaskStatusKey(task.status));
+  }
+  if(currentWorker)statuses.set(currentWorker.task.id,workerObservationStatusKey(currentWorker));
+  return statuses;
+ },[currentWorker,taskList.currentTasks]);
  useLayoutEffect(()=>{
   if(!isWeb||!compact||document.activeElement!==document.body)return;
   // A hash navigation can make the previous pane inert before it can move focus.
@@ -159,7 +171,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
      <div className="desktop-chat-toolbar" aria-hidden="true"/>
-     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionVisible={showChat&&!web?.covered}
+     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionVisible={showChat&&!web?.covered} workerStatuses={workerStatuses}
       workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationUnavailable}
       workerQuestionsReadOnly={web?.editing===false} refreshWorker={output.refresh} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
@@ -172,7 +184,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      }}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
-     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true}
+     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true}
       selectTask={task=>changeTabs(openWorkerTab(tabs,task),true)}
       selectTab={id=>changeTabs(selectWorkerTab(tabs,id),true)}
       closeTab={(id,focused)=>changeTabs(closeWorkerTab(tabs,id),focused||id===tabs.active.id)}

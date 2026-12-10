@@ -7,7 +7,7 @@ after(()=>server.close());
 const {createRuntimeSettingsClient} = await server.ssrLoadModule('/src/settings/runtime/client.ts');
 const {setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
 const {connectModels}=await server.ssrLoadModule('/src/settings/runtime/connect-models.ts');
-const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,initialModelSelection,defaultModel, selectionSummary, changeModelParameters, advertisedSpeedTiers, advertisedSpeedValue, tierName, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
+const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,defaultModel, selectionSummary, changeModelParameters, advertisedSpeedTiers, advertisedSpeedValue, tierName, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
 const {createPreviewClient} = await server.ssrLoadModule('/src/settings/runtime/preview/client.ts');
 const {workerPickerValue,encodeModel}=await server.ssrLoadModule('/src/settings/runtime/connections-loader.ts');
 const model={model:'p/a',name:'A',description:'',default:true,defaultEffort:'high',efforts:['high','low'],serviceTiers:[{id:'priority',name:'Fast',description:''}]};
@@ -71,12 +71,13 @@ test('default Codex provider remains unselected when the session read fails',asy
 
 test('speed choices use exact advertised IDs and preserve the legacy Fast choice',()=>{
  const tiers=[{id:'ultrafast',name:'Ultrafast'},{id:'priority',name:'Priority'},{id:'fast',name:'Fast'},{id:'default',name:'Default'}];
- assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:tiers}).map(t=>[t.id,tierName(t.id,t.name)]),[['priority','Fast'],['ultrafast','Ultra Fast']]);
+ assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:tiers}).map(t=>[t.id,tierName(t.id,t.name)]),[['default','Default'],['ultrafast','Ultrafast'],['priority','Priority']]);
  assert.equal(advertisedSpeedValue({...model,serviceTiers:tiers},'fast'),'priority');
  assert.equal(advertisedSpeedValue({...model,serviceTiers:tiers},'ultrafast'),'ultrafast');
  assert.equal(advertisedSpeedValue(model,'ultrafast'),'');
  assert.equal(advertisedSpeedValue({...model,name:'Ultra Fast',serviceTiers:[]},'ultrafast'),'');
- assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:[{id:'ultrafast',name:'Ultra Fast'}]}).map(t=>t.id),['ultrafast']);
+ assert.deepEqual(advertisedSpeedTiers({...model,serviceTiers:[{id:'ultrafast',name:'Ultra Fast'}]}).map(t=>t.id),['','ultrafast']);
+ assert.deepEqual(advertisedSpeedTiers({...model,defaultServiceTier:'ultrafast',serviceTiers:[{id:'ultrafast',name:'Ultra Fast'}]}).map(t=>t.id),['ultrafast']);
 });
 
 test('switching models drops incompatible effort and speed; stale options cannot save',()=>{
@@ -185,14 +186,13 @@ test('Magpie local URL UX accepts a changed port without exempting remote creden
  assert.equal(localMagpie('custom','http://localhost:4888/v1'),false);
 });
 
-test('unbound role gets a local default draft without overwriting saved unavailable choices',()=>{
+test('unbound and missing saved choices retain their own summary',()=>{
  const empty={model:'',effort:'',serviceTier:''};
  const model={model:'luna',defaultEffort:'medium',efforts:['medium'],serviceTiers:[{id:'fast',name:'Fast'}]};
- assert.deepEqual(initialModelSelection(empty,[model]),{model:'luna',effort:'medium',serviceTier:''});
- assert.equal(empty.model,'');
- assert.equal(initialModelSelection(empty,[]),empty);
+ assert.equal(selectionSummary(empty,[model]).name,'默认');
  const saved={model:'offline',effort:'high',serviceTier:'fast'};
- assert.equal(initialModelSelection(saved,[model]),saved);
+ const summary=selectionSummary(saved,[model]);
+ assert.deepEqual(summary,{name:'offline',detail:'high · Fast'});
  assert.equal(advertisedSpeedValue(model,'fast'),'fast');
 });
 

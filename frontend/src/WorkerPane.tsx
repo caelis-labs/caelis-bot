@@ -1,4 +1,4 @@
-import {useEffect,useId,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {WorkerTerminalButton} from './WorkerTerminalButton';
 import type {Task} from './backend/contract';
@@ -21,34 +21,12 @@ const isActive=(task:Task)=>{
  return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
 };
 
-export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output}:{
- tabs:WorkerTabs;focusRequest:number;selectTask:(task:string)=>void;selectTab:(id:number)=>void;
- closeTab:(id:number,restoreFocus:boolean)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
- output:ReturnType<typeof useWorkerOutput>;
-}){
- const {t}=useI18n();
- const baseID=useId();
- const taskID=tabs.active.task??'',list=!taskID;
+export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
- const [titles,setTitles]=useState<Record<string,string>>({});
+ const [current,setCurrent]=useState(false);
  const [now,setNow]=useState(Date.now);
- const [terminalTask,setTerminalTask]=useState('');
  const retryList=useRef<()=>void>(undefined);
- const [terminalError,setTerminalError]=useState('');
- const listScroll=useRef<HTMLDivElement>(null),thumb=useRef<HTMLDivElement>(null);
- useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
- const reading=visible&&!list;
- const listed=tasks?.find(task=>task.id===taskID);
- const observed=output.observation?.task;
- const current=displayedWorkerTask(observed,listed);
- const activeTitle=current?.title;
- useEffect(()=>{
-  if(taskID&&activeTitle)setTitles(old=>old[taskID]===activeTitle?old:{...old,[taskID]:activeTitle});
- },[taskID,activeTitle]);
- const titleFor=(id:string)=>(id===taskID?activeTitle:titles[id])||tasks?.find(task=>task.id===id)?.title||t('chat.taskTitle');
- const remote=!!current?.machine;
- const currentID=current?.id;
- const status=current?.status;
+ useLayoutEffect(()=>{setCurrent(false);setFailed(false);},[visible,list]);
  useEffect(()=>{
   if(!visible)return;
   const controller=new AbortController();
@@ -60,8 +38,8 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
    try{
     const tasks=await backendRead<Task[]>(controller.signal,'WorkerTasks');
     if(!Array.isArray(tasks))throw new Error('worker_list_unavailable');
-    if(live){setTasks(tasks);failure.recover();}
-   }catch{if(live)failure.fail();}
+    if(live){setTasks(tasks);setCurrent(true);failure.recover();}
+   }catch{if(live){setCurrent(false);failure.fail();}}
    finally{reading=false;}
    if(live&&list){
     setNow(Date.now());
@@ -79,6 +57,34 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
    window.removeEventListener('online',reconnect);
   };
  },[visible,list]);
+ return {tasks,currentTasks:visible&&list&&current?tasks:undefined,failed,now,retry:()=>retryList.current?.()};
+}
+
+export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList}:{
+ tabs:WorkerTabs;focusRequest:number;selectTask:(task:string)=>void;selectTab:(id:number)=>void;
+ closeTab:(id:number,restoreFocus:boolean)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
+ output:ReturnType<typeof useWorkerOutput>;taskList:ReturnType<typeof useWorkerTasks>;
+}){
+ const {t}=useI18n();
+ const {tasks,failed,now,retry}=taskList;
+ const baseID=useId();
+ const taskID=tabs.active.task??'',list=!taskID;
+ const [titles,setTitles]=useState<Record<string,string>>({});
+ const [terminalTask,setTerminalTask]=useState('');
+ const [terminalError,setTerminalError]=useState('');
+ const listScroll=useRef<HTMLDivElement>(null),thumb=useRef<HTMLDivElement>(null);
+ useAutoHideScrollbar(listScroll,{thumb,enabled:visible&&list});
+ const reading=visible&&!list;
+ const listed=tasks?.find(task=>task.id===taskID);
+ const current=displayedWorkerTask(output.observation?.task,listed);
+ const activeTitle=current?.title;
+ useEffect(()=>{
+  if(taskID&&activeTitle)setTitles(old=>old[taskID]===activeTitle?old:{...old,[taskID]:activeTitle});
+ },[taskID,activeTitle]);
+ const titleFor=(id:string)=>(id===taskID?activeTitle:titles[id])||tasks?.find(task=>task.id===id)?.title||t('chat.taskTitle');
+ const remote=!!current?.machine;
+ const currentID=current?.id;
+ const status=current?.status;
  useEffect(()=>{
   setTerminalTask('');
   if(!native||!reading||!taskID||currentID!==taskID||remote||output.observationUnavailable)return;
@@ -121,7 +127,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
     <h2 className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
     <div className="desktop-worker-list-scroll" ref={listScroll}>
      {visibleTasks.map(row)}
-     {failed?<p role="status">{t('chat.taskUpdateUnavailable')} <button type="button" className="text-action" onClick={()=>retryList.current?.()}>{t('chat.taskRetryRead')}</button></p>:
+     {failed?<p role="status">{t('chat.taskListUnavailable')} <button type="button" className="text-action" onClick={retry}>{t('chat.taskRetryRead')}</button></p>:
       !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
     </div>
     <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>

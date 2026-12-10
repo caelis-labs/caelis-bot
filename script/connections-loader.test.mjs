@@ -88,7 +88,7 @@ test('selection reads publish independently and preserve an explicit saved Worke
  const seen=[];
  const work=readSelections(async method=>{
   if(method==='LocalWorkerSelection'){reads++;return saved;}
-  if(method==='ExecutionSettings')throw Error('read unavailable');
+  if(method==='SavedExecutionSettings')throw Error('read unavailable');
   return overview.promise;
  },values=>seen.push(values));
  await new Promise(resolve=>setImmediate(resolve));

@@ -465,8 +465,8 @@ if(previewParams.get('fixture')==='quote-worker'){
 }
 if(previewParams.get('fixture')==='worker-tabs'){
  const tasks=[
-  {id:'native-a',title:'核对报告时间格式',status:'completed',runtime:'codex',modelName:'gpt-fixture',createdAt:new Date().toISOString()},
-  {id:'native-b',title:'整理发布说明',status:'running',runtime:'codex',modelName:'gpt-fixture'},
+  {id:'native-a',title:'核对报告时间格式',status:'completed',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture',createdAt:new Date().toISOString()},
+  {id:'native-b',title:'整理发布说明',status:'running',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture'},
  ];
  localStorage.removeItem('caelis.chat.split');
  snapshot.items=tasks.map(task=>({id:'capsule-'+task.id,kind:'assistant',text:task.title,task,status:'completed',artifacts:[]}));

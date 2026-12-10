@@ -10,7 +10,7 @@ async page=>{
  const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出','归档验收记录','比对公开资料','汇总回归结果']:
   ['Verify timestamps across time zones','Review release notes and changes','Check test output','Archive acceptance records','Compare public references','Summarize regression results'];
  const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
-  createdAt:new Date().toISOString(),runtime:'codex',modelName:'gpt-fixture'}));
+  createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',modelName:'gpt-fixture'}));
  const [a,b,c]=tasks;
  const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:web?'确认 B 的原始请求':'Confirm the original request for B',
   status:'pending',sections:[],questions:[],choices:[{id:'allow',label:web?'本次允许':'Allow once'}]};
@@ -19,7 +19,7 @@ async page=>{
  const calls=[],errors=[];
  let heldRead,heldSend,readDelivered=false,readAborted=false;
  let decide=false,stop=false,receipt;
- let holdRead=false;
+ let holdRead;
  const handle=async(method,args)=>{
   const [id,token]=args,task=tasks.find(task=>task.id===id);
   calls.push({method,args});
@@ -31,10 +31,13 @@ async page=>{
      stopToken:id===b.id&&!stop?'original-stop-b':undefined,followupReceipt:id===a.id?receipt:undefined,
      approvals:id===b.id&&!decide?[approval]:[]};
     if(id===a.id&&holdRead){
-     holdRead=false;
+     const held=holdRead;
+     holdRead=undefined;
      await new Promise(resolve=>{heldRead=resolve;});
-     readDelivered=true;
-     observation.items=[{id:'late-a',kind:'assistant',text:'Late response from task A',status:'completed',turnKey:'a'}];
+     if(held==='retired'){
+      readDelivered=true;
+      observation.items=[{id:'late-a',kind:'assistant',text:'Late response from task A',status:'completed',turnKey:'a'}];
+     }
     }
     return {observation,rows:observation.items.map(item=>({id:item.id,revision:'late'}))};
    }
@@ -119,7 +122,7 @@ async page=>{
  await page.waitForFunction(()=>!document.querySelector('.worker-chat-scroll').hasAttribute('data-following'));
  const readingTop=await scroll.evaluate(node=>node.scrollTop);
 
- holdRead=true;
+ holdRead='retired';
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await until(()=>heldRead,'did not start a delayed observation of task A');
  await add();
@@ -159,11 +162,21 @@ async page=>{
   await expectActive(task);
   await scroll.getByText(task.id+' · 36',{exact:false}).waitFor();
  }
+ heldRead=undefined;
+ holdRead='fresh';
  await tab(a).click();
  await expectActive(a);
+ await until(()=>heldRead,'returning to A did not obtain a new observation');
+ check(await pane.locator('.worker-chat-status').count()===0,'cached status appeared as current after switching tabs');
+ check(await capsule(a).getAttribute('aria-label')===a.title,'cached status appeared in the capsule');
+ check(await pane.locator('.worker-compose button').last().isDisabled(),'cached observation enabled follow-up');
  check(await editor.inputValue()==='Draft A before switching','switching back lost A draft');
  check(!await pane.getByText('Late response from task A').count(),'retired observation reached the reopened task');
  check(Math.abs(await scroll.evaluate(node=>node.scrollTop)-readingTop)<=1,'switching back lost A reading position');
+ heldRead();
+ await pane.locator('.worker-chat-status').getByText(web?'已完成':'Completed',{exact:true}).waitFor();
+ await until(async()=>!await pane.locator('.worker-compose button').last().isDisabled(),'fresh read did not restore follow-up');
+ check(await pane.locator('.worker-chat-notice').count()===0,'tab recovery added a connection banner');
  await page.screenshot({path:prefix+'-wide.png'});
 
  await tab(a).press('ArrowRight');
@@ -249,5 +262,5 @@ async page=>{
  check(!errors.length,errors.join('\n'));
  return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
-  approvalTarget:approval.id,draftIsolation:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,finalList:true,errors};
+  approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,finalList:true,errors};
 }

@@ -513,15 +513,16 @@ type WorkExecutionSettings struct {
 	ServiceTier string `json:"serviceTier"`
 }
 type ModelOption struct {
-	Profile       string        `json:"profile,omitempty"`
-	ImageInput    *bool         `json:"imageInput"`
-	Model         string        `json:"model"`
-	Name          string        `json:"name"`
-	Description   string        `json:"description"`
-	Default       bool          `json:"default"`
-	DefaultEffort string        `json:"defaultEffort"`
-	Efforts       []string      `json:"efforts"`
-	ServiceTiers  []ServiceTier `json:"serviceTiers"`
+	Profile            string        `json:"profile,omitempty"`
+	ImageInput         *bool         `json:"imageInput"`
+	Model              string        `json:"model"`
+	Name               string        `json:"name"`
+	Description        string        `json:"description"`
+	Default            bool          `json:"default"`
+	DefaultEffort      string        `json:"defaultEffort"`
+	Efforts            []string      `json:"efforts"`
+	ServiceTiers       []ServiceTier `json:"serviceTiers"`
+	DefaultServiceTier string        `json:"defaultServiceTier,omitempty"`
 }
 type ServiceTier struct {
 	ID          string `json:"id"`

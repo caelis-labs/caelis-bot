@@ -845,50 +845,6 @@
   padding: 14px 0;
 }
 
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-control {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  margin: 0;
-}
-
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-parameter-heading {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  font-size: 13px;
-  color: var(--ink);
-}
-
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-parameter-heading output {
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-segments {
-  margin: 0;
-  justify-self: end;
-  flex-wrap: nowrap;
-  gap: 2px;
-}
-
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-segments > label {
-  flex: 1 1 0;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-segments > label > span {
-  display: block;
-  min-width: 0;
-  padding: 5px 8px;
-  font-size: 12px;
-  text-align: center;
-}
-
 .settings-window .setup-flow .onboarding-connection .provider-field-hint {
   margin: -5px 0 14px 126px;
   color: var(--muted);
@@ -1923,14 +1879,12 @@ dialog.runtime-dialog .gateway-catalog-status {
 
 @media (max-width: 540px) {
   .settings-window .setup-flow .onboarding-connection .provider-config-group > label,
-  .settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-control,
   .settings-window .setup-flow .onboarding-connection .provider-plan-row,
   .settings-window .setup-flow .onboarding-model-choice {
     grid-template-columns: 1fr;
     gap: 10px;
   }
 
-  .settings-window .setup-flow .onboarding-connection .provider-config-group .runtime-effort-segments,
   .settings-window .setup-flow .onboarding-connection .provider-plan-row .provider-plan-switch {
     justify-self: start;
   }

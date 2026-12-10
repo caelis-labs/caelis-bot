@@ -106,6 +106,57 @@ func start(t *testing.T, m *Manager, id string) api.Task {
 	return v
 }
 
+func TestWorkerListStatusRequiresCurrentExecutionEvidence(t *testing.T) {
+	f := &sharedOutputFixture{fixtureRuntime: newRuntime()}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := start(t, m, "original-request")
+	first := f.states[task.ID]
+	first.Task.Status, first.Activity = "completed", "idle"
+	assertList := func(status string, current bool) {
+		t.Helper()
+		listed := m.ListTasks()
+		if len(listed) != 1 || listed[0].Status != status || listed[0].StatusCurrent != current {
+			t.Fatalf("want %s, current=%t, got %+v", status, current, listed)
+		}
+	}
+	assertObservation := func(status string, current bool) {
+		t.Helper()
+		observed, err := m.ObserveTask(t.Context(), task.ID)
+		if err != nil || observed.State.Task.Status != status || observed.State.Task.StatusCurrent != current {
+			t.Fatalf("want observation %s, current=%t, got %+v (%v)", status, current, observed.State.Task, err)
+		}
+	}
+	f.states[task.ID] = first
+	assertList("completed", true)
+	assertObservation("completed", true)
+	m.markInflight(task.ID, true)
+	assertList("completed", false)
+	assertObservation("completed", false)
+	m.markInflight(task.ID, false)
+	next := first
+	next.ExecutionKey, next.Activity = "native-turn-2", "active"
+	next.Task.Status, next.Task.Outcome = "running", "unknown"
+	f.states[task.ID] = next
+	assertList("running", true)
+	assertObservation("running", true)
+	f.states[task.ID] = first
+	assertList("running", false)
+	assertObservation("completed", false)
+	next.Activity, next.Task.Outcome, next.Task.Status = "idle", "accepted", "failed"
+	f.states[task.ID] = next
+	assertList("failed", true)
+	next.Activity = ""
+	f.states[task.ID] = next
+	assertList("failed", false)
+	assertObservation("failed", false)
+	delete(f.states, task.ID)
+	assertList("failed", false)
+}
+
 func TestSameProductPolicyForDifferentRuntimeAdapters(t *testing.T) {
 	for _, provider := range []string{"codex", "generic-fixture"} {
 		t.Run(provider, func(t *testing.T) {

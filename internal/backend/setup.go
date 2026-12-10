@@ -34,6 +34,16 @@ func (s *Service) InspectSavedSetup(ctx context.Context, runtime string) (api.Se
 	return s.setup.InspectSaved(ctx, runtime)
 }
 
+// RefreshSavedSetup re-observes only the requested saved source.
+func (s *Service) RefreshSavedSetup(ctx context.Context, runtime string) (api.SetupState, error) {
+	if port, ok := s.setup.(interface {
+		RefreshSaved(context.Context, string) (api.SetupState, error)
+	}); ok {
+		return port.RefreshSaved(ctx, runtime)
+	}
+	return s.InspectSavedSetup(ctx, runtime)
+}
+
 func (s *Service) SetupCatalog(ctx context.Context, v api.SetupRequest) ([]api.SetupChoice, error) {
 	if s.setup == nil {
 		return nil, errors.New("运行时管理不可用")

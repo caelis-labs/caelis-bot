@@ -95,6 +95,9 @@ type Task struct {
 	// LastActivityAt and AwaitingInput are optional workbench presentation facts.
 	LastActivityAt string `json:"lastActivityAt,omitempty"`
 	AwaitingInput  bool   `json:"awaitingInput,omitempty"`
+	// StatusCurrent is set by the workbench projection when the original owner
+	// supplies current execution evidence. Retained history does not set it.
+	StatusCurrent bool `json:"statusCurrent,omitempty"`
 }
 type TaskStart struct {
 	Profile     string              `json:"profile,omitempty"`

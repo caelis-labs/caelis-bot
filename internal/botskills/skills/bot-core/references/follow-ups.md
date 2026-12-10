@@ -10,17 +10,21 @@ value, not merely because a source can be monitored.
 
 | Waiting for | Use |
 | --- | --- |
-| An active Worker's result | Its existing completion notice. |
-| An external change | A one-shot local event callback with a native background shell watcher through [Events](events.md). |
-| A useful later checkpoint | A timed callback through [Events](events.md). |
+| An active Worker or other work with a completion notice | Wait for the original notice. |
+| An external event you can listen for directly | A one-shot local event callback through [Events](events.md). |
+| Work without a completion signal, or a useful later checkpoint | A one-shot timed wake through [Events](events.md). |
 | A calendar time or recurring reminder | [Reminders](reminders.md). |
 | A necessary user decision | The original question; continue independent work without repeated reminders. |
 
 Inspect existing tasks and arrangements before adding another owner or listener.
-Worker completion covers that execution; arrange any remaining external wait after
-reading its result. Keep speculative ideas and explicit backlog-only requests in
-notes until there is a useful reason to act. Do not invent a time for an unknown
-condition such as the user's arrival home.
+Worker completion covers that execution. Arrange any remaining external wait after
+reading its result. For a CI run with no completion signal, choose a delay based on
+the expected run time and check the original run once on wake. If it is still
+running, decide from its current state whether and when another check is useful.
+
+Keep speculative ideas and explicit backlog-only requests in notes until there
+is a useful reason to act. Do not invent a time for an unknown condition such as
+the user's arrival home.
 
 ## Save enough to continue
 

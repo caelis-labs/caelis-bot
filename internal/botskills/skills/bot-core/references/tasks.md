@@ -36,10 +36,12 @@ needed for the work.
 Omit `profile` to use the target's saved Worker choice, including when it follows
 its resident model. For a requested model, find its display name in that target's
 `profiles` catalog, then pass the exact returned ID as `profile`. For example,
-Gemini 4 Neon (Antigravity) is one profile. Use `environment` separately to choose
+Gemini 4 Neon (Antigravity) is one profile. Catalog reads check for updates automatically
+as needed. If a newly available model has yet to appear, check the target again
+after the agent can advertise it. Keep using the exact IDs returned by the target. Use `environment` separately to choose
 a machine only when the user directs remote execution. A profile applies to one
 new Worker. Continue the original task without a profile. If the target rejects
-a profile, refresh its catalog and report the unavailable choice if it is still
+a profile, read the target catalog again and report the unavailable choice if it is still
 absent.
 
 Each `bot_delegate` call creates a submission identity; do not supply `requestId`.

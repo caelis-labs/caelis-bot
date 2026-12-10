@@ -17,8 +17,8 @@ submit a clock wake before its explicit `until` deadline. See
 
 Read `bot_schedule` with `{"request":{"type":"context"}}`. When
 `eventCallbackAvailable` is true, you can register a one-shot local callback
-ticket for an external or asynchronous local condition instead of polling from
-the model loop or relying on a Bot CLI:
+ticket for an event you can listen for directly. Use [Follow-ups](follow-ups.md)
+to choose a wake source.
 
 ```json
 {"request":{"type":"callback","id":"build-ready","label":"Build finished","context":"Inspect the build output and summarize failures if any.","ttlSeconds":3600}}

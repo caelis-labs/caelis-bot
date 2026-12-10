@@ -203,6 +203,7 @@ export interface ModelOption {
   defaultEffort: string;
   efforts: Array<string>;
   serviceTiers: Array<ServiceTier>;
+  defaultServiceTier?: string;
 }
 export interface ProviderInfo {
   id: string;
@@ -529,6 +530,7 @@ export interface SetupOverview {
   onboarding: boolean;
 }
 export interface SetupRequest {
+  parameters?: WorkExecutionSettings | null;
   loginId?: string;
   settings: RuntimeSettings;
   action: string;
@@ -538,12 +540,14 @@ export interface SetupRequest {
   apiKey: string;
 }
 export interface SetupState {
+  catalogStale?: boolean;
   login?: SetupLogin | null;
   agentName?: string;
   residentACP?: boolean;
   serviceUpdateAvailable: boolean;
   serviceVersion: string;
   serviceState: string;
+  selectedExecution?: WorkExecutionSettings | null;
   selectedModel: string;
   settings: RuntimeSettings;
   installation: RuntimeStatus;
@@ -612,6 +616,7 @@ export interface Task {
   canPromptWhileActive?: boolean;
   lastActivityAt?: string;
   awaitingInput?: boolean;
+  statusCurrent?: boolean;
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;
