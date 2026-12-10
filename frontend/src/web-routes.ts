@@ -80,6 +80,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "read": true
  },
  "backend.InspectSavedSetup": {"path":"/api/v1/connections/inspect-saved-setup","read":true},
+ "backend.RefreshSavedSetup": {"path":"/api/v1/connections/refresh-saved-setup","read":true},
  "backend.InspectSetup": {
   "path": "/api/v1/connections/inspect-setup",
   "read": true
@@ -108,6 +109,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/connections/local-worker-selection",
   "read": true
  },
+ "backend.SavedExecutionSettings": {"path":"/api/v1/connections/saved-execution-settings","read":true},
  "backend.ExecutionSettings": {
   "path": "/api/v1/connections/execution-settings",
   "read": true

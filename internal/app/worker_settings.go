@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -356,7 +357,9 @@ func (w *localWorkers) validateDefaultModel(ctx context.Context) (api.WorkExecut
 	if err != nil || selection.Work.Model == "" {
 		return api.WorkExecutionSettings{}, err
 	}
-	models, err := w.localWorkerModels(ctx, selection.Runtime)
+	models, err := w.catalogModels(ctx, selection.Runtime, func(options []api.ModelOption) bool {
+		return slices.ContainsFunc(options, func(m api.ModelOption) bool { return m.Model == selection.Work.Model })
+	})
 	if err != nil {
 		return api.WorkExecutionSettings{}, err
 	}

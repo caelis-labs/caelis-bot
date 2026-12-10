@@ -40,6 +40,15 @@ func (s *Service) ExecutionSettings() (api.ExecutionSettings, error) {
 	}
 	return s.executionSettings, nil
 }
+
+// SavedExecutionSettings is the product preference, available even when the
+// active Runtime cannot report its effective model.
+func (s *Service) SavedExecutionSettings() api.ExecutionSettings {
+	s.configurationMu.Lock()
+	defer s.configurationMu.Unlock()
+	return s.executionSettings
+}
+
 func (s *Service) Models(ctx context.Context) ([]api.ModelOption, error) {
 	e, ok := s.currentEngine().(api.ExecutionProvider)
 	if !ok {

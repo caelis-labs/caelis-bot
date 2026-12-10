@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -51,6 +52,18 @@ func (a Agent) binary() (string, error) {
 		return "", &api.SetupBlockedError{Code: "runtime_missing", Message: "Install the agent CLI and sign in with the agent, then check the connection again."}
 	}
 	return filepath.Abs(path)
+}
+
+// CatalogIdentity observes the executable without launching it.
+func (a Agent) CatalogIdentity() string {
+	path, err := a.binary()
+	if err != nil {
+		return ""
+	}
+	if info, err := os.Stat(path); err == nil {
+		return fmt.Sprintf("%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
+	}
+	return path
 }
 
 func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, resident bool) (*connection, error) {

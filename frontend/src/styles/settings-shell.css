@@ -1276,6 +1276,39 @@ details[open] > summary > .settings-chevron {
   }
 }
 
+@media (max-width: 480px) {
+  .settings-window aside {
+    flex-basis: 52px;
+    width: 52px;
+    min-width: 52px;
+    padding: 12px 6px;
+  }
+
+  .settings-window .settings-identity {
+    justify-content: center;
+    margin: 0 0 10px;
+  }
+
+  .settings-window .settings-identity > div,
+  .settings-nav-group > p,
+  .settings-window aside nav button span {
+    display: none;
+  }
+
+  .settings-window aside nav button {
+    justify-content: center;
+    padding: 7px;
+  }
+
+  .settings-window .settings-toolbar {
+    padding-inline: 12px 36px;
+  }
+
+  .settings-window .settings-content {
+    padding-inline: 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .settings-window *,
   .settings-chevron,

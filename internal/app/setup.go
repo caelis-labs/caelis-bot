@@ -18,10 +18,12 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
 type runtimeSetup struct {
+	catalogs          modelcatalog.Cache[api.SetupState]
 	codexInstallation *codexInstallation
 	progressMu        sync.Mutex
 	progress          api.SetupInstallProgress
@@ -78,6 +80,7 @@ func (a *Application) configureSetup() {
 		fresh = false
 	}
 	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, codexInstallation: newCodexInstallation(a.root)}
+	a.setup.codex.CatalogChanged = func() { a.setup.invalidateModelCatalog("codex") }
 	a.setup.codexInstallation.log = a.host.Diagnostics
 	a.Backend.ConfigureSetup(a.setup)
 	a.Backend.RequireSetup(!a.HasRuntimeChoice())
@@ -109,6 +112,9 @@ func (s *runtimeSetup) Profile(id string) (api.RuntimeSettings, error) {
 	return api.RuntimeSettings{Runtime: id}, nil
 }
 func (s *runtimeSetup) saveProfile(v api.RuntimeSettings) error {
+	if old, err := s.Profile(v.Runtime); err != nil || old != v {
+		s.invalidateModelCatalog(v.Runtime)
+	}
 	return localstate.Write(filepath.Join(s.app.root, "runtime-profiles", v.Runtime+".json"), struct {
 		Version int `json:"version"`
 		api.RuntimeSettings
@@ -146,9 +152,18 @@ func (s *runtimeSetup) Inspect(ctx context.Context, v api.RuntimeSettings) (api.
 	}
 	defer s.mu.Unlock()
 	delete(s.prepared, v.Runtime) // Explicit recheck always observes the Runtime.
+	s.invalidateModelCatalog(v.Runtime)
 	return s.inspect(ctx, v)
 }
 func (s *runtimeSetup) InspectSaved(ctx context.Context, runtime string) (api.SetupState, error) {
+	return s.inspectSaved(ctx, runtime, false)
+}
+
+func (s *runtimeSetup) RefreshSaved(ctx context.Context, runtime string) (api.SetupState, error) {
+	return s.inspectSaved(ctx, runtime, true)
+}
+
+func (s *runtimeSetup) inspectSaved(ctx context.Context, runtime string, force bool) (api.SetupState, error) {
 	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
 	defer cancel()
 	profile, err := s.Profile(runtime)
@@ -160,7 +175,17 @@ func (s *runtimeSetup) InspectSaved(ctx context.Context, runtime string) (api.Se
 			return state, nil
 		}
 	}
-	return s.inspectState(ctx, profile)
+	state, err := s.savedCatalog(ctx, profile, force, nil, setupReadBudget)
+	// Pending device flows are short-lived and their code belongs to the
+	// management client. Poll them through the existing native inspection.
+	if err == nil && profile.Runtime == "codex" && state.LoginPending && !force {
+		return s.savedCatalog(ctx, profile, true, nil, setupReadBudget)
+	}
+	if err != nil && ctx.Err() == nil && state.State == "ready" {
+		state.CatalogStale = true
+		return state, nil
+	}
+	return state, err
 }
 
 func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
@@ -206,11 +231,7 @@ func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) 
 		if e != nil {
 			return out, e
 		}
-		for _, model := range out.Models {
-			if model.Value == preferences.Model || model.Current && out.SelectedModel == "" {
-				out.SelectedModel = model.Value
-			}
-		}
+		applySetupSelection(&out, preferences)
 		return out, err
 	}
 	var installation api.RuntimeStatus
@@ -240,15 +261,7 @@ func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) 
 	if pe != nil {
 		return out, pe
 	}
-	out.SelectedModel = prefs.Model
-	if out.SelectedModel == "" {
-		for _, m := range out.Models {
-			if m.Current {
-				out.SelectedModel = m.Value
-				break
-			}
-		}
-	}
+	applySetupSelection(&out, prefs)
 	out.Settings = v
 	out.Installation = installation
 	if order, err := updates.CompareVersions(installation.Version, out.ServiceVersion); err == nil {
@@ -256,6 +269,21 @@ func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) 
 	}
 	return out, e
 }
+func applySetupSelection(out *api.SetupState, prefs api.ExecutionSettings) {
+	out.SelectedModel = prefs.Model
+	if prefs.Model != "" {
+		v := api.WorkModel(prefs)
+		out.SelectedExecution = &v
+		return
+	}
+	for _, model := range out.Models {
+		if model.Current {
+			out.SelectedModel = model.Value
+			return
+		}
+	}
+}
+
 func (s *runtimeSetup) Catalog(ctx context.Context, r api.SetupRequest) ([]api.SetupChoice, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -338,6 +366,9 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 		return s.selectModel(ctx, r)
 	}
 	delete(s.prepared, r.Settings.Runtime)
+	if r.Action != "check-update" {
+		defer s.invalidateModelCatalog(r.Settings.Runtime)
+	}
 	if r.Settings == s.app.Backend.RuntimeSettings() && r.Action != "check-update" && r.Action != "cancel-login" {
 		s.reconnectRequired = true
 	}
@@ -419,16 +450,25 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 	}
 	found := false
 	var effort string
+	var capability *api.ModelOption
 	for _, m := range out.Models {
 		if m.Value == r.Model && !m.NoAuth {
 			found = true
 			if m.Parameters != nil {
-				effort = m.Parameters.DefaultEffort
+				capability = m.Parameters
+				effort = capability.DefaultEffort
 			}
 		}
 	}
 	if !found {
 		return out, errors.New(s.app.text("selectAvailableModel", nil))
+	}
+	if r.Parameters != nil {
+		v := *r.Parameters
+		if capability == nil || v.Model != r.Model || v.Profile != "" ||
+			api.ValidateWorkExecution(v, []api.ModelOption{*capability}) != nil {
+			return out, errors.New(s.app.text("selectAvailableModel", nil))
+		}
 	}
 	delete(s.prepared, r.Settings.Runtime)
 	if r.Settings.Runtime == "caelis" {
@@ -451,13 +491,16 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 	if r.Settings.Runtime == "codex" {
 		preferences.Effort = effort
 	}
+	if r.Parameters != nil {
+		preferences.Effort, preferences.ServiceTier = r.Parameters.Effort, r.Parameters.ServiceTier
+	}
 	if s.app.Backend.RuntimeSettings() == r.Settings && s.app.currentEngine().Snapshot().Connection == "ready" {
 		e = s.app.Backend.SaveExecutionSettings(ctx, preferences)
 	} else {
 		e = localstate.Write(filepath.Join(dir, "execution.json"), preferences)
 	}
 	if e == nil {
-		out.SelectedModel = r.Model
+		applySetupSelection(&out, preferences)
 		// Native mutation confirmed; do not query the same catalog a second time.
 		s.rememberPreparation(ctx, out)
 	}
@@ -480,7 +523,14 @@ func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) erro
 		s.metadataMu.Unlock()
 		return nil
 	}
-	if e = s.app.activateRuntime(ctx, v, !s.app.HasRuntimeChoice()); e != nil {
+	first := !s.app.HasRuntimeChoice()
+	var selection []api.WorkExecutionSettings
+	if first && out.SelectedExecution != nil {
+		// The initial Engine can predate this preference file. Apply and
+		// confirm the chosen parameters before publishing the Runtime binding.
+		selection = append(selection, *out.SelectedExecution)
+	}
+	if e = s.app.activateRuntime(ctx, v, first, selection...); e != nil {
 		delete(s.prepared, v.Runtime)
 		return e
 	}

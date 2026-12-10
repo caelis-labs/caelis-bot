@@ -183,7 +183,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 func delegationRejectionGuidance(reason string) string {
 	switch reason {
 	case "profile_unavailable":
-		return "That model profile is unavailable on the chosen environment. Use bot_tasks profiles to refresh its catalog, then select an available profile or restore the agent on that environment."
+		return "That model profile is unavailable on the chosen environment. Use bot_tasks profiles to read its catalog, then select an available profile or restore the agent on that environment."
 	case "updater_paused":
 		return "Worker admission is temporarily paused for an update. Retry later, after at least 30 seconds; retain the original request and task."
 	case "capacity_full":

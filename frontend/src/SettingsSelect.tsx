@@ -10,7 +10,7 @@ const optionMatches=(option:Option, query:string)=>[String(option.children),opti
 
 // Keep the option markup at call sites; render every settings menu with the
 // same accessible control, including menus inside dialogs.
-export function SettingsSelect({id,value,disabled,onChange,children,placeholder,searchable=false,centered=true,modelLayout=false,searchLabel,onCreate,createLabel,'aria-label':ariaLabel}:{searchLabel?:string;onCreate?:(value:string)=>void;createLabel?:(value:string)=>ReactNode;placeholder?:ReactNode;centered?:boolean;modelLayout?:boolean;searchable?:boolean;id?:string;value:string;disabled?:boolean;onChange:(event:{target:{value:string}})=>void;children:ReactNode;'aria-label'?:string}) {
+export function SettingsSelect({id,value,disabled,onChange,children,placeholder,searchable=false,centered=true,align='start',modelLayout=false,searchLabel,onCreate,createLabel,'aria-label':ariaLabel}:{searchLabel?:string;onCreate?:(value:string)=>void;createLabel?:(value:string)=>ReactNode;placeholder?:ReactNode;centered?:boolean;align?:'start'|'end';modelLayout?:boolean;searchable?:boolean;id?:string;value:string;disabled?:boolean;onChange:(event:{target:{value:string}})=>void;children:ReactNode;'aria-label'?:string}) {
  const {t}=useI18n();
  const [query,setQuery]=useState('');
  const search=useRef<HTMLInputElement>(null);
@@ -64,9 +64,10 @@ export function SettingsSelect({id,value,disabled,onChange,children,placeholder,
   const rect=trigger.current!.getBoundingClientRect(), below=innerHeight-rect.bottom-12, above=rect.top-12;
   const height=Math.min(300,choices.length*40+12+(searchable?58:0)),up=below<height&&above>below;
   const width=Math.min(innerWidth-16,Math.max(rect.width,180));
-  const vertical=up&&modelLayout?{bottom:innerHeight-rect.top+6}:{top:up?Math.max(8,rect.top-height-6):rect.bottom+6};
+  const vertical=up&&(modelLayout||align==='end')?{bottom:innerHeight-rect.top+6}:{top:up?Math.max(8,rect.top-height-6):rect.bottom+6};
   const availableHeight=Math.max(80,up?above:below);
-  setPosition({left:Math.max(8,Math.min(rect.left,innerWidth-width-8)),...vertical,width,maxHeight:modelLayout?Math.min(300,availableHeight):availableHeight});
+  const leadingEdge=align==='end'?rect.right-width:rect.left;
+  setPosition({left:Math.max(8,Math.min(leadingEdge,innerWidth-width-8)),...vertical,width,maxHeight:modelLayout?Math.min(300,availableHeight):availableHeight});
   menu.current?.showPopover?.();setOpen(true);
  };
  const popup=<div id={menuID} ref={menu} popover={nativePopover?"auto":undefined} hidden={!nativePopover&&!open} role="menu" aria-label={ariaLabel} aria-labelledby={ariaLabel?undefined:id} className={`settings-select-menu${centered?' settings-select-menu-centered':''}${modelLayout?' settings-select-model-menu':''}`} data-show-sources={showSources} style={modelLayout?{...position,...sourceStyle}:position} onToggle={()=>{if(nativePopover)setOpen(menu.current?.matches(':popover-open')??false);}} onKeyDown={event=>{

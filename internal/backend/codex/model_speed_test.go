@@ -14,11 +14,11 @@ func TestModelSpeedsRequireTargetCatalogAndEnabledFeatures(t *testing.T) {
 		fast, ultra, noFeatureReply       bool
 		want                              []string
 	}{
-		{name: "both", account: "chatgpt", fast: true, ultra: true, want: []string{"priority", "ultrafast"}},
-		{name: "Fast only", account: "apiKey", fast: true, want: []string{"priority"}},
-		{name: "Ultra Fast independent", account: "chatgpt", ultra: true, want: []string{"ultrafast"}},
-		{name: "both disabled", account: "chatgpt"},
-		{name: "unknown switches", account: "chatgpt", noFeatureReply: true},
+		{name: "both", account: "chatgpt", fast: true, ultra: true, want: []string{"default", "priority", "ultrafast"}},
+		{name: "Fast only", account: "apiKey", fast: true, want: []string{"default", "priority"}},
+		{name: "Ultra Fast independent", account: "chatgpt", ultra: true, want: []string{"default", "ultrafast"}},
+		{name: "both disabled", account: "chatgpt", want: []string{"default"}},
+		{name: "unknown switches", account: "chatgpt", noFeatureReply: true, want: []string{"default"}},
 		{name: "unknown account", fast: true, ultra: true},
 		{name: "custom provider", account: "apiKey", provider: "gateway", fast: true, ultra: true},
 		{name: "custom OpenAI endpoint", account: "apiKey", endpoint: "http://127.0.0.1:1/v1", fast: true, ultra: true},
@@ -26,7 +26,8 @@ func TestModelSpeedsRequireTargetCatalogAndEnabledFeatures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := sessionPair(t, "")
 			advertised := catalogEntry()
-			advertised["serviceTiers"] = []map[string]string{{"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultra Fast"}, {"id": "unknown-tier", "name": "Unverified tier"}}
+			advertised["defaultServiceTier"] = "default"
+			advertised["serviceTiers"] = []map[string]string{{"id": "default", "name": "Standard", "description": "Normal serving"}, {"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultra Fast"}, {"id": "unknown-tier", "name": "Unverified tier"}}
 			legacy := catalogEntry()
 			legacy["model"], legacy["displayName"] = "second-model", "Ultra Fast model"
 			delete(legacy, "serviceTiers")
@@ -59,6 +60,9 @@ func TestModelSpeedsRequireTargetCatalogAndEnabledFeatures(t *testing.T) {
 			var ids []string
 			for _, tier := range models[0].ServiceTiers {
 				ids = append(ids, tier.ID)
+			}
+			if len(tc.want) > 0 && (models[0].DefaultServiceTier != "default" || models[0].ServiceTiers[0].Description != "Normal serving") {
+				t.Fatal("default tier metadata was lost", models[0])
 			}
 			if !slices.Equal(ids, tc.want) || len(models[1].ServiceTiers) != 0 || models[1].DefaultEffort != "high" {
 				t.Fatalf("unexpected model capabilities %+v", models)

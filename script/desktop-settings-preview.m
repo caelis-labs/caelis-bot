@@ -53,7 +53,47 @@
  NSCAssert([self.captureMenu itemWithTag:2201].hidden && [self.captureMenu itemWithTag:2202].hidden,@"disabled capture hidden");
  bot_capture_menu_enabled((__bridge void *)self.captureMenu,YES);
  NSCAssert(![self.captureMenu itemWithTag:2201].hidden,@"enabled capture restored");
+ if(getenv("BOT_SETTINGS_MODEL_PICKER")){
+  [self.chat orderOut:nil];
+  [self.settings setContentSize:NSMakeSize(322,640)];
+  [self.settings makeKeyAndOrderFront:nil];
+  [self loadModelPickerFixture:NO];
+ }
  if(getenv("BOT_REMOTE_UI_MATRIX")){[self.chat orderOut:nil];[self.settings makeKeyAndOrderFront:nil];[self remoteMatrix:0];}
+}
+
+- (void)loadModelPickerFixture:(BOOL)onboarding {
+ NSString *surface=onboarding?@"onboarding":@"settings";
+ NSURL *url=[NSURL URLWithString:[self.url stringByAppendingFormat:@"?surface=%@&picker=1",surface]];
+ [self.settingsWeb loadRequest:[NSURLRequest requestWithURL:url]];
+ [self checkModelPicker:onboarding attempt:0];
+}
+- (void)checkModelPicker:(BOOL)onboarding attempt:(NSUInteger)attempt {
+ NSString *script=onboarding
+  ? @"(()=>{const page=document.querySelector('.runtime-onboarding'); const entry=[...document.querySelectorAll('.onboarding-routes button')].find(b=>b.innerText.includes('Codex'));if(entry){entry.click();return false;}return !!page?.querySelector('.model-picker-rows button[aria-pressed=true]')})()"
+  : @"(()=>{const dialog=document.querySelector('.runtime-model-picker');if(!dialog){document.querySelector('.runtime-model-summary')?.click();return false;}return getComputedStyle(dialog).opacity==='1'&&!!dialog.querySelector('.runtime-speed-row .settings-select-trigger')})()";
+ [self.settingsWeb evaluateJavaScript:script completionHandler:^(id value,NSError *error){
+  if(![value boolValue]){
+   if(attempt>=100){[self finishModelPicker:@"fixture content did not render"];return;}
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self checkModelPicker:onboarding attempt:attempt+1];});return;
+  }
+  NSString *readback=@"JSON.stringify({width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth,selected:document.querySelector('.model-picker-rows button[aria-pressed=true]')?.innerText,effort:document.querySelector('.model-effort-scale input')?.getAttribute('aria-valuetext'),speed:document.querySelector('.runtime-speed-row .settings-select-value')?.textContent,probes:window.fixtureCatalogProbes,saves:window.fixtureSelections})";
+  [self.settingsWeb evaluateJavaScript:readback completionHandler:^(id evidence,NSError *readError){
+   if(!evidence){[self finishModelPicker:@"fixture readback failed"];return;}
+   NSString *name=onboarding?@"native-model-onboarding":@"native-model-picker";
+   [evidence writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".json"]] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+   [self.settingsWeb takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *snapshotError){
+    if(!image){[self finishModelPicker:@"fixture snapshot failed"];return;}
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
+    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".png"]] atomically:YES];
+    if(onboarding)[self finishModelPicker:@"passed"];else [self loadModelPickerFixture:YES];
+   }];
+  }];
+ }];
+}
+- (void)finishModelPicker:(NSString *)result {
+ [result writeToFile:[self.evidence stringByAppendingPathComponent:@"model-picker-result.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+ [NSApp terminate:nil];
 }
 
 // Own synthetic WKWebView acceptance only; never attaches to a user's window.
