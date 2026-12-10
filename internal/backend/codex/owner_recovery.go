@@ -146,6 +146,13 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 		s.mu.Unlock()
 		return nil
 	}
+	residentBinding := s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0
+	// Only a failed original connection can authorize a separate ledger.
+	// No direct recovery attempt gets to probe or replace a resident owner.
+	if residentBinding && !s.ownerUnavailableVerified && !errors.Is(s.lastConnectCause, os.ErrNotExist) {
+		s.mu.Unlock()
+		return errors.New("original Codex resident owner availability is not confirmed")
+	}
 	old := s.binding.OwnerEndpoint
 	privatePath, unix := strings.CutPrefix(old, "unix://")
 	shared := controlSocket("")
@@ -164,7 +171,7 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 	}
 	// A reopened Worker facade can share the saved resident ledger. Keep
 	// the resident and its existing Workers on that exact binding.
-	if s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0 {
+	if residentBinding {
 		s.mu.Unlock()
 		return ErrLocalWorkerResidentBinding
 	}
