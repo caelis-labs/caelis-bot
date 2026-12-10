@@ -9,13 +9,14 @@ import {PencilSimpleIcon} from '@phosphor-icons/react/dist/csr/PencilSimple';
 import {TerminalWindowIcon} from '@phosphor-icons/react/dist/csr/TerminalWindow';
 import {WrenchIcon} from '@phosphor-icons/react/dist/csr/Wrench';
 import {useI18n} from './i18n';
+import type {WorkerDiff} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
 import {ArtifactLink} from './ArtifactLink';
 import {workerItemActive,type WorkerMessage} from './worker-messages';
 import {workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
-export function WorkerDisclosure({label,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,lazy=false,itemId,state}:{
- label:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
+export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,lazy=false,itemId,state}:{
+ label:ReactNode;afterCaret?:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
  onInteract:()=>void;name?:string;title?:string;lazy?:boolean;itemId?:string;state?:string;
 }){
  const id=useId();
@@ -30,7 +31,7 @@ export function WorkerDisclosure({label,children,className,defaultOpen=false,ope
  return <div className={className} data-open={open||undefined} data-state={state} data-worker-message={itemId}>
   <button type="button" className="worker-disclosure" aria-label={name} title={title} aria-expanded={open} aria-controls={id}
    onClick={()=>{onInteract();toggle(!open)}}>
-   {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>
+   {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{afterCaret}
   </button>
   <div id={id} hidden={!open} onClickCapture={event=>{
    // Opening a nested output keeps its ancestors visible when work completes.
@@ -53,18 +54,6 @@ const actionMeta:Record<WorkerToolActionKind,{label:MessageKey;Icon:typeof FileT
  compact:{label:'chat.workbenchTool',Icon:FolderOpenIcon},
  other:{label:'chat.workbenchTool',Icon:WrenchIcon},
 };
-
-function toolDetailPresentation(row:WorkerMessage){
- const item=row.tool!,data=item.workerTool;
- const kind=workerToolActionKind(row);
- const rawKind=data?.kind||item.activity?.kind;
- const presentation=actionMeta[kind];
- const path=kind==='edit'&&data?.diffs?.length===1?data.diffs[0].path:undefined;
- const name=path?.split(/[/\\]/).at(-1);
- const title=(kind==='read'||kind==='edit'||kind==='list'||kind==='search'?item.activity?.target||name:undefined)
-  ||data?.title||item.activity?.target;
- return {...presentation,kind,isCode:kind==='execute'||rawKind==='terminal',title,detail:path||data?.title||title};
-}
 
 export function WorkerSpinner({label}:{label?:string}={}){
  const {t}=useI18n();
@@ -103,43 +92,110 @@ function ToolOutput({output,label}:{output:string;label:string}){
  </div>;
 }
 
+function DiffPreview({diff,showPath=true}:{diff:WorkerDiff;showPath?:boolean}){
+ const {t}=useI18n();
+ const hasContent=!!diff.patch||diff.before!=null||diff.after!=null;
+ let inHunk=false;
+ return <figure className="worker-diff">
+  {showPath&&diff.path&&<figcaption>{diff.path}</figcaption>}
+  {diff.patch?<pre tabIndex={0}>{diff.patch.split('\n').map((line,n)=>{
+   if(line.startsWith('@@ '))inHunk=true;
+   const change=line.startsWith('+')&&(inHunk||!line.startsWith('+++'))?'add':
+    line.startsWith('-')&&(inHunk||!line.startsWith('---'))?'remove':undefined;
+   return <span key={n} data-change={change}>{line}{'\n'}</span>;
+  })}</pre>:hasContent&&<pre tabIndex={0}>
+   {diff.before!=null&&<span data-change="remove">− {diff.before}</span>}
+   {diff.after!=null&&<span data-change="add">+ {diff.after}</span>}
+  </pre>}
+  {(!hasContent||diff.truncated)&&<p className="worker-diff-note">{t(hasContent?'chat.workbenchDiffTruncated':'chat.workbenchDiffUnavailable')}</p>}
+ </figure>;
+}
+
+function ToolPayload({row,isCode,observing,report,children}:{row:WorkerMessage;isCode:boolean;observing:boolean;report:(value:string)=>void;children?:ReactNode}){
+ const {t}=useI18n();
+ const item=row.tool!,data=item.workerTool;
+ const output=data?.output||item.details||item.text;
+ return <div className="worker-tool-payload">
+  {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status} observing={observing}/></div>)}
+  {children}
+  {output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
+  {!!data?.exitCode&&<p className="worker-exit-code">{t('chat.workbenchExitCode',{code:data.exitCode})}</p>}
+  {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
+ </div>;
+}
+
+type ToolRowProps={row:WorkerMessage;observing:boolean;report:(value:string)=>void;onInteract:()=>void};
+
+function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&ToolRowProps){
+ const {t,number}=useI18n();
+ const action=t('chat.workbenchEdit');
+ const item=row.tool!,data=item.workerTool!;
+ const singleFile=diffs.length===1;
+ const hasOperationDetails=!!(data.output||item.details||item.text||data.plan?.length||data.exitCode||row.artifacts.length);
+ const occurrences=new Map<string,number>();
+ return <div data-worker-message={row.id}>
+  {diffs.map((diff,index)=>{
+   const path=diff.pathKey||diff.path;
+   const occurrence=occurrences.get(path)??0;
+   occurrences.set(path,occurrence+1);
+   const filename=diff.path.split(/[/\\]/).at(-1);
+   const stats=diff.stats&&<span className="worker-diff-stats">
+    <span data-change="add">+{number(diff.stats.added)}</span>
+    <span data-change="remove">−{number(diff.stats.removed)}</span>
+   </span>;
+   return <WorkerDisclosure key={JSON.stringify([path,occurrence])} title={diff.path||action} className="worker-tool-details"
+    lazy onInteract={onInteract} afterCaret={stats} label={<>
+     <PencilSimpleIcon size={15} aria-hidden="true"/>
+     <span className="worker-tool-action">{action}</span>
+     {filename&&<span className="worker-tool-title">{filename}</span>}
+     {index===0&&<ToolStatus status={row.status} observing={observing}/>}
+    </>}>
+    {singleFile
+     ?<ToolPayload row={row} observing={observing} isCode={false} report={report}><DiffPreview diff={diff} showPath={filename!==diff.path}/></ToolPayload>
+     :<div className="worker-tool-payload"><DiffPreview diff={diff} showPath={filename!==diff.path}/></div>}
+   </WorkerDisclosure>;
+  })}
+  {!singleFile&&hasOperationDetails&&<ToolPayload row={row} observing={observing} isCode={false} report={report}/>}
+ </div>;
+}
+
+function ToolRow({row,observing,report,onInteract}:ToolRowProps){
+ const {t}=useI18n();
+ const item=row.tool!,data=item.workerTool;
+ const kind=workerToolActionKind(row);
+ if(kind==='edit'&&data?.diffs?.length)
+  return <EditFiles row={row} observing={observing} diffs={data.diffs} report={report} onInteract={onInteract}/>;
+ const isCode=kind==='execute'||(data?.kind||item.activity?.kind)==='terminal';
+ const target=item.activity?.target;
+ const title=(kind==='read'||kind==='edit'||kind==='image'||kind==='list'||kind==='search'?target:undefined)
+  ||data?.title||target;
+ const showAction=!!target&&(kind==='read'||kind==='image'||kind==='edit');
+ const {label,Icon}=actionMeta[kind];
+ const action=t(label);
+ const description=<><Icon size={15} aria-hidden="true"/>
+  {showAction&&<span className="worker-tool-action">{action}</span>}
+  <span className="worker-tool-title" data-code={isCode||undefined}>{title||action}</span>
+  {title&&!showAction&&<span className="worker-sr-only">{action}</span>}<ToolStatus status={row.status} observing={observing}/></>;
+ const name=data?.title||title;
+ const tooltip=name?`${action} · ${name}`:action;
+ if(!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&!data?.exitCode)
+  return <div className="worker-tool-summary" title={tooltip} data-worker-message={row.id}>{description}</div>;
+ return <WorkerDisclosure itemId={row.id} title={tooltip} label={description} className="worker-tool-details" lazy onInteract={onInteract}>
+  <ToolPayload row={row} observing={observing} isCode={isCode} report={report}>
+   {data?.diffs?.map((diff,index)=><DiffPreview diff={diff} key={index}/>)}
+  </ToolPayload>
+ </WorkerDisclosure>;
+}
+
 export function WorkerTools({rows,report,onInteract,observing=false}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;observing?:boolean}){
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
  const actionKinds=workerToolGroupActionKinds(rows);
  const heading=workerToolGroupSummary(rows,t);
  const GroupIcon=actionKinds.length===1?actionMeta[actionKinds[0]].Icon:WrenchIcon;
- const details=rows.map(toolDetailPresentation);
  return <WorkerDisclosure className="worker-tool-group" defaultOpen={false} lazy onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
   {observing&&running&&<WorkerSpinner/>}</>}>
-  <div className="worker-tool-rows">{rows.map((row,index)=>{
-   const item=row.tool!,data=item.workerTool,{isCode,title,detail,label,Icon}=details[index];
-   const output=data?.output||item.details||item.text;
-   const name=title?`${t(label)} · ${title}`:t(label);
-   const description=<><Icon size={15} aria-hidden="true"/>
-    <span className="worker-tool-title" data-code={isCode||undefined}>{title||t(label)}</span>
-    {title&&<span className="worker-sr-only">{t(label)}</span>}<ToolStatus status={row.status} observing={observing}/></>;
-   const tooltip=detail&&detail!==title?`${t(label)} · ${detail}`:name;
-   if(!output&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length&&!data?.exitCode)
-    return <div className="worker-tool-summary" title={tooltip} key={row.id} data-worker-message={row.id}>{description}</div>;
-   return <WorkerDisclosure key={row.id} itemId={row.id} title={tooltip} label={description}
-    className="worker-tool-details" lazy onInteract={onInteract}>
-    <div className="worker-tool-payload">
-     {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status} observing={observing}/></div>)}
-     {data?.diffs?.map((diff,index)=><figure className="worker-diff" key={index}>
-      {diff.path&&(title!==diff.path||data.diffs!.length>1)&&<figcaption>{diff.path}</figcaption>}
-      {diff.patch?<pre tabIndex={0}>{diff.patch.split('\n').map((line,n)=><span key={n} data-change={line.startsWith('+')&&!line.startsWith('+++')?'add':line.startsWith('-')&&!line.startsWith('---')?'remove':undefined}>{line}{'\n'}</span>)}</pre>:
-       (diff.before!=null||diff.after!=null)&&<pre tabIndex={0}>
-        {diff.before!=null&&<span data-change="remove">− {diff.before}</span>}
-        {diff.after!=null&&<span data-change="add">+ {diff.after}</span>}
-       </pre>}
-     </figure>)}
-     {output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
-     {!!data?.exitCode&&<p className="worker-exit-code">{t('chat.workbenchExitCode',{code:data.exitCode})}</p>}
-     {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
-    </div>
-   </WorkerDisclosure>;
-  })}</div>
+  <div className="worker-tool-rows">{rows.map(row=><ToolRow key={row.id} row={row} observing={observing} report={report} onInteract={onInteract}/>)}</div>
  </WorkerDisclosure>;
 }

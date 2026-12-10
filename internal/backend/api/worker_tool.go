@@ -17,10 +17,19 @@ type WorkerTool struct {
 }
 
 type WorkerDiff struct {
-	Path   string  `json:"path"`
-	Before *string `json:"before,omitempty"`
-	After  string  `json:"after,omitempty"`
-	Patch  string  `json:"patch,omitempty"`
+	Path      string           `json:"path"`
+	PathKey   string           `json:"pathKey,omitempty"` // Full path identity when Path is shortened.
+	Before    *string          `json:"before,omitempty"`
+	After     string           `json:"after,omitempty"`
+	Patch     string           `json:"patch,omitempty"`
+	Stats     *WorkerDiffStats `json:"stats,omitempty"`
+	Truncated bool             `json:"truncated,omitempty"`
+}
+
+// WorkerDiffStats describes a complete native change, even if its preview is shortened.
+type WorkerDiffStats struct {
+	Added   int `json:"added"`
+	Removed int `json:"removed"`
 }
 
 type WorkerPlanEntry struct {

@@ -359,6 +359,8 @@
   "workbenchActivityCount": "Activity ({count})",
   "workbenchScrollOutput": "Scroll to read more output",
   "workbenchWaitForRun": "Continue when this run finishes",
+  "workbenchDiffUnavailable": "Diff unavailable",
+  "workbenchDiffTruncated": "Diff preview is truncated",
   "workbenchOutput": "Tool output",
   "workbenchTerminal": "Command output",
   "workbenchExitCode": "Exit code {code}",

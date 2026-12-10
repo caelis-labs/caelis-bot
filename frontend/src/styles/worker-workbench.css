@@ -233,6 +233,23 @@
   border-inline-start: 1px solid var(--caelis-border-subtle);
 }
 
+.worker-tool-action,
+.worker-diff-stats {
+  flex: none;
+}
+
+.worker-diff-stats {
+  display: inline-flex;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-diff-note {
+  margin: 4px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .worker-tool-title {
   min-width: 0;
   overflow: hidden;
