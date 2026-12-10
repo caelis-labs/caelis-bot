@@ -1421,7 +1421,7 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 		return false
 	}
 	for _, itemID := range b.host.TextControl.AsyncButtonItemIDs() {
-		questions := b.host.TextControl.AsyncButtonQuestions(itemID)
+		questions := b.host.TextControl.ChannelQuestions(itemID)
 		_, keys, ok := asyncQuestionButtons(questions)
 		if !ok {
 			continue
@@ -1614,7 +1614,13 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			body := b.readableReply(i)
 			rendered := false
 			if b.host.TextControl != nil {
-				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, b.host.TextControl.AsyncButtonQuestions(i.ID))
+				questions := b.host.TextControl.ChannelQuestions(i.ID)
+				if len(i.QuestionCards) != 0 && !slices.ContainsFunc(questions, func(q textchannel.AsyncButtonQuestion) bool { return q.State == "" }) {
+					// Settled questions are desktop history. Existing Telegram keyboards
+					// are reconciled separately against their original send receipts.
+					continue
+				}
+				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
 			if !rendered && body != "" && i.Task != nil && i.Task.ID != "" {
 				b.sendTaskText(ctx, c, itemKey(i), chat, body, i.Task.Title)

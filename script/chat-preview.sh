@@ -30,7 +30,7 @@ args=("$(cat "$preview_dir/url")" "$capture_path")
 if [[ "${BOT_PREVIEW_AUTO_CAPTURE:-}" == 1 ]]; then args+=(auto); else args+=(manual); fi
 args+=("${BOT_PREVIEW_APPEARANCE:-light}")
 /usr/bin/open -W -n "$preview_bundle" --args "${args[@]}"
-if [[ "${BOT_PREVIEW_AUTO_CAPTURE:-}" == 1 && "${BOT_PREVIEW_FIXTURE:-}" =~ ^(a2ui|chat-media|chat-combined|chat-local-files|sent-files)$ ]]; then
+if [[ "${BOT_PREVIEW_AUTO_CAPTURE:-}" == 1 && ( -n "${BOT_PREVIEW_DRAWER_LAYOUT:-}" || "${BOT_PREVIEW_FIXTURE:-}" =~ ^(a2ui|chat-media|chat-combined|chat-local-files|sent-files)$ ) ]]; then
   node --input-type=module -e '
     import {readFileSync} from "node:fs";
     const result = JSON.parse(readFileSync(process.argv[1], "utf8")).expected;

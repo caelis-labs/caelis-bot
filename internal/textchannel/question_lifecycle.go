@@ -355,7 +355,7 @@ func (s *Store) DismissQuestion(_ context.Context, requestID, id, binding string
 	return "问题已关闭，未提供答案。"
 }
 
-func (s *Store) PresentWorkerQuestion(id string, presentation *api.QuestionPresentation) (api.Item, error) {
+func (s *Store) PresentWorkerQuestion(id string, presentation *api.QuestionPresentation, chatOwner string) (api.Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q, ok := s.state.AsyncQuestions[id]
@@ -377,13 +377,24 @@ func (s *Store) PresentWorkerQuestion(id string, presentation *api.QuestionPrese
 		value.Options = append([]string(nil), presentation.Options...)
 		q.Presentation = &value
 	}
+	if !q.Presented {
+		// Sibling fields share one published IM item. The first presentation
+		// fixes its conversation, including local-only pre-upgrade items.
+		for _, entry := range s.asyncQuestionsLocked(q.ItemID, q.Fingerprint) {
+			if entry.Question.Presented {
+				chatOwner = entry.Question.PresentationOwner
+				break
+			}
+		}
+		q.PresentationOwner = chatOwner
+	}
 	q.Presented = true
 	s.state.AsyncQuestions[id] = q
 	if err := s.save(); err != nil {
 		s.state.AsyncQuestions[id] = old
 		return api.Item{}, err
 	}
-	item := api.Item{ID: q.ItemID, TurnKey: q.TurnKey, Kind: "assistant", Status: "completed", Text: s.asyncCardTextForLocked(q.ItemID, q.Fingerprint, true)}
+	item := api.Item{ID: q.ItemID, ChatOwner: q.PresentationOwner, TurnKey: q.TurnKey, Kind: "assistant", Status: "completed", Text: s.asyncCardTextForLocked(q.ItemID, q.Fingerprint, true)}
 	for _, entry := range s.asyncQuestionsLocked(q.ItemID, q.Fingerprint) {
 		field := entry.Question
 		if field.Presented {

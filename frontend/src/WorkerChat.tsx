@@ -12,10 +12,10 @@ import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools} from './WorkerTools';
 import {WorkerControls,type WorkerDraft} from './WorkerControls';
-import {InteractionHistory} from './InteractionDrawer';
+import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerHistoryPageKey} from './worker-history-pages';
-import {questionExpiredInQueue} from './interaction-queue';
+import {interactionQueue,questionExpiredInQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
 import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
 import {classifyWorkerTerminalStatus,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel} from './worker-turn-presentation';
@@ -25,9 +25,9 @@ const emptyExpanded:Record<string,boolean>={};
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
-export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trailing}:{
+export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests=false,leading,trailing}:{
  id:string;task?:Pick<Task,'title'|'status'|'failure'>&WorkerTitleTask;
- output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;leading?:ReactNode;trailing?:ReactNode;
+ output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;showRequests?:boolean;leading?:ReactNode;trailing?:ReactNode;
 }){
  const {t}=useI18n();
  const failed=output.historyFailed||output.observationFailed;
@@ -39,6 +39,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
    observed.filter(row=>row.kind==='approvalNotice'||row.turnKey===turn||row.kind==='user'&&['pending','unknown','rejected'].includes(row.status??''));
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
+ const requests=showRequests?interactionQueue(output.observation?.approvals,output.observation?.questions):[];
  const status=output.observation?.task.status??output.conversation?.status??task?.status;
  const failure=output.observation?.task.failure??output.conversation?.failure??task?.failure;
  const pendingApproval=output.observation?.approvals?.some(approval=>approval.status==='pending');
@@ -193,7 +194,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,leading,trai
     if(expected!==undefined&&drafts.current.get(id)!==expected)return;
     if(value.text)drafts.current.set(id,value);else drafts.current.delete(id);
    }}
-   unavailable={output.observationUnavailable} canEdit={canEdit} refresh={output.refresh}/>
+   unavailable={output.observationUnavailable} canEdit={canEdit} refresh={output.refresh}
+   requests={requests.length>0&&<InteractionDrawer queue={requests}
+    enabled={active} refresh={output.refresh} unavailable={output.observationUnavailable} readOnly={!canEdit}/>}/>
   {error&&<div className="worker-chat-notice" role="status"><span>{error}</span><button className="text-action" onClick={()=>setError('')}>{t('chat.taskDismiss')}</button></div>}
  </section>;
 }

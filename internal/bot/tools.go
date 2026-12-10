@@ -283,7 +283,7 @@ func Serve(r *Runtime) (*Bridge, error) {
 						if ok {
 							state := runtime.ConversationState()
 							invocation = api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), Session: state.Session,
-								Turn: state.Turn, TurnKey: state.TurnKey}
+								Turn: state.Turn, TurnKey: state.TurnKey, ChatOwner: state.ChatOwner}
 							callCtx = api.WithToolInvocation(callCtx, invocation)
 						}
 					}

@@ -1,5 +1,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
-import {BellIcon} from '@phosphor-icons/react/dist/csr/Bell';
+import {CaretDownIcon} from '@phosphor-icons/react/dist/csr/CaretDown';
+import {CaretUpIcon} from '@phosphor-icons/react/dist/csr/CaretUp';
 import {CaretLeftIcon} from '@phosphor-icons/react/dist/csr/CaretLeft';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {ApprovalPrompt} from './ApprovalPrompt';
@@ -7,8 +8,8 @@ import {ApprovalPage} from './ApprovalPage';
 import {QuestionPrompt,QuestionResult} from './QuestionPrompt';
 import type {Item} from './backend/contract';
 import {useI18n} from './i18n';
-import {interactionKind,questionExpiredInQueue,questionQueueDeadline,type Interaction} from './interaction-queue';
-import {questionIdentity,questionStatusKey} from './question-presentation';
+import {dismissibleInteractionReceipt,interactionKind,questionExpiredInQueue,questionQueueDeadline,type Interaction} from './interaction-queue';
+import {questionAnswered,questionIdentity,questionStatusKey} from './question-presentation';
 
 // A dismissal is a local display preference for one original request. Individual
 // keys allow concurrent tabs to close different notifications independently.
@@ -35,8 +36,8 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  const {t}=useI18n();
  const panel=useId();
  const trigger=useRef<HTMLButtonElement>(null),surface=useRef<HTMLElement>(null);
- const activeRow=useRef<HTMLFieldSetElement>(null),panelHeading=useRef<HTMLDivElement>(null);
- const focusAfterDismiss=useRef(false),openingEditor=useRef<Element|null>(null);
+ const activeRow=useRef<HTMLFieldSetElement>(null),focusOnOpen=useRef(false);
+ const focusAfterDismiss=useRef(false),focusedInPanel=useRef(false),openingEditor=useRef<HTMLElement|null>(null);
  const [expanded,setExpanded]=useState(false);
  const [selected,setSelected]=useState('');
  const [page,setPage]=useState('');
@@ -46,7 +47,7 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  const now=Date.now();
  const pending=new Map(queue.filter(entry=>!finished.has(entry.key)&&
   !(entry.question&&questionExpiredInQueue(entry.question,now))&&
-  !(interactionKind(entry)==='notice'&&notificationClosed(notificationKey(entry)))).map(entry=>[entry.key,entry]));
+  !(dismissibleInteractionReceipt(entry)&&notificationClosed(notificationKey(entry)))).map(entry=>[entry.key,entry]));
  const live:Interaction[]=[];
  for(const key of positions.current){
   const entry=pending.get(key);
@@ -71,14 +72,15 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
   return ()=>{window.removeEventListener(noticeChanged,changed);window.removeEventListener('storage',storage);};
  },[]);
 
- const index=Math.max(0,live.findIndex(entry=>entry.key===selected));
+ const previousIndex=positions.current.indexOf(selected);
+ const selectedIndex=live.findIndex(entry=>entry.key===selected);
+ const index=selectedIndex>=0?selectedIndex:Math.max(0,Math.min(previousIndex,live.length-1));
  const current=live[index]?.key;
  const ownerOffline=(entry:Interaction)=>unavailable||!!entry.unavailable||entry.approval?.available===false;
  const pageAvailable=!!page&&!readOnly&&live.some(entry=>entry.approval?.id===page&&!entry.readOnly&&!ownerOffline(entry));
  const open=enabled&&expanded;
  useEffect(()=>{if(current&&current!==selected)setSelected(current);},[current,selected]);
- // Close when the last row disappears. An explicit click can still open the
- // empty state. Collapsing or switching between rows preserves in-progress input.
+ // Collapsing or switching between rows preserves in-progress input.
  useEffect(()=>{if(!live.length||!enabled)setExpanded(false);},[live.length,enabled]);
  useEffect(()=>{
   if(!finished.size)return;
@@ -89,24 +91,27 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  useLayoutEffect(()=>{
   const node=surface.current;
   if(!open||!node)return;
-  const viewport=node.closest('.desktop-chat')??node.closest('.history-surface, .worker-chat')
-   ?.querySelector('.chat-scroll, .worker-chat-body');
-  if(!viewport)return;
+  const viewport=node.closest('.history-surface, .worker-chat');
+  const anchor=node.closest('.worker-input-row, footer');
+  if(!viewport||!anchor)return;
   const fit=()=>node.style.setProperty('--interaction-room',
-   Math.max(0,Math.floor(viewport.getBoundingClientRect().bottom-node.getBoundingClientRect().top-8))+'px');
+   Math.max(0,Math.floor(anchor.getBoundingClientRect().top-viewport.getBoundingClientRect().top-12))+'px');
   fit();
   const observer=new ResizeObserver(fit);
   observer.observe(viewport);
-  if(node.offsetParent)observer.observe(node.offsetParent);
+  observer.observe(anchor);
   return()=>{observer.disconnect();node.style.removeProperty('--interaction-room');};
  },[open]);
  useLayoutEffect(()=>{
   if(!open)return;
   if(surface.current)surface.current.scrollTop=0;
-  if(focusAfterDismiss.current){
+  if(focusOnOpen.current){focusOnOpen.current=false;surface.current?.focus({preventScroll:true});}
+  if(focusAfterDismiss.current||focusedInPanel.current&&
+    (!document.activeElement||document.activeElement===document.body)){
    focusAfterDismiss.current=false;
    const row=activeRow.current;
-   (current?(row&&!row.disabled?row:panelHeading.current):trigger.current)?.focus({preventScroll:true});
+   (current?(row&&!row.disabled?row:surface.current):openingEditor.current)?.focus({preventScroll:true});
+   if(!current)focusedInPanel.current=false;
   }
  },[open,current]);
  useEffect(()=>{
@@ -114,17 +119,16 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
   const keydown=(event:KeyboardEvent)=>{
    if(event.isComposing||event.defaultPrevented||document.querySelector('dialog[open], .attachment-menu, .message-menu'))return;
    if(event.key==='Tab'&&!event.shiftKey&&
-    (document.activeElement===trigger.current||document.activeElement===openingEditor.current)){
+    (document.activeElement===trigger.current||document.activeElement===openingEditor.current||document.activeElement===surface.current)){
     const first=[...(surface.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary')??[])]
      .find(control=>control.getClientRects().length);
     event.preventDefault();
-    (first??panelHeading.current)?.focus();
+    (first??surface.current)?.focus();
    }
    if(event.key!=='Escape')return;
    event.preventDefault();
    event.stopPropagation();
-   setExpanded(false);
-   if(surface.current?.contains(document.activeElement))trigger.current?.focus({preventScroll:true});
+   collapse();
   };
   const outside=(event:PointerEvent)=>{
    if(document.querySelector('dialog[open]'))return;
@@ -142,6 +146,14 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
    window.removeEventListener(panelOpened,opened);
   };
  },[open,panel]);
+ const collapse=()=>{
+  setExpanded(false);
+  if(surface.current?.contains(document.activeElement)) requestAnimationFrame(()=>{
+   const target=trigger.current?.getClientRects().length?trigger.current:openingEditor.current;
+   target?.focus({preventScroll:true});
+  });
+  focusedInPanel.current=false;
+ };
  const actions=live.filter(entry=>interactionKind(entry)==='action').length;
  const notices=live.filter(entry=>interactionKind(entry)==='notice').length;
  const progress=live.length-actions-notices;
@@ -152,56 +164,64 @@ export function InteractionDrawer({queue,refresh,enabled=true,unavailable=false,
  ].filter(Boolean).join(' · ');
  const label=t('chat.interactionNotifications');
  if(!enabled)return null;
- return <div className="interaction-bell" data-interaction-drawer={live.length>0||undefined}>
+ return <>
   <span className="interaction-announcement" role="status">{counts}</span>
-  <button ref={trigger} type="button" className="chat-settings interaction-trigger" aria-label={counts?label+' · '+counts:label}
+  {live.length>0&&<div className="interaction-entry" data-interaction-drawer data-count={live.length}>
+  <button ref={trigger} type="button" className="interaction-trigger" hidden={open} aria-label={counts?label+' · '+counts:label}
    title={label} aria-expanded={open} aria-controls={panel}
    onMouseDown={event=>{if(document.activeElement?.matches('.composer-editor'))event.preventDefault();}}
-   onClick={()=>{
-    if(!open){
-     openingEditor.current=document.activeElement?.matches('.composer-editor')?document.activeElement:null;
-     window.dispatchEvent(new CustomEvent(panelOpened,{detail:panel}));
-    }
-    setExpanded(!open);
+   onClick={event=>{
+    focusOnOpen.current=event.detail===0&&document.activeElement===trigger.current;
+    openingEditor.current=trigger.current?.closest('footer')?.querySelector<HTMLElement>('.composer-editor')??null;
+    window.dispatchEvent(new CustomEvent(panelOpened,{detail:panel}));
+    setExpanded(true);
    }}>
-   <BellIcon size={20} aria-hidden="true"/>
-   {live.length>0&&<span className="interaction-badge" aria-hidden="true">{live.length>99?'99+':live.length}</span>}
+   <span>{label}</span>
+   <small>{counts}</small>
+   <CaretUpIcon size={15} aria-hidden="true"/>
   </button>
-  <section ref={surface} id={panel} className="approval-dock-panel" aria-label={label} hidden={!open}>
-   <div className="approval-dock-nav">
-    <div className="interaction-heading" ref={panelHeading} tabIndex={-1}><strong>{label}</strong>{counts&&<small>{counts}</small>}</div>
-    {live.length>1&&<div className="interaction-navigation">
-     <span>{index+1}/{live.length}</span>
+  <section ref={surface} id={panel} className="approval-dock-panel" aria-label={label} tabIndex={-1} hidden={!open}
+   onFocusCapture={()=>{focusedInPanel.current=true;}}
+   onBlurCapture={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))focusedInPanel.current=false;}}>
+   <div className="interaction-navigation" onKeyDown={event=>{
+     if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+     const entry=live[index+(event.key==='ArrowLeft'?-1:1)];
+     if(entry){event.preventDefault();setSelected(entry.key);}
+    }}>
+     {live.length>1&&<>
      <button type="button" aria-label={t('chat.interactionPrevious')} disabled={index===0} onClick={()=>setSelected(live[index-1].key)}><CaretLeftIcon size={15} aria-hidden="true"/></button>
+     <span aria-label={t('chat.interactionPosition',{current:index+1,total:live.length})}>{index+1}/{live.length}</span>
      <button type="button" aria-label={t('chat.interactionNext')} disabled={index===live.length-1} onClick={()=>setSelected(live[index+1].key)}><CaretRightIcon size={15} aria-hidden="true"/></button>
-    </div>}
+     </>}
+     <button type="button" className="interaction-collapse" aria-label={t('chat.interactionCollapse')} title={t('chat.interactionCollapse')} onClick={collapse}><CaretDownIcon size={15} aria-hidden="true"/></button>
    </div>
-   {!live.length&&<p className="interaction-empty">{t('chat.interactionEmpty')}</p>}
    {live.map(entry=>{
     const kind=interactionKind(entry);
-    const offline=kind!=='notice'&&ownerOffline(entry);
-    const disabled=kind!=='notice'&&(offline||readOnly||entry.readOnly);
-    const close=kind==='notice'?()=>{
+    const dismissible=dismissibleInteractionReceipt(entry);
+    const offline=!dismissible&&ownerOffline(entry);
+    const disabled=!dismissible&&(offline||readOnly||entry.readOnly);
+    const close=dismissible?()=>{
      focusAfterDismiss.current=true;
      setSelected(live[index+1]?.key??live[index-1]?.key??'');
      closeNotification(notificationKey(entry));
     }:undefined;
-    return <div key={entry.key} hidden={entry.key!==current}>
+    return <div key={entry.key} className="interaction-card" hidden={entry.key!==current}>
      {kind!=='action'&&<p className="interaction-category">{t(kind==='notice'?'chat.interactionReceiptNotice':'chat.interactionInProgress')}</p>}
      {disabled&&<div className="interaction-offline">
       <span role="status">{t(offline?'chat.interactionReconnect':'chat.interactionReadOnly')}</span>
       {offline&&<button type="button" className="text-action" onClick={refresh}>{t('settings.machineRecheck')}</button>}
      </div>}
-     <fieldset className="interaction-form" hidden={entry.key!==current} ref={entry.key===current?activeRow:undefined} tabIndex={-1} disabled={disabled}>
+     <fieldset className="interaction-form" hidden={entry.key!==current} ref={entry.key===current?activeRow:undefined} tabIndex={-1} disabled={disabled&&!!entry.approval}>
      {entry.approval
-      ? <ApprovalPrompt value={entry.approval} refresh={refresh} disabled={disabled} onOpenPage={setPage} onDismissNotice={close}/>
-      : <QuestionPrompt card={entry.question} refresh={refresh} disabledByOwner={disabled} onDismissNotice={close} onSettled={()=>setFinished(previous=>new Set(previous).add(entry.key))}/>}
+      ? <ApprovalPrompt inDrawer value={entry.approval} refresh={refresh} disabled={disabled} onOpenPage={setPage} onDismissNotice={close}/>
+      : <QuestionPrompt card={entry.question} refresh={refresh} disabledByOwner={disabled} readOnly={readOnly||entry.readOnly} onDismissNotice={close} onSettled={()=>setFinished(previous=>new Set(previous).add(entry.key))}/>}
      </fieldset>
     </div>;
    })}
   </section>
   {pageAvailable&&<ApprovalPage key={page} id={page} onClose={()=>{setPage('');refresh();}}/>}
- </div>;
+  </div>}
+ </>;
 }
 
 export function InteractionHistory({item}:{item:Pick<Item,'status'|'questionCards'>}){
@@ -209,8 +229,11 @@ export function InteractionHistory({item}:{item:Pick<Item,'status'|'questionCard
  if(item.questionCards?.length)return <div className="interaction-history">
   {item.questionCards.map(card=>card.state==='unknown'
    ? <QuestionResult key={questionIdentity(card)} card={card} state={card.state}/>
-   : <p key={questionIdentity(card)}><span title={card.title}>{card.title||t('chat.questionHistory')}</span><small>{t(card.state?questionStatusKey(card.state):'chat.questionEyebrow')}</small></p>)}
+   : <p key={questionIdentity(card)}>
+    <span>{card.title||t('chat.questionHistory')}{card.context&&' '+card.context}</span>
+    {!questionAnswered(card.state)&&<small>{t(card.state?questionStatusKey(card.state):'chat.questionEyebrow')}</small>}
+   </p>)}
  </div>;
  return <div className="interaction-history"><p><span>{t('chat.questionHistory')}</span>
-  {item.status!=='pending'&&<small>{t(questionStatusKey(item.status))}</small>}</p></div>;
+  {item.status!=='pending'&&!questionAnswered(item.status)&&<small>{t(questionStatusKey(item.status))}</small>}</p></div>;
 }

@@ -171,7 +171,7 @@ func TestQuestionPresentationPreservesOriginalAnswerAndRestart(t *testing.T) {
 	item.AsyncQuestions[0].Options = []string{"Sign in manually in the isolated demo Bot", "Use an existing independent demo connection; I will provide its location"}
 	_, _ = s.AsyncWorkCard(item, "codex", "work")
 	summary := &api.QuestionPresentation{Title: item.AsyncQuestions[0].Title, Options: append([]string(nil), item.AsyncQuestions[0].Options...)}
-	presented, err := s.PresentWorkerQuestion("Q1", summary)
+	presented, err := s.PresentWorkerQuestion("Q1", summary, "")
 	if err != nil || presented.QuestionCards[0].Options[1] != summary.Options[1] {
 		t.Fatal(presented, err)
 	}
@@ -185,7 +185,7 @@ func TestQuestionPresentationPreservesOriginalAnswerAndRestart(t *testing.T) {
 	}
 	bad := *summary
 	bad.Options = []string{"Other", "Different"}
-	if _, err = s.PresentWorkerQuestion("Q1", &bad); err == nil {
+	if _, err = s.PresentWorkerQuestion("Q1", &bad, ""); err == nil {
 		t.Fatal("relabelled a visible question")
 	}
 	var delivered string
@@ -232,7 +232,7 @@ func TestAnsweringPresentedFieldDoesNotRevealPrivateSiblings(t *testing.T) {
 	item := lifecycleQuestion()
 	item.AsyncQuestions = append(item.AsyncQuestions, api.AsyncQuestion{Title: "Private Worker context", Options: []string{"A", "B"}})
 	_, _ = s.AsyncWorkCard(item, "codex", "work")
-	card, err := s.PresentWorkerQuestion("Q1", nil)
+	card, err := s.PresentWorkerQuestion("Q1", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,5 +367,46 @@ func TestDelayedTerminalObservationCannotCloseLaterQuestion(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestWorkerPresentationPreservesFirstConversationAcrossSiblingsAndRestart(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := lifecycleQuestion()
+	item.AsyncQuestions = append(item.AsyncQuestions, api.AsyncQuestion{Title: "Second field", Options: []string{"Original choice"}})
+	if _, err = s.AsyncWorkCard(item, "codex", "original-worker"); err != nil {
+		t.Fatal(err)
+	}
+	card, err := s.PresentWorkerQuestion("Q1", nil, "first-resident")
+	if err != nil || card.ChatOwner != "first-resident" {
+		t.Fatal(card, err)
+	}
+	if visible := s.ChannelQuestions(item.ID); len(visible) != 1 || visible[0].ShortID != "Q1" {
+		t.Fatal(visible)
+	}
+	s, err = Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err = s.PresentWorkerQuestion("Q2", nil, "different-resident")
+	if err != nil || card.ChatOwner != "first-resident" || len(card.QuestionCards) != 2 {
+		t.Fatal(card, err)
+	}
+	card, err = s.PresentWorkerQuestion("Q1", nil, "different-resident")
+	if err != nil || card.ChatOwner != "first-resident" {
+		t.Fatal(card, err)
+	}
+	q := s.state.AsyncQuestions["Q1"]
+	q.ExpiresAt = 1
+	s.state.AsyncQuestions["Q1"] = q
+	if visible := s.ChannelQuestions(item.ID); len(visible) != 2 || visible[0].State != "expired" || visible[1].State != "" {
+		t.Fatalf("output made an elapsed field actionable: %+v", visible)
+	}
+	if stored := s.state.AsyncQuestions["Q1"]; stored.State != "" || stored.Owner != "codex" || stored.WorkID != "original-worker" || stored.OperationID != "" {
+		t.Fatalf("publication changed original decision state or owner: %+v", stored)
 	}
 }

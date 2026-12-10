@@ -37,7 +37,6 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const taskID=web?.task??layout.task;
  const [list,setList]=useState(false),[compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
- const [interactionTarget,setInteractionTarget]=useState<HTMLElement|null>(null);
  const [dragging,setDragging]=useState(false);
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
@@ -127,7 +126,6 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <div className="desktop-window-tools">
-    <div ref={setInteractionTarget}/>
     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
     <ChatSettingsButton/>
@@ -135,7 +133,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
      <div className="desktop-chat-toolbar" aria-hidden="true"/>
-     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionTarget={interactionTarget} interactionVisible={!web?.covered}
+     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionVisible={showChat&&!web?.covered}
       workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationUnavailable}
       workerQuestionsReadOnly={web?.editing===false} refreshWorker={output.refresh} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
@@ -149,7 +147,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
      <WorkerPane taskID={taskID} list={workerList} select={select} output={output}
-      showList={web?.showList??(()=>setList(true))} visible={workerVisible} native={!web} canEdit={web?.editing??true}/>
+      showList={web?.showList??(()=>setList(true))} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true}/>
     </aside>
    </div>
   </div>

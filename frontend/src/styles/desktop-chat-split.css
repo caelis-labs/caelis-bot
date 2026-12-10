@@ -20,8 +20,7 @@
   pointer-events: none;
 }
 
-.desktop-window-tools > button,
-.desktop-window-tools .interaction-bell {
+.desktop-window-tools > button {
   pointer-events: auto;
 }
 
@@ -45,8 +44,7 @@
   background: var(--caelis-pressed);
 }
 
-.desktop-window-tools .desktop-split-toggle[aria-expanded="true"],
-.desktop-window-tools .interaction-trigger[aria-expanded="true"] {
+.desktop-window-tools .desktop-split-toggle[aria-expanded="true"] {
   border-color: color-mix(in oklab, var(--caelis-action) 34%, var(--caelis-border));
   background: color-mix(in oklab, var(--caelis-action) 16%, var(--caelis-popover));
   color: var(--accent);

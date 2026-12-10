@@ -1,4 +1,5 @@
 import {useId,useRef,useState,type KeyboardEvent} from 'react';
+import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {CheckIcon} from '@phosphor-icons/react/dist/csr/Check';
 import {XIcon} from '@phosphor-icons/react/dist/csr/X';
 import type {Approval,Decision} from './backend/contract';
@@ -17,10 +18,10 @@ function decisionKeys(event:KeyboardEvent<HTMLElement>) {
  buttons[next].focus();
 }
 
-export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; disabled?:boolean }) {
+export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, disabled, inDrawer=false }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; disabled?:boolean; inDrawer?:boolean }) {
   const {t,locale} = useI18n();
   const command = value.command;
-  const title = command ? t('chat.approvalCommandTitle') : approvalTitle(value,locale);
+  const title = command ? t(inDrawer&&command.bypassSandbox?'chat.approvalOutsideSandboxTitle':'chat.approvalCommandTitle') : approvalTitle(value,locale);
   const id = useId();
   const resultLabel=approvalResult(value,locale);
   const [answers, setAnswers] = useState<Record<string,string[]>>({});
@@ -42,26 +43,50 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
     }
     finally { setBusy(false); refresh(); }
   };
+  const optionScope = (scope: string|undefined) => {
+    if(scope==='allow_once'||scope==='reject_once')return t('chat.approvalScopeOnce');
+    if(scope==='allow_always'||scope==='reject_always')return t('chat.approvalRememberChoice');
+    return '';
+  };
+  const compactPair = inDrawer && !!command && value.choices.length===2 &&
+   value.choices.some(choice=>choice.scope==='allow_once'&&!choice.details) &&
+   value.choices.some(choice=>choice.scope==='reject_once'&&!choice.details);
   const button = (c: typeof value.choices[number]) => {
     const primary = c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept';
-    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
+    return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} title={compactPair?optionScope(c.scope):undefined} aria-description={compactPair?optionScope(c.scope):undefined} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
   };
+  const facts=command&&<dl className="interaction-facts">
+    <dt>{t('chat.approvalCommandDirectory')}</dt><dd><code>{command.directory}</code></dd>
+    <dt>{t('chat.approvalExecutionScope')}</dt>
+    <dd className={command.bypassSandbox?'interaction-scope-emphasis':undefined}>{t(command.bypassSandbox?'chat.approvalBypassSandbox':'chat.approvalNoBypassRequested')}</dd>
+  </dl>;
+  const titleWithChevron=(label:string)=><>{label}{inDrawer&&<CaretRightIcon size={13} aria-hidden="true"/>}</>;
+  const sections=value.sections?.map((section,index)=><details key={index}><summary>{titleWithChevron(approvalText(locale,section.titleKey,t('chat.approvalDetails')))}</summary><pre>{section.text}</pre></details>);
+  const choices=value.status==='pending'&&(awaiting
+   ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p>
+   : value.choices.length>0&&<div className="approval-choices" onKeyDown={decisionKeys}>{compactPair
+    ? [value.choices.find(choice=>choice.scope==='reject_once')!,value.choices.find(choice=>choice.scope==='allow_once')!].map(button)
+    : value.choices.map(c=>c.scope==='rule'||c.scope==='conversation'||c.details||optionScope(c.scope)?
+      <div key={c.id} className="permission-option">
+        {(c.scope==='rule'||c.scope==='conversation')&&<p>{c.scope==='rule'?t('chat.approvalRuleScope'):t('chat.approvalConversationScope')}</p>}
+        {optionScope(c.scope)&&<p>{optionScope(c.scope)}</p>}
+        {c.details&&<pre>{c.details}</pre>}{button(c)}
+      </div>:button(c))}</div>);
   return <section className="approval" aria-busy={busy} data-approval-id={value.id} aria-label={title}>
     <h3>{title}</h3>
-    {value.taskTitle ? <p>{t('chat.approvalTask',{name:value.taskTitle})}</p> : <p>{t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>}
+    <p className="approval-source">{value.taskTitle?(inDrawer?value.taskTitle:t('chat.approvalTask',{name:value.taskTitle})):t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>
     {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
+    {value.status==='pending'&&!value.noticeKey&&!value.choices.length&&!value.url&&<p>{t('chat.nativeOptionsUnavailable')}</p>}
     {value.description && <p>{value.description}</p>}
     {command ? <>
       <pre className="approval-action"><code>{command.line}</code></pre>
-      <dl className="interaction-facts">
-        <dt>{t('chat.approvalCommandDirectory')}</dt><dd><code>{command.directory}</code></dd>
-        <dt>{t('chat.approvalExecutionScope')}</dt>
-        <dd className={command.bypassSandbox?'interaction-scope-emphasis':undefined}>{t(command.bypassSandbox?'chat.approvalBypassSandbox':'chat.approvalNoBypassRequested')}</dd>
-      </dl>
+      {!inDrawer&&facts}
     </> : value.action && value.action !== title && value.action !== 'permission' && value.titleKey !== 'chat.approveAgentRead' && <pre className="approval-action">{value.action}</pre>}
     {value.target && <p className="approval-target"><span>{t('chat.approvalTarget')}</span>{value.target}</p>}
-    {value.details && <details><summary>{t('chat.approvalDetails')}</summary><pre>{value.details}</pre></details>}
-    {value.sections?.map((section,index)=><details key={index}><summary>{approvalText(locale,section.titleKey,t('chat.approvalDetails'))}</summary><pre>{section.text}</pre></details>)}
+    {(!inDrawer||!command)&&<>
+     {value.details&&<details><summary>{titleWithChevron(t('chat.approvalDetails'))}</summary><pre>{value.details}</pre></details>}
+     {sections}
+    </>}
     {value.status==='pending' && value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
      if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
      if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
@@ -77,10 +102,13 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
       </div>;
     })}
     {error && <p role="status" className="question-feedback">{error}</p>}
-    {value.status === 'pending' && awaiting ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p> : value.status === 'pending' ? <>
-      <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' || c.details ?
-        <div key={c.id} className="permission-option">{(c.scope === 'rule' || c.scope === 'conversation')&&<p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>}{c.details && <pre>{c.details}</pre>}{button(c)}</div> : button(c))}</div>
-    </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<span className="interaction-result-actions"><button type="button" className="worker-receipt-check" onClick={refresh}>{t('chat.workbenchCheckReceipt')}</button>
+    {inDrawer&&command?<div className="approval-command-footer">
+      <details><summary>{titleWithChevron(t('chat.approvalDetails'))}</summary>
+       {facts}{value.details&&<pre>{value.details}</pre>}{sections}
+      </details>
+      {choices}
+     </div>:choices}
+    {value.status!=='pending'&&<p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<span className="interaction-result-actions"><button type="button" className="worker-receipt-check" onClick={refresh}>{t('chat.workbenchCheckReceipt')}</button>
      {onDismissNotice&&<button type="button" className="text-action" onClick={onDismissNotice}>{t('chat.interactionCloseNotice')}</button>}</span>}</p>}
   </section>;
 }

@@ -23,7 +23,11 @@ export function interactionKind(entry:Interaction) {
  return entry.question.state===''?'action':entry.question.state==='unknown'?'notice':'progress';
 }
 
-const questionOrder = ['','dispatching','unknown'];
+export function dismissibleInteractionReceipt(entry:Interaction) {
+ return interactionKind(entry)==='notice'||entry.approval?.status==='sent';
+}
+
+const questionOrder = ['', 'dispatching','unknown'];
 
 // Authority lives in the ledger/adapter. A repeated snapshot, recycled short
 // ID or terminal status cannot manufacture a second actionable row.

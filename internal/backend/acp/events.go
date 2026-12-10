@@ -338,6 +338,9 @@ func (c *connection) CreateElicitation(ctx context.Context, in wire.CreateElicit
 		for _, value := range v.OneOf {
 			q.Options = append(q.Options, api.Choice{ID: value.Const, Label: value.Title})
 		}
+		if len(q.Options) > 0 {
+			q.Type = "select"
+		}
 		i.card.Questions = append(i.card.Questions, q)
 		i.fields[key] = v
 	}

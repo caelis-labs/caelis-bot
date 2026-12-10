@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/replyroute"
@@ -29,7 +30,11 @@ func (s *Service) observeChatItem(owner string, item api.Item) api.Item {
 	if item.ChatOwner != "" {
 		owner = item.ChatOwner
 	}
-	item.ID = api.ChatID(owner, item.ID)
+	// Worker question IDs already include their original Worker binding and
+	// are shared with the controller and channel ledgers.
+	if !strings.HasPrefix(item.ID, "worker-question:") {
+		item.ID = api.ChatID(owner, item.ID)
+	}
 	item.BeforeItem = api.ChatID(owner, item.BeforeItem)
 	return s.retainChatImages(item)
 }
@@ -41,7 +46,7 @@ func (s *Service) chatActionOwner(ctx context.Context, source string, card bool)
 		return api.Item{}, errors.New("original chat message unavailable")
 	}
 	item, err := s.chat.Find(ctx, source)
-	if err != nil || item.ChatOwner == "" || (card && (item.Kind != "assistant" || item.Status != "completed")) {
+	if err != nil || item.ChatOwner == "" || strings.HasPrefix(item.ID, "worker-question:") || (card && (item.Kind != "assistant" || item.Status != "completed")) {
 		return api.Item{}, errors.New("original chat message unavailable")
 	}
 	if !card && item.Kind != "user" && item.Kind != "assistant" {

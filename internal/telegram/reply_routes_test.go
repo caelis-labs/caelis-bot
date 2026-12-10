@@ -269,3 +269,43 @@ func TestTelegramConfirmedQuestionAfterTakeoverEditsOnlyOriginalMarkup(t *testin
 		})
 	}
 }
+
+func TestTelegramDoesNotCreateClosedWorkerQuestionMessage(t *testing.T) {
+	for _, terminal := range []string{"dismissed", "expired"} {
+		t.Run(terminal, func(t *testing.T) {
+			control, err := textchannel.Open(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := Open(t.TempDir(), Host{TextControl: control})
+			if err != nil {
+				t.Fatal(err)
+			}
+			paired(b)
+			original := api.Item{ID: "worker-question:fixture", Kind: "assistant", TurnKey: "original-turn", AsyncCallID: "original-call",
+				AsyncQuestions: []api.AsyncQuestion{{Title: "Original choice", Options: []string{"Exact first", "Exact second"}}}}
+			if _, err := control.AsyncWorkCard(original, "codex", "original-worker"); err != nil {
+				t.Fatal(err)
+			}
+			card, err := control.PresentWorkerQuestion("Q1", nil, "fixture-resident")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if terminal == "dismissed" {
+				control.DismissQuestion(t.Context(), "fixture-dismiss", "Q1", card.QuestionCards[0].Binding)
+			} else {
+				err := control.ReconcileAsync(api.Snapshot{}, []api.WorkState{
+					{Task: api.Task{ID: "original-worker"}, Runtime: "codex", StopRequested: true, AsyncQuestions: []api.Item{original}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := new(fakeClient)
+			b.mirror(t.Context(), c, api.Snapshot{Items: []api.Item{card}})
+			if _, ok := b.state.Messages[itemKey(card)]; ok || c.sends != 0 {
+				t.Fatalf("closed question created a Telegram output: sends=%d", c.sends)
+			}
+		})
+	}
+}

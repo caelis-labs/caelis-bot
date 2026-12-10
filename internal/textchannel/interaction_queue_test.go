@@ -207,7 +207,7 @@ func TestExpiredWorkerReceiptsLeavePendingQueueAcrossRestart(t *testing.T) {
 		if err != nil || len(card.QuestionCards) != 1 || card.QuestionCards[0].ShortID != id {
 			t.Fatalf("create %s: %+v, %v", id, card, err)
 		}
-		if _, err := s.PresentWorkerQuestion(id, nil); err != nil {
+		if _, err := s.PresentWorkerQuestion(id, nil, ""); err != nil {
 			t.Fatal(err)
 		}
 		if id == "Q18" {

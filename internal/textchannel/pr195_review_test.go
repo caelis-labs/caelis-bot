@@ -32,7 +32,7 @@ func TestReviewPresentationMustNotReverseChoiceMeaning(t *testing.T) {
 	item := lifecycleQuestion()
 	item.AsyncQuestions[0] = api.AsyncQuestion{Title: "May I publish the demo publicly?", Options: []string{"Publish publicly to the production website", "Keep local; do not publish"}}
 	_, _ = s.AsyncWorkCard(item, "codex", "work")
-	card, err := s.PresentWorkerQuestion("Q1", &api.QuestionPresentation{Title: "Publish the demo?", Options: []string{"Keep local", "Publish publicly"}})
+	card, err := s.PresentWorkerQuestion("Q1", &api.QuestionPresentation{Title: "Publish the demo?", Options: []string{"Keep local", "Publish publicly"}}, "")
 	if err != nil {
 		return
 	}
@@ -149,12 +149,12 @@ func TestPersistedPresentationAliasesCannotHideOriginalConditions(t *testing.T) 
 		t.Fatal("persisted alias survived", got)
 	}
 	safe := &api.QuestionPresentation{Title: "May I publish to the production website?", Context: "Only after your review.", Options: q.Options}
-	if _, err := s.PresentWorkerQuestion("Q1", safe); err != nil {
+	if _, err := s.PresentWorkerQuestion("Q1", safe, ""); err != nil {
 		t.Fatal("rejected lossless original conditions", err)
 	}
 	unsafe := *safe
 	unsafe.Context = ""
-	if _, err := s.PresentWorkerQuestion("Q1", &unsafe); err == nil {
+	if _, err := s.PresentWorkerQuestion("Q1", &unsafe, ""); err == nil {
 		t.Fatal("hid original authorization condition")
 	}
 }
