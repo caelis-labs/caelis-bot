@@ -11,9 +11,15 @@
 
 ### Bug Fixes
 
-* bundle Caelis v0.93.3 ([#421](https://github.com/caelis-labs/caelis-bot/issues/421)) ([fca40de](https://github.com/caelis-labs/caelis-bot/commit/fca40deedefdb6e2a299e580ab5b6df1ecd4faae))
+* bundle [Caelis Core v0.93.3](https://github.com/caelis-labs/caelis/releases/tag/v0.93.3) and sync the public Control protocol ([#421](https://github.com/caelis-labs/caelis-bot/pull/421)) ([fca40de](https://github.com/caelis-labs/caelis-bot/commit/fca40deedefdb6e2a299e580ab5b6df1ecd4faae))
+* **worker:** deliver questions to the original conversation and unify the request drawer above the composer ([#411](https://github.com/caelis-labs/caelis-bot/pull/411))
+* **chat:** copy and reveal images from previews and quote the selected image in a follow-up ([#413](https://github.com/caelis-labs/caelis-bot/pull/413))
 * show current Worker status and recover history quietly ([#417](https://github.com/caelis-labs/caelis-bot/issues/417)) ([51a3368](https://github.com/caelis-labs/caelis-bot/commit/51a3368ef7f1056df724d9a35b0ebe3e47ae83cf))
 * **worker:** show file targets and per-file edit diffs ([#420](https://github.com/caelis-labs/caelis-bot/issues/420)) ([c2cbb3d](https://github.com/caelis-labs/caelis-bot/commit/c2cbb3da8b61e29a85383aa6420c51c54c52d98d))
+
+### Documentation
+
+* prefer one-shot follow-ups for asynchronous work in the managed Notebook and Bot skill ([#418](https://github.com/caelis-labs/caelis-bot/pull/418))
 
 ## [0.31.2](https://github.com/caelis-labs/caelis-bot/compare/v0.31.1...v0.31.2) (2026-12-10)
 
