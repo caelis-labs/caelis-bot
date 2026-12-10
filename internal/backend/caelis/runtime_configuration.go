@@ -128,6 +128,7 @@ func projectRuntimeConfiguration(status wire.AgentBindingStatus, candidates []wi
 			v.Efforts = append(v.Efforts, value(e.Canonical))
 		}
 		if p.Speed != nil {
+			v.DefaultServiceTier = value(p.Speed.DefaultSpeed)
 			for _, speed := range p.Speed.Choices {
 				v.ServiceTiers = append(v.ServiceTiers, api.ServiceTier{ID: speed.Canonical, Name: map[string]string{"fast": "Fast", "standard": "标准"}[speed.Canonical]})
 			}

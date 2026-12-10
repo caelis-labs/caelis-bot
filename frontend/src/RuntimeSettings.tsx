@@ -25,6 +25,7 @@ import type { RuntimeSettings as Profile, SetupState, SetupOverview, SetupReques
 import { useI18n } from './i18n';
 import {AntigravitySetup} from './settings/runtime/AntigravitySetup';
 import {runtimeIDs} from './settings/runtime/connections-loader';
+import {advertisedSpeedValue, validSelection} from './settings/runtime/state';
 import {setupStatusKey} from './settings/runtime/setup-status';
 
 const names: Record<string, string> = { caelis: 'built-in', codex: 'Codex', antigravity:'Antigravity' };
@@ -48,7 +49,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const [installOperation,setInstallOperation]=useState(''),[installError,setInstallError]=useState('');
  const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [manual, setManual] = useState(false), [locationOpen,setLocationOpen] = useState(false);
  const [providerSelection,setProviderSelection]=useState<{kind:ConnectionKind;id:string}|null>(null);
- const [draftModel,setDraftModel]=useState('');
+ const [draftModel,setDraftModel]=useState(''),[draftParameters,setDraftParameters]=useState<ModelSelection>();
  const [form, setForm] = useState<'model' | ''>(''), [confirm, setConfirm] = useState<SetupRequest | null>(null);
  const [preparationAttempt,setPreparationAttempt] = useState(0), [preparationFailed,setPreparationFailed] = useState(false);
  useEffect(() => { void call<Profile>('RuntimeSettings').then(setActiveProfile).catch(() => {}); void call<{ connection: string }>('ComposerSnapshot').then(s => { if (!['ready', 'connecting'].includes(s.connection)) setReconnectNeeded(true); }).catch(() => {}); }, []);
@@ -70,7 +71,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  useEffect(() => { alive.current = true; void refreshOverview().then(v => { if (!onboarding && !initialRuntime) setID(v.pending || (v.hasRuntimeChoice ? v.active : '')); }).catch(e => setError(errorText(e))); const close = () => setForm(''); window.addEventListener('settings-close', close); return () => { alive.current = false; epoch.current++; window.removeEventListener('settings-close', close); }; }, [onboarding]);
  useEffect(() => {
   if (!id) return;
-  const generation = ++epoch.current; setState(null); setDraftModel(''); setForm(''); setError(''); setNotice(''); setBusy('detect'); setPreparationFailed(false); working.current = true;
+  const generation = ++epoch.current; setState(null); setDraftModel(''); setDraftParameters(undefined); setForm(''); setError(''); setNotice(''); setBusy('detect'); setPreparationFailed(false); working.current = true;
   void call<Profile>('SetupProfile', id).then(async p => {
    if (generation !== epoch.current) return;
    setProfile(p); setManual(!!p.cliPath);
@@ -103,7 +104,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const activate = async (model?:string) => {
   if (working.current) return; working.current = true; setBusy('activate'); setError('');
   try {
-   if(model&&state)await selectExistingModel(call,profile,state,model);
+   if(model&&state)await selectExistingModel(call,profile,state,model,draftParameters?.model===model?draftParameters:undefined);
    await call('ActivateRuntime', profile);
    if(onboarding)void refreshOverview().catch(()=>presentationWarning('background_read_failed'));else await refreshOverview();
    setActiveProfile(profile); setReconnectNeeded(false); setNotice(t('runtime.connectionCheckPassed')); onDone?.();
@@ -116,21 +117,19 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   const catalog=await call<SetupState>('InspectSetup',profile);
   const available=catalog.models.filter(m=>!m.noAuth&&residentModelAvailable(profile.runtime,m.value,catalog));
   const matching=available.filter(m=>m.value===model||m.label===model);
-  const added=available.filter(m=>!state?.models.some(old=>old.value===m.value));
-  const selected=matching.length===1?matching[0]:added.length===1?added[0]:undefined;
-  if(!selected)throw new Error(t('runtime.selectModel'));
-  const next=await call<SetupState>('ApplySetup',request(profile,'use-model',{model:selected.value}));
-  if(next.state!=='ready')throw new Error(t(setupStatusKey(next)));
-  setState(next);
-  await call('ActivateRuntime',profile);
-  // Resolve the connected model ID before persisting the user's onboarding parameters.
-  if(parameters){
-   const view=await connectionClient.read();
-   const option=view.models.find(m=>m.model===selected.value);
-   const effort=parameters.effort||option?.defaultEffort||'';
-   if(parameters.effort&&!option?.efforts.includes(parameters.effort)||parameters.serviceTier&&!option?.serviceTiers.some(t=>t.id===parameters.serviceTier))throw new Error(t('runtime.modelUnavailable'));
-   await connectionClient.saveModel('conversation',{model:selected.value,effort,serviceTier:parameters.serviceTier});
+  const qualified=available.filter(m=>m.value.endsWith('/'+model)&&!state?.models.some(old=>old.value===m.value));
+  const selected=matching.length===1?matching[0]:!matching.length&&qualified.length===1?qualified[0]:undefined;
+  if(!selected){
+   // The connection succeeded. Keep it and ask for an explicit model choice
+   // when the Host cannot identify the user's original selector uniquely.
+   setState(catalog);setDraftModel(model);setDraftParameters(undefined);setForm('');setError(t('runtime.selectModel'));
+   return;
   }
+  const option=selected.parameters;
+  const selection=option&&parameters?{...parameters,model:selected.value,effort:parameters.effort||option.defaultEffort}:undefined;
+  if(selection&&option&&!validSelection(selection,[option])||!option&&(parameters?.effort||parameters?.serviceTier))throw new Error(t('runtime.modelUnavailable'));
+  await selectExistingModel(call,profile,catalog,selected.value,selection);
+  await call('ActivateRuntime',profile);
   void refreshOverview().catch(()=>presentationWarning('background_read_failed'));
   setForm('');onDone?.();
  };
@@ -154,13 +153,19 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  const serviceNeedsApply = id === 'caelis' && !!state?.installation.installed && !(onboarding && state.installation.bundled && ['ready','models'].includes(state.state)) && (state.state === 'service' || state.serviceUpdateAvailable || state.state === 'incompatible' && state.installation.updateState === 'current');
  const updateAvailable = !state?.installation.bundled && state?.installation.updateState === 'available';
  const {models:existingModels,selected:selectedModel}=existingModelChoice(state,draftModel);
+ const savedParameters=state?.selectedExecution?.model===selectedModel?state.selectedExecution:null;
+ const selectedCapability=existingModels.find(m=>m.value===selectedModel)?.parameters;
+ const modelParameters=selectedCapability?(draftParameters?.model===selectedModel?draftParameters:{
+  model:selectedModel,effort:savedParameters?.effort||selectedCapability.defaultEffort,
+  serviceTier:advertisedSpeedValue(selectedCapability,savedParameters?.serviceTier||'')||savedParameters?.serviceTier||'',
+ }):undefined;
  const reuseModels = onboarding && existingModels.length>0;
  if(onboarding&&state&&!state.loginPending&&['ready','models'].includes(state.state)) {
   if(id==='caelis'&&!reuseModels)return <OnboardingProviders client={connectionClient} disabled={blocked} onBack={()=>setID('')} onSelect={(kind,id)=>{setProviderSelection({kind,id});setForm('model')}}/>;
   return <section className="runtime-onboarding">
    <SetupBack disabled={blocked} onClick={()=>setID('')}/>
    <header><h1>{t('settings.setupChooseModel')}</h1><p className="setup-lead">{t('settings.setupChooseModelHint')}</p></header>
-   <div className="onboarding-models"><ExistingSetupModels models={existingModels} selectedModel={selectedModel} disabled={blocked} busy={busy==='activate'} onSelect={setDraftModel} onContinue={()=>void activate(selectedModel)}/></div>
+   <div className="onboarding-models"><ExistingSetupModels models={existingModels} selectedModel={selectedModel} disabled={blocked} busy={busy==='activate'} parameters={modelParameters} onSelect={model=>{if(model!==selectedModel){setDraftModel(model);setDraftParameters(undefined)}}} onParameters={patch=>{if(modelParameters)setDraftParameters({...modelParameters,...patch})}} onContinue={()=>void activate(selectedModel)}/></div>
    {error&&<Recovery message={error}/>}
    {!existingModels.length&&<div className="setup-end"><SetupButton busy={busy==='detect'} disabled={blocked} onClick={()=>void run('detect')}>{t('runtime.recheck')}</SetupButton></div>}
   </section>;

@@ -11,6 +11,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -50,6 +51,9 @@ type localWorkers struct {
 	workModels          map[string]api.WorkExecutionSettings
 	open                func(string) (retainedWorker, error)
 	codexModels         func(context.Context) ([]api.ModelOption, error)
+	antigravityModels   func(context.Context, func([]api.ModelOption) bool) ([]api.ModelOption, error)
+	modelProfile        func(string) (api.RuntimeSettings, error)
+	catalogs            modelcatalog.Cache[[]api.ModelOption]
 }
 
 func (a *Application) configureWorkers() error {
@@ -121,6 +125,8 @@ func (a *Application) configureWorkers() error {
 		}
 		return a.setup.codex.WorkerModels(ctx, settings.CLIPath)
 	}
+	a.localWork.antigravityModels = a.setup.antigravityWorkerModels
+	a.localWork.modelProfile = a.setup.Profile
 	a.Backend.ConfigureLocalWorkers(a.localWork)
 	return a.localWork.loadErr
 }

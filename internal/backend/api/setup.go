@@ -5,13 +5,14 @@ import "context"
 // Setup is a user-only management surface. It is never exposed to model tools.
 // Secrets are write-only arguments and must not enter settings or operation journals.
 type SetupRequest struct {
-	LoginID  string          `json:"loginId,omitempty"` // Product attempt fence, never an OAuth secret.
-	Settings RuntimeSettings `json:"settings"`
-	Action   string          `json:"action"`
-	Provider string          `json:"provider"`
-	BaseURL  string          `json:"baseUrl"`
-	Model    string          `json:"model"`
-	APIKey   string          `json:"apiKey"`
+	Parameters *WorkExecutionSettings `json:"parameters,omitempty"`
+	LoginID    string                 `json:"loginId,omitempty"` // Product attempt fence, never an OAuth secret.
+	Settings   RuntimeSettings        `json:"settings"`
+	Action     string                 `json:"action"`
+	Provider   string                 `json:"provider"`
+	BaseURL    string                 `json:"baseUrl"`
+	Model      string                 `json:"model"`
+	APIKey     string                 `json:"apiKey"`
 }
 type SetupChoice struct {
 	Parameters *ModelOption `json:"parameters,omitempty"`
@@ -31,21 +32,23 @@ type SetupLogin struct {
 	ExpiresAt       string `json:"expiresAt,omitempty"`
 }
 type SetupState struct {
-	Login *SetupLogin `json:"login,omitempty"`
+	CatalogStale bool        `json:"catalogStale,omitempty"`
+	Login        *SetupLogin `json:"login,omitempty"`
 
-	AgentName              string          `json:"agentName,omitempty"`
-	ResidentACP            bool            `json:"residentACP,omitempty"`
-	ServiceUpdateAvailable bool            `json:"serviceUpdateAvailable"` // Installed CLI is newer than the running Host.
-	ServiceVersion         string          `json:"serviceVersion"`
-	ServiceState           string          `json:"serviceState"` // running, unknown (Caelis only)
-	SelectedModel          string          `json:"selectedModel"`
-	Settings               RuntimeSettings `json:"settings"`
-	Installation           RuntimeStatus   `json:"installation"`
-	State                  string          `json:"state"` // missing, service, unavailable, incompatible, login, models, ready
-	Message                string          `json:"message"`
-	Models                 []SetupChoice   `json:"models"`
-	LoginPending           bool            `json:"loginPending"`
-	AccountType            string          `json:"accountType"`
+	AgentName              string                 `json:"agentName,omitempty"`
+	ResidentACP            bool                   `json:"residentACP,omitempty"`
+	ServiceUpdateAvailable bool                   `json:"serviceUpdateAvailable"` // Installed CLI is newer than the running Host.
+	ServiceVersion         string                 `json:"serviceVersion"`
+	ServiceState           string                 `json:"serviceState"` // running, unknown (Caelis only)
+	SelectedExecution      *WorkExecutionSettings `json:"selectedExecution,omitempty"`
+	SelectedModel          string                 `json:"selectedModel"`
+	Settings               RuntimeSettings        `json:"settings"`
+	Installation           RuntimeStatus          `json:"installation"`
+	State                  string                 `json:"state"` // missing, service, unavailable, incompatible, login, models, ready
+	Message                string                 `json:"message"`
+	Models                 []SetupChoice          `json:"models"`
+	LoginPending           bool                   `json:"loginPending"`
+	AccountType            string                 `json:"accountType"`
 }
 type SetupOverview struct {
 	Active           string `json:"active"`

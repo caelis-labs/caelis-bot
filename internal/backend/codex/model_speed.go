@@ -25,7 +25,7 @@ func (c *Client) filterModelSpeeds(ctx context.Context, models []api.ModelOption
 				return true
 			}
 			switch tier.ID {
-			case "flex":
+			case "flex", "default", "standard":
 				return false
 			case "ultrafast":
 				return !features["ultrafast_mode"]
@@ -35,6 +35,10 @@ func (c *Client) filterModelSpeeds(ctx context.Context, models []api.ModelOption
 				return true
 			}
 		})
+		if id := models[i].DefaultServiceTier; id != "" &&
+			!slices.ContainsFunc(models[i].ServiceTiers, func(t api.ServiceTier) bool { return t.ID == id }) {
+			models[i].DefaultServiceTier = ""
+		}
 	}
 	return models
 }

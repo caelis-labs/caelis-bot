@@ -7,9 +7,13 @@ import {SettingsDialog} from './SettingsDialog';
 import {useI18n} from '../../i18n';
 import {SettingsChevron} from '../../SettingsIcons';
 const roles=['breeze','orbit','zenith','guardian'] as const;
-export function TeamSettings({team,models,client,onRefresh,inline=false,onBack=()=>{},hideHeader=false}:{team:TeamState;models:ModelOption[];client:RuntimeSettingsClient;onRefresh:()=>Promise<void>;inline?:boolean;onBack?:()=>void;hideHeader?:boolean}){
- const {t}=useI18n(),anchor=useRef<HTMLElement|null>(null);
+export function TeamSettings({team,models,client,onRefresh,inline=false,onBack=()=>{},hideHeader=false}:{team:TeamState;models:ModelOption[];client:RuntimeSettingsClient;onRefresh:()=>Promise<TeamState>;inline?:boolean;onBack?:()=>void;hideHeader?:boolean}){
+ const {t}=useI18n(),anchor=useRef<HTMLElement|null>(null),revision=useRef(team.revision);
+ const previousTeam=useRef(team);
+ if(previousTeam.current!==team){previousTeam.current=team;revision.current=team.revision;}
+ const reload=async()=>{revision.current=(await onRefresh()).revision;};
  const [expanded,setExpanded]=useState(false),[editing,setEditing]=useState<{role:TeamRole;label:typeof roles[number]|'guardian-screen'}|null>(null);
+ const role=editing&&team.roles.find(role=>role.id===editing.role.id);
  const Surface=inline?SettingsPage:SettingsDialog;
  return <section className="runtime-team">
   {!inline&&<button className="runtime-team-entry" onClick={()=>setExpanded(true)}>{t('runtime.teamSettings')}<SettingsChevron/></button>}
@@ -26,6 +30,6 @@ export function TeamSettings({team,models,client,onRefresh,inline=false,onBack=(
     </button>{classifier&&<button className="team-classifier-entry" onClick={e=>{anchor.current=e.currentTarget;setEditing({role:classifier,label:'guardian-screen'})}}><span>{t('settings.agentClassifier')}</span><span>{classifierModel?.name||classifier.selection.model||t('settings.agentClassifierOptional')}<SettingsChevron/></span></button>}</div>;
    })}</div>}
   </Surface>}
-  {editing&&<ModelPicker key={editing.role.id} selectInitialModel emptyMessage={editing.label==='guardian-screen'?t('settings.agentClassifierMissing'):undefined} anchor={anchor.current} title={editing.label==='guardian-screen'?t('settings.agentClassifier'):editing.label} description={t(`settings.agent_${editing.label==='guardian-screen'?'guardianScreen':editing.label}`)} value={editing.role.selection} models={models.filter(m=>editing.role.modelIds?.includes(m.model))} onClose={()=>setEditing(null)} onReload={onRefresh} onSave={async selection=>{await client.changeTeam({action:'bind',id:editing.role.id,selection},team.revision);setEditing(null);await onRefresh()}} onReset={!editing.role.inherited?async()=>{await client.changeTeam({action:'reset',id:editing.role.id},team.revision);setEditing(null);await onRefresh()}:undefined}/>}
+  {editing&&role&&<ModelPicker key={editing.role.id} emptyMessage={editing.label==='guardian-screen'?t('settings.agentClassifierMissing'):undefined} anchor={anchor.current} title={editing.label==='guardian-screen'?t('settings.agentClassifier'):editing.label} description={t(`settings.agent_${editing.label==='guardian-screen'?'guardianScreen':editing.label}`)} value={role.selection} models={models.filter(m=>role.modelIds?.includes(m.model))} onClose={()=>setEditing(null)} onReload={reload} onSave={async selection=>{await client.changeTeam({action:'bind',id:editing.role.id,selection},revision.current);await reload()}} onReset={!role.inherited?async()=>{await client.changeTeam({action:'reset',id:editing.role.id},revision.current);await reload()}:undefined}/>}
  </section>;
 }

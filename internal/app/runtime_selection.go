@@ -38,7 +38,7 @@ func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 }
 
 func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings) ([]api.ModelOption, error) {
-	state, e := s.inspectState(ctx, p)
+	state, e := s.savedCatalog(ctx, p, false, nil, setupReadBudget)
 	if e != nil {
 		return nil, e
 	}

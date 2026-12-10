@@ -19,7 +19,8 @@ type modelEntry struct {
 	SupportedReasoningEfforts []struct {
 		ReasoningEffort string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
-	ServiceTiers []api.ServiceTier `json:"serviceTiers"`
+	ServiceTiers       []api.ServiceTier `json:"serviceTiers"`
+	DefaultServiceTier string            `json:"defaultServiceTier"`
 }
 
 func (s *Session) ImageInput(ctx context.Context) (api.ImageInputCapability, error) {
@@ -119,7 +120,7 @@ func (c *Client) listModels(ctx context.Context) ([]api.ModelOption, error) {
 				supported := slices.Contains(m.InputModalities, "image")
 				imageInput = &supported
 			}
-			result = append(result, api.ModelOption{Model: m.Model, Name: m.DisplayName, Description: m.Description, Default: m.IsDefault, DefaultEffort: m.DefaultReasoningEffort, Efforts: efforts, ServiceTiers: tiers, ImageInput: imageInput})
+			result = append(result, api.ModelOption{Model: m.Model, Name: m.DisplayName, Description: m.Description, Default: m.IsDefault, DefaultEffort: m.DefaultReasoningEffort, Efforts: efforts, ServiceTiers: tiers, DefaultServiceTier: m.DefaultServiceTier, ImageInput: imageInput})
 		}
 		if page.NextCursor == "" {
 			return result, nil

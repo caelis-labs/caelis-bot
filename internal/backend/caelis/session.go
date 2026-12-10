@@ -224,7 +224,16 @@ type discovery struct {
 	PrincipalID         string `json:"principal_id"`
 }
 
-func Discover(settings api.RuntimeSettings) (discovery, string, error) {
+// CatalogIdentity reads only the advertised Host and principal, without auth.
+func CatalogIdentity(settings api.RuntimeSettings) string {
+	d, _, err := readDiscovery(settings)
+	if err != nil {
+		return ""
+	}
+	return d.InstanceID + "\x00" + d.PrincipalID
+}
+
+func readDiscovery(settings api.RuntimeSettings) (discovery, string, error) {
 	dir, e := caelisruntime.Store(settings.CaelisStore)
 	if e != nil {
 		return discovery{}, "", e
@@ -236,6 +245,14 @@ func Discover(settings api.RuntimeSettings) (discovery, string, error) {
 	var d discovery
 	if json.Unmarshal(raw, &d) != nil || d.Schema != "caelis.control.service-discovery/v1" || d.PrincipalID == "" {
 		return d, "", errors.New("Caelis 服务发现记录不兼容")
+	}
+	return d, dir, nil
+}
+
+func Discover(settings api.RuntimeSettings) (discovery, string, error) {
+	d, dir, err := readDiscovery(settings)
+	if err != nil {
+		return d, "", err
 	}
 	b, e := readHostFile(filepath.Join(dir, "runtime/service/auth.token"), 65536)
 	if e != nil {

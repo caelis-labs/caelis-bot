@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -27,10 +27,6 @@ func profilesFor(harness string, models []api.ModelOption) []api.ModelProfile {
 func profileUnavailable() error {
 	return &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("The selected model profile is unavailable. Refresh the target environment's Worker model profiles.")}
 }
-func (w *localWorkers) profiles(ctx context.Context, runtime string) ([]api.ModelProfile, error) {
-	models, err := w.localWorkerModels(ctx, runtime)
-	return profilesFor(runtime, models), err
-}
 
 func (w *localWorkers) localWorkerModels(ctx context.Context, runtime string) ([]api.ModelOption, error) {
 	if runtime == "codex" && w.codexModels != nil {
@@ -47,9 +43,8 @@ func (w *localWorkers) WorkerModelProfiles(ctx context.Context, _ string) ([]api
 	var calls sync.WaitGroup
 	for i, runtime := range api.WorkerHarnesses {
 		calls.Go(func() {
-			probe, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			results[i], _ = w.profiles(probe, runtime)
+			models, _ := w.catalogModels(ctx, runtime, nil)
+			results[i] = profilesFor(runtime, models)
 		})
 	}
 	calls.Wait()
@@ -64,11 +59,13 @@ func (w *localWorkers) ResolveWorkerProfile(ctx context.Context, id string) (str
 	if runtime == "" {
 		return "", api.WorkExecutionSettings{}, profileUnavailable()
 	}
-	profiles, err := w.profiles(ctx, runtime)
+	models, err := w.catalogModels(ctx, runtime, func(options []api.ModelOption) bool {
+		return slices.ContainsFunc(options, func(m api.ModelOption) bool { return api.WorkerProfileID(runtime, m.Model) == id })
+	})
 	if err != nil {
 		return "", api.WorkExecutionSettings{}, profileUnavailable()
 	}
-	for _, p := range profiles {
+	for _, p := range profilesFor(runtime, models) {
 		if p.ID != id {
 			continue
 		}

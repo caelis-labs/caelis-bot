@@ -103,7 +103,8 @@ test('onboarding reuses authenticated models even before a default model is sele
  assert.deepEqual(existingModelChoice(null),{models:[],selected:''});
  assert.equal(existingModelChoice({...modelSetup,state:'models',selectedModel:''}).selected,'saved/one');
  assert.equal(existingModelChoice(modelSetup,'saved/two').selected,'saved/two');
- assert.equal(existingModelChoice(modelSetup,'locked').selected,'saved/one');
+ assert.equal(existingModelChoice(modelSetup,'locked').selected,'');
+ assert.equal(existingModelChoice({...modelSetup,selectedExecution:{model:'removed',effort:'high',serviceTier:''}}).selected,'');
  assert.equal(existingModelChoice({...modelSetup,models:[modelSetup.models[2]]}).models.length,0);
  assert.equal(existingModelChoice({...modelSetup,state:'service'}).models.length,0);
  assert.equal(existingModelChoice({...modelSetup,loginPending:true}).models.length,0);

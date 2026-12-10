@@ -78,6 +78,30 @@ where both Core and the external Agent can discover them. Resident profiles carr
 execution and discovery settings. The Agent manages its own project
 configuration and native tools.
 
+The Connections home reads saved Bot and Worker preferences independently of
+catalog discovery. Opening a picker or Runtime detail reads only that source.
+Caelis, Codex and direct Antigravity tabs preserve their execution authority,
+including Caelis-managed ACP entries under the Caelis Host. The picker reuses
+successful observations for two minutes, shows them during a refresh, and
+retains them on transient failure. Explicit refresh is scoped to the visible
+source. Connected-account and model configuration mutations invalidate the
+affected source. A refresh never commits a model selection.
+
+Local Worker profile discovery runs through the task host, without a renderer.
+Each consumed source coalesces concurrent reads and re-observes an expired
+catalog within an eight-second budget. A fresh catalog missing an explicit
+profile gets a targeted attempt on that profile's harness. Repeated failed or
+missing reads share a short backoff. Provider configuration, account changes
+reported by Codex, and the Antigravity executable identity fence previous
+observations. Only listing can use a retained observation after a failed
+refresh. Explicit Worker admission still requires target validation.
+Antigravity exposes model choices on ACP sessions and can update a live
+session's own choices. It supplies no global catalog-change event. New choices
+can appear through the next consumed re-observation after expiry or a named
+profile miss, once the agent advertises them to a new session. No catalog
+probe is started merely because Bot starts. Existing sessions still require
+native confirmation of their own model changes.
+
 Current profiles use Core's ordinary shell and environment defaults. When
 selecting ACP on an earlier profile that explicitly encoded those defaults,
 Bot uses the existing idle handoff and keeps prior history and receipts under

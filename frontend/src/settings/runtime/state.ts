@@ -3,18 +3,24 @@ import type { ConnectionKind, ConnectionFlow, ConnectionGroup, ModelSelection, R
 
 export const inheritedSelection: ModelSelection = { model: '', effort: '', serviceTier: '' };
 export const effortName: Record<string, string> = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max', ultra: 'ultra' };
-export function tierName(id: string, name: string) {
+export function tierName(id: string, name: string, t?: (key: any) => string) {
+ if (name) return name;
  if (id === 'priority' || id === 'fast') return 'Fast';
  if (id === 'ultrafast') return 'Ultra Fast';
- return name || id;
+ return id || (t ? t('runtime.standardSpeed') : 'Standard');
 }
 
 export function advertisedSpeedTiers(model?: ModelOption) {
- const tiers = new Map((model?.serviceTiers || []).filter(tier => tier.id && tier.id !== 'default').map(tier => [tier.id, tier]));
- // Native Codex's legacy `fast` and request `priority` are the same mode.
+ const tiers = new Map((model?.serviceTiers || []).filter(tier => tier.id).map(tier => [tier.id, tier]));
+ // Legacy Codex persists “fast”, while recent app servers advertise “priority”.
  if (tiers.has('priority')) tiers.delete('fast');
- const order = (id: string) => id === 'priority' || id === 'fast' ? 0 : id === 'ultrafast' ? 1 : 2;
- return [...tiers.values()].sort((a,b)=>order(a.id)-order(b.id));
+ if (!tiers.size) return [];
+ const standard = [...tiers.values()].filter(tier => tier.id === 'default' || tier.id === 'standard');
+ const alternatives = [...tiers.values()].filter(tier => !standard.includes(tier));
+ const hasCatalogDefault=!!model?.defaultServiceTier&&[...tiers.keys()].some(id=>id===model.defaultServiceTier||id==='priority'&&model.defaultServiceTier==='fast');
+ // With an advertised default the native tiers define the entire control.
+ // Older catalogs list only additional speeds; empty still means native standard.
+ return [...(standard.length||hasCatalogDefault ? standard : [{id:'',name:'',description:''}]), ...alternatives];
 }
 
 export function advertisedSpeedValue(model: ModelOption | undefined, value: string) {
@@ -57,10 +63,11 @@ export function selectionSummary(selection: ModelSelection, models: ModelOption[
  const fallback = !selection.model, model = fallback ? defaultModel(models, configured) : models.find(m => m.model === selection.model);
  const inherited = fallback && model;
  const effort = selection.effort || (inherited ? configured?.effort || model.defaultEffort : '');
- const serviceTier = advertisedSpeedValue(model, selection.serviceTier || (inherited ? configured?.serviceTier || '' : ''));
+ const savedTier = selection.serviceTier || (inherited ? configured?.serviceTier || '' : '');
+ const serviceTier = savedTier ? advertisedSpeedValue(model,savedTier)||savedTier : model?.defaultServiceTier;
  return {
   name: model?.name || selection.model || (t ? t('runtime.default') : '默认'),
-  detail: [inherited ? (t ? t('runtime.default') : '默认') : '', getEffortName(effort, t), serviceTier ? tierName(serviceTier, model?.serviceTiers.find(t => t.id === serviceTier)?.name || serviceTier) : ''].filter(Boolean).join(' · '),
+  detail: [inherited ? (t ? t('runtime.default') : '默认') : '', getEffortName(effort, t), serviceTier ? tierName(serviceTier, model?.serviceTiers.find(t => t.id === serviceTier)?.name || '',t) : ''].filter(Boolean).join(' · '),
  };
 }
 export function changeModelParameters(selection: ModelSelection, model: ModelOption, patch: Partial<ModelSelection>, configured?: ModelSelection | null): ModelSelection {
@@ -68,11 +75,6 @@ export function changeModelParameters(selection: ModelSelection, model: ModelOpt
 }
 export function chooseModel(model: ModelOption): ModelSelection {
  return { model: model.model, effort: model.defaultEffort, serviceTier: '' };
-}
-// Opening an unbound role creates a draft only. Never replace a saved model,
-// even if it is temporarily unavailable, or persist a catalog guess implicitly.
-export function initialModelSelection(value: ModelSelection, models: ModelOption[]): ModelSelection {
- return value.model || !models.length ? value : chooseModel(models[0]);
 }
 export function validSelection(selection: ModelSelection, models: ModelOption[], allowInherited = false) {
  if (!selection.model) return allowInherited && !selection.effort && !selection.serviceTier;

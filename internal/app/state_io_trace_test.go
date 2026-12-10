@@ -9,6 +9,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if path := os.Getenv("BOT_TEST_ACP_CATALOG"); path != "" && len(os.Args) > 1 && os.Args[1] == "acp" {
+		if runCatalogAgentFixture(os.Stdin, os.Stdout, path) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--worker-permission-fixture" {
 		if runWorkerPermissionFixture(os.Stdin, os.Stdout) != nil {
 			os.Exit(1)
