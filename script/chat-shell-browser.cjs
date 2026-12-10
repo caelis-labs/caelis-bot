@@ -47,7 +47,7 @@ async page=>{
  const divider=page.getByRole('separator'),pane=page.locator('.desktop-worker-pane');
  const settings=toolbar.locator('button').last();
  await toggle.waitFor();
- check(await toolbar.locator('.chat-settings').count()===3&&await toolbar.locator('.interaction-trigger').count()===1,'toolbar retained a title or extra controls');
+ check(await toolbar.locator('.chat-settings').count()===2&&await toolbar.locator('.interaction-trigger').count()===0,'toolbar retained a title or extra controls');
  check(await page.evaluate(()=>{
   const bar=document.querySelector('.desktop-chat-toolbar');
   const top=bar.getBoundingClientRect();

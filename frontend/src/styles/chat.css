@@ -19,55 +19,6 @@ body[data-surface="history"] {
   height: 100%;
 }
 
-.chat-settings-entry {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  z-index: 2;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  flex: none;
-  min-block-size: 48px;
-  padding-inline: 14px;
-  background: transparent;
-  box-shadow: none;
-  pointer-events: none;
-}
-
-.chat-settings-entry > * {
-  pointer-events: auto;
-}
-
-.chat-settings-entry .chat-settings {
-  border: 1px solid color-mix(in oklab, var(--caelis-border) 72%, transparent);
-  background: color-mix(in oklab, var(--caelis-popover) 82%, transparent);
-  color: color-mix(in oklab, var(--ink) 80%, var(--muted));
-  box-shadow: var(--shadow-xs);
-  backdrop-filter: blur(12px) saturate(1.2);
-  -webkit-backdrop-filter: blur(12px) saturate(1.2);
-}
-
-.chat-settings-entry .chat-settings:hover,
-.chat-settings-entry .chat-settings[aria-busy="true"] {
-  border-color: var(--caelis-border);
-  background: var(--caelis-popover);
-  color: var(--ink);
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .chat-settings-entry .chat-settings {
-    background: var(--caelis-popover);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
-
-.history-surface:has(> .chat-settings-entry) .chat-scroll {
-  padding-block-start: 58px;
-  scroll-padding-block-start: 58px;
-}
-
 .chat-settings {
   width: 30px;
   height: 30px;
@@ -1262,8 +1213,10 @@ button.sent-file:focus-visible {
   flex-wrap: wrap;
 }
 
-.interaction-bell {
+.interaction-entry {
   flex: none;
+  align-self: end;
+  margin-block-end: 8px;
 }
 
 .interaction-trigger {
@@ -1301,9 +1254,11 @@ button.sent-file:focus-visible {
 
 .approval-dock-panel {
   position: absolute;
-  inset-block-start: calc(100% + 4px);
-  inset-inline-end: 12px;
-  inline-size: min(420px, calc(100% - 24px));
+  inset-block-end: calc(100% + 4px);
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: min(560px, calc(100% - 2 * var(--interaction-gutter)));
+  z-index: 3;
   max-block-size: min(560px, var(--interaction-room, 72dvh));
   overflow: auto;
   overscroll-behavior: contain;
@@ -1313,11 +1268,6 @@ button.sent-file:focus-visible {
   border-radius: 12px;
   background: var(--caelis-popover);
   box-shadow: var(--shadow-composer);
-}
-
-.worker-chat-heading:has(.interaction-bell) {
-  position: relative;
-  z-index: 2;
 }
 
 .approval-dock-nav {
@@ -1344,16 +1294,10 @@ button.sent-file:focus-visible {
   font-size: 11px;
 }
 
-.interaction-category,
-.interaction-empty {
+.interaction-category {
   margin: 6px 8px 3px;
   color: var(--muted);
   font-size: 11px;
-}
-
-.interaction-empty {
-  margin-block: 12px;
-  font-size: 12px;
 }
 
 .interaction-form {
@@ -1405,22 +1349,19 @@ button.sent-file:focus-visible {
 }
 
 .interaction-history p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
   margin: 0;
 }
 
 .interaction-history p > span {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-inline-size: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .interaction-history p > small {
-  flex: none;
   font-size: 11px;
 }
 
@@ -1663,10 +1604,6 @@ button.sent-file:focus-visible {
 }
 
 .message .interaction-reply-context {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   margin: 0 0 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
@@ -1686,6 +1623,23 @@ button.sent-file:focus-visible {
 }
 
 /* Composer (strictly preserves compact single-line <= 54px and 24px editor height) */
+.history-surface footer,
+.worker-input-row {
+  --interaction-gutter: var(--chat-gutter, 16px);
+  position: relative;
+}
+
+.worker-controls:not(:has(.interaction-entry, .worker-compose, .worker-action-feedback)) {
+  display: none;
+}
+
+.worker-input-row {
+  --interaction-gutter: 0px;
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
 .history-surface footer {
   flex-shrink: 0;
   display: flex;

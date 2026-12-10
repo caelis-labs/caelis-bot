@@ -4,8 +4,8 @@ async page=>{
  const url=new URL(page.url());
  const web=!url.searchParams.has('fixture');
  const check=(value,message)=>{if(!value)throw Error(message);};
- const bell=page.locator('.desktop-chat-toolbar .interaction-trigger');
- const panel=page.locator('.desktop-chat-toolbar .approval-dock-panel');
+ const bell=page.locator('.history-surface > footer .interaction-trigger');
+ const panel=page.locator('.history-surface > footer .approval-dock-panel');
  const badge=bell.locator('.interaction-badge');
  const row=panel.locator('.interaction-form:not([hidden])');
  const next=panel.getByRole('button',{name:'下一项',exact:true});
@@ -18,8 +18,13 @@ async page=>{
  const out='output/playwright/interaction-notices';
  const load=async stage=>{
   if(web)await page.goto(url.origin+'/#/chat');
-  else await page.goto(url.origin+'/?surface=context&lang=zh-CN&fixture=interaction-drawer&questionCase='+stage);
-  await bell.waitFor();
+  else {
+   await page.goto(url.origin+'/?surface=context&lang=zh-CN&fixture=interaction-drawer&questionCase='+stage);
+   if(stage==='receipts-expired'){
+    await page.evaluate(()=>localStorage.removeItem('caelis.chat.split'));
+    await page.reload();
+   }
+  }
   await editor.waitFor();
  };
  const count=async n=>{
@@ -32,7 +37,7 @@ async page=>{
   await load('receipts-expired');
   await count(0);
   await page.reload();
-  await bell.waitFor();
+  await editor.waitFor();
   await count(0);
   await page.getByText('Q16',{exact:true}).waitFor();
   check(await page.getByText('Q17',{exact:true}).isVisible(),'Q17 historical record was lost');
@@ -45,8 +50,8 @@ async page=>{
  await panel.waitFor();
  check(await editor.evaluate(node=>node===document.activeElement),'opening changed focus');
  check(await panel.evaluate(node=>{const r=node.getBoundingClientRect(),editor=document.querySelector('.composer-editor').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<editor.top&&node.scrollWidth<=node.clientWidth+1;}),'panel clipped or obscured the editor');
- check(await bell.evaluate(node=>node.getBoundingClientRect().right<document.querySelector('.desktop-split-toggle').getBoundingClientRect().left),'bell is not left of split');
- check(await page.locator('footer .interaction-trigger').count()===0,'duplicate composer entry');
+ check(await page.locator('.desktop-window-tools .interaction-trigger').count()===0,'old toolbar entry remains');
+ check(await page.locator('footer .interaction-trigger').count()===1,'duplicate or missing composer entry');
  await page.keyboard.press('Tab');
  check(await panel.evaluate(node=>node.contains(document.activeElement)),'Tab missed the opened panel');
  await editor.click();
@@ -103,7 +108,7 @@ async page=>{
   check(calls.length===1,'closing, reload or Worker navigation dispatched a request');
  }else{
   await page.goto(url.origin+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer&questionCase=receipts-mixed');
-  const worker=page.locator('.worker-chat-heading');
+  const worker=page.locator('.worker-controls');
   await worker.locator('.interaction-badge').getByText('1',{exact:true}).waitFor();
   await worker.locator('.interaction-trigger').click();
   await worker.getByRole('heading',{name:'验收记录用哪种格式？'}).waitFor();

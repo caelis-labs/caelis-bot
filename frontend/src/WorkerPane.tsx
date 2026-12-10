@@ -20,8 +20,8 @@ const isActive=(task:Task)=>{
  return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
 };
 
-export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,output}:{
- taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
+export function WorkerPane({taskID,list,select,showList,visible,showRequests,native,canEdit,output}:{
+ taskID:string;list:boolean;select:(id:string)=>void;showList:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;output:ReturnType<typeof useWorkerOutput>;
 }){
  const {t}=useI18n();
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
@@ -119,7 +119,7 @@ export function WorkerPane({taskID,list,select,showList,visible,native,canEdit,o
    <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
   </div>
   <div className="desktop-worker-detail" hidden={list}>
-   <WorkerChat id={taskID} task={current} active={reading} output={output} canEdit={canEdit}
+   <WorkerChat id={taskID} task={current} active={reading} output={output} canEdit={canEdit} showRequests={showRequests}
     leading={<button ref={back} className="chat-settings" type="button" aria-label={t('chat.splitTaskList')} title={t('chat.splitTaskList')} onClick={()=>{focus.current='list';showList();}}><ArrowLeftIcon size={18} aria-hidden="true"/></button>}
     trailing={reading&&native&&!remote&&terminalTask===taskID&&!!taskID&&
      <WorkerTerminalButton key={taskID} taskID={taskID} onError={failed=>setTerminalError(failed?taskID:'')}/>}/>

@@ -29,6 +29,7 @@ type ToolResult struct {
 type ToolInvocation struct {
 	Provider, CallID, Session, Turn string
 	TurnKey                         string // presentation identity of the original resident Turn
+	ChatOwner                       string // durable conversation provenance for published host items
 	CaelisMCP                       bool   // private Notebook MCP delivery without a native Session or Turn identity
 }
 

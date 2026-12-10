@@ -341,6 +341,57 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 		_, tg := phone.messages()
 		return strings.Contains(tg, "Telegram reply before restart")
 	})
+	// A Worker tool receipt only follows the authenticated resident's route.
+	// The native item, optional sibling, and Telegram account are fixture data.
+	originalCall := api.WithToolInvocation(t.Context(), api.ToolInvocation{
+		Provider: "fixture", CallID: "present-fixture-question", Session: "fixture-thread",
+		Turn: "fixture-turn", ChatOwner: fixtureReplySession,
+	})
+	question := api.Item{
+		ID: "worker-question:fixture-phone", TurnKey: "original-worker-turn", Kind: "assistant",
+		Status: "completed", AsyncCallID: "fixture-native-question",
+		AsyncQuestions: []api.AsyncQuestion{
+			{Title: "Which isolated candidate should run?", Options: []string{"First candidate", "Second candidate"}},
+			{Title: "Unpresented sibling", Options: []string{"Private fixture option"}},
+		},
+	}
+	if _, err := a.textControl.AsyncWorkCard(question, "codex", "fixture-worker"); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := a.PresentWorkerQuestion(originalCall, "Q1", nil)
+	if err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	waitReplyFixture(t, "presented card did not reach the shared IM under its original resident", func() bool {
+		return slices.ContainsFunc(a.channelSnapshot().Items, func(item api.Item) bool {
+			return item.ID == question.ID && item.ChatOwner == fixtureReplySession &&
+				len(item.QuestionCards) == 1 && slices.Equal(item.QuestionCards[0].Options, question.AsyncQuestions[0].Options)
+		})
+	})
+	waitReplyFixture(t, "Telegram did not confirm the original question", func() bool {
+		body, err := os.ReadFile(filepath.Join(root, "telegram.json"))
+		if err != nil {
+			return false
+		}
+		var checkpoint struct {
+			Messages map[string]struct {
+				IDs          []int
+				AsyncButtons []string
+			}
+		}
+		if json.Unmarshal(body, &checkpoint) != nil {
+			return false
+		}
+		got := checkpoint.Messages["item:"+question.ID]
+		return slices.Equal(got.IDs, []int{99}) && len(got.AsyncButtons) == 2
+	})
+	wxBody, tgBody := phone.messages()
+	if strings.Contains(wxBody, "Which isolated candidate") ||
+		!strings.Contains(tgBody, "First candidate") || !strings.Contains(tgBody, "Second candidate") ||
+		strings.Contains(tgBody, "Unpresented sibling") || strings.Contains(tgBody, "Private fixture option") {
+		t.Fatal("channel output did not preserve the presented question and its exact options")
+	}
+
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -349,6 +400,12 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 	if !current(tg) {
 		t.Fatal("restart lost the accepted destination")
 	}
+	waitReplyFixture(t, "reopened IM lost the presented card provenance", func() bool {
+		return slices.ContainsFunc(a.channelSnapshot().Items, func(item api.Item) bool {
+			return item.ID == question.ID && item.ChatOwner == fixtureReplySession && len(item.QuestionCards) == 1
+		})
+	})
+
 	report := api.SystemMessage{ID: "original-worker-result", Source: api.SystemWorkerResult, ReportRuntime: "fixture", Text: "isolated original Worker receipt"}
 	if receipt, err := a.SubmitSystem(t.Context(), report); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("Worker result did not go through original system ingress", receipt, err)
@@ -357,6 +414,10 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 		_, tg := phone.messages()
 		return strings.Contains(tg, "late Worker result through Telegram")
 	})
+	_, tgBody = phone.messages()
+	if strings.Count(tgBody, "Which isolated candidate should run?") != 1 {
+		t.Fatal("confirmed Telegram question replayed after restart")
+	}
 
 	if receipt, err := a.Backend.Submit(t.Context(), api.Submission{ID: "desktop-takeover", Text: "Desktop speaks"}); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)

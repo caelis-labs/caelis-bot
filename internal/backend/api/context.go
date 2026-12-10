@@ -80,7 +80,8 @@ type ContextSeed struct {
 type ConversationState struct {
 	Session, Turn, Status string
 	// TurnKey is the presentation identity of Turn, for attributing host events.
-	TurnKey string
+	TurnKey   string
+	ChatOwner string
 	// Host-only assembly versions; never user-facing Session navigation.
 	RuntimeVersion, DesiredRuntimeVersion string
 	// Observed is true only after native state has been restored. It is independent

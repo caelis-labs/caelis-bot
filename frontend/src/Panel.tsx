@@ -3,7 +3,7 @@ import {webOperationNotSent} from './web-operations';
 import {SetupLoading} from './SetupLoading';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {interactionQueue} from './interaction-queue';
-import {questionIdentity} from './question-presentation';
+import {questionAnswered,questionIdentity} from './question-presentation';
 import {Recovery} from './SurfaceBoundary';
 import {ChatFeedback} from './ChatFeedback';
 import { surfaceReady, surfaceMounted } from './surface-ready';
@@ -141,7 +141,9 @@ const Message=memo(function Message({ item, report, onContextMenu, onQuotePrevie
     onMouseDown={e=>{if(e.button===2&&item.text&&window.getSelection()?.isCollapsed)e.preventDefault();}}
     onContextMenu={e=>{if(!item.text)return;e.preventDefault();onContextMenu(item,e.clientX,e.clientY);}}>
     {item.quoted?.text&&<button type="button" className="sent-quote" onClick={()=>onQuotePreview(item.quoted!)}><span>{item.quoted.text}</span></button>}
-    {item.questionReply ? <><p className="interaction-reply-context" title={item.questionReply.title}>{item.questionReply.title}</p><UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/><small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='accepted'?'chat.questionAnswered':item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small></> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
+    {item.questionReply ? <><p className="interaction-reply-context">{item.questionReply.title}</p>
+     <UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/>
+     {!questionAnswered(item.questionReply.outcome)&&<small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small>}</> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
     {item.artifacts?.length?(item.kind==='user'?(!item.media&&<SentAttachments files={item.artifacts} report={report}/>):<div className="artifacts">{item.artifacts.map((file,index)=>file.a2ui && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
      ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
      : <ArtifactLink file={file} report={report} key={file.id||index}/>)}</div>):null}
@@ -678,8 +680,8 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionTarget,interactionVisible=composerVisible,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
- composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionTarget?:HTMLElement|null;interactionVisible?:boolean;
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
+ composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionVisible?:boolean;
  workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
  canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void;
 }={}) {
@@ -806,7 +808,6 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
  const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&interactionVisible}/>;
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
-  {interactionTarget ? createPortal(interactions,interactionTarget) : interactionTarget===undefined&&<div className="chat-settings-entry">{interactions}</div>}
 
   <div className="chat-scroll" ref={scroll} tabIndex={0} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
    <div className="chat-content" ref={content}>
@@ -844,6 +845,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer>
+   {interactions}
    {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {menu&&<MessageMenu item={menu.item} x={menu.x} y={menu.y} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}

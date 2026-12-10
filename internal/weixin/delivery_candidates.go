@@ -360,7 +360,7 @@ func (b *Bridge) questionBody(itemID string) (string, bool) {
 	// Only questions already visible in the shared snapshot are considered by
 	// the caller. Private, unpresented Worker questions never enter this spool.
 	var lines []string
-	for _, q := range b.host.TextControl.AsyncButtonQuestions(itemID) {
+	for _, q := range b.host.TextControl.ChannelQuestions(itemID) {
 		if q.State != "" || q.ExpiresAt > 0 && b.now().Unix() >= q.ExpiresAt {
 			continue
 		}

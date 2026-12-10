@@ -56,7 +56,7 @@ func (s *Session) conversationLocked() api.ConversationState {
 	if usageEvidence == "" {
 		usageEvidence = "no_live_usage_event"
 	}
-	return api.ConversationState{
+	view := api.ConversationState{
 		RuntimeVersion: s.binding.RuntimeVersion, DesiredRuntimeVersion: desired,
 		Session: s.binding.ThreadID, Turn: s.lastTurn, TurnKey: turnKey, Status: s.runs[s.lastTurn],
 		Observed:      s.bound && !s.loading && s.state.Connection == "ready" && !s.closed && !s.closing,
@@ -64,6 +64,10 @@ func (s *Session) conversationLocked() api.ConversationState {
 		Usage:         s.usage,
 		UsageEvidence: usageEvidence,
 	}
+	if view.Session != "" {
+		view.ChatOwner = opaque("codex", view.Session)
+	}
+	return view
 }
 func (s *Session) ConversationState() api.ConversationState {
 	s.mu.Lock()

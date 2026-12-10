@@ -476,6 +476,26 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   snapshot.approvals=approvals;
   snapshot.items=stage==='empty'?history:[...history,item('fixture-command-notice','approval',30,{kind:'approvalNotice',status:approvals[0]?.status??'pending'}),
    item('fixture-question-notice','[Q1] 原请求',31,{questionCards:cards}),item('fixture-later-message','继续核对另一项验收结果。',32)];
+  if(stage==='sent-receipt'){
+   snapshot.approvals=[{...command,status:'sent',available:false}];
+   snapshot.items=history;
+   cards.length=0;
+  }
+  if(stage.startsWith('question-wrap')){
+   const outcome=stage.slice('question-wrap-'.length);
+   const heading='隔离环境的历史回放需要验证完整的提问和回答引用。';
+   const context='合成标识 '+('isolatedhistorytoken'.repeat(16))+' 是否完整保留，能否在窄分栏继续阅读？';
+   const original=question('Q32',heading,[]);
+   original.context=context;
+   original.state=outcome==='accepted'?'answered':outcome==='pending'?'':outcome==='sending'?'dispatching':outcome==='unknown'?'unknown':'';
+   cards.splice(0,cards.length,original);
+   snapshot.items=[item('fixture-wrap-question','[Q32] 原请求',-3,{questionCards:cards})];
+   if(outcome!=='pending'){
+    const answer='保留隔离测试的完整记录。';
+    snapshot.items.push(item('fixture-wrap-answer',answer,-2,{kind:'user',status:outcome,
+     questionReply:{shortId:original.shortId,binding:original.binding,title:heading+' '+context,answer,outcome}}));
+   }
+  }
   if(stage==='inbox')snapshot.items=[
    item('fixture-command-notice','approval',-3,{kind:'approvalNotice',status:approvals[0].status}),
    item('fixture-user','请核对这次发布演练。',-2,{kind:'user'}),

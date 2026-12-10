@@ -77,7 +77,7 @@ func (e asyncEdit) currentLocked() bool {
 }
 
 func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asyncEdit) {
-	questions := b.host.TextControl.AsyncButtonQuestions(strings.TrimPrefix(edit.key, "item:"))
+	questions := b.host.TextControl.ChannelQuestions(strings.TrimPrefix(edit.key, "item:"))
 	body, keys, rendered := asyncQuestionButtons(questions)
 	if keys != nil && keyboardDigest(keys) == edit.keyboard {
 		return

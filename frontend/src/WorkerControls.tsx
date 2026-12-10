@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {type ReactNode,useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
@@ -9,7 +9,7 @@ import {interactionKind,interactionQueue} from './interaction-queue';
 type Feedback='sending'|'checking'|'pending'|'accepted'|'rejected'|'unknown';
 export type WorkerDraft={text:string;request?:string};
 
-export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft,saveDraft}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;initialDraft?:WorkerDraft;saveDraft?:(value:WorkerDraft,expected?:WorkerDraft)=>void}){
+export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initialDraft,saveDraft,requests}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;requests?:ReactNode;initialDraft?:WorkerDraft;saveDraft?:(value:WorkerDraft,expected?:WorkerDraft)=>void}){
  const {t}=useI18n();
  const [draft,setDraft]=useState(()=>initialDraft??{text:''});
  const currentDraft=useRef(draft);
@@ -100,23 +100,26 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
  const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(value?.canContinue||token||feedback||stopState||hasInteractions)&&<footer className="worker-controls">
+  {(value?.canContinue||token||feedback||stopState||hasInteractions||requests)&&<footer className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
-   {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
-    <div className="composer-scroll">
-     <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
-      onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
-      onCompositionStart={()=>{composing.current=true;}}
-      onCompositionEnd={event=>{composing.current=false;updateDraft(event.currentTarget.value);}}
-      onKeyDown={event=>{if(!composing.current)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
-    </div>
-    <div className="capsule composer-actions">
-     <ComposerSubmitButton buttonRef={sendButton} enabled={action==='stop'?canStop:canSend} action={action} busy={pending}
-      label={t(action==='stop'?'chat.workbenchStop':'chat.workbenchContinue')} onPress={()=>void (action==='stop'?interrupt():send(false))}/>
-    </div>
+   {(value?.canContinue||token||hasInteractions||requests)&&<div className="worker-input-row">
+    {requests}
+    {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
+     <div className="composer-scroll">
+      <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
+       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
+       onCompositionStart={()=>{composing.current=true;}}
+       onCompositionEnd={event=>{composing.current=false;updateDraft(event.currentTarget.value);}}
+       onKeyDown={event=>{if(!composing.current)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
+     </div>
+     <div className="capsule composer-actions">
+      <ComposerSubmitButton buttonRef={sendButton} enabled={action==='stop'?canStop:canSend} action={action} busy={pending}
+       label={t(action==='stop'?'chat.workbenchStop':'chat.workbenchContinue')} onPress={()=>void (action==='stop'?interrupt():send(false))}/>
+     </div>
+    </div>}
    </div>}
   </footer>}
  </>;

@@ -150,9 +150,13 @@ func (a *Application) answerWorkerQuestion(ctx context.Context, in textchannel.I
 	return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "原 Worker 问题已失效。"}, nil
 }
 
-func (a *Application) PresentWorkerQuestion(_ context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
+func (a *Application) PresentWorkerQuestion(ctx context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
 	a.reconcileWorkerQuestions()
-	item, err := a.textControl.PresentWorkerQuestion(id, presentation)
+	var chatOwner string
+	if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
+		chatOwner = invocation.ChatOwner
+	}
+	item, err := a.textControl.PresentWorkerQuestion(id, presentation, chatOwner)
 	if err != nil {
 		return api.Receipt{ID: id, Outcome: "rejected", Message: err.Error()}, nil
 	}

@@ -42,6 +42,11 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
     }
     finally { setBusy(false); refresh(); }
   };
+  const optionScope = (scope: string|undefined) => {
+    if(scope==='allow_once'||scope==='reject_once')return t('chat.approvalScopeOnce');
+    if(scope==='allow_always'||scope==='reject_always')return t('chat.approvalRememberChoice');
+    return '';
+  };
   const button = (c: typeof value.choices[number]) => {
     const primary = c.scope === 'once' || c.scope === 'allow_once' || c.id === 'allow' || c.id === 'answer' || c.id === 'accept';
     return <SetupButton key={c.id} type="button" busy={busy} className={primary ? 'primary-decision' : ''} disabled={!enabled} onClick={() => void decide(c.id)}>{approvalChoice(c,locale)}</SetupButton>;
@@ -50,6 +55,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
     <h3>{title}</h3>
     {value.taskTitle ? <p>{t('chat.approvalTask',{name:value.taskTitle})}</p> : <p>{t(value.owner==='task'?'chat.interactionWorkerSource':'chat.questionConversation')}</p>}
     {value.noticeKey && <p>{approvalText(locale,value.noticeKey,'')}</p>}
+    {value.status==='pending'&&!value.noticeKey&&!value.choices.length&&!value.url&&<p>{t('chat.nativeOptionsUnavailable')}</p>}
     {value.description && <p>{value.description}</p>}
     {command ? <>
       <pre className="approval-action"><code>{command.line}</code></pre>
@@ -78,8 +84,12 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
     })}
     {error && <p role="status" className="question-feedback">{error}</p>}
     {value.status === 'pending' && awaiting ? <p className="approval-result quiet" role="status">{t(busy?'chat.decisionSubmitting':'chat.decisionAwaiting')}<button type="button" className="text-action" disabled={busy} onClick={refresh}>{t('settings.machineRecheck')}</button></p> : value.status === 'pending' ? <>
-      <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' || c.details ?
-        <div key={c.id} className="permission-option">{(c.scope === 'rule' || c.scope === 'conversation')&&<p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>}{c.details && <pre>{c.details}</pre>}{button(c)}</div> : button(c))}</div>
+      <div className="approval-choices" onKeyDown={decisionKeys}>{value.choices.map(c => c.scope === 'rule' || c.scope === 'conversation' || c.details || optionScope(c.scope) ?
+        <div key={c.id} className="permission-option">
+          {(c.scope === 'rule' || c.scope === 'conversation')&&<p>{c.scope === 'rule' ? t('chat.approvalRuleScope') : t('chat.approvalConversationScope')}</p>}
+          {optionScope(c.scope)&&<p>{optionScope(c.scope)}</p>}
+          {c.details && <pre>{c.details}</pre>}{button(c)}
+        </div> : button(c))}</div>
     </> : <p className="quiet approval-result" role="status" aria-label={resultLabel}>{value.status==='resolved'&&value.resolution?.outcome==='allowed'?<CheckIcon aria-hidden="true" size={16}/>:value.status==='resolved'&&(value.resolution?.outcome==='declined'||value.resolution?.outcome==='cancelled')?<XIcon aria-hidden="true" size={16}/>:null}<span>{resultLabel}</span>{['sent','sending','unknown','unconfirmed'].includes(value.status)&&<span className="interaction-result-actions"><button type="button" className="worker-receipt-check" onClick={refresh}>{t('chat.workbenchCheckReceipt')}</button>
      {onDismissNotice&&<button type="button" className="text-action" onClick={onDismissNotice}>{t('chat.interactionCloseNotice')}</button>}</span>}</p>}
   </section>;

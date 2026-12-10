@@ -24,6 +24,7 @@ import (
 type asyncQuestion struct {
 	RejectedReplyID                                    string                    `json:"rejectedReplyId,omitempty"`
 	Presentation                                       *api.QuestionPresentation `json:"presentation,omitempty"`
+	PresentationOwner                                  string                    `json:"presentationOwner,omitempty"`
 	ItemID, TurnKey, CallID, Owner, Fingerprint, Title string
 	WorkID                                             string
 	Options                                            []string
@@ -150,6 +151,21 @@ func (s *Store) AsyncButtonQuestions(itemID string) []AsyncButtonQuestion {
 		return nil
 	}
 	return s.asyncButtonQuestionsLocked(itemID, fingerprint)
+}
+
+// ChannelQuestions exposes only the Worker fields explicitly presented to the
+// user. Recheck the deadline even before the next host reconciliation tick.
+func (s *Store) ChannelQuestions(itemID string) []AsyncButtonQuestion {
+	questions := slices.DeleteFunc(s.AsyncButtonQuestions(itemID), func(q AsyncButtonQuestion) bool {
+		return q.WorkerSource && !q.Presented
+	})
+	now := time.Now().Unix()
+	for i := range questions {
+		if q := &questions[i]; q.State == "" && q.ExpiresAt > 0 && q.ExpiresAt <= now {
+			q.State = "expired"
+		}
+	}
+	return questions
 }
 
 func (s *Store) SetResidentSnapshot(read func(string) (api.Snapshot, bool)) {
@@ -696,7 +712,7 @@ func (s *Store) observeQuestionReply(in Inbound, q asyncQuestion, answer, outcom
 
 func (s *Store) asyncUpdateLocked(q asyncQuestion) api.Item {
 	fingerprint := s.state.AsyncActive[q.ItemID]
-	updated := api.Item{ID: q.ItemID, TurnKey: q.TurnKey, Kind: "assistant", Status: "completed", Text: s.asyncCardTextForLocked(q.ItemID, fingerprint, q.WorkID != "")}
+	updated := api.Item{ID: q.ItemID, ChatOwner: q.PresentationOwner, TurnKey: q.TurnKey, Kind: "assistant", Status: "completed", Text: s.asyncCardTextForLocked(q.ItemID, fingerprint, q.WorkID != "")}
 	for _, question := range s.asyncButtonQuestionsLocked(q.ItemID, fingerprint) {
 		if question.Title == "" && question.Fingerprint == q.Fingerprint && question.ShortID == q.ShortID {
 			question.Title, question.Options, question.TaskTitle = q.Title, q.Options, q.TaskTitle

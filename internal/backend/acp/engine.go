@@ -729,7 +729,7 @@ func (e *Engine) ResidentMCPInvocation(scope, id string) (api.ToolInvocation, bo
 	}
 	for _, s := range e.residents() {
 		if s != nil && s.connection != nil && s.connection.scope == scope && s.active != nil && !s.active.stopSent {
-			return api.ToolInvocation{Provider: e.options.Agent.ID, CallID: id, Session: s.Session, Turn: s.active.id, TurnKey: s.active.id}, true
+			return api.ToolInvocation{Provider: e.options.Agent.ID, CallID: id, Session: s.Session, Turn: s.active.id, TurnKey: s.active.id, ChatOwner: e.owner(s)}, true
 		}
 	}
 	return api.ToolInvocation{}, false
