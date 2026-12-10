@@ -95,6 +95,14 @@ func (w *WorkOwner) ownedContext(ctx context.Context) context.Context {
 func (w *WorkOwner) WorkAdmission(ctx context.Context) error {
 	return w.engine.WorkAdmission(w.ownedContext(ctx))
 }
+
+// OwnsTask checks the durable Worker binding even when its native server is offline.
+func (w *WorkOwner) OwnsTask(id string) bool {
+	w.engine.mu.Lock()
+	defer w.engine.mu.Unlock()
+	return w.engine.binding.Tasks[id] != nil
+}
+
 func (w *WorkOwner) WorkStates() []api.WorkState { return w.engine.WorkStates() }
 func (w *WorkOwner) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
 	return w.engine.StartWork(w.ownedContext(ctx), in)

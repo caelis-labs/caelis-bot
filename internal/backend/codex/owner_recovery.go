@@ -122,11 +122,25 @@ func (s *Session) archiveOwnerLocked(replacement string, newWork bool) error {
 	return nil
 }
 
+// ErrLocalWorkerResidentBinding allows the host to open a separate Worker
+// binding for fresh local work after proving the resident endpoint unavailable.
+var ErrLocalWorkerResidentBinding = errors.New("original Codex resident owner is required")
+
 // RecoverLocalNewWork prepares the standard local execution endpoint when the
 // reopened Worker-only Codex binding cannot reach its private endpoint.
 // Existing tasks keep their archived ownership even if the process is alive.
 func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error {
-	s := w.engine
+	return w.engine.recoverLocalNewWork(ctx, task, false)
+}
+
+// RecoverLocalNewWorkFromInactiveResident checks whether new work can use a
+// separate owner after the host fails to connect this retained resident. It
+// cannot rebind the resident, resume its conversation, or move existing tasks.
+func (s *Session) RecoverLocalNewWorkFromInactiveResident(ctx context.Context, task string) error {
+	return s.recoverLocalNewWork(ctx, task, true)
+}
+
+func (s *Session) recoverLocalNewWork(ctx context.Context, task string, inactiveResident bool) error {
 	ctx, cancel := s.operation(ctx, 15*time.Second)
 	defer cancel()
 	if err := lockwait.Lock(ctx, &s.op); err != nil {
@@ -134,7 +148,12 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 	}
 	defer s.op.Unlock()
 	s.mu.Lock()
-	if !s.workerOnly || !s.localRetained || s.closed || s.closing || s.loadErr != nil || s.binding.Tasks[task] != nil {
+	residentBinding := s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0
+	eligibleOwner := s.workerOnly && s.localRetained
+	if inactiveResident {
+		eligibleOwner = !s.workerOnly && residentBinding
+	}
+	if !eligibleOwner || s.closed || s.closing || s.loadErr != nil || s.binding.Tasks[task] != nil {
 		s.mu.Unlock()
 		return errors.New("original Worker owner is required")
 	}
@@ -142,11 +161,11 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 		s.mu.Unlock()
 		return nil
 	}
-	// Startup can open a Worker facade before the saved resident is restored.
-	// Its old conversation must keep its own native endpoint.
-	if s.binding.ThreadID != "" || s.binding.Pending != nil || len(s.binding.Scheduled) > 0 {
+	// Only a failed original connection can authorize a separate ledger.
+	// No direct recovery attempt gets to probe or replace a resident owner.
+	if residentBinding && !s.ownerUnavailableVerified && !errors.Is(s.lastConnectCause, os.ErrNotExist) {
 		s.mu.Unlock()
-		return errors.New("original Codex resident owner is required")
+		return errors.New("original Codex resident owner availability is not confirmed")
 	}
 	old := s.binding.OwnerEndpoint
 	privatePath, unix := strings.CutPrefix(old, "unix://")
@@ -163,6 +182,12 @@ func (w *WorkOwner) RecoverLocalNewWork(ctx context.Context, task string) error 
 	if life != ownerGone && (life != ownerAlive || !missing) {
 		s.mu.Unlock()
 		return errors.New("original Codex execution endpoint is still required")
+	}
+	// A reopened Worker facade can share the saved resident ledger. Keep
+	// the resident and its existing Workers on that exact binding.
+	if residentBinding {
+		s.mu.Unlock()
+		return ErrLocalWorkerResidentBinding
 	}
 	s.mu.Unlock()
 	if err := s.prepareDetachLocked(); err != nil {

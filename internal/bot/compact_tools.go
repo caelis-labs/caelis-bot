@@ -118,13 +118,9 @@ func compactValue(value map[string]any, failed bool) api.ToolResult {
 		b, _ = json.Marshal(value)
 		failed = true
 	}
-	text := string(b)
-	// MCP transports require content even with structuredContent. Large replies
-	// use a short fallback instead of spending the budget on duplicate state.
-	if len(b) > 8<<10 {
-		text = "Read structuredContent for the typed native result."
-	}
-	return api.ToolResult{IsError: failed, StructuredContent: value, Content: []map[string]string{{"type": "text", "text": text}}}
+	// Some MCP hosts expose only text content. Both forms carry the same
+	// bounded result, including cursors and authoritative mutation receipts.
+	return api.ToolResult{IsError: failed, StructuredContent: value, Content: []map[string]string{{"type": "text", "text": string(b)}}}
 }
 func compact(out api.ToolResult, next map[string]any) api.ToolResult {
 	var data any

@@ -17,6 +17,10 @@ import (
 	"time"
 )
 
+// A separate private Codex binding admits new work when the old resident's
+// endpoint is unavailable. Product routes and profile IDs remain "codex".
+const codexDelegationOwner = "codex-delegation"
+
 type retainedWorker interface {
 	api.WorkRuntime
 	api.WorkTerminalProvider
@@ -79,6 +83,10 @@ func (a *Application) configureWorkers() error {
 		}
 	}
 	a.localWork.open = func(id string) (retainedWorker, error) {
+		binding := "conversation.json"
+		if id == codexDelegationOwner {
+			id, binding = "codex", codexDelegationOwner+".json"
+		}
 		dir, err := providerDirectory(a.root, id)
 		if err != nil {
 			return nil, err
@@ -95,11 +103,16 @@ func (a *Application) configureWorkers() error {
 		case acp.Antigravity:
 			return acp.New(acp.Options{Agent: acp.AntigravityAgent(settings.CLIPath), Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
 		case "codex":
-			return codex.NewRetainedWorkOwner(codex.SessionOptions{Diagnostics: a.host.Diagnostics, Binary: settings.CLIPath, WorkExecution: work, Directory: filepath.Join(dir, "Work"), WorkRoot: filepath.Join(a.root, "Tasks"), StateFile: filepath.Join(dir, "conversation.json")})
+			return codex.NewRetainedWorkOwner(codex.SessionOptions{Diagnostics: a.host.Diagnostics, Binary: settings.CLIPath, WorkExecution: work, Directory: filepath.Join(dir, "Work"), WorkRoot: filepath.Join(a.root, "Tasks"), StateFile: filepath.Join(dir, binding)})
 		case "caelis":
 			return caelis.NewRetainedWorkOwner(caelis.Options{Diagnostics: a.host.Diagnostics, Settings: settings, Directory: dir, WorkExecution: work})
 		}
 		return nil, errors.New("original_task_runtime_unavailable")
+	}
+	if _, err := os.Lstat(filepath.Join(a.root, codexDelegationOwner+".json")); err == nil {
+		if owner, err := a.localWork.open(codexDelegationOwner); err == nil {
+			a.localWork.owners[codexDelegationOwner] = owner
+		}
 	}
 	a.localWork.codexModels = func(ctx context.Context) ([]api.ModelOption, error) {
 		settings, err := backend.LoadRuntimeSettings(filepath.Join(a.root, "runtime-profiles", "codex.json"), "codex")
@@ -356,9 +369,38 @@ func (w *localWorkers) WorkStates() []api.WorkState {
 	}
 	appendStates(w.active, w.resident)
 	for id, owner := range w.owners {
+		if id == codexDelegationOwner {
+			id = "codex"
+		}
 		appendStates(id, owner)
 	}
 	return out
+}
+
+// The task handle selects the alternate owner only after that owner records
+// its own durable binding. A previous owner's handles never get redirected.
+func (w *localWorkers) codexDelegationForLocked(id, runtime string) retainedWorker {
+	if runtime != "codex" {
+		return nil
+	}
+	owner := w.owners[codexDelegationOwner]
+	if claims, ok := owner.(interface{ OwnsTask(string) bool }); ok && claims.OwnsTask(id) {
+		return owner
+	}
+	return nil
+}
+
+func (w *localWorkers) openCodexDelegation() (retainedWorker, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if owner := w.owners[codexDelegationOwner]; owner != nil {
+		return owner, nil
+	}
+	owner, err := w.open(codexDelegationOwner)
+	if err == nil {
+		w.owners[codexDelegationOwner] = owner
+	}
+	return owner, err
 }
 
 // boundOwner resolves only the existing product route and original binding.
@@ -366,6 +408,10 @@ func (w *localWorkers) WorkStates() []api.WorkState {
 func (w *localWorkers) boundOwner(id string) (api.WorkRuntime, bool, error) {
 	w.mu.Lock()
 	runtime := w.routes[id]
+	if worker := w.codexDelegationForLocked(id, runtime); worker != nil {
+		w.mu.Unlock()
+		return worker, true, nil
+	}
 	owner := w.owners[runtime]
 	resident := w.resident
 	active := w.active
@@ -417,14 +463,27 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 	if retained {
 		retainedOwner := owner.(retainedWorker)
 		if err := connectWorkerOwner(ctx, retainedOwner); err != nil {
-			// A switched-away resident Session still owns its conversation and
-			// Workers. Only the reopened Worker facade can recover new work here.
-			codexOwner, ok := retainedOwner.(*codex.WorkOwner)
-			if !ok {
+			var recoverErr error
+			switch original := retainedOwner.(type) {
+			case *codex.WorkOwner:
+				recoverErr = original.RecoverLocalNewWork(ctx, in.ID)
+			case *codex.Session:
+				recoverErr = original.RecoverLocalNewWorkFromInactiveResident(ctx, in.ID)
+			default:
 				return api.Task{}, err
 			}
-			if recoverErr := codexOwner.RecoverLocalNewWork(ctx, in.ID); recoverErr != nil {
-				return api.Task{}, errors.Join(err, recoverErr)
+			if recoverErr != nil {
+				if !errors.Is(recoverErr, codex.ErrLocalWorkerResidentBinding) {
+					return api.Task{}, errors.Join(err, recoverErr)
+				}
+				delegation, openErr := w.openCodexDelegation()
+				if openErr != nil {
+					return api.Task{}, openErr
+				}
+				if connectErr := connectWorkerOwner(ctx, delegation); connectErr != nil {
+					return api.Task{}, connectErr
+				}
+				owner = delegation
 			}
 		}
 	}
@@ -489,8 +548,12 @@ func (w *localWorkers) StopWork(ctx context.Context, id string) (api.Task, error
 	w.mu.Lock()
 	runtime, active := w.routes[id], w.active
 	retained := w.owners[runtime]
+	delegation := w.codexDelegationForLocked(id, runtime)
+	if delegation != nil {
+		retained = delegation
+	}
 	w.mu.Unlock()
-	if runtime == "codex" && runtime != active && retained != nil {
+	if runtime == "codex" && (runtime != active || delegation != nil) && retained != nil {
 		if connected, ok := retained.(interface{ ConnectedForStop() bool }); ok && connected.ConnectedForStop() {
 			// This exact local owner is already connected. StopWork cancels its
 			// capacity wait before taking the adapter operation lock; Connect
@@ -524,6 +587,9 @@ func (w *localWorkers) WorkMessageRecorded(in api.TaskMessage) bool {
 	owner := api.WorkRuntime(w.owners[runtime])
 	if runtime == w.active {
 		owner = w.resident
+	}
+	if delegation := w.codexDelegationForLocked(in.ID, runtime); delegation != nil {
+		owner = delegation
 	}
 	w.mu.Unlock()
 	p, ok := owner.(api.RecordedWorkMessage)

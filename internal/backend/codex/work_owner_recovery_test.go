@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -382,5 +383,40 @@ func TestLocalWorkerRecoveryPreservesLiveAndReopenedResidentBinding(t *testing.T
 	after, err := os.ReadFile(opts.StateFile)
 	if err != nil || string(after) != string(before) {
 		t.Fatal("persisted resident state changed", err)
+	}
+}
+
+func TestLocalWorkerRecoveryKeepsLiveStaleResidentBinding(t *testing.T) {
+	_, path, identity := controlledOwnerProcess(t)
+	_, opts := newRecoverableWorkerFixture(t, path, identity, true)
+	w, err := NewRetainedWorkOwner(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.engine.cancelLife()
+	w.engine.binding.ThreadID = "original-resident-thread"
+	if err := w.engine.save(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(opts.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Connect(testContext(t)); err == nil {
+		t.Fatal("fixture retained an accessible socket")
+	}
+	const oldTask = "task-11111111111111111111111111111111"
+	if err := w.RecoverLocalNewWork(testContext(t), oldTask); err == nil || errors.Is(err, ErrLocalWorkerResidentBinding) {
+		t.Fatal("original Worker was offered a new owner", err)
+	}
+	if err := w.RecoverLocalNewWork(testContext(t), "fresh-local-worker"); !errors.Is(err, ErrLocalWorkerResidentBinding) {
+		t.Fatal("fresh Worker could not request independent admission", err)
+	}
+	after, err := os.ReadFile(opts.StateFile)
+	if err != nil || !bytes.Equal(before, after) || privateOwnerLifecycle(identity) != ownerAlive {
+		t.Fatal("worker admission changed or stopped the old resident binding", err)
 	}
 }
