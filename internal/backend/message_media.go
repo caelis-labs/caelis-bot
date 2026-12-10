@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -36,6 +37,41 @@ func (s *Service) MediaImage(id string, thumbnail bool) (string, error) {
 		return s.taskImageDataURL(copy, thumbnail)
 	}
 	return s.messageMedia.DataURL(id, thumbnail)
+}
+
+// OriginalMediaImage keeps paths and full-size clipboard bytes inside the host.
+func OriginalMediaImage(s *Service, id string) (api.InputFile, []byte, error) {
+	if copy, handled, err := s.taskArtifactCopy(id); handled {
+		if err != nil || copy.Path == "" {
+			return api.InputFile{}, nil, errors.New("image unavailable")
+		}
+		f, err := os.Open(copy.Path)
+		if err != nil {
+			return api.InputFile{}, nil, err
+		}
+		defer f.Close()
+		data, err := messageimage.OriginalFileBytes(f)
+		return api.InputFile{Name: copy.Name, Path: copy.Path}, data, err
+	}
+	file, data, _, err := s.messageMedia.Original(id)
+	return file, data, err
+}
+
+func (s *Service) quotedMediaFile(item api.Item, id string) (api.InputFile, error) {
+	if item.Kind == "user" && item.RequestID != "" {
+		item = s.presentChatItem(item)
+	}
+	if screenID, ok := strings.CutPrefix(id, "screen:"); ok && item.Screen != nil &&
+		slices.ContainsFunc(item.Screen.Images, func(image api.ScreenImage) bool { return image.ID == screenID }) {
+		return OriginalScreenImage(s, screenID)
+	}
+	matches := func(image api.MediaImage) bool { return image.ID == id && !image.Unavailable }
+	if item.Media != nil && slices.ContainsFunc(item.Media.Images, matches) ||
+		slices.ContainsFunc(item.Links, func(link api.ChatLink) bool { return link.Image != nil && matches(*link.Image) }) {
+		file, _, err := OriginalMediaImage(s, id)
+		return file, err
+	}
+	return api.InputFile{}, errors.New("image is not attached to the original chat message")
 }
 
 func (s *Service) taskImageDataURL(copy api.TaskFileCopy, thumbnail bool) (string, error) {

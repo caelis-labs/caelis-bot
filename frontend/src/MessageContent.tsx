@@ -81,7 +81,8 @@ function MarkdownLink({href, label, image=false}:{href: string|undefined; label:
  const rawLabel = plain(label);
  if(target?.image){
   const display = cleanMediaLabel(rawLabel, target.file.name || t('chat.imageOpen')) || t('chat.imageOpen');
-  return <MessageImage value={target.image} label={display} inline report={report}/>;
+  const caption=display===target.file.name||display!==rawLabel.trim()?undefined:display;
+  return <MessageImage value={target.image} label={display} caption={caption} inline report={report}/>;
  }
  if(href===unavailableImage || target && !target.file.id && localImageDestination(target.destination,image)){
   const display = cleanMediaLabel(rawLabel, target?.file.name ?? '');

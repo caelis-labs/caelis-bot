@@ -143,13 +143,13 @@ func (d *macDriver) captureIncludeBot(include bool) {
 	}
 	application.InvokeSync(func() { C.bot_capture_include_bot(d.pointer, value) })
 }
-func (d *macDriver) copyCaptureImage(data []byte) bool {
-	if len(data) == 0 || len(data) > 8<<20 {
+func (d *macDriver) copyImage(data []byte) bool {
+	if len(data) == 0 || len(data) > 20<<20 {
 		return false
 	}
 	raw := C.CBytes(data)
 	defer C.free(raw)
-	return application.InvokeSyncWithResult(func() bool { return C.bot_capture_copy_image(raw, C.int(len(data))) != 0 })
+	return application.InvokeSyncWithResult(func() bool { return C.bot_copy_image(raw, C.int(len(data))) != 0 })
 }
 func (d *macDriver) screens() []Rect {
 	return application.InvokeSyncWithResult(func() []Rect {

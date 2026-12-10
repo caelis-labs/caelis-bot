@@ -775,7 +775,12 @@ func (s *Service) OpenMessageLink(value string) error {
 	return s.openURL(u.String())
 }
 func (s *Service) Submit(ctx context.Context, input api.Submission) (api.Receipt, error) {
-	return s.submitChat(ctx, input, true, "")
+	return s.submitChat(ctx, input, true, "", nil)
+}
+
+// SubmitWithLocalImageQuote adds the native desktop's message-scoped handle resolver.
+func SubmitWithLocalImageQuote(ctx context.Context, s *Service, input api.Submission, resolve func(api.Item, string) (api.InputFile, error)) (api.Receipt, error) {
+	return s.submitChat(ctx, input, true, "", resolve)
 }
 
 // SubmitChatAnswers shares ordinary user admission and transcript delivery.
@@ -785,7 +790,7 @@ func (s *Service) SubmitChatAnswers(ctx context.Context, id, text, source string
 	if source == "" {
 		return originalChatRefusal(id), nil
 	}
-	receipt, err := s.submitChat(ctx, input, false, source)
+	receipt, err := s.submitChat(ctx, input, false, source, nil)
 	if errors.Is(err, api.ErrRecoveryPending) {
 		return api.Receipt{ID: id, Outcome: "rejected"}, nil
 	}
@@ -795,7 +800,7 @@ func (s *Service) SubmitChatAnswers(ctx context.Context, id, text, source string
 	return receipt, err
 }
 
-func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComposer bool, source string) (api.Receipt, error) {
+func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComposer bool, source string, resolveLocalQuote func(api.Item, string) (api.InputFile, error)) (api.Receipt, error) {
 	input.Quoted = api.BoundQuote(input.Quoted)
 	if fromComposer && input.Quoted != nil {
 		source = input.Quoted.LocalID
@@ -836,6 +841,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 
 	target := s.currentEngine()
 	submit := s.submit
+	var quotedFile api.InputFile
 	if source != "" {
 		if prior := s.chatReceipt(ctx, input.ID); prior.ID != "" {
 			return prior, nil
@@ -848,6 +854,16 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		target, err = s.originalResident(&input)
 		if err != nil {
 			return originalChatRefusal(input.ID), nil
+		}
+		if input.Quoted != nil && input.Quoted.ImageID != "" {
+			if resolveLocalQuote != nil {
+				quotedFile, err = resolveLocalQuote(item, input.Quoted.ImageID)
+			} else {
+				quotedFile, err = s.quotedMediaFile(item, input.Quoted.ImageID)
+			}
+			if err != nil {
+				return originalChatRefusal(input.ID), nil
+			}
 		}
 		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 			return s.submitOriginal(ctx, target, in, files)
@@ -910,7 +926,16 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	if fromComposer {
 		ctx = replyroute.FromLocal(ctx)
 	}
-	receipt, err := submit(ctx, projected, files)
+	// The quoted image is context for the native turn. The outgoing bubble and
+	// draft still distinguish it from the user's newly uploaded attachments.
+	nativeFiles := files
+	if quotedFile.Path != "" {
+		nativeFiles = append(slices.Clone(files), quotedFile)
+		if len(projected.AttachmentOffsets) > 0 {
+			projected.AttachmentOffsets = append(slices.Clone(projected.AttachmentOffsets), len(projected.Text))
+		}
+	}
+	receipt, err := submit(ctx, projected, nativeFiles)
 	if source != "" && receipt.ID == "" && !errors.Is(err, api.ErrRecoveryPending) {
 		receipt = api.Receipt{ID: input.ID, Outcome: "unknown"}
 	}

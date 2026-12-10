@@ -223,6 +223,40 @@ if(combinedChat||previewParams.get('fixture')==='chat-media'){
   await nativeAction('escape');
   await seek(()=>!document.querySelector('dialog[open]')&&document.activeElement===thumbnail,'image closed and focus returned');
   checks.keyboardReturn=document.activeElement===thumbnail&&!window.fixtureMediaActions.some(action=>action[0]==='CloseHistory');
+  const generated=match('media-generated');
+  const generatedImage=generated.querySelector('.media-thumbnail');
+  checks.imageNamesHidden=!/generated\.png/.test(generated.innerText)&&generatedImage.querySelector('img').alt==='generated.png'&&answer.innerText.includes('预览设计稿');
+  const menu=()=>document.querySelector('.message-menu[aria-label="图片操作"]');
+  const rightClick=node=>node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:360,clientY:240,button:2}));
+  const action=async title=>{
+   const button=await seek(()=>[...(menu()?.querySelectorAll('button')??[])].find(button=>button.textContent===title));
+   button.click();
+  };
+  const second=match('media-fixture').querySelectorAll('.media-thumbnail')[1];
+  rightClick(second);
+  await action('引用');
+  await seek(()=>draft.quoted?.imageId==='media-fixture-two','second attachment quoted');
+  checks.quotedImage=draft.quoted.localId==='media-fixture'&&draft.quoted.role==='user';
+  document.querySelector('.composer-quote > button').click();
+  await seek(()=>!draft.quoted,'quote cleared');
+  generatedImage.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
+  await action('复制图片');
+  rightClick(generatedImage);
+  await action('在访达中显示');
+  generatedImage.click();
+  const full=await seek(()=>document.querySelector('dialog[open] .screen-full-image'));
+  rightClick(full);
+  await action('复制图片');
+  rightClick(full);
+  await seek(menu);
+  await nativeAction('escape');
+  await seek(()=>!menu()&&document.querySelector('dialog[open]'),'escape only closes the image menu');
+  checks.imageActions=JSON.stringify(window.fixtureMediaActions.slice(3))===JSON.stringify([
+   ['CopyChatImage','media-fixture-two'],['RevealChatImage','media-fixture-two'],['CopyChatImage','media-fixture-two']
+  ])&&!document.querySelector('.chat-image-viewer .screen-viewer-toolbar');
+  await nativeAction('escape');
+  await seek(()=>!document.querySelector('dialog[open]'),'viewer closed after menu');
+
   const reopen=async()=>{
    window.fixtureMediaWindow=undefined;
    await nativeAction('reopen');
@@ -744,7 +778,7 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='LocalChatImage')return window.localChatFileData?.images[args[0]]?.[args[1]?0:1];
  if(method==='OpenLocalChatFile'){window.localChatFileOpens.push(args[0]);return;}
  if(method==='HistoryVisible')return true;
- if(window.fixtureMediaActions&&['CloseHistory','OpenArtifact','ShowArtifactPreview','OpenMessageLink'].includes(method)){window.fixtureMediaActions.push([method,...args]);return;}
+ if(window.fixtureMediaActions&&['CloseHistory','OpenArtifact','ShowArtifactPreview','OpenMessageLink','CopyChatImage','RevealChatImage'].includes(method)){window.fixtureMediaActions.push([method,...args]);return;}
  if(method==='CopyText'){window.fixtureCopiedText=args[0];return;}
  if(window.fixtureBubbleCalls&&['OpenHistory','OpenMessageLink','DismissPreview','Interrupt'].includes(method))window.fixtureBubbleCalls.push(method);
  if(method==='Interrupt')window.fixtureSet('stop');

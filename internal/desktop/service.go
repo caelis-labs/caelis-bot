@@ -134,6 +134,10 @@ type Service struct {
 	saveDiagnosticPath      func() (string, error)
 	resolveArtifact         func(string) (string, error)
 	resolveArtifactCopy     func(string) (api.TaskFileCopy, error)
+	originalMediaImage      func(string) (api.InputFile, []byte, error)
+	revealMediaFile         func(string) error
+	originalScreenImage     func(string) (api.InputFile, error)
+	submitLocalImageQuote   func(context.Context, api.Submission, func(api.Item, string) (api.InputFile, error)) (api.Receipt, error)
 	openArtifactFile        func(string) error
 	saveArtifactPath        func(string) (string, error)
 	exportMu                sync.Mutex

@@ -20,6 +20,9 @@ func ScreenImageBytes(s *Service, id string) ([]byte, error) {
 	data, _, err := s.screenMedia.Bytes(id, false)
 	return data, err
 }
+func OriginalScreenImage(s *Service, id string) (api.InputFile, error) {
+	return s.screenMedia.OriginalFile(id)
+}
 func ScreenMediaStorage(s *Service, clean bool, trash func(string) error) (api.AttachmentStorage, error) {
 	return s.screenMedia.Storage(clean, trash)
 }
