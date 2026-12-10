@@ -938,7 +938,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 			t.Fatal("runtime model selection", result.Outcome, err)
 		}
 		model.set("CASE_WORKER_A", modelStep{Name: "RunCommand", Args: map[string]any{"command": environment.check(t, filepath.Join(root, "worker-a")) + " && printf ok > worker-env.txt"}}, modelStep{Name: "Write", Args: map[string]string{"path": "workspace-sentinel", "content": "selected workspace"}}, modelStep{Block: workerA, Entered: enteredA})
-		model.set("CASE_WORKER_B", modelStep{Block: workerB, Entered: enteredB})
+		const originalReply = "retained worker context sentinel"
+		model.set("CASE_WORKER_B", modelStep{Reply: originalReply, Block: workerB, Entered: enteredB})
 		model.set("CASE_DELEGATE", fixtureMCPStep("FixtureDelegate", map[string]string{}))
 		submitAcceptance(t, ctx, s, "CASE_DELEGATE")
 		if err := taskError.Load(); err != nil {
@@ -1068,6 +1069,45 @@ Use this fixture only when asked about private Notebook skill discovery.
 			if strings.Contains(string(raw), "## Resident context") || strings.Contains(string(raw), "MEMORY.md") {
 				t.Fatal("worker inherited resident context")
 			}
+		}
+		const followupPrompt, followupReply = "CASE_WORKER_FOLLOWUP", "continued original worker"
+		originalOwner, err := s.WorkCapabilities(ctx, "task-b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		model.set(followupPrompt, modelStep{Reply: followupReply})
+		followup := api.TaskMessage{ID: "task-b", RequestID: "fixture-original-worker-followup", Prompt: followupPrompt}
+		task, err := s.SendWork(context.WithValue(ctx, workOwnerKey{}, s), followup)
+		if err != nil || task.Outcome != "accepted" {
+			t.Fatal("original Worker did not accept its follow-up after reopening", task, err)
+		}
+		waitAcceptance(t, terminal, func() bool {
+			return slices.ContainsFunc(s.WorkStates(), func(w api.WorkState) bool {
+				return w.Task.ID == followup.ID && w.Task.Status == "completed" && strings.Contains(w.Task.Result, followupReply)
+			})
+		})
+		requests := model.seen(followupPrompt)
+		if len(requests) != 1 || requests[0]["model"] != "gpt-5.4-mini" {
+			t.Fatalf("follow-up changed the selected model or reached the provider %d times", len(requests))
+		}
+		body, err := json.Marshal(requests[0]["input"])
+		if err != nil || !bytes.Contains(body, []byte(originalReply)) {
+			t.Fatal("follow-up did not carry original Worker context", err)
+		}
+		owner, err := s.WorkCapabilities(ctx, followup.ID)
+		if err != nil || owner.Owner != originalOwner.Owner {
+			t.Fatal("follow-up changed the native Worker owner", err)
+		}
+		operation, err := s.ReadWorkOperation(ctx, api.WorkOperationQuery{
+			TaskID: followup.ID, RequestID: followup.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(followup),
+		})
+		if err != nil || operation.Outcome != "accepted" {
+			t.Fatal("follow-up's original receipt could not be read", operation.Outcome, err)
+		}
+		history, err := s.ReadWorkConversation(ctx, followup.ID)
+		if err != nil || !slices.ContainsFunc(history, func(message api.TaskConversationMessage) bool { return strings.Contains(message.Text, originalReply) }) ||
+			!slices.ContainsFunc(history, func(message api.TaskConversationMessage) bool { return strings.Contains(message.Text, followupReply) }) {
+			t.Fatal("history lost a native Worker result after reopening and continuation", err)
 		}
 		exerciseRetainedBackgroundGrant(t, ctx, s, model, "case_delegate")
 	}) {
