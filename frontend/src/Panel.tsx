@@ -46,9 +46,9 @@ import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
-import { BriefcaseIcon } from '@phosphor-icons/react/dist/csr/Briefcase';
 import { CheckIcon, XIcon, SettingsChevron } from './SettingsIcons';
 import type { workerObservationStatusKey } from './WorkerOutput';
+import { WorkerSpinner } from './WorkerTools';
 import type { MessageKey } from './i18n/catalogs';
 
 function QuotedImage({id,label}:{id:string;label:string}) {
@@ -132,9 +132,12 @@ function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:
  const id=task.id;if(!id)return null;
  const status=state&&t(state),title=task.title||text||t('chat.taskTitle');
  const label=status?`${title} · ${status}`:title;
- return <button type="button" className="task-message-action" data-state={state} title={label} aria-label={label}
+ return <button type="button" className="task-message-action" data-state={state} title={label} aria-label={label} aria-description={state?undefined:t('chat.statusUnconfirmed')}
   onClick={()=>void desktop('OpenWorkerTask',id).catch(()=>report(t('chat.taskUnavailable')))}>
-  <span className="task-message-icon" aria-hidden="true">{!state?<BriefcaseIcon size={12} weight="bold"/>:state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:<span/>}</span>
+  <span className="task-message-icon" aria-hidden="true">{!state?'?':
+   state==='native.taskRunning'?<WorkerSpinner/>:
+   state==='native.taskFinished'?<CheckIcon size={12} weight="bold"/>:
+   state==='native.taskFailed'||state==='native.taskInterrupted'?<XIcon size={12} weight="bold"/>:<span className="task-message-dot"/>}</span>
   <span className="task-message-title">{title}</span>{status&&<small className="task-message-status">{status}</small>}<SettingsChevron/>
  </button>;
 }

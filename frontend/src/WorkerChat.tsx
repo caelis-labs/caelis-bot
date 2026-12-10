@@ -39,14 +39,12 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   return workerMessages(output.conversation,items,output.observation?.windowStartsAt);
  },[output.conversation,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const hasMessages=!!(messages.length||output.earlier?.length);
- const readNotice=output.environmentUnavailable?'chat.taskEnvironmentDeleted':
-  output.historyFailed&&!hasMessages?'chat.taskHistoryUnavailable':
-  output.observationFailed?'chat.taskObservationUnavailable':
-  output.historyFailed?'chat.taskHistoryPartial':undefined;
+ const historyLoadFailed=!output.conversation&&!hasMessages&&(output.historyFailed||output.environmentUnavailable);
  const requests=showRequests?interactionQueue(output.observation?.approvals,output.observation?.questions):[];
  const status=output.observation?.task.status??output.conversation?.status;
  const failure=output.observation?.task.failure??output.conversation?.failure;
- const currentStatus=output.currentObservation?.task.status;
+ const currentTask=output.currentObservation?.task;
+ const currentStatus=currentTask?.statusCurrent?currentTask.status:undefined;
  const statusKey=workerObservationStatusKey(output.currentObservation);
  const statusTone=statusKey==='native.taskApproval'?'approval':statusKey==='native.taskFailed'?'failed':undefined;
  const details=workerTitleDetails(task,t);
@@ -103,7 +101,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   scroll.current?.layout();
   scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
- },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,readNotice]);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,historyLoadFailed]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
   reading.current.set(id,{top:element.scrollTop,following:intent.following});
@@ -121,7 +119,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    const node=content.current?.querySelector<HTMLElement>('[data-worker-page]');
    if(!node||!scroll.current||scroll.current.following)return;
    scroll.current.following=false;remember(scroll.current,element);
-   // The notice may disappear in this same commit and move the viewport.
    prepend.current={id,node,top:node.getBoundingClientRect().top-element.getBoundingClientRect().top};
   });
  };
@@ -142,7 +139,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  },[messages,output.observation?.activeTurnKey,status]);
  const taskTerminalState=classifyWorkerTerminalStatus(currentStatus);
  const footerFailureReason=workerFailureReason(failure,t);
- const showFooterTerminal=(!readNotice||hasMessages)&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
+ const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
   <header className="worker-chat-heading">
    {leading}
@@ -155,7 +152,6 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    </div>
    {trailing}
   </header>
-  {readNotice&&<div className="worker-chat-notice" role="status"><span>{t(readNotice)}</span>{!output.environmentUnavailable&&<button type="button" className="text-action" onClick={output.retry}>{t('chat.taskRetryRead')}</button>}</div>}
   <div className="worker-chat-body"><div className="worker-chat-scroll" ref={viewport} tabIndex={-1}
    onWheel={event=>{if(event.deltaY<0&&!event.ctrlKey)earlier()}}
    onKeyDown={event=>{if(['ArrowUp','PageUp','Home'].includes(event.key))earlier()}}
@@ -176,7 +172,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
       taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
       live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
     </div>
-    {!hasMessages&&!readNotice&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':'chat.taskLoading')}</p>}
+    {!hasMessages&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':historyLoadFailed?'chat.taskHistoryLoadFailed':'chat.taskLoading')}</p>}
    </div>
   </div>
    <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>

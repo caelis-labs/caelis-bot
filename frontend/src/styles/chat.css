@@ -497,11 +497,15 @@ body[data-surface="history"] {
   line-height: 16px;
 }
 
-.task-message-icon > span {
+.task-message-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.task-message-icon .worker-spinner {
+  color: inherit;
 }
 
 .task-message-action[data-state="native.taskRunning"] .task-message-icon {

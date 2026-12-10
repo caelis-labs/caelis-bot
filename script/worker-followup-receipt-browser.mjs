@@ -2,7 +2,7 @@
 async page => {
  const origin=new URL(page.url()).origin;
  const source=await (await page.request.get(origin+'/wails/runtime.js')).text();
- const task={id:'followup-identity',title:'Original Worker',status:'completed',workspace:'',createdAt:new Date().toISOString()};
+ const task={id:'followup-identity',title:'Original Worker',status:'completed',statusCurrent:true,workspace:'',createdAt:new Date().toISOString()};
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  const workerMethods=`switch(method){
@@ -16,7 +16,7 @@ async page => {
  const runtime=source.replace('switch(method){',workerMethods);
  await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
  await page.addInitScript(task=>{
-  let request='',pending=false,live=false,proof,submissions=[],row;
+  let request='',pending=false,live=false,proof,submissions=[],checks=[],failCheck=false,row;
   window.followupFixture={
    observation:()=>({task,items:row?[row]:[],revision:'fixed-native-revision',canContinue:live||!pending,
     stopToken:pending||live?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
@@ -26,7 +26,13 @@ async page => {
     submissions.push(id);
     return proof??{id,outcome:'unknown'};
    },
-   receipt:id=>proof?.id===id?proof:{id,outcome:'unknown'},
+   receipt:id=>{
+    checks.push(id);
+    if(failCheck)throw Error('fixture receipt unavailable');
+    return proof?.id===id?proof:{id,outcome:'unknown'};
+   },
+   failCheck:()=>{failCheck=true;},
+   checks:()=>checks,
    accept:()=>{pending=false;proof={id:request,outcome:'accepted'};if(row)row={...row,status:'completed',turnKey:'active-turn'};},
    refuse:()=>{pending=false;proof={id:request,outcome:'rejected',rejection:'worker_auth_required'};if(row)row={...row,status:'rejected'};},
    activate:()=>{live=true;task.canPromptWhileActive=true;task.status='awaiting_approval';},
@@ -41,8 +47,13 @@ async page => {
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
-  const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
-  return route.fulfill({json:{value}});
+  try{
+   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+   return route.fulfill({json:{value}});
+  }catch(error){
+   if(method!=='WorkerTaskReceipt')throw error;
+   return route.fulfill({status:503,json:{error:'fixture_receipt_unavailable'}});
+  }
  });
  const editor=page.locator('.worker-compose textarea');
  const send=page.locator('.worker-compose button').last();
@@ -53,15 +64,24 @@ async page => {
   await editor.fill(original);
   await send.click();
   await check.waitFor();
+  await page.evaluate(()=>window.followupFixture.failCheck());
+  await check.click();
+  await page.waitForFunction(()=>window.followupFixture.checks().length>0);
+  await check.waitFor();
+  const attempted=await page.evaluate(()=>({checks:window.followupFixture.checks(),sent:window.followupFixture.submissions()}));
+  if(attempted.checks.length!==1||attempted.checks[0]!==attempted.sent[0])throw Error(surface+' repeated or changed a failed receipt check');
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
   await editor.fill('');
   await editor.fill(original);
   await page.evaluate(()=>window.followupFixture.accept());
   await check.waitFor({state:'hidden'});
+  await status.waitFor({state:'hidden'});
   if(await editor.inputValue()!==original)throw Error(surface+' cleared a new draft with the same text');
   await send.click();
   await check.waitFor();
   await page.evaluate(()=>window.followupFixture.accept());
   await check.waitFor({state:'hidden'});
+  await status.waitFor({state:'hidden'});
   if(await editor.inputValue()!=='')throw Error(surface+' retained the exact submitted edit');
   const ids=await page.evaluate(()=>window.followupFixture.submissions());
   if(ids.length!==2||ids[0]===ids[1])throw Error(surface+' replayed or lost a submission');

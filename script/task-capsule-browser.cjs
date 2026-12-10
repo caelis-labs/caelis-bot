@@ -16,10 +16,11 @@ async page=>{
   await page.setViewportSize({width,height:800});await page.evaluate(theme=>document.documentElement.dataset.mode=theme,theme);
   const geometry=await page.locator('.task-message-action').evaluateAll(buttons=>buttons.map(button=>{
    const r=button.getBoundingClientRect(),title=button.querySelector('.task-message-title'),t=title.getBoundingClientRect();
-   return {state:button.dataset.state,title:button.title,text:button.innerText,height:r.height,x:r.x,right:r.right,titleWidth:t.width,truncated:title.scrollWidth>title.clientWidth,radius:getComputedStyle(button).borderRadius,background:getComputedStyle(button).backgroundColor,wrapper:getComputedStyle(button.parentElement).padding,hit:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+   return {state:button.dataset.state,icon:button.querySelector('.task-message-icon').textContent.trim(),title:button.title,text:title.innerText,height:r.height,x:r.x,right:r.right,titleWidth:t.width,truncated:title.scrollWidth>title.clientWidth,radius:getComputedStyle(button).borderRadius,background:getComputedStyle(button).backgroundColor,wrapper:getComputedStyle(button.parentElement).padding,hit:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
   }));
   check(geometry.length===cases.length&&geometry.every(g=>g.height>=34&&g.height<=40&&g.titleWidth>0&&g.right<=width&&g.hit&&g.wrapper==='0px'),'capsule geometry '+JSON.stringify({width,theme,geometry}));
-  check(geometry.every((entry,index)=>!entry.state&&entry.text===cases[index].title.trim()),'stored start status appeared as current');
+  check(geometry.every((entry,index)=>!entry.state&&entry.icon==='?'&&entry.title===cases[index].title&&entry.text===cases[index].title.trim()),
+   'stored start status appeared as current or unconfirmed showed extra copy');
   check(geometry.at(-1).title.includes(cases.at(-1).title)&&geometry.at(-1).truncated,'long title lost full hover text or overflowed');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow');
   // Exercise the existing action with the exact native task ID, once per layout.

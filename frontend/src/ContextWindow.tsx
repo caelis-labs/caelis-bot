@@ -97,7 +97,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const workerStatuses=useMemo(()=>{
   const statuses=new Map<string,ReturnType<typeof workerObservationStatusKey>>();
   for(const task of taskList.currentTasks??[]){
-   if(task.outcome==='unknown'||task.outcome==='unconfirmed')continue;
+   if(!task.statusCurrent)continue;
    statuses.set(task.id,task.awaitingInput?'chat.statusAttention':knownWorkerTaskStatusKey(task.status));
   }
   if(currentWorker)statuses.set(currentWorker.task.id,workerObservationStatusKey(currentWorker));

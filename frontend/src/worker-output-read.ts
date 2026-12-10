@@ -115,6 +115,7 @@ export function createWorkerOutputReader(io:{
 }) {
  let live=true,observing=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
  let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false,visibleRevision="",historyRequestedFor="";
+ let observedRows:Item[]|undefined;
  let readingHistory:Promise<boolean>|undefined;
  let historyRefresh=0,refreshedHistory=0;
  let historyReadFailed=false,timelineFailed=false;
@@ -140,7 +141,8 @@ export function createWorkerOutputReader(io:{
    if(!live||unavailable)return;
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
+   observedRows=next.items;
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.task.statusCurrent,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    // A continuation can start and finish between observations. In that case
    // the active-turn overlay is absent and the old page still looks complete.
    const latestInput=next.items.filter(item=>item.kind==='user'&&item.historyId).at(-1);
@@ -235,7 +237,8 @@ export function createWorkerOutputReader(io:{
       // A failed forced read invalidates the last successful generation too.
       // An unchanged live observation cannot satisfy that history read.
       historyRefresh++;
-      historyFailure.fail();
+      if(lastTranscript)historyFailure.fail();
+      else {historyReadFailed=true;io.historyFailed(true);}
      }
     }
     return false;
@@ -246,15 +249,24 @@ export function createWorkerOutputReader(io:{
  };
  // History can traverse several native pages. It must not hold live updates
  // behind that read, and neither channel may overlap its own previous request.
- const read=async()=>{await Promise.all([observe(),history()])};
+ const read=async()=>{
+  const opening=lastHistory===-Infinity;
+  const [,loaded]=await Promise.all([observe(),history()]);
+  if(!live||unavailable||!opening||!loaded||!io.stableReads||!workerTerminal.has(status)||
+   lastTranscript?.status!==status||!lastTranscript.history?.paged||!observedRows)return;
+  // The first parallel read starts before observation establishes a generation.
+  // Settle it only if its native page actually covers the original owner's rows.
+  if((!lastTranscript.history.items.length||observedRows.some(row=>row.kind!=='approvalNotice'))&&
+   !needsTimelineRead([],observedRows,[],lastTranscript)){
+   historyRequestedFor=historyGeneration();
+   historySettled=true;
+  }
+ };
  const reconnect=()=>{
   // A stream can reconnect while an older read is still in flight. Preserve
   // this refresh until a read started after the reconnect actually succeeds.
   historyRefresh++;
   return read();
  };
- return {read,refresh:observe,reconnect,retry:()=>{
-  unavailable=false;lastHistory=-Infinity;
-  return reconnect();
- },close:()=>{live=false;}};
+ return {read,refresh:observe,reconnect,close:()=>{live=false;}};
 }

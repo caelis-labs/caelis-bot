@@ -74,6 +74,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    const receipt=await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,edit.text.trim()));
    applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
   }catch{
+   if(check){applyOutcome(request,'unknown');return;}
    try{
     const receipt=await backend<Receipt>('WorkerTaskReceipt',id,request);
     applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
@@ -93,14 +94,13 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,initi
    rejection==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
    rejection==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
  const status=feedback==='sending'||feedback==='checking'||feedback==='pending'?'chat.statusSending':
-   feedback==='accepted'?'chat.workbenchSent':feedback==='rejected'?refusal:
-   feedback==='unknown'?'chat.workbenchInputUnconfirmed':undefined;
+   feedback==='rejected'?refusal:feedback==='unknown'?'chat.workbenchInputUnconfirmed':undefined;
  const action=canContinue&&draft.text.trim()?'send':token?'stop':'send';
  const recipient=t('chat.splitWorkerRecipient',{title});
  const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  return <>
-  {(value?.canContinue||token||feedback||stopState||hasInteractions||requests)&&<footer className="worker-controls">
+  {(value?.canContinue||token||status||stopState||hasInteractions||requests)&&<footer className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
