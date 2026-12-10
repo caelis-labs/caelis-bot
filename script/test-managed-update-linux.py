@@ -204,7 +204,9 @@ def main():
                        env=env, check=True, timeout=60)
         if args.pending_operation:
             (profile / "Web").mkdir(mode=0o700, exist_ok=True)
-            unknown_bytes = json.dumps({"qa-original-unknown-operation": {"digest": "qa-original-digest", "owner": "qa-original-session", "state": "pending"}}).encode()
+            unknown_bytes = json.dumps({"qa-original-unknown-operation": {
+                "digest": "qa-original-digest", "owner": "qa-original-session", "state": "pending", "at": 1234567890,
+            }}).encode()
             (profile / "Web" / "operations.json").write_bytes(unknown_bytes)
             (profile / "Web" / "operations.json").chmod(0o600)
         # Original business bytes must never be restored from a code backup.
@@ -225,6 +227,10 @@ def main():
             assert time.monotonic() < deadline, "bootstrap timeout"
             time.sleep(0.2)
         first = until(lambda s: s["current"]["version"] == a["version"])
+        if args.pending_operation:
+            journal = profile / "Web" / "operations.json"
+            checkpoint = journal.read_bytes()
+            assert json.loads(checkpoint) == json.loads(unknown_bytes)
         selected = json.loads((install / "current.json").read_text())["release"]
         direct = subprocess.run([str(install / "versions" / selected / "caelisbot"), "serve", "--data-dir", str(root / "forbidden-second-profile"), "--web=false"],
                                 env=env, capture_output=True, timeout=20)
@@ -277,12 +283,12 @@ def main():
             command("cancel", transactionId=pending_receipt["transactionId"], revision=waiting["revision"])
             assert status()["state"] == "ready"
             assert request("/api/v1/updates/receipts/" + pending_body["id"])[1] == pending_receipt
-            assert (profile / "Web" / "operations.json").read_bytes() == unknown_bytes
-            record("original-unknown-operation-blocks-install-and-survives-cancel")
-            evidence["success"] = True
-            return
-        # Two tabs can send without acquiring the composer; all join one install.
-        body = {"id": uuid.uuid4().hex, "action": "install", "offerId": ready["offerId"], "when": "idle"}
+            assert journal.read_bytes() == checkpoint
+            record("original-unknown-operation-blocks-idle-install-and-survives-cancel")
+        # The explicit Web action hands off the same profile with its original
+        # unknown Web receipt. The ordinary case still exercises idle install.
+        when = "now" if args.pending_operation else "idle"
+        body = {"id": uuid.uuid4().hex, "action": "install", "offerId": ready["offerId"], "when": when}
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             responses = list(pool.map(lambda _: request("/api/v1/updates/command", body), range(8)))
         assert all(code == 200 for code, _ in responses), responses
@@ -297,6 +303,11 @@ def main():
         assert request("/api/v1/updates/command", body)[1] == receipts[0]
         assert notebook.read_text() == "original-profile-identity\n"
         record("a-to-b-original-receipt-multitab-health", transaction=tx, current=installed["current"])
+        if args.pending_operation:
+            assert journal.read_bytes() == checkpoint
+            record("manual-install-preserves-original-unknown-operation")
+            evidence["success"] = True
+            return
         # A deliberately unhealthy executable is signed only by this QA key.
         offered[:] = ["bad"]
         command("check")

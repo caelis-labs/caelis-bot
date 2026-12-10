@@ -159,6 +159,21 @@ func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitReceiptMarker(t, filepath.Join(work.Workspace, "busy.entered"))
+	e.mu.Lock()
+	done := e.workers[work.ID].active.done
+	e.mu.Unlock()
+	t.Cleanup(func() {
+		// The original turn can still be saving when process cleanup returns.
+		if err := os.WriteFile(filepath.Join(work.Workspace, "busy.release"), []byte("complete"), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("original ACP fixture turn did not settle before cleanup")
+		}
+	})
 	in := api.TaskMessage{ID: work.ID, RequestID: "later", Prompt: "fixture-input-receipt:second"}
 	task, err := e.SendWork(t.Context(), in)
 	var rejected *api.WorkMessageRejection

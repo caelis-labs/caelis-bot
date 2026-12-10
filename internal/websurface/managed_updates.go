@@ -49,3 +49,11 @@ func (s *Server) UpdateQuiescent() bool {
 	}
 	return true
 }
+
+// CheckpointForUpdate runs while HTTP mutation admission is frozen. Unknown
+// receipts can cross a user-requested restart with their original IDs.
+func (s *Server) CheckpointForUpdate() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveOperations()
+}

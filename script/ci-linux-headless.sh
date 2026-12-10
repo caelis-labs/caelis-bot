@@ -35,3 +35,4 @@ arch="$(go env GOARCH)"
 # web assets and build cache. BAD is an explicit failed-health fixture ELF.
 node script/prepare-linux-qa.mjs "$base/$arch-a" "$base/$arch-b" "$base/$arch-bad" "$arch" "$base/qa.key" "$base/qa.pub"
 (umask 077; python3 script/test-managed-update-linux.py --arch "$arch" --a "$base/$arch-a" --b "$base/$arch-b" --bad "$base/$arch-bad" --public-key "$base/qa.pub" --root "/tmp/caelisbot-managed-update-qa-ci-$$")
+(umask 077; python3 script/test-managed-update-linux.py --arch "$arch" --a "$base/$arch-a" --b "$base/$arch-b" --bad "$base/$arch-bad" --public-key "$base/qa.pub" --root "/tmp/caelisbot-managed-update-qa-ci-manual-$$" --port 29427 --feed-port 29428 --pending-operation)

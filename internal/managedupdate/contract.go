@@ -6,6 +6,11 @@ import "errors"
 
 const Protocol = 1
 
+const (
+	InstallNow  = "now"
+	InstallIdle = "idle"
+)
+
 var (
 	Source    = "unknown" // Explicitly set by the Linux package build.
 	BuildKind = "development"
@@ -55,7 +60,7 @@ type Command struct {
 	OfferID       string `json:"offerId,omitempty"`
 	TransactionID string `json:"transactionId,omitempty"`
 	Revision      uint64 `json:"revision,omitempty"`
-	When          string `json:"when,omitempty"` // now or idle
+	When          string `json:"when,omitempty"` // InstallNow or InstallIdle
 	Automatic     bool   `json:"automatic,omitempty"`
 }
 
@@ -94,5 +99,6 @@ type Handoff struct {
 	BootID        string `json:"bootId"`
 	TransactionID string `json:"transactionId"`
 	State         string `json:"state"` // requested, busy, committed, failed
+	When          string `json:"when,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 }

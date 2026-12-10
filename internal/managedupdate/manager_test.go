@@ -424,3 +424,27 @@ func TestManagedVersionCannotBecomeAnotherUnmanagedProfile(t *testing.T) {
 		t.Fatal("independent installation rejected")
 	}
 }
+
+func TestManualInstallIntentSurvivesLauncherReopen(t *testing.T) {
+	m, f := fixtureManager(t)
+	r, err := m.Command(Command{ID: "original_manual_install", Action: "install", OfferID: f.b.ID, When: InstallNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	reopened, err := Open(t.Context(), f.root, "linux-arm64", f.trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	reopened.boot = Boot{ID: "old-boot", PID: 123, Identity: f.a.Manifest.Identity()}
+	reopened.ready = true
+	joined, err := reopened.Command(Command{ID: "scheduled_tab_retry", Action: "install", OfferID: f.b.ID, When: InstallIdle})
+	if err != nil || joined.TransactionID != r.TransactionID {
+		t.Fatal(joined, err)
+	}
+	h, err := reopened.Handoff(reopened.boot.ID)
+	if err != nil || h.State != "requested" || h.When != InstallNow || h.TransactionID != r.TransactionID || reopened.Status().Scheduled {
+		t.Fatal(h, err)
+	}
+}

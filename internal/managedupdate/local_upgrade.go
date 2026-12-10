@@ -121,7 +121,7 @@ func (m *Manager) scheduleLocal(in localUpgrade) error {
 	if err = m.save(); err != nil {
 		return err
 	}
-	_, err = m.commandLocked(Command{ID: rand.Text(), Action: "install", OfferID: offer.ID, When: "idle"})
+	_, err = m.commandLocked(Command{ID: rand.Text(), Action: "install", OfferID: offer.ID, When: InstallIdle})
 	return err
 }
 

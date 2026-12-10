@@ -30,6 +30,20 @@ func (s *Service) CanDetachForUpdate() error {
 	return nil
 }
 
+// InterruptForUpdate runs after PrepareRestart freezes resident admission.
+// It targets only the active conversation. The adapter owns its native receipt.
+func (s *Service) InterruptForUpdate(ctx context.Context) error {
+	engine := s.currentEngine()
+	if !engine.Snapshot().CanInterrupt {
+		return nil
+	}
+	err := engine.Interrupt(ctx)
+	if err != nil && engine.Snapshot().CanInterrupt {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) ShutdownForUpdate() error {
 	defer s.chat.Close()
 	if err := s.CanDetachForUpdate(); err != nil {

@@ -23,7 +23,8 @@ export function ManagedUpdates({version,active,focusVersion}:{version:string;act
  const reason=commandError||(status?.reason?updateReason(status.reason):'');
  const working=['checking','downloading','verifying','waiting_idle','restarting','rolling_back'].includes(state);
  const latestSuffix=status?.latest&&['available','ready','downloading','verifying','waiting_idle'].includes(state)?` ${status.latest}`:'';
- const reasonText=reason?t(('settings.managedReason_'+reason) as MessageKey):'';
+ const preparingManualHandoff=!commandError&&state==='waiting_idle'&&status?.scheduled===false&&(reason==='work_pending'||reason==='operation_unconfirmed');
+ const reasonText=preparingManualHandoff?t('settings.managedManualHandoff'):reason?t(('settings.managedReason_'+reason) as MessageKey):'';
  const reloadReady=!!(view?.confirmed&&status?.current.version!==version);
  const statusText=view?.pending?t('settings.managedPending'):
   reloadReady?t('settings.managedReloadHint'):
@@ -48,6 +49,7 @@ export function ManagedUpdates({version,active,focusVersion}:{version:string;act
   badge={status?.testArtifact?t('settings.managedQA'):undefined}
   status={statusText}
   progress={progressInfo}
+  hint={managed&&state==='ready'?t('settings.managedInstallHint'):undefined}
   actions={<>{action}{commandError&&!reloadReady&&<button className="text-action" onClick={()=>{setError('');refresh.current()}}>{t('settings.managedRefresh')}</button>}</>}
   automatic={{
    id:'managed-automatic',

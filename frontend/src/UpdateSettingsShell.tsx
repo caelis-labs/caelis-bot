@@ -21,12 +21,14 @@ export function UpdateSettingsShell({
  badge,
  status,
  progress,
+ hint,
  actions,
  automatic,
 }: {
  badge?: string;
  status: ReactNode;
  progress?: UpdateInlineProgress;
+ hint?: string;
  actions: ReactNode;
  automatic?: UpdateAutomaticToggle;
 }) {
@@ -56,6 +58,7 @@ export function UpdateSettingsShell({
         {badge && <span className="update-badge">{badge}</span>}
         <span role="status">{status}</span>
        </span>
+       {hint && <span className="settings-note">{hint}</span>}
        {progress && (
         <span className="update-inline-progress">
          <progress aria-label={progress.label} max={100} value={progress.value}/>

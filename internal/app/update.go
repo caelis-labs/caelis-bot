@@ -1,16 +1,30 @@
 package app
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+type updateMode uint8
+
+const (
+	updateDesktop updateMode = iota
+	updateManagedIdle
+	updateManagedManual
+)
 
 // PrepareUpdate freezes new user, task and scheduled admission. Native owners
 // retain unresolved work and original receipts across the update handoff; an
 // explicit install request must not wait for an approval or Worker to finish.
 // The caller must Close or CancelUpdate on success.
 func (a *Application) PrepareUpdate() error {
-	return a.prepareUpdate(false)
+	return a.prepareUpdate(updateDesktop)
 }
 
-func (a *Application) prepareUpdate(idleOnly bool) error {
+func (a *Application) prepareUpdate(mode updateMode) error {
+	idleOnly := mode == updateManagedIdle
+	manual := mode == updateManagedManual
 	a.updateMu.Lock()
 	defer a.updateMu.Unlock()
 	a.mu.Lock()
@@ -23,14 +37,16 @@ func (a *Application) prepareUpdate(idleOnly bool) error {
 		return errors.New("正在重新启动")
 	}
 	committed := false
-	if idleOnly {
+	if mode != updateDesktop {
 		defer func() {
 			if !committed {
 				a.resumeUpdateChannels()
 			}
 		}()
-		if err := a.guardManagedUpdate(); err != nil {
-			return err
+		if idleOnly {
+			if err := a.guardManagedUpdate(); err != nil {
+				return err
+			}
 		}
 		if a.Telegram != nil {
 			if err := a.Telegram.PrepareUpdate(); err != nil {
@@ -55,8 +71,10 @@ func (a *Application) prepareUpdate(idleOnly bool) error {
 				return err
 			}
 		}
-		if err := a.Backend.CanDetachForUpdate(); err != nil {
-			return err
+		if !manual {
+			if err := a.Backend.CanDetachForUpdate(); err != nil {
+				return err
+			}
 		}
 		if a.localWork != nil {
 			return a.localWork.CanDetachForUpdate()
@@ -68,13 +86,7 @@ func (a *Application) prepareUpdate(idleOnly bool) error {
 			if idleOnly {
 				return tasks.PauseIfIdle(guard)
 			}
-			// The update-specific task fence persists original owner and
-			// receipts before allowing an active task to outlive this app.
-			if p, ok := any(tasks).(interface{ PauseForUpdate(func() error) error }); ok {
-				return p.PauseForUpdate(guard)
-			}
-			// Older task managers retain the previous safe idle-only gate.
-			return tasks.PauseIfIdle(guard)
+			return tasks.PauseForUpdate(guard)
 		}
 		return guard()
 	}
@@ -91,14 +103,35 @@ func (a *Application) prepareUpdate(idleOnly bool) error {
 	}
 	// Any user input that raced with the pause has now drained through this
 	// admission lock. Recheck detach readiness against its latest native state.
-	if err = a.Backend.PrepareRestart(guard); err != nil {
+	defer func() {
+		if committed {
+			return
+		}
 		if tasks != nil {
 			tasks.ResumeAfterUpdate()
 		}
 		if resident != nil {
 			resident.ResumeAfterUpdate()
 		}
+	}()
+	if err = a.Backend.PrepareRestart(guard); err != nil {
 		return err
+	}
+	if manual {
+		defer func() {
+			if !committed {
+				a.Backend.CancelRestart()
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err = a.Backend.InterruptForUpdate(ctx)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if err := a.Backend.CanDetachForUpdate(); err != nil {
+			return err
+		}
 	}
 	a.mu.Lock()
 	a.updatePrepared = true

@@ -89,3 +89,23 @@ func TestManagedUpdatePreservesUnknownOperations(t *testing.T) {
 		t.Fatal("completed operation blocked")
 	}
 }
+
+func TestManualManagedUpdateCheckpointsUnknownOriginalReceipts(t *testing.T) {
+	s := testServer(t)
+	original := operation{
+		State: "complete", Digest: "original-digest", Owner: "original-session",
+		Value:  json.RawMessage(`{"id":"original-submit","outcome":"unknown"}`),
+		Native: &nativeReceipt{ID: "original-submit", Owner: "original-resident"},
+	}
+	s.operations["original"] = original
+	if err := s.CheckpointForUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	s.operations = nil
+	if err := s.loadOperations(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.operations["original"], original) || s.UpdateQuiescent() {
+		t.Fatal("checkpoint changed original receipt or made idle admission possible")
+	}
+}

@@ -678,10 +678,14 @@ unexpected members, hashes/modes/size or architecture mismatch fail before old w
 QA trust is explicit and separate from production; missing metadata is not a valid offer.
 
 Browser commands accept server-issued offers and original operation IDs, never arbitrary
-URLs, executable paths, shell strings or keys. Automatic checks/downloads do not authorize
-restart. Installation waits for safe idle, pending decisions and unknown receipts, joins
-channel loops and checkpoints them without replay. Health requires authenticated readback
-of the new running identity; download completion or accepted receipt is insufficient.
+URLs, executable paths, shell strings or keys. Automatic checks and downloads require
+a subsequent user action to restart. Idle-scheduled installs wait for active work and
+pending decisions. The Web Install and restart action fences new inputs, stops the
+current Bot conversation and checkpoints original Worker owners and unresolved receipts.
+Codex and Caelis Workers with independent native owners keep running. An active ACP
+child that still needs the Bot's stdio connection must settle before it can detach.
+Both modes join channel loops and checkpoint their state. The launcher confirms health
+from the new running identity and retains the original transaction across disconnects.
 Rollback changes code only. Bundled Caelis updates use public native service selection,
 never kill/downgrade a shared Host; deferred Host activation remains visibly pending.
 macOS release trust additionally requires Developer ID, hardened runtime, timestamp,
