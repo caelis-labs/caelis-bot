@@ -23,6 +23,16 @@ func (w *independentCodexFixture) OwnsTask(id string) bool {
 }
 
 func TestLocalCodexDelegationDoesNotReplaceUnavailableResident(t *testing.T) {
+	t.Run("reopened Worker owner", func(t *testing.T) {
+		testLocalCodexDelegation(t, false)
+	})
+	t.Run("restored resident Session", func(t *testing.T) {
+		testLocalCodexDelegation(t, true)
+	})
+}
+
+func testLocalCodexDelegation(t *testing.T, restoreResident bool) {
+	t.Helper()
 	root := t.TempDir()
 	state := filepath.Join(root, "conversation.json")
 	const originalTask = "task-existing-codex"
@@ -38,18 +48,28 @@ func TestLocalCodexDelegationDoesNotReplaceUnavailableResident(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := codex.SessionOptions{Directory: root, StateFile: state, WorkRoot: filepath.Join(root, "Tasks")}
-	original, err := codex.NewRetainedWorkOwner(opts)
-	if err != nil {
-		t.Fatal(err)
+	var original retainedWorker
+	if restoreResident {
+		original = codex.NewSession(opts)
+	} else {
+		worker, err := codex.NewRetainedWorkOwner(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original = worker
 	}
-	defer original.DetachForUpdate(t.Context())
+	t.Cleanup(func() { _ = detachRuntimeObserver(context.Background(), original) })
 
 	resident := &workerFixture{runtime: "antigravity", states: map[string]api.WorkState{}}
 	independent := &independentCodexFixture{&workerFixture{runtime: "codex", states: map[string]api.WorkState{}}}
 	newPool := func() *localWorkers {
 		w := workPool(root, "antigravity", map[string]*workerFixture{"antigravity": resident})
 		w.defaultRuntime = "conversation"
-		w.owners["codex"] = original
+		if restoreResident {
+			w.retainResidentLocked("codex", original)
+		} else {
+			w.owners["codex"] = original
+		}
 		w.open = func(runtime string) (retainedWorker, error) {
 			if runtime == codexDelegationOwner {
 				return independent, nil
