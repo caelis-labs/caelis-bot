@@ -27,13 +27,13 @@ export function ChatActionMenu({anchor,label,actions,close,container}:{
   };
   window.addEventListener('pointerdown',outside,true);
   window.addEventListener('keydown',keyboard,true);
-  window.addEventListener('scroll',close,true);
+  window.addEventListener('wheel',close,true);
   window.addEventListener('resize',close);
   window.addEventListener('blur',close);
   return()=>{
    window.removeEventListener('pointerdown',outside,true);
    window.removeEventListener('keydown',keyboard,true);
-   window.removeEventListener('scroll',close,true);
+   window.removeEventListener('wheel',close,true);
    window.removeEventListener('resize',close);
    window.removeEventListener('blur',close);
   };

@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"runtime/cgo"
 	"time"
 	"unsafe"
@@ -26,6 +27,16 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+func macRevealFile(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	value := C.CString(path)
+	defer C.free(unsafe.Pointer(value))
+	application.InvokeSync(func() { C.bot_reveal_file(value) })
+	return nil
+}
 
 func readMacClipboard() ([]string, []byte, error) {
 	raw := application.InvokeSyncWithResult(func() string {

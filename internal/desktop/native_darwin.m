@@ -20,6 +20,11 @@ extern void desktopEvent(uintptr_t handle, int kind, double x, double y, double 
 extern void desktopTaskOpen(uintptr_t handle, char *identifier);
 static void bot_js(NSWindow *window, NSString *js);
 
+void bot_reveal_file(const char *path) {
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+}
+
 // Ordinary Spaces and other apps' full-screen Spaces are separate AppKit policies.
 // The visible pet window owns both rendering and input, not Wails' hidden owner.
 static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
