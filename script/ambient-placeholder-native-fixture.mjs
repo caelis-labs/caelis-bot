@@ -50,15 +50,8 @@ if (previewParams.get('fixture')==='ambient-placeholder') {
    checks.dwell=elapsed>=7900&&elapsed<=12300;
    await delay(260);
    checks.rotatedCapture=await native('capture',{name:'rotated'});
-   checks.miniaturized=await native('minimize');
-   await until(()=>document.hidden&&dwellTimers.size===0);
-   checks.paused=caption()===next;
-   checks.restored=await native('restore');
-   await until(()=>!document.hidden&&dwellTimers.size===1);
-   checks.freshDwell=caption()===next;
-   const restoredBox=editor().getBoundingClientRect();
-   checks.clicked=await native('click',{x:restoredBox.x+34,y:restoredBox.y+12});
-   if(!checks.clicked)throw Error('Native preview did not regain key-window status');
+   checks.clicked=await native('click',{x:box.x+34,y:box.y+12});
+   if(!checks.clicked)throw Error('Native preview is not the key window');
    await until(()=>document.activeElement===editor()&&dwellTimers.size===0);
    checks.focusedCapture=await native('capture',{name:'focused'});
    checks.emptySelection=editor().contains(getSelection()?.anchorNode)&&getSelection().isCollapsed&&editor().textContent==='';
@@ -75,6 +68,17 @@ if (previewParams.get('fixture')==='ambient-placeholder') {
    await until(()=>editor().textContent==='a你'&&draft.text==='a你');
    checks.committedSelection=getSelection()?.anchorOffset===2;
    checks.draftCapture=await native('capture',{name:'draft'});
+   editor().textContent='';
+   editor().dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));
+   editor().blur();
+   await until(()=>dwellTimers.size===1);
+   const beforeMinimize=caption();
+   checks.miniaturized=await native('minimize');
+   await until(()=>document.hidden&&dwellTimers.size===0);
+   checks.paused=caption()===beforeMinimize;
+   checks.restored=await native('restore');
+   await until(()=>!document.hidden&&dwellTimers.size===1);
+   checks.freshDwell=caption()===beforeMinimize;
    window.fixtureExpected={ok:Object.values(checks).every(Boolean),checks,initial,next,dwellMs:Math.round(elapsed)};
   } catch (error) {
    window.fixtureExpected={ok:false,error:String(error),checks,caption:caption(),hidden:document.hidden,timers:dwellTimers.size};

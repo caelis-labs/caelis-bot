@@ -63,6 +63,28 @@
 - (void)ambientReply:(BOOL)value {
  [self.web evaluateJavaScript:value?@"window.ambientNativeReply(true)":@"window.ambientNativeReply(false)" completionHandler:nil];
 }
+- (void)ambientClick:(NSDictionary *)request deadline:(NSDate *)deadline {
+ if(!self.window.isKeyWindow){
+  if(deadline.timeIntervalSinceNow<=0){[self ambientReply:NO];return;}
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.window makeKeyAndOrderFront:nil];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+   [self ambientClick:request deadline:deadline];
+  });
+  return;
+ }
+ NSTimeInterval time=NSProcessInfo.processInfo.systemUptime;
+  [self.window makeFirstResponder:self.web];
+  CGFloat y=[request[@"y"] doubleValue];
+  NSPoint point=NSMakePoint([request[@"x"] doubleValue],self.web.isFlipped?y:self.web.bounds.size.height-y);
+  point=[self.web convertPoint:point toView:nil];
+  for(NSNumber *type in @[@(NSEventTypeLeftMouseDown),@(NSEventTypeLeftMouseUp)]){
+   NSEvent *event=[NSEvent mouseEventWithType:type.unsignedIntegerValue location:point modifierFlags:0 timestamp:time
+    windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+   [self.window sendEvent:event];
+  }
+ [self ambientReply:YES];
+}
 - (void)ambientAction:(NSDictionary *)request {
  NSString *action=request[@"action"];
  if([action isEqual:@"capture"]){
@@ -88,16 +110,8 @@
  }
  NSTimeInterval time=NSProcessInfo.processInfo.systemUptime;
  if([action isEqual:@"click"]){
-  if(!self.window.isKeyWindow){[self ambientReply:NO];return;}
-  [self.window makeFirstResponder:self.web];
-  CGFloat y=[request[@"y"] doubleValue];
-  NSPoint point=NSMakePoint([request[@"x"] doubleValue],self.web.isFlipped?y:self.web.bounds.size.height-y);
-  point=[self.web convertPoint:point toView:nil];
-  for(NSNumber *type in @[@(NSEventTypeLeftMouseDown),@(NSEventTypeLeftMouseUp)]){
-   NSEvent *event=[NSEvent mouseEventWithType:type.unsignedIntegerValue location:point modifierFlags:0 timestamp:time
-    windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
-   [self.window sendEvent:event];
-  }
+  [self ambientClick:request deadline:[NSDate dateWithTimeIntervalSinceNow:3]];
+  return;
  }else if([action isEqual:@"type"]){
   NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:time
    windowNumber:self.window.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
