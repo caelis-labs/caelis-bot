@@ -1143,13 +1143,18 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
     width: 25px;
   }
 
+  .model-picker-sources {
+    flex: 1;
+  }
+
   dialog.runtime-model-compact .model-picker-sources button {
-    padding-inline: 4px;
+    gap: 3px;
+    padding-inline: 3px;
     font-size: 11px;
   }
 
   .model-picker-source-actions > summary {
-    width: 20px;
+    width: 18px;
   }
 }
 

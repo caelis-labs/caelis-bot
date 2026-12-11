@@ -55,7 +55,11 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
   if(!onboarding){
    check(scope.querySelector('.runtime-dialog-heading .visually-hidden'),'dialog title took a visible row');
    check(scope.querySelectorAll('.model-picker-source-icon').length===3,'provider icons did not render');
-   check([...scope.querySelectorAll('[role=tab] > span:last-child')].every(label=>label.scrollWidth<=label.clientWidth+1),'provider name clipped');
+   for(const label of scope.querySelectorAll('[role=tab] > span:last-child')){
+    const text=document.createRange();
+    text.selectNodeContents(label);
+    check(text.getBoundingClientRect().width<=label.getBoundingClientRect().width,'provider name clipped: '+label.textContent);
+   }
   }
   return {width:innerWidth,theme:document.documentElement.dataset.mode,selected:model('Additional codex').textContent,
    speed:tier(scope,'priority').getAttribute('aria-label'),overflowRail:!!scope.querySelector('.model-picker-thumb')};
