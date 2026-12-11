@@ -113,7 +113,7 @@ migrate automatically between those identities. Release instances keep one
 product lock. Closing a panel or hiding the pet does not quit the application.
 
 Desktop assistant replies can include A2UI Express blocks. The chat panel renders
-complete blocks offline. Telegram and Weixin present those blocks and owned
+complete blocks offline with embedded images and retained chat media. Telegram and Weixin present those blocks and owned
 A2UI attachments as static Markdown at their original position. Buttons can update bounded local bindings or, after
 an explicit click, fill the template with the current field values and submit it
 as a user message to the Session that produced the card. A quoted reply uses
@@ -149,7 +149,9 @@ holds original reads and follow-up receipts while switching tasks, and writes
 screenshots to `output/playwright/worker-tabs`. To check a native macOS window,
 run `BOT_PREVIEW_FIXTURE=worker-tabs BOT_PREVIEW_SURFACE=context BOT_PREVIEW_WIDTH=1150 BOT_PREVIEW_AUTO_CAPTURE=1 bash script/build_and_run.sh --chat-preview`.
 
-For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
+For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
+
+Open [media sources](../script/fixtures/a2ui/media-sources.a2ui) and choose its [companion image](../script/fixtures/a2ui/companion-landscape.svg) to try data binding and remote fallback offline. The example's reserved remote URL is replaced with synthetic media by the fixtures. Run the native chat fixture above with `BOT_PREVIEW_A2UI_CASE=media`, or run `A2UI_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node script/chat-a2ui-author-preview-browser.mjs` after building the frontend for hosted and offline file preview coverage.
 
 A standalone Codex Markdown link to a Notebook `.a2ui` file with the checker's `#sha256=…` fragment pins that version at its original paragraph. Caelis uses the native `PublishArtifact` resource in its attachment row. The retained definition survives later draft edits and history reload. Current button, input and tab state is temporary. The SDK limits structural depth to 50. Bot chat limits expressions to five nested calls per branch. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
 
@@ -162,6 +164,24 @@ The `comparison`, `collection`, `draft`, `exam` and `exam-error` cases cover
 saved read-only and form behavior. The `calculator-file` case checks file placement, local operations and history reopen. The `responsive` case runs native resizes
 from 1340 to 360 CSS pixels and checks the shared composer boundary, reading
 measure, individual block scrolling and multi-column card reflow.
+
+The Bot catalog retains the shipped Express format and pinned Web Core and React
+SDK. Row and Column use the standard alignment and weight properties. Bot adds
+finite spacing, group width, and narrow stacking options to its catalog. Icon
+uses packaged glyphs and Image resolves the packaged Caelis avatar. Regular
+chat image attachments continue to use the existing owned-media path. See
+[A2UI Basic Catalog v1.0](https://a2ui.org/specification/v1.0-basic-catalog-implementation-guide/)
+and the [official Travel walkthrough](https://a2ui.org/quickstart/step-by-step/).
+
+Open [Telegram connection](../script/fixtures/a2ui/telegram-connection.a2ui),
+[two-column settings](../script/fixtures/a2ui/two-column-settings.a2ui), and
+[list detail](../script/fixtures/a2ui/list-detail.a2ui) in the installed preview.
+Use `DEMO-CAELIS` in the Telegram sample. All three use local sample state.
+To run them as retained files in the production chat renderer, use the native
+preview command above with `BOT_PREVIEW_A2UI_CASE` set to
+`layout-telegram-connect`, `layout-telegram-verify`, `layout-telegram-success`,
+`layout-settings` or `layout-list`. Use `BOT_PREVIEW_WIDTH=420` for a narrow
+chat and `BOT_PREVIEW_APPEARANCE=dark` for dark appearance.
 
 Use `BOT_PREVIEW_FIXTURE=chat-combined` with the same native preview command
 to exercise a form and image, file and website links in one reply. The preview
@@ -186,6 +206,24 @@ Set `BOT_INPUT_MENU_BASELINE` to a commit SHA to preview that commit's renderer,
 fixtures and assets. If its dependency lockfile differs, run the preview from a
 checkout of that commit with its own installed dependencies.
 Check real focus, hit regions, display scaling and permissions when affected.
+
+The main-chat placeholder uses only local calendar and foreground snapshot facts.
+An active Worker can supply a hint while the resident composer accepts new
+submissions. Completion requires an observed successful transition. If the
+adapter clears the resident turn identity, or the task outcome is uncertain, the
+composer can still use calendar, weekday and general prompts.
+
+Run the deterministic rules with `node --test script/ambient-placeholder.test.mjs`.
+Set `AMBIENT_PLAYWRIGHT_MODULE` to an installed Playwright `index.mjs` and run
+`node script/ambient-placeholder-browser.mjs` for Chromium and WebKit on both
+browser and desktop renderer entry points. It captures synthetic screenshots
+under `output/playwright/ambient-placeholder`. The native AppKit/WKWebView preview
+uses real dwell intervals, native minimize/restore and native input delivery.
+
+```sh
+BOT_PREVIEW_FIXTURE=ambient-placeholder BOT_PREVIEW_AUTO_CAPTURE=1 \
+  bash script/build_and_run.sh --chat-preview
+```
 
 ### Development signing and permissions
 

@@ -1,0 +1,13 @@
+$/items = [{id:"welcome",name:"欢迎手册",owner:"Caelis Bot",summary:"从日常对话开始，查看 Bot 能提供的帮助。",status:"已就绪"},{id:"review",name:"发布清单",owner:"示例项目组",summary:"检查包体、更新说明和回滚记录。",status:"待复核"},{id:"notes",name:"会议笔记",owner:"示例项目组",summary:"整理本周的讨论项和下一步。",status:"草稿"}]
+$/marked = ""
+$/detail = {id:"welcome",name:"欢迎手册",owner:"Caelis Bot",summary:"从日常对话开始，查看 Bot 能提供的帮助。",status:"已就绪"}
+root = Card(Column([Text("资料库","heading"),Divider(),split],gap="normal"),width="fill",padding="roomy")
+split = Row([navigation,detail],gap="roomy",narrow="stack")
+navigation = Column([Text("示例资料","caption"),items],gap="tight",weight=1)
+items = List(_template($/items,item),gap="tight")
+item = Button(Text($name),variant="borderless",align="start",fill=true,selected=compare("eq",$/detail/id,$id),action=Event("set",{"/detail/id":$id,"/detail/name":$name,"/detail/owner":$owner,"/detail/summary":$summary,"/detail/status":$status}))
+detail = Column([header,Divider(),description,mark],gap="normal",weight=2)
+header = Row([Image("asset:caelis-avatar",variant="avatar",fit="cover"),identity],align="center",narrow="wrap")
+identity = Column([Text($/detail/name,"heading"),Text($/detail/owner,"caption")],gap="tight",weight=1)
+description = Column([Text($/detail/status,"caption"),Text($/detail/summary)],gap="tight")
+mark = Button(Text(choose(compare("eq",$/marked,$/detail/id),"取消标记","标记为待读")),selected=compare("eq",$/marked,$/detail/id),action=Event("set",{"/marked":choose(compare("eq",$/marked,$/detail/id),"",$/detail/id)}))

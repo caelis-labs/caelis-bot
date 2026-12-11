@@ -139,6 +139,9 @@ async page=>{
  const fixturesPayload={main:mainStages,failed:failedFixture,cancelled:cancelledFixture,tasks:[taskMain,taskFailed,taskCancelled],pngBase64};
 
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{
+  value:{writeText:async text=>{window.fixtureCopied=text}},
+ }));
  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({
   contentType:'text/javascript',
   body:source.replace('switch(method){',`switch(method){
@@ -202,8 +205,8 @@ async page=>{
  check(await longInput.evaluate(node=>{
   const toggle=node.querySelector('.user-message-toggle').getBoundingClientRect();
   const copy=node.querySelector('.worker-message-actions .copy-text').getBoundingClientRect();
-  return toggle.right<=copy.left;
- }),'user disclosure overlaps the full-message copy action');
+  return toggle.bottom<=copy.top;
+ }),'full-message copy must sit below the user disclosure');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 1 should default to collapsed');
  check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已完成，用时 1 分 3 秒','turn 1 collapsed trigger label mismatch');
  check(await turn1El.locator('[data-worker-message="t1-progress-1"]').count()===0,'collapsed turn 1 leaked intermediate progress outside');
@@ -333,7 +336,81 @@ async page=>{
  await narrowScroll.hover();
  await page.mouse.wheel(0,-5000);
  await page.waitForFunction(()=>document.querySelector('.desktop-worker-pane .worker-chat-scroll').scrollTop<1);
- await narrowScroll.locator('[data-worker-message="t1-input"] .worker-message-actions .copy-text').click({trial:true});
+
+ const checkCopy=async (id,text,user)=>{
+  const row=page.locator(`[data-worker-message="${id}"]`);
+  const body=row.locator(user?'.worker-user-text':':scope > .markdown-body');
+  const copy=row.locator(':scope > .worker-message-actions > .copy-text');
+  const geometry=()=>row.evaluate((node,user)=>{
+   const body=node.querySelector(user?'.worker-user-text .markdown-body':':scope > .markdown-body');
+   const content=user?node.querySelector('.worker-user-bubble'):node;
+   const lastContent=user?content:node.querySelector(':scope > .artifacts')??body;
+   const button=node.querySelector(':scope > .worker-message-actions > .copy-text');
+   const b=body.getBoundingClientRect(),c=content.getBoundingClientRect(),a=button.getBoundingClientRect();
+   const range=document.createRange();range.selectNodeContents(body);
+   return {below:a.top>=lastContent.getBoundingClientRect().bottom,aligned:Math.abs(user?a.right-c.right:a.left-b.left)<1,
+    fullWidth:Math.abs(b.right+Number.parseFloat(getComputedStyle(content).paddingRight)-c.right+(user?30:0))<1,
+    lines:Array.from(range.getClientRects(),r=>[r.x-b.x,r.y-b.y,r.width,r.height])};
+  },user);
+  const waitForCopy=shown=>page.waitForFunction(({id,shown})=>{
+   const node=document.querySelector(`[data-worker-message="${id}"] > .worker-message-actions > .copy-text`);
+   if(!node)return false;
+   const style=getComputedStyle(node);
+   return style.opacity===(shown?'1':'0')&&style.pointerEvents===(shown?'auto':'none');
+  },{id,shown},{timeout:3000});
+  const assertClipboard=async()=>{
+   await page.waitForFunction(()=>typeof window.fixtureCopied==='string');
+   check(await page.evaluate(()=>window.fixtureCopied)===text,`${id}: copy lost original text`);
+  };
+
+  await copy.scrollIntoViewIfNeeded();
+  await page.mouse.move(1,1);
+  await waitForCopy(false);
+  const initial=await geometry();
+  check(initial.below&&initial.aligned&&initial.fullWidth,`${id}: copy placement or text width is wrong`);
+  await body.hover();
+  await waitForCopy(true);
+  check(JSON.stringify(await geometry())===JSON.stringify(initial),`${id}: hover shifted wrapping`);
+  await copy.hover();
+  await waitForCopy(true);
+  await page.evaluate(()=>{window.fixtureCopied=undefined});
+  await copy.click();
+  await assertClipboard();
+  await page.mouse.move(1,1);
+
+  if(user){
+   const toggle=row.locator('.user-message-toggle');
+   check(await toggle.getAttribute('aria-expanded')==='false','copy unfolded user input');
+   await toggle.click();
+   check(await toggle.getAttribute('aria-expanded')==='true','user input did not expand');
+   await toggle.click();
+   check(await toggle.getAttribute('aria-expanded')==='false','user input did not fold again');
+   await page.mouse.move(1,1);
+   await toggle.focus();
+   await page.keyboard.press('Tab');
+   const focused=()=>copy.evaluate(node=>node===document.activeElement);
+   // macOS WebKit can reserve plain Tab for text fields and Option-Tab for all controls.
+   if(!await focused()){
+    await toggle.focus();
+    await page.keyboard.press('Alt+Tab');
+   }
+   check(await focused(),'Keyboard navigation did not focus user copy');
+   await waitForCopy(true);
+   await page.evaluate(()=>{window.fixtureCopied=undefined});
+   await page.keyboard.press('Enter');
+   await assertClipboard();
+  }
+ };
+ await checkCopy('t1-input',turn1[0].text,true);
+ await checkCopy('t1-final',turn1.at(-1).text,false);
+ await page.setViewportSize({width:520,height:844});
+ await page.goto(base+'/?surface=worker-task&task=fixture-386&lang=zh-CN');
+ await scrollEl.locator('[data-worker-message="t2-final"]').waitFor();
+ await scrollEl.hover();
+ await page.mouse.wheel(0,-5000);
+ await page.waitForFunction(()=>document.querySelector('.worker-chat-scroll').scrollTop<1);
+ await checkCopy('t1-input',turn1[0].text,true);
+ await checkCopy('t1-final',turn1.at(-1).text,false);
 
  check(errors.length===0,'uncaught renderer errors: '+errors.join('\n'));
  return {

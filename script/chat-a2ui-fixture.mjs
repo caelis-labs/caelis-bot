@@ -1,16 +1,20 @@
+import {a2uiMediaFixture} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFileFixture} from './chat-a2ui-file-fixture.mjs';
 import {a2uiChartsFixture} from './chat-a2ui-charts-fixture.mjs';
 import {a2uiChartRegression} from './chat-a2ui-chart-regression.mjs';
 import {chatResponsiveFixture} from './chat-responsive-fixture.mjs';
 import {a2uiInteractiveFixture} from './chat-a2ui-interactive-fixture.mjs';
+import {a2uiLayoutFixture} from './chat-a2ui-layout-fixture.mjs';
 import {comparison, collection, draft, exam} from './a2ui-chat-examples.mjs';
 
 // Synthetic snapshots for the existing native chat preview. The panel, Markdown
 // parser, Express compiler and renderer are the production build.
-export const a2uiFixture = a2uiInteractiveFixture + a2uiFileFixture + a2uiChartsFixture + a2uiChartRegression + chatResponsiveFixture + String.raw`
+export const a2uiFixture = a2uiMediaFixture + a2uiLayoutFixture + a2uiInteractiveFixture + a2uiFileFixture + a2uiChartsFixture + a2uiChartRegression + chatResponsiveFixture + String.raw`
 window.fixtureA2ui = async () => {
  let id = 'chat-a2ui-fixture';
  const screenshot = ${JSON.stringify(process.env.BOT_PREVIEW_A2UI_CASE ?? 'draft')};
+ if (screenshot === 'media') return window.fixtureA2uiMedia();
+ if (screenshot.startsWith('layout-')) return window.fixtureA2uiLayout(screenshot);
  if (screenshot === 'calculator-file') return window.fixtureA2uiFile();
  if (screenshot.startsWith('charts-regression')) return window.fixtureA2uiChartRegression(screenshot);
  if (screenshot.startsWith('charts')) return window.fixtureA2uiCharts();
@@ -18,7 +22,7 @@ window.fixtureA2ui = async () => {
  if (screenshot.startsWith('interactive')) return window.fixtureInteractiveCards();
  const first = '<a2ui>\nroot = Card(summary)\nsummary = Column([Text("Review summary", "title"), Divider(), results])\nresults = Row([Text("2 ready"), Text("1 waiting", "caption")])\n</a2ui>';
  const second = '<a2ui>\nroot = Card(Text("Pending · Architecture"))\n</a2ui>';
- const invalid = '<a2ui>\nroot = Image("https://example.test/'+ 'long-invalid-source-'.repeat(14) +'never-load.png")\n</a2ui>';
+ const invalid = '<a2ui>\nroot = Image(123,variant="'+ 'long-invalid-source-'.repeat(14) +'invalid")\n</a2ui>';
  const truncated = '<a2ui>\nroot = Text("unfinished")';
  const before = '**Review update.** Two items are ready and one is waiting.\n\n';
  const between = '\n\nFeedback is still due on the architecture review.\n\n';

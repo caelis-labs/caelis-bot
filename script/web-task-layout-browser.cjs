@@ -25,7 +25,8 @@ async page=>{
  const unconfirmed={id:'unconfirmed',title:'等待原始回执',status:'unknown',outcome:'unknown',lastActivityAt:time(-30000)};
  const unconfirmedDone={id:'unconfirmed-done',title:'等待完成回执',status:'completed',outcome:'unconfirmed',lastActivityAt:time(-35000)};
  const pending={id:'pending',title:'等待 Worker 启动',status:'pending',lastActivityAt:time(-40000)};
- const mixed=[running,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending];
+ const interrupted={id:'interrupted',title:'恢复中断的报告',status:'interrupted',lastActivityAt:time(-48*hour)};
+ const mixed=[interrupted,running,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending];
  const tasks=[task,legacy,boundary,older,resumed,...mixed];
  const manyCompleted=Array.from({length:16},(_,i)=>({id:'completed-'+i,title:'近期回归记录 '+String(i+1).padStart(2,'0'),status:'completed',lastActivityAt:time(-360000-i*300000)}));
  const moreRunning=Array.from({length:9},(_,i)=>({id:'running-'+i,title:'正在运行 '+String(i+1).padStart(2,'0'),status:'working',outcome:'unconfirmed',createdAt:time(-72*hour-i*1000)}));
@@ -45,7 +46,7 @@ async page=>{
   row('failed-command','tool','',{status:'failed',workerTool:{kind:'execute',title:'npm test -- missing-suite',output:'Fixture error: suite not found',exitCode:2}}),
   row('final','assistant','报告已统一输出 UTC，跨时区测试全部通过。\n\n'+Array.from({length:9},(_,i)=>`检查记录 ${i+1}：原始字段和列顺序保持不变，验证涵盖夏令时切换及跨日边界。`).join('\n\n'),{workerPhase:'final_answer'}),
  ];
- let hiddenOnly=false,listFails=false;
+ let emptyList=false,listFails=false;
  const sends=[];
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname,args=route.request().postDataJSON()?.args??[];
@@ -53,7 +54,7 @@ async page=>{
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-workbench',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
+  if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((emptyList?[]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
   if(path==='/api/v1/tasks/worker-observation')return json({
    task:{...selected,status:selected===legacy?'failed':selected?.status,statusCurrent:true},
@@ -90,32 +91,24 @@ async page=>{
  const expectRows=async expected=>{
   await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('.desktop-worker-row strong')].map(el=>el.textContent))===JSON.stringify(expected),expected.map(entry=>entry.title));
  };
- await expectRows([running,task,boundary]);
- check(await pane.getByRole('heading').count()===1&&await pane.getByRole('button',{name:/查看全部历史|返回近期任务/}).count()===0,'the list still has extra sections or history controls');
+ const expectAllRows=()=>expectRows(tasks.toSorted((a,b)=>activity(b)-activity(a)));
+ await expectAllRows();
  check(await taskRow(running).locator('.desktop-worker-machine').count()===0,'local work has a machine badge');
- await page.clock.setFixedTime(new Date(fixed+1));
- await expectRows([running,task]);
- // The original owner can report a live ACP turn while its input receipt is
- // pending. Leave the old activity timestamp in place until native activity arrives.
+ for(const [entry,label] of [[interrupted,'已中断'],[failed,'失败'],[cancelled,'已中断'],[input,'需要确认'],[unknown,'结果待确认']]){
+  await taskRow(entry).getByText(label,{exact:true}).waitFor();
+ }
+ await taskRow(interrupted).click();
+ await pane.getByRole('tab',{name:interrupted.title,exact:true}).waitFor();
+ await pane.locator('.worker-tab-add').click();
  resumed.status='running';
  resumed.outcome='unknown';
- await expectRows([running,resumed,task]);
  await taskRow(resumed).getByRole('img',{name:'运行中',exact:true}).waitFor();
- await toggle.click();
- await pane.waitFor({state:'hidden'});
- await toggle.click();
- await expectRows([running,resumed,task]);
- await page.reload();
- await toggle.waitFor();
- if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
- await expectRows([running,resumed,task]);
  resumed.lastActivityAt=time(1);
- await expectRows([resumed,running,task]);
+ await expectAllRows();
  resumed.status='completed';
  resumed.outcome='accepted';
- await expectRows([running,resumed,task]);
  tasks.push(...manyCompleted);
- await expectRows([running,resumed,task,...manyCompleted.slice(0,5)]);
+ await expectAllRows();
  await page.screenshot({path:out+'/task-list-compact-wide.png'});
  const divider=page.getByRole('separator');
  await page.setViewportSize({width:810,height:850});
@@ -135,9 +128,9 @@ async page=>{
  check(badgeLayout.badge==='fedora'&&badgeLayout.width>=320&&badgeLayout.width<390&&badgeLayout.truncated&&badgeLayout.badgeFits&&badgeLayout.aligned&&badgeLayout.withinRow&&badgeLayout.palette!=='rgba(0, 0, 0, 0)',JSON.stringify(badgeLayout));
  await page.screenshot({path:out+'/task-list-compact-split-dark.png'});
  tasks.push(...moreRunning);
- await expectRows([...moreRunning,running]);
+ await expectAllRows();
  tasks.splice(tasks.length-moreRunning.length,moreRunning.length);
- await expectRows([running,resumed,task,...manyCompleted.slice(0,5)]);
+ await expectAllRows();
  await page.setViewportSize({width:1360,height:900});
  await divider.press('Home');
  await page.emulateMedia({colorScheme:'light'});
@@ -201,7 +194,7 @@ async page=>{
 
  const newTab=pane.locator('.worker-tab-add');
  await newTab.click();
- await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
+ await taskRow(running).getByRole('img',{name:'运行中',exact:true}).waitFor();
  await chat.locator('.task-message-action').filter({hasText:legacy.title}).click();
  await pane.locator('.worker-turn-terminal, .worker-run-failed').waitFor();
  await pane.locator('.worker-turn-process > button').click();
@@ -239,10 +232,10 @@ async page=>{
  check(await pane.locator('.worker-run-failed').count()===0,'pending receipt looked like a task failure');
  listFails=true;await newTab.click();
  await pane.locator('.desktop-worker-list-scroll .text-action').waitFor();
- listFails=false;hiddenOnly=true;
+ listFails=false;emptyList=true;
  await pane.locator('.desktop-worker-list-scroll .text-action').click();
- await pane.getByText('暂无运行中或最近完成的任务',{exact:true}).waitFor();
+ await pane.getByText('暂无任务',{exact:true}).waitFor();
  check(!errors.length,errors.join('\n'));
  return {mainChatSplitAndReturn:true,orderedGroups:2,expandedOutput:true,operationFailure:true,terminalFailure:true,pendingReceipt:true,
-  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,recentActivity:true,rollingBoundary:true,oldTaskResumed:true,mixedStates:true,softTarget:8,allTenRunning:true,narrowMachineBadge:badgeLayout,hiddenOnlyEmpty:true,errors};
+  blankNamedComposer:true,originalDraftTarget:true,latestCenterAndHeight:true,narrowToggle:true,oldRecord:true,listRetry:true,orderedByActivity:true,oldTaskResumed:true,mixedStates:true,allRetainedTasks:true,allTenRunning:true,narrowMachineBadge:badgeLayout,emptyListEmpty:true,errors};
 }

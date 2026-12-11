@@ -25,7 +25,7 @@
  for(NSNumber *width in @[@1040,@390])for(NSString *view in @[@"onboarding",@"settings"])for(NSNumber *fallback in @[@NO,@YES])[cases addObject:@{@"view":view,@"width":width,@"fallback":fallback}];self.cases=cases;
  [self load:@"chat" fallback:NO];[self.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
 }
-- (void)load:(NSString *)view fallback:(BOOL)fallback { [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"%@?view=%@%@",self.url,view,fallback?@"&fallback=1":@""]]]]; }
+- (void)load:(NSString *)view fallback:(BOOL)fallback { [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"%@?view=%@&native-webkit=1%@",self.url,view,fallback?@"&fallback=1":@""]]]]; }
 - (void)command:(NSMenuItem *)item {
  if(item.tag==5){[NSApp terminate:nil];return;}
  if(item.tag==0){[self capture:@"manual" completion:nil];return;}

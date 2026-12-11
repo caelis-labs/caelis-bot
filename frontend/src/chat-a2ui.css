@@ -36,10 +36,43 @@
  gap: 10px;
  min-width: 0;
 }
-.chat-a2ui-row { flex-wrap: wrap; }
+.chat-a2ui-row { flex-wrap: wrap; align-items: var(--a2ui-row-align, stretch); }
+.chat-a2ui-row[data-narrow="stack"] { flex-wrap: nowrap; }
+:is(.chat-a2ui-row, .chat-a2ui-column)[data-gap="tight"] { gap: 5px; }
+:is(.chat-a2ui-row, .chat-a2ui-column)[data-gap="roomy"] { gap: 20px; }
+.chat-a2ui-card[data-padding="tight"] { padding: 8px; }
+.chat-a2ui-card[data-padding="roomy"] { padding: clamp(14px, 4cqi, 28px); }
+.chat-a2ui-surface :is(.chat-a2ui-card, .chat-a2ui-column, .chat-a2ui-row)[data-a2ui-width] {
+ box-sizing: border-box;
+ inline-size: 100%;
+}
+.chat-a2ui-surface [data-a2ui-width="compact"] {
+ max-inline-size: 21rem;
+ margin-inline: auto;
+}
+.chat-a2ui-surface [data-a2ui-width="reading"] {
+ max-inline-size: 32rem;
+ margin-inline: auto;
+}
 .chat-a2ui-column { flex-direction: column; }
+:is(.chat-a2ui-row, .chat-a2ui-column)[data-justify="stretch"] > * { flex: 1 1 auto; }
+.chat-a2ui-row[data-direction="horizontal"] {
+ flex-wrap: nowrap;
+ overflow-x: auto;
+}
+.chat-a2ui-row[data-direction="horizontal"] > [role="listitem"] { flex: 0 0 auto; max-inline-size: min(24rem, 100%); }
 .chat-a2ui-row > *, .chat-a2ui-column > *, .chat-a2ui-row [role="listitem"] { min-width: 0; }
 
+.markdown-body .chat-a2ui-section-title {
+ margin: 0;
+ color: var(--ink);
+ font-size: 1.42em;
+ font-weight: 700;
+ line-height: 1.24;
+}
+.markdown-body .chat-a2ui-text-md > :first-child { margin-block-start: 0; }
+.markdown-body .chat-a2ui-text-md > :last-child { margin-block-end: 0; }
+.chat-a2ui-image-fallback { color: var(--muted); }
 .chat-a2ui-title { display: block; font-size: 1.13em; line-height: 1.35; }
 .chat-a2ui-caption, .markdown-body .chat-a2ui-local, .chat-a2ui-hint {
  color: var(--muted);
@@ -271,6 +304,16 @@ button.chat-a2ui-submit:disabled {
 }
 
 .chat-a2ui-action { min-width: 0; }
+.chat-a2ui-action[data-fill] { align-self: stretch; }
+.chat-a2ui-action[data-fill] .chat-a2ui-button {
+ min-block-size: 38px;
+ inline-size: 100%;
+}
+.chat-a2ui-action[data-fill] .chat-a2ui-button:disabled {
+ color: var(--muted);
+ background: var(--caelis-action-disabled);
+ opacity: 1;
+}
 .chat-a2ui-button {
  min-height: 32px;
  border: 1px solid var(--a2ui-control-border);
@@ -330,10 +373,55 @@ button.chat-a2ui-submit:disabled {
 }
 
 @container chat-content (max-width: 540px) {
- .chat-a2ui-row:has(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart) {
+ .chat-a2ui-row:not([data-narrow]):has(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart) {
   flex-direction: column;
  }
 }
+
+@container chat-content (max-width: 480px) {
+ .chat-a2ui-row[data-narrow="stack"] {
+  flex-direction: column;
+  align-items: stretch;
+ }
+}
+
+.chat-a2ui-icon {
+ display: inline-grid;
+ place-items: center;
+ align-self: center;
+ inline-size: 1.35em;
+ block-size: 1.35em;
+}
+.chat-a2ui-icon[data-tone="muted"] { color: var(--muted); }
+.chat-a2ui-icon svg { inline-size: 100%; block-size: 100%; }
+.chat-a2ui-icon[data-variant="badge"] {
+ inline-size: 3.5rem;
+ block-size: 3.5rem;
+ border-radius: 50%;
+ background: var(--caelis-selected);
+ color: var(--caelis-selected-text);
+}
+.chat-a2ui-icon[data-variant="badge"][data-tone="accent"] {
+ background: var(--accent);
+ color: var(--on-accent);
+}
+.chat-a2ui-icon[data-variant="badge"] svg { inline-size: 56%; block-size: 56%; }
+.markdown-body img.chat-a2ui-image {
+ display: block;
+ inline-size: 100%;
+ max-inline-size: min(100%, var(--a2ui-image-width, 13rem));
+ aspect-ratio: var(--a2ui-image-ratio, auto);
+ margin: 0;
+}
+.chat-a2ui-image[data-variant="icon"] { --a2ui-image-width: 2rem; --a2ui-image-ratio: 1; }
+.chat-a2ui-image[data-variant="avatar"] {
+ --a2ui-image-width: 3.5rem;
+ --a2ui-image-ratio: 1;
+ border-radius: 50%;
+}
+.chat-a2ui-image[data-variant="smallFeature"] { --a2ui-image-width: 6rem; }
+.chat-a2ui-image[data-variant="largeFeature"] { --a2ui-image-width: 100%; max-block-size: 25rem; }
+.chat-a2ui-image[data-variant="header"] { --a2ui-image-width: 100%; --a2ui-image-ratio: 3; }
 
 .chat-a2ui-grid {
  display: grid;
@@ -348,6 +436,7 @@ button.chat-a2ui-submit:disabled {
  max-width: 100%;
 }
 .chat-a2ui-grid[data-gap="tight"] { gap: 5px; }
+.chat-a2ui-grid[data-gap="roomy"] { gap: 20px; }
 .chat-a2ui-grid > *, .chat-a2ui-cell { min-width: 0; }
 .chat-a2ui-cell { grid-column: span var(--cell-span); }
 .chat-a2ui-grid .chat-a2ui-action > .chat-a2ui-button {
@@ -357,6 +446,9 @@ button.chat-a2ui-submit:disabled {
  padding-inline: 4px;
  white-space: nowrap;
 }
+.chat-a2ui-grid[data-accent="success"] { --a2ui-accent: var(--caelis-success); --a2ui-on-accent: var(--surface); }
+.chat-a2ui-grid[data-accent="warning"] { --a2ui-accent: var(--caelis-warning); --a2ui-on-accent: var(--surface); }
+.chat-a2ui-grid[data-accent="danger"] { --a2ui-accent: var(--caelis-error); --a2ui-on-accent: var(--surface); }
 .chat-a2ui-grid[data-accent="orange"] {
  --a2ui-accent: #a9450d;
  --a2ui-on-accent: #fff;
@@ -396,7 +488,13 @@ button.chat-a2ui-submit:disabled {
  outline: 2px solid var(--a2ui-accent, var(--accent));
  outline-offset: 1px;
 }
-.chat-a2ui-button:focus-visible {
+.chat-a2ui-action[data-fill] .chat-a2ui-button[data-variant="borderless"][aria-pressed="true"] {
+ color: var(--caelis-selected-text);
+ background: var(--caelis-selected);
+ outline: none;
+}
+.chat-a2ui-button:focus-visible,
+.chat-a2ui-action[data-fill] .chat-a2ui-button[data-variant="borderless"][aria-pressed="true"]:focus-visible {
  outline: 2px solid var(--caelis-focus);
  outline-offset: 3px;
 }
@@ -413,7 +511,7 @@ button.chat-a2ui-submit:disabled {
  flex: 0 1 auto;
  margin-block: 0;
 }
-.artifacts > .chat-a2ui-file:has(:is(.message-table, .chat-a2ui-chart, .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
+.artifacts > .chat-a2ui-file:has(:is(.message-table, .chat-a2ui-chart, [data-a2ui-width="fill"], .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
  flex: 1 1 100%;
  width: 100%;
 }

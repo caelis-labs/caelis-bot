@@ -11,36 +11,74 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
-	a, err := New(t.TempDir(), Host{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	for _, id := range []string{"codex", "caelis"} {
-		profile := api.RuntimeSettings{Runtime: id, CLIPath: filepath.Join(t.TempDir(), "missing-runtime")}
-		if err := a.setup.saveProfile(profile); err != nil {
-			t.Fatal(err)
-		}
-		models, err := a.setup.SetupModels(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(models) != 0 || a.HasRuntimeChoice() {
-			t.Fatal("inspection exposed unavailable models or selected a runtime", models)
-		}
-		if err := a.setup.applySelectedModel(t.Context(), "conversation", id, api.WorkExecutionSettings{Model: "not-available"}); err == nil {
-			t.Fatal("unready model accepted")
-		}
-	}
-	if a.HasRuntimeChoice() {
-		t.Fatal("failed selection changed resident")
-	}
-	if _, err := os.Stat(filepath.Join(a.root, "runtime.json")); !os.IsNotExist(err) {
-		t.Fatal("inspection wrote resident selection", err)
+	const model = "previous-model"
+	for _, tc := range []struct {
+		runtime   string
+		catalog   api.SetupState
+		blockCode string
+	}{
+		{"codex", api.SetupState{State: "missing"}, "worker_model_unavailable"},
+		{"caelis", api.SetupState{State: "missing"}, "worker_model_unavailable"},
+		{
+			runtime: "codex",
+			catalog: api.SetupState{
+				State: "unavailable",
+				Models: []api.SetupChoice{{
+					Value:      model,
+					Parameters: &api.ModelOption{Model: model},
+				}},
+			},
+			blockCode: "worker_catalog_unavailable",
+		},
+	} {
+		t.Run(tc.runtime+"/"+tc.catalog.State, func(t *testing.T) {
+			a, err := newApplication(t.TempDir(), Host{}, func(id string) (providerFactory, error) {
+				return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) {
+					return &switchEngine{testEngine: newTestEngine(), id: id}, nil
+				}}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+
+			profile := api.RuntimeSettings{Runtime: tc.runtime, CLIPath: filepath.Join(t.TempDir(), "missing-runtime")}
+			if err := a.setup.saveProfile(profile); err != nil {
+				t.Fatal(err)
+			}
+			// A missing executable can still use the host's running Codex server.
+			// Supply the catalog result at discovery, before either product entry point uses it.
+			adapter := a.setup.catalogAdapters[tc.runtime]
+			adapter.inspect = func(_ context.Context, got api.RuntimeSettings) (api.SetupState, error) {
+				if got != profile {
+					t.Fatalf("catalog inspected profile %+v, want %+v", got, profile)
+				}
+				return tc.catalog, nil
+			}
+			a.setup.catalogAdapters[tc.runtime] = adapter
+
+			models, err := a.setup.SetupModels(t.Context(), tc.runtime)
+			if err != nil || len(models) != 0 || a.HasRuntimeChoice() {
+				t.Fatalf("catalog inspection returned %d models, selected runtime=%v, err=%v", len(models), a.HasRuntimeChoice(), err)
+			}
+
+			err = a.setup.SaveSelectedModel(t.Context(), "conversation", tc.runtime, api.WorkExecutionSettings{Model: model})
+			var blocked *api.SetupBlockedError
+			if !errors.As(err, &blocked) || blocked.Code != tc.blockCode {
+				t.Fatalf("model selection returned %v, want %s", err, tc.blockCode)
+			}
+			if a.HasRuntimeChoice() {
+				t.Fatal("blocked model selection changed the resident runtime")
+			}
+			if _, err := os.Stat(filepath.Join(a.root, "runtime.json")); !os.IsNotExist(err) {
+				t.Fatalf("runtime selection file should be absent, stat returned %v", err)
+			}
+		})
 	}
 }
 
@@ -221,7 +259,7 @@ func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) 
 }
 
 func TestSaveSelectedModelSanitizesTransportFailure(t *testing.T) {
-	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	a, _ := fixtureApp(t, newTestEngine(), Host{Diagnostics: diagnosticlog.New(t.TempDir())})
 	a.setup.catalogAdapters["caelis"] = catalogAdapter{
 		inspect: func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
 			return api.SetupState{}, errors.New("GET /private/config?api_key=secret: status 502")

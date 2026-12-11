@@ -4,8 +4,10 @@ import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
+import {companionImage, remoteImage} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFixture} from './chat-a2ui-fixture.mjs';
 import {localChatFilesFixture} from './chat-local-files-fixture.mjs';
+import {ambientPlaceholderFixture} from './ambient-placeholder-native-fixture.mjs';
 
 const runtime=String.raw`
 let revision=1,streamTimer=0,recordFrame=0,petState='idle';
@@ -933,6 +935,8 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='PickFiles')return draftFiles;
  if(method==='PasteAttachments')return {handled:true,files:draftFiles};
  if(method==='ArtifactExcerpt')return '本轮使用独立配置核对历史消息、原始附件与浏览器刷新恢复。\n\n另一段内容不会出现在摘要。';
+ if(window.fixtureA2uiImageRead&&['MediaImage','LocalChatImage'].includes(method))return window.fixtureA2uiImageRead(method,args[0],['__MEDIA_ONE__','__MEDIA_TWO__']);
+ if(method==='OpenMessageLink'&&window.fixtureA2uiLinkOpen)return window.fixtureA2uiLinkOpen(args[0]);
  if(method==='MediaImage')return args[0]==='media-fixture-one'?'__MEDIA_ONE__':'__MEDIA_TWO__';
  if(method==='LocalChatImage')return window.localChatFileData?.images[args[0]]?.[args[1]?0:1];
  if(method==='OpenLocalChatFile'){window.localChatFileOpens.push(args[0]);return;}
@@ -987,9 +991,19 @@ const longFrames=process.env.BOT_WORKER_LONG_HISTORY_REPLAY
 const longWorker=longFrames?'\nwindow.fixtureLongWorker='+JSON.stringify(longFrames)+
  ';window.fixtureLongWorkerHashes='+JSON.stringify(longFrames.map(frame=>Object.fromEntries(frame.observation.items.map(item=>
   [item.id,createHash('sha256').update(JSON.stringify(item)).digest('hex')]))))+';':'';
+const mediaCase = process.env.BOT_PREVIEW_FIXTURE === 'a2ui' && process.env.BOT_PREVIEW_A2UI_CASE === 'media';
+const mediaServer = mediaCase && createServer((req,res)=>{
+ if(req.url !== '/sample.svg'){res.writeHead(404);res.end();return;}
+ res.setHeader('Content-Type','image/svg+xml');
+ res.setHeader('Cache-Control','no-store');
+ res.end(remoteImage);
+});
+if(mediaServer) await new Promise(resolve=>mediaServer.listen(0,'127.0.0.1',resolve));
+const mediaSetup = mediaServer ? '\nwindow.fixtureMediaOrigin='+JSON.stringify('http://127.0.0.1:'+mediaServer.address().port)+';\n' : '';
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replace('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?a2uiFixture:'')+localFiles+toolReplay+longWorker);return;}
+ if(mediaCase && path==='/companion-landscape.svg'){res.setHeader('Content-Type','image/svg+xml');res.end(companionImage);return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replaceAll('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?mediaSetup+a2uiFixture:'')+localFiles+toolReplay+longWorker+(process.env.BOT_PREVIEW_FIXTURE==='ambient-placeholder'?ambientPlaceholderFixture:''));return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}

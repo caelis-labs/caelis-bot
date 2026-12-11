@@ -37,7 +37,8 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const [layout,setLayout]=useState(()=>readLayout(key));
  const routeOpen=web?.open??layout.open;
  const route=web?.route;
- const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:layout.task,routeOpen));
+ const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:undefined,routeOpen));
+ const [restoreTask,setRestoreTask]=useState(()=>isWeb?'':layout.task);
  const open=routeOpen&&!!tabs.active;
  const taskID=tabs.active?.task??'';
  const [tabFocus,setTabFocus]=useState(0);
@@ -60,6 +61,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    web.navigate(target);
    return;
   }
+  if(!isWeb)setRestoreTask('');
   setTabs(next);
   if(focus)setTabFocus(value=>value+1);
  };
@@ -91,6 +93,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    const prefix=section?.startsWith('toggle-worker:')?'toggle-worker:':'worker:';
    const task=section?.startsWith(prefix)?section.slice(prefix.length):'';
    if(!task)return;
+   setRestoreTask('');
    if(prefix==='toggle-worker:'&&open&&task===taskID){
     if(worker.current?.contains(document.activeElement))toggle.current?.focus({preventScroll:true});
     setLayout(value=>({...value,open:false}));
@@ -119,8 +122,8 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   }
  },[route]);
  useEffect(()=>{
-  if(!isWeb)setLayout(value=>value.task===taskID?value:{...value,task:taskID});
- },[isWeb,taskID]);
+  if(!isWeb&&!restoreTask)setLayout(value=>value.task===taskID?value:{...value,task:taskID});
+ },[isWeb,restoreTask,taskID]);
  useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(layout));}catch{}},[key,layout]);
  useLayoutEffect(()=>{split.current?.style.setProperty('--chat-share',`${layout.ratio*100}%`);},[layout.ratio]);
  useLayoutEffect(()=>{
@@ -134,6 +137,12 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const openTasks=useMemo(()=>tabs.tabs.flatMap(tab=>tab.task?[tab.task]:[]),[tabs.tabs]);
  const output=useWorkerOutput(taskID,readingWorker,readHistory,readObservation,undefined,true,openTasks);
  const taskList=useWorkerTasks(workerVisible,!taskID);
+ useEffect(()=>{
+  if(!restoreTask||!workerVisible||!taskList.tasks)return;
+  // Restore only a task that the current profile's successful list confirms.
+  if(taskList.tasks.some(task=>task.id===restoreTask))setTabs(value=>openWorkerTab(value,restoreTask));
+  setRestoreTask('');
+ },[restoreTask,taskList.tasks,workerVisible]);
  useLayoutEffect(()=>{
   if(!isWeb||!compact||document.activeElement!==document.body)return;
   // A hash navigation can make the previous pane inert before it can move focus.

@@ -359,7 +359,7 @@ body[data-surface="history"] {
 }
 
 /* The message keeps the same left edge and avatar gap when a wide block appears. */
-.history-surface .message.assistant:has(> :is(.markdown-body, .artifacts) :is(.message-table, .code-block, .chat-a2ui-chart, .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
+.history-surface .message.assistant:has(> :is(.markdown-body, .artifacts) :is(.message-table, .code-block, .chat-a2ui-chart, [data-a2ui-width="fill"], .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
   width: 100%;
 }
 
@@ -1756,6 +1756,7 @@ button.sent-file:focus-visible {
 }
 
 .composer-scroll {
+  position: relative;
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
@@ -1780,19 +1781,56 @@ button.sent-file:focus-visible {
   line-height: 24px;
 }
 
-.composer-editor[data-empty="true"]:not([data-composing="true"])::before {
-  content: attr(data-placeholder);
+/* A CJK font supplies the native caret metrics alongside the glyphs on macOS. */
+:root[data-native-webkit] .composer-editor[contenteditable],
+:root[data-native-webkit] .composer-placeholder {
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* WebKit needs an inline text box to paint a blank caret. Start the existing
+   empty line, including when the browser leaves a block around its trailing BR. */
+:root[data-native-webkit] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]):not(:has(> :is(div, p, li):only-child))::before,
+:root[data-native-webkit] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]) > :is(div, p, li):only-child::before {
+  content: "\200b";
+  pointer-events: none;
+}
+
+/* The static block position sits at the editor's first line, after any
+   attachment/quote rows. Absolute positioning keeps it out of editor sizing. */
+.composer-placeholder {
   position: absolute;
-  inset-inline-start: 0;
-  inset-inline-end: 0;
-  top: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  inset-inline: 0;
+  display: block;
+  height: 24px;
+  overflow: clip;
+  font-size: 14px;
+  line-height: 24px;
   color: var(--muted);
   pointer-events: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.composer-placeholder:has(+ .composer-editor[data-composing="true"]) {
+  visibility: hidden;
+}
+
+.composer-placeholder > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-placeholder-enter {
+    animation: composer-placeholder-enter 225ms ease-out;
+  }
+}
+
+@keyframes composer-placeholder-enter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .composer-reference {
