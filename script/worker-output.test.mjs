@@ -542,6 +542,42 @@ test('a window that starts on a tool reports loaded calls, and tool updates keep
  assert.equal(retainWorkerOutput([first,second],[second,late],undefined,true)[0].status,'completed');
 });
 
+test('legacy pagination keeps 40- and 41-row turns intact before and after loading earlier history',async()=>{
+ const {updateWorkerHistory,prependWorkerHistory,isEarlierWorkerHistoryAvailable}=await import('../frontend/src/worker-history-pages.ts');
+ const {workerTurns}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const originalReply='**Complete**\n\n[output](https://example.invalid)';
+ const row=(id,role,turn,text=id)=>({id,role,turn,text,artifacts:[]});
+ const older=[row('old-input','user','old'),row('old-tail','assistant','old')];
+ for(const format of ['messages','items','keyed'])for(const count of [40,41]){
+  const label=`${format}, ${count} rows`;
+  const latest=[row('input','user','latest'),
+   ...Array.from({length:count-2},(_,i)=>row(`step-${i}`,i===0&&format==='keyed'?'user':'assistant','latest')),
+   row('reply','assistant','latest',originalReply)];
+  const records=[...older,...latest];
+  const messages=records.map(({turn,...message})=>message);
+  const items=records.map(({role,turn,...message})=>({...message,kind:role,historyId:message.id,status:'completed',
+   ...(format==='keyed'?{turnKey:turn}:{})}));
+  const history=format==='messages'?{status:'completed',messages}:{status:'completed',messages,history:{items}};
+  const first=updateWorkerHistory(undefined,history);
+  assert.equal(first.earlier.length,0,label);
+  assert.equal(isEarlierWorkerHistoryAvailable(first),true,label);
+  assert.deepEqual(workerMessages(first.latest).map(message=>message.id),latest.map(message=>message.id),label);
+  const loaded=prependWorkerHistory(first,first.remaining[0]);
+  assert.equal(isEarlierWorkerHistoryAvailable(loaded),false,label);
+  assert.equal(loaded.latest,first.latest,label);
+  const [earlierTurn]=workerTurns(workerMessages(loaded.earlier[0]));
+  assert.deepEqual(earlierTurn.rows.map(message=>message.id),older.map(message=>message.id),label);
+  assert.equal(partitionWorkerTurn(earlierTurn,{historic:true}).finalReply,undefined,label);
+  const turns=workerTurns(workerMessages(loaded.latest));
+  assert.equal(turns.length,1,label);
+  assert.equal(partitionWorkerTurn(turns[0],{taskStatus:'completed',isLatestTurn:true}).finalReply?.text,originalReply,label);
+  const interrupted=partitionWorkerTurn(turns[0],{taskStatus:'interrupted',isLatestTurn:true});
+  assert.equal(interrupted.terminalState,'cancelled',label);
+  assert.equal(interrupted.finalReply,undefined,label);
+ }
+});
+
 test('native history keeps the earlier cursor through a moving head and a temporarily smaller page',async()=>{
  const {updateWorkerHistory,prependWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
  const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
@@ -729,7 +765,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  assert.equal(workerToolGroupSummary(groups[2],zh),'已编辑文件');
 });
 
-test('Worker turns stay expanded while running, fold completed process outside the single final reply, and preserve failed or cancelled reasons',async()=>{
+test('Worker turns partition running process and settled replies and preserve failed or cancelled reasons',async()=>{
  const {translator}=await import('../frontend/src/i18n/core.ts');
  const {workerMessages,workerTurns}=await import('../frontend/src/worker-messages.ts');
  const {partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel}=await import('../frontend/src/worker-turn-presentation.ts');
@@ -817,4 +853,46 @@ test('an exact ACP input can move from the sending row into its observed foregro
  assert.deepEqual(workerMessages(history,[first,reply,reconciled]).map(row=>[row.id,row.status]),[
   ['first','completed'],['reply','inProgress'],['followup','completed']
  ]);
+});
+
+test('Worker copy eligibility follows the active turn and a settled final reply',async()=>{
+ const {workerTurns,workerTurnStart}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const item=(id,kind,extra={})=>({id,historyId:id,kind,text:id,status:'completed',artifacts:[],...extra});
+ const legacy=workerMessages({status:'running',messages:[],history:{items:[
+  item('legacy-input','user'),item('legacy-progress','assistant'),item('legacy-tail','assistant'),
+ ]}});
+ const legacyTurns=workerTurns(legacy);
+ assert.equal(legacyTurns.length,1);
+ assert.equal(workerTurnStart(legacy,2),0);
+ assert.deepEqual(partitionWorkerTurn(legacyTurns[0],{activeTurn:'native-active',taskStatus:'running',isLatestTurn:true}),{
+  input:legacy[0],process:legacy.slice(1),running:true,
+ });
+ assert.equal(partitionWorkerTurn(legacyTurns[0],{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'legacy-tail');
+ const noTurnStatus=partitionWorkerTurn(legacyTurns[0],{taskStatus:'running',historic:true});
+ assert.equal(noTurnStatus.finalReply,undefined);
+ assert.equal(noTurnStatus.terminalState,undefined);
+ assert.equal(partitionWorkerTurn(legacyTurns[0],{historic:true,turnStatus:'completed'}).finalReply?.id,'legacy-tail');
+ const stoppedHistory=partitionWorkerTurn(legacyTurns[0],{historic:true,turnStatus:'interrupted'});
+ assert.equal(stoppedHistory.finalReply,undefined);
+ assert.equal(stoppedHistory.terminalState,'cancelled');
+
+ const [native]=workerTurns(workerMessages({status:'running',messages:[],history:{items:[
+  item('input','user',{turnKey:'native-active'}),
+  item('progress','assistant',{turnKey:'native-active',workerPhase:'progress'}),
+  item('provisional-final','assistant',{turnKey:'native-active',workerPhase:'final_answer',status:'inProgress'}),
+ ]}}));
+ assert.equal(partitionWorkerTurn(native,{activeTurn:'native-active',taskStatus:'running',isLatestTurn:true}).finalReply,undefined);
+ const interrupted=partitionWorkerTurn(native,{activeTurn:'native-active',taskStatus:'interrupted',isLatestTurn:true});
+ assert.equal(interrupted.running,false);
+ assert.equal(interrupted.terminalState,'cancelled');
+ assert.equal(interrupted.finalReply,undefined);
+ assert.equal(partitionWorkerTurn({...native,rows:native.rows.slice(0,-1)},{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
+ assert.equal(partitionWorkerTurn(native,{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
+ const untypedTail={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,phase:undefined,status:'completed'}:r)};
+ assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final',
+  'a confirmed completed turn can end in a phase-less final after explicit commentary');
+ assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'running',activeTurn:'later'}).finalReply,undefined);
+ const settled={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,status:'completed'}:r)};
+ assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });

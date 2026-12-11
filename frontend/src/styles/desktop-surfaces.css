@@ -521,6 +521,21 @@ body[data-surface="worker-task"] .worker-chat {
   padding: 12px 14px;
 }
 
+.worker-user-copy {
+  position: relative;
+  block-size: 0;
+}
+
+.worker-user-copy[data-wrap] {
+  block-size: 1lh;
+}
+
+.worker-user-copy > .copy-text {
+  position: absolute;
+  inset-inline-end: -4px;
+  inset-block-end: calc((1lh - 24px) / 2);
+}
+
 .worker-message.assistant {
   padding: 0 2px;
 }
@@ -530,11 +545,7 @@ body[data-surface="worker-task"] .worker-chat {
   padding-block-start: 4px;
 }
 
-.worker-message.user .worker-message-actions {
-  justify-content: flex-end;
-}
-
-.worker-message-actions .copy-text {
+:is(.worker-message-actions, .worker-user-copy) .copy-text {
   opacity: 0;
   pointer-events: none;
   width: 24px;
@@ -543,7 +554,8 @@ body[data-surface="worker-task"] .worker-chat {
 }
 
 .worker-message:hover > .worker-message-actions .copy-text,
-.worker-message-actions .copy-text:focus-visible {
+.worker-user-bubble:hover > .worker-user-copy .copy-text,
+:is(.worker-message-actions, .worker-user-copy) .copy-text:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
