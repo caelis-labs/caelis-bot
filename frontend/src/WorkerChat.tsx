@@ -6,6 +6,7 @@ import {ArtifactLink} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
 import {SentAttachments} from './SentAttachments';
 import {UserMessageText} from './UserMessageText';
+import {WorkerUserBubble} from './WorkerUserBubble';
 import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
@@ -22,6 +23,7 @@ import {classifyWorkerTerminalStatus,formatWorkerTurnDuration,partitionWorkerTur
 import {workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
 
 const emptyExpanded:Record<string,boolean>={};
+type WorkerHistoryWithTurnStatuses=NonNullable<TaskConversation['history']>&{turnStatuses?:Record<string,string>};
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
@@ -42,6 +44,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const historyLoadFailed=!output.conversation&&!hasMessages&&(output.historyFailed||output.environmentUnavailable);
  const requests=showRequests?interactionQueue(output.observation?.approvals,output.observation?.questions):[];
  const status=output.observation?.task.status??output.conversation?.status;
+ const history:WorkerHistoryWithTurnStatuses|null|undefined=output.conversation?.history;
  const failure=output.observation?.task.failure??output.conversation?.failure;
  const currentTask=output.currentObservation?.task;
  const currentStatus=currentTask?.statusCurrent?currentTask.status:undefined;
@@ -133,9 +136,10 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   if(!messages.length)return false;
   const last=workerTurns(messages).at(-1);
   if(!last)return false;
-  const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true});
+  const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true,
+   turnStatus:history?.turnStatuses?.[last.turnKey]});
   return !part.running&&!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
- },[messages,output.observation?.activeTurnKey,status]);
+ },[messages,output.observation?.activeTurnKey,status,history]);
  const taskTerminalState=classifyWorkerTerminalStatus(currentStatus);
  const footerFailureReason=workerFailureReason(failure,t);
  const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
@@ -165,7 +169,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    <div ref={content} className="worker-chat-content">
     {earlierPages}
     <div data-worker-page="latest">
-     <WorkerTimeline messages={messages} elapsed={output.conversation?.history?.elapsedMs} activeTurn={output.observation?.activeTurnKey}
+     <WorkerTimeline messages={messages} history={history} activeTurn={output.observation?.activeTurnKey}
       taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
       live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
     </div>
@@ -195,13 +199,13 @@ const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract,
  expandedTurns:Record<string,boolean>;onToggleTurn:(key:string,next:boolean)=>void;
 }){
  const messages=useMemo(()=>workerMessages(page),[page]);
- return <div data-worker-page="earlier"><WorkerTimeline messages={messages} elapsed={page.history?.elapsedMs}
+ return <div data-worker-page="earlier"><WorkerTimeline messages={messages} history={page.history}
   expandedTurns={expandedTurns} onToggleTurn={onToggleTurn}
   historic report={report} onInteract={onInteract}/></div>;
 });
 
-const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,observing,report,onInteract,historic}:{
- messages:WorkerMessage[];elapsed?:Record<string,number>;activeTurn?:string;taskStatus?:string;failure?:TaskFailure|null;
+const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,observing,report,onInteract,historic}:{
+ messages:WorkerMessage[];history?:WorkerHistoryWithTurnStatuses|null;activeTurn?:string;taskStatus?:string;failure?:TaskFailure|null;
  expandedTurns?:Record<string,boolean>;onToggleTurn?:(key:string,next:boolean)=>void;
  live?:ReadonlySet<string>;observing?:boolean;report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
 }){
@@ -222,14 +226,13 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
   const fileArtifacts=extraArtifacts.filter(file=>!file.id||!isPreviewImageName(file.name));
   return <article key={message.id} data-worker-message={message.id}
    className={`worker-message ${message.role}`} aria-label={message.role==='summary'?t('chat.workbenchReasoningSummary'):undefined}>
-   {user?<div className="worker-user-bubble">
+   {user?<WorkerUserBubble text={message.text} report={report}>
     {message.text&&<UserMessageText className="worker-user-text" text={message.text} onToggle={onInteract}>
      <MessageContent text={message.text} links={message.links} report={report}/>
     </UserMessageText>}
     {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
     {extraArtifacts.length>0&&<SentAttachments files={extraArtifacts} report={report}/>}
-    {message.text&&<div className="worker-user-copy"><CopyText text={message.text} report={report}/></div>}
-   </div>:<>
+   </WorkerUserBubble>:<>
     {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
     {message.text&&<MessageContent text={message.text} links={message.links} report={report} animate={live?.has(message.id)}/>}
     {!!imageArtifacts.length&&<div className="worker-artifact-images">{imageArtifacts.map(file=><MessageImage key={file.id} value={{id:file.id,name:file.name,width:0,height:0}} label={file.name} inline report={report}/>)}</div>}
@@ -244,27 +247,39 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
 
  return turns.map((turn,turnIndex)=>{
   const isLatestTurn=!historic&&turnIndex===turns.length-1;
-  const next=turns[turnIndex+1];
-  const followedByInput=next?.rows[0]?.role==='user'&&(!turn.turnKey||next.turnKey!==turn.turnKey);
-  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,followedByInput,historic});
+  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic,turnStatus:history?.turnStatuses?.[turn.turnKey]});
   const nodes:ReactNode[]=[];
   if(part.input)nodes.push(renderMessage(part.input));
-  const ms=turn.first?elapsed?.[turn.turnKey]:undefined;
-  const terminal=part.terminalState??'completed';
+  const ms=turn.first?history?.elapsedMs?.[turn.turnKey]:undefined;
+  const terminal=part.terminalState;
   const state=part.running?'running':terminal;
-  const processLabel=part.running?t('chat.statusInProgress'):workerTurnProcessLabel(terminal,ms,t);
+  const processLabel=part.running?t('chat.statusInProgress'):terminal?workerTurnProcessLabel(terminal,ms,t):t('chat.workbenchTurnActivity');
   const detachedTools=!part.running&&!turn.first&&!part.finalReply&&part.process.length>0&&part.process.every(row=>!!row.tool);
   const showTerminal=!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
   const reason=showTerminal&&isLatestTurn?workerFailureReason(failure,t):undefined;
   const staticDuration=!part.process.length&&part.terminalState&&formatWorkerTurnDuration(ms,t)?processLabel:undefined;
-  if(part.process.length>0){
-   if(detachedTools)nodes.push(...renderGroups(part.process));
-   else nodes.push(<WorkerDisclosure key="process" className="worker-turn-process" state={state}
-    open={!!expandedTurns?.[turn.key]} onToggle={next=>onToggleTurn?.(turn.key,next)} lazy onInteract={onInteract}
+  const appendProcess=(rows:WorkerMessage[],key:string)=>{
+   if(!rows.length)return;
+   if(detachedTools)nodes.push(...renderGroups(rows));
+   else nodes.push(<WorkerDisclosure key={`process:${key}`} className="worker-turn-process" state={state}
+    open={!!expandedTurns?.[key]} onToggle={next=>onToggleTurn?.(key,next)} lazy onInteract={onInteract}
     label={<span className="worker-turn-process-label">{processLabel}</span>}>
-    <div className="worker-turn-process-body">{renderGroups(part.process)}</div>
+    <div className="worker-turn-process-body">{renderGroups(rows)}</div>
    </WorkerDisclosure>);
+  };
+  let process:WorkerMessage[]=[];
+  let processKey=turn.key;
+  for(const row of part.process){
+   if(row.role!=='user'){
+    process.push(row);
+    continue;
+   }
+   appendProcess(process,processKey);
+   nodes.push(renderMessage(row));
+   process=[];
+   processKey=`input:${row.id}`;
   }
+  appendProcess(process,processKey);
   if(staticDuration)nodes.push(<p key="duration" className="worker-turn-duration">{staticDuration}</p>);
   if(part.finalReply)nodes.push(renderMessage(part.finalReply,true));
   if(showTerminal)nodes.push(<div key="terminal" className="worker-turn-terminal" data-state={part.terminalState} role="status">

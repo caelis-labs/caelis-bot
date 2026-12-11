@@ -833,7 +833,13 @@ test('Worker copy eligibility follows the active turn and a settled final reply'
   input:legacy[0],process:legacy.slice(1),running:true,
  });
  assert.equal(partitionWorkerTurn(legacyTurns[0],{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'legacy-tail');
- assert.equal(partitionWorkerTurn(legacyTurns[0],{taskStatus:'running',followedByInput:true}).finalReply?.id,'legacy-tail');
+ const noTurnStatus=partitionWorkerTurn(legacyTurns[0],{taskStatus:'running',historic:true});
+ assert.equal(noTurnStatus.finalReply,undefined);
+ assert.equal(noTurnStatus.terminalState,undefined);
+ assert.equal(partitionWorkerTurn(legacyTurns[0],{historic:true,turnStatus:'completed'}).finalReply?.id,'legacy-tail');
+ const stoppedHistory=partitionWorkerTurn(legacyTurns[0],{historic:true,turnStatus:'interrupted'});
+ assert.equal(stoppedHistory.finalReply,undefined);
+ assert.equal(stoppedHistory.terminalState,'cancelled');
 
  const [native]=workerTurns(workerMessages({status:'running',messages:[],history:{items:[
   item('input','user',{turnKey:'native-active'}),
@@ -848,8 +854,9 @@ test('Worker copy eligibility follows the active turn and a settled final reply'
  assert.equal(partitionWorkerTurn({...native,rows:native.rows.slice(0,-1)},{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
  assert.equal(partitionWorkerTurn(native,{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
  const untypedTail={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,phase:undefined,status:'completed'}:r)};
- assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined,
-  'a phase-aware turn does not promote an untyped progress tail');
+ assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final',
+  'a confirmed completed turn can end in a phase-less final after explicit commentary');
+ assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'running',activeTurn:'later'}).finalReply,undefined);
  const settled={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,status:'completed'}:r)};
  assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });

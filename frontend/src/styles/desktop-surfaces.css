@@ -521,14 +521,19 @@ body[data-surface="worker-task"] .worker-chat {
   padding: 12px 14px;
 }
 
-.worker-user-bubble:has(> .worker-user-copy) {
-  padding-block-end: 6px;
+.worker-user-copy {
+  position: relative;
+  block-size: 0;
 }
 
-.worker-user-copy {
-  display: flex;
-  justify-content: flex-end;
-  padding-block-start: 2px;
+.worker-user-copy[data-wrap] {
+  block-size: 1lh;
+}
+
+.worker-user-copy > .copy-text {
+  position: absolute;
+  inset-inline-end: -4px;
+  inset-block-end: calc((1lh - 24px) / 2);
 }
 
 .worker-message.assistant {
