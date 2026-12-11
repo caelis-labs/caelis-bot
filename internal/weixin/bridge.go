@@ -213,6 +213,17 @@ func Open(root string, host Host) (*Bridge, error) {
 	return b, nil
 }
 func (b *Bridge) saveLocked() error {
+	// An admitted worker can still return while removal is joining the loops.
+	if b.state.RemovalID != "" {
+		return errors.New("storage")
+	}
+	if err := b.saveStateLocked(); err != nil {
+		return errors.New("storage")
+	}
+	return nil
+}
+
+func (b *Bridge) saveStateLocked() error {
 	if b.loadErr {
 		return errors.New("storage")
 	}
@@ -230,7 +241,7 @@ func (b *Bridge) saveLocked() error {
 	if err := localstate.WriteConfirmed(b.path, b.state); err != nil {
 		b.savedDigest, b.savedPath = "", ""
 		b.issue = "storage"
-		return errors.New("storage")
+		return err
 	}
 	b.savedDigest, b.savedPath = digest, b.path
 	if b.issue == "storage" {
@@ -463,7 +474,7 @@ func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 	defer b.configMu.Unlock()
 	b.mu.Lock()
 	candidate := b.candidate
-	if b.closed || b.updating || b.state.BotID != "" || b.phase != "confirm" || candidate == nil ||
+	if b.closed || b.updating || b.state.BotID != "" || b.state.RemovalID != "" || b.phase != "confirm" || candidate == nil ||
 		!time.Now().Before(b.expires) || confirmationID == "" || confirmationID != b.confirmationID {
 		b.mu.Unlock()
 		return b.Status(), &api.ActionRejectedError{Code: "channel_pairing_changed"}
@@ -489,6 +500,12 @@ func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 		for _, notice := range b.host.TextControl.Notices() {
 			state.Outputs["notice:"+notice.ID] = outbound{State: "skip"}
 		}
+	}
+	// Make an existing cleared removal checkpoint durable before a new
+	// credential could be mistaken for one that still needs cleanup.
+	if err := b.saveLocked(); err != nil {
+		b.mu.Unlock()
+		return b.Status(), err
 	}
 	if err := b.secrets.Save(b.account, candidate.Token); err != nil {
 		b.issue = "credential"
@@ -647,31 +664,38 @@ func (b *Bridge) Forget(target string) (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
 	b.mu.Lock()
-	matches := target != "" && target == b.removalTargetLocked()
-	b.mu.Unlock()
-	if !matches {
+	if target == "" || target != b.removalTargetLocked() {
+		b.mu.Unlock()
 		return b.Status(), &api.ActionRejectedError{Code: "channel_removal_changed"}
 	}
-	// Keep configMu through cleanup so a replacement cannot follow validation.
-	b.stopLocked()
-	b.mu.Lock()
 	previous := b.state
-	b.state = emptyDocument()
-	b.state.RemovalID = rand.Text()
-	// Publish the unpaired state before touching credentials. A restart
-	// can finish this same cleanup without bringing back the old pairing.
-	if err := b.saveLocked(); err != nil {
+	pending := emptyDocument()
+	pending.RemovalID = rand.Text()
+	b.state = pending
+	checkpointErr := b.saveStateLocked()
+	if checkpointErr != nil && localstate.DescribeFailure(checkpointErr).Stage != "parent_sync" {
 		b.state = previous
 		b.mu.Unlock()
-		return b.Status(), err
+		return b.Status(), &api.ActionRejectedError{Code: "storage"}
 	}
+	// Isolate any in-flight work's transient maps from the saved document.
+	b.state = emptyDocument()
+	b.state.RemovalID = pending.RemovalID
+	// After replacement, the visible document governs the live connection.
+	// Keep configMu through the stop and cleanup to fence replacement pairing.
+	b.mu.Unlock()
+	b.stopLocked()
+	b.mu.Lock()
+	b.state = pending
 	b.candidate = nil
 	b.confirmationID = ""
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = ""
-	b.issue = ""
 	b.mu.Unlock()
+	if checkpointErr != nil {
+		return b.Status(), api.ErrChannelRemovalUnconfirmed
+	}
 	err := b.finishForgetLocked()
 	return b.Status(), err
 }
@@ -698,15 +722,25 @@ func (b *Bridge) finishForgetLocked() error {
 	if removalID == "" {
 		return nil
 	}
+	// A restart can see a renamed checkpoint even if its parent was never
+	// synced. Confirm it before any credential access, including explicit retry.
+	if err := localstate.SyncParent(b.path); err != nil {
+		return errors.New("storage")
+	}
 	if err := b.secrets.Delete(b.account); err != nil {
 		return errors.New("credential")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.state.RemovalID = ""
-	if err := b.saveLocked(); err != nil {
-		b.state.RemovalID = removalID
-		return err
+	if err := b.saveStateLocked(); err != nil {
+		if localstate.DescribeFailure(err).Stage != "parent_sync" {
+			b.state.RemovalID = removalID
+			return err
+		}
+		// Deletion already followed a durable checkpoint. The visible clear
+		// settles cleanup. A new credential still requires a durable checkpoint.
+		b.issue = ""
 	}
 	return nil
 }

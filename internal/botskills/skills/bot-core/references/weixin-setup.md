@@ -11,7 +11,8 @@ Use the supplied image or file content when answering. An attachment failure rej
 the whole message. If the original submission is uncertain, check its receipt before
 asking the user to resend. Groups and quoted-message authority are unsupported.
 Pause retains pairing. Removal deletes local credentials. If settings shows Finish
-removing connection, use that action to complete local credential cleanup.
+removing connection, use that action to complete the original removal. The app
+confirms the saved removal before deleting its credential.
 If the connection changes while a removal confirmation is open, have the user
 review the current connection and open a new confirmation.
 

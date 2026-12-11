@@ -326,7 +326,7 @@
   "workerSetupRequired": "Task connection is unavailable.",
   "telegramTitle": "Telegram",
   "channelRemovalChanged": "The connection changed. Review the current connection and confirm removal again.",
-  "channelRemovalPending": "The connection was removed. Finish removing its saved credential.",
+  "channelRemovalPending": "Finish removing this connection and its saved credential.",
   "channelRemovalRetry": "Finish removing connection",
   "weixinTitle": "Weixin",
   "weixinSubtitle": "Chat with your assistant on Weixin",

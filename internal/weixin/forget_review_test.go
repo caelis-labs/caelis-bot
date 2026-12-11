@@ -4,10 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 )
 
@@ -30,9 +32,14 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 	if err := os.Mkdir(b.path, 0700); err != nil {
 		t.Fatal(err)
 	}
+	stopped := false
+	b.pairCancel = func() { stopped = true }
 	status, err := b.Forget(b.Status().RemovalTarget)
 	if err == nil {
 		t.Fatal("fixture did not trigger a failed state write")
+	}
+	if stopped {
+		t.Fatal("a refusal before replacement stopped the running channel")
 	}
 	reopened, err := Open(root, Host{})
 	if err != nil {
@@ -52,8 +59,13 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 }
 
 func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
-	for _, mode := range []string{"normal", "delete failed", "final checkpoint failed"} {
+	for _, mode := range []string{"normal", "delete failed", "final checkpoint failed", "final parent sync failed"} {
 		t.Run(mode, func(t *testing.T) {
+			finalParentFailure := mode == "final parent sync failed"
+			if finalParentFailure && (os.Getuid() == 0 || (runtime.GOOS != "linux" && runtime.GOOS != "darwin")) {
+				t.Skip("requires ordinary-user directory permissions")
+			}
+			wantPending := mode == "delete failed" || mode == "final checkpoint failed"
 			root := t.TempDir()
 			b, err := Open(root, Host{})
 			if err != nil {
@@ -76,6 +88,9 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 			if err := os.Mkdir(obstruction, 0700); err != nil {
 				t.Fatal(err)
 			}
+			if finalParentFailure {
+				t.Cleanup(func() { _ = os.Chmod(root, 0700) })
+			}
 			deletes := 0
 			b.secrets = secretstore.Functions{DeleteFunc: func(id string) error {
 				deletes++
@@ -92,13 +107,26 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				if mode == "final checkpoint failed" {
 					b.path = obstruction
 				}
+				if finalParentFailure {
+					if err := os.Chmod(root, 0300); err != nil {
+						t.Fatal(err)
+					}
+					if err := localstate.SyncParent(path); !errors.Is(err, os.ErrPermission) {
+						t.Fatal("fixture did not deny the final checkpoint's parent open")
+					}
+				}
 				return nil
 			}}
 			result, err := b.Forget(b.Status().RemovalTarget)
+			if finalParentFailure {
+				if err := os.Chmod(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if result.Paired || deletes != 1 {
 				t.Fatal("remove retained the active pairing or duplicated the delete")
 			}
-			if mode == "normal" {
+			if !wantPending {
 				if err != nil || result.RemovalID != "" {
 					t.Fatal("normal remove did not finish")
 				}
@@ -110,7 +138,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("credential entered the pairing document")
 			}
 			reopened, err := Open(root, Host{})
-			if err != nil || reopened.Status().Paired || (reopened.Status().RemovalID != "") != (mode != "normal") {
+			if err != nil || reopened.Status().Paired || (reopened.Status().RemovalID != "") != wantPending {
 				t.Fatal("restart changed the committed removal")
 			}
 			reopened.secrets = secretstore.Functions{DeleteFunc: func(id string) error {
@@ -122,7 +150,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("startup did not settle the original cleanup")
 			}
 			expected := 1
-			if mode != "normal" {
+			if wantPending {
 				expected++
 			}
 			if deletes != expected {

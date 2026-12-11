@@ -11,6 +11,10 @@ export type WebAnswerReceipt={requestID:string;outcome:'accepted'|'rejected'};
 const connectPath='/api/v1/machines/connect-bot';
 const submitPath='/api/v1/conversation/submit';
 const answerPath='/api/v1/conversation/answer-question';
+const channelRemovalPaths=new Set([
+ '/api/v1/channels/forget-telegram','/api/v1/channels/forget-weixin',
+ '/api/v1/channels/finish-telegram-removal','/api/v1/channels/finish-weixin-removal',
+]);
 const answerSlot=(shortID:unknown,binding:unknown,scope:string)=>answerPath+'@'+JSON.stringify([shortID,binding,scope]);
 const rejectionDetail=(op:WebOperation)=>op.error==='operation_rejected'?safeWebRejectionDetail(op.detail):undefined;
 export function webOperationNotSent(error:unknown){return (error as {webOperationNotSent?:boolean}|null)?.webOperationNotSent===true;}
@@ -89,6 +93,9 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(answerID)scope=answerSlot(args[0],args[1],answerID.split('.')[0]);
   else if([answerPath,'/api/v1/conversation/dismiss-question'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
   if(['/api/v1/machines/recover-bot-work','/api/v1/machines/remove-machine','/api/v1/machines/revoke-worker-peer'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
+  // Opaque removal targets and cleanup IDs keep an unknown receipt on its
+  // original operation without occupying a later explicitly confirmed target.
+  if(channelRemovalPaths.has(path)&&typeof args[0]==='string'&&args[0])scope=path+'@'+args[0];
   if(active.has(scope))throw path===submitPath||answerID&&active.get(scope)!==answerID?notSent(uncertain()):uncertain();
   active.set(scope,answerID);
   try{

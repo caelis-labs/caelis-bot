@@ -52,15 +52,11 @@ func (s *Service) ForgetWeixin(target string) (weixin.Status, error) {
 		return s.WeixinStatus(), errors.New("unavailable")
 	}
 	status, err := s.weixin.Forget(target)
-	if err != nil && status.RemovalID == "" {
-		var rejected *api.ActionRejectedError
-		if errors.As(err, &rejected) {
-			return status, err
-		}
-		// The checkpoint failed before credential cleanup could be dispatched.
-		return status, &api.ActionRejectedError{Code: "storage"}
+	var rejected *api.ActionRejectedError
+	if errors.Is(err, api.ErrChannelRemovalUnconfirmed) || errors.As(err, &rejected) {
+		return status, err
 	}
-	// The status records any remaining cleanup on a durably removed connection.
+	// A confirmed unpairing returns its remaining cleanup as actionable status.
 	return status, nil
 }
 func (s *Service) FinishWeixinRemoval(removalID string) (weixin.Status, error) {
