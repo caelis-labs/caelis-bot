@@ -6,9 +6,9 @@ import {execFileSync} from 'node:child_process';
 import {fixtureRuntime} from './desktop-settings-fixture.mjs';
 const state=`window.fixtureTelegram={enabled:true,bot:'fixture_caelis_bot',owner:'',paired:false,candidate:'',pairURL:'https://t.me/fixture_caelis_bot?start=SYNTHETIC_pair%2D9&extra=keep%2Fvalue#fixture',issue:''};window.fixtureNativeLinks=[];`;
 const runtime=state+fixtureRuntime.replace('calls.push(method);',`calls.push(method);
- if(window.fixtureChannelCall&&['TelegramStatus','WeixinStatus','ConfirmTelegram','ConfirmWeixinPairing'].includes(method)){
+ if(window.fixtureChannelCall&&['TelegramStatus','WeixinStatus','ConfirmTelegram','ConfirmWeixinPairing','ForgetTelegram','ForgetWeixin','FinishTelegramRemoval','FinishWeixinRemoval'].includes(method)){
   const result=await window.fixtureChannelCall(method,args);
-  if(result===null)throw Error('channel_pairing_changed');
+  if(result===null)throw Error(method.startsWith('Forget')?'channel_removal_changed':'channel_pairing_changed');
   return result;
  }`).replace("case 'TelegramStatus':return {enabled:false,bot:'',owner:'',paired:false,candidate:'',pairURL:'',issue:''};",`case 'TelegramStatus':return structuredClone(window.fixtureTelegram);
  case 'OpenTelegramSetup':window.fixtureNativeLinks.push({pair:args[0],url:args[0]?(window.fixtureTelegram.pairURL||'https://t.me/'+window.fixtureTelegram.bot):'https://t.me/BotFather'});if(window.fixtureOpenFailure)throw Error('synthetic opener unavailable');return;

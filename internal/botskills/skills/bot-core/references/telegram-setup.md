@@ -59,3 +59,5 @@ reply on the desktop; do not repeat the work to repair delivery. Use
 Pause retains pairing and token. Remove connection deletes this app's pairing and
 saved token after confirmation; it does not delete the Telegram Bot. If settings shows Finish
 removing connection, use that action to complete local credential cleanup.
+If the connection changes while a removal confirmation is open, have the user
+review the current connection and open a new confirmation.

@@ -35,12 +35,16 @@ func (s *Service) DisconnectTelegram() (telegram.Status, error) {
 	}
 	return s.telegram.Disconnect()
 }
-func (s *Service) ForgetTelegram() (telegram.Status, error) {
+func (s *Service) ForgetTelegram(target string) (telegram.Status, error) {
 	if s.telegram == nil {
 		return s.TelegramStatus(), errors.New("unavailable")
 	}
-	status, err := s.telegram.Forget()
+	status, err := s.telegram.Forget(target)
 	if err != nil && status.RemovalID == "" {
+		var rejected *api.ActionRejectedError
+		if errors.As(err, &rejected) {
+			return status, err
+		}
 		// The checkpoint failed before credential cleanup could be dispatched.
 		return status, &api.ActionRejectedError{Code: "storage"}
 	}

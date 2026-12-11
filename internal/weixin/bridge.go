@@ -40,6 +40,7 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
+	RemovalTarget  string `json:"removalTarget,omitempty"`
 	RemovalID      string `json:"removalId,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	Paired         bool   `json:"paired"`
@@ -273,7 +274,7 @@ func (b *Bridge) Status() Status {
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{RemovalID: b.state.RemovalID, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
+	return Status{RemovalTarget: b.removalTargetLocked(), RemovalID: b.state.RemovalID, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -634,34 +635,45 @@ func (b *Bridge) Resume() (Status, error) {
 	}
 	return b.Status(), err
 }
-func (b *Bridge) Forget() (Status, error) {
+
+// The target identifies the saved connection, including for legacy state.
+func (b *Bridge) removalTargetLocked() string {
+	if b.closed || b.updating || b.state.RemovalID != "" || b.state.BotID == "" {
+		return ""
+	}
+	return textDigest(b.account + "\x00" + b.endpointLocked().Binding)
+}
+func (b *Bridge) Forget(target string) (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
+	b.mu.Lock()
+	matches := target != "" && target == b.removalTargetLocked()
+	b.mu.Unlock()
+	if !matches {
+		return b.Status(), &api.ActionRejectedError{Code: "channel_removal_changed"}
+	}
+	// Keep configMu through cleanup so a replacement cannot follow validation.
 	b.stopLocked()
 	b.mu.Lock()
-	if b.state.RemovalID == "" {
-		previous := b.state
-		b.state = emptyDocument()
-		b.state.RemovalID = rand.Text()
-		// Publish the unpaired state before touching credentials. A restart
-		// can finish this same cleanup without bringing back the old pairing.
-		if err := b.saveLocked(); err != nil {
-			b.state = previous
-			b.mu.Unlock()
-			return b.Status(), err
-		}
-		b.candidate = nil
-		b.confirmationID = ""
-		b.qrCode = ""
-		b.qrImage = ""
-		b.phase = ""
-		b.issue = ""
+	previous := b.state
+	b.state = emptyDocument()
+	b.state.RemovalID = rand.Text()
+	// Publish the unpaired state before touching credentials. A restart
+	// can finish this same cleanup without bringing back the old pairing.
+	if err := b.saveLocked(); err != nil {
+		b.state = previous
 		b.mu.Unlock()
-		err := b.finishForgetLocked()
 		return b.Status(), err
 	}
+	b.candidate = nil
+	b.confirmationID = ""
+	b.qrCode = ""
+	b.qrImage = ""
+	b.phase = ""
+	b.issue = ""
 	b.mu.Unlock()
-	return b.Status(), nil
+	err := b.finishForgetLocked()
+	return b.Status(), err
 }
 
 // FinishRemoval can only continue the cleanup shown on the requesting surface.

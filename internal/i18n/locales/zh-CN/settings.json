@@ -324,6 +324,7 @@
   "localWorkerModelNote": "本机新任务的默认模型",
   "workerSetupRequired": "工作连接尚不可用。",
   "telegramTitle": "Telegram",
+  "channelRemovalChanged": "连接已变更，请核对当前连接后重新确认移除。",
   "channelRemovalPending": "连接已断开，请完成本机凭据清理。",
   "channelRemovalRetry": "完成连接移除",
   "weixinTitle": "微信",

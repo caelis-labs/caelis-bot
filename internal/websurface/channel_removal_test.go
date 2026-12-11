@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -73,7 +74,8 @@ func TestChannelRemovalKeepsWebRetryOnOriginalCleanup(t *testing.T) {
 			if err := os.Mkdir(statePath, 0700); err != nil {
 				t.Fatal(err)
 			}
-			body := map[string]any{"id": "fixture-first-channel-forget", "args": []any{}}
+			target := readChannelRemovalTarget(t, c.request(path+channel+"-status", map[string]any{"args": []string{}}))
+			body := map[string]any{"id": "fixture-first-channel-forget", "args": []string{target}}
 			if response := c.request(path+"forget-"+channel, body); response.Code != 409 {
 				t.Fatal("expected a known first-checkpoint refusal", response.Code)
 			}
@@ -132,4 +134,16 @@ func containsPendingRemoval(body []byte) bool {
 		Value map[string]any `json:"value"`
 	}
 	return json.Unmarshal(body, &result) != nil || result.Value["removalId"] != nil
+}
+
+// Read the target through the same status route the confirmation uses.
+func readChannelRemovalTarget(t *testing.T, response *httptest.ResponseRecorder) string {
+	t.Helper()
+	var result struct {
+		Value struct{ RemovalTarget string }
+	}
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Value.RemovalTarget == "" {
+		t.Fatalf("connection has no removal target: HTTP %d", response.Code)
+	}
+	return result.Value.RemovalTarget
 }

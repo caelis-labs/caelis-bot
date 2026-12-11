@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 )
 
@@ -29,7 +30,7 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 	if err := os.Mkdir(b.path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	status, err := b.Forget()
+	status, err := b.Forget(b.Status().RemovalTarget)
 	if err == nil {
 		t.Fatal("fixture did not trigger a failed state write")
 	}
@@ -41,7 +42,7 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 		t.Errorf("Forget returned error, current paired=%t, reopened paired=%t, credential deleted=%t", status.Paired, reopened.Status().Paired, deleted)
 	}
 	b.path = reopened.path
-	if status, err = b.Forget(); err != nil || status.Paired || status.RemovalID != "" || !deleted {
+	if status, err = b.Forget(b.Status().RemovalTarget); err != nil || status.Paired || status.RemovalID != "" || !deleted {
 		t.Fatal("retry after the filesystem recovered did not complete removal")
 	}
 	reopened, err = Open(root, Host{})
@@ -93,7 +94,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				}
 				return nil
 			}}
-			result, err := b.Forget()
+			result, err := b.Forget(b.Status().RemovalTarget)
 			if result.Paired || deletes != 1 {
 				t.Fatal("remove retained the active pairing or duplicated the delete")
 			}
@@ -135,5 +136,33 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("completed cleanup did not survive another restart")
 			}
 		})
+	}
+}
+
+func TestForgetRejectsStaleTargetBeforeStopping(t *testing.T) {
+	b, err := Open(t.TempDir(), Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.state.BotID, b.state.OwnerID, b.state.Binding = "synthetic-bot", "synthetic-owner", "generation-A"
+	a := b.Status()
+	b.state.Binding = "generation-B"
+	fresh := b.Status()
+	if a.RemovalTarget == "" || fresh.RemovalTarget == "" || a.RemovalTarget == fresh.RemovalTarget {
+		t.Fatal("same-account re-pairing did not change the removal target")
+	}
+	stopped := false
+	b.pairCancel = func() { stopped = true }
+	b.secrets = secretstore.Functions{DeleteFunc: func(string) error {
+		t.Error("stale confirmation touched the credential")
+		return nil
+	}}
+	for _, target := range []string{"", a.RemovalTarget} {
+		status, err := b.Forget(target)
+		var rejected *api.ActionRejectedError
+		if !errors.As(err, &rejected) || rejected.Code != "channel_removal_changed" ||
+			stopped || !status.Paired || status.RemovalTarget != fresh.RemovalTarget {
+			t.Fatal("stale removal was not rejected before stopping the bridge")
+		}
 	}
 }

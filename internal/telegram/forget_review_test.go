@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 )
 
@@ -27,7 +28,7 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 	if err := os.Mkdir(b.path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	status, err := b.Forget()
+	status, err := b.Forget(b.Status().RemovalTarget)
 	if err == nil {
 		t.Fatal("fixture did not trigger a failed state write")
 	}
@@ -39,7 +40,7 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 		t.Errorf("Forget returned error, current paired=%t, reopened paired=%t, credential deleted=%t", status.Paired, reopened.Status().Paired, deleted)
 	}
 	b.path = reopened.path
-	if status, err = b.Forget(); err != nil || status.Paired || status.RemovalID != "" || !deleted {
+	if status, err = b.Forget(b.Status().RemovalTarget); err != nil || status.Paired || status.RemovalID != "" || !deleted {
 		t.Fatal("retry after the filesystem recovered did not complete removal")
 	}
 	reopened, err = Open(root, Host{})
@@ -90,7 +91,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				}
 				return nil
 			}}
-			result, err := b.Forget()
+			result, err := b.Forget(b.Status().RemovalTarget)
 			if result.Paired || deletes != 1 {
 				t.Fatal("remove retained the active pairing or duplicated the delete")
 			}
@@ -132,5 +133,46 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("completed cleanup did not survive another restart")
 			}
 		})
+	}
+}
+
+func TestForgetRejectsStaleConfiguredBotBeforeStopping(t *testing.T) {
+	b, _ := testBridge(t, Host{})
+	var credential string
+	b.secrets = secretstore.Functions{
+		SaveFunc:   func(_, value string) error { credential = value; return nil },
+		DeleteFunc: func(string) error { credential = ""; return nil },
+	}
+	a, err := b.Connect(t.Context(), "SYNTHETIC_config_A", false)
+	if err != nil || a.Paired || a.RemovalTarget == "" {
+		t.Fatal("configured bot A did not expose a removal target")
+	}
+	fresh, err := b.Connect(t.Context(), "SYNTHETIC_config_B", false)
+	if err != nil || fresh.Paired || fresh.Bot != a.Bot || fresh.RemovalTarget == "" || fresh.RemovalTarget == a.RemovalTarget {
+		t.Fatal("same-name bot setup did not change its removal target")
+	}
+	reopened, err := Open(filepath.Dir(b.path), Host{})
+	if err != nil || reopened.Status().RemovalTarget != fresh.RemovalTarget {
+		t.Fatal("configured target did not survive restart")
+	}
+	b.mu.Lock()
+	running := b.done
+	b.mu.Unlock()
+	for _, target := range []string{"", a.RemovalTarget} {
+		status, err := b.Forget(target)
+		var rejected *api.ActionRejectedError
+		if !errors.As(err, &rejected) || rejected.Code != "channel_removal_changed" || status.RemovalTarget != fresh.RemovalTarget {
+			t.Fatal("stale configured target was not rejected")
+		}
+		b.mu.Lock()
+		sameLoop := running != nil && b.done == running
+		b.mu.Unlock()
+		if !sameLoop || credential != "SYNTHETIC_config_B" {
+			t.Fatal("a stale confirmation stopped the bot or touched its credential")
+		}
+	}
+	removed, err := b.Forget(fresh.RemovalTarget)
+	if err != nil || removed.RemovalTarget != "" || removed.RemovalID != "" || credential != "" {
+		t.Fatal("fresh confirmation did not remove the configured bot")
 	}
 }

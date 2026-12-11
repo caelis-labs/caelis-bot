@@ -12,6 +12,8 @@ the whole message. If the original submission is uncertain, check its receipt be
 asking the user to resend. Groups and quoted-message authority are unsupported.
 Pause retains pairing. Removal deletes local credentials. If settings shows Finish
 removing connection, use that action to complete local credential cleanup.
+If the connection changes while a removal confirmation is open, have the user
+review the current connection and open a new confirmation.
 
 ## Commands and delivery
 
