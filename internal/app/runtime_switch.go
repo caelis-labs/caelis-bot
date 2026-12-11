@@ -30,22 +30,21 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 	}
 	defer provider.Unlock()
 
-	var entry *residentRuntime
-	var target backend.RuntimeBinding
-	if err := a.withRuntimeSelectionLocks(ctx, order, func() error {
-		first = first && !a.HasRuntimeChoice()
-		if first {
-			if err := a.guardRuntimeActivation(settings.Runtime); err != nil {
+	entry, target, err := a.prepareResidentWhenAvailable(ctx, settings, func(prepare func() error) error {
+		return a.withRuntimeSelectionLocks(ctx, order, func() error {
+			first = first && !a.HasRuntimeChoice()
+			if first {
+				if err := a.guardRuntimeActivation(settings.Runtime); err != nil {
+					return err
+				}
+			}
+			if err := a.startRuntime(); err != nil {
 				return err
 			}
-		}
-		if err := a.startRuntime(); err != nil {
-			return err
-		}
-		var err error
-		entry, target, err = a.prepareResident(ctx, settings)
-		return err
-	}); err != nil {
+			return prepare()
+		})
+	})
+	if err != nil {
 		return err
 	}
 
@@ -199,6 +198,29 @@ func (a *Application) commitResidentSelection(ctx context.Context, order uint64,
 	return nil
 }
 
+type residentPromotionPending struct{ worker *acp.Engine }
+
+func (*residentPromotionPending) Error() string { return "ACP Worker owner is busy" }
+
+func (a *Application) prepareResidentWhenAvailable(ctx context.Context, settings api.RuntimeSettings, withLocks func(func() error) error) (*residentRuntime, backend.RuntimeBinding, error) {
+	for {
+		var entry *residentRuntime
+		var target backend.RuntimeBinding
+		err := withLocks(func() error {
+			var err error
+			entry, target, err = a.prepareResident(ctx, settings)
+			return err
+		})
+		var pending *residentPromotionPending
+		if !errors.As(err, &pending) {
+			return entry, target, err
+		}
+		if err := pending.worker.WaitForResidentPromotion(ctx); err != nil {
+			return nil, backend.RuntimeBinding{}, err
+		}
+	}
+}
+
 func (a *Application) prepareResident(ctx context.Context, settings api.RuntimeSettings) (*residentRuntime, backend.RuntimeBinding, error) {
 	entry := a.residents[settings.Runtime]
 	if entry != nil && entry.settings != settings {
@@ -217,23 +239,35 @@ func (a *Application) prepareResident(ctx context.Context, settings api.RuntimeS
 	}
 	if entry == nil {
 		var engine api.Engine
-		var adopted *acp.Engine
-		if settings.Runtime == acp.Antigravity {
-			a.localWork.mu.Lock()
-			adopted, _ = a.localWork.owners[settings.Runtime].(*acp.Engine)
-			a.localWork.mu.Unlock()
-		}
-		if adopted != nil {
-			if err := adopted.EnableResident(ctx, acp.AntigravityAgent(settings.CLIPath), target.Execution); err != nil {
+		owner := a.localWork.beginResidentSwitch(settings.Runtime)
+		defer a.localWork.EndResidentSwitch()
+		if adopted, ok := owner.(*acp.Engine); ok {
+			agent, ok := registeredACPAgent(settings.Runtime, settings.CLIPath)
+			if !ok {
+				return nil, target, errors.New("ACP launcher is unavailable")
+			}
+			enabled, err := adopted.TryEnableResident(ctx, agent, target.Execution, func() error {
+				var err error
+				entry, err = a.preparePeer(adopted, settings)
+				if err == nil && ctx.Err() != nil {
+					entry.bot.Close()
+					entry.bridge.Close()
+					return ctx.Err()
+				}
+				return err
+			})
+			if err != nil {
 				return nil, target, err
+			}
+			if !enabled {
+				return nil, target, &residentPromotionPending{worker: adopted}
 			}
 			engine = adopted
 		} else {
 			// Hand off a Worker-only facade before opening a second ledger writer.
-			if err := a.localWork.BeginResidentSwitch(ctx, settings.Runtime); err != nil {
+			if err := a.localWork.DetachTarget(ctx, settings.Runtime); err != nil {
 				return nil, target, err
 			}
-			defer a.localWork.EndResidentSwitch()
 			dir, err := providerDirectory(a.root, settings.Runtime)
 			if err != nil {
 				return nil, target, err
@@ -246,15 +280,11 @@ func (a *Application) prepareResident(ctx context.Context, settings api.RuntimeS
 			if err != nil {
 				return nil, target, err
 			}
-		}
-		entry, err = a.preparePeer(engine, settings)
-		if err != nil {
-			if adopted != nil {
-				adopted.DiscardResident()
-			} else {
+			entry, err = a.preparePeer(engine, settings)
+			if err != nil {
 				closeRuntimeEngine(engine)
+				return nil, target, err
 			}
-			return nil, target, err
 		}
 		a.residentMu.Lock()
 		a.residents[settings.Runtime] = entry
@@ -277,20 +307,24 @@ func (a *Application) restoreResident(ctx context.Context, runtime string) {
 	if err != nil {
 		return
 	}
+	_, acpRuntime := registeredACPAgent(runtime, saved.CLIPath)
 	if runtime == "codex" && !codex.HasResidentBinding(filepath.Join(dir, "conversation.json")) ||
-		runtime == "caelis" && !caelis.HasResidentBinding(dir) || runtime == acp.Antigravity && !acp.HasResidentBinding(dir) {
+		runtime == "caelis" && !caelis.HasResidentBinding(dir) || acpRuntime && !acp.HasResidentBinding(dir) {
 		return
 	}
-	a.lifecycleMu.Lock()
-	a.mu.Lock()
-	stopped := a.closed
-	a.mu.Unlock()
-	if stopped || ctx.Err() != nil {
-		a.lifecycleMu.Unlock()
-		return
-	}
-	entry, _, err := a.prepareResident(ctx, saved)
-	a.lifecycleMu.Unlock()
+	entry, _, err := a.prepareResidentWhenAvailable(ctx, saved, func(prepare func() error) error {
+		if err := lockwait.Lock(ctx, &a.lifecycleMu); err != nil {
+			return err
+		}
+		defer a.lifecycleMu.Unlock()
+		a.mu.Lock()
+		closed := a.closed
+		a.mu.Unlock()
+		if closed {
+			return context.Canceled
+		}
+		return prepare()
+	})
 	if err != nil {
 		return
 	}
