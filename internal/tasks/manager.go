@@ -105,7 +105,7 @@ type Manager struct {
 	work                 api.WorkRuntime
 	reports              api.SystemDelivery
 	reportWake           func()                     // guarded by mu; non-blocking notification only
-	refreshDirty         bool                       // ledger changes awaiting a successful refresh write, guarded by mu
+	refreshDirty         bool                       // ledger may differ from the last successful save, guarded by mu
 	refreshReportChanged bool                       // wake retained until the refresh write succeeds, guarded by mu
 	chatWorkerStates     map[string]chatWorkerState // guarded by mu
 	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
@@ -212,7 +212,9 @@ func terminal(s string) bool {
 func valid(id, text string) bool {
 	return len(id) >= 8 && len(id) <= 128 && strings.TrimSpace(text) != "" && len(text) <= 24000
 }
-func (m *Manager) save() error {
+// Caller holds mu. A failed save can leave changes for the next passive refresh.
+func (m *Manager) save() (err error) {
+	defer func() { m.refreshDirty = err != nil }()
 	state := m.state
 	if len(m.quarantined) > 0 {
 		state.Records = make(map[string]*record, len(m.state.Records)+len(m.quarantined))
@@ -223,17 +225,17 @@ func (m *Manager) save() error {
 			state.Records[id] = r
 		}
 	}
-	b, e := json.MarshalIndent(state, "", "  ")
-	if e != nil {
-		return e
+	b, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
 	}
 	if string(b) == m.persisted {
 		return nil
 	}
-	if e = localstate.Write(m.path, state); e == nil {
+	if err = localstate.Write(m.path, state); err == nil {
 		m.persisted = string(b)
 	}
-	return e
+	return err
 }
 
 func (m *Manager) SetReportWake(wake func()) {
@@ -333,22 +335,24 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		if r.StartRejection != "" || !m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime {
 			continue
 		}
-		if retiredExecution(r, v) || r.chatObservation.rejects(v) {
-			if rejected != nil {
-				rejected[v.Task.ID] = true
-			}
-			continue // A late sample cannot change the ledger or close current questions.
-		}
-		currentStates = append(currentStates, v)
-		if currentStatuses != nil {
-			currentStatuses[v.Task.ID] = v
-		}
+		// The original input receipt is fenced by owner and operation identity,
+		// independently of whether the execution sample is current.
 		for _, receipt := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
 			if receipt != nil && receipt.TaskID == v.Task.ID {
 				if rollback := r.applyInputReceipt(*receipt); rollback != nil {
 					receiptRollbacks = append(receiptRollbacks, rollback)
 				}
 			}
+		}
+		if retiredExecution(r, v) || r.chatObservation.rejects(v) {
+			if rejected != nil {
+				rejected[v.Task.ID] = true
+			}
+			continue // Late activity cannot change the execution or close current questions.
+		}
+		currentStates = append(currentStates, v)
+		if currentStatuses != nil {
+			currentStatuses[v.Task.ID] = v
 		}
 		executionChanged := v.ExecutionKey != "" && r.Execution != v.ExecutionKey
 		m.refreshReportChanged = m.refreshReportChanged || r.View.Status != v.Task.Status || executionChanged
@@ -431,7 +435,6 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			}
 			return currentStates, err
 		}
-		m.refreshDirty = false
 	}
 	if chatInputs != nil {
 		m.projectChatWorkerStatuses(currentStatuses, rejected, *chatInputs)
