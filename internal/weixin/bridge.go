@@ -259,6 +259,14 @@ func mask(id string) string {
 func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.state.RemovalID != "" {
+		// The checkpoint is visible while the old connection drains.
+		issue := ""
+		if b.issue == "storage" {
+			issue = b.issue
+		}
+		return Status{RemovalID: b.state.RemovalID, Phase: "unconfigured", Owner: mask(""), Bot: mask(""), Issue: issue}
+	}
 	phase := b.phase
 	confirmationID := ""
 	if b.state.BotID != "" {
@@ -286,7 +294,7 @@ func (b *Bridge) Status() Status {
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{RemovalTarget: b.removalTargetLocked(), RemovalID: b.state.RemovalID, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
+	return Status{RemovalTarget: b.removalTargetLocked(), Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -704,30 +712,29 @@ func (b *Bridge) Forget(target string) (Status, error) {
 		b.mu.Unlock()
 		return b.Status(), &api.ActionRejectedError{Code: "channel_removal_changed"}
 	}
-	previous := b.state
 	pending := emptyDocument()
 	pending.RemovalID = rand.Text()
-	b.state = pending
-	checkpointErr := b.writeStateLocked(b.state)
+	checkpointErr := b.writeStateLocked(pending)
 	if checkpointErr != nil && localstate.DescribeFailure(checkpointErr).Stage != "parent_sync" {
-		b.state = previous
 		b.mu.Unlock()
 		return b.Status(), &api.ActionRejectedError{Code: "storage"}
 	}
-	// Isolate any in-flight work's transient maps from the saved document.
-	b.state = emptyDocument()
+	// Publish pending status and fence worker writes. Admitted work still
+	// owns the old inbox and delivery state until stopLocked joins it.
+	b.state.Enabled = false
 	b.state.RemovalID = pending.RemovalID
-	// After replacement, the visible document governs the live connection.
-	// Keep configMu through the stop and cleanup to fence replacement pairing.
 	b.mu.Unlock()
 	b.stopLocked()
 	b.mu.Lock()
 	b.state = pending
-	b.candidate = nil
-	b.confirmationID = ""
+	b.preparedFiles = nil
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = ""
+	b.issue = ""
+	if checkpointErr != nil {
+		b.issue = "storage"
+	}
 	b.mu.Unlock()
 	if checkpointErr != nil {
 		return b.Status(), api.ErrChannelRemovalUnconfirmed
@@ -974,6 +981,9 @@ func (b *Bridge) process(ctx context.Context, p *protocol) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		b.dispatch(ctx, p)
+		if ctx.Err() != nil {
+			return
+		}
 		b.output(ctx, p)
 		select {
 		case <-ctx.Done():
@@ -988,7 +998,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		knownNotices = b.host.TextControl.Notices()
 	}
 	b.mu.Lock()
-	if len(b.state.Inbox) == 0 {
+	if b.state.RemovalID != "" || len(b.state.Inbox) == 0 {
 		b.mu.Unlock()
 		return
 	}
