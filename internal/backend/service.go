@@ -569,6 +569,13 @@ func (s *Service) StartBotHistoryArchive(dataRoot string) {
 	}
 }
 
+func (s *Service) WaitForBotHistoryArchiveStartup(ctx context.Context) error {
+	if s.chat == nil {
+		return errors.New("Bot history archive is not configured")
+	}
+	return s.chat.WaitForArchiveStartup(ctx)
+}
+
 func (s *Service) BotConversationActivity(ctx context.Context, request string) (time.Time, bool, error) {
 	if s.chat == nil {
 		return time.Time{}, false, nil
