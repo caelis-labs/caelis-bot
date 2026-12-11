@@ -326,6 +326,14 @@ func (w *localWorkers) validateSelectedModel(ctx context.Context, runtime string
 		return value, profileUnavailable()
 	}
 	value.Profile = api.WorkerProfileID(runtime, value.Model)
+	if err := api.ValidateExecutionSettings(value.Execution()); err != nil {
+		return value, err
+	}
+	if w.validateModel != nil {
+		if handled, err := w.validateModel(ctx, runtime, value); handled {
+			return value, err
+		}
+	}
 	return value, api.ValidateWorkExecution(value, models)
 }
 

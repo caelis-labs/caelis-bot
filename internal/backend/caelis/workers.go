@@ -420,7 +420,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		return s.finishWorkerStart(w, outcome, err)
 	}
 	if w.Native && w.Task.Profile != "" {
-		actual, name, err := readNativeWorkerExecution(ctx, c, sid, value(w.Start.Profile.ReasoningEffort))
+		actual, name, err := readNativeWorkerExecution(ctx, c, sid, w.Start.Profile)
 		if err != nil {
 			return w.Task, err
 		}

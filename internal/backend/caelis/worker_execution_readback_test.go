@@ -137,3 +137,49 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) {
+	const selected = "acp:fixture:profile"
+	for _, test := range []struct {
+		name, model, effort string
+		fast, accepted      bool
+	}{
+		{"exact", selected, "high", true, true},
+		{"wrong profile", "acp:fixture:other", "high", true, false},
+		{"wrong effort", selected, "low", true, false},
+		{"wrong speed", selected, "high", false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var prompts atomic.Int32
+			work := api.WorkExecutionSettings{Model: selected, Effort: "high", ServiceTier: "priority", Profile: api.WorkerProfileID("caelis", selected)}
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
+					writeFixture(w, wire.SessionState{SessionId: "native", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
+						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, Agent: pointer("fixture"), ProfileId: &test.model, ReasoningEffort: &test.effort}}})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/status"):
+					writeFixture(w, wire.StatusSnapshot{Session: wire.StatusSession{Id: pointer("native")}, ModelStatus: wire.StatusModel{FastMode: &test.fast}})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/presentation"):
+					writeFixture(w, wire.PresentationSnapshot{}) // A pinned Host can have no provider models.
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):
+					prompts.Add(1)
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed"})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.workExecution = work // Inherit the stored Worker selection.
+			v, err := s.StartWork(authorizedWorkerCall(t.Context(), s), api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{
+				RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}})
+			if test.accepted {
+				if err != nil || prompts.Load() != 1 || v.Outcome != "accepted" || v.Execution == nil || *v.Execution != work {
+					t.Fatalf("selected ACP placement did not reach first prompt: %+v %v", v, err)
+				}
+			} else if err == nil || prompts.Load() != 0 || v.Outcome != "rejected" {
+				t.Fatalf("mismatched ACP placement was not refused: %+v %v", v, err)
+			}
+		})
+	}
+}

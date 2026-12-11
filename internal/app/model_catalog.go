@@ -29,6 +29,7 @@ type catalogAdapter struct {
 	name     string
 	inspect  func(context.Context, api.RuntimeSettings) (api.SetupState, error)
 	identity func(api.RuntimeSettings) string
+	validate func(context.Context, api.RuntimeSettings, api.WorkExecutionSettings) error
 }
 
 func (s *runtimeSetup) modelCatalogAdapters() map[string]catalogAdapter {
@@ -48,6 +49,8 @@ func (s *runtimeSetup) acpCatalogAdapter(name string, agent func(string) acp.Age
 		return agent(p.CLIPath).CatalogIdentity()
 	}, inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
 		return acp.Inspect(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"))
+	}, validate: func(ctx context.Context, p api.RuntimeSettings, work api.WorkExecutionSettings) error {
+		return acp.ValidateExecution(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"), work)
 	}}
 }
 
@@ -58,6 +61,32 @@ func (a catalogAdapter) key(p api.RuntimeSettings) string {
 	}
 	sum := sha256.Sum256([]byte(p.CLIPath + "\x00" + identity))
 	return hex.EncodeToString(sum[:])
+}
+
+func (s *runtimeSetup) validateWorkerSelection(ctx context.Context, runtime string, work api.WorkExecutionSettings) (bool, error) {
+	adapter := s.catalogAdapters[runtime]
+	if adapter.validate == nil {
+		return false, nil
+	}
+	p, err := s.Profile(runtime)
+	if err != nil {
+		return true, err
+	}
+	identity := adapter.key(p)
+	if identity == "" {
+		return true, profileUnavailable()
+	}
+	if err := adapter.validate(ctx, p, work); err != nil {
+		return true, &api.SetupBlockedError{Code: "worker_model_parameters_unavailable", Message: s.app.text("selectAvailableModel")}
+	}
+	current, err := s.Profile(runtime)
+	if err != nil {
+		return true, err
+	}
+	if current != p || adapter.key(current) != identity {
+		return true, &api.SetupBlockedError{Code: "worker_configuration_changed", Message: s.app.text("selectAvailableModel")}
+	}
+	return true, nil
 }
 
 func (s *runtimeSetup) modelCatalog(ctx context.Context, p api.RuntimeSettings, intent catalogIntent) (api.SetupState, error) {

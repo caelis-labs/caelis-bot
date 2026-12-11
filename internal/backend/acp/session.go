@@ -262,7 +262,13 @@ func models(config []wire.SessionConfigOption, image bool) []api.ModelOption {
 		if item.Description != nil {
 			description = *item.Description
 		}
-		out = append(out, api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue, Efforts: efforts, DefaultEffort: current, ServiceTiers: []api.ServiceTier{}, ImageInput: &image})
+		option := api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue,
+			Efforts: []string{}, ServiceTiers: []api.ServiceTier{}, ImageInput: &image}
+		if option.Default {
+			// ACP advertises thought level for the current model only.
+			option.Efforts, option.DefaultEffort = efforts, current
+		}
+		out = append(out, option)
 	}
 	return out
 }
@@ -381,6 +387,18 @@ func Inspect(ctx context.Context, agent Agent, root string) (api.SetupState, err
 		out.State = "ready"
 	}
 	return out, nil
+}
+
+// ValidateExecution checks the exact selection in a disposable session.
+func ValidateExecution(ctx context.Context, agent Agent, root string, want api.WorkExecutionSettings) error {
+	engine := &Engine{options: Options{Agent: agent, Directory: root}}
+	c, cleanup, err := engine.probe(ctx)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	_, err = c.selectExecution(ctx, want)
+	return err
 }
 
 func (e *Engine) probe(ctx context.Context) (*connection, func(), error) {

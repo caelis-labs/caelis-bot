@@ -86,9 +86,14 @@ func WorkerProfileMatches(profile, harness, model string) bool {
 	if profile == WorkerProfileID(harness, model) {
 		return true
 	}
-	owner, selector := splitWorkerProfile(profile)
+	return profile == LegacyWorkerProfileID(harness, model)
+}
+
+// LegacyWorkerProfileID is the opaque handle accepted by pre-v2 Worker peers.
+func LegacyWorkerProfileID(harness, model string) string {
+	prefix, _ := strings.CutSuffix(WorkerProfileID(harness, ""), ":v2:")
 	sum := sha256.Sum256([]byte(harness + "\x00" + model))
-	return owner == harness && selector == hex.EncodeToString(sum[:8])
+	return prefix + ":" + hex.EncodeToString(sum[:8])
 }
 
 type WorkerModelProfileCatalog interface {

@@ -55,13 +55,14 @@ type grant struct {
 	RequestID string `json:"requestId,omitempty"`
 }
 type registry struct {
-	Profiles     map[string]map[string]api.WorkExecutionSettings `json:"modelProfiles,omitempty"`
-	Requests     map[string]pairingRequest                       `json:"requests,omitempty"`
-	Version      int                                             `json:"version"`
-	Identity     string                                          `json:"identity"`
-	Grants       map[string]grant                                `json:"grants"`
-	Bindings     map[string]map[string]string                    `json:"bindings"`               // source/task -> frozen runtime
-	Preparations map[string]map[string]bool                      `json:"preparations,omitempty"` // no native start attempted
+	LegacyProfiles map[string]map[string]string                    `json:"legacyProfiles,omitempty"`
+	Profiles       map[string]map[string]api.WorkExecutionSettings `json:"modelProfiles,omitempty"`
+	Requests       map[string]pairingRequest                       `json:"requests,omitempty"`
+	Version        int                                             `json:"version"`
+	Identity       string                                          `json:"identity"`
+	Grants         map[string]grant                                `json:"grants"`
+	Bindings       map[string]map[string]string                    `json:"bindings"`               // source/task -> frozen runtime
+	Preparations   map[string]map[string]bool                      `json:"preparations,omitempty"` // no native start attempted
 }
 type Server struct {
 	stageMu  sync.RWMutex
@@ -370,13 +371,19 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			var listing api.ModelProfileListing
 			listing, err = reader.QueryWorkerModelProfiles(ctx, "", query)
 			out.Profiles, out.ProfileSources = listing.Profiles, listing.Sources
-		} else if in.ProfileQuery != nil {
+		} else if in.ProfileQuery != nil && *in.ProfileQuery != (api.ModelProfileQuery{}) {
 			return fail(profileUnavailable())
 		} else {
 			out.Profiles, err = s.profiles.WorkerModelProfiles(ctx, "")
 		}
 		if err != nil {
 			return fail(profileUnavailable())
+		}
+		if in.ProfileQuery == nil {
+			out.Profiles, err = s.legacyProfiles(peer, out.Profiles)
+			if err != nil {
+				return fail(profileUnavailable())
+			}
 		}
 		out.ProfileSupport = true
 		return
@@ -528,6 +535,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 	if explicit {
 		s.mu.Lock()
 		saved, exists := s.state.Profiles[peer][id]
+		alias := s.state.LegacyProfiles[peer][profileID]
 		prepared := s.state.Preparations[peer][id]
 		bound := s.state.Bindings[peer][id]
 		s.mu.Unlock()
@@ -540,10 +548,15 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			if in.Action != "prepare" || bound != "" && !prepared {
 				return fail(profileUnavailable())
 			}
-			runtime, work, err := s.profiles.ResolveWorkerProfile(ctx, profileID)
-			if err != nil || runtime != api.WorkerProfileHarness(profileID) {
+			target := profileID
+			if alias != "" {
+				target = alias
+			}
+			runtime, work, err := s.profiles.ResolveWorkerProfile(ctx, target)
+			if err != nil || runtime != api.WorkerProfileHarness(profileID) || !api.WorkerProfileMatches(profileID, runtime, work.Model) {
 				return fail(profileUnavailable())
 			}
+			work.Profile = profileID
 			selected = &work
 		}
 		harness := api.WorkerProfileHarness(profileID)

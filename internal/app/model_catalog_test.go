@@ -35,6 +35,7 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 	scanner, writer := bufio.NewScanner(input), json.NewEncoder(output)
 	var models []map[string]string
 	current := "original"
+	modelSpecificEffort := false
 	for scanner.Scan() {
 		var request struct {
 			ID     json.RawMessage
@@ -82,13 +83,20 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 					return errors.New("transient fixture failure")
 				}
 				models = nil
-				for _, id := range strings.Fields(string(data)) {
+				list := string(data)
+				if names, ok := strings.CutPrefix(list, "model-effort "); ok {
+					list, modelSpecificEffort = names, true
+				}
+				for _, id := range strings.Fields(list) {
 					models = append(models, map[string]string{"value": id, "name": id})
 				}
 			} else {
 				current = request.Params.Value
 			}
 			options := []map[string]any{{"id": "model", "category": "model", "type": "select", "name": "Model", "currentValue": current, "options": models}}
+			if modelSpecificEffort && current == "original" {
+				options = append(options, map[string]any{"id": "reasoning", "category": "thought_level", "type": "select", "name": "Reasoning", "currentValue": "high", "options": []map[string]string{{"value": "high", "name": "High"}}})
+			}
 			reply["result"] = map[string]any{"sessionId": "fixture", "configOptions": options}
 		case "session/prompt":
 			reply["result"] = map[string]string{"stopReason": "end_turn"}
@@ -344,5 +352,33 @@ func TestExplicitSetupRecheckRecoversFailedACPSource(t *testing.T) {
 	if err != nil || state.State != "ready" || len(state.Models) != 1 || state.Models[0].Value != "recovered-model" ||
 		catalogLaunches(t, path) != 2 || catalogLaunches(t, other) != 0 {
 		t.Fatalf("active recheck did not recover only its source: %s %v probes=%d", state.State, err, catalogLaunches(t, path))
+	}
+}
+
+func TestACPWorkerSaveChecksEffortAfterModelSwitch(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	path := configureCatalogFixture(t, a, acp.Antigravity, "model-effort original alternate", nil)
+	ctx := t.Context()
+	original := api.WorkExecutionSettings{Model: "original", Effort: "high", Profile: api.WorkerProfileID(acp.Antigravity, "original")}
+	if err := a.Backend.SaveSelectedModel(ctx, "work", acp.Antigravity, original); err != nil {
+		t.Fatal(err)
+	}
+	want := api.WorkExecutionSettings{Model: "alternate", Effort: "high"}
+	err := a.Backend.SaveSelectedModel(ctx, "work", acp.Antigravity, want)
+	var blocked *api.SetupBlockedError
+	got, readErr := a.Backend.LocalWorkerSelection()
+	if !errors.As(err, &blocked) || readErr != nil || got.Work != original {
+		t.Fatalf("unsupported combination persisted: save=%v read=%v selection=%+v", err, readErr, got.Work)
+	}
+	if catalogLaunches(t, path) != 3 { // One catalog and a disposable validation session per confirmation.
+		t.Fatalf("wrong discovery/validation count: %d", catalogLaunches(t, path))
+	}
+	want.Effort = ""
+	if err := a.Backend.SaveSelectedModel(ctx, "work", acp.Antigravity, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err = a.Backend.LocalWorkerSelection()
+	if err != nil || got.Work.Model != want.Model || got.Work.Effort != "" {
+		t.Fatalf("valid selection did not persist atomically: %+v %v", got.Work, err)
 	}
 }

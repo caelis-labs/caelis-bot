@@ -37,10 +37,8 @@ func (s *Service) QueryWorkerModelProfiles(ctx context.Context, machine string, 
 	if !ok || p.View.PairingStatus != "approved" || !botProfileReady(p.View) {
 		return api.ModelProfileListing{}, profileRejected()
 	}
-	request := workerpeer.Request{Action: workerpeer.ModelProfiles}
-	if query != (api.ModelProfileQuery{}) {
-		request.ProfileQuery = &query
-	}
+	// An empty query still signals that the caller accepts v2 profile IDs.
+	request := workerpeer.Request{Action: workerpeer.ModelProfiles, ProfileQuery: &query}
 	response, err := s.peerCall(ctx, p.Peer, request)
 	if err != nil || !response.ProfileSupport || query.Source != "" && len(response.ProfileSources) != 1 {
 		return api.ModelProfileListing{}, profileRejected()
