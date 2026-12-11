@@ -729,7 +729,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  assert.equal(workerToolGroupSummary(groups[2],zh),'已编辑文件');
 });
 
-test('Worker turns stay expanded while running, fold completed process outside the single final reply, and preserve failed or cancelled reasons',async()=>{
+test('Worker turns partition running process and settled replies and preserve failed or cancelled reasons',async()=>{
  const {translator}=await import('../frontend/src/i18n/core.ts');
  const {workerMessages,workerTurns}=await import('../frontend/src/worker-messages.ts');
  const {partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel}=await import('../frontend/src/worker-turn-presentation.ts');
@@ -817,4 +817,39 @@ test('an exact ACP input can move from the sending row into its observed foregro
  assert.deepEqual(workerMessages(history,[first,reply,reconciled]).map(row=>[row.id,row.status]),[
   ['first','completed'],['reply','inProgress'],['followup','completed']
  ]);
+});
+
+test('Worker copy eligibility follows the active turn and a settled final reply',async()=>{
+ const {workerTurns,workerTurnStart}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const item=(id,kind,extra={})=>({id,historyId:id,kind,text:id,status:'completed',artifacts:[],...extra});
+ const legacy=workerMessages({status:'running',messages:[],history:{items:[
+  item('legacy-input','user'),item('legacy-progress','assistant'),item('legacy-tail','assistant'),
+ ]}});
+ const legacyTurns=workerTurns(legacy);
+ assert.equal(legacyTurns.length,1);
+ assert.equal(workerTurnStart(legacy,2),0);
+ assert.deepEqual(partitionWorkerTurn(legacyTurns[0],{activeTurn:'native-active',taskStatus:'running',isLatestTurn:true}),{
+  input:legacy[0],process:legacy.slice(1),running:true,
+ });
+ assert.equal(partitionWorkerTurn(legacyTurns[0],{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'legacy-tail');
+ assert.equal(partitionWorkerTurn(legacyTurns[0],{taskStatus:'running',followedByInput:true}).finalReply?.id,'legacy-tail');
+
+ const [native]=workerTurns(workerMessages({status:'running',messages:[],history:{items:[
+  item('input','user',{turnKey:'native-active'}),
+  item('progress','assistant',{turnKey:'native-active',workerPhase:'progress'}),
+  item('provisional-final','assistant',{turnKey:'native-active',workerPhase:'final_answer',status:'inProgress'}),
+ ]}}));
+ assert.equal(partitionWorkerTurn(native,{activeTurn:'native-active',taskStatus:'running',isLatestTurn:true}).finalReply,undefined);
+ const interrupted=partitionWorkerTurn(native,{activeTurn:'native-active',taskStatus:'interrupted',isLatestTurn:true});
+ assert.equal(interrupted.running,false);
+ assert.equal(interrupted.terminalState,'cancelled');
+ assert.equal(interrupted.finalReply,undefined);
+ assert.equal(partitionWorkerTurn({...native,rows:native.rows.slice(0,-1)},{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
+ assert.equal(partitionWorkerTurn(native,{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined);
+ const untypedTail={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,phase:undefined,status:'completed'}:r)};
+ assert.equal(partitionWorkerTurn(untypedTail,{taskStatus:'completed',isLatestTurn:true}).finalReply,undefined,
+  'a phase-aware turn does not promote an untyped progress tail');
+ const settled={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,status:'completed'}:r)};
+ assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });

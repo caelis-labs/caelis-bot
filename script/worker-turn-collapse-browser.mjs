@@ -26,10 +26,11 @@ async page=>{
 
  // Add enough content in Turn 1 & Turn 1b so the viewport is genuinely scrollable
  // when verifying reading position preservation on an earlier turn.
+ const longPath='/synthetic/workspace/reports/'+('long-report-segment-'.repeat(9))+'final.txt';
  const fillerParagraphs=Array.from({length:8},(_,i)=>`核对记录段落 ${i+1}：保留完整的历史最终回复，不因后续轮次自动折叠而跳动阅读位置。`).join('\n\n');
 
  const turn1=[
-  row('t1-input','turn-1','user',`整理第一阶段变更，核对依赖并输出发布说明。\n\n${fillerParagraphs}`),
+  row('t1-input','turn-1','user',`整理第一阶段变更，核对路径：${longPath}\n\n${fillerParagraphs}`),
   reply('t1-progress-1','turn-1','先读取配置文件并调整版本说明。','commentary'),
   tool('t1-read-1','turn-1','read','go.mod','module github.com/caelis-labs/caelis-bot'),
   tool('t1-read-2','turn-1','read','package.json','{"name":"@caelis/bot"}'),
@@ -42,7 +43,7 @@ async page=>{
  ];
 
  const turn2Live=[
-  row('t2-input','turn-2','user','实现 Worker 工作台按 Turn 自动折叠，并改用动作摘要展示工具调用。'),
+  row('t2-input','turn-2','user','核对日报。'),
   reply('t2-progress-1','turn-2','先阅读 WorkerChat 与 WorkerTools，再运行基线测试。','commentary'),
   tool('t2-read-1','turn-2','read','frontend/src/WorkerChat.tsx','export function WorkerChat...'),
   tool('t2-read-2','turn-2','read','frontend/src/WorkerTools.tsx','export function WorkerTools...'),
@@ -58,6 +59,7 @@ async page=>{
   ...turn2Live.slice(0,-1),
   tool('t2-unknown-1','turn-2','other','mcp__custom_verifier','Verifier passed','completed',{kind:'tool',target:'mcp__custom_verifier'}),
   reply('t2-progress-4','turn-2','校验通过，正在整理最终回复与附件。','commentary'),
+  reply('t2-final','turn-2','正在生成最终文档…','final_answer',{status:'inProgress'}),
  ];
 
  const turn2Final=reply('t2-final','turn-2','已完成 Turn 自动折叠与工具动作摘要改造，详情见 [核对报告](https://example.com/audit)。','final_answer',{
@@ -90,8 +92,8 @@ async page=>{
 
  const cancelledItems=[
   row('x-input','turn-x','user','扫描整个仓库并生成依赖图。'),
-  reply('x-progress','turn-x','已开始遍历仓库文件。','commentary'),
   tool('x-exec','turn-x','execute','find . -type f','interrupted by user','cancelled'),
+  reply('x-progress','turn-x','已开始遍历合成文件。',undefined),
  ];
 
  const conversation=(status,items,elapsedMs,failure)=>({
@@ -104,11 +106,11 @@ async page=>{
  const mainStages=[0,1,2].map(stage=>{
   const finished=stage===2;
   const current={...taskMain,status:finished?'completed':'running'};
-  const items=stage===0?[...turn1,...turn2Live]:stage===1?[...turn1,...turn2LiveRefresh]:[...turn1,...turn2LiveRefresh,turn2Final];
+  const items=stage===0?[...turn1,...turn2Live]:stage===1?[...turn1,...turn2LiveRefresh]:[...turn1,...turn2LiveRefresh.slice(0,-1),turn2Final];
   const elapsed=finished?{'turn-1':63212,'turn-2':14500}:{'turn-1':63212};
   const observation={
    task:current,
-   items:stage===2?[turn2LiveRefresh.at(-1),turn2Final]:stage===1?turn2LiveRefresh:turn2Live,
+   items:stage===2?[turn2LiveRefresh.at(-2),turn2Final]:stage===1?turn2LiveRefresh:turn2Live,
    revision:'stage-'+stage,
    activeTurnKey:finished?undefined:'turn-2',
    canContinue:finished,
@@ -196,16 +198,24 @@ async page=>{
  const turn2El=page.locator('.worker-turn').nth(1);
  const scrollEl=page.locator('.worker-chat-scroll');
 
- // 1. Verify Stage 0: Turn 1 is collapsed; Turn 2 is running and fully visible in order.
- await turn2El.locator('[data-worker-message="t2-progress-3"]').waitFor();
+ // The running turn keeps its process together and collapsed by default.
+ await turn2El.locator('[data-worker-message="t2-input"]').waitFor();
+ await page.mouse.move(0,0);
+ await page.screenshot({path:`${out}/00-running-compare-dark.png`});
+ check(!await turn2El.locator('[data-worker-message="t2-progress-3"]').isVisible(),
+  'running progress was displayed outside the collapsed process');
+ const turn2Process=turn2El.locator(':scope > .worker-turn-process > button');
+ check(await turn2Process.getAttribute('aria-expanded')==='false','running process did not start collapsed');
+ check(await turn2El.locator(':scope > article > .worker-message-actions').count()===0,'running turn reserved a reply copy row');
  const longInput=turn1El.locator('[data-worker-message="t1-input"]');
  const userDisclosure=longInput.locator('.user-message-toggle');
  await userDisclosure.waitFor();
  check(await userDisclosure.getAttribute('aria-expanded')==='false','historic user text starts folded');
  check(await longInput.evaluate(node=>{
   const toggle=node.querySelector('.user-message-toggle').getBoundingClientRect();
-  const copy=node.querySelector('.worker-message-actions .copy-text').getBoundingClientRect();
-  return toggle.bottom<=copy.top;
+  const copy=node.querySelector('.worker-user-copy .copy-text').getBoundingClientRect();
+  const bubble=node.querySelector('.worker-user-bubble').getBoundingClientRect();
+  return toggle.bottom<=copy.top&&copy.bottom<=bubble.bottom;
  }),'full-message copy must sit below the user disclosure');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 1 should default to collapsed');
  check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已完成，用时 1 分 3 秒','turn 1 collapsed trigger label mismatch');
@@ -215,12 +225,14 @@ async page=>{
  await turn1El.locator('.worker-artifact-images img').waitFor();
  check(await turn1El.locator('.artifacts').getByText('release-notes.md').count()===1,'turn 1 final reply lost file attachment');
 
- // Turn 2 running: check order and deduplicated tool action summaries with zero counts/names/commands/paths.
- const turn2Order=await turn2El.evaluate(el=>[...el.children].map(child=>
+ // Expanding the running process keeps text/tool order and still has no copy rows.
+ await turn2Process.click();
+ await turn2El.locator('[data-worker-message="t2-progress-3"]').waitFor();
+ check(await turn2El.locator('.worker-turn-process-body .worker-message-actions').count()===0,'expanded process reserved copy rows');
+ const turn2Order=await turn2El.locator('.worker-turn-process-body').evaluate(el=>[...el.children].map(child=>
   child.dataset.workerMessage ?? child.querySelector('.worker-group-label')?.textContent?.trim()
  ));
  check(JSON.stringify(turn2Order)===JSON.stringify([
-  't2-input',
   't2-progress-1',
   '已读取文件并运行命令',
   't2-progress-2',
@@ -267,7 +279,11 @@ async page=>{
 
  // Stage 1: live refresh appends progress in Turn 2.
  await setStage(1);
- await turn2El.locator('[data-worker-message="t2-progress-4"]').waitFor();
+ await turn2El.locator('.worker-turn-process-body [data-worker-message="t2-progress-4"]').waitFor();
+ await turn2El.locator('.worker-turn-process-body [data-worker-message="t2-final"]').waitFor();
+ check(await turn2El.locator(':scope > [data-worker-message="t2-final"]').count()===0,'streaming reply was exposed as final');
+ check(await turn2El.locator('.worker-turn-process-body .worker-message-actions').count()===0,'live refresh inserted a process copy row');
+ await turn2Process.evaluate(button=>button.click());
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='true','refresh collapsed manually expanded turn 1');
  const t1TopAfterStage1=await turn1El.locator('[data-worker-message="t1-input"]').evaluate(el=>el.getBoundingClientRect().top);
  check(Math.abs(t1TopAfterStage1-t1TopBefore)<=2,'live refresh shifted reading position of turn 1: '+(t1TopAfterStage1-t1TopBefore));
@@ -317,6 +333,10 @@ async page=>{
  await cancelTurn.locator('.worker-turn-terminal[data-state="cancelled"]').waitFor();
  check((await cancelTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已停止，用时 5 秒','cancelled turn process trigger mismatch');
  check((await cancelTurn.locator('.worker-turn-terminal-status').textContent()).trim()==='本轮工作已停止。','cancelled turn status text mismatch');
+ check(await cancelTurn.locator(':scope > .worker-message.assistant').count()===0,'interrupted progress was promoted to a final reply');
+ await cancelTurn.locator(':scope > .worker-turn-process > button').click();
+ await cancelTurn.locator('.worker-turn-process-body [data-worker-message="x-progress"]').waitFor();
+ check(await cancelTurn.locator('.worker-turn-process-body .worker-message-actions').count()===0,'interrupted process gained a reply copy row');
  await page.mouse.move(0,0);
  await page.screenshot({path:`${out}/07-cancelled-turn-no-reply-dark.png`});
 
@@ -340,24 +360,27 @@ async page=>{
  const checkCopy=async (id,text,user)=>{
   const row=page.locator(`[data-worker-message="${id}"]`);
   const body=row.locator(user?'.worker-user-text':':scope > .markdown-body');
-  const copy=row.locator(':scope > .worker-message-actions > .copy-text');
+  const copy=row.locator(user?'.worker-user-copy > .copy-text':':scope > .worker-message-actions > .copy-text');
   const geometry=()=>row.evaluate((node,user)=>{
    const body=node.querySelector(user?'.worker-user-text .markdown-body':':scope > .markdown-body');
    const content=user?node.querySelector('.worker-user-bubble'):node;
-   const lastContent=user?content:node.querySelector(':scope > .artifacts')??body;
-   const button=node.querySelector(':scope > .worker-message-actions > .copy-text');
+   const lastContent=user?node.querySelector('.worker-user-text'):node.querySelector(':scope > .artifacts')??body;
+   const button=node.querySelector(user?'.worker-user-copy > .copy-text':':scope > .worker-message-actions > .copy-text');
    const b=body.getBoundingClientRect(),c=content.getBoundingClientRect(),a=button.getBoundingClientRect();
    const range=document.createRange();range.selectNodeContents(body);
-   return {below:a.top>=lastContent.getBoundingClientRect().bottom,aligned:Math.abs(user?a.right-c.right:a.left-b.left)<1,
-    fullWidth:Math.abs(b.right+Number.parseFloat(getComputedStyle(content).paddingRight)-c.right+(user?30:0))<1,
+   const toggle=node.querySelector('.user-message-toggle');
+   return {below:a.top>=lastContent.getBoundingClientRect().bottom-1,
+    aligned:user?a.right<c.right&&a.bottom<=c.bottom&&a.bottom>c.bottom-16:Math.abs(a.left-b.left)<1,
+    fullWidth:Math.abs(b.right+Number.parseFloat(getComputedStyle(content).paddingRight)-c.right+(toggle?30:0))<1,
     lines:Array.from(range.getClientRects(),r=>[r.x-b.x,r.y-b.y,r.width,r.height])};
   },user);
-  const waitForCopy=shown=>page.waitForFunction(({id,shown})=>{
-   const node=document.querySelector(`[data-worker-message="${id}"] > .worker-message-actions > .copy-text`);
+  const waitForCopy=shown=>page.waitForFunction(({id,user,shown})=>{
+   const row=document.querySelector(`[data-worker-message="${id}"]`);
+   const node=row?.querySelector(user?'.worker-user-copy > .copy-text':':scope > .worker-message-actions > .copy-text');
    if(!node)return false;
    const style=getComputedStyle(node);
    return style.opacity===(shown?'1':'0')&&style.pointerEvents===(shown?'auto':'none');
-  },{id,shown},{timeout:3000});
+  },{id,user,shown},{timeout:3000});
   const assertClipboard=async()=>{
    await page.waitForFunction(()=>typeof window.fixtureCopied==='string');
    check(await page.evaluate(()=>window.fixtureCopied)===text,`${id}: copy lost original text`);
@@ -373,16 +396,20 @@ async page=>{
   check(JSON.stringify(await geometry())===JSON.stringify(initial),`${id}: hover shifted wrapping`);
   await copy.hover();
   await waitForCopy(true);
+  if(page.viewportSize()?.width===390&&id==='t1-input')await row.screenshot({path:`${out}/10-narrow-user-copy-hover.png`});
+  if(page.viewportSize()?.width===390&&id==='t1-final')await row.screenshot({path:`${out}/11-narrow-final-copy-hover.png`});
   await page.evaluate(()=>{window.fixtureCopied=undefined});
   await copy.click();
   await assertClipboard();
   await page.mouse.move(1,1);
 
-  if(user){
-   const toggle=row.locator('.user-message-toggle');
+  const toggle=row.locator('.user-message-toggle');
+  if(user&&await toggle.count()){
    check(await toggle.getAttribute('aria-expanded')==='false','copy unfolded user input');
    await toggle.click();
    check(await toggle.getAttribute('aria-expanded')==='true','user input did not expand');
+   const expanded=await geometry();
+   check(expanded.below&&expanded.aligned,`${id}: copy overlaps expanded text or extends beyond the bubble`);
    await toggle.click();
    check(await toggle.getAttribute('aria-expanded')==='false','user input did not fold again');
    await page.mouse.move(1,1);
@@ -399,10 +426,19 @@ async page=>{
    await page.evaluate(()=>{window.fixtureCopied=undefined});
    await page.keyboard.press('Enter');
    await assertClipboard();
+  }else{
+   await page.keyboard.press('Tab');
+   await copy.focus();
+   await waitForCopy(true);
+   await page.evaluate(()=>{window.fixtureCopied=undefined});
+   await page.keyboard.press('Enter');
+   await assertClipboard();
   }
  };
  await checkCopy('t1-input',turn1[0].text,true);
  await checkCopy('t1-final',turn1.at(-1).text,false);
+ await checkCopy('t2-input',turn2Live[0].text,true);
+ await checkCopy('t2-final',turn2Final.text,false);
  await page.setViewportSize({width:520,height:844});
  await page.goto(base+'/?surface=worker-task&task=fixture-386&lang=zh-CN');
  await scrollEl.locator('[data-worker-message="t2-final"]').waitFor();
@@ -411,11 +447,13 @@ async page=>{
  await page.waitForFunction(()=>document.querySelector('.worker-chat-scroll').scrollTop<1);
  await checkCopy('t1-input',turn1[0].text,true);
  await checkCopy('t1-final',turn1.at(-1).text,false);
+ await checkCopy('t2-input',turn2Live[0].text,true);
+ await checkCopy('t2-final',turn2Final.text,false);
 
  check(errors.length===0,'uncaught renderer errors: '+errors.join('\n'));
  return {
   passed:true,
-  screenshots:9,
+  screenshots:12,
   outputDir:out,
   readingAnchorDeltaPx:Math.round(Math.abs(t1TopAfterStage2-t1TopBefore)*100)/100,
   errors:errors.length,

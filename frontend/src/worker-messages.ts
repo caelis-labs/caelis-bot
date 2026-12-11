@@ -99,6 +99,12 @@ export function mergeWorkerOrder(history:string[],observation:string[]):string[]
 
 const workerTurnID=(row:WorkerMessage)=>row.turnKey?`turn:${row.turnKey}`:`message:${row.id}`;
 
+// Older histories may omit native turn keys. A user input delimits those
+// rows, while keyed steering messages remain in their original native turn.
+function continuesWorkerTurn(previous:WorkerMessage,row:WorkerMessage):boolean {
+ return row.turnKey ? previous.turnKey===row.turnKey : !previous.turnKey&&row.role!=='user';
+}
+
 const workerHistoryIndex=new WeakMap<TaskConversation,Map<string,WorkerMessage>>();
 function historyRows(conversation?:TaskConversation){
  const cached=conversation&&workerHistoryIndex.get(conversation);
@@ -180,10 +186,9 @@ export function workerTurns(rows:WorkerMessage[]):WorkerTurn[] {
  const seen=new Set<string>();
  let current:WorkerTurn|undefined;
  for(const row of rows){
-  const turnKey=row.turnKey??'';
-  if(!turnKey||!current||current.turnKey!==turnKey){
+  if(!current||!continuesWorkerTurn(current.rows.at(-1)!,row)){
    const identity=workerTurnID(row),first=!seen.has(identity);
-   current={key:first?identity:`segment:${row.id}`,turnKey,first,rows:[]};
+   current={key:first?identity:`segment:${row.id}`,turnKey:row.turnKey??'',first,rows:[]};
    turns.push(current);
    seen.add(identity);
   }
@@ -195,9 +200,8 @@ export function workerTurns(rows:WorkerMessage[]):WorkerTurn[] {
 // Always start at a turn boundary, so a growing latest turn keeps the same
 // disclosure key and the user can read the whole process they opened.
 export function workerTurnStart(rows:WorkerMessage[],start:number):number {
- const turn=rows[start]?.turnKey;
- if(!turn)return start;
- while(start>0&&rows[start-1].turnKey===turn)start--;
+ if(!rows[start])return start;
+ while(start>0&&continuesWorkerTurn(rows[start-1],rows[start]))start--;
  return start;
 }
 

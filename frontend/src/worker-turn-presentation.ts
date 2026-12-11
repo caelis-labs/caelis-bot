@@ -169,27 +169,28 @@ export function classifyWorkerTerminalStatus(status?: string): WorkerTurnTermina
 }
 
 function isReplyCandidate(row: WorkerMessage): boolean {
- return row.role === 'assistant' && !row.interactionNotice && (row.text.trim().length > 0 || row.artifacts.length > 0);
+ const terminal = classifyWorkerTerminalStatus(row.status);
+ return row.role === 'assistant' && !row.interactionNotice && !workerItemActive(row.status) &&
+  (!terminal || terminal === 'completed') && (row.text.trim().length > 0 || row.artifacts.length > 0);
 }
 
 export function partitionWorkerTurn(turn: WorkerTurn, options: {
  activeTurn?: string;
  taskStatus?: string;
  isLatestTurn?: boolean;
+ followedByInput?: boolean;
  historic?: boolean;
 }): WorkerTurnPartition {
  const input = turn.rows[0]?.role === 'user' ? turn.rows[0] : undefined;
  const body = input ? turn.rows.slice(1) : turn.rows;
 
- let running = false;
- if (!options.historic) {
-  if (options.activeTurn) {
-   running = !!turn.turnKey && turn.turnKey === options.activeTurn;
-  } else if (!workerTerminal.has(options.taskStatus ?? '')) {
-   running = turn.rows.some(row => workerItemActive(row.status)) ||
-    (!!options.isLatestTurn && activeTaskStatuses.has(options.taskStatus ?? ''));
-  }
- }
+ const taskTerminal = options.isLatestTurn && !options.historic
+  ? classifyWorkerTerminalStatus(options.taskStatus)
+  : undefined;
+ const latestActive = !!options.isLatestTurn && activeTaskStatuses.has(options.taskStatus ?? '');
+ const running = !options.historic && !taskTerminal && (options.activeTurn
+  ? turn.turnKey === options.activeTurn || (!turn.turnKey && latestActive)
+  : !workerTerminal.has(options.taskStatus ?? '') && (latestActive || turn.rows.some(row => workerItemActive(row.status))));
 
  if (running) {
   return {input, process: body, running: true};
@@ -207,9 +208,6 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
   }
  }
 
- const taskTerminal = options.isLatestTurn && !options.historic && turn.first
-  ? classifyWorkerTerminalStatus(options.taskStatus)
-  : undefined;
  const lastNonUser = [...body].reverse().find(row => row.role !== 'user' && !row.interactionNotice);
  const rowTerminal = finalIndex < 0 ? classifyWorkerTerminalStatus(lastNonUser?.status) : undefined;
  const terminalState: WorkerTurnTerminalState =
@@ -217,9 +215,12 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
   rowTerminal && rowTerminal !== 'completed' ? rowTerminal :
   'completed';
 
- if (finalIndex < 0 && terminalState === 'completed') {
+ // A phase-less legacy reply can be inferred only within a bounded turn.
+ // A completed item in an open turn can still just be progress.
+ const ended = taskTerminal === 'completed' || options.historic || options.followedByInput;
+ if (finalIndex < 0 && terminalState === 'completed' && ended && (turn.turnKey || input) && !body.some(row => row.phase)) {
   const last = body.at(-1);
-  if (last && isReplyCandidate(last) && last.phase !== 'commentary') {
+  if (last && last.status === 'completed' && isReplyCandidate(last)) {
    finalIndex = body.length - 1;
   }
  }

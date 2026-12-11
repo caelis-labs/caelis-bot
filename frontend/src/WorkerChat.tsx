@@ -132,7 +132,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const latestTurnShowsTerminal=useMemo(()=>{
   if(!messages.length)return false;
   const last=workerTurns(messages).at(-1);
-  if(!last?.first)return false;
+  if(!last)return false;
   const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true});
   return !part.running&&!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
  },[messages,output.observation?.activeTurnKey,status]);
@@ -213,7 +213,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
   if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
   if(message.status==='rejected')return t('chat.workbenchInputRejected');
  };
- const renderMessage=(message:WorkerMessage)=>{
+ const renderMessage=(message:WorkerMessage,finalReply=false)=>{
   const status=inputStatus(message);
   const inlineIDs=new Set(message.links?.map(link=>link.file.id).filter(Boolean));
   const extraArtifacts=message.artifacts.filter(file=>!inlineIDs.has(file.id));
@@ -228,13 +228,14 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
     </UserMessageText>}
     {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
     {extraArtifacts.length>0&&<SentAttachments files={extraArtifacts} report={report}/>}
+    {message.text&&<div className="worker-user-copy"><CopyText text={message.text} report={report}/></div>}
    </div>:<>
     {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}
     {message.text&&<MessageContent text={message.text} links={message.links} report={report} animate={live?.has(message.id)}/>}
     {!!imageArtifacts.length&&<div className="worker-artifact-images">{imageArtifacts.map(file=><MessageImage key={file.id} value={{id:file.id,name:file.name,width:0,height:0}} label={file.name} inline report={report}/>)}</div>}
     {!!fileArtifacts.length&&<div className="artifacts">{fileArtifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
    </>}
-   {message.text&&message.role!=='summary'&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
+   {message.text&&finalReply&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
   </article>;
  };
  const renderGroups=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool
@@ -243,17 +244,16 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
 
  return turns.map((turn,turnIndex)=>{
   const isLatestTurn=!historic&&turnIndex===turns.length-1;
-  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic});
+  const next=turns[turnIndex+1];
+  const followedByInput=next?.rows[0]?.role==='user'&&(!turn.turnKey||next.turnKey!==turn.turnKey);
+  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,followedByInput,historic});
   const nodes:ReactNode[]=[];
   if(part.input)nodes.push(renderMessage(part.input));
-  if(part.running){
-   nodes.push(...renderGroups(part.process));
-   return <div className="worker-turn" data-turn-state="running" key={turn.key}>{nodes}</div>;
-  }
   const ms=turn.first?elapsed?.[turn.turnKey]:undefined;
-  const state=part.terminalState??'completed';
-  const processLabel=workerTurnProcessLabel(state,ms,t);
-  const detachedTools=!turn.first&&!part.finalReply&&part.process.length>0&&part.process.every(row=>!!row.tool);
+  const terminal=part.terminalState??'completed';
+  const state=part.running?'running':terminal;
+  const processLabel=part.running?t('chat.statusInProgress'):workerTurnProcessLabel(terminal,ms,t);
+  const detachedTools=!part.running&&!turn.first&&!part.finalReply&&part.process.length>0&&part.process.every(row=>!!row.tool);
   const showTerminal=!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
   const reason=showTerminal&&isLatestTurn?workerFailureReason(failure,t):undefined;
   const staticDuration=!part.process.length&&part.terminalState&&formatWorkerTurnDuration(ms,t)?processLabel:undefined;
@@ -266,7 +266,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,elapsed,activeTurn,t
    </WorkerDisclosure>);
   }
   if(staticDuration)nodes.push(<p key="duration" className="worker-turn-duration">{staticDuration}</p>);
-  if(part.finalReply)nodes.push(renderMessage(part.finalReply));
+  if(part.finalReply)nodes.push(renderMessage(part.finalReply,true));
   if(showTerminal)nodes.push(<div key="terminal" className="worker-turn-terminal" data-state={part.terminalState} role="status">
    <p className="worker-turn-terminal-status">{t(part.terminalState==='failed'?'chat.workbenchFailed':'chat.workbenchCancelled')}</p>
    {reason&&<p className="worker-turn-terminal-reason">{reason}</p>}
