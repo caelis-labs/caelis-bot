@@ -466,7 +466,7 @@ if(previewParams.get('fixture')==='quote-worker'){
 if(previewParams.get('fixture')==='worker-tabs'){
  const tasks=[
   {id:'native-a',title:'核对报告时间格式',status:'completed',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture',createdAt:new Date().toISOString()},
-  {id:'native-b',title:'整理发布说明',status:'running',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture'},
+  {id:'native-b',title:'整理发布说明与本轮验收记录',status:'running',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture',modelProvider:'OpenAI'},
  ];
  localStorage.removeItem('caelis.chat.split');
  snapshot.items=tasks.map(task=>({id:'capsule-'+task.id,kind:'assistant',text:task.title,task,status:'completed',artifacts:[]}));
@@ -514,7 +514,7 @@ if(previewParams.get('fixture')==='worker-tabs'){
     return rect.left>=strip.left-1&&rect.right<=strip.right+1;
    });
    if(innerWidth>=1100&&!fullyVisible)throw Error('Two tabs should fit in the wide strip');
-   window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.title),draftsRestored:true,closeSelectedNeighbor:true,
+   window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.getAttribute('aria-label')),draftsRestored:true,closeSelectedNeighbor:true,
     fullyVisible,viewport:[innerWidth,innerHeight]};
   }catch(error){window.fixtureExpected={ok:false,error:error.message};}
  })();

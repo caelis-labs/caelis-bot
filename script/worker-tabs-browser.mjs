@@ -7,10 +7,11 @@ async page=>{
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const routeNames=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
- const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出','归档验收记录','比对公开资料','汇总回归结果']:
-  ['Verify timestamps across time zones','Review release notes and changes','Check test output','Archive acceptance records','Compare public references','Summarize regression results'];
+ const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出并核对回归记录与原始验收结果','归档验收记录','比对公开资料','汇总回归结果']:
+  ['Verify timestamps across time zones','Review release notes and changes','Compare test output with the original regression and acceptance evidence','Archive acceptance records','Compare public references','Summarize regression results'];
  const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
-  createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',modelName:'gpt-fixture'}));
+  createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',
+  modelName:i===2?undefined:i===1?'gpt-fixture-b':'gpt-fixture-a',modelProvider:i===1?'fixture-provider-b':undefined}));
  const [a,b,c]=tasks;
  const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:web?'确认 B 的原始请求':'Confirm the original request for B',
   status:'pending',sections:[],questions:[],choices:[{id:'allow',label:web?'本次允许':'Allow once'}]};
@@ -97,12 +98,11 @@ async page=>{
  const active=pane.getByRole('tab',{selected:true});
  const row=task=>pane.locator('.desktop-worker-row').filter({hasText:task.title});
  const capsule=task=>page.locator('.task-message-action').filter({hasText:task.title});
- const contents=task=>pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
  const methodCalls=method=>calls.filter(call=>call.method===method);
  const reads=()=>calls.filter(call=>['WorkerTaskUpdates','WorkerTaskHistory'].includes(call.method));
  const expectActive=async task=>{
-  await contents(task);
-  check(await active.getAttribute('title')===task.title,'wrong selected task');
+  await until(async()=>await active.getAttribute('aria-label')===task.title,'wrong selected task');
+  await editor.waitFor();
  };
  const add=async()=>{
   await plus.click();
@@ -134,6 +134,16 @@ async page=>{
  const blank=await active.getAttribute('id');
  await row(b).click();
  await expectActive(b);
+ check(await pane.locator('.worker-chat-heading').count()===0,'Worker detail kept its duplicate heading');
+ await tab(a).hover();
+ const tooltip=pane.getByRole('tooltip');
+ await tooltip.getByText(a.title,{exact:true}).waitFor();
+ check((await tooltip.innerText()).includes('gpt-fixture-a')&&!(await tooltip.innerText()).includes('Provider'),'tooltip invented A provider');
+ await tab(b).hover();
+ await tooltip.getByText(b.title,{exact:true}).waitFor();
+ check((await tooltip.innerText()).includes('fixture-provider-b')&&(await tooltip.innerText()).includes('gpt-fixture-b'),'B tooltip lost its own model identity');
+ await page.screenshot({path:prefix+'-wide-tooltip.png'});
+ await page.mouse.move(6,95);
  check(await tab(b).getAttribute('id')===blank,'second task did not fill its list tab');
  check(await pane.locator('.worker-tab-strip').evaluate(strip=>strip.scrollWidth<=strip.clientWidth+1),'two tabs did not fit the wide strip');
  await editor.fill('Draft B stays separate');
@@ -156,6 +166,14 @@ async page=>{
  await capsule(c).click();
  await expectActive(c);
  check(await tab(c).count()===1&&await tabs.count()===4,'capsule did not open the third task');
+ await tab(c).press('Escape');
+ await tab(c).press('ArrowLeft');
+ await tab(b).press('ArrowRight');
+ await tooltip.getByText(c.title,{exact:true}).waitFor();
+ check(await tooltip.innerText()===c.title,'missing model fields added placeholder text');
+ check(await tab(c).locator('.worker-tab-title').evaluate(node=>node.scrollWidth>node.clientWidth),'long title was not ellipsized');
+ await tab(c).press('Escape');
+ await tooltip.waitFor({state:'hidden'});
  // Open enough tabs to exceed the former five-task history cache.
  for(const task of tasks.slice(3)){
   await capsule(task).click();
@@ -174,7 +192,6 @@ async page=>{
  check(!await pane.getByText('Late response from task A').count(),'retired observation reached the reopened task');
  check(Math.abs(await scroll.evaluate(node=>node.scrollTop)-readingTop)<=1,'switching back lost A reading position');
  heldRead();
- await pane.locator('.worker-chat-status').getByText(web?'已完成':'Completed',{exact:true}).waitFor();
  await until(async()=>!await pane.locator('.worker-compose button').last().isDisabled(),'fresh read did not restore follow-up');
  check(await pane.locator('.worker-chat-notice').count()===0,'tab recovery added a connection banner');
  await page.screenshot({path:prefix+'-wide.png'});
@@ -221,6 +238,10 @@ async page=>{
  await page.setViewportSize({width:390,height:810});
  await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
  await page.screenshot({path:prefix+'-narrow.png'});
+ await tab(b).hover();
+ await tooltip.getByText(b.title,{exact:true}).waitFor();
+ await page.screenshot({path:prefix+'-narrow-tooltip.png'});
+ await page.mouse.move(6,95);
  check(await page.evaluate(()=>{
   const plus=document.querySelector('.worker-tab-add').getBoundingClientRect();
   const tools=document.querySelector('.desktop-window-tools button').getBoundingClientRect();
@@ -239,9 +260,9 @@ async page=>{
  const last=await tabs.last().getAttribute('id');
  await active.press('End');
  await until(async()=>await active.getAttribute('id')===last,'End did not focus the last tab');
- const left=await tabs.nth(await tabs.count()-2).getAttribute('title');
+ const left=await tabs.nth(await tabs.count()-2).getAttribute('aria-label');
  await active.press('Delete');
- await until(async()=>await active.getAttribute('title')===left,'closing the last-in-order tab did not select its left neighbor');
+ await until(async()=>await active.getAttribute('aria-label')===left,'closing the last-in-order tab did not select its left neighbor');
  // Close a background tab, then every remaining tab, using its own close button.
  const background=pane.locator('.worker-tab:not([data-active]) .worker-tab-close').last();
  const selected=await active.getAttribute('id');
@@ -257,7 +278,7 @@ async page=>{
  await until(async()=>await active.getAttribute('id')!==finalTab,'closing the final tab did not replace it');
  await pane.locator('.desktop-worker-list').waitFor();
  await row(a).waitFor();
- check(await tabs.count()===1&&await active.getAttribute('title')===(web?'新标签页':'New tab'),'last close failed to show one default list');
+ check(await tabs.count()===1&&await active.getAttribute('aria-label')===(web?'新标签页':'New tab'),'last close failed to show one default list');
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
  check(!errors.length,errors.join('\n'));
  return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,

@@ -4,6 +4,8 @@
   "splitTasks": "任务",
   "splitResize": "调整聊天和任务宽度",
   "workerTabList": "任务标签页",
+  "workerTabProvider": "Provider：{provider}",
+  "workerTabModel": "模型：{model}",
   "workerNewTab": "新建标签页",
   "workerBlankTab": "新标签页",
   "workerCloseTab": "关闭标签页：{title}",

@@ -136,7 +136,7 @@ export function useWorkerOutput(id:string,active:boolean,
  const pages=histories[id],environmentUnavailable=environmentFailures[id]??false;
  const observationCurrent=active&&currentObservationID===id&&!environmentUnavailable;
  return {earlier:pages?.earlier,hasEarlier:isEarlierWorkerHistoryAvailable(pages),loadEarlier,environmentUnavailable,
-  conversation:pages?.latest,observation:observations[id],historyFailed:!!historyFailures[id],
+  conversation:pages?.latest,observation:observations[id],observations,historyFailed:!!historyFailures[id],
   currentObservation:observationCurrent?observations[id]:undefined,
   observationFailed:environmentUnavailable||!!observationFailures[id],
   observationUnavailable:!observationCurrent,refresh};

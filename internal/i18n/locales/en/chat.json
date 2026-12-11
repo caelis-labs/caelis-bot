@@ -4,6 +4,8 @@
   "splitTasks": "Tasks",
   "splitResize": "Resize chat and tasks",
   "workerTabList": "Task tabs",
+  "workerTabProvider": "Provider: {provider}",
+  "workerTabModel": "Model: {model}",
   "workerNewTab": "New tab",
   "workerBlankTab": "New tab",
   "workerCloseTab": "Close tab: {title}",
