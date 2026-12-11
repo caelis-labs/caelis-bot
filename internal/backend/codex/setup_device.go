@@ -55,13 +55,6 @@ func (s *Setup) deviceActive() bool {
 	return s.device != nil && (s.device.State == "pending" || s.device.State == "unknown")
 }
 
-// LoginStatus reads the separate, caller-scoped device flow projection.
-func (s *Setup) LoginStatus(ctx context.Context) (*api.SetupLogin, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.deviceViewLocked(ctx), s.loginID != "" || s.device != nil && (s.device.State == "pending" || s.device.State == "unknown")
-}
-
 func (s *Setup) deviceViewLocked(ctx context.Context) *api.SetupLogin {
 	if s.device == nil {
 		return nil

@@ -196,7 +196,7 @@ func delegationFailure(task api.Task, requestID, code, reason, message, detail s
 func delegationRejectionGuidance(reason string) string {
 	switch reason {
 	case "worker_catalog_unavailable":
-		return "The target model list has not been loaded. Check the connection or wait for its background refresh before choosing a profile."
+		return "The target model list has not been loaded. Read that source to load its profiles before choosing a model."
 	case "task_input_invalid", "input_preparation_failed", "input_validation_failed":
 		return "The Worker was not started. Check the task prompt and file references before submitting corrected input."
 	case "workspace_preparation_failed":
@@ -295,23 +295,33 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	defer cancel()
 	switch str(q, "type") {
 	case "profiles":
-		p, ok := provider.(api.WorkerModelProfileCatalog)
-		if !ok {
-			return compactError("unavailable", errors.New("Worker model profiles are unavailable"))
-		}
 		machine := str(q, "environment")
 		if machine == "local" {
 			machine = ""
 		}
-		v, err := p.WorkerModelProfiles(bounded, machine)
-		if err != nil {
-			var unavailable *api.WorkMessageRejection
-			if errors.As(err, &unavailable) && unavailable.Code == "worker_catalog_unavailable" {
-				return compactError(unavailable.Code, unavailable.Cause)
-			}
-			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the target connection and version."))
+		source := str(q, "source")
+		refresh, _ := q["refresh"].(bool)
+		if refresh && source == "" {
+			return compactError("invalid_arguments", errors.New("Choose one source to refresh."))
 		}
-		return boundedData(map[string]any{"ok": true, "data": v}, q)
+		query := api.ModelProfileQuery{Source: source, Refresh: refresh && str(q, "cursor") == ""}
+		var listing api.ModelProfileListing
+		var err error
+		if p, ok := provider.(api.WorkerModelProfileQuery); ok {
+			listing, err = p.QueryWorkerModelProfiles(bounded, machine, query)
+		} else if p, ok := provider.(api.WorkerModelProfileCatalog); ok && query == (api.ModelProfileQuery{}) {
+			listing.Profiles, err = p.WorkerModelProfiles(bounded, machine)
+		} else {
+			return compactError("unavailable", errors.New("Worker model profile query is unavailable"))
+		}
+		if err != nil {
+			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the source, connection and version."))
+		}
+		result := map[string]any{"ok": true, "data": listing.Profiles}
+		if len(listing.Sources) > 0 {
+			result["sources"] = listing.Sources
+		}
+		return boundedData(result, q)
 	case "ssh_hosts":
 		p, ok := provider.(interface{ SSHHosts() (api.SSHHosts, error) })
 		if !ok {

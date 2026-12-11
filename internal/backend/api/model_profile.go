@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ModelProfile is one stable catalog identity with its resolved native model
@@ -18,39 +21,102 @@ type ModelProfile struct {
 }
 
 func WorkerProfileID(harness, model string) string {
-	sum := sha256.Sum256([]byte(harness + "\x00" + model))
-	hash := hex.EncodeToString(sum[:8])
-	if harness == "antigravity" {
-		return "acp:" + harness + ":" + hash
+	prefix := harness
+	if harness != "codex" && harness != "caelis" {
+		prefix = "acp:" + harness
 	}
-	return harness + ":" + hash
+	return prefix + ":v2:" + base64.RawURLEncoding.EncodeToString([]byte(model))
+}
+
+func splitWorkerProfile(profile string) (harness, selector string) {
+	first, rest, ok := strings.Cut(profile, ":")
+	if !ok {
+		return "", ""
+	}
+	if first == "acp" {
+		harness, rest, ok = strings.Cut(rest, ":")
+		if !ok || !validProfileSource(harness) || harness == "codex" || harness == "caelis" {
+			return "", ""
+		}
+	} else if first == "codex" || first == "caelis" {
+		harness = first
+	} else {
+		return "", ""
+	}
+	return harness, rest
+}
+
+func validProfileSource(s string) bool {
+	return len(s) > 0 && len(s) <= 32 && s[0] >= 'a' && s[0] <= 'z' && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-')
+	}) < 0
+}
+
+// WorkerProfileTarget decodes an exact selector without consulting discovery.
+func WorkerProfileTarget(profile string) (harness, model string) {
+	harness, selector := splitWorkerProfile(profile)
+	if harness == "" || !strings.HasPrefix(selector, "v2:") || len(selector) > 2048 {
+		return "", ""
+	}
+	data, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(selector, "v2:"))
+	model = string(data)
+	if err != nil || !utf8.ValidString(model) || strings.TrimSpace(model) == "" || strings.IndexFunc(model, unicode.IsControl) >= 0 {
+		return "", ""
+	}
+	return harness, model
 }
 
 func WorkerProfileHarness(profile string) string {
-	first, rest, ok := strings.Cut(profile, ":")
-	if !ok {
-		return ""
+	if harness, _ := WorkerProfileTarget(profile); harness != "" {
+		return harness
 	}
-	harness := first
-	if first == "acp" {
-		harness, rest, ok = strings.Cut(rest, ":")
-		if !ok || harness != "antigravity" {
-			return ""
-		}
-	} else if first != "codex" && first != "caelis" {
-		return ""
-	}
-	if len(rest) != 16 {
-		return ""
-	}
-	if _, err := hex.DecodeString(rest); err != nil {
+	harness, selector := splitWorkerProfile(profile)
+	if _, err := hex.DecodeString(selector); len(selector) != 16 || err != nil {
 		return ""
 	}
 	return harness
 }
 
+// Match old opaque IDs against a model already known to the owner. The hash
+// cannot resolve an unsaved selector by itself.
+func WorkerProfileMatches(profile, harness, model string) bool {
+	if strings.TrimSpace(model) == "" {
+		return false
+	}
+	if profile == WorkerProfileID(harness, model) {
+		return true
+	}
+	owner, selector := splitWorkerProfile(profile)
+	sum := sha256.Sum256([]byte(harness + "\x00" + model))
+	return owner == harness && selector == hex.EncodeToString(sum[:8])
+}
+
 type WorkerModelProfileCatalog interface {
 	WorkerModelProfiles(context.Context, string) ([]ModelProfile, error)
+}
+
+type ModelProfileQuery struct {
+	Source  string `json:"source,omitempty"`
+	Refresh bool   `json:"refresh,omitempty"`
+}
+
+type ModelProfileSource struct {
+	Source     string `json:"source"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
+	Refreshing bool   `json:"refreshing,omitempty"`
+	Count      int    `json:"count"`
+}
+
+type ModelProfileListing struct {
+	Profiles []ModelProfile       `json:"profiles"` // Contiguous groups in Sources order.
+	Sources  []ModelProfileSource `json:"sources"`
+}
+
+type WorkerModelProfileQuery interface {
+	QueryWorkerModelProfiles(context.Context, string, ModelProfileQuery) (ModelProfileListing, error)
 }
 
 type WorkerProfileResolver interface {

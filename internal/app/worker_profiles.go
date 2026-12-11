@@ -3,12 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func profilesFor(harness string, models []api.ModelOption) []api.ModelProfile {
-	label := map[string]string{"codex": "Codex", "caelis": "Caelis", "antigravity": "Antigravity"}[harness]
+func profilesFor(harness, label string, models []api.ModelOption) []api.ModelProfile {
 	out := make([]api.ModelProfile, 0, len(models))
 	for _, model := range models {
 		model.Profile = api.WorkerProfileID(harness, model.Model)
@@ -20,8 +21,9 @@ func profilesFor(harness string, models []api.ModelOption) []api.ModelProfile {
 	}
 	return out
 }
+
 func profileUnavailable() error {
-	return &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("The selected model profile is unavailable. Refresh the target environment's Worker model profiles.")}
+	return &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("The selected model profile is unavailable. Read profiles for the target source and use the exact returned profile.")}
 }
 
 func (w *localWorkers) modelsFromCatalog(ctx context.Context, runtime string) ([]api.ModelOption, error) {
@@ -32,53 +34,93 @@ func (w *localWorkers) modelsFromCatalog(ctx context.Context, runtime string) ([
 }
 
 func (w *localWorkers) WorkerModelProfiles(ctx context.Context, _ string) ([]api.ModelProfile, error) {
-	profiles := []api.ModelProfile{}
-	var unavailable error
-	for _, runtime := range api.WorkerHarnesses {
-		models, err := w.modelsFromCatalog(ctx, runtime)
-		unavailable = errors.Join(unavailable, err)
-		profiles = append(profiles, profilesFor(runtime, models)...)
-	}
-	if len(profiles) == 0 && unavailable != nil {
-		return nil, &api.WorkMessageRejection{Code: "worker_catalog_unavailable", Cause: errors.New("The model catalog is not available yet. Check the execution environment's connection or wait for its background refresh.")}
-	}
-	return profiles, ctx.Err()
-}
-func (w *localWorkers) ResolveWorkerProfile(ctx context.Context, id string) (string, api.WorkExecutionSettings, error) {
-	runtime, selected, err := w.resolveWorkerProfile(ctx, id)
-	return runtime, selected.execution, err
+	listing, err := w.QueryWorkerModelProfiles(ctx, "", api.ModelProfileQuery{})
+	return listing.Profiles, err
 }
 
-type boundWorkModel struct {
-	execution api.WorkExecutionSettings
-	option    *api.ModelOption
+func (w *localWorkers) QueryWorkerModelProfiles(ctx context.Context, _ string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	if w.queryCatalog == nil {
+		return api.ModelProfileListing{}, errors.New("Worker model profiles are unavailable")
+	}
+	return w.queryCatalog(ctx, q)
 }
 
-func (w *localWorkers) resolveWorkerProfile(ctx context.Context, id string) (string, boundWorkModel, error) {
+func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	intent := catalogOverview
+	var ids []string
+	if q.Source != "" {
+		if _, ok := s.catalogAdapters[q.Source]; !ok {
+			return api.ModelProfileListing{}, errors.New("unknown model catalog source")
+		}
+		ids = []string{q.Source}
+		intent = catalogRead
+		if q.Refresh {
+			intent = catalogRefresh
+		}
+	} else {
+		if q.Refresh {
+			return api.ModelProfileListing{}, errors.New("choose a single model catalog source to refresh")
+		}
+		for id := range s.catalogAdapters {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+	}
+	type group struct {
+		source   api.ModelProfileSource
+		profiles []api.ModelProfile
+	}
+	groups := make([]group, len(ids))
+	var queries sync.WaitGroup
+	for i, id := range ids {
+		queries.Go(func() {
+			adapter := s.catalogAdapters[id]
+			source := api.ModelProfileSource{Source: id, Name: adapter.name, Status: "unavailable"}
+			p, err := s.Profile(id)
+			var profiles []api.ModelProfile
+			if err == nil {
+				state, err := s.modelCatalog(ctx, p, intent)
+				if err == nil {
+					source.Status, source.UpdatedAt = state.State, state.CatalogUpdatedAt
+					source.Stale, source.Refreshing = state.CatalogStale, state.CatalogRefreshing
+					if state.State == "catalog_pending" && !state.CatalogRefreshing {
+						source.Status = "not_loaded"
+					}
+					if state.State == "ready" {
+						models, _ := setupModelOptions(state.Models)
+						profiles = profilesFor(id, adapter.name, models)
+					}
+				}
+			}
+			source.Count = len(profiles)
+			groups[i] = group{source, profiles}
+		})
+	}
+	queries.Wait()
+	out := api.ModelProfileListing{Profiles: []api.ModelProfile{}, Sources: make([]api.ModelProfileSource, 0, len(groups))}
+	for _, group := range groups {
+		out.Profiles = append(out.Profiles, group.profiles...)
+		out.Sources = append(out.Sources, group.source)
+	}
+	return out, ctx.Err()
+}
+
+func (w *localWorkers) ResolveWorkerProfile(_ context.Context, id string) (string, api.WorkExecutionSettings, error) {
 	runtime := api.WorkerProfileHarness(id)
-	if runtime == "" {
-		return "", boundWorkModel{}, profileUnavailable()
+	if !api.SupportedWorkerHarness(runtime) {
+		return "", api.WorkExecutionSettings{}, profileUnavailable()
 	}
-	models, err := w.modelsFromCatalog(ctx, runtime)
+	saved, err := w.savedWorkExecution(runtime)
 	if err != nil {
-		return "", boundWorkModel{}, modelSelectionRejection(err)
+		return "", api.WorkExecutionSettings{}, err
 	}
-	for _, model := range models {
-		if api.WorkerProfileID(runtime, model.Model) != id {
-			continue
-		}
-		execution := api.WorkExecutionSettings{Profile: id, Model: model.Model, Effort: model.DefaultEffort}
-		settings, err := w.savedWorkExecution(runtime)
-		if err != nil {
-			return "", boundWorkModel{}, profileUnavailable()
-		}
-		if settings.Model == execution.Model {
-			execution.Effort, execution.ServiceTier = settings.Effort, settings.ServiceTier
-		}
-		if err := api.ValidateWorkExecution(execution, []api.ModelOption{model}); err != nil {
-			return "", boundWorkModel{}, modelSelectionRejection(err)
-		}
-		return runtime, boundWorkModel{execution: execution, option: &model}, nil
+	_, model := api.WorkerProfileTarget(id)
+	if saved.Model != "" && api.WorkerProfileMatches(id, runtime, saved.Model) {
+		saved.Profile = id
+		return runtime, saved, nil
 	}
-	return "", boundWorkModel{}, profileUnavailable()
+	if model != "" {
+		return runtime, api.WorkExecutionSettings{Profile: id, Model: model}, nil
+	}
+	return "", api.WorkExecutionSettings{}, profileUnavailable()
 }

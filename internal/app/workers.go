@@ -47,9 +47,11 @@ type localWorkers struct {
 	residentOwners      map[string]bool
 	routes              map[string]string
 	followRoutes        map[string]bool // frozen when a new request is bound
-	workModels          map[string]boundWorkModel
+	workModels          map[string]api.WorkExecutionSettings
 	open                func(string) (retainedWorker, error)
 	catalogModels       func(context.Context, string) ([]api.ModelOption, error)
+	queryCatalog        func(context.Context, api.ModelProfileQuery) (api.ModelProfileListing, error)
+	catalogDefault      func(context.Context, string, []api.ModelOption) *api.WorkExecutionSettings
 	choices             map[string]api.WorkExecutionSettings
 }
 
@@ -97,6 +99,29 @@ func (a *Application) configureWorkers() error {
 		}
 	}
 	a.localWork.catalogModels = a.setup.workerCatalog
+	a.localWork.queryCatalog = a.setup.queryModelProfiles
+	a.localWork.catalogDefault = func(ctx context.Context, id string, models []api.ModelOption) *api.WorkExecutionSettings {
+		if a.setup.catalogAdapters[id].identity != nil {
+			for _, model := range models {
+				if model.Default {
+					return &api.WorkExecutionSettings{Model: model.Model, Effort: model.DefaultEffort}
+				}
+			}
+			return nil
+		}
+		owner, err := a.localWork.settingsOwner(ctx, id)
+		if err != nil {
+			return nil
+		}
+		if native, ok := owner.(interface {
+			RuntimeDefault(context.Context) (api.WorkExecutionSettings, error)
+		}); ok {
+			if model, err := native.RuntimeDefault(ctx); err == nil {
+				return &model
+			}
+		}
+		return nil
+	}
 	a.Backend.ConfigureLocalWorkers(a.localWork)
 	return a.localWork.loadErr
 }
@@ -225,7 +250,7 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	w.mu.Lock()
 	w.reloadSettingsLocked()
 	if old := w.routes[id]; old != "" {
-		profile := w.workModels[id].execution.Profile
+		profile := w.workModels[id].Profile
 		w.mu.Unlock()
 		if runtime != "" && old != runtime || in.Profile != "" && profile != in.Profile {
 			return "", errors.New("task_target_conflict")
@@ -234,17 +259,17 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	}
 	newDefault := in.Profile == "" && runtime == "" && w.routes[id] == "" && w.defaultRuntime != "conversation"
 	w.mu.Unlock()
-	var workModel boundWorkModel
+	var workModel api.WorkExecutionSettings
 	if runtime == "" && in.Profile != "" {
 		var err error
-		runtime, workModel, err = w.resolveWorkerProfile(ctx, in.Profile)
+		runtime, workModel, err = w.ResolveWorkerProfile(ctx, in.Profile)
 		if err != nil {
 			return "", err
 		}
 	}
 	if newDefault {
 		var err error
-		workModel, err = w.validateDefaultModel(ctx)
+		workModel, err = w.defaultWorkModel()
 		if err != nil {
 			return "", err
 		}
@@ -283,9 +308,9 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 		w.followRoutes = map[string]bool{}
 	}
 	w.followRoutes[id] = follow
-	if workModel.execution.Model != "" {
+	if workModel.Model != "" {
 		if w.workModels == nil {
-			w.workModels = make(map[string]boundWorkModel)
+			w.workModels = make(map[string]api.WorkExecutionSettings)
 		}
 		w.workModels[id] = workModel
 	}
@@ -459,8 +484,8 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 	w.mu.Lock()
 	follow, model := w.followRoutes[in.ID], w.workModels[in.ID]
 	w.mu.Unlock()
-	if model.execution.Model != "" {
-		in.ExecutionOverride, in.ExecutionModel = &model.execution, model.option
+	if model.Model != "" {
+		in.ExecutionOverride = &model
 	}
 	if follow {
 		source, ok := owner.(interface {

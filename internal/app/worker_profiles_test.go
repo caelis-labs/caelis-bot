@@ -21,6 +21,9 @@ func (p *profileFixture) Models(context.Context) ([]api.ModelOption, error) {
 }
 func (p *profileFixture) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
 	if in.ExecutionOverride != nil {
+		if in.ExecutionOverride.Model == "missing" {
+			return api.Task{Outcome: "rejected"}, profileUnavailable()
+		}
 		p.startsWith = append(p.startsWith, *in.ExecutionOverride)
 	}
 	return p.workerFixture.StartWork(ctx, in)
@@ -63,15 +66,15 @@ func TestWorkerModelProfilesPreserveDefaultAndOriginalOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if agy.startsWith[0] != settings || agy.startsWith[1] != (api.WorkExecutionSettings{Model: "neon", Profile: neon, Effort: "high"}) {
+	if agy.startsWith[0] != settings || agy.startsWith[1] != (api.WorkExecutionSettings{Model: "neon", Profile: neon}) {
 		t.Fatalf("execution drifted: %#v", agy.startsWith)
 	}
 	if pool.DefaultRuntime() != "antigravity" {
 		t.Fatal("override changed the default")
 	}
-	wrong := api.TaskStart{Profile: api.WorkerProfileID("antigravity", "missing")}
+	wrong := api.WorkStart{ID: "wrong", TaskStart: api.TaskStart{Profile: api.WorkerProfileID("antigravity", "missing")}}
 	var rejected *api.WorkMessageRejection
-	if _, err := pool.BindWork(ctx, wrong, "wrong", ""); !errors.As(err, &rejected) || rejected.Code != "profile_unavailable" {
+	if _, err := pool.StartWork(ctx, wrong); !errors.As(err, &rejected) || rejected.Code != "profile_unavailable" {
 		t.Fatalf("unavailable profile: %v", err)
 	}
 
@@ -102,13 +105,17 @@ func TestLocalCodexProfilesUseSettingsCatalogBeforeOpeningExecutionOwner(t *test
 		return []api.ModelOption{{Model: "gpt-6.2-sol", Name: "Sol", DefaultEffort: "high", Efforts: []string{"high"}}}, nil
 	}
 	profile := api.WorkerProfileID("codex", "gpt-6.2-sol")
+	pool.queryCatalog = func(ctx context.Context, _ api.ModelProfileQuery) (api.ModelProfileListing, error) {
+		models, err := pool.catalogModels(ctx, "codex")
+		return api.ModelProfileListing{Profiles: profilesFor("codex", "Codex", models)}, err
+	}
 	profiles, err := pool.WorkerModelProfiles(t.Context(), "")
 	index := slices.IndexFunc(profiles, func(candidate api.ModelProfile) bool { return candidate.ID == profile })
 	if err != nil || index < 0 || profiles[index].Harness != "codex" || profiles[index].Model.Model != "gpt-6.2-sol" {
 		t.Fatal("native local Codex profile did not match Settings", profiles, err)
 	}
 	runtime, execution, err := pool.ResolveWorkerProfile(t.Context(), profile)
-	if err != nil || runtime != "codex" || execution != (api.WorkExecutionSettings{Profile: profile, Model: "gpt-6.2-sol", Effort: "high"}) {
+	if err != nil || runtime != "codex" || execution != (api.WorkExecutionSettings{Profile: profile, Model: "gpt-6.2-sol"}) {
 		t.Fatal("local profile could not resolve before connection", runtime, execution, err)
 	}
 	if codexOpens != 0 {

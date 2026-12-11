@@ -160,13 +160,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    else if(['install','update'].includes(act)){setOperationError(textError(e));}else{setOperation('');throw e;}
   }
  });};
- const displayedSource=useRef<ID>(id);
- const watchedSource=editing?displayedSource.current:route.page==='runtime'?id:undefined;
- useEffect(()=>{
-  if(!active||!watchedSource)return;
-  const timer=setInterval(()=>{if(!action.current)void refresh(false,[watchedSource],false)},2000);
-  return()=>clearInterval(timer);
- },[active,watchedSource]);
  const modelSource=(runtime:string,model:string)=>({
   label:runtime==='caelis'&&model.startsWith('acp:')?t('settings.acpViaCaelis'):name(runtime),
   badge:runtime==='caelis'?undefined:name(runtime),
@@ -187,8 +180,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  };
  const openPicker=(scope:'conversation'|'work',element:HTMLElement,source?:ID)=>{
   anchor.current=element;
-  displayedSource.current=source||pickerSource(scope);
-  setDetailSource(source);setEditing(scope);void refreshSource(displayedSource.current);
+  setDetailSource(source);setEditing(scope);void refreshSource(source||pickerSource(scope));
  };
  const summary=(scope:'conversation'|'work')=>{
   const required=scope==='conversation'?[0,1]:[2];
@@ -275,7 +267,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    modelSources={Object.fromEntries(pickerModels.map(m=>[m.model,m.runtime]))}
    initialSource={detailSource||pickerSource(editing)}
    selectedSource={editing==='work'?workerID:botID}
-   onSource={source=>{displayedSource.current=source as ID;setDetailSource(source as ID);void refreshSource(source as ID)}}
+   onSource={source=>{setDetailSource(source as ID);void refreshSource(source as ID)}}
    onRefresh={source=>void refreshSource(source as ID,true)}
    onClose={()=>setEditing(null)} onSave={value=>saveModel(editing,value)}
   /> }

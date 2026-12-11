@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,18 +13,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Lifetime = 2 * time.Minute
-const retryDelay = 5 * time.Second
-
 // Store owns background observations. Read only consults SQLite and the status
 // of an existing refresh. It never calls a loader.
 type Store[T any] struct {
-	db      *sql.DB
-	mu      sync.Mutex
-	loads   map[string]*refresh[T]
-	invalid map[string]bool
-	wg      sync.WaitGroup
-	closed  bool
+	db     *sql.DB
+	mu     sync.Mutex
+	loads  map[string]*refresh[T]
+	wg     sync.WaitGroup
+	closed bool
 }
 
 type refresh[T any] struct {
@@ -58,31 +53,25 @@ func Open[T any](path string) (*Store[T], error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS model_catalog (
-		source TEXT PRIMARY KEY,
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS acp_model_catalog (
+		source TEXT NOT NULL,
 		identity TEXT NOT NULL,
 		observed_ms INTEGER NOT NULL,
-		snapshot BLOB NOT NULL
+		snapshot BLOB NOT NULL,
+		PRIMARY KEY (source, identity)
 	)`); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store[T]{db: db, loads: make(map[string]*refresh[T]), invalid: make(map[string]bool)}, nil
+	return &Store[T]{db: db, loads: make(map[string]*refresh[T])}, nil
 }
 
 func (s *Store[T]) lookup(ctx context.Context, source, identity string) (Snapshot[T], error) {
 	var out Snapshot[T]
 	var data []byte
 	var ms int64
-	if s.invalid[source] {
-		return out, nil
-	}
-	// An offline Caelis Host removes discovery. Only the same local Store and
-	// credential file can use its last observation until discovery is restored.
-	offline := strings.HasSuffix(identity, ":")
-	err := s.db.QueryRowContext(ctx, `SELECT observed_ms, snapshot FROM model_catalog
-		WHERE source = ? AND (identity = ? OR (? AND substr(identity, 1, length(?)) = ?))`,
-		source, identity, offline, identity, identity).Scan(&ms, &data)
+	err := s.db.QueryRowContext(ctx, `SELECT observed_ms, snapshot FROM acp_model_catalog
+		WHERE source = ? AND identity = ?`, source, identity).Scan(&ms, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -103,39 +92,32 @@ func (s *Store[T]) Read(ctx context.Context, source, identity string) (Snapshot[
 	return out, err
 }
 
-// Invalidate cancels an observation while allowing last-known data for the
-// same identity to remain readable. The next background tick refreshes it.
-func (s *Store[T]) Invalidate(source string, accountChanged bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return
-	}
-	if p := s.loads[source]; p != nil {
-		p.cancel()
-	}
-	delete(s.loads, source)
-	if accountChanged {
-		s.invalid[source] = true
-		_, _ = s.db.Exec(`DELETE FROM model_catalog WHERE source = ?`, source)
-	}
-}
-
 func (s *Store[T]) Refresh(source, identity string, force bool, timeout time.Duration, load func(context.Context) (T, error)) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil
+		done := make(chan struct{})
+		close(done)
+		return done
 	}
 	var attempt T
 	if p := s.loads[source]; p != nil {
 		if p.identity == identity {
-			if p.finished.IsZero() || !force && time.Since(p.finished) < s.interval(p) {
+			if p.finished.IsZero() || !force {
 				return p.done
 			}
 			attempt = p.attempt
 		} else {
 			p.cancel()
+		}
+	}
+	if !force {
+		// A simultaneous cold reader may have completed while this caller was
+		// acquiring the lock. Recheck SQLite before creating another session.
+		if snapshot, err := s.lookup(context.Background(), source, identity); err == nil && !snapshot.Observed.IsZero() {
+			done := make(chan struct{})
+			close(done)
+			return done
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -157,24 +139,14 @@ func (s *Store[T]) Refresh(source, identity string, force bool, timeout time.Dur
 			var data []byte
 			data, err = json.Marshal(value)
 			if err == nil {
-				_, err = s.db.ExecContext(ctx, `INSERT INTO model_catalog(source, identity, observed_ms, snapshot) VALUES(?, ?, ?, ?)
-					ON CONFLICT(source) DO UPDATE SET identity=excluded.identity, observed_ms=excluded.observed_ms, snapshot=excluded.snapshot`,
+				_, err = s.db.ExecContext(ctx, `INSERT INTO acp_model_catalog(source, identity, observed_ms, snapshot) VALUES(?, ?, ?, ?)
+					ON CONFLICT(source, identity) DO UPDATE SET observed_ms=excluded.observed_ms, snapshot=excluded.snapshot`,
 					source, identity, time.Now().UnixMilli(), data)
 			}
-		}
-		if err == nil {
-			delete(s.invalid, source)
 		}
 		p.attempt, p.finished, p.failed = value, time.Now(), err != nil
 	})
 	return p.done
-}
-
-func (s *Store[T]) interval(p *refresh[T]) time.Duration {
-	if p.failed {
-		return retryDelay
-	}
-	return Lifetime
 }
 
 func (s *Store[T]) Close() error {

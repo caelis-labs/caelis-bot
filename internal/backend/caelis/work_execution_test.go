@@ -25,11 +25,9 @@ func TestWorkerModelPresentationCapturesExactSessionCatalogIdentity(t *testing.T
 				switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
 				case "/sessions/original-worker/configuration":
 					writeFixture(w, wire.SessionConfiguration{SessionId: "original-worker", Revision: "1", Profile: &wire.SessionProfile{Model: tc.selector}})
-				case "/completion/slash-arguments":
-					writeFixture(w, []wire.SlashArgCandidate{
-						{Value: "unrelated/default", Display: pointer("different/current"), ModelSelection: &wire.ModelSelection{Current: pointer(true)}},
-						{Value: tc.selector, Display: &tc.display},
-					})
+				case "/sessions/original-worker/presentation":
+					writeFixture(w, wire.PresentationSnapshot{Models: &wire.PresentationModelState{CurrentModelId: tc.selector,
+						AvailableModels: []wire.PresentationModel{{Id: "unrelated/default", Name: "Different"}, {Id: tc.selector, Name: tc.display}}}})
 				default:
 					t.Errorf("unexpected model presentation route %s", r.URL.Path)
 					http.NotFound(w, r)

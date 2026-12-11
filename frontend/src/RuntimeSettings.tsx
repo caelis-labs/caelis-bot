@@ -100,7 +100,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   finally { working.current = false; if (alive.current) setBusy(''); }
  };
  useEffect(()=>{
-  if(!active||!(state?.loginPending||state?.catalogRefreshing||state?.state==='catalog_pending'))return;
+  if(!active||!(state?.loginPending))return;
   let live=true,reading=false;
   const timer=window.setInterval(()=>{
    if(reading||working.current)return;
@@ -108,7 +108,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
    void call<SetupState>('InspectSetup',profile).then(next=>{if(live&&!working.current)setState(next)}).catch(()=>{}).finally(()=>{reading=false});
   },1000);
   return()=>{live=false;clearInterval(timer)};
- },[active,state?.loginPending,state?.catalogRefreshing,state?.state,profile,call]);
+ },[active,state?.loginPending,profile,call]);
  const pick = async () => { try { const path = await host<string>('PickRuntimeCLI'); if (path) { setManual(true); setProfile(p => ({ ...p, cliPath: path })); setState(null); } } catch (e) { setError(errorText(e)); } };
  const activate = async (model?:string) => {
   if (working.current) return; working.current = true; setBusy('activate'); setError('');

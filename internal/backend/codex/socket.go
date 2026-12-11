@@ -3,7 +3,6 @@ package codex
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -34,22 +33,6 @@ func controlSocket(home string) string {
 		return ""
 	}
 	return filepath.Join(home, "app-server-control", "app-server-control.sock")
-}
-
-// CatalogIdentity observes the management endpoint and local configuration
-// metadata. It never reads credentials or starts a daemon.
-func CatalogIdentity() string {
-	socket := controlSocket("")
-	home := filepath.Dir(filepath.Dir(socket))
-	id := home
-	for _, path := range []string{filepath.Join(home, "auth.json")} {
-		if info, err := os.Stat(path); socket != "" && err == nil {
-			id += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
-		} else {
-			id += ":-"
-		}
-	}
-	return id
 }
 
 // Prefer an already listening standard control socket. This does not launch an

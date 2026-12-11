@@ -39,7 +39,7 @@ func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 }
 
 func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings) ([]api.ModelOption, error) {
-	state, e := s.readCatalog(ctx, p)
+	state, e := s.modelCatalog(ctx, p, catalogRead)
 	if e != nil {
 		return nil, e
 	}
@@ -91,7 +91,7 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	if err != nil {
 		return err
 	}
-	state, err := s.readCatalog(ctx, p)
+	state, err := s.modelCatalog(ctx, p, catalogRead)
 	if err != nil {
 		return err
 	}

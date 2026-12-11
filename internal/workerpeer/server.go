@@ -362,7 +362,19 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(profileUnavailable())
 		}
 		var err error
-		out.Profiles, err = s.profiles.WorkerModelProfiles(ctx, "")
+		if reader, ok := s.profiles.(api.WorkerModelProfileQuery); ok {
+			var query api.ModelProfileQuery
+			if in.ProfileQuery != nil {
+				query = *in.ProfileQuery
+			}
+			var listing api.ModelProfileListing
+			listing, err = reader.QueryWorkerModelProfiles(ctx, "", query)
+			out.Profiles, out.ProfileSources = listing.Profiles, listing.Sources
+		} else if in.ProfileQuery != nil {
+			return fail(profileUnavailable())
+		} else {
+			out.Profiles, err = s.profiles.WorkerModelProfiles(ctx, "")
+		}
 		if err != nil {
 			return fail(profileUnavailable())
 		}

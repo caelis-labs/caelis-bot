@@ -87,10 +87,6 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	// Only the isolated Caelis profile is configured. The other source is seeded
-	// below to distinguish two names without touching an external installation.
-	a.setup.discoverDefaultCatalogs = false
-	waitSignal(t, a.setup.refreshCatalog(p, true))
 	models, err := a.setup.SetupModels(ctx, p.Runtime)
 	i := slices.IndexFunc(models, func(model api.ModelOption) bool { return strings.Contains(model.Name, "fixture-worker") })
 	if err != nil || i < 0 {

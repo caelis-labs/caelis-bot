@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,15 @@ import (
 // This uses the installed-agent launch path, with a disposable executable
 // speaking standard ACP over stdio. Each new session sees the fixture's model list.
 func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) error {
+	started, err := os.OpenFile(path+".starts", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = started.WriteString("start\n")
+	_ = started.Close()
+	if err != nil {
+		return err
+	}
 	scanner, writer := bufio.NewScanner(input), json.NewEncoder(output)
 	var models []map[string]string
 	current := "original"
@@ -56,6 +66,18 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 				if err != nil {
 					return err
 				}
+				if address, ok := strings.CutPrefix(string(data), "block "); ok {
+					conn, err := net.Dial("tcp", address)
+					if err != nil {
+						return err
+					}
+					_, err = io.ReadFull(conn, make([]byte, 1))
+					_ = conn.Close()
+					if err != nil {
+						return err
+					}
+					data = []byte("fixture-model")
+				}
 				if string(data) == "offline" {
 					return errors.New("transient fixture failure")
 				}
@@ -86,131 +108,195 @@ func seedCatalog(t *testing.T, setup *runtimeSetup, runtime string, models []api
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready := setup.catalogs.Refresh(runtime, catalogIdentity(p), true, time.Second, func(context.Context) (api.SetupState, error) {
+	adapter := setup.catalogAdapters[runtime]
+	inspect := func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
 		choices := make([]api.SetupChoice, 0, len(models))
 		for _, m := range models {
 			m.Profile = api.WorkerProfileID(runtime, m.Model)
 			choices = append(choices, api.SetupChoice{Value: m.Model, Label: m.Name, Parameters: &m})
 		}
 		return api.SetupState{Settings: p, State: "ready", ResidentACP: true, Models: choices}, nil
-	})
-	waitSignal(t, ready)
+	}
+	if adapter.identity == nil {
+		adapter.inspect = inspect
+		setup.catalogAdapters[runtime] = adapter
+		return
+	}
+	waitSignal(t, setup.catalogs.Refresh(runtime, adapter.key(p), true, time.Second, func(ctx context.Context) (api.SetupState, error) { return inspect(ctx, p) }))
 }
 
-func TestCatalogReadsDoNotWaitForBackgroundRefresh(t *testing.T) {
-	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready"}}
-	a, _ := fixtureApp(t, resident, Host{})
-	var observed atomic.Int32
-	a.setup.inspectCatalog = func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
-		observed.Add(1)
-		id := "later"
-		model := api.ModelOption{Model: id, Name: id}
-		return api.SetupState{Settings: p, State: "ready", Models: []api.SetupChoice{{Value: id, Parameters: &model}}}, nil
-	}
-	seedCatalog(t, a.setup, "caelis", []api.ModelOption{{Model: "saved"}})
-	if err := a.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	if err := a.Backend.SaveSelectedModel(ctx, "work", "caelis", api.WorkExecutionSettings{Model: "saved"}); err != nil {
-		t.Fatal(err)
-	}
-
-	entered, release := make(chan struct{}), make(chan struct{})
-	p, _ := a.setup.Profile("caelis")
-	held := a.setup.catalogs.Refresh("caelis", catalogIdentity(p), true, 10*time.Second, func(ctx context.Context) (api.SetupState, error) {
-		close(entered)
-		select {
-		case <-release:
-			return api.SetupState{}, errors.New("isolated catalog transport loss")
-		case <-ctx.Done():
-			return api.SetupState{}, ctx.Err()
-		}
-	})
-	waitSignal(t, entered)
-	for range 3 {
-		state, err := a.Backend.RefreshSavedSetup(ctx, "caelis")
-		if err != nil || !state.CatalogRefreshing || len(state.Models) != 1 || state.Models[0].Value != "saved" || state.CatalogUpdatedAt == "" {
-			t.Fatal("refresh did not return the retained snapshot immediately", state, err)
-		}
-	}
-	profiles, err := a.localWork.WorkerModelProfiles(ctx, "")
-	if err != nil || len(profiles) != 1 || profiles[0].Harness != "caelis" {
-		t.Fatal(profiles, err)
-	}
-	runtime, err := a.localWork.BindWork(ctx, api.TaskStart{}, "isolated-worker", "")
-	if err != nil || runtime != "caelis" || observed.Load() != 0 {
-		t.Fatal("selection or binding probed a source", runtime, observed.Load(), err)
-	}
-	close(release)
-	waitSignal(t, held)
-	state, err := a.Backend.InspectSavedSetup(ctx, "caelis")
-	if err != nil || !state.CatalogStale || state.CatalogRefreshing || state.Models[0].Value != "saved" {
-		t.Fatal("failed refresh replaced the snapshot", state, err)
-	}
-	if _, err := a.Backend.InspectSavedSetup(ctx, "codex"); err != nil || observed.Load() != 0 {
-		t.Fatal("a read launched another source", err)
-	}
-	waitSignal(t, a.setup.refreshCatalog(p, true))
-	state, err = a.Backend.InspectSavedSetup(ctx, "caelis")
-	if err != nil || state.CatalogStale || state.Models[0].Value != "later" || observed.Load() != 1 {
-		t.Fatal("background refresh did not publish a new snapshot", state, observed.Load(), err)
-	}
-}
-
-func TestBackgroundCatalogDiscoversNewAntigravityProfile(t *testing.T) {
-	a, _ := fixtureApp(t, newTestEngine(), Host{})
+func configureCatalogFixture(t *testing.T, a *Application, id, contents string, account func() string) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "models")
-	t.Setenv("BOT_TEST_ACP_CATALOG", path)
-	t.Setenv("HOME", t.TempDir())
-	binary, err := os.Executable()
+	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}
-	if err := a.setup.saveProfile(p); err != nil {
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+	if account == nil {
+		account = func() string { return "synthetic-account" }
+	}
+	if err := backend.SaveRuntimeProfile(a.root, api.RuntimeSettings{Runtime: id, CLIPath: exe}); err != nil {
 		t.Fatal(err)
 	}
+	a.setup.catalogAdapters[id] = a.setup.acpCatalogAdapter(id, func(string) acp.Agent {
+		return acp.Agent{ID: id, Name: id, Command: exe, Args: []string{"--catalog-agent-fixture", path}, AccountIdentity: account}
+	})
+	return path
+}
+
+func catalogLaunches(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path + ".starts")
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "start\n")
+}
+
+func TestScopedCatalogQueriesShareProtocolPolicy(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	ctx, stop := context.WithTimeout(t.Context(), 25*time.Second)
+	defer stop()
+	left, right, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer func() {
+		if release != nil {
+			close(release)
+		}
+	}()
+	gate := release
+	var native [2]atomic.Int32
+	for i, id := range []string{"caelis", "codex"} {
+		adapter := a.setup.catalogAdapters[id]
+		adapter.inspect = func(ctx context.Context, _ api.RuntimeSettings) (api.SetupState, error) {
+			if native[i].Add(1) == 1 {
+				if i == 0 {
+					close(left)
+				} else {
+					close(right)
+				}
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return api.SetupState{}, ctx.Err()
+				}
+			}
+			model := api.ModelOption{Model: id + "-native"}
+			return api.SetupState{State: "ready", Models: []api.SetupChoice{{Parameters: &model}}}, nil
+		}
+		a.setup.catalogAdapters[id] = adapter
+	}
+	var account atomic.Value
+	account.Store("account-a")
+	first := configureCatalogFixture(t, a, acp.Antigravity, "antigravity-model", nil)
+	other := configureCatalogFixture(t, a, "virtual-acp", "original", func() string { return account.Load().(string) })
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor := func(model string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		defer cancel()
-		tick := time.NewTicker(10 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			models, err := a.setup.SetupModels(ctx, p.Runtime)
-			if err == nil && slices.ContainsFunc(models, func(m api.ModelOption) bool { return m.Model == model }) {
-				return
-			}
-			select {
-			case <-tick.C:
-			case <-ctx.Done():
-				t.Fatalf("background catalog did not publish %s", model)
-			}
+
+	type result struct {
+		value api.ModelProfileListing
+		err   error
+	}
+	listed := make(chan result, 1)
+	go func() {
+		v, e := a.tasks.QueryWorkerModelProfiles(ctx, "", api.ModelProfileQuery{})
+		listed <- result{v, e}
+	}()
+	waitSignal(t, left)
+	waitSignal(t, right) // Both native probes have entered while each is still held.
+	if catalogLaunches(t, first) != 0 || catalogLaunches(t, other) != 0 {
+		t.Fatal("overview launched discovery")
+	}
+	close(release)
+	release = nil
+	initial := <-listed
+	if initial.err != nil || len(initial.value.Profiles) != 2 || len(initial.value.Sources) != 4 {
+		t.Fatal(initial)
+	}
+	for _, source := range initial.value.Sources {
+		if (source.Source == acp.Antigravity || source.Source == "virtual-acp") && source.Status != "not_loaded" {
+			t.Fatal(initial)
 		}
 	}
-	waitFor("original")
-	if err := os.WriteFile(path, []byte("original neon"), 0600); err != nil {
+	state, err := a.setup.InspectSaved(ctx, acp.Antigravity)
+	if err != nil || state.CatalogUpdatedAt == "" || state.Models[0].Value != "antigravity-model" {
+		t.Fatal(state, err)
+	}
+	q := api.ModelProfileQuery{Source: "virtual-acp"}
+	var concurrent sync.WaitGroup
+	for range 8 {
+		concurrent.Go(func() {
+			v, e := a.tasks.QueryWorkerModelProfiles(ctx, "", q)
+			if e != nil || len(v.Profiles) != 1 || v.Profiles[0].Model.Model != "original" || len(v.Sources) != 1 || v.Sources[0].UpdatedAt == "" {
+				t.Error(v, e)
+			}
+		})
+	}
+	concurrent.Wait()
+	if catalogLaunches(t, other) != 1 || catalogLaunches(t, first) != 1 {
+		t.Fatal("cold reads did not coalesce or crossed sources")
+	}
+	arguments := json.RawMessage(`{"request":{"type":"profiles","source":"virtual-acp"}}`)
+	tool := a.companion.CallTool(ctx, "bot_tasks", arguments)
+	data, _ := json.Marshal(tool.StructuredContent)
+	var returned struct {
+		Data    []api.ModelProfile
+		Sources []api.ModelProfileSource
+	}
+	if err := json.Unmarshal(data, &returned); err != nil || tool.IsError || len(returned.Data) != 1 || len(returned.Sources) != 1 ||
+		returned.Data[0].Harness != "virtual-acp" || returned.Sources[0].Count != 1 || returned.Sources[0].UpdatedAt == "" {
+		t.Fatalf("bot_tasks profiles lost the legacy data list or the source metadata: %s (%v)", data, err)
+	}
+	blocked := a.companion.CallTool(ctx, "bot_tasks", json.RawMessage(`{"request":{"type":"profiles","refresh":true}}`))
+	if !blocked.IsError {
+		t.Fatal("bot_tasks profiles accepted global refresh")
+	}
+	v, err := a.tasks.QueryWorkerModelProfiles(ctx, "", q)
+	before := v.Sources[0].UpdatedAt
+	if err != nil || before == "" {
+		t.Fatal(v, err)
+	}
+	if err := os.WriteFile(other, []byte("offline"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a.setup.invalidateModelCatalog(p.Runtime)
-	waitFor("neon")
-	if got, err := os.ReadFile(path + ".launches"); err != nil || strings.Count(string(got), "session\n") != 2 {
-		t.Fatal("catalog reads launched extra sessions", string(got), err)
+	q.Refresh = true
+	stale, err := a.tasks.QueryWorkerModelProfiles(ctx, "", q)
+	if err != nil || len(stale.Profiles) != 1 || stale.Profiles[0].Model.Model != "original" || !stale.Sources[0].Stale || stale.Sources[0].UpdatedAt != before {
+		t.Fatal(stale, err)
 	}
-	runtime, execution, err := a.localWork.ResolveWorkerProfile(t.Context(), api.WorkerProfileID(p.Runtime, "neon"))
-	if err != nil || runtime != p.Runtime || execution.Model != "neon" {
-		t.Fatal(runtime, execution, err)
+	account.Store("account-b")
+	q.Refresh = false
+	v, err = a.tasks.QueryWorkerModelProfiles(ctx, "", q)
+	if err != nil || len(v.Profiles) != 0 || v.Sources[0].UpdatedAt != "" {
+		t.Fatal("old account snapshot leaked", v, err)
+	}
+	account.Store("account-a")
+	state, err = a.setup.InspectSaved(ctx, "virtual-acp")
+	if err != nil || state.CatalogUpdatedAt != before || state.Models[0].Value != "original" {
+		t.Fatal(state, err)
+	}
+	if _, err := a.tasks.QueryWorkerModelProfiles(ctx, "", api.ModelProfileQuery{Refresh: true}); err == nil {
+		t.Fatal("accepted global refresh")
+	}
+	if catalogLaunches(t, other) != 3 || catalogLaunches(t, first) != 1 {
+		t.Fatal("unrelated sources were refreshed")
+	}
+	// The old watcher would schedule another scan at its five-second tick.
+	select {
+	case <-time.After(5200 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if catalogLaunches(t, other) != 3 || catalogLaunches(t, first) != 1 {
+		t.Fatal("idle coordinator launched discovery")
 	}
 }
-
 func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	seedCatalog(t, a.setup, acp.Antigravity, []api.ModelOption{{Model: "alternate"}})
@@ -232,36 +318,5 @@ func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
 	saved, err := backend.LoadExecutionSettings(prefs, api.ExecutionSettings{})
 	if err != nil || api.WorkModel(saved) != *request.Parameters {
 		t.Fatal("onboarding parameters were not persisted together", saved, err)
-	}
-}
-
-func TestDelegateBeforeDispatchReportsColdOrMissingProfile(t *testing.T) {
-	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready"}}
-	a, _ := fixtureApp(t, resident, Host{})
-	a.localWork.open = func(string) (retainedWorker, error) {
-		t.Error("catalog refusal opened a native Worker")
-		return nil, errors.New("unexpected native open")
-	}
-	if err := a.Start(); err != nil {
-		t.Fatal(err)
-	}
-	for _, reason := range []string{"worker_catalog_unavailable", "profile_unavailable"} {
-		if reason == "profile_unavailable" {
-			seedCatalog(t, a.setup, "caelis", []api.ModelOption{{Model: "available"}})
-		}
-		ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "fixture", CallID: reason, Session: "fixture", Turn: "fixture"})
-		args, _ := json.Marshal(map[string]string{"prompt": "isolated fixture", "profile": api.WorkerProfileID("caelis", "unavailable")})
-		result := a.companion.CallTool(ctx, "bot_delegate", args)
-		data, _ := json.Marshal(result.StructuredContent)
-		var reply struct {
-			Outcome string
-			Data    struct{ ID, RequestID string }
-			Error   struct{ Code, Reason string }
-		}
-		err := json.Unmarshal(data, &reply)
-		if err != nil || !result.IsError || reply.Outcome != "rejected" || reply.Data.ID != "" || reply.Data.RequestID == "" ||
-			reply.Error.Code != "submission_rejected" || reply.Error.Reason != reason || len(a.tasks.ListTasks()) != 0 {
-			t.Fatalf("invalid undispatched refusal for %s: %s, %v", reason, data, err)
-		}
 	}
 }

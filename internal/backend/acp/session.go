@@ -26,6 +26,7 @@ const Antigravity = "antigravity"
 type Agent struct {
 	ID, Name, Command string
 	Args              []string
+	AccountIdentity   func() string // Nonsecret identity for discovery observations.
 	// Workspace rules and project Skills are native to the official agy CLI.
 	nativeWorkspaceDiscovery bool
 }
@@ -34,7 +35,7 @@ func AntigravityAgent(binary string) Agent {
 	if binary == "" {
 		binary = "agy"
 	}
-	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, nativeWorkspaceDiscovery: true}
+	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, AccountIdentity: antigravityAccountIdentity, nativeWorkspaceDiscovery: true}
 }
 
 func (a Agent) binary() (string, error) {
@@ -54,9 +55,24 @@ func (a Agent) binary() (string, error) {
 	return filepath.Abs(path)
 }
 
-// CatalogIdentity fences the executable and the CLI's local login profile.
-// Only file metadata is used. Account state and credentials stay with agy.
+// CatalogIdentity fences the registered launcher and its account configuration.
 func (a Agent) CatalogIdentity() string {
+	if a.AccountIdentity == nil {
+		return ""
+	}
+	account := a.AccountIdentity()
+	if account == "" {
+		return ""
+	}
+	path, _ := a.binary()
+	identity := strings.Join(append([]string{a.ID, a.Command, path}, a.Args...), "\x00")
+	if info, err := os.Stat(path); err == nil {
+		identity += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+	}
+	return identity + "\x00" + account
+}
+
+func antigravityAccountIdentity() string {
 	home, _ := os.UserHomeDir()
 	root := filepath.Join(home, ".gemini")
 	if dir := os.Getenv("GEMINI_HOME"); filepath.IsAbs(dir) {
@@ -64,11 +80,9 @@ func (a Agent) CatalogIdentity() string {
 	}
 	profile := filepath.Join(root, "antigravity-cli")
 	identity := profile
-	path, _ := a.binary()
-	for _, path := range []string{path, filepath.Join(profile, "installation_id"), filepath.Join(profile, "jetski_state.pbtxt")} {
-		identity += "\x00" + path
-		if info, err := os.Stat(path); err == nil {
-			identity += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+	for _, file := range []string{"installation_id", "jetski_state.pbtxt"} {
+		if info, err := os.Stat(filepath.Join(profile, file)); err == nil {
+			identity += fmt.Sprintf(":%s:%d:%d", file, info.ModTime().UnixNano(), info.Size())
 		}
 	}
 	return identity

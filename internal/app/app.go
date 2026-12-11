@@ -104,11 +104,7 @@ type Application struct {
 }
 
 func New(root string, host Host) (*Application, error) {
-	app, err := newApplication(root, host, resolveProvider)
-	if app != nil {
-		app.setup.discoverDefaultCatalogs = true
-	}
-	return app, err
+	return newApplication(root, host, resolveProvider)
 }
 
 func (a *Application) currentEngine() api.Engine {
@@ -617,8 +613,7 @@ func (a *Application) startRuntime() error {
 	if a.Weixin != nil {
 		a.Weixin.Start()
 	}
-	a.workers.Add(6)
-	go func() { defer a.workers.Done(); a.setup.observeCatalogs(ctx) }()
+	a.workers.Add(5)
 	go func() { defer a.workers.Done(); a.localWork.Observe(ctx) }()
 	go func() {
 		defer a.workers.Done()

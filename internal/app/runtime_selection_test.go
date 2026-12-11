@@ -209,7 +209,7 @@ func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) 
 	a.setup.mu.Lock()
 	state, err := a.Backend.InspectSavedSetup(ctx, profile.Runtime)
 	a.setup.mu.Unlock()
-	if err != nil || state.State != "catalog_pending" || state.Installation.Installed || state.Settings != profile {
+	if err != nil || state.State != "missing" || state.Installation.Installed || state.Settings != profile {
 		t.Fatalf("missing optional agent: state=%s installed=%v err=%v", state.State, state.Installation.Installed, err)
 	}
 	saved, err := a.setup.Profile(profile.Runtime)

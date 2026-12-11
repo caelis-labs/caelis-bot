@@ -1431,3 +1431,14 @@ func (m *Manager) WorkerModelProfiles(ctx context.Context, environment string) (
 	}
 	return nil, errors.New("Worker model profiles are unavailable")
 }
+
+func (m *Manager) QueryWorkerModelProfiles(ctx context.Context, environment string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	if catalog, ok := m.work.(api.WorkerModelProfileQuery); ok {
+		return catalog.QueryWorkerModelProfiles(ctx, environment, q)
+	}
+	if q != (api.ModelProfileQuery{}) {
+		return api.ModelProfileListing{}, errors.New("source queries are unavailable")
+	}
+	profiles, err := m.WorkerModelProfiles(ctx, environment)
+	return api.ModelProfileListing{Profiles: profiles}, err
+}
