@@ -15,6 +15,8 @@ import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { ChatUpdate, Draft, Item, MediaImage, QuestionCard, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
 import { readComposer, writeComposer, composerSelection, restoreComposerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
 import { handleComposerKey } from './composer-keyboard';
+import { ComposerPlaceholder } from './ComposerPlaceholder';
+import { noAmbientTask, observeAmbientTask, type AmbientTask } from './ambient-placeholder';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import { MessageContent } from './MessageContent';
 import { ChatA2uiMount } from './ChatA2uiBlock';
@@ -199,7 +201,8 @@ const Message=memo(function Message({ item, turnImages, workerStatus, report, on
 
 export function useConversation(active: boolean, pet=false, chat=false) {
  const [observationFailed,setObservationFailed]=useState(false);
- const [conversation,setConversation]=useState<{snapshot:Snapshot|null;liveReplies:Set<string>;settledTurn:string}>({snapshot:null,liveReplies:new Set(),settledTurn:''});
+ const [conversation,setConversation]=useState<{snapshot:Snapshot|null;liveReplies:Set<string>;settledTurn:string;ambientTask:AmbientTask}>({snapshot:null,liveReplies:new Set(),settledTurn:'',ambientTask:noAmbientTask});
+ const ambientBefore=useRef<Snapshot|null>(null);
  const observation=useRef(conversation);
  const order=useRef(new ConversationOrder()),botStatus=useRef(''),observing=useRef(active);observing.current=active;
  const refresh=useCallback(async()=>{
@@ -220,18 +223,26 @@ export function useConversation(active: boolean, pet=false, chat=false) {
     snapshot:next,
     liveReplies:liveReplyIDs(previous.snapshot,next,previous.liveReplies,pet),
     settledTurn:chat?settledChatWaitingTurn(previous.snapshot,next,previous.settledTurn):'',
+    ambientTask:chat?observeAmbientTask(ambientBefore.current,next,ambientBefore.current?previous.ambientTask:noAmbientTask,performance.now()):noAmbientTask,
    };
+   if(chat)ambientBefore.current=next;
    setConversation(observation.current);
   }
  },[pet,chat]);
  useEffect(()=>{
   order.current.reset();
+  const clearAmbient=()=>{
+   if(!chat)return;
+   ambientBefore.current=null;
+   setConversation(previous=>previous.ambientTask===noAmbientTask?previous:{...previous,ambientTask:noAmbientTask});
+  };
+  clearAmbient();
   if(!active)return;
-  observation.current={snapshot:null,liveReplies:new Set(),settledTurn:''};
+  observation.current={snapshot:null,liveReplies:new Set(),settledTurn:'',ambientTask:noAmbientTask};
   botStatus.current='';
   let stopped=false,timer=0;
-  const poll=async()=>{try{await refresh();if(!stopped)setObservationFailed(false);}catch{if(!stopped)setObservationFailed(true);}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
-  const reset=()=>{order.current.reset();botStatus.current='';void refresh().catch(()=>{});};
+  const poll=async()=>{try{await refresh();if(!stopped)setObservationFailed(false);}catch{if(!stopped){clearAmbient();setObservationFailed(true);}}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
+  const reset=()=>{order.current.reset();botStatus.current='';clearAmbient();void refresh().catch(()=>{});};
   window.addEventListener('conversation-reset',reset);
   void poll();return()=>{stopped=true;clearTimeout(timer);window.removeEventListener('conversation-reset',reset);order.current.reset();};
  },[active,pet,chat,refresh]);
@@ -263,9 +274,9 @@ function MessageMenu({item,anchor,onQuote,onClose,report}:{item:Item;anchor:Menu
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item;imageId?:string}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
+type ComposerProps={snapshot:Snapshot|null;ambientTask:AmbientTask;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item;imageId?:string}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
 let flushVisibleComposer=async()=>{};
-const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
+const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
  const {t,locale} = useI18n();
  const draftLoadFailed=useEffectEvent(()=>t('chat.draftLoadFailed'));
  const input=useRef<HTMLDivElement>(null),send=useRef<HTMLButtonElement>(null),add=useRef<HTMLButtonElement>(null);
@@ -282,6 +293,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const [hasText,setHasText]=useState(false),[refs,setRefs]=useState<string[]>([]),[files,setFiles]=useState<DraftFile[]>([]);
  const [pluginLabels,setPluginLabels]=useState<Record<string,string>>({});
  const [multiline,setMultiline]=useState(false);
+ const [editorEmpty,setEditorEmpty]=useState(false),[editorFocused,setEditorFocused]=useState(false),[editorComposing,setEditorComposing]=useState(false);
  const [busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false);
  const [sendBlocked,setSendBlocked]=useState(false),[cleanupPending,setCleanupPending]=useState(false),[syncReadFailed,setSyncReadFailedState]=useState(false),[filesLoaded,setFilesLoaded]=useState(false);
  const [dragging,setDragging]=useState(false),[feedback,setFeedback]=useState<'duplicate'|''>('');
@@ -394,7 +406,9 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
   draft.current=text;
   // Follow preedit without replacing WebKit's marked text or selection.
   // Durable draft writes still wait for compositionend.
-  if(input.current)input.current.dataset.empty=String(!text&&referenceIds.length===0);
+  const empty=!text&&referenceIds.length===0;
+  if(input.current)input.current.dataset.empty=String(empty);
+  setEditorEmpty(empty);
   if(input.current&&!composingNow)writeComposer(input.current,text,referenceIds,positions,referenceLabel);
   sizeEditor();
   if(composingNow)return;
@@ -668,6 +682,8 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
  const actionLabel=primaryAction==='stop'?(stopping?t('chat.stopping'):t('chat.stopWork')):snapshot?.canSteer&&snapshot.maintenance!=='dreaming'?t('chat.steerWork'):t('chat.send');
  const needsConnection=loaded&&!!(hasText||files.length)&&snapshot?.connection!=='ready'&&!snapshot?.canSteer;
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
+ const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
+ const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||files.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onDragEnter={e=>{if(e.dataTransfer.types.includes('Files'))setDragging(true)}}
   onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true)}}}
@@ -690,18 +706,22 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    <button type="button" className="text-action" onClick={()=>void stageText(unstagedPaste)}>{t('chat.retryPastedText')}</button>
   </div>}
   </div>}
+   <ComposerPlaceholder active={active} empty={editorEmpty} focused={editorFocused} composing={editorComposing}
+    rotate={loaded&&filesLoaded&&!busy&&!steering&&!files.length&&!quoted&&!unstagedPaste}
+    fallback={placeholder} task={ambientTask}/>
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
-    onBlur={e=>{selection.current=composerSelection(e.currentTarget)??selection.current;}}
-    onCompositionStart={e=>{composing.current=true;e.currentTarget.dataset.composing='true';}}
+    onFocus={()=>setEditorFocused(true)}
+    onBlur={e=>{setEditorFocused(false);selection.current=composerSelection(e.currentTarget)??selection.current;}}
+    onCompositionStart={e=>{setEditorComposing(true);composing.current=true;e.currentTarget.dataset.composing='true';}}
     onCompositionUpdate={e=>{e.currentTarget.dataset.composing='true';}}
-    onCompositionEnd={e=>{composing.current=false;delete e.currentTarget.dataset.composing;const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
+    onCompositionEnd={e=>{setEditorComposing(false);composing.current=false;delete e.currentTarget.dataset.composing;const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
     onCopy={e=>{if(copyComposer(e.currentTarget,e.clipboardData,false))e.preventDefault();}}
     onCut={e=>{if(copyComposer(e.currentTarget,e.clipboardData,true))e.preventDefault();}}
     onBeforeInput={e=>{if((e.nativeEvent as InputEvent).inputType?.startsWith('format'))e.preventDefault();}}
     onDrop={e=>{if(!e.dataTransfer.types.includes('Files')){e.preventDefault();pasteComposer(e.currentTarget,e.dataTransfer,pluginLabels);}}}
     onPaste={e=>void paste(e)} onKeyDown={e=>{if(composing.current)return;if(!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&(e.key==='Backspace'||e.key==='Delete')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&deleteComposerReference(e.currentTarget,e.key==='Backspace')){e.preventDefault();return;}handleComposerKey(e.nativeEvent,send.current,primaryAction);}}
-    data-placeholder={snapshot?.canSteer&&snapshot.maintenance!=='dreaming'?t('chat.steerPlaceholder'):t(namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder')} title={t('chat.composerKeyHint')}/>
+    title={t('chat.composerKeyHint')}/>
 
   {!!error&&feedbackTarget&&createPortal(<ChatFeedback key={error} message={error} feedback={{issue:pending.current?.progress.outcome==='unknown'?'submission_unconfirmed':'background_read_failed'}} onRetry={()=>void retryLocalCleanup()}/>,feedbackTarget)}
   {!error&&needsConnection&&<div className="composer-connection-hint" role="status"><span>{connectionHint}</span></div>}
@@ -717,6 +737,7 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
    onSelect={plugin=>{setPluginLabels(previous=>({...previous,[plugin.id]:plugin.name}));if(input.current){insertComposerReference(input.current,plugin.id,plugin.name,selection.current);}setExpanded(false);input.current?.focus();}}/>}
  </div>;
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
+ a.ambientTask.active===b.ambientTask.active&&a.ambientTask.completedUntil===b.ambientTask.completedUntil&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
 export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,onWorkerStatuses,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
@@ -731,7 +752,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const [feedbackTarget,setFeedbackTarget]=useState<HTMLDivElement|null>(null);
  const composerMounted=useRef(false);if(active)composerMounted.current=true;
  const [activation,setActivation]=useState(0),[presentation,setPresentation]=useState(0);
- const {snapshot,liveReplies,settledTurn,refresh,observationFailed}=useConversation(active,false,true);
+ const {snapshot,liveReplies,settledTurn,refresh,observationFailed,ambientTask}=useConversation(active,false,true);
  useEffect(()=>{onWorkerStatuses?.(snapshot?.workerStatuses);},[onWorkerStatuses,snapshot?.workerStatuses]);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
@@ -887,7 +908,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   {unread&&<div className="new-messages-anchor"><button className="new-messages" onClick={()=>{position.current!.latest();setUnread(false);}}>{t('chat.viewNewMessages')}</button></div>}
   <footer>
    {interactions}
-   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
+   {composerMounted.current&&<Composer key={composerGeneration} snapshot={snapshot} ambientTask={active&&!observationFailed?ambientTask:noAmbientTask} active={active&&composerVisible} focusRevision={activation} refresh={refresh} onOutgoing={stage} quoteRequest={quoteRequest} onQuoteConsumed={quoteConsumed} feedbackTarget={feedbackTarget} namedRecipient={namedRecipient} canAutoFocus={canAutoFocusComposer}/>}
   </footer>
   {menu&&<MessageMenu item={menu.item} anchor={menu.anchor} onQuote={quoteMessage} onClose={closeMenu} report={setError}/>}
   {quotePreview&&<QuotePreviewDialog quote={quotePreview} onClose={()=>setQuotePreview(null)}/>}
