@@ -85,7 +85,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   if (working.current) return; working.current = true; setBusy(action); setError(''); setNotice('');
   if(['install','update'].includes(action)){cancelRequested.current=false;setInstallCancelled(false);setInstallOperation(action);setInstallError('');setInstallProgress(null);}
   try {
-   const v = action === 'detect' ? await call<SetupState>('InspectSetup', profile) : await call<SetupState>('ApplySetup', request(profile, action, fields));
+   const v = await call<SetupState>('ApplySetup', request(profile, action, fields));
    if (alive.current) {
     setState(v); setForm('');
     if(['install','update'].includes(action))setInstallOperation('');

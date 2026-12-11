@@ -229,6 +229,15 @@ func (s *runtimeSetup) Catalog(ctx context.Context, r api.SetupRequest) ([]api.S
 	return caelis.SetupCatalog(ctx, r)
 }
 func (s *runtimeSetup) Apply(ctx context.Context, r api.SetupRequest) (api.SetupState, error) {
+	if r.Action == "detect" {
+		if err := validSetup(r.Settings, s.app.locale()); err != nil {
+			return api.SetupState{}, err
+		}
+		if state, running := s.codexInstallation.runningState(r.Settings); running {
+			return state, nil
+		}
+		return s.modelCatalog(ctx, r.Settings, catalogRefresh)
+	}
 	if r.Settings.Runtime == "codex" && s.codexInstallation != nil {
 		if r.Action == "install" || r.Action == "update" {
 			if err := validSetup(r.Settings, s.app.locale()); err != nil {

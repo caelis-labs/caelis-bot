@@ -320,3 +320,29 @@ func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
 		t.Fatal("onboarding parameters were not persisted together", saved, err)
 	}
 }
+
+func TestExplicitSetupRecheckRecoversFailedACPSource(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	path := configureCatalogFixture(t, a, acp.Antigravity, "offline", nil)
+	other := configureCatalogFixture(t, a, "virtual-acp", "other", nil)
+	p, err := a.setup.Profile(acp.Antigravity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := a.setup.Inspect(t.Context(), p)
+	if err != nil || state.State != "unavailable" || catalogLaunches(t, path) != 1 {
+		t.Fatalf("failed first discovery: %s %v", state.State, err)
+	}
+	if err := os.WriteFile(path, []byte("recovered-model"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err = a.setup.Inspect(t.Context(), p)
+	if err != nil || state.State != "unavailable" || catalogLaunches(t, path) != 1 {
+		t.Fatalf("passive read started a new discovery: %s %v", state.State, err)
+	}
+	state, err = a.setup.Apply(t.Context(), api.SetupRequest{Settings: p, Action: "detect"})
+	if err != nil || state.State != "ready" || len(state.Models) != 1 || state.Models[0].Value != "recovered-model" ||
+		catalogLaunches(t, path) != 2 || catalogLaunches(t, other) != 0 {
+		t.Fatalf("active recheck did not recover only its source: %s %v probes=%d", state.State, err, catalogLaunches(t, path))
+	}
+}
