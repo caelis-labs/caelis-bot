@@ -330,7 +330,7 @@ func (s *Server) register(a action) {
 				switch blocked.Code {
 				case "runtime_recovery_required", "runtime_not_ready", "worker_catalog_unavailable", "worker_model_unavailable",
 					"worker_effort_unsupported", "worker_tier_unsupported", "worker_selection_persistence_failed",
-					"worker_model_parameters_unavailable", "worker_configuration_changed":
+					"worker_model_parameters_unavailable", "worker_configuration_changed", "conversation_selection_superseded":
 					record.Error = "setup_blocked_" + blocked.Code
 				}
 			}

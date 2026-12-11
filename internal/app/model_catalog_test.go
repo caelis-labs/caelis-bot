@@ -95,6 +95,23 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 				}
 			} else {
 				current = request.Params.Value
+				if current == "alternate" {
+					address, err := os.ReadFile(path + ".hold-config")
+					if err != nil && !os.IsNotExist(err) {
+						return err
+					}
+					if err == nil {
+						conn, err := net.Dial("tcp", string(address))
+						if err != nil {
+							return err
+						}
+						_, err = io.ReadFull(conn, make([]byte, 1))
+						_ = conn.Close()
+						if err != nil {
+							return err
+						}
+					}
+				}
 			}
 			options := []map[string]any{{"id": "model", "category": "model", "type": "select", "name": "Model", "currentValue": current, "options": models}}
 			if modelSpecificEffort && current == "original" {

@@ -13,38 +13,44 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
-// Prepare the destination in its own provider namespace. The selected route
-// remains usable during the handshake. Commit only changes future admission.
 func (a *Application) activateRuntime(ctx context.Context, settings api.RuntimeSettings, first bool, model ...api.WorkExecutionSettings) error {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	a.pluginAdmission.Lock()
-	defer a.pluginAdmission.Unlock()
-	a.lifecycleMu.Lock()
-	defer a.lifecycleMu.Unlock()
+	ctx, order, done := a.conversationSelections.begin(ctx)
+	defer done()
+	return a.activateRuntimeSelection(ctx, order, settings, first, model...)
+}
 
-	a.mu.Lock()
-	stopped := a.closed || a.updatePrepared
-	a.mu.Unlock()
-	if stopped {
-		return errors.New(a.text("appStopped"))
+func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64, settings api.RuntimeSettings, first bool, model ...api.WorkExecutionSettings) error {
+	selections := &a.conversationSelections
+	provider := selections.provider(settings.Runtime)
+	if err := lockwait.Lock(ctx, provider); err != nil {
+		return err
 	}
-	if first {
-		if err := a.guardRuntimeActivation(settings.Runtime); err != nil {
+	defer provider.Unlock()
+
+	var entry *residentRuntime
+	var target backend.RuntimeBinding
+	if err := a.withRuntimeSelectionLocks(ctx, order, func() error {
+		first = first && !a.HasRuntimeChoice()
+		if first {
+			if err := a.guardRuntimeActivation(settings.Runtime); err != nil {
+				return err
+			}
+		}
+		if err := a.startRuntime(); err != nil {
 			return err
 		}
-	}
-	if err := a.startRuntime(); err != nil {
+		var err error
+		entry, target, err = a.prepareResident(ctx, settings)
+		return err
+	}); err != nil {
 		return err
 	}
 
-	current := a.Backend.CurrentRuntimeBinding()
-	entry, target, err := a.prepareResident(ctx, settings)
-	if err != nil {
-		return err
-	}
+	// Connect and validate on the destination engine without holding the
+	// application's update, plugin, or lifecycle locks.
 	if entry.engine.Snapshot().Connection != "ready" {
 		if source, ok := entry.engine.(api.RecoverySource); ok && source.RecoveryState().Automatic {
 			return errors.New(a.text("completeRuntimeConnectionFirst"))
@@ -64,24 +70,102 @@ func (a *Application) activateRuntime(ctx context.Context, settings api.RuntimeS
 			return errors.New(a.text("completeRuntimeConnectionFirst"))
 		}
 	}
+	if err := selections.check(ctx, order); err != nil {
+		return err
+	}
 	if len(model) != 0 {
-		if current.Engine == target.Engine && !first {
-			v := current.Execution
-			v.Model, v.Effort, v.ServiceTier = model[0].Model, model[0].Effort, model[0].ServiceTier
-			return a.Backend.SaveExecutionSettings(ctx, v)
+		owner, ok := target.Engine.(api.ExecutionProvider)
+		if !ok {
+			return errors.New("conversation model unavailable")
 		}
-		if err := changeResidentModel(ctx, &target, model[0]); err != nil {
+		v := target.Execution
+		v.Model, v.Effort, v.ServiceTier = model[0].Model, model[0].Effort, model[0].ServiceTier
+		if err := owner.ChangeExecution(ctx, v, func() error {
+			// The adapter still owns its operation lock here. Only publish
+			// local preferences, without taking Runtime admission or waiting
+			// for a second adapter.
+			selections.publication.Lock()
+			defer selections.publication.Unlock()
+			if err := selections.check(ctx, order); err != nil {
+				return err
+			}
+			if err := a.runtimeSelectionAvailable(); err != nil {
+				return err
+			}
+			if active, err := a.Backend.CommitExecutionPreference(target.Engine, v); active {
+				return err
+			}
+			return localstate.Write(target.ExecutionFile, v)
+		}); err != nil {
 			return err
 		}
+		target.Execution = v
 	}
+	return a.withRuntimeSelectionLocks(ctx, order, func() error {
+		return a.commitResidentSelection(ctx, order, entry, target, first && !a.HasRuntimeChoice())
+	})
+}
+
+func (a *Application) runtimeSelectionAvailable() error {
+	a.mu.Lock()
+	stopped := a.closed || a.updatePrepared
+	a.mu.Unlock()
+	if stopped {
+		return errors.New(a.text("appStopped"))
+	}
+	return nil
+}
+
+func (a *Application) withRuntimeSelectionLocks(ctx context.Context, order uint64, fn func() error) error {
+	if err := lockwait.Lock(ctx, &a.updateMu); err != nil {
+		return err
+	}
+	defer a.updateMu.Unlock()
+	if err := lockwait.Lock(ctx, &a.pluginAdmission); err != nil {
+		return err
+	}
+	defer a.pluginAdmission.Unlock()
+	if err := lockwait.Lock(ctx, &a.lifecycleMu); err != nil {
+		return err
+	}
+	defer a.lifecycleMu.Unlock()
+	if err := a.conversationSelections.check(ctx, order); err != nil {
+		return err
+	}
+	if err := a.runtimeSelectionAvailable(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+func (a *Application) confirmExistingRuntime(ctx context.Context, order uint64, settings api.RuntimeSettings) error {
+	return a.withRuntimeSelectionLocks(ctx, order, func() error {
+		return a.conversationSelections.publish(ctx, order, func() error {
+			if a.Backend.RuntimeSettings() != settings {
+				return &api.SetupBlockedError{Code: "runtime_not_ready", Message: a.text("completeRuntimeConnectionFirst")}
+			}
+			return nil
+		})
+	})
+}
+
+func (a *Application) commitResidentSelection(ctx context.Context, order uint64, entry *residentRuntime, target backend.RuntimeBinding, first bool) error {
+	current := a.Backend.CurrentRuntimeBinding()
 	if current.Engine == target.Engine && !first {
-		return nil
+		return a.conversationSelections.publish(ctx, order, func() error { return nil })
 	}
-	if err := backend.SaveRuntimeProfile(a.root, settings); err != nil {
+	settings := target.Settings
+	// Draft and presentation files can change during the provider operation,
+	// including while a previously active destination is being switched away.
+	target, err := backend.PrepareRuntimeBinding(a.root, settings, target.Execution, target.Engine)
+	if err != nil {
 		return err
 	}
 	dir, _ := providerDirectory(a.root, settings.Runtime)
-	if err := a.Backend.CommitRuntime(ctx, target, first, func() error {
+	commit := func() error {
+		if err := backend.SaveRuntimeProfile(a.root, settings); err != nil {
+			return err
+		}
 		if a.host.RuntimeChanged != nil && current.Engine != target.Engine {
 			if err := a.host.RuntimeChanged(dir, first); err != nil {
 				return err
@@ -103,26 +187,15 @@ func (a *Application) activateRuntime(ctx context.Context, settings api.RuntimeS
 		a.pluginSyncRevision = entry.pluginRevision
 		a.pluginSyncMu.Unlock()
 		return nil
+	}
+	if err := a.Backend.CommitRuntime(ctx, target, first, func() error {
+		return a.conversationSelections.publish(ctx, order, commit)
 	}, entry.bot.Status, entry.bot.SubmitUser); err != nil {
 		return err
 	}
 	entry.bot.Start(entry.engine)
 	entry.bot.RequestTick()
 	a.queuePluginReconcile()
-	return nil
-}
-
-func changeResidentModel(ctx context.Context, binding *backend.RuntimeBinding, model api.WorkExecutionSettings) error {
-	owner, ok := binding.Engine.(api.ExecutionProvider)
-	if !ok {
-		return errors.New("conversation model unavailable")
-	}
-	v := binding.Execution
-	v.Model, v.Effort, v.ServiceTier = model.Model, model.Effort, model.ServiceTier
-	if err := owner.ChangeExecution(ctx, v, func() error { return localstate.Write(binding.ExecutionFile, v) }); err != nil {
-		return err
-	}
-	binding.Execution = v
 	return nil
 }
 
