@@ -35,6 +35,8 @@ type queuedDelivery struct {
 	Priority        int              `json:"priority"`
 	InputID         string           `json:"inputId"`
 	At              int64            `json:"at"`
+	PublishedAt     int64            `json:"publishedAt,omitempty"` // original IM publication, in microseconds
+	PromptAt        int64            `json:"promptAt,omitempty"`    // native prompt's IM order, in microseconds
 	Held            bool             `json:"held,omitempty"`
 	ApprovalID      string           `json:"approvalId,omitempty"`
 	NoticeFor       string           `json:"noticeFor,omitempty"` // legacy standalone hint
@@ -48,18 +50,20 @@ type deliveryObservation struct {
 	Digest   string `json:"digest"`
 	Ready    bool   `json:"ready,omitempty"`
 	Priority int    `json:"priority,omitempty"`
+	PromptAt int64  `json:"promptAt,omitempty"`
 }
 type deliverySchedule struct {
-	NotePolicy    int                            `json:"notePolicy,omitempty"`
-	Initialized   bool                           `json:"initialized,omitempty"`
-	StartAt       int64                          `json:"startAt,omitempty"`
-	WindowID      string                         `json:"windowId,omitempty"`
-	PausedWindow  string                         `json:"pausedWindow,omitempty"`
-	Seen          map[string]deliveryObservation `json:"seen,omitempty"`
-	Queue         []queuedDelivery               `json:"queue,omitempty"`
-	LastSent      int64                          `json:"lastSent,omitempty"`
-	Phase         string                         `json:"phase,omitempty"`
-	WorkerSignals map[string]string              `json:"workerSignals,omitempty"`
+	NotePolicy       int                            `json:"notePolicy,omitempty"`
+	Initialized      bool                           `json:"initialized,omitempty"`
+	StartAt          int64                          `json:"startAt,omitempty"`
+	WindowID         string                         `json:"windowId,omitempty"`
+	PausedWindow     string                         `json:"pausedWindow,omitempty"`
+	Seen             map[string]deliveryObservation `json:"seen,omitempty"`
+	Queue            []queuedDelivery               `json:"queue,omitempty"`
+	LastSent         int64                          `json:"lastSent,omitempty"`
+	Phase            string                         `json:"phase,omitempty"`
+	WorkerSignals    map[string]string              `json:"workerSignals,omitempty"`
+	DeliveredPrompts map[string]deliveredPrompt     `json:"deliveredPrompts,omitzero"`
 }
 
 func (b *Bridge) now() time.Time {
@@ -100,6 +104,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		b.observeInteractions(current)
 		b.mu.Lock()
 		b.rotateDeliveriesLocked()
+		b.retireStaleRepliesLocked()
 		index := b.nextDeliveryLocked()
 		if index < 0 || b.remainingLocked(true) == 0 {
 			b.holdMissedResultsLocked()
@@ -404,7 +409,8 @@ func (b *Bridge) projectQueueLocked(index int) bool {
 }
 
 func mergeableDelivery(first, next queuedDelivery) bool {
-	return !next.Held && first.Route == next.Route && next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+	return !next.Held && first.Route == next.Route && first.PromptAt == next.PromptAt &&
+		next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
 }
 
 func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {

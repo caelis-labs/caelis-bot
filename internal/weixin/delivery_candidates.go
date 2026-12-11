@@ -1,6 +1,7 @@
 package weixin
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 	kinds := b.outputKinds(s)
+	prompts := deliveryPrompts(s)
 	b.mu.Lock()
 	window, owner, bot := b.state.Window, b.state.OwnerID, b.state.BotID
 	startAt := b.state.Delivery.StartAt
@@ -86,7 +88,8 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		if kinds[item.ID] == "final" || kinds[item.ID] == "task" || item.Status == "failed" {
 			priority = resultPriority
 		}
-		next := deliveryObservation{Digest: textDigest(string(encoded)), Ready: ready, Priority: priority}
+		promptAt := max(seen.PromptAt, deliveryPromptAt(item, prompts[item.TurnKey], replyroute.Session(s)))
+		next := deliveryObservation{Digest: textDigest(string(encoded)), Ready: ready, Priority: priority, PromptAt: promptAt}
 		d.Seen[key] = next
 		classificationChanged := observed && seen.Priority == progressPriority && priority == resultPriority
 		// Rotation only retires progress. Capacity can retire any priority, so
@@ -96,9 +99,18 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		// A completed commentary may subsequently become the native terminal item.
 		// Promote its unattempted delivery, never repeat an accepted commentary.
 		for i := range d.Queue {
-			if (d.Queue[i].Key == key || slices.Contains(d.Queue[i].Members, key)) && priority < d.Queue[i].Priority {
-				d.Queue[i].Priority = priority
+			q := &d.Queue[i]
+			if q.Key == key {
+				q.PublishedAt, q.PromptAt = cmp.Or(q.PublishedAt, item.SeenAt), promptAt
 			}
+			if (q.Key == key || slices.Contains(q.Members, key)) && priority < q.Priority {
+				q.Priority = priority
+			}
+		}
+		// Recover delivery ordering for receipts written before the spool stored
+		// the prompt cursor, when the original native provenance is still visible.
+		if b.state.Outputs[key].State == "accepted" {
+			b.recordDeliveredPromptLocked(token, promptAt)
 		}
 		sameContent := observed && seen.Digest == next.Digest && seen.Ready == next.Ready
 		// Legacy observations have no classification. They cannot prove a lost
@@ -137,7 +149,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
 				body = item.Task.Title + "\n\n" + body
 			}
-			candidate := queuedDelivery{Route: token, Key: key, Body: body, Priority: priority, Held: held}
+			candidate := queuedDelivery{Route: token, Key: key, Body: body, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt}
 			if oldFiles || b.remainingProgressLocked() <= 0 {
 				candidate.DesktopFiles = artifactNames(item.Artifacts)
 			}
@@ -154,7 +166,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots {
 			if names := artifactNames(item.Artifacts); len(names) > 0 {
 				deferred := artifactNames(item.Artifacts[fileSlots:])
-				b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held})
+				b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held, PublishedAt: item.SeenAt})
 			}
 		}
 		if oldFiles {

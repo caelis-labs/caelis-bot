@@ -178,6 +178,14 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 	}
 	intent.State, intent.Reason = state, reason
 	b.state.Outputs[key] = intent
+	if scope, ok := ctx.Value(replyScopeKey{}).(replyScope); state == "accepted" && ok && key != scope.deliveryKey+":preview" {
+		for _, q := range b.state.Delivery.Queue {
+			if q.Key == scope.deliveryKey {
+				b.recordDeliveredPromptLocked(q.Route, q.PromptAt)
+				break
+			}
+		}
+	}
 	_ = b.saveLocked()
 	b.mu.Unlock()
 	if state == "accepted" {

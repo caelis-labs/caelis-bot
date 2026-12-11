@@ -137,7 +137,8 @@ func (b *Bridge) recoverProgress() {
 		if item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
 			continue
 		}
-		if _, seen := b.state.Delivery.Seen[key]; !seen {
+		observation, seen := b.state.Delivery.Seen[key]
+		if !seen {
 			continue
 		}
 		eligible[key] = true
@@ -145,7 +146,7 @@ func (b *Bridge) recoverProgress() {
 		if !allowed || !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey, PublishedAt: item.SeenAt, PromptAt: observation.PromptAt})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {
@@ -158,7 +159,7 @@ func (b *Bridge) recoverProgress() {
 				canResume = canResume && eligible[member]
 			}
 		}
-		if canResume {
+		if canResume || b.originalBodyAttemptedLocked(q) {
 			b.state.Delivery.Queue[i].Held = false
 		}
 	}
