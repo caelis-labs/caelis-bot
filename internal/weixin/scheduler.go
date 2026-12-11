@@ -35,12 +35,17 @@ type queuedDelivery struct {
 	Priority        int              `json:"priority"`
 	InputID         string           `json:"inputId"`
 	At              int64            `json:"at"`
+	PublishedAt     int64            `json:"publishedAt,omitempty"` // original IM publication, in microseconds
+	PromptAt        int64            `json:"promptAt,omitempty"`    // native prompt's IM order, in microseconds
 	Held            bool             `json:"held,omitempty"`
 	ApprovalID      string           `json:"approvalId,omitempty"`
 	NoticeFor       string           `json:"noticeFor,omitempty"` // legacy standalone hint
 	DesktopNotified bool             `json:"desktopNotified,omitempty"`
 	DesktopFiles    []string         `json:"desktopFiles,omitempty"`
 	QuestionID      string           `json:"questionId,omitempty"`
+	QuestionBinding string           `json:"questionBinding,omitempty"`
+	QuestionFields  []string         `json:"questionFields,omitzero"`
+	WaitForQuestion bool             `json:"waitForQuestion,omitempty"`
 	Artifact        *api.Artifact    `json:"artifact,omitempty"`
 	TurnKey         string           `json:"turnKey,omitempty"`
 }
@@ -48,18 +53,20 @@ type deliveryObservation struct {
 	Digest   string `json:"digest"`
 	Ready    bool   `json:"ready,omitempty"`
 	Priority int    `json:"priority,omitempty"`
+	PromptAt int64  `json:"promptAt,omitempty"`
 }
 type deliverySchedule struct {
-	NotePolicy    int                            `json:"notePolicy,omitempty"`
-	Initialized   bool                           `json:"initialized,omitempty"`
-	StartAt       int64                          `json:"startAt,omitempty"`
-	WindowID      string                         `json:"windowId,omitempty"`
-	PausedWindow  string                         `json:"pausedWindow,omitempty"`
-	Seen          map[string]deliveryObservation `json:"seen,omitempty"`
-	Queue         []queuedDelivery               `json:"queue,omitempty"`
-	LastSent      int64                          `json:"lastSent,omitempty"`
-	Phase         string                         `json:"phase,omitempty"`
-	WorkerSignals map[string]string              `json:"workerSignals,omitempty"`
+	NotePolicy       int                            `json:"notePolicy,omitempty"`
+	Initialized      bool                           `json:"initialized,omitempty"`
+	StartAt          int64                          `json:"startAt,omitempty"`
+	WindowID         string                         `json:"windowId,omitempty"`
+	PausedWindow     string                         `json:"pausedWindow,omitempty"`
+	Seen             map[string]deliveryObservation `json:"seen,omitempty"`
+	Queue            []queuedDelivery               `json:"queue,omitempty"`
+	LastSent         int64                          `json:"lastSent,omitempty"`
+	Phase            string                         `json:"phase,omitempty"`
+	WorkerSignals    map[string]string              `json:"workerSignals,omitempty"`
+	DeliveredPrompts map[string]deliveredPrompt     `json:"deliveredPrompts,omitzero"`
 }
 
 func (b *Bridge) now() time.Time {
@@ -87,6 +94,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 	b.mu.Lock()
 	urgent := b.deliverySignalsLocked(snapshot, workers)
 	b.rotateDeliveriesLocked()
+	b.retireStaleRepliesLocked()
 	blocked := b.closed || b.updating || b.issue == "auth_expired" || b.issue == "storage" || b.state.PauseUntil > b.now().UnixMilli()
 	err := b.saveLocked()
 	b.mu.Unlock()
@@ -100,6 +108,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		b.observeInteractions(current)
 		b.mu.Lock()
 		b.rotateDeliveriesLocked()
+		b.retireStaleRepliesLocked()
 		index := b.nextDeliveryLocked()
 		if index < 0 || b.remainingLocked(true) == 0 {
 			b.holdMissedResultsLocked()
@@ -124,7 +133,10 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 			return
 		}
 		candidate = b.freezeDeliveryLocked(index)
-		scope := replyScope{inputID: b.state.Window.InputID, ownerID: b.state.OwnerID, botID: b.state.BotID, deliveryKey: candidate.Key}
+		scope := replyScope{
+			inputID: b.state.Window.InputID, ownerID: b.state.OwnerID, botID: b.state.BotID, deliveryKey: candidate.Key,
+			questionBinding: candidate.QuestionBinding, questionFields: candidate.QuestionFields,
+		}
 		err := b.saveLocked()
 		b.mu.Unlock()
 		if err != nil {
@@ -132,7 +144,11 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		}
 		sendCtx := context.WithValue(ctx, replyScopeKey{}, scope)
 		if !b.deliveryActionCurrent(candidate, current) {
-			b.finishDelivery(candidate.Key, "obsolete")
+			// Re-read the ledger and publication on the next selection. A card
+			// can become temporarily unavailable after the queue was selected.
+			if candidate.QuestionID == "" {
+				b.finishDelivery(candidate.Key, "obsolete")
+			}
 			continue
 		}
 		if candidate.Artifact != nil {
@@ -284,7 +300,7 @@ func (b *Bridge) holdMissedResultsLocked() {
 func (b *Bridge) nextDeliveryLocked() int {
 	index := -1
 	for i, q := range b.state.Delivery.Queue {
-		if q.Held || !b.replyCurrentLocked(q) {
+		if q.Held || q.WaitForQuestion || !b.replyCurrentLocked(q) {
 			continue
 		}
 		if index < 0 || q.Priority < b.state.Delivery.Queue[index].Priority {
@@ -404,7 +420,8 @@ func (b *Bridge) projectQueueLocked(index int) bool {
 }
 
 func mergeableDelivery(first, next queuedDelivery) bool {
-	return !next.Held && first.Route == next.Route && next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+	return !next.Held && first.Route == next.Route && first.PromptAt == next.PromptAt &&
+		next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
 }
 
 func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {

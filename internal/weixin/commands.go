@@ -87,10 +87,13 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 			phase, connection = s.Phase, s.Connection
 		}
 		b.mu.Lock()
+		b.rotateDeliveriesLocked()
+		b.retireStaleRepliesLocked()
 		used, pending, exhausted := b.state.Window.Used, len(b.state.Delivery.Queue), b.state.Window.Exhausted
 		if b.state.PendingFinal != "" {
 			pending++
 		}
+		_ = b.saveLocked()
 		b.mu.Unlock()
 		budget := fmt.Sprintf("本轮微信发送估计 %d/%d", used, windowSendLimit)
 		if exhausted {

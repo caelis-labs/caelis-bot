@@ -4,7 +4,11 @@ import "context"
 
 // A send admission is bound to the paired account, recipient and one local
 // window. It makes no claim about the output's causal Turn or input channel.
-type replyScope struct{ inputID, ownerID, botID, deliveryKey string }
+type replyScope struct {
+	inputID, ownerID, botID, deliveryKey string
+	questionBinding                      string
+	questionFields                       []string
+}
 type replyScopeKey struct{}
 
 func scheduled(ctx context.Context) bool {

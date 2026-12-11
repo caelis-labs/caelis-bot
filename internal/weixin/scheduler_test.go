@@ -24,6 +24,7 @@ type deliveryFixture struct {
 	workers  []api.WorkState
 	texts    []string
 	contexts []string
+	clients  []string
 	hook     func(string) string
 	b        *Bridge
 	p        *protocol
@@ -37,6 +38,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 		var request struct {
 			Msg struct {
 				Context string        `json:"context_token"`
+				Client  string        `json:"client_id"`
 				Items   []messageItem `json:"item_list"`
 			} `json:"msg"`
 		}
@@ -50,6 +52,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 		f.mu.Lock()
 		f.texts = append(f.texts, body)
 		f.contexts = append(f.contexts, request.Msg.Context)
+		f.clients = append(f.clients, request.Msg.Client)
 		hook := f.hook
 		f.mu.Unlock()
 		response := `{"ret":0}`
