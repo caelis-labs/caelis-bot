@@ -78,6 +78,11 @@ async page=>{
    catch{return route.fulfill({status:503,json:{error:'fixture_connection_lost'}});}
   }
   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  if(method==='ChatSnapshot'&&value.changed){
+   value.snapshot.revision+=revision;
+   value.snapshot.workerStatuses={[original.id]:status,[other.id]:other.status,[empty.id]:empty.status,
+    [failed.id]:failed.status,[interrupted.id]:interrupted.status};
+  }
   return route.fulfill({json:{value}});
  });
  const texts={
@@ -119,7 +124,8 @@ async page=>{
   await page.goto(base+`/web.html?fixtureLocale=${locale}#/chat`);
   await page.waitForFunction(locale=>document.documentElement.lang===locale,locale);
   await card(original.id).waitFor();
-  for(const entry of startReceipts)await unknown(entry);
+  await marks();
+  await unknown(unconfirmed);
   check(attempts.length===0,'chat capsules started their own Worker reads');
   await toggle.click();
   await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
@@ -132,11 +138,10 @@ async page=>{
   await page.screenshot({path:`${out}/${locale}-status-icons.png`});
   check(attempts.every(([method])=>method==='WorkerTasks'),'the task list started a per-capsule read');
   await toggle.click();
-  await unknown(original);
-  await card(original.id).click();
-  await header.getByText(t.completed,{exact:true}).waitFor();
   await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
-  await unknown(other);
+  await card(original.id).click();
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
+  await cardStatus(other.id).getByText(t.running,{exact:true}).waitFor();
   await message(reply.id).waitFor();
   await page.screenshot({path:`${out}/${locale}-completed.png`});
 
@@ -152,18 +157,17 @@ async page=>{
   check(await pane.locator('.worker-action-feedback').count()===0,'accepted follow-up left a success message');
 
   await toggle.click();
-  await unknown(original);
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
   mode='hold';
   const reopening=new Promise(resolve=>{enteredHold=resolve;});
   await card(original.id).click();
   await message(nextReply.id).waitFor();
-  await unknown(original);
-  await header.waitFor({state:'hidden'});
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
   await reopening;
   check(await pane.getByRole('button',{name:t.continue,exact:true}).isDisabled(),'reopen used a cached action guard');
   enteredHold=undefined;
   mode='ready';release();
-  await header.getByText(t.completed,{exact:true}).waitFor();
+  await waitOnline();
 
   await pane.evaluate(node=>{
    window.workerReadNotices=[];
@@ -174,26 +178,24 @@ async page=>{
   });
   await composer.fill('Preserved fixture draft');
   release=undefined;mode='fail-once';
-  await header.waitFor({state:'hidden'});
-  await unknown(original);
+  await page.waitForFunction(()=>document.querySelector('.worker-compose button:last-child')?.disabled);
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
   await message(nextReply.id).waitFor();
   check(await notice.count()===0,'one failed observation flashed a banner');
   // Let the pending read recover with the same revision and content.
   mode='ready';release?.();
-  await header.getByText(t.completed,{exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.worker-compose button:last-child')?.disabled);
   check((await page.evaluate(()=>window.workerReadNotices)).length===0,'transient recovery announced a failure');
   check(await composer.inputValue()==='Preserved fixture draft','transient recovery erased the Worker draft');
 
   mode='down';
   await waitOffline();
-  await header.waitFor({state:'hidden'});
-  await unknown(original);
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
   await message(nextReply.id).waitFor();
   check(await notice.count()===0&&await pane.locator('.worker-chat-empty,.worker-action-feedback').count()===0,'retained history showed read or send feedback');
   await page.screenshot({path:`${out}/${locale}-history-retained.png`});
   mode='ready';
   await online();
-  await header.getByText(t.completed,{exact:true}).waitFor();
   await waitOnline();
   check(await message(nextReply.id).count()===1&&await composer.inputValue()==='Preserved fixture draft','recovery duplicated history or lost the draft');
   check(attempts.filter(([method])=>method==='ContinueWorkerTask').length===1,'read recovery replayed the follow-up');
@@ -202,9 +204,8 @@ async page=>{
   await pane.locator('.worker-chat-scroll').getByText(t.loadFailed,{exact:true}).waitFor();
   check(await notice.count()===0&&await pane.locator('.worker-chat-content [role="status"]').count()===1,
    'initial read failure must appear only in the body');
-  await header.getByText(t.completed,{exact:true}).waitFor();
   await cardStatus(empty.id).getByText(t.completed,{exact:true}).waitFor();
-  await unknown(original);
+  await cardStatus(original.id).getByText(t.completed,{exact:true}).waitFor();
   await page.screenshot({path:`${out}/${locale}-history-unavailable.png`});
   historyDown=false;
   const recoveryRead=page.waitForRequest(request=>request.url().endsWith('/worker-history')&&request.postDataJSON()?.args?.[0]===empty.id);
@@ -230,4 +231,4 @@ async page=>{
  await header.getByText(texts.en.completed,{exact:true}).waitFor();
  check(errors.length===0,errors.join('\n'));
  return {web:Object.keys(texts),desktop:'standalone current status and silent read recovery',followupsPerWebLocale:1};
-};
+}

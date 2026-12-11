@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -61,6 +62,8 @@ type record struct {
 	UnknownSince        int64                              `json:"unknownSince,omitempty"`
 	UnknownNotice       string                             `json:"unknownNotice,omitempty"`
 	Activity            string                             `json:"-"`
+	// An idle continuation can be confirmed before the new native run appears.
+	FollowupBaseExecution string `json:"followupBaseExecution,omitempty"`
 }
 type reportReceipt struct {
 	ID    string `json:"id"`
@@ -99,7 +102,9 @@ type Manager struct {
 	notebook             string // set before publishing the manager
 	work                 api.WorkRuntime
 	reports              api.SystemDelivery
-	reportWake           func() // guarded by mu; non-blocking notification only
+	reportWake           func()                     // guarded by mu; non-blocking notification only
+	chatWorkerStates     map[string]chatWorkerState // guarded by mu
+	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
 	snapshot             func() api.Snapshot
 	localeMu             sync.RWMutex
 	locale               func() i18n.Locale
@@ -262,10 +267,11 @@ func (m *Manager) ReportWork() (pending, poll bool) {
 // Only already-owned executions can enter this ledger. The host router retains
 // both providers; an unregistered provider remains inert, with no adopted IDs.
 func (m *Manager) refresh() error {
-	return m.refreshTasks(nil)
+	_, err := m.refreshTasks(nil, nil)
+	return err
 }
 
-func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState) error {
+func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInputs *chatWorkerInputs) ([]api.WorkState, error) {
 	m.observe.Lock()
 	defer m.observe.Unlock()
 	states := m.work.WorkStates()
@@ -280,6 +286,11 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState) error {
 	var conflict error
 	reportChanged := false
 	var receiptRollbacks []func()
+	var retired map[string]bool
+	if chatInputs != nil {
+		currentStatuses = make(map[string]api.WorkState, len(states))
+		retired = make(map[string]bool)
+	}
 	// A confirmed start refusal has no native owner. An owner router can still
 	// project an unknown placeholder for the receipt's reserved route.
 	for _, v := range states {
@@ -317,6 +328,9 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState) error {
 			continue
 		}
 		if retiredExecution(r, v) {
+			if retired != nil {
+				retired[v.Task.ID] = true
+			}
 			continue // A late old native snapshot cannot republish its report.
 		}
 		if currentStatuses != nil {
@@ -391,16 +405,19 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState) error {
 		}
 	}
 	m.metadataLocked()
+	if chatInputs != nil {
+		m.projectChatWorkerStatuses(currentStatuses, retired, *chatInputs)
+	}
 	if err := m.write(); err != nil {
 		for _, rollback := range receiptRollbacks {
 			rollback()
 		}
-		return err
+		return states, err
 	}
 	if reportChanged && m.reportWake != nil {
 		m.reportWake()
 	}
-	return conflict
+	return states, conflict
 }
 
 func retiredExecution(r *record, v api.WorkState) bool {
@@ -503,7 +520,7 @@ func (m *Manager) ListTasks() []api.Task {
 	// Projection is current even if persistence temporarily fails. Mutations and
 	// report dispatch retry persistence and never use this read as admission.
 	currentStatuses := map[string]api.WorkState{}
-	_ = m.refreshTasks(currentStatuses)
+	_, _ = m.refreshTasks(currentStatuses, nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type listedTask struct {
@@ -1157,9 +1174,13 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	}
 	r := m.state.Records[in.ID]
 	if !slices.Contains(r.Requests, in.RequestID) {
-		priorFollowup := r.UserFollowup
+		priorFollowup, priorBase := r.UserFollowup, r.FollowupBaseExecution
 		if isFollowup {
 			r.UserFollowup = in.RequestID
+			r.FollowupBaseExecution = ""
+			if !allowLiveFollowup {
+				r.FollowupBaseExecution = r.Execution
+			}
 		}
 		r.Requests = append(r.Requests, in.RequestID)
 		if r.RequestFingerprints == nil {
@@ -1174,6 +1195,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		if e := m.write(); e != nil {
 			m.fileStorageUncertain = true
 			r.UserFollowup = priorFollowup
+			r.FollowupBaseExecution = priorBase
 			r.Requests = r.Requests[:len(r.Requests)-1]
 			delete(r.Operations, in.RequestID)
 			delete(r.RequestFingerprints, in.RequestID)

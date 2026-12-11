@@ -86,7 +86,8 @@ async page => {
   const ids=await page.evaluate(()=>window.followupFixture.submissions());
   if(ids.length!==2||ids[0]===ids[1])throw Error(surface+' replayed or lost a submission');
   await page.evaluate(()=>window.followupFixture.activate());
-  await page.locator('.worker-chat-status').getByText(/approval|审批/i).waitFor();
+  if(surface==='desktop renderer')await page.locator('.worker-chat-status').getByText(/approval|审批/i).waitFor();
+  else await page.locator('.worker-compose button').last().waitFor();
   await editor.fill('An instruction while waiting');
   await send.click();
   const pendingRow=page.locator('.worker-input-status[data-state="pending"]');

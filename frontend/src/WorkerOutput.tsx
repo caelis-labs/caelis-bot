@@ -149,6 +149,7 @@ export function knownWorkerTaskStatusKey(status?:string){
   case 'failed':return 'native.taskFailed';
   case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':return 'native.taskInterrupted';
   case 'approval':case 'waiting_approval':case 'awaiting_approval':return 'native.taskApproval';
+  case 'attention':return 'chat.statusAttention';
   case 'idle':return 'native.taskIdle';
   case 'sending':return 'chat.statusSending';
   case 'stopping':case 'interrupting':return 'chat.statusInterrupting';

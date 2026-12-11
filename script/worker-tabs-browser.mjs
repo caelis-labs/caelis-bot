@@ -20,7 +20,7 @@ async page=>{
  const calls=[],errors=[];
  let heldRead,heldSend,readDelivered=false,readAborted=false;
  let decide=false,stop=false,receipt;
- let holdRead;
+ let holdRead,holdCloseGuard,releaseCloseGuard;
  const handle=async(method,args)=>{
   const [id,token]=args,task=tasks.find(task=>task.id===id);
   calls.push({method,args});
@@ -43,7 +43,7 @@ async page=>{
     return {observation,rows:observation.items.map(item=>({id:item.id,revision:'late'}))};
    }
    case 'WorkerTaskHistory':return history(id);
-   case 'WorkerTerminalAvailable':return false;
+   case 'WorkerTerminalAvailable':return id===b.id;
    case 'ContinueWorkerTask':{
     await new Promise(resolve=>{heldSend=resolve;});
     receipt={id:token,outcome:'accepted'};
@@ -67,7 +67,9 @@ async page=>{
   ...workerMethods.map(method=>'case '+JSON.stringify(method)+':return window.workerTabsCall(method,args);'),
   "case 'OpenWorkerTask':await window.workerTabsCall(method,args);window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+args[0]}}));return;",
   "case 'LanguagePreferences':return "+JSON.stringify({preference:locale,locale,revision:1})+';',
- ].join('\n'))+'\nwindow.fixtureTaskData('+JSON.stringify(tasks)+');';
+ ].join('\n'))+'\nwindow.fixtureTaskData('+JSON.stringify(tasks)+');\n'+
+ 'window.fixtureWorkerStatuses=statuses=>{snapshot.workerStatuses=statuses;snapshot.revision++;};\n'+
+ 'window.fixtureWorkerStatuses('+JSON.stringify({[a.id]:'running',[b.id]:'running',[c.id]:'running'})+');';
  page.on('pageerror',error=>errors.push(error.message));
  page.on('requestfailed',request=>{
   if(request.url().endsWith('/tasks/worker-updates')&&request.postDataJSON()?.args?.[0]===a.id)readAborted=true;
@@ -82,6 +84,10 @@ async page=>{
    if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
    const method=routeNames[path],args=route.request().postDataJSON()?.args??[];
    if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
+   if(method==='SetupOverview'&&holdCloseGuard){
+    holdCloseGuard=false;
+    await new Promise(resolve=>{releaseCloseGuard=resolve;});
+   }
    const value=workerMethods.includes(method)?await handle(method,args):
     await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
    return route.fulfill({json:{value}});
@@ -104,12 +110,21 @@ async page=>{
   await until(async()=>await active.getAttribute('aria-label')===task.title,'wrong selected task');
   await editor.waitFor();
  };
+ const verifyCapsules=async expected=>{
+  await until(async()=>JSON.stringify(await Promise.all([a,b,c].map(task=>capsule(task).getAttribute('data-state'))))===JSON.stringify(expected),
+   'main chat capsules did not reflect the shared snapshot');
+ };
+ const runningCapsules=['native.taskRunning','native.taskRunning','native.taskRunning'];
  const add=async()=>{
   await plus.click();
   await pane.locator('.desktop-worker-list').waitFor();
  };
+ await verifyCapsules(runningCapsules);
+ check(!methodCalls('WorkerTasks').length&&!reads().length,'closed split issued Worker reads for capsules');
+ await page.screenshot({path:prefix+'-capsules-running-closed.png'});
  await toggle.click();
  await row(a).waitFor();
+ await verifyCapsules(runningCapsules);
  const initial=await active.getAttribute('id');
  await page.screenshot({path:prefix+'-new-tab.png'});
  await row(a).click();
@@ -134,6 +149,7 @@ async page=>{
  const blank=await active.getAttribute('id');
  await row(b).click();
  await expectActive(b);
+ await verifyCapsules(runningCapsules);
  check(await pane.locator('.worker-chat-heading').count()===0,'Worker detail kept its duplicate heading');
  await tab(a).hover();
  const tooltip=pane.getByRole('tooltip');
@@ -142,6 +158,11 @@ async page=>{
  await tab(b).hover();
  await tooltip.getByText(b.title,{exact:true}).waitFor();
  check((await tooltip.innerText()).includes('fixture-provider-b')&&(await tooltip.innerText()).includes('gpt-fixture-b'),'B tooltip lost its own model identity');
+ if(!web){
+  const terminal=page.locator('.desktop-window-tools .worker-terminal-action button');
+  await terminal.waitFor();
+  check((await terminal.boundingBox()).x<(await toggle.boundingBox()).x,'terminal is not grouped with the right-hand window controls');
+ }
  await page.screenshot({path:prefix+'-wide-tooltip.png'});
  await page.mouse.move(6,95);
  check(await tab(b).getAttribute('id')===blank,'second task did not fill its list tab');
@@ -188,7 +209,7 @@ async page=>{
  await expectActive(a);
  await until(()=>heldRead,'returning to A did not obtain a new observation');
  check(await pane.locator('.worker-chat-status').count()===0,'cached status appeared as current after switching tabs');
- check(await capsule(a).getAttribute('aria-label')===a.title,'cached status appeared in the capsule');
+ await verifyCapsules(runningCapsules);
  check(await pane.locator('.worker-compose button').last().isDisabled(),'cached observation enabled follow-up');
  check(await editor.inputValue()==='Draft A before switching','switching back lost A draft');
  check(!await pane.getByText('Late response from task A').count(),'retired observation reached the reopened task');
@@ -204,6 +225,7 @@ async page=>{
  await tab(b).press('Home');
  await expectActive(a);
  check(await active.evaluate(node=>node===document.activeElement),'Home failed to focus the first tab');
+ await until(async()=>!await pane.locator('.worker-compose button').last().isDisabled(),'keyboard return did not refresh the follow-up guard');
  await editor.press('Enter');
  await until(()=>heldSend,'follow-up did not issue an original request');
  await tab(b).click();
@@ -275,10 +297,18 @@ async page=>{
   await active.press('Delete');
   await until(async()=>await active.getAttribute('id')!==previous,'close did not change selection');
  }
+ holdCloseGuard=web;
  await active.press('Delete');
  await pane.waitFor({state:'hidden'});
  check(await toggle.getAttribute('aria-expanded')==='false','last task tab did not collapse the split');
+ await verifyCapsules(runningCapsules);
  check(await toggle.evaluate(node=>document.activeElement===node),'closing the last tab lost keyboard focus');
+ if(web){
+  await until(()=>releaseCloseGuard,'Web close did not request the chat route');
+  check(await page.evaluate(()=>location.hash!=='#/chat'),'Web fixture did not hold the navigation guard');
+  releaseCloseGuard();
+  await page.waitForFunction(()=>location.hash==='#/chat');
+ }
  await page.screenshot({path:prefix+'-last-tab-closed.png'});
  await toggle.click();
  await pane.locator('.desktop-worker-list').waitFor();
@@ -287,6 +317,9 @@ async page=>{
  await pane.locator('.worker-tab-close').click();
  await pane.waitFor({state:'hidden'});
  check(await toggle.getAttribute('aria-expanded')==='false','closing the only new-tab page left an open split');
+ await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),{[a.id]:'completed',[b.id]:'failed',[c.id]:'unknown'});
+ await verifyCapsules(['native.taskFinished','native.taskFailed',null]);
+ await page.screenshot({path:prefix+'-capsules-terminal-closed.png'});
  await toggle.click();
  await row(a).waitFor();
  check(await tabs.count()===1,'reopening after a blank tab close restored retired tabs');

@@ -59,6 +59,8 @@ type Snapshot struct {
 	LastReceipt          Receipt         `json:"lastReceipt"`
 	// QuotedReceipt belongs to a composer submission routed to its quoted conversation.
 	QuotedReceipt *Receipt `json:"quotedReceipt,omitempty"`
+	// WorkerStatuses is owner-proven status for each task in the main chat view.
+	WorkerStatuses map[string]string `json:"workerStatuses,omitempty"`
 }
 
 type ReportSource struct {

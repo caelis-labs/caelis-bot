@@ -24,10 +24,9 @@ const isActive=(task:Task)=>{
 
 export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
- const [current,setCurrent]=useState(false);
  const [now,setNow]=useState(Date.now);
  const retryList=useRef<()=>void>(undefined);
- useLayoutEffect(()=>{setCurrent(false);setFailed(false);},[visible,list]);
+ useLayoutEffect(()=>setFailed(false),[visible,list]);
  useEffect(()=>{
   if(!visible)return;
   const controller=new AbortController();
@@ -39,8 +38,8 @@ export function useWorkerTasks(visible:boolean,list:boolean){
    try{
     const tasks=await backendRead<Task[]>(controller.signal,'WorkerTasks');
     if(!Array.isArray(tasks))throw new Error('worker_list_unavailable');
-    if(live){setTasks(tasks);setCurrent(true);failure.recover();}
-   }catch{if(live){setCurrent(false);failure.fail();}}
+    if(live){setTasks(tasks);failure.recover();}
+   }catch{if(live)failure.fail();}
    finally{reading=false;}
    if(live&&list){
     setNow(Date.now());
@@ -58,13 +57,14 @@ export function useWorkerTasks(visible:boolean,list:boolean){
    window.removeEventListener('online',reconnect);
   };
  },[visible,list]);
- return {tasks,currentTasks:visible&&list&&current?tasks:undefined,failed,now,retry:()=>retryList.current?.()};
+ return {tasks,failed,now,retry:()=>retryList.current?.()};
 }
 
-export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost}:{
+export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost,workerStatuses}:{
  tabs:WorkerTabs;focusRequest:number;selectTask:(task:string)=>void;selectTab:(id:number)=>void;
  closeTab:(id:number,restoreFocus:boolean)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
  output:ReturnType<typeof useWorkerOutput>;taskList:ReturnType<typeof useWorkerTasks>;terminalHost:HTMLElement|null;
+ workerStatuses?:Readonly<Record<string,string>>;
 }){
  const {t}=useI18n();
  const {tasks,failed,now,retry}=taskList;
@@ -82,7 +82,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
   const observed=output.observations[id]?.task;
   const provider=observed?.modelProvider?.trim()||listed?.modelProvider?.trim();
   const model=workerTitleIdentity(observed).model||workerTitleIdentity(listed).model;
-  const status=id===taskID&&output.currentObservation
+  const status=workerStatuses?knownWorkerTaskStatusKey(workerStatuses[id]):id===taskID&&output.currentObservation
    ?workerObservationStatusKey(output.currentObservation)
    :listed?.statusCurrent?knownWorkerTaskStatusKey(listed.status):undefined;
   return {

@@ -47,7 +47,7 @@ import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
 import { CheckIcon, XIcon, SettingsChevron } from './SettingsIcons';
-import type { workerObservationStatusKey } from './WorkerOutput';
+import { knownWorkerTaskStatusKey } from './WorkerOutput';
 import { WorkerSpinner } from './WorkerTools';
 import type { MessageKey } from './i18n/catalogs';
 
@@ -125,7 +125,7 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
  }
 }
 
-type WorkerStatusKey=ReturnType<typeof workerObservationStatusKey>;
+type WorkerStatusKey=ReturnType<typeof knownWorkerTaskStatusKey>;
 
 function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:string;state:WorkerStatusKey;report:(message:string)=>void}) {
  const {t}=useI18n();
@@ -714,9 +714,9 @@ const Composer=memo(function Composer({snapshot,active=true,focusRevision=0,refr
 },(a,b)=>a.active===b.active&&a.focusRevision===b.focusRevision&&a.quoteRequest===b.quoteRequest&&a.feedbackTarget===b.feedbackTarget&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
-export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,workerStatuses,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
+export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,onWorkerStatuses,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
  composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionVisible?:boolean;
- workerStatuses?:ReadonlyMap<string,WorkerStatusKey>;workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
+ onWorkerStatuses?:(statuses:Readonly<Record<string,string>>|undefined)=>void;workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
  canAutoFocusComposer?:()=>boolean;onPresentation?:(active:boolean)=>void;
 }={}) {
  const {t,locale} = useI18n();
@@ -727,6 +727,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const composerMounted=useRef(false);if(active)composerMounted.current=true;
  const [activation,setActivation]=useState(0),[presentation,setPresentation]=useState(0);
  const {snapshot,liveReplies,settledTurn,refresh,observationFailed}=useConversation(active,false,true);
+ useEffect(()=>{onWorkerStatuses?.(snapshot?.workerStatuses);},[onWorkerStatuses,snapshot?.workerStatuses]);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
  const [menu,setMenu]=useState<{item:Item;anchor:MenuAnchor}|null>(null);
@@ -849,7 +850,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} workerStatus={i.task?.id?workerStatuses?.get(i.task.id):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+    <Message item={i} workerStatus={i.task?.id?knownWorkerTaskStatusKey(snapshot?.workerStatuses?.[i.task.id]):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
    </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}

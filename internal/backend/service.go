@@ -458,7 +458,7 @@ func (s *Service) PetSnapshot() api.Snapshot {
 	// key before the current-turn filter can fence an invisible older result.
 	return s.presentation(snapshot)
 }
-func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEpoch string) bool {
+func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEpoch string, workerRevision uint64) bool {
 	s.mu.Lock()
 	engine, epoch := s.engineObservation()
 	status := s.botStatus
@@ -472,7 +472,7 @@ func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEp
 		currentStatus = status()
 	}
 	if source, ok := engine.(api.RevisionSource); ok && processEpoch == epoch && !needsReconcile && revision != 0 && currentStatus == botStatus {
-		combined := source.Revision() + localRevision
+		combined := source.Revision() + localRevision + workerRevision
 		if questionRevision != nil {
 			combined += questionRevision()
 		}
@@ -504,10 +504,19 @@ func (s *Service) reconcileTaskStartCards() {
 }
 
 func (s *Service) ChatSnapshot(revision uint64, botStatus string, processEpoch string) api.ChatUpdate {
-	if s.snapshotUnchanged(revision, botStatus, processEpoch) {
+	var workerStatuses map[string]string
+	var workerRevision uint64
+	if worker, ok := s.workerView.(interface {
+		WorkerChatStatuses() (map[string]string, uint64)
+	}); ok {
+		workerStatuses, workerRevision = worker.WorkerChatStatuses()
+	}
+	if s.snapshotUnchanged(revision, botStatus, processEpoch, workerRevision) {
 		return api.ChatUpdate{}
 	}
 	v := s.snapshot(false, true)
+	v.WorkerStatuses = workerStatuses
+	v.Revision += workerRevision
 	// An unresolved original receipt can require a read even when no visible
 	// state changed. That read must not cause a React update.
 	if processEpoch == v.ProcessEpoch && revision != 0 && v.Revision == revision && v.BotStatus == botStatus {

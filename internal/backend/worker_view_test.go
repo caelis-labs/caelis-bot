@@ -14,6 +14,40 @@ type workerViewFixture struct {
 	tasks       []api.Task
 }
 
+type workerChatStatusFixture struct {
+	workerViewFixture
+	statuses map[string]string
+	revision uint64
+}
+
+func (f *workerChatStatusFixture) WorkerChatStatuses() (map[string]string, uint64) {
+	return f.statuses, f.revision
+}
+
+func TestChatWorkerSnapshotAdvancesWithoutResidentOrWorkbenchRead(t *testing.T) {
+	engine := &revisionEngine{revision: 7, snapshotEngine: snapshotEngine{value: api.Snapshot{Revision: 7}}}
+	s := NewService(engine, nil, nil, nil, nil)
+	worker := &workerChatStatusFixture{statuses: map[string]string{"a": "running", "b": "running", "c": "running"}, revision: 1}
+	s.ConfigureWorkerTaskView(worker)
+	chat := s.ChatSnapshot(0, "", "").Snapshot
+	pet := s.PetSnapshot()
+	if len(chat.WorkerStatuses) != 3 || len(pet.WorkerStatuses) != 0 {
+		t.Fatalf("Worker statuses escaped the main chat view: chat=%v pet=%v", chat.WorkerStatuses, pet.WorkerStatuses)
+	}
+	worker.statuses = map[string]string{"a": "completed", "b": "running", "c": "failed"}
+	worker.revision++
+	changed := s.ChatSnapshot(chat.Revision, chat.BotStatus, chat.ProcessEpoch)
+	if !changed.Changed || changed.Snapshot.Revision <= chat.Revision || changed.Snapshot.WorkerStatuses["c"] != "failed" ||
+		chat.WorkerStatuses["a"] != "running" {
+		t.Fatalf("independent Worker transition did not produce a fresh chat snapshot: %+v", changed)
+	}
+	chat = changed.Snapshot
+	if s.ChatSnapshot(chat.Revision, chat.BotStatus, chat.ProcessEpoch).Changed ||
+		s.PetSnapshotUpdate(pet.Revision, pet.BotStatus, pet.ProcessEpoch).Changed {
+		t.Fatal("unchanged views were republished")
+	}
+}
+
 func (f workerViewFixture) ListTasks() []api.Task { return f.tasks }
 func (f workerViewFixture) ReadTaskConversation(context.Context, string) (api.TaskConversation, error) {
 	return api.TaskConversation{}, nil

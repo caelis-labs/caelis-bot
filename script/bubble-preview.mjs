@@ -470,6 +470,7 @@ if(previewParams.get('fixture')==='worker-tabs'){
  ];
  localStorage.removeItem('caelis.chat.split');
  snapshot.items=tasks.map(task=>({id:'capsule-'+task.id,kind:'assistant',text:task.title,task,status:'completed',artifacts:[]}));
+ snapshot.workerStatuses=Object.fromEntries(tasks.map(task=>[task.id,task.status]));
  window.fixtureWorkerDrawer={
   list:()=>tasks,
   observation:id=>({task:tasks.find(task=>task.id===id),revision:'worker-tabs',items:[],canContinue:true}),
