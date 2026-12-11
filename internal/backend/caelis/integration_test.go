@@ -1365,8 +1365,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if len(after.Profile.SkillRoots) != 0 || !slices.Equal(after.Profile.SkillDirs, []string{filepath.Join(vault.Path(), ".agents", "skills")}) || !hasNativeMCPServer(after.Profile.McpServers, fixtureMCPName()) {
 			t.Fatal("restart restored a disabled plugin selection or lost private Notebook Skills", after.Profile)
 		}
-		// An idle Host replacement succeeds with the Bot still subscribed. Only
-		// proven busy rejections may be retried; an unknown shutdown is not resent.
+		// An idle Host replacement succeeds with the Bot still subscribed.
 		current, err := setupClient(ctx, settings)
 		if err != nil {
 			t.Fatal(err)
@@ -1376,25 +1375,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitAcceptance(t, ctx, func() bool {
-			var ack wire.HostStatus
-			err := current.json(ctx, "POST", "/host/shutdown", wire.HostShutdownRequest{ExpectedInstanceId: currentInfo.InstanceId, IfIdle: pointer(true)}, &ack, "", "")
-			if err == nil {
-				if ack.InstanceId != value(currentInfo.InstanceId) {
-					t.Fatal("shutdown changed identity")
-				}
-				return true
-			}
-			var remote *remoteError
-			if errors.As(err, &remote) && remote.Status == http.StatusConflict {
-				return false
-			}
-			t.Fatalf("idle Host shutdown: %v", err)
-			return false
-		})
-		if err := hostFixture.WaitForeground(ctx); err != nil {
-			t.Fatal("conditional Host exit", err)
-		}
+		hostFixture.stopIdle(t, ctx, current, currentInfo.InstanceId)
 		hostFixture.start(t, ctx)
 		if err := s.Reconnect(ctx); err != nil {
 			t.Fatal("in-process reconnect", err)

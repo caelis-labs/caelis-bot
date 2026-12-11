@@ -114,15 +114,29 @@ func TestCompatibleRuntimeUpgrade(t *testing.T) {
 	if err = os.Mkdir(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
-	model.set("CASE_COMPATIBLE_WORKER", modelStep{Reply: "ORIGINAL_WORKER_COMPLETE"})
+	workerRelease, releaseWorker := context.WithCancel(ctx)
+	defer releaseWorker()
+	model.set("CASE_COMPATIBLE_WORKER", modelStep{Reply: "ORIGINAL_WORKER_COMPLETE", Block: workerRelease.Done()})
 	task, err := owner.StartWork(ctx, api.WorkStart{ID: "compatible-worker", Workspace: workspace, TaskStart: api.TaskStart{RequestID: "compatible-worker-original", Title: "Private upgrade fixture", Prompt: "CASE_COMPATIBLE_WORKER"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitAcceptance(t, ctx, func() bool { v, e := owner.ReadWork(ctx, task.ID); return e == nil && v.Status == "completed" })
 	owner.engine.mu.Lock()
 	workerSession := owner.engine.state.Workers[task.ID].Binding.SessionId
 	owner.engine.mu.Unlock()
+	// Seed an observed, completed Worker before exercising the upgrade. Let
+	// its native feed catch up while its synthetic response is still held.
+	waitAcceptance(t, ctx, func() bool {
+		owner.engine.mu.Lock()
+		defer owner.engine.mu.Unlock()
+		v := owner.engine.state.Views[workerSession]
+		return v != nil && v.CommandCaughtUp && nativeRunActive(v.State)
+	})
+	releaseWorker()
+	waitAcceptance(t, ctx, func() bool {
+		v, e := owner.ReadWork(ctx, task.ID)
+		return e == nil && v.Status == "completed" && v.Result == "ORIGINAL_WORKER_COMPLETE"
+	})
 	workerRequests := len(model.seen("CASE_COMPATIBLE_WORKER"))
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	released := false

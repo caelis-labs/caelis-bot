@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/testsupport/hostfixture"
 )
 
@@ -80,6 +82,32 @@ func (h *nativeHostFixture) stopForeground(t *testing.T) {
 	defer cancel()
 	if err := h.StopForeground(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func (h *nativeHostFixture) stopIdle(t *testing.T, ctx context.Context, host *client, instanceID *string) {
+	t.Helper()
+	// Let the observed Host acknowledge idle shutdown and finish its own drain.
+	// Retry only an explicit refusal. An uncertain request may already be draining.
+	request := wire.HostShutdownRequest{ExpectedInstanceId: instanceID, IfIdle: pointer(true)}
+	waitAcceptance(t, ctx, func() bool {
+		var ack wire.HostStatus
+		err := host.json(ctx, "POST", "/host/shutdown", request, &ack, "", "")
+		if err == nil {
+			if ack.InstanceId != value(instanceID) || ack.Ready {
+				t.Fatal("unexpected idle Host shutdown acknowledgment", ack)
+			}
+			return true
+		}
+		var remote *remoteError
+		if errors.As(err, &remote) && remote.Status == http.StatusConflict {
+			return false
+		}
+		t.Fatalf("idle Host shutdown: %v", err)
+		return false
+	})
+	if err := h.WaitForeground(ctx); err != nil {
+		t.Fatal("idle Host did not exit gracefully", err)
 	}
 }
 

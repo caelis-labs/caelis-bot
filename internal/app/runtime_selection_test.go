@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
@@ -258,7 +259,7 @@ func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) 
 }
 
 func TestSaveSelectedModelSanitizesTransportFailure(t *testing.T) {
-	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	a, _ := fixtureApp(t, newTestEngine(), Host{Diagnostics: diagnosticlog.New(t.TempDir())})
 	a.setup.catalogAdapters["caelis"] = catalogAdapter{
 		inspect: func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
 			return api.SetupState{}, errors.New("GET /private/config?api_key=secret: status 502")
