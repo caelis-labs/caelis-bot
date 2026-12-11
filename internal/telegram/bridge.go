@@ -48,14 +48,14 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
-	RemovalPending bool   `json:"removalPending,omitempty"`
-	Enabled        bool   `json:"enabled"`
-	Bot            string `json:"bot"`
-	Owner          string `json:"owner"`
-	Paired         bool   `json:"paired"`
-	Candidate      string `json:"candidate"`
-	PairURL        string `json:"pairURL"`
-	Issue          string `json:"issue"`
+	RemovalID string `json:"removalId,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Bot       string `json:"bot"`
+	Owner     string `json:"owner"`
+	Paired    bool   `json:"paired"`
+	Candidate string `json:"candidate"`
+	PairURL   string `json:"pairURL"`
+	Issue     string `json:"issue"`
 }
 type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
@@ -72,7 +72,7 @@ type delivery struct {
 	Skip              bool     `json:"skip,omitempty"`
 }
 type document struct {
-	RemovalPending bool                `json:"removalPending,omitempty"`
+	RemovalID      string              `json:"removalId,omitempty"`
 	Binding        string              `json:"binding,omitempty"`
 	Version        int                 `json:"version"`
 	Enabled        bool                `json:"enabled"`
@@ -166,7 +166,7 @@ func (b *Bridge) saveLocked() error {
 func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := Status{RemovalPending: b.state.RemovalPending, Enabled: b.state.Enabled, Bot: b.state.Bot, Owner: b.state.Owner, Paired: b.state.ChatID != 0, Issue: b.issue}
+	s := Status{RemovalID: b.state.RemovalID, Enabled: b.state.Enabled, Bot: b.state.Bot, Owner: b.state.Owner, Paired: b.state.ChatID != 0, Issue: b.issue}
 	if b.state.Enabled && b.state.ChatID == 0 && b.nonce != "" && time.Now().After(b.expires) {
 		s.Issue = "pairing_expired"
 	}
@@ -199,7 +199,7 @@ func (b *Bridge) Start() {
 			b.state, b.loadErr, b.issue = restored.state, nil, ""
 		}
 	}
-	if b.state.RemovalPending && !b.closed && !b.updating {
+	if b.state.RemovalID != "" && !b.closed && !b.updating {
 		b.mu.Unlock()
 		_ = b.finishForgetLocked()
 		return
@@ -385,10 +385,10 @@ func (b *Bridge) Forget() (Status, error) {
 	defer b.configMu.Unlock()
 	b.stop()
 	b.mu.Lock()
-	if !b.state.RemovalPending {
+	if b.state.RemovalID == "" {
 		previous := b.state
 		b.state = document{Version: 1, Inputs: map[string]string{}, Messages: map[string]delivery{}}
-		b.state.RemovalPending = true
+		b.state.RemovalID = rand.Text()
 		// Publish the unpaired state before touching credentials. A restart
 		// can finish this same cleanup without bringing back the old pairing.
 		if err := b.saveRemovalLocked(); err != nil {
@@ -400,19 +400,34 @@ func (b *Bridge) Forget() (Status, error) {
 		b.nonce = ""
 		b.candidate = nil
 		b.issue = ""
+		b.mu.Unlock()
+		err := b.finishForgetLocked()
+		return b.Status(), err
 	}
 	b.mu.Unlock()
-	err := b.finishForgetLocked()
-	return b.Status(), err
+	return b.Status(), nil
+}
+
+// FinishRemoval can only continue the cleanup shown on the requesting surface.
+func (b *Bridge) FinishRemoval(removalID string) Status {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
+	b.mu.Lock()
+	current := b.state.RemovalID
+	b.mu.Unlock()
+	if removalID != "" && current == removalID {
+		_ = b.finishForgetLocked()
+	}
+	return b.Status()
 }
 
 // The caller owns configMu. A replacement pairing cannot race this account's
 // credential deletion. Missing credentials are an already-settled cleanup.
 func (b *Bridge) finishForgetLocked() error {
 	b.mu.Lock()
-	pending := b.state.RemovalPending
+	removalID := b.state.RemovalID
 	b.mu.Unlock()
-	if !pending {
+	if removalID == "" {
 		return nil
 	}
 	if err := b.secrets.Delete(b.account); err != nil {
@@ -420,9 +435,9 @@ func (b *Bridge) finishForgetLocked() error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.state.RemovalPending = false
+	b.state.RemovalID = ""
 	if err := b.saveRemovalLocked(); err != nil {
-		b.state.RemovalPending = true
+		b.state.RemovalID = removalID
 		return err
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 )
 
@@ -38,7 +39,19 @@ func (s *Service) ForgetTelegram() (telegram.Status, error) {
 	if s.telegram == nil {
 		return s.TelegramStatus(), errors.New("unavailable")
 	}
-	return s.telegram.Forget()
+	status, err := s.telegram.Forget()
+	if err != nil && status.RemovalID == "" {
+		// The checkpoint failed before credential cleanup could be dispatched.
+		return status, &api.ActionRejectedError{Code: "storage"}
+	}
+	// The status records any remaining cleanup on a durably removed connection.
+	return status, nil
+}
+func (s *Service) FinishTelegramRemoval(removalID string) (telegram.Status, error) {
+	if s.telegram == nil {
+		return s.TelegramStatus(), errors.New("unavailable")
+	}
+	return s.telegram.FinishRemoval(removalID), nil
 }
 func (s *Service) OpenTelegramSetup(pair bool) error {
 	return openTelegramSetup(s.TelegramStatus(), pair, s.openExternalURL)

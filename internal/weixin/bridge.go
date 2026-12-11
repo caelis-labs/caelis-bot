@@ -40,15 +40,15 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
-	RemovalPending bool   `json:"removalPending,omitempty"`
-	Enabled        bool   `json:"enabled"`
-	Paired         bool   `json:"paired"`
-	Phase          string `json:"phase"`
-	Owner          string `json:"owner"`
-	Bot            string `json:"bot"`
-	Issue          string `json:"issue"`
-	QRImage        string `json:"qrImage"`
-	ExpiresAt      int64  `json:"expiresAt"`
+	RemovalID string `json:"removalId,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Paired    bool   `json:"paired"`
+	Phase     string `json:"phase"`
+	Owner     string `json:"owner"`
+	Bot       string `json:"bot"`
+	Issue     string `json:"issue"`
+	QRImage   string `json:"qrImage"`
+	ExpiresAt int64  `json:"expiresAt"`
 }
 type inbound struct {
 	ID           string         `json:"id"`
@@ -106,7 +106,7 @@ type pendingProgress struct {
 	Text    string `json:"text"`
 }
 type document struct {
-	RemovalPending   bool                `json:"removalPending,omitempty"`
+	RemovalID        string              `json:"removalId,omitempty"`
 	Binding          string              `json:"binding,omitempty"`
 	Delivery         deliverySchedule    `json:"delivery,omitempty"`
 	Version          int                 `json:"version"`
@@ -269,7 +269,7 @@ func (b *Bridge) Status() Status {
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{RemovalPending: b.state.RemovalPending, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
+	return Status{RemovalID: b.state.RemovalID, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -626,10 +626,10 @@ func (b *Bridge) Forget() (Status, error) {
 	defer b.configMu.Unlock()
 	b.stopLocked()
 	b.mu.Lock()
-	if !b.state.RemovalPending {
+	if b.state.RemovalID == "" {
 		previous := b.state
 		b.state = emptyDocument()
-		b.state.RemovalPending = true
+		b.state.RemovalID = rand.Text()
 		// Publish the unpaired state before touching credentials. A restart
 		// can finish this same cleanup without bringing back the old pairing.
 		if err := b.saveLocked(); err != nil {
@@ -642,19 +642,34 @@ func (b *Bridge) Forget() (Status, error) {
 		b.qrImage = ""
 		b.phase = ""
 		b.issue = ""
+		b.mu.Unlock()
+		err := b.finishForgetLocked()
+		return b.Status(), err
 	}
 	b.mu.Unlock()
-	err := b.finishForgetLocked()
-	return b.Status(), err
+	return b.Status(), nil
+}
+
+// FinishRemoval can only continue the cleanup shown on the requesting surface.
+func (b *Bridge) FinishRemoval(removalID string) Status {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
+	b.mu.Lock()
+	current := b.state.RemovalID
+	b.mu.Unlock()
+	if removalID != "" && current == removalID {
+		_ = b.finishForgetLocked()
+	}
+	return b.Status()
 }
 
 // The caller owns configMu. A replacement pairing cannot race this account's
 // credential deletion. Missing credentials are an already-settled cleanup.
 func (b *Bridge) finishForgetLocked() error {
 	b.mu.Lock()
-	pending := b.state.RemovalPending
+	removalID := b.state.RemovalID
 	b.mu.Unlock()
-	if !pending {
+	if removalID == "" {
 		return nil
 	}
 	if err := b.secrets.Delete(b.account); err != nil {
@@ -662,9 +677,9 @@ func (b *Bridge) finishForgetLocked() error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.state.RemovalPending = false
+	b.state.RemovalID = ""
 	if err := b.saveLocked(); err != nil {
-		b.state.RemovalPending = true
+		b.state.RemovalID = removalID
 		return err
 	}
 	return nil

@@ -46,11 +46,11 @@ export function TelegramSettings({active=true}:{active?:boolean}={}){
   return()=>{live=false;revision.current++;if(timer!==undefined)clearInterval(timer);window.removeEventListener('settings-close',close)};
  },[active]);
  const refresh=async()=>{const current=++revision.current;try{const s=await desktop<TelegramStatus>('TelegramStatus');if(alive.current&&current===revision.current){setStatus(s);setError('')}}catch{if(alive.current&&current===revision.current)setError('unavailable')}};
- const act=async(method:'ConnectTelegram'|'ConfirmTelegram'|'DisconnectTelegram'|'ForgetTelegram',...args:unknown[])=>{
+ const act=async(method:'ConnectTelegram'|'ConfirmTelegram'|'DisconnectTelegram'|'ForgetTelegram'|'FinishTelegramRemoval',...args:unknown[])=>{
   if(acting.current)return;acting.current=true;revision.current++;setPending(method==='ConnectTelegram'&&args[0]?'token':'manage');setError('');
   if(method==='ConnectTelegram')clearToken();
   try{const s=await desktop<TelegramStatus>(method,...args);if(alive.current){setStatus(s);setConfirmForget(false)}}
-  catch{if(alive.current){const current=++revision.current;try{const s=await desktop<TelegramStatus>('TelegramStatus');if(alive.current&&current===revision.current){setStatus(s);setError(s.removalPending?'':s.issue||'setup_failed')}}catch{if(alive.current&&current===revision.current)setError('unavailable')}}}
+  catch{if(alive.current){const current=++revision.current;try{const s=await desktop<TelegramStatus>('TelegramStatus');if(alive.current&&current===revision.current){setStatus(s);setError(s.removalId?'':s.issue||'setup_failed')}}catch{if(alive.current&&current===revision.current)setError('unavailable')}}}
   finally{acting.current=false;if(alive.current)setPending(null)}
  };
  const open=async(pair:boolean)=>{try{await desktop('OpenTelegramSetup',pair);if(alive.current)setError('')}catch{if(alive.current)setError('open_failed')}};
@@ -75,13 +75,13 @@ export function TelegramSettings({active=true}:{active?:boolean}={}){
  const phase=telegramPhase(status,busy,issue);
  const hasToken=token.trim().length>0;
  const tokenInvalid=issue==='invalid_token'&&!hasToken;
- const showToken=!status?.removalPending&&(pending==='token'||phase==='unconfigured'||issue==='invalid_token'||issue==='credential'||issue==='webhook'||
+ const showToken=!status?.removalId&&(pending==='token'||phase==='unconfigured'||issue==='invalid_token'||issue==='credential'||issue==='webhook'||
   !!status&&!status.bot&&phase==='error'&&issue!=='unavailable');
  const connectLabel=t(issue==='webhook'?'settings.telegramTakeOver':'settings.telegramConnectTitle');
  const createLabel=<>{t('settings.telegramCreateBot')} <ArrowUpRightIcon size={13} aria-hidden="true"/></>;
  return <section className="telegram-page" aria-labelledby="telegram-title" data-settings-dirty={hasToken||busy||confirmForget}>
   {!showToken&&<div className="telegram-heading"><div><h1 id="telegram-title">{t('settings.telegramTitle')}</h1><p>{t('settings.telegramDescription')}</p></div><span className={`telegram-state telegram-state-${phase}`} role="status">{t(`settings.telegramState_${phase}` as MessageKey)}</span></div>}
-  {status?.removalPending&&<div className="telegram-step"><p>{t('settings.channelRemovalPending')}</p><button className="primary" disabled={busy} onClick={()=>void act('ForgetTelegram')}>{t('settings.channelRemovalRetry')}</button></div>}
+  {status?.removalId&&<div className="telegram-step"><p>{t('settings.channelRemovalPending')}</p><button className="primary" disabled={busy} onClick={()=>void act('FinishTelegramRemoval',status.removalId)}>{t('settings.channelRemovalRetry')}</button></div>}
   {phase==='loading'&&<p role="status">{t('common.loading')}</p>}
   {phase==='connecting'&&pending!=='token'&&<p role="status" className="telegram-feedback">{t('settings.telegramConnectingHelp')}</p>}
   {showToken&&<div className="telegram-setup">
@@ -120,7 +120,7 @@ export function TelegramSettings({active=true}:{active?:boolean}={}){
   {phase==='candidate'&&<div className="telegram-step"><h3>{t('settings.telegramConfirmHeading')}</h3><p>{t('settings.telegramConfirmAccount',{account:status?.candidate??''})}</p><button type="button" className="primary" disabled={busy} onClick={()=>void act('ConfirmTelegram')}>{t('settings.telegramConfirm')}</button><p className="settings-description">{t('settings.telegramConfirmHelp')}</p></div>}
   {phase==='connected'&&<div className="telegram-step"><h3>@{status?.bot}</h3><p>{t('settings.telegramOwner',{account:status?.owner??''})}</p><TelegramLink url={telegramURL(status,true)} busy={busy} label={t('settings.telegramOpenBot')} nativeOpen={()=>void open(true)}/><p className="settings-description">{t('settings.telegramStayOnline')}</p></div>}
   {phase==='paused'&&<div className="telegram-step"><h3>@{status?.bot}</h3><p>{t('settings.telegramPausedHelp')}</p><button type="button" className="primary" disabled={busy} onClick={()=>void act('ConnectTelegram','',false)}>{t('settings.telegramResume')}</button></div>}
-  {issue&&!status?.removalPending&&issue!=='invalid_token'&&<div className="telegram-notice" role="alert"><p>{t(issueKey(issue))}</p>
+  {issue&&!status?.removalId&&issue!=='invalid_token'&&<div className="telegram-notice" role="alert"><p>{t(issueKey(issue))}</p>
    {(phase==='error'||phase==='reconnecting')&&!showToken&&<button type="button" className="primary" disabled={busy} onClick={()=>phase==='reconnecting'||issue==='unavailable'?void refresh():void act('ConnectTelegram','',false)}>{t(phase==='reconnecting'||issue==='unavailable'?'settings.telegramCheckAgain':'settings.telegramRetry')}</button>}
    {issue==='webhook'&&<p className="settings-description">{t('settings.telegramWebhookChoice')}</p>}
   </div>}

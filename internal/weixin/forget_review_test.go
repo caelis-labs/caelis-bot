@@ -41,11 +41,11 @@ func TestReviewFailedForgetPreservesCredential(t *testing.T) {
 		t.Errorf("Forget returned error, current paired=%t, reopened paired=%t, credential deleted=%t", status.Paired, reopened.Status().Paired, deleted)
 	}
 	b.path = reopened.path
-	if status, err = b.Forget(); err != nil || status.Paired || status.RemovalPending || !deleted {
+	if status, err = b.Forget(); err != nil || status.Paired || status.RemovalID != "" || !deleted {
 		t.Fatal("retry after the filesystem recovered did not complete removal")
 	}
 	reopened, err = Open(root, Host{})
-	if err != nil || reopened.Status().Paired || reopened.Status().RemovalPending {
+	if err != nil || reopened.Status().Paired || reopened.Status().RemovalID != "" {
 		t.Fatal("successful retry reopened as paired or pending")
 	}
 }
@@ -79,7 +79,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 			b.secrets = secretstore.Functions{DeleteFunc: func(id string) error {
 				deletes++
 				reopened, err := Open(root, Host{})
-				if err != nil || reopened.Status().Paired || !reopened.Status().RemovalPending {
+				if err != nil || reopened.Status().Paired || reopened.Status().RemovalID == "" {
 					t.Error("credential deletion preceded the durable unpaired checkpoint")
 				}
 				if mode == "delete failed" {
@@ -98,10 +98,10 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("remove retained the active pairing or duplicated the delete")
 			}
 			if mode == "normal" {
-				if err != nil || result.RemovalPending {
+				if err != nil || result.RemovalID != "" {
 					t.Fatal("normal remove did not finish")
 				}
-			} else if err == nil || strings.Contains(err.Error(), value) || !result.RemovalPending {
+			} else if err == nil || strings.Contains(err.Error(), value) || result.RemovalID == "" {
 				t.Fatal("partial remove omitted its durable cleanup or exposed the raw failure")
 			}
 			raw, err := os.ReadFile(path)
@@ -109,7 +109,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("credential entered the pairing document")
 			}
 			reopened, err := Open(root, Host{})
-			if err != nil || reopened.Status().Paired || reopened.Status().RemovalPending != (mode != "normal") {
+			if err != nil || reopened.Status().Paired || (reopened.Status().RemovalID != "") != (mode != "normal") {
 				t.Fatal("restart changed the committed removal")
 			}
 			reopened.secrets = secretstore.Functions{DeleteFunc: func(id string) error {
@@ -117,7 +117,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				return credential.Delete(id)
 			}}
 			reopened.Start()
-			if reopened.Status().Paired || reopened.Status().RemovalPending {
+			if reopened.Status().Paired || reopened.Status().RemovalID != "" {
 				t.Fatal("startup did not settle the original cleanup")
 			}
 			expected := 1
@@ -131,7 +131,7 @@ func TestForgetKeepsDurableCleanupAcrossRestart(t *testing.T) {
 				t.Fatal("removed credential remained readable")
 			}
 			reopenedAgain, err := Open(root, Host{})
-			if err != nil || reopenedAgain.Status().Paired || reopenedAgain.Status().RemovalPending {
+			if err != nil || reopenedAgain.Status().Paired || reopenedAgain.Status().RemovalID != "" {
 				t.Fatal("completed cleanup did not survive another restart")
 			}
 		})

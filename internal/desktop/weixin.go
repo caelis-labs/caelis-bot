@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/weixin"
 )
 
@@ -50,5 +51,17 @@ func (s *Service) ForgetWeixin() (weixin.Status, error) {
 	if s.weixin == nil {
 		return s.WeixinStatus(), errors.New("unavailable")
 	}
-	return s.weixin.Forget()
+	status, err := s.weixin.Forget()
+	if err != nil && status.RemovalID == "" {
+		// The checkpoint failed before credential cleanup could be dispatched.
+		return status, &api.ActionRejectedError{Code: "storage"}
+	}
+	// The status records any remaining cleanup on a durably removed connection.
+	return status, nil
+}
+func (s *Service) FinishWeixinRemoval(removalID string) (weixin.Status, error) {
+	if s.weixin == nil {
+		return s.WeixinStatus(), errors.New("unavailable")
+	}
+	return s.weixin.FinishRemoval(removalID), nil
 }
