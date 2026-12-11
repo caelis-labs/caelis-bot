@@ -60,7 +60,8 @@ type Status struct {
 type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
 	Hashes            []string `json:"hashes,omitempty"`
-	Rejected          []string `json:"rejected,omitempty"` // Exact known-rejected edit; retry only if content/markup changes.
+	CardFallbackHash  string   `json:"cardFallbackHash,omitempty"` // Exact formatted fallback reply previously accepted.
+	Rejected          []string `json:"rejected,omitempty"`         // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
 	AsyncBinding      string   `json:"asyncBinding,omitempty"`
@@ -1639,10 +1640,16 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				}
 				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
-			if !rendered && reply.Complete && reply.Body != "" && i.Task != nil && i.Task.ID != "" {
-				b.sendTaskText(ctx, c, itemKey(i), chat, reply.Body, i.Task.Title)
-			} else if !rendered && reply.Complete && reply.Body != "" {
-				b.sendAssistantText(ctx, c, itemKey(i), chat, reply.Body)
+			if !rendered && reply.Complete && reply.Body != "" {
+				bodyContext := ctx
+				if reply.HasFallback {
+					bodyContext = context.WithValue(ctx, assistantCardFallbackKey{}, true)
+				}
+				if i.Task != nil && i.Task.ID != "" {
+					b.sendTaskText(bodyContext, c, itemKey(i), chat, reply.Body, i.Task.Title)
+				} else {
+					b.sendAssistantText(bodyContext, c, itemKey(i), chat, reply.Body)
+				}
 			}
 		}
 		for _, a := range i.Artifacts {
@@ -2183,6 +2190,14 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 	}
 	// An unchanged pre-role delivery must stay in place on upgrade/reconnect.
 	// A changed streaming item can still edit its original Telegram message ID.
+	fallbackHash := ""
+	if hasFallback, _ := ctx.Value(assistantCardFallbackKey{}).(bool); hasFallback {
+		var parts strings.Builder
+		for _, value := range messages {
+			parts.WriteString(outgoingDigest(value))
+		}
+		fallbackHash = digest(parts.String())
+	}
 	b.mu.Lock()
 	record := b.state.Messages[key]
 	oldUnchanged := len(legacy) > 0 && len(record.IDs) == len(legacy) && len(record.Hashes) == len(legacy)
@@ -2209,7 +2224,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		b.mu.Lock()
 		record := b.state.Messages[key]
-		if record.Skip || b.asyncEdits[key] || !b.replyCurrentLocked(ctx) {
+		if record.Skip || b.asyncEdits[key] || !b.replyCurrentLocked(ctx) || record.wouldDowngradeCard(fallbackHash) {
 			b.mu.Unlock()
 			return
 		}
@@ -2264,6 +2279,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		record = b.state.Messages[key]
 		if e == nil {
 			record.IDs[part], record.Hashes[part] = id, hash
+			record.CardFallbackHash = fallbackHash
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard

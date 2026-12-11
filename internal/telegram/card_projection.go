@@ -4,10 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
+
+type assistantCardFallbackKey struct{}
+
+func (record delivery) wouldDowngradeCard(fallbackHash string) bool {
+	// The exact same fallback may still finish an interrupted multipart send.
+	return fallbackHash != "" && record.CardFallbackHash != fallbackHash &&
+		slices.ContainsFunc(record.IDs, func(id int) bool { return id > 0 })
+}
 
 type replyProjection struct {
 	digest   [32]byte
