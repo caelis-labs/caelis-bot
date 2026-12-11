@@ -76,9 +76,12 @@ func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, 
 			if v != (api.WorkExecutionSettings{}) {
 				return errors.New("follow conversation requires empty model parameters")
 			}
-			return s.app.localWork.SelectFirstRuntime(id)
+			return s.app.localWork.selectWorkerRuntime(ctx, id)
 		}
 		if err := s.app.localWork.saveSelectedModel(ctx, id, v); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

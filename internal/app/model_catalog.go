@@ -77,6 +77,9 @@ func (s *runtimeSetup) validateWorkerSelection(ctx context.Context, runtime stri
 		return true, profileUnavailable()
 	}
 	if err := adapter.validate(ctx, p, work); err != nil {
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		return true, &api.SetupBlockedError{Code: "worker_model_parameters_unavailable", Message: s.app.text("selectAvailableModel")}
 	}
 	current, err := s.Profile(runtime)
