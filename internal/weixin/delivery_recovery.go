@@ -21,29 +21,39 @@ func (b *Bridge) deliveryAttemptedLocked(key string) bool {
 				continue
 			}
 			suffix := strings.TrimPrefix(id, key+":")
-			if _, err := strconv.Atoi(strings.TrimPrefix(suffix, "part:")); err != nil && suffix != "preview" && suffix != "compact" {
+			if !deliveryReceiptSuffix(suffix) {
 				continue
 			}
 		}
-		if out.Attempts > 0 || out.ClientID != "" || out.State == "accepted" || out.State == "unknown" || out.State == "rejected" {
+		if deliveryAttempt(out) {
 			return true
 		}
 	}
 	return false
 }
 
+func deliveryReceiptSuffix(suffix string) bool {
+	_, err := strconv.Atoi(strings.TrimPrefix(suffix, "part:"))
+	return err == nil || suffix == "preview" || suffix == "compact"
+}
+
+func deliveryAttempt(out outbound) bool {
+	return out.Attempts > 0 || out.ClientID != "" || out.State == "accepted" || out.State == "unknown" || out.State == "rejected"
+}
+
 func (b *Bridge) deliveryDispositionLocked(key, state, reason string) {
-	old := b.state.Outputs[key]
-	if old.Attempts > 0 || old.ClientID != "" || old.State == "accepted" || old.State == "unknown" || old.State == "rejected" {
+	if deliveryAttempt(b.state.Outputs[key]) {
 		return
 	}
 	b.state.Outputs[key] = outbound{State: state, Reason: reason}
 }
 
 func (b *Bridge) retireTextLocked(q queuedDelivery, reason string) {
-	// Retired batch membership must remain connected to its original part ledger.
+	// Original body parts retain their ledger link. A preview has a separate
+	// receipt and does not create an uncertain attempt for the original text.
+	attempted := b.originalBodyAttemptedLocked(q)
 	for _, member := range q.Members {
-		if b.deliveryAttemptedLocked(q.Key) {
+		if attempted {
 			b.deliveryDispositionLocked(member, "unknown", "delivery:"+q.Key)
 		} else {
 			b.deliveryDispositionLocked(member, "superseded", reason)

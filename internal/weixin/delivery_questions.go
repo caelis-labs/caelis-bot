@@ -1,6 +1,7 @@
 package weixin
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ type questionField struct {
 
 type questionDeliveryView struct {
 	binding string
+	fields  []string
 	pending []questionField
 	closed  bool
 }
@@ -26,6 +28,7 @@ func (b *Bridge) questionView(itemID string) questionDeliveryView {
 	now := b.now().Unix()
 	for _, q := range questions {
 		view.binding = q.Fingerprint
+		view.fields = append(view.fields, q.ShortID)
 		if q.ExpiresAt > 0 && now >= q.ExpiresAt {
 			continue
 		}
@@ -101,22 +104,24 @@ func (b *Bridge) reconcileQuestionDeliveryLocked(q queuedDelivery, view question
 
 func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliveryView, queued map[string]bool) {
 	token, ok := b.replyTokenLocked(item.ChatOwner, item.ID, item.SeenAt)
-	if !ok {
+	if !ok || len(view.pending) == 0 {
 		return
 	}
-	// A fully accepted legacy multipart card covers every field in its
-	// exact body even though that version did not record field claims.
-	if len(view.pending) > 1 {
-		var bodies, ids []string
-		for _, field := range view.pending {
-			bodies = append(bodies, field.body)
-			ids = append(ids, field.id)
-		}
-		key := "question:" + item.ID + ":" + textDigest(strings.Join(bodies, "\n\n"))
-		if b.state.Outputs[key].State == "accepted" {
-			b.recordQuestionAttemptLocked(key, view.binding, ids)
-			return
-		}
+	// Main froze the whole card before splitting it. Its original body
+	// describes coverage even if only a numbered part acquired a receipt.
+	prefix := "question:" + item.ID + ":"
+	var bodies, ids []string
+	for _, field := range view.pending {
+		bodies = append(bodies, field.body)
+		ids = append(ids, field.id)
+	}
+	key := prefix + textDigest(strings.Join(bodies, "\n\n"))
+	if b.deliveryAttemptedLocked(key) {
+		b.recordQuestionAttemptLocked(key, view.binding, ids)
+		return
+	}
+	if b.hasUnmappedQuestionAttemptLocked(prefix, view) {
+		return
 	}
 	var body string
 	var fields []string
@@ -125,7 +130,7 @@ func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliver
 			return
 		}
 		q := queuedDelivery{
-			Route: token, Key: "question:" + item.ID + ":" + textDigest(body), Body: body, Priority: questionPriority,
+			Route: token, Key: prefix + textDigest(body), Body: body, Priority: questionPriority,
 			QuestionID: item.ID, QuestionBinding: view.binding, QuestionFields: fields,
 		}
 		// Older builds could retire a still-pending card during a snapshot gap.
@@ -154,6 +159,35 @@ func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliver
 		fields = append(fields, field.id)
 	}
 	enqueue()
+}
+
+// A legacy digest alone does not identify which fields it covered after the
+// published question changed. Preserve that attempted identity and wait for
+// exact coverage rather than treating the regrouped fields as unattempted.
+func (b *Bridge) hasUnmappedQuestionAttemptLocked(prefix string, view questionDeliveryView) bool {
+	mapped := make(map[string]bool)
+	for _, id := range view.fields {
+		if key, ok := strings.CutPrefix(b.questionAttemptLocked(view.binding, id), "delivery:"); ok {
+			mapped[key] = true
+		}
+	}
+	var attempted []string
+	for receipt, out := range b.state.Outputs {
+		tail, ok := strings.CutPrefix(receipt, prefix)
+		if !ok || !deliveryAttempt(out) {
+			continue
+		}
+		digest, suffix, part := strings.Cut(tail, ":")
+		if len(digest) != 2*sha256.Size || part && !deliveryReceiptSuffix(suffix) {
+			continue
+		}
+		key := prefix + digest
+		if out.QuestionBinding != "" {
+			mapped[key] = true
+		}
+		attempted = append(attempted, key)
+	}
+	return slices.ContainsFunc(attempted, func(key string) bool { return !mapped[key] })
 }
 
 func questionAttemptKey(id string) string { return "question-field:" + id }

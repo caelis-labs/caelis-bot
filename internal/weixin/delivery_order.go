@@ -96,11 +96,40 @@ func (b *Bridge) retireStaleRepliesLocked() {
 }
 
 func (b *Bridge) originalBodyAttemptedLocked(q queuedDelivery) bool {
+	if deliveryAttempt(b.state.Outputs[q.Key]) || deliveryAttempt(b.state.Outputs[q.Key+":compact"]) {
+		return true
+	}
 	for i := range q.Parts {
-		out := b.state.Outputs[b.deliveryPartKeyLocked(q.Key, i)]
-		if out.Attempts > 0 || out.ClientID != "" || out.State == "accepted" || out.State == "unknown" || out.State == "rejected" {
+		if deliveryAttempt(b.state.Outputs[b.deliveryPartKeyLocked(q.Key, i)]) {
 			return true
 		}
 	}
 	return false
+}
+
+func (b *Bridge) reconcileQueuedPromptOrderLocked() {
+	d := &b.state.Delivery
+	for i := range d.Queue {
+		q := &d.Queue[i]
+		if q.Priority < resultPriority || q.Artifact != nil || !b.replyCurrentLocked(*q) {
+			continue
+		}
+		if q.PromptAt == 0 && len(q.Members) > 1 && !b.originalBodyAttemptedLocked(*q) {
+			// Older schedulers could combine different prompts. Every member
+			// must independently prove the same prompt before a batch can age
+			// out by reply order.
+			prompt := d.Seen[q.Members[0]].PromptAt
+			for _, member := range q.Members {
+				seen := d.Seen[member]
+				if !seen.Ready || seen.PromptAt != prompt {
+					prompt = 0
+					break
+				}
+			}
+			q.PromptAt = prompt
+		}
+		if b.state.Outputs[q.Key+":preview"].State == "accepted" {
+			b.recordDeliveredPromptLocked(q.Route, q.PromptAt)
+		}
+	}
 }

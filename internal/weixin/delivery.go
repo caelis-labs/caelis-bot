@@ -111,13 +111,14 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 		b.state.Window.ProgressUsed++
 	}
 	w := b.state.Window
+	scope, _ := ctx.Value(replyScopeKey{}).(replyScope)
 	intent := outbound{
 		State: "unknown", ClientID: "caelis-weixin-" + hex.EncodeToString(seed[:]),
 		ContextToken: w.ContextToken, Digest: textDigest(body), Attempts: 1,
 		Bytes: len(body), Units: textUnits(body), InputAgeSec: int64(b.now().Sub(time.UnixMilli(w.InputAt)).Seconds()), WindowUsed: w.Used,
+		QuestionBinding: scope.questionBinding,
 	}
 	b.state.Outputs[key] = intent
-	scope, _ := ctx.Value(replyScopeKey{}).(replyScope)
 	undoQuestionClaims := b.recordQuestionAttemptLocked(scope.deliveryKey, scope.questionBinding, scope.questionFields)
 	if b.saveLocked() != nil {
 		b.state.Window = oldWindow
@@ -186,7 +187,7 @@ func (b *Bridge) sendOnePolicy(ctx context.Context, p *protocol, key, body strin
 	}
 	intent.State, intent.Reason = state, reason
 	b.state.Outputs[key] = intent
-	if state == "accepted" && scope.deliveryKey != "" && key != scope.deliveryKey+":preview" {
+	if state == "accepted" && scope.deliveryKey != "" {
 		for _, q := range b.state.Delivery.Queue {
 			if q.Key == scope.deliveryKey {
 				b.recordDeliveredPromptLocked(q.Route, q.PromptAt)

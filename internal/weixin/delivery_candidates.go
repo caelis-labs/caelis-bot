@@ -117,7 +117,8 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		}
 		// Recover delivery ordering for receipts written before the spool stored
 		// the prompt cursor, when the original native provenance is still visible.
-		if b.state.Outputs[key].State == "accepted" || b.state.Outputs[fileEntry].State == "accepted" {
+		if b.state.Outputs[key].State == "accepted" || b.state.Outputs[key+":preview"].State == "accepted" ||
+			b.state.Outputs[fileEntry].State == "accepted" || b.state.Outputs[fileEntry+":preview"].State == "accepted" {
 			b.recordDeliveredPromptLocked(token, promptAt)
 		}
 		sameContent := observed && seen.Digest == next.Digest && seen.Ready == next.Ready
@@ -208,6 +209,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		b.state.PendingFinal = ""
 	}
 	d.Initialized, b.state.LocalIMSeeded, b.state.MirrorV2 = true, true, true
+	b.reconcileQueuedPromptOrderLocked()
 	// Bound observation metadata to the currently visible IM plus queued items.
 	// Older paged items retain their original SeenAt and fail the freshness gate.
 	if len(d.Seen) > 1024 {
@@ -220,6 +222,11 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		for _, q := range d.Queue {
 			if v, ok := d.Seen[q.Key]; ok {
 				keep[q.Key] = v
+			}
+			for _, member := range q.Members {
+				if v, ok := d.Seen[member]; ok {
+					keep[member] = v
+				}
 			}
 		}
 		d.Seen = keep
