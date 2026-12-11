@@ -139,7 +139,7 @@ export const Call={ByName:async(name,...args)=>{
    await new Promise(resolve=>{window.fixtureReleaseSave=resolve});
    window.fixtureReleaseSave=undefined;
   }
-  if(window.fixtureRuntimeFailure===args[1])throw Error('The selected Runtime is unavailable');
+  if(window.fixtureSaveFailure===args[1])throw Error('The selected Runtime is unavailable');
   if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
   else{workerRuntime=args[1];workerModel=args[2];}
   return;

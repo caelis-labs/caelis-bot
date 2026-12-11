@@ -224,13 +224,22 @@ type discovery struct {
 	PrincipalID         string `json:"principal_id"`
 }
 
-// CatalogIdentity reads only the advertised Host and principal, without auth.
-func CatalogIdentity(settings api.RuntimeSettings) string {
-	d, _, err := readDiscovery(settings)
+// CatalogIdentity uses only public discovery and the credential file's
+// metadata. The file survives a normal Host stop, while discovery does not.
+func CatalogIdentity(settings api.RuntimeSettings) (scope, principal string) {
+	dir, err := caelisruntime.Store(settings.CaelisStore)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return d.InstanceID + "\x00" + d.PrincipalID
+	scope = dir
+	if info, err := os.Stat(filepath.Join(dir, "runtime/service/auth.token")); err == nil {
+		scope += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+	}
+	d, _, err := readDiscovery(settings)
+	if err == nil {
+		principal = d.PrincipalID
+	}
+	return scope, principal
 }
 
 func readDiscovery(settings api.RuntimeSettings) (discovery, string, error) {

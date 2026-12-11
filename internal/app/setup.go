@@ -17,29 +17,30 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/caelisruntime"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
-	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
 type runtimeSetup struct {
-	catalogs          modelcatalog.Cache[api.SetupState]
-	codexInstallation *codexInstallation
-	progressMu        sync.Mutex
-	progress          api.SetupInstallProgress
-	operationMu       sync.Mutex
-	operationCancel   context.CancelFunc
-	metadataMu        sync.Mutex // Short local reads never wait for Runtime inspection.
-	mu                sync.Mutex
-	app               *Application
-	codex             *codex.Setup
-	connections       caelis.Connections
-	pending           string
-	fresh             bool
-	prepared          map[string]*setupPreparation
-	activePreparation *setupPreparation
-	activeEngine      api.Engine
-	reconnectRequired bool
+	catalogs                *modelcatalog.Store[api.SetupState]
+	discoverDefaultCatalogs bool
+	inspectCatalog          func(context.Context, api.RuntimeSettings) (api.SetupState, error)
+	codexInstallation       *codexInstallation
+	progressMu              sync.Mutex
+	progress                api.SetupInstallProgress
+	operationMu             sync.Mutex
+	operationCancel         context.CancelFunc
+	metadataMu              sync.Mutex // Short local reads never wait for Runtime inspection.
+	mu                      sync.Mutex
+	app                     *Application
+	codex                   *codex.Setup
+	connections             caelis.Connections
+	pending                 string
+	fresh                   bool
+	prepared                map[string]*setupPreparation
+	activePreparation       *setupPreparation
+	activeEngine            api.Engine
+	reconnectRequired       bool
 }
 
 func (s *runtimeSetup) InstallProgress() api.SetupInstallProgress {
@@ -80,7 +81,17 @@ func (a *Application) configureSetup() {
 		fresh = false
 	}
 	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, codexInstallation: newCodexInstallation(a.root)}
-	a.setup.codex.CatalogChanged = func() { a.setup.invalidateModelCatalog("codex") }
+	a.setup.inspectCatalog = a.setup.inspectState
+	store, err := modelcatalog.Open[api.SetupState](filepath.Join(a.root, "model-catalog.sqlite"))
+	if err != nil && a.host.ReportError != nil {
+		a.host.ReportError(errors.New("model catalog storage unavailable"))
+	}
+	a.setup.catalogs = store
+	a.setup.codex.CatalogChanged = func() {
+		if store != nil {
+			store.Invalidate("codex", true)
+		}
+	}
 	a.setup.codexInstallation.log = a.host.Diagnostics
 	a.Backend.ConfigureSetup(a.setup)
 	a.Backend.RequireSetup(!a.HasRuntimeChoice())
@@ -145,62 +156,31 @@ func (s *runtimeSetup) Inspect(ctx context.Context, v api.RuntimeSettings) (api.
 			return state, nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
-	defer cancel()
-	if err := lockwait.Lock(ctx, &s.mu); err != nil {
+	if err := validSetup(v, s.app.locale()); err != nil {
 		return api.SetupState{}, err
 	}
-	defer s.mu.Unlock()
-	delete(s.prepared, v.Runtime) // Explicit recheck always observes the Runtime.
-	s.invalidateModelCatalog(v.Runtime)
-	return s.inspect(ctx, v)
+	s.refreshCatalog(v, false)
+	return s.readCatalog(ctx, v)
 }
+
 func (s *runtimeSetup) InspectSaved(ctx context.Context, runtime string) (api.SetupState, error) {
-	return s.inspectSaved(ctx, runtime, false)
+	p, err := s.Profile(runtime)
+	if err != nil {
+		return api.SetupState{}, err
+	}
+	if state, running := s.codexInstallation.runningState(p); running {
+		return state, nil
+	}
+	return s.readCatalog(ctx, p)
 }
 
 func (s *runtimeSetup) RefreshSaved(ctx context.Context, runtime string) (api.SetupState, error) {
-	return s.inspectSaved(ctx, runtime, true)
-}
-
-func (s *runtimeSetup) inspectSaved(ctx context.Context, runtime string, force bool) (api.SetupState, error) {
-	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
-	defer cancel()
-	profile, err := s.Profile(runtime)
+	p, err := s.Profile(runtime)
 	if err != nil {
 		return api.SetupState{}, err
 	}
-	if s.codexInstallation != nil {
-		if state, running := s.codexInstallation.runningState(profile); running {
-			return state, nil
-		}
-	}
-	state, err := s.savedCatalog(ctx, profile, force, nil, setupReadBudget)
-	// Pending device flows are short-lived and their code belongs to the
-	// management client. Poll them through the existing native inspection.
-	if err == nil && profile.Runtime == "codex" && state.LoginPending && !force {
-		return s.savedCatalog(ctx, profile, true, nil, setupReadBudget)
-	}
-	if err != nil && ctx.Err() == nil && state.State == "ready" {
-		state.CatalogStale = true
-		return state, nil
-	}
-	return state, err
-}
-
-func (s *runtimeSetup) inspect(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
-	out, err := s.inspectState(ctx, v)
-	if err != nil {
-		return out, err
-	}
-	if out.Installation.Installed && out.State != "incompatible" &&
-		!(v.Runtime == "codex" && out.State == "unavailable") && (v.Runtime != acp.Antigravity || out.State == "ready") {
-		if err = s.saveProfile(v); err != nil {
-			return out, err
-		}
-	}
-	s.rememberPreparation(ctx, out)
-	return out, ctx.Err()
+	s.refreshCatalog(p, true)
+	return s.readCatalog(ctx, p)
 }
 
 func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) (out api.SetupState, err error) {
@@ -223,15 +203,6 @@ func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) 
 	if v.Runtime == acp.Antigravity {
 		out, err = acp.Inspect(ctx, acp.AntigravityAgent(v.CLIPath), filepath.Join(s.app.root, "providers", v.Runtime, "discovery"))
 		out.Settings = v
-		if err != nil || out.State == "missing" {
-			return out, err
-		}
-		directory, _ := providerDirectory(s.app.root, v.Runtime)
-		preferences, e := backend.LoadExecutionSettings(filepath.Join(directory, "execution.json"), api.ExecutionSettings{})
-		if e != nil {
-			return out, e
-		}
-		applySetupSelection(&out, preferences)
 		return out, err
 	}
 	var installation api.RuntimeStatus
@@ -256,12 +227,6 @@ func (s *runtimeSetup) inspectState(ctx context.Context, v api.RuntimeSettings) 
 	} else {
 		out, e = caelis.InspectSetup(ctx, v)
 	}
-	directory, _ := providerDirectory(s.app.root, v.Runtime)
-	prefs, pe := backend.LoadExecutionSettings(filepath.Join(directory, "execution.json"), api.ExecutionSettings{})
-	if pe != nil {
-		return out, pe
-	}
-	applySetupSelection(&out, prefs)
 	out.Settings = v
 	out.Installation = installation
 	if order, err := updates.CompareVersions(installation.Version, out.ServiceVersion); err == nil {
@@ -366,9 +331,6 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 		return s.selectModel(ctx, r)
 	}
 	delete(s.prepared, r.Settings.Runtime)
-	if r.Action != "check-update" {
-		defer s.invalidateModelCatalog(r.Settings.Runtime)
-	}
 	if r.Settings == s.app.Backend.RuntimeSettings() && r.Action != "check-update" && r.Action != "cancel-login" {
 		s.reconnectRequired = true
 	}
@@ -433,10 +395,17 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 	if e != nil {
 		return api.SetupState{}, e
 	}
-	out, e := s.inspect(ctx, r.Settings)
+	if r.Action != "check-update" {
+		if r.Settings.Runtime == "codex" && (r.Action == "logout" || r.Action == "api-key" || r.Action == "login") && s.catalogs != nil {
+			s.catalogs.Invalidate(r.Settings.Runtime, true)
+		} else {
+			s.invalidateModelCatalog(r.Settings.Runtime)
+		}
+		s.refreshCatalog(r.Settings, true)
+	}
+	out, e := s.readCatalog(ctx, r.Settings)
 	if managed != nil {
-		out.Installation.LatestVersion = managed.LatestVersion
-		out.Installation.UpdateState = managed.UpdateState
+		out.Installation = *managed
 	}
 	if message != "" {
 		out.Message = message
@@ -444,7 +413,7 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 	return out, e
 }
 func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api.SetupState, error) {
-	out, e := s.preparedState(ctx, r.Settings)
+	out, e := s.readCatalog(ctx, r.Settings)
 	if e != nil {
 		return out, e
 	}
@@ -471,11 +440,6 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 		}
 	}
 	delete(s.prepared, r.Settings.Runtime)
-	if r.Settings.Runtime == "caelis" {
-		if e = caelis.ApplySetup(ctx, r); e != nil {
-			return out, e
-		}
-	}
 	dir, _ := providerDirectory(s.app.root, r.Settings.Runtime)
 	defaults := api.ExecutionSettings{ApprovalMode: "workspace-write"}
 	if r.Settings.Runtime == "codex" {
@@ -501,8 +465,6 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 	}
 	if e == nil {
 		applySetupSelection(&out, preferences)
-		// Native mutation confirmed; do not query the same catalog a second time.
-		s.rememberPreparation(ctx, out)
 	}
 	return out, e
 }

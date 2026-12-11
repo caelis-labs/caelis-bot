@@ -81,12 +81,13 @@ test('built-in separates installation, connection, and optional Team without exp
 test('existing Caelis models can continue without a new provider connection',async()=>{
  globalThis.HTMLElement ??= class HTMLElement {};
  const {ExistingSetupModels}=await server.ssrLoadModule('/src/settings/runtime/ExistingSetupModels.tsx');
- const renderExisting=(selectedModel,disabled=false)=>renderToStaticMarkup(React.createElement(ExistingSetupModels,{models:[{value:'custom/existing',label:'Existing custom model',noAuth:false},{value:'unavailable',label:'No credentials',noAuth:true}],selectedModel,disabled,onSelect:()=>{},onContinue:()=>{}}));
+ const renderExisting=(selectedModel,disabled=false)=>renderToStaticMarkup(React.createElement(ExistingSetupModels,{models:[{value:'custom/existing',label:'Existing custom model',noAuth:false},{value:'unavailable',label:'No credentials',noAuth:true}],selectedModel,disabled,onSelect:()=>{},onCancel:()=>{},onContinue:()=>{}}));
  const ready=renderExisting('custom/existing');
  assert.match(ready,/Existing custom model/);
- assert.match(ready,/<button class="setup-button primary"><span class="setup-button-label">Next<\/span><\/button>/);
+ assert.match(ready,/>Cancel<\/button>/);
+ assert.match(ready,/<button class="setup-button primary"><span class="setup-button-label">Confirm<\/span><\/button>/);
  assert.doesNotMatch(ready,/No credentials|API Key|Add connection/);
- for(const html of [renderExisting('unavailable'),renderExisting(''),renderExisting('custom/existing',true)])assert.match(html,/<button class="setup-button primary" disabled=""><span class="setup-button-label">Next<\/span><\/button>/);
+ for(const html of [renderExisting('unavailable'),renderExisting(''),renderExisting('custom/existing',true)])assert.match(html,/<button class="setup-button primary" disabled=""><span class="setup-button-label">Confirm<\/span><\/button>/);
 });
 
 

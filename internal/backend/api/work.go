@@ -51,6 +51,8 @@ type WorkStart struct {
 	ID, Workspace, Instructions string
 	// ExecutionOverride is host-owned and applies only to a new worker.
 	ExecutionOverride *WorkExecutionSettings `json:"-"`
+	// ExecutionModel carries the matched catalog entry for native readback.
+	ExecutionModel *ModelOption `json:"-"`
 }
 
 // WorkRouter freezes the native backend before preparation or dispatch. An empty

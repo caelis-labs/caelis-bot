@@ -42,7 +42,7 @@ func (s *runtimeSetup) changeProfileConfiguration(ctx context.Context, v api.Run
 		if err != nil {
 			return api.RuntimeMutationResult{}, err
 		}
-		worker, err := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+		worker, err := s.app.localWork.savedWorkExecution("caelis")
 		if err != nil {
 			return api.RuntimeMutationResult{}, err
 		}

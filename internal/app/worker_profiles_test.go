@@ -38,6 +38,12 @@ func TestWorkerModelProfilesPreserveDefaultAndOriginalOwner(t *testing.T) {
 		}
 		return nil, errors.New("unavailable")
 	}
+	pool.catalogModels = func(ctx context.Context, runtime string) ([]api.ModelOption, error) {
+		if runtime == "antigravity" {
+			return agy.Models(ctx)
+		}
+		return nil, nil
+	}
 	pool.defaultRuntime = "antigravity"
 	dir, _ := providerDirectory(root, "antigravity")
 	hydrogen := api.WorkerProfileID("antigravity", "hydrogen")
@@ -89,7 +95,10 @@ func TestLocalCodexProfilesUseSettingsCatalogBeforeOpeningExecutionOwner(t *test
 		}
 		return nil, errors.New("synthetic disconnected original execution endpoint")
 	}
-	pool.codexModels = func(context.Context) ([]api.ModelOption, error) {
+	pool.catalogModels = func(_ context.Context, runtime string) ([]api.ModelOption, error) {
+		if runtime != "codex" {
+			return nil, nil
+		}
 		return []api.ModelOption{{Model: "gpt-6.2-sol", Name: "Sol", DefaultEffort: "high", Efforts: []string{"high"}}}, nil
 	}
 	profile := api.WorkerProfileID("codex", "gpt-6.2-sol")

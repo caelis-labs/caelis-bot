@@ -10,7 +10,7 @@ import (
 
 // Ordinary native Sessions expose execution choices through presentation.
 // Their configuration resource owns plugin selection.
-func readNativeWorkerExecution(ctx context.Context, c *client, sid, requestedEffort string) (api.WorkExecutionSettings, error) {
+func readNativeWorkerExecution(ctx context.Context, c *client, sid, requestedEffort string, catalog *api.ModelOption) (api.WorkExecutionSettings, error) {
 	var options wire.PresentationSnapshot
 	if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/presentation", nil, &options, "", ""); err != nil {
 		return api.WorkExecutionSettings{}, err
@@ -55,11 +55,18 @@ func readNativeWorkerExecution(ctx context.Context, c *client, sid, requestedEff
 	// Core can omit the thought-level selector for a model with no reasoning
 	// controls. Confirm the fixed value on the exact model before accepting it.
 	if actual.Effort == "" && requestedEffort == "none" {
-		rows, err := rawCatalog(ctx, c, "model")
-		if err != nil {
-			return api.WorkExecutionSettings{}, err
+		var models []api.ModelOption
+		if catalog != nil {
+			models = []api.ModelOption{*catalog}
+		} else {
+			// Older prepared Workers have no frozen catalog entry.
+			rows, err := rawCatalog(ctx, c, "model")
+			if err != nil {
+				return api.WorkExecutionSettings{}, err
+			}
+			models = modelOptions(rows)
 		}
-		for _, model := range modelOptions(rows) {
+		for _, model := range models {
 			if model.Model == actual.Model && model.DefaultEffort == requestedEffort &&
 				len(model.Efforts) == 1 && model.Efforts[0] == requestedEffort {
 				actual.Effort = requestedEffort

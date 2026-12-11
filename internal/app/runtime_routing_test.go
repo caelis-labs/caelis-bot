@@ -237,9 +237,10 @@ func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.Close() })
-	// Settings and the local Worker router share the native Codex directory.
-	// Keep this routing fixture on its synthetic catalog too.
-	a.localWork.codexModels = engines["codex"].Models
+	for _, id := range api.WorkerHarnesses {
+		models, _ := newRoutingEngine(id, providerConfig{}).Models(t.Context())
+		seedCatalog(t, a.setup, id, models)
+	}
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -459,8 +460,11 @@ func TestRuntimeRouteUnavailableChoiceIsExplicitAndNeverRetries(t *testing.T) {
 	if err := a.Backend.SaveSelectedModel(t.Context(), "work", "codex", api.WorkExecutionSettings{Model: "codex-work"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Backend.SaveSelectedModel(t.Context(), "work", "caelis", api.WorkExecutionSettings{Model: "caelis-work"}); err == nil || strings.Contains(err.Error(), "private diagnostic") {
-		t.Fatal("unavailable Worker choice did not return a product error", err)
+	if err := a.Backend.SaveSelectedModel(t.Context(), "work", "caelis", api.WorkExecutionSettings{Model: "caelis-unlisted"}); err == nil {
+		t.Fatal("unlisted Worker choice was accepted")
+	}
+	if err := a.Backend.SaveSelectedModel(t.Context(), "work", "caelis", api.WorkExecutionSettings{Model: "caelis-work"}); err != nil {
+		t.Fatal("the snapshot could not save an offline Worker model", err)
 	}
 	target.mu.Lock()
 	target.failure = nil
@@ -468,7 +472,7 @@ func TestRuntimeRouteUnavailableChoiceIsExplicitAndNeverRetries(t *testing.T) {
 	if err := target.Connect(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if a.Backend.ProviderInfo().ID != "codex" || a.localWork.DefaultRuntime() != "codex" || target.execution.Model != "caelis-chat" {
+	if a.Backend.ProviderInfo().ID != "codex" || a.localWork.DefaultRuntime() != "caelis" || target.execution.Model != "caelis-chat" {
 		t.Fatal("target recovery replayed a failed user selection")
 	}
 }

@@ -212,8 +212,12 @@ func TestUnknownCreationPersistsWithoutRedispatch(t *testing.T) {
 		t.Fatal(v, e)
 	}
 	m = openFixture(t, root, "fixture", f)
-	if _, e = m.StartTask(t.Context(), input("uncertain-request")); e != nil || f.starts != 1 {
-		t.Fatal("uncertain create replayed", e)
+	original, err := m.ReadTaskRequest(t.Context(), "uncertain-request")
+	if original.ID != v.ID || original.Outcome != "unknown" || f.starts != 1 {
+		t.Fatal("original receipt changed or was redispatched", original, err, f.starts)
+	}
+	if same, err := m.StartTask(t.Context(), input("uncertain-request")); err != nil || same.ID != v.ID || f.starts != 1 {
+		t.Fatal("uncertain create replayed", same, err)
 	}
 }
 
@@ -407,9 +411,18 @@ func TestSupersededUnknownNoticeKeepsOriginalReceiptWithoutReplay(t *testing.T) 
 func TestFailedPersistenceCannotDispatchAndIsRetried(t *testing.T) {
 	f := newRuntime()
 	m := openFixture(t, t.TempDir(), "fixture", f)
-	m.write = func() error { return os.ErrPermission }
-	if _, e := m.StartTask(t.Context(), input("blocked-request")); e == nil || f.starts != 0 {
-		t.Fatal("created despite failed persistence")
+	blocked := input("blocked-request")
+	m.write = func() error {
+		if m.state.Records[m.startTaskID(blocked)] != nil {
+			return os.ErrPermission
+		}
+		return m.save()
+	}
+	refused, e := m.StartTask(t.Context(), blocked)
+	var rejection *api.WorkMessageRejection
+	if !errors.As(e, &rejection) || rejection.Code != "task_persistence_failed" ||
+		!errors.Is(e, os.ErrPermission) || refused.ID != "" || refused.Outcome != "rejected" || f.starts != 0 {
+		t.Fatal("undispatched persistence failure did not preserve its cause", refused, e, f.starts)
 	}
 	m.write = m.save
 	v := start(t, m, "valid-request")

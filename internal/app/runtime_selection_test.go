@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
@@ -43,56 +42,42 @@ func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
 	}
 }
 
-type modelWorkerFixture struct {
-	*workerFixture
-	fail bool
-}
-
-func (w *modelWorkerFixture) SetModel(ctx context.Context, v api.WorkExecutionSettings, persist func() error) error {
-	if w.fail {
-		return errors.New("model rejected")
-	}
-	models, _ := w.Models(ctx)
-	if err := api.ValidateWorkExecution(v, models); err != nil {
-		return err
-	}
-	return persist()
-}
-func TestWorkerModelSelectionCommitsOnlyAfterModelSave(t *testing.T) {
+func TestWorkerModelSelectionCommitsAtomicallyFromCatalog(t *testing.T) {
 	root := t.TempDir()
 	original := &workerFixture{runtime: "codex", states: map[string]api.WorkState{"old": {Task: api.Task{ID: "old"}}}}
-	next := &modelWorkerFixture{workerFixture: &workerFixture{runtime: "caelis", states: map[string]api.WorkState{}}, fail: true}
 	pool := workPool(root, "codex", map[string]*workerFixture{"codex": original})
-	pool.owners["caelis"] = next
 	pool.routes["old"] = "codex"
+	pool.catalogModels = func(context.Context, string) ([]api.ModelOption, error) {
+		return []api.ModelOption{{Model: "caelis-model"}}, nil
+	}
+	pool.open = func(string) (retainedWorker, error) { t.Fatal("selection opened an execution owner"); return nil, nil }
 	value := api.WorkExecutionSettings{Model: "caelis-model"}
+	if err := os.Mkdir(pool.path, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.saveSelectedModel(t.Context(), "caelis", value); err == nil {
 		t.Fatal("failed save accepted")
 	}
 	if pool.defaultRuntime != "codex" {
 		t.Fatal("failed save changed default")
 	}
-	next.fail = false
+	if err := os.Remove(pool.path); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.saveSelectedModel(t.Context(), "caelis", value); err != nil {
 		t.Fatal(err)
 	}
-	if pool.defaultRuntime != "caelis" || pool.active != "codex" {
-		t.Fatal("worker selection changed resident")
+	reopened := workPool(root, "codex", nil)
+	if err := reopened.loadSettings(); err != nil {
+		t.Fatal(err)
 	}
-	dir, _ := providerDirectory(root, "caelis")
-	stored, err := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
 	value.Profile = api.WorkerProfileID("caelis", value.Model)
-	if err != nil || stored != value {
-		t.Fatal(stored, err)
+	selection, err := reopened.LocalWorkerSelection()
+	if err != nil || selection.Runtime != "caelis" || selection.Work != value {
+		t.Fatal("offline read lost saved parameters", selection, err)
 	}
 	if _, err := pool.ReadWork(t.Context(), "old"); err != nil {
 		t.Fatal("old work lost its owner", err)
-	}
-	before := next.connections
-	next.reject = true
-	selection, err := pool.LocalWorkerSelection()
-	if err != nil || selection.Runtime != "caelis" || selection.Work != value || next.connections != before {
-		t.Fatal("reading offline choice opened runtime", selection, err)
 	}
 }
 
@@ -137,6 +122,7 @@ func TestWorkerFollowConversationUsesCurrentModelAndKeepsOldRoutes(t *testing.T)
 	pool.routes["old"] = "codex"
 	pool.owners["codex"] = original
 	pool.active, pool.resident = "caelis", next
+	pool.catalogModels = func(ctx context.Context, _ string) ([]api.ModelOption, error) { return next.Models(ctx) }
 	dir, _ := providerDirectory(root, "caelis")
 	for i, model := range []string{"first-model", "changed-model"} {
 		prefs := api.ExecutionSettings{Model: model, Effort: "medium"}
@@ -223,7 +209,7 @@ func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) 
 	a.setup.mu.Lock()
 	state, err := a.Backend.InspectSavedSetup(ctx, profile.Runtime)
 	a.setup.mu.Unlock()
-	if err != nil || state.State != "missing" || state.Installation.Installed || state.Settings != profile {
+	if err != nil || state.State != "catalog_pending" || state.Installation.Installed || state.Settings != profile {
 		t.Fatalf("missing optional agent: state=%s installed=%v err=%v", state.State, state.Installation.Installed, err)
 	}
 	saved, err := a.setup.Profile(profile.Runtime)

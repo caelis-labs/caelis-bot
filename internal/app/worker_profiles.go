@@ -3,11 +3,7 @@ package app
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"slices"
-	"sync"
 
-	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -28,60 +24,61 @@ func profileUnavailable() error {
 	return &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("The selected model profile is unavailable. Refresh the target environment's Worker model profiles.")}
 }
 
-func (w *localWorkers) localWorkerModels(ctx context.Context, runtime string) ([]api.ModelOption, error) {
-	if runtime == "codex" && w.codexModels != nil {
-		return w.codexModels(ctx)
+func (w *localWorkers) modelsFromCatalog(ctx context.Context, runtime string) ([]api.ModelOption, error) {
+	if w.catalogModels == nil {
+		return nil, errors.New("model catalog unavailable")
 	}
-	owner, err := w.settingsOwner(ctx, runtime)
-	if err != nil {
-		return nil, err
-	}
-	return workerModels(ctx, owner)
+	return w.catalogModels(ctx, runtime)
 }
+
 func (w *localWorkers) WorkerModelProfiles(ctx context.Context, _ string) ([]api.ModelProfile, error) {
-	var results [len(api.WorkerHarnesses)][]api.ModelProfile
-	var calls sync.WaitGroup
-	for i, runtime := range api.WorkerHarnesses {
-		calls.Go(func() {
-			models, _ := w.catalogModels(ctx, runtime, nil)
-			results[i] = profilesFor(runtime, models)
-		})
+	profiles := []api.ModelProfile{}
+	var unavailable error
+	for _, runtime := range api.WorkerHarnesses {
+		models, err := w.modelsFromCatalog(ctx, runtime)
+		unavailable = errors.Join(unavailable, err)
+		profiles = append(profiles, profilesFor(runtime, models)...)
 	}
-	calls.Wait()
-	out := []api.ModelProfile{}
-	for _, profiles := range results {
-		out = append(out, profiles...)
+	if len(profiles) == 0 && unavailable != nil {
+		return nil, &api.WorkMessageRejection{Code: "worker_catalog_unavailable", Cause: errors.New("The model catalog is not available yet. Check the execution environment's connection or wait for its background refresh.")}
 	}
-	return out, ctx.Err()
+	return profiles, ctx.Err()
 }
 func (w *localWorkers) ResolveWorkerProfile(ctx context.Context, id string) (string, api.WorkExecutionSettings, error) {
+	runtime, selected, err := w.resolveWorkerProfile(ctx, id)
+	return runtime, selected.execution, err
+}
+
+type boundWorkModel struct {
+	execution api.WorkExecutionSettings
+	option    *api.ModelOption
+}
+
+func (w *localWorkers) resolveWorkerProfile(ctx context.Context, id string) (string, boundWorkModel, error) {
 	runtime := api.WorkerProfileHarness(id)
 	if runtime == "" {
-		return "", api.WorkExecutionSettings{}, profileUnavailable()
+		return "", boundWorkModel{}, profileUnavailable()
 	}
-	models, err := w.catalogModels(ctx, runtime, func(options []api.ModelOption) bool {
-		return slices.ContainsFunc(options, func(m api.ModelOption) bool { return api.WorkerProfileID(runtime, m.Model) == id })
-	})
+	models, err := w.modelsFromCatalog(ctx, runtime)
 	if err != nil {
-		return "", api.WorkExecutionSettings{}, profileUnavailable()
+		return "", boundWorkModel{}, modelSelectionRejection(err)
 	}
-	for _, p := range profilesFor(runtime, models) {
-		if p.ID != id {
+	for _, model := range models {
+		if api.WorkerProfileID(runtime, model.Model) != id {
 			continue
 		}
-		execution := api.WorkExecutionSettings{Profile: id, Model: p.Model.Model, Effort: p.Model.DefaultEffort}
-		dir, _ := providerDirectory(w.root, runtime)
-		settings, err := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+		execution := api.WorkExecutionSettings{Profile: id, Model: model.Model, Effort: model.DefaultEffort}
+		settings, err := w.savedWorkExecution(runtime)
 		if err != nil {
-			return "", api.WorkExecutionSettings{}, profileUnavailable()
+			return "", boundWorkModel{}, profileUnavailable()
 		}
 		if settings.Model == execution.Model {
 			execution.Effort, execution.ServiceTier = settings.Effort, settings.ServiceTier
 		}
-		if err := api.ValidateWorkExecution(execution, []api.ModelOption{p.Model}); err != nil {
-			return "", api.WorkExecutionSettings{}, profileUnavailable()
+		if err := api.ValidateWorkExecution(execution, []api.ModelOption{model}); err != nil {
+			return "", boundWorkModel{}, modelSelectionRejection(err)
 		}
-		return runtime, execution, nil
+		return runtime, boundWorkModel{execution: execution, option: &model}, nil
 	}
-	return "", api.WorkExecutionSettings{}, profileUnavailable()
+	return "", boundWorkModel{}, profileUnavailable()
 }

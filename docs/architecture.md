@@ -78,29 +78,26 @@ where both Core and the external Agent can discover them. Resident profiles carr
 execution and discovery settings. The Agent manages its own project
 configuration and native tools.
 
-The Connections home reads saved Bot and Worker preferences independently of
-catalog discovery. Opening a picker or Runtime detail reads only that source.
-Caelis, Codex and direct Antigravity tabs preserve their execution authority,
-including Caelis-managed ACP entries under the Caelis Host. The picker reuses
-successful observations for two minutes, shows them during a refresh, and
-retains them on transient failure. Explicit refresh is scoped to the visible
-source. Connected-account and model configuration mutations invalidate the
-affected source. A refresh never commits a model selection.
+The Connections home reads the saved Bot and Worker choices without inspecting
+the runtimes. Opening or browsing the model picker reads the local SQLite
+catalog. Model, effort and speed remain a draft until confirmation. One durable
+preference record stores the Worker source and its choices. Existing follow
+preferences continue resolving to the resident model.
 
-Local Worker profile discovery runs through the task host, without a renderer.
-Each consumed source coalesces concurrent reads and re-observes an expired
-catalog within an eight-second budget. A fresh catalog missing an explicit
-profile gets a targeted attempt on that profile's harness. Repeated failed or
-missing reads share a short backoff. Provider configuration, account changes
-reported by Codex, and the Antigravity executable identity fence previous
-observations. Only listing can use a retained observation after a failed
-refresh. Explicit Worker admission still requires target validation.
-Antigravity exposes model choices on ACP sessions and can update a live
-session's own choices. It supplies no global catalog-change event. New choices
-can appear through the next consumed re-observation after expiry or a named
-profile miss, once the agent advertises them to a new session. No catalog
-probe is started merely because Bot starts. Existing sessions still require
-native confirmation of their own model changes.
+The catalog is local to the execution environment. A background coordinator
+refreshes each source independently and coalesces overlapping requests. A manual
+refresh schedules the visible source. SQLite stores the provider selectors,
+parameters and time of the last successful observation. Transient failures keep
+the previous snapshot for the same source and account. Before the first
+observation, the picker reports that the catalog has yet to load. Account
+changes fence previous observations. Credentials and device codes stay with
+their owning runtime.
+
+Bot listing, setup selection and new Worker routing use the snapshot. A new
+Worker still goes through native admission and confirms the exact model and
+supported parameters on its execution session before sending its prompt.
+Antigravity choices come from independent ACP discovery sessions. The worker
+receives the agent's current session options during its real launch.
 
 Current profiles use Core's ordinary shell and environment defaults. When
 selecting ACP on an earlier profile that explicitly encoded those defaults,
@@ -133,7 +130,10 @@ places it in the timeline. Foreground state independently drives task status,
 stop targets and completion. A held or rejected prompt leaves existing work and
 native decisions intact.
 
-Worker dispatch can briefly wait for an original receipt. After that wait,
+A proven refusal before Worker dispatch returns its phase and cause. If the
+original submission has crossed the dispatch boundary, retain its task and
+request IDs and read the original receipt. Worker dispatch can briefly wait
+for that receipt. After that wait,
 live input observation remains pending and the task ledger keeps tracking the
 same request. Bounded reconnect attempts reopen the original Worker session
 without sending the prompt again. A v2 resume snapshot can restore foreground

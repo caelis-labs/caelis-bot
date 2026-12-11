@@ -116,7 +116,7 @@ func (s *runtimeSetup) preparedState(ctx context.Context, v api.RuntimeSettings)
 		return p.state, nil
 	}
 	delete(s.prepared, v.Runtime)
-	return s.inspect(ctx, v)
+	return s.readCatalog(ctx, v)
 }
 
 func (s *runtimeSetup) prepare(ctx context.Context, v api.RuntimeSettings) (api.SetupState, error) {
@@ -130,7 +130,8 @@ func (s *runtimeSetup) prepare(ctx context.Context, v api.RuntimeSettings) (api.
 			return api.SetupState{}, err
 		}
 	}
-	return s.inspect(ctx, v)
+	s.refreshCatalog(v, false)
+	return s.readCatalog(ctx, v)
 }
 
 func (s *runtimeSetup) canReuseRuntime(v api.RuntimeSettings) bool {

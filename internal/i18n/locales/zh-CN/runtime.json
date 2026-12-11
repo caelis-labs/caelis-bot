@@ -14,6 +14,8 @@
   "searchModels": "搜索模型",
   "searchModelsPlaceholder": "搜索已连接的模型",
   "availableModels": "可用模型",
+  "catalogStale": "刷新失败，当前显示上次更新的模型。",
+  "confirmModel": "确认",
   "noModelsFound": "没有找到可用模型",
   "connectOtherModels": "连接其他模型",
   "modelUnavailable": "当前模型已不可用，请重新选择。",

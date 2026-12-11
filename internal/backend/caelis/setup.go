@@ -116,7 +116,12 @@ func setupCatalog(ctx context.Context, c *client, command string) ([]api.SetupCh
 		if m.ModelSelection != nil {
 			current = value(m.ModelSelection.Current)
 		}
-		out = append(out, api.SetupChoice{Value: m.Value, Label: label, NoAuth: value(m.NoAuth), Current: current, Parameters: connectionModelParameters(m)})
+		parameters := connectionModelParameters(m)
+		if command == "model" && parameters == nil && !value(m.NoAuth) {
+			options := modelOptions([]wire.SlashArgCandidate{m})
+			parameters = &options[0]
+		}
+		out = append(out, api.SetupChoice{Value: m.Value, Label: label, NoAuth: value(m.NoAuth), Current: current, Parameters: parameters})
 	}
 	return out, nil
 }

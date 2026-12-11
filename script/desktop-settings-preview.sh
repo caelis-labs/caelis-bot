@@ -17,6 +17,10 @@ codesign --force --sign - "$preview_bundle"
 for ((attempt=0;attempt<50;attempt++)); do [[ -s "$preview_dir/url" ]] && break; sleep .1; done
 preview_args=(-W -n "$preview_bundle")
 if [[ -n "${BOT_SETTINGS_MODEL_PICKER:-}" ]]; then
-  preview_args+=(--env "BOT_SETTINGS_MODEL_PICKER=$BOT_SETTINGS_MODEL_PICKER")
+  rm -f "$preview_evidence/model-picker-result.txt"
+ preview_args+=(--env "BOT_SETTINGS_MODEL_PICKER=$BOT_SETTINGS_MODEL_PICKER")
 fi
 /usr/bin/open "${preview_args[@]}" --args "$(cat "$preview_dir/url")" "$preview_evidence"
+if [[ -n "${BOT_SETTINGS_MODEL_PICKER:-}" ]]; then
+  [[ "$(cat "$preview_evidence/model-picker-result.txt")" == passed ]]
+fi

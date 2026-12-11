@@ -41,8 +41,8 @@ func controlSocket(home string) string {
 func CatalogIdentity() string {
 	socket := controlSocket("")
 	home := filepath.Dir(filepath.Dir(socket))
-	id := socket
-	for _, path := range []string{socket, filepath.Join(home, "auth.json"), filepath.Join(home, "config.toml")} {
+	id := home
+	for _, path := range []string{filepath.Join(home, "auth.json")} {
 		if info, err := os.Stat(path); socket != "" && err == nil {
 			id += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
 		} else {

@@ -11,7 +11,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
-	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -48,12 +47,10 @@ type localWorkers struct {
 	residentOwners      map[string]bool
 	routes              map[string]string
 	followRoutes        map[string]bool // frozen when a new request is bound
-	workModels          map[string]api.WorkExecutionSettings
+	workModels          map[string]boundWorkModel
 	open                func(string) (retainedWorker, error)
-	codexModels         func(context.Context) ([]api.ModelOption, error)
-	antigravityModels   func(context.Context, func([]api.ModelOption) bool) ([]api.ModelOption, error)
-	modelProfile        func(string) (api.RuntimeSettings, error)
-	catalogs            modelcatalog.Cache[[]api.ModelOption]
+	catalogModels       func(context.Context, string) ([]api.ModelOption, error)
+	choices             map[string]api.WorkExecutionSettings
 }
 
 func (a *Application) configureWorkers() error {
@@ -62,29 +59,10 @@ func (a *Application) configureWorkers() error {
 	a.localWork.root = a.root
 	a.localWork.path = filepath.Join(a.root, "worker-runtime.json")
 	a.localWork.defaultRuntime = "conversation"
-	if b, err := os.ReadFile(a.localWork.path); err == nil {
-		var v struct {
-			Version int    `json:"version"`
-			Runtime string `json:"runtime"`
-		}
-		if json.Unmarshal(b, &v) != nil || v.Version != 1 || !(v.Runtime == "conversation" || a.localWork.OwnsWork(v.Runtime)) {
-			a.localWork.loadErr = errors.New("worker settings invalid")
-		}
-		if a.localWork.loadErr == nil {
-			a.localWork.defaultRuntime = v.Runtime
-		}
+	if err := a.localWork.loadSettings(); os.IsNotExist(err) {
+		a.localWork.loadErr = a.localWork.persistSelectionLocked("conversation", nil)
 	} else {
-		if !os.IsNotExist(err) {
-			a.localWork.loadErr = err
-		}
-		if a.localWork.loadErr == nil {
-			if err = localstate.Write(a.localWork.path, struct {
-				Version int    `json:"version"`
-				Runtime string `json:"runtime"`
-			}{1, "conversation"}); err != nil {
-				a.localWork.loadErr = err
-			}
-		}
+		a.localWork.loadErr = err
 	}
 	a.localWork.open = func(id string) (retainedWorker, error) {
 		binding := "conversation.json"
@@ -118,15 +96,7 @@ func (a *Application) configureWorkers() error {
 			a.localWork.owners[codexDelegationOwner] = owner
 		}
 	}
-	a.localWork.codexModels = func(ctx context.Context) ([]api.ModelOption, error) {
-		settings, err := backend.LoadRuntimeSettings(filepath.Join(a.root, "runtime-profiles", "codex.json"), "codex")
-		if err != nil {
-			return nil, err
-		}
-		return a.setup.codex.WorkerModels(ctx, settings.CLIPath)
-	}
-	a.localWork.antigravityModels = a.setup.antigravityWorkerModels
-	a.localWork.modelProfile = a.setup.Profile
+	a.localWork.catalogModels = a.setup.workerCatalog
 	a.Backend.ConfigureLocalWorkers(a.localWork)
 	return a.localWork.loadErr
 }
@@ -241,14 +211,7 @@ func (w *localWorkers) SelectFirstRuntime(id string) error {
 	defer w.settingsMu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := localstate.Write(w.path, struct {
-		Version int    `json:"version"`
-		Runtime string `json:"runtime"`
-	}{1, id}); err != nil {
-		return err
-	}
-	w.defaultRuntime, w.loadErr = id, nil
-	return nil
+	return w.persistSelectionLocked(id, w.choices)
 }
 
 func (w *localWorkers) DefaultRuntime() string {
@@ -262,7 +225,7 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	w.mu.Lock()
 	w.reloadSettingsLocked()
 	if old := w.routes[id]; old != "" {
-		profile := w.workModels[id].Profile
+		profile := w.workModels[id].execution.Profile
 		w.mu.Unlock()
 		if runtime != "" && old != runtime || in.Profile != "" && profile != in.Profile {
 			return "", errors.New("task_target_conflict")
@@ -271,10 +234,10 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 	}
 	newDefault := in.Profile == "" && runtime == "" && w.routes[id] == "" && w.defaultRuntime != "conversation"
 	w.mu.Unlock()
-	var workModel api.WorkExecutionSettings
+	var workModel boundWorkModel
 	if runtime == "" && in.Profile != "" {
 		var err error
-		runtime, workModel, err = w.ResolveWorkerProfile(ctx, in.Profile)
+		runtime, workModel, err = w.resolveWorkerProfile(ctx, in.Profile)
 		if err != nil {
 			return "", err
 		}
@@ -320,9 +283,9 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 		w.followRoutes = map[string]bool{}
 	}
 	w.followRoutes[id] = follow
-	if workModel.Model != "" {
+	if workModel.execution.Model != "" {
 		if w.workModels == nil {
-			w.workModels = make(map[string]api.WorkExecutionSettings)
+			w.workModels = make(map[string]boundWorkModel)
 		}
 		w.workModels[id] = workModel
 	}
@@ -457,14 +420,14 @@ func (w *localWorkers) target(ctx context.Context, id string) (api.WorkRuntime, 
 }
 func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
 	if err := w.WorkAdmission(ctx); err != nil {
-		return api.Task{}, err
+		return rejectLocalStart(api.WorkAdmissionReason(err), err)
 	}
 	if _, err := w.BindWork(ctx, in.TaskStart, in.ID, ""); err != nil {
-		return api.Task{}, err
+		return rejectLocalStart("worker_configuration_invalid", err)
 	}
 	owner, retained, err := w.boundOwner(in.ID)
 	if err != nil {
-		return api.Task{}, err
+		return rejectLocalStart("worker_target_unavailable", err)
 	}
 	if retained {
 		retainedOwner := owner.(retainedWorker)
@@ -476,18 +439,18 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 			case *codex.Session:
 				recoverErr = original.RecoverLocalNewWorkFromInactiveResident(ctx, in.ID)
 			default:
-				return api.Task{}, err
+				return rejectLocalStart("worker_target_unavailable", err)
 			}
 			if recoverErr != nil {
 				if !errors.Is(recoverErr, codex.ErrLocalWorkerResidentBinding) {
-					return api.Task{}, errors.Join(err, recoverErr)
+					return rejectLocalStart("worker_target_unavailable", errors.Join(err, recoverErr))
 				}
 				delegation, openErr := w.openCodexDelegation()
 				if openErr != nil {
-					return api.Task{}, openErr
+					return rejectLocalStart("worker_target_unavailable", openErr)
 				}
 				if connectErr := connectWorkerOwner(ctx, delegation); connectErr != nil {
-					return api.Task{}, connectErr
+					return rejectLocalStart("worker_target_unavailable", connectErr)
 				}
 				owner = delegation
 			}
@@ -496,27 +459,35 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 	w.mu.Lock()
 	follow, model := w.followRoutes[in.ID], w.workModels[in.ID]
 	w.mu.Unlock()
-	if model.Model != "" {
-		in.ExecutionOverride = &model
+	if model.execution.Model != "" {
+		in.ExecutionOverride, in.ExecutionModel = &model.execution, model.option
 	}
 	if follow {
 		source, ok := owner.(interface {
 			ConversationExecution(context.Context) (api.WorkExecutionSettings, error)
 		})
 		if !ok {
-			return api.Task{}, errors.New("conversation model unavailable")
+			return rejectLocalStart("worker_model_unavailable", errors.New("conversation model unavailable"))
 		}
 		execution, err := source.ConversationExecution(ctx)
 		if err != nil {
-			return api.Task{}, err
+			return rejectLocalStart("worker_target_unavailable", err)
 		}
 		if execution.Model == "" {
-			return api.Task{}, errors.New("conversation model unavailable")
+			return rejectLocalStart("worker_model_unavailable", errors.New("conversation model unavailable"))
 		}
 		in.ExecutionOverride = &execution
 	}
 	return w.executionOwner(ctx, in.ID, owner, false).StartWork(ctx, in)
 }
+func rejectLocalStart(code string, cause error) (api.Task, error) {
+	var refusal *api.WorkMessageRejection
+	if !errors.As(cause, &refusal) {
+		cause = &api.WorkMessageRejection{Code: code, Cause: cause}
+	}
+	return api.Task{Outcome: "rejected"}, cause
+}
+
 func (w *localWorkers) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	owner, err := w.target(ctx, id)
 	if err != nil {
@@ -632,15 +603,37 @@ func (w *localWorkers) reloadSettingsLocked() {
 	if w.loadErr == nil {
 		return
 	}
-	b, err := os.ReadFile(w.path)
-	var v struct {
-		Version int    `json:"version"`
-		Runtime string `json:"runtime"`
-	}
-	if err == nil && json.Unmarshal(b, &v) == nil && v.Version == 1 && (v.Runtime == "conversation" || w.OwnsWork(v.Runtime)) {
-		w.defaultRuntime, w.loadErr = v.Runtime, nil
-	}
+	w.loadErr = w.loadSettings()
 }
+
+type workerSelectionFile struct {
+	Version int                                  `json:"version"`
+	Runtime string                               `json:"runtime"`
+	Choices map[string]api.WorkExecutionSettings `json:"choices,omitempty"`
+}
+
+func (w *localWorkers) loadSettings() error {
+	b, err := os.ReadFile(w.path)
+	if err != nil {
+		return err
+	}
+	var v workerSelectionFile
+	if json.Unmarshal(b, &v) != nil || v.Version != 1 || !(v.Runtime == "conversation" || w.OwnsWork(v.Runtime)) {
+		return errors.New("worker settings invalid")
+	}
+	w.defaultRuntime, w.choices = v.Runtime, v.Choices
+	return nil
+}
+
+func (w *localWorkers) persistSelectionLocked(runtime string, choices map[string]api.WorkExecutionSettings) error {
+	v := workerSelectionFile{Version: 1, Runtime: runtime, Choices: choices}
+	if err := localstate.WriteConfirmed(w.path, v); err != nil {
+		return err
+	}
+	w.defaultRuntime, w.choices, w.loadErr = runtime, choices, nil
+	return nil
+}
+
 func (w *localWorkers) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

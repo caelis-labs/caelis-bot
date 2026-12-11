@@ -31,21 +31,20 @@ export function ModelRows({models, value, disabled, pending, emptyMessage, onSel
  </div>;
 }
 
-export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRefresh, follow, emptyMessage}: {
+export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRefresh, emptyMessage}: {
  title:string; description?:string; value:ModelSelection; models:ModelOption[]; inherited?:boolean; anchor?:HTMLElement|null; runtimeDefault?:ModelSelection|null; emptyMessage?:string;
  sources?:readonly ModelSource[]; modelSources?:Record<string,string>; initialSource?:string; selectedSource?:string;
- onSource?:(id:string)=>void; onRefresh?:(id:string)=>void; follow?:ModelOption;
+ onSource?:(id:string)=>void; onRefresh?:(id:string)=>void;
  onSave:(value:ModelSelection)=>Promise<void>; onClose:()=>void; onReset?:()=>Promise<void>; onReload?:()=>Promise<void>;
 }) {
  const {t}=useI18n();
  const [source,setSource]=useState(initialSource||sources?.[0]?.id||'');
  const [focusedSource,setFocusedSource]=useState<string|null>(null);
  const sourcePanelID=useId();
- const [optimistic,setOptimistic]=useState<ModelSelection|null>(null), [busy,setBusy]=useState(false), [error,setError]=useState(false), [blocked,setBlocked]=useState(false);
- const working=useRef(false), queued=useRef<ModelSelection|null>(null), desired=useRef(value), saveRef=useRef(onSave);
- saveRef.current=onSave;
- const draft=optimistic||value;
- if(!working.current)desired.current=draft;
+ const [edited,setDraft]=useState<ModelSelection|null>(null);
+ const [busy,setBusy]=useState(false), [error,setError]=useState(''), [blocked,setBlocked]=useState(false);
+ const working=useRef(false);
+ const draft=edited??value;
  const currentSource=sources?.find(item=>item.id===source);
  const visible=sources?models.filter(model=>modelSources?.[model.model]===source):models;
  const selected=visible.find(model=>model.model===draft.model);
@@ -54,51 +53,42 @@ export function ModelPicker({title, description, value, models, inherited = fals
  const speedUnavailable=!!model&&!!draft.serviceTier&&!tier;
  const effort=draft.effort||(!draft.model?runtimeDefault?.effort:'')||model?.defaultEffort||'';
 
- const commit=async(next:ModelSelection)=>{
-  if(blocked||!validSelection(next,follow?[...models,follow]:models,inherited))return;
-  if(next.model===desired.current.model&&next.effort===desired.current.effort&&next.serviceTier===desired.current.serviceTier)return;
-  queued.current=next;desired.current=next;setOptimistic(next);setError(false);
-  if(working.current)return;
-  working.current=true;setBusy(true);
+ const valid=validSelection(draft,models,inherited);
+ const changed=draft.model!==value.model||draft.effort!==value.effort||draft.serviceTier!==value.serviceTier;
+ const confirm=async()=>{
+  if(working.current||blocked||!valid||!changed)return;
+  working.current=true;setBusy(true);setError('');
   try {
-   while(queued.current){
-    const candidate=queued.current;
-    queued.current=null;
-    await saveRef.current(candidate);
-   }
+   await onSave(draft);
+   onClose();
   } catch(e) {
-   queued.current=null;
-   setError(true);
+   setError(e instanceof Error?e.message:t('runtime.actionFailed'));
    if(e instanceof ConfigurationError&&(e.unknown||e.receipt.outcome==='conflicted'))setBlocked(true);
   } finally {
-   working.current=false;setBusy(false);setOptimistic(null);
+   working.current=false;setBusy(false);
   }
  };
  const select=(id:string)=>{
-  if(id===desired.current.model)return;
-  const option=id===follow?.model?follow:visible.find(item=>item.model===id);
-  if(!option){if(!id&&inherited)void commit(inheritedSelection);return;}
+  if(id===draft.model||working.current)return;
+  const option=visible.find(item=>item.model===id);
+  if(!option){if(!id&&inherited)setDraft(inheritedSelection);return;}
   const next=chooseModel(option);
-  if(option.efforts.includes(desired.current.effort))next.effort=desired.current.effort;
-  void commit(next);
+  if(option.efforts.includes(draft.effort))next.effort=draft.effort;
+  setError('');setDraft(next);
  };
  const change=(patch:Partial<ModelSelection>)=>{
-  if(!model||desired.current.model!==draft.model)return;
-  // Changing another parameter must preserve an exact saved speed or effort.
-  // An unavailable value is resolved explicitly before writing the selection.
-  const base=advertisedSpeedValue(model,desired.current.serviceTier);
-  const selection={...desired.current,effort:desired.current.effort||effort,serviceTier:base||desired.current.serviceTier};
-  const next=changeModelParameters(selection,model,patch,runtimeDefault);
-  void commit(next);
+  if(!model||working.current)return;
+  const base=advertisedSpeedValue(model,draft.serviceTier);
+  const selection={...draft,effort:draft.effort||effort,serviceTier:base||draft.serviceTier};
+  setError('');setDraft(changeModelParameters(selection,model,patch,runtimeDefault));
  };
  const reset=async()=>{
   if(working.current)return;
-  working.current=true;setBusy(true);setBlocked(true);setError(false);
-  try {await onReset?.();} catch {setError(true);}
-  finally {working.current=false;setBusy(false);setBlocked(false);}
+  working.current=true;setBusy(true);setError('');
+  try {await onReset?.();onClose();} catch {setError(t('runtime.actionFailed'));}
+  finally {working.current=false;setBusy(false);}
  };
  return <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} busy={busy} returnFocus={anchor} onClose={onClose}>
-  {follow&&<div className="model-picker-follow"><ModelRows models={[follow]} value={draft.model} disabled={blocked} onSelect={select}/></div>}
   {(sources||onRefresh)&&<div className="model-picker-toolbar">
    {sources&&<div className="model-picker-sources" role="tablist" aria-label={t('runtime.modelSources')}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
@@ -114,20 +104,24 @@ export function ModelPicker({title, description, value, models, inherited = fals
      aria-selected={item.id===source} tabIndex={item.id===(focusedSource||source)?0:-1} onFocus={()=>setFocusedSource(item.id)}
      onClick={()=>{setSource(item.id);onSource?.(item.id)}}>{item.label}</button>)}
    </div>}
-   {onRefresh&&<button type="button" className="model-picker-refresh" title={t('runtime.refreshModels')} aria-label={t('runtime.refreshModels')} disabled={currentSource?.pending} onClick={()=>onRefresh(source)}><ArrowClockwiseIcon size={16} aria-hidden="true"/></button>}
+   {onRefresh&&<button type="button" className="model-picker-refresh" title={t('runtime.refreshModels')} aria-label={t('runtime.refreshModels')} disabled={currentSource?.pending||busy} onClick={()=>onRefresh(source)}><ArrowClockwiseIcon size={16} aria-hidden="true"/></button>}
   </div>}
   <div id={sources?sourcePanelID:undefined} role={sources?'tabpanel':undefined} aria-labelledby={sources?sourcePanelID+'-'+source:undefined}
    tabIndex={sources&&!visible.length?0:undefined}>
-   <ModelRows models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={currentSource?.failed?t('settings.runtimeStatusFailed'):emptyMessage} disabled={blocked} onSelect={select}/>
-   {model&&<ModelParameters key={model.model} model={model} value={{...draft,effort,serviceTier:speedUnavailable?draft.serviceTier:tier}} disabled={blocked} onChange={change}/>}
+   <ModelRows models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={currentSource?.failed?t('settings.runtimeStatusFailed'):emptyMessage} disabled={blocked||busy} onSelect={select}/>
+   {model&&<ModelParameters key={model.model} model={model} value={{...draft,effort,serviceTier:speedUnavailable?draft.serviceTier:tier}} disabled={blocked||busy} onChange={change}/>}
    {speedUnavailable&&<p role="status" className="settings-note">{t('runtime.savedSpeedUnavailable')}</p>}
-   {draft.model&&draft.model!==follow?.model&&!currentSource?.pending&&(!sources||(modelSources?.[draft.model]||selectedSource)===source)&&!selected&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
+   {draft.model&&!currentSource?.pending&&(!sources||(modelSources?.[draft.model]||selectedSource)===source)&&!selected&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
    {model&&draft.effort&&!model.efforts.includes(draft.effort)&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
-   {currentSource?.failed&&visible.length>0&&<p role="status" className="settings-note">{t('settings.runtimeStatusFailed')}</p>}
+   {currentSource?.failed&&visible.length>0&&<p role="status" className="settings-note">{t('runtime.catalogStale')}</p>}
   </div>
   {busy&&<p role="status" className="settings-note">{t('runtime.saving')}</p>}
-  {error&&<Recovery message={t('runtime.actionFailed')} onRetry={onReload?()=>{void onReload().then(()=>{setError(false);setBlocked(false)}).catch(()=>{});}:undefined}/>}
+  {error&&<Recovery message={error} onRetry={onReload?()=>{void onReload().then(()=>{setError('');setDraft(null);setBlocked(false)}).catch(()=>{});}:undefined}/>}
   {onReset&&<button type="button" disabled={busy||blocked} className="text-action runtime-reset-binding" onClick={()=>void reset()}>{t('runtime.resetRoleDefaultBinding')}</button>}
+  <div className="setup-end model-picker-actions">
+   <button type="button" disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
+   <button type="button" className="primary" disabled={busy||blocked||!valid||!changed} onClick={()=>void confirm()}>{t('runtime.confirmModel')}</button>
+  </div>
  </SettingsDialog>;
 }
 

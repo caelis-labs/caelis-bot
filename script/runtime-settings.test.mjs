@@ -248,7 +248,7 @@ test('custom limits require explicit positive safe token counts',()=>{
 
 test('an unavailable Worker model retains its explicit provider in the picker',()=>{
  assert.deepEqual(workerPickerValue('codex',selection),{...selection,model:encodeModel('codex',selection.model)});
- assert.equal(workerPickerValue('conversation',selection).model,encodeModel('conversation',''));
+ assert.equal(workerPickerValue('conversation',selection).model,'');
 });
 
 test('auth read outage retains challenge and refresh reads the original flow without a write',async()=>{

@@ -54,16 +54,24 @@ func (a Agent) binary() (string, error) {
 	return filepath.Abs(path)
 }
 
-// CatalogIdentity observes the executable without launching it.
+// CatalogIdentity fences the executable and the CLI's local login profile.
+// Only file metadata is used. Account state and credentials stay with agy.
 func (a Agent) CatalogIdentity() string {
-	path, err := a.binary()
-	if err != nil {
-		return ""
+	home, _ := os.UserHomeDir()
+	root := filepath.Join(home, ".gemini")
+	if dir := os.Getenv("GEMINI_HOME"); filepath.IsAbs(dir) {
+		root = filepath.Join(dir, ".gemini")
 	}
-	if info, err := os.Stat(path); err == nil {
-		return fmt.Sprintf("%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
+	profile := filepath.Join(root, "antigravity-cli")
+	identity := profile
+	path, _ := a.binary()
+	for _, path := range []string{path, filepath.Join(profile, "installation_id"), filepath.Join(profile, "jetski_state.pbtxt")} {
+		identity += "\x00" + path
+		if info, err := os.Stat(path); err == nil {
+			identity += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+		}
 	}
-	return path
+	return identity
 }
 
 func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, resident bool) (*connection, error) {

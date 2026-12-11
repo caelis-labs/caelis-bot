@@ -68,7 +68,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  useEffect(() => { if (confirm) document.querySelector('.runtime-confirm')?.scrollIntoView({ block: 'nearest' }); }, [confirm]);
  useEffect(() => { onBusy?.(blocked || !!form || !!confirm || locationOpen); return () => onBusy?.(false); }, [blocked, form, confirm, locationOpen, onBusy]);
  const refreshOverview = async () => { const v = await call<SetupOverview>('SetupOverview'); if (alive.current) setOverview(v); return v; };
- useEffect(() => { alive.current = true; void refreshOverview().then(v => { if (!onboarding && !initialRuntime) setID(v.pending || (v.hasRuntimeChoice ? v.active : '')); }).catch(e => setError(errorText(e))); const close = () => setForm(''); window.addEventListener('settings-close', close); return () => { alive.current = false; epoch.current++; window.removeEventListener('settings-close', close); }; }, [onboarding]);
+ useEffect(() => { alive.current = true; void refreshOverview().then(v => { if (!onboarding && !initialRuntime) setID(v.pending || (v.hasRuntimeChoice ? v.active : '')); }).catch(e => setError(errorText(e))); const close = () => {setForm('');setDraftModel('');setDraftParameters(undefined)}; window.addEventListener('settings-close', close); return () => { alive.current = false; epoch.current++; window.removeEventListener('settings-close', close); }; }, [onboarding]);
  useEffect(() => {
   if (!id) return;
   const generation = ++epoch.current; setState(null); setDraftModel(''); setDraftParameters(undefined); setForm(''); setError(''); setNotice(''); setBusy('detect'); setPreparationFailed(false); working.current = true;
@@ -99,7 +99,16 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   catch (e) { const message = errorText(e); if (alive.current) { if(['install','update'].includes(action)){setInstallError(cancelRequested.current?t('settings.runtimeInstallCancelled'):message);setInstallCancelled(cancelRequested.current);}else setError(message); if(id==='antigravity')return message; try { const current = await call<SetupState>('InspectSetup', profile); if (alive.current) setState(current); } catch { /* Keep the explicit operation failure. */ } } return message; }
   finally { working.current = false; if (alive.current) setBusy(''); }
  };
- useEffect(() => { if (!active||!state?.loginPending) return; const timer = window.setInterval(() => { if (!working.current) void run('detect'); }, 2000); return () => clearInterval(timer); }, [active,state?.loginPending, profile]);
+ useEffect(()=>{
+  if(!active||!(state?.loginPending||state?.catalogRefreshing||state?.state==='catalog_pending'))return;
+  let live=true,reading=false;
+  const timer=window.setInterval(()=>{
+   if(reading||working.current)return;
+   reading=true;
+   void call<SetupState>('InspectSetup',profile).then(next=>{if(live&&!working.current)setState(next)}).catch(()=>{}).finally(()=>{reading=false});
+  },1000);
+  return()=>{live=false;clearInterval(timer)};
+ },[active,state?.loginPending,state?.catalogRefreshing,state?.state,profile,call]);
  const pick = async () => { try { const path = await host<string>('PickRuntimeCLI'); if (path) { setManual(true); setProfile(p => ({ ...p, cliPath: path })); setState(null); } } catch (e) { setError(errorText(e)); } };
  const activate = async (model?:string) => {
   if (working.current) return; working.current = true; setBusy('activate'); setError('');
@@ -147,7 +156,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   <AntigravitySetup state={profile.runtime===id?state:null} failed={preparationFailed||!!error} checking={busy==='detect'} disabled={blocked} open={call}
    onCheck={()=>preparationFailed?setPreparationAttempt(v=>v+1):void run('detect')}/>
  </section>;
- if (onboarding && !locationOpen && (!state||profile.runtime!==id)) return preparationFailed ? <section className="runtime-onboarding">
+ if (onboarding && !locationOpen && (!state||profile.runtime!==id||state.state==='catalog_pending')) return preparationFailed ? <section className="runtime-onboarding">
   <SetupBack onClick={() => setID('')}/>
   <button className="primary" onClick={() => setPreparationAttempt(v => v + 1)}>{t('settings.runtimeTryAgain')}</button>
  </section> : <>{codexInstall.dialog}<SetupLoading/></>;
@@ -166,7 +175,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   return <section className="runtime-onboarding">
    <SetupBack disabled={blocked} onClick={()=>setID('')}/>
    <header><h1>{t('settings.setupChooseModel')}</h1><p className="setup-lead">{t('settings.setupChooseModelHint')}</p></header>
-   <div className="onboarding-models"><ExistingSetupModels models={existingModels} selectedModel={selectedModel} disabled={blocked} busy={busy==='activate'} parameters={modelParameters} onSelect={model=>{if(model!==selectedModel){setDraftModel(model);setDraftParameters(undefined)}}} onParameters={patch=>{if(modelParameters)setDraftParameters({...modelParameters,...patch})}} onContinue={()=>void activate(selectedModel)}/></div>
+   <div className="onboarding-models"><ExistingSetupModels models={existingModels} selectedModel={selectedModel} disabled={blocked} busy={busy==='activate'} parameters={modelParameters} onSelect={model=>{if(model!==selectedModel){setDraftModel(model);setDraftParameters(undefined)}}} onParameters={patch=>{if(modelParameters)setDraftParameters({...modelParameters,...patch})}} onCancel={()=>setID('')} onContinue={()=>void activate(selectedModel)}/></div>
    {error&&<Recovery message={error}/>}
    {!existingModels.length&&<div className="setup-end"><SetupButton busy={busy==='detect'} disabled={blocked} onClick={()=>void run('detect')}>{t('runtime.recheck')}</SetupButton></div>}
   </section>;

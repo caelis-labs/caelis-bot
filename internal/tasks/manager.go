@@ -646,7 +646,7 @@ func prepareWorkspace(root, id string, loc ...i18n.Locale) (string, error) {
 
 func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Task, err error) {
 	if !valid(in.RequestID, in.Prompt) || len(in.Title) > 160 {
-		return api.Task{}, errors.New(m.text("host.taskRequiresParams"))
+		return m.rejectStartBeforeDispatch(in.RequestID, "task_input_invalid", errors.New(m.text("host.taskRequiresParams")))
 	}
 	id := m.startTaskID(in)
 	logPreDispatchRejection := true
@@ -685,7 +685,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	in.Title = taskDisplayTitle(in.Title, in.Prompt)
 	release, guardErr := m.environmentOperation(ctx, in.Machine)
 	if guardErr != nil {
-		return api.Task{}, guardErr
+		return m.rejectStartBeforeDispatch(in.RequestID, "worker_admission_unavailable", guardErr)
 	}
 	defer release()
 	m.op.Lock()
@@ -694,7 +694,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return m.rejectStartBeforeDispatch(in.RequestID, "updater_paused", errors.New(m.text("host.installingUpdateRetryLater")))
 	}
 	if e := m.refresh(); e != nil {
-		return api.Task{}, e
+		return m.rejectStartBeforeDispatch(in.RequestID, "task_state_unavailable", e)
 	}
 	fp := hash(in.Title, in.Prompt)
 	if in.Machine != "" {
@@ -761,7 +761,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			if errors.As(err, &rejected) {
 				return api.Task{Outcome: "rejected"}, err
 			}
-			return api.Task{}, err
+			return m.rejectStartBeforeDispatch(in.RequestID, "worker_configuration_invalid", err)
 		}
 	}
 	// Until the task ledger is durable, failures are pre-dispatch. Release only
@@ -778,7 +778,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if in.Machine != "" {
 		p, ok := m.work.(api.RemoteWorkspaceRuntime)
 		if !ok {
-			return api.Task{}, errors.New("remote work unavailable")
+			return m.rejectStartBeforeDispatch(in.RequestID, "environment_unavailable", errors.New("remote work unavailable"))
 		}
 		var err error
 		workspace, err = workerIO(m, in.Machine, func() (string, error) { return p.PrepareRemoteWork(ctx, in, id) })
@@ -787,12 +787,12 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			if errors.As(err, &rejected) {
 				return api.Task{Outcome: "rejected"}, err
 			}
-			return api.Task{}, err
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", err)
 		}
 		if router, ok := m.work.(api.WorkRouter); ok {
 			runtime, err = router.BindWork(ctx, in, id, "")
 			if err != nil {
-				return api.Task{}, err
+				return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", err)
 			}
 		}
 	} else if in.Workspace != "" {
@@ -802,7 +802,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "workspace_invalid", Cause: err}
 		}
 		if err := m.checkNotebookWorkspace(workspace); err != nil {
-			return api.Task{Outcome: "rejected"}, err
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_invalid", err)
 		}
 	}
 	if e := workerAction(m, in.Machine, func() error { return m.validateWorkerInputs(ctx, id, in.Files) }); e != nil {
@@ -831,7 +831,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	}
 	m.mu.Unlock()
 	if e != nil {
-		return api.Task{}, e
+		return m.rejectStartBeforeDispatch(in.RequestID, "task_persistence_failed", e)
 	}
 	// Publish the durable pin even if native admission later becomes uncertain.
 	ledgerWritten = true
@@ -861,11 +861,11 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	m.markInflight(id, true)
 	defer m.markInflight(id, false)
 	v, e := workerIO(m, in.Machine, func() (api.Task, error) { return m.work.StartWork(ctx, nativeStart) })
-	logPreDispatchRejection = capacityRefusedBeforeStart(v, e)
+	logPreDispatchRejection = startRefusalWithoutBinding(v, e)
 	var result api.Task
 	var captureErr error
 	if logPreDispatchRejection {
-		result, captureErr = m.settleStartCapacityRefusal(id, e)
+		result, captureErr = m.settleStartRefusal(id, e)
 	} else {
 		result, captureErr = m.capture(id, v, e)
 		if v.ID == id && (v.Outcome == "accepted" && e == nil || v.Outcome == "rejected" && definiteWorkRejection(e)) {

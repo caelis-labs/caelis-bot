@@ -17,7 +17,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 )
 
 // This uses the installed-agent launch path, with a disposable executable
@@ -81,116 +80,144 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 	return scanner.Err()
 }
 
-func TestBotDiscoversNewAntigravityProfileWithoutSettings(t *testing.T) {
+func seedCatalog(t *testing.T, setup *runtimeSetup, runtime string, models []api.ModelOption) {
+	t.Helper()
+	p, err := setup.Profile(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := setup.catalogs.Refresh(runtime, catalogIdentity(p), true, time.Second, func(context.Context) (api.SetupState, error) {
+		choices := make([]api.SetupChoice, 0, len(models))
+		for _, m := range models {
+			m.Profile = api.WorkerProfileID(runtime, m.Model)
+			choices = append(choices, api.SetupChoice{Value: m.Model, Label: m.Name, Parameters: &m})
+		}
+		return api.SetupState{Settings: p, State: "ready", ResidentACP: true, Models: choices}, nil
+	})
+	waitSignal(t, ready)
+}
+
+func TestCatalogReadsDoNotWaitForBackgroundRefresh(t *testing.T) {
 	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready"}}
 	a, _ := fixtureApp(t, resident, Host{})
-	var clock atomic.Int64
-	clock.Store(time.Now().UnixNano())
-	a.setup.catalogs.Clock = func() time.Time { return time.Unix(0, clock.Load()) }
-	// Isolate the other catalogs and avoid touching an installed Codex or Caelis.
-	a.localWork.codexModels = func(context.Context) ([]api.ModelOption, error) { return nil, errors.New("no Codex fixture") }
-	a.localWork.open = func(original func(string) (retainedWorker, error)) func(string) (retainedWorker, error) {
-		return func(id string) (retainedWorker, error) {
-			if id == acp.Antigravity {
-				return original(id)
-			}
-			return nil, errors.New("fixture has one Worker runtime")
+	var observed atomic.Int32
+	a.setup.inspectCatalog = func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
+		observed.Add(1)
+		id := "later"
+		model := api.ModelOption{Model: id, Name: id}
+		return api.SetupState{Settings: p, State: "ready", Models: []api.SetupChoice{{Value: id, Parameters: &model}}}, nil
+	}
+	seedCatalog(t, a.setup, "caelis", []api.ModelOption{{Model: "saved"}})
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := a.Backend.SaveSelectedModel(ctx, "work", "caelis", api.WorkExecutionSettings{Model: "saved"}); err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	p, _ := a.setup.Profile("caelis")
+	held := a.setup.catalogs.Refresh("caelis", catalogIdentity(p), true, 10*time.Second, func(ctx context.Context) (api.SetupState, error) {
+		close(entered)
+		select {
+		case <-release:
+			return api.SetupState{}, errors.New("isolated catalog transport loss")
+		case <-ctx.Done():
+			return api.SetupState{}, ctx.Err()
 		}
-	}(a.localWork.open)
+	})
+	waitSignal(t, entered)
+	for range 3 {
+		state, err := a.Backend.RefreshSavedSetup(ctx, "caelis")
+		if err != nil || !state.CatalogRefreshing || len(state.Models) != 1 || state.Models[0].Value != "saved" || state.CatalogUpdatedAt == "" {
+			t.Fatal("refresh did not return the retained snapshot immediately", state, err)
+		}
+	}
+	profiles, err := a.localWork.WorkerModelProfiles(ctx, "")
+	if err != nil || len(profiles) != 1 || profiles[0].Harness != "caelis" {
+		t.Fatal(profiles, err)
+	}
+	runtime, err := a.localWork.BindWork(ctx, api.TaskStart{}, "isolated-worker", "")
+	if err != nil || runtime != "caelis" || observed.Load() != 0 {
+		t.Fatal("selection or binding probed a source", runtime, observed.Load(), err)
+	}
+	close(release)
+	waitSignal(t, held)
+	state, err := a.Backend.InspectSavedSetup(ctx, "caelis")
+	if err != nil || !state.CatalogStale || state.CatalogRefreshing || state.Models[0].Value != "saved" {
+		t.Fatal("failed refresh replaced the snapshot", state, err)
+	}
+	if _, err := a.Backend.InspectSavedSetup(ctx, "codex"); err != nil || observed.Load() != 0 {
+		t.Fatal("a read launched another source", err)
+	}
+	waitSignal(t, a.setup.refreshCatalog(p, true))
+	state, err = a.Backend.InspectSavedSetup(ctx, "caelis")
+	if err != nil || state.CatalogStale || state.Models[0].Value != "later" || observed.Load() != 1 {
+		t.Fatal("background refresh did not publish a new snapshot", state, observed.Load(), err)
+	}
+}
+
+func TestBackgroundCatalogDiscoversNewAntigravityProfile(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	path := filepath.Join(t.TempDir(), "models")
 	t.Setenv("BOT_TEST_ACP_CATALOG", path)
+	t.Setenv("HOME", t.TempDir())
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = a.setup.saveProfile(api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}); err != nil {
+	p := api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}
+	if err := a.setup.saveProfile(p); err != nil {
 		t.Fatal(err)
 	}
-	write := func(models string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(models), 0600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	count := func() int {
-		t.Helper()
-		b, err := os.ReadFile(path + ".launches")
-		if os.IsNotExist(err) {
-			return 0
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Count(string(b), "session\n")
-	}
-	write("original")
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if got := count(); got != 0 {
-		t.Fatalf("startup launched %d catalog sessions", got)
-	}
-	ctx := t.Context()
-	read := func() []api.ModelProfile {
+	waitFor := func(model string) {
 		t.Helper()
-		result := a.companion.CallTool(ctx, "bot_tasks", json.RawMessage(`{"request":{"type":"profiles"}}`))
-		var reply struct{ Data []api.ModelProfile }
-		body, _ := json.Marshal(result.StructuredContent)
-		if err := json.Unmarshal(body, &reply); err != nil || result.IsError {
-			t.Fatalf("bot_tools catalog failed: %s, %v", body, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			models, err := a.setup.SetupModels(ctx, p.Runtime)
+			if err == nil && slices.ContainsFunc(models, func(m api.ModelOption) bool { return m.Model == model }) {
+				return
+			}
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				t.Fatalf("background catalog did not publish %s", model)
+			}
 		}
-		return reply.Data
 	}
-	has := func(options []api.ModelProfile, model string) bool {
-		return slices.ContainsFunc(options, func(p api.ModelProfile) bool { return p.Harness == acp.Antigravity && p.Model.Model == model })
+	waitFor("original")
+	if err := os.WriteFile(path, []byte("original neon"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if !has(read(), "original") || !has(read(), "original") || count() != 1 {
-		t.Fatalf("cold/warm catalog did not share a single ACP probe: %d", count())
+	a.setup.invalidateModelCatalog(p.Runtime)
+	waitFor("neon")
+	if got, err := os.ReadFile(path + ".launches"); err != nil || strings.Count(string(got), "session\n") != 2 {
+		t.Fatal("catalog reads launched extra sessions", string(got), err)
 	}
-	write("original neon")
-	clock.Add(int64(modelcatalog.Lifetime))
-	if !has(read(), "neon") || count() != 2 {
-		t.Fatal("Bot discovery did not re-observe the expired ACP catalog")
-	}
-	write("original neon ozone")
-	profile := api.WorkerProfileID(acp.Antigravity, "ozone")
-	request, _ := json.Marshal(map[string]string{"prompt": "synthetic response only", "profile": profile})
-	result := a.companion.CallTool(api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "fixture", CallID: "catalog-new-model", Session: "fixture-session", Turn: "fixture-turn", TurnKey: "fixture-turn"}), "bot_delegate", request)
-	body, _ := json.Marshal(result.StructuredContent)
-	if result.IsError || !strings.Contains(string(body), `"model":"ozone"`) || count() != 4 {
-		t.Fatalf("delegation did not refresh and bind the explicitly selected model: %s, ACP sessions: %d", body, count())
-	}
-	write("offline")
-	clock.Add(int64(modelcatalog.Lifetime))
-	if !has(read(), "ozone") || count() != 5 {
-		t.Fatal("failed ACP refresh lost the last discovered model")
-	}
-	if _, _, err := a.localWork.ResolveWorkerProfile(ctx, api.WorkerProfileID(acp.Antigravity, "missing")); err == nil {
-		t.Fatal("unavailable explicit profile fell back to a different model")
-	}
-	write("original recovered")
-	clock.Add(int64(6 * time.Second))
-	if !has(read(), "recovered") || has(read(), "ozone") || count() != 6 {
-		t.Fatal("Bot did not recover the ACP catalog after a transient failure")
+	runtime, execution, err := a.localWork.ResolveWorkerProfile(t.Context(), api.WorkerProfileID(p.Runtime, "neon"))
+	if err != nil || runtime != p.Runtime || execution.Model != "neon" {
+		t.Fatal(runtime, execution, err)
 	}
 }
 
 func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
-	path := filepath.Join(t.TempDir(), "models")
-	if err := os.WriteFile(path, []byte("original alternate"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("BOT_TEST_ACP_CATALOG", path)
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}
-	request := api.SetupRequest{Settings: profile, Action: "use-model", Model: "alternate"}
+	seedCatalog(t, a.setup, acp.Antigravity, []api.ModelOption{{Model: "alternate"}})
+	profile, _ := a.setup.Profile(acp.Antigravity)
+	request := api.SetupRequest{Settings: profile, Action: "use-model", Model: "alternate", Parameters: &api.WorkExecutionSettings{Model: "alternate", ServiceTier: "ultrafast"}}
 	dir, _ := providerDirectory(a.root, acp.Antigravity)
 	prefs := filepath.Join(dir, "execution.json")
-	request.Parameters = &api.WorkExecutionSettings{Model: "alternate", ServiceTier: "ultrafast"}
 	if _, err := a.Backend.ApplySetup(t.Context(), request); err == nil {
 		t.Fatal("unsupported speed was admitted through onboarding")
 	}
@@ -205,5 +232,36 @@ func TestOnboardingValidatesExplicitModelParametersBeforeSaving(t *testing.T) {
 	saved, err := backend.LoadExecutionSettings(prefs, api.ExecutionSettings{})
 	if err != nil || api.WorkModel(saved) != *request.Parameters {
 		t.Fatal("onboarding parameters were not persisted together", saved, err)
+	}
+}
+
+func TestDelegateBeforeDispatchReportsColdOrMissingProfile(t *testing.T) {
+	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready"}}
+	a, _ := fixtureApp(t, resident, Host{})
+	a.localWork.open = func(string) (retainedWorker, error) {
+		t.Error("catalog refusal opened a native Worker")
+		return nil, errors.New("unexpected native open")
+	}
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"worker_catalog_unavailable", "profile_unavailable"} {
+		if reason == "profile_unavailable" {
+			seedCatalog(t, a.setup, "caelis", []api.ModelOption{{Model: "available"}})
+		}
+		ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "fixture", CallID: reason, Session: "fixture", Turn: "fixture"})
+		args, _ := json.Marshal(map[string]string{"prompt": "isolated fixture", "profile": api.WorkerProfileID("caelis", "unavailable")})
+		result := a.companion.CallTool(ctx, "bot_delegate", args)
+		data, _ := json.Marshal(result.StructuredContent)
+		var reply struct {
+			Outcome string
+			Data    struct{ ID, RequestID string }
+			Error   struct{ Code, Reason string }
+		}
+		err := json.Unmarshal(data, &reply)
+		if err != nil || !result.IsError || reply.Outcome != "rejected" || reply.Data.ID != "" || reply.Data.RequestID == "" ||
+			reply.Error.Code != "submission_rejected" || reply.Error.Reason != reason || len(a.tasks.ListTasks()) != 0 {
+			t.Fatalf("invalid undispatched refusal for %s: %s, %v", reason, data, err)
+		}
 	}
 }

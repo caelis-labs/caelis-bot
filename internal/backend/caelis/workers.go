@@ -25,6 +25,7 @@ type workerStart struct {
 	Authorization string              `json:"authorization"`
 	Files         []workerInput       `json:"files,omitempty"`
 	PrivateMCP    bool                `json:"privateMCP,omitempty"`
+	ModelOption   *api.ModelOption    `json:"modelOption,omitempty"`
 }
 
 // The latest outbound prompt owns the Worker generation until its original
@@ -297,7 +298,11 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		}
 	}
 	profile := wire.SessionProfile{Model: execution.Model, ReasoningEffort: pointer(execution.Effort), ServiceTier: pointer(execution.ServiceTier)}
-	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
+	selectedProfile := in.Profile
+	if selectedProfile == "" {
+		selectedProfile = execution.Profile
+	}
+	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: selectedProfile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private, ModelOption: in.ExecutionModel}}
 	if s.workSourceIdentity != "" {
 		w.NativeScope = digest([]byte(s.workSourceIdentity + "\x00" + rand.Text()))
 	}
@@ -416,7 +421,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		return s.finishWorkerStart(w, outcome, err)
 	}
 	if w.Native && w.Task.Profile != "" {
-		actual, err := readNativeWorkerExecution(ctx, c, sid, value(w.Start.Profile.ReasoningEffort))
+		actual, err := readNativeWorkerExecution(ctx, c, sid, value(w.Start.Profile.ReasoningEffort), w.Start.ModelOption)
 		if err != nil {
 			return w.Task, err
 		}
@@ -430,7 +435,11 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 			return rejected, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("Caelis did not confirm the selected model profile.")}
 		}
 		w.Task.Execution = &actual
-		captureWorkerModel(ctx, c, &w)
+		if model := w.Start.ModelOption; model != nil {
+			w.Task.ModelSelector, w.Task.ModelName = actual.Model, workerCatalogModelName(actual.Model, model.Name)
+		} else {
+			captureWorkerModel(ctx, c, &w)
+		}
 		if err := s.saveWorker(w); err != nil {
 			return w.Task, err
 		}
