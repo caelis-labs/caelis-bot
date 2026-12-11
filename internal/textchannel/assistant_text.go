@@ -95,6 +95,8 @@ func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string
 type ProjectionProgress struct {
 	Cards       []string `json:"cards,omitempty"`
 	HasFallback bool     `json:"hasFallback,omitempty"`
+	// HasRenderedCard retains successful renders across in-memory observations.
+	HasRenderedCard bool `json:"-"`
 }
 
 // ReplyProjection reports the result of the renderer. HasFallback records a
@@ -215,6 +217,7 @@ func (r *replyCards) appendCard(render func() string) string {
 		card := cardMarkdown(value, r.chinese)
 		r.progress.Cards = append(r.progress.Cards, card)
 		r.progress.HasFallback = r.progress.HasFallback || value == ""
+		r.progress.HasRenderedCard = r.progress.HasRenderedCard || value != ""
 		return card
 	}
 	if r.count == replyCardLimit+1 {

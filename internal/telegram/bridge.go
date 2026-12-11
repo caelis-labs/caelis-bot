@@ -63,7 +63,7 @@ type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
 	Hashes            []string `json:"hashes,omitempty"`
 	CardFallbackHash  string   `json:"cardFallbackHash,omitempty"` // Exact formatted fallback reply previously accepted.
-	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`    // Confirmed reply parts contained no projected card.
+	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`    // Confirmed parts contained only prose or placeholders.
 	Rejected          []string `json:"rejected,omitempty"`         // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
@@ -1775,8 +1775,8 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			}
 			if !rendered && reply.Complete && reply.Body != "" {
 				bodyContext := context.WithValue(ctx, assistantProjectionKey{}, assistantProjection{
-					hasFallback: reply.HasFallback,
-					textOnly:    len(reply.Progress.Cards) == 0,
+					hasFallback:    reply.HasFallback,
+					noRenderedCard: !reply.Progress.HasRenderedCard,
 				})
 				if i.Task != nil && i.Task.ID != "" {
 					b.sendTaskText(bodyContext, c, itemKey(i), chat, reply.Body, i.Task.Title)
@@ -2406,10 +2406,10 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		record = b.state.Messages[key]
 		if e == nil {
-			textOnlySoFar := record.TextOnlyReply || !record.hasConfirmedMessage()
+			noRenderedCardSoFar := record.TextOnlyReply || !record.hasConfirmedMessage()
 			record.IDs[part], record.Hashes[part] = id, hash
 			record.CardFallbackHash = fallbackHash
-			record.TextOnlyReply = projection.textOnly && (textOnlySoFar || record.confirmsReply(messages))
+			record.TextOnlyReply = projection.noRenderedCard && (noRenderedCardSoFar || record.confirmsReply(messages))
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard

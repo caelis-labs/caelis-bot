@@ -13,8 +13,8 @@ import (
 type assistantProjectionKey struct{}
 
 type assistantProjection struct {
-	hasFallback bool
-	textOnly    bool
+	hasFallback    bool
+	noRenderedCard bool
 }
 
 func (record delivery) wouldDowngradeCard(fallbackHash string) bool {

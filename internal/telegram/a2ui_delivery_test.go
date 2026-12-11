@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	tg "github.com/mymmrac/telego"
 )
@@ -130,6 +131,70 @@ func (f *a2uiWireFixture) wantMethods(t *testing.T, want ...string) {
 	if !slices.Equal(methods, want) {
 		t.Fatalf("Telegram methods = %v, want %v", methods, want)
 	}
+}
+
+func TestRoutedA2UIPlaceholderKeepsStreamEditableAfterReopen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		assets := fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var A2uiChannel = {projectChannelCard: () => ""};`)}}
+		f := newA2UIWireFixture(t, assets, "")
+		routes, err := replyroute.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := api.Snapshot{ChatOwner: "scope", RuntimeOwner: "scope", Connection: "ready", CanSend: true}
+		b := f.bridge
+		b.host.ReplyRoutes = routes
+		b.host.Snapshot = func() api.Snapshot { return snapshot }
+		endpoint := b.endpointLocked()
+		if _, err := routes.Submit(replyroute.WithSource(t.Context(), endpoint), replyReceiptEngine{}, api.Submission{ID: "synthetic-input"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		token, ok := routes.Current("scope", endpoint)
+		if !ok || token.Generation == 0 {
+			t.Fatal("no current Telegram reply route")
+		}
+		b.reflectOutput(t.Context(), f.client)
+		f.wantMethods(t)
+
+		const opening = "Opening prose."
+		const fallback = "**Card** · Unavailable"
+		const privateBlock = "\n\n<a2ui>\nSYNTHETIC_PRIVATE_CARD_SOURCE"
+		snapshot.Items = []api.Item{{ID: "reply", Kind: "assistant", Status: "inProgress", ChatOwner: "scope", SeenAt: token.Since + 1, Text: opening + privateBlock}}
+		item := &snapshot.Items[0]
+		b.reflectOutput(t.Context(), f.client)
+		item.Text += "\n</a2ui>"
+		b.reflectOutput(t.Context(), f.client)
+		f.wantMethods(t, "sendRichMessage", "editMessageText")
+
+		b.Close()
+		host := b.host
+		host.Cards = textchannel.NewCardProjector(assets)
+		b, err = Open(filepath.Dir(b.path), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		const streamed = "More streamed prose."
+		item.Text += "\n\n" + streamed + privateBlock + "\n</a2ui>"
+		b.reflectOutput(t.Context(), f.client)
+		const final = "Final result."
+		item.Text += "\n\n" + final
+		item.Status = "completed"
+		b.reflectOutput(t.Context(), f.client)
+		b.reflectOutput(t.Context(), f.client)
+		f.wantMethods(t, "sendRichMessage", "editMessageText", "editMessageText", "editMessageText")
+		for i, want := range []string{
+			opening,
+			opening + "\n\n" + fallback,
+			opening + "\n\n" + fallback + "\n\n" + streamed + "\n\n" + fallback,
+			opening + "\n\n" + fallback + "\n\n" + streamed + "\n\n" + fallback + "\n\n" + final,
+		} {
+			got := f.requests[i]
+			if got.RichMessage.Markdown != want || i > 0 && got.MessageID != a2uiStreamMessageID {
+				t.Fatalf("request %d = %+v, want body %q on the original message", i, got, want)
+			}
+		}
+	})
 }
 
 func a2uiPublishedFileItem() api.Item {
