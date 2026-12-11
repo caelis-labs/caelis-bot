@@ -3,7 +3,7 @@
 // must never inherit that receipt's value or silently dispatch a second effect.
 import type {Receipt} from './backend/contract';
 
-const rejectionDetails=new Set(['channel_pairing_changed','peer_authorization_revoked','peer_authentication_required','original_peer_proof_required','worker_not_ready','bot_worker_contract_incompatible','bot_peer_identity_changed','invalid_bot_address','worker_listener_invalid','worker_reachable_address_required','worker_listener_managed_headless','invalid_bot_name','duplicate_bot_name','invalid_name','machine_has_tasks','pairing_request_conflict','pairing_request_pending','pairing_requests_full','invalid_pairing_request','invalid_peer_name','bot_connection_changed','bot_connection_target_unconfirmed','pairing_request_not_dispatched','bot_peer_unreachable']);
+const rejectionDetails=new Set(['channel_pairing_changed','channel_removal_changed','peer_authorization_revoked','peer_authentication_required','original_peer_proof_required','worker_not_ready','bot_worker_contract_incompatible','bot_peer_identity_changed','invalid_bot_address','worker_listener_invalid','worker_reachable_address_required','worker_listener_managed_headless','invalid_bot_name','duplicate_bot_name','invalid_name','machine_has_tasks','pairing_request_conflict','pairing_request_pending','pairing_requests_full','invalid_pairing_request','invalid_peer_name','bot_connection_changed','bot_connection_target_unconfirmed','pairing_request_not_dispatched','bot_peer_unreachable']);
 export function safeWebRejectionDetail(value:unknown){return typeof value==='string'&&rejectionDetails.has(value)?value:undefined;}
 type BotRecovery={operationId:string;profileId:string};
 type WebOperation={state:string;error?:string;detail?:string;value?:unknown;recovery?:BotRecovery};
@@ -11,6 +11,10 @@ export type WebAnswerReceipt={requestID:string;outcome:'accepted'|'rejected'};
 const connectPath='/api/v1/machines/connect-bot';
 const submitPath='/api/v1/conversation/submit';
 const answerPath='/api/v1/conversation/answer-question';
+const channelRemovalPaths=new Set([
+ '/api/v1/channels/forget-telegram','/api/v1/channels/forget-weixin',
+ '/api/v1/channels/finish-telegram-removal','/api/v1/channels/finish-weixin-removal',
+]);
 const answerSlot=(shortID:unknown,binding:unknown,scope:string)=>answerPath+'@'+JSON.stringify([shortID,binding,scope]);
 const rejectionDetail=(op:WebOperation)=>op.error==='operation_rejected'?safeWebRejectionDetail(op.detail):undefined;
 export function webOperationNotSent(error:unknown){return (error as {webOperationNotSent?:boolean}|null)?.webOperationNotSent===true;}
@@ -89,6 +93,9 @@ export function createWebOperations(io:{storage:Storage;identity:()=>string;post
   if(answerID)scope=answerSlot(args[0],args[1],answerID.split('.')[0]);
   else if([answerPath,'/api/v1/conversation/dismiss-question'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
   if(['/api/v1/machines/recover-bot-work','/api/v1/machines/remove-machine','/api/v1/machines/revoke-worker-peer'].includes(path)&&typeof args[0]==='string')scope=path+'@'+args[0];
+  // Opaque removal targets and cleanup IDs keep an unknown receipt on its
+  // original operation without occupying a later explicitly confirmed target.
+  if(channelRemovalPaths.has(path)&&typeof args[0]==='string'&&args[0])scope=path+'@'+args[0];
   if(active.has(scope))throw path===submitPath||answerID&&active.get(scope)!==answerID?notSent(uncertain()):uncertain();
   active.set(scope,answerID);
   try{

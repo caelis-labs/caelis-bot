@@ -41,6 +41,8 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
+	RemovalTarget  string `json:"removalTarget,omitempty"`
+	RemovalID      string `json:"removalId,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	Paired         bool   `json:"paired"`
 	Phase          string `json:"phase"`
@@ -107,6 +109,7 @@ type pendingProgress struct {
 	Text    string `json:"text"`
 }
 type document struct {
+	RemovalID        string              `json:"removalId,omitempty"`
 	Binding          string              `json:"binding,omitempty"`
 	Delivery         deliverySchedule    `json:"delivery,omitempty"`
 	Version          int                 `json:"version"`
@@ -211,6 +214,10 @@ func Open(root string, host Host) (*Bridge, error) {
 	return b, nil
 }
 func (b *Bridge) saveLocked() error {
+	// An admitted worker can still return while removal is joining the loops.
+	if b.state.RemovalID != "" {
+		return errors.New("storage")
+	}
 	if err := b.writeStateLocked(b.state); err != nil {
 		return errors.New("storage")
 	}
@@ -252,6 +259,14 @@ func mask(id string) string {
 func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.state.RemovalID != "" {
+		// The checkpoint is visible while the old connection drains.
+		issue := ""
+		if b.issue == "storage" {
+			issue = b.issue
+		}
+		return Status{RemovalID: b.state.RemovalID, Phase: "unconfigured", Owner: mask(""), Bot: mask(""), Issue: issue}
+	}
 	phase := b.phase
 	confirmationID := ""
 	if b.state.BotID != "" {
@@ -279,7 +294,7 @@ func (b *Bridge) Status() Status {
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
+	return Status{RemovalTarget: b.removalTargetLocked(), Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -289,6 +304,11 @@ func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 		b.mu.Unlock()
 		return b.Status(), errors.New("unavailable")
 	}
+	b.mu.Unlock()
+	if err := b.finishForgetLocked(); err != nil {
+		return b.Status(), err
+	}
+	b.mu.Lock()
 	if b.pairCancel != nil {
 		b.pairCancel()
 	}
@@ -463,7 +483,7 @@ func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 	defer b.configMu.Unlock()
 	b.mu.Lock()
 	candidate := b.candidate
-	if b.closed || b.updating || b.state.BotID != "" || b.phase != "confirm" || candidate == nil ||
+	if b.closed || b.updating || b.state.BotID != "" || b.state.RemovalID != "" || b.phase != "confirm" || candidate == nil ||
 		!time.Now().Before(b.expires) || confirmationID == "" || confirmationID != b.confirmationID {
 		b.mu.Unlock()
 		return b.Status(), &api.ActionRejectedError{Code: "channel_pairing_changed"}
@@ -490,6 +510,12 @@ func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 			state.Outputs["notice:"+notice.ID] = outbound{State: "skip"}
 		}
 	}
+	// Make an existing cleared removal checkpoint durable before a new
+	// credential could be mistaken for one that still needs cleanup.
+	if err := b.saveLocked(); err != nil {
+		b.mu.Unlock()
+		return b.Status(), err
+	}
 	if err := b.secrets.Save(b.account, candidate.Token); err != nil {
 		b.issue = "credential"
 		b.mu.Unlock()
@@ -513,7 +539,16 @@ func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 	b.startLocked()
 	return b.Status(), nil
 }
-func (b *Bridge) Start() { b.configMu.Lock(); defer b.configMu.Unlock(); b.startLocked() }
+func (b *Bridge) Start() {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
+	b.mu.Lock()
+	canClean := !b.closed && !b.updating
+	b.mu.Unlock()
+	if canClean && b.finishForgetLocked() == nil {
+		b.startLocked()
+	}
+}
 func (b *Bridge) startLocked() {
 	b.mu.Lock()
 	if b.closed || b.updating || !b.state.Enabled || b.state.BotID == "" || b.cancel != nil || b.issue == "storage" {
@@ -661,31 +696,96 @@ func (b *Bridge) Resume() (Status, error) {
 	}
 	return b.Status(), err
 }
-func (b *Bridge) Forget() (Status, error) {
+
+// The target identifies the saved connection, including for legacy state.
+func (b *Bridge) removalTargetLocked() string {
+	if b.closed || b.updating || b.state.RemovalID != "" || b.state.BotID == "" {
+		return ""
+	}
+	return textDigest(b.account + "\x00" + b.endpointLocked().Binding)
+}
+func (b *Bridge) Forget(target string) (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
-	b.stopLocked()
-	if err := b.secrets.Delete(b.account); err != nil {
-		b.setIssue("credential")
-		return b.Status(), errors.New("credential")
-	}
 	b.mu.Lock()
-	previous := b.state
-	b.state = emptyDocument()
-	err := b.saveLocked()
-	if err != nil {
-		b.state = previous
+	if target == "" || target != b.removalTargetLocked() {
+		b.mu.Unlock()
+		return b.Status(), &api.ActionRejectedError{Code: "channel_removal_changed"}
 	}
-	b.candidate = nil
-	b.confirmationID = ""
+	pending := emptyDocument()
+	pending.RemovalID = rand.Text()
+	checkpointErr := b.writeStateLocked(pending)
+	if checkpointErr != nil && localstate.DescribeFailure(checkpointErr).Stage != "parent_sync" {
+		b.mu.Unlock()
+		return b.Status(), &api.ActionRejectedError{Code: "storage"}
+	}
+	// Publish pending status and fence worker writes. Admitted work still
+	// owns the old inbox and delivery state until stopLocked joins it.
+	b.state.Enabled = false
+	b.state.RemovalID = pending.RemovalID
+	b.mu.Unlock()
+	b.stopLocked()
+	b.mu.Lock()
+	b.state = pending
+	b.preparedFiles = nil
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = ""
-	b.mu.Unlock()
-	if err != nil {
-		return b.Status(), err
+	b.issue = ""
+	if checkpointErr != nil {
+		b.issue = "storage"
 	}
-	return b.Status(), nil
+	b.mu.Unlock()
+	if checkpointErr != nil {
+		return b.Status(), api.ErrChannelRemovalUnconfirmed
+	}
+	err := b.finishForgetLocked()
+	return b.Status(), err
+}
+
+// FinishRemoval can only continue the cleanup shown on the requesting surface.
+func (b *Bridge) FinishRemoval(removalID string) Status {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
+	b.mu.Lock()
+	current := b.state.RemovalID
+	b.mu.Unlock()
+	if removalID != "" && current == removalID {
+		_ = b.finishForgetLocked()
+	}
+	return b.Status()
+}
+
+// The caller owns configMu. A replacement pairing cannot race this account's
+// credential deletion. Missing credentials are an already-settled cleanup.
+func (b *Bridge) finishForgetLocked() error {
+	b.mu.Lock()
+	removalID := b.state.RemovalID
+	b.mu.Unlock()
+	if removalID == "" {
+		return nil
+	}
+	// A restart can see a renamed checkpoint even if its parent was never
+	// synced. Confirm it before any credential access, including explicit retry.
+	if err := localstate.SyncParent(b.path); err != nil {
+		return errors.New("storage")
+	}
+	if err := b.secrets.Delete(b.account); err != nil {
+		return errors.New("credential")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.state.RemovalID = ""
+	if err := b.writeStateLocked(b.state); err != nil {
+		if localstate.DescribeFailure(err).Stage != "parent_sync" {
+			b.state.RemovalID = removalID
+			return err
+		}
+		// Deletion already followed a durable checkpoint. The visible clear
+		// settles cleanup. A new credential still requires a durable checkpoint.
+		b.issue = ""
+	}
+	return nil
 }
 func (b *Bridge) Close() {
 	b.configMu.Lock()
@@ -881,6 +981,9 @@ func (b *Bridge) process(ctx context.Context, p *protocol) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		b.dispatch(ctx, p)
+		if ctx.Err() != nil {
+			return
+		}
 		b.output(ctx, p)
 		select {
 		case <-ctx.Done():
@@ -895,7 +998,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 		knownNotices = b.host.TextControl.Notices()
 	}
 	b.mu.Lock()
-	if len(b.state.Inbox) == 0 {
+	if b.state.RemovalID != "" || len(b.state.Inbox) == 0 {
 		b.mu.Unlock()
 		return
 	}
