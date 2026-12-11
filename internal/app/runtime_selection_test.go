@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+
 	"testing"
 	"time"
 
@@ -215,5 +217,18 @@ func TestSavedOptionalRuntimeStatusIgnoresUnrelatedSetupAdmission(t *testing.T) 
 	saved, err := a.setup.Profile(profile.Runtime)
 	if err != nil || saved != profile {
 		t.Fatal("status inspection changed the saved profile", err)
+	}
+}
+
+func TestSaveSelectedModelSanitizesTransportFailure(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	a.setup.catalogAdapters["caelis"] = catalogAdapter{
+		inspect: func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
+			return api.SetupState{}, errors.New("GET /private/config?api_key=secret: status 502")
+		},
+	}
+	err := a.setup.SaveSelectedModel(t.Context(), "conversation", "caelis", api.WorkExecutionSettings{Model: "fixture"})
+	if err == nil || strings.Contains(err.Error(), "secret") || err.Error() != "model_selection_unconfirmed" {
+		t.Fatalf("unexpected public save error: %v", err)
 	}
 }

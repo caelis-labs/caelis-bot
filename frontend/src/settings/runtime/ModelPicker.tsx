@@ -8,6 +8,7 @@ import type {ModelSelection} from './types';
 import {changeModelParameters, chooseModel, defaultModel, advertisedSpeedTiers, advertisedSpeedValue, getEffortName, inheritedSelection, selectionSummary, tierName, validSelection} from './state';
 import {ConfigurationError} from './client';
 import {SettingsDialog} from './SettingsDialog';
+import {modelPickerErrorKey} from './model-picker-errors';
 
 export type ModelSource = {id:string; label:string; pending?:boolean; failed?:boolean};
 
@@ -62,7 +63,7 @@ export function ModelPicker({title, description, value, models, inherited = fals
    await onSave(draft);
    onClose();
   } catch(e) {
-   setError(e instanceof Error?e.message:t('runtime.actionFailed'));
+   setError(t(modelPickerErrorKey(e)));
    if(e instanceof ConfigurationError&&(e.unknown||e.receipt.outcome==='conflicted'))setBlocked(true);
   } finally {
    working.current=false;setBusy(false);

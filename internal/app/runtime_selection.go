@@ -50,7 +50,21 @@ func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings)
 	return models, nil
 }
 
-func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) error {
+func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) (err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		code := "model_selection_unconfirmed"
+		var blocked *api.SetupBlockedError
+		if errors.As(err, &blocked) {
+			code = blocked.Code
+			err = &api.SetupBlockedError{Code: code, Message: "setup_blocked_" + code}
+		} else {
+			err = errors.New(code)
+		}
+		s.app.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: code})
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	switch scope {
@@ -72,7 +86,6 @@ func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, 
 			if !errors.As(err, &blocked) {
 				blocked = &api.SetupBlockedError{Code: "worker_model_unavailable", Message: s.app.text("selectAvailableModel")}
 			}
-			s.app.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: blocked.Code})
 			return blocked
 		}
 		return nil

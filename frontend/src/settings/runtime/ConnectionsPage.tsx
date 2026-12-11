@@ -39,7 +39,9 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  type Read={controller:AbortController;pending:Promise<unknown>};
  const probes=useRef(new Map<ID,Read>()), selections=useRef<Read|null>(null);
  const [detailSource,setDetailSource]=useState<ID>();
- const [editing,setEditing]=useState<'conversation'|'work'|null>(null),[providerList,setProviderList]=useState<Array<ConnectChoice&{kind:ConnectionKind}>>([]),[providerError,setProviderError]=useState('');
+ const [editor,setEditor]=useState<{scope:'conversation'|'work';id:number}|null>(null),nextEditor=useRef(0);
+ const editing=editor?.scope;
+ const [providerList,setProviderList]=useState<Array<ConnectChoice&{kind:ConnectionKind}>>([]),[providerError,setProviderError]=useState('');
  const [removing,setRemoving]=useState<{id:string;name:string;action:string}|null>(null),[removeError,setRemoveError]=useState('');
  const [notice,setNotice]=useState(''),[operation,setOperation]=useState(''),[operationError,setOperationError]=useState('');
  const [codexAuthError,setCodexAuthError]=useState(false);
@@ -94,13 +96,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   })]);
  };
  useEffect(()=>{
-  const discard=()=>setEditing(null);
+  const discard=()=>setEditor(null);
   window.addEventListener('settings-close',discard);
   return()=>{window.removeEventListener('settings-close',discard);cancelReads()};
  },[]);
  useEffect(()=>{
   if(!active){
-   cancelReads();setRefreshingIDs([]);setEditing(null);
+   cancelReads();setRefreshingIDs([]);setEditor(null);
    return;
   }
   let live=true;
@@ -139,6 +141,26 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  const run=async(fn:()=>Promise<void>)=>{if(action.current)return;action.current=true;cancelReads();setRefreshingIDs([]);setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(textError(e))}finally{action.current=false;setBusy(false)}};
  const codexInstall=useCodexInstallation(active&&route.page==='runtime'&&id==='codex',view?.profile??{runtime:'codex',cliPath:'',caelisStore:''},backend,()=>refresh(true,['codex']));
  const refreshSource=(runtime:ID,force=false)=>refresh(force,[runtime],false);
+ const codexLoginPending=!!view?.state.loginPending;
+ useEffect(()=>{
+  if(!active||route.page!=='runtime'||id!=='codex'||!codexLoginPending)return;
+  const controller=new AbortController(),{signal}=controller;
+  let reading=false;
+  const observe=()=>{
+   if(signal.aborted||document.hidden||reading||action.current||probes.current.has('codex'))return;
+   reading=true;
+   void refreshConnection((method,...args)=>backendRead(signal,method,...args),'codex',signal).then(next=>{
+    if(signal.aborted||next.state.state==='unavailable')return;
+    setViews(v=>({...v,codex:next}));
+    setFailures(v=>({...v,codex:false}));
+   }).catch(()=>{}).finally(()=>{reading=false});
+  };
+  const timer=window.setInterval(observe,1000);
+  const stop=()=>{controller.abort();window.clearInterval(timer);};
+  document.addEventListener('visibilitychange',observe);
+  window.addEventListener('settings-close',stop);
+  return()=>{stop();document.removeEventListener('visibilitychange',observe);window.removeEventListener('settings-close',stop);};
+ },[active,route.page,id,codexLoginPending,refreshKey]);
  const invalidateSource=(runtime:ID)=>{
   const probe=probes.current.get(runtime);
   if(probe){probe.controller.abort();probes.current.delete(runtime);setRefreshingIDs(ids=>ids.filter(id=>id!==runtime));}
@@ -153,7 +175,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   try{
    const state=await backend<SetupState>('ApplySetup',{settings:view.profile,action:act,provider:'',model:'',baseUrl:'',apiKey:'',...fields} satisfies SetupRequest);
    setViews(v=>({...v,[id]:{...view,state}}));
-   if(act!=='check-update'){invalidateSource(id);await refresh(true,[id]);}
+   if(act!=='check-update'&&!(act==='login'&&state.loginPending)){invalidateSource(id);await refresh(true,[id]);}
    setOperation('');
   }catch(e){
    if(['login','cancel-login','api-key'].includes(act)){setOperation('');setCodexAuthError(true);invalidateSource(id);await refresh(true,[id]);}
@@ -180,7 +202,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  };
  const openPicker=(scope:'conversation'|'work',element:HTMLElement,source?:ID)=>{
   anchor.current=element;
-  setDetailSource(source);setEditing(scope);void refreshSource(source||pickerSource(scope));
+  setDetailSource(source);setEditor({scope,id:++nextEditor.current});void refreshSource(source||pickerSource(scope));
  };
  const summary=(scope:'conversation'|'work')=>{
   const required=scope==='conversation'?[0,1]:[2];
@@ -260,7 +282,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    {operationError&&<div className="setup-end"><button onClick={()=>{setOperation('');setOperationError('')}}>{t('common.close')}</button><button className="primary" onClick={()=>void apply(operation)}>{t('settings.runtimeTryAgain')}</button></div>}
   </SettingsDialog>}
   {removing&&<SettingsDialog title={t('runtime.removeModelPrompt',{name:removing.name})} busy={busy} onClose={()=>setRemoving(null)}><p className="settings-note">{t('runtime.removeModelNote')}</p>{removeError&&<Recovery message={removeError}/>}<div className="setup-end"><button disabled={busy} onClick={()=>setRemoving(null)}>{t('common.cancel')}</button><button disabled={busy||!!removeError} onClick={()=>void run(async()=>{try{const result=await backend<import('../../backend/contract').RuntimeMutationResult>('ChangeProfileConfiguration',id,{action:removing.action,id:removing.id,expectedRevision:config?.revision});if(result.outcome!=='committed')throw new ConfigurationError(result);setRemoving(null);invalidateSource(id);await refresh(true,[id])}catch(e){setRemoveError(textError(e))}})}>{t('runtime.remove')}</button></div></SettingsDialog>}
-  {editing&&<ModelPicker
+  {editor&&editing&&<ModelPicker key={editor.id}
    anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
    value={modelValue(editing)} models={pickerModels}
    sources={runtimeIDs.map(runtime=>({id:runtime,label:name(runtime),pending:refreshingIDs.includes(runtime)||views[runtime]?.state.catalogRefreshing||views[runtime]?.state.state==='catalog_pending',failed:failures[runtime]}))}
@@ -269,7 +291,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    selectedSource={editing==='work'?workerID:botID}
    onSource={source=>{setDetailSource(source as ID);void refreshSource(source as ID)}}
    onRefresh={source=>void refreshSource(source as ID,true)}
-   onClose={()=>setEditing(null)} onSave={value=>saveModel(editing,value)}
+   onClose={()=>setEditor(current=>current===editor?null:current)} onSave={value=>saveModel(editing,value)}
   /> }
  </section>
 }

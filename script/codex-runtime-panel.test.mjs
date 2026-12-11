@@ -62,6 +62,10 @@ test('Codex authentication action failures remain local without a feedback card'
 test('Codex offers installation only when absent, login only after handshake, and updates independently',()=>{
  const absent=render({...base,installation:{installed:false}});
  assert.match(absent,/Install Codex/);assert.doesNotMatch(absent,/Log in with ChatGPT|Check for updates/);
+ const socketOnly=render({...base,installation:{installed:false},serviceState:'running'});
+ assert.match(socketOnly,/Log in with ChatGPT/);assert.doesNotMatch(socketOnly,/Install Codex/);
+ const socketReady=render({...base,installation:{installed:false},serviceState:'running',state:'ready'});
+ assert.match(socketReady,/Ready to use/);assert.doesNotMatch(socketReady,/Log in with ChatGPT/);
  const login=render(base);assert.match(login,/Log in with ChatGPT/);assert.match(login,/Check for updates/);
  const ready=render({...base,state:'ready'});assert.match(ready,/Ready to use/);assert.doesNotMatch(ready,/Log in with ChatGPT/);
  const incompatible=render({...base,state:'incompatible'});assert.match(incompatible,/Unable to connect/);assert.doesNotMatch(incompatible,/Log in with ChatGPT/);

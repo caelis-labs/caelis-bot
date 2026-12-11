@@ -126,6 +126,7 @@ func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error
 	if e != nil {
 		return v, errors.New("无法读取 Codex 登录状态，请重新检测")
 	}
+	v.ServiceState = "running"
 	s.mu.Lock()
 	if auth.AccountPresent && s.device != nil && (s.device.State == "pending" && s.epoch != s.deviceEpoch || s.device.State == "unknown") {
 		// Account readiness survives a missed completion notification. It

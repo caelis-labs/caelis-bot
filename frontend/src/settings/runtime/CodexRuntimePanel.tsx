@@ -10,7 +10,7 @@ import {setupStatusKey} from './setup-status';
 export function CodexRuntimePanel({state,busy,checking,error=false,onAction,onDetect}:{state:SetupState;busy:boolean;checking:boolean;error?:boolean;onAction:(action:string,fields?:Partial<SetupRequest>)=>unknown;onDetect:()=>void}) {
  const {t}=useI18n();
  const installed=state.installation.installed,ready=state.state==='ready';
- const login=state.state==='login'||state.loginPending;
+ const login=(installed||state.serviceState==='running')&&(state.state==='login'||state.loginPending);
  const available=state.installation.updateState==='available';
 
  return <div className="codex-runtime-panel">
