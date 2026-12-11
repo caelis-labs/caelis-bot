@@ -79,22 +79,15 @@ func CustomArgs(command, script string) ([]string, error) {
 	return args, nil
 }
 
-func customCommand(ctx context.Context, command, script string) (*exec.Cmd, error) {
+func LaunchCustom(ctx context.Context, command, script string) error {
 	if err := ctx.Err(); err != nil {
-		return nil, NotLaunched(err)
+		return NotLaunched(err)
 	}
 	args, err := CustomArgs(command, script)
 	if err != nil {
-		return nil, NotLaunched(err)
+		return NotLaunched(err)
 	}
-	return exec.Command(args[0], args[1:]...), nil
-}
-
-func LaunchCustom(ctx context.Context, command, script string) error {
-	cmd, err := customCommand(ctx, command, script)
-	if err != nil {
-		return err
-	}
+	cmd := exec.Command(args[0], args[1:]...)
 	if err = cmd.Start(); err != nil {
 		return NotLaunched(err)
 	}
