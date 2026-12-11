@@ -53,33 +53,36 @@ async page=>{
  }
  await editor.evaluate(el=>el.removeAttribute('dir'));
  // A long hint stays a single clipped overlay and cannot drive auto-growth.
- const originalHint=await editor.getAttribute('data-placeholder');
- await editor.evaluate(el=>{el.dataset.placeholder='纯视觉提示 '.repeat(200);el.dispatchEvent(new InputEvent('input',{bubbles:true}));});
+ const hint=page.locator('.composer-placeholder > span');
+ const originalHint=await hint.textContent();
+ await hint.evaluate(el=>{el.textContent='纯视觉提示 '.repeat(200);});
  check(await editor.evaluate(el=>el.scrollHeight===24&&!el.closest('.compose-area').classList.contains('compose-expanded')),'long placeholder changed editor height');
- await editor.evaluate((el,hint)=>el.dataset.placeholder=hint,originalHint);
+ await hint.evaluate((el,text)=>{el.textContent=text;},originalHint);
  // Reintroduce the exact old in-flow pseudo-element: the pixel assertion must
  // detect the horizontal displacement even when the collapsed range has no rect.
  await editor.fill('');await editor.evaluate(el=>{el.replaceChildren(document.createElement('br'));el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));});
- const old=await page.addStyleTag({content:'.composer-editor[data-empty=true]:not([data-composing=true])::before{position:static;overflow:visible;white-space:pre-wrap;text-overflow:clip;-webkit-user-select:auto;user-select:auto}'});
+ const old=await page.addStyleTag({content:'.composer-editor[data-empty=true]:not([data-composing=true])::before{content:"写下想法";position:static;overflow:visible;white-space:pre-wrap;text-overflow:clip;-webkit-user-select:auto;user-select:auto}'});
  const displaced=await paintedCaret('range','negative-inline-placeholder');
  check(displaced.x-displaced.clip.x>20,'old placeholder negative control failed');await old.evaluate(el=>el.remove());
  // Placeholder text never reaches the parsed composer document or durable draft.
  await editor.fill('');await page.waitForFunction(()=>fixturePayloads.filter(p=>p.method==='SaveDraft').at(-1)?.args[0].text==='');
- const empty=await editor.evaluate(async el=>({doc:(await import('/src/composer-document.ts')).readComposer(el),draft:await (await import('/src/desktop.ts')).backend('Draft'),placeholder:el.dataset.placeholder}));
+ const empty=await editor.evaluate(async el=>({doc:(await import('/src/composer-document.ts')).readComposer(el),draft:await (await import('/src/desktop.ts')).backend('Draft')}));
  check(empty.doc.text===''&&empty.doc.referenceIds.length===0&&empty.draft.text===''&&!empty.draft.referenceIds.length,'placeholder entered document/draft '+JSON.stringify(empty));
  // Existing line breaks, atomic references and composition retain their meaning.
  await editor.fill('');await editor.press('Shift+Enter');
  check((await editor.evaluate(async el=>(await import('/src/composer-document.ts')).readComposer(el))).text==='\n','newline became placeholder text');
  await editor.fill('');await editor.evaluate(async el=>(await import('/src/composer-document.ts')).insertComposerReference(el,'bot-plugin:fixture','Fixture',null));
- check(await editor.locator('[data-reference]').count()===1&&await editor.evaluate(el=>getComputedStyle(el,'::before').content==='none'),'reference showed placeholder');
+ check(await editor.locator('[data-reference]').count()===1,'reference token missing');
+ await hint.waitFor({state:'hidden'});
  await editor.fill('');
  const composition=await editor.evaluate(el=>{
-  el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));const hidden=getComputedStyle(el,'::before').content==='none';el.textContent='ni';const marked=el.firstChild;
+  el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));const hidden=!el.previousElementSibling?.matches('.composer-placeholder')||getComputedStyle(el.previousElementSibling).visibility==='hidden';el.textContent='ni';const marked=el.firstChild;
   el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));const retained=el.firstChild===marked;
   el.replaceChildren(document.createElement('br'));el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
-  return{hidden,retained,restored:getComputedStyle(el,'::before').content!=='none'};
+  return{hidden,retained};
  });
- check(composition.hidden&&composition.retained&&composition.restored,'composition placeholder lifecycle '+JSON.stringify(composition));
+ check(composition.hidden&&composition.retained,'composition placeholder lifecycle '+JSON.stringify(composition));
+ await hint.waitFor({state:'visible'});
  const after=await paintedCaret('click','after-composition-cancel');assertStart(after,'ltr');
  await page.waitForFunction(()=>fixturePayloads.filter(p=>p.method==='SaveDraft').at(-1)?.args[0].text==='');
  check(await page.evaluate(()=>!fixtureCalls.includes('Submit')&&fixturePayloads.filter(p=>p.method==='SaveDraft').every(p=>!p.args[0].text.includes('写下想法'))),'placeholder persisted or fixture submitted');

@@ -170,8 +170,8 @@ export class AmbientPlaceholder {
   const different = candidates.filter(rule => rule.key !== previous);
   const pool = different.length ? different : candidates;
   const cooled = pool.filter(rule => now >= (this.shown.get(rule.id) ?? -Infinity) + (rule.cooldown ?? 0));
-  const firstHoliday = !this.holidayDays.has(day) && cooled.filter(rule => rule.category === 'holiday');
-  const eligible = firstHoliday && firstHoliday.length ? firstHoliday : cooled.length ? cooled : pool;
+  const firstHoliday = this.holidayDays.has(day) ? [] : pool.filter(rule => rule.category === 'holiday');
+  const eligible = firstHoliday.length ? firstHoliday : cooled.length ? cooled : pool;
   if (!eligible.length) return;
   const categories = (Object.keys(categoryWeights) as Category[]).filter(category => eligible.some(rule => rule.category === category));
   const category = weighted(categories, key => categoryWeights[key], this.sources.random);

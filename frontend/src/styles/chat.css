@@ -1797,6 +1797,10 @@ button.sent-file:focus-visible {
   user-select: none;
 }
 
+.composer-placeholder:has(+ .composer-editor[data-composing="true"]) {
+  visibility: hidden;
+}
+
 .composer-placeholder > span {
   display: block;
   overflow: hidden;

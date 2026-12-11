@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AmbientPlaceholder, noAmbientTask, observeAmbientTask } from '../frontend/src/ambient-placeholder.ts';
+import { AmbientPlaceholder, ambientRules, noAmbientTask, observeAmbientTask } from '../frontend/src/ambient-placeholder.ts';
 import { translator } from '../frontend/src/i18n/core.ts';
 
 function fixture(iso='2026-11-17T08:00:00Z', timeZone='UTC') {
@@ -89,10 +89,9 @@ test('invalid clock and zone fail closed; every rule resolves to localized copy'
  f.zone('UTC'); f.date('invalid');
  assert.equal(f.match('zh-CN'),null);
  f.date('2026-11-17T21:00:00Z');
- const matches = f.match().candidates;
  for (const locale of ['en','zh-CN']) {
   const { t } = translator(locale);
-  for (const rule of matches) assert.notEqual(t(rule.key), rule.key);
+  for (const rule of ambientRules) assert.notEqual(t(rule.key), rule.key);
  }
 });
 
@@ -133,6 +132,17 @@ test('first daily festival wins, overlapping events stay eligible, and cooldown 
  f.date('2020-12-25T04:00:00Z');
  f.random(.99);
  assert.equal(f.picker.select(f.match('en')).id,'christmas');
+});
+
+test('a multiday holiday has first-display priority after local midnight', () => {
+ const f = fixture('2025-01-29T23:59:42+08:00','Asia/Shanghai');
+ const first=f.picker.select(f.match('zh-CN'));
+ assert.equal(first.id,'spring-festival');
+ f.date('2025-01-29T23:59:51+08:00'); f.tick(9000);
+ const second=f.picker.select(f.match('zh-CN'),first.key);
+ assert.notEqual(second.key,first.key);
+ f.date('2025-01-30T00:00:00+08:00'); f.tick(9000); f.random(.99);
+ assert.equal(f.picker.select(f.match('zh-CN'),second.key).id,'spring-festival');
 });
 
 const ready = { processEpoch:'host', connection:'ready', phase:'idle', currentTurn:'', canSend:true, canSteer:false };

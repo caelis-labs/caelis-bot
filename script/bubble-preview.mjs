@@ -7,6 +7,7 @@ import {resolve,extname,sep} from 'node:path';
 import {companionImage, remoteImage} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFixture} from './chat-a2ui-fixture.mjs';
 import {localChatFilesFixture} from './chat-local-files-fixture.mjs';
+import {ambientPlaceholderFixture} from './ambient-placeholder-native-fixture.mjs';
 
 const runtime=String.raw`
 let revision=1,streamTimer=0,recordFrame=0,petState='idle';
@@ -1002,7 +1003,7 @@ const mediaSetup = mediaServer ? '\nwindow.fixtureMediaOrigin='+JSON.stringify('
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
  if(mediaCase && path==='/companion-landscape.svg'){res.setHeader('Content-Type','image/svg+xml');res.end(companionImage);return;}
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replaceAll('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?mediaSetup+a2uiFixture:'')+localFiles+toolReplay+longWorker);return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')).replaceAll('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?mediaSetup+a2uiFixture:'')+localFiles+toolReplay+longWorker+(process.env.BOT_PREVIEW_FIXTURE==='ambient-placeholder'?ambientPlaceholderFixture:''));return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
  try {const data=readFileSync(file);res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}
