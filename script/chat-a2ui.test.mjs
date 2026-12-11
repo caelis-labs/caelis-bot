@@ -86,6 +86,51 @@ test('the examples compile to one v1.0 surface each and are accepted by the pinn
  }
 });
 
+test('composed layouts compile, project initial data, and open in the packaged authoring preview', () => {
+ const fixtures = [
+  ['telegram-connection', /连接 Telegram/, 40],
+  ['two-column-settings', /通知偏好/, 31],
+  ['list-detail', /欢迎手册/, 22],
+ ];
+ const output = mkdtempSync(join(tmpdir(), 'bot-a2ui-layout-'));
+ const checker = fileURLToPath(new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url));
+ try {
+  for (const [name, text, count] of fixtures) {
+   const file = fileURLToPath(new URL('./fixtures/a2ui/'+name+'.a2ui', import.meta.url));
+   const bytes = readFileSync(file);
+   const body = bytes.toString('utf8');
+   const {message, diagnostic} = inspectChatSurface(body);
+   assert.equal(diagnostic, undefined, name);
+   assert.equal(message.version, '1.0');
+   assert.equal(message.createSurface.components.length, count);
+   assert.match(projectChannelCard(body, true), text);
+   const preview = join(output, name+'.html');
+   const result = spawnSync(process.execPath, [checker, file, '--preview', preview], {encoding:'utf8'});
+   assert.equal(result.status, 0, result.stdout || result.stderr);
+   assert.ok(readFileSync(preview, 'utf8').includes('id="a2ui-source">'+bytes.toString('base64')));
+  }
+ } finally { rmSync(output, {recursive:true, force:true}); }
+});
+
+test('catalog layout and media accept only host-defined options', () => {
+ const image = 'root = Image("asset:caelis-avatar",description="Caelis avatar")';
+ assert.ok(compileChatSurface(image));
+ assert.equal(projectChannelCard(image, false), 'Caelis avatar');
+ for (const source of [
+  'root = Image("https://example.test/image.png")',
+  'root = Image("file:///tmp/image.png")',
+  'root = Image("data:image/png;base64,AA")',
+  'root = Image("asset:unknown")',
+  '$/url = "asset:caelis-avatar"\nroot = Image($/url)',
+  'root = Icon({svgPath:"M 0 0"})',
+  'root = Row([Text("One")],narrow="720px")',
+  'root = Column([Text("One")],gap="2vh")',
+  'root = Card(Text("One"),width="100vw")',
+ ]) {
+  assert.ok(inspectChatSurface(source).diagnostic, source);
+ }
+});
+
 test('button labels reject controls and layouts before rendering', () => {
  const action = 'action=Event("set",{"/value":"next"})';
  for (const label of ['TextField("Field",$/value)', `Button(Text("Inner"),${action})`, 'Card(Text("Wrapped"))']) {

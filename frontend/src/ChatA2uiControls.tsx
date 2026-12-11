@@ -38,7 +38,9 @@ const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
 const cell = createComponentImplementation(chatCell, ({props, buildChild}) =>
  <div className="chat-a2ui-cell" style={{'--cell-span': props.span} as CSSProperties}>{buildChild(props.child)}</div>);
 const row = createComponentImplementation(chatRow, ({props, buildChild}) =>
- <div className="chat-a2ui-row" data-gap={props.gap} data-a2ui-width={props.width} data-narrow={props.narrow} style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'], alignItems: alignItems[props.align ?? 'stretch']}}>
+ <div className="chat-a2ui-row" data-gap={props.gap} data-a2ui-width={props.width} data-narrow={props.narrow}
+  style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'],
+   '--a2ui-row-align': alignItems[props.align ?? 'stretch']} as CSSProperties}>
   {childrenOf(props.children, buildChild)}
  </div>);
 const column = createComponentImplementation(chatColumn, ({props, buildChild}) =>

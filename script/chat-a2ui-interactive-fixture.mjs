@@ -45,7 +45,7 @@ window.fixtureInteractiveCards = async () => {
  const submitted = [];
  const echoed = (index, expected = submitted[index].text) => {
   const message = document.querySelector('[data-message-id="native:'+submitted[index].id+'"] .message.user');
-  return message?.querySelector(':scope > p')?.textContent === expected && !message.querySelector('.message-delivery');
+  return message?.querySelector('.user-message-text p')?.textContent === expected && !message.querySelector('.message-delivery');
  };
  const checkCardDisclosures = () => {
   if (root()?.querySelector('details, summary')) throw Error('submitted values were disclosed inside the card');
@@ -57,11 +57,19 @@ window.fixtureInteractiveCards = async () => {
  };
  const accept = async (index) => {
   const call = submitted[index];
+  const pending = () => document.querySelector('[data-message-id="outgoing:'+call.id+'"] .message.user');
+  await wait('optimistic message before the original receipt '+index, () =>
+   pending()?.querySelector('.user-message-text p')?.textContent === call.text);
+  const receipt = {id:call.id,outcome:'accepted',message:''};
   snapshot.items.push({id:'native:'+call.id,requestId:call.id,kind:'user',status:'completed',text:call.text,seenAt:Date.now()*1000,artifacts:[]});
-  snapshot.lastReceipt = {id:call.id,outcome:'accepted',message:''};
+  snapshot.lastReceipt = receipt;
   revision++;
-  finish(snapshot.lastReceipt);
-  await wait('ordinary echo with receipt '+index, () => echoed(index));
+  // Let the history path reconcile while the original command is still pending.
+  try {
+   await wait('ordinary echo replaces its optimistic message '+index, () => echoed(index) && !pending());
+  } finally {
+   finish(receipt);
+  }
   checkCardDisclosures();
  };
  const changeTab = async (tab, key) => {

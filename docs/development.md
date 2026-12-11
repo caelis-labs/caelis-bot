@@ -163,6 +163,24 @@ saved read-only and form behavior. The `calculator-file` case checks file placem
 from 1340 to 360 CSS pixels and checks the shared composer boundary, reading
 measure, individual block scrolling and multi-column card reflow.
 
+The Bot catalog retains the shipped Express format and pinned Web Core and React
+SDK. Row and Column use the standard alignment and weight properties. Bot adds
+finite spacing, group width, and narrow stacking options to its catalog. Icon
+uses packaged glyphs and Image resolves the packaged Caelis avatar. Regular
+chat image attachments continue to use the existing owned-media path. See
+[A2UI Basic Catalog v1.0](https://a2ui.org/specification/v1.0-basic-catalog-implementation-guide/)
+and the [official Travel walkthrough](https://a2ui.org/quickstart/step-by-step/).
+
+Open [Telegram connection](../script/fixtures/a2ui/telegram-connection.a2ui),
+[two-column settings](../script/fixtures/a2ui/two-column-settings.a2ui), and
+[list detail](../script/fixtures/a2ui/list-detail.a2ui) in the installed preview.
+Use `DEMO-CAELIS` in the Telegram sample. All three use local sample state.
+To run them as retained files in the production chat renderer, use the native
+preview command above with `BOT_PREVIEW_A2UI_CASE` set to
+`layout-telegram-connect`, `layout-telegram-verify`, `layout-telegram-success`,
+`layout-settings` or `layout-list`. Use `BOT_PREVIEW_WIDTH=420` for a narrow
+chat and `BOT_PREVIEW_APPEARANCE=dark` for dark appearance.
+
 Use `BOT_PREVIEW_FIXTURE=chat-combined` with the same native preview command
 to exercise a form and image, file and website links in one reply. The preview
 checks native WebKit keyboard activation and focus, the file and website

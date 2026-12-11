@@ -36,13 +36,13 @@
  gap: 10px;
  min-width: 0;
 }
-.chat-a2ui-row { flex-wrap: wrap; }
+.chat-a2ui-row { flex-wrap: wrap; align-items: var(--a2ui-row-align, stretch); }
 .chat-a2ui-row[data-narrow="stack"] { flex-wrap: nowrap; }
 :is(.chat-a2ui-row, .chat-a2ui-column)[data-gap="tight"] { gap: 5px; }
 :is(.chat-a2ui-row, .chat-a2ui-column)[data-gap="roomy"] { gap: 20px; }
 .chat-a2ui-card[data-padding="tight"] { padding: 8px; }
 .chat-a2ui-card[data-padding="roomy"] { padding: clamp(14px, 4cqi, 28px); }
-.chat-a2ui-surface [data-a2ui-width] {
+.chat-a2ui-surface :is(.chat-a2ui-card, .chat-a2ui-column, .chat-a2ui-row)[data-a2ui-width] {
  box-sizing: border-box;
  inline-size: 100%;
 }
@@ -305,10 +305,6 @@ button.chat-a2ui-submit:disabled {
  background: var(--caelis-action-disabled);
  opacity: 1;
 }
-.chat-a2ui-button:focus-visible {
- outline: 2px solid var(--caelis-focus);
- outline-offset: 2px;
-}
 .chat-a2ui-button {
  min-height: 32px;
  border: 1px solid var(--a2ui-control-border);
@@ -376,7 +372,7 @@ button.chat-a2ui-submit:disabled {
 @container chat-content (max-width: 480px) {
  .chat-a2ui-row[data-narrow="stack"] {
   flex-direction: column;
-  align-items: stretch !important;
+  align-items: stretch;
  }
 }
 
@@ -387,6 +383,7 @@ button.chat-a2ui-submit:disabled {
  inline-size: 1.35em;
  block-size: 1.35em;
 }
+.chat-a2ui-icon[data-tone="muted"] { color: var(--muted); }
 .chat-a2ui-icon svg { inline-size: 100%; block-size: 100%; }
 .chat-a2ui-icon[data-variant="badge"] {
  inline-size: 3.5rem;
@@ -477,7 +474,13 @@ button.chat-a2ui-submit:disabled {
  outline: 2px solid var(--a2ui-accent, var(--accent));
  outline-offset: 1px;
 }
-.chat-a2ui-button:focus-visible {
+.chat-a2ui-action[data-fill] .chat-a2ui-button[data-variant="borderless"][aria-pressed="true"] {
+ color: var(--caelis-selected-text);
+ background: var(--caelis-selected);
+ outline: none;
+}
+.chat-a2ui-button:focus-visible,
+.chat-a2ui-action[data-fill] .chat-a2ui-button[data-variant="borderless"][aria-pressed="true"]:focus-visible {
  outline: 2px solid var(--caelis-focus);
  outline-offset: 3px;
 }
