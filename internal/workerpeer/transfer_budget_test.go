@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,26 +17,20 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-// Delay the first socket read so this fixture also runs through a request-header
-// delay longer than its deliberately tiny body budget.
-type delayedHeaderListener struct{ net.Listener }
+type readDeadlineObserver struct {
+	http.ResponseWriter
+	set chan<- time.Time
+}
 
-func (l delayedHeaderListener) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
+func (w readDeadlineObserver) SetReadDeadline(deadline time.Time) error {
+	if err := http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline); err != nil {
+		return err
 	}
-	return &delayedHeaderConn{Conn: c}, nil
-}
-
-type delayedHeaderConn struct {
-	net.Conn
-	once sync.Once
-}
-
-func (c *delayedHeaderConn) Read(p []byte) (int, error) {
-	c.once.Do(func() { time.Sleep(100 * time.Millisecond) })
-	return c.Conn.Read(p)
+	select {
+	case w.set <- deadline:
+	default:
+	}
+	return nil
 }
 
 func TestWorkerDispatchDoesNotReplaceOriginalFileDigest(t *testing.T) {
@@ -112,41 +104,45 @@ func TestWorkerBodyBudgetOverridesHeadlessReadTimeoutOnlyAfterAuthentication(t *
 		t.Fatal(err)
 	}
 	defer s.Close(context.Background())
-	bodyReady := make(chan struct{})
+	// Pair over a normal listener. Only the operation under test gets a short
+	// default body deadline.
+	pairing := httptest.NewServer(s)
+	defer pairing.Close()
+	c := pairFixture(t, s, pairing, "source-a")
+	deadlines := make(chan time.Time, 1)
+	unauthenticatedDeadlines := make(chan time.Time, 1)
 	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == Prefix+"call" && r.Header.Get("Authorization") != "" {
-			close(bodyReady)
+		observed := deadlines
+		if r.Header.Get("Authorization") == "" {
+			observed = unauthenticatedDeadlines
 		}
-		s.ServeHTTP(w, r)
+		s.ServeHTTP(readDeadlineObserver{ResponseWriter: w, set: observed}, r)
 	}))
-	// Keep header admission separate from the scaled-down body budget, as the
-	// production listeners do. A slow header must not fail fixture pairing.
 	h.Config.ReadHeaderTimeout = 5 * time.Second
 	h.Config.ReadTimeout = 30 * time.Millisecond
-	h.Listener = delayedHeaderListener{h.Listener}
 	h.Start()
 	defer h.Close()
-	c := pairFixture(t, s, h, "source-a")
 	raw, _ := json.Marshal(Request{Contract: api.WorkerContract, Action: "info"})
 	reader, writer := io.Pipe()
 	defer reader.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	applied := make(chan time.Time, 1)
 	go func() {
 		defer writer.Close()
-		_, _ = writer.Write(raw[:1])
-		// Start the body delay after header admission so the injected header
-		// delay cannot consume it and accidentally make the body arrive early.
+		// Release the body only after the authenticated handler successfully
+		// replaced the socket deadline.
 		select {
-		case <-bodyReady:
-		case <-t.Context().Done():
+		case deadline := <-deadlines:
+			applied <- deadline
+		case <-ctx.Done():
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
-		_, _ = writer.Write(raw[1:])
+		_, _ = writer.Write(raw)
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "POST", h.URL+Prefix+"call", reader)
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	started := time.Now()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +152,14 @@ func TestWorkerBodyBudgetOverridesHeadlessReadTimeoutOnlyAfterAuthentication(t *
 	if err = json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != 200 || out.Error != "" {
 		t.Fatal("existing 45s headless-style reader still truncates file body", resp.StatusCode, err, out.Error)
 	}
+	select {
+	case deadline := <-applied:
+		if deadline.Before(started.Add(api.WorkerAttachmentTimeout)) || deadline.After(time.Now().Add(api.WorkerAttachmentTimeout)) {
+			t.Fatal("authenticated upload did not receive its full body budget", deadline)
+		}
+	default:
+		t.Fatal("authenticated upload did not set a body deadline")
+	}
 	req, _ = http.NewRequestWithContext(ctx, "POST", h.URL+Prefix+"call", bytes.NewReader(raw))
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -164,6 +168,11 @@ func TestWorkerBodyBudgetOverridesHeadlessReadTimeoutOnlyAfterAuthentication(t *
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("file allowance relaxed peer authentication", resp.StatusCode)
+	}
+	select {
+	case <-unauthenticatedDeadlines:
+		t.Fatal("unauthenticated request received an extended body deadline")
+	default:
 	}
 }
 
