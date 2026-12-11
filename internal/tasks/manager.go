@@ -212,6 +212,7 @@ func terminal(s string) bool {
 func valid(id, text string) bool {
 	return len(id) >= 8 && len(id) <= 128 && strings.TrimSpace(text) != "" && len(text) <= 24000
 }
+
 // Caller holds mu. A failed save can leave changes for the next passive refresh.
 func (m *Manager) save() (err error) {
 	defer func() { m.refreshDirty = err != nil }()
@@ -685,7 +686,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	in.Title = taskDisplayTitle(in.Title, in.Prompt)
 	release, guardErr := m.environmentOperation(ctx, in.Machine)
 	if guardErr != nil {
-		return m.rejectStartBeforeDispatch(in.RequestID, "worker_admission_unavailable", guardErr)
+		// The original request can still be preparing its remote workspace.
+		// A gate timeout provides no evidence about that request's dispatch.
+		return api.Task{ID: id, Machine: in.Machine, Status: "unknown", Outcome: "unknown"}, guardErr
 	}
 	defer release()
 	m.op.Lock()

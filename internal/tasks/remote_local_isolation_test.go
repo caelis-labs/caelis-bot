@@ -437,3 +437,43 @@ func TestRemoteFinishReadDoesNotBlockLocalStopOrWriteAfterHandoff(t *testing.T) 
 		})
 	}
 }
+
+func TestRemoteStartRetryDuringPreparationKeepsOriginalReceipt(t *testing.T) {
+	in := input("same-remote-start")
+	in.Machine = "peer-B"
+	f := &heldIsolationRuntime{
+		isolationReviewRuntime: &isolationReviewRuntime{fixtureRuntime: newRuntime()},
+		phase:                  "prepare", task: in.RequestID, held: make(chan struct{}), resume: make(chan struct{}),
+	}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "fixture", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		task api.Task
+		err  error
+	}
+	first := make(chan result, 1)
+	go func() {
+		task, err := m.StartTask(t.Context(), in)
+		first <- result{task, err}
+	}()
+	select {
+	case <-f.held:
+	case early := <-first:
+		t.Fatalf("did not reach remote preparation: %+v", early)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	retry, retryErr := m.StartTask(ctx, in)
+	close(f.resume)
+	accepted := <-first
+	if accepted.err != nil || accepted.task.Outcome != "accepted" || f.starts != 1 {
+		t.Fatalf("original start did not dispatch exactly once: %+v starts=%d", accepted, f.starts)
+	}
+	var rejection *api.WorkMessageRejection
+	if !errors.Is(retryErr, context.Canceled) || errors.As(retryErr, &rejection) || retry.Outcome != "unknown" || retry.ID != accepted.task.ID {
+		t.Fatalf("retry received inconsistent receipt: task=%+v error=%v, original=%+v", retry, retryErr, accepted.task)
+	}
+}
