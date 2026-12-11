@@ -1,9 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
-import {spawnSync} from 'node:child_process';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {withWebEpochProof} from './frontend-tests.mjs';
 import {stripTypeScriptTypes} from 'node:module';
 import {ConversationOrder} from '../frontend/src/chat-observation.ts';
 
@@ -106,11 +104,9 @@ test('URL page submission has only the original adapter receipt and never persis
 // Inputs come from actual Go Service/HTTP/SSE handlers. Only browser delivery
 // timing is controlled; no sends, approvals or effect receipts are replayed.
 test('reset then HTTP B then cached A cannot retire the current Runtime',async t=>{
- const directory=mkdtempSync(join(tmpdir(),'bot-epoch-cache-')),file=join(directory,'proof.json');
- t.after(()=>rmSync(directory,{recursive:true,force:true}));
- const producer=spawnSync('go',['test','./internal/websurface','-run','^TestChatResetCacheEpochSequence$','-count=1'],{cwd:new URL('..',import.meta.url),env:{...process.env,GOWORK:'off',CAELIS_BOT_TEST_EPOCH_PROOF:file},encoding:'utf8',timeout:180000});
- assert.equal(producer.status,0,producer.stdout+producer.stderr);
- const proof=JSON.parse(readFileSync(file,'utf8')),order=new ConversationOrder();
+ const readProof=file=>JSON.parse(readFileSync(file,'utf8'));
+ const prepared=process.env.CAELIS_BOT_TEST_EPOCH_PREPARED;
+ const proof=prepared?readProof(prepared):withWebEpochProof(readProof),order=new ConversationOrder();
  let httpReads=0;
  const f=browser(t,(path,body)=>{
   if(httpReads++===0)return {body:{value:proof.http_current}};

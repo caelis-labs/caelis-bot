@@ -85,6 +85,11 @@ func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWo
 	return v, nil
 }
 func (w *localWorkers) InspectLocalWorker(ctx context.Context, runtime string) (api.LocalWorkerSettings, error) {
+	ctx, order, done := w.beginWorkerSelection(ctx)
+	defer done()
+	if err := ctx.Err(); err != nil {
+		return api.LocalWorkerSettings{}, err
+	}
 	w.mu.Lock()
 	current, active := w.defaultRuntime, w.active
 	w.mu.Unlock()
@@ -135,7 +140,7 @@ func (w *localWorkers) InspectLocalWorker(ctx context.Context, runtime string) (
 		if w.defaultRuntime != current || w.active != active {
 			return v, errors.New("worker_configuration_changed")
 		}
-		if err := w.persistSelectionLocked(runtime, w.choices); err != nil {
+		if err := w.commitWorkerSelection(ctx, order, runtime, w.choices); err != nil {
 			return v, err
 		}
 	}
@@ -269,6 +274,11 @@ func workerConnectionIssue(owner any) string {
 	}
 }
 func (w *localWorkers) SaveLocalWorkerModel(ctx context.Context, value api.WorkExecutionSettings) (api.LocalWorkerSettings, error) {
+	ctx, order, done := w.beginWorkerSelection(ctx)
+	defer done()
+	if err := ctx.Err(); err != nil {
+		return api.LocalWorkerSettings{}, err
+	}
 	runtime := w.DefaultRuntime()
 	if runtime == "conversation" {
 		return api.LocalWorkerSettings{}, errors.New("select an explicit worker runtime before changing its model")
@@ -298,7 +308,7 @@ func (w *localWorkers) SaveLocalWorkerModel(ctx context.Context, value api.WorkE
 	if w.DefaultRuntime() != runtime {
 		return api.LocalWorkerSettings{}, errors.New("worker_configuration_changed")
 	}
-	if err := w.persistModelChoice(runtime, value); err != nil {
+	if err := w.persistModelChoice(ctx, order, runtime, value); err != nil {
 		return api.LocalWorkerSettings{}, err
 	}
 	selection, err := w.selectionLocked()
@@ -307,6 +317,11 @@ func (w *localWorkers) SaveLocalWorkerModel(ctx context.Context, value api.WorkE
 }
 
 func (w *localWorkers) saveSelectedModel(ctx context.Context, runtime string, value api.WorkExecutionSettings) error {
+	ctx, order, done := w.beginWorkerSelection(ctx)
+	defer done()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	models, err := w.modelsFromCatalog(ctx, runtime)
 	if err != nil {
 		return err
@@ -319,7 +334,7 @@ func (w *localWorkers) saveSelectedModel(ctx context.Context, runtime string, va
 		return err
 	}
 	defer w.settingsMu.Unlock()
-	return w.persistModelChoice(runtime, value)
+	return w.persistModelChoice(ctx, order, runtime, value)
 }
 
 func (w *localWorkers) validateSelectedModel(ctx context.Context, runtime string, value api.WorkExecutionSettings, models []api.ModelOption) (api.WorkExecutionSettings, error) {
@@ -345,15 +360,64 @@ func (w *localWorkers) validateSelectedModel(ctx context.Context, runtime string
 	return value, api.ValidateWorkExecution(value, models)
 }
 
-func (w *localWorkers) persistModelChoice(runtime string, value api.WorkExecutionSettings) error {
+func (w *localWorkers) persistModelChoice(ctx context.Context, order uint64, runtime string, value api.WorkExecutionSettings) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	choices := make(map[string]api.WorkExecutionSettings, len(w.choices)+1)
 	maps.Copy(choices, w.choices)
 	choices[runtime] = value
+	return w.commitWorkerSelection(ctx, order, runtime, choices)
+}
+
+// Selection order is assigned before discovery or target validation. Only a
+// successful write advances the committed order.
+func (w *localWorkers) beginWorkerSelection(ctx context.Context) (context.Context, uint64, func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	if w.selectionsClosed {
+		cancel()
+		return ctx, 0, cancel
+	}
+	if w.selectionCtx == nil {
+		w.selectionCtx, w.stopSelectionCtx = context.WithCancel(context.Background())
+	}
+	stop := context.AfterFunc(w.selectionCtx, cancel)
+	w.selectionStarted++
+	w.selectionAttempts.Add(1)
+	return ctx, w.selectionStarted, func() {
+		stop()
+		cancel()
+		w.selectionAttempts.Done()
+	}
+}
+
+func (w *localWorkers) stopWorkerSelections() {
+	w.mu.Lock()
+	w.selectionsClosed = true
+	if w.stopSelectionCtx != nil {
+		w.stopSelectionCtx()
+	}
+	w.mu.Unlock()
+	w.selectionAttempts.Wait()
+}
+
+// Caller holds settingsMu and mu. The file and in-memory choice advance as one
+// local commit, with no provider calls in this section.
+func (w *localWorkers) commitWorkerSelection(ctx context.Context, order uint64, runtime string, choices map[string]api.WorkExecutionSettings) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w.selectionsClosed {
+		return context.Canceled
+	}
+	if order < w.selectionCommitted {
+		return &api.SetupBlockedError{Code: "worker_configuration_changed", Message: "A newer Worker choice was already saved."}
+	}
 	if err := w.persistSelectionLocked(runtime, choices); err != nil {
 		return &api.SetupBlockedError{Code: "worker_selection_persistence_failed", Message: "Could not save the Worker model settings. Check that the Bot data directory is writable."}
 	}
+	w.selectionCommitted = order
 	return nil
 }
 
