@@ -69,7 +69,7 @@ test('lunar festivals handle overlapping fixed dates, leap months and both lengt
   ['2024-02-08',[]], ['2024-02-09',['lunar-eve']], ['2025-01-27',[]], ['2025-01-28',['lunar-eve']],
   ['2025-01-29',['spring-festival']], ['2025-01-31',['spring-festival']], ['2025-02-01',[]],
   ['2025-02-12',['lantern']], ['2025-05-31',['dragon-boat']], ['2025-08-29',['qixi']], ['2025-10-06',['mid-autumn']],
-  ['2020-06-25',['dragon-boat']], ['2020-05-27',[]], // leap fourth month
+  ['2020-06-25',['dragon-boat']], ['2009-05-28',['dragon-boat']], ['2009-06-27',[]], // leap fifth month
   ['2025-08-30',[]], ['2020-10-01',['mid-autumn','national-day']],
  ]) {
   f.date(`${date}T20:00:00Z`);
@@ -106,6 +106,16 @@ test('category probabilities are independent of pool size and normalize over eli
   count[category] = (count[category] ?? 0) + 1;
  }
  assert.deepEqual(count,{time:30,context:20,generic:10});
+ const holidayCount = {};
+ for (let i=0; i<80; i++) {
+  const fresh = fixture('2020-10-01T03:30:00Z','Asia/Shanghai');
+  assert.equal(fresh.picker.select(fresh.match('zh-CN')).category,'holiday');
+  fresh.tick(60_000);
+  fresh.random((i+.5)/80);
+  const { category } = fresh.picker.select(fresh.match('zh-CN'));
+  holidayCount[category] = (holidayCount[category] ?? 0) + 1;
+ }
+ assert.deepEqual(holidayCount,{holiday:40,time:30,generic:10});
  f.date('2026-11-17T08:00:00Z');
  for (const [random,category] of [[0,'time'],[.749,'time'],[.75,'generic'],[.999,'generic']]) {
   const fresh=fixture();fresh.random(random);
