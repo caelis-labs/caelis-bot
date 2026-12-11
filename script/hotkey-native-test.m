@@ -1,7 +1,11 @@
 // Direct callback fixtures below do not synthesize physical keyboard input.
+#ifdef BOT_SYNTHETIC_HOTKEYS
+#import "hotkey-native-registry_darwin.h"
+#endif
 #import "../internal/desktop/hotkey_darwin.m"
 #include <stdio.h>
 
+#ifdef BOT_SYNTHETIC_HOTKEYS
 @interface TestHotkeys : BotHotkeys
 @property BOOL physicalDown;
 @end
@@ -18,27 +22,47 @@ static OSStatus event(TestHotkeys *keys,NSUInteger slot,BOOL down,UInt32 revisio
     SetEventParameter(value,kEventParamDirectObject,typeEventHotKeyID,sizeof(id),&id);
     OSStatus result=[keys receive:value];ReleaseEvent(value);return result;
 }
-int main(int argc,char **argv) {@autoreleasepool {
-    NSString *mode=argc>1?@(argv[1]):@"callbacks";
-    if([mode isEqual:@"owner"] || [mode isEqual:@"retry"]){
-        BotHotkeys *keys=[BotHotkeys new];
-        OSStatus status=[keys configureKey:@"F12" flags:11 enabled:YES slot:2];
-        printf("%d\n",(int)status);fflush(stdout);
-        if([mode isEqual:@"retry"] && status==eventHotKeyExistsErr) {
-            for(int i=0;i<100 && status==eventHotKeyExistsErr;i++) {
-                usleep(50000);
-                status=[keys configureKey:@"F12" flags:11 enabled:YES slot:2];
-            }
-            printf("%d\n",(int)status);fflush(stdout);
+#endif
+
+#ifndef BOT_SYNTHETIC_HOTKEYS
+static void reportRegistration(BotHotkeys *keys, NSString *key, int flags) {
+    OSStatus status = [keys configureKey:key flags:flags enabled:YES slot:2];
+    printf("%d\n", (int)status);
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {@autoreleasepool {
+    NSString *mode = argc > 1 ? @(argv[1]) : @"registry";
+    BotHotkeys *keys = [BotHotkeys new];
+    if ([mode isEqual:@"probe-f1"]) {
+        reportRegistration(keys, @"F1", 0);
+        getchar();
+    } else {
+        reportRegistration(keys, @"F12", 11);
+        // The parent signals a retry only after the original owner has exited.
+        if (getchar() == '\n') {
+            reportRegistration(keys, @"F12", 11);
+            getchar();
         }
-        getchar();[keys invalidate];return 0;
     }
-    if([mode isEqual:@"probe-f1"]){
-        BotHotkeys *keys=[BotHotkeys new];
-        OSStatus status=[keys configureKey:@"F1" flags:0 enabled:YES slot:2];
-        printf("%d\n",(int)status);fflush(stdout);
-        getchar();[keys invalidate];return 0;
-    }
+    [keys invalidate];
+    return 0;
+}}
+#else
+static void verifyRegistryLifecycle(void) {
+    BotHotkeys *owner = [BotHotkeys new];
+    BotHotkeys *contender = [BotHotkeys new];
+    require([owner configureKey:@"F12" flags:11 enabled:YES slot:2] == noErr, @"synthetic owner registration");
+    require([contender configureKey:@"F12" flags:11 enabled:YES slot:2] == eventHotKeyExistsErr, @"synthetic conflict");
+    require(!contender.slots[2].registration && contender.slots[2].revision == 0, @"failed registration must preserve the slot");
+    [owner invalidate];
+    require([contender configureKey:@"F12" flags:11 enabled:YES slot:2] == noErr, @"synthetic reacquisition after release");
+    [contender invalidate];
+    puts("PASS synthetic_registry: acquire, conflict, release, reacquire");
+}
+
+int main(void) {@autoreleasepool {
+    verifyRegistryLifecycle();
     TestHotkeys *keys=[TestHotkeys new];
     __block int presses=0,releases=0;
     keys.action=^(NSUInteger slot,BOOL down){if(down)presses++;else releases++;};
@@ -59,6 +83,7 @@ int main(int argc,char **argv) {@autoreleasepool {
     require([keys configureKey:@"F11" flags:11 enabled:NO slot:2]==noErr,@"disable");
     require(event(keys,2,YES,rev)==eventNotHandledErr&&presses==2,@"disabled event");
     [keys invalidate];require(!keys.releaseTimer&&!keys.handler,@"shutdown cleanup");
-    puts("PASS callback_fixture: held repeat, missing release, next press, remap revision, disabled, shutdown");
+    puts("PASS synthetic_callbacks: held repeat, missing release, next press, remap revision, disabled, shutdown");
     return 0;
 }}
+#endif

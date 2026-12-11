@@ -395,6 +395,7 @@
   "workbenchElapsed": "用时 {minutes} 分 {seconds} 秒",
   "workbenchDurationSeconds": "{seconds} 秒",
   "workbenchDurationMinutesSeconds": "{minutes} 分 {seconds} 秒",
+  "workbenchTurnActivity": "执行记录",
   "workbenchTurnCompleted": "已完成",
   "workbenchTurnCompletedDuration": "已完成，用时 {duration}",
   "workbenchTurnFailed": "未完成",

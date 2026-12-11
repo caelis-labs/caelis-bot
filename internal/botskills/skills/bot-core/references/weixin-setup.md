@@ -3,14 +3,19 @@
 Use Settings → Messaging → Weixin. Ask the user to scan the code and follow the
 prompt on their phone. If Weixin shows a verification code, have the user enter
 it in Settings. The user then confirms the displayed masked account on the host.
-Never request codes, tokens or pairing screenshots in chat.
+Never request codes, tokens or pairing screenshots in chat. If pairing changes, ask the user to
+review the current masked account and confirm it again in Settings.
 
 Weixin accepts text, images and ordinary files from one paired user's private chat.
 The same Bot conversation provides attachment previews and file handles on desktop.
 Use the supplied image or file content when answering. An attachment failure rejects
 the whole message. If the original submission is uncertain, check its receipt before
 asking the user to resend. Groups and quoted-message authority are unsupported.
-Pause retains pairing. Removal deletes local credentials.
+Pause retains pairing. Removal deletes local credentials. If settings shows Finish
+removing connection, use that action to complete the original removal. The app
+confirms the saved removal before deleting its credential.
+If the connection changes while a removal confirmation is open, have the user
+review the current connection and open a new confirmation.
 
 ## Commands and delivery
 

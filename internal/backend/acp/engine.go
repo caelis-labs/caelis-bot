@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,6 +137,7 @@ type Engine struct {
 	state, issue      string
 	closed, retained  bool
 	reconnecting      bool
+	promptSettlements map[chan struct{}]struct{}
 	life              context.Context
 	cancel            context.CancelFunc
 }
@@ -524,15 +526,51 @@ func (e *Engine) RecoveryState() api.RecoveryState {
 
 func (e *Engine) Close(ctx context.Context) error { return e.close(ctx, false) }
 
+// Prompt dispatch registers its settlement while holding op. Shutdown closes
+// admission with the same lock before waiting for the admitted writes.
+func (e *Engine) trackPromptSettlement() func() {
+	done := make(chan struct{})
+	e.mu.Lock()
+	if e.promptSettlements == nil {
+		e.promptSettlements = make(map[chan struct{}]struct{})
+	}
+	e.promptSettlements[done] = struct{}{}
+	e.mu.Unlock()
+	return func() {
+		e.mu.Lock()
+		delete(e.promptSettlements, done)
+		close(done)
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) waitForPromptSettlements(ctx context.Context) error {
+	if err := lockwait.Lock(ctx, &e.mu); err != nil {
+		return err
+	}
+	pending := slices.Collect(maps.Keys(e.promptSettlements))
+	e.mu.Unlock()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
+
 func (e *Engine) close(ctx context.Context, updating bool) error {
 	if err := lockwait.Lock(ctx, &e.op); err != nil {
 		return err
 	}
 	defer e.op.Unlock()
-	e.mu.Lock()
+	if err := lockwait.Lock(ctx, &e.mu); err != nil {
+		return err
+	}
 	if e.closed {
 		e.mu.Unlock()
-		return nil
+		return e.waitForPromptSettlements(ctx)
 	}
 	if updating {
 		if err := e.checkUpdateDetachLocked(); err != nil {
@@ -562,7 +600,7 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 	for _, c := range children {
 		err = errors.Join(err, c.shutdown(ctx))
 	}
-	return err
+	return errors.Join(err, e.waitForPromptSettlements(ctx))
 }
 
 func (e *Engine) Snapshot() api.Snapshot { e.mu.Lock(); defer e.mu.Unlock(); return e.snapshot() }
@@ -743,40 +781,57 @@ func (e *Engine) ResidentMCPInvocation(scope, id string) (api.ToolInvocation, bo
 	return api.ToolInvocation{}, false
 }
 
-// EnableResident attaches a resident to the existing local Worker owner.
-// Workers keep their child processes and bindings through an ingress switch.
-func (e *Engine) EnableResident(ctx context.Context, agent Agent, execution api.ExecutionSettings) error {
-	if err := lockwait.Lock(ctx, &e.op); err != nil {
-		return err
+// TryEnableResident attaches a resident to the existing Worker owner and binds
+// its Bot tools in the same adapter operation. A busy Worker is left untouched.
+func (e *Engine) TryEnableResident(ctx context.Context, agent Agent, execution api.ExecutionSettings, bind func() error) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !e.op.TryLock() {
+		return false, nil
 	}
 	defer e.op.Unlock()
+
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed || !e.retained || agent.Command != e.options.Agent.Command || agent.ID != e.options.Agent.ID || !slices.Equal(agent.Args, e.options.Agent.Args) {
-		return errors.New("The original ACP Worker owner uses a different connection.")
+		e.mu.Unlock()
+		return false, errors.New("The original ACP Worker owner uses a different connection.")
 	}
 	s, err := readSession(filepath.Join(e.options.Directory, "acp-resident.json"))
 	if err != nil {
-		return err
+		e.mu.Unlock()
+		return false, err
 	}
 	past, err := e.readPast(s)
 	if err != nil {
-		return err
+		e.mu.Unlock()
+		return false, err
 	}
+	originalExecution, originalNotebook := e.options.Execution, e.options.Notebook
+	state, issue := e.state, e.issue
 	e.resident, e.past, e.retained, e.options.Execution = s, past, false, execution
 	e.state, e.issue = "disconnected", ""
-	e.signal()
-	return nil
-}
+	e.mu.Unlock()
 
-func (e *Engine) DiscardResident() {
-	e.op.Lock()
-	defer e.op.Unlock()
+	err = bind()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.resident != nil && e.resident.connection == nil {
-		e.resident, e.tools, e.retained = nil, nil, true
-		e.state, e.issue = "ready", ""
-		e.signal()
+	if err != nil {
+		e.resident, e.past, e.tools, e.retained = nil, nil, nil, true
+		e.options.Execution, e.options.Notebook = originalExecution, originalNotebook
+		e.state, e.issue = state, issue
 	}
+	e.signal()
+	return err == nil, err
+}
+
+// WaitForResidentPromotion waits on the current adapter operation without
+// modifying its Worker. The caller rechecks ownership and selection order
+// before another nonblocking promotion attempt.
+func (e *Engine) WaitForResidentPromotion(ctx context.Context) error {
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return err
+	}
+	e.op.Unlock()
+	return nil
 }

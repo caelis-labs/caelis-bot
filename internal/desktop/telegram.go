@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 )
 
@@ -22,11 +23,11 @@ func (s *Service) ConnectTelegram(token string, takeOver bool) (telegram.Status,
 	defer cancel()
 	return s.telegram.Connect(ctx, token, takeOver)
 }
-func (s *Service) ConfirmTelegram() (telegram.Status, error) {
+func (s *Service) ConfirmTelegram(confirmationID string) (telegram.Status, error) {
 	if s.telegram == nil {
 		return s.TelegramStatus(), errors.New("unavailable")
 	}
-	return s.telegram.Confirm()
+	return s.telegram.Confirm(confirmationID)
 }
 func (s *Service) DisconnectTelegram() (telegram.Status, error) {
 	if s.telegram == nil {
@@ -34,11 +35,23 @@ func (s *Service) DisconnectTelegram() (telegram.Status, error) {
 	}
 	return s.telegram.Disconnect()
 }
-func (s *Service) ForgetTelegram() (telegram.Status, error) {
+func (s *Service) ForgetTelegram(target string) (telegram.Status, error) {
 	if s.telegram == nil {
 		return s.TelegramStatus(), errors.New("unavailable")
 	}
-	return s.telegram.Forget()
+	status, err := s.telegram.Forget(target)
+	var rejected *api.ActionRejectedError
+	if errors.Is(err, api.ErrChannelRemovalUnconfirmed) || errors.As(err, &rejected) {
+		return status, err
+	}
+	// A confirmed unpairing returns its remaining cleanup as actionable status.
+	return status, nil
+}
+func (s *Service) FinishTelegramRemoval(removalID string) (telegram.Status, error) {
+	if s.telegram == nil {
+		return s.TelegramStatus(), errors.New("unavailable")
+	}
+	return s.telegram.FinishRemoval(removalID), nil
 }
 func (s *Service) OpenTelegramSetup(pair bool) error {
 	return openTelegramSetup(s.TelegramStatus(), pair, s.openExternalURL)

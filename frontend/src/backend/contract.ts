@@ -707,6 +707,7 @@ export interface WorkerHistory {
   before?: string;
   items: Array<Item>;
   elapsedMs?: Record<string, number>;
+  turnStatuses?: Record<string, string>;
 }
 export interface WorkerPairingDecision {
   id: string;

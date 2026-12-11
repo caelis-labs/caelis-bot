@@ -395,6 +395,7 @@
   "workbenchElapsed": "Time spent {minutes} min {seconds} sec",
   "workbenchDurationSeconds": "{seconds}s",
   "workbenchDurationMinutesSeconds": "{minutes}m {seconds}s",
+  "workbenchTurnActivity": "Activity",
   "workbenchTurnCompleted": "Completed",
   "workbenchTurnCompletedDuration": "Completed in {duration}",
   "workbenchTurnFailed": "Failed",

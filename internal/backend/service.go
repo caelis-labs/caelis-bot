@@ -60,6 +60,7 @@ type Service struct {
 	workExecutionFile           string
 	workExecutionSettings       api.WorkExecutionSettings
 	configurationMu             sync.Mutex
+	runtimeWriteMu              sync.Mutex // Serializes active route and connection file publication.
 	runtimeFile                 string
 	runtimeSettings             api.RuntimeSettings
 	runtimeLoadError            error
@@ -566,6 +567,13 @@ func (s *Service) StartBotHistoryArchive(dataRoot string) {
 	if s.chat != nil {
 		s.chat.StartHistoryArchive(dataRoot, s.nonConversationItem)
 	}
+}
+
+func (s *Service) WaitForBotHistoryArchiveStartup(ctx context.Context) error {
+	if s.chat == nil {
+		return errors.New("Bot history archive is not configured")
+	}
+	return s.chat.WaitForArchiveStartup(ctx)
 }
 
 func (s *Service) BotConversationActivity(ctx context.Context, request string) (time.Time, bool, error) {

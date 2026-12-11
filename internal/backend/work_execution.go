@@ -34,16 +34,23 @@ func (s *Service) WorkExecutionSettings() api.WorkExecutionSettings {
 }
 
 func (s *Service) SaveWorkExecutionSettings(ctx context.Context, v api.WorkExecutionSettings) error {
-	s.configurationMu.Lock()
-	defer s.configurationMu.Unlock()
 	if err := api.ValidateExecutionSettings(v.Execution()); err != nil {
 		return err
 	}
-	e, ok := s.currentEngine().(api.WorkExecutionProvider)
+	engine := s.currentEngine()
+	e, ok := engine.(api.WorkExecutionProvider)
 	if !ok {
 		return errors.New("当前运行时不支持独立工作模型")
 	}
 	return e.ChangeWorkExecution(ctx, v, func() error {
+		s.configurationMu.Lock()
+		defer s.configurationMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if s.currentEngine() != engine {
+			return errors.New("工作模型设置所属运行时已切换")
+		}
 		if err := saveRuntimeSettings(s.workExecutionFile, v); err != nil {
 			return errors.New("工作模型设置未能保存，原有设置保持不变")
 		}

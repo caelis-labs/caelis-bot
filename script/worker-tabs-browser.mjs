@@ -103,6 +103,26 @@ async page=>{
  const toggle=page.locator('.desktop-split-toggle'),editor=pane.locator('textarea.composer-editor'),scroll=pane.locator('.worker-chat-scroll');
  const tab=task=>pane.getByRole('tab',{name:task.title,exact:true});
  const active=pane.getByRole('tab',{selected:true});
+ const alignment=[];
+ const measureAlignment=async scenario=>{
+  const geometry=await pane.locator('.worker-tab-bar').evaluate(bar=>{
+   const top=bar.getBoundingClientRect().top;
+   const center=node=>{const rect=node.getBoundingClientRect();return rect.top+rect.height/2-top;};
+   const track=bar.querySelector('.worker-tab-strip');
+   const tab=track.querySelector('.worker-tab[data-active]');
+   const select=tab.querySelector('[role="tab"]');
+   const close=tab.querySelector('.worker-tab-close'),add=bar.querySelector('.worker-tab-add');
+   const list=select.querySelector(':scope > svg');
+   return {barHeight:bar.getBoundingClientRect().height,centers:{
+    tab:center(tab),select:center(select),title:center(select.querySelector('.worker-tab-title')),
+    close:center(close),closeIcon:center(close.querySelector('svg')),add:center(add),addIcon:center(add.querySelector('svg')),
+    ...(list?{listIcon:center(list)}:{}),
+   },hitAreas:[close,add].map(button=>{const {width,height}=button.getBoundingClientRect();return [width,height];}),
+    overflow:track.scrollWidth-track.clientWidth};
+  });
+  alignment.push({scenario,...geometry});
+  return geometry;
+ };
  const row=task=>pane.locator('.desktop-worker-row').filter({hasText:task.title});
  const capsule=task=>page.locator('.task-message-action').filter({hasText:task.title});
  const methodCalls=method=>calls.filter(call=>call.method===method);
@@ -127,9 +147,11 @@ async page=>{
  await row(a).waitFor();
  await verifyCapsules(runningCapsules);
  const initial=await active.getAttribute('id');
+ await measureAlignment('empty tab');
  await page.screenshot({path:prefix+'-new-tab.png'});
  await row(a).click();
  await expectActive(a);
+ await measureAlignment('ordinary task');
  check(await active.getAttribute('id')===initial,'first task did not fill the new tab');
  await editor.fill('Draft A before switching');
  await scroll.getByText(a.id+' · 36',{exact:false}).waitFor();
@@ -232,16 +254,22 @@ async page=>{
  }
  await page.screenshot({path:prefix+'-no-background-spinner.png'});
  await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),{[a.id]:'running',[b.id]:'running',[c.id]:'running'});
- await tab(c).press('Escape');
- await tab(c).press('Home');
- await expectActive(a);
- await tab(a).press('End');
- await expectActive(c);
+ const expectFocused=async task=>{
+  await expectActive(task);
+  check(await tab(task).evaluate(node=>node===document.activeElement),'keyboard focus did not follow the selected Worker tab');
+ };
+ await expectFocused(c);
+ await page.keyboard.press('Home');
+ await expectFocused(a);
+ await page.keyboard.press('End');
+ await expectFocused(c);
  await tooltip.getByText(c.title,{exact:true}).waitFor();
- check(await tooltip.innerText()===c.title,'missing model fields added placeholder text');
+ check(await tab(c).getAttribute('aria-describedby')===await tooltip.getAttribute('id'),'focused Worker tab was not associated with its tooltip');
+ check(await tooltip.textContent()===c.title,'missing model fields added placeholder text');
  check(await tab(c).locator('.worker-tab-title').evaluate(node=>node.scrollWidth>node.clientWidth),'long title was not ellipsized');
- await tab(c).press('Escape');
+ await page.keyboard.press('Escape');
  await tooltip.waitFor({state:'hidden'});
+ await expectFocused(c);
  // Open enough tabs to exceed the former five-task history cache.
  for(const task of tasks.slice(3)){
   await capsule(task).click();
@@ -268,8 +296,13 @@ async page=>{
   await page.screenshot({path:'output/playwright/pr432/worker-'+(web?'web':'desktop')+'-'+label+'.png'});
   return position;
  };
+ await page.setViewportSize({width:900,height:860});
+ await page.locator('.desktop-chat-divider').waitFor();
+ const splitAlignment=await measureAlignment('multiple tabs in a narrow split');
+ check(splitAlignment.overflow>0,'the narrow split did not overflow the tab track');
  const shortTooltip=await tooltipPosition(tasks.at(-1),1440,'short-right-wide');
  const shortTooltipCompact=await tooltipPosition(tasks.at(-1),600,'short-right-compact');
+ await measureAlignment('multiple tabs in a narrow panel');
  check(shortTooltipCompact.left>shortTooltipCompact.barWidth-328+8&&Math.abs(shortTooltipCompact.left-shortTooltipCompact.anchor)<=1,'short fixture does not exercise the former fixed-width clamp');
  await page.setViewportSize({width:1440,height:860});
  await tab(c).click();
@@ -411,7 +444,10 @@ async page=>{
  await page.screenshot({path:prefix+'-default-list-reopened.png'});
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
  check(!errors.length,errors.join('\n'));
- return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
+ check(alignment.every(({centers,hitAreas})=>hitAreas.every(area=>area.every(size=>size>=28))&&
+  Object.values(centers).every(center=>Math.abs(center-centers.tab)<=0.5)),
+ 'Worker tab controls did not share a center line or lost hit area: '+JSON.stringify(alignment));
+ return {surface:web?'Web':'desktop renderer',locale,alignment,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
   approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,
   lastCloseRetry:web,backgroundStatusWithdrawn:true,tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};

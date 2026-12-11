@@ -52,29 +52,28 @@ func TestExplicitProfileStartsNotebookArchiveAndRecoversOnReopen(t *testing.T) {
 		return filepath.Join(root, notebook.DirectoryName, notebook.HistoryDirectory, filepath.FromSlash(date.Format("2006/01/02")+".log"))
 	}
 	first, next := archived(date), archived(date.AddDate(0, 0, 1))
-	awaitText := func(path, marker string) {
+	checkText := func(path, marker string) {
 		t.Helper()
-		for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			body, err := os.ReadFile(path)
-			if marker == "" && errors.Is(err, os.ErrNotExist) || marker != "" && err == nil && strings.Contains(string(body), marker) {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("expected %q at %q: %v", marker, path, err)
-			}
+		body, err := os.ReadFile(path)
+		if marker == "" && errors.Is(err, os.ErrNotExist) || marker != "" && err == nil && strings.Contains(string(body), marker) {
+			return
 		}
+		t.Fatalf("expected %q at %q: %v", marker, path, err)
 	}
 	start := func(product *productAssembly) {
 		t.Helper()
 		if err := product.StartForLaunch(true); err != nil {
 			t.Fatal(err)
 		}
+		if err := product.Core.Backend.WaitForBotHistoryArchiveStartup(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	product := open()
 	product.Core.Backend.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "original", Kind: "assistant", Status: "completed", Text: "first fixture", SeenAt: date.UnixMicro()}}})
 	start(product)
-	awaitText(first, "first fixture")
-	awaitText(filepath.Join(root, notebook.DirectoryName, "MEMORY.md"), "# Memory")
+	checkText(first, "first fixture")
+	checkText(filepath.Join(root, notebook.DirectoryName, "MEMORY.md"), "# Memory")
 	if info, err := os.Lstat(filepath.Join(root, notebook.DirectoryName, notebook.HistoryDirectory)); err != nil || !info.IsDir() {
 		t.Fatalf("archive is not a real Notebook directory: %v", err)
 	}
@@ -99,20 +98,20 @@ func TestExplicitProfileStartsNotebookArchiveAndRecoversOnReopen(t *testing.T) {
 		{ID: "third", Kind: "assistant", Status: "completed", Text: "independent fixture", SeenAt: date.AddDate(0, 0, 2).UnixMicro()},
 	}})
 	start(product)
-	awaitText(archived(date.AddDate(0, 0, 2)), "independent fixture")
-	awaitText(first, "first fixture")
+	checkText(archived(date.AddDate(0, 0, 2)), "independent fixture")
+	checkText(first, "first fixture")
 	if err := product.Core.Close(); err != nil {
 		t.Fatal(err)
 	}
-	awaitText(legacy, "first fixture")
+	checkText(legacy, "first fixture")
 	if err := os.Remove(next); err != nil {
 		t.Fatal(err)
 	}
 	product = open()
 	start(product)
-	awaitText(next, "queued fixture")
-	awaitText(first, "first fixture")
-	awaitText(legacy, "")
+	checkText(next, "queued fixture")
+	checkText(first, "first fixture")
+	checkText(legacy, "")
 	body, err := os.ReadFile(rules)
 	if err != nil || string(body) != userRules {
 		t.Fatalf("custom Notebook rules did not survive archive reopen: %v", err)

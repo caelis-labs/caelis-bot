@@ -22,7 +22,7 @@ func TestUnpairedStartRequiresCurrentUnexpiredPayloadAndGivesPrivateGuidance(t *
 			if b.Status().Candidate != "" || b.Status().Paired || b.Status().PairURL != before || len(f.texts) != 1 || !strings.Contains(f.texts[0], "complete pairing link") || strings.Contains(f.texts[0], "SYNTHETIC_") {
 				t.Fatal("unbound Start authorized or disclosed pairing state")
 			}
-			if _, err := b.Confirm(); err == nil {
+			if _, err := b.Confirm(b.Status().ConfirmationID); err == nil {
 				t.Fatal("ordinary Start was confirmable")
 			}
 		})
@@ -74,14 +74,14 @@ func TestPairPayloadStatusPropagationStillRequiresExplicitConfirmation(t *testin
 	encoded, _ := json.Marshal(s)
 	var dto map[string]any
 	_ = json.Unmarshal(encoded, &dto)
-	if dto["candidate"] != s.Candidate || dto["paired"] != false || dto["pairURL"] != s.PairURL {
+	if dto["candidate"] != s.Candidate || dto["confirmationId"] != s.ConfirmationID || s.ConfirmationID == "" || dto["paired"] != false || dto["pairURL"] != s.PairURL {
 		t.Fatal("candidate DTO did not propagate")
 	}
-	s, err := b.Confirm()
+	s, err := b.Confirm(b.Status().ConfirmationID)
 	if err != nil || !s.Paired || s.Owner == "" || s.Candidate != "" || s.PairURL != "" || b.nonce != "" {
 		t.Fatal("confirmed DTO or nonce consumption failed")
 	}
-	if _, err := b.Confirm(); err == nil {
+	if _, err := b.Confirm(b.Status().ConfirmationID); err == nil {
 		t.Fatal("consumed payload remained confirmable")
 	}
 }
@@ -105,8 +105,12 @@ func TestExpiredPairPayloadAndPrivateChatBoundaries(t *testing.T) {
 		t.Fatal("non-private or Bot sender accepted")
 	}
 	b.input(t.Context(), f, message(4, 10, 20, "/start "+b.nonce))
+	shown := b.Status()
 	b.expires = time.Now().Add(-time.Minute)
-	if _, err := b.Confirm(); err == nil || b.Status().Paired {
+	if shown.ConfirmationID == "" || b.Status().ConfirmationID != "" {
+		t.Fatal("expired candidate still exposes confirmation")
+	}
+	if _, err := b.Confirm(shown.ConfirmationID); err == nil || b.Status().Paired {
 		t.Fatal("expired candidate was authorized")
 	}
 }
@@ -166,7 +170,7 @@ func TestSyntheticPollerDistinguishesOrdinaryStartAndRenewedPairLink(t *testing.
 	if b.Status().Paired {
 		t.Fatal("polling bypassed explicit account confirmation")
 	}
-	confirmed, err := b.Confirm()
+	confirmed, err := b.Confirm(b.Status().ConfirmationID)
 	if err != nil || !confirmed.Paired || confirmed.PairURL != "" {
 		t.Fatal("confirmed status did not propagate")
 	}

@@ -64,7 +64,7 @@ async page=>{
  if(!await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw Error('pair-link fallback overflowed a narrow window');
  await page.screenshot({path:'output/playwright/telegram-web-copy-narrow.png'});
  await page.setViewportSize({width:1280,height:720});
- await page.evaluate(()=>{fixtureTelegram.candidate='Synthetic Owner'});
+ await page.evaluate(()=>{Object.assign(fixtureTelegram,{candidate:'Synthetic Owner',confirmationId:'fixture-confirmation'})});
  await page.getByRole('heading',{name:'确认 Telegram 账号'}).waitFor();
  if(await page.locator('.channel-account-avatar').textContent()!=='SO')throw Error('candidate avatar did not match the reported account');
  await page.getByText('Synthetic Owner 是你的 Telegram 账号吗？',{exact:true}).waitFor();

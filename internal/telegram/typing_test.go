@@ -462,7 +462,7 @@ func TestTypingBridgeDisconnectAndForgetJoinLoop(t *testing.T) {
 	if got := fakeActionCount(f); got != count {
 		t.Fatalf("typing continued after disconnect: %d -> %d", count, got)
 	}
-	if _, err := b.Forget(); err != nil {
+	if _, err := b.Forget(b.Status().RemovalTarget); err != nil {
 		t.Fatal(err)
 	}
 	if got := fakeActionCount(f); got != count {

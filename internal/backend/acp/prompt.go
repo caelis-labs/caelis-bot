@@ -303,9 +303,11 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		e.mu.Unlock()
 		return out, err
 	}
+	finishSettlement := e.trackPromptSettlement()
 	go func() {
 		reason, err := req.wait(e.life, c, t)
 		e.settle(s, t, reason, err, false)
+		finishSettlement()
 		if kind == "start" || kind == "send" {
 			e.trimAfterWorkerTurn()
 		}

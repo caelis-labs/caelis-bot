@@ -31,15 +31,16 @@ type profile struct {
 	View         api.Machine           `json:"view"`
 }
 type disk struct {
-	MutationFloor   int64                                `json:"mutationFloor,omitempty"`
-	Mutations       map[string]api.MachineMutationResult `json:"mutations,omitempty"`
-	Version         int                                  `json:"version"`
-	ProfileID       string                               `json:"profileId"`
-	Profiles        map[string]profile                   `json:"profiles"`
-	Routes          map[string]string                    `json:"routes"`
-	Runtimes        map[string]string                    `json:"runtimes"`
-	Reservations    map[string]bool                      `json:"reservations,omitempty"`
-	ReservationKeys map[string]string                    `json:"reservationKeys,omitempty"`
+	MutationFloor     int64                                `json:"mutationFloor,omitempty"`
+	Mutations         map[string]api.MachineMutationResult `json:"mutations,omitempty"`
+	Version           int                                  `json:"version"`
+	ProfileID         string                               `json:"profileId"`
+	Profiles          map[string]profile                   `json:"profiles"`
+	Routes            map[string]string                    `json:"routes"`
+	Runtimes          map[string]string                    `json:"runtimes"`
+	Reservations      map[string]bool                      `json:"reservations,omitempty"`
+	ReservationKeys   map[string]string                    `json:"reservationKeys,omitempty"`
+	LocalReservations map[string]bool                      `json:"localReservations,omitempty"`
 }
 type Service struct {
 	diagnostics             func(diagnosticlog.Record)
@@ -49,6 +50,7 @@ type Service struct {
 	legacyUnpublished       bool
 	mutationMu              sync.Mutex
 	mutations               map[string]api.MachineMutationResult
+	rejectedBindings        map[string]string
 	ssh                     *sshtransport.Transport
 	pairingActive           map[string]int
 	peerApprovalFingerprint string
@@ -80,7 +82,7 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 	if _, err := os.Stat(filepath.Join(root, "machines-v2.json")); err == nil {
 		s.registry = filepath.Join(root, "machines-v2.json")
 	}
-	data, err := os.ReadFile(s.registry)
+	data, err := localstate.ReadAfterWrites(s.registry)
 	if err == nil {
 		if json.Unmarshal(data, &s.state) != nil || (s.state.Version != 1 && s.state.Version != 2) || s.state.ProfileID == "" || s.state.Profiles == nil || s.state.Routes == nil || s.state.Runtimes == nil {
 			s.loadErr = errors.New("machine store invalid")
@@ -95,6 +97,7 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 		s.state = migratedLegacy(s.state)
 		s.legacyUnpublished = true
 	}
+	s.state.discardLocalReservations()
 	if s.state.Mutations == nil {
 		s.state.Mutations = map[string]api.MachineMutationResult{}
 	}
@@ -128,10 +131,14 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 	return s, s.loadErr
 }
 func (s *Service) save() error {
+	return s.saveRegistry(localstate.Write)
+}
+
+func (s *Service) saveRegistry(write func(string, any) error) error {
 	if s.loadErr != nil {
 		return s.loadErr
 	}
-	err := localstate.Write(s.registry, s.state)
+	err := write(s.registry, s.state)
 	if err == nil {
 		s.legacyUnpublished = false
 	}
@@ -160,6 +167,7 @@ func (s *Service) reloadLocked() {
 	if err != nil || json.Unmarshal(b, &restored) != nil || restored.Version != 2 || restored.ProfileID == "" || restored.Profiles == nil || restored.Routes == nil {
 		return
 	}
+	restored.discardLocalReservations()
 	if restored.Runtimes == nil {
 		restored.Runtimes = map[string]string{}
 	}

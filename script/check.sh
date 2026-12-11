@@ -25,6 +25,10 @@ npm run build
 if [[ "$mode" == portable || "$mode" == portable-shared ]]; then
   # Warm shared non-race Go packages before frontend tests (web-approval-url runs a Go fixture).
   bash script/check-portable-go.sh portable
+  # The scheduler is covered under race. Exercise its built-bundle iLink path
+  # separately because the real compiler fixture is selected only without race.
+  test -s frontend/dist/a2ui-channel.js
+  go test -p 1 -count=1 -run '^TestBundledA2UICardsUseOriginalWeixinTextAndQuota$' ./internal/weixin
   node script/frontend-tests.mjs
   if [[ "$mode" == portable ]]; then
     bash script/check-portable-go.sh race

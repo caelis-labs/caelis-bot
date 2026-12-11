@@ -73,8 +73,15 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 		b.output(ctx, p)
 		b.mu.Lock()
 		used := b.state.Window.Used
+		pendingProjection := false
+		for _, q := range b.state.Delivery.Queue {
+			if q.Projection != nil && !q.Held && b.replyCurrentLocked(q) {
+				pendingProjection = true
+				break
+			}
+		}
 		b.mu.Unlock()
-		if used == 0 {
+		if used == 0 && !pendingProjection {
 			b.localFeedback(ctx, p, in, "当前没有可继续推送的正文或进展。")
 		}
 
