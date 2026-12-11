@@ -4,7 +4,7 @@ import {writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fixtureRuntime} from './desktop-settings-fixture.mjs';
-const state=`window.fixtureTelegram={enabled:true,bot:'fixture_caelis_bot',owner:'',paired:false,candidate:'',pairURL:'https://t.me/fixture_caelis_bot?start=SYNTHETIC_pair%2D9&extra=keep%2Fvalue#fixture',issue:''};window.fixtureNativeLinks=[];`;
+const state=`window.fixtureTelegram={enabled:true,bot:'fixture_caelis_bot',owner:'',paired:false,candidate:'',removalTarget:'fixture-removal-target',pairURL:'https://t.me/fixture_caelis_bot?start=SYNTHETIC_pair%2D9&extra=keep%2Fvalue#fixture',issue:''};window.fixtureNativeLinks=[];`;
 const runtime=state+fixtureRuntime.replace('calls.push(method);',`calls.push(method);
  if(window.fixtureChannelCall&&['TelegramStatus','WeixinStatus','ConfirmTelegram','ConfirmWeixinPairing','ForgetTelegram','ForgetWeixin','FinishTelegramRemoval','FinishWeixinRemoval'].includes(method)){
   const result=await window.fixtureChannelCall(method,args);
