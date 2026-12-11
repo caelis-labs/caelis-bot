@@ -8,6 +8,9 @@ const state=`window.fixtureTelegram={enabled:true,bot:'fixture_caelis_bot',owner
 const runtime=state+fixtureRuntime.replace("case 'TelegramStatus':return {enabled:false,bot:'',owner:'',paired:false,candidate:'',pairURL:'',issue:''};",`case 'TelegramStatus':return structuredClone(window.fixtureTelegram);
  case 'OpenTelegramSetup':window.fixtureNativeLinks.push({pair:args[0],url:args[0]?(window.fixtureTelegram.pairURL||'https://t.me/'+window.fixtureTelegram.bot):'https://t.me/BotFather'});if(window.fixtureOpenFailure)throw Error('synthetic opener unavailable');return;
  case 'CopyText':if(window.fixtureCopyFailure)throw Error('synthetic clipboard denied');window.fixtureCopied=args[0];return;
+ case 'ConnectTelegram':
+  if(args[0]!=='SYNTHETIC_INVALID_TOKEN')throw Error('unexpected fixture token');
+  window.fixtureTelegram.issue='invalid_token';throw Error('synthetic invalid token');
  case 'ConfirmTelegram':if(!window.fixtureTelegram.candidate)throw Error('synthetic candidate required');Object.assign(window.fixtureTelegram,{paired:true,owner:window.fixtureTelegram.candidate,candidate:'',pairURL:''});return structuredClone(window.fixtureTelegram);`);
 const baseline=process.env.BOT_TELEGRAM_BASELINE;
 if(baseline&&!/^[a-f0-9]{7,40}$/i.test(baseline))throw Error('Baseline must be a commit SHA');

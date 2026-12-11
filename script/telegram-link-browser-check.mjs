@@ -15,9 +15,15 @@ async page=>{
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   if(path==='/api/v1/tasks/worker-list')return route.fulfill({json:{value:[]}});
   const method=names[path];apiCalls.push(method??'unsupported');
-  if(['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(method))throw Error('unexpected configuration mutation');
+  if(['DisconnectTelegram','ForgetTelegram'].includes(method))throw Error('unexpected configuration mutation');
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
-  const value=await page.evaluate(async({method,args})=>fixtureCall.ByName(method,...args),{method,args:route.request().postDataJSON()?.args??[]});
+  const args=route.request().postDataJSON()?.args??[];
+  if(method==='ConnectTelegram'){
+   if(args[0]!=='SYNTHETIC_INVALID_TOKEN'||args[1]!==false)throw Error('unexpected fixture connection arguments');
+   await page.evaluate(()=>{fixtureTelegram.issue='invalid_token'});
+   return route.fulfill({status:400,json:{error:'invalid_token'}});
+  }
+  const value=await page.evaluate(async({method,args})=>fixtureCall.ByName(method,...args),{method,args});
   return route.fulfill({json:{value}});
  });
  await page.goto(base+'/web.html#/settings/telegram');
@@ -65,7 +71,36 @@ async page=>{
  await page.evaluate(()=>Object.assign(fixtureTelegram,{issue:'',pairURL:'javascript:alert(1)'}));
  await page.getByRole('button',{name:'在 Telegram 打开',exact:true,disabled:true}).waitFor();
  await page.evaluate(()=>Object.assign(fixtureTelegram,{enabled:false,bot:'',pairURL:'',issue:''}));
- await open(page.getByRole('link',{name:'打开 BotFather',exact:true}),'https://t.me/BotFather');
+ await open(page.getByRole('link',{name:'创建 Telegram Bot',exact:true}),'https://t.me/BotFather');
+ const form=page.locator('.telegram-setup form'),input=page.getByLabel('Bot Token',{exact:true}),submit=form.getByRole('button',{name:'连接 Telegram'});
+ if(!await submit.isDisabled()||await input.getAttribute('type')!=='password')throw Error('initial token form must be masked and empty');
+ const geometry=async()=>page.evaluate(()=>{
+  const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+  const pane=rect('.settings-main'),field=rect('.telegram-token-field'),submit=rect('.telegram-connect');
+  return {width:innerWidth,ratio:field.width/pane.width,equal:field.width===submit.width,
+   centered:Math.abs((field.left+field.right)-(pane.left+pane.right))<18,
+   fits:document.documentElement.scrollWidth<=innerWidth&&field.left>=pane.left&&field.right<=pane.right};
+ });
+ await page.setViewportSize({width:1280,height:820});
+ const wide=await geometry();
+ if(!wide.equal||!wide.centered||wide.ratio<.56||wide.ratio>.64)throw Error('unexpected desktop geometry '+JSON.stringify(wide));
+ await page.screenshot({path:'output/playwright/telegram-setup-wide.png'});
+ await page.setViewportSize({width:390,height:700});
+ const narrow=await geometry();
+ if(!narrow.equal||!narrow.fits||narrow.ratio<.85)throw Error('unexpected narrow geometry '+JSON.stringify(narrow));
+ await page.screenshot({path:'output/playwright/telegram-setup-narrow.png'});
+ await page.getByText('如何获取 Bot Token？',{exact:true}).click();
+ await page.getByText(/新建 Bot：.*\/newbot/).waitFor();
+ await page.getByText(/已有机器人？.*\/mybots/).waitFor();
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>{throw Error('synthetic permission denied');}}}));
+ await page.getByRole('button',{name:'粘贴 Bot Token'}).click();
+ await page.getByText('请在输入框中手动粘贴 Bot Token。').waitFor();
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=> 'SYNTHETIC_INVALID_TOKEN'}}));
+ await page.getByRole('button',{name:'粘贴 Bot Token'}).click();
+ await input.press('Enter');
+ await form.getByRole('alert').waitFor();
+ if(await input.inputValue()||await input.getAttribute('aria-invalid')!=='true'||!await submit.isDisabled())throw Error('invalid token was retained or lost inline feedback');
+ await page.screenshot({path:'output/playwright/telegram-invalid-narrow.png'});
  const web={opened,windowOpenCalls:await page.evaluate(()=>fixtureWindowOpens),copy:true,manualCopy:true,narrowFits:true,candidateThenExplicitConfirmation:true,expiredLinkRemoved:true,invalidProtocolDisabled:true,nativeOpenCalls:await page.evaluate(()=>fixtureNativeLinks.length)};
  if(web.windowOpenCalls||web.nativeOpenCalls)throw Error('web used a programmatic/native opener');
  const before=apiCalls.length;
@@ -82,5 +117,5 @@ async page=>{
  await page.getByText('无法打开 Telegram。配对时请复制完整配对链接，在浏览器中打开。',{exact:true}).waitFor();
  if(!await page.getByRole('button',{name:'复制完整配对链接',exact:true}).isEnabled())throw Error('opener failure removed fallback');
  await page.screenshot({path:'output/playwright/telegram-desktop-opener-fallback.png'});
- return {web,desktop:{nativeMethod:true,pairArgument:true,fullPayload:true,copyFallback:true},configurationMutations:apiCalls.filter(m=>['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(m)).length};
+ return {web,setup:{wide,narrow,clipboardFallback:true,invalidCleared:true},desktop:{nativeMethod:true,pairArgument:true,fullPayload:true,copyFallback:true},configurationMutations:apiCalls.filter(m=>['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(m)).length};
 }
