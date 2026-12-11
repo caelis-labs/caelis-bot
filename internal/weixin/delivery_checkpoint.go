@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	weixinCheckpointLimit = 4 << 20
-	deliveryPayloadLimit  = 16 << 20
-	inlineDeliveryBytes   = 4 << 10
+	inlineCheckpointVersion  = 1
+	payloadCheckpointVersion = 2
+	weixinCheckpointLimit    = 4 << 20
+	deliveryPayloadLimit     = 16 << 20
+	inlineDeliveryBytes      = 4 << 10
 )
 
 type deliveryPayload struct {
@@ -27,32 +29,52 @@ type deliveryPayload struct {
 	BodyIsPart bool                `json:"bodyIsPart,omitempty"`
 }
 
-func (b *Bridge) encodeCheckpoint() (json.RawMessage, map[string]json.RawMessage, error) {
-	doc := b.state
+func encodeCheckpoint(doc document) (json.RawMessage, map[string]json.RawMessage, error) {
+	doc.Version = inlineCheckpointVersion
 	doc.Delivery.Queue = slices.Clone(doc.Delivery.Queue)
 	payloads := make(map[string]json.RawMessage)
-	for i := range doc.Delivery.Queue {
-		q := &doc.Delivery.Queue[i]
-		size := len(q.Body)
-		for _, part := range q.Parts {
-			size += len(part)
-		}
-		if q.Projection == nil && size <= inlineDeliveryBytes {
-			continue
-		}
+	externalize := func(q *queuedDelivery) error {
 		payload := deliveryPayload{Body: q.Body, Projection: q.Projection, Parts: q.Parts}
 		if len(q.Parts) == 1 && q.Parts[0] == q.Body {
 			payload.Parts, payload.BodyIsPart = nil, true
 		}
 		data, err := json.Marshal(payload)
 		if err != nil || len(data)+1 > deliveryPayloadLimit {
-			return nil, nil, errors.New("weixin_delivery_payload_unavailable")
+			return errors.New("weixin_delivery_payload_unavailable")
 		}
 		id := textDigest(string(data))
 		payloads[id] = data
 		q.Body, q.Projection, q.Parts, q.Payload = "", nil, nil, id
+		doc.Version = payloadCheckpointVersion
+		return nil
+	}
+	for i := range doc.Delivery.Queue {
+		q := &doc.Delivery.Queue[i]
+		if q.Projection != nil {
+			if err := externalize(q); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	data, err := json.Marshal(doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(data)+1 <= weixinCheckpointLimit {
+		return data, payloads, nil
+	}
+	// Keep ordinary replies and frozen parts inline for older readers. A
+	// projected backlog can still use sidecars when its inline form exceeds
+	// the checkpoint cap. Only a v2 checkpoint may depend on those files.
+	for i := range doc.Delivery.Queue {
+		q := &doc.Delivery.Queue[i]
+		if q.Projected && q.Payload == "" && (len(q.Body) > inlineDeliveryBytes || len(q.Parts) > 1) {
+			if err := externalize(q); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	data, err = json.Marshal(doc)
 	if err != nil || len(data)+1 > weixinCheckpointLimit {
 		return nil, nil, errors.New("weixin_state_unavailable")
 	}
