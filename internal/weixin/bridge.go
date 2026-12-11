@@ -141,6 +141,7 @@ type Bridge struct {
 	savedDigest, savedPath        string
 	deliveryPayloadPath           string
 	deliveryPayloads              map[string]bool
+	deliveryPayloadDirConfirmed   bool
 	deliveryMu                    sync.Mutex
 	preparedFiles                 map[string]fileItem
 	configMu                      sync.Mutex

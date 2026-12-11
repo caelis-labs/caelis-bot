@@ -130,23 +130,9 @@ func readDeliveryPayload(path, id string) (deliveryPayload, error) {
 // checkpoint can still reopen if a payload write or the replacement fails.
 func (b *Bridge) writeCheckpoint(data json.RawMessage, payloads map[string]json.RawMessage) error {
 	dir := b.deliveryPayloadDir()
-	if b.deliveryPayloadPath != dir {
-		b.deliveryPayloadPath = dir
-		b.deliveryPayloads = make(map[string]bool)
-	}
-	for id, body := range payloads {
-		if b.deliveryPayloads[id] {
-			continue
-		}
-		path := filepath.Join(dir, id+".json")
-		if _, err := readDeliveryPayload(path, id); err != nil {
-			if err := localstate.WriteConfirmed(path, body); err != nil {
-				// The main checkpoint hasn't been written, even when the
-				// sidecar replacement already reached its parent sync.
-				return &localstate.WriteError{Stage: "delivery_payload", Err: err}
-			}
-		}
-		b.deliveryPayloads[id] = true
+	if err := b.confirmDeliveryPayloads(dir, payloads); err != nil {
+		// Neither sidecar durability failure implies checkpoint replacement.
+		return &localstate.WriteError{Stage: "delivery_payload", Err: err}
 	}
 	if err := localstate.WriteConfirmed(b.path, data); err != nil {
 		return err
@@ -162,6 +148,35 @@ func (b *Bridge) writeCheckpoint(data json.RawMessage, payloads map[string]json.
 		if os.Remove(filepath.Join(dir, file.Name())) == nil {
 			delete(b.deliveryPayloads, id)
 		}
+	}
+	return nil
+}
+
+// Confirm files and their directory entry before the checkpoint can depend on
+// them. A readable file with the right digest can still be the result of a
+// rename whose parent sync failed.
+func (b *Bridge) confirmDeliveryPayloads(dir string, payloads map[string]json.RawMessage) error {
+	if b.deliveryPayloadPath != dir {
+		b.deliveryPayloadPath = dir
+		b.deliveryPayloads = make(map[string]bool)
+		b.deliveryPayloadDirConfirmed = false
+	}
+	for id, body := range payloads {
+		if b.deliveryPayloads[id] {
+			continue
+		}
+		if err := localstate.WriteConfirmed(filepath.Join(dir, id+".json"), body); err != nil {
+			return err
+		}
+		b.deliveryPayloads[id] = true
+	}
+	// The sidecar directory is itself a sibling of the main checkpoint.
+	// Confirm its entry in the profile before replacing the checkpoint.
+	if len(payloads) > 0 && !b.deliveryPayloadDirConfirmed {
+		if err := localstate.SyncParent(dir); err != nil {
+			return err
+		}
+		b.deliveryPayloadDirConfirmed = true
 	}
 	return nil
 }
