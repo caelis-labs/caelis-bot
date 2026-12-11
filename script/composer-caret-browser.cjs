@@ -5,7 +5,7 @@ async page=>{
  const check=(ok,message)=>{if(!ok)throw Error(message)};
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(new URL('/acceptance?view=chat',page.url()).href);
- const editor=page.getByRole('textbox',{name:'写下想法',exact:true});
+ const editor=page.locator('.history-surface .composer-editor');
  await page.waitForFunction(()=>document.querySelector('.composer-editor')?.contentEditable==='true');
  await page.evaluate(()=>fixtureMenuData(0,0,0));
  const measure=()=>editor.evaluate(el=>{
@@ -51,14 +51,14 @@ async page=>{
   event('compositionstart');el.textContent='ni';const marked=el.firstChild,range=document.createRange();range.setStart(marked,2);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);
   event('compositionupdate','ni');el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
   el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:229,isComposing:true,bubbles:true,cancelable:true}));
-  return {sameNode:el.firstChild===marked,offset:getSelection().getRangeAt(0).startOffset,placeholder:getComputedStyle(el,'::before').content};
+  return {sameNode:el.firstChild===marked,offset:getSelection().getRangeAt(0).startOffset,placeholder:getComputedStyle(el,'::after').content};
  });
  check(preedit.sameNode&&preedit.offset===2&&preedit.placeholder==='none','composition replaced DOM/caret or showed placeholder');
  check(await page.evaluate(n=>fixturePayloads.filter(p=>p.method==='SaveDraft').length===n,before),'preedit persisted');
  await editor.evaluate(el=>{el.textContent='你';el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'你'}));});
  await page.waitForFunction(()=>fixturePayloads.filter(p=>p.method==='SaveDraft').at(-1)?.args[0].text==='你');
  await editor.fill('');await editor.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));el.textContent='';el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
- check(await editor.evaluate(el=>getComputedStyle(el,'::before').content!=='none'),'cancel lost placeholder');
+ check(await editor.evaluate(el=>getComputedStyle(el,'::after').content!=='none'),'cancel lost placeholder');
  check(await page.evaluate(()=>!fixtureCalls.includes('Submit')),'fixture unexpectedly submitted');
  check(errors.length===0,errors.join('\n'));
  return {fixtureOnly:true,syntheticComposition:true,negativeControl:true,submits:0,results};
