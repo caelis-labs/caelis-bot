@@ -2084,3 +2084,32 @@ func TestMalformedA2UIWireFallbackDoesNotExposeSource(t *testing.T) {
 		t.Fatal("mirror changed stored source")
 	}
 }
+
+func TestStreamedProseCanFinishWithCardFallbackAfterReopen(t *testing.T) {
+	b, f := testBridge(t, Host{})
+	paired(b)
+	items := []api.Item{{ID: "reply", Kind: "assistant", Status: "inProgress", Text: "Draft prose\n\n<a2ui>\nroot = Text("}}
+	snapshot := api.Snapshot{Items: items}
+	b.mirror(t.Context(), f, snapshot)
+	if f.sends != 1 || f.messages[0].Text != "Draft prose" {
+		t.Fatalf("unexpected streaming send: %#v", f.messages)
+	}
+
+	b.Close()
+	b, err := Open(filepath.Dir(b.path), Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if b.state.ChatID != 10 {
+		t.Fatalf("reopened ledger lost its synthetic chat: %d", b.state.ChatID)
+	}
+	items[0].Status = "completed"
+	items[0].Text = "Revised prose\n\n<a2ui>\nroot = Text(\"hidden source\")\n</a2ui>"
+	b.mirror(t.Context(), f, snapshot)
+	b.mirror(t.Context(), f, snapshot)
+	if f.sends != 1 || f.edits != 1 || f.editIDs[0] != 1 ||
+		f.messages[1].Text != "Revised prose\n\n**Card** · Unavailable" {
+		t.Fatalf("unexpected completed edit: ids=%v messages=%#v", f.editIDs, f.messages)
+	}
+}

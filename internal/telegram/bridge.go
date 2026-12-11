@@ -61,6 +61,7 @@ type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
 	Hashes            []string `json:"hashes,omitempty"`
 	CardFallbackHash  string   `json:"cardFallbackHash,omitempty"` // Exact formatted fallback reply previously accepted.
+	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`    // Confirmed reply parts contained no projected card.
 	Rejected          []string `json:"rejected,omitempty"`         // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
@@ -1641,10 +1642,10 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
 			if !rendered && reply.Complete && reply.Body != "" {
-				bodyContext := ctx
-				if reply.HasFallback {
-					bodyContext = context.WithValue(ctx, assistantCardFallbackKey{}, true)
-				}
+				bodyContext := context.WithValue(ctx, assistantProjectionKey{}, assistantProjection{
+					hasFallback: reply.HasFallback,
+					textOnly:    len(reply.Progress.Cards) == 0,
+				})
 				if i.Task != nil && i.Task.ID != "" {
 					b.sendTaskText(bodyContext, c, itemKey(i), chat, reply.Body, i.Task.Title)
 				} else {
@@ -2190,8 +2191,9 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 	}
 	// An unchanged pre-role delivery must stay in place on upgrade/reconnect.
 	// A changed streaming item can still edit its original Telegram message ID.
+	projection, _ := ctx.Value(assistantProjectionKey{}).(assistantProjection)
 	fallbackHash := ""
-	if hasFallback, _ := ctx.Value(assistantCardFallbackKey{}).(bool); hasFallback {
+	if projection.hasFallback {
 		var parts strings.Builder
 		for _, value := range messages {
 			parts.WriteString(outgoingDigest(value))
@@ -2200,13 +2202,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 	}
 	b.mu.Lock()
 	record := b.state.Messages[key]
-	oldUnchanged := len(legacy) > 0 && len(record.IDs) == len(legacy) && len(record.Hashes) == len(legacy)
-	for part, message := range legacy {
-		if !oldUnchanged || record.IDs[part] <= 0 || record.Hashes[part] != outgoingDigest(message) {
-			oldUnchanged = false
-			break
-		}
-	}
+	oldUnchanged := len(legacy) > 0 && record.confirmsReply(legacy)
 	b.mu.Unlock()
 	if oldUnchanged {
 		return
@@ -2278,8 +2274,10 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		}
 		record = b.state.Messages[key]
 		if e == nil {
+			textOnlySoFar := record.TextOnlyReply || !record.hasConfirmedMessage()
 			record.IDs[part], record.Hashes[part] = id, hash
 			record.CardFallbackHash = fallbackHash
+			record.TextOnlyReply = projection.textOnly && (textOnlySoFar || record.confirmsReply(messages))
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard

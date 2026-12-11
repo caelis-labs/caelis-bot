@@ -10,12 +10,32 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
-type assistantCardFallbackKey struct{}
+type assistantProjectionKey struct{}
+
+type assistantProjection struct {
+	hasFallback bool
+	textOnly    bool
+}
 
 func (record delivery) wouldDowngradeCard(fallbackHash string) bool {
 	// The exact same fallback may still finish an interrupted multipart send.
-	return fallbackHash != "" && record.CardFallbackHash != fallbackHash &&
-		slices.ContainsFunc(record.IDs, func(id int) bool { return id > 0 })
+	return fallbackHash != "" && !record.TextOnlyReply && record.CardFallbackHash != fallbackHash && record.hasConfirmedMessage()
+}
+
+func (record delivery) hasConfirmedMessage() bool {
+	return slices.ContainsFunc(record.IDs, func(id int) bool { return id > 0 })
+}
+
+func (record delivery) confirmsReply(messages []outgoingText) bool {
+	if len(record.IDs) != len(messages) || len(record.Hashes) != len(messages) {
+		return false
+	}
+	for i, message := range messages {
+		if record.IDs[i] <= 0 || record.Hashes[i] != outgoingDigest(message) {
+			return false
+		}
+	}
+	return true
 }
 
 type replyProjection struct {
