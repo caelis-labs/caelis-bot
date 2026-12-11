@@ -515,7 +515,7 @@ body[data-surface="worker-task"] .worker-chat {
   border-top: 1px solid color-mix(in oklab, var(--line) 65%, transparent);
 }
 
-.worker-message.user {
+.worker-user-bubble {
   background: var(--caelis-user-bubble);
   border-radius: var(--radius-md);
   padding: 12px 14px;
@@ -526,31 +526,31 @@ body[data-surface="worker-task"] .worker-chat {
 }
 
 .worker-message-actions {
-  position: absolute;
-  top: 0;
-  right: 0;
+  display: flex;
+  padding-block-start: 4px;
 }
 
 .worker-message.user .worker-message-actions {
-  top: 10px;
-  right: 10px;
+  justify-content: flex-end;
 }
 
 .worker-message-actions .copy-text {
   opacity: 0;
-  width: 22px;
-  height: 22px;
+  pointer-events: none;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
 }
 
-.worker-message:hover .worker-message-actions .copy-text,
-.worker-message:focus-within .worker-message-actions .copy-text {
+.worker-message:hover > .worker-message-actions .copy-text,
+.worker-message-actions .copy-text:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .worker-message > .markdown-body {
   min-width: 0;
   line-height: inherit;
-  padding-right: 28px;
 }
 
 .worker-message .markdown-body > :first-child {
@@ -1479,10 +1479,6 @@ body[data-surface="capture"] {
 
   .worker-message {
     font-size: 13px;
-  }
-
-  .worker-message-actions .copy-text {
-    opacity: 1;
   }
 }
 
