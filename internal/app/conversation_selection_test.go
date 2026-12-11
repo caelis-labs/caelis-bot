@@ -12,6 +12,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 )
 
 func TestSlowACPConversationConfirmationDoesNotBlockCodexSave(t *testing.T) {
@@ -22,7 +23,7 @@ func TestSlowACPConversationConfirmationDoesNotBlockCodexSave(t *testing.T) {
 	engines := make(map[string]*routingEngine)
 	enterACP := make(chan struct{})
 	releaseACP := make(chan struct{})
-	a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+	a, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 		return providerFactory{ID: id, Open: func(config providerConfig) (api.Engine, error) {
 			engine := newRoutingEngine(id, config)
 			engines[id] = engine
@@ -87,7 +88,7 @@ func TestSlowACPConversationConfirmationDoesNotBlockCodexSave(t *testing.T) {
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+	restarted, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 		return providerFactory{ID: id, Open: func(config providerConfig) (api.Engine, error) {
 			return newRoutingEngine(id, config), nil
 		}}, nil
@@ -132,7 +133,7 @@ func TestSlowACPModelWriteCannotReplaceNewerConversationChoice(t *testing.T) {
 	var fixturePath string
 	var acpEngine *acp.Engine
 	var codexEngine *routingEngine
-	a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+	a, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 		return providerFactory{ID: id, Open: func(config providerConfig) (api.Engine, error) {
 			if id == acp.Antigravity {
 				agent := acp.Agent{ID: id, Command: config.Settings.CLIPath, Args: []string{"--catalog-agent-fixture", fixturePath}}
@@ -208,7 +209,7 @@ func TestConversationSelectionRecoversFromCanceledOrFailedConnect(t *testing.T) 
 			entered, fail := make(chan struct{}), make(chan struct{})
 			connectResult := make(chan error, 1)
 			var target *routingEngine
-			a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+			a, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 				return providerFactory{ID: id, Open: func(config providerConfig) (api.Engine, error) {
 					engine := newRoutingEngine(id, config)
 					if id == acp.Antigravity {
