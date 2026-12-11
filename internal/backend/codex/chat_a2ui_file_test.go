@@ -9,6 +9,25 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
+func TestChatA2uiSourceFitsRetainedInlineImage(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "media-*.a2ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	source := "root = Image(\"data:image/png;base64," + strings.Repeat("A", 20<<10) + "\")"
+	if _, err := f.WriteString(source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	data, err := chatA2uiBytes(f)
+	if err != nil || string(data) != source {
+		t.Fatalf("source bytes = %d, err = %v", len(data), err)
+	}
+}
+
 func TestChatA2uiRetainsTheCheckedVersion(t *testing.T) {
 	root := t.TempDir()
 	notebook := filepath.Join(root, "Notebook")

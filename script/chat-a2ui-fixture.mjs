@@ -1,3 +1,4 @@
+import {a2uiMediaFixture} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFileFixture} from './chat-a2ui-file-fixture.mjs';
 import {a2uiChartsFixture} from './chat-a2ui-charts-fixture.mjs';
 import {a2uiChartRegression} from './chat-a2ui-chart-regression.mjs';
@@ -8,10 +9,11 @@ import {comparison, collection, draft, exam} from './a2ui-chat-examples.mjs';
 
 // Synthetic snapshots for the existing native chat preview. The panel, Markdown
 // parser, Express compiler and renderer are the production build.
-export const a2uiFixture = a2uiLayoutFixture + a2uiInteractiveFixture + a2uiFileFixture + a2uiChartsFixture + a2uiChartRegression + chatResponsiveFixture + String.raw`
+export const a2uiFixture = a2uiMediaFixture + a2uiLayoutFixture + a2uiInteractiveFixture + a2uiFileFixture + a2uiChartsFixture + a2uiChartRegression + chatResponsiveFixture + String.raw`
 window.fixtureA2ui = async () => {
  let id = 'chat-a2ui-fixture';
  const screenshot = ${JSON.stringify(process.env.BOT_PREVIEW_A2UI_CASE ?? 'draft')};
+ if (screenshot === 'media') return window.fixtureA2uiMedia();
  if (screenshot.startsWith('layout-')) return window.fixtureA2uiLayout(screenshot);
  if (screenshot === 'calculator-file') return window.fixtureA2uiFile();
  if (screenshot.startsWith('charts-regression')) return window.fixtureA2uiChartRegression(screenshot);

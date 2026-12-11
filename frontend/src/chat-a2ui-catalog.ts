@@ -4,6 +4,8 @@ import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSche
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
 
+export const maxChatInstances = 160;
+
 const statusTones = ['success', 'warning', 'danger'] as const;
 const alignment = z.enum(['start', 'center', 'end']);
 const spacing = z.enum(['tight', 'normal', 'roomy']);
@@ -72,16 +74,16 @@ export const chatButton = {
 export const chatGrid = {
  name: 'Grid',
  schema: RowApi.schema.pick({children: true}).extend({
-  columns: z.number().int().min(1).max(160).describe('Number of equal-width columns.'),
+  columns: z.number().int().min(1).max(maxChatInstances).describe('Number of equal-width columns.'),
   gap,
   maxWidth: z.number().int().positive().describe('Maximum width in CSS pixels.').optional(),
-  accent: z.enum(['orange']).describe('Optional accent palette for this grid and its descendants.').optional(),
+  accent: z.enum(['orange', ...statusTones]).describe('Optional themed accent for this grid. Orange keeps the legacy palette.').optional(),
  }).strict(),
 };
 export const chatCell = {
  name: 'Cell',
  schema: CardApi.schema.pick({child: true}).extend({
-  span: z.number().int().min(1).max(160).describe('Number of grid columns to span.'),
+  span: z.number().int().min(1).max(maxChatInstances).describe('Number of grid columns to span.'),
  }).strict(),
 };
 export const chatShow = {

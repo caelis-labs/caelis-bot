@@ -38,7 +38,7 @@ const text = createComponentImplementation(chatText, ({props, accessibilityRef})
  const markdown = /[\x60*_<>\[\]#\n]/.test(props.text ?? '');
  const block = markdown && !inButton && (props.variant === undefined || props.variant === 'body');
  const content = markdown
-  ? <Markdown skipHtml allowedElements={block ? blockTextElements : inlineTextElements} unwrapDisallowed>{props.text}</Markdown>
+  ? <Markdown allowedElements={block ? blockTextElements : inlineTextElements} unwrapDisallowed>{props.text}</Markdown>
   : props.text;
  const attributes = {ref:accessibilityRef, 'data-tone':props.tone, style};
  if (props.variant === 'heading') return <h3 className="chat-a2ui-section-title" {...attributes}>{content}</h3>;
@@ -83,7 +83,7 @@ const button = createComponentImplementation(chatButton, ({props, context, build
  const invalid = checked && props.isValid === false;
  return <div className="chat-a2ui-action" data-fill={props.fill || undefined} style={{flex: props.weight}}>
   <button ref={accessibilityRef} className="chat-a2ui-button" data-variant={props.variant} data-shape={props.shape} data-tone={props.tone}
-   aria-pressed={props.selected} aria-label={props.label} style={{textAlign: props.align}}
+   aria-pressed={props.selected} aria-label={props.label} title={props.label} style={{textAlign: props.align}}
    type="button" disabled={props.enabled === false || submits && !canSubmit || authoring && !!link}
    aria-describedby={invalid ? `${id}-error` : undefined} onClick={event => {
     setChecked(true);
@@ -165,7 +165,7 @@ const textField = createComponentImplementation(TextFieldApi, ({props}) => {
  const value = props.value ?? '';
  const field = useField(props.label, value, props.isValid === false);
  const shared = {id: field.id, className: 'chat-a2ui-input', placeholder: props.placeholder, value, readOnly: !props.setValue,
-  disabled: field.disabled, maxLength: 4096, ...field.aria};
+  disabled: field.disabled, ...field.aria};
  return <div {...field.field} style={{flex: props.weight}}>
   <label className="chat-a2ui-label" htmlFor={field.id}>{props.label}</label>
   {props.variant === 'longText'

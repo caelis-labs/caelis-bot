@@ -94,6 +94,26 @@ func TestCardNumberFormatDefaults(t *testing.T) {
 	}
 }
 
+func TestCardProjectorStandardFormatting(t *testing.T) {
+	assets := os.DirFS("../../frontend/dist")
+	if _, err := fs.Stat(assets, "a2ui-channel.js"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("build frontend assets for the production projector")
+	}
+	source := `$/count = 2
+root = Column([
+ Text(formatString("Count: ${/count}")),
+ Text(formatCurrency(1234.5,"USD")),
+ Text(formatDate("2026-06-10","EEEE, MMMM d, yyyy")),
+ Text(pluralize(value=$/count,one="one item",other="many items")),
+ Button(Icon("home"),label="Open guide",action=openUrl("https://example.invalid/guide"))
+])`
+	got, complete := NewCardProjector(assets).project(source, false)
+	want := "Count: 2\n\n$1,234.50\n\nWednesday, June 10, 2026\n\nmany items\n\n**Button label** · Open guide"
+	if !complete || got != want {
+		t.Fatalf("projection complete=%v, result=%q", complete, got)
+	}
+}
+
 func TestCardProjectionOnlyDeduplicatesProjectedLinks(t *testing.T) {
 	file := api.Artifact{ID: "owned", Name: "published.a2ui", A2UI: true}
 	link := api.ChatLink{Destination: "published.a2ui", File: file}

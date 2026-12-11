@@ -129,7 +129,7 @@ test('compiled media preserve standard values and dynamic bindings, including la
  assert.ok(compileChatSurface('root = Icon({svgPath:"M 0 0"})'));
  assert.ok(compileChatSurface('$/name = "home"\nroot = Icon($/name)'));
  assert.ok(compileChatSurface('$/path = "M 0 0"\nroot = Icon({svgPath:$/path})'));
- assert.ok(compileChatSurface('root = Grid([Cell(Text("One"),span=8)],columns=8,maxWidth=900,gap="roomy")'));
+ assert.ok(compileChatSurface('root = Grid([Cell(Text("One"),span=8)],columns=8,maxWidth=900,accent="success",gap="roomy")'));
  for (const source of [
   'root = Row([Text("One")],narrow="720px")',
   'root = Column([Text("One")],gap="2vh")',
@@ -152,7 +152,7 @@ test('image URL policy treats file authorization and public URL resolution indep
   'ja\tvascript:alert(1)', 'ht\ttps://example.test', 'https:example.test', 'https:///example.test',
   '/\t/example.test/a.png', '/\\example.test/a.png', '//example.test/a.png', 'data:text/html,example',
   '/api/v1/artifacts/a', '/%61pi/v1/artifacts/a', '/assets/..%2fapi/v1/artifacts/a',
-  '/content/a', 'http://wails.localhost/a/../wails/runtime',
+  '/%2fapi/v1/artifacts/a', '/content/a', 'http://wails.localhost/a/../wails/runtime',
  ]) assert.equal(resolve(invalid), undefined, invalid);
  assert.equal(resolveMediaURL('./sample.png', 'file:///tmp/preview.html', false), undefined);
  const attachment = {id:'local-chat-file:retained', name:'image proof.png'};
@@ -174,6 +174,7 @@ test('image URL policy treats file authorization and public URL resolution indep
  assert.equal(retainedChatImage(generated.id, links, turnImages.get('other')), undefined);
  const file = {name:'image proof.png'};
  assert.equal(selectedPreviewImage('./image%20proof.png?cache=1', [file]), file);
+ assert.equal(selectedPreviewImage('../examples/image%20proof.png', [file]), file);
  assert.equal(selectedPreviewImage('https://example.test/image%20proof.png', [file]), undefined);
 });
 

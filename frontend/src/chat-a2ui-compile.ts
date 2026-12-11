@@ -3,14 +3,13 @@ import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION
 import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions.ts';
-import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
+import {chatCatalog, formComponents, maxChatInstances} from './chat-a2ui-catalog.ts';
 import {cartesianBoundsIssue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
 export const maxChatSourceBytes = 256 * 1024;
 const maxItems = 12;
-const maxNodes = 160;
 const maxExpressionDepth = 5;
 export const chatValidation = {...STRICT_VALIDATION, targetVersion: 'v1.0'} as const;
 const forbidden = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype', 'surface', 'deleteSurface']);
@@ -198,12 +197,12 @@ function renderBudget(components: ChatComponent[]) {
   let nodes = 1;
   for (const [child, path] of getComponentReferences(component, chatCatalog.componentRefMap)) {
    nodes += cost(child) * (path.endsWith('.componentId') ? maxItems : 1);
-   if (nodes > maxNodes) break;
+   if (nodes > maxChatInstances) break;
   }
   costs.set(id, nodes);
   return nodes;
  }
- return cost('root') <= maxNodes;
+ return cost('root') <= maxChatInstances;
 }
 
 // A synchronous consumer can read the validated surface while the processor
@@ -268,7 +267,7 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
   const grid = gridIssue(body, components);
   if (grid) return {diagnostic: grid};
   if (!renderBudget(components)) {
-   return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxNodes}};
+   return {diagnostic: {code: 'render-budget', component: 'root', property: 'children', reason: 'The tree could render too many instances. Reduce repeated templates or shared children.', limit: maxChatInstances}};
   }
   const surface = processor.model.surfacesMap.get(opening.surfaceId);
   if (surface) {

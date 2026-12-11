@@ -12,6 +12,9 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/dop251/goja"
+	"golang.org/x/text/currency"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 )
 
 const maxCardProjection = 64 << 10
@@ -103,9 +106,7 @@ NumberFormat: class {
   const number = parts.join('.');
   const code = this.options.currency;
   if (!code) return number;
-  const symbol = this.options.currencyDisplay === 'code' ? code : ({
-   USD:'$', EUR:'€', GBP:'£', JPY:'¥', CNY:'CN¥', CAD:'CA$', AUD:'A$', HKD:'HK$', INR:'₹', KRW:'₩'
-  })[code] || code;
+  const symbol = this.options.currencyDisplay === 'code' ? code : currencySymbol(code);
   const amount = (symbol === code ? symbol + '\u00a0' : symbol) + number.replace(/^-/, '');
   return number.startsWith('-') ? '-' + amount : amount;
  }
@@ -147,6 +148,16 @@ func (p *CardProjector) load() bool {
 	// the VM. Charge the execution watchdog to model input, not catalog
 	// initialization (which can take much longer under the race detector).
 	vm := goja.New()
+	printer := message.NewPrinter(language.AmericanEnglish)
+	if err := vm.Set("currencySymbol", func(code string) string {
+		unit, err := currency.ParseISO(code)
+		if err != nil {
+			return code
+		}
+		return printer.Sprintf("%v", currency.Symbol(unit))
+	}); err != nil {
+		return false
+	}
 	if _, err := vm.RunString(cardPrelude); err != nil {
 		return false
 	}

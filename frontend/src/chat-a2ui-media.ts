@@ -19,7 +19,8 @@ export function resolveMediaURL(source: string, base: string, chat: boolean) {
   if (chat && resolved.origin === new URL(base).origin) {
    // The chat page shares an origin with its authenticated RPC and artifact
    // routes. Images on that origin use published assets or retained handles.
-   const path = new URL(decodeURIComponent(resolved.pathname), resolved.origin).pathname;
+   const decoded = decodeURIComponent(resolved.pathname).replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+   const path = new URL(resolved.origin + decoded).pathname;
    if (/^\/(?:api|content|wails)(?:\/|$)/i.test(path)) return;
   }
   return resolved.href;
@@ -34,6 +35,7 @@ function referenceName(value: string) {
 // A path is only a lookup key. The bytes come from a handle already bound
 // by the host to this message or exposed as a result of its original turn.
 export function retainedChatImage(value: string, links?: ChatLink[], images?: MediaImage[]) {
+ if (!links?.length && !images?.length) return;
  const exact = images?.find(image => image.id === value) ??
   links?.find(link => link.image?.id === value)?.image;
  if (exact) return exact;
@@ -58,5 +60,8 @@ export function chatTurnImages(items: Item[]) {
 export function selectedPreviewImage(source: string, files?: readonly File[]) {
  if (!files?.length || /^[a-z][\w+.-]*:/i.test(source)) return;
  const name = referenceName(source.split(/[?#]/, 1)[0]);
- return files.find(file => (file.webkitRelativePath || file.name) === name);
+ const exact = files.find(file => (file.webkitRelativePath || file.name) === name);
+ if (exact) return exact;
+ const matches = files.filter(file => file.name === name.split('/').at(-1));
+ return matches.length === 1 ? matches[0] : undefined;
 }
