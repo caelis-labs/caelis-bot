@@ -15,7 +15,6 @@ type questionField struct {
 
 type questionDeliveryView struct {
 	binding string
-	fields  []string
 	pending []questionField
 	closed  bool
 }
@@ -28,7 +27,6 @@ func (b *Bridge) questionView(itemID string) questionDeliveryView {
 	now := b.now().Unix()
 	for _, q := range questions {
 		view.binding = q.Fingerprint
-		view.fields = append(view.fields, q.ShortID)
 		if q.ExpiresAt > 0 && now >= q.ExpiresAt {
 			continue
 		}
@@ -120,7 +118,7 @@ func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliver
 		b.recordQuestionAttemptLocked(key, view.binding, ids)
 		return
 	}
-	if b.hasUnmappedQuestionAttemptLocked(prefix, view) {
+	if b.hasUnmappedQuestionAttemptLocked(prefix) {
 		return
 	}
 	var body string
@@ -161,18 +159,18 @@ func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliver
 	enqueue()
 }
 
-// A legacy digest alone does not identify which fields it covered after the
-// published question changed. Preserve that attempted identity and wait for
-// exact coverage rather than treating the regrouped fields as unattempted.
-func (b *Bridge) hasUnmappedQuestionAttemptLocked(prefix string, view questionDeliveryView) bool {
+// A legacy digest needs a durable field claim to identify its coverage.
+// The claim still identifies the old delivery after a native replacement.
+func (b *Bridge) hasUnmappedQuestionAttemptLocked(prefix string) bool {
 	mapped := make(map[string]bool)
-	for _, id := range view.fields {
-		if key, ok := strings.CutPrefix(b.questionAttemptLocked(view.binding, id), "delivery:"); ok {
-			mapped[key] = true
-		}
-	}
 	var attempted []string
 	for receipt, out := range b.state.Outputs {
+		if strings.HasPrefix(receipt, questionAttemptKey("")) && out.State == "attempted" && out.QuestionBinding != "" {
+			if key, ok := strings.CutPrefix(out.Reason, "delivery:"); ok && strings.HasPrefix(key, prefix) {
+				mapped[key] = true
+			}
+			continue
+		}
 		tail, ok := strings.CutPrefix(receipt, prefix)
 		if !ok || !deliveryAttempt(out) {
 			continue

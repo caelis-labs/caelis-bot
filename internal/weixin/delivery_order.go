@@ -81,7 +81,7 @@ func (b *Bridge) retireStaleRepliesLocked() {
 		reason := ""
 		latest := d.DeliveredPrompts[q.Route.Session]
 		published := cmp.Or(q.PublishedAt, q.At*1000)
-		if q.PromptAt > 0 && latest.Generation == q.Route.Generation && q.PromptAt < latest.At {
+		if latest.Generation == q.Route.Generation && b.replyBeforePromptLocked(q, latest.At) {
 			reason = "newer_reply_delivered"
 		} else if q.Priority == resultPriority && published > 0 && published < cutoff {
 			reason = "delivery_expired"
@@ -93,6 +93,24 @@ func (b *Bridge) retireStaleRepliesLocked() {
 		keep = append(keep, q)
 	}
 	d.Queue = keep
+}
+
+func (b *Bridge) replyBeforePromptLocked(q queuedDelivery, latest int64) bool {
+	if q.PromptAt > 0 {
+		return q.PromptAt < latest
+	}
+	if latest <= 0 || len(q.Members) < 2 || !b.replyCurrentLocked(q) {
+		return false
+	}
+	// Legacy frozen batches may contain multiple prompts. Require evidence
+	// for every member while keeping the batch's original delivery identity.
+	for _, member := range q.Members {
+		seen := b.state.Delivery.Seen[member]
+		if !seen.Ready || seen.PromptAt <= 0 || seen.PromptAt >= latest {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *Bridge) originalBodyAttemptedLocked(q queuedDelivery) bool {
@@ -115,9 +133,8 @@ func (b *Bridge) reconcileQueuedPromptOrderLocked() {
 			continue
 		}
 		if q.PromptAt == 0 && len(q.Members) > 1 && !b.originalBodyAttemptedLocked(*q) {
-			// Older schedulers could combine different prompts. Every member
-			// must independently prove the same prompt before a batch can age
-			// out by reply order.
+			// Only store a single prompt on the batch when all members share
+			// it. Mixed legacy batches are checked per member at retirement.
 			prompt := d.Seen[q.Members[0]].PromptAt
 			for _, member := range q.Members {
 				seen := d.Seen[member]

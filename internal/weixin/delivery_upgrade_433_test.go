@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -124,17 +125,112 @@ func TestReview433UpgradeNeverRegroupsAnAttemptedMainQuestionCard(t *testing.T) 
 	}
 }
 
-func TestReview433UpgradeBackfillsOnlySamePromptMainBatch(t *testing.T) {
-	for _, evidence := range []string{"same", "mixed", "missing"} {
-		t.Run(evidence, func(t *testing.T) {
+func TestReview433UpgradeDeliversNativeReplacementOfAttributedMainCard(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.loadMainLedger("question-unknown")
+	original := api.Item{
+		ID: "review433-main-questions", TurnKey: "question-turn", Kind: "assistant",
+		Status: "completed", AsyncCallID: "review433-question-call",
+		AsyncQuestions: []api.AsyncQuestion{{Title: "Q1 " + strings.Repeat("a", 1200)}, {Title: "Q2 " + strings.Repeat("b", 1200)}},
+	}
+	publish := func(item api.Item) api.Item {
+		t.Helper()
+		card, err := f.b.host.TextControl.AsyncCard(item, "runtime")
+		if err != nil {
+			t.Fatal(err)
+		}
+		card.SeenAt = f.now.UnixMicro() + 1
+		f.snapshot.Items = []api.Item{card}
+		return card
+	}
+	publish(original)
+	f.window("attribute-main-card")
+	f.poll()
+	f.reopenQuestionLedger()
+	first := f.b.state.Outputs[questionAttemptKey("Q1")]
+	second := f.b.state.Outputs[questionAttemptKey("Q2")]
+	key, linked := strings.CutPrefix(first.Reason, "delivery:")
+	prior := f.b.state.Outputs[key+":0"]
+	if !linked || first.State != "attempted" || first.QuestionBinding == "" || !reflect.DeepEqual(first, second) || prior.State != "unknown" || prior.ClientID == "" {
+		t.Fatal("fixture must first attribute the real main receipt to Q1 and Q2", first, second, prior)
+	}
+	assertDeliveryTexts(t, f)
+
+	replacement := original
+	replacement.AsyncCallID = "replacement-native-call"
+	replacement.AsyncQuestions = []api.AsyncQuestion{{Title: "Replacement on the same chat item"}}
+	card := publish(replacement)
+	questions := f.b.host.TextControl.ChannelQuestions(card.ID)
+	if card.ID != original.ID || len(questions) != 1 || questions[0].ShortID != "Q3" || questions[0].Fingerprint == first.QuestionBinding {
+		t.Fatal("controller did not replace the original native binding", questions)
+	}
+	f.reopenQuestionLedger()
+	recoverDelivery(f, "refresh-replacement")
+	// The native source can replay its old snapshot after the replacement.
+	publish(original)
+	f.reopenQuestionLedger()
+	recoverDelivery(f, "refresh-again")
+
+	var answers []string
+	for _, text := range f.sent() {
+		if strings.Contains(text, "/answer") {
+			answers = append(answers, text)
+		}
+	}
+	if len(answers) != 1 || !strings.Contains(answers[0], "/answer Q3") || len(f.sent()) != 2 || slices.Contains(f.clients, prior.ClientID) {
+		t.Fatalf("replacement must send exactly once without replaying Q1/Q2: %v", f.sent())
+	}
+	f.reopen()
+	claim := f.b.state.Outputs[questionAttemptKey("Q3")]
+	current, ok := strings.CutPrefix(claim.Reason, "delivery:")
+	out := f.b.state.Outputs[current+":0"]
+	if !ok || claim.QuestionBinding != questions[0].Fingerprint || out.State != "accepted" || out.ClientID == "" || out.ClientID != f.clients[0] {
+		t.Fatal("missing separate durable receipt for Q3", claim, out)
+	}
+	if !reflect.DeepEqual(f.b.state.Outputs[key+":0"], prior) || !reflect.DeepEqual(f.b.state.Outputs[questionAttemptKey("Q1")], first) ||
+		!reflect.DeepEqual(f.b.state.Outputs[questionAttemptKey("Q2")], second) {
+		t.Fatal("original send receipt or field attribution changed")
+	}
+}
+
+func TestReview433UpgradeRetiresOnlyEntirelyStaleMainBatches(t *testing.T) {
+	for _, tc := range []struct {
+		name, ledger                             string
+		mixed, missing, current, started, retire bool
+	}{
+		{name: "same-stale", ledger: "routed-batch", retire: true},
+		{name: "mixed-stale", ledger: "routed-batch", mixed: true, retire: true},
+		{name: "missing-member", ledger: "routed-batch", missing: true},
+		{name: "mixed-current", ledger: "routed-batch", mixed: true, current: true},
+		{name: "mixed-started", ledger: "started-batch", mixed: true, started: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newDeliveryFixture(t)
-			f.loadMainLedger("frozen-batch")
+			f.loadMainLedger(tc.ledger)
+			routeBytes, err := os.ReadFile(filepath.Join("testdata", "433-main-batch-route.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.root, "reply-destinations.json"), routeBytes, 0600); err != nil {
+				t.Fatal(err)
+			}
+			routes, err := replyroute.Open(f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.b.host.ReplyRoutes = routes
 			legacy := f.b.state.Delivery.Queue[0]
-			if legacy.PromptAt != 0 || len(legacy.Members) != 2 || len(legacy.Parts) != 1 || !legacy.Held {
-				t.Fatal("expected an unattempted main batch", legacy)
+			if legacy.PromptAt != 0 || len(legacy.Members) != 2 || len(legacy.Parts) != 1 || legacy.Route.Generation == 0 ||
+				!f.b.replyCurrentLocked(legacy) || tc.started == legacy.Held {
+				t.Fatal("expected a frozen batch on the original live route", legacy)
+			}
+			partKey := legacy.Key + ":0"
+			prior := f.b.state.Outputs[partKey]
+			if tc.started && (prior.State != "unknown" || prior.ClientID == "" || prior.Attempts != 1) || !tc.started && prior.State != "" {
+				t.Fatal("incorrect main body receipt", prior)
 			}
 			f.now = time.UnixMilli(f.b.state.Window.InputAt)
-			at := f.now.UnixMicro()
+			at := legacy.At * 1000
 			input := api.Item{ID: "prior-prompt", RequestID: "prior-prompt", ChatOwner: "runtime",
 				TurnKey: "batch-old", Kind: "user", Status: "accepted", SeenAt: at + 1}
 			first := api.Item{ID: "review433-batch-a", ChatOwner: "runtime", TurnKey: "batch-old",
@@ -143,41 +239,79 @@ func TestReview433UpgradeBackfillsOnlySamePromptMainBatch(t *testing.T) {
 			second.ID, second.Text, second.SeenAt = "review433-batch-b", "second old decision", at+4
 			f.snapshot.Items = []api.Item{input, first}
 			f.snapshot.InputSources = []api.InputSource{{ChatOwner: "runtime", RuntimeOwner: "runtime", TurnKey: input.TurnKey, RequestID: input.RequestID}}
-			if evidence == "mixed" {
+			if tc.mixed {
 				input.ID, input.RequestID, input.SeenAt = "prior-steer", "prior-steer", at+3
 				f.snapshot.Items = append(f.snapshot.Items, input)
 				f.snapshot.InputSources = append(f.snapshot.InputSources, api.InputSource{ChatOwner: "runtime", RuntimeOwner: "runtime", TurnKey: input.TurnKey, RequestID: input.RequestID})
 			}
-			if evidence != "missing" {
+			if !tc.missing {
 				f.snapshot.Items = append(f.snapshot.Items, second)
 			}
 			f.poll()
+			wantSecond := input.SeenAt
+			if tc.missing {
+				wantSecond = 0
+			}
+			seen := f.b.state.Delivery.Seen
+			if seen[legacy.Members[0]].PromptAt != at+1 || seen[legacy.Members[1]].PromptAt != wantSecond {
+				t.Fatal("member prompt evidence did not match the synthetic native input sources", seen)
+			}
 			f.advance(time.Second)
-			f.prompt("new")
+			wantLatest := f.now.UnixMicro()
+			if tc.current {
+				f.window("continued")
+				f.snapshot.CurrentTurn = input.TurnKey
+				wantLatest = wantSecond
+			} else {
+				f.prompt("new")
+			}
 			f.reply("review433-batch-latest", "New confirmed progress", false)
 			assertDeliveryTexts(t, f, "New confirmed progress")
 			newer := f.b.state.Outputs["item:review433-batch-latest:0"]
 			if newer.State != "accepted" || newer.ClientID == "" || newer.ClientID != f.clients[0] {
 				t.Fatal("missing the confirmed newer progression", newer)
 			}
+			if latest := f.b.state.Delivery.DeliveredPrompts[legacy.Route.Session]; latest.Generation != legacy.Route.Generation || latest.At != wantLatest {
+				t.Fatal("new progress did not advance the original route", latest)
+			}
 			f.reopen()
+			if tc.started {
+				if len(f.b.state.Delivery.Queue) != 1 {
+					t.Fatal("new progress prematurely retired the started batch", f.b.state.Delivery.Queue)
+				}
+				held := f.b.state.Delivery.Queue[0]
+				if held.Key != legacy.Key || !slices.Equal(held.Parts, legacy.Parts) || !held.Held {
+					t.Fatal("started batch lost its original frozen identity", held)
+				}
+			}
 			f.snapshot.Items, f.snapshot.InputSources = nil, nil
 			recoverDelivery(f, "refresh-batch")
 			f.reopen()
 			got := f.sent()
-			if evidence == "same" {
-				if len(got) != 2 || strings.Contains(got[1], "old decision") || f.b.state.Outputs[legacy.Key+":0"].State != "" {
+			if tc.retire || tc.started {
+				if len(got) != 2 || strings.Contains(got[1], "old decision") || !reflect.DeepEqual(f.b.state.Outputs[partKey], prior) ||
+					tc.started && slices.Contains(f.clients, prior.ClientID) {
 					t.Fatal("refresh attempted the stale main batch", got)
 				}
 				for _, member := range legacy.Members {
-					if out := f.b.state.Outputs[member]; out.State != "superseded" || out.Reason != "newer_reply_delivered" || out.Attempts != 0 {
-						t.Fatal("the untouched batch member got a false receipt", member, out)
+					state, why := "superseded", "newer_reply_delivered"
+					if tc.started {
+						state, why = "unknown", "delivery:"+legacy.Key
+					}
+					if out := f.b.state.Outputs[member]; out.State != state || out.Reason != why || out.Attempts != 0 {
+						t.Fatal("wrong body receipt for a batch member", member, out)
 					}
 				}
 			} else {
 				assertDeliveryTexts(t, f, "New confirmed progress", legacy.Parts[0])
-				if out := f.b.state.Outputs[legacy.Key+":0"]; out.State != "accepted" || out.ClientID == "" || out.ClientID != f.clients[1] || out.ClientID == newer.ClientID {
+				if out := f.b.state.Outputs[partKey]; out.State != "accepted" || out.ClientID == "" || out.ClientID != f.clients[1] || out.ClientID == newer.ClientID {
 					t.Fatal("the original batch identity was not preserved", out)
+				}
+				for _, member := range legacy.Members {
+					if out := f.b.state.Outputs[member]; out.State != "accepted" || out.Reason != "delivery:"+legacy.Key ||
+						f.b.state.Outputs[member+":0"].State != "" {
+						t.Fatal("a preserved member was sent outside its original batch", member, out)
+					}
 				}
 			}
 		})
