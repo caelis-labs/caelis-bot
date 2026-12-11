@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
@@ -38,28 +39,32 @@ func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 }
 
 func (s *runtimeSetup) profileModels(ctx context.Context, p api.RuntimeSettings) ([]api.ModelOption, error) {
-	state, e := s.savedCatalog(ctx, p, false, nil, setupReadBudget)
+	state, e := s.modelCatalog(ctx, p, catalogRead)
 	if e != nil {
 		return nil, e
 	}
 	if state.State != "ready" {
 		return []api.ModelOption{}, nil
 	}
-	if p.Runtime != "caelis" {
-		models, ok := setupModelOptions(state.Models)
-		if !ok {
-			return nil, errors.New("runtime models unavailable")
-		}
-		return models, nil
-	}
-	config, e := caelis.ReadRuntimeConfiguration(ctx, p)
-	for i := range config.Models {
-		config.Models[i].Profile = api.WorkerProfileID(p.Runtime, config.Models[i].Model)
-	}
-	return config.Models, e
+	models, _ := setupModelOptions(state.Models)
+	return models, nil
 }
 
-func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) error {
+func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) (err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		code := "model_selection_unconfirmed"
+		var blocked *api.SetupBlockedError
+		if errors.As(err, &blocked) {
+			code = blocked.Code
+			err = &api.SetupBlockedError{Code: code, Message: "setup_blocked_" + code}
+		} else {
+			err = errors.New(code)
+		}
+		s.app.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: code})
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	switch scope {
@@ -74,11 +79,14 @@ func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, 
 			return s.app.localWork.SelectFirstRuntime(id)
 		}
 		if err := s.app.localWork.saveSelectedModel(ctx, id, v); err != nil {
-			s.app.host.Diagnostics.Write(diagnosticlog.Record{Component: "runtime_selection", Code: "worker_model_unavailable"})
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return errors.New(s.app.text("selectAvailableModel"))
+			var blocked *api.SetupBlockedError
+			if !errors.As(err, &blocked) {
+				blocked = &api.SetupBlockedError{Code: "worker_model_unavailable", Message: s.app.text("selectAvailableModel")}
+			}
+			return blocked
 		}
 		return nil
 	case "conversation":
@@ -96,10 +104,19 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	if err != nil {
 		return err
 	}
-	if id == "caelis" {
-		if err := caelis.CheckResidentModel(ctx, p, v.Model); err != nil {
-			return err
-		}
+	state, err := s.modelCatalog(ctx, p, catalogRead)
+	if err != nil {
+		return err
+	}
+	options, _ := setupModelOptions(state.Models)
+	if state.State == "catalog_pending" || state.State == "unavailable" {
+		return &api.SetupBlockedError{Code: "worker_catalog_unavailable", Message: s.app.text("workerCatalogUnavailable")}
+	}
+	if id == "caelis" && strings.HasPrefix(v.Model, "acp:") && !state.ResidentACP {
+		return &api.SetupBlockedError{Code: "worker_model_unavailable", Message: s.app.text("selectAvailableModel")}
+	}
+	if err := api.ValidateWorkExecution(v, options); err != nil {
+		return err
 	}
 	if err := s.app.activateRuntime(ctx, p, !s.app.HasRuntimeChoice(), v); err != nil {
 		return err
@@ -128,7 +145,7 @@ func (s *runtimeSetup) ProfileConfiguration(ctx context.Context, id string) (api
 	if e != nil {
 		return config, e
 	}
-	work, e := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+	work, e := s.app.localWork.savedWorkExecution("caelis")
 	if e != nil {
 		return config, e
 	}

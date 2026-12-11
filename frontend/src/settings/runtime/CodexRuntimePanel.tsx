@@ -10,16 +10,16 @@ import {setupStatusKey} from './setup-status';
 export function CodexRuntimePanel({state,busy,checking,error=false,onAction,onDetect}:{state:SetupState;busy:boolean;checking:boolean;error?:boolean;onAction:(action:string,fields?:Partial<SetupRequest>)=>unknown;onDetect:()=>void}) {
  const {t}=useI18n();
  const installed=state.installation.installed,ready=state.state==='ready';
- const login=installed&&(state.state==='login'||state.loginPending);
+ const login=(installed||state.serviceState==='running')&&(state.state==='login'||state.loginPending);
  const available=state.installation.updateState==='available';
 
  return <div className="codex-runtime-panel">
   <section className={`codex-runtime-status${ready?' is-ready':''}`} data-status={ready?'ready':'pending'}>
    <div className="codex-runtime-symbol" aria-hidden="true">{ready?<CheckIcon size={24}/>:<span>⌘</span>}</div>
-   <div className="codex-runtime-copy"><h3>{t(!installed?'settings.codexInstallTitle':ready?'settings.codexReadyTitle':state.loginPending?'runtime.waitingBrowserLogin':login?'settings.codexLoginTitle':'settings.codexUnavailableTitle')}</h3>
-   <p>{t(!installed?'settings.codexInstallHint':ready?'settings.codexReadyHint':state.loginPending?'settings.codexLoginPendingHint':login?'settings.codexLoginHint':'settings.codexUnavailableHint')}</p></div>
+   <div className="codex-runtime-copy"><h3>{t(ready?'settings.codexReadyTitle':state.loginPending?'runtime.waitingBrowserLogin':login?'settings.codexLoginTitle':!installed?'settings.codexInstallTitle':'settings.codexUnavailableTitle')}</h3>
+   <p>{t(ready?'settings.codexReadyHint':state.loginPending?'settings.codexLoginPendingHint':login?'settings.codexLoginHint':!installed?'settings.codexInstallHint':'settings.codexUnavailableHint')}</p></div>
    <div className="codex-runtime-actions">
-    {!installed?<button className="primary" disabled={busy||checking} onClick={()=>onAction('install')}>{t('runtime.installRuntime',{name:'Codex'})}</button>:login?null:!ready?<button disabled={busy||checking} onClick={onDetect}>{t('runtime.recheck')}</button>:null}
+    {login?null:!installed?<button className="primary" disabled={busy||checking} onClick={()=>onAction('install')}>{t('runtime.installRuntime',{name:'Codex'})}</button>:!ready?<button disabled={busy||checking} onClick={onDetect}>{t('runtime.recheck')}</button>:null}
    </div>
   </section>
   {login&&<CodexLogin state={state} busy={busy} error={error} onAction={onAction}/>}

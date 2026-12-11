@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inspectedModels,refreshConnection,readSelections,workerPickerValue,followingWorkerModel,encodeModel} from '../frontend/src/settings/runtime/connections-loader.ts';
+import {inspectedModels,refreshConnection,readSelections,workerPickerValue,encodeModel} from '../frontend/src/settings/runtime/connections-loader.ts';
 import {pickerModelNames,workerPickerModels} from '../frontend/src/settings/runtime/worker-picker-models.ts';
 
 const option={model:'test',name:'Test',efforts:['low','high'],defaultEffort:'high',serviceTiers:[],imageInput:true};
@@ -98,5 +98,5 @@ test('selection reads publish independently and preserve an explicit saved Worke
  overview.resolve({active:'caelis',hasRuntimeChoice:true});await work;
  assert.equal(reads,1);
  assert.deepEqual(workerPickerValue(saved.runtime,saved.work),{...saved.work,model:encodeModel('codex','removed')});
- assert.deepEqual(workerPickerValue('conversation',saved.work),followingWorkerModel);
+ assert.deepEqual(workerPickerValue('conversation',saved.work),{model:'',effort:'',serviceTier:''});
 });

@@ -397,54 +397,7 @@
   line-height: 1.45;
 }
 
-.connection-navigation-value {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 12px;
-  flex-shrink: 0;
-}
 
-.connection-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  font-size: 11.5px;
-  font-weight: 550;
-  line-height: 16px;
-  white-space: nowrap;
-  background: var(--caelis-hover);
-  color: var(--muted);
-}
-
-.connection-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  flex: none;
-}
-
-.connection-status-pill[data-status="ready"] {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.connection-status-pill[data-status="ready"] .connection-status-dot {
-  background: var(--success);
-}
-
-.connection-status-pill[data-status="error"] {
-  background: var(--error-soft);
-  color: var(--error);
-}
-
-.connection-status-pill[data-status="error"] .connection-status-dot {
-  background: var(--error);
-}
 
 .settings-window .provider-brand {
   display: flex;
@@ -655,7 +608,7 @@
   width: 396px;
   max-width: calc(100vw - 32px);
   height: auto;
-  padding: 18px;
+  padding: 12px 16px 16px;
   background: var(--caelis-popover);
 }
 
@@ -778,8 +731,8 @@
   color: var(--accent);
 }
 
-.model-picker-follow {
-  margin-bottom: 2px;
+dialog.runtime-model-compact .model-picker-actions {
+  margin-top: 8px;
 }
 
 .runtime-effort-control,
@@ -940,7 +893,4 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
     padding: 14px 16px;
   }
 
-  .connection-navigation-value {
-    gap: 8px;
-  }
 }

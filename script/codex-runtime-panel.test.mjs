@@ -62,6 +62,10 @@ test('Codex authentication action failures remain local without a feedback card'
 test('Codex offers installation only when absent, login only after handshake, and updates independently',()=>{
  const absent=render({...base,installation:{installed:false}});
  assert.match(absent,/Install Codex/);assert.doesNotMatch(absent,/Log in with ChatGPT|Check for updates/);
+ const socketOnly=render({...base,installation:{installed:false},serviceState:'running'});
+ assert.match(socketOnly,/Log in with ChatGPT/);assert.doesNotMatch(socketOnly,/Install Codex/);
+ const socketReady=render({...base,installation:{installed:false},serviceState:'running',state:'ready'});
+ assert.match(socketReady,/Ready to use/);assert.doesNotMatch(socketReady,/Log in with ChatGPT/);
  const login=render(base);assert.match(login,/Log in with ChatGPT/);assert.match(login,/Check for updates/);
  const ready=render({...base,state:'ready'});assert.match(ready,/Ready to use/);assert.doesNotMatch(ready,/Log in with ChatGPT/);
  const incompatible=render({...base,state:'incompatible'});assert.match(incompatible,/Unable to connect/);assert.doesNotMatch(incompatible,/Log in with ChatGPT/);
@@ -81,12 +85,13 @@ test('built-in separates installation, connection, and optional Team without exp
 test('existing Caelis models can continue without a new provider connection',async()=>{
  globalThis.HTMLElement ??= class HTMLElement {};
  const {ExistingSetupModels}=await server.ssrLoadModule('/src/settings/runtime/ExistingSetupModels.tsx');
- const renderExisting=(selectedModel,disabled=false)=>renderToStaticMarkup(React.createElement(ExistingSetupModels,{models:[{value:'custom/existing',label:'Existing custom model',noAuth:false},{value:'unavailable',label:'No credentials',noAuth:true}],selectedModel,disabled,onSelect:()=>{},onContinue:()=>{}}));
+ const renderExisting=(selectedModel,disabled=false)=>renderToStaticMarkup(React.createElement(ExistingSetupModels,{models:[{value:'custom/existing',label:'Existing custom model',noAuth:false},{value:'unavailable',label:'No credentials',noAuth:true}],selectedModel,disabled,onSelect:()=>{},onCancel:()=>{},onContinue:()=>{}}));
  const ready=renderExisting('custom/existing');
  assert.match(ready,/Existing custom model/);
- assert.match(ready,/<button class="setup-button primary"><span class="setup-button-label">Next<\/span><\/button>/);
+ assert.match(ready,/>Cancel<\/button>/);
+ assert.match(ready,/<button class="setup-button primary"><span class="setup-button-label">Confirm<\/span><\/button>/);
  assert.doesNotMatch(ready,/No credentials|API Key|Add connection/);
- for(const html of [renderExisting('unavailable'),renderExisting(''),renderExisting('custom/existing',true)])assert.match(html,/<button class="setup-button primary" disabled=""><span class="setup-button-label">Next<\/span><\/button>/);
+ for(const html of [renderExisting('unavailable'),renderExisting(''),renderExisting('custom/existing',true)])assert.match(html,/<button class="setup-button primary" disabled=""><span class="setup-button-label">Confirm<\/span><\/button>/);
 });
 
 

@@ -54,6 +54,7 @@ func (s *Setup) deviceActive() bool {
 	defer s.mu.Unlock()
 	return s.device != nil && (s.device.State == "pending" || s.device.State == "unknown")
 }
+
 func (s *Setup) deviceViewLocked(ctx context.Context) *api.SetupLogin {
 	if s.device == nil {
 		return nil

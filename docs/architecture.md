@@ -78,29 +78,24 @@ where both Core and the external Agent can discover them. Resident profiles carr
 execution and discovery settings. The Agent manages its own project
 configuration and native tools.
 
-The Connections home reads saved Bot and Worker preferences independently of
-catalog discovery. Opening a picker or Runtime detail reads only that source.
-Caelis, Codex and direct Antigravity tabs preserve their execution authority,
-including Caelis-managed ACP entries under the Caelis Host. The picker reuses
-successful observations for two minutes, shows them during a refresh, and
-retains them on transient failure. Explicit refresh is scoped to the visible
-source. Connected-account and model configuration mutations invalidate the
-affected source. A refresh never commits a model selection.
+The Connections home reads the saved Bot and Worker choices. Opening or
+browsing a model picker queries its visible source. Model, effort and speed
+remain a draft until confirmation. One durable preference record stores the
+Worker source and its choices. Existing follow preferences continue resolving
+to the resident model.
 
-Local Worker profile discovery runs through the task host, without a renderer.
-Each consumed source coalesces concurrent reads and re-observes an expired
-catalog within an eight-second budget. A fresh catalog missing an explicit
-profile gets a targeted attempt on that profile's harness. Repeated failed or
-missing reads share a short backoff. Provider configuration, account changes
-reported by Codex, and the Antigravity executable identity fence previous
-observations. Only listing can use a retained observation after a failed
-refresh. Explicit Worker admission still requires target validation.
-Antigravity exposes model choices on ACP sessions and can update a live
-session's own choices. It supplies no global catalog-change event. New choices
-can appear through the next consumed re-observation after expiry or a named
-profile miss, once the agent advertises them to a new session. No catalog
-probe is started merely because Bot starts. Existing sessions still require
-native confirmation of their own model changes.
+The catalog is local to the execution environment. Settings and Bot profile
+queries use the same adapters. Native Caelis and Codex answer each request
+directly. An ACP adapter supplies its discovery session and account identity.
+A scoped read immediately returns its SQLite snapshot when available. The
+first scoped read or a refresh of that source can launch discovery, with
+concurrent requests sharing the operation. SQLite records the last successful
+observation for each source and account. Failed refreshes retain that snapshot.
+An all-source query reads native adapters in parallel and adds ACP snapshots
+or unloaded states. No timer discovers models in the background.
+
+A new Worker starts from the saved or explicit selector. Its actual execution
+session confirms the requested model and parameters before sending the prompt.
 
 Current profiles use Core's ordinary shell and environment defaults. When
 selecting ACP on an earlier profile that explicitly encoded those defaults,
@@ -133,7 +128,10 @@ places it in the timeline. Foreground state independently drives task status,
 stop targets and completion. A held or rejected prompt leaves existing work and
 native decisions intact.
 
-Worker dispatch can briefly wait for an original receipt. After that wait,
+A proven refusal before Worker dispatch returns its phase and cause. If the
+original submission has crossed the dispatch boundary, retain its task and
+request IDs and read the original receipt. Worker dispatch can briefly wait
+for that receipt. After that wait,
 live input observation remains pending and the task ledger keeps tracking the
 same request. Bounded reconnect attempts reopen the original Worker session
 without sending the prompt again. A v2 resume snapshot can restore foreground
@@ -177,12 +175,14 @@ capabilities select inline images, audio or embedded data. Assistant and tool
 attachments come from typed payload bytes and use the existing chat media,
 history and Worker file handles. Markdown and resource URIs carry display data.
 
-Worker model profiles use a target-owned catalog. A profile ID selects one
-harness and model. ACP uses the Caelis ACP profile ID convention with the native
-Agent ID and a digest of its exact model ID. Worker settings and a single new-task
-override share the catalog, while the machine selection stays independent. An
-explicit peer override has its own preparation and start operations. The target
-saves the resolved selection with the original binding before it accepts start.
+Worker profiles name one runtime and model. The catalog returns a Bot profile
+handle that carries the exact native selector so the target can validate it
+without discovery. The native Caelis selector is passed through unchanged,
+including ACP profile IDs. Existing saved settings and receipts retain their
+original model. A historical hash-only handle can still match a saved model.
+For a fresh choice, the current catalog supplies an executable handle.
+Explicit peer overrides use their own preparation and start operations. The
+target saves the selection with the original binding before it accepts start.
 Peers without those operations reject the override before execution.
 
 When a real user message arrives after at least 48 hours of inactivity, Bot may

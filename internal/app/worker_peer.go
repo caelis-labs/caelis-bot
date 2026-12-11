@@ -126,10 +126,6 @@ func (a *Application) openForeignWorker(ctx context.Context, source, runtime, ro
 			return owner, runtime, nil, nil
 		}
 	}
-	dir, err := providerDirectory(a.root, runtime)
-	if err != nil {
-		return nil, "", nil, err
-	}
 	settings, err := backend.LoadRuntimeSettings(filepath.Join(a.root, "runtime-profiles", runtime+".json"), runtime)
 	if err != nil {
 		return nil, "", nil, err
@@ -137,7 +133,7 @@ func (a *Application) openForeignWorker(ctx context.Context, source, runtime, ro
 	if a.currentEngine().(api.Provider).ProviderInfo().ID == runtime {
 		settings = a.Backend.RuntimeSettings()
 	}
-	work, err := backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+	work, err := a.localWork.savedWorkExecution(runtime)
 	if err != nil {
 		return nil, "", nil, err
 	}

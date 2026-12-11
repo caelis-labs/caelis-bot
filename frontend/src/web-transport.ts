@@ -12,6 +12,13 @@ import {settingsHasModal} from './context-navigation';
 export type {WebNavigation} from './web-navigation';
 
 export type WebBootstrap={csrf:string;version:string;capabilities:{reason:string}};
+const modelSetupFailure:Record<string,string>={
+ setup_blocked_worker_catalog_unavailable:'模型列表暂不可用，请检查连接或刷新模型列表。',
+ setup_blocked_worker_model_unavailable:'此模型已不可用，请刷新并选择其他模型。',
+ setup_blocked_worker_effort_unsupported:'此模型不支持所选推理强度。',
+ setup_blocked_worker_tier_unsupported:'此模型不支持所选响应速度。',
+ setup_blocked_worker_selection_persistence_failed:'模型设置未保存，请检查 Bot 数据目录的写入权限。',
+};
 const notice='此操作暂未完成，请重新查看状态。';
 export const unavailable='网页不提供原生窗口或终端。Linux / WSL 的电脑操作暂不支持。';
 export function identity(){const b=new Uint8Array(16);crypto.getRandomValues(b);return [...b].map(x=>x.toString(16).padStart(2,'0')).join('');}
@@ -47,7 +54,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
   constructor(readonly code:string,readonly status:number,detail?:unknown){
    const safe=code==='operation_rejected'?safeWebRejectionDetail(detail):undefined;
    const navigation=['original_machine_unavailable','machine_unknown','remote_native_url_not_reachable','remote_native_url_invalid','worker_url_page_unsupported','worker_url_page_unavailable','worker_not_ready','worker_listener_unavailable','worker_pairing_unavailable','ssh_key_required','ssh_key_unavailable','ssh_config_syntax','ssh_config_unreadable','ssh_config_size','ssh_platform_unsupported','ssh_not_installed','ssh_target_invalid','ssh_prompt_expired','ssh_answer_invalid',...Object.keys(pairingReadiness)].includes(code)?code:undefined;
-   super(safe??navigation??(code==='previous_operation_resolved'?'上次操作已核对。请确认当前内容后再次提交。':code==='operation_rejected'?'未保存这次设置，请检查填写内容后重试。':code==='operation_retired'?'上次操作已完成，请查看当前状态。':code==='composer_owned_elsewhere'?'另一页面正在编辑，请先接管输入。':code==='setup_blocked_runtime_recovery_required'?'原连接还有工作需要核对，尚未切换连接。你的输入已保留。':code==='setup_blocked_runtime_not_ready'?'所选连接尚未准备好，请检查连接后继续。':notice));
+   super(safe??navigation??modelSetupFailure[code]??(code==='previous_operation_resolved'?'上次操作已核对。请确认当前内容后再次提交。':code==='operation_rejected'?'未保存这次设置，请检查填写内容后重试。':code==='operation_retired'?'上次操作已完成，请查看当前状态。':code==='composer_owned_elsewhere'?'另一页面正在编辑，请先接管输入。':code==='setup_blocked_runtime_recovery_required'?'原连接还有工作需要核对，尚未切换连接。你的输入已保留。':code==='setup_blocked_runtime_not_ready'?'所选连接尚未准备好，请检查连接后继续。':notice));
    this.detail=safe;
   }
  }

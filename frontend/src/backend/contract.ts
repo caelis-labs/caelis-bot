@@ -541,6 +541,8 @@ export interface SetupRequest {
 }
 export interface SetupState {
   catalogStale?: boolean;
+  catalogRefreshing?: boolean;
+  catalogUpdatedAt?: string;
   login?: SetupLogin | null;
   agentName?: string;
   residentACP?: boolean;

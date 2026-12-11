@@ -75,6 +75,7 @@ func TestConversationStartsWithoutNamingSetup(t *testing.T) {
 				if receipt, err := a.Backend.Submit(t.Context(), first); err == nil || receipt.Outcome == "accepted" {
 					t.Fatal("fresh install submitted before selecting a Runtime", receipt, err)
 				}
+				seedCatalog(t, a.setup, "codex", []api.ModelOption{{Model: "codex-chat"}})
 				if err := a.Backend.SaveSelectedModel(t.Context(), "conversation", "codex", api.WorkExecutionSettings{Model: "codex-chat"}); err != nil {
 					t.Fatal(err)
 				}

@@ -437,3 +437,91 @@ func TestRemoteFinishReadDoesNotBlockLocalStopOrWriteAfterHandoff(t *testing.T) 
 		})
 	}
 }
+
+func TestRemoteStartRetryDuringPreparationKeepsOriginalReceipt(t *testing.T) {
+	in := input("same-remote-start")
+	in.Machine = "peer-B"
+	f := &heldIsolationRuntime{
+		isolationReviewRuntime: &isolationReviewRuntime{fixtureRuntime: newRuntime()},
+		phase:                  "prepare", task: in.RequestID, held: make(chan struct{}), resume: make(chan struct{}),
+	}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "fixture", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		task api.Task
+		err  error
+	}
+	first := make(chan result, 1)
+	go func() {
+		task, err := m.StartTask(t.Context(), in)
+		first <- result{task, err}
+	}()
+	select {
+	case <-f.held:
+	case early := <-first:
+		t.Fatalf("did not reach remote preparation: %+v", early)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	retry, retryErr := m.StartTask(ctx, in)
+	close(f.resume)
+	accepted := <-first
+	if accepted.err != nil || accepted.task.Outcome != "accepted" || f.starts != 1 {
+		t.Fatalf("original start did not dispatch exactly once: %+v starts=%d", accepted, f.starts)
+	}
+	var rejection *api.WorkMessageRejection
+	if !errors.Is(retryErr, context.Canceled) || errors.As(retryErr, &rejection) || retry.Outcome != "unknown" || retry.ID != accepted.task.ID {
+		t.Fatalf("retry received inconsistent receipt: task=%+v error=%v, original=%+v", retry, retryErr, accepted.task)
+	}
+}
+
+func TestDifferentRemoteStartCannotAcquireOriginalReceipt(t *testing.T) {
+	in := input("blocked-preparation")
+	in.Machine = "peer-B"
+	f := &heldIsolationRuntime{
+		isolationReviewRuntime: &isolationReviewRuntime{fixtureRuntime: newRuntime()},
+		phase:                  "prepare", task: in.RequestID, held: make(chan struct{}), resume: make(chan struct{}),
+	}
+	root := t.TempDir()
+	open := func() *Manager {
+		t.Helper()
+		m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "fixture", f, f, f.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := open()
+	first := make(chan error, 1)
+	go func() { _, err := m.StartTask(t.Context(), in); first <- err }()
+	select {
+	case <-f.held:
+	case err := <-first:
+		t.Fatalf("first request did not reach remote preparation: %v", err)
+	}
+	other := input("different-preparation")
+	other.Machine = in.Machine
+	// An already-expired deadline fences the waiter deterministically.
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer cancel()
+	refused, refuseErr := m.StartTask(ctx, other)
+	close(f.resume)
+	if err := <-first; err != nil || f.starts != 1 {
+		t.Fatalf("only the first request should dispatch: %v, %d", err, f.starts)
+	}
+	for _, ledger := range []*Manager{m, open()} {
+		if _, err := ledger.ReadTask(t.Context(), m.startTaskID(other)); err == nil {
+			t.Error("the different request has a task")
+		}
+		if _, err := ledger.ReadTaskRequest(t.Context(), other.RequestID); err == nil {
+			t.Error("the different request has a native receipt")
+		}
+	}
+	var rejection *api.WorkMessageRejection
+	if refused.ID != "" || refused.Outcome != "rejected" || !errors.As(refuseErr, &rejection) || !errors.Is(refuseErr, context.DeadlineExceeded) {
+		t.Fatalf("never-dispatched start must reject without a task ID: %+v, %v", refused, refuseErr)
+	}
+}

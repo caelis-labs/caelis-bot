@@ -552,13 +552,16 @@ func (a *Application) startRuntime() error {
 	if manager != nil {
 		manager.ObserveWatchlist(a.host.ObserveTasks)
 		manager.ObserveStartsWithContext(func(ctx context.Context, task api.Task) {
+			if task.Outcome != "accepted" && !task.InputPending {
+				return
+			}
 			status := task.Status
 			turnKey := ""
 			if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
 				turnKey = invocation.TurnKey
 			}
-			if task.Outcome == "accepted" && status == "unknown" {
-				status = "running"
+			if status == "unknown" {
+				status = "pending"
 			}
 			a.Backend.ObserveChat(api.Snapshot{Items: []api.Item{{
 				ID: "task-start:" + task.ID, TurnKey: turnKey, Kind: "assistant", Text: task.Title,
@@ -766,6 +769,9 @@ func (a *Application) Close() error {
 			}
 		}
 		if a.setup != nil {
+			if a.setup.catalogs != nil {
+				a.closeErr = errors.Join(a.closeErr, a.setup.catalogs.Close())
+			}
 			a.setup.codex.Close()
 			a.setup.connections.Close()
 		}

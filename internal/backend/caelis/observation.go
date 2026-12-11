@@ -47,6 +47,12 @@ func (s *Session) pendingObservationsLocked() observationPlan {
 		pending["configuration"] = true
 	}
 	for id, j := range s.state.Operations {
+		if j.Path == "/sessions" && j.Work != nil && j.Work.Kind == "start" {
+			worker := s.state.Workers[j.Work.TaskID]
+			if worker.Start == nil && worker.Task.Outcome == "rejected" {
+				continue // The Worker proved that no first prompt was sent.
+			}
+		}
 		if j.Outcome == "unknown" {
 			pending["operation:"+id] = true
 		}

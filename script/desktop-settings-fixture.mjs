@@ -19,9 +19,15 @@ const optionFor=(runtime,alternate=false)=>pickerFixture?{
 const selections=[],probes=[];
 window.fixtureSelections=selections;window.fixtureCatalogProbes=probes;
 let onboarding=params.get('surface')==='onboarding';
-const setup=(settings)=>({settings,installation:{installed:true,version:'fixture',path:'',updateState:''},
- state:'ready',models:(pickerFixture?[optionFor(settings.runtime),optionFor(settings.runtime,true)]:[option]).map((m,i)=>({value:m.model,label:m.name,parameters:m,current:i===0,noAuth:false})),
- selectedModel:optionFor(settings.runtime).model,accountType:'chatgpt',loginPending:false});
+const deviceFixture=params.has('deviceLogin');
+let deviceStarted=false;
+const setup=(settings)=>{
+ const login=deviceFixture&&settings.runtime==='codex'&&!window.fixtureDeviceComplete;
+ return {settings,installation:{installed:true,version:'fixture',path:'',updateState:''},
+ state:login?'login':'ready',models:(pickerFixture?[optionFor(settings.runtime),optionFor(settings.runtime,true)]:[option]).map((m,i)=>({value:m.model,label:m.name,parameters:m,current:i===0,noAuth:false})),
+ selectedModel:optionFor(settings.runtime).model,accountType:'chatgpt',loginPending:login&&deviceStarted,
+ login:login&&deviceStarted?{id:'device-fixture',state:'pending',verificationUrl:'https://auth.openai.com/codex/device',userCode:'TEST-CODE'}:undefined};
+};
 let chatRuntime='codex',chatModel={model:'fixture/model',effort:'high',serviceTier:''};
 let workerRuntime='conversation',workerModel={model:'',effort:'',serviceTier:''};
 const remote=['list','pending','unknown','unsent'].includes(params.get('machines'))?[{id:'bot-fixture',name:'Fedora',address:'http://fedora.test:9317',connectionType:'bot',pairingStatus:'approved',state:'ready',checkedAt:Date.now(),issue:''},{id:'bot-pending',name:'Build server',address:'http://build.test:9317',connectionType:'bot',pairingStatus:'pending',state:'authorization',checkedAt:Date.now(),issue:'peer_pairing_pending'},{id:'bot-revoked',name:'Mac Studio',address:'http://studio.test:9317',connectionType:'bot',pairingStatus:'revoked',state:'offline',checkedAt:Date.now(),issue:'peer_authorization_revoked'}]:[];
@@ -125,7 +131,8 @@ export const Call={ByName:async(name,...args)=>{
  case 'ApplySetup': {
   const request=args[0];
   if(request.action==='use-model'){selections.push(request);return {...setup(request.settings),selectedModel:request.model,selectedExecution:request.parameters};}
-  if(request.action==='prepare')return setup(request.settings);
+  if(request.action==='prepare'||request.action==='detect')return setup(request.settings);
+  if(deviceFixture&&request.action==='login'){deviceStarted=true;return setup(request.settings);}
   throw Error('Synthetic action unavailable');
  }
  case 'ActivateRuntime':onboarding=false;return;
@@ -139,9 +146,13 @@ export const Call={ByName:async(name,...args)=>{
    await new Promise(resolve=>{window.fixtureReleaseSave=resolve});
    window.fixtureReleaseSave=undefined;
   }
-  if(window.fixtureRuntimeFailure===args[1])throw Error('The selected Runtime is unavailable');
+  if(window.fixtureSaveFailure===args[1])throw Error(window.fixtureSaveError||'private payload /private/token.txt key=secret');
   if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
   else{workerRuntime=args[1];workerModel=args[2];}
+  if(window.fixtureHoldSaveReply===args[1]){
+   window.fixtureHoldSaveReply='';
+   await new Promise(resolve=>{window.fixtureReleaseSaveReply=resolve});
+  }
   return;
  case 'SetupProfile':return {runtime:args[0],cliPath:'',caelisStore:''};
  case 'RefreshSavedSetup':
@@ -151,7 +162,8 @@ export const Call={ByName:async(name,...args)=>{
   probes.push([method,settings.runtime]);
   await sleep(window.fixtureRefreshDelay||(pickerFixture?40:800));
   if(window.fixtureRuntimeFailure===settings.runtime)throw Error('Synthetic Runtime read failure');
-  return setup(settings);
+  const result=window.fixtureCatalogScript?.[method+':'+settings.runtime]?.shift();
+  return {...setup(settings),...result};
  }
  case 'RuntimeExperiments':if(window.fixtureExperimentalInFlight)await window.fixtureExperimentalInFlight;if(window.fixtureExperimentalReadFailure)throw Error('synthetic read failure');return structuredClone(experiments);
  case 'ChangeRuntimeExperiments':{

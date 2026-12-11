@@ -53,7 +53,7 @@ func (r *Runtime) reserveDelegation(id string, args map[string]any) error {
 	r.state.Delegations[id] = delegationIntent{Fingerprint: fingerprint, Task: str(args, "task")}
 	if err := r.saveLocked(); err != nil {
 		delete(r.state.Delegations, id)
-		return err
+		return &api.WorkMessageRejection{Code: "task_persistence_failed", Cause: err}
 	}
 	return nil
 }
@@ -116,6 +116,10 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	requestID := toolSubmissionID(invocation)
 	if err := r.reserveDelegation(requestID, q); err != nil {
+		var rejected *api.WorkMessageRejection
+		if errors.As(err, &rejected) {
+			return delegationFailure(api.Task{Outcome: "rejected"}, requestID, "submission_rejected", rejected.Code, delegationRejectionGuidance(rejected.Code), api.WorkRejectionDetail(rejected.Cause))
+		}
 		return compactError("invocation_conflict", err)
 	}
 	var task api.Task
@@ -174,15 +178,36 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 				message = "The native Worker connection limit is full. Keep this rejected receipt. Start a separate request when capacity becomes available."
 			}
 		}
-		data["reason"], data["detail"] = reason, detail
-		return compactValue(map[string]any{"ok": false, "outcome": task.Outcome, "data": data, "error": map[string]string{"code": code, "message": message, "reason": reason, "detail": detail}}, true)
+		return delegationFailure(task, requestID, code, reason, message, detail)
 	}
 	return compactValue(map[string]any{"ok": true, "data": data}, false)
 }
 
+func delegationFailure(task api.Task, requestID, code, reason, message, detail string) api.ToolResult {
+	data := taskReceipt(task)
+	data["requestId"], data["reason"], data["detail"] = requestID, reason, detail
+	outcome := task.Outcome
+	if code == "unconfirmed" {
+		outcome = "unknown"
+	}
+	return compactValue(map[string]any{"ok": false, "outcome": outcome, "data": data, "error": map[string]string{"code": code, "message": message, "reason": reason, "detail": detail}}, true)
+}
+
 func delegationRejectionGuidance(reason string) string {
 	switch reason {
-	case "profile_unavailable":
+	case "worker_catalog_unavailable":
+		return "The target model list has not been loaded. Read that source to load its profiles before choosing a model."
+	case "task_input_invalid", "input_preparation_failed", "input_validation_failed":
+		return "The Worker was not started. Check the task prompt and file references before submitting corrected input."
+	case "workspace_preparation_failed":
+		return "The Worker was not started. Check that the selected environment can create or access the task workspace."
+	case "task_persistence_failed", "task_state_unavailable":
+		return "Worker admission could not save or read the task record. Check write access and available storage for the Bot data directory before trying again."
+	case "worker_configuration_invalid", "worker_effort_unsupported", "worker_tier_unsupported":
+		return "The Worker was not started. Check the saved model and parameters in the execution environment's settings."
+	case "worker_target_unavailable", "worker_admission_unavailable", "environment_unavailable":
+		return "The Worker was not started. Check the selected execution environment and restore its connection."
+	case "worker_model_unavailable", "profile_unavailable":
 		return "That model profile is unavailable on the chosen environment. Use bot_tasks profiles to read its catalog, then select an available profile or restore the agent on that environment."
 	case "updater_paused":
 		return "Worker admission is temporarily paused for an update. Retry later, after at least 30 seconds; retain the original request and task."
@@ -270,19 +295,36 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	defer cancel()
 	switch str(q, "type") {
 	case "profiles":
-		p, ok := provider.(api.WorkerModelProfileCatalog)
-		if !ok {
-			return compactError("unavailable", errors.New("Worker model profiles are unavailable"))
-		}
 		machine := str(q, "environment")
 		if machine == "local" {
 			machine = ""
 		}
-		v, err := p.WorkerModelProfiles(bounded, machine)
-		if err != nil {
-			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the target connection and version."))
+		source := str(q, "source")
+		refresh, _ := q["refresh"].(bool)
+		if refresh && source == "" {
+			return compactError("invalid_arguments", errors.New("Choose one source to refresh."))
 		}
-		return boundedData(map[string]any{"ok": true, "data": v}, q)
+		query := api.ModelProfileQuery{Source: source, Refresh: refresh && str(q, "cursor") == ""}
+		var listing api.ModelProfileListing
+		var err error
+		if p, ok := provider.(api.WorkerModelProfileQuery); ok {
+			listing, err = p.QueryWorkerModelProfiles(bounded, machine, query)
+		} else if p, ok := provider.(api.WorkerModelProfileCatalog); ok && query == (api.ModelProfileQuery{}) {
+			listing.Profiles, err = p.WorkerModelProfiles(bounded, machine)
+		} else {
+			return compactError("unavailable", errors.New("Worker model profile query is unavailable"))
+		}
+		if errors.Is(err, api.ErrScopedModelProfilesUnsupported) {
+			return compactError("profile_query_unsupported", errors.New("Update the target Bot to query its model catalog by source."))
+		}
+		if err != nil {
+			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the source, connection and version."))
+		}
+		result := map[string]any{"ok": true, "data": listing.Profiles}
+		if len(listing.Sources) > 0 {
+			result["sources"] = listing.Sources
+		}
+		return boundedData(result, q)
 	case "ssh_hosts":
 		p, ok := provider.(interface{ SSHHosts() (api.SSHHosts, error) })
 		if !ok {

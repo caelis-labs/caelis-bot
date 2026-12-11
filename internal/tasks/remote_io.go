@@ -19,13 +19,19 @@ func (m *Manager) taskEnvironment(id string) string {
 // The same Manager serializes each target's admissions, without holding its
 // local ledger fence across peer I/O. No task/receipt authority lives in this map.
 type environmentOperation struct {
-	mu    sync.Mutex
-	users int
+	mu     sync.Mutex
+	users  int
+	starts map[string]int
 }
 
 func (m *Manager) environmentOperation(ctx context.Context, machine string) (func(), error) {
+	release, _, err := m.waitEnvironment(ctx, machine, "")
+	return release, err
+}
+
+func (m *Manager) waitEnvironment(ctx context.Context, machine, startID string) (release func(), sameStart bool, err error) {
 	if machine == "" {
-		return func() {}, nil
+		return func() {}, false, nil
 	}
 	m.environmentMu.Lock()
 	if m.environmentOps == nil {
@@ -37,20 +43,32 @@ func (m *Manager) environmentOperation(ctx context.Context, machine string) (fun
 		m.environmentOps[machine] = gate
 	}
 	gate.users++
+	if startID != "" {
+		if gate.starts == nil {
+			gate.starts = make(map[string]int)
+		}
+		gate.starts[startID]++
+	}
 	m.environmentMu.Unlock()
-	drop := func() {
+	drop := func() bool {
 		m.environmentMu.Lock()
 		defer m.environmentMu.Unlock()
+		if startID != "" {
+			gate.starts[startID]--
+			if gate.starts[startID] == 0 {
+				delete(gate.starts, startID)
+			}
+		}
 		gate.users--
 		if gate.users == 0 {
 			delete(m.environmentOps, machine)
 		}
+		return gate.starts[startID] != 0
 	}
 	if e := lockwait.Lock(ctx, &gate.mu); e != nil {
-		drop()
-		return nil, e
+		return nil, drop(), e
 	}
-	return func() { gate.mu.Unlock(); drop() }, nil
+	return func() { gate.mu.Unlock(); drop() }, false, nil
 }
 
 // Caller owns op and an environment admission lock. Ledger mutations stay under

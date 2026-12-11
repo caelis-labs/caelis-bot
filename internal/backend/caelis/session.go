@@ -224,15 +224,6 @@ type discovery struct {
 	PrincipalID         string `json:"principal_id"`
 }
 
-// CatalogIdentity reads only the advertised Host and principal, without auth.
-func CatalogIdentity(settings api.RuntimeSettings) string {
-	d, _, err := readDiscovery(settings)
-	if err != nil {
-		return ""
-	}
-	return d.InstanceID + "\x00" + d.PrincipalID
-}
-
 func readDiscovery(settings api.RuntimeSettings) (discovery, string, error) {
 	dir, e := caelisruntime.Store(settings.CaelisStore)
 	if e != nil {

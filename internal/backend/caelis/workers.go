@@ -297,7 +297,11 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		}
 	}
 	profile := wire.SessionProfile{Model: execution.Model, ReasoningEffort: pointer(execution.Effort), ServiceTier: pointer(execution.ServiceTier)}
-	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
+	selectedProfile := in.Profile
+	if selectedProfile == "" {
+		selectedProfile = execution.Profile
+	}
+	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: selectedProfile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
 	if s.workSourceIdentity != "" {
 		w.NativeScope = digest([]byte(s.workSourceIdentity + "\x00" + rand.Text()))
 	}
@@ -335,6 +339,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 	prompt, promptRecorded := s.state.Operations[w.PromptID]
 	principal := s.state.PrincipalID
 	s.mu.Unlock()
+	partialCreate := false
 	if w.Binding.SessionId == "" {
 		if w.Start.PrivateMCP && !createRecorded {
 			private, err := s.workerInvocation(ctx)
@@ -356,7 +361,15 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 			_ = s.recoverOperation(ctx, op)
 		}
 		result, e := s.command(ctx, op, path, request)
-		if e != nil || !succeeded(result.Outcome) {
+		sid := value(result.SessionId)
+		if sid == "" && result.Resource != nil {
+			sid = value(result.Resource.Ref)
+		}
+		// Core can commit Session creation and fail the requested model change
+		// in the same command. Use the original Session to verify the selection.
+		partialCreate = e == nil && result.OperationId == op && result.Outcome == "unknown" &&
+			w.Native && w.Task.Profile != "" && sid != "" && !promptRecorded
+		if !partialCreate && (e != nil || !succeeded(result.Outcome)) {
 			if result.Outcome == "rejected" || result.Outcome == "conflicted" {
 				w.Task.Status, w.Task.Outcome, w.Start = "failed", string(result.Outcome), nil
 				save := s.saveWorker(w)
@@ -366,10 +379,6 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return w.Task, errors.Join(e, save)
 			}
 			return w.Task, errors.Join(e, errors.New("独立任务创建未确认"))
-		}
-		sid := value(result.SessionId)
-		if sid == "" && result.Resource != nil {
-			sid = value(result.Resource.Ref)
 		}
 		if sid == "" {
 			return w.Task, errors.New("独立任务创建回执缺少 Session")
@@ -392,8 +401,10 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		if !w.Native || w.Task.Profile == "" {
 			captureWorkerModel(ctx, c, &w)
 		}
-		if e = s.saveWorker(w); e != nil {
-			return w.Task, e
+		if !partialCreate {
+			if e = s.saveWorker(w); e != nil {
+				return w.Task, e
+			}
 		}
 	}
 	sid := w.Binding.SessionId
@@ -416,11 +427,11 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		return s.finishWorkerStart(w, outcome, err)
 	}
 	if w.Native && w.Task.Profile != "" {
-		actual, err := readNativeWorkerExecution(ctx, c, sid, value(w.Start.Profile.ReasoningEffort))
+		actual, name, err := readNativeWorkerExecution(ctx, c, sid, w.Start.Profile)
 		if err != nil {
 			return w.Task, err
 		}
-		if actual.Profile != w.Task.Profile || actual.Model != w.Start.Profile.Model ||
+		if !api.WorkerProfileMatches(w.Task.Profile, "caelis", actual.Model) || actual.Model != w.Start.Profile.Model ||
 			value(w.Start.Profile.ReasoningEffort) != "" && value(w.Start.Profile.ReasoningEffort) != actual.Effort ||
 			value(w.Start.Profile.ServiceTier) != actual.ServiceTier {
 			rejected, err := s.finishWorkerStart(w, "rejected", nil)
@@ -429,8 +440,14 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 			}
 			return rejected, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("Caelis did not confirm the selected model profile.")}
 		}
+		if partialCreate {
+			// A matching observation alone cannot authorize dispatch after an
+			// unconfirmed compound command. Keep the original create receipt.
+			return w.Task, errors.New("独立任务创建未确认")
+		}
+		actual.Profile = w.Task.Profile
 		w.Task.Execution = &actual
-		captureWorkerModel(ctx, c, &w)
+		w.Task.ModelSelector, w.Task.ModelName = actual.Model, name
 		if err := s.saveWorker(w); err != nil {
 			return w.Task, err
 		}

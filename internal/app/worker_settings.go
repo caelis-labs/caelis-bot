@@ -3,12 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
-	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
@@ -53,23 +52,26 @@ func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWo
 	if err != nil {
 		return v, err
 	}
-	catalog, ok := owner.(interface {
-		RuntimeDefault(context.Context) (api.WorkExecutionSettings, error)
-	})
-	if !ok {
-		return v, errors.New("worker models unavailable")
+	if w.catalogDefault != nil {
+		v.Models, err = w.modelsFromCatalog(ctx, runtime)
+	} else {
+		v.Models, err = workerModels(ctx, owner)
 	}
-	v.Models, err = workerModels(ctx, owner)
 	if err != nil {
 		return v, &workerModelCatalogError{err}
 	}
-	dir, _ := providerDirectory(w.root, runtime)
-	v.Work, err = backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
+	v.Work, err = w.savedWorkExecution(runtime)
 	if err != nil {
 		return v, &workerSettingsLoadError{err}
 	}
-	if d, e := catalog.RuntimeDefault(ctx); e == nil {
-		v.RuntimeDefault = &d
+	if w.catalogDefault != nil {
+		v.RuntimeDefault = w.catalogDefault(ctx, runtime, v.Models)
+	} else if defaults, ok := owner.(interface {
+		RuntimeDefault(context.Context) (api.WorkExecutionSettings, error)
+	}); ok {
+		if model, err := defaults.RuntimeDefault(ctx); err == nil {
+			v.RuntimeDefault = &model
+		}
 	}
 	for i := range v.Models {
 		v.Models[i].Profile = api.WorkerProfileID(runtime, v.Models[i].Model)
@@ -83,41 +85,59 @@ func (w *localWorkers) inspect(ctx context.Context, runtime string) (api.LocalWo
 	return v, nil
 }
 func (w *localWorkers) InspectLocalWorker(ctx context.Context, runtime string) (api.LocalWorkerSettings, error) {
-	w.settingsMu.Lock()
-	defer w.settingsMu.Unlock()
 	w.mu.Lock()
-	current := w.defaultRuntime
+	current, active := w.defaultRuntime, w.active
 	w.mu.Unlock()
 	if runtime == "" {
 		runtime = current
 	}
-	inspectionRuntime := runtime
-	if runtime == "conversation" {
-		w.mu.Lock()
-		inspectionRuntime = w.active
-		w.mu.Unlock()
+	source := runtime
+	if source == "conversation" {
+		source = active
 	}
-	v, err := w.inspect(ctx, inspectionRuntime)
-	if runtime == "conversation" {
+	v := api.LocalWorkerSettings{Runtime: runtime, Models: []api.ModelOption{}}
+	if w.catalogModels == nil {
+		inspected, err := w.inspect(ctx, source)
+		if err != nil {
+			return inspected, err
+		}
+		v = inspected
 		v.Runtime = runtime
-		v.Work = api.WorkExecutionSettings{}
+	} else {
+		models, err := w.modelsFromCatalog(ctx, source)
+		if err != nil {
+			return v, err
+		}
+		v.Models, v.Ready = models, len(models) > 0
+		if w.catalogDefault != nil {
+			v.RuntimeDefault = w.catalogDefault(ctx, source, models)
+		}
 	}
-	if err != nil {
-		return v, err
+	if runtime == "conversation" {
+		v.Work = api.WorkExecutionSettings{}
+	} else {
+		var err error
+		v.Work, err = w.savedWorkExecution(source)
+		if err != nil {
+			return v, err
+		}
 	}
 	if runtime != current {
 		if !v.Ready {
 			return v, errors.New("worker_not_ready")
 		}
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		if err := localstate.Write(w.path, struct {
-			Version int    `json:"version"`
-			Runtime string `json:"runtime"`
-		}{1, runtime}); err != nil {
+		if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
 			return v, err
 		}
-		w.defaultRuntime = runtime
+		defer w.settingsMu.Unlock()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.defaultRuntime != current || w.active != active {
+			return v, errors.New("worker_configuration_changed")
+		}
+		if err := w.persistSelectionLocked(runtime, w.choices); err != nil {
+			return v, err
+		}
 	}
 	return v, nil
 }
@@ -128,10 +148,10 @@ func (w *localWorkers) workerReadiness(ctx context.Context) error {
 	if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
 		return err
 	}
-	defer w.settingsMu.Unlock()
 	w.mu.Lock()
 	runtime, active, resident, loadErr := w.defaultRuntime, w.active, w.resident, w.loadErr
 	w.mu.Unlock()
+	w.settingsMu.Unlock()
 	if loadErr != nil {
 		return readinessProblem("worker_configuration_invalid", loadErr)
 	}
@@ -194,7 +214,15 @@ func (w *localWorkers) workerReadiness(ctx context.Context) error {
 	} else if execution.Model == "" && v.RuntimeDefault != nil {
 		execution = *v.RuntimeDefault
 	}
-	if err := api.ValidateWorkExecution(execution, v.Models); err != nil {
+	err = api.ValidateWorkExecution(execution, v.Models)
+	// ACP discovery advertises effort for the currently selected model.
+	// Pairing can verify an absent combination using the same target as Save.
+	if api.WorkerReadinessCode(err) == "worker_effort_unsupported" && w.validateModel != nil {
+		if handled, verified := w.validateModel(ctx, selected, execution); handled {
+			err = verified
+		}
+	}
+	if err != nil {
 		code := api.WorkerReadinessCode(err)
 		if code == "" {
 			code = "worker_configuration_invalid"
@@ -241,83 +269,106 @@ func workerConnectionIssue(owner any) string {
 	}
 }
 func (w *localWorkers) SaveLocalWorkerModel(ctx context.Context, value api.WorkExecutionSettings) (api.LocalWorkerSettings, error) {
-	w.settingsMu.Lock()
-	defer w.settingsMu.Unlock()
-	w.mu.Lock()
-	runtime := w.defaultRuntime
+	runtime := w.DefaultRuntime()
 	if runtime == "conversation" {
-		w.mu.Unlock()
 		return api.LocalWorkerSettings{}, errors.New("select an explicit worker runtime before changing its model")
 	}
-	w.mu.Unlock()
-	if err := w.saveModel(ctx, runtime, value); err != nil {
+	var models []api.ModelOption
+	var err error
+	if w.catalogModels == nil {
+		var view api.LocalWorkerSettings
+		view, err = w.inspect(ctx, runtime)
+		models = view.Models
+	} else {
+		models, err = w.modelsFromCatalog(ctx, runtime)
+	}
+	if value != (api.WorkExecutionSettings{}) {
+		if err != nil {
+			return api.LocalWorkerSettings{}, err
+		}
+		value, err = w.validateSelectedModel(ctx, runtime, value, models)
+		if err != nil {
+			return api.LocalWorkerSettings{}, err
+		}
+	}
+	if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
 		return api.LocalWorkerSettings{}, err
 	}
-	return w.inspect(ctx, runtime)
-}
-func (w *localWorkers) saveModel(ctx context.Context, runtime string, value api.WorkExecutionSettings) error {
-	if value.Model != "" {
-		expected := api.WorkerProfileID(runtime, value.Model)
-		if value.Profile != "" && value.Profile != expected {
-			return profileUnavailable()
-		}
-		value.Profile = expected
-	} else if value.Profile != "" {
-		selected, resolved, err := w.ResolveWorkerProfile(ctx, value.Profile)
-		if err != nil {
-			return err
-		}
-		if selected != runtime {
-			return profileUnavailable()
-		}
-		resolved.Effort, resolved.ServiceTier = value.Effort, value.ServiceTier
-		value = resolved
+	defer w.settingsMu.Unlock()
+	if w.DefaultRuntime() != runtime {
+		return api.LocalWorkerSettings{}, errors.New("worker_configuration_changed")
 	}
-	owner, err := w.settingsOwner(ctx, runtime)
+	if err := w.persistModelChoice(runtime, value); err != nil {
+		return api.LocalWorkerSettings{}, err
+	}
+	selection, err := w.selectionLocked()
+	selection.Models, selection.Ready = models, len(models) > 0
+	return selection, err
+}
+
+func (w *localWorkers) saveSelectedModel(ctx context.Context, runtime string, value api.WorkExecutionSettings) error {
+	models, err := w.modelsFromCatalog(ctx, runtime)
 	if err != nil {
 		return err
 	}
-	dir, _ := providerDirectory(w.root, runtime)
-	persist := func() error { return localstate.Write(filepath.Join(dir, "work-execution.json"), value) }
-	if model, ok := owner.(interface {
-		ChangeWorkExecution(context.Context, api.WorkExecutionSettings, func() error) error
-	}); ok {
-		err = model.ChangeWorkExecution(ctx, value, persist)
-	} else if model, ok := owner.(interface {
-		SetModel(context.Context, api.WorkExecutionSettings, func() error) error
-	}); ok {
-		err = model.SetModel(ctx, value, persist)
-	} else {
-		err = errors.New("worker models unavailable")
+	value, err = w.validateSelectedModel(ctx, runtime, value, models)
+	if err != nil {
+		return err
 	}
-	return err
-}
-
-// Save the model before committing the default Runtime. Existing tasks retain their owners.
-func (w *localWorkers) saveSelectedModel(ctx context.Context, runtime string, value api.WorkExecutionSettings) error {
 	if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
 		return err
 	}
 	defer w.settingsMu.Unlock()
-	if value.Model == "" && value.Profile == "" {
-		return errors.New("select a worker model")
+	return w.persistModelChoice(runtime, value)
+}
+
+func (w *localWorkers) validateSelectedModel(ctx context.Context, runtime string, value api.WorkExecutionSettings, models []api.ModelOption) (api.WorkExecutionSettings, error) {
+	if value.Model == "" && value.Profile != "" {
+		selected, resolved, err := w.ResolveWorkerProfile(ctx, value.Profile)
+		if err != nil || selected != runtime {
+			return value, profileUnavailable()
+		}
+		value.Model = resolved.Model
 	}
-	if err := w.saveModel(ctx, runtime, value); err != nil {
-		return err
+	if value.Model == "" || value.Profile != "" && !api.WorkerProfileMatches(value.Profile, runtime, value.Model) {
+		return value, profileUnavailable()
 	}
+	value.Profile = api.WorkerProfileID(runtime, value.Model)
+	if err := api.ValidateExecutionSettings(value.Execution()); err != nil {
+		return value, err
+	}
+	if w.validateModel != nil {
+		if handled, err := w.validateModel(ctx, runtime, value); handled {
+			return value, err
+		}
+	}
+	return value, api.ValidateWorkExecution(value, models)
+}
+
+func (w *localWorkers) persistModelChoice(runtime string, value api.WorkExecutionSettings) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if runtime == w.defaultRuntime && w.loadErr == nil {
-		return nil
+	choices := make(map[string]api.WorkExecutionSettings, len(w.choices)+1)
+	maps.Copy(choices, w.choices)
+	choices[runtime] = value
+	if err := w.persistSelectionLocked(runtime, choices); err != nil {
+		return &api.SetupBlockedError{Code: "worker_selection_persistence_failed", Message: "Could not save the Worker model settings. Check that the Bot data directory is writable."}
 	}
-	if e := localstate.Write(w.path, struct {
-		Version int    `json:"version"`
-		Runtime string `json:"runtime"`
-	}{1, runtime}); e != nil {
-		return e
-	}
-	w.defaultRuntime, w.loadErr = runtime, nil
 	return nil
+}
+
+func (w *localWorkers) savedWorkExecution(runtime string) (api.WorkExecutionSettings, error) {
+	w.mu.Lock()
+	v, ok := w.choices[runtime]
+	w.mu.Unlock()
+	if ok {
+		return v, nil
+	}
+	dir, err := providerDirectory(w.root, runtime)
+	if err != nil {
+		return v, err
+	}
+	return backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
 }
 
 // LocalWorkerSelection reads the saved choice even when its Runtime is offline.
@@ -336,34 +387,22 @@ func (w *localWorkers) selectionLocked() (api.LocalWorkerSettings, error) {
 	if loadErr != nil || runtime == "conversation" {
 		return selection, loadErr
 	}
-	dir, err := providerDirectory(w.root, runtime)
-	if err != nil {
-		return selection, err
-	}
-	selection.Work, err = backend.LoadWorkExecutionSettings(filepath.Join(dir, "work-execution.json"))
-	if selection.Work.Profile == "" && selection.Work.Model != "" {
-		selection.Work.Profile = api.WorkerProfileID(runtime, selection.Work.Model)
-	}
-	if selection.Work.Profile != "" && selection.Work.Profile != api.WorkerProfileID(runtime, selection.Work.Model) {
+	var err error
+	selection.Work, err = w.savedWorkExecution(runtime)
+	if selection.Work.Profile != "" && !api.WorkerProfileMatches(selection.Work.Profile, runtime, selection.Work.Model) {
 		return selection, profileUnavailable()
+	}
+	if selection.Work.Model != "" {
+		selection.Work.Profile = api.WorkerProfileID(runtime, selection.Work.Model)
 	}
 	return selection, err
 }
 
-// Validate the explicit model before binding a task. A legacy provider-only
-// choice still uses that provider's native default.
-func (w *localWorkers) validateDefaultModel(ctx context.Context) (api.WorkExecutionSettings, error) {
+// Bind the saved choice without contacting discovery. The actual Worker
+// adapter confirms the selector and supported settings before dispatch.
+func (w *localWorkers) defaultWorkModel() (api.WorkExecutionSettings, error) {
 	selection, err := w.selectionLocked()
-	if err != nil || selection.Work.Model == "" {
-		return api.WorkExecutionSettings{}, err
-	}
-	models, err := w.catalogModels(ctx, selection.Runtime, func(options []api.ModelOption) bool {
-		return slices.ContainsFunc(options, func(m api.ModelOption) bool { return m.Model == selection.Work.Model })
-	})
-	if err != nil {
-		return api.WorkExecutionSettings{}, err
-	}
-	return selection.Work, api.ValidateWorkExecution(selection.Work, models)
+	return selection.Work, err
 }
 
 // A native Worker catalog can differ from an already configured conversation.

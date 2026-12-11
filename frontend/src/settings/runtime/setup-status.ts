@@ -4,6 +4,7 @@ import type {MessageKey} from '../../i18n/catalogs';
 export type BotSession = {connection:string;issue?:string}|null|undefined;
 
 export function setupStatusKey(state:SetupState):MessageKey {
+ if(state.state==='catalog_pending')return 'runtime.detecting';
  if(!state.installation.installed)return 'runtime.notInstalled';
  if(state.loginPending)return 'runtime.waitingBrowserLogin';
  switch(state.state){

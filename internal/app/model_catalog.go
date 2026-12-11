@@ -2,86 +2,189 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
-	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
 )
 
-func catalogIdentity(profile api.RuntimeSettings) string {
-	identity := []string{profile.CLIPath, profile.CaelisStore}
-	switch profile.Runtime {
-	case "codex":
-		identity = append(identity, codex.CatalogIdentity())
-	case acp.Antigravity:
-		identity = append(identity, acp.AntigravityAgent(profile.CLIPath).CatalogIdentity())
-	case "caelis":
-		identity = append(identity, caelis.CatalogIdentity(profile))
+type catalogIntent int
+
+const (
+	catalogRead catalogIntent = iota
+	catalogRefresh
+	catalogOverview
+)
+
+// An adapter with a discovery identity creates temporary sessions to enumerate
+// its models. All such adapters use the same on-demand snapshot policy.
+type catalogAdapter struct {
+	name     string
+	inspect  func(context.Context, api.RuntimeSettings) (api.SetupState, error)
+	identity func(api.RuntimeSettings) string
+	validate func(context.Context, api.RuntimeSettings, api.WorkExecutionSettings) error
+}
+
+func (s *runtimeSetup) modelCatalogAdapters() map[string]catalogAdapter {
+	return map[string]catalogAdapter{
+		"caelis": {name: "Caelis", inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
+			return s.inspectNative(ctx, p, false)
+		}},
+		"codex": {name: "Codex", inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
+			return s.inspectNative(ctx, p, true)
+		}},
+		acp.Antigravity: s.acpCatalogAdapter("Antigravity", acp.AntigravityAgent),
 	}
-	return strings.Join(identity, "\x00")
 }
 
-func (s *runtimeSetup) invalidateModelCatalog(runtime string) {
-	s.catalogs.Invalidate(runtime)
-	if s.app.localWork != nil {
-		s.app.localWork.catalogs.Invalidate(runtime)
+func (s *runtimeSetup) acpCatalogAdapter(name string, agent func(string) acp.Agent) catalogAdapter {
+	return catalogAdapter{name: name, identity: func(p api.RuntimeSettings) string {
+		return agent(p.CLIPath).CatalogIdentity()
+	}, inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
+		return acp.Inspect(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"))
+	}, validate: func(ctx context.Context, p api.RuntimeSettings, work api.WorkExecutionSettings) error {
+		return acp.ValidateExecution(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"), work)
+	}}
+}
+
+func (a catalogAdapter) key(p api.RuntimeSettings) string {
+	identity := a.identity(p)
+	if identity == "" {
+		return ""
 	}
+	sum := sha256.Sum256([]byte(p.CLIPath + "\x00" + identity))
+	return hex.EncodeToString(sum[:])
 }
 
-func (s *runtimeSetup) savedCatalog(ctx context.Context, profile api.RuntimeSettings, force bool, contains func(api.SetupState) bool, budget time.Duration) (api.SetupState, error) {
-	return s.catalogs.Read(ctx, profile.Runtime, catalogIdentity(profile), force, contains, budget, func(ctx context.Context) (api.SetupState, error) {
-		state, err := s.inspectState(ctx, profile)
-		if err == nil && state.State == "unavailable" {
-			// Worker discovery can use its last observation when the agent
-			// cannot answer. A confirmed missing executable or login is a
-			// separate authoritative state.
-			err = errors.New("model catalog unavailable")
-		}
-		return state, err
-	})
-}
-
-func (s *runtimeSetup) antigravityWorkerModels(ctx context.Context, contains func([]api.ModelOption) bool) ([]api.ModelOption, error) {
-	profile, err := s.Profile(acp.Antigravity)
+func (s *runtimeSetup) validateWorkerSelection(ctx context.Context, runtime string, work api.WorkExecutionSettings) (bool, error) {
+	adapter := s.catalogAdapters[runtime]
+	if adapter.validate == nil {
+		return false, nil
+	}
+	p, err := s.Profile(runtime)
 	if err != nil {
-		return nil, err
+		return true, err
 	}
-	state, err := s.savedCatalog(ctx, profile, false, func(s api.SetupState) bool {
-		if contains == nil {
-			return true
-		}
-		options, _ := setupModelOptions(s.Models)
-		return contains(options)
-	}, workerCatalogBudget)
-	if state.State != "ready" {
-		return nil, errors.Join(errors.New("Antigravity model catalog unavailable"), err)
+	identity := adapter.key(p)
+	if identity == "" {
+		return true, profileUnavailable()
 	}
-	models, _ := setupModelOptions(state.Models)
-	return models, err
+	if err := adapter.validate(ctx, p, work); err != nil {
+		return true, &api.SetupBlockedError{Code: "worker_model_parameters_unavailable", Message: s.app.text("selectAvailableModel")}
+	}
+	current, err := s.Profile(runtime)
+	if err != nil {
+		return true, err
+	}
+	if current != p || adapter.key(current) != identity {
+		return true, &api.SetupBlockedError{Code: "worker_configuration_changed", Message: s.app.text("selectAvailableModel")}
+	}
+	return true, nil
 }
 
-func (w *localWorkers) catalogModels(ctx context.Context, runtime string, contains func([]api.ModelOption) bool) ([]api.ModelOption, error) {
-	if runtime == acp.Antigravity && w.antigravityModels != nil {
-		return w.antigravityModels(ctx, contains)
+func (s *runtimeSetup) modelCatalog(ctx context.Context, p api.RuntimeSettings, intent catalogIntent) (api.SetupState, error) {
+	adapter, ok := s.catalogAdapters[p.Runtime]
+	if !ok {
+		return api.SetupState{}, errors.New("unknown model catalog source")
 	}
-	var identity string
-	if w.modelProfile != nil {
-		profile, err := w.modelProfile(runtime)
+	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
+	defer cancel()
+	var state api.SetupState
+	var err error
+	if adapter.identity == nil {
+		state, err = adapter.inspect(ctx, p)
+		if err == nil && (state.State == "ready" || state.State == "models") {
+			state.CatalogUpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+	} else {
+		state, err = s.discoveredCatalog(ctx, p, adapter, intent)
+	}
+	if err != nil {
+		return state, err
+	}
+	state.Settings = p
+	state.Models = slices.Clone(state.Models)
+	for i := range state.Models {
+		if m := state.Models[i].Parameters; m != nil && m.Model != "" {
+			// A fixture or cached snapshot may share its model metadata with readers.
+			model := *m
+			model.Profile = api.WorkerProfileID(p.Runtime, model.Model)
+			state.Models[i].Parameters = &model
+		}
+	}
+	if state.State == "ready" || state.State == "models" {
+		dir, _ := providerDirectory(s.app.root, p.Runtime)
+		prefs, err := backend.LoadExecutionSettings(filepath.Join(dir, "execution.json"), api.ExecutionSettings{})
+		if err != nil && !os.IsNotExist(err) {
+			return state, err
+		}
+		applySetupSelection(&state, prefs)
+	}
+	return state, nil
+}
+
+func (s *runtimeSetup) discoveredCatalog(ctx context.Context, p api.RuntimeSettings, adapter catalogAdapter, intent catalogIntent) (api.SetupState, error) {
+	state := api.SetupState{State: "catalog_pending", AgentName: adapter.name, Models: []api.SetupChoice{}}
+	if s.catalogs == nil {
+		state.State = "unavailable"
+		return state, nil
+	}
+	key := adapter.key(p)
+	if key == "" {
+		state.State = "unavailable"
+		return state, nil
+	}
+	snapshot, err := s.catalogs.Read(ctx, p.Runtime, key)
+	if err != nil {
+		return state, err
+	}
+	if intent == catalogRefresh || intent == catalogRead && snapshot.Observed.IsZero() {
+		done := s.catalogs.Refresh(p.Runtime, key, intent == catalogRefresh, setupReadBudget, func(ctx context.Context) (api.SetupState, error) {
+			result, err := adapter.inspect(ctx, p)
+			if adapter.key(p) != key {
+				return api.SetupState{}, errors.New("model catalog source changed")
+			}
+			result.Login, result.SelectedExecution, result.SelectedModel = nil, nil, ""
+			result.Settings = api.RuntimeSettings{}
+			result.Message, result.Installation.Message = "", ""
+			if err == nil && result.State != "ready" && result.State != "models" {
+				err = errors.New("model discovery unavailable")
+			}
+			return result, err
+		})
+		select {
+		case <-ctx.Done():
+			return state, ctx.Err()
+		case <-done:
+		}
+		snapshot, err = s.catalogs.Read(ctx, p.Runtime, adapter.key(p))
 		if err != nil {
-			return nil, err
+			return state, err
 		}
-		identity = catalogIdentity(profile)
 	}
-	models, err := w.catalogs.Read(ctx, runtime, identity, false, contains, workerCatalogBudget, func(ctx context.Context) ([]api.ModelOption, error) {
-		return w.localWorkerModels(ctx, runtime)
-	})
-	// Some adapter results are annotated by callers. Keep the snapshot immutable.
-	return slices.Clone(models), err
+	if intent != catalogRefresh && !snapshot.Observed.IsZero() && adapter.key(p) != key {
+		return state, nil
+	}
+	if !snapshot.Observed.IsZero() {
+		state = snapshot.Value
+		state.CatalogUpdatedAt = snapshot.Observed.UTC().Format(time.RFC3339Nano)
+	} else if snapshot.Attempt.State != "" {
+		state = snapshot.Attempt
+	} else if snapshot.Failed {
+		state.State = "unavailable"
+	}
+	state.CatalogRefreshing = snapshot.Refreshing
+	state.CatalogStale = snapshot.Failed && !snapshot.Observed.IsZero()
+	return state, nil
 }
 
-const workerCatalogBudget = 8 * time.Second
+func (s *runtimeSetup) workerCatalog(ctx context.Context, runtime string) ([]api.ModelOption, error) {
+	return s.SetupModels(ctx, runtime)
+}

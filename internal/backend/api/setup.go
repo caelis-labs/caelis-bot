@@ -32,8 +32,10 @@ type SetupLogin struct {
 	ExpiresAt       string `json:"expiresAt,omitempty"`
 }
 type SetupState struct {
-	CatalogStale bool        `json:"catalogStale,omitempty"`
-	Login        *SetupLogin `json:"login,omitempty"`
+	CatalogStale      bool        `json:"catalogStale,omitempty"`
+	CatalogRefreshing bool        `json:"catalogRefreshing,omitempty"`
+	CatalogUpdatedAt  string      `json:"catalogUpdatedAt,omitempty"`
+	Login             *SetupLogin `json:"login,omitempty"`
 
 	AgentName              string                 `json:"agentName,omitempty"`
 	ResidentACP            bool                   `json:"residentACP,omitempty"`

@@ -5,11 +5,9 @@ export const runtimeIDs=['caelis','codex','antigravity'] as const;
 export type RuntimeID=typeof runtimeIDs[number];
 export type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};
 export const encodeModel=(runtime:string,model:string)=>JSON.stringify([runtime,model]);
-export const followConversationModel=encodeModel('conversation','');
-export const followingWorkerModel:WorkExecutionSettings={model:followConversationModel,effort:'',serviceTier:''};
 
 export function workerPickerValue(runtime:string,value:WorkExecutionSettings):WorkExecutionSettings {
- if(runtime==='conversation'||!runtime)return followingWorkerModel;
+ if(runtime==='conversation'||!runtime)return {model:'',effort:'',serviceTier:''};
  return {...value,model:value.profile||encodeModel(runtime,value.model)};
 }
 
@@ -34,7 +32,7 @@ export async function refreshConnection(call:Call, id:RuntimeID, signal:AbortSig
   signal.throwIfAborted();
   // A quick read failure gets one recovery attempt. A slow probe has already
   // spent its budget and can be checked again explicitly.
-  if((error instanceof Error&&error.name==='TimeoutError')||performance.now()-started>=40000)throw error;
+  if(force||(error instanceof Error&&error.name==='TimeoutError')||performance.now()-started>=40000)throw error;
   return await inspectConnection(call,id,force);
  }
 }

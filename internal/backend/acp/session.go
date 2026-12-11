@@ -26,6 +26,7 @@ const Antigravity = "antigravity"
 type Agent struct {
 	ID, Name, Command string
 	Args              []string
+	AccountIdentity   func() string // Nonsecret identity for discovery observations.
 	// Workspace rules and project Skills are native to the official agy CLI.
 	nativeWorkspaceDiscovery bool
 }
@@ -34,7 +35,7 @@ func AntigravityAgent(binary string) Agent {
 	if binary == "" {
 		binary = "agy"
 	}
-	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, nativeWorkspaceDiscovery: true}
+	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, AccountIdentity: antigravityAccountIdentity, nativeWorkspaceDiscovery: true}
 }
 
 func (a Agent) binary() (string, error) {
@@ -54,16 +55,37 @@ func (a Agent) binary() (string, error) {
 	return filepath.Abs(path)
 }
 
-// CatalogIdentity observes the executable without launching it.
+// CatalogIdentity fences the registered launcher and its account configuration.
 func (a Agent) CatalogIdentity() string {
-	path, err := a.binary()
-	if err != nil {
+	if a.AccountIdentity == nil {
 		return ""
 	}
-	if info, err := os.Stat(path); err == nil {
-		return fmt.Sprintf("%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
+	account := a.AccountIdentity()
+	if account == "" {
+		return ""
 	}
-	return path
+	path, _ := a.binary()
+	identity := strings.Join(append([]string{a.ID, a.Command, path}, a.Args...), "\x00")
+	if info, err := os.Stat(path); err == nil {
+		identity += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+	}
+	return identity + "\x00" + account
+}
+
+func antigravityAccountIdentity() string {
+	home, _ := os.UserHomeDir()
+	root := filepath.Join(home, ".gemini")
+	if dir := os.Getenv("GEMINI_HOME"); filepath.IsAbs(dir) {
+		root = filepath.Join(dir, ".gemini")
+	}
+	profile := filepath.Join(root, "antigravity-cli")
+	identity := profile
+	for _, file := range []string{"installation_id", "jetski_state.pbtxt"} {
+		if info, err := os.Stat(filepath.Join(profile, file)); err == nil {
+			identity += fmt.Sprintf(":%s:%d:%d", file, info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	return identity
 }
 
 func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, resident bool) (*connection, error) {
@@ -240,7 +262,13 @@ func models(config []wire.SessionConfigOption, image bool) []api.ModelOption {
 		if item.Description != nil {
 			description = *item.Description
 		}
-		out = append(out, api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue, Efforts: efforts, DefaultEffort: current, ServiceTiers: []api.ServiceTier{}, ImageInput: &image})
+		option := api.ModelOption{Model: string(item.Value), Name: item.Name, Description: description, Default: item.Value == model.CurrentValue,
+			Efforts: []string{}, ServiceTiers: []api.ServiceTier{}, ImageInput: &image}
+		if option.Default {
+			// ACP advertises thought level for the current model only.
+			option.Efforts, option.DefaultEffort = efforts, current
+		}
+		out = append(out, option)
 	}
 	return out
 }
@@ -359,6 +387,18 @@ func Inspect(ctx context.Context, agent Agent, root string) (api.SetupState, err
 		out.State = "ready"
 	}
 	return out, nil
+}
+
+// ValidateExecution checks the exact selection in a disposable session.
+func ValidateExecution(ctx context.Context, agent Agent, root string, want api.WorkExecutionSettings) error {
+	engine := &Engine{options: Options{Agent: agent, Directory: root}}
+	c, cleanup, err := engine.probe(ctx)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	_, err = c.selectExecution(ctx, want)
+	return err
 }
 
 func (e *Engine) probe(ctx context.Context) (*connection, func(), error) {

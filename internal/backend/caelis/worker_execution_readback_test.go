@@ -16,15 +16,15 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 	for _, test := range []struct {
 		name, observedModel, observedEffort, observedTier string
 		requestedEffort                                   string
-		catalogEfforts                                    []string
+		configuredEffort                                  string
 		verifyFailure                                     bool
 	}{
 		{name: "selected execution", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "fast"},
 		{name: "different endpoint", observedModel: "elsewhere@local/codex/selected", observedEffort: "xhigh", observedTier: "fast", verifyFailure: true},
 		{name: "different effort", observedModel: "endpoint@local/codex/selected", observedEffort: "high", observedTier: "fast", verifyFailure: true},
 		{name: "different speed", observedModel: "endpoint@local/codex/selected", observedEffort: "xhigh", observedTier: "default", verifyFailure: true},
-		{name: "fixed no reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", catalogEfforts: []string{"none"}},
-		{name: "unconfirmed optional reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", catalogEfforts: []string{"none", "high"}, verifyFailure: true},
+		{name: "fixed no reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", configuredEffort: "none"},
+		{name: "unconfirmed optional reasoning", observedModel: "endpoint@local/codex/selected", observedTier: "fast", requestedEffort: "none", configuredEffort: "high", verifyFailure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var creates, prompts, status, receipts, presentation atomic.Int32
@@ -62,8 +62,11 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 						options = append(options, wire.PresentationConfigOption{Id: "thought_level", Type: "select", Category: pointer("thought_level"), CurrentValue: test.observedEffort})
 					}
 					writeFixture(w, wire.PresentationSnapshot{Models: &wire.PresentationModelState{CurrentModelId: test.observedModel}, ConfigOptions: &options})
-				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/completion/slash-arguments") && test.catalogEfforts != nil:
-					writeFixture(w, wire.SlashArgCandidateList{{Value: test.observedModel, ModelSelection: &wire.ModelSelection{Effort: "none", Efforts: test.catalogEfforts}}})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/status") && test.configuredEffort != "":
+					writeFixture(w, wire.StatusSnapshot{Session: wire.StatusSession{Id: pointer("native")}, ModelStatus: wire.StatusModel{ReasoningEffort: pointer(test.configuredEffort)}})
+				case strings.Contains(r.URL.Path, "/completion/"):
+					t.Error("Worker start requested catalog discovery")
+					http.NotFound(w, r)
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):
 					if prompts.Add(1) != 1 || r.Header.Get("Idempotency-Key") != promptID {
 						t.Error("first prompt was replayed or changed")
@@ -130,6 +133,102 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 			op, err := s.ReadWorkOperation(ctx, api.WorkOperationQuery{TaskID: input.ID, RequestID: input.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(input)})
 			if err != nil || op.Outcome != task.Outcome {
 				t.Fatal("original product receipt has a different outcome", op, err)
+			}
+		})
+	}
+}
+
+func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) {
+	const selected = "acp:fixture:profile"
+	for _, test := range []struct {
+		name, model, effort, optionID, speed, requested string
+		accepted                                        bool
+	}{
+		{"exact", selected, "high", "service-tier", "priority", "priority", true},
+		{"standard", selected, "high", "service_tier", "default", "", true},
+		{"wrong profile", "acp:fixture:other", "high", "service_tier", "priority", "priority", false},
+		{"wrong effort", selected, "low", "service_tier", "priority", "priority", false},
+		{"wrong speed", selected, "high", "service_tier", "default", "priority", false},
+		{"unexpected fast", selected, "high", "service_tier", "fast", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var prompts atomic.Int32
+			work := api.WorkExecutionSettings{Model: selected, Effort: "high", ServiceTier: test.requested, Profile: api.WorkerProfileID("caelis", selected)}
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
+					writeFixture(w, wire.SessionState{SessionId: "native", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
+						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, Agent: pointer("fixture"), ProfileId: &test.model, ReasoningEffort: &test.effort, SessionConfigValues: map[string]any{test.optionID: test.speed}}}})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/status"):
+					writeFixture(w, wire.StatusSnapshot{Session: wire.StatusSession{Id: pointer("native")}, ModelStatus: wire.StatusModel{}})
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/presentation"):
+					writeFixture(w, wire.PresentationSnapshot{}) // A pinned Host can have no provider models.
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):
+					prompts.Add(1)
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed"})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.workExecution = work // Inherit the stored Worker selection.
+			v, err := s.StartWork(authorizedWorkerCall(t.Context(), s), api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{
+				RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}})
+			if test.accepted {
+				if err != nil || prompts.Load() != 1 || v.Outcome != "accepted" || v.Execution == nil || *v.Execution != work {
+					t.Fatalf("selected ACP placement did not reach first prompt: %+v %v", v, err)
+				}
+			} else if err == nil || prompts.Load() != 0 || v.Outcome != "rejected" {
+				t.Fatalf("mismatched ACP placement was not refused: %+v %v", v, err)
+			}
+		})
+	}
+}
+
+func TestNativePartialCreateRejectsOnlyAProvenProfileMismatch(t *testing.T) {
+	const selector = "acp:fixture:removed"
+	for _, test := range []struct {
+		name, placed, want string
+		createReceipt      bool
+	}{
+		{"different model in committed session", "acp:fixture:other", "rejected", true},
+		{"matching model without a settled create", selector, "unknown", true},
+		{"no original session address", "acp:fixture:other", "unknown", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var prompts, creates atomic.Int32
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					creates.Add(1)
+					result := wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "unknown"}
+					if test.createReceipt {
+						result.SessionId = pointer("original")
+					}
+					writeFixture(w, result)
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/original/state"):
+					writeFixture(w, wire.SessionState{SessionId: "original", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
+						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, ProfileId: &test.placed}}})
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/original/prompt"):
+					prompts.Add(1)
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed"})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.workExecution = api.WorkExecutionSettings{Model: selector, Profile: api.WorkerProfileID("caelis", selector)}
+			call := authorizedWorkerCall(t.Context(), s)
+			in := api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{RequestID: "fixture-partial-create", Title: "Fixture", Prompt: "synthetic"}}
+			task, err := s.StartWork(call, in)
+			if err == nil || task.Outcome != test.want || prompts.Load() != 0 || creates.Load() != 1 {
+				t.Fatalf("partial create outcome=%s (%v); create calls=%d, prompt calls=%d", task.Outcome, err, creates.Load(), prompts.Load())
+			}
+			if test.want == "rejected" {
+				var refused *api.WorkMessageRejection
+				if !errors.As(err, &refused) || refused.Code != "profile_unavailable" {
+					t.Fatalf("unusable refusal: %v", err)
+				}
 			}
 		})
 	}

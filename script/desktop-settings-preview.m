@@ -71,10 +71,16 @@
 - (void)checkModelPicker:(BOOL)onboarding attempt:(NSUInteger)attempt {
  NSString *script=onboarding
   ? @"(()=>{const page=document.querySelector('.runtime-onboarding'); const entry=[...document.querySelectorAll('.onboarding-routes button')].find(b=>b.innerText.includes('Codex'));if(entry){entry.click();return false;}return !!page?.querySelector('.model-picker-rows button[aria-pressed=true]')})()"
-  : @"(()=>{const dialog=document.querySelector('.runtime-model-picker');if(!dialog){document.querySelector('.runtime-model-summary')?.click();return false;}return getComputedStyle(dialog).opacity==='1'&&!!dialog.querySelector('.runtime-speed-row .settings-select-trigger')})()";
+  : @"(()=>{const dialog=document.querySelector('.runtime-model-picker');if(!dialog){document.querySelector('.runtime-model-summary:not(:disabled)')?.click();return false;}return dialog.open&&!!dialog.querySelector('.runtime-speed-row button')&&!!dialog.querySelector('.model-picker-actions .primary')})()";
  [self.settingsWeb evaluateJavaScript:script completionHandler:^(id value,NSError *error){
   if(![value boolValue]){
-   if(attempt>=100){[self finishModelPicker:@"fixture content did not render"];return;}
+   if(attempt>=100){
+    [self.settingsWeb evaluateJavaScript:@"JSON.stringify({text:document.body?.innerText,ready:document.readyState,calls:window.fixtureCalls,dialog:!!document.querySelector('.runtime-model-picker')})" completionHandler:^(id data,NSError *readError){
+     if(data)[data writeToFile:[self.evidence stringByAppendingPathComponent:@"native-model-picker-timeout.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+     [self finishModelPicker:@"fixture content did not render"];
+    }];
+    return;
+   }
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self checkModelPicker:onboarding attempt:attempt+1];});return;
   }
   NSString *readback=@"JSON.stringify({width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth,selected:document.querySelector('.model-picker-rows button[aria-pressed=true]')?.innerText,effort:document.querySelector('.model-effort-scale input')?.getAttribute('aria-valuetext'),speed:document.querySelector('.runtime-speed-row .settings-select-value')?.textContent,probes:window.fixtureCatalogProbes,saves:window.fixtureSelections})";

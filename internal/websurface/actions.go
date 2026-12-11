@@ -326,8 +326,13 @@ func (s *Server) register(a action) {
 				record.Detail = safeRejectionDetail(rejected.Code)
 			}
 			var blocked *api.SetupBlockedError
-			if errors.As(e, &blocked) && (blocked.Code == "runtime_recovery_required" || blocked.Code == "runtime_not_ready") {
-				record.Error = "setup_blocked_" + blocked.Code
+			if errors.As(e, &blocked) {
+				switch blocked.Code {
+				case "runtime_recovery_required", "runtime_not_ready", "worker_catalog_unavailable", "worker_model_unavailable",
+					"worker_effort_unsupported", "worker_tier_unsupported", "worker_selection_persistence_failed",
+					"worker_model_parameters_unavailable", "worker_configuration_changed":
+					record.Error = "setup_blocked_" + blocked.Code
+				}
 			}
 			if native == nil || record.Error != "operation_unconfirmed" {
 				record.Value = nil

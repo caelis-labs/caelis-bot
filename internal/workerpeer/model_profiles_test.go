@@ -2,9 +2,11 @@ package workerpeer
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -14,10 +16,25 @@ type profileTarget struct {
 	profile  api.ModelProfile
 	effort   string
 	resolved int
+	listed   int
+	empty    bool
+	queries  []api.ModelProfileQuery
 }
 
 func (p *profileTarget) WorkerModelProfiles(context.Context, string) ([]api.ModelProfile, error) {
+	p.listed++
+	if p.empty {
+		return nil, nil
+	}
 	return []api.ModelProfile{p.profile}, nil
+}
+func (p *profileTarget) QueryWorkerModelProfiles(ctx context.Context, machine string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	p.queries = append(p.queries, q)
+	if q.Source != "" && q.Source != p.profile.Harness {
+		return api.ModelProfileListing{}, errors.New("wrong source")
+	}
+	models, err := p.WorkerModelProfiles(ctx, machine)
+	return api.ModelProfileListing{Profiles: models, Sources: []api.ModelProfileSource{{Source: p.profile.Harness, Count: len(models)}}}, err
 }
 func (p *profileTarget) ResolveWorkerProfile(_ context.Context, id string) (string, api.WorkExecutionSettings, error) {
 	p.resolved++
@@ -57,8 +74,10 @@ func TestPeerModelProfilesAreFrozenByTarget(t *testing.T) {
 	id := api.WorkerProfileID("codex", "target-model")
 	catalog := &profileTarget{profile: api.ModelProfile{ID: id, Harness: "codex", Model: api.ModelOption{Model: "target-model"}}, effort: "medium"}
 	srv.ConfigureModelProfiles(catalog)
-	discovered, err := Call(ctx, connection, Request{Action: ModelProfiles})
-	if err != nil || !discovered.ProfileSupport || len(discovered.Profiles) != 1 || discovered.Profiles[0].ID != id {
+	query := api.ModelProfileQuery{Source: "codex", Refresh: true}
+	discovered, err := Call(ctx, connection, Request{Action: ScopedModelProfiles, ProfileQuery: &query})
+	if err != nil || !discovered.ProfileSupport || len(discovered.Profiles) != 1 || discovered.Profiles[0].ID != id ||
+		len(catalog.queries) != 1 || catalog.queries[0] != query {
 		t.Fatalf("discovery: %+v %v", discovered, err)
 	}
 	in := api.WorkStart{ID: "job", TaskStart: api.TaskStart{RequestID: "original-request", Prompt: "synthetic", Profile: id}}
@@ -113,5 +132,86 @@ func TestPeerWithoutModelProfilesCannotStartOverride(t *testing.T) {
 	}
 	if len(owners) != 0 {
 		t.Fatal("unsupported override constructed an executable owner")
+	}
+}
+
+// The source-side parser in main 11ff8d32 accepted only these opaque handles.
+func legacySourceHarness(profile string) string {
+	first, rest, ok := strings.Cut(profile, ":")
+	if !ok {
+		return ""
+	}
+	harness := first
+	if first == "acp" {
+		harness, rest, ok = strings.Cut(rest, ":")
+		if !ok || harness != "antigravity" {
+			return ""
+		}
+	} else if first != "codex" && first != "caelis" {
+		return ""
+	}
+	if len(rest) != 16 {
+		return ""
+	}
+	if _, err := hex.DecodeString(rest); err != nil {
+		return ""
+	}
+	return harness
+}
+
+func TestLegacyPeerListsSelectsAndStartsOnNewTarget(t *testing.T) {
+	root := t.TempDir()
+	owner := &profileOwner{fixtureOwner: newFixtureOwner()}
+	factory := func(_ context.Context, _, harness, _ string) (Owner, string, *api.WorkExecutionSettings, error) {
+		return owner, harness, nil, nil
+	}
+	catalog := &profileTarget{profile: api.ModelProfile{ID: api.WorkerProfileID("codex", "requested-model"),
+		Harness: "codex", Model: api.ModelOption{Model: "requested-model"}}}
+	open := func() (*Server, *httptest.Server) {
+		t.Helper()
+		s, err := Open(root, factory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.ConfigureModelProfiles(catalog)
+		h := httptest.NewServer(s)
+		t.Cleanup(h.Close)
+		return s, h
+	}
+	s, h := open()
+	ctx := t.Context()
+	connection := pairFixture(t, s, h, "legacy-client")
+	another := pairFixture(t, s, h, "other-client")
+	list, err := Call(ctx, connection, Request{Action: ModelProfiles}) // Legacy wire has no profileQuery.
+	if err != nil || !list.ProfileSupport || len(list.Profiles) != 1 {
+		t.Fatal(list, err)
+	}
+	profile := list.Profiles[0].ID
+	harness := legacySourceHarness(profile)
+	if harness != "codex" {
+		t.Fatalf("11ff8d32 source refused the advertised handle %q before contacting the target", profile)
+	}
+	catalog.empty = true
+	empty, err := Call(ctx, connection, Request{Action: ModelProfiles})
+	if err != nil || len(empty.Profiles) != 0 {
+		t.Fatalf("temporary catalog returned unexpected entries: %+v, %v", empty, err)
+	}
+	catalog.empty = false
+	_, restarted := open()
+	connection.Address, another.Address = restarted.URL, restarted.URL
+	in := api.WorkStart{ID: "legacy-job", TaskStart: api.TaskStart{RequestID: "legacy-original", Prompt: "synthetic", Profile: profile}}
+	prep := Request{Action: PrepareProfile, ID: in.ID, Runtime: harness, Start: in}
+	if _, err := Call(ctx, another, prep); err == nil {
+		t.Fatal("another source resolved a handle it never listed")
+	}
+	prepared, err := Call(ctx, connection, prep)
+	if err != nil || prepared.Task.Profile != profile {
+		t.Fatal(prepared, err)
+	}
+	in.Workspace = prepared.Task.Workspace
+	reply, err := Call(ctx, connection, Request{Action: StartProfile, Runtime: harness, Start: in})
+	if err != nil || reply.Task.Outcome != "accepted" || owner.starts != 1 || owner.admitted == nil ||
+		owner.admitted.Model != "requested-model" || owner.admitted.Profile != profile || catalog.listed != 2 {
+		t.Fatalf("legacy choice drifted or enumerated again: reply=%+v error=%v selected=%+v lists=%d", reply.Task, err, owner.admitted, catalog.listed)
 	}
 }

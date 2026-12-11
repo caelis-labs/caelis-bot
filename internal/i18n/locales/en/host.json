@@ -18,6 +18,7 @@
   "changeBotModelBeforeRemove": "Change the model Bot is using before removing this model",
   "configSavedToCaelisNoCalls": "Configuration saved to Caelis; no model calls initiated yet",
   "unsupportedRuntimeOperation": "Unsupported runtime management operation",
+  "workerCatalogUnavailable": "The model list is not available yet. Check the connection or refresh the model list.",
   "selectAvailableModel": "Please select an available model",
   "completeRuntimeConnectionFirst": "Please complete runtime connection first",
   "autoInstallOnlyForCaelis": "Automatic installation and updates are only applicable to Caelis",

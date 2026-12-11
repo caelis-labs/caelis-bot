@@ -14,7 +14,6 @@ import (
 // Setup subscribes to the public daemon on its own connection for login notifications.
 // op serializes UI operations; notifications never block a synchronous RPC.
 type Setup struct {
-	CatalogChanged     func() // Optional account capability invalidation; configured before use.
 	op                 sync.Mutex
 	mu                 sync.Mutex
 	client             *Client
@@ -66,9 +65,6 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 	go func() {
 		defer s.workers.Done()
 		for n := range c.Notifications() {
-			if s.CatalogChanged != nil && (n.Method == "account/updated" || n.Method == "account/login/completed") {
-				s.CatalogChanged()
-			}
 			if n.Method != "account/login/completed" {
 				continue
 			}
@@ -130,6 +126,7 @@ func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error
 	if e != nil {
 		return v, errors.New("无法读取 Codex 登录状态，请重新检测")
 	}
+	v.ServiceState = "running"
 	s.mu.Lock()
 	if auth.AccountPresent && s.device != nil && (s.device.State == "pending" && s.epoch != s.deviceEpoch || s.device.State == "unknown") {
 		// Account readiness survives a missed completion notification. It

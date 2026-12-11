@@ -59,29 +59,37 @@ func TestWorkerDefaultFollowsConversationOnlyWhenSelected(t *testing.T) {
 
 type unavailableModelWorker struct {
 	*workerFixture
-	catalogErr error
+	catalogReads int
+	refusal      error
 }
 
 func (w *unavailableModelWorker) Models(context.Context) ([]api.ModelOption, error) {
-	if w.catalogErr != nil {
-		return nil, w.catalogErr
+	w.catalogReads++
+	return nil, errors.New("startup must not read a directory")
+}
+
+func (w *unavailableModelWorker) StartWork(_ context.Context, in api.WorkStart) (api.Task, error) {
+	if in.ExecutionOverride == nil || in.ExecutionOverride.Model != "removed-model" {
+		return api.Task{}, errors.New("saved selector was not used")
 	}
-	return []api.ModelOption{}, nil
+	return api.Task{Outcome: "rejected"}, w.refusal
 }
 
 func TestUnavailableExplicitDefaultRefusesNewWorkAndKeepsOriginalTask(t *testing.T) {
-	for _, catalogErr := range []error{nil, errors.New("temporary read failure")} {
+	for _, reason := range []string{"profile_unavailable", "worker_target_unavailable"} {
 		root := t.TempDir()
 		resident := &workerFixture{runtime: "caelis", states: map[string]api.WorkState{}}
-		old := &unavailableModelWorker{workerFixture: &workerFixture{runtime: "codex", states: map[string]api.WorkState{"old": {Task: api.Task{ID: "old"}}}}, catalogErr: catalogErr}
+		old := &unavailableModelWorker{workerFixture: &workerFixture{runtime: "codex", states: map[string]api.WorkState{"old": {Task: api.Task{ID: "old"}}}}, refusal: &api.WorkMessageRejection{Code: reason, Cause: errors.New("target could not open the selected model")}}
 		pool := workPool(root, "caelis", map[string]*workerFixture{"caelis": resident})
 		pool.defaultRuntime = "codex"
 		pool.owners["codex"], pool.routes["old"] = old, "codex"
 		storeWorkerModel(t, root, "codex", api.WorkExecutionSettings{Model: "removed-model"})
-		if _, err := pool.StartWork(t.Context(), api.WorkStart{ID: "new"}); err == nil {
-			t.Fatal("unavailable model accepted new work")
+		result, err := pool.StartWork(t.Context(), api.WorkStart{ID: "new"})
+		var rejection *api.WorkMessageRejection
+		if result.Outcome != "rejected" || !errors.As(err, &rejection) || rejection.Code != reason {
+			t.Fatal("the target refusal was lost", result, err)
 		}
-		if pool.DefaultRuntime() != "codex" || pool.routes["new"] != "" || pool.routes["old"] != "codex" || old.starts != 0 || resident.starts != 0 {
+		if pool.DefaultRuntime() != "codex" || pool.routes["new"] != "codex" || pool.routes["old"] != "codex" || old.catalogReads != 0 || old.starts != 0 || resident.starts != 0 {
 			t.Fatal("unavailable target changed original or future routes", pool.routes)
 		}
 		if _, err := pool.ReadWork(t.Context(), "old"); err != nil {

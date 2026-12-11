@@ -76,12 +76,14 @@ func decodeObservation(v Observation) api.WorkObservation {
 }
 
 const (
-	ModelProfiles  = "model_profiles"
-	PrepareProfile = "prepare_profile"
-	StartProfile   = "start_profile"
+	ModelProfiles       = "model_profiles"
+	ScopedModelProfiles = "model_profiles_scoped"
+	PrepareProfile      = "prepare_profile"
+	StartProfile        = "start_profile"
 )
 
 type Request struct {
+	ProfileQuery      *api.ModelProfileQuery `json:"profileQuery,omitempty"`
 	URLSubmission     api.WorkURLSubmission  `json:"urlSubmission,omitempty"`
 	Contract          int                    `json:"contract"`
 	Action            string                 `json:"action"`
@@ -103,7 +105,8 @@ type Request struct {
 	DeliveredResults  workerread.Proof       `json:"deliveredResults,omitempty"`
 }
 type Response struct {
-	ResultCollection *workerread.Collection `json:"resultCollection,omitempty"`
+	ProfileSources   []api.ModelProfileSource `json:"profileSources,omitempty"`
+	ResultCollection *workerread.Collection   `json:"resultCollection,omitempty"`
 
 	Profiles        []api.ModelProfile            `json:"profiles,omitempty"`
 	ProfileSupport  bool                          `json:"profileSupport,omitempty"`

@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 )
 
 func TestWorkModelResolutionAndPinnedContinuation(t *testing.T) {
@@ -270,6 +272,48 @@ func TestWorkTitleRecordsOriginalCodexConnection(t *testing.T) {
 			f.mu.Unlock()
 			if resumedProvider != tc.nativeProvider || reads != tc.accountReads {
 				t.Fatalf("continuation used provider %v and took %d account reads", resumedProvider, reads)
+			}
+		})
+	}
+}
+
+func TestClearedWorkOverrideResolvesEffectiveDefaults(t *testing.T) {
+	for _, configModel := range []string{"", "workspace-astra"} {
+		t.Run("workspace="+configModel, func(t *testing.T) {
+			s, f, d, _ := taskPair(t)
+			s.mu.Lock()
+			s.opts.WorkExecution = api.WorkExecutionSettings{Model: "old-worker"}
+			s.opts.Execution.Model = "bot-luna"
+			s.mu.Unlock()
+			f.mu.Lock()
+			d.config = map[string]any{"config": map[string]any{"model": configModel}}
+			f.mu.Unlock()
+			sendSynthetic(t, s, "cleared-override-parent")
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := api.WorkStart{
+				TaskStart: api.TaskStart{RequestID: "cleared-override-request", Title: "Fixture", Prompt: "Synthetic work", Workspace: workspace},
+				ID:        "task-1234567890abcdef1234567890abcdef", Workspace: workspace, Instructions: botpolicy.WorkerInstructions,
+				ExecutionOverride: &api.WorkExecutionSettings{},
+			}
+			v, err := s.StartWork(t.Context(), work)
+			f.mu.Lock()
+			native := d.threadParams["model"]
+			f.mu.Unlock()
+			want := configModel
+			if want == "" {
+				want = "bot-luna"
+			}
+			s.mu.Lock()
+			var execution *api.WorkExecutionSettings
+			if bound := s.binding.Tasks[v.ID]; bound != nil {
+				execution = bound.Execution
+			}
+			s.mu.Unlock()
+			if err != nil || v.Outcome != "accepted" || execution == nil || execution.Model != want || native != want {
+				t.Fatalf("cleared override: request model=%v bound=%+v outcome=%s err=%v, want %q", native, execution, v.Outcome, err, want)
 			}
 		})
 	}

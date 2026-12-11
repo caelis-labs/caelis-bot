@@ -267,7 +267,10 @@ func (s *Session) taskView(t *taskRecord) api.Task {
 	v := t.View
 	if t.Thread != "" && t.Execution != nil {
 		execution := *t.Execution
-		execution.Profile = api.WorkerProfileID("codex", execution.Model)
+		execution.Profile = t.View.Profile
+		if execution.Profile == "" {
+			execution.Profile = api.WorkerProfileID("codex", execution.Model)
+		}
 		v.Profile, v.Execution = execution.Profile, &execution
 		v.ModelProvider = t.ModelProvider
 	}
@@ -363,12 +366,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return workerSubscriptionRefusal()
 	}
 	s.mu.Unlock()
-	var execution api.WorkExecutionSettings
-	if in.ExecutionOverride != nil {
-		execution = *in.ExecutionOverride
-	} else {
-		execution, err = s.resolveWorkExecution(ctx, in.Workspace)
-	}
+	execution, err := s.resolveWorkExecution(ctx, in.Workspace, in.ExecutionOverride)
 	if err != nil {
 		return api.Task{}, err
 	}
@@ -407,7 +405,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	err = callDecode(ctx, c, "thread/start", params, &response)
 	var modelSelector string
 	var endpointOverride bool
-	if err == nil && response.Thread.ID != "" && (in.Profile == "" || sameWorkSelection(execution, *response.execution())) {
+	if err == nil && response.Thread.ID != "" && (execution.Model == "" || sameWorkSelection(execution, *response.execution())) {
 		modelSelector, endpointOverride = readWorkModelConnection(ctx, c, workspace, response)
 	}
 	s.mu.Lock()
@@ -433,7 +431,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	t.Thread = response.Thread.ID
 	t.Execution, t.ModelProvider = response.execution(), response.ModelProvider
-	if in.Profile != "" && !sameWorkSelection(execution, *t.Execution) {
+	if execution.Model != "" && !sameWorkSelection(execution, *t.Execution) {
 		t.View.Status, t.View.Outcome = "failed", "rejected"
 		r := t.Requests[in.RequestID]
 		r.Outcome, r.Phase = "rejected", "settled"

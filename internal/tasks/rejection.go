@@ -27,20 +27,25 @@ func (m *Manager) startTaskID(in api.TaskStart) string {
 	return "task-" + hash(m.provider, in.RequestID)
 }
 
-func capacityRefusedBeforeStart(task api.Task, err error) bool {
+func startRefusalWithoutBinding(task api.Task, err error) bool {
 	var rejection *api.WorkMessageRejection
 	return task.ID == "" && task.Outcome == "rejected" &&
-		errors.As(err, &rejection) && rejection.Code == "capacity_full"
+		errors.As(err, &rejection)
 }
 
-func (m *Manager) settleStartCapacityRefusal(id string, cause error) (api.Task, error) {
-	detail := m.text("host.workerSubscriptionCapacity")
+func (m *Manager) settleStartRefusal(id string, cause error) (api.Task, error) {
+	var rejection *api.WorkMessageRejection
+	errors.As(cause, &rejection)
+	detail := api.WorkRejectionDetail(rejection.Cause)
+	if rejection.Code == "capacity_full" {
+		detail = m.text("host.workerSubscriptionCapacity")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.state.Records[id]
 	prior := r.View
 	r.View.Status, r.View.Outcome, r.View.Result = "failed", "rejected", detail
-	r.StartRejection = "capacity_full"
+	r.StartRejection = rejection.Code
 	if err := m.write(); err != nil {
 		m.fileStorageUncertain = true
 		r.View, r.StartRejection = prior, ""

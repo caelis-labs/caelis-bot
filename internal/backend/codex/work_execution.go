@@ -37,13 +37,17 @@ func (s *Session) ChangeWorkExecution(ctx context.Context, v api.WorkExecutionSe
 
 // Read effective Runtime configuration, not model/list's catalog default and
 // not the resident Bot thread. Failed reads are not an absent model.
-func (s *Session) resolveWorkExecution(ctx context.Context, workspace string) (api.WorkExecutionSettings, error) {
+func (s *Session) resolveWorkExecution(ctx context.Context, workspace string, override *api.WorkExecutionSettings) (api.WorkExecutionSettings, error) {
 	s.mu.Lock()
 	v, fallback, c := s.opts.WorkExecution, api.WorkModel(s.opts.Execution), s.client
 	if fallback.Model == "" {
 		fallback = s.residentExecution
 	}
 	s.mu.Unlock()
+	if override != nil {
+		// An explicit empty override clears the saved Worker preference only.
+		v = *override
+	}
 	if v.Model != "" {
 		return v, nil
 	}

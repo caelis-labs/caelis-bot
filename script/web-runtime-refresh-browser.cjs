@@ -43,13 +43,13 @@ async page => {
  await picker.getByText('没有找到可用模型').waitFor();
  await picker.getByRole('tab',{name:'Codex'}).click();
  await picker.getByRole('button',{name:'Saved Model'}).waitFor();
- assert(requests.length===2,'warm source was fetched again');
+ assert(requests.every(([method])=>method==='inspect-saved-setup'),'tab browsing scheduled refresh');
 
  failCodex=true;
  await picker.locator('.model-picker-refresh').click();
  await picker.locator('.settings-note[role=status]').waitFor();
  assert(await picker.getByRole('button',{name:'Saved Model'}).getAttribute('aria-pressed')==='true','web refresh erased the chosen model');
- assert(requests.slice(2).every(([method,runtime])=>method==='refresh-saved-setup'&&runtime==='codex'),'web refresh escaped the visible source');
+ assert(requests.filter(([method])=>method==='refresh-saved-setup').length===1&&requests.filter(([method])=>method==='refresh-saved-setup')[0][1]==='codex','web refresh escaped the visible source or retried');
  failCodex=false;
  await picker.locator('.model-picker-refresh').click();
  await picker.locator('.settings-note[role=status]').waitFor({state:'detached'});
