@@ -466,10 +466,11 @@ if(previewParams.get('fixture')==='quote-worker'){
 if(previewParams.get('fixture')==='worker-tabs'){
  const tasks=[
   {id:'native-a',title:'核对报告时间格式',status:'completed',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture',createdAt:new Date().toISOString()},
-  {id:'native-b',title:'整理发布说明',status:'running',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture'},
+  {id:'native-b',title:'整理发布说明与本轮验收记录',status:'running',statusCurrent:true,runtime:'codex',modelName:'gpt-fixture',modelProvider:'OpenAI'},
  ];
  localStorage.removeItem('caelis.chat.split');
  snapshot.items=tasks.map(task=>({id:'capsule-'+task.id,kind:'assistant',text:task.title,task,status:'completed',artifacts:[]}));
+ snapshot.workerStatuses=Object.fromEntries(tasks.map(task=>[task.id,task.status]));
  window.fixtureWorkerDrawer={
   list:()=>tasks,
   observation:id=>({task:tasks.find(task=>task.id===id),revision:'worker-tabs',items:[],canContinue:true}),
@@ -508,14 +509,20 @@ if(previewParams.get('fixture')==='worker-tabs'){
    await waitFor(()=>tabs().length===1&&editor()?.value==='保留任务 B 的草稿');
    window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+tasks[0].id}}));
    await waitFor(()=>tabs().length===2&&editor()?.value==='保留任务 A 的草稿');
+   const backgroundTab=()=>tabs().find(tab=>tab.getAttribute('aria-label')===tasks[1].title&&tab.getAttribute('aria-selected')==='false');
+   await waitFor(()=>backgroundTab()?.querySelector('.worker-tab-progress'));
+   snapshot.workerStatuses={};
+   snapshot.revision++;
+   await waitFor(()=>backgroundTab()&&!backgroundTab().querySelector('.worker-tab-progress')&&
+    !find('.task-message-action[data-state]'));
    const strip=find('.worker-tab-strip').getBoundingClientRect();
    const fullyVisible=tabs().every(tab=>{
     const rect=tab.parentElement.getBoundingClientRect();
     return rect.left>=strip.left-1&&rect.right<=strip.right+1;
    });
    if(innerWidth>=1100&&!fullyVisible)throw Error('Two tabs should fit in the wide strip');
-   window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.title),draftsRestored:true,closeSelectedNeighbor:true,
-    fullyVisible,viewport:[innerWidth,innerHeight]};
+   window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.getAttribute('aria-label')),draftsRestored:true,closeSelectedNeighbor:true,
+    fullyVisible,backgroundStatusWithdrawn:true,viewport:[innerWidth,innerHeight]};
   }catch(error){window.fixtureExpected={ok:false,error:error.message};}
  })();
 }

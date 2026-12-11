@@ -25,9 +25,9 @@ const emptyExpanded:Record<string,boolean>={};
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
-export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests=false,trailing}:{
+export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests=false,showHeading=true}:{
  id:string;task?:Pick<Task,'title'|'status'|'failure'>&WorkerTitleTask;
- output:ReturnType<typeof useWorkerOutput>;active?:boolean;canEdit?:boolean;showRequests?:boolean;trailing?:ReactNode;
+ output:Omit<ReturnType<typeof useWorkerOutput>,'observations'>;active?:boolean;canEdit?:boolean;showRequests?:boolean;showHeading?:boolean;
 }){
  const {t}=useI18n();
  const messages=useMemo(()=>{
@@ -47,7 +47,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const currentStatus=currentTask?.statusCurrent?currentTask.status:undefined;
  const statusKey=workerObservationStatusKey(output.currentObservation);
  const statusTone=statusKey==='native.taskApproval'?'approval':statusKey==='native.taskFailed'?'failed':undefined;
- const details=workerTitleDetails(task,t);
+ const details=showHeading?workerTitleDetails(task,t):'';
  // A loading render is not a history baseline; wait for the first observation.
  const observed=!!output.observation;
  const previous=useRef<{id:string;active:boolean;observed:boolean;messages:typeof messages;live:Set<string>}>(undefined);
@@ -140,7 +140,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const footerFailureReason=workerFailureReason(failure,t);
  const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
  return <section className="worker-chat worker-workbench" data-updates={output.observationFailed?'unavailable':'available'} aria-label={t('chat.taskPanel')}>
-  <header className="worker-chat-heading">
+  {showHeading&&<header className="worker-chat-heading">
    <div className="worker-chat-title">
     <div className="worker-chat-title-line">
      <h2>{task?.title||t('chat.taskTitle')}</h2>
@@ -148,8 +148,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     </div>
     {details&&<div className="worker-chat-machine" title={details}>{details}</div>}
    </div>
-   {trailing}
-  </header>
+  </header>}
   <div className="worker-chat-body"><div className="worker-chat-scroll" ref={viewport} tabIndex={-1}
    onWheel={event=>{if(event.deltaY<0&&!event.ctrlKey)earlier()}}
    onKeyDown={event=>{if(['ArrowUp','PageUp','Home'].includes(event.key))earlier()}}

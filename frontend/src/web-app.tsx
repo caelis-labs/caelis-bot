@@ -13,7 +13,7 @@ import type {WebClient,WebNavigation} from './web-transport';
 
 
 export function WebApp({client}:{client:WebClient}){
- const [nav,setNav]=useState<WebNavigation|null>(null),[navigationFailed,setNavigationFailed]=useState(false),[editing,setEditing]=useState<boolean|null>(null);
+ const [nav,setNav]=useState<WebNavigation|null>(null),[retryNavigation,setRetryNavigation]=useState<(()=>void)|null>(null),[editing,setEditing]=useState<boolean|null>(null);
  const onboarding=nav?.section==='setup';
  // Settings overlays the retained workspace; it must not change its width or
  // selected result while chat scrolling/drafts remain mounted underneath.
@@ -23,15 +23,20 @@ export function WebApp({client}:{client:WebClient}){
  const taskOpen=workspaceNav?.view==='task'||workspaceNav?.view==='tasks';
  const retainedTasks=useRef<WebNavigation>({view:'tasks'});
  if(taskOpen&&workspaceNav)retainedTasks.current=workspaceNav;
- const navigate=(next:WebNavigation)=>void client.navigation(next).catch(()=>setNavigationFailed(true));
+ const navigationAttempt=useRef(0);
+ const attemptNavigation=(action:()=>Promise<unknown>)=>{
+  const attempt=++navigationAttempt.current;
+  void action().catch(()=>{if(attempt===navigationAttempt.current)setRetryNavigation(()=>()=>attemptNavigation(action));});
+ };
+ const navigate=(next:WebNavigation)=>attemptNavigation(()=>client.navigation(next));
  const [preview,setPreview]=useState<{id:string;name?:string;text:string;truncated:boolean}|null>(null),[notice,setNotice]=useState('');
  const content=useRef<HTMLDivElement>(null),workspace=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null);
  const settingsOpen=nav?.view==='settings'&&!onboarding;
  const [editorGeneration,setEditorGeneration]=useState(0);const editorActive=useRef(false);
  const updateEditor=(value:boolean)=>{if(value&&!editorActive.current)setEditorGeneration(n=>n+1);editorActive.current=value;setEditing(value);};
  useEffect(()=>{
-  const navigate=(event:Event)=>{setNavigationFailed(false);setNav((event as CustomEvent<WebNavigation>).detail);};
-  const navigationFailure=()=>setNavigationFailed(true);
+  const navigate=(event:Event)=>{navigationAttempt.current++;setRetryNavigation(null);setNav((event as CustomEvent<WebNavigation>).detail);};
+  const navigationFailure=()=>setRetryNavigation(()=>()=>void client.restoreNavigation());
   const editorLost=()=>updateEditor(false);
   const showPreview=(event:Event)=>{const {id,name}=(event as CustomEvent<{id:string;name?:string}>).detail;void desktop<{text:string;truncated:boolean}>('PreviewArtifact',id).then(v=>setPreview({id,name,...v})).catch(()=>setNotice('此文件暂时无法预览。'));};
   window.addEventListener('web-navigation',navigate);window.addEventListener('web-preview',showPreview);
@@ -53,7 +58,16 @@ export function WebApp({client}:{client:WebClient}){
   const prior=document.activeElement as HTMLElement|null;
   if(workspace.current)workspace.current.inert=true;
   const frame=requestAnimationFrame(()=>settingsPanel.current?.querySelector<HTMLElement>('.settings-navigation')?.focus());
-  return()=>{cancelAnimationFrame(frame);if(workspace.current)workspace.current.inert=false;if(prior?.isConnected)prior.focus({preventScroll:true});};
+  return()=>{
+   cancelAnimationFrame(frame);
+   if(workspace.current)workspace.current.inert=false;
+   if(prior?.isConnected){
+    // Return keyboard focus without reopening the tab's transient tooltip.
+    prior.dataset.restoringFocus='';
+    prior.focus({preventScroll:true});
+    delete prior.dataset.restoringFocus;
+   }
+  };
  },[settingsOpen]);
  useEffect(()=>{
   // This only controls editing affordances. The server checks the lease and
@@ -65,22 +79,22 @@ export function WebApp({client}:{client:WebClient}){
   {client.fixture&&<div className="web-editing" role="status">测试后端 · 无真实模型或外部任务执行</div>}
   {editing===false&&(nav?.view==='chat'||taskOpen&&!settingsOpen)&&<div className="web-editing" role="status">另一页面正在编辑。<button onClick={()=>void client.claim(true).then(updateEditor)}>在此继续编辑</button></div>}
   <div className="web-content" ref={content}>
-   {navigationFailed&&<Recovery message="暂时无法打开此页面，请重试。" onRetry={()=>void client.restoreNavigation()}/>}
-   {!nav&&!navigationFailed&&<SetupLoading/>}
+   {retryNavigation&&<Recovery message="暂时无法打开此页面，请重试。" onRetry={retryNavigation}/>}
+   {!nav&&!retryNavigation&&<SetupLoading/>}
    {onboarding?<div className="web-settings"><main className="settings-window setup-window"><div className="setup-page"><BotSetup/></div></main></div>:nav&&<>
     <div ref={workspace} className="web-workspace">
      <ContextWindow web={{open:taskOpen,route:workspaceNav,covered:settingsOpen,editing:editing===true,editorGeneration,
       toggle:()=>navigate(taskOpen?{view:'chat'}:retainedTasks.current),
       navigate}}/>
     </div>
-    <div className="web-settings-layer" hidden={!settingsOpen} onPointerDown={event=>{if(event.target===event.currentTarget&&!settingsHasModal())void desktop('CloseSettings').catch(()=>setNavigationFailed(true));}}>
+    <div className="web-settings-layer" hidden={!settingsOpen} onPointerDown={event=>{if(event.target===event.currentTarget&&!settingsHasModal())attemptNavigation(()=>desktop('CloseSettings'));}}>
      <div className="web-settings web-settings-panel" ref={settingsPanel} role="dialog" aria-modal="true" aria-label="Caelis Bot" data-settings-panel tabIndex={-1} onKeyDown={event=>{
       if(event.key!=='Tab'||settingsHasModal())return;
       const nodes=[...settingsPanel.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]')].filter(n=>n.getClientRects().length&&!n.closest('[inert]'));
       const first=nodes[0],last=nodes.at(-1);
       if(event.shiftKey&&(document.activeElement===first||document.activeElement===settingsPanel.current)){event.preventDefault();last?.focus();}
       else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
-     }}><Settings onNavigate={section=>void client.navigation({view:'settings',section}).catch(()=>setNavigationFailed(true))}/></div>
+     }}><Settings onNavigate={section=>navigate({view:'settings',section})}/></div>
     </div>
    </>}
   </div>

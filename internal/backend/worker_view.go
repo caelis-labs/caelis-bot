@@ -10,7 +10,19 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
-func (s *Service) ConfigureWorkerTaskView(v api.WorkerTaskViewer) { s.workerView = v }
+func (s *Service) ConfigureWorkerTaskView(v api.WorkerTaskViewer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.workerView = v
+}
+
+// Capture the view without holding mu across callbacks to the task owner.
+func (s *Service) workerTaskView() api.WorkerTaskViewer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.workerView
+}
+
 func (s *Service) ConfigureWorkerQuestions(read func(string) []api.QuestionCard, pending func() map[string]bool) {
 	s.workerQuestions = read
 	s.workerPendingInputs = pending
@@ -21,10 +33,11 @@ func (s *Service) ConfigureWorkerTaskApprovals(read func() []api.Approval) {
 }
 
 func (s *Service) WorkerTasks() []api.Task {
-	if s.workerView == nil {
+	view := s.workerTaskView()
+	if view == nil {
 		return []api.Task{}
 	}
-	tasks := slices.Clone(s.workerView.ListTasks())
+	tasks := slices.Clone(view.ListTasks())
 	names := map[string]string{}
 	if s.machines != nil {
 		for _, machine := range s.machines.Machines() {
@@ -57,10 +70,11 @@ func (s *Service) WorkerTasks() []api.Task {
 	return tasks
 }
 func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.TaskConversation, error) {
-	if s.workerView == nil {
+	view := s.workerTaskView()
+	if view == nil {
 		return api.TaskConversation{}, errors.New("worker_view_unavailable")
 	}
-	conversation, err := s.workerView.ReadTaskConversation(workerread.WithHistory(ctx), id)
+	conversation, err := view.ReadTaskConversation(workerread.WithHistory(ctx), id)
 	if err == nil {
 		presentWorkerConversation(&conversation)
 	}
@@ -70,10 +84,11 @@ func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.Ta
 // WorkerTaskHistory reads a window from the original transcript without
 // changing the model-facing result contract or acknowledging native read state.
 func (s *Service) WorkerTaskHistory(ctx context.Context, id, before string) (api.TaskConversation, error) {
-	if s.workerView == nil || len(before) > 4096 {
+	view := s.workerTaskView()
+	if view == nil || len(before) > 4096 {
 		return api.TaskConversation{}, errors.New("worker_view_unavailable")
 	}
-	conversation, err := s.workerView.ReadTaskConversation(workerread.WithPage(ctx, before), id)
+	conversation, err := view.ReadTaskConversation(workerread.WithPage(ctx, before), id)
 	if err == nil {
 		presentWorkerConversation(&conversation)
 	}
@@ -92,10 +107,11 @@ func presentWorkerConversation(conversation *api.TaskConversation) {
 }
 
 func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.WorkerTaskObservation, error) {
-	if s.workerView == nil {
+	view := s.workerTaskView()
+	if view == nil {
 		return api.WorkerTaskObservation{}, errors.New("worker_view_unavailable")
 	}
-	v, err := s.workerView.ObserveTask(ctx, id)
+	v, err := view.ObserveTask(ctx, id)
 	if v.Items == nil {
 		v.Items = []api.Item{}
 	}
@@ -105,10 +121,11 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	} else if out.Task.Runtime == "" {
 		out.Task.Runtime = v.Owner.Runtime
 	}
-	if controls, ok := s.workerView.(workerWorkbenchControls); ok {
+	controls, _ := view.(workerWorkbenchControls)
+	if controls != nil {
 		out.PendingFollowup = controls.WorkerPendingFollowup(id)
 	}
-	if receipts, ok := s.workerView.(interface{ WorkerFollowupReceipt(string) *api.Receipt }); ok {
+	if receipts, ok := view.(interface{ WorkerFollowupReceipt(string) *api.Receipt }); ok {
 		out.FollowupReceipt = receipts.WorkerFollowupReceipt(id)
 	}
 	if err != nil {
@@ -119,7 +136,7 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
 	}
 	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
-		out.FollowupReceipt = new(s.WorkerTaskReceipt(ctx, id, out.PendingFollowup))
+		out.FollowupReceipt = new(workerTaskReceipt(ctx, controls, id, out.PendingFollowup))
 	}
 	if s.workerQuestions != nil {
 		out.Questions = s.workerQuestions(id)
@@ -177,7 +194,7 @@ type workerWorkbenchControls interface {
 // ContinueWorkerTask routes an explicit human action through the existing
 // Manager and native receipt. The same request is never replayed by the UI.
 func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text string) api.Receipt {
-	v, ok := s.workerView.(workerWorkbenchControls)
+	v, ok := s.workerTaskView().(workerWorkbenchControls)
 	if !ok || s.workerQuestions != nil && hasPendingWorkerQuestion(s.workerQuestions(id)) {
 		return api.Receipt{ID: request, Outcome: "rejected"}
 	}
@@ -189,7 +206,7 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 		return api.Receipt{ID: request, Outcome: outcome, Pending: true}
 	}
 	if outcome == "unknown" && ctx.Err() == nil {
-		return s.WorkerTaskReceipt(ctx, id, request)
+		return workerTaskReceipt(ctx, v, id, request)
 	}
 	receipt := api.Receipt{ID: request, Outcome: outcome}
 	var rejection *api.WorkMessageRejection
@@ -203,7 +220,7 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 }
 
 func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
-	v, ok := s.workerView.(workerWorkbenchControls)
+	v, ok := s.workerTaskView().(workerWorkbenchControls)
 	if !ok {
 		return "rejected"
 	}
@@ -217,8 +234,12 @@ func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
 }
 
 func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api.Receipt {
-	v, ok := s.workerView.(workerWorkbenchControls)
-	if !ok {
+	v, _ := s.workerTaskView().(workerWorkbenchControls)
+	return workerTaskReceipt(ctx, v, id, request)
+}
+
+func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, request string) api.Receipt {
+	if v == nil {
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
 	op, err := v.ReconcileTaskRequest(ctx, id, request)

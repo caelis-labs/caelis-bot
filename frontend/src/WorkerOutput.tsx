@@ -136,7 +136,7 @@ export function useWorkerOutput(id:string,active:boolean,
  const pages=histories[id],environmentUnavailable=environmentFailures[id]??false;
  const observationCurrent=active&&currentObservationID===id&&!environmentUnavailable;
  return {earlier:pages?.earlier,hasEarlier:isEarlierWorkerHistoryAvailable(pages),loadEarlier,environmentUnavailable,
-  conversation:pages?.latest,observation:observations[id],historyFailed:!!historyFailures[id],
+  conversation:pages?.latest,observation:observations[id],observations,historyFailed:!!historyFailures[id],
   currentObservation:observationCurrent?observations[id]:undefined,
   observationFailed:environmentUnavailable||!!observationFailures[id],
   observationUnavailable:!observationCurrent,refresh};
@@ -149,6 +149,7 @@ export function knownWorkerTaskStatusKey(status?:string){
   case 'failed':return 'native.taskFailed';
   case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':return 'native.taskInterrupted';
   case 'approval':case 'waiting_approval':case 'awaiting_approval':return 'native.taskApproval';
+  case 'attention':return 'chat.statusAttention';
   case 'idle':return 'native.taskIdle';
   case 'sending':return 'chat.statusSending';
   case 'stopping':case 'interrupting':return 'chat.statusInterrupting';

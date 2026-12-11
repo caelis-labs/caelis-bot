@@ -17,9 +17,21 @@ import (
 // receives the question through its private host report and asks the user in
 // ordinary chat only when it needs more information.
 func (a *Application) observeWorkerQuestions(ctx context.Context) {
-	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
+	approvals := a.allApprovalSnapshot()
+	a.observeWorkerApprovalNotice(ctx, approvals)
 	a.reconcileAnswerReceipt(ctx)
-	states := a.reconcileWorkerQuestions()
+	a.mu.Lock()
+	manager := a.tasks
+	a.mu.Unlock()
+	var states []api.WorkState
+	if manager == nil {
+		states = a.workerStates()
+	} else {
+		states = manager.ObserveChatWorkers(approvals.Approvals, a.textControl.WorkerPendingInputTasks())
+	}
+	if !a.reconcileWorkerQuestions(states) {
+		return
+	}
 	for _, state := range states {
 		for _, item := range state.AsyncQuestions {
 			for _, q := range a.textControl.AsyncButtonQuestions(item.ID) {
@@ -33,8 +45,7 @@ func (a *Application) observeWorkerQuestions(ctx context.Context) {
 	}
 }
 
-func (a *Application) reconcileWorkerQuestions() []api.WorkState {
-	states := a.workerStates()
+func (a *Application) reconcileWorkerQuestions(states []api.WorkState) bool {
 	for _, state := range states {
 		for _, item := range state.AsyncQuestions {
 			if _, err := a.textControl.AsyncWorkCard(item, state.Runtime, state.Task.ID); err != nil && a.host.ReportError != nil {
@@ -46,9 +57,9 @@ func (a *Application) reconcileWorkerQuestions() []api.WorkState {
 		if a.host.ReportError != nil {
 			a.host.ReportError(err)
 		}
-		return nil
+		return false
 	}
-	return states
+	return true
 }
 
 func (a *Application) WorkerQuestions() []api.WorkerQuestion {
@@ -151,7 +162,7 @@ func (a *Application) answerWorkerQuestion(ctx context.Context, in textchannel.I
 }
 
 func (a *Application) PresentWorkerQuestion(ctx context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
-	a.reconcileWorkerQuestions()
+	a.reconcileWorkerQuestions(a.workerStates())
 	var chatOwner string
 	if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
 		chatOwner = invocation.ChatOwner

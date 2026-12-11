@@ -68,10 +68,11 @@ func main() {
 				continue
 			}
 			optional := ""
-			if strings.Contains(f.Tag.Get("json"), ",omitempty") {
+			tag := f.Tag.Get("json")
+			if strings.Contains(tag, ",omitempty") || strings.Contains(tag, ",omitzero") {
 				optional = "?"
 			}
-			fmt.Fprintf(&out, "  %s%s: %s;\n", strings.Split(f.Tag.Get("json"), ",")[0], optional, ts(f.Type))
+			fmt.Fprintf(&out, "  %s%s: %s;\n", strings.Split(tag, ",")[0], optional, ts(f.Type))
 		}
 		out.WriteString("}\n")
 	}

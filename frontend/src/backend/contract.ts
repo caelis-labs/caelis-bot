@@ -585,6 +585,7 @@ export interface Snapshot {
   loginPending: boolean;
   lastReceipt: Receipt;
   quotedReceipt?: Receipt | null;
+  workerStatuses?: Record<string, string>;
 }
 export interface Submission {
   id: string;

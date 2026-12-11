@@ -145,21 +145,6 @@
   color: var(--ink);
 }
 
-.telegram-step label {
-  display: block;
-  margin: 0 0 7px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.telegram-step input[type="password"],
-.telegram-step input[type="text"] {
-  display: block;
-  width: 100%;
-  max-width: 480px;
-  margin: 0 0 10px;
-}
-
 .telegram-step .settings-description {
   margin: 12px 0 0;
   font-size: 12px;
@@ -172,38 +157,132 @@
   padding-left: 0;
 }
 
-.settings-window .telegram-route {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  margin: 0 0 14px;
-  border: 1px solid var(--caelis-border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-hover);
+.settings-window .settings-page[data-section="telegram"]:has(.telegram-setup) {
+  max-width: none;
 }
 
-.settings-window .telegram-route button {
-  min-height: 28px;
-  padding: 5px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
+.telegram-setup,
+.telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
+  width: clamp(min(100%, 300px), 64%, 690px);
+  margin-inline: auto;
+}
+
+.telegram-setup {
+  margin-block: clamp(24px, 5.5vh, 60px) 0;
+  text-align: center;
+}
+
+.telegram-mark {
+  display: block;
+  width: clamp(62px, 11vh, 90px);
+  margin: 0 auto 18px;
+}
+
+.telegram-setup h1 {
+  margin: 0 0 32px;
+  font-size: clamp(24px, 3vw, 30px);
+}
+
+.telegram-setup form {
+  display: grid;
+  gap: 9px;
+  text-align: start;
+}
+
+.telegram-token-field {
+  position: relative;
+}
+
+.settings-window .telegram-token-field input {
+  width: 100%;
+  min-height: 54px;
+  padding-inline: 14px 46px;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+}
+
+.settings-window .telegram-token-field .telegram-paste {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 6px;
+  width: 34px;
+  padding: 0;
+  translate: 0 -50%;
+}
+
+.settings-window button.telegram-connect {
+  min-height: 46px;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+}
+
+.telegram-setup form p,
+.telegram-token-help p {
+  margin: 0;
   color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
 }
 
-.settings-window .telegram-route button:not(:disabled):not([aria-pressed="true"]):hover {
-  background: color-mix(in oklab, var(--caelis-raised) 50%, transparent);
+.telegram-setup form .inline-error {
+  color: var(--error);
+}
+
+.telegram-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 8px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.settings-window .telegram-create :is(a, button.text-action) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--caelis-link);
+  font-size: inherit;
+  text-decoration: none;
+}
+
+.settings-window .telegram-create :is(a, button.text-action:not(:disabled)):hover {
+  color: var(--caelis-link);
+  text-decoration: underline;
+}
+
+.telegram-token-help {
+  margin-top: 2px;
+}
+
+.settings-window .telegram-token-help summary {
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.settings-window .telegram-token-help summary:hover {
   color: var(--ink);
 }
 
-.settings-window .telegram-route button[aria-pressed="true"] {
-  background: var(--caelis-raised);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: var(--shadow-xs);
+.telegram-token-help p {
+  margin-top: 8px;
+  text-align: start;
+}
+
+@media (max-width: 650px) {
+  .telegram-setup,
+  .telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
+    width: 100%;
+  }
+
+  .telegram-setup h1 {
+    margin-bottom: 24px;
+  }
 }
 
 .weixin-qr {
@@ -2141,7 +2220,6 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
     background: Highlight;
   }
 
-  .settings-window .telegram-route button[aria-pressed="true"],
   dialog.remote-bot-dialog .remote-methods button[aria-pressed="true"],
   dialog.remote-bot-dialog .remote-auth-choice button[aria-pressed="true"] {
     outline: 2px solid Highlight;

@@ -3,7 +3,7 @@ import {SidebarSimpleIcon} from '@phosphor-icons/react/dist/csr/SidebarSimple';
 import {History} from './Panel';
 import {ChatSettingsButton} from './ChatSettingsButton';
 import {useWorkerTasks,WorkerPane} from './WorkerPane';
-import {knownWorkerTaskStatusKey,useWorkerOutput,workerObservationStatusKey} from './WorkerOutput';
+import {useWorkerOutput} from './WorkerOutput';
 import {backendRead} from './desktop';
 import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
@@ -35,22 +35,26 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const isWeb=!!web;
  const key=isWeb?webLayoutKey:desktopLayoutKey;
  const [layout,setLayout]=useState(()=>readLayout(key));
- const open=web?.open??layout.open;
+ const routeOpen=web?.open??layout.open;
  const route=web?.route;
- const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:layout.task));
- const taskID=tabs.active.task??'';
+ const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:layout.task,routeOpen));
+ const open=routeOpen&&!!tabs.active;
+ const taskID=tabs.active?.task??'';
  const [tabFocus,setTabFocus]=useState(0);
  const pendingTabNavigation=useRef<{route:WebNavigation;tabs:WorkerTabs;focus:boolean}>(undefined);
  const [compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
  const [dragging,setDragging]=useState(false);
+ const [terminalHost,setTerminalHost]=useState<HTMLDivElement|null>(null);
+ const [workerStatuses,setWorkerStatuses]=useState<Readonly<Record<string,string>>>();
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
- const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current,[]);
+ const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current&&!worker.current?.contains(document.activeElement),[]);
  const changeTabs=(next:WorkerTabs,focus:boolean)=>{
-  const task=next.active.task;
-  if(web&&(route?.task!==task||pendingTabNavigation.current)){
-   const target:WebNavigation=task?{view:'task',task}:{view:'tasks'};
+  const task=next.active?.task;
+  const view=task?'task':next.active?'tasks':'chat';
+  if(web&&(route?.view!==view||route?.task!==task||pendingTabNavigation.current)){
+   const target:WebNavigation=task?{view,task}:{view};
    // Apply the local tab edit only when Web navigation commits this route.
    pendingTabNavigation.current={route:target,tabs:next,focus};
    web.navigate(target);
@@ -58,6 +62,18 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   }
   setTabs(next);
   if(focus)setTabFocus(value=>value+1);
+ };
+ const closeTab=(id:number,focused:boolean)=>{
+  const next=closeWorkerTab(tabs,id);
+  if(next===tabs)return;
+  if(!next.active){
+   toggle.current?.focus({preventScroll:true});
+   changeTabs(next,false);
+   if(web)setTabs(next); // Collapse now while the Web route completes its guard.
+   else setLayout(value=>({...value,open:false,task:''}));
+   return;
+  }
+  changeTabs(next,focused||id===tabs.active?.id);
  };
  useLayoutEffect(()=>{
   const query=window.matchMedia(compactQuery);
@@ -118,17 +134,6 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const openTasks=useMemo(()=>tabs.tabs.flatMap(tab=>tab.task?[tab.task]:[]),[tabs.tabs]);
  const output=useWorkerOutput(taskID,readingWorker,readHistory,readObservation,undefined,true,openTasks);
  const taskList=useWorkerTasks(workerVisible,!taskID);
- const currentWorker=output.currentObservation;
- // Chat only reads statuses already supplied by the visible workbench.
- const workerStatuses=useMemo(()=>{
-  const statuses=new Map<string,ReturnType<typeof workerObservationStatusKey>>();
-  for(const task of taskList.currentTasks??[]){
-   if(!task.statusCurrent)continue;
-   statuses.set(task.id,task.awaitingInput?'chat.statusAttention':knownWorkerTaskStatusKey(task.status));
-  }
-  if(currentWorker)statuses.set(currentWorker.task.id,workerObservationStatusKey(currentWorker));
-  return statuses;
- },[currentWorker,taskList.currentTasks]);
  useLayoutEffect(()=>{
   if(!isWeb||!compact||document.activeElement!==document.body)return;
   // A hash navigation can make the previous pane inert before it can move focus.
@@ -137,8 +142,13 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const tasksLabel=t(!open?'chat.splitOpenTasks':compact?'chat.splitReturnChat':'chat.closeTaskPanel');
  const toggleWorkers=()=>{
   toggle.current?.focus({preventScroll:true});
-  if(web)web.toggle();
-  else setLayout(value=>({...value,open:!value.open}));
+  if(web){
+   if(!open&&!tabs.active)web.navigate({view:'tasks'});
+   else web.toggle();
+  }else{
+   if(!open&&!tabs.active)setTabs(selectWorkerList);
+   setLayout(value=>({...value,open:!value.open}));
+  }
  };
  const moveDivider=(event:PointerEvent<HTMLDivElement>)=>{
   if(drag.current?.pointer!==event.pointerId||!split.current)return;
@@ -164,6 +174,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <div className="desktop-window-tools">
+    <div className="worker-terminal-slot" ref={setTerminalHost}/>
     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
     <ChatSettingsButton/>
@@ -171,7 +182,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    <div ref={split} className="desktop-chat-panels" data-split={open&&!compact||undefined}>
     <div ref={chat} className="desktop-chat-pane" data-inactive={!showChat||undefined} inert={!showChat}>
      <div className="desktop-chat-toolbar" aria-hidden="true"/>
-     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionVisible={showChat&&!web?.covered} workerStatuses={workerStatuses}
+     <History composerGeneration={web?.editorGeneration} composerVisible={showChat&&!web?.covered} namedRecipient={compact||open} interactionVisible={showChat&&!web?.covered} onWorkerStatuses={setWorkerStatuses}
       workerQuestions={readingWorker?output.observation?.questions:undefined} workerQuestionsUnavailable={output.observationUnavailable}
       workerQuestionsReadOnly={web?.editing===false} refreshWorker={output.refresh} canAutoFocusComposer={canAutoFocusChat} onPresentation={setPresented}/>
     </div>
@@ -184,10 +195,10 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      }}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
-     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true}
+     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true} terminalHost={terminalHost} workerStatuses={workerStatuses}
       selectTask={task=>changeTabs(openWorkerTab(tabs,task),true)}
       selectTab={id=>changeTabs(selectWorkerTab(tabs,id),true)}
-      closeTab={(id,focused)=>changeTabs(closeWorkerTab(tabs,id),focused||id===tabs.active.id)}
+      closeTab={closeTab}
       addTab={()=>changeTabs(addWorkerTab(tabs),true)}/>
     </aside>
    </div>

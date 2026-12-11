@@ -55,10 +55,11 @@ async page=>{
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
   if(path==='/api/v1/tasks/worker-list')return listFails?route.fulfill({status:503,json:{error:'read_unavailable'}}):json((hiddenOnly?[legacy,older,approval,input,failed,cancelled,blocked,unknown,unconfirmed,unconfirmedDone,pending]:tasks).toSorted((a,b)=>activity(b)-activity(a)));
   if(path==='/api/v1/tasks/worker-updates')return route.fulfill({json:{value:null}});
- if(path==='/api/v1/tasks/worker-observation')return json({
+  if(path==='/api/v1/tasks/worker-observation')return json({
    task:{...selected,status:selected===legacy?'failed':selected?.status,statusCurrent:true},
    items:selected===task?items:[],canContinue:selected===task,revision:'fixture',
    pendingFollowup:selected===running?'fixture-pending-receipt':undefined,
+   followupReceipt:selected===running?{id:'fixture-pending-receipt',outcome:'unknown'}:undefined,
   });
   if(path==='/api/v1/tasks/worker-continue'){
    sends.push(args);
@@ -157,10 +158,16 @@ async page=>{
  check(Math.abs(await chat.locator('.chat-scroll').evaluate(el=>el.scrollTop)-readingTop)<=1,'new Web chat reply moved the reader');
  await chat.locator('.new-messages').click();
  await mainBottom();
- await card.click();await pane.getByRole('heading',{name:task.title,exact:true}).waitFor();
+ const taskTab=pane.getByRole('tab',{name:task.title,exact:true});
+ await card.click();await taskTab.waitFor();
  await card.click();check(await pane.isVisible(),'task card toggled closed');
- check((await pane.locator('.worker-chat-machine').innerText())==='fedora · Caelis · codex/gpt-6.2-sol','machine, harness or catalog model missing');
+ await taskTab.hover();
+ const tooltip=pane.getByRole('tooltip');
+ await tooltip.getByText('模型：codex/gpt-6.2-sol',{exact:true}).waitFor();
+ await page.mouse.move(4,90);
+ await pane.locator('.worker-turn-process > button').last().click();
  const groups=pane.locator('.worker-tool-group > button');
+ await groups.nth(1).waitFor();
  check(await groups.count()===2,'intermediate message failed to split tool groups');
  check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
  check(await pane.locator('.worker-run-failed').count()===0,'operation failure looked like a task failure');
@@ -196,10 +203,11 @@ async page=>{
  await newTab.click();
  await pane.getByRole('img',{name:'运行中',exact:true}).waitFor();
  await chat.locator('.task-message-action').filter({hasText:legacy.title}).click();
+ await pane.locator('.worker-turn-terminal, .worker-run-failed').waitFor();
+ await pane.locator('.worker-turn-process > button').click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
- await pane.locator('.worker-chat-status[data-state="failed"]').waitFor();
- await pane.locator('.worker-run-failed').waitFor();
- check(await pane.locator('.worker-chat-machine').count()===0,'legacy record invented model or machine');
+ await pane.getByRole('tab',{name:legacy.title,exact:true}).hover();
+ check(await tooltip.innerText()===legacy.title,'legacy record invented provider or model');
  await newTab.click();
  await pane.getByRole('heading',{name:'任务',exact:true}).waitFor();
  await taskRow(task).click();

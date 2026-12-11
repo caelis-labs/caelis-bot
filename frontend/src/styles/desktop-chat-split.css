@@ -20,9 +20,12 @@
   pointer-events: none;
 }
 
-.desktop-window-tools > button {
+.desktop-window-tools > button,
+.desktop-window-tools .worker-terminal-action {
   pointer-events: auto;
 }
+
+.worker-terminal-slot:empty { display: none; }
 
 .desktop-window-tools .chat-settings {
   border: 1px solid color-mix(in oklab, var(--caelis-border) 72%, transparent);
@@ -156,6 +159,7 @@
 
 .desktop-worker-pane {
   --worker-split-gutter: 18px;
+  --worker-content: var(--caelis-content);
   display: grid;
   grid-template-rows: var(--chat-toolbar-height) minmax(0, 1fr);
   background: var(--caelis-chat);
@@ -176,39 +180,62 @@
 }
 
 .worker-tab-bar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding-inline: 12px var(--window-tools-space);
-  background: color-mix(in oklab, var(--caelis-chat), var(--caelis-border-subtle) 24%);
-  box-shadow: inset 0 -1px var(--caelis-border-subtle);
+  padding-inline-end: var(--window-tools-space);
+  background: color-mix(in oklab, var(--caelis-chat), var(--accent) 7%);
 }
 
 .worker-tab-strip {
   display: flex;
+  align-self: flex-end;
   gap: 3px;
   min-width: 0;
+  padding-inline: 10px;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
 }
 
 .worker-tab {
+  position: relative;
   display: flex;
   align-items: center;
   flex: none;
   width: clamp(122px, 16vw, 188px);
-  height: 32px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  height: 38px;
+  border-radius: 14px 14px 0 0;
   color: var(--muted);
 }
 
 .worker-tab[data-active] {
-  border-color: color-mix(in oklab, var(--accent) 18%, var(--caelis-border-subtle));
-  background: var(--accent-soft);
+  z-index: 1;
+  background: var(--worker-content);
   color: var(--ink);
+}
+
+.worker-tab[data-active]::before,
+.worker-tab[data-active]::after {
+  position: absolute;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  content: "";
+}
+
+.worker-tab[data-active]::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 0, transparent 8px, var(--worker-content) 8.5px);
+}
+
+.worker-tab[data-active]::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 0, transparent 8px, var(--worker-content) 8.5px);
 }
 
 .worker-tab:not([data-active]):hover {
@@ -243,10 +270,43 @@
 
 .worker-tab svg { flex: none; }
 
-.worker-tab [role="tab"] span {
+.worker-tab-title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.worker-tab[data-active] .worker-tab-title {
+  font-weight: 650;
+}
+
+.worker-tab-progress {
+  display: flex;
+  flex: none;
+}
+
+.worker-tab-tooltip {
+  position: absolute;
+  top: 100%;
+  z-index: 2;
+  width: max-content;
+  max-width: min(320px, calc(100% - 16px));
+  max-height: 45vh;
+  overflow: auto;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--caelis-popover);
+  box-shadow: var(--shadow-sm);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.worker-tab-tooltip strong {
+  display: block;
+  color: var(--ink);
 }
 
 .worker-tab-bar .worker-tab-close,
@@ -269,6 +329,7 @@
 .desktop-worker-content {
   min-width: 0;
   min-height: 0;
+  background: var(--worker-content);
 }
 
 .desktop-worker-list,
@@ -359,26 +420,7 @@
   min-height: 0;
   height: 100%;
   border-radius: 0;
-  background: var(--caelis-chat);
-}
-
-.desktop-worker-detail .worker-chat-heading {
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-block-size: var(--chat-toolbar-height);
-  padding: 0 12px;
-  border-bottom: 0;
-  box-shadow: inset 0 -1px var(--caelis-border-subtle);
-}
-
-.desktop-worker-detail .worker-chat-title { flex: 1; min-width: 0; }
-.desktop-worker-detail .worker-chat-title h2 { font-size: 14px; }
-.desktop-worker-detail .worker-chat-status { white-space: nowrap; }
-.desktop-worker-detail .worker-chat-machine {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  background: var(--worker-content);
 }
 .desktop-worker-detail > .worker-chat-notice { margin: 0; }
 .desktop-chat-panels[data-split] .history-surface { --chat-gutter: 18px; }

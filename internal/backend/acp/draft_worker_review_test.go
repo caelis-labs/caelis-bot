@@ -8,8 +8,127 @@ import (
 	"testing"
 	"time"
 
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
+
+type delayedWorkerSample struct {
+	*Engine
+	next []api.WorkState
+}
+
+func (d *delayedWorkerSample) WorkStates() []api.WorkState {
+	if d.next == nil {
+		return d.Engine.WorkStates()
+	}
+	states := d.next
+	d.next = nil
+	return states
+}
+
+func TestACPWorkerLateSampleSettlesOriginalInputWithoutReopeningTurn(t *testing.T) {
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, true)
+	owner := &delayedWorkerSample{Engine: e}
+	ledger := filepath.Join(options.Directory, "tasks.json")
+	workspace := t.TempDir()
+	open := func() *tasks.Manager {
+		t.Helper()
+		m, err := tasks.Open(ledger, filepath.Join(options.Directory, "Tasks"), Antigravity, owner, owner, e.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := open()
+	task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "original-start", Prompt: "worker-bridge:start-running", Workspace: workspace})
+	if err != nil || task.Outcome != "accepted" {
+		t.Fatalf("start: %+v, %v", task, err)
+	}
+	var initial api.WorkState
+	waitFor(t, e, func(api.Snapshot) bool {
+		initial = e.WorkStates()[0]
+		return initial.Activity == "active" && initial.Task.CanPromptWhileActive
+	})
+	request := api.TaskMessage{ID: task.ID, RequestID: "original-followup", Prompt: "worker-bridge:slow-start"}
+	if got, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), request), request); err != nil || got.Outcome != "unknown" || !got.InputPending {
+		t.Fatalf("initial follow-up: %+v, %v", got, err)
+	}
+	_, sent := bridgeMarker(t, workspace, "slow-start")
+	if sent != request.RequestID {
+		t.Fatalf("native request = %q, want %q", sent, request.RequestID)
+	}
+	releaseReceipt(t, workspace, "slow-start", "accept")
+	var running api.WorkState
+	waitFor(t, e, func(api.Snapshot) bool {
+		running = e.WorkStates()[0]
+		op := running.InputReceipt
+		e.mu.Lock()
+		dispatchSettled := len(e.workers[task.ID].draftPrompts) == 0
+		e.mu.Unlock()
+		return dispatchSettled && running.Activity == "active" && op != nil && op.Outcome == "accepted" && op.RequestID == request.RequestID
+	})
+	expected := api.WorkOperationQuery{TaskID: task.ID, RequestID: request.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(request)}
+	if running.ExecutionKey == "" || running.ExecutionKey != initial.ExecutionKey || running.InputReceipt.WorkOperationQuery != expected {
+		t.Fatalf("native observation lacks the original execution or receipt: %+v", running)
+	}
+	e.mu.Lock()
+	connection := e.workers[task.ID].connection
+	e.mu.Unlock()
+	state := v2.StateUpdate{Idle: &v2.StateUpdateIdle{State: "idle", IdleStateUpdate: v2.IdleStateUpdate{
+		EndTurn: &v2.IdleStateUpdateEndTurn{StopReason: "end_turn"},
+	}}}
+	idle := v2.SessionUpdate{StateUpdate: &v2.SessionStateUpdate{SessionUpdate: "state_update", StateUpdate: state}}
+	if err := (draftClient{connection}).SessionUpdate(t.Context(), v2.UpdateSessionNotification{SessionId: v2.SessionId(connection.id), Update: idle}); err != nil {
+		t.Fatal(err)
+	}
+	complete := e.WorkStates()[0]
+	if complete.ExecutionKey != running.ExecutionKey || complete.Task.Status != "completed" ||
+		complete.InputReceipt == nil || complete.InputReceipt.WorkOperationQuery != expected {
+		t.Fatalf("native terminal sample changed execution or receipt: %+v", complete)
+	}
+
+	// The terminal sample advances the in-memory execution fence. Fail its
+	// ledger replacement so the accepted receipt still needs to be committed.
+	previous := ledger + ".previous"
+	if err := os.Rename(ledger, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(ledger, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeErr := m.RefreshWatchlist()
+	if err := os.Remove(ledger); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(previous, ledger); err != nil {
+		t.Fatal(err)
+	}
+	var diskError *localstate.WriteError
+	if !errors.As(writeErr, &diskError) || diskError.Stage != "rename" || m.WorkerPendingFollowup(task.ID) != request.RequestID {
+		t.Fatalf("terminal refresh did not fail at the original receipt write: %v", writeErr)
+	}
+
+	owner.next = []api.WorkState{running} // Deliver the captured native sample late.
+	if states := m.ObserveChatWorkers(nil, nil); len(states) != 0 {
+		t.Fatalf("superseded activity reached interaction reconciliation: %+v", states)
+	}
+	if statuses, _ := m.WorkerChatStatuses(); statuses[task.ID] != "completed" {
+		t.Errorf("late sample regressed or hid the completed execution: %v", statuses)
+	}
+	receipt := m.WorkerFollowupReceipt(task.ID)
+	if receipt == nil || receipt.ID != request.RequestID || receipt.Outcome != "accepted" {
+		t.Fatalf("matching ACP receipt was dropped with the late activity: %+v", receipt)
+	}
+	// Hide the owner sample during reopen to verify the committed receipt.
+	owner.next = []api.WorkState{}
+	if receipt := open().WorkerFollowupReceipt(task.ID); receipt == nil || receipt.ID != request.RequestID || receipt.Outcome != "accepted" {
+		t.Fatalf("original ACP receipt was not durable: %+v", receipt)
+	}
+}
 
 func TestACPV2WorkerUnknownForegroundBlocksNewInput(t *testing.T) {
 	for _, scenario := range []string{"explicit-unknown", "lost-after-resume"} {

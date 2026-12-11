@@ -59,6 +59,8 @@ type Snapshot struct {
 	LastReceipt          Receipt         `json:"lastReceipt"`
 	// QuotedReceipt belongs to a composer submission routed to its quoted conversation.
 	QuotedReceipt *Receipt `json:"quotedReceipt,omitempty"`
+	// An empty WorkerStatuses map withdraws the last live statuses in chat.
+	WorkerStatuses map[string]string `json:"workerStatuses,omitzero"`
 }
 
 type ReportSource struct {
