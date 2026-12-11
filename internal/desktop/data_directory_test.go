@@ -3,12 +3,10 @@ package desktop
 import (
 	"database/sql"
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/app"
@@ -33,10 +31,6 @@ func TestExplicitDataDirectoryCannotFallBackToDailyProfile(t *testing.T) {
 }
 
 func TestExplicitProfileStartsNotebookArchiveAndRecoversOnReopen(t *testing.T) {
-	synctest.Test(t, testExplicitProfileNotebookArchive)
-}
-
-func testExplicitProfileNotebookArchive(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "isolated")
 	t.Setenv("CAELIS_BOT_DATA_DIR", profile)
 	root, err := applicationDataDirectory()
@@ -49,9 +43,6 @@ func testExplicitProfileNotebookArchive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Mount the unrelated Worker Peer handler without starting a listener
-		// that would keep the synctest bubble active.
-		product.Core.WorkerPeerHandler(http.NotFoundHandler(), "192.0.2.1:1")
 		t.Cleanup(product.Diagnostics.Close)
 		t.Cleanup(func() { _ = product.Core.Close() })
 		return product
@@ -74,8 +65,9 @@ func testExplicitProfileNotebookArchive(t *testing.T) {
 		if err := product.StartForLaunch(true); err != nil {
 			t.Fatal(err)
 		}
-		// Observe the startup batch after the projector returns to its timer.
-		synctest.Wait()
+		if err := product.Core.Backend.WaitForBotHistoryArchiveStartup(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	product := open()
 	product.Core.Backend.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "original", Kind: "assistant", Status: "completed", Text: "first fixture", SeenAt: date.UnixMicro()}}})

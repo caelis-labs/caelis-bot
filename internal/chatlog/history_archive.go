@@ -39,8 +39,22 @@ func (l *Log) StartHistoryArchive(dataRoot string, exclude HistoryFilter) {
 // ArchiveIssue exposes only whether the most recent batch needs recovery.
 func (l *Log) ArchiveIssue() bool { return l.archiveIssue.Load() }
 
+// WaitForArchiveStartup waits for the first batch to finish and record its
+// result. A completed batch can still have outstanding dates to recover.
+func (l *Log) WaitForArchiveStartup(ctx context.Context) error {
+	select {
+	case <-l.archiveStartup:
+		return nil
+	case <-l.ctx.Done():
+		return l.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (l *Log) runHistoryArchive(dataRoot string, exclude HistoryFilter, ticks <-chan time.Time) {
 	archive := historyArchive{dataRoot: dataRoot, location: time.Local, exclude: exclude}
+	startup := l.archiveStartup
 	ready := false
 	for l.ctx.Err() == nil {
 		var err error
@@ -62,6 +76,10 @@ func (l *Log) runHistoryArchive(dataRoot string, exclude HistoryFilter, ticks <-
 			}
 		}
 		l.archiveIssue.Store(err != nil)
+		if startup != nil {
+			close(startup)
+			startup = nil
+		}
 		select {
 		case <-l.ctx.Done():
 			return
