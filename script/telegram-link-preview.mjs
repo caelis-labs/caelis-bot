@@ -9,6 +9,7 @@ const runtime=state+fixtureRuntime.replace("case 'TelegramStatus':return {enable
  case 'OpenTelegramSetup':window.fixtureNativeLinks.push({pair:args[0],url:args[0]?(window.fixtureTelegram.pairURL||'https://t.me/'+window.fixtureTelegram.bot):'https://t.me/BotFather'});if(window.fixtureOpenFailure)throw Error('synthetic opener unavailable');return;
  case 'CopyText':if(window.fixtureCopyFailure)throw Error('synthetic clipboard denied');window.fixtureCopied=args[0];return;
  case 'ConnectTelegram':
+  if(!args[0]){Object.assign(window.fixtureTelegram,{issue:'',pairURL:'https://t.me/fixture_caelis_bot?start=SYNTHETIC_REGENERATED'});return structuredClone(window.fixtureTelegram);}
   if(args[0]!=='SYNTHETIC_INVALID_TOKEN')throw Error('unexpected fixture token');
   window.fixtureTelegram.issue='invalid_token';throw Error('synthetic invalid token');
  case 'ConfirmTelegram':if(!window.fixtureTelegram.candidate)throw Error('synthetic candidate required');Object.assign(window.fixtureTelegram,{paired:true,owner:window.fixtureTelegram.candidate,candidate:'',pairURL:''});return structuredClone(window.fixtureTelegram);`);

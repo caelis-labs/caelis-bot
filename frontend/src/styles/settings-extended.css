@@ -157,36 +157,131 @@
   padding-left: 0;
 }
 
-.settings-window .settings-page[data-section="telegram"]:has(.telegram-setup) {
+.settings-window .settings-page:has(.channel-setup-page) {
   max-width: none;
 }
 
-.telegram-setup,
-.telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
+.channel-setup-page > :is(.channel-setup, .telegram-step, .telegram-notice, .telegram-feedback, .telegram-manage) {
   width: clamp(min(100%, 300px), 64%, 690px);
   margin-inline: auto;
 }
 
-.telegram-setup {
+.channel-setup {
   margin-block: clamp(24px, 5.5vh, 60px) 0;
   text-align: center;
 }
 
-.telegram-mark {
+.channel-setup-mark {
   display: block;
   width: clamp(62px, 11vh, 90px);
   margin: 0 auto 18px;
 }
 
-.telegram-setup h1 {
-  margin: 0 0 32px;
+.channel-setup h1 {
+  margin: 0 0 24px;
   font-size: clamp(24px, 3vw, 30px);
 }
 
-.telegram-setup form {
+.channel-setup form {
   display: grid;
   gap: 9px;
   text-align: start;
+}
+
+.telegram-token-form {
+  margin-top: 32px;
+}
+
+.channel-setup .channel-setup-identity {
+  margin: -12px 0 4px;
+  color: var(--ink);
+  font-size: clamp(17px, 2.4vw, 23px);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.channel-setup-description {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.settings-window .channel-setup :is(button, a).channel-setup-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 24px;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.channel-setup-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 clamp(8px, 2.4vw, 24px);
+  margin-top: 10px;
+}
+
+.settings-window .channel-setup-actions button.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--caelis-link);
+}
+
+.channel-setup-privacy {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 7px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.channel-setup-privacy svg {
+  flex: none;
+  align-self: center;
+}
+
+.channel-setup-note,
+.channel-setup-page .telegram-feedback {
+  margin-block: 12px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.channel-account-avatar {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 24px;
+  font-weight: 750;
+}
+
+:root[data-mode="dark"] .channel-account-avatar {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.channel-setup-page .telegram-manage {
+  justify-content: center;
+  gap: 8px 24px;
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
 
 .telegram-token-field {
@@ -216,14 +311,14 @@
   font-size: 15px;
 }
 
-.telegram-setup form p,
+.channel-setup form p,
 .telegram-token-help p {
   margin: 0;
   color: var(--muted);
   font-size: 13px;
 }
 
-.telegram-setup form .inline-error {
+.channel-setup form .inline-error {
   color: var(--error);
 }
 
@@ -275,13 +370,12 @@
 }
 
 @media (max-width: 650px) {
-  .telegram-setup,
-  .telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
+  .channel-setup-page > :is(.channel-setup, .telegram-step, .telegram-notice, .telegram-feedback, .telegram-manage) {
     width: 100%;
   }
 
-  .telegram-setup h1 {
-    margin-bottom: 24px;
+  .telegram-token-form {
+    margin-top: 24px;
   }
 }
 
@@ -293,13 +387,6 @@
   box-shadow: var(--shadow-xs);
   box-sizing: content-box;
   image-rendering: pixelated;
-}
-
-.telegram-link-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 
 .settings-window a.telegram-open {
@@ -328,6 +415,7 @@
   display: grid;
   gap: 8px;
   margin-block: 12px;
+  text-align: start;
 }
 
 .telegram-copy-fallback input {
