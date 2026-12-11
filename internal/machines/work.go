@@ -66,6 +66,9 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 		return "", errors.New("machine_not_ready")
 	}
 	runtime, e := s.bindLocked(ctx, in, id, "")
+	if e == nil {
+		e = s.admitRemotePreparationLocked(ctx, id)
+	}
 	key := s.state.ReservationKeys[id]
 	reserved := s.state.Reservations[id]
 	s.mu.Unlock()
@@ -123,19 +126,9 @@ func (s *Service) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return api.Task{}, e
 	}
 	// Retain the original route before dispatch, even if the response is lost.
-	if s.state.Reservations[in.ID] {
-		reservationKey := s.state.ReservationKeys[in.ID]
-		delete(s.state.Reservations, in.ID)
-		delete(s.state.ReservationKeys, in.ID)
-		if e = s.save(); e != nil {
-			s.state.Reservations[in.ID] = true
-			if s.state.ReservationKeys == nil {
-				s.state.ReservationKeys = map[string]string{}
-			}
-			s.state.ReservationKeys[in.ID] = reservationKey
-			s.mu.Unlock()
-			return api.Task{}, e
-		}
+	if e := s.bindDispatchLocked(in.ID); e != nil {
+		s.mu.Unlock()
+		return api.Task{}, e
 	}
 	p := s.state.Profiles[in.Machine]
 	s.mu.Unlock()

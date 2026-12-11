@@ -31,15 +31,16 @@ type profile struct {
 	View         api.Machine           `json:"view"`
 }
 type disk struct {
-	MutationFloor   int64                                `json:"mutationFloor,omitempty"`
-	Mutations       map[string]api.MachineMutationResult `json:"mutations,omitempty"`
-	Version         int                                  `json:"version"`
-	ProfileID       string                               `json:"profileId"`
-	Profiles        map[string]profile                   `json:"profiles"`
-	Routes          map[string]string                    `json:"routes"`
-	Runtimes        map[string]string                    `json:"runtimes"`
-	Reservations    map[string]bool                      `json:"reservations,omitempty"`
-	ReservationKeys map[string]string                    `json:"reservationKeys,omitempty"`
+	MutationFloor     int64                                `json:"mutationFloor,omitempty"`
+	Mutations         map[string]api.MachineMutationResult `json:"mutations,omitempty"`
+	Version           int                                  `json:"version"`
+	ProfileID         string                               `json:"profileId"`
+	Profiles          map[string]profile                   `json:"profiles"`
+	Routes            map[string]string                    `json:"routes"`
+	Runtimes          map[string]string                    `json:"runtimes"`
+	Reservations      map[string]bool                      `json:"reservations,omitempty"`
+	ReservationKeys   map[string]string                    `json:"reservationKeys,omitempty"`
+	LocalReservations map[string]bool                      `json:"localReservations,omitempty"`
 }
 type Service struct {
 	diagnostics             func(diagnosticlog.Record)
@@ -96,6 +97,7 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 		s.state = migratedLegacy(s.state)
 		s.legacyUnpublished = true
 	}
+	s.state.discardLocalReservations()
 	if s.state.Mutations == nil {
 		s.state.Mutations = map[string]api.MachineMutationResult{}
 	}
@@ -165,6 +167,7 @@ func (s *Service) reloadLocked() {
 	if err != nil || json.Unmarshal(b, &restored) != nil || restored.Version != 2 || restored.ProfileID == "" || restored.Profiles == nil || restored.Routes == nil {
 		return
 	}
+	restored.discardLocalReservations()
 	if restored.Runtimes == nil {
 		restored.Runtimes = map[string]string{}
 	}
