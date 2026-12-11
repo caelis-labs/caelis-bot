@@ -73,18 +73,18 @@ func TestChannelRemovalKeepsWebRetryOnOriginalCleanup(t *testing.T) {
 			if err := os.Mkdir(statePath, 0700); err != nil {
 				t.Fatal(err)
 			}
-			body := map[string]any{"id": "first-forget", "args": []any{}}
+			body := map[string]any{"id": "fixture-first-channel-forget", "args": []any{}}
 			if response := c.request(path+"forget-"+channel, body); response.Code != 409 {
 				t.Fatal("expected a known first-checkpoint refusal", response.Code)
 			}
-			if got := operationResponse(t, c.s, c, "first-forget"); got["error"] != "operation_rejected" {
+			if got := operationResponse(t, c.s, c, "fixture-first-channel-forget"); got["error"] != "operation_rejected" {
 				t.Fatal("first-checkpoint failure stranded the Web invocation")
 			}
 			if err := os.Remove(statePath); err != nil {
 				t.Fatal(err)
 			}
 			writePair()
-			body["id"] = "explicit-forget"
+			body["id"] = "fixture-explicit-channel-forget"
 			response := c.request(path+"forget-"+channel, body)
 			var result struct {
 				Value struct {
@@ -104,7 +104,7 @@ func TestChannelRemovalKeepsWebRetryOnOriginalCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			finishPath := path + "finish-" + channel + "-removal"
-			retry := map[string]any{"id": "explicit-cleanup", "args": []string{result.Value.RemovalID}}
+			retry := map[string]any{"id": "fixture-explicit-channel-cleanup", "args": []string{result.Value.RemovalID}}
 			if response = c.request(finishPath, retry); response.Code != 200 || containsPendingRemoval(response.Body.Bytes()) {
 				t.Fatal("matching explicit cleanup did not finish", response.Code)
 			}
@@ -116,7 +116,7 @@ func TestChannelRemovalKeepsWebRetryOnOriginalCleanup(t *testing.T) {
 			if err := credential.Save(account, "SYNTHETIC_replacement_value"); err != nil {
 				t.Fatal(err)
 			}
-			retry["id"] = "stale-cleanup"
+			retry["id"] = "fixture-stale-channel-cleanup"
 			if response = c.request(finishPath, retry); response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || !result.Value.Paired {
 				t.Fatal("a stale cleanup changed the replacement pairing")
 			}
