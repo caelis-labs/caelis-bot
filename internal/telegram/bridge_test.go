@@ -254,7 +254,7 @@ func TestTelegramQuoteOfMarkedSecretNeverEntersIngressOrModel(t *testing.T) {
 	queued := b.queuedUpdateLocked(u)
 	b.mu.Unlock()
 	encoded, _ := json.Marshal(queued)
-	if strings.Contains(string(encoded), "PRIVATE_QUOTE_SENTINEL") || b.quotedMessage(queued.Message, 123, 20) != nil {
+	if strings.Contains(string(encoded), "PRIVATE_QUOTE_SENTINEL") || b.quotedMessage(t.Context(), queued.Message, 123, 20) != nil {
 		t.Fatal("marked secret quote re-entered ordinary input")
 	}
 }

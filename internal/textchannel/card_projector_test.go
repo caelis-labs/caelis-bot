@@ -1,6 +1,7 @@
 package textchannel
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -173,5 +174,41 @@ var A2uiChannel = {projectChannelCard: source => source + "-" + (++calls)};`)}}
 	got := projector.ProjectReply(item, func(string) (string, error) { reads++; return path, nil }, false)
 	if reads != 3 || strings.Count(got, "owned-card") != 3 || !strings.Contains(got, "Tail") {
 		t.Fatalf("the seventh card was read or preceding content was lost: reads=%d body=%q", reads, got)
+	}
+}
+func TestCanceledFileProjectionRetainsAuthorizedBytes(t *testing.T) {
+	projector := NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte(fixtureCardScript)}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	vm := goja.New()
+	if err := vm.Set("entered", cancel); err != nil {
+		t.Fatal(err)
+	}
+	value, err := vm.RunString(`(function () { entered(); for (;;) {} })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projector.vm = vm
+	projector.render, _ = goja.AssertFunction(value)
+	path := filepath.Join(t.TempDir(), "owned.a2ui")
+	if err := os.WriteFile(path, []byte("authorized original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	resolve := func(string) (string, error) {
+		reads++
+		return path, nil
+	}
+	item := api.Item{Kind: "assistant", Status: "completed", Artifacts: []api.Artifact{{ID: "owned", Name: "owned.a2ui", A2UI: true}}}
+	body, progress, complete := projector.ProjectReplyContext(ctx, item, resolve, false, nil)
+	if complete || body != "" || len(progress) != 0 || reads != 1 {
+		t.Fatalf("canceled projection published or reread: complete=%t body=%q progress=%v reads=%d", complete, body, progress, reads)
+	}
+	if err := os.WriteFile(path, []byte("later replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body, _, complete = projector.ProjectReplyContext(t.Context(), item, resolve, false, progress)
+	if !complete || body != "**Card**\n\nauthorized original" || reads != 1 {
+		t.Fatalf("recovery changed the authorized input: complete=%t body=%q reads=%d", complete, body, reads)
 	}
 }

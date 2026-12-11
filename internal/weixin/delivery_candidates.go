@@ -11,7 +11,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
-func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
+func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 	kinds := b.outputKinds(s)
 	prompts := deliveryPrompts(s)
 	b.mu.Lock()
@@ -44,9 +44,9 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		}
 	}
 	b.mu.Unlock()
-	bodies := make(map[string]string, len(candidates))
+	bodies := make(map[string]deliveryBody, len(candidates))
 	for _, item := range candidates {
-		bodies[outputKey(item)] = b.readableReply(item)
+		bodies[outputKey(item)] = captureDeliveryBody(item)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -76,13 +76,14 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			continue
 		}
 		body, projected := bodies[key]
-		if projected {
-			item.Text = body
+		if projected && body.projection == nil {
+			item.Text = body.text
 		}
 		encoded, _ := json.Marshal(struct {
 			Text, Status string
 			Artifacts    []api.Artifact
-		}{item.Text, item.Status, item.Artifacts})
+			Projection   *deliveryProjection
+		}{item.Text, item.Status, item.Artifacts, body.projection})
 		ready := readyDeliveryItem(item)
 		seen, observed := d.Seen[key]
 		priority := progressPriority
@@ -154,13 +155,12 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		}
 		oldFiles := !observed && item.SeenAt < b.state.Window.InputAt*1000
 		held := legacyResults[item.ID] || oldFiles && d.PausedWindow != ""
-		if projected && (item.Kind == "assistant" || cardTool) && strings.TrimSpace(item.Text) != "" && item.Text != api.SilentReminder {
-			body := item.Text
+		if projected && (item.Kind == "assistant" || cardTool) && (body.projection != nil || strings.TrimSpace(item.Text) != "") && item.Text != api.SilentReminder {
 			// iLink has only plain text, with no underline entity or safe markup.
-			if item.Task != nil && item.Task.Title != "" && item.Text != item.Task.Title {
-				body = item.Task.Title + "\n\n" + body
+			if body.projection == nil && item.Task != nil && item.Task.Title != "" && body.text != item.Task.Title {
+				body.text = item.Task.Title + "\n\n" + body.text
 			}
-			candidate := queuedDelivery{Route: token, Key: key, Body: body, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt}
+			candidate := queuedDelivery{Route: token, Key: key, Body: body.text, Projection: body.projection, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt}
 			if oldFiles || b.remainingProgressLocked() <= 0 {
 				candidate.DesktopFiles = artifactNames(item.Artifacts)
 			}
@@ -176,7 +176,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		}
 		// A settled text reply may have contained a projected card even if
 		// the original IM item has no prose.
-		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots && !deliveryAttempt(b.state.Outputs[key]) {
+		if body.projection == nil && strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots && !deliveryAttempt(b.state.Outputs[key]) {
 			if names := artifactNames(item.Artifacts); len(names) > 0 {
 				deferred := artifactNames(item.Artifacts[fileSlots:])
 				// The file list is a text reply. Actual artifact uploads retain

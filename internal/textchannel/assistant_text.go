@@ -2,6 +2,7 @@ package textchannel
 
 import (
 	"bytes"
+	"context"
 	"path"
 	"regexp"
 	"slices"
@@ -76,13 +77,31 @@ func (p replyLinkParser) CloseBlock(parent ast.Node, reader text.Reader, ctx par
 	p.InlineParser.(parser.CloseBlocker).CloseBlock(parent, reader, ctx)
 }
 
+// NeedsCardProjection identifies replies that must be normalized before delivery.
+func NeedsCardProjection(item api.Item) bool {
+	return strings.Contains(item.Text, "<a2") || strings.Contains(strings.ToLower(item.Text), "a2ui") ||
+		slices.ContainsFunc(item.Artifacts, IsCardArtifact) ||
+		slices.ContainsFunc(item.Links, func(link api.ChatLink) bool { return IsCardArtifact(link.File) })
+}
+
 // ProjectReply preserves Markdown block ownership and the order of inline and
 // published cards. Ordinary file delivery still uses the caller's own ledger.
 func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string, error), chinese bool) string {
-	if item.Kind != "assistant" && item.Kind != "tool" {
-		return item.Text
+	body, _, _ := p.ProjectReplyContext(context.Background(), item, resolve, chinese, nil)
+	return body
+}
+
+// ProjectReplyContext resumes this exact reply's completed cards. A canceled
+// observation returns no deliverable body. The caller can retain its original
+// source and these results without freezing or charging any part of the reply.
+func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, resolve func(string) (string, error), chinese bool, completed []string) (string, []string, bool) {
+	if ctx.Err() != nil {
+		return "", completed, false
 	}
-	cards := replyCards{projector: p, resolve: resolve, chinese: chinese}
+	if item.Kind != "assistant" && item.Kind != "tool" {
+		return item.Text, nil, true
+	}
+	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, completed: slices.Clone(completed)}
 	receiving := item.Status == "inProgress"
 	body := ""
 	if item.Kind == "assistant" {
@@ -109,6 +128,9 @@ func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string
 	}
 	if !receiving {
 		for _, file := range item.Artifacts {
+			if ctx.Err() != nil {
+				break
+			}
 			if IsCardArtifact(file) {
 				if card := cards.file(file); card != "" {
 					if body != "" {
@@ -119,12 +141,17 @@ func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string
 			}
 		}
 	}
-	return body
+	if ctx.Err() != nil {
+		return "", cards.completed, false
+	}
+	return body, nil, true
 }
 
 const replyCardLimit = 6
 
 type replyCards struct {
+	ctx       context.Context
+	completed []string
 	projector *CardProjector
 	resolve   func(string) (string, error)
 	chinese   bool
@@ -133,9 +160,21 @@ type replyCards struct {
 }
 
 func (r *replyCards) appendCard(render func() string) string {
+	if r.ctx.Err() != nil {
+		return ""
+	}
 	r.count++
 	if r.count <= replyCardLimit {
-		return cardMarkdown(render(), r.chinese)
+		if r.count <= len(r.completed) {
+			return r.completed[r.count-1]
+		}
+		value := render()
+		if r.ctx.Err() != nil {
+			return ""
+		}
+		card := cardMarkdown(value, r.chinese)
+		r.completed = append(r.completed, card)
+		return card
 	}
 	if r.count == replyCardLimit+1 {
 		if r.chinese {
@@ -150,20 +189,19 @@ func (r *replyCards) file(file api.Artifact) string {
 	if file.ID != "" && r.rendered[file.ID] {
 		return ""
 	}
-	return r.appendCard(func() string {
-		// Record only an actual replacement at this Markdown position, or a
-		// card emitted from the attachment list. Link registration alone is
-		// not proof that the link appeared in the reply.
-		if file.ID != "" {
-			if r.rendered == nil {
-				r.rendered = make(map[string]bool)
-			}
-			r.rendered[file.ID] = true
+	// The first replacement still owns this artifact when replaying completed
+	// cards after a bounded observation. Omitted cards never advance ownership.
+	if file.ID != "" && r.count < replyCardLimit {
+		if r.rendered == nil {
+			r.rendered = make(map[string]bool)
 		}
+		r.rendered[file.ID] = true
+	}
+	return r.appendCard(func() string {
 		if !file.A2UI {
 			return ""
 		}
-		return r.projector.projectFile(file.ID, r.resolve, r.chinese)
+		return r.projector.projectFile(r.ctx, file.ID, r.resolve, r.chinese)
 	})
 }
 
@@ -195,6 +233,9 @@ func (r *replyCards) projectReplyBody(source string, links map[string]api.Artifa
 	var prose strings.Builder
 	end := 0
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if r.ctx.Err() != nil {
+			return ast.WalkStop, nil
+		}
 		if !entering {
 			return ast.WalkContinue, nil
 		}
@@ -205,7 +246,7 @@ func (r *replyCards) projectReplyBody(source string, links map[string]api.Artifa
 					if block.close < 0 {
 						return ""
 					}
-					value, _ := r.projector.project(strings.TrimSpace(source[block.body:block.close]), r.chinese)
+					value, _ := r.projector.projectCard(r.ctx, strings.TrimSpace(source[block.body:block.close]), r.chinese)
 					return value
 				}))
 				if block.end < len(source) && source[block.end] != '\r' && source[block.end] != '\n' {

@@ -3,8 +3,6 @@ package weixin
 import (
 	"context"
 	"fmt"
-	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,28 +24,30 @@ const progressDivider = "\n\n——\n\n"
 // IDs, native interaction handles and the existing Outputs receipts remain the
 // authorities. Frozen parts make restart, batching and partial sends idempotent.
 type queuedDelivery struct {
-	Route           replyroute.Token `json:"route,omitzero"`
-	Key             string           `json:"key"`
-	Members         []string         `json:"members,omitempty"`
-	Body            string           `json:"body,omitempty"`
-	BodyExcerpt     bool             `json:"bodyExcerpt,omitempty"`
-	Parts           []string         `json:"parts,omitempty"`
-	Priority        int              `json:"priority"`
-	InputID         string           `json:"inputId"`
-	At              int64            `json:"at"`
-	PublishedAt     int64            `json:"publishedAt,omitempty"` // original IM publication, in microseconds
-	PromptAt        int64            `json:"promptAt,omitempty"`    // native prompt's IM order, in microseconds
-	Held            bool             `json:"held,omitempty"`
-	ApprovalID      string           `json:"approvalId,omitempty"`
-	NoticeFor       string           `json:"noticeFor,omitempty"` // legacy standalone hint
-	DesktopNotified bool             `json:"desktopNotified,omitempty"`
-	DesktopFiles    []string         `json:"desktopFiles,omitempty"`
-	QuestionID      string           `json:"questionId,omitempty"`
-	QuestionBinding string           `json:"questionBinding,omitempty"`
-	QuestionFields  []string         `json:"questionFields,omitzero"`
-	WaitForQuestion bool             `json:"waitForQuestion,omitempty"`
-	Artifact        *api.Artifact    `json:"artifact,omitempty"`
-	TurnKey         string           `json:"turnKey,omitempty"`
+	Route           replyroute.Token    `json:"route,omitzero"`
+	Key             string              `json:"key"`
+	Members         []string            `json:"members,omitempty"`
+	Body            string              `json:"body,omitempty"`
+	Projection      *deliveryProjection `json:"projection,omitempty"`
+	Projected       bool                `json:"projected,omitempty"`
+	BodyExcerpt     bool                `json:"bodyExcerpt,omitempty"`
+	Parts           []string            `json:"parts,omitempty"`
+	Priority        int                 `json:"priority"`
+	InputID         string              `json:"inputId"`
+	At              int64               `json:"at"`
+	PublishedAt     int64               `json:"publishedAt,omitempty"` // original IM publication, in microseconds
+	PromptAt        int64               `json:"promptAt,omitempty"`    // native prompt's IM order, in microseconds
+	Held            bool                `json:"held,omitempty"`
+	ApprovalID      string              `json:"approvalId,omitempty"`
+	NoticeFor       string              `json:"noticeFor,omitempty"` // legacy standalone hint
+	DesktopNotified bool                `json:"desktopNotified,omitempty"`
+	DesktopFiles    []string            `json:"desktopFiles,omitempty"`
+	QuestionID      string              `json:"questionId,omitempty"`
+	QuestionBinding string              `json:"questionBinding,omitempty"`
+	QuestionFields  []string            `json:"questionFields,omitzero"`
+	WaitForQuestion bool                `json:"waitForQuestion,omitempty"`
+	Artifact        *api.Artifact       `json:"artifact,omitempty"`
+	TurnKey         string              `json:"turnKey,omitempty"`
 }
 type deliveryObservation struct {
 	Digest   string `json:"digest"`
@@ -101,6 +101,8 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 	if blocked || err != nil || p == nil || (snapshot.Connection != "ready" && snapshot.Connection != "connected") {
 		return
 	}
+	projectionCtx, cancelProjection := context.WithTimeout(ctx, textchannel.CardProjectionBudget)
+	defer cancelProjection()
 	// Re-select after every part. A new P0/P1 can preempt any not-yet-reserved
 	// lower-priority part. An HTTP request already reserved retains its receipt.
 	for n := 0; n < windowSendLimit && ctx.Err() == nil; n++ {
@@ -116,10 +118,6 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 			b.mu.Unlock()
 			return
 		}
-		if !b.projectQueueLocked(index) {
-			b.mu.Unlock()
-			continue
-		}
 		candidate := b.state.Delivery.Queue[index]
 		if candidate.Priority >= resultPriority && !b.deliveryDueLocked(candidate, snapshot, workers, workersKnown, urgent) {
 			b.mu.Unlock()
@@ -129,6 +127,23 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		// a per-window cap. P0/P1 may use the last slot when user action is needed.
 		critical := candidate.Priority <= resultPriority
 		if b.remainingLocked(critical) == 0 || candidate.Priority == progressPriority && b.remainingProgressLocked() == 0 {
+			b.mu.Unlock()
+			return
+		}
+		if !b.projectQueueLocked(projectionCtx, index) {
+			b.mu.Unlock()
+			if projectionCtx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			b.mu.Unlock()
+			return
+		}
+		candidate = b.state.Delivery.Queue[index]
+		if candidate.Priority >= resultPriority && !b.deliveryDueLocked(candidate, snapshot, workers, workersKnown, urgent) {
+			_ = b.saveLocked()
 			b.mu.Unlock()
 			return
 		}
@@ -318,7 +333,11 @@ func (b *Bridge) deliveryDueLocked(q queuedDelivery, snapshot api.Snapshot, work
 	for _, item := range b.state.Delivery.Queue {
 		if !item.Held && item.Priority == q.Priority {
 			count++
-			units += textUnits(item.Body)
+			body := item.Body
+			if item.Projection != nil {
+				body = item.Projection.Item.Text
+			}
+			units += textUnits(body)
 		}
 	}
 	if count >= 3 || units >= textChunkUnits*7/10 {
@@ -342,86 +361,75 @@ func (b *Bridge) deliveryDueLocked(q queuedDelivery, snapshot api.Snapshot, work
 	return b.now().Sub(time.UnixMilli(base)) >= delay
 }
 
-// projectQueueLocked may release mu to normalize old text. Commit the planned
-// bodies only to the same paired window and queue. The caller reselects on
-// changes, including controls that preempted the candidate during projection.
-func (b *Bridge) projectQueueLocked(index int) bool {
-	queue := b.state.Delivery.Queue
-	q := queue[index]
+// Prepare the selected body first. An adjacent body may share its batch only
+// after projection succeeds within the same observation and window.
+func (b *Bridge) projectQueueLocked(ctx context.Context, index int) bool {
+	q := b.state.Delivery.Queue[index]
 	if q.Priority < resultPriority || q.Artifact != nil {
 		return true
 	}
-	end := index + 1
-	if len(q.Parts) == 0 && !q.BodyExcerpt {
-		for end < len(queue) {
-			other := queue[end]
-			if !other.Held && other.Priority == q.Priority && !mergeableDelivery(q, other) {
-				break
-			}
-			end++
-		}
+	if !b.projectDeliveryBodyLocked(ctx, index) {
+		return false
 	}
-	needsProjection := func(candidate queuedDelivery) bool {
-		body := candidate.Body
-		return body == formerDesktopHint || strings.Contains(body, "<a2") || strings.Contains(strings.ToLower(body), "a2ui")
-	}
-	needed := needsProjection(q)
-	for i := index + 1; i < end && !needed; i++ {
-		needed = mergeableDelivery(q, queue[i]) && needsProjection(queue[i])
-	}
-	if !needed {
+	q = b.state.Delivery.Queue[index]
+	if len(q.Parts) > 0 || q.BodyExcerpt {
 		return true
 	}
-
-	before := slices.Clone(queue)
 	window, owner, bot := b.state.Window, b.state.OwnerID, b.state.BotID
-	b.mu.Unlock()
 	merged := q.Body
-	if needsProjection(q) {
-		merged = b.projectQueuedReply(merged)
-	}
-	changed := make(map[int]string)
-	if merged != q.Body {
-		changed[index] = merged
-	}
-	for i := index + 1; i < end; i++ {
-		other := before[i]
-		if !mergeableDelivery(q, other) {
+	for i := index + 1; i < len(b.state.Delivery.Queue); i++ {
+		other := b.state.Delivery.Queue[i]
+		if other.Held || other.Priority != q.Priority {
 			continue
 		}
-		body := other.Body
-		if needsProjection(other) {
-			body = b.projectQueuedReply(body)
-			if body != other.Body {
-				changed[i] = body
-			}
-		}
-		if !fitsText(merged + progressDivider + body) {
+		if !sameDeliveryBatch(q, other) || !b.replyCurrentLocked(other) {
 			break
 		}
-		merged += progressDivider + body
-	}
-	b.mu.Lock()
-	if window != b.state.Window || owner != b.state.OwnerID || bot != b.state.BotID ||
-		b.closed || b.updating || b.issue == "storage" || b.issue == "auth_expired" ||
-		b.state.PauseUntil > b.now().UnixMilli() || !reflect.DeepEqual(before, b.state.Delivery.Queue) {
-		return false
-	}
-	// Frozen parts retain their original body and attempt receipts. A legacy
-	// entry that still carries unsafe source must not send those parts.
-	if _, altered := changed[index]; altered && len(q.Parts) != 0 {
-		b.finishDeliveryLocked(q.Key, "obsolete")
-		return false
-	}
-	for i, body := range changed {
-		b.state.Delivery.Queue[i].Body = body
+		if !b.projectDeliveryBodyLocked(ctx, i) {
+			return window == b.state.Window && owner == b.state.OwnerID && bot == b.state.BotID &&
+				index < len(b.state.Delivery.Queue) && q.Key == b.state.Delivery.Queue[index].Key && b.replyCurrentLocked(q)
+		}
+		other = b.state.Delivery.Queue[i]
+		if !mergeableDelivery(q, other) || !fitsText(merged+progressDivider+other.Body) {
+			break
+		}
+		merged += progressDivider + other.Body
 	}
 	return true
 }
 
-func mergeableDelivery(first, next queuedDelivery) bool {
+func (q queuedDelivery) needsProjection() bool {
+	if q.Projection != nil {
+		return true
+	}
+	return !q.Projected && (q.Body == formerDesktopHint || textchannel.NeedsCardProjection(api.Item{Text: q.Body}))
+}
+
+func (b *Bridge) projectDeliveryBodyLocked(ctx context.Context, index int) bool {
+	q := b.state.Delivery.Queue[index]
+	if !q.needsProjection() {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	if q.Projection == nil {
+		source := q.Body
+		if source == formerDesktopHint {
+			source = "<a2ui>"
+		}
+		b.state.Delivery.Queue[index].Projection = &deliveryProjection{Item: api.Item{Kind: "assistant", Text: source}}
+	}
+	return b.projectDeferredLocked(ctx, index)
+}
+
+func sameDeliveryBatch(first, next queuedDelivery) bool {
 	return !next.Held && first.Route == next.Route && first.PromptAt == next.PromptAt &&
 		next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+}
+
+func mergeableDelivery(first, next queuedDelivery) bool {
+	return sameDeliveryBatch(first, next) && !next.needsProjection()
 }
 
 func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
@@ -459,13 +467,6 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 }
 
 const formerDesktopHint = "请在桌面端 Caelis Bot 查看这条回复。"
-
-func (b *Bridge) projectQueuedReply(body string) string {
-	if body == formerDesktopHint {
-		body = "<a2ui>"
-	}
-	return b.host.Cards.ProjectReply(api.Item{Kind: "assistant", Text: body}, nil, true)
-}
 
 func capacityPreview(body string) string {
 	// Complete Markdown blocks only, explicitly labelled as an excerpt. Never

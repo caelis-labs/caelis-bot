@@ -94,6 +94,7 @@ type Bridge struct {
 	path, root, account string
 	host                Host
 	state               document
+	cardProjections     map[string]replyProjection
 	issue               string
 	loadErr             error
 	candidate           *tg.Message
@@ -1060,7 +1061,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 						break
 					}
 				}
-				quoted := b.quotedMessage(m, bot, owner)
+				quoted := b.quotedMessage(ctx, m, bot, owner)
 				if m.ReplyToMessage != nil && quoted == nil {
 					outcome = "rejected"
 					b.sendInputFeedback(ctx, c, chat, request, b.text("The quoted text is unavailable. Send the text you want me to use as a new message.", "引用内容无法读取，请把需要我参考的文字作为新消息发送。"))
@@ -1104,7 +1105,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	return e == nil, false
 }
 
-func (b *Bridge) quotedMessage(m *tg.Message, bot, owner int64) *api.QuotedMessage {
+func (b *Bridge) quotedMessage(ctx context.Context, m *tg.Message, bot, owner int64) *api.QuotedMessage {
 	if m == nil || m.ReplyToMessage == nil {
 		return nil
 	}
@@ -1153,9 +1154,11 @@ func (b *Bridge) quotedMessage(m *tg.Message, bot, owner int64) *api.QuotedMessa
 	// delivery (or the original accepted user input) from the shared IM view.
 	// The hash prevents a later edited item from becoming a different quote.
 	if q.Text == "" && b.host.Snapshot != nil {
+		projectionCtx, cancel := context.WithTimeout(ctx, textchannel.CardProjectionBudget)
+		defer cancel()
 		for _, item := range b.host.Snapshot().Items {
 			if matches == 1 && item.Kind == "assistant" && itemKey(item) == q.LocalID && len(delivered.IDs) == 1 && delivered.IDs[0] == old.MessageID && len(delivered.Hashes) == 1 {
-				if body := b.readableReply(item); body != "" && delivered.Hashes[0] == digest(body) {
+				if body, complete := b.readableReply(projectionCtx, item); complete && body != "" && delivered.Hashes[0] == digest(body) {
 					q.Text, q.Role = body, "assistant"
 					break
 				}
@@ -1552,6 +1555,8 @@ func (b *Bridge) callback(ctx context.Context, c client, q *tg.CallbackQuery) bo
 	return true
 }
 func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
+	projectionCtx, cancelProjection := context.WithTimeout(ctx, textchannel.CardProjectionBudget)
+	defer cancelProjection()
 	b.mu.Lock()
 	chat := b.state.ChatID
 	b.mu.Unlock()
@@ -1611,7 +1616,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			if skip {
 				continue
 			}
-			body := b.readableReply(i)
+			body, complete := b.readableReply(projectionCtx, i)
 			rendered := false
 			if b.host.TextControl != nil {
 				questions := b.host.TextControl.ChannelQuestions(i.ID)
@@ -1622,9 +1627,9 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				}
 				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
-			if !rendered && body != "" && i.Task != nil && i.Task.ID != "" {
+			if !rendered && complete && body != "" && i.Task != nil && i.Task.ID != "" {
 				b.sendTaskText(ctx, c, itemKey(i), chat, body, i.Task.Title)
-			} else if !rendered && body != "" {
+			} else if !rendered && complete && body != "" {
 				b.sendAssistantText(ctx, c, itemKey(i), chat, body)
 			}
 		}
@@ -2071,10 +2076,6 @@ func (b *Bridge) sendTaskText(ctx context.Context, c client, key string, chat in
 		return
 	}
 	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
-}
-
-func (b *Bridge) readableReply(item api.Item) string {
-	return b.host.Cards.ProjectReply(item, b.host.Artifact, b.host.Chinese != nil && b.host.Chinese())
 }
 
 func (b *Bridge) sendAssistantText(ctx context.Context, c client, key string, chat int64, body string) {

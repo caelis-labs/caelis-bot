@@ -1,12 +1,12 @@
 package textchannel
 
 import (
+	"context"
 	"crypto/sha256"
 	"io"
 	"io/fs"
 	"os"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,55 +23,84 @@ const maxCardProjection = 64 << 10
 // Each model card still has a bounded call, independent of trusted boot.
 const cardExecutionLimit = time.Second
 
+// CardProjectionBudget bounds an adapter observation, including admission,
+// owned file reads, bootstrap waits and all model-card attempts.
+const CardProjectionBudget = 5 * time.Second
+
 // CardProjector runs the same pinned Express compiler and catalog as desktop, with
 // no browser, file, network, agent, or action capabilities in its JavaScript VM.
 type CardProjector struct {
 	assets  fs.FS
-	mu      sync.Mutex
+	gate    chan struct{}
+	read    chan struct{}
+	boot    *cardBootstrap
 	program *goja.Program
 	vm      *goja.Runtime
 	render  goja.Callable
 	cache   map[[32]byte]string
 	files   map[string]string
+	pending map[string]fileCardInput
 }
 
 func NewCardProjector(assets fs.FS) *CardProjector {
-	return &CardProjector{assets: assets}
+	return &CardProjector{assets: assets, gate: make(chan struct{}, 1), read: make(chan struct{}, 1)}
 }
 
 func (p *CardProjector) project(source string, chinese bool) (string, bool) {
-	return p.projectCard(source, chinese, false)
+	return p.projectCard(context.Background(), source, chinese)
 }
 
-// The second result means the projection reached a deterministic outcome.
-func (p *CardProjector) projectCard(source string, chinese, retryInterrupted bool) (string, bool) {
+func (p *CardProjector) projectCard(ctx context.Context, source string, chinese bool) (string, bool) {
+	if p == nil || p.assets == nil || !takeCardLease(ctx, p.gate) {
+		return "", false
+	}
+	defer func() { <-p.gate }()
+	return p.projectCardLocked(ctx, source, chinese, nil)
+}
+
+type fileCardInput struct {
+	source string
+	retry  bool
+}
+
+// A watchdog can authorize one fresh VM attempt. An observation deadline
+// pauses that attempt without turning it into a fallback or reopening the file.
+func (p *CardProjector) projectCardLocked(ctx context.Context, source string, chinese bool, file *fileCardInput) (string, bool) {
 	if len(source) > api.MaxA2UISourceBytes || !utf8.ValidString(source) {
 		return "", true
-	}
-	if p == nil || p.assets == nil {
-		return "", false
 	}
 	keyInput := source + "\x00"
 	if chinese {
 		keyInput += "zh"
 	}
 	key := sha256.Sum256([]byte(keyInput))
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if value, ok := p.cache[key]; ok {
 		return value, true
 	}
-	if p.vm == nil && !p.load() {
-		return "", false
+	if p.vm == nil && !p.load(ctx) {
+		return "", ctx.Err() == nil
 	}
-	value, complete := p.run(source, chinese)
-	// An interrupt discards the VM. A file can be projected once more from
-	// the same authorized bytes before the channel commits to a reply.
-	if !complete && retryInterrupted && p.vm == nil && p.load() {
-		value, complete = p.run(source, chinese)
+	var prepare *time.Timer
+	if file != nil && !file.retry && p.boot == nil {
+		// Most cards finish quickly. Only a slow first attempt starts a clean
+		// standby VM, so a watchdog need not pay for two serial catalog boots.
+		boot := &cardBootstrap{done: make(chan struct{}), program: p.program}
+		p.boot = boot
+		prepare = time.AfterFunc(cardExecutionLimit/4, func() { boot.prepare(p.assets) })
+	}
+	value, complete := p.run(ctx, source, chinese)
+	if prepare != nil && prepare.Stop() {
+		p.boot = nil
+	}
+	if !complete && file != nil && !file.retry && ctx.Err() == nil && p.vm == nil {
+		file.retry = true
+		if !p.load(ctx) {
+			return "", ctx.Err() == nil
+		}
+		value, complete = p.run(ctx, source, chinese)
 	}
 	if !complete {
-		return "", false
+		return "", ctx.Err() == nil
 	}
 	if len(p.cache) >= 128 || p.cache == nil {
 		p.cache = make(map[[32]byte]string)
@@ -141,21 +170,60 @@ PluralRules: class {
 };
 `
 
-func (p *CardProjector) load() bool {
-	program := p.program
-	if program == nil {
-		script, err := fs.ReadFile(p.assets, "a2ui-channel.js")
-		if err != nil {
-			return false
+type cardBootstrap struct {
+	done    chan struct{}
+	program *goja.Program
+	vm      *goja.Runtime
+	render  goja.Callable
+}
+
+func takeCardLease(ctx context.Context, gate chan struct{}) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case gate <- struct{}{}:
+		if ctx.Err() == nil {
+			return true
 		}
-		program, err = goja.Compile("a2ui-channel.js", string(script), false)
+		<-gate
+		return false
+	}
+}
+
+// There is at most one trusted bootstrap in flight. The caller releases its
+// lease on cancellation even if the compiler has yet to return. A later
+// observation can use the finished catalog instead of restarting cold.
+func (p *CardProjector) load(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if p.boot == nil {
+		boot := &cardBootstrap{done: make(chan struct{}), program: p.program}
+		p.boot = boot
+		go boot.prepare(p.assets)
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-p.boot.done:
+		p.program, p.vm, p.render = p.boot.program, p.boot.vm, p.boot.render
+		p.boot = nil
+		return p.vm != nil && ctx.Err() == nil
+	}
+}
+
+func (boot *cardBootstrap) prepare(assets fs.FS) {
+	defer close(boot.done)
+	if boot.program == nil {
+		script, err := fs.ReadFile(assets, "a2ui-channel.js")
 		if err != nil {
-			return false
+			return
+		}
+		boot.program, err = goja.Compile("a2ui-channel.js", string(script), false)
+		if err != nil {
+			return
 		}
 	}
-	// Bootstrap only the trusted product bundle before any model bytes enter
-	// the VM. Charge the execution watchdog to model input, not catalog
-	// initialization (which can take much longer under the race detector).
 	vm := goja.New()
 	printer := message.NewPrinter(language.AmericanEnglish)
 	if err := vm.Set("currencySymbol", func(code string) string {
@@ -165,44 +233,63 @@ func (p *CardProjector) load() bool {
 		}
 		return printer.Sprintf("%v", currency.Symbol(unit))
 	}); err != nil {
-		return false
+		return
 	}
 	if _, err := vm.RunString(cardPrelude); err != nil {
-		return false
+		return
 	}
-	if _, err := vm.RunProgram(program); err != nil {
-		return false
+	// Trusted initialization has its own watchdog. Delivery has already
+	// bounded its wait for this reusable bootstrap.
+	stop := interruptCardVM(vm, time.Minute, context.Background())
+	_, err := vm.RunProgram(boot.program)
+	stop()
+	if err != nil {
+		return
 	}
 	module := vm.Get("A2uiChannel")
 	if module == nil || goja.IsUndefined(module) || goja.IsNull(module) {
-		return false
+		return
 	}
-	render, ok := goja.AssertFunction(module.ToObject(vm).Get("projectChannelCard"))
-	if !ok {
-		return false
+	if render, ok := goja.AssertFunction(module.ToObject(vm).Get("projectChannelCard")); ok {
+		boot.vm, boot.render = vm, render
 	}
-	p.program, p.vm, p.render = program, vm, render
-	return true
 }
 
-func (p *CardProjector) run(source string, chinese bool) (string, bool) {
-	vm := p.vm
+func interruptCardVM(vm *goja.Runtime, limit time.Duration, ctx context.Context) func() bool {
+	attempt, cancel := context.WithTimeout(ctx, limit)
 	stopped := make(chan struct{})
-	timer := time.AfterFunc(cardExecutionLimit, func() {
-		vm.Interrupt("card projection timed out")
+	stop := context.AfterFunc(attempt, func() {
+		vm.Interrupt("card projection interrupted")
 		close(stopped)
 	})
-	result, err := p.render(goja.Undefined(), vm.ToValue(source), vm.ToValue(chinese))
-	timedOut := !timer.Stop()
-	if timedOut {
-		<-stopped
-		vm.ClearInterrupt() // The watchdog can fire as the call returns.
+	return func() bool {
+		interrupted := !stop()
+		cancel()
+		if interrupted {
+			<-stopped
+			vm.ClearInterrupt() // Cancellation can race with a successful return.
+		}
+		return interrupted
 	}
-	if _, interrupted := err.(*goja.InterruptedError); interrupted || timedOut && err != nil {
+}
+
+func (p *CardProjector) run(ctx context.Context, source string, chinese bool) (string, bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	vm := p.vm
+	stop := interruptCardVM(vm, cardExecutionLimit, ctx)
+	if ctx.Err() != nil {
+		stop()
+		return "", false
+	}
+	result, err := p.render(goja.Undefined(), vm.ToValue(source), vm.ToValue(chinese))
+	interrupted := stop()
+	if _, abort := err.(*goja.InterruptedError); abort || interrupted && err != nil {
 		// An interrupted SDK call may leave internal state mid-mutation.
 		p.vm, p.render = nil, nil
 	}
-	if err != nil || result == nil {
+	if err != nil || result == nil || ctx.Err() != nil {
 		return "", false
 	}
 	value, _ := result.Export().(string)
@@ -214,48 +301,92 @@ func (p *CardProjector) run(source string, chinese bool) (string, bool) {
 
 // Card files must come from existing owned artifact handles. The Markdown
 // destination, title and suffix never confer file access.
-func (p *CardProjector) projectFile(id string, resolve func(string) (string, error), chinese bool) string {
-	if p == nil || id == "" || resolve == nil {
+func (p *CardProjector) projectFile(ctx context.Context, id string, resolve func(string) (string, error), chinese bool) string {
+	if p == nil || p.assets == nil || id == "" || resolve == nil {
 		return ""
 	}
 	key := id + "\x00"
 	if chinese {
 		key += "zh"
 	}
-	p.mu.Lock()
-	value, ok := p.files[key]
-	p.mu.Unlock()
-	if ok {
+	if !takeCardLease(ctx, p.gate) {
+		return ""
+	}
+	defer func() { <-p.gate }()
+	if value, ok := p.files[key]; ok {
 		return value
 	}
-	path, err := resolve(id)
-	if err != nil {
+	input, authorized := p.pending[key]
+	if !authorized {
+		data := p.readFile(ctx, id, resolve)
+		if data == nil {
+			return ""
+		}
+		input.source = strings.TrimSpace(string(data))
+	}
+	value, complete := p.projectCardLocked(ctx, input.source, chinese, &input)
+	if !complete {
+		if p.pending == nil {
+			p.pending = make(map[string]fileCardInput)
+		}
+		if !authorized && len(p.pending) >= 64 {
+			for old := range p.pending {
+				delete(p.pending, old)
+				break
+			}
+		}
+		p.pending[key] = input
 		return ""
 	}
-	// The owned resolver verifies the retained version/digest. Read from one
-	// regular descriptor, and bound the file even if it changes after Stat.
+	delete(p.pending, key)
+	// A timeout fallback is an outcome of this reply. A new reply referring to
+	// the same handle can try again, as it could before projection was deferred.
+	if value != "" {
+		if len(p.files) >= 64 || p.files == nil {
+			p.files = make(map[string]string)
+		}
+		p.files[key] = value
+	}
+	return value
+}
+
+func (p *CardProjector) readFile(ctx context.Context, id string, resolve func(string) (string, error)) []byte {
+	if !takeCardLease(ctx, p.read) {
+		return nil
+	}
+	ready := make(chan []byte, 1)
+	go func() {
+		defer func() { <-p.read }()
+		if ctx.Err() == nil {
+			ready <- readOwnedCard(id, resolve)
+		}
+	}()
+	select {
+	case data := <-ready:
+		return data
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+func readOwnedCard(id string, resolve func(string) (string, error)) []byte {
+	path, err := resolve(id)
+	if err != nil {
+		return nil
+	}
+	// Read from one regular descriptor and bound it even if it changes after Stat.
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > api.MaxA2UISourceBytes {
-		return ""
+		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(f, api.MaxA2UISourceBytes+1))
 	if err != nil || len(data) > api.MaxA2UISourceBytes {
-		return ""
+		return nil
 	}
-	value, complete := p.projectCard(strings.TrimSpace(string(data)), chinese, true)
-	if !complete {
-		return ""
-	}
-	p.mu.Lock()
-	if len(p.files) >= 64 || p.files == nil {
-		p.files = make(map[string]string)
-	}
-	p.files[key] = value
-	p.mu.Unlock()
-	return value
+	return data
 }
