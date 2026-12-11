@@ -1153,7 +1153,9 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 	if j.ManualMCP != nil && op.Outcome == "accepted" {
 		return nil // The original manual Allow may still be committing.
 	}
-	if !slices.Contains([]wire.Outcome{"accepted", "committed", "rejected", "conflicted"}, op.Outcome) {
+	partialWorkerCreate := op.Outcome == "unknown" && j.Path == "/sessions" &&
+		j.Work != nil && j.Work.Kind == "start" && value(op.SessionId) != ""
+	if !partialWorkerCreate && !slices.Contains([]wire.Outcome{"accepted", "committed", "rejected", "conflicted"}, op.Outcome) {
 		return nil
 	}
 	s.mu.Lock()
@@ -1169,6 +1171,22 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 		return errors.New("original operation outcome changed during reconciliation")
 	}
 	j = current
+	if partialWorkerCreate {
+		sid := value(op.SessionId)
+		if j.Resource == sid {
+			return nil
+		}
+		if j.Resource != "" {
+			return errors.New("Caelis Worker creation receipt changed Session")
+		}
+		j.Resource = sid
+		s.state.Operations[id] = j
+		if err := s.saveLocked(); err != nil {
+			s.state.Operations[id] = current
+			return err
+		}
+		return nil
+	}
 	j.Outcome = string(op.Outcome)
 	j.PendingInput = nil
 	if op.Target != nil {

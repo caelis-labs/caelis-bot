@@ -339,6 +339,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 	prompt, promptRecorded := s.state.Operations[w.PromptID]
 	principal := s.state.PrincipalID
 	s.mu.Unlock()
+	partialCreate := false
 	if w.Binding.SessionId == "" {
 		if w.Start.PrivateMCP && !createRecorded {
 			private, err := s.workerInvocation(ctx)
@@ -360,7 +361,15 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 			_ = s.recoverOperation(ctx, op)
 		}
 		result, e := s.command(ctx, op, path, request)
-		if e != nil || !succeeded(result.Outcome) {
+		sid := value(result.SessionId)
+		if sid == "" && result.Resource != nil {
+			sid = value(result.Resource.Ref)
+		}
+		// Core can commit Session creation and fail the requested model change
+		// in the same command. Use the original Session to verify the selection.
+		partialCreate = e == nil && result.OperationId == op && result.Outcome == "unknown" &&
+			w.Native && w.Task.Profile != "" && sid != "" && !promptRecorded
+		if !partialCreate && (e != nil || !succeeded(result.Outcome)) {
 			if result.Outcome == "rejected" || result.Outcome == "conflicted" {
 				w.Task.Status, w.Task.Outcome, w.Start = "failed", string(result.Outcome), nil
 				save := s.saveWorker(w)
@@ -370,10 +379,6 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return w.Task, errors.Join(e, save)
 			}
 			return w.Task, errors.Join(e, errors.New("独立任务创建未确认"))
-		}
-		sid := value(result.SessionId)
-		if sid == "" && result.Resource != nil {
-			sid = value(result.Resource.Ref)
 		}
 		if sid == "" {
 			return w.Task, errors.New("独立任务创建回执缺少 Session")
@@ -396,8 +401,10 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		if !w.Native || w.Task.Profile == "" {
 			captureWorkerModel(ctx, c, &w)
 		}
-		if e = s.saveWorker(w); e != nil {
-			return w.Task, e
+		if !partialCreate {
+			if e = s.saveWorker(w); e != nil {
+				return w.Task, e
+			}
 		}
 	}
 	sid := w.Binding.SessionId
@@ -432,6 +439,11 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return rejected, err
 			}
 			return rejected, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("Caelis did not confirm the selected model profile.")}
+		}
+		if partialCreate {
+			// A matching observation alone cannot authorize dispatch after an
+			// unconfirmed compound command. Keep the original create receipt.
+			return w.Task, errors.New("独立任务创建未确认")
 		}
 		actual.Profile = w.Task.Profile
 		w.Task.Execution = &actual

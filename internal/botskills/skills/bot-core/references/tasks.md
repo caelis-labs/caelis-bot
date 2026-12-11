@@ -38,7 +38,10 @@ its resident model. For a requested model, find its display name in that target'
 `profiles` catalog, then pass the exact returned ID as `profile`. For example,
 Gemini 4 Neon (Antigravity) is one profile. The default listing groups profiles
 by source and can show that an ACP source has not loaded. Read that source
-to load it. Refresh a specific source if its saved list is stale. The target Worker confirms
+to load it. Refresh a specific source if its saved list is stale.
+If a peer cannot query by source, ask the user to update the target Bot.
+When an older caller lists a newer target, the target operator can load an
+ACP source in its model picker before the caller lists that target again. The target Worker confirms
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 

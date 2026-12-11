@@ -18,6 +18,7 @@ type profileTarget struct {
 	resolved int
 	listed   int
 	empty    bool
+	queries  []api.ModelProfileQuery
 }
 
 func (p *profileTarget) WorkerModelProfiles(context.Context, string) ([]api.ModelProfile, error) {
@@ -26,6 +27,14 @@ func (p *profileTarget) WorkerModelProfiles(context.Context, string) ([]api.Mode
 		return nil, nil
 	}
 	return []api.ModelProfile{p.profile}, nil
+}
+func (p *profileTarget) QueryWorkerModelProfiles(ctx context.Context, machine string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	p.queries = append(p.queries, q)
+	if q.Source != "" && q.Source != p.profile.Harness {
+		return api.ModelProfileListing{}, errors.New("wrong source")
+	}
+	models, err := p.WorkerModelProfiles(ctx, machine)
+	return api.ModelProfileListing{Profiles: models, Sources: []api.ModelProfileSource{{Source: p.profile.Harness, Count: len(models)}}}, err
 }
 func (p *profileTarget) ResolveWorkerProfile(_ context.Context, id string) (string, api.WorkExecutionSettings, error) {
 	p.resolved++
@@ -65,8 +74,10 @@ func TestPeerModelProfilesAreFrozenByTarget(t *testing.T) {
 	id := api.WorkerProfileID("codex", "target-model")
 	catalog := &profileTarget{profile: api.ModelProfile{ID: id, Harness: "codex", Model: api.ModelOption{Model: "target-model"}}, effort: "medium"}
 	srv.ConfigureModelProfiles(catalog)
-	discovered, err := Call(ctx, connection, Request{Action: ModelProfiles, ProfileQuery: &api.ModelProfileQuery{}})
-	if err != nil || !discovered.ProfileSupport || len(discovered.Profiles) != 1 || discovered.Profiles[0].ID != id {
+	query := api.ModelProfileQuery{Source: "codex", Refresh: true}
+	discovered, err := Call(ctx, connection, Request{Action: ScopedModelProfiles, ProfileQuery: &query})
+	if err != nil || !discovered.ProfileSupport || len(discovered.Profiles) != 1 || discovered.Profiles[0].ID != id ||
+		len(catalog.queries) != 1 || catalog.queries[0] != query {
 		t.Fatalf("discovery: %+v %v", discovered, err)
 	}
 	in := api.WorkStart{ID: "job", TaskStart: api.TaskStart{RequestID: "original-request", Prompt: "synthetic", Profile: id}}

@@ -76,9 +76,10 @@ func decodeObservation(v Observation) api.WorkObservation {
 }
 
 const (
-	ModelProfiles  = "model_profiles"
-	PrepareProfile = "prepare_profile"
-	StartProfile   = "start_profile"
+	ModelProfiles       = "model_profiles"
+	ScopedModelProfiles = "model_profiles_scoped"
+	PrepareProfile      = "prepare_profile"
+	StartProfile        = "start_profile"
 )
 
 type Request struct {

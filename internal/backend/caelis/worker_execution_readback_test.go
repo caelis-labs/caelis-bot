@@ -185,3 +185,51 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 		})
 	}
 }
+
+func TestNativePartialCreateRejectsOnlyAProvenProfileMismatch(t *testing.T) {
+	const selector = "acp:fixture:removed"
+	for _, test := range []struct {
+		name, placed, want string
+		createReceipt      bool
+	}{
+		{"different model in committed session", "acp:fixture:other", "rejected", true},
+		{"matching model without a settled create", selector, "unknown", true},
+		{"no original session address", "acp:fixture:other", "unknown", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var prompts, creates atomic.Int32
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					creates.Add(1)
+					result := wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "unknown"}
+					if test.createReceipt {
+						result.SessionId = pointer("original")
+					}
+					writeFixture(w, result)
+				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/original/state"):
+					writeFixture(w, wire.SessionState{SessionId: "original", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
+						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, ProfileId: &test.placed}}})
+				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/original/prompt"):
+					prompts.Add(1)
+					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed"})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.workExecution = api.WorkExecutionSettings{Model: selector, Profile: api.WorkerProfileID("caelis", selector)}
+			call := authorizedWorkerCall(t.Context(), s)
+			in := api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{RequestID: "fixture-partial-create", Title: "Fixture", Prompt: "synthetic"}}
+			task, err := s.StartWork(call, in)
+			if err == nil || task.Outcome != test.want || prompts.Load() != 0 || creates.Load() != 1 {
+				t.Fatalf("partial create outcome=%s (%v); create calls=%d, prompt calls=%d", task.Outcome, err, creates.Load(), prompts.Load())
+			}
+			if test.want == "rejected" {
+				var refused *api.WorkMessageRejection
+				if !errors.As(err, &refused) || refused.Code != "profile_unavailable" {
+					t.Fatalf("unusable refusal: %v", err)
+				}
+			}
+		})
+	}
+}

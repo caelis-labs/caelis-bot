@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -99,6 +100,9 @@ func LegacyWorkerProfileID(harness, model string) string {
 type WorkerModelProfileCatalog interface {
 	WorkerModelProfiles(context.Context, string) ([]ModelProfile, error)
 }
+
+// ErrScopedModelProfilesUnsupported means the peer has no bounded catalog query.
+var ErrScopedModelProfilesUnsupported = errors.New("the target does not support scoped model catalogs")
 
 type ModelProfileQuery struct {
 	Source  string `json:"source,omitempty"`

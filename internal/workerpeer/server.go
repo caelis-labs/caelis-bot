@@ -363,7 +363,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 	}
 	profileID := in.Start.Profile
 	explicit := in.Action == PrepareProfile || in.Action == StartProfile
-	if in.Action == ModelProfiles {
+	if in.Action == ModelProfiles || in.Action == ScopedModelProfiles {
 		if s.profiles == nil {
 			return fail(profileUnavailable())
 		}
@@ -384,7 +384,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if err != nil {
 			return fail(profileUnavailable())
 		}
-		if in.ProfileQuery == nil {
+		if in.Action == ModelProfiles && in.ProfileQuery == nil {
 			out.Profiles, err = s.legacyProfiles(ctx, peer, out.Profiles)
 			if err != nil {
 				return fail(profileUnavailable())

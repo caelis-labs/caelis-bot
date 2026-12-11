@@ -37,9 +37,14 @@ func (s *Service) QueryWorkerModelProfiles(ctx context.Context, machine string, 
 	if !ok || p.View.PairingStatus != "approved" || !botProfileReady(p.View) {
 		return api.ModelProfileListing{}, profileRejected()
 	}
-	// An empty query still signals that the caller accepts v2 profile IDs.
-	request := workerpeer.Request{Action: workerpeer.ModelProfiles, ProfileQuery: &query}
+	// Use a distinct action so an old peer cannot ignore the scope and
+	// start full discovery. No task ID is sent to the old action router.
+	request := workerpeer.Request{Action: workerpeer.ScopedModelProfiles, ProfileQuery: &query}
 	response, err := s.peerCall(ctx, p.Peer, request)
+	if err != nil && response.Contract == api.WorkerContract && response.Peer == p.Peer.Peer &&
+		(response.Error == "invalid_worker_id" || response.Error == "worker_operation_unsupported") {
+		return api.ModelProfileListing{}, api.ErrScopedModelProfilesUnsupported
+	}
 	if err != nil || !response.ProfileSupport || query.Source != "" && len(response.ProfileSources) != 1 {
 		return api.ModelProfileListing{}, profileRejected()
 	}

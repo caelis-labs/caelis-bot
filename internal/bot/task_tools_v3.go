@@ -314,6 +314,9 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		} else {
 			return compactError("unavailable", errors.New("Worker model profile query is unavailable"))
 		}
+		if errors.Is(err, api.ErrScopedModelProfilesUnsupported) {
+			return compactError("profile_query_unsupported", errors.New("Update the target Bot to query its model catalog by source."))
+		}
 		if err != nil {
 			return compactError("profile_unavailable", errors.New("The target model profile catalog is unavailable. Check the source, connection and version."))
 		}
