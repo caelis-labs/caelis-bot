@@ -3,16 +3,10 @@ package weixin
 import (
 	"strconv"
 	"strings"
-
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 // Reuse only the current shared IM tail: no paging or adapter-owned transcript.
 const recoveryItemLimit = 128
-
-func (b *Bridge) readableReply(item api.Item) string {
-	return b.host.Cards.ProjectReply(item, b.host.Artifact, true)
-}
 
 func (b *Bridge) deliveryAttemptedLocked(key string) bool {
 	for id, out := range b.state.Outputs {
@@ -144,7 +138,7 @@ func (b *Bridge) recoverProgress() {
 	for _, item := range s.Items[max(0, len(s.Items)-recoveryItemLimit):] {
 		key := outputKey(item)
 		body := bodies[key]
-		if item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || strings.TrimSpace(body) == "" {
+		if item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.SeenAt < cutoff || kinds[item.ID] != "progress" || covered[item.TurnKey] || (strings.TrimSpace(body.text) == "" && body.projection == nil) {
 			continue
 		}
 		observation, seen := b.state.Delivery.Seen[key]
@@ -156,7 +150,7 @@ func (b *Bridge) recoverProgress() {
 		if !allowed || !b.recoverableDispositionLocked(key) {
 			continue
 		}
-		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey, PublishedAt: item.SeenAt, PromptAt: observation.PromptAt})
+		b.restoreRetiredDeliveryLocked(queuedDelivery{Route: token, Key: key, Body: body.text, Projection: body.projection, DesktopFiles: artifactNames(item.Artifacts), Priority: progressPriority, TurnKey: item.TurnKey, PublishedAt: item.SeenAt, PromptAt: observation.PromptAt})
 	}
 	for i, q := range b.state.Delivery.Queue {
 		if q.Priority != progressPriority || q.Artifact != nil || q.BodyExcerpt {

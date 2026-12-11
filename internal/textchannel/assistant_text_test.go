@@ -32,7 +32,12 @@ func TestReadableAssistantText(t *testing.T) {
 		{"complete malformed", "<a2ui>\ninvalid DSL\n\n## Still inside\n</a2ui>\n\nAfter", hint + "\n\nAfter", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := (&replyCards{}).projectReplyBody(tc.input, nil, tc.receiving); got != tc.want {
+			item := api.Item{Kind: "assistant", Text: tc.input}
+			if tc.receiving {
+				item.Status = "inProgress"
+			}
+			var projector *CardProjector
+			if got := projector.ProjectReplyContext(t.Context(), item, nil, false, ProjectionProgress{}).Body; got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})

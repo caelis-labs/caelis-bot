@@ -306,3 +306,64 @@ func TestWeixinChunkDistinguishesPipeLessDelimiterFromSetextAndProse(t *testing.
 		})
 	}
 }
+
+func TestSettledCardFallbackDoesNotReadAgain(t *testing.T) {
+	f := newDeliveryFixture(t)
+	installCardFixture(f, `var A2uiChannel = {projectChannelCard: () => { for (;;) {} }};`)
+	addToolCard(f, "card", "owned source")
+	resolve := f.b.host.Artifact
+	reads := 0
+	f.b.host.Artifact = func(id string) (string, error) {
+		reads++
+		return resolve(id)
+	}
+	f.poll()
+	f.advance(ordinaryDelay)
+	f.poll()
+	assertDeliveryTexts(t, f, "**卡片** · 暂无法显示")
+	if f.used() != 1 {
+		t.Fatalf("card fallback consumed %d slots, want 1", f.used())
+	}
+	atSend := reads
+	// A new projector has no memory of this card. The durable receipt fences it.
+	installCardFixture(f, echoCardFixture)
+	f.reopen()
+	f.poll()
+	assertDeliveryTexts(t, f, "**卡片** · 暂无法显示")
+	if reads != atSend {
+		t.Fatalf("settled card was resolved again: before reopen=%d after=%d", atSend, reads)
+	}
+	if atSend != 1 {
+		t.Fatalf("file reads = %d, want one read across both attempts", atSend)
+	}
+}
+
+func TestSettledCardKeepsOrdinaryFileDisposition(t *testing.T) {
+	f := newDeliveryFixture(t)
+	installCardFixture(f, echoCardFixture)
+	f.b.state.Window.Used = windowSendLimit - 1
+	path := filepath.Join(t.TempDir(), "owned.a2ui")
+	if err := os.WriteFile(path, []byte("Visible card"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.b.host.Artifact = func(id string) (string, error) {
+		if id != "owned" {
+			t.Fatalf("unexpected file read: %q", id)
+		}
+		return path, nil
+	}
+	f.add("reply", "", resultPriority)
+	item := &f.snapshot.Items[0]
+	item.Artifacts = []api.Artifact{{ID: "owned", Name: "owned.a2ui", A2UI: true}, {ID: "report", Name: "report.txt"}}
+	f.poll()
+	if sent := f.sent(); len(sent) != 1 || !strings.Contains(sent[0], "Visible card") || f.used() != windowSendLimit {
+		t.Fatalf("card was not delivered in the last slot: sends=%v uses=%d", sent, f.used())
+	}
+	f.reopen()
+	f.poll()
+	for _, q := range f.b.state.Delivery.Queue {
+		if q.Key == outputKey(*item)+":files" {
+			t.Fatal("settled card created a new file-list reply")
+		}
+	}
+}

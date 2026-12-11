@@ -309,12 +309,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	for _, notice := range notices {
 		showNotice(notice)
 	}
-	cards := textchannel.NewCardProjector(app.host.ProductAssets)
 	if app.Telegram == nil {
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
 			Snapshot:    app.channelSnapshot,
 			ReplyRoutes: app.replyRoutes,
-			Cards:       cards,
+			Cards:       textchannel.NewCardProjector(app.host.ProductAssets),
 			Diagnostics: app.host.Diagnostics.Write,
 			Recovery:    app.Backend.RecoveryState,
 			Recover:     app.Backend.RecoverIfCurrent,
@@ -343,7 +342,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 			Diagnostics: app.host.Diagnostics,
 			Snapshot:    app.channelSnapshot,
 			ReplyRoutes: app.replyRoutes,
-			Cards:       cards,
+			Cards:       textchannel.NewCardProjector(app.host.ProductAssets),
 			WorkStates:  app.workerStates,
 			Recovery:    app.Backend.RecoveryState,
 			Interrupt:   app.Backend.Interrupt,

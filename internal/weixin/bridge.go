@@ -142,6 +142,9 @@ type document struct {
 }
 type Bridge struct {
 	savedDigest, savedPath        string
+	deliveryPayloadPath           string
+	deliveryPayloads              map[string]bool
+	deliveryPayloadDirConfirmed   bool
 	deliveryMu                    sync.Mutex
 	preparedFiles                 map[string]fileItem
 	configMu                      sync.Mutex
@@ -169,7 +172,7 @@ type Bridge struct {
 }
 
 func emptyDocument() document {
-	return document{Delivery: deliverySchedule{NotePolicy: 1}, Version: 1, Inputs: map[string]string{}, Outputs: map[string]outbound{}, TurnPhases: map[string]string{}, MirrorV2: true, LocalIMSeeded: true}
+	return document{Delivery: deliverySchedule{NotePolicy: 1}, Version: inlineCheckpointVersion, Inputs: map[string]string{}, Outputs: map[string]outbound{}, TurnPhases: map[string]string{}, MirrorV2: true, LocalIMSeeded: true}
 }
 func Open(root string, host Host) (*Bridge, error) {
 	hash := sha256.Sum256([]byte(root))
@@ -186,8 +189,8 @@ func Open(root string, host Host) (*Bridge, error) {
 	}
 	defer f.Close()
 	b.state.Delivery.NotePolicy = 0 // a document saved before the migration has no policy field
-	dec := json.NewDecoder(io.LimitReader(f, 4<<20))
-	if dec.Decode(&b.state) != nil || dec.Decode(new(any)) != io.EOF || b.state.Version != 1 || b.state.Inputs == nil || b.state.Outputs == nil {
+	dec := json.NewDecoder(io.LimitReader(f, weixinCheckpointLimit))
+	if dec.Decode(&b.state) != nil || dec.Decode(new(any)) != io.EOF || (b.state.Version != inlineCheckpointVersion && b.state.Version != payloadCheckpointVersion) || b.state.Inputs == nil || b.state.Outputs == nil || b.loadDeliveryPayloads() != nil {
 		b.state = emptyDocument()
 		b.issue = "storage"
 		b.loadErr = true
@@ -231,15 +234,16 @@ func (b *Bridge) writeStateLocked(state document) error {
 	// Idle scheduler polls must not fsync the same document repeatedly. Only
 	// confirmed writes populate this cache; every changed intent/window still
 	// crosses the existing durable write boundary before HTTP.
-	encoded, err := json.Marshal(state)
+	encoded, payloads, err := encodeCheckpoint(state)
 	if err != nil {
+		b.issue = "storage"
 		return err
 	}
 	digest := textDigest(string(encoded))
 	if digest == b.savedDigest && b.path == b.savedPath {
 		return nil
 	}
-	if err := localstate.WriteConfirmed(b.path, state); err != nil {
+	if err := b.writeCheckpoint(encoded, payloads); err != nil {
 		b.savedDigest, b.savedPath = "", ""
 		b.issue = "storage"
 		return err
@@ -663,7 +667,7 @@ func pauseWriteRejected(failure *localstate.WriteError) bool {
 		return false
 	}
 	switch failure.Stage {
-	case "encode", "directory", "create", "protect", "write", "sync", "close":
+	case "delivery_payload", "encode", "directory", "create", "protect", "write", "sync", "close":
 		return true
 	case "rename":
 		// Permission and destination conflicts prove the replacement did not run.
