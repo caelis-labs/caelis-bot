@@ -1781,19 +1781,22 @@ button.sent-file:focus-visible {
 }
 
 /* A CJK font supplies the native caret metrics alongside the glyphs on macOS. */
-:root[data-platform="macos"] .composer-editor[contenteditable] {
+:root[data-native-webkit] .composer-editor[contenteditable] {
   font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 /* WebKit needs an inline text box to paint a blank caret. Start the existing
    empty line, including when the browser leaves a block around its trailing BR. */
-:root[data-platform="macos"] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]):not(:has(> :is(div, p, li):only-child))::before,
-:root[data-platform="macos"] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]) > :is(div, p, li):only-child::before {
+:root[data-native-webkit] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]):not(:has(> :is(div, p, li):only-child))::before,
+:root[data-native-webkit] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"]) > :is(div, p, li):only-child::before {
   content: "\200b";
   pointer-events: none;
 }
 
-.composer-editor[data-empty="true"]:not([data-composing="true"])::after {
+/* Keep the hint out of flow. WebKit uses the editor's leading pseudo-element
+   for its empty inline box, while the other renderers keep the original hint. */
+:root:not([data-native-webkit]) .composer-editor[data-empty="true"]:not([data-composing="true"])::before,
+:root[data-native-webkit] .composer-editor[data-empty="true"]:not([data-composing="true"])::after {
   content: attr(data-placeholder);
   position: absolute;
   inset-inline-start: 0;

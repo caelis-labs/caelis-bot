@@ -12,7 +12,7 @@ async page=>{
   const style=getComputedStyle(el),box=el.getBoundingClientRect(),card=el.closest('.compose-area'),scroller=el.closest('.composer-scroll'),send=card.querySelector('.send'),add=card.querySelector('.add');
   const s=send.getBoundingClientRect(),a=add.getBoundingClientRect(),c=card.getBoundingClientRect(),r=scroller.getBoundingClientRect(),range=getSelection()?.rangeCount?getSelection().getRangeAt(0).getBoundingClientRect():null;
   const hit=(n,b)=>n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
-  return {height:box.height,lineHeight:parseFloat(style.lineHeight),padding:style.padding,font:style.font,fontSize:parseFloat(style.fontSize),transform:style.transform,centerDelta:box.y+box.height/2-(s.y+s.height/2),caretDelta:range?.height?range.y+range.height/2-(s.y+s.height/2):null,
+  return {html:el.innerHTML,placeholder:getComputedStyle(el,"::before").content,height:box.height,lineHeight:parseFloat(style.lineHeight),padding:style.padding,font:style.font,fontSize:parseFloat(style.fontSize),transform:style.transform,centerDelta:box.y+box.height/2-(s.y+s.height/2),caretDelta:range?.height?range.y+range.height/2-(s.y+s.height/2):null,
    cardHeight:c.height,expanded:card.classList.contains('compose-expanded'),actionsHit:hit(send,s)&&hit(add,a),actionsBelow:s.top>=r.bottom,scrollMax:scroller.scrollHeight-scroller.clientHeight,overflow:document.documentElement.scrollWidth>innerWidth,
    contextAbove:!card.querySelector('.composer-context')||card.querySelector('.composer-context').getBoundingClientRect().bottom<=box.top};
  });
@@ -51,14 +51,14 @@ async page=>{
   event('compositionstart');el.textContent='ni';const marked=el.firstChild,range=document.createRange();range.setStart(marked,2);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);
   event('compositionupdate','ni');el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
   el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:229,isComposing:true,bubbles:true,cancelable:true}));
-  return {sameNode:el.firstChild===marked,offset:getSelection().getRangeAt(0).startOffset,placeholder:getComputedStyle(el,'::after').content};
+  return {sameNode:el.firstChild===marked,offset:getSelection().getRangeAt(0).startOffset,placeholder:getComputedStyle(el,'::before').content};
  });
  check(preedit.sameNode&&preedit.offset===2&&preedit.placeholder==='none','composition replaced DOM/caret or showed placeholder');
  check(await page.evaluate(n=>fixturePayloads.filter(p=>p.method==='SaveDraft').length===n,before),'preedit persisted');
  await editor.evaluate(el=>{el.textContent='你';el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'你'}));});
  await page.waitForFunction(()=>fixturePayloads.filter(p=>p.method==='SaveDraft').at(-1)?.args[0].text==='你');
  await editor.fill('');await editor.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));el.textContent='';el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
- check(await editor.evaluate(el=>getComputedStyle(el,'::after').content!=='none'),'cancel lost placeholder');
+ check(await editor.evaluate(el=>getComputedStyle(el,'::before').content!=='none'),'cancel lost placeholder');
  check(await page.evaluate(()=>!fixtureCalls.includes('Submit')),'fixture unexpectedly submitted');
  check(errors.length===0,errors.join('\n'));
  return {fixtureOnly:true,syntheticComposition:true,negativeControl:true,submits:0,results};

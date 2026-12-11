@@ -68,8 +68,14 @@ async page=>{
  // detect the horizontal displacement even when the collapsed range has no rect.
  await editor.fill('');await editor.evaluate(el=>{el.replaceChildren(document.createElement('br'));el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));});
  const old=await page.addStyleTag({content:`
-  .composer-editor[data-empty=true]::after { content:none !important; }
-  :root .composer-editor[data-empty=true]::before { content:attr(data-placeholder) !important; }
+  :root .composer-editor[data-empty=true]:not([data-composing=true])::before {
+   position:static;
+   overflow:visible;
+   white-space:pre-wrap;
+   text-overflow:clip;
+   -webkit-user-select:auto;
+   user-select:auto;
+  }
  `});
  const displaced=await paintedCaret('range','negative-inline-placeholder');
  check(displaced.x-displaced.clip.x>20,'old placeholder negative control failed');await old.evaluate(el=>el.remove());
@@ -81,13 +87,13 @@ async page=>{
  await editor.fill('');await editor.press('Shift+Enter');
  check((await editor.evaluate(async el=>(await import('/src/composer-document.ts')).readComposer(el))).text==='\n','newline became placeholder text');
  await editor.fill('');await editor.evaluate(async el=>(await import('/src/composer-document.ts')).insertComposerReference(el,'bot-plugin:fixture','Fixture',null));
- check(await editor.locator('[data-reference]').count()===1&&await editor.evaluate(el=>getComputedStyle(el,'::after').content==='none'),'reference showed placeholder');
+ check(await editor.locator('[data-reference]').count()===1&&await editor.evaluate(el=>getComputedStyle(el,'::before').content==='none'),'reference showed placeholder');
  await editor.fill('');
  const composition=await editor.evaluate(el=>{
-  el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));const hidden=getComputedStyle(el,'::after').content==='none';el.textContent='ni';const marked=el.firstChild;
+  el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));const hidden=getComputedStyle(el,'::before').content==='none';el.textContent='ni';const marked=el.firstChild;
   el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));const retained=el.firstChild===marked;
   el.replaceChildren(document.createElement('br'));el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
-  return{hidden,retained,restored:getComputedStyle(el,'::after').content!=='none'};
+  return{hidden,retained,restored:getComputedStyle(el,'::before').content!=='none'};
  });
  check(composition.hidden&&composition.retained&&composition.restored,'composition placeholder lifecycle '+JSON.stringify(composition));
  const after=await paintedCaret('click','after-composition-cancel');assertStart(after,'ltr');
