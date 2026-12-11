@@ -128,10 +128,14 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 	return s, s.loadErr
 }
 func (s *Service) save() error {
+	return s.saveRegistry(localstate.Write)
+}
+
+func (s *Service) saveRegistry(write func(string, any) error) error {
 	if s.loadErr != nil {
 		return s.loadErr
 	}
-	err := localstate.Write(s.registry, s.state)
+	err := write(s.registry, s.state)
 	if err == nil {
 		s.legacyUnpublished = false
 	}

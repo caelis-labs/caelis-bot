@@ -92,28 +92,32 @@ func TestWriteTimeoutRetainsActualCommitResult(t *testing.T) {
 }
 
 func TestWriteAdmissionDeadlineBeforeReplacementKeepsCheckpoint(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.json")
-	synctest.Test(t, func(t *testing.T) {
-		if err := WriteConfirmed(path, "pending"); err != nil {
-			t.Fatal(err)
-		}
-		release := make(chan struct{})
-		err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
-			a.stage.Store(writeSync)
-			<-release
-			return writeBytes(path, body, a)
+	for _, stage := range []int32{writeContent, writeSync} {
+		t.Run(writeStages[stage], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			synctest.Test(t, func(t *testing.T) {
+				if err := WriteConfirmed(path, "pending"); err != nil {
+					t.Fatal(err)
+				}
+				release := make(chan struct{})
+				err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
+					a.stage.Store(stage)
+					<-release
+					return writeBytes(path, body, a)
+				})
+				close(release)
+				var failure *WriteError
+				if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || failure.Stage != writeStages[stage] || failure.MayHavePublished || failure.Completion == nil {
+					t.Fatalf("%s deadline did not fence replacement: %v", writeStages[stage], err)
+				}
+				if outcome := <-failure.Completion; !errors.Is(outcome.Err, context.DeadlineExceeded) {
+					t.Fatalf("late writer was able to replace the checkpoint: %+v", outcome)
+				}
+			})
+			if body, err := os.ReadFile(path); err != nil || string(body) != "\"pending\"\n" {
+				t.Fatalf("pending checkpoint was lost: %q %v", body, err)
+			}
 		})
-		close(release)
-		var failure *WriteError
-		if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || failure.Stage != "sync" || failure.MayHavePublished || failure.Completion == nil {
-			t.Fatalf("sync deadline did not fence replacement: %v", err)
-		}
-		if outcome := <-failure.Completion; !errors.Is(outcome.Err, context.DeadlineExceeded) {
-			t.Fatalf("late writer was able to replace the checkpoint: %+v", outcome)
-		}
-	})
-	if body, err := os.ReadFile(path); err != nil || string(body) != "\"pending\"\n" {
-		t.Fatalf("pending checkpoint was lost: %q %v", body, err)
 	}
 }
 

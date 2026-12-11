@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 )
@@ -222,8 +223,13 @@ func (s *Session) DecideWork(ctx context.Context, in api.WorkDecision) error {
 		return api.DecisionValidationError{Message: "original pending Worker request unavailable"}
 	}
 	t.Requests[in.RequestID] = taskReceipt{Kind: "decision", IntentFingerprint: digest, Outcome: "unknown", Phase: "dispatching"}
-	if err := s.save(); err != nil {
-		delete(t.Requests, in.RequestID)
+	if err := s.saveBinding(localstate.WriteAdmission); err != nil {
+		var failure *localstate.WriteError
+		// If replacement may have started, keep the original intent fenced
+		// in this session as well as in the checkpoint it may have reached.
+		if !errors.As(err, &failure) || !failure.MayHavePublished {
+			delete(t.Requests, in.RequestID)
+		}
 		s.mu.Unlock()
 		return err
 	}

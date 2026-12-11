@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
 	"time"
 )
@@ -77,7 +78,9 @@ func (s *Service) bindLocked(in api.TaskStart, id, runtime string) (string, erro
 		}
 		s.state.ReservationKeys[id] = rand.Text()
 	}
-	if err := s.save(); err != nil {
+	// A new route precedes remote preparation. A write that timed out before
+	// replacement must not publish this reservation after admission failed.
+	if err := s.saveRegistry(localstate.WriteAdmission); err != nil {
 		delete(s.state.Routes, id)
 		delete(s.state.Runtimes, id)
 		delete(s.state.Reservations, id)
