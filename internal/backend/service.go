@@ -60,6 +60,7 @@ type Service struct {
 	workExecutionFile           string
 	workExecutionSettings       api.WorkExecutionSettings
 	configurationMu             sync.Mutex
+	runtimeWriteMu              sync.Mutex // Serializes active route and connection file publication.
 	runtimeFile                 string
 	runtimeSettings             api.RuntimeSettings
 	runtimeLoadError            error

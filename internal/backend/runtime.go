@@ -9,6 +9,7 @@ import (
 	"regexp"
 
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -73,6 +74,10 @@ func (s *Service) SaveRuntimeSettings(ctx context.Context, value api.RuntimeSett
 		return api.RuntimeCheck{}, errors.New("当前后端不支持修改连接配置")
 	}
 	return e.ChangeRuntime(ctx, value, func() error {
+		if err := lockwait.Lock(ctx, &s.runtimeWriteMu); err != nil {
+			return err
+		}
+		defer s.runtimeWriteMu.Unlock()
 		s.configurationMu.Lock()
 		defer s.configurationMu.Unlock()
 		if err := ctx.Err(); err != nil {

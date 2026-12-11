@@ -92,9 +92,10 @@ func (s *Service) CommitRuntime(ctx context.Context, b RuntimeBinding, first boo
 	if s.restarting {
 		return errors.New("runtime operation in progress")
 	}
-	if err := ctx.Err(); err != nil {
+	if err := lockwait.Lock(ctx, &s.runtimeWriteMu); err != nil {
 		return err
 	}
+	defer s.runtimeWriteMu.Unlock()
 	s.mu.Lock()
 	if first && b.DraftFile != s.draftFile && b.Draft.Text == "" && b.Draft.Quoted == nil &&
 		len(b.Draft.ReferenceIDs) == 0 && b.DraftSend == nil && s.draftSend == nil {
