@@ -46,12 +46,13 @@ async page => {
  assert(requests.every(([method])=>method==='inspect-saved-setup'),'tab browsing scheduled refresh');
 
  failCodex=true;
+ await picker.getByLabel('Codex 模型操作').press('Enter');
  await picker.locator('.model-picker-refresh').click();
  await picker.locator('.settings-note[role=status]').waitFor();
  assert(await picker.getByRole('button',{name:'Saved Model'}).getAttribute('aria-pressed')==='true','web refresh erased the chosen model');
  assert(requests.filter(([method])=>method==='refresh-saved-setup').length===1&&requests.filter(([method])=>method==='refresh-saved-setup')[0][1]==='codex','web refresh escaped the visible source or retried');
  failCodex=false;
- await picker.locator('.model-picker-refresh').click();
+ await picker.locator('.model-picker-recovery button').click();
  await picker.locator('.settings-note[role=status]').waitFor({state:'detached'});
  assert(!await page.getByText(/fixture-private-failure/).count(),'raw transport error reached Settings');
  assert(!errors.length,errors.join(', '));

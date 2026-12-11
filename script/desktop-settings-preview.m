@@ -55,44 +55,52 @@
  NSCAssert(![self.captureMenu itemWithTag:2201].hidden,@"enabled capture restored");
  if(getenv("BOT_SETTINGS_MODEL_PICKER")){
   [self.chat orderOut:nil];
-  [self.settings setContentSize:NSMakeSize(322,640)];
   [self.settings makeKeyAndOrderFront:nil];
-  [self loadModelPickerFixture:NO];
+  [self loadModelPickerFixture:0];
  }
  if(getenv("BOT_REMOTE_UI_MATRIX")){[self.chat orderOut:nil];[self.settings makeKeyAndOrderFront:nil];[self remoteMatrix:0];}
 }
 
-- (void)loadModelPickerFixture:(BOOL)onboarding {
- NSString *surface=onboarding?@"onboarding":@"settings";
- NSURL *url=[NSURL URLWithString:[self.url stringByAppendingFormat:@"?surface=%@&picker=1",surface]];
+- (void)loadModelPickerFixture:(NSUInteger)index {
+ BOOL onboarding=index==4, narrow=index>=2, dark=index%2==0;
+ NSString *surface=onboarding?@"onboarding":@"settings", *theme=dark?@"dark":@"light";
+ [self.settings setContentSize:narrow?NSMakeSize(322,640):NSMakeSize(1040,760)];
+ self.settings.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+ NSURL *url=[NSURL URLWithString:[self.url stringByAppendingFormat:@"?surface=%@&picker=1&theme=%@&case=%lu",surface,theme,index]];
  [self.settingsWeb loadRequest:[NSURLRequest requestWithURL:url]];
- [self checkModelPicker:onboarding attempt:0];
+ [self checkModelPicker:index attempt:0];
 }
-- (void)checkModelPicker:(BOOL)onboarding attempt:(NSUInteger)attempt {
- NSString *script=onboarding
-  ? @"(()=>{const page=document.querySelector('.runtime-onboarding'); const entry=[...document.querySelectorAll('.onboarding-routes button')].find(b=>b.innerText.includes('Codex'));if(entry){entry.click();return false;}return !!page?.querySelector('.model-picker-rows button[aria-pressed=true]')})()"
-  : @"(()=>{const dialog=document.querySelector('.runtime-model-picker');if(!dialog){document.querySelector('.runtime-model-summary:not(:disabled)')?.click();return false;}return dialog.open&&!!dialog.querySelector('.runtime-speed-row button')&&!!dialog.querySelector('.model-picker-actions .primary')})()";
- [self.settingsWeb evaluateJavaScript:script completionHandler:^(id value,NSError *error){
+- (void)checkModelPicker:(NSUInteger)index attempt:(NSUInteger)attempt {
+ NSString *ready=[NSString stringWithFormat:@"new URL(location.href).searchParams.get('case')==='%lu'&&typeof window.runModelPickerFixture==='function'",index];
+ [self.settingsWeb evaluateJavaScript:ready completionHandler:^(id value,NSError *error){
   if(![value boolValue]){
    if(attempt>=100){
-    [self.settingsWeb evaluateJavaScript:@"JSON.stringify({text:document.body?.innerText,ready:document.readyState,calls:window.fixtureCalls,dialog:!!document.querySelector('.runtime-model-picker')})" completionHandler:^(id data,NSError *readError){
+    [self.settingsWeb evaluateJavaScript:@"JSON.stringify({url:location.href,ready:document.readyState,root:!!document.querySelector('#root'),fixture:typeof window.runModelPickerFixture,calls:window.fixtureCalls})" completionHandler:^(id data,NSError *readError){
      if(data)[data writeToFile:[self.evidence stringByAppendingPathComponent:@"native-model-picker-timeout.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-     [self finishModelPicker:@"fixture content did not render"];
+     [self finishModelPicker:readError.localizedDescription?:@"fixture content did not render"];
     }];
     return;
    }
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self checkModelPicker:onboarding attempt:attempt+1];});return;
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self checkModelPicker:index attempt:attempt+1];});
+   return;
   }
-  NSString *readback=@"JSON.stringify({width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth,selected:document.querySelector('.model-picker-rows button[aria-pressed=true]')?.innerText,effort:document.querySelector('.model-effort-scale input')?.getAttribute('aria-valuetext'),speed:document.querySelector('.runtime-speed-row .settings-select-value')?.textContent,probes:window.fixtureCatalogProbes,saves:window.fixtureSelections})";
-  [self.settingsWeb evaluateJavaScript:readback completionHandler:^(id evidence,NSError *readError){
-   if(!evidence){[self finishModelPicker:@"fixture readback failed"];return;}
-   NSString *name=onboarding?@"native-model-onboarding":@"native-model-picker";
-   [evidence writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".json"]] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  BOOL onboarding=index==4;
+  NSString *name=onboarding?@"native-model-onboarding":[NSString stringWithFormat:@"native-model-picker-%@-%@",index<2?@"wide":@"narrow",index%2?@"light":@"dark"];
+  NSDictionary *args=@{@"onboarding":@(onboarding)};
+  [self.settingsWeb callAsyncJavaScript:@"return await window.runModelPickerFixture('capture',onboarding)" arguments:args inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id capture,NSError *captureError){
+   if(captureError){[self finishModelPicker:[NSString stringWithFormat:@"%@ %@",captureError.localizedDescription,captureError.userInfo]];return;}
    [self.settingsWeb takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *snapshotError){
     if(!image){[self finishModelPicker:@"fixture snapshot failed"];return;}
     NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
     [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".png"]] atomically:YES];
-    if(onboarding)[self finishModelPicker:@"passed"];else [self loadModelPickerFixture:YES];
+    [self.settingsWeb callAsyncJavaScript:@"return await window.runModelPickerFixture('verify',onboarding)" arguments:args inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result,NSError *verifyError){
+     if(verifyError){[self finishModelPicker:[NSString stringWithFormat:@"%@ %@",verifyError.localizedDescription,verifyError.userInfo]];return;}
+     NSData *json=[NSJSONSerialization dataWithJSONObject:@{@"capture":capture,@"readback":result} options:NSJSONWritingPrettyPrinted error:nil];
+     if(![json writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".json"]] atomically:YES]){
+      [self finishModelPicker:@"fixture readback could not be saved"];return;
+     }
+     if(onboarding)[self finishModelPicker:@"passed"];else [self loadModelPickerFixture:index+1];
+    }];
    }];
   }];
  }];
