@@ -15,7 +15,7 @@ import (
 )
 
 func TestTelegramCardReprojectionPreservesConfirmedContent(t *testing.T) {
-	for _, mode := range []string{"complete", "localized complete", "legacy receipt", "placeholder"} {
+	for _, mode := range []string{"complete", "linked label matches placeholder", "localized complete", "legacy receipt", "placeholder"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
@@ -33,9 +33,11 @@ func TestTelegramCardReprojectionPreservesConfirmedContent(t *testing.T) {
 				if chinese {
 					heading, placeholder = "**卡片**", "**卡片** · 暂无法显示"
 				}
+				cardReads := 0
 				host := Host{Chinese: func() bool { return chinese }, Artifact: func(id string) (string, error) {
 					switch id {
 					case "owned":
+						cardReads++
 						return card, nil
 					case "plain":
 						return attachment, nil
@@ -62,6 +64,11 @@ func TestTelegramCardReprojectionPreservesConfirmedContent(t *testing.T) {
 					ID: "card-reply", Kind: "assistant", Status: "completed", Text: "Original prose",
 					Artifacts: []api.Artifact{{ID: "owned", Name: "owned.a2ui", A2UI: true}, {ID: "plain", Name: "report.txt"}},
 				}}}
+				item := &snapshot.Items[0]
+				if mode == "linked label matches placeholder" {
+					item.ChatText = item.Text + "\n\n[" + placeholder + "](owned.a2ui)"
+					item.Links = []api.ChatLink{{Destination: "owned.a2ui", File: item.Artifacts[0]}}
+				}
 				b := reopen(mode != "placeholder")
 				paired(b)
 				b.mirror(t.Context(), client, snapshot)
@@ -98,8 +105,12 @@ func TestTelegramCardReprojectionPreservesConfirmedContent(t *testing.T) {
 				}
 
 				b = reopen(false)
+				readsBeforeReopen := cardReads
 				for range 2 {
 					b.mirror(t.Context(), client, snapshot)
+				}
+				if cardReads == readsBeforeReopen {
+					t.Fatal("cold reopen did not attempt to project the owned card")
 				}
 				if client.sends != 1 || client.edits != 0 || client.documents != 1 {
 					t.Fatalf("cold incomplete projection changed the wire: sends=%d edits=%d documents=%d messages=%+v",
@@ -109,21 +120,36 @@ func TestTelegramCardReprojectionPreservesConfirmedContent(t *testing.T) {
 
 				b = reopen(true)
 				defer b.Close()
-				snapshot.Items[0].Text = "Updated prose"
+				wantEdits := []int{}
+				if mode == "placeholder" {
+					b.mirror(t.Context(), client, snapshot)
+					b.mirror(t.Context(), client, snapshot)
+					wantEdits = append(wantEdits, 1)
+					if client.sends != 1 || !slices.Equal(client.editIDs, wantEdits) || client.documents != 1 ||
+						client.messages[1].Markdown != item.Text+"\n\n"+heading+"\n\n"+title {
+						t.Fatalf("recovery did not edit the original placeholder: ids=%v sends=%d documents=%d messages=%+v",
+							client.editIDs, client.sends, client.documents, client.messages)
+					}
+				}
+				item.ChatText = strings.Replace(item.ChatText, item.Text, "Updated prose", 1)
+				item.Text = "Updated prose"
 				b.mirror(t.Context(), client, snapshot)
 				b.mirror(t.Context(), client, snapshot)
-				if client.sends != 1 || !slices.Equal(client.editIDs, []int{1}) || client.documents != 1 ||
-					!strings.Contains(client.messages[1].Markdown, "Updated prose\n\n"+heading+"\n\n"+title) {
+				wantEdits = append(wantEdits, 1)
+				if client.sends != 1 || !slices.Equal(client.editIDs, wantEdits) || client.documents != 1 ||
+					client.messages[len(client.messages)-1].Markdown != item.Text+"\n\n"+heading+"\n\n"+title {
 					t.Fatalf("complete update did not edit the original receipt: ids=%v sends=%d documents=%d messages=%+v",
 						client.editIDs, client.sends, client.documents, client.messages)
 				}
 
 				// A literal placeholder in ordinary authored Markdown is not a projection failure.
-				snapshot.Items[0].Artifacts = snapshot.Items[0].Artifacts[1:]
-				snapshot.Items[0].Text = "Literal update\n\n" + placeholder
+				item.Artifacts = item.Artifacts[1:]
+				item.Links, item.ChatText = nil, ""
+				item.Text = "Literal update\n\n" + placeholder
 				b.mirror(t.Context(), client, snapshot)
-				if client.sends != 1 || !slices.Equal(client.editIDs, []int{1, 1}) || client.documents != 1 ||
-					client.messages[2].Markdown != snapshot.Items[0].Text {
+				wantEdits = append(wantEdits, 1)
+				if client.sends != 1 || !slices.Equal(client.editIDs, wantEdits) || client.documents != 1 ||
+					client.messages[len(client.messages)-1].Markdown != item.Text {
 					t.Fatalf("an authored update was blocked or resent: ids=%v messages=%+v", client.editIDs, client.messages)
 				}
 			})
