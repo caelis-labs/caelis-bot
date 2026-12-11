@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,6 +137,7 @@ type Engine struct {
 	state, issue      string
 	closed, retained  bool
 	reconnecting      bool
+	promptSettlements map[chan struct{}]struct{}
 	life              context.Context
 	cancel            context.CancelFunc
 }
@@ -524,6 +526,38 @@ func (e *Engine) RecoveryState() api.RecoveryState {
 
 func (e *Engine) Close(ctx context.Context) error { return e.close(ctx, false) }
 
+// Prompt dispatch registers its settlement while holding op. Shutdown closes
+// admission with the same lock before waiting for the admitted writes.
+func (e *Engine) trackPromptSettlement() func() {
+	done := make(chan struct{})
+	e.mu.Lock()
+	if e.promptSettlements == nil {
+		e.promptSettlements = make(map[chan struct{}]struct{})
+	}
+	e.promptSettlements[done] = struct{}{}
+	e.mu.Unlock()
+	return func() {
+		e.mu.Lock()
+		delete(e.promptSettlements, done)
+		close(done)
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) waitForPromptSettlements(ctx context.Context) error {
+	e.mu.Lock()
+	pending := slices.Collect(maps.Keys(e.promptSettlements))
+	e.mu.Unlock()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 func (e *Engine) close(ctx context.Context, updating bool) error {
 	if err := lockwait.Lock(ctx, &e.op); err != nil {
 		return err
@@ -532,7 +566,7 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
-		return nil
+		return e.waitForPromptSettlements(ctx)
 	}
 	if updating {
 		if err := e.checkUpdateDetachLocked(); err != nil {
@@ -562,7 +596,7 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 	for _, c := range children {
 		err = errors.Join(err, c.shutdown(ctx))
 	}
-	return err
+	return errors.Join(err, e.waitForPromptSettlements(ctx))
 }
 
 func (e *Engine) Snapshot() api.Snapshot { e.mu.Lock(); defer e.mu.Unlock(); return e.snapshot() }
