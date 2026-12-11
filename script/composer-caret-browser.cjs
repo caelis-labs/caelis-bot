@@ -5,7 +5,7 @@ async page=>{
  const check=(ok,message)=>{if(!ok)throw Error(message)};
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(new URL('/acceptance?view=chat',page.url()).href);
- const editor=page.getByRole('textbox',{name:'写下想法',exact:true});
+ const editor=page.locator('.history-surface .composer-editor');
  await page.waitForFunction(()=>document.querySelector('.composer-editor')?.contentEditable==='true');
  await page.evaluate(()=>fixtureMenuData(0,0,0));
  const measure=()=>editor.evaluate(el=>{

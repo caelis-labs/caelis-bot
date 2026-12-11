@@ -211,8 +211,7 @@ The main-chat placeholder uses only local calendar and foreground snapshot facts
 An active Worker can supply a hint while the resident composer accepts new
 submissions. Completion requires an observed successful transition. If the
 adapter clears the resident turn identity, or the task outcome is uncertain, the
-composer can still use calendar, weekday and general prompts. There is no
-activity-history tracking.
+composer can still use calendar, weekday and general prompts.
 
 Run the deterministic rules with `node --test script/ambient-placeholder.test.mjs`.
 Set `AMBIENT_PLAYWRIGHT_MODULE` to an installed Playwright `index.mjs` and run
