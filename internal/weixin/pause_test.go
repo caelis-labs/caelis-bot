@@ -5,8 +5,33 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"syscall"
 	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
+
+func TestPauseWriteRejectionRequiresProofBeforeReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure *localstate.WriteError
+		want    bool
+	}{
+		{"file sync failure", &localstate.WriteError{Stage: "sync", Err: syscall.EIO}, true},
+		{"rename refusal", &localstate.WriteError{Stage: "rename", Err: os.ErrPermission}, true},
+		{"existing rename destination", &localstate.WriteError{Stage: "rename", Err: os.ErrExist}, true},
+		{"ambiguous rename error", &localstate.WriteError{Stage: "rename", Err: syscall.EIO}, false},
+		{"in-flight writer", &localstate.WriteError{Stage: "sync", Completion: make(chan localstate.WriteCompletion)}, false},
+		{"published replacement", &localstate.WriteError{Stage: "parent_sync", Err: os.ErrPermission}, false},
+		{"missing write evidence", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pauseWriteRejected(tc.failure); got != tc.want {
+				t.Fatalf("pause write rejected = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestPauseCommitsBeforeStoppingChannel(t *testing.T) {
 	b, err := Open(t.TempDir(), Host{})

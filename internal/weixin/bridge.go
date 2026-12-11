@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -612,10 +613,30 @@ func (b *Bridge) Pause() (Status, error) {
 	if published {
 		b.stopLocked()
 	}
-	if err != nil {
-		return b.Status(), errors.New("storage")
+	status := b.Status()
+	if err == nil {
+		return status, nil
 	}
-	return b.Status(), nil
+	if status.Paired && status.Enabled && pauseWriteRejected(failure) {
+		return status, &api.ActionRejectedError{Code: "weixin_pause_not_applied"}
+	}
+	return status, errors.New("storage")
+}
+
+func pauseWriteRejected(failure *localstate.WriteError) bool {
+	if failure == nil || failure.MayHavePublished || failure.Completion != nil {
+		return false
+	}
+	switch failure.Stage {
+	case "encode", "directory", "create", "protect", "write", "sync", "close":
+		return true
+	case "rename":
+		// Permission and destination conflicts prove the replacement did not run.
+		// An ambiguous I/O failure at rename cannot certify refusal.
+		return errors.Is(failure, os.ErrPermission) || errors.Is(failure, os.ErrExist) ||
+			errors.Is(failure, syscall.EISDIR) || errors.Is(failure, syscall.ENOTDIR)
+	}
+	return false
 }
 func (b *Bridge) Resume() (Status, error) {
 	b.configMu.Lock()
