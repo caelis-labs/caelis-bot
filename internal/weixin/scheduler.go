@@ -43,6 +43,8 @@ type queuedDelivery struct {
 	DesktopNotified bool             `json:"desktopNotified,omitempty"`
 	DesktopFiles    []string         `json:"desktopFiles,omitempty"`
 	QuestionID      string           `json:"questionId,omitempty"`
+	QuestionBinding string           `json:"questionBinding,omitempty"`
+	WaitForQuestion bool             `json:"waitForQuestion,omitempty"`
 	Artifact        *api.Artifact    `json:"artifact,omitempty"`
 	TurnKey         string           `json:"turnKey,omitempty"`
 }
@@ -137,7 +139,11 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		}
 		sendCtx := context.WithValue(ctx, replyScopeKey{}, scope)
 		if !b.deliveryActionCurrent(candidate, current) {
-			b.finishDelivery(candidate.Key, "obsolete")
+			// Re-read the ledger and publication on the next selection. A card
+			// can become temporarily unavailable after the queue was selected.
+			if candidate.QuestionID == "" {
+				b.finishDelivery(candidate.Key, "obsolete")
+			}
 			continue
 		}
 		if candidate.Artifact != nil {
@@ -289,7 +295,7 @@ func (b *Bridge) holdMissedResultsLocked() {
 func (b *Bridge) nextDeliveryLocked() int {
 	index := -1
 	for i, q := range b.state.Delivery.Queue {
-		if q.Held || !b.replyCurrentLocked(q) {
+		if q.Held || q.WaitForQuestion || !b.replyCurrentLocked(q) {
 			continue
 		}
 		if index < 0 || q.Priority < b.state.Delivery.Queue[index].Priority {
