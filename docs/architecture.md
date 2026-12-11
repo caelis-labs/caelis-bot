@@ -78,11 +78,11 @@ where both Core and the external Agent can discover them. Resident profiles carr
 execution and discovery settings. The Agent manages its own project
 configuration and native tools.
 
-The Connections home reads the saved Bot and Worker choices without inspecting
-the runtimes. Opening or browsing the model picker reads the local SQLite
-catalog. Model, effort and speed remain a draft until confirmation. One durable
-preference record stores the Worker source and its choices. Existing follow
-preferences continue resolving to the resident model.
+The Connections home reads the saved Bot and Worker choices. Opening or
+browsing a model picker queries its visible source. Model, effort and speed
+remain a draft until confirmation. One durable preference record stores the
+Worker source and its choices. Existing follow preferences continue resolving
+to the resident model.
 
 The catalog is local to the execution environment. Settings and Bot profile
 queries use the same adapters. Native Caelis and Codex answer each request

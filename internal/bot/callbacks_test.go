@@ -270,6 +270,18 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		return r, engine, svc, bridge
 	}
 
+	// Stdio writes a delivery marker without waiting for the server to record
+	// it. Close intake and join the admitted handlers while their contexts are
+	// still live, so restart and assertions follow actual delivery settlement.
+	drainBridge := func(b *Bridge) {
+		t.Helper()
+		if err := b.listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		<-b.done
+		b.wg.Wait()
+	}
+
 	r1, _, svc1, b1 := openInstance()
 	regOut := invokeCompact(t, r1, "bot_schedule_update", `{"request":{"type":"callback","id":"paged-cb","label":"Paged","context":"Collect full body"}}`)
 	delivery := regOut.StructuredContent["delivery"].(map[string]any)
@@ -328,7 +340,8 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		t.Fatalf("expected interrupted page 2 write, got %v", err)
 	}
 
-	// Restart Bot + callback service + bridge cleanly on the same root!
+	// Restart Bot and the callback service on the same root after delivery settles.
+	drainBridge(b1)
 	b1.Close()
 	r1.Close()
 	if err := svc1.Close(); err != nil {
@@ -379,11 +392,7 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		t.Fatalf("rebuilt body mismatch: len=%d want=%d", rebuilt.Len(), len(payload))
 	}
 
-	// Wait briefly for the final bridge OnDelivery goroutine to commit cleanup.
-	deadline := time.Now().Add(3 * time.Second)
-	for r2.unreadCallbackCount() != 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	drainBridge(b2)
 	if n := r2.unreadCallbackCount(); n != 0 {
 		t.Fatalf("letter was not auto-cleaned after final stdio confirmation: unread=%d", n)
 	}
