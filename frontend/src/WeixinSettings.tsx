@@ -4,24 +4,24 @@ import {useI18n} from './i18n';
 import type {MessageKey} from './i18n/catalogs';
 
 export type WeixinStatus={enabled:boolean;paired:boolean;phase:string;owner:string;bot:string;issue:string;qrImage:string;expiresAt:number;confirmationId?:string;removalId?:string;removalTarget?:string};
-const issueKeys=new Set(['network','pairing_failed','channel_pairing_changed','storage','credential','auth_expired','session_cooldown','remote_error','backlog','input_uncertain','input_media_failed','input_media_too_large','input_media_rejected','delivery_retrying','delivery_uncertain','send_rejected','untrusted_api_host','file_unavailable','file_unsupported','file_changed','file_deferred','upload_unavailable','upload_unknown','upload_rejected','upload_untrusted','file_delivery_uncertain','file_send_rejected']);
+const operationIssues={
+ StartWeixinPairing:'start_failed',
+ VerifyWeixinPairing:'verify_failed',
+ ConfirmWeixinPairing:'confirm_failed',
+ PauseWeixin:'pause_failed',
+ ResumeWeixin:'resume_failed',
+ ForgetWeixin:'forget_failed',
+ FinishWeixinRemoval:'forget_failed',
+} as const;
+
+const issueKeys=new Set([...Object.values(operationIssues),'network','pairing_failed','channel_pairing_changed','storage','credential','auth_expired','session_cooldown','remote_error','backlog','input_uncertain','input_media_failed','input_media_too_large','input_media_rejected','delivery_retrying','delivery_uncertain','send_rejected','untrusted_api_host','file_unavailable','file_unsupported','file_changed','file_deferred','upload_unavailable','upload_unknown','upload_rejected','upload_untrusted','file_delivery_uncertain','file_send_rejected']);
 const phases=new Set(['unconfigured','pairing','scanned','verify','blocked','expired','bound_elsewhere','confirm','connected','paused','attention']);
 function stateKey(phase:string):MessageKey{return `settings.weixinState_${phases.has(phase)?phase:'attention'}` as MessageKey}
 function issueKey(issue:string):MessageKey{return `settings.weixinIssue_${issueKeys.has(issue)?issue:'pairing_failed'}` as MessageKey}
 
-const operationIssues={
- StartWeixinPairing:'settings.weixinIssue_start_failed',
- VerifyWeixinPairing:'settings.weixinIssue_verify_failed',
- ConfirmWeixinPairing:'settings.weixinIssue_confirm_failed',
- PauseWeixin:'settings.weixinIssue_pause_failed',
- ResumeWeixin:'settings.weixinIssue_resume_failed',
- ForgetWeixin:'settings.weixinIssue_forget_failed',
- FinishWeixinRemoval:'settings.weixinIssue_forget_failed',
-} satisfies Record<string,MessageKey>;
-
 export function WeixinSettings({active=true}:{active?:boolean}){
  const {t}=useI18n();
- const [status,setStatus]=useState<WeixinStatus|null>(null),[busy,setBusy]=useState(false),[operationError,setOperationError]=useState<MessageKey|null>(null),[code,setCode]=useState(''),[forgetTarget,setForgetTarget]=useState('');
+ const [status,setStatus]=useState<WeixinStatus|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[code,setCode]=useState(''),[forgetTarget,setForgetTarget]=useState('');
  const acting=useRef(false),readRevision=useRef(0),lastAuto=useRef(''),autoSuppressed=useRef(false),autoQRCount=useRef(0);
  const forget=!!forgetTarget&&status?.removalTarget===forgetTarget;
  useEffect(()=>{setForgetTarget(target=>target===status?.removalTarget?target:'')},[status?.removalTarget]);
@@ -48,7 +48,7 @@ export function WeixinSettings({active=true}:{active?:boolean}){
   acting.current=true;
   readRevision.current++;
   setBusy(true);
-  setOperationError(null);
+  setError('');
   try{
    setStatus(await desktop<WeixinStatus>(method,...args));
    if(method==='ForgetWeixin'||method==='FinishWeixinRemoval')autoSuppressed.current=true;
@@ -57,11 +57,11 @@ export function WeixinSettings({active=true}:{active?:boolean}){
   }catch(failure){
    const cause=failure instanceof Error?failure.message:'';
    if(cause==='channel_removal_changed')setForgetTarget('');
-   setOperationError(cause==='channel_removal_changed'?'settings.channelRemovalChanged':operationIssues[method]);
+   setError(cause==='channel_removal_changed'?'channel_removal_changed':operationIssues[method]);
    try{
     const current=await desktop<WeixinStatus>('WeixinStatus');
     setStatus(current);
-    if(cause==='channel_pairing_changed'&&current.confirmationId)setOperationError('settings.weixinIssue_channel_pairing_changed');
+    if(cause==='channel_pairing_changed'&&current.confirmationId)setError('channel_pairing_changed');
    }catch{/* The poll will refresh it without clearing the action feedback. */}
   }finally{
    acting.current=false;
@@ -70,7 +70,7 @@ export function WeixinSettings({active=true}:{active?:boolean}){
  };
  useEffect(()=>{if(!active||!status||status.paired||status.removalId||autoSuppressed.current||!['unconfigured','expired'].includes(status.phase)||autoQRCount.current>=3)return;const key=`${status.phase}:${status.expiresAt}`;if(lastAuto.current===key)return;lastAuto.current=key;autoQRCount.current++;void act('StartWeixinPairing')},[active,status?.phase,status?.paired,status?.removalId,status?.expiresAt]);
  const phase=status?.phase??'unconfigured';
- const feedback=operationError||(!status?.removalId&&status?.issue?issueKey(status.issue):null);
+ const issue=error||status?.issue||'';
  return <section className="telegram-page" aria-labelledby="weixin-title" data-settings-dirty={!!code||busy||forget}>
   <div className="telegram-heading"><div><h1 id="weixin-title">{t('settings.weixinTitle')}</h1><p>{t('settings.weixinDescription')}</p></div><span className={`telegram-state telegram-state-${phase==='connected'?'connected':phase==='paused'?'paused':phase==='unconfigured'?'unconfigured':'pairing'}`} role="status">{t(stateKey(phase))}</span></div>
   {status?.removalId&&<div className="telegram-step"><p>{t('settings.channelRemovalPending')}</p><button className="primary" disabled={busy} onClick={()=>void act('FinishWeixinRemoval',status.removalId)}>{t('settings.channelRemovalRetry')}</button></div>}
@@ -80,7 +80,8 @@ export function WeixinSettings({active=true}:{active?:boolean}){
   {['expired','blocked','bound_elsewhere'].includes(phase)&&<div className="telegram-step"><p>{t(`settings.weixinHelp_${phase}` as MessageKey)}</p><button className="primary" disabled={busy} onClick={()=>void act('StartWeixinPairing')}>{t('settings.weixinNewQR')}</button></div>}
   {phase==='connected'&&<div className="telegram-step"><h3>{t('settings.weixinConnected')}</h3><p>{t('settings.weixinConnectedHelp')}</p><p>{t('settings.weixinOwner',{account:status?.owner??''})}</p></div>}
   {phase==='paused'&&<div className="telegram-step"><p>{t('settings.weixinPausedHelp')}</p><button className="primary" disabled={busy} onClick={()=>void act('ResumeWeixin')}>{t('settings.weixinResume')}</button></div>}
-  {feedback&&<div className="telegram-notice" role="alert"><p>{t(feedback)}</p>{!status?.paired&&!status?.removalId&&!status?.qrImage&&<button type="button" disabled={busy} onClick={()=>void act('StartWeixinPairing')}>{t('settings.weixinNewQR')}</button>}</div>}
+  {issue&&!status?.removalId&&<div className="telegram-notice" role="alert"><p>{t(issue==='channel_removal_changed'?'settings.channelRemovalChanged':issue==='unavailable'?'settings.weixinIssue_pairing_failed':issueKey(issue))}</p>{!status?.paired&&!status?.removalId&&!status?.qrImage&&<button type="button" disabled={busy} onClick={()=>void act('StartWeixinPairing')}>{t('settings.weixinNewQR')}</button>}</div>}
   {status?.paired&&<div className="telegram-manage">{status.enabled&&<button type="button" disabled={busy} onClick={()=>void act('PauseWeixin')}>{t('settings.weixinPause')}</button>}{!forget?<button type="button" className="text-action" disabled={busy||!status.removalTarget} onClick={()=>setForgetTarget(status.removalTarget??'')}>{t('settings.weixinForget')}</button>:<div key={forgetTarget} className="telegram-forget"><p>{t('settings.weixinForgetHelp')}</p><button type="button" disabled={busy} onClick={()=>void act('ForgetWeixin',forgetTarget)}>{t('settings.weixinForgetConfirm')}</button><button type="button" disabled={busy} onClick={()=>setForgetTarget('')}>{t('settings.telegramCancel')}</button></div>}</div>}
+  {status?.removalId&&error&&<div className="telegram-notice" role="alert"><p>{t(error==='channel_removal_changed'?'settings.channelRemovalChanged':issueKey(error))}</p></div>}
  </section>;
 }
