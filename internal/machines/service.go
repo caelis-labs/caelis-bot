@@ -49,6 +49,7 @@ type Service struct {
 	legacyUnpublished       bool
 	mutationMu              sync.Mutex
 	mutations               map[string]api.MachineMutationResult
+	rejectedBindings        map[string]string
 	ssh                     *sshtransport.Transport
 	pairingActive           map[string]int
 	peerApprovalFingerprint string
@@ -80,7 +81,7 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 	if _, err := os.Stat(filepath.Join(root, "machines-v2.json")); err == nil {
 		s.registry = filepath.Join(root, "machines-v2.json")
 	}
-	data, err := os.ReadFile(s.registry)
+	data, err := localstate.ReadAfterWrites(s.registry)
 	if err == nil {
 		if json.Unmarshal(data, &s.state) != nil || (s.state.Version != 1 && s.state.Version != 2) || s.state.ProfileID == "" || s.state.Profiles == nil || s.state.Routes == nil || s.state.Runtimes == nil {
 			s.loadErr = errors.New("machine store invalid")

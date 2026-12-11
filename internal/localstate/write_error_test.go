@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -252,5 +253,41 @@ func TestReadAfterWritesSeesLateAtomicReplacement(t *testing.T) {
 	result := <-reader
 	if result.err != nil || string(result.body) != "2\n" {
 		t.Fatalf("did not read original writer's replacement: %+v", result)
+	}
+}
+
+func TestWriteAdmissionParentCancellationBeforeReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := WriteConfirmed(path, "original"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var rename atomic.Bool
+	result := make(chan error, 1)
+	go func() {
+		result <- writeContext(ctx, path, "new intent", time.Second, true, func(_ string, _ []byte, attempt *writeAttempt) error {
+			attempt.stage.Store(writeSync)
+			close(entered)
+			<-release
+			return attempt.replace(func() error {
+				rename.Store(true)
+				return nil
+			})
+		})
+	}()
+	<-entered
+	cancel()
+	close(release)
+	var failure *WriteError
+	if err := <-result; !errors.As(err, &failure) || !errors.Is(err, context.Canceled) || failure.MayHavePublished {
+		t.Fatalf("cancellation misclassified: %+v", err)
+	}
+	if failure.Completion != nil && !errors.Is((<-failure.Completion).Err, context.Canceled) {
+		t.Fatal("late writer did not preserve the cancellation")
+	}
+	if rename.Load() {
+		t.Fatal("the canceled write entered native replacement")
 	}
 }

@@ -4,10 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/workerpeer"
-	"time"
 )
 
 func (s *Service) OwnsWork(runtime string) bool {
@@ -24,12 +25,15 @@ func (s *Service) BindWork(ctx context.Context, in api.TaskStart, id, runtime st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.bindLocked(in, id, runtime)
+	return s.bindLocked(ctx, in, id, runtime)
 }
 
-func (s *Service) bindLocked(in api.TaskStart, id, runtime string) (string, error) {
+func (s *Service) bindLocked(ctx context.Context, in api.TaskStart, id, runtime string) (string, error) {
 	if s.loadErr != nil {
 		return "", s.loadErr
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	if old, exists := s.state.Routes[id]; exists {
 		bound := s.state.Runtimes[id]
@@ -80,21 +84,56 @@ func (s *Service) bindLocked(in api.TaskStart, id, runtime string) (string, erro
 	}
 	// A new route precedes remote preparation. A write that timed out before
 	// replacement must not publish this reservation after admission failed.
-	if err := s.saveRegistry(localstate.WriteAdmission); err != nil {
+	if err := s.saveRegistry(func(path string, value any) error {
+		return localstate.WriteAdmissionContext(ctx, path, value)
+	}); err != nil {
 		delete(s.state.Routes, id)
 		delete(s.state.Runtimes, id)
 		delete(s.state.Reservations, id)
 		delete(s.state.ReservationKeys, id)
+		var failure *localstate.WriteError
+		if errors.As(err, &failure) && failure.MayHavePublished {
+			if s.rejectedBindings == nil {
+				s.rejectedBindings = make(map[string]string)
+			}
+			attempt := rand.Text()
+			s.rejectedBindings[id] = attempt
+			if failure.Completion == nil {
+				return "", errors.Join(err, s.releaseRejectedBindingLocked(id))
+			}
+			failure.ReconcileWriteCompletion(func(localstate.WriteCompletion) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.rejectedBindings[id] == attempt {
+					_ = s.releaseRejectedBindingLocked(id)
+				}
+			})
+		}
 		return "", err
 	}
+	delete(s.rejectedBindings, id)
 	return runtime, nil
+}
+
+// This route failed before any remote preparation. Persist the current
+// registry behind the old writer and leave remote leases alone.
+func (s *Service) releaseRejectedBindingLocked(id string) error {
+	if s.rejectedBindings[id] == "" {
+		return nil
+	}
+	if err := s.save(); err != nil {
+		return err
+	}
+	delete(s.rejectedBindings, id)
+	return nil
 }
 
 func (s *Service) ReleaseWorkPreparation(id string) error {
 	s.mu.Lock()
 	if !s.state.Reservations[id] {
+		err := s.releaseRejectedBindingLocked(id)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	machine, runtime, key := s.state.Routes[id], s.state.Runtimes[id], s.state.ReservationKeys[id]
 	p := s.state.Profiles[machine]

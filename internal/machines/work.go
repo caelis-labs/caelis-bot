@@ -65,7 +65,7 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 		s.mu.Unlock()
 		return "", errors.New("machine_not_ready")
 	}
-	runtime, e := s.bindLocked(in, id, "")
+	runtime, e := s.bindLocked(ctx, in, id, "")
 	key := s.state.ReservationKeys[id]
 	reserved := s.state.Reservations[id]
 	s.mu.Unlock()
@@ -117,7 +117,7 @@ func (s *Service) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		s.mu.Unlock()
 		return api.Task{}, errors.New("original_machine_unavailable")
 	}
-	runtime, e := s.bindLocked(in.TaskStart, in.ID, "")
+	runtime, e := s.bindLocked(ctx, in.TaskStart, in.ID, "")
 	if e != nil {
 		s.mu.Unlock()
 		return api.Task{}, e
