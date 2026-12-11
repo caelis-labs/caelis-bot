@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -217,20 +218,20 @@ func (b *Bridge) saveLocked() error {
 	if b.state.RemovalID != "" {
 		return errors.New("storage")
 	}
-	if err := b.saveStateLocked(); err != nil {
+	if err := b.writeStateLocked(b.state); err != nil {
 		return errors.New("storage")
 	}
 	return nil
 }
 
-func (b *Bridge) saveStateLocked() error {
+func (b *Bridge) writeStateLocked(state document) error {
 	if b.loadErr {
 		return errors.New("storage")
 	}
 	// Idle scheduler polls must not fsync the same document repeatedly. Only
 	// confirmed writes populate this cache; every changed intent/window still
 	// crosses the existing durable write boundary before HTTP.
-	encoded, err := json.Marshal(b.state)
+	encoded, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -238,7 +239,7 @@ func (b *Bridge) saveStateLocked() error {
 	if digest == b.savedDigest && b.path == b.savedPath {
 		return nil
 	}
-	if err := localstate.WriteConfirmed(b.path, b.state); err != nil {
+	if err := localstate.WriteConfirmed(b.path, state); err != nil {
 		b.savedDigest, b.savedPath = "", ""
 		b.issue = "storage"
 		return err
@@ -622,12 +623,47 @@ func (b *Bridge) stopLocked() {
 func (b *Bridge) Pause() (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
-	b.stopLocked()
 	b.mu.Lock()
-	b.state.Enabled = false
-	err := b.saveLocked()
+	paused, previousIssue := b.state, b.issue
+	paused.Enabled = false
+	err := b.writeStateLocked(paused)
+	var failure *localstate.WriteError
+	// Parent sync follows a successful replacement. Apply the visible state
+	// in that case while returning the durability failure to the caller.
+	published := err == nil || errors.As(err, &failure) && failure.Stage == "parent_sync"
+	if published {
+		b.state.Enabled = false
+	} else {
+		b.issue = previousIssue
+	}
 	b.mu.Unlock()
-	return b.Status(), err
+	if published {
+		b.stopLocked()
+	}
+	status := b.Status()
+	if err == nil {
+		return status, nil
+	}
+	if status.Paired && status.Enabled && pauseWriteRejected(failure) {
+		return status, &api.ActionRejectedError{Code: "weixin_pause_not_applied"}
+	}
+	return status, errors.New("storage")
+}
+
+func pauseWriteRejected(failure *localstate.WriteError) bool {
+	if failure == nil || failure.MayHavePublished || failure.Completion != nil {
+		return false
+	}
+	switch failure.Stage {
+	case "encode", "directory", "create", "protect", "write", "sync", "close":
+		return true
+	case "rename":
+		// Permission and destination conflicts prove the replacement did not run.
+		// An ambiguous I/O failure at rename cannot certify refusal.
+		return errors.Is(failure, os.ErrPermission) || errors.Is(failure, os.ErrExist) ||
+			errors.Is(failure, syscall.EISDIR) || errors.Is(failure, syscall.ENOTDIR)
+	}
+	return false
 }
 func (b *Bridge) Resume() (Status, error) {
 	b.configMu.Lock()
@@ -672,7 +708,7 @@ func (b *Bridge) Forget(target string) (Status, error) {
 	pending := emptyDocument()
 	pending.RemovalID = rand.Text()
 	b.state = pending
-	checkpointErr := b.saveStateLocked()
+	checkpointErr := b.writeStateLocked(b.state)
 	if checkpointErr != nil && localstate.DescribeFailure(checkpointErr).Stage != "parent_sync" {
 		b.state = previous
 		b.mu.Unlock()
@@ -733,7 +769,7 @@ func (b *Bridge) finishForgetLocked() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.state.RemovalID = ""
-	if err := b.saveStateLocked(); err != nil {
+	if err := b.writeStateLocked(b.state); err != nil {
 		if localstate.DescribeFailure(err).Stage != "parent_sync" {
 			b.state.RemovalID = removalID
 			return err
