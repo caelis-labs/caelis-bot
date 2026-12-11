@@ -2,7 +2,8 @@
 
 Use Settings → Messaging → Weixin. The user scans, confirms on the phone and then
 confirms the masked account on the host. Keep verification codes in settings;
-never request codes, tokens or pairing screenshots in chat.
+never request codes, tokens or pairing screenshots in chat. If pairing changes,
+ask the user to review the current masked account and confirm it again in settings.
 
 Weixin accepts text, images and ordinary files from one paired user's private chat.
 The same Bot conversation provides attachment previews and file handles on desktop.

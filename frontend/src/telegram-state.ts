@@ -1,4 +1,4 @@
-export type TelegramStatus={enabled:boolean;bot:string;owner:string;paired:boolean;removalId?:string;candidate:string;pairURL:string;issue:string};
+export type TelegramStatus={enabled:boolean;bot:string;owner:string;paired:boolean;candidate:string;removalId?:string;confirmationId?:string;pairURL:string;issue:string};
 // Pairing must retain the complete short-lived link. A plain bot URL is only
 // useful after account confirmation; it cannot substitute for a missing nonce.
 export function telegramURL(status:TelegramStatus|null,pair:boolean):string {

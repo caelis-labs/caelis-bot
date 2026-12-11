@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -77,61 +78,67 @@ func TestHistoryArchiveBackfillsOnlySentTextInDisplayOrder(t *testing.T) {
 }
 
 func TestHistoryArchiveBatchesCommittedUpdatesAndSkipsIdleWrites(t *testing.T) {
-	log, db, archive := archiveFixture(t, time.Local)
-	year, month, date := time.Now().Date()
-	now := time.Date(year, month, date, 12, 0, 0, 0, time.Local)
-	user := archiveItem("outgoing:normal", "user", "accepted", "original", now)
-	user.RequestID = "normal"
-	log.Observe([]api.Item{user, archiveItem("older", "assistant", "completed", "older", now.AddDate(0, 0, -10))})
-	if err := log.flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	ticks := make(chan time.Time)
-	log.projection.Go(func() { log.runHistoryArchive(archive.dataRoot, nil, ticks) })
-
-	localDay := localArchiveDay(now)
-	path := archive.path(localDay)
-	olderPath := archive.path(localArchiveDay(now.AddDate(0, 0, -10)))
-	awaitArchive(t, path, "user: original")
-	awaitArchive(t, olderPath, "older")
-	original := archiveInfo(t, path)
-	older := archiveInfo(t, olderPath)
-
-	echo := archiveItem("native-echo", "user", "completed", "model-only wrapper", now.Add(time.Minute))
-	echo.RequestID = user.RequestID
-	reply := archiveItem("answer", "assistant", "inProgress", "partial", now.Add(time.Second))
-	log.Observe([]api.Item{echo, reply})
-	if err := log.flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	tick := func() {
-		t.Helper()
-		select {
-		case ticks <- now:
-		case <-time.After(5 * time.Second):
-			t.Fatal("archive loop did not accept a batch")
+	synctest.Test(t, func(t *testing.T) {
+		log, db, archive := archiveFixture(t, time.Local)
+		year, month, date := time.Now().Date()
+		now := time.Date(year, month, date, 12, 0, 0, 0, time.Local)
+		user := archiveItem("outgoing:normal", "user", "accepted", "original", now)
+		user.RequestID = "normal"
+		log.Observe([]api.Item{user, archiveItem("older", "assistant", "completed", "older", now.AddDate(0, 0, -10))})
+		if err := log.flush(t.Context()); err != nil {
+			t.Fatal(err)
 		}
-	}
-	tick()
-	tick() // The preceding batch must have finished before the next receive.
-	version := archiveDataVersion(t, db)
-	tick()
-	if got := archiveDataVersion(t, db); got != version {
-		t.Fatalf("idle batches changed SQLite data version from %d to %d", version, got)
-	}
-	assertArchiveUnchanged(t, path, original)
-	assertArchiveUnchanged(t, olderPath, older)
+		ticks := make(chan time.Time)
+		log.projection.Go(func() { log.runHistoryArchive(archive.dataRoot, nil, ticks) })
+		waitForBatch := func() {
+			t.Helper()
+			// The projector goes back to waiting for a tick after publishing and recording its result.
+			synctest.Wait()
+			if log.ArchiveIssue() {
+				t.Fatal("archive batch left an outstanding issue")
+			}
+		}
+		waitForBatch()
 
-	reply.Text, reply.Status = "final reply", "completed"
-	log.Observe([]api.Item{reply})
-	if err := log.flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	assertArchiveUnchanged(t, path, original) // A commit alone must not publish.
-	tick()
-	awaitArchive(t, path, "final reply")
-	checkArchive(t, path, now.Format("[15:04]\n")+"user: original\n\nfinal reply\n")
-	assertArchiveUnchanged(t, olderPath, older)
+		localDay := localArchiveDay(now)
+		path := archive.path(localDay)
+		olderPath := archive.path(localArchiveDay(now.AddDate(0, 0, -10)))
+		checkArchive(t, path, now.Format("[15:04]\n")+"user: original\n")
+		checkArchive(t, olderPath, now.Format("[15:04]\n")+"older\n")
+		original := archiveInfo(t, path)
+		older := archiveInfo(t, olderPath)
+
+		echo := archiveItem("native-echo", "user", "completed", "model-only wrapper", now.Add(time.Minute))
+		echo.RequestID = user.RequestID
+		reply := archiveItem("answer", "assistant", "inProgress", "partial", now.Add(time.Second))
+		log.Observe([]api.Item{echo, reply})
+		if err := log.flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		tick := func() {
+			t.Helper()
+			ticks <- now
+			waitForBatch()
+		}
+		tick()
+		version := archiveDataVersion(t, db)
+		tick()
+		if got := archiveDataVersion(t, db); got != version {
+			t.Fatalf("idle batches changed SQLite data version from %d to %d", version, got)
+		}
+		assertArchiveUnchanged(t, path, original)
+		assertArchiveUnchanged(t, olderPath, older)
+
+		reply.Text, reply.Status = "final reply", "completed"
+		log.Observe([]api.Item{reply})
+		if err := log.flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		assertArchiveUnchanged(t, path, original) // A commit alone must not publish.
+		tick()
+		checkArchive(t, path, now.Format("[15:04]\n")+"user: original\n\nfinal reply\n")
+		assertArchiveUnchanged(t, olderPath, older)
+	})
 }
 
 func TestHistoryArchiveRestartsAndRetriesOnlyOutstandingDates(t *testing.T) {

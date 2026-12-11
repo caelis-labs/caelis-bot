@@ -15,7 +15,8 @@ when the app reports Connected.
    If needed, use Copy complete pairing link and open it privately in a browser.
    A plain Bot URL or username search cannot identify the pairing attempt.
 4. Confirm the displayed account in Caelis Bot settings. Receiving Start alone
-   does not authorize it.
+   does not authorize it. If pairing changes, review the current account and
+   ask the user to confirm it again in settings.
 
 Offer one short step at a time when needed. No server, webhook or command-line
 setup is required. For an existing Bot, stop its previous app's Telegram connection

@@ -23,11 +23,11 @@ func (s *Service) ConnectTelegram(token string, takeOver bool) (telegram.Status,
 	defer cancel()
 	return s.telegram.Connect(ctx, token, takeOver)
 }
-func (s *Service) ConfirmTelegram() (telegram.Status, error) {
+func (s *Service) ConfirmTelegram(confirmationID string) (telegram.Status, error) {
 	if s.telegram == nil {
 		return s.TelegramStatus(), errors.New("unavailable")
 	}
-	return s.telegram.Confirm()
+	return s.telegram.Confirm(confirmationID)
 }
 func (s *Service) DisconnectTelegram() (telegram.Status, error) {
 	if s.telegram == nil {
