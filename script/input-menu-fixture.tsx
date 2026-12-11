@@ -14,6 +14,7 @@ const w=window as any;
 const params=new URLSearchParams(location.search),view=params.get('view')||'chat';
 if(params.has('fallback'))for(const method of ['showPopover','hidePopover','togglePopover'])Object.defineProperty(HTMLElement.prototype,method,{value:undefined,configurable:true});
 document.body.dataset.surface=view==='chat'||view==='streaming'?'context':'settings';
+if(params.has('native-webkit'))document.documentElement.dataset.nativeWebkit='';
 const root=createRoot(document.getElementById('root')!);
 const bridge={read:async()=>({preference:'zh-CN' as const,locale:'zh-CN' as const,revision:1}),save:async()=>({preference:'zh-CN' as const,locale:'zh-CN' as const,revision:1}),subscribe:()=>()=>{}};
 const models:ModelOption[]=['deepseek-flash','deepseek-v4-pro'].map((model,i)=>({model,name:i?'DeepSeek v4-pro':'DeepSeek flash',efforts:['none','low','high','max'],defaultEffort:'high',serviceTiers:[],default:!i,imageInput:false,description:''}));
@@ -28,7 +29,8 @@ root.render(<I18nProvider bridge={bridge}>{view==='streaming'?<StreamingFixture/
 const delay=(ms=0)=>new Promise(r=>setTimeout(r,ms));
 const check=(ok:unknown,message:string)=>{if(!ok)throw Error(message)};
 const wait=async(test:()=>boolean)=>{const end=Date.now()+6000;while(!test()){if(Date.now()>end)throw Error('fixture timeout');await delay(20)}};
-const placeholder=(el:HTMLElement)=>!['none','normal','""'].includes(getComputedStyle(el,'::before').content);
+const hintPseudo=params.has('native-webkit')?'::after':'::before';
+const placeholder=(el:HTMLElement)=>!['none','normal','""'].includes(getComputedStyle(el,hintPseudo).content);
 const input=(el:HTMLElement)=>el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',isComposing:true}));
 const compose=(el:HTMLElement,type:string,data='')=>el.dispatchEvent(new CompositionEvent(type,{bubbles:true,data}));
 const key=(el:HTMLElement,key:string,keyCode=0,isComposing=false)=>{const e=new KeyboardEvent('keydown',{key,keyCode,isComposing,bubbles:true,cancelable:true});el.dispatchEvent(e);return e;};

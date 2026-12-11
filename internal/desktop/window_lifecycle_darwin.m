@@ -34,7 +34,7 @@ int bot_window_visible(void *pointer) {
 }
 int bot_window_pet_can_hide(void *pointer) {
     NSWindow *window = (__bridge NSWindow *)pointer;
-    return window.visible && !window.miniaturized && !window.attachedSheet;
+    return NSApp.active && window.keyWindow && window.visible && !window.miniaturized && !window.attachedSheet;
 }
 void bot_sync_dock(void *history, void *settings, int opening) {
     // Promote before ordering a contextual window in. Never use occlusion:

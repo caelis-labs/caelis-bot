@@ -21,6 +21,7 @@ PY
 cat > "$directory/main.m" <<'OBJC'
 #import <Cocoa/Cocoa.h>
 #include <assert.h>
+#include "native_darwin.h"
 @interface ProbeApplication : NSApplication
 @property NSUInteger unhideCalls;
 @end
@@ -74,6 +75,9 @@ int main(void) {@autoreleasepool{
     assert(app.unhideCalls==unhide);assert(chatBefore>=0 && settingsBefore>=0);
     assert(chatAfter==chatBefore && settingsAfter==settingsBefore);
     assert(!app.active && !chat.keyWindow && !settings.keyWindow && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==front);
+    // An ordered-in background chat must be recalled by the next pet click.
+    assert(bot_window_open((__bridge void *)chat));
+    assert(!bot_window_pet_can_hide((__bridge void *)chat));
     [chat orderOut:nil];[settings orderOut:nil];
     bot_apply((__bridge void *)host,50,50,1,0);assert(!host.pet.visible);
     bot_apply((__bridge void *)host,50,50,1,1);assert(host.pet.visible && !chat.visible && !settings.visible);
@@ -85,5 +89,6 @@ int main(void) {@autoreleasepool{
     puts("PASS: repeated pet layout preserves contextual order; closed windows stay closed; explicit opens work.");
 }return 0;}
 OBJC
-clang -fobjc-arc -fblocks -I "$directory" -framework Cocoa "$directory/main.m" -o "$directory/fixture"
+clang -fobjc-arc -fblocks -I "$directory" -I internal/desktop -framework Cocoa \
+    "$directory/main.m" internal/desktop/window_lifecycle_darwin.m -o "$directory/fixture"
 "$directory/fixture"

@@ -150,7 +150,7 @@ func Run(assets fs.FS) error {
 	history := nativeApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "history", Title: appName, Width: 640, Height: 700, MinWidth: 420, MinHeight: 360,
 		Hidden: true, URL: "/?surface=context&chrome=native", EnableFileDrop: true, BackgroundType: application.BackgroundTypeTransparent,
-		Mac: application.MacWindow{Backdrop: application.MacBackdropTransparent, TitleBar: application.MacTitleBar{AppearsTransparent: true}},
+		Mac: application.MacWindow{Backdrop: application.MacBackdropTransparent, TitleBar: application.MacTitleBar{AppearsTransparent: true, HideTitle: true}},
 	})
 	preview := nativeApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "artifact-preview", Title: appName, Width: 820, Height: 620, MinWidth: 520, MinHeight: 360,
