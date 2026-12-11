@@ -102,9 +102,7 @@ func TestNativePrivateHostLifecycle(t *testing.T) {
 				waitFixtureDTW(t, ctx, s.client, session)
 				reportFixtureProcesses(t, ctx, fixture, foreground, false)
 				if scenario == "reconnect_replacement" {
-					if err := fixture.StopForeground(ctx); err != nil {
-						t.Fatal(err)
-					}
+					fixture.stopIdle(t, ctx, client, info.InstanceId)
 					// The fixture never starts another foreground command. The
 					// bound Bot must take its real same-Store service start path.
 					if err := s.Reconnect(ctx); err != nil {
