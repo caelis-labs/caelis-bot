@@ -60,7 +60,8 @@ type Status struct {
 type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
 	Hashes            []string `json:"hashes,omitempty"`
-	Rejected          []string `json:"rejected,omitempty"` // Exact known-rejected edit; retry only if content/markup changes.
+	RenderedCard      *bool    `json:"renderedCard,omitempty"` // nil for receipts written before card projection was tracked.
+	Rejected          []string `json:"rejected,omitempty"`     // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
 	AsyncBinding      string   `json:"asyncBinding,omitempty"`
@@ -1167,7 +1168,7 @@ func (b *Bridge) quotedMessage(m *tg.Message, bot, owner int64) *api.QuotedMessa
 	if q.Text == "" && b.host.Snapshot != nil {
 		for _, item := range b.host.Snapshot().Items {
 			if matches == 1 && item.Kind == "assistant" && itemKey(item) == q.LocalID && len(delivered.IDs) == 1 && delivered.IDs[0] == old.MessageID && len(delivered.Hashes) == 1 {
-				if body := b.readableReply(item); body != "" && delivered.Hashes[0] == digest(body) {
+				if body, _ := b.readableReply(item); body != "" && delivered.Hashes[0] == digest(body) {
 					q.Text, q.Role = body, "assistant"
 					break
 				}
@@ -1623,7 +1624,8 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			if skip {
 				continue
 			}
-			body := b.readableReply(i)
+			body, projection := b.readableReply(i)
+			bodyContext := context.WithValue(ctx, assistantCardProjectionKey{}, projection)
 			rendered := false
 			if b.host.TextControl != nil {
 				questions := b.host.TextControl.ChannelQuestions(i.ID)
@@ -1635,9 +1637,9 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
 			if !rendered && body != "" && i.Task != nil && i.Task.ID != "" {
-				b.sendTaskText(ctx, c, itemKey(i), chat, body, i.Task.Title)
+				b.sendTaskText(bodyContext, c, itemKey(i), chat, body, i.Task.Title)
 			} else if !rendered && body != "" {
-				b.sendAssistantText(ctx, c, itemKey(i), chat, body)
+				b.sendAssistantText(bodyContext, c, itemKey(i), chat, body)
 			}
 		}
 		for _, a := range i.Artifacts {
@@ -2085,10 +2087,6 @@ func (b *Bridge) sendTaskText(ctx context.Context, c client, key string, chat in
 	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
 }
 
-func (b *Bridge) readableReply(item api.Item) string {
-	return b.host.Cards.ProjectReply(item, b.host.Artifact, b.host.Chinese != nil && b.host.Chinese())
-}
-
 func (b *Bridge) sendAssistantText(ctx context.Context, c client, key string, chat int64, body string) {
 	messages := assistantOutboundMessages(body)
 	b.mu.Lock()
@@ -2182,8 +2180,13 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 	}
 	// An unchanged pre-role delivery must stay in place on upgrade/reconnect.
 	// A changed streaming item can still edit its original Telegram message ID.
+	projection, projected := ctx.Value(assistantCardProjectionKey{}).(assistantCardProjection)
 	b.mu.Lock()
 	record := b.state.Messages[key]
+	if projection.wouldDowngrade(record) {
+		b.mu.Unlock()
+		return
+	}
 	oldUnchanged := len(legacy) > 0 && len(record.IDs) == len(legacy) && len(record.Hashes) == len(legacy)
 	for part, message := range legacy {
 		if !oldUnchanged || record.IDs[part] <= 0 || record.Hashes[part] != outgoingDigest(message) {
@@ -2263,6 +2266,9 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		record = b.state.Messages[key]
 		if e == nil {
 			record.IDs[part], record.Hashes[part] = id, hash
+			if projected {
+				record.RenderedCard = new(projection.rendered)
+			}
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard
