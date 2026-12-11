@@ -37,7 +37,10 @@ func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
 		},
 	} {
 		t.Run(tc.runtime+"/"+tc.catalog.State, func(t *testing.T) {
-			a, err := newApplication(t.TempDir(), Host{}, func(id string) (providerFactory, error) {
+			root := t.TempDir()
+			// Complete selection diagnostics before TempDir cleanup can remove their directory.
+			// The product's asynchronous logger intentionally does not join writes on Close.
+			a, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 				return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) {
 					return &switchEngine{testEngine: newTestEngine(), id: id}, nil
 				}}, nil
