@@ -11,7 +11,7 @@
   "workerCloseTab": "Close tab: {title}",
   "splitRemote": "Remote",
   "modelCustomEndpoint": "Custom endpoint",
-  "splitEmpty": "No running or recently completed tasks",
+  "splitEmpty": "No tasks",
   "splitBotRecipient": "Message Caelis",
   "splitWorkerRecipient": "Reply to {title}",
   "originalChatUnavailable": "The original conversation is unavailable. Your reply was not sent.",

@@ -11,7 +11,7 @@
   "workerCloseTab": "关闭标签页：{title}",
   "splitRemote": "远端",
   "modelCustomEndpoint": "自定义端点",
-  "splitEmpty": "暂无运行中或最近完成的任务",
+  "splitEmpty": "暂无任务",
   "splitBotRecipient": "发给 Caelis",
   "splitWorkerRecipient": "回复「{title}」",
   "originalChatUnavailable": "原会话暂不可用，引用回复未发送。",

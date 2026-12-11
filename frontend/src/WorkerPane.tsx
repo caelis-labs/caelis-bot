@@ -14,17 +14,8 @@ import {workerReadFailure} from './worker-output-read';
 import {WorkerTabStrip} from './WorkerTabStrip';
 import type {WorkerTabs} from './worker-tabs';
 
-const recentTaskWindow=24*60*60*1000;
-// The original pet dock showed eight cards. Only completed work uses this budget.
-const taskListTarget=8;
-const isActive=(task:Task)=>{
- const state=knownWorkerTaskStatusKey(task.status);
- return state==='native.taskRunning'||state==='chat.statusSending'||task.canPromptWhileActive&&state==='native.taskApproval';
-};
-
 export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
- const [now,setNow]=useState(Date.now);
  const retryList=useRef<()=>void>(undefined);
  useLayoutEffect(()=>setFailed(false),[visible,list]);
  useEffect(()=>{
@@ -42,7 +33,6 @@ export function useWorkerTasks(visible:boolean,list:boolean){
    }catch{if(live)failure.fail();}
    finally{reading=false;}
    if(live&&list){
-    setNow(Date.now());
     timer=window.setTimeout(()=>void read(),3000);
    }
   };
@@ -57,7 +47,7 @@ export function useWorkerTasks(visible:boolean,list:boolean){
    window.removeEventListener('online',reconnect);
   };
  },[visible,list]);
- return {tasks,failed,now,retry:()=>retryList.current?.()};
+ return {tasks,failed,retry:()=>retryList.current?.()};
 }
 
 export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost,workerStatuses}:{
@@ -67,7 +57,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
  workerStatuses?:Readonly<Record<string,string>>;
 }){
  const {t}=useI18n();
- const {tasks,failed,now,retry}=taskList;
+ const {tasks,failed,retry}=taskList;
  const baseID=useId();
  const taskID=tabs.active?.task??'',list=!taskID;
  const [terminalTask,setTerminalTask]=useState('');
@@ -99,20 +89,10 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationUnavailable]);
- // WorkerTasks already orders by recorded activity, with a stable tie-break.
- const eligible=(list?tasks:undefined)?.filter(task=>!task.awaitingInput||task.canPromptWhileActive)??[];
- // A live turn can be running while its input receipt is still unresolved.
- const running=eligible.filter(isActive);
- const recent=eligible.filter(task=>{
-  if(task.status!=='completed'||task.outcome==='unknown'||task.outcome==='unconfirmed')return false;
-  const at=Date.parse(task.lastActivityAt??task.createdAt??'');
-  return at>=now-recentTaskWindow&&at<=now;
- }).slice(0,Math.max(0,taskListTarget-running.length));
- const visibleTasks=[...running,...recent];
  const row=(task:Task)=>{
   const title=task.title||t('chat.taskTitle');
   const machine=task.machine?task.machineName||t('chat.splitRemote'):'';
-  const state=knownWorkerTaskStatusKey(task.status)??'native.taskFinished';
+  const state=task.awaitingInput?'chat.statusAttention':knownWorkerTaskStatusKey(task.status)??'chat.statusUnknown';
   return <button type="button" className="desktop-worker-row" key={task.id} data-open={tabs.tabs.some(tab=>tab.task===task.id)||undefined} onClick={()=>selectTask(task.id)}>
    <span className="desktop-worker-row-title">
     <strong title={title}>{title}</strong>
@@ -135,9 +115,9 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
    <div className="desktop-worker-list" hidden={!list}>
     <h2 className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
     <div className="desktop-worker-list-scroll" ref={listScroll}>
-     {visibleTasks.map(row)}
+     {list&&tasks?.map(row)}
      {failed?<p role="status">{t('chat.taskListUnavailable')} <button type="button" className="text-action" onClick={retry}>{t('chat.taskRetryRead')}</button></p>:
-      !visibleTasks.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
+      !tasks?.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
     </div>
     <div className="conversation-scroll-thumb" ref={thumb} hidden aria-hidden="true"/>
    </div>
