@@ -35,10 +35,11 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const isWeb=!!web;
  const key=isWeb?webLayoutKey:desktopLayoutKey;
  const [layout,setLayout]=useState(()=>readLayout(key));
- const open=web?.open??layout.open;
+ const routeOpen=web?.open??layout.open;
  const route=web?.route;
- const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:layout.task));
- const taskID=tabs.active.task??'';
+ const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:layout.task,routeOpen));
+ const open=routeOpen&&!!tabs.active;
+ const taskID=tabs.active?.task??'';
  const [tabFocus,setTabFocus]=useState(0);
  const pendingTabNavigation=useRef<{route:WebNavigation;tabs:WorkerTabs;focus:boolean}>(undefined);
  const [compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
@@ -49,9 +50,10 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
  const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current,[]);
  const changeTabs=(next:WorkerTabs,focus:boolean)=>{
-  const task=next.active.task;
-  if(web&&(route?.task!==task||pendingTabNavigation.current)){
-   const target:WebNavigation=task?{view:'task',task}:{view:'tasks'};
+  const task=next.active?.task;
+  const view=task?'task':next.active?'tasks':'chat';
+  if(web&&(route?.view!==view||route?.task!==task||pendingTabNavigation.current)){
+   const target:WebNavigation=task?{view,task}:{view};
    // Apply the local tab edit only when Web navigation commits this route.
    pendingTabNavigation.current={route:target,tabs:next,focus};
    web.navigate(target);
@@ -59,6 +61,18 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   }
   setTabs(next);
   if(focus)setTabFocus(value=>value+1);
+ };
+ const closeTab=(id:number,focused:boolean)=>{
+  const next=closeWorkerTab(tabs,id);
+  if(next===tabs)return;
+  if(!next.active){
+   toggle.current?.focus({preventScroll:true});
+   changeTabs(next,false);
+   if(web)setTabs(next); // Collapse now while the Web route completes its guard.
+   else setLayout(value=>({...value,open:false,task:''}));
+   return;
+  }
+  changeTabs(next,focused||id===tabs.active?.id);
  };
  useLayoutEffect(()=>{
   const query=window.matchMedia(compactQuery);
@@ -138,8 +152,13 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const tasksLabel=t(!open?'chat.splitOpenTasks':compact?'chat.splitReturnChat':'chat.closeTaskPanel');
  const toggleWorkers=()=>{
   toggle.current?.focus({preventScroll:true});
-  if(web)web.toggle();
-  else setLayout(value=>({...value,open:!value.open}));
+  if(web){
+   if(!open&&!tabs.active)web.navigate({view:'tasks'});
+   else web.toggle();
+  }else{
+   if(!open&&!tabs.active)setTabs(selectWorkerList);
+   setLayout(value=>({...value,open:!value.open}));
+  }
  };
  const moveDivider=(event:PointerEvent<HTMLDivElement>)=>{
   if(drag.current?.pointer!==event.pointerId||!split.current)return;
@@ -189,7 +208,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true} terminalHost={terminalHost}
       selectTask={task=>changeTabs(openWorkerTab(tabs,task),true)}
       selectTab={id=>changeTabs(selectWorkerTab(tabs,id),true)}
-      closeTab={(id,focused)=>changeTabs(closeWorkerTab(tabs,id),focused||id===tabs.active.id)}
+      closeTab={closeTab}
       addTab={()=>changeTabs(addWorkerTab(tabs),true)}/>
     </aside>
    </div>

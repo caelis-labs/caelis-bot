@@ -167,8 +167,10 @@ async page=>{
  await expectActive(c);
  check(await tab(c).count()===1&&await tabs.count()===4,'capsule did not open the third task');
  await tab(c).press('Escape');
- await tab(c).press('ArrowLeft');
- await tab(b).press('ArrowRight');
+ await tab(c).press('Home');
+ await expectActive(a);
+ await tab(a).press('End');
+ await expectActive(c);
  await tooltip.getByText(c.title,{exact:true}).waitFor();
  check(await tooltip.innerText()===c.title,'missing model fields added placeholder text');
  check(await tab(c).locator('.worker-tab-title').evaluate(node=>node.scrollWidth>node.clientWidth),'long title was not ellipsized');
@@ -273,15 +275,25 @@ async page=>{
   await active.press('Delete');
   await until(async()=>await active.getAttribute('id')!==previous,'close did not change selection');
  }
- const finalTab=await active.getAttribute('id');
  await active.press('Delete');
- await until(async()=>await active.getAttribute('id')!==finalTab,'closing the final tab did not replace it');
+ await pane.waitFor({state:'hidden'});
+ check(await toggle.getAttribute('aria-expanded')==='false','last task tab did not collapse the split');
+ check(await toggle.evaluate(node=>document.activeElement===node),'closing the last tab lost keyboard focus');
+ await page.screenshot({path:prefix+'-last-tab-closed.png'});
+ await toggle.click();
  await pane.locator('.desktop-worker-list').waitFor();
  await row(a).waitFor();
- check(await tabs.count()===1&&await active.getAttribute('aria-label')===(web?'新标签页':'New tab'),'last close failed to show one default list');
+ check(await tabs.count()===1&&await active.getAttribute('aria-label')===(web?'新标签页':'New tab'),'reopen failed to show one default list');
+ await pane.locator('.worker-tab-close').click();
+ await pane.waitFor({state:'hidden'});
+ check(await toggle.getAttribute('aria-expanded')==='false','closing the only new-tab page left an open split');
+ await toggle.click();
+ await row(a).waitFor();
+ check(await tabs.count()===1,'reopening after a blank tab close restored retired tabs');
+ await page.screenshot({path:prefix+'-default-list-reopened.png'});
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
  check(!errors.length,errors.join('\n'));
  return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
-  approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,finalList:true,errors};
+  approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,errors};
 }

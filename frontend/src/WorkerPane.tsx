@@ -69,7 +69,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
  const {t}=useI18n();
  const {tasks,failed,now,retry}=taskList;
  const baseID=useId();
- const taskID=tabs.active.task??'',list=!taskID;
+ const taskID=tabs.active?.task??'',list=!taskID;
  const [terminalTask,setTerminalTask]=useState('');
  const [terminalError,setTerminalError]=useState('');
  const listScroll=useRef<HTMLDivElement>(null),thumb=useRef<HTMLDivElement>(null);
@@ -132,7 +132,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
    detailsFor={detailsFor} select={selectTab} close={closeTab} add={addTab}/>
   {terminalHost&&reading&&native&&!remote&&terminalTask===taskID&&
    createPortal(<WorkerTerminalButton key={taskID} taskID={taskID} onError={failed=>setTerminalError(failed?taskID:'')}/>,terminalHost)}
-  <div className="desktop-worker-content" id={baseID+'-panel'} role="tabpanel" aria-labelledby={baseID+'-tab-'+tabs.active.id}>
+  <div className="desktop-worker-content" id={baseID+'-panel'} role="tabpanel" aria-labelledby={tabs.active?baseID+'-tab-'+tabs.active.id:undefined}>
    <div className="desktop-worker-list" hidden={!list}>
     <h2 className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
     <div className="desktop-worker-list-scroll" ref={listScroll}>

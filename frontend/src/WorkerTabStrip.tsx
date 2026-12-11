@@ -38,7 +38,7 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
    button.focus({preventScroll:true});
   }
   return()=>resize.disconnect();
- },[state.active.id,state.tabs.length,visible,focusRequest]);
+ },[state.active?.id,state.tabs.length,visible,focusRequest]);
  useLayoutEffect(()=>{
   if(!tipped||!anchor||!bar.current||!strip.current)return;
   const track=strip.current,container=bar.current,button=anchor.button;
@@ -74,7 +74,7 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
  return <div className="worker-tab-bar" ref={bar}>
   <div className="worker-tab-strip" ref={strip} role="tablist" aria-label={t('chat.workerTabList')}>
    {state.tabs.map((tab,index)=>{
-    const active=state.active.id===tab.id;
+    const active=state.active?.id===tab.id;
     const {title,running}:TabDetails=tab.task?detailsFor(tab.task):{title:t('chat.workerBlankTab')};
     return <div className="worker-tab" role="presentation" data-active={active||undefined} key={tab.id}>
      <button ref={active?selected:undefined} type="button" role="tab" id={`${baseID}-tab-${tab.id}`}
