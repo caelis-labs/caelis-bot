@@ -25,7 +25,7 @@ function TelegramLink({url,pairing=false,busy,label,nativeOpen}:{url:string;pair
  </>;
 }
 
-const issues=new Set(['invalid_token','network','occupied','webhook','credential','storage','blocked','unavailable','setup_failed','open_failed','pairing_failed','pairing_expired','delivery_uncertain','file_delivery_uncertain','file_unavailable','rate_limited','telegram_error','sync_busy','approval_unavailable']);
+const issues=new Set(['invalid_token','network','occupied','webhook','credential','storage','blocked','unavailable','setup_failed','open_failed','pairing_failed','pairing_expired','channel_pairing_changed','delivery_uncertain','file_delivery_uncertain','file_unavailable','rate_limited','telegram_error','sync_busy','approval_unavailable']);
 function issueKey(issue:string):MessageKey {return `settings.telegramIssue_${issues.has(issue)?issue:'setup_failed'}` as MessageKey;}
 
 export function TelegramSettings({active=true}:{active?:boolean}={}){
@@ -50,7 +50,16 @@ export function TelegramSettings({active=true}:{active?:boolean}={}){
   if(acting.current)return;acting.current=true;revision.current++;setPending(method==='ConnectTelegram'&&args[0]?'token':'manage');setError('');
   if(method==='ConnectTelegram')clearToken();
   try{const s=await desktop<TelegramStatus>(method,...args);if(alive.current){setStatus(s);setConfirmForget(false)}}
-  catch{if(alive.current){const current=++revision.current;try{const s=await desktop<TelegramStatus>('TelegramStatus');if(alive.current&&current===revision.current){setStatus(s);setError(s.issue||'setup_failed')}}catch{if(alive.current&&current===revision.current)setError('unavailable')}}}
+  catch(failure){
+   if(alive.current){
+    const changed=failure instanceof Error&&failure.message==='channel_pairing_changed';
+    const current=++revision.current;
+    try{
+     const s=await desktop<TelegramStatus>('TelegramStatus');
+     if(alive.current&&current===revision.current){setStatus(s);setError(changed&&s.confirmationId?'channel_pairing_changed':s.issue||(changed?'':'setup_failed'))}
+    }catch{if(alive.current&&current===revision.current)setError('unavailable')}
+   }
+  }
   finally{acting.current=false;if(alive.current)setPending(null)}
  };
  const open=async(pair:boolean)=>{try{await desktop('OpenTelegramSetup',pair);if(alive.current)setError('')}catch{if(alive.current)setError('open_failed')}};
@@ -116,7 +125,7 @@ export function TelegramSettings({active=true}:{active?:boolean}={}){
    </details>
   </div>}
   {phase==='pairing'&&<div className="telegram-step"><h3>{t('settings.telegramPairHeading')}</h3><p>{t('settings.telegramPairStep',{bot:status?.bot??''})}</p><TelegramLink url={telegramURL(status,true)} pairing busy={busy} label={t('settings.telegramOpenBot')} nativeOpen={()=>void open(true)}/><p className="settings-description">{t('settings.telegramPairWaiting')}</p><button type="button" className="text-action" disabled={busy} onClick={()=>void act('ConnectTelegram','',false)}>{t('settings.telegramNewPairLink')}</button></div>}
-  {phase==='candidate'&&<div className="telegram-step"><h3>{t('settings.telegramConfirmHeading')}</h3><p>{t('settings.telegramConfirmAccount',{account:status?.candidate??''})}</p><button type="button" className="primary" disabled={busy} onClick={()=>void act('ConfirmTelegram')}>{t('settings.telegramConfirm')}</button><p className="settings-description">{t('settings.telegramConfirmHelp')}</p></div>}
+  {phase==='candidate'&&<div className="telegram-step"><h3>{t('settings.telegramConfirmHeading')}</h3><p>{t('settings.telegramConfirmAccount',{account:status?.candidate??''})}</p><button type="button" className="primary" key={status?.confirmationId} disabled={busy||!status?.confirmationId} onClick={()=>void act('ConfirmTelegram',status?.confirmationId)}>{t('settings.telegramConfirm')}</button><p className="settings-description">{t('settings.telegramConfirmHelp')}</p></div>}
   {phase==='connected'&&<div className="telegram-step"><h3>@{status?.bot}</h3><p>{t('settings.telegramOwner',{account:status?.owner??''})}</p><TelegramLink url={telegramURL(status,true)} busy={busy} label={t('settings.telegramOpenBot')} nativeOpen={()=>void open(true)}/><p className="settings-description">{t('settings.telegramStayOnline')}</p></div>}
   {phase==='paused'&&<div className="telegram-step"><h3>@{status?.bot}</h3><p>{t('settings.telegramPausedHelp')}</p><button type="button" className="primary" disabled={busy} onClick={()=>void act('ConnectTelegram','',false)}>{t('settings.telegramResume')}</button></div>}
   {issue&&issue!=='invalid_token'&&<div className="telegram-notice" role="alert"><p>{t(issueKey(issue))}</p>

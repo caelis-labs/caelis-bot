@@ -8,7 +8,7 @@ import {backendRead} from './desktop';
 import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
 import type {WebNavigation} from './web-navigation';
-import {addWorkerTab,closeWorkerTab,initialWorkerTabs,openWorkerTab,selectWorkerList,selectWorkerTab,type WorkerTabs} from './worker-tabs';
+import {addWorkerTab,closeWorkerTab,initialWorkerTabs,openWorkerTab,selectWorkerList,selectWorkerTab,type WorkerTabFocusRequest,type WorkerTabs} from './worker-tabs';
 
 const readHistory=(id:string,before:string,signal:AbortSignal)=>backendRead<TaskConversation>(signal,'WorkerTaskHistory',id,before);
 const readObservation=(id:string,signal:AbortSignal)=>backendRead<WorkerTaskObservation>(signal,'WorkerTaskObservation',id);
@@ -41,8 +41,8 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const [restoreTask,setRestoreTask]=useState(()=>isWeb?'':layout.task);
  const open=routeOpen&&!!tabs.active;
  const taskID=tabs.active?.task??'';
- const [tabFocus,setTabFocus]=useState(0);
- const pendingTabNavigation=useRef<{route:WebNavigation;tabs:WorkerTabs;focus:boolean}>(undefined);
+ const [tabFocus,setTabFocus]=useState<WorkerTabFocusRequest>();
+ const pendingTabNavigation=useRef<{route:WebNavigation;tabs:WorkerTabs;focus?:WorkerTabFocusRequest}>(undefined);
  const [compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
  const [dragging,setDragging]=useState(false);
@@ -51,7 +51,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
  const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current&&!worker.current?.contains(document.activeElement),[]);
- const changeTabs=(next:WorkerTabs,focus:boolean)=>{
+ const changeTabs=(next:WorkerTabs,focus?:WorkerTabFocusRequest)=>{
   const task=next.active?.task;
   const view=task?'task':next.active?'tasks':'chat';
   if(web&&(route?.view!==view||route?.task!==task||pendingTabNavigation.current)){
@@ -63,19 +63,19 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   }
   if(!isWeb)setRestoreTask('');
   setTabs(next);
-  if(focus)setTabFocus(value=>value+1);
+  if(focus)setTabFocus(focus);
  };
  const closeTab=(id:number,focused:boolean)=>{
   const next=closeWorkerTab(tabs,id);
   if(next===tabs)return;
   if(!next.active){
    toggle.current?.focus({preventScroll:true});
-   changeTabs(next,false);
+   changeTabs(next);
    if(web)setTabs(next); // Collapse now while the Web route completes its guard.
    else setLayout(value=>({...value,open:false,task:''}));
    return;
   }
-  changeTabs(next,focused||id===tabs.active?.id);
+  changeTabs(next,focused||id===tabs.active?.id?{keyboard:false}:undefined);
  };
  useLayoutEffect(()=>{
   const query=window.matchMedia(compactQuery);
@@ -101,7 +101,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    }
    setTabs(value=>openWorkerTab(value,task));
    setLayout(value=>({...value,open:true}));
-   setTabFocus(value=>value+1);
+   setTabFocus({keyboard:false});
   };
   window.addEventListener('history-open',opened);
   return()=>window.removeEventListener('history-open',opened);
@@ -112,11 +112,11 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   pendingTabNavigation.current=undefined;
   if(pending?.route===route){
    setTabs(pending.tabs);
-   if(pending.focus)setTabFocus(value=>value+1);
+   if(pending.focus)setTabFocus(pending.focus);
   }else if(route.view==='task'&&route.task){
    const task=route.task;
    setTabs(value=>openWorkerTab(value,task));
-   setTabFocus(value=>value+1);
+   setTabFocus({keyboard:false});
   }else if(route.view==='tasks'){
    setTabs(selectWorkerList);
   }
@@ -205,10 +205,10 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
      <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true} terminalHost={terminalHost} workerStatuses={workerStatuses}
-      selectTask={task=>changeTabs(openWorkerTab(tabs,task),true)}
-      selectTab={id=>changeTabs(selectWorkerTab(tabs,id),true)}
+      selectTask={task=>changeTabs(openWorkerTab(tabs,task),{keyboard:false})}
+      selectTab={(id,keyboard=false)=>changeTabs(selectWorkerTab(tabs,id),{keyboard})}
       closeTab={closeTab}
-      addTab={()=>changeTabs(addWorkerTab(tabs),true)}/>
+      addTab={()=>changeTabs(addWorkerTab(tabs),{keyboard:false})}/>
     </aside>
    </div>
   </div>

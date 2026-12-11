@@ -7,9 +7,16 @@ import {delimiter,join} from 'node:path';
 import {windowsVersion} from './windows-version.mjs';
 import {releaseVersion} from './release-version.mjs';
 
-const hasPowerShell=spawnSync('pwsh',['-NoProfile','-Command','exit 0']).status===0;
+// Startup JIT profile writes during PowerShell shutdown are unrelated to the pins fixture.
+const powerShellEnv={...process.env,DOTNET_MultiCoreJitNoProfileGather:'1'};
+const runPowerShell=(args,options={})=>spawnSync('pwsh',['-NoProfile','-NonInteractive',...args],{
+ encoding:'utf8',timeout:15000,env:powerShellEnv,...options,
+});
+const powerShellProbe=runPowerShell(['-Command','exit 0']);
 
-test('Windows environment derives pins from repository files and rejects incompatible tools',{skip:!hasPowerShell},async t=>{
+test('Windows environment derives pins from repository files and rejects incompatible tools',{skip:powerShellProbe.error?.code==='ENOENT'},async t=>{
+ assert.ifError(powerShellProbe.error);
+ assert.equal(powerShellProbe.status,0,powerShellProbe.stdout+powerShellProbe.stderr);
  const root=mkdtempSync(join(tmpdir(),'bot-windows-env-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  mkdirSync(join(root,'script'));
@@ -36,11 +43,14 @@ function go {
  const run=(versions=pins,reports={})=>{
   writeFileSync(join(root,'.node-version'),versions.node+'\n');
   writeFileSync(join(root,'go.mod'),`module example.com/windows-env-test\n\ngo ${versions.go}\n${versions.wails?`\nrequire github.com/wailsapp/wails/v3 ${versions.wails}\n`:''}`);
-  return spawnSync('pwsh',['-NoProfile','-NonInteractive','-File',join(root,'probe.ps1')],{
-   cwd:root,encoding:'utf8',timeout:15000,
-   env:{...process.env,[pathKey]:process.env[pathKey]+delimiter+extraGo,GOWORK:'off',GOTOOLCHAIN:'local',GOPROXY:'off',
+  const result=runPowerShell(['-File',join(root,'probe.ps1')],{
+   cwd:root,
+   env:{...powerShellEnv,[pathKey]:powerShellEnv[pathKey]+delimiter+extraGo,GOWORK:'off',GOTOOLCHAIN:'local',GOPROXY:'off',
     BOT_TEST_NODE:`v${versions.node}`,BOT_TEST_GO:`go version go${versions.go} windows/amd64`,...reports},
   });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null,result.stdout+result.stderr);
+  return result;
  };
  await t.test('reads alternate pins with multiple Go installations on PATH',()=>{
   for(const versions of [pins,{node:'97.6.5',go:'1.21.9',wails:'v3.0.0-alpha.9'}]){
