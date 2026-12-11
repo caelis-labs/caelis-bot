@@ -49,7 +49,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const [workerStatuses,setWorkerStatuses]=useState<Readonly<Record<string,string>>>();
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
- const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current,[]);
+ const canAutoFocusChat=useCallback(()=>document.activeElement!==toggle.current&&!worker.current?.contains(document.activeElement),[]);
  const changeTabs=(next:WorkerTabs,focus:boolean)=>{
   const task=next.active?.task;
   const view=task?'task':next.active?'tasks':'chat';

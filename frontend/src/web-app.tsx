@@ -53,7 +53,16 @@ export function WebApp({client}:{client:WebClient}){
   const prior=document.activeElement as HTMLElement|null;
   if(workspace.current)workspace.current.inert=true;
   const frame=requestAnimationFrame(()=>settingsPanel.current?.querySelector<HTMLElement>('.settings-navigation')?.focus());
-  return()=>{cancelAnimationFrame(frame);if(workspace.current)workspace.current.inert=false;if(prior?.isConnected)prior.focus({preventScroll:true});};
+  return()=>{
+   cancelAnimationFrame(frame);
+   if(workspace.current)workspace.current.inert=false;
+   if(prior?.isConnected){
+    // Return keyboard focus without reopening the tab's transient tooltip.
+    prior.dataset.restoringFocus='';
+    prior.focus({preventScroll:true});
+    delete prior.dataset.restoringFocus;
+   }
+  };
  },[settingsOpen]);
  useEffect(()=>{
   // This only controls editing affordances. The server checks the lease and

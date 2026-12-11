@@ -7,7 +7,7 @@ async page=>{
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const routeNames=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
- const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出并核对回归记录与原始验收结果','归档验收记录','比对公开资料','汇总回归结果']:
+ const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出并核对跨时区场景的完整回归记录、原始验收结果和历史兼容性','归档验收记录','比对公开资料','汇总回归结果']:
   ['Verify timestamps across time zones','Review release notes and changes','Compare test output with the original regression and acceptance evidence','Archive acceptance records','Compare public references','Summarize regression results'];
  const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
   createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',
@@ -158,6 +158,37 @@ async page=>{
  await tab(b).hover();
  await tooltip.getByText(b.title,{exact:true}).waitFor();
  check((await tooltip.innerText()).includes('fixture-provider-b')&&(await tooltip.innerText()).includes('gpt-fixture-b'),'B tooltip lost its own model identity');
+ const stillHidden=async label=>{
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  check(await tooltip.count()===0,label+' restored the previous tooltip');
+ };
+ const flipSplit=()=>toggle.evaluate(button=>button.click());
+ await flipSplit();
+ await pane.waitFor({state:'hidden'});
+ await flipSplit();
+ await expectActive(b);
+ await stillHidden('Reopening the split');
+ if(web){
+  const settings=method=>page.evaluate(async method=>{await (await import('/src/desktop.ts')).desktop(method);},method);
+  const overlay=page.locator('.web-settings-panel');
+  await page.keyboard.press('Tab');
+  await tab(b).focus();
+  await tooltip.getByText(b.title,{exact:true}).waitFor();
+  await settings('OpenSettings');
+  await overlay.waitFor();
+  await stillHidden('Covering the split with settings');
+  await settings('CloseSettings');
+  await overlay.waitFor({state:'hidden'});
+  await expectActive(b);
+  await stillHidden('Returning from settings');
+  check(await tab(b).evaluate(button=>button===document.activeElement),'settings did not restore keyboard focus to the prior Worker tab');
+  await page.screenshot({path:'output/playwright/pr432/worker-return-from-settings.png'});
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await tooltip.getByText(b.title,{exact:true}).waitFor();
+ }
+ await tab(b).hover();
+ await tooltip.getByText(b.title,{exact:true}).waitFor();
  if(!web){
   const terminal=page.locator('.desktop-window-tools .worker-terminal-action button');
   await terminal.waitFor();
@@ -203,6 +234,38 @@ async page=>{
   await expectActive(task);
   await scroll.getByText(task.id+' · 36',{exact:false}).waitFor();
  }
+ const tooltipPosition=async(task,width,label)=>{
+  await page.setViewportSize({width,height:860});
+  const anchor=tab(task);
+  await page.mouse.move(5,95);
+  await anchor.evaluate(button=>{
+   const strip=button.closest('.worker-tab-strip');
+   strip.scrollLeft+=button.parentElement.getBoundingClientRect().right-strip.getBoundingClientRect().right;
+  });
+  await anchor.hover();
+  await tooltip.getByText(task.title,{exact:true}).waitFor();
+  const position=await anchor.evaluate(button=>{
+   const bar=button.closest('.worker-tab-bar'),tip=bar.querySelector('.worker-tab-tooltip');
+   const box=bar.getBoundingClientRect(),target=button.getBoundingClientRect(),popup=tip.getBoundingClientRect();
+   const expected=Math.max(8,Math.min(target.left-box.left,box.width-popup.width-8));
+   return {left:popup.left-box.left,expected,width:popup.width,gutter:box.right-popup.right,anchor:target.left-box.left,barWidth:box.width};
+  });
+  check(Math.abs(position.left-position.expected)<=1&&position.gutter>=7,'tooltip used a fixed width or overflowed: '+JSON.stringify(position));
+  await page.screenshot({path:'output/playwright/pr432/worker-'+(web?'web':'desktop')+'-'+label+'.png'});
+  return position;
+ };
+ const shortTooltip=await tooltipPosition(tasks.at(-1),1440,'short-right-wide');
+ const shortTooltipCompact=await tooltipPosition(tasks.at(-1),600,'short-right-compact');
+ check(shortTooltipCompact.left>shortTooltipCompact.barWidth-328+8&&Math.abs(shortTooltipCompact.left-shortTooltipCompact.anchor)<=1,'short fixture does not exercise the former fixed-width clamp');
+ await page.setViewportSize({width:1440,height:860});
+ await tab(c).click();
+ await expectActive(c);
+ const longTooltipWide=await tooltipPosition(c,1440,'long-wide');
+ const longTooltipCompact=await tooltipPosition(c,600,'long-right-compact');
+ check(Math.abs(longTooltipCompact.gutter-8)<=1,'long fixture does not reach the right gutter');
+ const longTooltip=await tooltipPosition(c,390,'long-narrow');
+ await page.setViewportSize({width:1440,height:860});
+ await page.mouse.move(6,95);
  heldRead=undefined;
  holdRead='fresh';
  await tab(a).click();
@@ -328,5 +391,6 @@ async page=>{
  check(!errors.length,errors.join('\n'));
  return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
-  approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,errors};
+  approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,
+  tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};
 }

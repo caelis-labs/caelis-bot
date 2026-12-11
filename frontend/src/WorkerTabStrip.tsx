@@ -23,7 +23,14 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
  const tipID=baseID+'-tab-tooltip';
  const lastFocusRequest=useRef(focusRequest);
  useLayoutEffect(()=>{
-  if(!visible||!strip.current||!selected.current)return;
+  if(!visible){
+   lastFocusRequest.current=focusRequest;
+   setHovered(null);
+   setFocused(null);
+   setInView(false);
+   return;
+  }
+  if(!strip.current||!selected.current)return;
   const viewport=strip.current,button=selected.current;
   const reveal=()=>{
    const tab=button.parentElement!.getBoundingClientRect(),port=viewport.getBoundingClientRect();
@@ -40,17 +47,18 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   return()=>resize.disconnect();
  },[state.active?.id,state.tabs.length,visible,focusRequest]);
  useLayoutEffect(()=>{
-  if(!tipped||!anchor||!bar.current||!strip.current)return;
-  const track=strip.current,container=bar.current,button=anchor.button;
+  if(!tipped||!anchor||!bar.current||!strip.current||!tooltip.current)return;
+  const track=strip.current,container=bar.current,button=anchor.button,popup=tooltip.current;
   const place=()=>{
    const rect=button.getBoundingClientRect(),bounds=container.getBoundingClientRect(),port=track.getBoundingClientRect();
    setInView(rect.right>port.left&&rect.left<port.right);
-   setLeft(Math.max(8,Math.min(rect.left-bounds.left,bounds.width-328)));
+   setLeft(Math.max(8,Math.min(rect.left-bounds.left,bounds.width-popup.getBoundingClientRect().width-8)));
   };
   place();
   const resize=new ResizeObserver(place);
   resize.observe(container);
   resize.observe(track);
+  resize.observe(popup);
   track.addEventListener('scroll',place,{passive:true});
   return()=>{resize.disconnect();track.removeEventListener('scroll',place);};
  },[anchor,tipped]);
@@ -70,7 +78,7 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   }
   event.preventDefault();
  };
- const tip=tipped&&inView?detailsFor(tipped.task!):undefined;
+ const tip=tipped?detailsFor(tipped.task!):undefined;
  return <div className="worker-tab-bar" ref={bar}>
   <div className="worker-tab-strip" ref={strip} role="tablist" aria-label={t('chat.workerTabList')}>
    {state.tabs.map((tab,index)=>{
@@ -79,11 +87,17 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
     return <div className="worker-tab" role="presentation" data-active={active||undefined} key={tab.id}>
      <button ref={active?selected:undefined} type="button" role="tab" id={`${baseID}-tab-${tab.id}`}
       aria-selected={active} aria-controls={`${baseID}-panel`} tabIndex={active?0:-1} aria-label={title}
-      aria-describedby={tip&&tipped&&tipped.id===tab.id?tipID:undefined}
+      aria-describedby={inView&&tipped&&tipped.id===tab.id?tipID:undefined}
       aria-description={running?t('native.taskRunning'):undefined}
-      onMouseEnter={event=>{if(tab.task)setHovered({id:tab.id,button:event.currentTarget});}}
+      onMouseMove={event=>{
+       const button=event.currentTarget;
+       if(visible&&tab.task)setHovered(previous=>previous?.button===button?previous:{id:tab.id,button});
+      }}
       onMouseLeave={event=>{if(!(event.relatedTarget instanceof Node&&tooltip.current?.contains(event.relatedTarget)))setHovered(null);}}
-      onFocus={event=>{if(tab.task&&event.currentTarget.matches(':focus-visible'))setFocused({id:tab.id,button:event.currentTarget});}}
+      onFocus={event=>{
+       const button=event.currentTarget;
+       if(visible&&tab.task&&button.matches(':focus-visible:not([data-restoring-focus])'))setFocused({id:tab.id,button});
+      }}
       onBlur={()=>setFocused(null)}
       onClick={()=>select(tab.id)} onKeyDown={event=>key(event,index)}>
       {!tab.task&&<ListBulletsIcon size={15} aria-hidden="true"/>}
@@ -98,7 +112,8 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   </div>
   <button type="button" className="worker-tab-add" aria-label={t('chat.workerNewTab')} title={t('chat.workerNewTab')}
    onClick={add}><PlusIcon size={17} aria-hidden="true"/></button>
-  {tip&&<div ref={tooltip} className="worker-tab-tooltip" id={tipID} role="tooltip" style={{left}} onMouseLeave={()=>setHovered(null)}>
+  {tip&&<div ref={tooltip} className="worker-tab-tooltip" id={tipID} role="tooltip"
+   style={{left,visibility:inView?undefined:'hidden'}} onMouseLeave={()=>setHovered(null)}>
    <strong>{tip.title}</strong>
    {tip.provider&&<div>{t('chat.workerTabProvider',{provider:tip.provider})}</div>}
    {tip.model&&<div>{t('chat.workerTabModel',{model:tip.model})}</div>}
