@@ -36,7 +36,7 @@ type Service struct {
 	workerSharing               api.WorkerSharingController
 	workerInteractions          any
 	workerFiles                 api.TaskFileReader
-	workerView                  api.WorkerTaskViewer
+	workerView                  api.WorkerTaskViewer // Guarded by mu.
 	workerQuestions             func(string) []api.QuestionCard
 	workerPendingInputs         func() map[string]bool
 	workerTaskApprovals         func() []api.Approval
@@ -498,7 +498,7 @@ func (s *Service) snapshotUnchanged(revision uint64, botStatus string, processEp
 }
 
 func (s *Service) reconcileTaskStartCards() {
-	if receipts, ok := s.workerView.(interface{ WorkerStartOutcome(string) string }); ok {
+	if receipts, ok := s.workerTaskView().(interface{ WorkerStartOutcome(string) string }); ok {
 		s.chat.ReconcileTaskStarts(receipts.WorkerStartOutcome)
 	}
 }
@@ -506,7 +506,7 @@ func (s *Service) reconcileTaskStartCards() {
 func (s *Service) ChatSnapshot(revision uint64, botStatus string, processEpoch string) api.ChatUpdate {
 	var workerStatuses map[string]string
 	var workerRevision uint64
-	if worker, ok := s.workerView.(interface {
+	if worker, ok := s.workerTaskView().(interface {
 		WorkerChatStatuses() (map[string]string, uint64)
 	}); ok {
 		workerStatuses, workerRevision = worker.WorkerChatStatuses()

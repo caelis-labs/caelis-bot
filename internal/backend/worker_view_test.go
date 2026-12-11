@@ -48,6 +48,59 @@ func TestChatWorkerSnapshotAdvancesWithoutResidentOrWorkbenchRead(t *testing.T) 
 	}
 }
 
+func TestChatSnapshotWhileWorkerViewIsConfigured(t *testing.T) {
+	engine := &revisionEngine{revision: 7, snapshotEngine: snapshotEngine{value: api.Snapshot{Revision: 7}}}
+	s := NewService(engine, nil, nil, nil, nil)
+	worker := &workerChatStatusFixture{statuses: map[string]string{"original-worker": "running"}, revision: 1}
+	start := make(chan struct{})
+	result := make(chan api.ChatUpdate, 1)
+	go func() {
+		<-start
+		result <- s.ChatSnapshot(0, "", "")
+	}()
+	// Match startup with an already-running observer. The first snapshot can
+	// precede or follow registration, but it cannot read a partial binding.
+	close(start)
+	s.ConfigureWorkerTaskView(worker)
+	first := <-result
+	if status := first.Snapshot.WorkerStatuses["original-worker"]; status != "" && status != "running" {
+		t.Fatalf("concurrent snapshot reported an invalid Worker status: %q", status)
+	}
+	next := s.ChatSnapshot(0, "", "")
+	if !next.Changed || next.Snapshot.WorkerStatuses["original-worker"] != "running" {
+		t.Fatalf("registered Worker view was not visible: %+v", next.Snapshot.WorkerStatuses)
+	}
+}
+
+type workerReceiptView struct {
+	workerViewFixture
+	workerWorkbenchControls
+	onSend func()
+}
+
+func (v workerReceiptView) SendTask(context.Context, api.TaskMessage) (api.Task, error) {
+	v.onSend()
+	return api.Task{}, nil
+}
+
+func (workerReceiptView) ReconcileTaskRequest(_ context.Context, id, request string) (api.WorkOperation, error) {
+	return api.WorkOperation{
+		WorkOperationQuery: api.WorkOperationQuery{TaskID: id, RequestID: request, Kind: "send"},
+		Outcome:            "accepted",
+	}, nil
+}
+
+func TestWorkerContinuationReconcilesThroughOriginalView(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	s.ConfigureWorkerTaskView(workerReceiptView{onSend: func() {
+		s.ConfigureWorkerTaskView(workerViewFixture{})
+	}})
+	receipt := s.ContinueWorkerTask(t.Context(), "original-worker", "original-request", "continue")
+	if receipt.ID != "original-request" || receipt.Outcome != "accepted" {
+		t.Fatalf("original Worker receipt was lost on view replacement: %+v", receipt)
+	}
+}
+
 func (f workerViewFixture) ListTasks() []api.Task { return f.tasks }
 func (f workerViewFixture) ReadTaskConversation(context.Context, string) (api.TaskConversation, error) {
 	return api.TaskConversation{}, nil
