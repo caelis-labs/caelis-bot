@@ -6,12 +6,15 @@ async page=>{
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const methods=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  const connected={phase:'connected',enabled:true,paired:true,owner:'fixt…chat',bot:'fixt…bot',issue:'',qrImage:'',expiresAt:0};
- let readCount=0, failStatus=false, pauseCount=0;
+ let readCount=0, failStatus=false, pauseCount=0, pauseID='';
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+  if(pauseID&&path==='/api/v1/operations/'+pauseID){
+   return route.fulfill({json:{state:'complete',error:'operation_rejected'}});
+  }
   const method=methods[path];
   if(method==='WorkerTasks')return route.fulfill({json:{value:[]}});
   if(method==='WeixinStatus'){
@@ -21,6 +24,7 @@ async page=>{
   }
   if(method==='PauseWeixin'){
    pauseCount++;
+   pauseID=route.request().postDataJSON().id;
    return route.fulfill({status:409,json:{error:'operation_rejected'}});
   }
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
