@@ -16,6 +16,14 @@ type chatWorkerState struct {
 	activityAt              int64
 }
 
+// Kept with the ledger's current activity, including when a different reader
+// observes the execution before the next chat observation.
+type chatWorkerObservation struct {
+	execution, legacyExecution, turn string
+	activityAt                       int64
+	stopPending                      bool
+}
+
 type chatWorkerSnapshot struct {
 	statuses map[string]string
 	revision uint64
@@ -37,7 +45,7 @@ func (m *Manager) WorkerChatStatuses() (map[string]string, uint64) {
 	return nil, 0
 }
 
-// Called under mu after the ledger has accepted its current execution samples.
+// Called under mu after the write commits the receipts this projection uses.
 func (m *Manager) projectChatWorkerStatuses(observed map[string]api.WorkState, retired map[string]bool, inputs chatWorkerInputs) {
 	states := make(map[string]chatWorkerState, len(observed))
 	statuses := make(map[string]string, len(observed))
@@ -54,23 +62,21 @@ func (m *Manager) projectChatWorkerStatuses(observed map[string]api.WorkState, r
 		}
 		prior, state := m.chatWorkerStates[id], chatWorkerState{}
 		v, seen := observed[id]
+		if !seen && retired[id] && r.Execution != "" && r.chatObservation.execution == r.Execution {
+			// The retired sample carries no current facts. Reuse only the view
+			// and turn observed together for the retained execution.
+			v = api.WorkState{Task: r.View, Activity: r.Activity, ExecutionKey: r.Execution, LegacyExecutionKey: r.chatObservation.legacyExecution,
+				TurnKey: r.chatObservation.turn, LastActivityAt: r.chatObservation.activityAt, StopPending: r.chatObservation.stopPending}
+			seen = true
+		}
 		sameExecution := prior.execution != "" && (prior.execution == r.Execution || seen && prior.execution == v.LegacyExecutionKey)
 		waitingForExecution := r.FollowupBaseExecution != "" &&
 			(r.FollowupBaseExecution == r.Execution || seen && r.FollowupBaseExecution == v.LegacyExecutionKey) &&
 			r.RequestOutcomes[r.UserFollowup] == "accepted"
-		// A delayed sample from a retired execution says nothing about the
-		// current one. A missing terminal row can also be evicted by its owner.
-		if !seen {
-			if sameExecution && (retired[id] || terminal(prior.status)) &&
-				!m.inflight[id] && r.unsettledFollowup() == "" && r.View.Status == prior.status {
-				state = prior
-			} else if retired[id] && r.Execution != "" {
-				// Another ledger refresh may already have accepted the new run.
-				current := api.WorkState{Task: r.View, Activity: r.Activity, ExecutionKey: r.Execution}
-				if (r.View.Status == "working" || r.View.Status == "running") && m.workerStatusCurrent(r, current) {
-					state = chatWorkerState{execution: r.Execution, status: r.View.Status}
-				}
-			}
+		// An owner can evict its terminal row after the chat saw it.
+		if !seen && sameExecution && terminal(prior.status) &&
+			!m.inflight[id] && r.unsettledFollowup() == "" && r.View.Status == prior.status {
+			state = prior
 		}
 		if seen && v.Task.Status == r.View.Status && v.Activity == r.Activity &&
 			(v.ExecutionKey == "" || v.ExecutionKey == r.Execution) && m.workerStatusCurrent(r, v) {

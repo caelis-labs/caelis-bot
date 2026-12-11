@@ -62,6 +62,7 @@ type record struct {
 	UnknownSince        int64                              `json:"unknownSince,omitempty"`
 	UnknownNotice       string                             `json:"unknownNotice,omitempty"`
 	Activity            string                             `json:"-"`
+	chatObservation     chatWorkerObservation
 	// An idle continuation can be confirmed before the new native run appears.
 	FollowupBaseExecution string `json:"followupBaseExecution,omitempty"`
 }
@@ -373,6 +374,10 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		v.Task.Machine = r.View.Machine
 		r.View = v.Task
 		r.Activity = v.Activity
+		r.chatObservation = chatWorkerObservation{
+			execution: v.ExecutionKey, legacyExecution: v.LegacyExecutionKey, turn: v.TurnKey,
+			activityAt: v.LastActivityAt, stopPending: v.StopPending,
+		}
 		r.StopResolution = v.StopResolution
 		if r.OriginalPrompt == "" {
 			r.OriginalPrompt = v.OriginalPrompt
@@ -405,14 +410,14 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		}
 	}
 	m.metadataLocked()
-	if chatInputs != nil {
-		m.projectChatWorkerStatuses(currentStatuses, retired, *chatInputs)
-	}
 	if err := m.write(); err != nil {
-		for _, rollback := range receiptRollbacks {
+		for _, rollback := range slices.Backward(receiptRollbacks) {
 			rollback()
 		}
 		return states, err
+	}
+	if chatInputs != nil {
+		m.projectChatWorkerStatuses(currentStatuses, retired, *chatInputs)
 	}
 	if reportChanged && m.reportWake != nil {
 		m.reportWake()
