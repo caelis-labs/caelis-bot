@@ -48,13 +48,14 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
-	Enabled   bool   `json:"enabled"`
-	Bot       string `json:"bot"`
-	Owner     string `json:"owner"`
-	Paired    bool   `json:"paired"`
-	Candidate string `json:"candidate"`
-	PairURL   string `json:"pairURL"`
-	Issue     string `json:"issue"`
+	Enabled        bool   `json:"enabled"`
+	Bot            string `json:"bot"`
+	Owner          string `json:"owner"`
+	Paired         bool   `json:"paired"`
+	Candidate      string `json:"candidate"`
+	ConfirmationID string `json:"confirmationId,omitempty"`
+	PairURL        string `json:"pairURL"`
+	Issue          string `json:"issue"`
 }
 type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
@@ -98,6 +99,7 @@ type Bridge struct {
 	issue               string
 	loadErr             error
 	candidate           *tg.Message
+	confirmationID      string
 	nonce               string
 	expires             time.Time
 	cancel              context.CancelFunc
@@ -171,8 +173,9 @@ func (b *Bridge) Status() Status {
 	}
 	if b.nonce != "" && time.Now().Before(b.expires) {
 		s.PairURL = "https://t.me/" + b.state.Bot + "?start=" + b.nonce
-		if b.candidate != nil {
+		if b.candidate != nil && !b.closed && !b.updating {
 			s.Candidate = ownerName(b.candidate.From)
+			s.ConfirmationID = b.confirmationID
 		}
 	}
 	return s
@@ -291,6 +294,7 @@ func (b *Bridge) Connect(ctx context.Context, token string, takeOver bool) (Stat
 		b.state = document{Version: 1, Inputs: map[string]string{}, Messages: map[string]delivery{}}
 		b.secretIngress = map[int]string{}
 	}
+	b.nonce, b.confirmationID, b.candidate = "", "", nil
 	b.state.Enabled, b.state.BotID, b.state.Bot = true, me.ID, me.Username
 	b.issue = ""
 	e = b.saveLocked()
@@ -327,16 +331,19 @@ func (b *Bridge) launch(c client) {
 		b.nonce = base64.RawURLEncoding.EncodeToString(data[:])
 		b.expires = time.Now().Add(15 * time.Minute)
 		b.candidate = nil
+		b.confirmationID = ""
 	}
 	b.mu.Unlock()
 	go func() { defer close(done); b.run(ctx, c) }()
 }
-func (b *Bridge) Confirm() (Status, error) {
+func (b *Bridge) Confirm(confirmationID string) (Status, error) {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
 	b.mu.Lock()
-	if b.candidate == nil || b.nonce == "" || time.Now().After(b.expires) {
-		b.issue = "pairing_expired"
+	if b.closed || b.updating || b.state.ChatID != 0 || b.candidate == nil ||
+		b.nonce == "" || !time.Now().Before(b.expires) || confirmationID == "" || confirmationID != b.confirmationID {
 		b.mu.Unlock()
-		return b.Status(), errors.New("pairing_expired")
+		return b.Status(), &api.ActionRejectedError{Code: "channel_pairing_changed"}
 	}
 	m := b.candidate
 	b.state.ChatID, b.state.UserID, b.state.Owner = m.Chat.ID, m.From.ID, ownerName(m.From)
@@ -354,6 +361,7 @@ func (b *Bridge) Confirm() (Status, error) {
 	} else {
 		b.nonce = ""
 		b.candidate = nil
+		b.confirmationID = ""
 	}
 	b.mu.Unlock()
 	return b.Status(), e
@@ -366,6 +374,7 @@ func (b *Bridge) Disconnect() (Status, error) {
 	b.state.Enabled = false
 	b.nonce = ""
 	b.candidate = nil
+	b.confirmationID = ""
 	b.issue = ""
 	e := b.saveLocked()
 	b.mu.Unlock()
@@ -384,6 +393,7 @@ func (b *Bridge) Forget() (Status, error) {
 	b.issue = ""
 	b.nonce = ""
 	b.candidate = nil
+	b.confirmationID = ""
 	e := b.saveLocked()
 	b.mu.Unlock()
 	return b.Status(), e
@@ -869,9 +879,11 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	if chat == 0 {
 		// Validate and bind under one lock: a renewed/consumed nonce must not
 		// accept an update validated against the previous pairing attempt.
-		accepted := b.nonce != "" && time.Now().Before(b.expires) && m.Text == "/start "+b.nonce && (b.candidate == nil || b.candidate.From.ID == m.From.ID)
-		if accepted {
+		accepted := b.nonce != "" && time.Now().Before(b.expires) && m.Text == "/start "+b.nonce && (b.candidate == nil || (b.candidate.From.ID == m.From.ID && b.candidate.Chat.ID == m.Chat.ID))
+		if accepted && b.candidate == nil {
+			// Keep the displayed candidate immutable for this pairing link.
 			b.candidate = m
+			b.confirmationID = rand.Text()
 		}
 		b.mu.Unlock()
 		if accepted {
@@ -1158,8 +1170,8 @@ func (b *Bridge) quotedMessage(ctx context.Context, m *tg.Message, bot, owner in
 		defer cancel()
 		for _, item := range b.host.Snapshot().Items {
 			if matches == 1 && item.Kind == "assistant" && itemKey(item) == q.LocalID && len(delivered.IDs) == 1 && delivered.IDs[0] == old.MessageID && len(delivered.Hashes) == 1 {
-				if body, complete := b.readableReply(projectionCtx, item); complete && body != "" && delivered.Hashes[0] == digest(body) {
-					q.Text, q.Role = body, "assistant"
+				if reply := b.readableReply(projectionCtx, item); reply.Complete && reply.Body != "" && delivered.Hashes[0] == digest(reply.Body) {
+					q.Text, q.Role = reply.Body, "assistant"
 					break
 				}
 			}
@@ -1616,7 +1628,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			if skip {
 				continue
 			}
-			body, complete := b.readableReply(projectionCtx, i)
+			reply := b.readableReply(projectionCtx, i)
 			rendered := false
 			if b.host.TextControl != nil {
 				questions := b.host.TextControl.ChannelQuestions(i.ID)
@@ -1627,10 +1639,10 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				}
 				rendered = b.sendAsyncQuestion(ctx, c, itemKey(i), chat, questions)
 			}
-			if !rendered && complete && body != "" && i.Task != nil && i.Task.ID != "" {
-				b.sendTaskText(ctx, c, itemKey(i), chat, body, i.Task.Title)
-			} else if !rendered && complete && body != "" {
-				b.sendAssistantText(ctx, c, itemKey(i), chat, body)
+			if !rendered && reply.Complete && reply.Body != "" && i.Task != nil && i.Task.ID != "" {
+				b.sendTaskText(ctx, c, itemKey(i), chat, reply.Body, i.Task.Title)
+			} else if !rendered && reply.Complete && reply.Body != "" {
+				b.sendAssistantText(ctx, c, itemKey(i), chat, reply.Body)
 			}
 		}
 		for _, a := range i.Artifacts {

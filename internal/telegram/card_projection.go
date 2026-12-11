@@ -10,18 +10,18 @@ import (
 )
 
 type replyProjection struct {
-	digest [32]byte
-	cards  []string
+	digest   [32]byte
+	progress textchannel.ProjectionProgress
 }
 
 // An observation that runs out of time leaves the original snapshot available
 // for the next poll. Keep finished card blocks until that reply can be built.
-func (b *Bridge) readableReply(ctx context.Context, item api.Item) (string, bool) {
+func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.ReplyProjection {
 	if !textchannel.NeedsCardProjection(item) {
-		return item.Text, true
+		return textchannel.ReplyProjection{Body: item.Text, Complete: true}
 	}
 	if ctx.Err() != nil {
-		return "", false
+		return textchannel.ReplyProjection{}
 	}
 	chinese := b.host.Chinese != nil && b.host.Chinese()
 	key := itemKey(item)
@@ -38,14 +38,14 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) (string, bool
 	if previous.digest != digest {
 		previous = replyProjection{digest: digest}
 	}
-	body, cards, complete := b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, previous.cards)
+	result := b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, previous.progress)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if complete {
+	if result.Complete {
 		if b.cardProjections[key].digest == digest {
 			delete(b.cardProjections, key)
 		}
-	} else if len(cards) > len(previous.cards) {
+	} else if len(result.Progress.Cards) > len(previous.progress.Cards) {
 		if b.cardProjections == nil {
 			b.cardProjections = make(map[string]replyProjection)
 		}
@@ -58,7 +58,7 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) (string, bool
 				break
 			}
 		}
-		b.cardProjections[key] = replyProjection{digest: digest, cards: cards}
+		b.cardProjections[key] = replyProjection{digest: digest, progress: result.Progress}
 	}
-	return body, complete
+	return result
 }

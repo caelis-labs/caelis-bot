@@ -87,42 +87,81 @@ func NeedsCardProjection(item api.Item) bool {
 // ProjectReply preserves Markdown block ownership and the order of inline and
 // published cards. Ordinary file delivery still uses the caller's own ledger.
 func (p *CardProjector) ProjectReply(item api.Item, resolve func(string) (string, error), chinese bool) string {
-	body, _, _ := p.ProjectReplyContext(context.Background(), item, resolve, chinese, nil)
-	return body
+	return p.ProjectReplyContext(context.Background(), item, resolve, chinese, ProjectionProgress{}).Body
 }
 
-// ProjectReplyContext resumes this exact reply's completed cards. A canceled
-// observation returns no deliverable body. The caller can retain its original
-// source and these results without freezing or charging any part of the reply.
-func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, resolve func(string) (string, error), chinese bool, completed []string) (string, []string, bool) {
+// ProjectionProgress belongs to one exact reply and locale. Cards retain the
+// completed blocks so a later observation can resume in the original order.
+type ProjectionProgress struct {
+	Cards       []string `json:"cards,omitempty"`
+	HasFallback bool     `json:"hasFallback,omitempty"`
+}
+
+// ReplyProjection reports the result of the renderer. HasFallback records a
+// card that actually failed or was unavailable. Quoted text and the intentional
+// card-count omission do not change that flag.
+type ReplyProjection struct {
+	Body        string
+	Complete    bool
+	HasFallback bool
+	Progress    ProjectionProgress
+}
+
+func usesChatCardSource(item api.Item) bool {
+	return item.ChatText != "" && slices.ContainsFunc(item.Links, func(link api.ChatLink) bool {
+		return IsCardArtifact(link.File)
+	})
+}
+
+// CardProjectionSource keeps only what ProjectReplyContext uses. A reply with
+// an owned card link needs one Markdown representation and its link bindings.
+func CardProjectionSource(item api.Item) api.Item {
+	source := api.Item{Kind: item.Kind, Status: item.Status}
+	useChatText := item.Kind == "assistant" && usesChatCardSource(item)
+	if item.Kind == "assistant" {
+		if useChatText {
+			source.ChatText = item.ChatText
+		} else {
+			source.Text = item.Text
+		}
+		for _, link := range item.Links {
+			if useChatText || IsCardArtifact(link.File) {
+				source.Links = append(source.Links, api.ChatLink{Destination: link.Destination, File: link.File})
+			}
+		}
+	}
+	for _, file := range item.Artifacts {
+		if IsCardArtifact(file) {
+			source.Artifacts = append(source.Artifacts, file)
+		}
+	}
+	return source
+}
+
+// ProjectReplyContext resumes this exact reply's completed cards. Cancellation
+// returns progress and no deliverable body.
+func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, resolve func(string) (string, error), chinese bool, progress ProjectionProgress) ReplyProjection {
 	if ctx.Err() != nil {
-		return "", completed, false
+		return ReplyProjection{Progress: progress, HasFallback: progress.HasFallback}
 	}
 	if item.Kind != "assistant" && item.Kind != "tool" {
-		return item.Text, nil, true
+		return ReplyProjection{Body: item.Text, Complete: true}
 	}
-	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, completed: slices.Clone(completed)}
+	progress.Cards = slices.Clone(progress.Cards)
+	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, progress: progress}
 	receiving := item.Status == "inProgress"
 	body := ""
 	if item.Kind == "assistant" {
-		var links map[string]api.Artifact
-		var useChatText bool
+		links := make(map[string]api.Artifact, len(item.Links))
+		useChatText := usesChatCardSource(item)
 		for _, link := range item.Links {
-			if links == nil {
-				links = make(map[string]api.Artifact)
+			if useChatText || IsCardArtifact(link.File) {
+				links[markdownfile.Decode(link.Destination)] = link.File
 			}
-			links[markdownfile.Decode(link.Destination)] = link.File
-			useChatText = useChatText || IsCardArtifact(link.File) && item.ChatText != ""
 		}
 		source := item.Text
 		if useChatText {
 			source = item.ChatText
-		} else {
-			for destination, file := range links {
-				if !IsCardArtifact(file) {
-					delete(links, destination)
-				}
-			}
 		}
 		body = cards.projectReplyBody(source, links, receiving)
 	}
@@ -142,16 +181,16 @@ func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, 
 		}
 	}
 	if ctx.Err() != nil {
-		return "", cards.completed, false
+		return ReplyProjection{Progress: cards.progress, HasFallback: cards.progress.HasFallback}
 	}
-	return body, nil, true
+	return ReplyProjection{Body: body, Complete: true, HasFallback: cards.progress.HasFallback}
 }
 
 const replyCardLimit = 6
 
 type replyCards struct {
 	ctx       context.Context
-	completed []string
+	progress  ProjectionProgress
 	projector *CardProjector
 	resolve   func(string) (string, error)
 	chinese   bool
@@ -165,15 +204,16 @@ func (r *replyCards) appendCard(render func() string) string {
 	}
 	r.count++
 	if r.count <= replyCardLimit {
-		if r.count <= len(r.completed) {
-			return r.completed[r.count-1]
+		if r.count <= len(r.progress.Cards) {
+			return r.progress.Cards[r.count-1]
 		}
 		value := render()
 		if r.ctx.Err() != nil {
 			return ""
 		}
 		card := cardMarkdown(value, r.chinese)
-		r.completed = append(r.completed, card)
+		r.progress.Cards = append(r.progress.Cards, card)
+		r.progress.HasFallback = r.progress.HasFallback || value == ""
 		return card
 	}
 	if r.count == replyCardLimit+1 {

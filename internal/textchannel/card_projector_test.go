@@ -200,15 +200,15 @@ func TestCanceledFileProjectionRetainsAuthorizedBytes(t *testing.T) {
 		return path, nil
 	}
 	item := api.Item{Kind: "assistant", Status: "completed", Artifacts: []api.Artifact{{ID: "owned", Name: "owned.a2ui", A2UI: true}}}
-	body, progress, complete := projector.ProjectReplyContext(ctx, item, resolve, false, nil)
-	if complete || body != "" || len(progress) != 0 || reads != 1 {
-		t.Fatalf("canceled projection published or reread: complete=%t body=%q progress=%v reads=%d", complete, body, progress, reads)
+	result := projector.ProjectReplyContext(ctx, item, resolve, false, ProjectionProgress{})
+	if result.Complete || result.Body != "" || len(result.Progress.Cards) != 0 || reads != 1 {
+		t.Fatalf("canceled projection published or reread: complete=%t body=%q progress=%v reads=%d", result.Complete, result.Body, result.Progress, reads)
 	}
 	if err := os.WriteFile(path, []byte("later replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	body, _, complete = projector.ProjectReplyContext(t.Context(), item, resolve, false, progress)
-	if !complete || body != "**Card**\n\nauthorized original" || reads != 1 {
-		t.Fatalf("recovery changed the authorized input: complete=%t body=%q reads=%d", complete, body, reads)
+	result = projector.ProjectReplyContext(t.Context(), item, resolve, false, result.Progress)
+	if !result.Complete || result.Body != "**Card**\n\nauthorized original" || reads != 1 {
+		t.Fatalf("recovery changed the authorized input: complete=%t body=%q reads=%d", result.Complete, result.Body, reads)
 	}
 }

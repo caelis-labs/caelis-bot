@@ -4,14 +4,14 @@ import {PlusIcon} from '@phosphor-icons/react/dist/csr/Plus';
 import {XIcon} from '@phosphor-icons/react/dist/csr/X';
 import {useI18n} from './i18n';
 import {WorkerSpinner} from './WorkerTools';
-import type {WorkerTabs} from './worker-tabs';
+import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
 
 type TabDetails={title:string;provider?:string;model?:string;running?:boolean};
 type TooltipAnchor={id:number;button:HTMLButtonElement};
 
 export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,select,close,add}:{
- state:WorkerTabs;baseID:string;visible:boolean;focusRequest:number;detailsFor:(task:string)=>TabDetails;
- select:(id:number)=>void;close:(id:number,restoreFocus:boolean)=>void;add:()=>void;
+ state:WorkerTabs;baseID:string;visible:boolean;focusRequest?:WorkerTabFocusRequest;detailsFor:(task:string)=>TabDetails;
+ select:(id:number,keyboard?:boolean)=>void;close:(id:number,restoreFocus:boolean)=>void;add:()=>void;
 }){
  const {t}=useI18n();
  const strip=useRef<HTMLDivElement>(null),selected=useRef<HTMLButtonElement>(null);
@@ -43,6 +43,10 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   if(lastFocusRequest.current!==focusRequest){
    lastFocusRequest.current=focusRequest;
    button.focus({preventScroll:true});
+   // WebKit can omit :focus-visible after moving focus from a tab key handler.
+   if(focusRequest?.keyboard&&state.active?.task&&button===document.activeElement){
+    setFocused({id:state.active.id,button});
+   }
   }
   return()=>resize.disconnect();
  },[state.active?.id,state.tabs.length,visible,focusRequest]);
@@ -66,10 +70,10 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   if(event.nativeEvent.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
   const {tabs}=state;
   switch(event.key){
-   case 'ArrowLeft':select(tabs[(index+tabs.length-1)%tabs.length].id);break;
-   case 'ArrowRight':select(tabs[(index+1)%tabs.length].id);break;
-   case 'Home':select(tabs[0].id);break;
-   case 'End':select(tabs[tabs.length-1].id);break;
+   case 'ArrowLeft':select(tabs[(index+tabs.length-1)%tabs.length].id,true);break;
+   case 'ArrowRight':select(tabs[(index+1)%tabs.length].id,true);break;
+   case 'Home':select(tabs[0].id,true);break;
+   case 'End':select(tabs[tabs.length-1].id,true);break;
    case 'Delete':close(tabs[index].id,true);break;
    case 'Escape':
     if(!tipped)return;

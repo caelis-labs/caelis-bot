@@ -287,7 +287,9 @@ func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
 	}
 	bytes := len(q.Body)
 	for _, pending := range b.state.Delivery.Queue {
-		bytes += len(pending.Body)
+		if !pending.Projected {
+			bytes += len(pending.Body)
+		}
 	}
 	if q.Priority >= resultPriority && bytes > 512<<10 {
 		q.Body = capacityPreview(q.Body)

@@ -108,3 +108,72 @@ func TestDeferredCardKeepsLastSlotBatch(t *testing.T) {
 		t.Fatalf("projected neighbors lost their last-slot batch: sends=%q, quota=%d", sent, f.used())
 	}
 }
+
+func TestDeferredCardBacklogKeepsEverySourceAndOriginalParts(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.b.host.Cards = textchannel.NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte("var A2uiChannel = { projectChannelCard: s => s }")}})
+	f.b.state.Window.Used = windowSendLimit
+	const backlog = 96
+	prose := strings.Repeat("Original result text, with <markup> and exact bytes. ", 920)
+	for n := range backlog {
+		f.add(fmt.Sprint(n), fmt.Sprintf("%d\n\n<a2ui>\ncard-%d\n</a2ui>\n\n%s", n, n, prose), resultPriority)
+	}
+	f.poll()
+	info, err := os.Stat(f.b.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > weixinCheckpointLimit || len(f.sent()) != 0 || f.used() != windowSendLimit {
+		t.Fatalf("backlog checkpoint=%d B, sends=%d, used=%d", info.Size(), len(f.sent()), f.used())
+	}
+	f.reopen()
+	queue := f.b.state.Delivery.Queue
+	if len(queue) != backlog {
+		t.Fatalf("cold queue has %d of %d original replies", len(queue), backlog)
+	}
+	for n, q := range queue {
+		if q.Projection == nil || q.Projection.Item.Text != f.snapshot.Items[n].Text || len(q.Parts) != 0 {
+			t.Fatalf("cold source or unattempted status changed at %d", n)
+		}
+	}
+	f.snapshot.Items = nil
+	want := chunks("0\n\n**卡片**\n\ncard-0\n\n" + prose)
+	for observed := 0; observed < len(want); observed = len(f.sent()) {
+		f.reopen()
+		recoverDelivery(f, fmt.Sprintf("resume-%d", observed))
+		sent := f.sent()
+		if len(sent) <= observed || f.used() != len(sent)-observed || f.used() > windowSendLimit {
+			t.Fatalf("cold recovery stalled or charged incorrectly: before=%d after=%d used=%d", observed, len(sent), f.used())
+		}
+		for i := observed; i < min(len(sent), len(want)); i++ {
+			if sent[i] != want[i] {
+				t.Fatalf("original part %d changed", i)
+			}
+		}
+	}
+	first := f.b.state.Outputs["item:0:0"]
+	if first.State != "accepted" || first.Attempts != 1 || first.ClientID == "" {
+		t.Fatal("first part lost its original send receipt", first)
+	}
+	t.Logf("checkpoint_bytes=%d persisted_sources=%d original_parts=%d sends=%d", info.Size(), backlog, len(want), len(f.sent()))
+}
+
+func TestDeliveryCheckpointDoesNotReplaceReadableStateAtByteLimit(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.b.state.Window.Used = windowSendLimit
+	f.add("held", "<a2ui>\nretained\n</a2ui>", resultPriority)
+	f.poll()
+	b := f.b
+	b.mu.Lock()
+	b.state.Delivery.Queue = nil
+	b.state.Cursor = strings.Repeat("x", weixinCheckpointLimit)
+	err := b.saveLocked()
+	b.mu.Unlock()
+	if err == nil {
+		t.Fatal("published an unreadable checkpoint")
+	}
+	f.reopen()
+	if queue := f.b.state.Delivery.Queue; len(queue) != 1 || queue[0].Projection.Item.Text != "<a2ui>\nretained\n</a2ui>" {
+		t.Fatal("rejected checkpoint removed the earlier queued payload", queue)
+	}
+}

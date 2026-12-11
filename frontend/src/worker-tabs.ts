@@ -1,3 +1,4 @@
+export type WorkerTabFocusRequest={keyboard:boolean};
 export type WorkerTab={id:number;task?:string};
 export type WorkerTabs={tabs:WorkerTab[];active?:WorkerTab;nextID:number};
 

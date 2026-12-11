@@ -399,11 +399,11 @@ func TestPairingRequiresNoncePrivateChatAndDesktopConfirmation(t *testing.T) {
 	if b.candidate.From.ID != 20 {
 		t.Fatal("candidate was replaced")
 	}
-	s, e := b.Confirm()
+	s, e := b.Confirm(b.Status().ConfirmationID)
 	if e != nil || !s.Paired || b.state.UserID != 20 {
 		t.Fatal("confirm failed", e)
 	}
-	if _, e = b.Confirm(); e == nil {
+	if _, e = b.Confirm(b.Status().ConfirmationID); e == nil {
 		t.Fatal("consumed nonce accepted")
 	}
 }

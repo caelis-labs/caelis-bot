@@ -28,6 +28,7 @@ type queuedDelivery struct {
 	Key             string              `json:"key"`
 	Members         []string            `json:"members,omitempty"`
 	Body            string              `json:"body,omitempty"`
+	Payload         string              `json:"payload,omitempty"` // checkpoint only
 	Projection      *deliveryProjection `json:"projection,omitempty"`
 	Projected       bool                `json:"projected,omitempty"`
 	BodyExcerpt     bool                `json:"bodyExcerpt,omitempty"`
@@ -335,7 +336,7 @@ func (b *Bridge) deliveryDueLocked(q queuedDelivery, snapshot api.Snapshot, work
 			count++
 			body := item.Body
 			if item.Projection != nil {
-				body = item.Projection.Item.Text
+				body = item.Projection.Item.Text + item.Projection.Item.ChatText
 			}
 			units += textUnits(body)
 		}

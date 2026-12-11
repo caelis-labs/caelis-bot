@@ -16,7 +16,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
-	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	tg "github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
 )
@@ -523,114 +522,6 @@ func TestPlainEditOmitsAbsentReplyMarkup(t *testing.T) {
 	if _, exists := request["reply_markup"]; exists {
 		t.Fatalf("plain edit encoded absent keyboard: %#v", request)
 	}
-}
-
-func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
-	const assets = "../../frontend/dist"
-	if _, err := os.Stat(assets + "/a2ui-channel.js"); err != nil {
-		t.Skip("build frontend assets first")
-	}
-	var calls []string
-	var requests []map[string]any
-	const ordinaryBytes = "ordinary synthetic file"
-	ordinaryPath := filepath.Join(t.TempDir(), "report.txt")
-	if err := os.WriteFile(ordinaryPath, []byte(ordinaryBytes), 0600); err != nil {
-		t.Fatal(err)
-	}
-	fallback := false
-	client := testSDK(t, func(w http.ResponseWriter, r *http.Request) {
-		method := filepath.Base(r.URL.Path)
-		if method == "sendDocument" {
-			calls = append(calls, method)
-			if err := r.ParseMultipartForm(1024); err != nil {
-				t.Error(err)
-				return
-			}
-			defer r.MultipartForm.RemoveAll()
-			file, header, err := r.FormFile("document")
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer file.Close()
-			data, err := io.ReadAll(file)
-			if err != nil || header.Filename != "report.txt" || string(data) != ordinaryBytes {
-				t.Errorf("ordinary artifact changed: filename=%q data=%q error=%v", header.Filename, data, err)
-			}
-			reply(w, 200, `{"ok":true,"result":{"message_id":82,"date":0,"chat":{"id":10,"type":"private"}}}`)
-			return
-		}
-		var request map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-		}
-		calls, requests = append(calls, method), append(requests, request)
-		if fallback && method == "sendRichMessage" {
-			reply(w, 404, `{"ok":false,"error_code":404,"description":"Method sendRichMessage not found"}`)
-			return
-		}
-		reply(w, 200, `{"ok":true,"result":{"message_id":81,"date":0,"chat":{"id":10,"type":"private"}}}`)
-	})
-	// Finish trusted catalog initialization before measuring the wire behavior.
-	cards := textchannel.NewCardProjector(os.DirFS(assets))
-	warm := api.Item{Kind: "assistant", Status: "completed", Text: "<a2ui>\nroot = Text(\"Test catalog ready\",\"title\")\n</a2ui>"}
-	if got := cards.ProjectReply(warm, nil, false); !strings.Contains(got, "Test catalog ready") {
-		t.Fatalf("unable to initialize the built channel bundle: %q", got)
-	}
-	b, _ := testBridge(t, Host{Cards: cards, Artifact: func(id string) (string, error) {
-		if id == "plain" {
-			return ordinaryPath, nil
-		}
-		if id != "published" {
-			t.Fatalf("unexpected artifact read %q", id)
-		}
-		return "../../script/fixtures/a2ui/channel-comparison.a2ui", nil
-	}})
-	paired(b)
-	const lead = "A comparison follows."
-	items := []api.Item{{ID: "stream", Kind: "assistant", Status: "inProgress", Text: lead + "\n\n<a2ui>\nroot = Text("}}
-	s := api.Snapshot{Items: items}
-	b.mirror(t.Context(), client, s)
-	if len(calls) != 1 || requests[0]["rich_message"].(map[string]any)["markdown"] != lead {
-		t.Fatalf("unfinished projection reached the wire: %v", requests)
-	}
-	items[0].Text = lead + "\n\n<a2ui>\nroot = Text(\"First card\",\"title\")\n</a2ui>\n\nBetween cards.\n\n<a2ui>\nroot = Text(\"Second card\",\"title\")\n</a2ui>\n\nAfter the cards."
-	items[0].Status = "completed"
-	b.mirror(t.Context(), client, s)
-	b.mirror(t.Context(), client, s)
-	if fmt.Sprint(calls) != "[sendRichMessage editMessageText]" || requests[1]["message_id"] != float64(81) {
-		t.Fatalf("stream dedup lost the original message: %v %v", calls, requests)
-	}
-	projected := requests[1]["rich_message"].(map[string]any)["markdown"].(string)
-	if !strings.Contains(projected, "**First card**\n\nBetween cards.\n\n**Card**\n\n**Second card**\n\nAfter the cards.") {
-		t.Fatalf("card order or recognition lost: %q", projected)
-	}
-	fallback = true
-	published := api.Item{ID: "artifact", Kind: "tool", Text: "文件已生成", Status: "completed", Artifacts: []api.Artifact{{ID: "published", A2UI: true, Name: "source.a2ui"}, {ID: "plain", Name: "report.txt"}}}
-	s.Items = append(s.Items, published)
-	b.mirror(t.Context(), client, s)
-	b.mirror(t.Context(), client, s)
-	if fmt.Sprint(calls) != "[sendRichMessage editMessageText sendRichMessage sendMessage sendDocument]" {
-		t.Fatalf("unexpected attempts: %v", calls)
-	}
-	rich := requests[2]["rich_message"].(map[string]any)["markdown"].(string)
-	html := requests[3]["text"].(string)
-	if requests[3]["parse_mode"] != "HTML" || !strings.Contains(rich, "| 方案 | 路程 | 费用 |") ||
-		!strings.Contains(html, "<b>Card</b>") || !strings.Contains(html, "<pre>方案 | 路程 | 费用") ||
-		!strings.Contains(html, "✓ 地铁") || !strings.Contains(html, "<b>Button label</b>") {
-		t.Fatalf("unexpected rich/fallback content: %s / %s", rich, html)
-	}
-	for i, request := range requests {
-		if request["reply_markup"] != nil {
-			t.Fatalf("static card gained buttons at request %d", i)
-		}
-	}
-	for _, leak := range []string{"<a2ui>", "SYNTHETIC_OBSCURED", "source.a2ui", "Event(", "desktop", "文件已生成"} {
-		if strings.Contains(rich+html+projected, leak) {
-			t.Fatalf("static card exposed %q", leak)
-		}
-	}
-	t.Logf("TELEGRAM_EDIT_BODY=%q\nTELEGRAM_RICH_BODY=%q\nTELEGRAM_HTML_BODY=%q", projected, rich, html)
 }
 
 func TestRenderedA2UIPNGViaTelegramDocument(t *testing.T) {

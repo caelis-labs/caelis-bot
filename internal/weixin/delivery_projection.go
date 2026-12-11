@@ -20,23 +20,14 @@ type deliveryBody struct {
 type deliveryProjection struct {
 	Item  api.Item `json:"item"`
 	Title string   `json:"title,omitempty"`
-	Cards []string `json:"cards,omitempty"`
+	textchannel.ProjectionProgress
 }
 
 func captureDeliveryBody(item api.Item) deliveryBody {
 	if item.Text == api.SilentReminder || !textchannel.NeedsCardProjection(item) {
 		return deliveryBody{text: item.Text}
 	}
-	source := api.Item{Kind: item.Kind, Status: item.Status, Text: item.Text, ChatText: item.ChatText}
-	for _, link := range item.Links {
-		source.Links = append(source.Links, api.ChatLink{Destination: link.Destination, File: link.File})
-	}
-	for _, file := range item.Artifacts {
-		if textchannel.IsCardArtifact(file) {
-			source.Artifacts = append(source.Artifacts, file)
-		}
-	}
-	projection := &deliveryProjection{Item: source}
+	projection := &deliveryProjection{Item: textchannel.CardProjectionSource(item)}
 	if item.Task != nil {
 		projection.Title = item.Task.Title
 	}
@@ -51,7 +42,7 @@ func (b *Bridge) projectDeferredLocked(ctx context.Context, index int) bool {
 	projection := *q.Projection
 	window, owner, bot := b.state.Window, b.state.OwnerID, b.state.BotID
 	b.mu.Unlock()
-	body, progress, complete := b.host.Cards.ProjectReplyContext(ctx, projection.Item, b.host.Artifact, true, projection.Cards)
+	result := b.host.Cards.ProjectReplyContext(ctx, projection.Item, b.host.Artifact, true, projection.ProjectionProgress)
 	b.mu.Lock()
 	queue := b.state.Delivery.Queue
 	if window != b.state.Window || owner != b.state.OwnerID || bot != b.state.BotID ||
@@ -59,14 +50,15 @@ func (b *Bridge) projectDeferredLocked(ctx context.Context, index int) bool {
 		b.closed || b.updating || b.issue == "storage" || b.issue == "auth_expired" || b.state.PauseUntil > b.now().UnixMilli() {
 		return false
 	}
-	if !complete {
-		if len(progress) > len(projection.Cards) {
-			projection.Cards = progress
+	if !result.Complete {
+		if len(result.Progress.Cards) > len(projection.Cards) {
+			projection.ProjectionProgress = result.Progress
 			queue[index].Projection = &projection
 			_ = b.saveLocked()
 		}
 		return false
 	}
+	body := result.Body
 	if projection.Title != "" && body != projection.Title {
 		body = projection.Title + "\n\n" + body
 	}
@@ -84,19 +76,6 @@ func (b *Bridge) projectDeferredLocked(ctx context.Context, index int) bool {
 	q.Projection = nil
 	q.Projected = true
 	q.Body = body
-	if len(q.Parts) > 0 {
-		queue[index] = q
-		return true
-	}
-	total := len(body)
-	for i, pending := range queue {
-		if i != index {
-			total += len(pending.Body)
-		}
-	}
-	if len(body) > 64<<10 || total > 512<<10 {
-		q.Body, q.BodyExcerpt = capacityPreview(body), true
-	}
 	queue[index] = q
 	return true
 }
