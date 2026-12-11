@@ -8,8 +8,8 @@ function isPointerOutsideDialog(event: PointerEvent<HTMLDialogElement>, dialog: 
  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
 }
 
-export function SettingsDialog({ title, description, eyebrow, closeLabel, busy = false, blocked = false, onClose, children, className = '', anchor, alignTo, returnFocus, portalTarget, surfaceClassName = '' }: {
- title: ReactNode; description?: string; eyebrow?: ReactNode; closeLabel?: string; busy?: boolean; blocked?: boolean; onClose: () => void; children: ReactNode; className?: string; anchor?: HTMLElement | null; alignTo?: HTMLElement | null; returnFocus?: HTMLElement | null; portalTarget?: HTMLElement; surfaceClassName?: string;
+export function SettingsDialog({ title, description, eyebrow, closeLabel, busy = false, blocked = false, onClose, children, className = '', anchor, alignTo, returnFocus, portalTarget, headerContent, surfaceClassName = '' }: {
+ title: ReactNode; description?: string; eyebrow?: ReactNode; closeLabel?: string; busy?: boolean; blocked?: boolean; onClose: () => void; children: ReactNode; className?: string; anchor?: HTMLElement | null; alignTo?: HTMLElement | null; returnFocus?: HTMLElement | null; portalTarget?: HTMLElement; headerContent?: ReactNode; surfaceClassName?: string;
 }) {
  const { t } = useI18n();
  const titleID = useId();
@@ -127,10 +127,11 @@ export function SettingsDialog({ title, description, eyebrow, closeLabel, busy =
    }}
   >
    <div className="runtime-dialog-heading">
-    <div className="runtime-dialog-title-group">
+    <div className={headerContent ? 'visually-hidden' : 'runtime-dialog-title-group'}>
      {eyebrow && <small className="runtime-dialog-eyebrow">{eyebrow}</small>}
      <h2 id={titleID}>{title}</h2>
     </div>
+    {headerContent}
     <button type="button" className="runtime-close" aria-label={closeLabel || t('runtime.closeDialog')} disabled={busy} onClick={onClose}>
      <XIcon aria-hidden="true" size={16}/>
     </button>

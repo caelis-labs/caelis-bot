@@ -300,6 +300,8 @@
   "payAsYouGo": "Pay as you go",
   "modelIdPlaceholder": "Enter the model ID from your provider",
   "advancedOptional": "Advanced settings (optional)",
+  "providerModelActions": "{name} model actions",
+  "refreshProviderModels": "Refresh {name} models",
   "refreshModels": "Refresh models",
   "billingMode": "Billing",
   "tokensPlaceholder": "Number of tokens",

@@ -12,10 +12,20 @@ const pickerFixture=params.has('picker')||params.get('surface')==='onboarding';
 const optionFor=(runtime,alternate=false)=>pickerFixture?{
  ...option,model:alternate?runtime+'/new':runtime==='codex'?option.model:runtime+'/first',
  name:alternate?'Additional '+runtime:runtime==='codex'?option.name:runtime==='caelis'?'Built-in Model':'Gemini Fixture',
- efforts:['low','medium','high','xhigh'],
+ efforts:['none','low','medium','high','xhigh'],
  serviceTiers:runtime==='codex'?[{id:'default',name:'Standard',description:'Balanced latency'},{id:'priority',name:'Fast',description:'Priority service'},{id:'ultrafast',name:'Ultrafast',description:'Lowest latency'}]:runtime==='antigravity'?[{id:'standard',name:'Standard'}]:[],
  defaultServiceTier:runtime==='codex'?'default':runtime==='antigravity'?'standard':undefined,
 }:option;
+const catalogFor=runtime=>{
+ if(!pickerFixture)return [option];
+ const choices=[optionFor(runtime),optionFor(runtime,true)];
+ if(runtime==='codex'){
+  choices.push(...Array.from({length:7},(_,i)=>({...choices[0],model:'fixture/model-'+(i+3),name:'Codex Fixture '+(i+3)})));
+  choices.push({...choices[0],model:'fixture/custom-speed',name:'Custom Speed Fixture',
+   serviceTiers:[{id:'reserved',name:'Reserved',description:'A native custom service tier'},{id:'priority',name:'Fast'}],defaultServiceTier:'reserved'});
+ }
+ return choices;
+};
 const selections=[],probes=[];
 window.fixtureSelections=selections;window.fixtureCatalogProbes=probes;
 let onboarding=params.get('surface')==='onboarding';
@@ -24,11 +34,11 @@ let deviceStarted=false;
 const setup=(settings)=>{
  const login=deviceFixture&&settings.runtime==='codex'&&!window.fixtureDeviceComplete;
  return {settings,installation:{installed:true,version:'fixture',path:'',updateState:''},
- state:login?'login':'ready',models:(pickerFixture?[optionFor(settings.runtime),optionFor(settings.runtime,true)]:[option]).map((m,i)=>({value:m.model,label:m.name,parameters:m,current:i===0,noAuth:false})),
+ state:login?'login':'ready',models:catalogFor(settings.runtime).map((m,i)=>({value:m.model,label:m.name,parameters:m,current:i===0,noAuth:false})),
  selectedModel:optionFor(settings.runtime).model,accountType:'chatgpt',loginPending:login&&deviceStarted,
  login:login&&deviceStarted?{id:'device-fixture',state:'pending',verificationUrl:'https://auth.openai.com/codex/device',userCode:'TEST-CODE'}:undefined};
 };
-let chatRuntime='codex',chatModel={model:'fixture/model',effort:'high',serviceTier:''};
+let chatRuntime='codex',chatModel={model:'fixture/model',effort:'high',serviceTier:params.has('retiredSpeed')?'retired':''};
 let workerRuntime='conversation',workerModel={model:'',effort:'',serviceTier:''};
 const remote=['list','pending','unknown','unsent'].includes(params.get('machines'))?[{id:'bot-fixture',name:'Fedora',address:'http://fedora.test:9317',connectionType:'bot',pairingStatus:'approved',state:'ready',checkedAt:Date.now(),issue:''},{id:'bot-pending',name:'Build server',address:'http://build.test:9317',connectionType:'bot',pairingStatus:'pending',state:'authorization',checkedAt:Date.now(),issue:'peer_pairing_pending'},{id:'bot-revoked',name:'Mac Studio',address:'http://studio.test:9317',connectionType:'bot',pairingStatus:'revoked',state:'offline',checkedAt:Date.now(),issue:'peer_authorization_revoked'}]:[];
 if(params.get('machines')==='legacy')remote.push({id:'legacy-fixture',name:'Legacy Fedora',address:'fedora',state:'legacy',issue:'machine_legacy'});
@@ -160,6 +170,12 @@ export const Call={ByName:async(name,...args)=>{
  case 'InspectSetup':{
   const settings=typeof args[0]==='string'?{runtime:args[0],cliPath:'',caelisStore:''}:args[0];
   probes.push([method,settings.runtime]);
+  const gate=method+':'+settings.runtime;
+  if(window.fixtureHoldCatalog===gate){
+   window.fixtureHoldCatalog='';
+   await new Promise(resolve=>{window.fixtureReleaseCatalog=resolve});
+   window.fixtureReleaseCatalog=undefined;
+  }
   await sleep(window.fixtureRefreshDelay||(pickerFixture?40:800));
   if(window.fixtureRuntimeFailure===settings.runtime)throw Error('Synthetic Runtime read failure');
   const result=window.fixtureCatalogScript?.[method+':'+settings.runtime]?.shift();

@@ -289,7 +289,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   {editor&&editing&&<ModelPicker key={editor.id}
    anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
    value={modelValue(editing)} models={pickerModels}
-   sources={runtimeIDs.map(runtime=>({id:runtime,label:name(runtime),pending:refreshingIDs.includes(runtime)||views[runtime]?.state.catalogRefreshing,failed:failures[runtime]}))}
+   sources={runtimeIDs.map(runtime=>({id:runtime,label:{caelis:'Caelis',codex:'Codex',antigravity:'Antigravity'}[runtime],pending:refreshingIDs.includes(runtime)||views[runtime]?.state.catalogRefreshing,failed:failures[runtime]}))}
    modelSources={Object.fromEntries(pickerModels.map(m=>[m.model,m.runtime]))}
    initialSource={detailSource||pickerSource(editing)}
    selectedSource={editing==='work'?workerID:botID}

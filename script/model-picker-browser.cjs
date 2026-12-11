@@ -3,6 +3,8 @@ async page => {
  const url=new URL(page.url());
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
+ const mode=url.searchParams.get('theme')||'dark';
+ url.searchParams.set('theme',mode);
  await page.setViewportSize({width:1040,height:760});
  url.searchParams.set('picker','1');
  await page.goto(url.href);
@@ -10,12 +12,12 @@ async page => {
  const probes=()=>page.evaluate(()=>window.fixtureCatalogProbes);
  const saves=()=>page.evaluate(()=>window.fixtureSelections);
  const tab=label=>dialog.getByRole('tab',{name:label,exact:true});
- const speed=scope=>scope.getByRole('button',{name:'速度',exact:true});
+ const speed=scope=>scope.getByRole('radiogroup',{name:'速度',exact:true});
  const confirm=scope=>scope.getByRole('button',{name:'确认',exact:true});
  const cancel=scope=>scope.getByRole('button',{name:'取消',exact:true});
- const tier=label=>page.getByRole('menuitemradio',{name:label,exact:true});
- const selectSpeed=async(scope,label)=>{await speed(scope).click();await tier(label).click();};
- const screenshotPrefix='.cache/evidence/model-picker-'+page.context().browser().browserType().name();
+ const tier=(scope,label)=>speed(scope).getByRole('radio',{name:label,exact:true});
+ const selectSpeed=async(scope,label)=>{await tier(scope,label).click();};
+ const screenshotPrefix='.cache/evidence/model-picker-'+page.context().browser().browserType().name()+'-'+mode;
  await summary.first().getByText('fixture/model').waitFor();
  assert((await probes()).length===0,'connections home read a runtime');
  assert(await page.locator('.connection-navigation-row').count()===3,'runtime environments are missing');
@@ -25,11 +27,29 @@ async page => {
  await summary.first().click();
  await dialog.getByRole('button',{name:'Saved Model'}).waitFor();
  assert((await probes()).every(([,source])=>source==='codex'),'opening the picker loaded other sources');
- await speed(dialog).press('ArrowDown');
- assert(await tier('Standard').getAttribute('aria-checked')==='true','advertised default speed not selected');
- assert(await tier('Ultrafast').getAttribute('title')==='Lowest latency','speed description is missing');
- await tier('Standard').press('Escape');
- assert(await speed(dialog).evaluate(node=>document.activeElement===node),'speed menu did not restore keyboard focus');
+ assert(await dialog.getByRole('heading',{name:'Bot 对话'}).count()===1,'accessible dialog title is missing');
+ assert(await dialog.locator('.runtime-dialog-heading .visually-hidden').count()===1,'title still has a separate visual row');
+ assert(await tab('Caelis').count()===1,'Caelis provider did not use the product name');
+ assert(await tab('Codex').locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),'bundled Codex icon did not load');
+ assert(await tier(dialog,'Standard').isChecked(),'advertised default speed not selected');
+ assert((await tier(dialog,'Ultrafast').locator('..').getAttribute('title')).includes('Lowest latency'),'speed description is missing');
+ assert(await tier(dialog,'Fast').locator('..').locator('svg').count()===1,'Fast needs one bolt');
+ assert(await tier(dialog,'Ultrafast').locator('..').locator('svg').count()===2,'Ultrafast needs two bolts');
+ await tier(dialog,'Standard').press('ArrowRight');
+ assert(await tier(dialog,'Fast').isChecked(),'keyboard did not select the next speed');
+ assert(await confirm(dialog).isEnabled(),'speed did not update the draft');
+ const list=dialog.locator('.model-picker-rows'), scrollbar=dialog.locator('.model-picker-scrollbar');
+ await scrollbar.waitFor();
+ const thumb=await scrollbar.locator('.model-picker-thumb').boundingBox();
+ const rail=await scrollbar.boundingBox();
+ await page.mouse.move(thumb.x+thumb.width/2,thumb.y+thumb.height/2);
+ await page.mouse.down();
+ await page.mouse.move(thumb.x+thumb.width/2,rail.y+rail.height-4,{steps:5});
+ await page.mouse.up();
+ assert(await list.evaluate(node=>node.scrollTop>100),'visible scrollbar did not drag the list');
+ await dialog.getByRole('button',{name:'Custom Speed Fixture'}).press('Home');
+ assert(await dialog.getByRole('button',{name:'Saved Model'}).evaluate(node=>node===document.activeElement),'model list Home did not focus the first row');
+ assert(await list.evaluate(node=>node.scrollTop<4),'keyboard navigation did not scroll the list to the focused row');
  const slider=dialog.getByRole('slider'),track=await slider.boundingBox();
  await page.mouse.move(track.x+track.width*.65,track.y+track.height/2);
  await page.mouse.down();
@@ -45,6 +65,7 @@ async page => {
  await slider.press('ArrowLeft');
  await selectSpeed(dialog,'Fast');
  assert((await saves()).length===0,'keyboard or model selection saved before confirmation');
+ await page.mouse.move(0,0);
  await page.screenshot({path:screenshotPrefix+'-conversation-draft.png',animations:'disabled'});
  await confirm(dialog).click();
  await dialog.waitFor({state:'detached'});
@@ -63,7 +84,7 @@ async page => {
 
  await summary.last().click();
  assert(await dialog.getByText('跟随对话模型',{exact:true}).count()===0,'legacy follow appeared inside the picker');
- await tab('默认').click();
+ await tab('Caelis').click();
  await dialog.getByRole('button',{name:'Built-in Model'}).click();
  await page.mouse.move(0,0);
  await page.screenshot({path:screenshotPrefix+'-worker-caelis-draft.png',animations:'disabled'});
@@ -85,7 +106,9 @@ async page => {
  await dialog.getByRole('button',{name:'Built-in Model'}).waitFor();
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).getAttribute('aria-pressed')==='true','closing edited the saved Worker choice');
  await page.evaluate(()=>{window.fixtureRuntimeFailure='caelis'});
- await dialog.locator('.model-picker-refresh').click();
+ const actions=dialog.getByLabel('Caelis 模型操作');
+ await actions.press('Enter');
+ await dialog.getByRole('button',{name:'刷新 Caelis 模型'}).click();
  await dialog.locator('.settings-note[role=status]').last().waitFor();
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).isVisible(),'failed refresh hid a current snapshot');
  const manual=(await probes()).filter(([method])=>method==='RefreshSavedSetup');
@@ -102,6 +125,47 @@ async page => {
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).getAttribute('aria-pressed')==='true','refused save changed the saved model');
  assert(await dialog.evaluate(node=>node.getBoundingClientRect().right<=innerWidth&&node.scrollWidth<=node.clientWidth+1),'picker overflowed a narrow screen');
  await page.screenshot({path:screenshotPrefix+'-narrow.png',animations:'disabled'});
+
+ await cancel(dialog).click();
+ await summary.first().click();
+ await tab('Antigravity').click();
+ await dialog.getByRole('button',{name:'Gemini Fixture'}).waitFor();
+ await page.evaluate(()=>{
+  window.fixtureRuntimeFailure='antigravity';
+  window.fixtureHoldCatalog='RefreshSavedSetup:antigravity';
+ });
+ await dialog.getByLabel('Antigravity 模型操作').press('Enter');
+ await dialog.getByRole('button',{name:'刷新 Antigravity 模型'}).click();
+ await page.waitForFunction(()=>!!window.fixtureReleaseCatalog);
+ await tab('Codex').click();
+ await dialog.getByRole('button',{name:'Custom Speed Fixture'}).click();
+ assert(await tier(dialog,'Reserved').isChecked(),'native custom default speed was replaced');
+ assert(await confirm(dialog).isEnabled(),'in-flight ACP refresh blocked Codex');
+ await tab('Antigravity').click();
+ await page.evaluate(()=>window.fixtureReleaseCatalog());
+ const retry=dialog.locator('.model-picker-recovery button');
+ await retry.waitFor();
+ assert(await dialog.getByRole('button',{name:'Gemini Fixture'}).isVisible(),'ACP failure erased its cached models');
+ assert(await confirm(dialog).isDisabled(),'another source could save the hidden Codex draft');
+ await page.evaluate(()=>{
+  window.fixtureRuntimeFailure='';
+  const parameters={model:'antigravity/dynamic',name:'Dynamic ACP Model',efforts:['low','high'],defaultEffort:'high',serviceTiers:[]};
+  window.fixtureCatalogScript={'RefreshSavedSetup:antigravity':[{models:[{value:parameters.model,parameters}]}]};
+ });
+ await retry.click();
+ await dialog.getByRole('button',{name:'Dynamic ACP Model'}).click();
+ await confirm(dialog).click();
+ await dialog.waitFor({state:'detached'});
+ assert((await saves()).at(-1)[2].model==='antigravity/dynamic','recovered catalog did not save the dynamic ACP selector');
+
+ url.searchParams.set('retiredSpeed','1');
+ await page.goto(url.href);
+ await summary.first().click();
+ await dialog.getByRole('button',{name:'Saved Model'}).waitFor();
+ assert(await speed(dialog).locator(':checked').count()===0,'unknown saved speed was displayed as a different tier');
+ assert(await confirm(dialog).isDisabled(),'unknown saved speed could be written without a new choice');
+ await cancel(dialog).click();
+ url.searchParams.delete('retiredSpeed');
 
  url.searchParams.set('surface','onboarding');
  await page.goto(url.href);

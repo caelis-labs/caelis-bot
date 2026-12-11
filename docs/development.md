@@ -207,6 +207,12 @@ fixtures and assets. If its dependency lockfile differs, run the preview from a
 checkout of that commit with its own installed dependencies.
 Check real focus, hit regions, display scaling and permissions when affected.
 
+For the model picker, run `BOT_SETTINGS_MODEL_PICKER=1 bash script/build_and_run.sh --settings-preview`.
+The native settings preview captures the wide and narrow light and dark layouts using
+a synthetic model catalog. It exercises cancellation, provider switching, scroll
+position, and confirmation and readback for conversation, Worker and onboarding.
+Screenshots and JSON readback are written to `.cache/settings-acceptance`.
+
 The main-chat placeholder uses only local calendar and foreground snapshot facts.
 An active Worker can supply a hint while the resident composer accepts new
 submissions. Completion requires an observed successful transition. If the

@@ -7,7 +7,8 @@ export function tierName(id: string, name: string, t?: (key: any) => string) {
  if (name) return name;
  if (id === 'priority' || id === 'fast') return 'Fast';
  if (id === 'ultrafast') return 'Ultra Fast';
- return id || (t ? t('runtime.standardSpeed') : 'Standard');
+ if (!id || id === 'default' || id === 'standard') return t ? t('runtime.standardSpeed') : 'Standard';
+ return id;
 }
 
 export function advertisedSpeedTiers(model?: ModelOption) {

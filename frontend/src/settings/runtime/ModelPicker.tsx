@@ -1,7 +1,13 @@
 import {useEffect, useId, useRef, useState, type CSSProperties} from 'react';
 import {Recovery} from '../../SurfaceBoundary';
-import {SettingsSelect} from '../../SettingsSelect';
-import {ArrowClockwiseIcon, CaretUpDownIcon, CheckIcon} from '../../SettingsIcons';
+import {CaretUpDownIcon, LightningIcon} from '../../SettingsIcons';
+import {DotsThreeIcon} from '@phosphor-icons/react/dist/csr/DotsThree';
+import {GaugeIcon} from '@phosphor-icons/react/dist/csr/Gauge';
+import {SlidersHorizontalIcon} from '@phosphor-icons/react/dist/csr/SlidersHorizontal';
+import caelisIcon from './provider-icons/caelis.svg';
+import codexIcon from './provider-icons/codex.png';
+import antigravityIcon from './provider-icons/antigravity.svg';
+import {ModelRows, moveChoiceFocus} from './ModelRows';
 import type {ModelOption} from '../../backend/contract';
 import {useI18n} from '../../i18n';
 import type {ModelSelection} from './types';
@@ -9,6 +15,8 @@ import {changeModelParameters, chooseModel, defaultModel, advertisedSpeedTiers, 
 import {ConfigurationError} from './client';
 import {SettingsDialog} from './SettingsDialog';
 import {modelPickerErrorKey} from './model-picker-errors';
+
+export {ModelRows} from './ModelRows';
 
 export type ModelSource = {id:string; label:string; pending?:boolean; failed?:boolean};
 
@@ -20,16 +28,46 @@ export function ModelSummary({value, models, disabled, onClick, label, unbound =
  return <button className="runtime-model-summary" aria-label={t('runtime.configureModel', {label})} disabled={disabled} onClick={event=>onClick(event.currentTarget)}><span><strong>{summary.name}</strong>{showDetail&&summary.detail&&<small>{summary.detail}</small>}</span><CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/></button>;
 }
 
-export function ModelRows({models, value, disabled, pending, emptyMessage, onSelect}:{
- models:Pick<ModelOption,'model'|'name'>[]; value:string; disabled?:boolean; pending?:boolean; emptyMessage?:string; onSelect:(id:string)=>void;
-}) {
+const providerIcons:Partial<Record<string,string>>={caelis:caelisIcon,codex:codexIcon,antigravity:antigravityIcon};
+
+function ModelSourceIcon({source}:{source:string}) {
+ const icon=providerIcons[source];
+ if(source==='caelis')return <span className="model-picker-source-icon" aria-hidden="true" style={{maskImage:`url("${caelisIcon}")`}}/>;
+ return icon?<img className="model-picker-source-icon" src={icon} alt=""/>:null;
+}
+
+function SourceActions({name,pending,disabled,onRefresh}:{name:string;pending?:boolean;disabled:boolean;onRefresh:()=>void}) {
  const {t}=useI18n();
- return <div className="model-picker-rows" role="group" aria-label={t('runtime.model')} aria-busy={pending}>
-  {models.map(model=><button type="button" key={model.model} aria-pressed={model.model===value} title={model.name||model.model} disabled={disabled} onClick={()=>onSelect(model.model)}>
-   <span>{model.name||model.model}</span>{model.model===value&&<CheckIcon size={15} weight="regular" aria-hidden="true"/>}
-  </button>)}
-  {!models.length&&<p className="settings-note" role="status">{pending?t('common.loading'):emptyMessage||t('runtime.noModelsFound')}</p>}
- </div>;
+ const disclosure=useRef<HTMLDetailsElement>(null);
+ useEffect(()=>{
+  const dismiss=(event:PointerEvent)=>{
+   const details=disclosure.current;
+   if(details?.open&&!details.contains(event.target as Node))details.open=false;
+  };
+  document.addEventListener('pointerdown',dismiss,true);
+  return()=>document.removeEventListener('pointerdown',dismiss,true);
+ },[]);
+ const close=(details:HTMLDetailsElement)=>{
+  details.open=false;
+  details.querySelector('summary')?.focus();
+ };
+ const label=t('runtime.providerModelActions',{name});
+ return <details className="model-picker-source-actions" ref={disclosure}
+  onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;}}
+  onKeyDown={event=>{
+   if(event.key!=='Escape'||!event.currentTarget.open)return;
+   event.preventDefault();
+   event.stopPropagation();
+   close(event.currentTarget);
+  }}>
+  <summary aria-label={label} title={label}><DotsThreeIcon size={19} weight="bold" aria-hidden="true"/></summary>
+  <div className="model-picker-source-menu">
+   <button type="button" className="model-picker-refresh" disabled={pending||disabled} onPointerDown={event=>event.preventDefault()} onClick={event=>{
+    close(event.currentTarget.closest('details')!);
+    onRefresh();
+   }}>{t('runtime.refreshProviderModels',{name})}</button>
+  </div>
+ </details>;
 }
 
 export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRefresh, emptyMessage}: {
@@ -89,32 +127,27 @@ export function ModelPicker({title, description, value, models, inherited = fals
   try {await onReset?.();onClose();} catch {setError(t('runtime.actionFailed'));}
   finally {working.current=false;setBusy(false);}
  };
- return <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} busy={busy} returnFocus={anchor} onClose={onClose}>
-  {(sources||onRefresh)&&<div className="model-picker-toolbar">
-   {sources&&<div className="model-picker-sources" role="tablist" aria-label={t('runtime.modelSources')}
-    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
-    onKeyDown={event=>{
-     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-     const tabs=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-     const index=tabs.indexOf(event.target as HTMLButtonElement);
-     const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+tabs.length+(event.key==='ArrowRight'?1:-1))%tabs.length;
-     event.preventDefault();
-     tabs[next]?.focus();
-    }}>
-    {sources.map(item=><button type="button" role="tab" key={item.id} id={sourcePanelID+'-'+item.id} aria-controls={sourcePanelID}
-     aria-selected={item.id===source} tabIndex={item.id===(focusedSource||source)?0:-1} onFocus={()=>setFocusedSource(item.id)}
-     onClick={()=>{setSource(item.id);onSource?.(item.id)}}>{item.label}</button>)}
-   </div>}
-   {onRefresh&&<button type="button" className="model-picker-refresh" title={t('runtime.refreshModels')} aria-label={t('runtime.refreshModels')} disabled={currentSource?.pending||busy} onClick={()=>onRefresh(source)}><ArrowClockwiseIcon size={16} aria-hidden="true"/></button>}
-  </div>}
-  <div id={sources?sourcePanelID:undefined} role={sources?'tabpanel':undefined} aria-labelledby={sources?sourcePanelID+'-'+source:undefined}
+ const failed=!!currentSource?.failed&&!currentSource.pending;
+ const retry=failed&&onRefresh&&<button type="button" className="text-action" disabled={busy} onClick={()=>onRefresh(source)}>{t('settings.runtimeTryAgain')}</button>;
+ const header=sources&&<div className="model-picker-toolbar">
+  <div className="model-picker-sources" role="tablist" aria-label={t('runtime.modelSources')}
+   onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
+   onKeyDown={event=>moveChoiceFocus(event,'[role="tab"]','ArrowLeft','ArrowRight')}>
+   {sources.map(item=><button type="button" role="tab" key={item.id} id={sourcePanelID+'-'+item.id} aria-controls={sourcePanelID}
+    aria-selected={item.id===source} tabIndex={item.id===(focusedSource||source)?0:-1} onFocus={()=>setFocusedSource(item.id)}
+    onClick={()=>{setSource(item.id);onSource?.(item.id)}}><ModelSourceIcon source={item.id}/><span>{item.label}</span></button>)}
+  </div>
+  {onRefresh&&currentSource&&<SourceActions key={source} name={currentSource.label} pending={currentSource.pending} disabled={busy} onRefresh={()=>onRefresh(source)}/>}
+ </div>;
+ return <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} headerContent={header} busy={busy} returnFocus={anchor} onClose={onClose}>
+  <div className="model-picker-panel" id={sources?sourcePanelID:undefined} role={sources?'tabpanel':undefined} aria-labelledby={sources?sourcePanelID+'-'+source:undefined}
    tabIndex={sources&&!visible.length?0:undefined}>
-   <ModelRows models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={currentSource?.failed?t('settings.runtimeStatusFailed'):emptyMessage} disabled={blocked||busy} onSelect={select}/>
+   <ModelRows key={source} models={inherited?[{model:'',name:t('runtime.default')},...visible]:visible} value={draft.model} pending={currentSource?.pending} emptyMessage={failed?t('settings.runtimeStatusFailed'):emptyMessage} recovery={retry} disabled={blocked||busy} onSelect={select}/>
    {model&&<ModelParameters key={model.model} model={model} value={{...draft,effort,serviceTier:speedUnavailable?draft.serviceTier:tier}} disabled={blocked||busy} onChange={change}/>}
    {speedUnavailable&&<p role="status" className="settings-note">{t('runtime.savedSpeedUnavailable')}</p>}
    {draft.model&&!currentSource?.pending&&(!sources||(modelSources?.[draft.model]||selectedSource)===source)&&!selected&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
    {model&&draft.effort&&!model.efforts.includes(draft.effort)&&<p role="status" className="settings-note">{t('runtime.modelUnavailable')}</p>}
-   {currentSource?.failed&&visible.length>0&&<p role="status" className="settings-note">{t('runtime.catalogStale')}</p>}
+   {failed&&visible.length>0&&<div className="model-picker-recovery"><p role="status" className="settings-note">{t('runtime.catalogStale')}</p>{retry}</div>}
   </div>
   {busy&&<p role="status" className="settings-note">{t('runtime.saving')}</p>}
   {error&&<Recovery message={error} onRetry={onReload?()=>{void onReload().then(()=>{setError('');setDraft(null);setBlocked(false)}).catch(()=>{});}:undefined}/>}
@@ -130,23 +163,45 @@ const effortOrder=['none','minimal','low','medium','high','xhigh','max','ultra']
 export function ModelParameters({model,value,disabled=false,onChange}:{
  model?:ModelOption; value:ModelSelection; disabled?:boolean; onChange:(patch:Partial<ModelSelection>)=>void;
 }) {
- const {t}=useI18n();
  const efforts=[...new Set(model?.efforts.filter(Boolean)||[])].sort((a,b)=>{
   const rank=(id:string)=>effortOrder.includes(id)?effortOrder.indexOf(id):effortOrder.length;
   return rank(a)-rank(b);
  });
  const speeds=advertisedSpeedTiers(model);
- const chosenTier=value.serviceTier||advertisedSpeedValue(model,model?.defaultServiceTier||'')||speeds.find(tier=>['default','standard'].includes(tier.id))?.id||'';
+ const defaultTier=model?.defaultServiceTier;
+ const chosenTier=value.serviceTier||(defaultTier?advertisedSpeedValue(model,defaultTier)||undefined:speeds.find(tier=>['','default','standard'].includes(tier.id))?.id);
  if(efforts.length<2&&speeds.length<2)return null;
  return <div className="model-parameters">
   {efforts.length>1&&<EffortScale efforts={efforts} value={value.effort||model?.defaultEffort||''} disabled={disabled} onChange={effort=>onChange({effort})}/>}
-  {speeds.length>1&&<div className="runtime-speed-row">
-   <span className="runtime-parameter-heading">{t('runtime.responseSpeed')}</span>
-   <SettingsSelect align="end" centered={false} aria-label={t('runtime.responseSpeed')} value={chosenTier} disabled={disabled}
-    onChange={event=>onChange({serviceTier:event.target.value})}>
-    {speeds.map(tier=><option key={tier.id} value={tier.id} title={tier.description||undefined}>{tierName(tier.id,tier.name,t)}</option>)}
-   </SettingsSelect>
-  </div>}
+  {speeds.length>1&&<SpeedSegments tiers={speeds} value={chosenTier} disabled={disabled} onChange={serviceTier=>onChange({serviceTier})}/>}
+ </div>;
+}
+
+function SpeedIcon({tier}:{tier:string}) {
+ if(tier==='ultrafast')return <span className="model-speed-double"><LightningIcon size={17}/><LightningIcon size={17}/></span>;
+ if(tier==='fast'||tier==='priority')return <LightningIcon size={19}/>;
+ if(!tier||tier==='standard'||tier==='default')return <GaugeIcon size={19}/>;
+ return <SlidersHorizontalIcon size={18}/>;
+}
+
+function SpeedSegments({tiers,value,disabled,onChange}:{
+ tiers:ReturnType<typeof advertisedSpeedTiers>; value?:string; disabled:boolean; onChange:(tier:string)=>void;
+}) {
+ const {t}=useI18n();
+ const id=useId();
+ return <div className="runtime-speed-row">
+  <span className="runtime-parameter-heading" id={id}>{t('runtime.responseSpeed')}</span>
+  <div className="model-speed-segments" role="radiogroup" aria-labelledby={id}>
+   {tiers.map(tier=>{
+    const name=tierName(tier.id,tier.name,t);
+    const tip=[name,tier.description].filter(Boolean).join(' — ');
+    return <label key={tier.id} title={tip}>
+     <input type="radio" name={id} value={tier.id} checked={value===tier.id} aria-label={name}
+      disabled={disabled} onChange={()=>onChange(tier.id)}/>
+     <span className="model-speed-icon" aria-hidden="true"><SpeedIcon tier={tier.id}/></span>
+    </label>;
+   })}
+  </div>
  </div>;
 }
 
@@ -169,15 +224,15 @@ function EffortScale({efforts,value,disabled,onChange}:{efforts:string[];value:s
  },[efforts.join('\x00')]);
  const selected=efforts.indexOf(value), index=preview??Math.max(0,selected);
  const percent=(i:number)=>100*i/(efforts.length-1)+'%';
- const label=preview===null&&selected<0?getEffortName(value,t):getEffortName(efforts[index],t);
+ const hasValue=preview!==null||selected>=0;
+ const label=(hasValue?getEffortName(efforts[index],t):getEffortName(value,t))||t('runtime.default');
  return <div className="runtime-effort-control">
   <label className="runtime-parameter-heading" htmlFor={id}>{t('runtime.reasoningEffort')}</label>
-  <div className="model-effort-scale" style={{'--effort-fill':percent(index)} as CSSProperties}>
-   <div className="model-effort-rail" aria-hidden="true">{efforts.map((level,i)=><span key={level} style={{left:percent(i)}} data-past={i<=index}/>)}</div>
-   <input type="range" ref={input} id={id} min={0} max={efforts.length-1} step={1} value={index} disabled={disabled} aria-valuetext={label}
+  <div className="model-effort-scale" data-value={hasValue} style={{'--effort-fill':percent(hasValue?index:0)} as CSSProperties}>
+   <div className="model-effort-rail" aria-hidden="true">{efforts.map((level,i)=><span key={level} style={{left:percent(i)}} data-past={hasValue&&i<=index}/>)}</div>
+   <input type="range" ref={input} id={id} min={0} max={efforts.length-1} step={1} value={index} disabled={disabled} aria-valuetext={label} title={label}
     onPointerDown={e=>{pointer.current=e.pointerId}}
     onChange={e=>{const n=e.currentTarget.valueAsNumber;if(pointer.current===null)onChange(efforts[n]);else setPreview(n)}}/>
   </div>
-  <output htmlFor={id}>{label}</output>
  </div>;
 }

@@ -20,6 +20,13 @@ Third-party rights remain with their holders. Existing grants remain effective.
 Application code, authoring scripts, the paper plane and the stick fallback use
 the Apache License, Version 2.0. Whale Girl is a fan adaptation by Caelis Bot contributors, based on the concept by 上善无形 and the refinement by ZipZipPipe. Its model, costume and rendered portrait are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See [full attribution](art/whale-girl/LICENSE.md).
 
+## Model picker product marks
+
+Caelis uses the header symbol from [Caelis Labs](https://caelis.dev/).
+Codex uses the product icon from [OpenAI](https://openai.com/codex/).
+Antigravity uses the full-color icon from [Google's press assets](https://antigravity.google/press/).
+The marks belong to their respective owners. The [source record](frontend/src/settings/runtime/provider-icons/README.md) identifies the exact files.
+
 ## Channel card JavaScript runtime notices
 
 ### Goja
