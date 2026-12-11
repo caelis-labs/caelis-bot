@@ -11,10 +11,11 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 )
 
 func TestLateACPWorkerConfirmationCannotReplaceNewerCodexChoice(t *testing.T) {
-	a, root := fixtureApp(t, newTestEngine(), Host{})
+	a, root := fixtureApp(t, newTestEngine(), Host{Diagnostics: diagnosticlog.New(t.TempDir())})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	const acpModel = "fixture-model"
@@ -69,15 +70,23 @@ func TestLateACPWorkerConfirmationCannotReplaceNewerCodexChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened := workPool(root, "codex", nil)
-	if err := reopened.loadSettings(); err != nil {
+	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	persisted, err := reopened.LocalWorkerSelection()
+	reopened, err := newApplication(root, Host{Diagnostics: a.host.Diagnostics}, func(id string) (providerFactory, error) {
+		return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) {
+			return newTestEngine(), nil
+		}}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	savedCodex, err := reopened.savedWorkExecution("codex")
+	defer reopened.Close()
+	persisted, err := reopened.Backend.LocalWorkerSelection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedCodex, err := reopened.localWork.savedWorkExecution("codex")
 	if err != nil || savedCodex.Model != codex.Model || savedCodex.Effort != codex.Effort || savedCodex.ServiceTier != codex.ServiceTier {
 		t.Fatalf("Codex-specific preference lost: %+v %v", savedCodex, err)
 	}
@@ -103,7 +112,7 @@ func TestWorkerSelectionOrdersLegacyAndPickerCommits(t *testing.T) {
 		{"shutdown", "shutdown", "initial"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, root := fixtureApp(t, newTestEngine(), Host{})
+			a, root := fixtureApp(t, newTestEngine(), Host{Diagnostics: diagnosticlog.New(t.TempDir())})
 			worker := a.localWork
 			models := []api.ModelOption{{Model: "initial"}, {Model: "old"}, {Model: "new"}}
 			seedCatalog(t, a.setup, "codex", models)
