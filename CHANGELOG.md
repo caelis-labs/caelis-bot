@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.32.2](https://github.com/caelis-labs/caelis-bot/compare/v0.32.1...v0.32.2) (2026-12-12)
+
+### Desktop and runtime
+
+* Keep Worker tabs and controls aligned, and show the full tab label after keyboard navigation ([#449](https://github.com/caelis-labs/caelis-bot/pull/449), [#460](https://github.com/caelis-labs/caelis-bot/pull/460)).
+* Offer Worker copy actions on user messages and final replies, and preserve completed or interrupted Codex turn outcomes in Worker history ([#451](https://github.com/caelis-labs/caelis-bot/pull/451), [#462](https://github.com/caelis-labs/caelis-bot/pull/462)).
+* Refine the model picker and keep conversation model confirmation responsive while an unrelated ACP provider is slow. Prevent an older Worker model change from overwriting a newer choice ([#461](https://github.com/caelis-labs/caelis-bot/pull/461), [#481](https://github.com/caelis-labs/caelis-bot/pull/481), [#484](https://github.com/caelis-labs/caelis-bot/pull/484)).
+* Preserve original ACP decision and prompt receipts across disconnect and shutdown. Prevent timed-out admissions from publishing undispatched Worker routes ([#473](https://github.com/caelis-labs/caelis-bot/pull/473), [#485](https://github.com/caelis-labs/caelis-bot/pull/485), [#497](https://github.com/caelis-labs/caelis-bot/pull/497)).
+
+### Message channels
+
+* Keep Telegram pairing and confirmation and Weixin QR setup visually continuous. Bind confirmation to the account shown on screen ([#450](https://github.com/caelis-labs/caelis-bot/pull/450), [#465](https://github.com/caelis-labs/caelis-bot/pull/465)).
+* Keep Weixin status recovery separate from operation feedback. Persist pause and both channels’ removal state before stopping delivery or deleting credentials ([#464](https://github.com/caelis-labs/caelis-bot/pull/464), [#482](https://github.com/caelis-labs/caelis-bot/pull/482), [#463](https://github.com/caelis-labs/caelis-bot/pull/463)).
+* Recover interrupted A2UI file cards before sending and keep already-delivered Telegram cards intact if a later projection fails ([#458](https://github.com/caelis-labs/caelis-bot/pull/458), [#483](https://github.com/caelis-labs/caelis-bot/pull/483)).
+
+### Verification
+
+* Make catalog diagnostics, Windows pin isolation, archive publication, Web epoch checks and Telegram delivery fixtures deterministic ([#457](https://github.com/caelis-labs/caelis-bot/pull/457), [#469](https://github.com/caelis-labs/caelis-bot/pull/469), [#467](https://github.com/caelis-labs/caelis-bot/pull/467), [#471](https://github.com/caelis-labs/caelis-bot/pull/471), [#476](https://github.com/caelis-labs/caelis-bot/pull/476)).
+* Close pet fixture services before cleanup, synchronize terminal receipts and Codex continuation fixtures, and isolate hotkey callbacks and Notebook archive startup checks ([#488](https://github.com/caelis-labs/caelis-bot/pull/488), [#486](https://github.com/caelis-labs/caelis-bot/pull/486), [#490](https://github.com/caelis-labs/caelis-bot/pull/490), [#492](https://github.com/caelis-labs/caelis-bot/pull/492), [#496](https://github.com/caelis-labs/caelis-bot/pull/496)).
+
 ## [0.32.1](https://github.com/caelis-labs/caelis-bot/compare/v0.32.0...v0.32.1) (2026-12-11)
 
 
