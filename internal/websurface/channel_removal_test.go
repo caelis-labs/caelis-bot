@@ -44,7 +44,7 @@ func TestChannelRemovalKeepsWebRetryOnOriginalCleanup(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { core.Close() })
-				s, err := New(Config{Directory: t.TempDir(), Origins: []string{testOrigin}}, Services{
+				s, err := New(Config{Directory: filepath.Join(t.TempDir(), "Web"), Origins: []string{testOrigin}}, Services{
 					Backend: backend.NewService(testEngine{}, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil),
 					Surface: surface,
 				}, fstest.MapFS{"web.html": {Data: []byte("Fixture")}})
