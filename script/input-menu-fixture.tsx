@@ -29,8 +29,10 @@ root.render(<I18nProvider bridge={bridge}>{view==='streaming'?<StreamingFixture/
 const delay=(ms=0)=>new Promise(r=>setTimeout(r,ms));
 const check=(ok:unknown,message:string)=>{if(!ok)throw Error(message)};
 const wait=async(test:()=>boolean)=>{const end=Date.now()+6000;while(!test()){if(Date.now()>end)throw Error('fixture timeout');await delay(20)}};
-const hintPseudo=params.has('native-webkit')?'::after':'::before';
-const placeholder=(el:HTMLElement)=>!['none','normal','""'].includes(getComputedStyle(el,hintPseudo).content);
+const placeholder=(el:HTMLElement)=>{
+ const hint=el.previousElementSibling;
+ return !!hint?.matches('.composer-placeholder')&&getComputedStyle(hint).visibility==='visible';
+};
 const input=(el:HTMLElement)=>el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',isComposing:true}));
 const compose=(el:HTMLElement,type:string,data='')=>el.dispatchEvent(new CompositionEvent(type,{bubbles:true,data}));
 const key=(el:HTMLElement,key:string,keyCode=0,isComposing=false)=>{const e=new KeyboardEvent('keydown',{key,keyCode,isComposing,bubbles:true,cancelable:true});el.dispatchEvent(e);return e;};

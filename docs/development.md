@@ -207,6 +207,24 @@ fixtures and assets. If its dependency lockfile differs, run the preview from a
 checkout of that commit with its own installed dependencies.
 Check real focus, hit regions, display scaling and permissions when affected.
 
+The main-chat placeholder uses only local calendar and foreground snapshot facts.
+An active Worker can supply a hint while the resident composer accepts new
+submissions. Completion requires an observed successful transition. If the
+adapter clears the resident turn identity, or the task outcome is uncertain, the
+composer can still use calendar, weekday and general prompts.
+
+Run the deterministic rules with `node --test script/ambient-placeholder.test.mjs`.
+Set `AMBIENT_PLAYWRIGHT_MODULE` to an installed Playwright `index.mjs` and run
+`node script/ambient-placeholder-browser.mjs` for Chromium and WebKit on both
+browser and desktop renderer entry points. It captures synthetic screenshots
+under `output/playwright/ambient-placeholder`. The native AppKit/WKWebView preview
+uses real dwell intervals, native minimize/restore and native input delivery.
+
+```sh
+BOT_PREVIEW_FIXTURE=ambient-placeholder BOT_PREVIEW_AUTO_CAPTURE=1 \
+  bash script/build_and_run.sh --chat-preview
+```
+
 ### Development signing and permissions
 
 Ad-hoc is the default and remains the CI mode. For stable local permission

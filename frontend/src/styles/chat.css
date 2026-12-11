@@ -1756,6 +1756,7 @@ button.sent-file:focus-visible {
 }
 
 .composer-scroll {
+  position: relative;
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
@@ -1781,7 +1782,8 @@ button.sent-file:focus-visible {
 }
 
 /* A CJK font supplies the native caret metrics alongside the glyphs on macOS. */
-:root[data-native-webkit] .composer-editor[contenteditable] {
+:root[data-native-webkit] .composer-editor[contenteditable],
+:root[data-native-webkit] .composer-placeholder {
   font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
@@ -1793,22 +1795,42 @@ button.sent-file:focus-visible {
   pointer-events: none;
 }
 
-/* Keep the hint out of flow. WebKit uses the editor's leading pseudo-element
-   for its empty inline box, while the other renderers keep the original hint. */
-:root:not([data-native-webkit]) .composer-editor[data-empty="true"]:not([data-composing="true"])::before,
-:root[data-native-webkit] .composer-editor[data-empty="true"]:not([data-composing="true"])::after {
-  content: attr(data-placeholder);
+/* The static block position sits at the editor's first line, after any
+   attachment/quote rows. Absolute positioning keeps it out of editor sizing. */
+.composer-placeholder {
   position: absolute;
-  inset-inline-start: 0;
-  inset-inline-end: 0;
-  top: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  inset-inline: 0;
+  display: block;
+  height: 24px;
+  overflow: clip;
+  font-size: 14px;
+  line-height: 24px;
   color: var(--muted);
   pointer-events: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.composer-placeholder:has(+ .composer-editor[data-composing="true"]) {
+  visibility: hidden;
+}
+
+.composer-placeholder > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-placeholder-enter {
+    animation: composer-placeholder-enter 225ms ease-out;
+  }
+}
+
+@keyframes composer-placeholder-enter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .composer-reference {
