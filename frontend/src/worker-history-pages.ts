@@ -1,5 +1,5 @@
 import type {Item,TaskConversation} from './backend/contract';
-import {workerItemIdentity} from './worker-messages.ts';
+import {workerItemIdentity,workerTurnStart} from './worker-messages.ts';
 
 export type WorkerHistoryPages={
  latest:TaskConversation;
@@ -23,14 +23,11 @@ function selectItems(conversation:TaskConversation,items:Item[]):TaskConversatio
 // preserving its original order and turn boundaries.
 function legacyPages(conversation:TaskConversation,shown:number):WorkerHistoryPages{
  const items=conversation.history?.items;
+ const rows=items??conversation.messages;
  const pages:TaskConversation[]=[];
- let end=items?.length??conversation.messages.length;
+ let end=rows.length;
  while(end>0){
-  let start=Math.max(0,end-40);
-  if(items){
-   const turn=items[start].turnKey;
-   while(start>0&&turn&&items[start-1].turnKey===turn)start--;
-  }
+  const start=workerTurnStart(rows,Math.max(0,end-40));
   pages.push(items?selectItems(conversation,items.slice(start,end)):{...conversation,messages:conversation.messages.slice(start,end)});
   end=start;
  }
