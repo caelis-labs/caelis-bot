@@ -58,12 +58,12 @@ async page=>{
  await hint.evaluate(el=>{el.textContent='纯视觉提示 '.repeat(200);});
  check(await editor.evaluate(el=>el.scrollHeight===24&&!el.closest('.compose-area').classList.contains('compose-expanded')),'long placeholder changed editor height');
  await hint.evaluate((el,text)=>{el.textContent=text;},originalHint);
- // Reintroduce the exact old in-flow pseudo-element: the pixel assertion must
- // detect the horizontal displacement even when the collapsed range has no rect.
+ // Displace the insertion point while leaving the editor's outer box in
+ // place, so the pixel assertion is exercised even without a Range rect.
  await editor.fill('');await editor.evaluate(el=>{el.replaceChildren(document.createElement('br'));el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));});
- const old=await page.addStyleTag({content:'.composer-editor[data-empty=true]:not([data-composing=true])::before{content:"写下想法";position:static;overflow:visible;white-space:pre-wrap;text-overflow:clip;-webkit-user-select:auto;user-select:auto}'});
- const displaced=await paintedCaret('range','negative-inline-placeholder');
- check(displaced.x-displaced.clip.x>20,'old placeholder negative control failed');await old.evaluate(el=>el.remove());
+ const offset=await page.addStyleTag({content:'.composer-editor{padding-inline-start:36px}'});
+ const displaced=await paintedCaret('range','negative-displaced-caret');
+ check(displaced.x-displaced.clip.x>20,'displaced caret negative control failed');await offset.evaluate(el=>el.remove());
  // Placeholder text never reaches the parsed composer document or durable draft.
  await editor.fill('');await page.waitForFunction(()=>fixturePayloads.filter(p=>p.method==='SaveDraft').at(-1)?.args[0].text==='');
  const empty=await editor.evaluate(async el=>({doc:(await import('/src/composer-document.ts')).readComposer(el),draft:await (await import('/src/desktop.ts')).backend('Draft')}));

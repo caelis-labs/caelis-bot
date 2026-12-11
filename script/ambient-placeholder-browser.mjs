@@ -153,6 +153,11 @@ async function verify(engine, web) {
    const {x,y,width,height}=document.querySelector(selector).getBoundingClientRect();
    return [selector,[x,y,width,height]];
   })));
+  await page.waitForFunction(()=>{
+   for(let parent=document.querySelector('.compose-area');parent;parent=parent.parentElement)
+    if(parent.getAnimations().some(animation=>animation.playState==='running'))return false;
+   return true;
+  });
   const before=await geometry();
   assert.deepEqual(before['.composer-editor'],before['.composer-placeholder'],'overlay aligns to the editor');
   assert.equal(await placeholder.getAttribute('aria-hidden'),'true');
@@ -263,6 +268,13 @@ async function verify(engine, web) {
   await waitTimers(1);
   await page.evaluate(()=>window.unmountAmbient());
   await waitTimers(0);
+  draft={...draft,pendingSend:true,receiptPending:true};
+  state={...state,workerStatuses:{one:'running'},revision:state.revision+1};
+  await page.reload();
+  await editor.locator('xpath=self::*[@contenteditable="true"]').waitFor();
+  await blur();
+  await textIs(web?'发给 Caelis':'写下想法…');
+  assert.deepEqual(await timers(),[],'pending original receipt must keep the placeholder static');
   assert.deepEqual(errors,[]);
   return label;
  } finally { await browser.close(); }

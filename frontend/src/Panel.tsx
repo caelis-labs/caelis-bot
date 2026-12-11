@@ -707,7 +707,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   </div>}
   </div>}
    <ComposerPlaceholder active={active} empty={editorEmpty} focused={editorFocused} composing={editorComposing}
-    rotate={loaded&&filesLoaded&&!busy&&!steering&&!files.length&&!quoted&&!unstagedPaste}
+    rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering&&!files.length&&!quoted&&!unstagedPaste}
     fallback={placeholder} task={ambientTask}/>
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
