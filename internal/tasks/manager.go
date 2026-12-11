@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -104,6 +105,8 @@ type Manager struct {
 	work                 api.WorkRuntime
 	reports              api.SystemDelivery
 	reportWake           func()                     // guarded by mu; non-blocking notification only
+	refreshDirty         bool                       // ledger changes awaiting a successful refresh write, guarded by mu
+	refreshReportChanged bool                       // wake retained until the refresh write succeeds, guarded by mu
 	chatWorkerStates     map[string]chatWorkerState // guarded by mu
 	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
 	snapshot             func() api.Snapshot
@@ -268,11 +271,11 @@ func (m *Manager) ReportWork() (pending, poll bool) {
 // Only already-owned executions can enter this ledger. The host router retains
 // both providers; an unregistered provider remains inert, with no adopted IDs.
 func (m *Manager) refresh() error {
-	_, err := m.refreshTasks(nil, nil)
+	_, err := m.refreshTasks(nil, nil, true)
 	return err
 }
 
-func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInputs *chatWorkerInputs) ([]api.WorkState, error) {
+func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInputs *chatWorkerInputs, requireWrite bool) ([]api.WorkState, error) {
 	m.observe.Lock()
 	defer m.observe.Unlock()
 	states := m.work.WorkStates()
@@ -285,12 +288,11 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var conflict error
-	reportChanged := false
 	var receiptRollbacks []func()
-	var retired map[string]bool
+	var rejected map[string]bool
 	if chatInputs != nil {
 		currentStatuses = make(map[string]api.WorkState, len(states))
-		retired = make(map[string]bool)
+		rejected = make(map[string]bool)
 	}
 	// A confirmed start refusal has no native owner. An owner router can still
 	// project an unknown placeholder for the receipt's reserved route.
@@ -298,6 +300,7 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		if r := m.state.Records[v.Task.ID]; r != nil && r.StartRejection == "" && (!m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime) {
 			// Preserve the original owner; one conflicting observation cannot
 			// prevent unrelated tasks and the resident conversation from refreshing.
+			m.refreshDirty = m.refreshDirty || r.View.Status != "unknown"
 			r.View.Status = "unknown"
 			r.Activity = ""
 			conflict = &observationConflict{m.text("host.taskConflictOtherRuntime")}
@@ -310,11 +313,13 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		}
 		for id, r := range m.state.Records {
 			if m.owns(r) && r.Runtime != "" && !observed[id] && !terminal(r.View.Status) {
+				m.refreshDirty = m.refreshDirty || r.View.Status != "unknown"
 				r.View.Status = "unknown"
 				r.Activity = ""
 			}
 		}
 	}
+	currentStates := states[:0]
 	for _, v := range states {
 		if v.Task.ID == "" {
 			continue
@@ -323,17 +328,18 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		if r == nil {
 			r = &record{Runtime: v.Runtime, Provider: m.provider, Fingerprint: v.StartFingerprint, View: v.Task, Execution: v.ExecutionKey, ReportID: v.PreviousReportID, ReportState: v.PreviousReportState}
 			m.state.Records[v.Task.ID] = r
-			reportChanged = true
+			m.refreshDirty, m.refreshReportChanged = true, true
 		}
 		if r.StartRejection != "" || !m.owns(r) || r.View.Machine != v.Task.Machine || r.Runtime != "" && v.Runtime != "" && r.Runtime != v.Runtime {
 			continue
 		}
-		if retiredExecution(r, v) {
-			if retired != nil {
-				retired[v.Task.ID] = true
+		if retiredExecution(r, v) || r.chatObservation.rejects(v) {
+			if rejected != nil {
+				rejected[v.Task.ID] = true
 			}
-			continue // A late old native snapshot cannot republish its report.
+			continue // A late sample cannot change the ledger or close current questions.
 		}
+		currentStates = append(currentStates, v)
 		if currentStatuses != nil {
 			currentStatuses[v.Task.ID] = v
 		}
@@ -344,11 +350,13 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 				}
 			}
 		}
-		reportChanged = reportChanged || r.View.Status != v.Task.Status || (v.ExecutionKey != "" && r.Execution != v.ExecutionKey)
+		executionChanged := v.ExecutionKey != "" && r.Execution != v.ExecutionKey
+		m.refreshReportChanged = m.refreshReportChanged || r.View.Status != v.Task.Status || executionChanged
 		if v.ExecutionKey != "" && v.LegacyExecutionKey != "" && r.Execution == v.LegacyExecutionKey {
 			// Rename only an adapter-proven alias. Keep the existing report ID,
 			// text and delivery receipt, including unknown delivery, unchanged.
 			r.Execution = v.ExecutionKey
+			m.refreshDirty = true
 			if r.FinishedExecution == v.LegacyExecutionKey {
 				r.FinishedExecution = v.ExecutionKey
 			}
@@ -370,17 +378,17 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			r.ActiveAt = m.now().UnixMilli()
 			m.promoteWatchLocked(v.Task.ID)
 		}
-		r.LastActivityAt = max(r.LastActivityAt, v.LastActivityAt)
 		v.Task.Machine = r.View.Machine
+		m.refreshDirty = m.refreshDirty || v.LastActivityAt > r.LastActivityAt || r.StopResolution != v.StopResolution ||
+			(r.View != v.Task && !reflect.DeepEqual(r.View, v.Task))
+		r.LastActivityAt = max(r.LastActivityAt, v.LastActivityAt)
 		r.View = v.Task
 		r.Activity = v.Activity
-		r.chatObservation = chatWorkerObservation{
-			execution: v.ExecutionKey, legacyExecution: v.LegacyExecutionKey, turn: v.TurnKey,
-			activityAt: v.LastActivityAt, stopPending: v.StopPending,
-		}
+		r.chatObservation.remember(v)
 		r.StopResolution = v.StopResolution
 		if r.OriginalPrompt == "" {
 			r.OriginalPrompt = v.OriginalPrompt
+			m.refreshDirty = m.refreshDirty || v.OriginalPrompt != ""
 		}
 		if v.ExecutionKey != "" && (r.Execution != v.ExecutionKey || r.ReportID == "") {
 			if r.Execution != v.ExecutionKey {
@@ -392,9 +400,11 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			r.ReportID = "task-report-" + hash(r.Provider, v.Task.ID, v.ExecutionKey)
 			r.ReportText = ""
 			r.ReportState = "pending"
+			m.refreshDirty = true
 		}
 		if v.StopAcknowledged && !v.StopPending && (v.Task.Status == "interrupted" || v.Task.Status == "cancelled" || v.Task.Status == "canceled") && r.ReportState == "pending" {
 			r.ReportState = "observed"
+			m.refreshDirty = true
 		}
 	}
 	for _, r := range m.state.Records {
@@ -404,25 +414,33 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 		if r.View.Status == "unknown" {
 			if r.UnknownSince == 0 {
 				r.UnknownSince = m.now().UnixMilli()
+				m.refreshDirty = true
 			}
-		} else {
+		} else if r.UnknownSince != 0 {
 			r.UnknownSince = 0
+			m.refreshDirty = true
 		}
 	}
-	m.metadataLocked()
-	if err := m.write(); err != nil {
-		for _, rollback := range slices.Backward(receiptRollbacks) {
-			rollback()
+	m.refreshDirty = m.metadataLocked() || m.refreshDirty
+	// Mutation admission keeps its persistence checkpoint. Passive refreshes
+	// only encode the ledger when they have a durable change to commit.
+	if requireWrite || m.refreshDirty || len(receiptRollbacks) != 0 {
+		if err := m.write(); err != nil {
+			for _, rollback := range slices.Backward(receiptRollbacks) {
+				rollback()
+			}
+			return currentStates, err
 		}
-		return states, err
+		m.refreshDirty = false
 	}
 	if chatInputs != nil {
-		m.projectChatWorkerStatuses(currentStatuses, retired, *chatInputs)
+		m.projectChatWorkerStatuses(currentStatuses, rejected, *chatInputs)
 	}
-	if reportChanged && m.reportWake != nil {
+	if m.refreshReportChanged && m.reportWake != nil {
 		m.reportWake()
 	}
-	return states, conflict
+	m.refreshReportChanged = false
+	return currentStates, conflict
 }
 
 func retiredExecution(r *record, v api.WorkState) bool {
@@ -525,7 +543,7 @@ func (m *Manager) ListTasks() []api.Task {
 	// Projection is current even if persistence temporarily fails. Mutations and
 	// report dispatch retry persistence and never use this read as admission.
 	currentStatuses := map[string]api.WorkState{}
-	_, _ = m.refreshTasks(currentStatuses, nil)
+	_, _ = m.refreshTasks(currentStatuses, nil, false)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type listedTask struct {

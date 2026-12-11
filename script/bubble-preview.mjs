@@ -509,6 +509,12 @@ if(previewParams.get('fixture')==='worker-tabs'){
    await waitFor(()=>tabs().length===1&&editor()?.value==='保留任务 B 的草稿');
    window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+tasks[0].id}}));
    await waitFor(()=>tabs().length===2&&editor()?.value==='保留任务 A 的草稿');
+   const backgroundTab=()=>tabs().find(tab=>tab.getAttribute('aria-label')===tasks[1].title&&tab.getAttribute('aria-selected')==='false');
+   await waitFor(()=>backgroundTab()?.querySelector('.worker-tab-progress'));
+   snapshot.workerStatuses={};
+   snapshot.revision++;
+   await waitFor(()=>backgroundTab()&&!backgroundTab().querySelector('.worker-tab-progress')&&
+    !find('.task-message-action[data-state]'));
    const strip=find('.worker-tab-strip').getBoundingClientRect();
    const fullyVisible=tabs().every(tab=>{
     const rect=tab.parentElement.getBoundingClientRect();
@@ -516,7 +522,7 @@ if(previewParams.get('fixture')==='worker-tabs'){
    });
    if(innerWidth>=1100&&!fullyVisible)throw Error('Two tabs should fit in the wide strip');
    window.fixtureExpected={ok:true,view:'native WKWebView',titles:tabs().map(tab=>tab.getAttribute('aria-label')),draftsRestored:true,closeSelectedNeighbor:true,
-    fullyVisible,viewport:[innerWidth,innerHeight]};
+    fullyVisible,backgroundStatusWithdrawn:true,viewport:[innerWidth,innerHeight]};
   }catch(error){window.fixtureExpected={ok:false,error:error.message};}
  })();
 }

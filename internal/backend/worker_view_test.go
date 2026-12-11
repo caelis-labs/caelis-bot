@@ -46,6 +46,16 @@ func TestChatWorkerSnapshotAdvancesWithoutResidentOrWorkbenchRead(t *testing.T) 
 		s.PetSnapshotUpdate(pet.Revision, pet.BotStatus, pet.ProcessEpoch).Changed {
 		t.Fatal("unchanged views were republished")
 	}
+	worker.statuses = map[string]string{}
+	worker.revision++
+	changed = s.ChatSnapshot(chat.Revision, chat.BotStatus, chat.ProcessEpoch)
+	encoded, err := json.Marshal(changed.Snapshot)
+	if err != nil || !changed.Changed || !strings.Contains(string(encoded), `"workerStatuses":{}`) {
+		t.Fatalf("withdrawal must reach the renderer as an explicit empty map: %s, %v", encoded, err)
+	}
+	if encoded, err := json.Marshal(s.PetSnapshot()); err != nil || strings.Contains(string(encoded), `"workerStatuses"`) {
+		t.Fatalf("pet snapshot published chat Worker status: %s, %v", encoded, err)
+	}
 }
 
 func TestChatSnapshotWhileWorkerViewIsConfigured(t *testing.T) {

@@ -87,6 +87,7 @@ async page=>{
    if(method==='SetupOverview'&&holdCloseGuard){
     holdCloseGuard=false;
     await new Promise(resolve=>{releaseCloseGuard=resolve;});
+    return route.fulfill({status:503,json:{error:'fixture_navigation_failure'}});
    }
    const value=workerMethods.includes(method)?await handle(method,args):
     await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
@@ -218,6 +219,19 @@ async page=>{
  await capsule(c).click();
  await expectActive(c);
  check(await tab(c).count()===1&&await tabs.count()===4,'capsule did not open the third task');
+ const backgroundSpinner=tab(b).locator('.worker-tab-progress');
+ for(const statuses of [{},undefined]){
+  await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),{[a.id]:'running',[b.id]:'running',[c.id]:'running'});
+  await verifyCapsules(runningCapsules);
+  await backgroundSpinner.waitFor();
+  await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),statuses);
+  await verifyCapsules([null,null,null]);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  check(!await backgroundSpinner.count(),'non-current detail tab fell back to the last running list row');
+  check(await active.getAttribute('aria-label')===c.title,'status withdrawal switched the current detail');
+ }
+ await page.screenshot({path:prefix+'-no-background-spinner.png'});
+ await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),{[a.id]:'running',[b.id]:'running',[c.id]:'running'});
  await tab(c).press('Escape');
  await tab(c).press('Home');
  await expectActive(a);
@@ -370,7 +384,15 @@ async page=>{
   await until(()=>releaseCloseGuard,'Web close did not request the chat route');
   check(await page.evaluate(()=>location.hash!=='#/chat'),'Web fixture did not hold the navigation guard');
   releaseCloseGuard();
-  await page.waitForFunction(()=>location.hash==='#/chat');
+  const recovery=page.locator('.web-content > .operation-error');
+  await recovery.waitFor();
+  check(await page.evaluate(()=>location.hash!=='#/chat'),'failed close unexpectedly changed the URL');
+  await pane.waitFor({state:'hidden'});
+  await page.screenshot({path:prefix+'-last-tab-close-retry.png'});
+  await recovery.getByRole('button').click();
+  await recovery.waitFor({state:'hidden'});
+  check(await page.evaluate(()=>location.hash==='#/chat'),'retry restored the previous task URL instead of returning to chat');
+  await pane.waitFor({state:'hidden'});
  }
  await page.screenshot({path:prefix+'-last-tab-closed.png'});
  await toggle.click();
@@ -392,5 +414,5 @@ async page=>{
  return {surface:web?'Web':'desktop renderer',locale,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
   approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,
-  tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};
+  lastCloseRetry:web,backgroundStatusWithdrawn:true,tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};
 }

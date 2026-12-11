@@ -83,8 +83,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
   const provider=observed?.modelProvider?.trim()||listed?.modelProvider?.trim();
   const model=workerTitleIdentity(observed).model||workerTitleIdentity(listed).model;
   const status=workerStatuses?knownWorkerTaskStatusKey(workerStatuses[id]):id===taskID&&output.currentObservation
-   ?workerObservationStatusKey(output.currentObservation)
-   :listed?.statusCurrent?knownWorkerTaskStatusKey(listed.status):undefined;
+   ?workerObservationStatusKey(output.currentObservation):undefined;
   return {
    title:observed?.title||listed?.title||t('chat.taskTitle'),provider,model,
    running:status==='native.taskRunning'||status==='chat.statusSending',

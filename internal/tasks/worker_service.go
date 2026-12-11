@@ -164,7 +164,11 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 // An original owner may still report the prior terminal state while a later
 // input is unconfirmed. A separately observed active turn remains current.
 func (m *Manager) workerStatusCurrent(r *record, v api.WorkState) bool {
-	if v.Activity != "active" && (v.Activity != "idle" || m.inflight[v.Task.ID] || r.unsettledFollowup() != "") {
+	return workerStatusEvidence(v) && (v.Activity == "active" || !m.inflight[v.Task.ID] && r.unsettledFollowup() == "")
+}
+
+func workerStatusEvidence(v api.WorkState) bool {
+	if v.Activity != "active" && v.Activity != "idle" {
 		return false
 	}
 	switch v.Task.Status {

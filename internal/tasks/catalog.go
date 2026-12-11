@@ -120,49 +120,61 @@ func watchSettled(status, outcome string) bool {
 
 // Legacy records acquire stable pagination order once. Only old unfinished work
 // is migrated into the watchlist; historical records remain searchable.
-func (m *Manager) metadataLocked() {
-	ids := make([]string, 0, len(m.state.Records))
+func (m *Manager) metadataLocked() bool {
+	var ids []string
+	changed := false
 	for id, r := range m.state.Records {
-		ids = append(ids, id)
+		if r.Sequence == 0 {
+			ids = append(ids, id)
+		}
 		if r.Sequence > m.state.Sequence {
 			m.state.Sequence = r.Sequence
+			changed = true
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		r := m.state.Records[id]
-		if r.Sequence == 0 {
-			m.state.Sequence++
-			r.Sequence = m.state.Sequence
-		}
+		m.state.Sequence++
+		m.state.Records[id].Sequence = m.state.Sequence
+		changed = true
+	}
+	now := m.now()
+	retainedSince := now.Add(-CompletedRetention).UnixMilli()
+	for _, r := range m.state.Records {
 		if r.Pinned == nil {
 			p := !watchSettled(r.View.Status, r.View.Outcome)
 			r.Pinned = &p
+			changed = true
 		}
 		if !m.owns(r) {
 			continue
 		}
-		if watchFailure(r.View.Status, r.View.Outcome) && !r.Locked && !r.ExplicitPin {
-			pin := false
-			r.Pinned = &pin
+		if *r.Pinned && watchFailure(r.View.Status, r.View.Outcome) && !r.Locked && !r.ExplicitPin {
+			r.Pinned = new(false)
+			changed = true
 		}
 		if !watchSettled(r.View.Status, r.View.Outcome) {
-			r.CompletedAt = 0
+			if r.CompletedAt != 0 {
+				r.CompletedAt = 0
+				changed = true
+			}
 		} else if r.CompletedAt == 0 {
-			r.CompletedAt = m.now().UnixMilli()
+			r.CompletedAt = now.UnixMilli()
+			changed = true
 		}
-		if !r.Locked && r.CompletedAt > 0 && m.now().Sub(time.UnixMilli(r.CompletedAt)) >= CompletedRetention {
-			pin := false
-			r.Pinned = &pin
+		if !r.Locked && r.CompletedAt > 0 && r.CompletedAt <= retainedSince && (*r.Pinned || r.ExplicitPin) {
+			r.Pinned = new(false)
 			r.ExplicitPin = false
+			changed = true
 		}
 	}
+	return changed
 }
 
 // RefreshWatchlist only reads adapter memory and ages the local ledger. No
 // worker read, model turn, terminal launch or cancellation is dispatched.
 func (m *Manager) RefreshWatchlist() error {
-	err := m.refresh()
+	_, err := m.refreshTasks(nil, nil, false)
 	var conflict *observationConflict
 	if err == nil || errors.As(err, &conflict) {
 		m.notifyWatchlist()
