@@ -216,18 +216,22 @@ Use these exact positional signatures to instantiate components. Do not output p
   - yMax: Optional upper bound for the vertical axis.
   - showValues: Show numeric labels above bars when space allows.
   - weight: Relative weight within a Row or Column.
-• Button(child (static), variant? (static), action (static), weight? (static), shape? (static), tone? (static), selected?, enabled?, checks? (static))
+• Button(child (static), variant? (static), action (static), weight? (static), shape? (static), fill? (static), align? (static), tone? (static), selected?, enabled?, checks? (static))
   - child: Use a single Text component as the button label.
   - variant: A hint for the button style. If omitted, a default button style is used. 'primary' indicates this is the main call-to-action button. 'borderless' means the button has no visual border or background, making its child content appear like a clickable link. Must be one of: 'default', 'primary', 'borderless'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
   - shape: Must be one of: 'rounded', 'round'
+  - fill: Fill the available width.
+  - align: Label alignment inside the button. Must be one of: 'start', 'center', 'end'
   - tone: Must be one of: 'neutral', 'muted', 'accent', 'success', 'warning', 'danger'
   - selected: Whether this toggle button is selected.
   - enabled: Allow this action only while this condition is true.
   - checks: A list of validation check rules to perform on the component.
-• Card(child (static), weight? (static))
+• Card(child (static), weight? (static), width? (static), padding? (static))
   - child: The ID of the single child component to be rendered inside the card. To display multiple elements, you MUST wrap them in a layout component (like Column or Row) and pass that container's ID here. Do NOT pass multiple IDs or a non-existent ID.
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - width: Fill the available width or center the group at a compact or reading width. Must be one of: 'fill', 'compact', 'reading'
+  - padding: Space around the card contents. Defaults to normal. Must be one of: 'tight', 'normal', 'roomy'
 • Cell(child (static), span (static))
   - child: The ID of the single child component to be rendered inside the card. To display multiple elements, you MUST wrap them in a layout component (like Column or Row) and pass that container's ID here. Do NOT pass multiple IDs or a non-existent ID.
   - span: Number of grid columns to span.
@@ -247,12 +251,13 @@ Use these exact positional signatures to instantiate components. Do not output p
   - displayStyle: The display style of the component. Must be one of: 'checkbox', 'chips'
   - filterable: If true, displays a search input to filter the options.
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
-• Column(children, justify? (static), align? (static), weight? (static))
-  - Description: A layout component that arranges its children vertically. To create a grid layout, nest Rows within this Column.
+• Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.
   - justify: Defines the arrangement of children along the main axis (vertically). Use 'spaceBetween' to push items to the edges (e.g. header at top, footer at bottom), or 'start'/'end'/'center' to pack them together. Must be one of: 'start', 'center', 'end', 'spaceBetween', 'spaceAround', 'spaceEvenly', 'stretch'
   - align: Defines the alignment of children along the cross axis (horizontally). This is similar to the CSS 'align-items' property. Must be one of: 'center', 'end', 'start', 'stretch'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - gap: Space between children. Defaults to normal. Must be one of: 'tight', 'normal', 'roomy'
+  - width: Fill the available width or center the group at a compact or reading width. Must be one of: 'fill', 'compact', 'reading'
 • Divider(axis? (static), weight? (static))
   - axis: The orientation of the divider. Must be one of: 'horizontal', 'vertical'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
@@ -262,6 +267,17 @@ Use these exact positional signatures to instantiate components. Do not output p
   - gap: Must be one of: 'tight', 'normal'
   - maxWidth: Maximum width in CSS pixels.
   - accent: Optional accent palette for this grid and its descendants. Must be one of: 'orange'
+• Icon(name (static), weight? (static), variant? (static), tone? (static))
+  - name: Must be one of: 'arrowForward', 'check', 'folder', 'help', 'info', 'lock', 'mail', 'refresh', 'send', 'settings'
+  - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - variant: Use a small glyph or a larger circular mark. Icons are decorative. Must be one of: 'inline', 'badge'
+  - tone: Must be one of: 'muted', 'accent', 'success', 'warning', 'danger'
+• Image(url (static), description?, fit? (static), variant? (static), weight? (static))
+  - url: The packaged Caelis avatar.
+  - description: Accessibility text for the image.
+  - fit: Specifies how the image should be resized to fit its container. This corresponds to the CSS 'object-fit' property. Must be one of: 'contain', 'cover', 'fill', 'none', 'scaleDown'
+  - variant: A hint for the image size and style. Must be one of: 'icon', 'avatar', 'smallFeature', 'mediumFeature', 'largeFeature', 'header'
+  - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
 • LineChart(title? (static), categories, series, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static))
   - title: Optional chart title.
   - categories: Ordered array of 1 to 12 category labels on the horizontal axis.
@@ -271,11 +287,12 @@ Use these exact positional signatures to instantiate components. Do not output p
   - yMax: Optional upper bound for the vertical axis.
   - showValues: Show numeric labels near data points when space allows.
   - weight: Relative weight within a Row or Column.
-• List(children, direction? (static), align? (static), weight? (static))
+• List(children, direction? (static), align? (static), weight? (static), gap? (static))
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list.
   - direction: The direction in which the list items are laid out. Must be one of: 'vertical', 'horizontal'
   - align: Defines the alignment of children along the cross axis. Must be one of: 'start', 'center', 'end', 'stretch'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - gap: Space between children. Defaults to normal. Must be one of: 'tight', 'normal', 'roomy'
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
   - title: Optional chart title.
   - slices: Array of 1 to 12 slice objects {label, value, tone?} with non-negative numeric values and positive total.
@@ -283,12 +300,14 @@ Use these exact positional signatures to instantiate components. Do not output p
   - donut: Render as a ring chart with the total in the center.
   - showPercent: Show share percentages in the legend. Defaults to true.
   - weight: Relative weight within a Row or Column.
-• Row(children, justify? (static), align? (static), weight? (static))
-  - Description: A layout component that arranges its children horizontally. To create a grid layout, nest Columns within this Row.
+• Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
   - children: Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.
   - justify: Defines the arrangement of children along the main axis (horizontally). Use 'spaceBetween' to push items to the edges, or 'start'/'end'/'center' to pack them together. Must be one of: 'center', 'end', 'spaceAround', 'spaceBetween', 'spaceEvenly', 'start', 'stretch'
   - align: Defines the alignment of children along the cross axis (vertically). This is similar to the CSS 'align-items' property, but uses camelCase values (e.g., 'start'). Must be one of: 'start', 'center', 'end', 'stretch'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
+  - gap: Space between children. Defaults to normal. Must be one of: 'tight', 'normal', 'roomy'
+  - width: Fill the available width or center the group at a compact or reading width. Must be one of: 'fill', 'compact', 'reading'
+  - narrow: Stack at narrow surface widths, or keep the row with wrapping. Must be one of: 'stack', 'wrap'
 • Show(when, child (static))
   - when: Show the child only while this condition is true.
 • Slider(label?, min? (static), max (static), value, steps? (static), weight? (static), checks? (static))
@@ -308,7 +327,7 @@ Use these exact positional signatures to instantiate components. Do not output p
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
 • Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))
   - text: The text content to display. While simple Markdown formatting is supported (i.e. without HTML, images, or links), utilizing dedicated UI components is generally preferred for a richer and more structured presentation.
-  - variant: Must be one of: 'caption', 'body', 'title'
+  - variant: Must be one of: 'caption', 'body', 'title', 'heading'
   - weight: The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.
   - align: Must be one of: 'start', 'center', 'end'
   - tone: Optional status emphasis. Include the meaning in the text. Must be one of: 'success', 'warning', 'danger'

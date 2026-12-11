@@ -1,16 +1,55 @@
-import {basicCatalog, ButtonApi, CardApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
+import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ImageApi, ListApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
 import {ChildSchema, DynamicBooleanSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
 
 const statusTones = ['success', 'warning', 'danger'] as const;
+const alignment = z.enum(['start', 'center', 'end']);
+const spacing = z.enum(['tight', 'normal', 'roomy']);
+const gap = spacing.describe('Space between children. Defaults to normal.').optional();
+const width = z.enum(['fill', 'compact', 'reading']).describe('Fill the available width or center the group at a compact or reading width.').optional();
+
+export const chatRow = {
+ ...RowApi,
+ schema: RowApi.schema.extend({
+  gap,
+  width,
+  narrow: z.enum(['stack', 'wrap']).describe('Stack at narrow surface widths, or keep the row with wrapping.').optional(),
+ }),
+};
+export const chatColumn = {...ColumnApi, schema: ColumnApi.schema.extend({gap, width})};
+export const chatList = {...ListApi, schema: ListApi.schema.extend({gap})};
+export const chatCard = {
+ ...CardApi,
+ schema: CardApi.schema.extend({
+  width,
+  padding: spacing.describe('Space around the card contents. Defaults to normal.').optional(),
+ }),
+};
+
+// Use a finite set of host glyphs and packaged assets. Card authors cannot
+// supply SVG paths or turn an Image URL into a request or a filesystem read.
+export const chatIcon = {
+ ...IconApi,
+ schema: IconApi.schema.extend({
+  name: z.enum(['arrowForward', 'check', 'folder', 'help', 'info', 'lock', 'mail', 'refresh', 'send', 'settings']),
+  variant: z.enum(['inline', 'badge']).describe('Use a small glyph or a larger circular mark. Icons are decorative.').optional(),
+  tone: z.enum(['muted', 'accent', ...statusTones]).optional(),
+ }),
+};
+export const chatImage = {
+ ...ImageApi,
+ schema: ImageApi.schema.extend({
+  url: z.literal('asset:caelis-avatar').describe('The packaged Caelis avatar.'),
+ }),
+};
 
 // Keep the first POC's title variant so saved replies still render.
 export const chatText = {
  ...TextApi,
  schema: TextApi.schema.extend({
-  variant: z.enum([...TextApi.schema.shape.variant.unwrap().removeDefault().options, 'title']).optional(),
-  align: z.enum(['start', 'center', 'end']).optional(),
+  variant: z.enum([...TextApi.schema.shape.variant.unwrap().removeDefault().options, 'title', 'heading']).optional(),
+  align: alignment.optional(),
   tone: z.enum(statusTones).describe('Optional status emphasis. Include the meaning in the text.').optional(),
   digits: z.boolean().describe('Use tabular numerals.').optional(),
  }),
@@ -30,6 +69,8 @@ export const chatButton = {
  schema: ButtonApi.schema.extend({
   child: ChildSchema.describe('REF:#/$defs/Child|Use a single Text component as the button label.'),
   shape: z.enum(['rounded', 'round']).optional(),
+  fill: z.boolean().describe('Fill the available width.').optional(),
+  align: alignment.describe('Label alignment inside the button.').optional(),
   tone: z.enum(['neutral', 'muted', 'accent', ...statusTones]).optional(),
   selected: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Whether this toggle button is selected.').optional(),
   enabled: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Allow this action only while this condition is true.').optional(),
@@ -108,6 +149,6 @@ export const chatPieChart = {
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
+ components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, chatImage, ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'formatNumber', 'and', 'or', 'not', ...chatFunctions],
 });
