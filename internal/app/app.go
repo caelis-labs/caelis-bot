@@ -756,6 +756,9 @@ func (a *Application) Close() error {
 			entry.bot.Stop()
 		}
 		a.mu.Unlock()
+		if a.localWork != nil {
+			a.localWork.stopWorkerSelections()
+		}
 		if a.Telegram != nil {
 			if updating {
 				a.closeErr = errors.Join(a.closeErr, a.Telegram.CloseForUpdate())

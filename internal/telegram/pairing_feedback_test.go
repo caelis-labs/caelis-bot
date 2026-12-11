@@ -143,7 +143,7 @@ func TestValidPairCandidateSurvivesFeedbackThrottle(t *testing.T) {
 			if b.candidate.From.ID != 20 {
 				t.Fatal("throttle allowed another account to replace candidate")
 			}
-			if s, err := b.Confirm(); err != nil || !s.Paired || s.PairURL != "" {
+			if s, err := b.Confirm(b.Status().ConfirmationID); err != nil || !s.Paired || s.PairURL != "" {
 				t.Fatal("throttled candidate could not be explicitly confirmed")
 			}
 		})
@@ -249,7 +249,7 @@ func TestPollingSlowStartFeedbackCannotHoldCandidateBehindBurst(t *testing.T) {
 		}
 		time.Sleep(time.Until(deadline))
 		assertPairingBurst(t, b, f, 14)
-		if s, err := b.Confirm(); err != nil || !s.Paired {
+		if s, err := b.Confirm(b.Status().ConfirmationID); err != nil || !s.Paired {
 			t.Fatal("slow-feedback candidate could not be explicitly confirmed")
 		}
 	})
@@ -276,7 +276,7 @@ func TestPollingUnpairedStartHonors429Cooldown(t *testing.T) {
 		f.updates <- []tg.Update{message(14, 50, 60, "/start")}
 		time.Sleep(time.Second)
 		assertPairingBurst(t, b, f, 15)
-		if s, err := b.Confirm(); err != nil || !s.Paired {
+		if s, err := b.Confirm(b.Status().ConfirmationID); err != nil || !s.Paired {
 			t.Fatal("candidate received during cooldown could not be explicitly confirmed")
 		}
 	})

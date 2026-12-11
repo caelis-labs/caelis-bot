@@ -60,7 +60,7 @@ async page=>{
  if(!await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw Error('pair-link fallback overflowed a narrow window');
  await page.screenshot({path:'output/playwright/telegram-web-copy-narrow.png'});
  await page.setViewportSize({width:1280,height:720});
- await page.evaluate(()=>{fixtureTelegram.candidate='Synthetic Owner'});
+ await page.evaluate(()=>{Object.assign(fixtureTelegram,{candidate:'Synthetic Owner',confirmationId:'fixture-confirmation'})});
  await page.getByRole('button',{name:'是，连接我的账号',exact:true}).waitFor();
  if(await page.getByText('已连接',{exact:true}).count())throw Error('candidate silently authorized');
  await page.getByRole('button',{name:'是，连接我的账号',exact:true}).click();await page.getByText('已连接',{exact:true}).waitFor();
