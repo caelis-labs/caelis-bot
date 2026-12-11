@@ -44,6 +44,7 @@ type queuedDelivery struct {
 	DesktopFiles    []string         `json:"desktopFiles,omitempty"`
 	QuestionID      string           `json:"questionId,omitempty"`
 	QuestionBinding string           `json:"questionBinding,omitempty"`
+	QuestionFields  []string         `json:"questionFields,omitzero"`
 	WaitForQuestion bool             `json:"waitForQuestion,omitempty"`
 	Artifact        *api.Artifact    `json:"artifact,omitempty"`
 	TurnKey         string           `json:"turnKey,omitempty"`
@@ -93,6 +94,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 	b.mu.Lock()
 	urgent := b.deliverySignalsLocked(snapshot, workers)
 	b.rotateDeliveriesLocked()
+	b.retireStaleRepliesLocked()
 	blocked := b.closed || b.updating || b.issue == "auth_expired" || b.issue == "storage" || b.state.PauseUntil > b.now().UnixMilli()
 	err := b.saveLocked()
 	b.mu.Unlock()
@@ -131,7 +133,10 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 			return
 		}
 		candidate = b.freezeDeliveryLocked(index)
-		scope := replyScope{inputID: b.state.Window.InputID, ownerID: b.state.OwnerID, botID: b.state.BotID, deliveryKey: candidate.Key}
+		scope := replyScope{
+			inputID: b.state.Window.InputID, ownerID: b.state.OwnerID, botID: b.state.BotID, deliveryKey: candidate.Key,
+			questionBinding: candidate.QuestionBinding, questionFields: candidate.QuestionFields,
+		}
 		err := b.saveLocked()
 		b.mu.Unlock()
 		if err != nil {

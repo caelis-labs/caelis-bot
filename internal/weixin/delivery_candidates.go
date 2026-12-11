@@ -3,7 +3,6 @@ package weixin
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -89,6 +88,14 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			priority = resultPriority
 		}
 		promptAt := max(seen.PromptAt, deliveryPromptAt(item, prompts[item.TurnKey], replyroute.Session(s)))
+		fileEntry := key + ":files"
+		for _, q := range d.Queue {
+			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
+				// An earlier observation can outlive both native provenance and
+				// the observation cache in the durable spool.
+				promptAt = max(promptAt, q.PromptAt)
+			}
+		}
 		next := deliveryObservation{Digest: textDigest(string(encoded)), Ready: ready, Priority: priority, PromptAt: promptAt}
 		d.Seen[key] = next
 		classificationChanged := observed && seen.Priority == progressPriority && priority == resultPriority
@@ -100,8 +107,9 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		// Promote its unattempted delivery, never repeat an accepted commentary.
 		for i := range d.Queue {
 			q := &d.Queue[i]
-			if q.Key == key {
-				q.PublishedAt, q.PromptAt = cmp.Or(q.PublishedAt, item.SeenAt), promptAt
+			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
+				q.PublishedAt = cmp.Or(q.PublishedAt, item.SeenAt)
+				q.PromptAt = cmp.Or(q.PromptAt, promptAt)
 			}
 			if (q.Key == key || slices.Contains(q.Members, key)) && priority < q.Priority {
 				q.Priority = priority
@@ -109,7 +117,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		}
 		// Recover delivery ordering for receipts written before the spool stored
 		// the prompt cursor, when the original native provenance is still visible.
-		if b.state.Outputs[key].State == "accepted" {
+		if b.state.Outputs[key].State == "accepted" || b.state.Outputs[fileEntry].State == "accepted" {
 			b.recordDeliveredPromptLocked(token, promptAt)
 		}
 		sameContent := observed && seen.Digest == next.Digest && seen.Ready == next.Ready
@@ -166,7 +174,9 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots {
 			if names := artifactNames(item.Artifacts); len(names) > 0 {
 				deferred := artifactNames(item.Artifacts[fileSlots:])
-				b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: key + ":files", Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held, PublishedAt: item.SeenAt})
+				// The file list is a text reply. Actual artifact uploads retain
+				// their own keys, budget and original deferral receipts below.
+				b.enqueueDeliveryLocked(queuedDelivery{Route: token, Key: fileEntry, Body: "文件: " + strings.Join(names, "\n\n文件: "), DesktopFiles: deferred, Priority: resultPriority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt})
 			}
 		}
 		if oldFiles {
@@ -339,12 +349,6 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 			continue
 		}
 		published[item.ID] = view
-		if view.body != "" && !view.waiting {
-			current = append(current, queuedDelivery{
-				Key: "question:" + item.ID + ":" + textDigest(view.body), Body: view.body, Priority: questionPriority,
-				QuestionID: item.ID, QuestionBinding: view.binding,
-			})
-		}
 	}
 	valid := map[string]queuedDelivery{}
 	for _, q := range current {
@@ -352,6 +356,7 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	queuedFields := make(map[string]bool)
 	keep := b.state.Delivery.Queue[:0]
 	for _, q := range b.state.Delivery.Queue {
 		if q.QuestionID != "" {
@@ -359,15 +364,17 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 			if !visible {
 				view = b.questionView(q.QuestionID)
 			}
-			replaced := q.QuestionBinding != "" && view.binding != "" && q.QuestionBinding != view.binding
-			if view.closed || replaced || visible && !view.waiting && view.body != "" && view.body != q.Body {
-				b.deliveryDispositionLocked(q.Key, "obsolete", "question_closed_or_replaced")
+			q, retained := b.reconcileQuestionDeliveryLocked(q, view, visible)
+			if !retained {
 				continue
 			}
-			q.WaitForQuestion = !visible || view.waiting || view.body != q.Body
-			if !q.WaitForQuestion {
-				q.QuestionBinding = view.binding
+			if !q.WaitForQuestion && b.replyCurrentLocked(q) {
+				for _, id := range q.QuestionFields {
+					queuedFields[id] = true
+				}
 			}
+			keep = append(keep, q)
+			continue
 		} else if q.Priority <= questionPriority {
 			now, ok := valid[q.Key]
 			if !ok || now.Body != q.Body {
@@ -385,61 +392,17 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 			continue
 		}
 		q.Route = token
-		if q.QuestionID != "" {
-			// Older builds could mark an exact pending publication obsolete
-			// during a snapshot gap. Recover only the original unattempted card.
-			if out := b.state.Outputs[q.Key]; out.State == "obsolete" && out.Reason == "interaction_changed" && !b.deliveryAttemptedLocked(q.Key) {
-				delete(b.state.Outputs, q.Key)
-			}
-			b.bindLegacyQuestionLocked(q)
-		}
 		b.enqueueDeliveryLocked(q)
 	}
-}
-
-type questionDeliveryView struct {
-	body, binding   string
-	closed, waiting bool
-}
-
-func (b *Bridge) questionView(itemID string) questionDeliveryView {
-	if b.host.TextControl == nil {
-		return questionDeliveryView{}
+	for _, item := range s.Items {
+		if item.ChatHistoryOnly {
+			continue
+		}
+		if view, ok := published[item.ID]; ok {
+			b.enqueueQuestionFieldsLocked(item, view, queuedFields)
+			delete(published, item.ID)
+		}
 	}
-	// The ledger owns lifecycle. The caller still requires publication in the
-	// current shared snapshot before sending any of these original options.
-	questions := b.host.TextControl.ChannelQuestions(itemID)
-	view := questionDeliveryView{closed: len(questions) > 0}
-	var lines []string
-	now := b.now().Unix()
-	for _, q := range questions {
-		view.binding = q.Fingerprint
-		if q.ExpiresAt > 0 && now >= q.ExpiresAt {
-			continue
-		}
-		switch q.State {
-		case "dispatching", "unknown":
-			if q.Reason == "" {
-				view.closed, view.waiting = false, true
-			}
-			continue
-		case "":
-			view.closed = false
-		default:
-			continue
-		}
-		lines = append(lines, "**["+q.ShortID+"] "+q.Title+"**")
-		for i, option := range q.Options {
-			lines = append(lines, fmt.Sprintf("[%d] %s", i+1, option))
-		}
-		suffix := " + 完整回答"
-		if len(q.Options) > 0 {
-			suffix = " + 选项标号"
-		}
-		lines = append(lines, "**提示：发送 /answer "+q.ShortID+suffix+"**", "")
-	}
-	view.body = strings.TrimSpace(strings.Join(lines, "\n"))
-	return view
 }
 
 func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
@@ -464,7 +427,8 @@ func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
 	for _, item := range s.Items {
 		if item.ID == q.QuestionID && !item.ChatHistoryOnly {
 			view := b.questionView(item.ID)
-			return !view.closed && !view.waiting && view.body == q.Body && view.binding == q.QuestionBinding
+			_, matches := view.matches(q)
+			return matches && view.binding == q.QuestionBinding
 		}
 	}
 	return false

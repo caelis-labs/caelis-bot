@@ -84,6 +84,8 @@ type outbound struct {
 	MessageID    string `json:"messageId,omitempty"`
 	Attempts     int    `json:"attempts,omitempty"`
 	NextRetryAt  int64  `json:"nextRetryAt,omitempty"`
+
+	QuestionBinding string `json:"questionBinding,omitempty"` // native identity for a recycled short question number
 }
 type sendWindow struct {
 	OwnerID      string `json:"ownerId,omitempty"`

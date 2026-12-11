@@ -53,6 +53,14 @@ func (b *Bridge) retireSwitchedDeliveriesLocked() {
 		keep = append(keep, q)
 	}
 	d.Queue = keep
+	for session, prompt := range d.DeliveredPrompts {
+		// A durable generation change also fences future observations. Age
+		// and temporary route unavailability do not prove that a queue or a
+		// delayed observation from this generation has lost its authority.
+		if b.host.ReplyRoutes.Obsolete(replyroute.Token{Session: session, Generation: prompt.Generation}) {
+			delete(d.DeliveredPrompts, session)
+		}
+	}
 }
 
 func interactionPublication(q queuedDelivery, s api.Snapshot) (int64, string, string) {
