@@ -542,6 +542,42 @@ test('a window that starts on a tool reports loaded calls, and tool updates keep
  assert.equal(retainWorkerOutput([first,second],[second,late],undefined,true)[0].status,'completed');
 });
 
+test('legacy pagination keeps 40- and 41-row turns intact before and after loading earlier history',async()=>{
+ const {updateWorkerHistory,prependWorkerHistory,isEarlierWorkerHistoryAvailable}=await import('../frontend/src/worker-history-pages.ts');
+ const {workerTurns}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const originalReply='**Complete**\n\n[output](https://example.invalid)';
+ const row=(id,role,turn,text=id)=>({id,role,turn,text,artifacts:[]});
+ const older=[row('old-input','user','old'),row('old-tail','assistant','old')];
+ for(const format of ['messages','items','keyed'])for(const count of [40,41]){
+  const label=`${format}, ${count} rows`;
+  const latest=[row('input','user','latest'),
+   ...Array.from({length:count-2},(_,i)=>row(`step-${i}`,i===0&&format==='keyed'?'user':'assistant','latest')),
+   row('reply','assistant','latest',originalReply)];
+  const records=[...older,...latest];
+  const messages=records.map(({turn,...message})=>message);
+  const items=records.map(({role,turn,...message})=>({...message,kind:role,historyId:message.id,status:'completed',
+   ...(format==='keyed'?{turnKey:turn}:{})}));
+  const history=format==='messages'?{status:'completed',messages}:{status:'completed',messages,history:{items}};
+  const first=updateWorkerHistory(undefined,history);
+  assert.equal(first.earlier.length,0,label);
+  assert.equal(isEarlierWorkerHistoryAvailable(first),true,label);
+  assert.deepEqual(workerMessages(first.latest).map(message=>message.id),latest.map(message=>message.id),label);
+  const loaded=prependWorkerHistory(first,first.remaining[0]);
+  assert.equal(isEarlierWorkerHistoryAvailable(loaded),false,label);
+  assert.equal(loaded.latest,first.latest,label);
+  const [earlierTurn]=workerTurns(workerMessages(loaded.earlier[0]));
+  assert.deepEqual(earlierTurn.rows.map(message=>message.id),older.map(message=>message.id),label);
+  assert.equal(partitionWorkerTurn(earlierTurn,{historic:true}).finalReply,undefined,label);
+  const turns=workerTurns(workerMessages(loaded.latest));
+  assert.equal(turns.length,1,label);
+  assert.equal(partitionWorkerTurn(turns[0],{taskStatus:'completed',isLatestTurn:true}).finalReply?.text,originalReply,label);
+  const interrupted=partitionWorkerTurn(turns[0],{taskStatus:'interrupted',isLatestTurn:true});
+  assert.equal(interrupted.terminalState,'cancelled',label);
+  assert.equal(interrupted.finalReply,undefined,label);
+ }
+});
+
 test('native history keeps the earlier cursor through a moving head and a temporarily smaller page',async()=>{
  const {updateWorkerHistory,prependWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
  const page=(ids,before)=>({status:'running',messages:[],history:{paged:true,before,items:ids.map(id=>({
