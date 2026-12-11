@@ -70,7 +70,43 @@ async page=>{
  if(await page.getByRole('link',{name:'在 Telegram 打开',exact:true}).count()||await manual.count())throw Error('expired pairing kept a usable link');
  await page.evaluate(()=>Object.assign(fixtureTelegram,{issue:'',pairURL:'javascript:alert(1)'}));
  await page.getByRole('button',{name:'在 Telegram 打开',exact:true,disabled:true}).waitFor();
+ const reentry={};
+ const manage=page.locator('.telegram-manage'),forget=manage.getByRole('button',{name:'移除连接',exact:true});
+ const noticeFor={
+  webhook:'此 Bot 正通过其他服务接收消息。',
+  credential:'无法读取本机 Telegram 凭据。',
+  invalid_token:'Token 无效，请从 BotFather 重新复制 API Token。',
+ };
+ for(const [issue,message] of Object.entries(noticeFor)){
+  await page.evaluate(issue=>Object.assign(fixtureTelegram,{enabled:false,bot:'fixture_caelis_bot',pairURL:'',issue}),issue);
+  await page.getByRole('alert').filter({hasText:message}).waitFor();
+  reentry[issue]={};
+  for(const width of [1280,390]){
+   await page.setViewportSize({width,height:width===390?840:900});
+   await forget.click();
+   const confirmation=manage.getByRole('group');
+   await confirmation.waitFor();
+   const dimensions=await page.evaluate(()=>{
+    const widthOf=selector=>{
+     const rect=document.querySelector(selector).getBoundingClientRect();
+     return [rect.left,rect.right];
+    };
+    return Object.fromEntries([
+     ['field','.telegram-token-field'],['notice','.telegram-notice, #telegram-token-error'],
+     ['manage','.telegram-manage'],['confirmation','.telegram-forget'],
+    ].map(([name,selector])=>[name,widthOf(selector)]));
+   });
+   for(const box of [dimensions.notice,dimensions.manage,dimensions.confirmation]){
+    if(box.some((edge,i)=>Math.abs(edge-dimensions.field[i])>1))throw Error(`reentry ${issue} at ${width}px was misaligned: ${JSON.stringify(dimensions)}`);
+   }
+   reentry[issue][width]=dimensions;
+   await page.screenshot({path:`output/playwright/pr432/telegram-${issue}-${width}.png`});
+   await confirmation.press('Escape');
+   await confirmation.waitFor({state:'hidden'});
+  }
+ }
  await page.evaluate(()=>Object.assign(fixtureTelegram,{enabled:false,bot:'',pairURL:'',issue:''}));
+ await manage.waitFor({state:'hidden'});
  await open(page.getByRole('link',{name:'创建 Telegram Bot',exact:true}),'https://t.me/BotFather');
  const form=page.locator('.telegram-setup form'),input=page.getByLabel('Bot Token',{exact:true}),submit=form.getByRole('button',{name:'连接 Telegram'});
  if(!await submit.isDisabled()||await input.getAttribute('type')!=='password')throw Error('initial token form must be masked and empty');
@@ -117,5 +153,5 @@ async page=>{
  await page.getByText('无法打开 Telegram。配对时请复制完整配对链接，在浏览器中打开。',{exact:true}).waitFor();
  if(!await page.getByRole('button',{name:'复制完整配对链接',exact:true}).isEnabled())throw Error('opener failure removed fallback');
  await page.screenshot({path:'output/playwright/telegram-desktop-opener-fallback.png'});
- return {web,setup:{wide,narrow,clipboardFallback:true,invalidCleared:true},desktop:{nativeMethod:true,pairArgument:true,fullPayload:true,copyFallback:true},configurationMutations:apiCalls.filter(m=>['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(m)).length};
+ return {web,setup:{wide,narrow,reentry,clipboardFallback:true,invalidCleared:true},desktop:{nativeMethod:true,pairArgument:true,fullPayload:true,copyFallback:true},configurationMutations:apiCalls.filter(m=>['ConnectTelegram','DisconnectTelegram','ForgetTelegram'].includes(m)).length};
 }

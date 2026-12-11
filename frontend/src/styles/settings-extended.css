@@ -161,9 +161,14 @@
   max-width: none;
 }
 
-.telegram-setup {
+.telegram-setup,
+.telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
   width: clamp(min(100%, 300px), 64%, 690px);
-  margin: clamp(24px, 5.5vh, 60px) auto 0;
+  margin-inline: auto;
+}
+
+.telegram-setup {
+  margin-block: clamp(24px, 5.5vh, 60px) 0;
   text-align: center;
 }
 
@@ -269,14 +274,9 @@
   text-align: start;
 }
 
-.telegram-setup ~ .telegram-notice {
-  width: clamp(min(100%, 300px), 64%, 690px);
-  margin-inline: auto;
-}
-
 @media (max-width: 650px) {
   .telegram-setup,
-  .telegram-setup ~ .telegram-notice {
+  .telegram-setup ~ :is(.telegram-step, .telegram-notice, .telegram-manage) {
     width: 100%;
   }
 
@@ -2220,7 +2220,6 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
     background: Highlight;
   }
 
-  .settings-window .telegram-route button[aria-pressed="true"],
   dialog.remote-bot-dialog .remote-methods button[aria-pressed="true"],
   dialog.remote-bot-dialog .remote-auth-choice button[aria-pressed="true"] {
     outline: 2px solid Highlight;
