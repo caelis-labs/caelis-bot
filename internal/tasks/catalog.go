@@ -42,7 +42,7 @@ func unknownNoticeKey(r *record, id string) string {
 func (m *Manager) ClaimUnknownNotices() ([]string, error) {
 	m.op.Lock()
 	defer m.op.Unlock()
-	if err := m.refresh(); err != nil {
+	if _, err := m.refreshTasks(nil, nil, false); err != nil {
 		var conflict *observationConflict
 		if !errors.As(err, &conflict) {
 			return nil, err

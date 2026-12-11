@@ -245,6 +245,9 @@ func TestObserveChatWorkersWritesOnlyChangedLedger(t *testing.T) {
 	if err := m.RefreshWatchlist(); err != nil {
 		t.Fatal(err)
 	}
+	if notices, err := m.ClaimUnknownNotices(); err != nil || len(notices) != 0 {
+		t.Fatalf("settled tasks produced uncertainty notices: %v, %v", notices, err)
+	}
 	if statuses, _ := m.WorkerChatStatuses(); statuses["settled-0"] != "attention" || writes != 0 {
 		t.Errorf("presentation-only change: %q, %d ledger writes", statuses["settled-0"], writes)
 	}
