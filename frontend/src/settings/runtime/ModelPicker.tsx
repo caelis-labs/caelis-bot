@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState, type CSSProperties} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties} from 'react';
 import {Recovery} from '../../SurfaceBoundary';
 import {CaretUpDownIcon, LightningIcon} from '../../SettingsIcons';
 import {DotsThreeIcon} from '@phosphor-icons/react/dist/csr/DotsThree';
@@ -80,6 +80,10 @@ export function ModelPicker({title, description, value, models, inherited = fals
  const [source,setSource]=useState(initialSource||sources?.[0]?.id||'');
  const [focusedSource,setFocusedSource]=useState<string|null>(null);
  const sourcePanelID=useId();
+ const sourceTabs=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{
+  sourceTabs.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({preventScroll:true});
+ },[]);
  const [edited,setDraft]=useState<ModelSelection|null>(null);
  const [busy,setBusy]=useState(false), [error,setError]=useState(''), [blocked,setBlocked]=useState(false);
  const working=useRef(false);
@@ -130,7 +134,7 @@ export function ModelPicker({title, description, value, models, inherited = fals
  const failed=!!currentSource?.failed&&!currentSource.pending;
  const retry=failed&&onRefresh&&<button type="button" className="text-action" disabled={busy} onClick={()=>onRefresh(source)}>{t('settings.runtimeTryAgain')}</button>;
  const header=sources&&<div className="model-picker-toolbar">
-  <div className="model-picker-sources" role="tablist" aria-label={t('runtime.modelSources')}
+  <div className="model-picker-sources" ref={sourceTabs} role="tablist" aria-label={t('runtime.modelSources')}
    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
    onKeyDown={event=>moveChoiceFocus(event,'[role="tab"]','ArrowLeft','ArrowRight')}>
    {sources.map(item=><button type="button" role="tab" key={item.id} id={sourcePanelID+'-'+item.id} aria-controls={sourcePanelID}

@@ -27,6 +27,7 @@ async page => {
  await summary.first().click();
  await dialog.getByRole('button',{name:'Saved Model'}).waitFor();
  assert((await probes()).every(([,source])=>source==='codex'),'opening the picker loaded other sources');
+ assert(await tab('Codex').evaluate(node=>node===document.activeElement),'initial focus did not enter the active provider tab');
  assert(await dialog.getByRole('heading',{name:'Bot 对话'}).count()===1,'accessible dialog title is missing');
  assert(await dialog.locator('.runtime-dialog-heading .visually-hidden').count()===1,'title still has a separate visual row');
  assert(await tab('Caelis').count()===1,'Caelis provider did not use the product name');
@@ -124,6 +125,11 @@ async page => {
  await dialog.getByRole('button',{name:'Built-in Model'}).waitFor();
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).getAttribute('aria-pressed')==='true','refused save changed the saved model');
  assert(await dialog.evaluate(node=>node.getBoundingClientRect().right<=innerWidth&&node.scrollWidth<=node.clientWidth+1),'picker overflowed a narrow screen');
+ assert(await dialog.locator('[role=tab] > span:last-child').evaluateAll(labels=>labels.every(label=>{
+  const text=document.createRange();
+  text.selectNodeContents(label);
+  return text.getBoundingClientRect().width<=label.getBoundingClientRect().width;
+ })),'a narrow provider name was clipped');
  await page.screenshot({path:screenshotPrefix+'-narrow.png',animations:'disabled'});
 
  await cancel(dialog).click();

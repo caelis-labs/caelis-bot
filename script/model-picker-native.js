@@ -29,6 +29,7 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
   }
   const selected=await wait(()=>model('Additional codex'));
   if(!onboarding){
+   check(document.activeElement===scope.querySelector('[role=tab][aria-selected=true]'),'initial focus did not enter the active provider tab');
    const rows=scope.querySelector('.model-picker-rows');
    const thumb=await wait(()=>scope.querySelector('.model-picker-thumb'));
    check(rows.scrollHeight>rows.clientHeight&&thumb.getBoundingClientRect().height>0,'overflow thumb missing');
