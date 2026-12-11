@@ -324,6 +324,8 @@
   "localWorkerModelNote": "本机新任务的默认模型",
   "workerSetupRequired": "工作连接尚不可用。",
   "telegramTitle": "Telegram",
+  "channelRemovalPending": "连接已断开，请完成本机凭据清理。",
+  "channelRemovalRetry": "完成连接移除",
   "weixinTitle": "微信",
   "weixinSubtitle": "在微信中与助手聊天",
   "weixinDescription": "把一个微信私聊连接到同一个 Caelis Bot。",

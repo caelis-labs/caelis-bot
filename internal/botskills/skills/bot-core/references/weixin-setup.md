@@ -9,7 +9,8 @@ The same Bot conversation provides attachment previews and file handles on deskt
 Use the supplied image or file content when answering. An attachment failure rejects
 the whole message. If the original submission is uncertain, check its receipt before
 asking the user to resend. Groups and quoted-message authority are unsupported.
-Pause retains pairing. Removal deletes local credentials.
+Pause retains pairing. Removal deletes local credentials. If settings shows Finish
+removing connection, use that action to complete local credential cleanup.
 
 ## Commands and delivery
 

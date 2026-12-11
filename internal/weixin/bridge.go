@@ -40,14 +40,15 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
-	Enabled   bool   `json:"enabled"`
-	Paired    bool   `json:"paired"`
-	Phase     string `json:"phase"`
-	Owner     string `json:"owner"`
-	Bot       string `json:"bot"`
-	Issue     string `json:"issue"`
-	QRImage   string `json:"qrImage"`
-	ExpiresAt int64  `json:"expiresAt"`
+	RemovalPending bool   `json:"removalPending,omitempty"`
+	Enabled        bool   `json:"enabled"`
+	Paired         bool   `json:"paired"`
+	Phase          string `json:"phase"`
+	Owner          string `json:"owner"`
+	Bot            string `json:"bot"`
+	Issue          string `json:"issue"`
+	QRImage        string `json:"qrImage"`
+	ExpiresAt      int64  `json:"expiresAt"`
 }
 type inbound struct {
 	ID           string         `json:"id"`
@@ -105,6 +106,7 @@ type pendingProgress struct {
 	Text    string `json:"text"`
 }
 type document struct {
+	RemovalPending   bool                `json:"removalPending,omitempty"`
 	Binding          string              `json:"binding,omitempty"`
 	Delivery         deliverySchedule    `json:"delivery,omitempty"`
 	Version          int                 `json:"version"`
@@ -267,7 +269,7 @@ func (b *Bridge) Status() Status {
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
+	return Status{RemovalPending: b.state.RemovalPending, Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -277,6 +279,11 @@ func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 		b.mu.Unlock()
 		return b.Status(), errors.New("unavailable")
 	}
+	b.mu.Unlock()
+	if err := b.finishForgetLocked(); err != nil {
+		return b.Status(), err
+	}
+	b.mu.Lock()
 	if b.pairCancel != nil {
 		b.pairCancel()
 	}
@@ -497,7 +504,16 @@ func (b *Bridge) Confirm() (Status, error) {
 	b.startLocked()
 	return b.Status(), nil
 }
-func (b *Bridge) Start() { b.configMu.Lock(); defer b.configMu.Unlock(); b.startLocked() }
+func (b *Bridge) Start() {
+	b.configMu.Lock()
+	defer b.configMu.Unlock()
+	b.mu.Lock()
+	canClean := !b.closed && !b.updating
+	b.mu.Unlock()
+	if canClean && b.finishForgetLocked() == nil {
+		b.startLocked()
+	}
+}
 func (b *Bridge) startLocked() {
 	b.mu.Lock()
 	if b.closed || b.updating || !b.state.Enabled || b.state.BotID == "" || b.cancel != nil || b.issue == "storage" {
@@ -609,26 +625,49 @@ func (b *Bridge) Forget() (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
 	b.stopLocked()
+	b.mu.Lock()
+	if !b.state.RemovalPending {
+		previous := b.state
+		b.state = emptyDocument()
+		b.state.RemovalPending = true
+		// Publish the unpaired state before touching credentials. A restart
+		// can finish this same cleanup without bringing back the old pairing.
+		if err := b.saveLocked(); err != nil {
+			b.state = previous
+			b.mu.Unlock()
+			return b.Status(), err
+		}
+		b.candidate = nil
+		b.qrCode = ""
+		b.qrImage = ""
+		b.phase = ""
+		b.issue = ""
+	}
+	b.mu.Unlock()
+	err := b.finishForgetLocked()
+	return b.Status(), err
+}
+
+// The caller owns configMu. A replacement pairing cannot race this account's
+// credential deletion. Missing credentials are an already-settled cleanup.
+func (b *Bridge) finishForgetLocked() error {
+	b.mu.Lock()
+	pending := b.state.RemovalPending
+	b.mu.Unlock()
+	if !pending {
+		return nil
+	}
 	if err := b.secrets.Delete(b.account); err != nil {
-		b.setIssue("credential")
-		return b.Status(), errors.New("credential")
+		return errors.New("credential")
 	}
 	b.mu.Lock()
-	previous := b.state
-	b.state = emptyDocument()
-	err := b.saveLocked()
-	if err != nil {
-		b.state = previous
+	defer b.mu.Unlock()
+	b.state.RemovalPending = false
+	if err := b.saveLocked(); err != nil {
+		b.state.RemovalPending = true
+		return err
 	}
-	b.candidate = nil
-	b.qrCode = ""
-	b.qrImage = ""
-	b.phase = ""
-	b.mu.Unlock()
-	if err != nil {
-		return b.Status(), err
-	}
-	return b.Status(), nil
+	return nil
 }
 func (b *Bridge) Close() {
 	b.configMu.Lock()

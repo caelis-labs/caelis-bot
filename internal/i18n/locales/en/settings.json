@@ -325,6 +325,8 @@
   "localWorkerModelNote": "Default model for new local tasks",
   "workerSetupRequired": "Task connection is unavailable.",
   "telegramTitle": "Telegram",
+  "channelRemovalPending": "The connection was removed. Finish removing its saved credential.",
+  "channelRemovalRetry": "Finish removing connection",
   "weixinTitle": "Weixin",
   "weixinSubtitle": "Chat with your assistant on Weixin",
   "weixinDescription": "Connect one private Weixin chat to this Caelis Bot.",
