@@ -572,8 +572,7 @@ func TestManagerContinuesOriginalWorkerThroughNativeQueueAboveOldLimit(t *testin
 	sendSynthetic(t, s, "queued-continuation-parent")
 	original := newTask(t, m, "queued-original-worker")
 	finishTask(s, f, original.ID, "completed")
-	ctx := testContext(t)
-	if task, err := m.ReadTask(ctx, original.ID); err != nil || task.Status != "completed" {
+	if task, err := m.ReadTask(testContext(t), original.ID); err != nil || task.Status != "completed" {
 		t.Fatal("test original did not complete", task, err)
 	}
 	for i := range 6 {
@@ -582,7 +581,6 @@ func TestManagerContinuesOriginalWorkerThroughNativeQueueAboveOldLimit(t *testin
 	queued, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	resume := func() { releaseOnce.Do(func() { close(release) }) }
-	defer resume()
 	s.capacityBackoff = func(int) time.Duration {
 		close(queued)
 		<-release
@@ -610,11 +608,19 @@ func TestManagerContinuesOriginalWorkerThroughNativeQueueAboveOldLimit(t *testin
 	}
 	f.mu.Unlock()
 	in := api.TaskMessage{ID: original.ID, RequestID: request, Prompt: "Continue the same fixture workspace."}
+	// Provision the other Workers before starting the continuation's deadline.
+	ctx, cancel := context.WithCancel(testContext(t))
 	done := make(chan managerResult, 1)
-	go func() {
+	var continuation sync.WaitGroup
+	t.Cleanup(func() {
+		cancel()
+		resume()
+		continuation.Wait()
+	})
+	continuation.Go(func() {
 		task, err := m.SendTask(ctx, in)
 		done <- managerResult{task, err}
-	}()
+	})
 	select {
 	case <-queued:
 	case result := <-done:
