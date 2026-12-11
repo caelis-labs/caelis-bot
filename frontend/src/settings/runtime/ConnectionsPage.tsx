@@ -78,7 +78,11 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    const pending=refreshConnection((method,...args)=>backendRead(signal,method,...args),runtime,signal,force).then(result=>{
     if(signal.aborted)return;
     if(result.state.state==='unavailable'){
-     setViews(v=>({...v,[runtime]:result}));
+     setViews(v=>{
+      const previous=v[runtime];
+      const sameProfile=previous?.profile.cliPath===result.profile.cliPath&&previous?.profile.caelisStore===result.profile.caelisStore;
+      return {...v,[runtime]:{...result,models:sameProfile?previous?.models??[]:[]}};
+     });
      setFailures(v=>({...v,[runtime]:true}));
     }else{
      setViews(v=>({...v,[runtime]:result}));
@@ -186,7 +190,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   label:runtime==='caelis'&&model.startsWith('acp:')?t('settings.acpViaCaelis'):name(runtime),
   badge:runtime==='caelis'?undefined:name(runtime),
  });
- const models=Object.entries(views).flatMap(([runtime,v])=>(v?.state.state==='ready'?v.models:[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
+ const models=Object.entries(views).flatMap(([runtime,v])=>(v?.models??[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
  const botModels=pickerModelNames(models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state)));
  const workerModels=workerPickerModels(models);
  const pickerModels=editing==='work'?workerModels:botModels;
@@ -195,6 +199,15 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   if(runtimeIDs.includes(preferred as ID))return preferred as ID;
   return runtimeIDs.includes(botID as ID)?botID as ID:'caelis';
  };
+ const observedSource=editor&&(detailSource||pickerSource(editor.scope));
+ const observingCatalog=observedSource&&views[observedSource]?.state.catalogRefreshing;
+ useEffect(()=>{
+  if(!active||!observedSource||!observingCatalog)return;
+  const timer=window.setInterval(()=>{
+   if(!document.hidden&&!action.current&&!probes.current.has(observedSource))void refreshSource(observedSource);
+  },1000);
+  return()=>window.clearInterval(timer);
+ },[active,observedSource,observingCatalog]);
  const modelValue=(scope:'conversation'|'work')=>{
   if(scope==='work')return workerPickerValue(workerID,worker);
   const model=bot.model||views[botID as ID]?.state.selectedModel;
@@ -227,22 +240,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const selection={...value,model,profile:found?.profile};
   try {
    await backend('SaveSelectedModel',scope,runtime,selection);
-  } catch (error) {
-   // A reply can be lost after the owner saves. Read back preferences before
-   // accepting a new choice and never replay queued edits after a failure.
+  } finally {
+   // Either reply can arrive after a later save. Read the authoritative
+   // preferences without letting an older in-flight read update the summary.
    selections.current?.controller.abort();
    selections.current=null;
    await refresh();
-   throw error;
   }
-  // Discard reads started before the confirmed choice.
-  selections.current?.controller.abort();
-  selections.current=null;
-  const fields=scope==='conversation'?[0,1]:[2];
-  setSelectionFields(prior=>[...new Set([...prior,...fields])]);
-  setSelectionErrors(prior=>prior.filter(i=>!fields.includes(i)));
-  if(scope==='conversation'){setBotID(runtime);setBot(selection);}
-  else{setWorkerID(runtime);setWorker(selection);}
  };
  const topError=<>{error&&<Recovery message={error}/>}{notice&&<p className="settings-note" role="status">{notice}</p>}</>;
  const selectedGroup=route.page==='provider'?config?.connections.find(group=>group.id===route.group&&group.kind===route.kind):undefined;
@@ -285,7 +289,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   {editor&&editing&&<ModelPicker key={editor.id}
    anchor={anchor.current} title={t(editing==='conversation'?'settings.connectionBotModel':'settings.connectionWorkModel')}
    value={modelValue(editing)} models={pickerModels}
-   sources={runtimeIDs.map(runtime=>({id:runtime,label:name(runtime),pending:refreshingIDs.includes(runtime)||views[runtime]?.state.catalogRefreshing||views[runtime]?.state.state==='catalog_pending',failed:failures[runtime]}))}
+   sources={runtimeIDs.map(runtime=>({id:runtime,label:name(runtime),pending:refreshingIDs.includes(runtime)||views[runtime]?.state.catalogRefreshing,failed:failures[runtime]}))}
    modelSources={Object.fromEntries(pickerModels.map(m=>[m.model,m.runtime]))}
    initialSource={detailSource||pickerSource(editing)}
    selectedSource={editing==='work'?workerID:botID}

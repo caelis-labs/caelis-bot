@@ -54,7 +54,7 @@ export function ModelPicker({title, description, value, models, inherited = fals
  const speedUnavailable=!!model&&!!draft.serviceTier&&!tier;
  const effort=draft.effort||(!draft.model?runtimeDefault?.effort:'')||model?.defaultEffort||'';
 
- const valid=validSelection(draft,models,inherited);
+ const valid=(!sources||!!selected)&&validSelection(draft,models,inherited);
  const changed=draft.model!==value.model||draft.effort!==value.effort||draft.serviceTier!==value.serviceTier;
  const confirm=async()=>{
   if(working.current||blocked||!valid||!changed)return;

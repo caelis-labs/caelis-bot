@@ -149,6 +149,10 @@ export const Call={ByName:async(name,...args)=>{
   if(window.fixtureSaveFailure===args[1])throw Error(window.fixtureSaveError||'private payload /private/token.txt key=secret');
   if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
   else{workerRuntime=args[1];workerModel=args[2];}
+  if(window.fixtureHoldSaveReply===args[1]){
+   window.fixtureHoldSaveReply='';
+   await new Promise(resolve=>{window.fixtureReleaseSaveReply=resolve});
+  }
   return;
  case 'SetupProfile':return {runtime:args[0],cliPath:'',caelisStore:''};
  case 'RefreshSavedSetup':
@@ -158,7 +162,8 @@ export const Call={ByName:async(name,...args)=>{
   probes.push([method,settings.runtime]);
   await sleep(window.fixtureRefreshDelay||(pickerFixture?40:800));
   if(window.fixtureRuntimeFailure===settings.runtime)throw Error('Synthetic Runtime read failure');
-  return setup(settings);
+  const result=window.fixtureCatalogScript?.[method+':'+settings.runtime]?.shift();
+  return {...setup(settings),...result};
  }
  case 'RuntimeExperiments':if(window.fixtureExperimentalInFlight)await window.fixtureExperimentalInFlight;if(window.fixtureExperimentalReadFailure)throw Error('synthetic read failure');return structuredClone(experiments);
  case 'ChangeRuntimeExperiments':{
