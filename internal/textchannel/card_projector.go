@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/dop251/goja"
 )
 
-const maxCardSource = 8192
 const maxCardProjection = 64 << 10
 
 // A full validated table and form can exceed 300 ms in instrumented Goja.
@@ -38,7 +38,7 @@ func NewCardProjector(assets fs.FS) *CardProjector {
 
 // The second result means the projection reached a deterministic outcome.
 func (p *CardProjector) project(source string, chinese bool) (string, bool) {
-	if len(source) > maxCardSource || !utf8.ValidString(source) {
+	if len(source) > api.MaxA2UISourceBytes || !utf8.ValidString(source) {
 		return "", true
 	}
 	if p == nil || p.assets == nil {
@@ -88,16 +88,47 @@ globalThis.AbortController = class {
   for (const fn of this.listeners.splice(0)) fn();
  }
 };
-globalThis.Intl = {NumberFormat: class {
- constructor(_locale, options = {}) { this.options = options; }
+// Catalog defaults to en-US. Text channels have no platform Intl runtime.
+globalThis.Intl = {
+NumberFormat: class {
+ constructor(_locale, options = {}) {
+  this.options = options;
+  if (options.currency && !/^[A-Z]{3}$/.test(options.currency)) throw new RangeError('Invalid currency code');
+ }
  format(value) {
   const {maximumFractionDigits, useGrouping} = this.options;
   const text = value.toFixed(maximumFractionDigits ?? 3);
   const parts = (maximumFractionDigits === undefined ? text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') : text).split('.');
   if (useGrouping !== false) parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return parts.join('.');
+  const number = parts.join('.');
+  const code = this.options.currency;
+  if (!code) return number;
+  const symbol = this.options.currencyDisplay === 'code' ? code : ({
+   USD:'$', EUR:'€', GBP:'£', JPY:'¥', CNY:'CN¥', CAD:'CA$', AUD:'A$', HKD:'HK$', INR:'₹', KRW:'₩'
+  })[code] || code;
+  const amount = (symbol === code ? symbol + '\u00a0' : symbol) + number.replace(/^-/, '');
+  return number.startsWith('-') ? '-' + amount : amount;
  }
-}};
+ formatToParts(value) {
+  const number = this.format(value);
+  const match = /^(-?)([A-Z]{3})(.*)$/.exec(number);
+  return [{type:'literal', value:match[1]}, {type:'currency', value:match[2]}, {type:'literal', value:match[3]}];
+ }
+},
+DateTimeFormat: class {
+ constructor(_locale, options) { this.options = options; }
+ format(date) {
+  const {month, weekday} = this.options;
+  const name = month
+   ? 'January February March April May June July August September October November December'.split(' ')[date.getUTCMonth()]
+   : 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')[date.getUTCDay()];
+  return (month || weekday) === 'short' ? name.slice(0,3) : name;
+ }
+},
+PluralRules: class {
+ select(value) { return Math.abs(value) === 1 ? 'one' : 'other'; }
+}
+};
 `
 
 func (p *CardProjector) load() bool {
@@ -189,11 +220,11 @@ func (p *CardProjector) projectFile(id string, resolve func(string) (string, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCardSource {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > api.MaxA2UISourceBytes {
 		return ""
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxCardSource+1))
-	if err != nil || len(data) > maxCardSource {
+	data, err := io.ReadAll(io.LimitReader(f, api.MaxA2UISourceBytes+1))
+	if err != nil || len(data) > api.MaxA2UISourceBytes {
 		return ""
 	}
 	value, complete := p.project(strings.TrimSpace(string(data)), chinese)

@@ -55,6 +55,12 @@
  margin-inline: auto;
 }
 .chat-a2ui-column { flex-direction: column; }
+:is(.chat-a2ui-row, .chat-a2ui-column)[data-justify="stretch"] > :not([style*="flex:"]) { flex: 1 1 auto; }
+.chat-a2ui-row[data-direction="horizontal"] {
+ flex-wrap: nowrap;
+ overflow-x: auto;
+}
+.chat-a2ui-row[data-direction="horizontal"] > [role="listitem"] { flex: 0 0 auto; max-inline-size: min(24rem, 100%); }
 .chat-a2ui-row > *, .chat-a2ui-column > *, .chat-a2ui-row [role="listitem"] { min-width: 0; }
 
 .markdown-body .chat-a2ui-section-title {
@@ -64,6 +70,9 @@
  font-weight: 700;
  line-height: 1.24;
 }
+.markdown-body .chat-a2ui-text-md > :first-child { margin-block-start: 0; }
+.markdown-body .chat-a2ui-text-md > :last-child { margin-block-end: 0; }
+.chat-a2ui-image-fallback { color: var(--muted); }
 .chat-a2ui-title { display: block; font-size: 1.13em; line-height: 1.35; }
 .chat-a2ui-caption, .markdown-body .chat-a2ui-local, .chat-a2ui-hint {
  color: var(--muted);
@@ -399,18 +408,19 @@ button.chat-a2ui-submit:disabled {
 .chat-a2ui-icon[data-variant="badge"] svg { inline-size: 56%; block-size: 56%; }
 .markdown-body img.chat-a2ui-image {
  display: block;
- inline-size: var(--a2ui-image-width, 12rem);
- max-inline-size: 100%;
- aspect-ratio: var(--a2ui-image-ratio, 1);
+ inline-size: 100%;
+ max-inline-size: min(100%, var(--a2ui-image-width, 13rem));
+ aspect-ratio: var(--a2ui-image-ratio, auto);
  margin: 0;
 }
-.chat-a2ui-image[data-variant="icon"] { --a2ui-image-width: 2rem; }
+.chat-a2ui-image[data-variant="icon"] { --a2ui-image-width: 2rem; --a2ui-image-ratio: 1; }
 .chat-a2ui-image[data-variant="avatar"] {
  --a2ui-image-width: 3.5rem;
+ --a2ui-image-ratio: 1;
  border-radius: 50%;
 }
 .chat-a2ui-image[data-variant="smallFeature"] { --a2ui-image-width: 6rem; }
-.chat-a2ui-image[data-variant="largeFeature"] { --a2ui-image-width: 18rem; }
+.chat-a2ui-image[data-variant="largeFeature"] { --a2ui-image-width: 100%; max-block-size: 25rem; }
 .chat-a2ui-image[data-variant="header"] { --a2ui-image-width: 100%; --a2ui-image-ratio: 3; }
 
 .chat-a2ui-grid {
@@ -426,6 +436,7 @@ button.chat-a2ui-submit:disabled {
  max-width: 100%;
 }
 .chat-a2ui-grid[data-gap="tight"] { gap: 5px; }
+.chat-a2ui-grid[data-gap="roomy"] { gap: 20px; }
 .chat-a2ui-grid > *, .chat-a2ui-cell { min-width: 0; }
 .chat-a2ui-cell { grid-column: span var(--cell-span); }
 .chat-a2ui-grid .chat-a2ui-action > .chat-a2ui-button {

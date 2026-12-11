@@ -11,6 +11,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {readableChatReply, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
 import {chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
+import {chatTurnImages, mediaReference, resolveMediaURL, retainedChatImage, selectedPreviewImage} from '../frontend/src/chat-a2ui-media.ts';
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
 import {projectChannelCard} from '../frontend/src/chat-a2ui-channel.ts';
 import {computeAxisScale, formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from '../frontend/src/chat-a2ui-chart-data.ts';
@@ -112,23 +113,85 @@ test('composed layouts compile, project initial data, and open in the packaged a
  } finally { rmSync(output, {recursive:true, force:true}); }
 });
 
-test('catalog layout and media accept only host-defined options', () => {
- const image = 'root = Image("asset:caelis-avatar",description="Caelis avatar")';
- assert.ok(compileChatSurface(image));
- assert.equal(projectChannelCard(image, false), 'Caelis avatar');
+test('compiled media preserve standard values and dynamic bindings, including larger inline data', () => {
+ const sources = [
+  'asset:caelis-avatar', 'https://example.test/image.png', 'http://example.test/image.png',
+  './images/photo.png', 'data:image/png;base64,' + 'A'.repeat(20000),
+ ];
+ for (const url of sources) {
+  const literal = JSON.stringify(url);
+  const image = 'root = Image(' + literal + ',description="Author picture",fit="scaleDown",variant="largeFeature")';
+  assert.equal(compileChatSurface(image)?.createSurface.components[0].url, url);
+  assert.equal(projectChannelCard(image, false), 'Author picture');
+  assert.deepEqual(compileChatSurface('$/url = ' + literal + '\nroot = Image($/url)')?.createSurface.components[0].url, {'@path':'/url'});
+ }
+ assert.ok(compileChatSurface('root = Icon("visibilityOff")'));
+ assert.ok(compileChatSurface('root = Icon({svgPath:"M 0 0"})'));
+ assert.ok(compileChatSurface('$/name = "home"\nroot = Icon($/name)'));
+ assert.ok(compileChatSurface('$/path = "M 0 0"\nroot = Icon({svgPath:$/path})'));
+ assert.ok(compileChatSurface('root = Grid([Cell(Text("One"),span=8)],columns=8,maxWidth=900,gap="roomy")'));
  for (const source of [
-  'root = Image("https://example.test/image.png")',
-  'root = Image("file:///tmp/image.png")',
-  'root = Image("data:image/png;base64,AA")',
-  'root = Image("asset:unknown")',
-  '$/url = "asset:caelis-avatar"\nroot = Image($/url)',
-  'root = Icon({svgPath:"M 0 0"})',
   'root = Row([Text("One")],narrow="720px")',
   'root = Column([Text("One")],gap="2vh")',
   'root = Card(Text("One"),width="100vw")',
- ]) {
-  assert.ok(inspectChatSurface(source).diagnostic, source);
- }
+ ]) assert.ok(inspectChatSurface(source).diagnostic, source);
+});
+
+test('image URL policy treats file authorization and public URL resolution independently', () => {
+ const base = 'http://wails.localhost/chat/';
+ const resolve = value => {
+  const source = mediaReference(value);
+  return source && resolveMediaURL(source, base, true);
+ };
+ assert.equal(resolve(' \u0001https://images.example.test/a.png '), 'https://images.example.test/a.png');
+ assert.equal(resolve('/icons/sample.png'), 'http://wails.localhost/icons/sample.png');
+ assert.equal(resolve('../sample.png'), 'http://wails.localhost/sample.png');
+ assert.equal(resolve('data:image/svg+xml,%3Csvg%3E'), 'data:image/svg+xml,%3Csvg%3E');
+ for (const invalid of [
+  'file:///tmp/image.png', 'asset:unknown', 'blob:https://x.test/123', 'javascript:alert(1)',
+  'ja\tvascript:alert(1)', 'ht\ttps://example.test', 'https:example.test', 'https:///example.test',
+  '/\t/example.test/a.png', '/\\example.test/a.png', '//example.test/a.png', 'data:text/html,example',
+  '/api/v1/artifacts/a', '/%61pi/v1/artifacts/a', '/assets/..%2fapi/v1/artifacts/a',
+  '/content/a', 'http://wails.localhost/a/../wails/runtime',
+ ]) assert.equal(resolve(invalid), undefined, invalid);
+ assert.equal(resolveMediaURL('./sample.png', 'file:///tmp/preview.html', false), undefined);
+ const attachment = {id:'local-chat-file:retained', name:'image proof.png'};
+ const generated = {id:'generated', name:'result.png'};
+ const links = [{destination:'files/image%20proof.png', image:attachment}];
+ assert.equal(retainedChatImage('./files/image proof.png', links), attachment);
+ assert.equal(retainedChatImage(attachment.id, links), attachment);
+ assert.equal(retainedChatImage('file:///tmp/image%20proof.png', links), undefined);
+ assert.equal(retainedChatImage('/tmp/result.png', links, [generated]), undefined);
+ assert.equal(retainedChatImage('result.png', links, [generated, {...generated,id:'another'}]), undefined);
+ const turnImages = chatTurnImages([
+  {kind:'tool', turnKey:'owner', status:'completed', media:{images:[generated]}},
+  {kind:'user', turnKey:'owner', status:'completed', media:{images:[attachment]}},
+  {kind:'tool', turnKey:'other', status:'pending', media:{images:[generated]}},
+ ]);
+ assert.deepEqual(turnImages.get('owner'), [generated,attachment]);
+ assert.equal(retainedChatImage('./result.png', links, turnImages.get('owner')), generated);
+ assert.equal(retainedChatImage('result.png', links, turnImages.get('other')), undefined);
+ assert.equal(retainedChatImage(generated.id, links, turnImages.get('other')), undefined);
+ const file = {name:'image proof.png'};
+ assert.equal(selectedPreviewImage('./image%20proof.png?cache=1', [file]), file);
+ assert.equal(selectedPreviewImage('https://example.test/image%20proof.png', [file]), undefined);
+});
+
+test('standard formatters resolve data and link actions preserve the standard wire shape', () => {
+ const source = [
+  '$/count = 2',
+  'root = Column([Text(formatString("Count: ${/count}")),Text(formatCurrency(1234.5,"USD")),',
+  ' Text(formatDate("2026-06-10","EEEE, MMMM d, yyyy")),Text(pluralize(value=$/count,one="one item",other="many items")),',
+  ' Button(Icon("home"),label="Open guide",action=openUrl("https://example.test/guide"))])',
+ ].join('\n');
+ const message = compileChatSurface(source);
+ assert.ok(message);
+ assert.equal(projectChannelCard(source, false), 'Count: 2\n\n$1,234.50\n\nWednesday, June 10, 2026\n\nmany items\n\n**Button label** · Open guide');
+ assert.deepEqual(message.createSurface.components.find(c => c.component === 'Button').action,
+  {functionCall:{'@call':'openUrl',args:{url:'https://example.test/guide'}}});
+ assert.ok(compileChatSurface('$/url = "/guide"\nroot = Button(Text("Open guide"),action=openUrl($/url))'));
+ const check = '$/value = "AB"\nroot = TextField("Code",$/value,?regex("^[A-Z]+$","Use uppercase"))';
+ assert.ok(compileChatSurface(check), inspectChatSurface(check).diagnostic?.reason);
 });
 
 test('button labels reject controls and layouts before rendering', () => {
@@ -136,7 +199,7 @@ test('button labels reject controls and layouts before rendering', () => {
  for (const label of ['TextField("Field",$/value)', `Button(Text("Inner"),${action})`, 'Card(Text("Wrapped"))']) {
   const body = `$/value = "initial"\nroot = Button(${label},${action})`;
   const {diagnostic} = inspectChatSurface(body);
-  assert.match(diagnostic?.reason ?? '', /Allowed children: \["Text"\]/);
+  assert.match(diagnostic?.reason ?? '', /Allowed children: \["Text","Icon"\]/);
  }
 });
 
@@ -292,8 +355,8 @@ test('authoring and inline chat diagnose the original digit write and retain str
   ['digit', 'Button', 'badKey', 25],
  );
  assert.ok(compileChatSurface(revised));
- const wide = inspectChatSurface('root = Grid([Text("a")],columns=8)').diagnostic;
- assert.deepEqual([wide.code, wide.component, wide.property], ['strict', 'root', 'columns']);
+ const overBudget = inspectChatSurface('root = Grid([Text("a")],columns=161)').diagnostic;
+ assert.deepEqual([overBudget.code, overBudget.component, overBudget.property], ['strict', 'root', 'columns']);
  const span = inspectChatSurface('root = Grid([wide],columns=2)\nwide = Cell(Text("a"),span=3)').diagnostic;
  assert.deepEqual([span.code, span.component, span.property, span.limit], ['grid-span', 'wide', 'span', 2]);
 

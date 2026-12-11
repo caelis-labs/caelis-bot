@@ -113,7 +113,7 @@ migrate automatically between those identities. Release instances keep one
 product lock. Closing a panel or hiding the pet does not quit the application.
 
 Desktop assistant replies can include A2UI Express blocks. The chat panel renders
-complete blocks offline. Telegram and Weixin present those blocks and owned
+complete blocks offline with embedded images and retained chat media. Telegram and Weixin present those blocks and owned
 A2UI attachments as static Markdown at their original position. Buttons can update bounded local bindings or, after
 an explicit click, fill the template with the current field values and submit it
 as a user message to the Session that produced the card. A quoted reply uses
@@ -149,7 +149,7 @@ holds original reads and follow-up receipts while switching tasks, and writes
 screenshots to `output/playwright/worker-tabs`. To check a native macOS window,
 run `BOT_PREVIEW_FIXTURE=worker-tabs BOT_PREVIEW_SURFACE=context BOT_PREVIEW_WIDTH=1150 BOT_PREVIEW_AUTO_CAPTURE=1 bash script/build_and_run.sh --chat-preview`.
 
-For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
+For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
 
 A standalone Codex Markdown link to a Notebook `.a2ui` file with the checker's `#sha256=…` fragment pins that version at its original paragraph. Caelis uses the native `PublishArtifact` resource in its attachment row. The retained definition survives later draft edits and history reload. Current button, input and tab state is temporary. The SDK limits structural depth to 50. Bot chat limits expressions to five nested calls per branch. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
 

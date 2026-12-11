@@ -1,5 +1,6 @@
-import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ImageApi, ListApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {ChildSchema, DynamicBooleanSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
+import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ListApi, OpenUrlApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
+import {createFunctionImplementation} from '@a2ui/web_core';
+import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
 
@@ -27,23 +28,14 @@ export const chatCard = {
  }),
 };
 
-// Use a finite set of host glyphs and packaged assets. Card authors cannot
-// supply SVG paths or turn an Image URL into a request or a filesystem read.
 export const chatIcon = {
  ...IconApi,
  schema: IconApi.schema.extend({
-  name: z.enum(['arrowForward', 'check', 'folder', 'help', 'info', 'lock', 'mail', 'refresh', 'send', 'settings']),
-  variant: z.enum(['inline', 'badge']).describe('Use a small glyph or a larger circular mark. Icons are decorative.').optional(),
+  label: DynamicStringSchema.describe('REF:#/$defs/DynamicString|Optional accessible label for a standalone icon.').optional(),
+  variant: z.enum(['inline', 'badge']).describe('Use a small glyph or a larger circular mark.').optional(),
   tone: z.enum(['muted', 'accent', ...statusTones]).optional(),
  }),
 };
-export const chatImage = {
- ...ImageApi,
- schema: ImageApi.schema.extend({
-  url: z.literal('asset:caelis-avatar').describe('The packaged Caelis avatar.'),
- }),
-};
-
 // Keep the first POC's title variant so saved replies still render.
 export const chatText = {
  ...TextApi,
@@ -65,9 +57,10 @@ export const chatForm = {
 
 export const chatButton = {
  ...ButtonApi,
- allowedChildren: [chatText.name],
+ allowedChildren: [chatText.name, chatIcon.name],
  schema: ButtonApi.schema.extend({
-  child: ChildSchema.describe('REF:#/$defs/Child|Use a single Text component as the button label.'),
+  child: ChildSchema.describe('REF:#/$defs/Child|Use Text for a visible label or Icon with a button label.'),
+  label: DynamicStringSchema.describe('REF:#/$defs/DynamicString|The accessible name of an icon-only button.').optional(),
   shape: z.enum(['rounded', 'round']).optional(),
   fill: z.boolean().describe('Fill the available width.').optional(),
   align: alignment.describe('Label alignment inside the button.').optional(),
@@ -79,16 +72,16 @@ export const chatButton = {
 export const chatGrid = {
  name: 'Grid',
  schema: RowApi.schema.pick({children: true}).extend({
-  columns: z.number().int().min(1).max(6).describe('Number of equal-width columns.'),
-  gap: z.enum(['tight', 'normal']).optional(),
-  maxWidth: z.number().int().min(160).max(600).describe('Maximum width in CSS pixels.').optional(),
+  columns: z.number().int().min(1).max(160).describe('Number of equal-width columns.'),
+  gap,
+  maxWidth: z.number().int().positive().describe('Maximum width in CSS pixels.').optional(),
   accent: z.enum(['orange']).describe('Optional accent palette for this grid and its descendants.').optional(),
  }).strict(),
 };
 export const chatCell = {
  name: 'Cell',
  schema: CardApi.schema.pick({child: true}).extend({
-  span: z.number().int().min(1).max(6).describe('Number of grid columns to span.'),
+  span: z.number().int().min(1).max(160).describe('Number of grid columns to span.'),
  }).strict(),
 };
 export const chatShow = {
@@ -146,9 +139,13 @@ export const chatPieChart = {
  }).strict(),
 };
 
+// Compilation and text-channel projection never perform URL actions. The chat
+// renderer binds this standard action to the existing native/browser bridge.
+const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefined);
+
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, chatImage, ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
- functions: ['required', 'length', 'numeric', 'email', 'formatNumber', 'and', 'or', 'not', ...chatFunctions],
+ components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
+ functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });

@@ -112,8 +112,9 @@ export function projectChannelCard(source: string, chinese: boolean): string {
       '- ' + (selected.includes(resolve(option.value)) ? '✓ ' : '') + display(option.label));
      return join([bold(display(node.label) || copy.options), options.join('\n')]);
     }
-    case 'Button': return field(copy.button, render(node.child, context));
+    case 'Button': return field(copy.button, display(node.label) || render(node.child, context));
     case 'Image': return display(node.description);
+    case 'Icon': return display(node.label);
     case 'Divider': return '';
     default: return '';
    }

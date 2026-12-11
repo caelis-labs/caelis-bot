@@ -2,13 +2,13 @@ import {ExpressParser} from '@a2ui/agent';
 import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
 import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
-import {chatEvent} from './chat-a2ui-actions.ts';
+import {chatEvent, openUrlAction} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog.ts';
 import {cartesianBoundsIssue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
-export const maxChatSourceBytes = 8192;
+export const maxChatSourceBytes = 256 * 1024;
 const maxItems = 12;
 const maxNodes = 160;
 const maxExpressionDepth = 5;
@@ -76,6 +76,12 @@ function expressionLimitExceeded(value: unknown, depth = 0): boolean {
   : (Object.hasOwn(record, '@call') || Object.hasOwn(record, 'call')) && Object.hasOwn(record, 'args') ? 'args' : undefined;
  if (argumentKey !== undefined && depth >= maxExpressionDepth) return true;
  return Object.entries(record).some(([key, child]) => expressionLimitExceeded(child, key === argumentKey ? depth + 1 : depth));
+}
+
+function hasOpenUrl(value: unknown): boolean {
+ if (!value || typeof value !== 'object') return false;
+ const record = value as Record<string, unknown>;
+ return (record['@call'] ?? record.call) === 'openUrl' || Object.values(record).some(hasOpenUrl);
 }
 
 function valueIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
@@ -229,11 +235,16 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
  const sends = rootForm || components.some(component => chatEvent(component.action) === 'submit');
  for (const component of components) {
   for (const [key, value] of Object.entries(component)) {
+   const directLink = key === 'action' && component.component === 'Button' && openUrlAction(value);
+   if (hasOpenUrl(directLink || value)) {
+    return {diagnostic: componentIssue(body, component, {code:'chat-catalog', property:key,
+     reason:'Use openUrl as the action of a Button.'})};
+   }
    const issue = dataIssue(value, key) ?? valueIssue(value, key);
    if (issue) return {diagnostic: componentIssue(body, component, issue)};
   }
-  const issue = component.component === 'Button' && !chatEvent(component.action)
-   ? {property: 'action', reason: 'Use a valid set or submit event.'}
+  const issue = component.component === 'Button' && !chatEvent(component.action) && !openUrlAction(component.action)
+   ? {property: 'action', reason: 'Use a set or submit event, or the openUrl action.'}
    : component.component === 'TextField' && component.variant === 'obscured' && sends
     ? {property: 'variant', reason: 'Password fields cannot appear on cards that send answers.'}
     : component.component === 'Form' && (component.id !== 'root' || !components.some(child => formComponents.includes(child.component)))

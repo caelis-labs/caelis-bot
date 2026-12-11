@@ -20,7 +20,7 @@ window.fixtureA2ui = async () => {
  if (screenshot.startsWith('interactive')) return window.fixtureInteractiveCards();
  const first = '<a2ui>\nroot = Card(summary)\nsummary = Column([Text("Review summary", "title"), Divider(), results])\nresults = Row([Text("2 ready"), Text("1 waiting", "caption")])\n</a2ui>';
  const second = '<a2ui>\nroot = Card(Text("Pending · Architecture"))\n</a2ui>';
- const invalid = '<a2ui>\nroot = Image("https://example.test/'+ 'long-invalid-source-'.repeat(14) +'never-load.png")\n</a2ui>';
+ const invalid = '<a2ui>\nroot = Image(123,variant="'+ 'long-invalid-source-'.repeat(14) +'invalid")\n</a2ui>';
  const truncated = '<a2ui>\nroot = Text("unfinished")';
  const before = '**Review update.** Two items are ready and one is waiting.\n\n';
  const between = '\n\nFeedback is still due on the architecture review.\n\n';
