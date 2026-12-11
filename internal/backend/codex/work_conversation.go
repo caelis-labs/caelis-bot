@@ -70,6 +70,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	history := workerread.History(ctx)
 	historyItems := []api.Item{}
 	elapsed := map[string]int64{}
+	turnStatuses := map[string]string{}
 	seen := map[string]bool{}
 	turns := map[string]bool{}
 	cursors := map[string]bool{}
@@ -132,8 +133,12 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			}
 			turns[turn.ID] = true
 			if history != nil {
+				turnKey := opaque(thread, turn.ID)
+				if terminal(turn.Status) {
+					turnStatuses[turnKey] = turn.Status
+				}
 				if ms, ok := workerTurnElapsed(turn); ok {
-					elapsed[opaque(thread, turn.ID)] = ms
+					elapsed[turnKey] = ms
 				}
 			}
 			firstUnread := turn.ID == observation.firstUnread
@@ -242,7 +247,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				}
 			}
 			if history != nil {
-				*history = api.WorkerHistory{Items: historyItems, ElapsedMS: elapsed, Paged: paged, Before: page.NextCursor}
+				*history = api.WorkerHistory{Items: historyItems, ElapsedMS: elapsed, TurnStatuses: turnStatuses, Paged: paged, Before: page.NextCursor}
 			}
 			if messages == nil {
 				return []api.TaskConversationMessage{}, nil

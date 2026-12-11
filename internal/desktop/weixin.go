@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/weixin"
 )
 
@@ -46,9 +47,21 @@ func (s *Service) ResumeWeixin() (weixin.Status, error) {
 	}
 	return s.weixin.Resume()
 }
-func (s *Service) ForgetWeixin() (weixin.Status, error) {
+func (s *Service) ForgetWeixin(target string) (weixin.Status, error) {
 	if s.weixin == nil {
 		return s.WeixinStatus(), errors.New("unavailable")
 	}
-	return s.weixin.Forget()
+	status, err := s.weixin.Forget(target)
+	var rejected *api.ActionRejectedError
+	if errors.Is(err, api.ErrChannelRemovalUnconfirmed) || errors.As(err, &rejected) {
+		return status, err
+	}
+	// A confirmed unpairing returns its remaining cleanup as actionable status.
+	return status, nil
+}
+func (s *Service) FinishWeixinRemoval(removalID string) (weixin.Status, error) {
+	if s.weixin == nil {
+		return s.WeixinStatus(), errors.New("unavailable")
+	}
+	return s.weixin.FinishRemoval(removalID), nil
 }

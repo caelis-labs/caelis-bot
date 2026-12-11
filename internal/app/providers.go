@@ -30,10 +30,20 @@ type providerFactory struct {
 }
 type factoryResolver func(string) (providerFactory, error)
 
+func registeredACPAgent(id, binary string) (acp.Agent, bool) {
+	switch id {
+	case acp.Antigravity:
+		return acp.AntigravityAgent(binary), true
+	default:
+		return acp.Agent{}, false
+	}
+}
+
 func resolveProvider(id string) (providerFactory, error) {
-	if id == acp.Antigravity {
+	if _, ok := registeredACPAgent(id, ""); ok {
 		return providerFactory{ID: id, Open: func(c providerConfig) (api.Engine, error) {
-			return acp.New(acp.Options{Agent: acp.AntigravityAgent(c.Settings.CLIPath), Directory: filepath.Dir(c.ConversationFile), Notebook: filepath.Join(filepath.Dir(c.WorkRoot), "Notebook"), WorkRoot: c.WorkRoot, Execution: c.Execution, WorkExecution: c.WorkExecution}, false)
+			agent, _ := registeredACPAgent(id, c.Settings.CLIPath)
+			return acp.New(acp.Options{Agent: agent, Directory: filepath.Dir(c.ConversationFile), Notebook: filepath.Join(filepath.Dir(c.WorkRoot), "Notebook"), WorkRoot: c.WorkRoot, Execution: c.Execution, WorkExecution: c.WorkExecution}, false)
 		}}, nil
 	}
 	if id == "caelis" {

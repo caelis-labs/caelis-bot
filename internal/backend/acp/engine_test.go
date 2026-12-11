@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -277,6 +278,62 @@ func fixtureEngine(t *testing.T, options Options, retained bool) *Engine {
 	})
 	return e
 }
+
+func TestACPCloseWaitsForPendingPromptSettlement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := fixtureEngine(t, fixtureOptions(t, ""), false)
+		finish := e.trackPromptSettlement()
+		release := make(chan struct{})
+		allowSettlement := sync.OnceFunc(func() { close(release) })
+		defer allowSettlement()
+		go func() {
+			<-release
+			finish()
+		}()
+
+		closeEngine := func(ctx context.Context) <-chan error {
+			t.Helper()
+			result := make(chan error, 1)
+			go func() { result <- e.Close(ctx) }()
+			synctest.Wait()
+			select {
+			case err := <-result:
+				t.Fatalf("Close returned before the prompt settled: %v", err)
+			default:
+			}
+			return result
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := closeEngine(ctx)
+		cancel()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatalf("interrupted Close: %v", err)
+		}
+
+		// Receipt persistence holds mu. Both the post-transport join and a
+		// new Close must return on deadline while that writer still owns it.
+		e.mu.Lock()
+		joinContext, cancelJoin := context.WithTimeout(t.Context(), time.Second)
+		joinErr := e.waitForPromptSettlements(joinContext)
+		cancelJoin()
+		closeContext, cancelClose := context.WithTimeout(t.Context(), time.Second)
+		closeErr := e.Close(closeContext)
+		cancelClose()
+		e.mu.Unlock()
+		if !errors.Is(joinErr, context.DeadlineExceeded) || !errors.Is(closeErr, context.DeadlineExceeded) {
+			t.Fatalf("Close under projection lock: join=%v, repeated Close=%v", joinErr, closeErr)
+		}
+
+		second := closeEngine(t.Context())
+		allowSettlement()
+		if err := <-second; err != nil {
+			t.Fatalf("Close after settlement: %v", err)
+		}
+	})
+}
+
 func waitFor(t *testing.T, e *Engine, condition func(api.Snapshot) bool) api.Snapshot {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -516,16 +573,28 @@ func TestACPResidentPromotionKeepsRunningWorkerAndToolIsolation(t *testing.T) {
 	e.mu.Lock()
 	original := e.workers[in.ID].connection
 	e.mu.Unlock()
-	if err := e.EnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta", Effort: "high"}); err != nil {
-		t.Fatal(err)
+	rejected := errors.New("fixture tool binding refused")
+	if enabled, err := e.TryEnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta"}, func() error {
+		return rejected
+	}); enabled || !errors.Is(err, rejected) {
+		t.Fatalf("failed binding = %v, %v", enabled, err)
 	}
-	if err := e.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: options.Notebook, Command: options.Agent.Command, Args: []string{"--bot-tools"}, PublishCaelisMCP: func(dir string) (string, error) {
-		if dir != options.Notebook {
-			t.Fatalf("MCP escaped Notebook: %s", dir)
-		}
-		return filepath.Join(dir, "fixture-mcp.json"), nil
-	}}); err != nil {
-		t.Fatal(err)
+	e.mu.Lock()
+	restored := e.retained && e.resident == nil && e.workers[in.ID].connection == original
+	e.mu.Unlock()
+	if !restored {
+		t.Fatal("failed resident binding changed the original Worker owner")
+	}
+	enabled, err := e.TryEnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta", Effort: "high"}, func() error {
+		return e.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: options.Notebook, Command: options.Agent.Command, Args: []string{"--bot-tools"}, PublishCaelisMCP: func(dir string) (string, error) {
+			if dir != options.Notebook {
+				t.Fatalf("MCP escaped Notebook: %s", dir)
+			}
+			return filepath.Join(dir, "fixture-mcp.json"), nil
+		}})
+	})
+	if err != nil || !enabled {
+		t.Fatalf("enable ACP resident = %v, %v", enabled, err)
 	}
 	if err := e.Connect(t.Context()); err != nil {
 		t.Fatal(err)

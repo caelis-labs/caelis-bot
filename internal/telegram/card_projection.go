@@ -1,46 +1,93 @@
 package telegram
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
-type assistantCardProjectionKey struct{}
+type assistantProjectionKey struct{}
 
-type assistantCardProjection struct {
-	rendered    bool
-	unavailable bool
+type assistantProjection struct {
+	hasFallback bool
+	textOnly    bool
 }
 
-func (b *Bridge) readableReply(item api.Item) (string, assistantCardProjection) {
+func (record delivery) wouldDowngradeCard(fallbackHash string) bool {
+	// The exact same fallback may still finish an interrupted multipart send.
+	return fallbackHash != "" && !record.TextOnlyReply && record.CardFallbackHash != fallbackHash && record.hasConfirmedMessage()
+}
+
+func (record delivery) hasConfirmedMessage() bool {
+	return slices.ContainsFunc(record.IDs, func(id int) bool { return id > 0 })
+}
+
+func (record delivery) confirmsReply(messages []outgoingText) bool {
+	if len(record.IDs) != len(messages) || len(record.Hashes) != len(messages) {
+		return false
+	}
+	for i, message := range messages {
+		if record.IDs[i] <= 0 || record.Hashes[i] != outgoingDigest(message) {
+			return false
+		}
+	}
+	return true
+}
+
+type replyProjection struct {
+	digest   [32]byte
+	progress textchannel.ProjectionProgress
+}
+
+// An observation that runs out of time leaves the original snapshot available
+// for the next poll. Keep finished card blocks until that reply can be built.
+func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.ReplyProjection {
+	if !textchannel.NeedsCardProjection(item) {
+		return textchannel.ReplyProjection{Body: item.Text, Complete: true}
+	}
+	if ctx.Err() != nil {
+		return textchannel.ReplyProjection{}
+	}
 	chinese := b.host.Chinese != nil && b.host.Chinese()
-	body := b.host.Cards.ProjectReply(item, b.host.Artifact, chinese)
-	source := item.Text
-	if item.Kind == "tool" {
-		source = ""
-	} else if item.ChatText != "" && slices.ContainsFunc(item.Links, func(link api.ChatLink) bool {
-		return textchannel.IsCardArtifact(link.File)
-	}) {
-		source = item.ChatText
+	key := itemKey(item)
+	source, _ := json.Marshal(struct {
+		Kind, Status, Text, ChatText string
+		Links                        []api.ChatLink
+		Artifacts                    []api.Artifact
+		Chinese                      bool
+	}{item.Kind, item.Status, item.Text, item.ChatText, item.Links, item.Artifacts, chinese})
+	digest := sha256.Sum256(source)
+	b.mu.Lock()
+	previous := b.cardProjections[key]
+	b.mu.Unlock()
+	if previous.digest != digest {
+		previous = replyProjection{digest: digest}
 	}
-	heading, unavailable := "**Card**", "**Card** · Unavailable"
-	if chinese {
-		heading, unavailable = "**卡片**", "**卡片** · 暂无法显示"
+	result := b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, previous.progress)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if result.Complete {
+		if b.cardProjections[key].digest == digest {
+			delete(b.cardProjections, key)
+		}
+	} else if len(result.Progress.Cards) > len(previous.progress.Cards) {
+		if b.cardProjections == nil {
+			b.cardProjections = make(map[string]replyProjection)
+		}
+		if len(b.cardProjections) >= 32 {
+			delete(b.cardProjections, key)
+			for old := range b.cardProjections {
+				if len(b.cardProjections) >= 32 {
+					delete(b.cardProjections, old)
+				}
+				break
+			}
+		}
+		b.cardProjections[key] = replyProjection{digest: digest, progress: result.Progress}
 	}
-	// Count the shared projector's presentation markers beyond those in the
-	// authored Markdown. A literal placeholder in prose remains a normal edit.
-	return body, assistantCardProjection{
-		rendered:    strings.Count(body, heading+"\n\n") > strings.Count(source, heading+"\n\n"),
-		unavailable: strings.Count(body, unavailable) > strings.Count(source, unavailable),
-	}
-}
-
-func (p assistantCardProjection) wouldDowngrade(record delivery) bool {
-	// Older receipts have no card bit. Preserve confirmed content on an
-	// incomplete projection until we have a successful view of the reply.
-	return p.unavailable && (record.RenderedCard == nil || *record.RenderedCard) &&
-		slices.ContainsFunc(record.IDs, func(id int) bool { return id > 0 })
+	return result
 }

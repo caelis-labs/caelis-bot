@@ -633,6 +633,9 @@ without a browser or OS capabilities and reads only owned card handles. It
 renders initial display data, with no event bindings. Telegram uses the existing
 rich Markdown and HTML fallback. Weixin carries Markdown in an iLink text item.
 Projection precedes splitting and uses the original message and delivery ledger.
+An interrupted owned file card gets one retry from the bytes already read,
+with a fresh interpreter and the same per-render budget. Weixin checks
+settled delivery receipts before projecting the card again.
 
 ## Plugins, desktop context and presentation
 
