@@ -1780,6 +1780,18 @@ button.sent-file:focus-visible {
   line-height: 24px;
 }
 
+/* A CJK font supplies the native caret metrics alongside the glyphs on macOS. */
+:root[data-platform="macos"] .composer-editor[contenteditable] {
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* WebKit needs an inline text box to paint the caret in a blank editor.
+   Generated zero-width content gives it a line without adding editable text. */
+:root[data-platform="macos"] .composer-editor[contenteditable][data-empty="true"]:not([data-composing="true"])::after {
+  content: "\200b";
+  pointer-events: none;
+}
+
 .composer-editor[data-empty="true"]:not([data-composing="true"])::before {
   content: attr(data-placeholder);
   position: absolute;
