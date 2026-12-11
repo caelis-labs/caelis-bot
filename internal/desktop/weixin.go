@@ -28,11 +28,11 @@ func (s *Service) VerifyWeixinPairing(code string) (weixin.Status, error) {
 	}
 	return s.weixin.Verify(code)
 }
-func (s *Service) ConfirmWeixinPairing() (weixin.Status, error) {
+func (s *Service) ConfirmWeixinPairing(confirmationID string) (weixin.Status, error) {
 	if s.weixin == nil {
 		return s.WeixinStatus(), errors.New("unavailable")
 	}
-	return s.weixin.Confirm()
+	return s.weixin.Confirm(confirmationID)
 }
 func (s *Service) PauseWeixin() (weixin.Status, error) {
 	if s.weixin == nil {

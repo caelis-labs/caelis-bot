@@ -11,7 +11,7 @@ const runtime=state+fixtureRuntime.replace("case 'TelegramStatus':return {enable
  case 'ConnectTelegram':
   if(args[0]!=='SYNTHETIC_INVALID_TOKEN')throw Error('unexpected fixture token');
   window.fixtureTelegram.issue='invalid_token';throw Error('synthetic invalid token');
- case 'ConfirmTelegram':if(!window.fixtureTelegram.candidate)throw Error('synthetic candidate required');Object.assign(window.fixtureTelegram,{paired:true,owner:window.fixtureTelegram.candidate,candidate:'',pairURL:''});return structuredClone(window.fixtureTelegram);`);
+ case 'ConfirmTelegram':if(!args[0]||args[0]!==window.fixtureTelegram.confirmationId)throw Error('channel_pairing_changed');if(!window.fixtureTelegram.candidate)throw Error('synthetic candidate required');Object.assign(window.fixtureTelegram,{paired:true,owner:window.fixtureTelegram.candidate,candidate:'',confirmationId:'',pairURL:''});return structuredClone(window.fixtureTelegram);`);
 const baseline=process.env.BOT_TELEGRAM_BASELINE;
 if(baseline&&!/^[a-f0-9]{7,40}$/i.test(baseline))throw Error('Baseline must be a commit SHA');
 const sources=['TelegramSettings.tsx','telegram-state.ts','web-transport.ts'].map(file=>resolve('frontend/src',file));

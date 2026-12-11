@@ -40,14 +40,15 @@ type Host struct {
 	RecordInput func(textchannel.Inbound, bool)
 }
 type Status struct {
-	Enabled   bool   `json:"enabled"`
-	Paired    bool   `json:"paired"`
-	Phase     string `json:"phase"`
-	Owner     string `json:"owner"`
-	Bot       string `json:"bot"`
-	Issue     string `json:"issue"`
-	QRImage   string `json:"qrImage"`
-	ExpiresAt int64  `json:"expiresAt"`
+	Enabled        bool   `json:"enabled"`
+	Paired         bool   `json:"paired"`
+	Phase          string `json:"phase"`
+	Owner          string `json:"owner"`
+	Bot            string `json:"bot"`
+	Issue          string `json:"issue"`
+	QRImage        string `json:"qrImage"`
+	ExpiresAt      int64  `json:"expiresAt"`
+	ConfirmationID string `json:"confirmationId,omitempty"`
 }
 type inbound struct {
 	ID           string         `json:"id"`
@@ -151,6 +152,7 @@ type Bridge struct {
 	pairGeneration                uint64
 	expires                       time.Time
 	candidate                     *qrResult
+	confirmationID                string
 	pairCancel                    context.CancelFunc
 	cancel                        context.CancelFunc
 	done                          chan struct{}
@@ -243,6 +245,7 @@ func (b *Bridge) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	phase := b.phase
+	confirmationID := ""
 	if b.state.BotID != "" {
 		if b.state.Enabled {
 			phase = "connected"
@@ -256,18 +259,19 @@ func (b *Bridge) Status() Status {
 	if b.issue == "auth_expired" || b.issue == "session_cooldown" {
 		phase = "attention"
 	}
-	if b.qrCode != "" && time.Now().After(b.expires) && b.candidate == nil {
+	if (phase == "confirm" || b.qrCode != "") && !time.Now().Before(b.expires) {
 		phase = "expired"
 	}
 	owner := b.state.OwnerID
-	if b.candidate != nil {
+	if phase == "confirm" && b.candidate != nil && !b.closed && !b.updating {
 		owner = b.candidate.UserID
+		confirmationID = b.confirmationID
 	}
 	issue := b.issue
 	if issue == "" {
 		issue = b.state.InboundIssue
 	}
-	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli()}
+	return Status{Enabled: b.state.Enabled, Paired: b.state.BotID != "", Phase: phase, Owner: mask(owner), Bot: mask(b.state.BotID), Issue: issue, QRImage: b.qrImage, ExpiresAt: b.expires.UnixMilli(), ConfirmationID: confirmationID}
 }
 func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.configMu.Lock()
@@ -284,6 +288,7 @@ func (b *Bridge) StartPairing(ctx context.Context) (Status, error) {
 	b.pairCancel = nil
 	b.verifyCh = make(chan string, 1)
 	b.candidate = nil
+	b.confirmationID = ""
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = "pairing"
@@ -407,6 +412,7 @@ func (b *Bridge) pollPair(ctx context.Context, p *protocol, code string, verifyC
 			}
 			result.BaseURL = base
 			b.candidate = &result
+			b.confirmationID = rand.Text()
 			b.phase = "confirm"
 			b.qrImage = ""
 			b.mu.Unlock()
@@ -444,14 +450,15 @@ func (b *Bridge) Verify(code string) (Status, error) {
 	b.mu.Unlock()
 	return b.Status(), nil
 }
-func (b *Bridge) Confirm() (Status, error) {
+func (b *Bridge) Confirm(confirmationID string) (Status, error) {
 	b.configMu.Lock()
 	defer b.configMu.Unlock()
 	b.mu.Lock()
 	candidate := b.candidate
-	if candidate == nil || b.closed {
+	if b.closed || b.updating || b.state.BotID != "" || b.phase != "confirm" || candidate == nil ||
+		!time.Now().Before(b.expires) || confirmationID == "" || confirmationID != b.confirmationID {
 		b.mu.Unlock()
-		return b.Status(), errors.New("pairing_unavailable")
+		return b.Status(), &api.ActionRejectedError{Code: "channel_pairing_changed"}
 	}
 	initial := b.host.Snapshot()
 	state := emptyDocument()
@@ -489,6 +496,7 @@ func (b *Bridge) Confirm() (Status, error) {
 		return b.Status(), err
 	}
 	b.candidate = nil
+	b.confirmationID = ""
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = "connected"
@@ -553,6 +561,11 @@ func (b *Bridge) stopLocked() {
 	b.done = nil
 	b.client = nil
 	b.pairGeneration++
+	b.candidate = nil
+	b.confirmationID = ""
+	if b.phase == "confirm" {
+		b.phase = "expired"
+	}
 	if b.pairCancel != nil {
 		b.pairCancel()
 		b.pairCancel = nil
@@ -621,6 +634,7 @@ func (b *Bridge) Forget() (Status, error) {
 		b.state = previous
 	}
 	b.candidate = nil
+	b.confirmationID = ""
 	b.qrCode = ""
 	b.qrImage = ""
 	b.phase = ""
