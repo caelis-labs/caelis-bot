@@ -12,7 +12,7 @@ import {WorkerSpinner} from './WorkerTools';
 import {displayedWorkerTask,workerTitleIdentity} from './worker-title';
 import {workerReadFailure} from './worker-output-read';
 import {WorkerTabStrip} from './WorkerTabStrip';
-import type {WorkerTabs} from './worker-tabs';
+import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
 
 export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
@@ -51,7 +51,7 @@ export function useWorkerTasks(visible:boolean,list:boolean){
 }
 
 export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost,workerStatuses}:{
- tabs:WorkerTabs;focusRequest:number;selectTask:(task:string)=>void;selectTab:(id:number)=>void;
+ tabs:WorkerTabs;focusRequest?:WorkerTabFocusRequest;selectTask:(task:string)=>void;selectTab:(id:number,keyboard?:boolean)=>void;
  closeTab:(id:number,restoreFocus:boolean)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
  output:ReturnType<typeof useWorkerOutput>;taskList:ReturnType<typeof useWorkerTasks>;terminalHost:HTMLElement|null;
  workerStatuses?:Readonly<Record<string,string>>;
