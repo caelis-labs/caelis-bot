@@ -545,7 +545,9 @@ func (e *Engine) trackPromptSettlement() func() {
 }
 
 func (e *Engine) waitForPromptSettlements(ctx context.Context) error {
-	e.mu.Lock()
+	if err := lockwait.Lock(ctx, &e.mu); err != nil {
+		return err
+	}
 	pending := slices.Collect(maps.Keys(e.promptSettlements))
 	e.mu.Unlock()
 	for _, done := range pending {
@@ -555,7 +557,7 @@ func (e *Engine) waitForPromptSettlements(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (e *Engine) close(ctx context.Context, updating bool) error {
@@ -563,7 +565,9 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 		return err
 	}
 	defer e.op.Unlock()
-	e.mu.Lock()
+	if err := lockwait.Lock(ctx, &e.mu); err != nil {
+		return err
+	}
 	if e.closed {
 		e.mu.Unlock()
 		return e.waitForPromptSettlements(ctx)

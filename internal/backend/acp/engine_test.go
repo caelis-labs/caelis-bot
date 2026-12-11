@@ -311,6 +311,21 @@ func TestACPCloseWaitsForPendingPromptSettlement(t *testing.T) {
 		if err := <-first; !errors.Is(err, context.Canceled) {
 			t.Fatalf("interrupted Close: %v", err)
 		}
+
+		// Receipt persistence holds mu. Both the post-transport join and a
+		// new Close must return on deadline while that writer still owns it.
+		e.mu.Lock()
+		joinContext, cancelJoin := context.WithTimeout(t.Context(), time.Second)
+		joinErr := e.waitForPromptSettlements(joinContext)
+		cancelJoin()
+		closeContext, cancelClose := context.WithTimeout(t.Context(), time.Second)
+		closeErr := e.Close(closeContext)
+		cancelClose()
+		e.mu.Unlock()
+		if !errors.Is(joinErr, context.DeadlineExceeded) || !errors.Is(closeErr, context.DeadlineExceeded) {
+			t.Fatalf("Close under projection lock: join=%v, repeated Close=%v", joinErr, closeErr)
+		}
+
 		second := closeEngine(t.Context())
 		allowSettlement()
 		if err := <-second; err != nil {
