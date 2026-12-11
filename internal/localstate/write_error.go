@@ -107,6 +107,10 @@ func (a *writeAttempt) replace(operation func() error) error {
 	if a.publication.Load() == publicationUnrestricted {
 		return a.run(writeRename, operation)
 	}
+	if a.ctx != nil && a.ctx.Err() != nil {
+		a.publication.CompareAndSwap(publicationPending, publicationCancelled)
+		return a.failure(a.ctx.Err())
+	}
 	if !a.publication.CompareAndSwap(publicationPending, publicationStarted) {
 		if a.ctx != nil && a.ctx.Err() != nil {
 			return a.failure(a.ctx.Err())
