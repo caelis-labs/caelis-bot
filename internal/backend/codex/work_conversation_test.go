@@ -88,11 +88,14 @@ func TestWorkerConversationReadsNativeFullPagesAndOnlyCompletedMessages(t *testi
 		if len(h.Items) != 66 || len(h.ElapsedMS) != 2 {
 			t.Fatalf("expected both native pages and exactly two timed turns, got %d items, %d timings", len(h.Items), len(h.ElapsedMS))
 		}
+		if len(h.TurnStatuses) != 21 || h.TurnStatuses[opaque(threadID, "active-turn")] != "" {
+			t.Fatalf("expected terminal outcomes across both pages only, got %#v", h.TurnStatuses)
+		}
 		for _, index := range []int{0, 20} {
 			rows := h.Items[index*3 : index*3+3]
 			key := opaque(threadID, turns[index].ID)
 			tool := rows[1]
-			if rows[0].TurnKey != key || tool.TurnKey != key || rows[2].TurnKey != key ||
+			if rows[0].TurnKey != key || tool.TurnKey != key || rows[2].TurnKey != key || h.TurnStatuses[key] != "completed" ||
 				rows[0].HistoryID != workbench.Messages[index*2].ID || rows[2].HistoryID != workbench.Messages[index*2+1].ID ||
 				tool.WorkerTool == nil || tool.Text != "private tool output" || rows[2].WorkerPhase != "final_answer" {
 				t.Fatalf("historical input, activity and result lost their identity or order on turn %d", index)

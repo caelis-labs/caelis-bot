@@ -151,10 +151,11 @@ type TaskConversation struct {
 // WorkerHistory is the ordered presentation of persisted native items. Chat
 // message IDs are shared with Messages; tool and summary IDs match observation.
 type WorkerHistory struct {
-	Paged     bool             `json:"paged,omitempty"`
-	Before    string           `json:"before,omitempty"` // Original owner's exclusive cursor for earlier turns.
-	Items     []Item           `json:"items"`
-	ElapsedMS map[string]int64 `json:"elapsedMs,omitempty"` // Terminal turns with measured duration, by TurnKey.
+	Paged        bool              `json:"paged,omitempty"`
+	Before       string            `json:"before,omitempty"` // Original owner's exclusive cursor for earlier turns.
+	Items        []Item            `json:"items"`
+	ElapsedMS    map[string]int64  `json:"elapsedMs,omitempty"`    // Terminal turns with measured duration, by TurnKey.
+	TurnStatuses map[string]string `json:"turnStatuses,omitempty"` // Terminal outcomes evidenced by the original owner, by TurnKey.
 }
 type TaskConversationMessage struct {
 	ID        string     `json:"id"`
