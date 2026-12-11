@@ -17,6 +17,7 @@ func TestPauseWriteRejectionRequiresProofBeforeReplacement(t *testing.T) {
 		failure *localstate.WriteError
 		want    bool
 	}{
+		{"sidecar parent sync failure", &localstate.WriteError{Stage: "delivery_payload", Err: &localstate.WriteError{Stage: "parent_sync", Err: syscall.EIO}}, true},
 		{"file sync failure", &localstate.WriteError{Stage: "sync", Err: syscall.EIO}, true},
 		{"rename refusal", &localstate.WriteError{Stage: "rename", Err: os.ErrPermission}, true},
 		{"existing rename destination", &localstate.WriteError{Stage: "rename", Err: os.ErrExist}, true},

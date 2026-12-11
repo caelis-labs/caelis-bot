@@ -141,7 +141,9 @@ func (b *Bridge) writeCheckpoint(data json.RawMessage, payloads map[string]json.
 		path := filepath.Join(dir, id+".json")
 		if _, err := readDeliveryPayload(path, id); err != nil {
 			if err := localstate.WriteConfirmed(path, body); err != nil {
-				return err
+				// The main checkpoint hasn't been written, even when the
+				// sidecar replacement already reached its parent sync.
+				return &localstate.WriteError{Stage: "delivery_payload", Err: err}
 			}
 		}
 		b.deliveryPayloads[id] = true

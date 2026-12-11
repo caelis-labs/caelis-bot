@@ -631,7 +631,7 @@ func pauseWriteRejected(failure *localstate.WriteError) bool {
 		return false
 	}
 	switch failure.Stage {
-	case "encode", "directory", "create", "protect", "write", "sync", "close":
+	case "delivery_payload", "encode", "directory", "create", "protect", "write", "sync", "close":
 		return true
 	case "rename":
 		// Permission and destination conflicts prove the replacement did not run.
