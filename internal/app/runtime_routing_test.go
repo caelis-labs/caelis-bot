@@ -13,6 +13,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -535,5 +536,44 @@ func TestRuntimeRouteConcurrentWorkerChoiceDoesNotCancelChatChoice(t *testing.T)
 	release <- struct{}{}
 	if err := <-change; err != nil || a.Backend.ProviderInfo().ID != "caelis" || a.localWork.DefaultRuntime() != "codex" {
 		t.Fatal("concurrent selections interfered", err)
+	}
+}
+
+func TestClearingMigratedWorkerModelOverridesRetainedOwnerDefault(t *testing.T) {
+	a, engines := routingApp(t)
+	ctx := t.Context()
+	runtime := "codex"
+	legacy := api.WorkExecutionSettings{Model: "codex-work"}
+	dir, err := providerDirectory(a.root, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localstate.Write(filepath.Join(dir, "work-execution.json"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.localWork.SelectFirstRuntime(runtime); err != nil {
+		t.Fatal(err)
+	}
+	engine := engines[runtime]
+	engine.mu.Lock()
+	engine.work = legacy
+	engine.mu.Unlock()
+	if selected, err := a.Backend.LocalWorkerSelection(); err != nil || selected.Work.Model != legacy.Model {
+		t.Fatal("fixture did not inherit the existing file", selected, err)
+	}
+	if selected, err := a.Backend.SaveLocalWorkerModel(api.WorkExecutionSettings{}); err != nil || selected.Work.Model != "" {
+		t.Fatal("clear did not persist", selected, err)
+	}
+	a.localWork.mu.Lock()
+	a.localWork.reloadSettingsLocked()
+	a.localWork.mu.Unlock()
+	task, err := a.tasks.StartTask(ctx, api.TaskStart{RequestID: "cleared-worker-configuration", Prompt: "synthetic"})
+	if err != nil || task.Outcome != "accepted" {
+		t.Fatal(task, err)
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if model := engine.workModels[task.ID]; model != "" {
+		t.Fatalf("cleared model was still used by the retained owner: %q", model)
 	}
 }

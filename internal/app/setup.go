@@ -171,36 +171,34 @@ func (s *runtimeSetup) RefreshSaved(ctx context.Context, runtime string) (api.Se
 	return s.modelCatalog(ctx, p, catalogRefresh)
 }
 
-func (s *runtimeSetup) inspectNative(ctx context.Context, v api.RuntimeSettings, codexAdapter bool) (out api.SetupState, err error) {
-	out = api.SetupState{Settings: v, State: "missing", Models: []api.SetupChoice{}}
+func (s *runtimeSetup) inspectNative(ctx context.Context, v api.RuntimeSettings, codexAdapter bool) (api.SetupState, error) {
+	var out api.SetupState
 	var installation api.RuntimeStatus
-	var e error
+	var err error
 	if codexAdapter {
-		installation, e = codex.InspectRuntime(ctx, v.CLIPath)
+		// The standard socket can be healthy while a CLI is missing or being
+		// replaced. The adapter only needs the executable to start a daemon.
+		out, err = s.codex.Inspect(ctx, v.CLIPath)
+		var installErr error
+		installation, installErr = codex.InspectRuntime(ctx, v.CLIPath)
+		if out.State == "unavailable" && !installation.Installed {
+			out.State, out.Message = "missing", installation.Message
+			err = errors.Join(err, installErr)
+		}
 	} else {
-		st, err := caelisruntime.Inspect(ctx, v.CLIPath, s.app.locale())
-		e = err
+		st, inspectErr := caelisruntime.Inspect(ctx, v.CLIPath, s.app.locale())
 		installation = runtimeInstallation(st)
-	}
-	if e != nil {
-		return out, e
-	}
-	out.Installation = installation
-	if !installation.Installed {
-		out.Message = installation.Message
-		return out, nil
-	}
-	if codexAdapter {
-		out, e = s.codex.Inspect(ctx, installation.Path)
-	} else {
-		out, e = caelis.InspectSetup(ctx, v)
+		if inspectErr != nil || !installation.Installed {
+			return api.SetupState{Settings: v, State: "missing", Models: []api.SetupChoice{}, Installation: installation, Message: installation.Message}, inspectErr
+		}
+		out, err = caelis.InspectSetup(ctx, v)
 	}
 	out.Settings = v
 	out.Installation = installation
 	if order, err := updates.CompareVersions(installation.Version, out.ServiceVersion); err == nil {
 		out.ServiceUpdateAvailable = order > 0
 	}
-	return out, e
+	return out, err
 }
 func applySetupSelection(out *api.SetupState, prefs api.ExecutionSettings) {
 	out.SelectedModel = prefs.Model

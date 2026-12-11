@@ -50,6 +50,7 @@ type localWorkers struct {
 	workModels          map[string]api.WorkExecutionSettings
 	open                func(string) (retainedWorker, error)
 	catalogModels       func(context.Context, string) ([]api.ModelOption, error)
+	validateModel       func(context.Context, string, api.WorkExecutionSettings) (bool, error)
 	queryCatalog        func(context.Context, api.ModelProfileQuery) (api.ModelProfileListing, error)
 	catalogDefault      func(context.Context, string, []api.ModelOption) *api.WorkExecutionSettings
 	choices             map[string]api.WorkExecutionSettings
@@ -99,6 +100,7 @@ func (a *Application) configureWorkers() error {
 		}
 	}
 	a.localWork.catalogModels = a.setup.workerCatalog
+	a.localWork.validateModel = a.setup.validateWorkerSelection
 	a.localWork.queryCatalog = a.setup.queryModelProfiles
 	a.localWork.catalogDefault = func(ctx context.Context, id string, models []api.ModelOption) *api.WorkExecutionSettings {
 		if a.setup.catalogAdapters[id].identity != nil {
@@ -308,7 +310,8 @@ func (w *localWorkers) BindWork(ctx context.Context, in api.TaskStart, id, runti
 		w.followRoutes = map[string]bool{}
 	}
 	w.followRoutes[id] = follow
-	if workModel.Model != "" {
+	_, explicitChoice := w.choices[runtime]
+	if workModel.Model != "" || newDefault && explicitChoice {
 		if w.workModels == nil {
 			w.workModels = make(map[string]api.WorkExecutionSettings)
 		}
@@ -482,9 +485,10 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 		}
 	}
 	w.mu.Lock()
-	follow, model := w.followRoutes[in.ID], w.workModels[in.ID]
+	follow := w.followRoutes[in.ID]
+	model, override := w.workModels[in.ID]
 	w.mu.Unlock()
-	if model.Model != "" {
+	if override {
 		in.ExecutionOverride = &model
 	}
 	if follow {

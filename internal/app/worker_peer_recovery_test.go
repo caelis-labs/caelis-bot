@@ -63,43 +63,47 @@ func TestForeignWorkerNativeSocketChild(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer ws.CloseNow()
-		conn := websocket.NetConn(r.Context(), ws, websocket.MessageText)
-		defer conn.Close()
-		decode, encode := json.NewDecoder(conn), json.NewEncoder(conn)
-		for {
-			var request struct {
-				ID     json.RawMessage `json:"id"`
-				Method string          `json:"method"`
-			}
-			if decode.Decode(&request) != nil {
-				return
-			}
-			if len(request.ID) == 0 {
-				continue
-			}
-			var result any
-			switch request.Method {
-			case "initialize":
-				result = map[string]any{"userAgent": "app-worker-recovery-fixture"}
-			case "account/read":
-				result = map[string]any{"account": map[string]any{"type": "apiKey"}, "requiresOpenaiAuth": true}
-			default:
-				_ = encode.Encode(map[string]any{"id": request.ID, "error": map[string]any{"code": -32601, "message": "not a fixture read"}})
-				continue
-			}
-			if encode.Encode(map[string]any{"id": request.ID, "result": result}) != nil {
-				return
-			}
-		}
-	})}
+	server := &http.Server{Handler: http.HandlerFunc(serveFixtureCodex)}
 	_ = server.Serve(listener)
 	os.Exit(0)
+}
+
+func serveFixtureCodex(w http.ResponseWriter, r *http.Request) {
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	conn := websocket.NetConn(r.Context(), ws, websocket.MessageText)
+	defer conn.Close()
+	decode, encode := json.NewDecoder(conn), json.NewEncoder(conn)
+	for {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if decode.Decode(&request) != nil {
+			return
+		}
+		if len(request.ID) == 0 {
+			continue
+		}
+		var result any
+		switch request.Method {
+		case "initialize":
+			result = map[string]any{"userAgent": "app-worker-recovery-fixture"}
+		case "account/read":
+			result = map[string]any{"account": map[string]any{"type": "apiKey"}, "requiresOpenaiAuth": true}
+		case "model/list":
+			result = map[string]any{"data": []map[string]string{{"model": "socket-model", "displayName": "Socket model"}}}
+		default:
+			_ = encode.Encode(map[string]any{"id": request.ID, "error": map[string]any{"code": -32601, "message": "not a fixture read"}})
+			continue
+		}
+		if encode.Encode(map[string]any{"id": request.ID, "result": result}) != nil {
+			return
+		}
+	}
 }
 
 func foreignWorkerFixtureLaunches(t *testing.T, journal string) []foreignWorkerFixtureLaunch {
@@ -312,5 +316,37 @@ func TestForeignWorkerFactoryRetainsFailedOwnerAndPublishesRecoveredEndpoint(t *
 	}
 	if err := native.Connect(ctx); err != nil || len(foreignWorkerFixtureLaunches(t, journal)) != 2 {
 		t.Fatal("ordinary readiness replaced recovered owner", err)
+	}
+}
+
+func TestSetupCatalogUsesExistingCodexSocketWithoutUsableCLI(t *testing.T) {
+	home, err := os.MkdirTemp("/tmp", "bcat-socket-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "app-server-control")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(dir, "app-server-control.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(serveFixtureCodex)}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+	broken := filepath.Join(home, "bad-version")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	for _, path := range []string{filepath.Join(home, "missing"), broken} {
+		p := api.RuntimeSettings{Runtime: "codex", CLIPath: path}
+		state, err := a.setup.Inspect(t.Context(), p)
+		if err != nil || state.State != "ready" || len(state.Models) != 1 || state.Models[0].Value != "socket-model" || state.Installation.Installed {
+			t.Errorf("existing socket was shadowed by CLI %s: state=%s models=%v err=%v", filepath.Base(path), state.State, state.Models, err)
+		}
 	}
 }
