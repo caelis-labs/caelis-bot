@@ -181,6 +181,20 @@ int main(int argc, char **argv) {
             [dock.promptTimer fire];
             assert(dock.promptWindow.visible && [dock.promptID isEqual:neighbor.identifier]);
             assert([dock.promptText.string isEqual:title] && [neighbor.statusSymbol isEqual:@"checkmark.circle.fill"]);
+            if(nearEdge) {
+                for(int mode=1;mode<=2;mode++) {
+                    [dock setDisplayMode:mode];
+                    [reader.effectiveAppearance performAsCurrentDrawingAppearance:^{
+                        NSColor *fill=[reader.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                        NSColor *expected=dockColor(mode==1,0xffffff,0x212127,1);
+                        assert(fabs(fill.redComponent-expected.redComponent)<.001);
+                        assert(fabs(fill.greenComponent-expected.greenComponent)<.001);
+                        assert(fabs(fill.blueComponent-expected.blueComponent)<.001);
+                        assert(fill.alphaComponent==1);
+                    }];
+                    assert(dock.promptWindow.visible && [dock.promptText.string isEqual:title]);
+                }
+            }
             if(nearEdge && NSProcessInfo.processInfo.environment[@"BOT_TASK_PROMPT_CAPTURE"]) {
                 NSView *view=dock.promptWindow.contentView;
                 NSBitmapImageRep *image=[view bitmapImageRepForCachingDisplayInRect:view.bounds];

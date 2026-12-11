@@ -249,15 +249,20 @@ func TestNativeResizeCommitsExactGeometry(t *testing.T) {
 	}
 }
 
-func TestPetToggleUsesCurrentChatVisibility(t *testing.T) {
+func TestPetToggleUsesCurrentChatFocus(t *testing.T) {
 	s, d, store := setup()
-	open := false
-	s.openHistory = func() { open = true }
-	s.closeHistory = func() { open = false }
-	s.petChatCanHide = func() bool { return open }
+	open, focused := false, false
+	s.openHistory = func() { open, focused = true, true }
+	s.closeHistory = func() { open, focused = false, false }
+	s.petChatCanHide = func() bool { return open && focused }
 	s.Activate()
-	if !open {
-		t.Fatal("pet click did not open chat")
+	if !open || !focused {
+		t.Fatal("pet click did not open and focus chat")
+	}
+	focused = false // Another application is covering the ordered-in chat.
+	s.Activate()
+	if !open || !focused {
+		t.Fatal("pet click did not recall background chat")
 	}
 	s.Activate()
 	if open || d.stopped || store.saves != 0 {

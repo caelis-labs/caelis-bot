@@ -12,7 +12,7 @@ async page=>{
   const style=getComputedStyle(el),box=el.getBoundingClientRect(),card=el.closest('.compose-area'),scroller=el.closest('.composer-scroll'),send=card.querySelector('.send'),add=card.querySelector('.add');
   const s=send.getBoundingClientRect(),a=add.getBoundingClientRect(),c=card.getBoundingClientRect(),r=scroller.getBoundingClientRect(),range=getSelection()?.rangeCount?getSelection().getRangeAt(0).getBoundingClientRect():null;
   const hit=(n,b)=>n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
-  return {height:box.height,lineHeight:parseFloat(style.lineHeight),padding:style.padding,font:style.font,fontSize:parseFloat(style.fontSize),transform:style.transform,centerDelta:box.y+box.height/2-(s.y+s.height/2),caretDelta:range?.height?range.y+range.height/2-(s.y+s.height/2):null,
+  return {html:el.innerHTML,placeholder:getComputedStyle(el,"::before").content,height:box.height,lineHeight:parseFloat(style.lineHeight),padding:style.padding,font:style.font,fontSize:parseFloat(style.fontSize),transform:style.transform,centerDelta:box.y+box.height/2-(s.y+s.height/2),caretDelta:range?.height?range.y+range.height/2-(s.y+s.height/2):null,
    cardHeight:c.height,expanded:card.classList.contains('compose-expanded'),actionsHit:hit(send,s)&&hit(add,a),actionsBelow:s.top>=r.bottom,scrollMax:scroller.scrollHeight-scroller.clientHeight,overflow:document.documentElement.scrollWidth>innerWidth,
    contextAbove:!card.querySelector('.composer-context')||card.querySelector('.composer-context').getBoundingClientRect().bottom<=box.top};
  });

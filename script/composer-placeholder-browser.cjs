@@ -11,9 +11,16 @@ async page=>{
  const focus=async method=>{
   await add.focus();
   if(method==='click')await editor.click({position:{x:100,y:12}});
+  else if(method==='chrome'){
+   const {x,y,height}=await editor.boundingBox();
+   await page.mouse.click(x-5,y+height/2);
+  }
   else if(method==='keyboard')await page.keyboard.press('Shift+Tab');
   else await editor.evaluate(el=>{el.focus();const range=document.createRange();range.setStart(el,0);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range)});
-  check(await editor.evaluate(el=>document.activeElement===el),'focus path missed editor: '+method);
+  check(await editor.evaluate(el=>{
+   const selection=getSelection();
+   return document.activeElement===el&&!!selection?.isCollapsed&&el.contains(selection.anchorNode);
+  }),'focus path missed editor selection: '+method);
  };
  const paintedCaret=async(method,name)=>{
   for(let attempt=0;attempt<3;attempt++){
@@ -45,7 +52,7 @@ async page=>{
  await editor.fill('temporary');await editor.press('Meta+a');await editor.press('Backspace');
  for(const direction of ['ltr','rtl'])for(const shape of ['empty','br','block-br']){
   await editor.evaluate((el,{direction,shape})=>{el.dir=direction;const br=document.createElement('br'),block=document.createElement('div');block.append(br);el.replaceChildren(...(shape==='br'?[br]:shape==='block-br'?[block]:[]));el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));},{direction,shape});
-  for(const method of ['click','keyboard','range']){
+  for(const method of ['click','chrome','keyboard','range']){
    const caret=await paintedCaret(method,`${direction}-${shape}-${method}`);assertStart(caret,direction);results.push({direction,shape,method,...caret});
   }
   check(await editor.evaluate(el=>el.textContent===''),'placeholder became editable content');

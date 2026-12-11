@@ -64,6 +64,7 @@ if(import.meta.hot)import.meta.hot.dispose(stopStatusMotion);
 // Presentation only: native capabilities and authorization stay with the host.
 const platform=navigator.platform.toLowerCase();
 document.documentElement.dataset.platform = platform.startsWith('win') ? 'windows' : platform.startsWith('mac') ? 'macos' : 'other';
+if(document.documentElement.dataset.platform==='macos')document.documentElement.dataset.nativeWebkit='';
 const root=createRoot(document.getElementById('root')!);
 const render=(content:React.ReactNode)=>root.render(<I18nProvider><SurfaceBoundary>
  <React.StrictMode>{content}</React.StrictMode>

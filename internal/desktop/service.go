@@ -406,8 +406,8 @@ func (s *Service) OpenHistory() bool {
 	return true
 }
 
-// A pet click closes a visible chat even if another window currently has focus.
-// Native state excludes minimised windows and attached sheets.
+// A pet click toggles the chat when it owns focus and recalls it otherwise.
+// The native window supplies the current focus and lifecycle state.
 func (s *Service) PetToggleHistory() {
 	s.mu.Lock()
 	canHide := s.petChatCanHide

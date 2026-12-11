@@ -685,6 +685,12 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||files.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
+  onMouseDown={e=>{
+   const editor=input.current;
+   if(e.button!==0||!editor?.isContentEditable||(e.target!==e.currentTarget&&e.target!==editor.parentElement))return;
+   e.preventDefault();
+   editor.focus({preventScroll:true});
+  }}
   onDragEnter={e=>{if(e.dataTransfer.types.includes('Files'))setDragging(true)}}
   onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true)}}}
   onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}}

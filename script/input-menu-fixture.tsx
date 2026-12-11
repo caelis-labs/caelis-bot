@@ -14,6 +14,7 @@ const w=window as any;
 const params=new URLSearchParams(location.search),view=params.get('view')||'chat';
 if(params.has('fallback'))for(const method of ['showPopover','hidePopover','togglePopover'])Object.defineProperty(HTMLElement.prototype,method,{value:undefined,configurable:true});
 document.body.dataset.surface=view==='chat'||view==='streaming'?'context':'settings';
+if(params.has('native-webkit'))document.documentElement.dataset.nativeWebkit='';
 const root=createRoot(document.getElementById('root')!);
 const bridge={read:async()=>({preference:'zh-CN' as const,locale:'zh-CN' as const,revision:1}),save:async()=>({preference:'zh-CN' as const,locale:'zh-CN' as const,revision:1}),subscribe:()=>()=>{}};
 const models:ModelOption[]=['deepseek-flash','deepseek-v4-pro'].map((model,i)=>({model,name:i?'DeepSeek v4-pro':'DeepSeek flash',efforts:['none','low','high','max'],defaultEffort:'high',serviceTiers:[],default:!i,imageInput:false,description:''}));
