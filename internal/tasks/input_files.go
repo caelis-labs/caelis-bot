@@ -35,7 +35,8 @@ func (m *Manager) rejectStartInput(request string, cause error) (api.Task, error
 	return m.rejectStartBeforeDispatch(request, "input_preparation_failed", cause)
 }
 
-// Called with op held. An admission failure cannot erase any original dispatch.
+// An admission failure cannot erase any original dispatch. The ledger fence
+// also covers a start that finished while a duplicate was leaving the gate.
 func (m *Manager) rejectStartBeforeDispatch(request, code string, cause error) (api.Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

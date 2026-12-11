@@ -684,11 +684,13 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return m.rejectStartInput(in.RequestID, err)
 	}
 	in.Title = taskDisplayTitle(in.Title, in.Prompt)
-	release, guardErr := m.environmentOperation(ctx, in.Machine)
+	release, sameStart, guardErr := m.waitEnvironment(ctx, in.Machine, id)
 	if guardErr != nil {
-		// The original request can still be preparing its remote workspace.
-		// A gate timeout provides no evidence about that request's dispatch.
-		return api.Task{ID: id, Machine: in.Machine, Status: "unknown", Outcome: "unknown"}, guardErr
+		if sameStart {
+			// Another call for this exact start can still be preparing its workspace.
+			return api.Task{ID: id, Machine: in.Machine, Status: "unknown", Outcome: "unknown"}, guardErr
+		}
+		return m.rejectStartBeforeDispatch(in.RequestID, "work_admission_failed", guardErr)
 	}
 	defer release()
 	m.op.Lock()

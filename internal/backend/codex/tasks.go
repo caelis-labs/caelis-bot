@@ -366,12 +366,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return workerSubscriptionRefusal()
 	}
 	s.mu.Unlock()
-	var execution api.WorkExecutionSettings
-	if in.ExecutionOverride != nil {
-		execution = *in.ExecutionOverride
-	} else {
-		execution, err = s.resolveWorkExecution(ctx, in.Workspace)
-	}
+	execution, err := s.resolveWorkExecution(ctx, in.Workspace, in.ExecutionOverride)
 	if err != nil {
 		return api.Task{}, err
 	}
