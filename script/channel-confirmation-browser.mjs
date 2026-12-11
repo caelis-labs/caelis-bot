@@ -5,6 +5,7 @@ async first=>{
  const routes=await first.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
  let channel, current, oldPage, freezeOld, connected, accepted, calls;
+ const refusals=new Set();
  const stale={confirmationId:'fixture-generation-A',label:'Fixture Alice'};
  const fresh={confirmationId:'fixture-generation-B',label:'Fixture Bob'};
  const recognized=new Set(['TelegramStatus','WeixinStatus','ConfirmTelegram','ConfirmWeixinPairing']);
@@ -29,28 +30,24 @@ async first=>{
  };
  await context.exposeBinding('fixtureChannelCall',({page},method,args)=>dispatch(page,method,args));
  await context.addInitScript({content:'(()=>{'+fixture.replace('export const Call=','window.fixtureCall=')+'})();'});
- await context.route('**/wails/runtime.js',route=>route.fulfill({contentType:'application/javascript',body:
-  fixture.replace('export const Call=','const fallback=')+`
-  export const Call={...fallback,async ByName(name,...args){
-   const method=name.split('.').at(-1);
-   if(!${JSON.stringify([...recognized])}.includes(method))return fallback.ByName(name,...args);
-   const result=await window.fixtureChannelCall(method,args);
-   if(result===null)throw Error('channel_pairing_changed');
-   return result;
-  }};
-  `
- }));
  await context.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE',capabilities:{web:true}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+  if(path.startsWith('/api/v1/operations/')&&refusals.has(path.split('/').at(-1))){
+   return route.fulfill({json:{state:'complete',error:'operation_rejected',detail:'channel_pairing_changed'}});
+  }
   const method=names[path];
   if(method==='WorkerTasks')return route.fulfill({json:{value:[]}});
-  const args=route.request().postDataJSON()?.args??[];
+  const request=route.request().postDataJSON();
+  const args=request?.args??[];
   if(recognized.has(method)){
    const value=dispatch(route.request().frame().page(),method,args);
-   if(value===null)return route.fulfill({status:409,json:{error:'operation_rejected',detail:'channel_pairing_changed'}});
+   if(value===null){
+    refusals.add(request.id);
+    return route.fulfill({status:409,json:{error:'operation_rejected',detail:'channel_pairing_changed'}});
+   }
    return route.fulfill({json:{value}});
   }
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
