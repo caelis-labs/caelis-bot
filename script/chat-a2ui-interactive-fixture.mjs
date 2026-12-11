@@ -45,23 +45,29 @@ window.fixtureInteractiveCards = async () => {
  const submitted = [];
  const echoed = (index, expected = submitted[index].text) => {
   const message = document.querySelector('[data-message-id="native:'+submitted[index].id+'"] .message.user');
-  return message?.querySelector(':scope > p')?.textContent === expected && !message.querySelector('.message-delivery');
+  return message?.querySelector('.user-message-text p')?.textContent === expected && !message.querySelector('.message-delivery');
  };
  const checkCardDisclosures = () => {
   if (root()?.querySelector('details, summary')) throw Error('submitted values were disclosed inside the card');
  };
- let finish;
- window.fixtureAnswerDispatch = (id,text) => {
-  submitted.push({id,text});
-  return new Promise(resolve => {finish = resolve;});
- };
+ window.fixtureAnswerDispatch = (id,text) => new Promise(finish => {
+  submitted.push({id,text,finish});
+ });
  const accept = async (index) => {
   const call = submitted[index];
+  const pending = () => document.querySelector('[data-message-id="outgoing:'+call.id+'"] .message.user');
+  await wait('optimistic message before the original receipt '+index, () =>
+   pending()?.querySelector('.user-message-text p')?.textContent === call.text);
+  const receipt = {id:call.id,outcome:'accepted',message:''};
   snapshot.items.push({id:'native:'+call.id,requestId:call.id,kind:'user',status:'completed',text:call.text,seenAt:Date.now()*1000,artifacts:[]});
-  snapshot.lastReceipt = {id:call.id,outcome:'accepted',message:''};
+  snapshot.lastReceipt = receipt;
   revision++;
-  finish(snapshot.lastReceipt);
-  await wait('ordinary echo with receipt '+index, () => echoed(index));
+  // Let the history path reconcile while the original command is still pending.
+  try {
+   await wait('ordinary echo replaces its optimistic message '+index, () => echoed(index) && !pending());
+  } finally {
+   call.finish(receipt);
+  }
   checkCardDisclosures();
  };
  const changeTab = async (tab, key) => {
@@ -114,7 +120,7 @@ window.fixtureInteractiveCards = async () => {
   await calculate(['×','2','='], '30');
   await calculate(['÷','0','='], '无法计算，请输入新数字');
   await calculate(['清除'], '0');
-  if (submitted.length !== 1) throw Error('calculator dispatched');
+  if (submitted.length !== 1) throw Error('Unexpected send after the calculator: '+JSON.stringify(submitted.map(({id,text}) => ({id,text}))));
   checks.push('计算器 12 + 3 = 15、× 2 = 30、除零与清除，零提交');
   if (capture === 'interactive-calculator') return finishCapture();
 

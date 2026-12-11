@@ -175,7 +175,7 @@ func (s *Service) PreviewArtifact(id string) (ArtifactPreview, error) {
 	}
 	limit := int64(artifactPreviewLimit)
 	if strings.EqualFold(filepath.Ext(path), ".a2ui") {
-		limit = 8192
+		limit = api.MaxA2UISourceBytes
 	}
 	return readArtifactText(path, limit, true)
 }

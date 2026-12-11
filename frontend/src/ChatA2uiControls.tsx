@@ -1,14 +1,20 @@
-import {Fragment, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
+import {createContext, Fragment, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
+import Markdown from 'react-markdown';
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
-import {CardApi, CheckBoxApi, ChoicePickerApi, ColumnApi, DividerApi, ListApi, RowApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {chatBarChart, chatButton, chatCell, chatForm, chatGrid, chatLineChart, chatPieChart, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
+import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
+import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
-import {chatEvent} from './chat-a2ui-actions';
+import {chatEvent, openUrlAction} from './chat-a2ui-actions';
+import {backend} from './desktop';
+import {messageURL} from './message-url';
+import {resolveMediaURL} from './chat-a2ui-media';
+import {ChatA2uiMediaScope} from './ChatA2uiMediaScope';
 import {fieldText} from './chat-a2ui-functions';
 import {ChatA2uiForm, useAnswer} from './ChatA2uiForm';
 import {useI18n} from './i18n';
+import {chatImageView, chatIconView} from './ChatA2uiMedia';
 
 type BuildChild = (id: string, basePath?: string) => ReactNode;
 function childrenOf(children: (string | ResolvedChildRef)[], buildChild: BuildChild, list = false) {
@@ -22,11 +28,23 @@ function childrenOf(children: (string | ResolvedChildRef)[], buildChild: BuildCh
 const justifyContent = {start: 'flex-start', end: 'flex-end', center: 'center', spaceAround: 'space-around', spaceBetween: 'space-between', spaceEvenly: 'space-evenly', stretch: 'stretch'};
 const alignItems = {start: 'flex-start', end: 'flex-end', center: 'center', stretch: 'stretch'};
 
-const text = createComponentImplementation(chatText, ({props}) => {
+const ButtonText = createContext(false);
+const inlineTextElements = ['strong', 'em', 'code', 'br'];
+const blockTextElements = [...inlineTextElements, 'p', 'ul', 'ol', 'li', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+const text = createComponentImplementation(chatText, ({props, accessibilityRef}) => {
+ const inButton = useContext(ButtonText);
  const style: CSSProperties = {flex: props.weight, textAlign: props.align, fontVariantNumeric: props.digits ? 'tabular-nums' : undefined};
- if (props.variant === 'title') return <strong className="chat-a2ui-title" data-tone={props.tone} style={style}>{props.text}</strong>;
- if (props.variant === 'caption') return <small className="chat-a2ui-caption" data-tone={props.tone} style={style}>{props.text}</small>;
- return <span data-tone={props.tone} style={style}>{props.text}</span>;
+ const markdown = /[\x60*_<>\[\]#\n]/.test(props.text ?? '');
+ const block = markdown && !inButton && (props.variant === undefined || props.variant === 'body');
+ const content = markdown
+  ? <Markdown allowedElements={block ? blockTextElements : inlineTextElements} unwrapDisallowed>{props.text}</Markdown>
+  : props.text;
+ const attributes = {ref:accessibilityRef, 'data-tone':props.tone, style};
+ if (props.variant === 'heading') return <h3 className="chat-a2ui-section-title" {...attributes}>{content}</h3>;
+ if (props.variant === 'title') return <strong className="chat-a2ui-title" {...attributes}>{content}</strong>;
+ if (props.variant === 'caption') return <small className="chat-a2ui-caption" {...attributes}>{content}</small>;
+ return block ? <div className="chat-a2ui-text-md" {...attributes}>{content}</div> : <span {...attributes}>{content}</span>;
 });
 const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
  <div className="chat-a2ui-grid" data-gap={props.gap} data-accent={props.accent} data-bounded={props.maxWidth ? '' : undefined}
@@ -35,19 +53,21 @@ const grid = createComponentImplementation(chatGrid, ({props, buildChild}) =>
  </div>);
 const cell = createComponentImplementation(chatCell, ({props, buildChild}) =>
  <div className="chat-a2ui-cell" style={{'--cell-span': props.span} as CSSProperties}>{buildChild(props.child)}</div>);
-const row = createComponentImplementation(RowApi, ({props, buildChild}) =>
- <div className="chat-a2ui-row" style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'], alignItems: alignItems[props.align ?? 'stretch']}}>
+const row = createComponentImplementation(chatRow, ({props, buildChild}) =>
+ <div className="chat-a2ui-row" data-gap={props.gap} data-a2ui-width={props.width} data-narrow={props.narrow} data-justify={props.justify}
+  style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'],
+   '--a2ui-row-align': alignItems[props.align ?? 'stretch']} as CSSProperties}>
   {childrenOf(props.children, buildChild)}
  </div>);
-const column = createComponentImplementation(ColumnApi, ({props, buildChild}) =>
- <div className="chat-a2ui-column" style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'], alignItems: alignItems[props.align ?? 'stretch']}}>
+const column = createComponentImplementation(chatColumn, ({props, buildChild}) =>
+ <div className="chat-a2ui-column" data-gap={props.gap} data-a2ui-width={props.width} data-justify={props.justify} style={{flex: props.weight, justifyContent: justifyContent[props.justify ?? 'start'], alignItems: alignItems[props.align ?? 'stretch']}}>
   {childrenOf(props.children, buildChild)}
  </div>);
-const list = createComponentImplementation(ListApi, ({props, buildChild}) =>
- <div role="list" className={props.direction === 'horizontal' ? 'chat-a2ui-row' : 'chat-a2ui-column'} style={{flex: props.weight, alignItems: alignItems[props.align ?? 'stretch']}}>
+const list = createComponentImplementation(chatList, ({props, buildChild}) =>
+ <div role="list" data-direction={props.direction} className={props.direction === 'horizontal' ? 'chat-a2ui-row' : 'chat-a2ui-column'} data-gap={props.gap} style={{flex: props.weight, alignItems: alignItems[props.align ?? 'stretch']}}>
   {childrenOf(props.children, buildChild, true)}
  </div>);
-const card = createComponentImplementation(CardApi, ({props, buildChild}) => <div className="chat-a2ui-card" style={{flex: props.weight}}>{buildChild(props.child)}</div>);
+const card = createComponentImplementation(chatCard, ({props, buildChild}) => <div className="chat-a2ui-card" data-padding={props.padding} data-a2ui-width={props.width} style={{flex: props.weight}}>{buildChild(props.child)}</div>);
 const divider = createComponentImplementation(DividerApi, ({props}) =>
  <hr className="chat-a2ui-divider" aria-orientation={props.axis ?? 'horizontal'} style={{flex: props.weight}}/>);
 const form = createComponentImplementation(chatForm, ({props, buildChild}) => <ChatA2uiForm title={props.title}>{buildChild(props.child)}</ChatA2uiForm>);
@@ -56,16 +76,26 @@ const button = createComponentImplementation(chatButton, ({props, context, build
  const id = useId();
  const [checked, setChecked] = useState(false);
  const canSubmit = useContext(ChatA2uiSubmitEnabled);
- const submits = chatEvent(context.componentModel.properties.action) === 'submit';
+ const {authoring} = useContext(ChatA2uiMediaScope);
+ const action = context.componentModel.properties.action;
+ const submits = chatEvent(action) === 'submit';
+ const link = openUrlAction(action);
  const invalid = checked && props.isValid === false;
- return <div className="chat-a2ui-action" style={{flex: props.weight}}>
+ return <div className="chat-a2ui-action" data-fill={props.fill || undefined} style={{flex: props.weight}}>
   <button ref={accessibilityRef} className="chat-a2ui-button" data-variant={props.variant} data-shape={props.shape} data-tone={props.tone}
-   aria-pressed={props.selected}
-   type="button" disabled={props.enabled === false || submits && !canSubmit}
-   aria-describedby={invalid ? `${id}-error` : undefined} onClick={() => {
+   aria-pressed={props.selected} aria-label={props.label} title={props.label} style={{textAlign: props.align}}
+   type="button" disabled={props.enabled === false || submits && !canSubmit || authoring && !!link}
+   aria-describedby={invalid ? `${id}-error` : undefined} onClick={event => {
     setChecked(true);
-    if (props.isValid !== false) void props.action();
-   }}>{buildChild(props.child)}</button>
+    if (props.isValid === false) return;
+    if (link) {
+     if (!event.isTrusted || authoring) return;
+     const url = context.dataContext.resolveDynamicValue(link.url);
+     const resolved = typeof url === 'string' && resolveMediaURL(url, document.baseURI, true);
+     const target = resolved && messageURL(resolved);
+     if (target) void backend('OpenMessageLink', target).catch(() => {});
+    } else void props.action();
+   }}><ButtonText.Provider value>{buildChild(props.child)}</ButtonText.Provider></button>
   {invalid && <FieldError id={id} messages={props.validationErrors}/>}
  </div>;
 });
@@ -135,7 +165,7 @@ const textField = createComponentImplementation(TextFieldApi, ({props}) => {
  const value = props.value ?? '';
  const field = useField(props.label, value, props.isValid === false);
  const shared = {id: field.id, className: 'chat-a2ui-input', placeholder: props.placeholder, value, readOnly: !props.setValue,
-  disabled: field.disabled, maxLength: 4096, ...field.aria};
+  disabled: field.disabled, ...field.aria};
  return <div {...field.field} style={{flex: props.weight}}>
   <label className="chat-a2ui-label" htmlFor={field.id}>{props.label}</label>
   {props.variant === 'longText'
@@ -209,4 +239,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, lineChart, barChart, pieChart];
+export const chatControls = [chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, lineChart, barChart, pieChart];

@@ -18,7 +18,7 @@ const imageURL=(source:ImageSource,id:string,thumbnail:boolean)=>{
 };
 const validImageURL=(data:string)=>/^data:image\/(png|jpeg|gif|webp);base64,/.test(data);
 
-function useImageURL(source:ImageSource,id:string,thumbnail:boolean,enabled:boolean){
+export function useImageURL(source:ImageSource,id:string,thumbnail:boolean,enabled:boolean){
  const [state,setState]=useState<{url:string;failed:boolean}>({url:'',failed:false});
  useEffect(()=>{
   let active=true;

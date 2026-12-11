@@ -14,7 +14,6 @@ import (
 )
 
 const chatA2uiPrefix = "chat-a2ui-"
-const chatA2uiLimit = 8192 // Same UTF-8 source limit as the renderer.
 
 func chatA2uiDigest(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -23,8 +22,8 @@ func chatA2uiDigest(data []byte) string {
 
 func chatA2uiBytes(f *os.File) ([]byte, error) {
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, chatA2uiLimit+1))
-	if err != nil || len(data) > chatA2uiLimit || !utf8.Valid(data) {
+	data, err := io.ReadAll(io.LimitReader(f, api.MaxA2UISourceBytes+1))
+	if err != nil || len(data) > api.MaxA2UISourceBytes || !utf8.Valid(data) {
 		return nil, errors.New("invalid A2UI source")
 	}
 	return data, nil

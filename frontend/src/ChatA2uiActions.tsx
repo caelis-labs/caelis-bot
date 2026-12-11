@@ -1,4 +1,4 @@
-import {createContext, useContext, useLayoutEffect, useState, type ReactNode} from 'react';
+import {createContext, useContext, useEffectEvent, useLayoutEffect, useState, type ReactNode} from 'react';
 import type {ReactCatalogComponent} from '@a2ui/react';
 import type {ActionPayload, SurfaceModel} from '@a2ui/web_core';
 import {applyChatState, fillChatTemplate} from './chat-a2ui-actions';
@@ -17,28 +17,31 @@ export function ChatA2uiActions({view, replyKey, receiving, visible, children}: 
  const outcome = replyKey ? submission?.outcome(replyKey, true) : undefined;
  const enabled = !!(source && replyKey && visible && !receiving && submission?.available && outcome !== 'sending' && outcome !== 'unknown');
 
+ const handleAction = useEffectEvent(async (origin: typeof view, {name, context, userMessage}: ActionPayload) => {
+  if (origin !== view || !visible) return;
+  if (name === 'set') {
+   if (applyChatState(view.dataModel, context)) setProblem(undefined);
+   return;
+  }
+  if (name !== 'submit' || !userMessage || !enabled || !source || !replyKey || !submission) return;
+  const text = fillChatTemplate(userMessage, context);
+  if (!text) {
+   setProblem('invalid');
+   return;
+  }
+  if (new TextEncoder().encode(text).length > 64 * 1024) {
+   setProblem('tooLong');
+   return;
+  }
+  setProblem(undefined);
+  await submission.send(source, replyKey, text, true);
+ });
  useLayoutEffect(() => {
-  const subscription = view.onAction.subscribe(async ({name, context, userMessage}: ActionPayload) => {
-   if (!visible) return;
-   if (name === 'set') {
-    if (applyChatState(view.dataModel, context)) setProblem(undefined);
-    return;
-   }
-   if (name !== 'submit' || !userMessage || !enabled || !source || !replyKey || !submission) return;
-   const text = fillChatTemplate(userMessage, context);
-   if (!text) {
-    setProblem('invalid');
-    return;
-   }
-   if (new TextEncoder().encode(text).length > 64 * 1024) {
-    setProblem('tooLong');
-    return;
-   }
-   setProblem(undefined);
-   await submission.send(source, replyKey, text, true);
-  });
+  // The SDK awaits each listener while iterating its live subscriber set. Keep
+  // this subscription stable when a receipt changes the submission context.
+  const subscription = view.onAction.subscribe(action => handleAction(view, action));
   return () => subscription.unsubscribe();
- }, [view, visible, enabled, source, replyKey, submission]);
+ }, [view]);
  const status = problem === 'invalid' ? t('chat.a2uiInvalid') :
   problem === 'tooLong' ? t('chat.a2uiTooLong') :
   outcome === 'sending' ? t('chat.statusSending') :

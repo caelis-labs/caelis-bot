@@ -168,6 +168,22 @@ func TestAuthenticationAndNetworkBoundary(t *testing.T) {
 		t.Fatal("revoked session survived")
 	}
 }
+func TestWebChatImagesCanUseRemoteSources(t *testing.T) {
+	w := httptest.NewRecorder()
+	testServer(t).ServeHTTP(w, httptest.NewRequest("GET", testOrigin+"/", nil))
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, directive := range []string{
+		"img-src 'self' http: https: data: blob:",
+		"script-src 'self'",
+		"connect-src 'self'",
+		"object-src 'none'",
+	} {
+		if !strings.Contains(csp, directive+";") {
+			t.Fatalf("missing %q from Content-Security-Policy %q", directive, csp)
+		}
+	}
+}
+
 func TestWriteIdentitySurvivesLostResponseAndRestart(t *testing.T) {
 	s := testServer(t)
 	c := pairClient(t, s)

@@ -1,16 +1,49 @@
-import {basicCatalog, ButtonApi, CardApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {ChildSchema, DynamicBooleanSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
+import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ListApi, OpenUrlApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
+import {createFunctionImplementation} from '@a2ui/web_core';
+import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
 
-const statusTones = ['success', 'warning', 'danger'] as const;
+export const maxChatInstances = 160;
 
+const statusTones = ['success', 'warning', 'danger'] as const;
+const alignment = z.enum(['start', 'center', 'end']);
+const spacing = z.enum(['tight', 'normal', 'roomy']);
+const gap = spacing.describe('Space between children. Defaults to normal.').optional();
+const width = z.enum(['fill', 'compact', 'reading']).describe('Fill the available width or center the group at a compact or reading width.').optional();
+
+export const chatRow = {
+ ...RowApi,
+ schema: RowApi.schema.extend({
+  gap,
+  width,
+  narrow: z.enum(['stack', 'wrap']).describe('Stack at narrow surface widths, or keep the row with wrapping.').optional(),
+ }),
+};
+export const chatColumn = {...ColumnApi, schema: ColumnApi.schema.extend({gap, width})};
+export const chatList = {...ListApi, schema: ListApi.schema.extend({gap})};
+export const chatCard = {
+ ...CardApi,
+ schema: CardApi.schema.extend({
+  width,
+  padding: spacing.describe('Space around the card contents. Defaults to normal.').optional(),
+ }),
+};
+
+export const chatIcon = {
+ ...IconApi,
+ schema: IconApi.schema.extend({
+  label: DynamicStringSchema.describe('REF:#/$defs/DynamicString|Optional accessible label for a standalone icon.').optional(),
+  variant: z.enum(['inline', 'badge']).describe('Use a small glyph or a larger circular mark.').optional(),
+  tone: z.enum(['muted', 'accent', ...statusTones]).optional(),
+ }),
+};
 // Keep the first POC's title variant so saved replies still render.
 export const chatText = {
  ...TextApi,
  schema: TextApi.schema.extend({
-  variant: z.enum([...TextApi.schema.shape.variant.unwrap().removeDefault().options, 'title']).optional(),
-  align: z.enum(['start', 'center', 'end']).optional(),
+  variant: z.enum([...TextApi.schema.shape.variant.unwrap().removeDefault().options, 'title', 'heading']).optional(),
+  align: alignment.optional(),
   tone: z.enum(statusTones).describe('Optional status emphasis. Include the meaning in the text.').optional(),
   digits: z.boolean().describe('Use tabular numerals.').optional(),
  }),
@@ -26,10 +59,13 @@ export const chatForm = {
 
 export const chatButton = {
  ...ButtonApi,
- allowedChildren: [chatText.name],
+ allowedChildren: [chatText.name, chatIcon.name],
  schema: ButtonApi.schema.extend({
-  child: ChildSchema.describe('REF:#/$defs/Child|Use a single Text component as the button label.'),
+  child: ChildSchema.describe('REF:#/$defs/Child|Use Text for a visible label or Icon with a button label.'),
+  label: DynamicStringSchema.describe('REF:#/$defs/DynamicString|The accessible name of an icon-only button.').optional(),
   shape: z.enum(['rounded', 'round']).optional(),
+  fill: z.boolean().describe('Fill the available width.').optional(),
+  align: alignment.describe('Label alignment inside the button.').optional(),
   tone: z.enum(['neutral', 'muted', 'accent', ...statusTones]).optional(),
   selected: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Whether this toggle button is selected.').optional(),
   enabled: DynamicBooleanSchema.describe('REF:#/$defs/DynamicBoolean|Allow this action only while this condition is true.').optional(),
@@ -38,16 +74,16 @@ export const chatButton = {
 export const chatGrid = {
  name: 'Grid',
  schema: RowApi.schema.pick({children: true}).extend({
-  columns: z.number().int().min(1).max(6).describe('Number of equal-width columns.'),
-  gap: z.enum(['tight', 'normal']).optional(),
-  maxWidth: z.number().int().min(160).max(600).describe('Maximum width in CSS pixels.').optional(),
-  accent: z.enum(['orange']).describe('Optional accent palette for this grid and its descendants.').optional(),
+  columns: z.number().int().min(1).max(maxChatInstances).describe('Number of equal-width columns.'),
+  gap,
+  maxWidth: z.number().int().positive().describe('Maximum width in CSS pixels.').optional(),
+  accent: z.enum(['orange', ...statusTones]).describe('Optional themed accent for this grid. Orange keeps the legacy palette.').optional(),
  }).strict(),
 };
 export const chatCell = {
  name: 'Cell',
  schema: CardApi.schema.pick({child: true}).extend({
-  span: z.number().int().min(1).max(6).describe('Number of grid columns to span.'),
+  span: z.number().int().min(1).max(maxChatInstances).describe('Number of grid columns to span.'),
  }).strict(),
 };
 export const chatShow = {
@@ -105,9 +141,13 @@ export const chatPieChart = {
  }).strict(),
 };
 
+// Compilation and text-channel projection never perform URL actions. The chat
+// renderer binds this standard action to the existing native/browser bridge.
+const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefined);
+
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
- functions: ['required', 'length', 'numeric', 'email', 'formatNumber', 'and', 'or', 'not', ...chatFunctions],
+ components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
+ functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });

@@ -271,6 +271,9 @@ func (i Item) HasToolResult() bool {
 		(len(i.Artifacts) > 0 || i.Media != nil && len(i.Media.Images) > 0)
 }
 
+// MaxA2UISourceBytes is the chat card source budget, including inline media.
+const MaxA2UISourceBytes = 256 << 10
+
 type Artifact struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`

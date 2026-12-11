@@ -1,0 +1,8 @@
+$/remote = "https://example.invalid/media-preview.png"
+$/inline = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22144%22%20height%3D%2296%22%3E%3Crect%20width%3D%22144%22%20height%3D%2296%22%20rx%3D%228%22%20fill%3D%22%232b4168%22%2F%3E%3Ccircle%20cx%3D%2294%22%20cy%3D%2244%22%20r%3D%2227%22%20fill%3D%22%23ef9c8e%22%2F%3E%3C%2Fsvg%3E"
+$/showRemote = false
+$/name = "photo"
+root = Card(Column([header,images,actions],gap="roomy"),padding="roomy",width="fill")
+header = Row([Icon($/name,variant="badge",tone="accent"),Text("**Media sources**",variant="heading")],align="center",gap="tight")
+images = Row([Column([Text(choose($/showRemote,"Remote image","Inline image"),variant="title"),Image(choose($/showRemote,$/remote,$/inline),description="Selected picture",fit="contain",variant="mediumFeature")],weight=1),Column([Text("Companion image",variant="title"),Image("./companion-landscape.svg",description="Green mountain landscape",fit="contain",variant="mediumFeature")],weight=1)],narrow="stack")
+actions = Row([Button(Icon("search"),label="Show remote sample",action=Event("set",{"/showRemote":true,"/name":"search"})),Button(Icon({svgPath:"M2 2h20v20H2z M5 17l5-5 3 3 3-5 3 7z"}),label="Show inline sample",action=Event("set",{"/showRemote":false,"/name":"photo"}))],gap="tight",narrow="wrap")

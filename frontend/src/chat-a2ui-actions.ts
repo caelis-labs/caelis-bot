@@ -8,6 +8,11 @@ const maxFields = 12;
 const forbidden = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype']);
 const writablePath = (path: string) => statePath.test(path) && !path.split('/').some(key => forbidden.has(key));
 
+export function openUrlAction(action: unknown) {
+ const call = (action as {functionCall?: {'@call'?: string; call?: string; args?: {url?: unknown}}} | undefined)?.functionCall;
+ return (call?.['@call'] ?? call?.call) === 'openUrl' ? call?.args : undefined;
+}
+
 export function chatEvent(action: unknown) {
  const event = (action as {event?: unknown} | undefined)?.event;
  if (!event || typeof event !== 'object') return;
