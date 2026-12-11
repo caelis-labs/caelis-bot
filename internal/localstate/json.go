@@ -39,7 +39,12 @@ func Write(path string, value any) error {
 // WriteAdmission is a bounded write for an intent that must precede dispatch.
 // Its timeout prevents replacement if the writer has yet to enter that boundary.
 func WriteAdmission(path string, value any) error {
-	return write(path, value, 2*time.Second, true, writeBytes)
+	return WriteAdmissionContext(context.Background(), path, value)
+}
+
+// WriteAdmissionContext also fences a caller cancellation before replacement.
+func WriteAdmissionContext(ctx context.Context, path string, value any) error {
+	return writeContext(ctx, path, value, 2*time.Second, true, writeBytes)
 }
 
 // PrepareWrite supplies a value to Write or WriteAdmission after older
@@ -48,8 +53,12 @@ func WriteAdmission(path string, value any) error {
 type PrepareWrite func() (any, error)
 
 func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
+	return writeContext(context.Background(), path, value, timeout, guardPublication, commit)
+}
+
+func writeContext(parent context.Context, path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
 	if path == "" {
-		return nil
+		return parent.Err()
 	}
 	// Encode under the owner's lock; a timed-out disk writer never reads its
 	// mutable maps later. Disk timeout is not a successful durable receipt.
@@ -66,8 +75,11 @@ func write(path string, value any, timeout time.Duration, guardPublication bool,
 		}
 		body = encoded
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	if guardPublication {
+		attempt.ctx = ctx
+	}
 	gate := writerGate(path)
 	attempt.stage.Store(writeQueue)
 	select {
