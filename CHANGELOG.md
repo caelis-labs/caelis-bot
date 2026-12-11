@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.32.1](https://github.com/caelis-labs/caelis-bot/compare/v0.32.0...v0.32.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* decouple Worker admission from runtime model discovery ([#436](https://github.com/caelis-labs/caelis-bot/issues/436)) ([0dd6445](https://github.com/caelis-labs/caelis-bot/commit/0dd64458131854d73e3e7014c8bebe5ac219f625))
+* **deps:** update acp-go-sdk to v1.12.0 ([#434](https://github.com/caelis-labs/caelis-bot/issues/434)) ([4b2d678](https://github.com/caelis-labs/caelis-bot/commit/4b2d678e238570720a12b4cf36df763cbb67cc16))
+* **ui:** 优化 Telegram 连接表单并修复 Worker 分屏和胶囊状态 ([#432](https://github.com/caelis-labs/caelis-bot/issues/432)) ([db278ae](https://github.com/caelis-labs/caelis-bot/commit/db278ae8c80c3231ed50e469b959ade11aa88a35)), closes [#427](https://github.com/caelis-labs/caelis-bot/issues/427) [#428](https://github.com/caelis-labs/caelis-bot/issues/428) [#431](https://github.com/caelis-labs/caelis-bot/issues/431)
+* **weixin:** 修复刷新补发旧回复和待答问题卡漏投 ([#433](https://github.com/caelis-labs/caelis-bot/issues/433)) ([11ff8d3](https://github.com/caelis-labs/caelis-bot/commit/11ff8d32af2a4986684d95d6ccd30bb532789ff7)), closes [#429](https://github.com/caelis-labs/caelis-bot/issues/429) [#430](https://github.com/caelis-labs/caelis-bot/issues/430)
+
 ## [0.32.0](https://github.com/caelis-labs/caelis-bot/compare/v0.31.2...v0.32.0) (2026-12-10)
 
 
