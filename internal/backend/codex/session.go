@@ -538,6 +538,10 @@ func (s *Session) Snapshot() api.Snapshot {
 }
 
 func (s *Session) save() error {
+	return s.saveBinding(localstate.Write)
+}
+
+func (s *Session) saveBinding(write func(string, any) error) error {
 	if s.loadErr != nil {
 		s.retryStopTerminalSaveLocked()
 		return s.loadErr
@@ -545,7 +549,7 @@ func (s *Session) save() error {
 	for _, task := range s.binding.Tasks {
 		compactWorkerQuestions(task)
 	}
-	if err := localstate.Write(s.opts.StateFile, s.binding); err != nil {
+	if err := write(s.opts.StateFile, s.binding); err != nil {
 		s.retryStopTerminalSaveLocked()
 		return err
 	}

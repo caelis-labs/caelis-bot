@@ -90,9 +90,10 @@ func (a *Application) configureWorkers() error {
 		if err != nil {
 			return nil, err
 		}
+		if agent, ok := registeredACPAgent(id, settings.CLIPath); ok {
+			return acp.New(acp.Options{Agent: agent, Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
+		}
 		switch id {
-		case acp.Antigravity:
-			return acp.New(acp.Options{Agent: acp.AntigravityAgent(settings.CLIPath), Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
 		case "codex":
 			return codex.NewRetainedWorkOwner(codex.SessionOptions{Diagnostics: a.host.Diagnostics, Binary: settings.CLIPath, WorkExecution: work, Directory: filepath.Join(dir, "Work"), WorkRoot: filepath.Join(a.root, "Tasks"), StateFile: filepath.Join(dir, binding)})
 		case "caelis":
@@ -209,16 +210,18 @@ func (w *localWorkers) DetachTarget(ctx context.Context, id string) error {
 	return nil
 }
 
-func (w *localWorkers) BeginResidentSwitch(ctx context.Context, id string) error {
+// Reuse an existing ACP owner without fencing its Worker routes. Otherwise
+// reserve the namespace so a Worker facade cannot open during the handoff.
+func (w *localWorkers) beginResidentSwitch(id string) retainedWorker {
 	w.mu.Lock()
-	w.switching = id
-	w.mu.Unlock()
-	if err := w.DetachTarget(ctx, id); err != nil {
-		w.EndResidentSwitch()
-		return err
+	defer w.mu.Unlock()
+	owner := w.owners[id]
+	if _, adoptable := owner.(*acp.Engine); !adoptable {
+		w.switching = id
 	}
-	return nil
+	return owner
 }
+
 func (w *localWorkers) EndResidentSwitch() { w.mu.Lock(); w.switching = ""; w.mu.Unlock() }
 
 func detachRuntimeObserver(ctx context.Context, owner interface{ Close(context.Context) error }) error {

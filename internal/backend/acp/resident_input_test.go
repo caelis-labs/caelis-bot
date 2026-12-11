@@ -258,6 +258,8 @@ func TestACPResidentDraftFollowsOriginalReceiptThroughReplyRouting(t *testing.T)
 		{"third", "reject", "rejected"},
 		{"fourth", "disconnect", "unknown"},
 	} {
+		// A receipt can be accepted while its native turn is still active.
+		waitFor(t, e, func(v api.Snapshot) bool { return v.CanSend })
 		in := api.Submission{ID: tc.id, Text: "fixture-input-receipt:" + tc.id}
 		if _, err := s.SaveDraft(api.Draft{Revision: s.Draft().Revision, Text: in.Text}); err != nil {
 			t.Fatal(err)

@@ -389,6 +389,10 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/channels/forget-telegram",
   "read": false
  },
+ "desktop.FinishTelegramRemoval": {
+  "path": "/api/v1/channels/finish-telegram-removal",
+  "read": false
+ },
  "desktop.StartWeixinPairing": {
   "path": "/api/v1/channels/start-weixin-pairing",
   "read": false
@@ -411,6 +415,10 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
  },
  "desktop.ForgetWeixin": {
   "path": "/api/v1/channels/forget-weixin",
+  "read": false
+ },
+ "desktop.FinishWeixinRemoval": {
+  "path": "/api/v1/channels/finish-weixin-removal",
   "read": false
  },
  "desktop.FinishFeatureGuide": {

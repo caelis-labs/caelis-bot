@@ -337,3 +337,24 @@ test('card refresh can release a saved rejection without posting or releasing un
  assert.equal(await call(answerPath,['Q1','binding','new answer','scope.new'],false),'new answer');
  assert.deepEqual(f.posts.map(post=>post.id),['scope.new']);
 });
+
+test('channel removal retains an unconfirmed receipt and accepts a different explicit target',async()=>{
+ for(const channel of ['telegram','weixin']){
+  const f=fixture(),forget='/api/v1/channels/forget-'+channel,finish='/api/v1/channels/finish-'+channel+'-removal';
+  f.setReply(async body=>{
+   f.receipts.set(body.id,{state:'complete',error:'operation_unconfirmed'});
+   throw f.failure('operation_unconfirmed');
+  });
+  await assert.rejects(f.call(forget,['generation-A'],false),/operation_unconfirmed/);
+  const original=f.posts[0].id;
+  const call=f.reopen();
+  await assert.rejects(call(forget,['generation-A'],false),/operation_unconfirmed/);
+  assert.equal(f.posts.length,1);
+  f.setReply(async()=>({value:{paired:false}}));
+  await call(finish,['cleanup-A'],false);
+  await call(forget,['generation-B'],false);
+  assert.deepEqual(f.posts.map(({args})=>args),[['generation-A'],['cleanup-A'],['generation-B']]);
+  assert.equal(new Set(f.posts.map(({id})=>id)).size,3);
+  assert.ok(Object.values(JSON.parse(f.saved.get(pendingKey))).includes(original));
+ }
+});

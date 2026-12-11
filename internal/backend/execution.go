@@ -34,11 +34,12 @@ func (s *Service) ConfigureExecution(path string, v api.ExecutionSettings) {
 }
 func (s *Service) ExecutionSettings() (api.ExecutionSettings, error) {
 	s.configurationMu.Lock()
-	defer s.configurationMu.Unlock()
-	if source, ok := s.currentEngine().(api.ExecutionSettingsSource); ok {
+	engine, saved := s.currentEngine(), s.executionSettings
+	s.configurationMu.Unlock()
+	if source, ok := engine.(api.ExecutionSettingsSource); ok {
 		return source.CurrentExecutionSettings(context.Background())
 	}
-	return s.executionSettings, nil
+	return saved, nil
 }
 
 // SavedExecutionSettings is the product preference, available even when the
@@ -57,22 +58,39 @@ func (s *Service) Models(ctx context.Context) ([]api.ModelOption, error) {
 	return e.Models(ctx)
 }
 func (s *Service) SaveExecutionSettings(ctx context.Context, v api.ExecutionSettings) error {
-	s.configurationMu.Lock()
-	defer s.configurationMu.Unlock()
 	if err := api.ValidateExecutionSettings(v); err != nil {
 		return err
 	}
-	e, ok := s.currentEngine().(api.ExecutionProvider)
+	engine := s.currentEngine()
+	e, ok := engine.(api.ExecutionProvider)
 	if !ok {
 		return errors.New("当前运行时不支持模型设置")
 	}
 	return e.ChangeExecution(ctx, v, func() error {
-		if err := saveRuntimeSettings(s.executionFile, v); err != nil {
-			return errors.New("模型设置未能保存，原有设置保持不变")
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		s.executionSettings = v
-		return nil
+		active, err := s.CommitExecutionPreference(engine, v)
+		if !active {
+			return errors.New("模型设置所属运行时已切换")
+		}
+		return err
 	})
+}
+
+// CommitExecutionPreference publishes the preference for the current engine
+// after its native adapter has validated the change.
+func (s *Service) CommitExecutionPreference(engine api.Engine, v api.ExecutionSettings) (bool, error) {
+	s.configurationMu.Lock()
+	defer s.configurationMu.Unlock()
+	if s.currentEngine() != engine {
+		return false, nil
+	}
+	if err := saveRuntimeSettings(s.executionFile, v); err != nil {
+		return true, errors.New("模型设置未能保存，原有设置保持不变")
+	}
+	s.executionSettings = v
+	return true, nil
 }
 
 func (s *Service) ExecutionOptions() (api.ExecutionOptions, error) {

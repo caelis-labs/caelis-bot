@@ -9,6 +9,7 @@ import (
 	"regexp"
 
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -53,25 +54,38 @@ func (s *Service) RuntimeSettings() api.RuntimeSettings {
 }
 func (s *Service) SaveRuntimeSettings(ctx context.Context, value api.RuntimeSettings) (api.RuntimeCheck, error) {
 	s.configurationMu.Lock()
-	defer s.configurationMu.Unlock()
+	engine, settings, guard := s.currentEngine(), s.runtimeSettings, s.switchGuard
+	s.configurationMu.Unlock()
 	// Connection edits are scoped to the selected provider.
-	activeProvider := s.runtimeSettings.Runtime
-	if p, ok := s.currentEngine().(api.Provider); ok {
+	activeProvider := settings.Runtime
+	if p, ok := engine.(api.Provider); ok {
 		activeProvider = p.ProviderInfo().ID
 	}
-	if s.switchGuard != nil {
-		if err := s.switchGuard(); err != nil {
+	if guard != nil {
+		if err := guard(); err != nil {
 			return api.RuntimeCheck{}, err
 		}
 	}
 	if value.Runtime != activeProvider {
 		return api.RuntimeCheck{}, errors.New("select a model to change Runtime")
 	}
-	e, ok := s.currentEngine().(api.RuntimeConfigurator)
+	e, ok := engine.(api.RuntimeConfigurator)
 	if !ok {
 		return api.RuntimeCheck{}, errors.New("当前后端不支持修改连接配置")
 	}
 	return e.ChangeRuntime(ctx, value, func() error {
+		if err := lockwait.Lock(ctx, &s.runtimeWriteMu); err != nil {
+			return err
+		}
+		defer s.runtimeWriteMu.Unlock()
+		s.configurationMu.Lock()
+		defer s.configurationMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if s.currentEngine() != engine {
+			return errors.New("连接已切换，请重载设置")
+		}
 		if err := SaveRuntimeProfile(filepath.Dir(s.runtimeFile), value); err != nil {
 			return err
 		}

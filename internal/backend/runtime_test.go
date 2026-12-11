@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -108,5 +109,87 @@ func TestRuntimeSettingsCannotScheduleProviderChangeOnRestart(t *testing.T) {
 	}
 	if saved, err := LoadRuntimeSettings(path, ""); err != nil || saved != active || s.RuntimeSettings() != active {
 		t.Fatal("cross-provider edit changed effective settings", saved, err)
+	}
+}
+
+func TestRuntimeRoutePublicationFencesLateConnectionEdit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	path := filepath.Join(root, "runtime.json")
+	original := api.RuntimeSettings{Runtime: "codex"}
+	next := api.RuntimeSettings{Runtime: "caelis"}
+	if err := SaveActiveRuntimeSettings(root, original); err != nil {
+		t.Fatal(err)
+	}
+	nativeValidated := make(chan struct{})
+	source := &runtimeFake{
+		change: func(_ context.Context, _ api.RuntimeSettings, persist func() error) (api.RuntimeCheck, error) {
+			close(nativeValidated)
+			return api.RuntimeCheck{}, persist()
+		},
+	}
+	service := NewService(source, nil, nil, nil, nil)
+	service.ConfigureRuntime(path, original)
+	target := RuntimeBinding{Engine: &snapshotEngine{}, RuntimeFile: path, Settings: next}
+	fileWritten, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	switched := make(chan error, 1)
+	go func() {
+		switched <- service.CommitRuntime(ctx, target, false, func() error {
+			if err := SaveActiveRuntimeSettings(root, next); err != nil {
+				return err
+			}
+			close(fileWritten)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, nil, nil)
+	}()
+	select {
+	case <-fileWritten:
+	case <-ctx.Done():
+		t.Fatal("route switch did not reach publication")
+	}
+
+	edited := make(chan error, 1)
+	go func() {
+		_, err := service.SaveRuntimeSettings(ctx, api.RuntimeSettings{Runtime: "codex", CLIPath: "/synthetic/codex"})
+		edited <- err
+	}()
+	select {
+	case <-nativeValidated:
+	case <-ctx.Done():
+		t.Fatal("connection edit did not reach its native callback")
+	}
+	close(release)
+	select {
+	case err := <-switched:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("route switch did not complete")
+	}
+	select {
+	case err := <-edited:
+		if err == nil {
+			t.Fatal("late old connection edit was accepted")
+		}
+	case <-ctx.Done():
+		t.Fatal("connection edit did not return")
+	}
+	stored, err := LoadRuntimeSettings(path, "")
+	if err != nil || stored != next || service.RuntimeSettings() != next {
+		t.Fatalf("late connection edit replaced the new route: saved %+v, err %v", stored, err)
 	}
 }

@@ -45,6 +45,9 @@ pinned Sparkle and Caelis Runtime artifacts; their versions and hashes are in so
 | `make schema` | Explicit Codex schema regeneration from the pinned baseline |
 
 Use `make check`, `make smoke` and `make build` for affected preparation paths.
+On macOS, `bash script/hotkey-native-test.sh --synthetic` checks shortcut
+callbacks and conflicts against an isolated registry. The GitHub-hosted macOS
+job also checks cross-process Carbon registration.
 Check protocol generation only when changing its inputs; commit the manifest and
 consumed generated contracts together. CI routing and exact-source release gates
 are described in [branch policy](release.md#required-checks-and-branch-policy).
