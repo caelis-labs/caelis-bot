@@ -214,7 +214,15 @@ func (w *localWorkers) workerReadiness(ctx context.Context) error {
 	} else if execution.Model == "" && v.RuntimeDefault != nil {
 		execution = *v.RuntimeDefault
 	}
-	if err := api.ValidateWorkExecution(execution, v.Models); err != nil {
+	err = api.ValidateWorkExecution(execution, v.Models)
+	// ACP discovery advertises effort for the currently selected model.
+	// Pairing can verify an absent combination using the same target as Save.
+	if api.WorkerReadinessCode(err) == "worker_effort_unsupported" && w.validateModel != nil {
+		if handled, verified := w.validateModel(ctx, selected, execution); handled {
+			err = verified
+		}
+	}
+	if err != nil {
 		code := api.WorkerReadinessCode(err)
 		if code == "" {
 			code = "worker_configuration_invalid"

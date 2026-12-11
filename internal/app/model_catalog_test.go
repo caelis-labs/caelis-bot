@@ -35,7 +35,7 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 	scanner, writer := bufio.NewScanner(input), json.NewEncoder(output)
 	var models []map[string]string
 	current := "original"
-	modelSpecificEffort := false
+	modelSpecificEffort, alternateEffort := false, false
 	for scanner.Scan() {
 		var request struct {
 			ID     json.RawMessage
@@ -87,6 +87,9 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 				if names, ok := strings.CutPrefix(list, "model-effort "); ok {
 					list, modelSpecificEffort = names, true
 				}
+				if names, ok := strings.CutPrefix(list, "model-effort-alternate "); ok {
+					list, modelSpecificEffort, alternateEffort = names, true, true
+				}
 				for _, id := range strings.Fields(list) {
 					models = append(models, map[string]string{"value": id, "name": id})
 				}
@@ -96,6 +99,9 @@ func runCatalogAgentFixture(input io.Reader, output io.Writer, path string) erro
 			options := []map[string]any{{"id": "model", "category": "model", "type": "select", "name": "Model", "currentValue": current, "options": models}}
 			if modelSpecificEffort && current == "original" {
 				options = append(options, map[string]any{"id": "reasoning", "category": "thought_level", "type": "select", "name": "Reasoning", "currentValue": "high", "options": []map[string]string{{"value": "high", "name": "High"}}})
+			}
+			if alternateEffort && current == "alternate" {
+				options = append(options, map[string]any{"id": "reasoning", "category": "thought_level", "type": "select", "name": "Reasoning", "currentValue": "low", "options": []map[string]string{{"value": "low", "name": "Low"}}})
 			}
 			reply["result"] = map[string]any{"sessionId": "fixture", "configOptions": options}
 		case "session/prompt":
@@ -380,5 +386,16 @@ func TestACPWorkerSaveChecksEffortAfterModelSwitch(t *testing.T) {
 	got, err = a.Backend.LocalWorkerSelection()
 	if err != nil || got.Work.Model != want.Model || got.Work.Effort != "" {
 		t.Fatalf("valid selection did not persist atomically: %+v %v", got.Work, err)
+	}
+}
+
+func TestACPPairingChecksSavedNonDefaultModelCapabilities(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	configureCatalogFixture(t, a, acp.Antigravity, "model-effort-alternate original alternate", nil)
+	if err := a.Backend.SaveSelectedModel(t.Context(), "work", acp.Antigravity, api.WorkExecutionSettings{Model: "alternate", Effort: "low"}); err != nil {
+		t.Fatal("Agent did not accept the saved choice", err)
+	}
+	if err := a.localWork.workerReadiness(t.Context()); err != nil {
+		t.Fatalf("pairing refused the saved ACP model and validated effort: %v", err)
 	}
 }

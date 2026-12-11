@@ -17,10 +17,14 @@ type profileTarget struct {
 	effort   string
 	resolved int
 	listed   int
+	empty    bool
 }
 
 func (p *profileTarget) WorkerModelProfiles(context.Context, string) ([]api.ModelProfile, error) {
 	p.listed++
+	if p.empty {
+		return nil, nil
+	}
 	return []api.ModelProfile{p.profile}, nil
 }
 func (p *profileTarget) ResolveWorkerProfile(_ context.Context, id string) (string, api.WorkExecutionSettings, error) {
@@ -176,6 +180,12 @@ func TestLegacyPeerListsSelectsAndStartsOnNewTarget(t *testing.T) {
 	if harness != "codex" {
 		t.Fatalf("11ff8d32 source refused the advertised handle %q before contacting the target", profile)
 	}
+	catalog.empty = true
+	empty, err := Call(ctx, connection, Request{Action: ModelProfiles})
+	if err != nil || len(empty.Profiles) != 0 {
+		t.Fatalf("temporary catalog returned unexpected entries: %+v, %v", empty, err)
+	}
+	catalog.empty = false
 	_, restarted := open()
 	connection.Address, another.Address = restarted.URL, restarted.URL
 	in := api.WorkStart{ID: "legacy-job", TaskStart: api.TaskStart{RequestID: "legacy-original", Prompt: "synthetic", Profile: profile}}
@@ -190,7 +200,7 @@ func TestLegacyPeerListsSelectsAndStartsOnNewTarget(t *testing.T) {
 	in.Workspace = prepared.Task.Workspace
 	reply, err := Call(ctx, connection, Request{Action: StartProfile, Runtime: harness, Start: in})
 	if err != nil || reply.Task.Outcome != "accepted" || owner.starts != 1 || owner.admitted == nil ||
-		owner.admitted.Model != "requested-model" || owner.admitted.Profile != profile || catalog.listed != 1 {
+		owner.admitted.Model != "requested-model" || owner.admitted.Profile != profile || catalog.listed != 2 {
 		t.Fatalf("legacy choice drifted or enumerated again: reply=%+v error=%v selected=%+v lists=%d", reply.Task, err, owner.admitted, catalog.listed)
 	}
 }

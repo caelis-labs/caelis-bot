@@ -329,15 +329,10 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 		if r.Settings.Runtime != "codex" {
 			return api.SetupState{}, errors.New(s.app.text("loginOnlyForCodex", nil))
 		}
-		path, err := codex.InspectRuntime(ctx, r.Settings.CLIPath)
-		if err != nil {
-			return api.SetupState{}, err
-		}
-		if !path.Installed {
-			return api.SetupState{}, errors.New(s.app.text("installCodexFirst", nil))
-		}
+		// Authentication uses the standard control socket. The adapter needs
+		// a usable CLI only to start the service when no socket is available.
 		var u string
-		u, e = s.codex.Apply(ctx, path.Path, r.Action, r.APIKey, r.LoginID)
+		u, e = s.codex.Apply(ctx, r.Settings.CLIPath, r.Action, r.APIKey, r.LoginID)
 		if e == nil && u != "" {
 			if s.app.host.OpenURL == nil {
 				e = errors.New(s.app.text("cannotOpenBrowser", nil))

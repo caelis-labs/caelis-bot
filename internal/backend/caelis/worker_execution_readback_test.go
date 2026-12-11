@@ -141,26 +141,28 @@ func TestNativeWorkerStartReadbackAndRecovery(t *testing.T) {
 func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) {
 	const selected = "acp:fixture:profile"
 	for _, test := range []struct {
-		name, model, effort string
-		fast, accepted      bool
+		name, model, effort, optionID, speed, requested string
+		accepted                                        bool
 	}{
-		{"exact", selected, "high", true, true},
-		{"wrong profile", "acp:fixture:other", "high", true, false},
-		{"wrong effort", selected, "low", true, false},
-		{"wrong speed", selected, "high", false, false},
+		{"exact", selected, "high", "service-tier", "priority", "priority", true},
+		{"standard", selected, "high", "service_tier", "default", "", true},
+		{"wrong profile", "acp:fixture:other", "high", "service_tier", "priority", "priority", false},
+		{"wrong effort", selected, "low", "service_tier", "priority", "priority", false},
+		{"wrong speed", selected, "high", "service_tier", "default", "priority", false},
+		{"unexpected fast", selected, "high", "service_tier", "fast", "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var prompts atomic.Int32
-			work := api.WorkExecutionSettings{Model: selected, Effort: "high", ServiceTier: "priority", Profile: api.WorkerProfileID("caelis", selected)}
+			work := api.WorkExecutionSettings{Model: selected, Effort: "high", ServiceTier: test.requested, Profile: api.WorkerProfileID("caelis", selected)}
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
 					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
 					writeFixture(w, wire.SessionState{SessionId: "native", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
-						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, Agent: pointer("fixture"), ProfileId: &test.model, ReasoningEffort: &test.effort}}})
+						Placement: &wire.Placement{Kind: wire.PlacementKindAgent, Agent: pointer("fixture"), ProfileId: &test.model, ReasoningEffort: &test.effort, SessionConfigValues: map[string]any{test.optionID: test.speed}}}})
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/status"):
-					writeFixture(w, wire.StatusSnapshot{Session: wire.StatusSession{Id: pointer("native")}, ModelStatus: wire.StatusModel{FastMode: &test.fast}})
+					writeFixture(w, wire.StatusSnapshot{Session: wire.StatusSession{Id: pointer("native")}, ModelStatus: wire.StatusModel{}})
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/presentation"):
 					writeFixture(w, wire.PresentationSnapshot{}) // A pinned Host can have no provider models.
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/native/prompt"):

@@ -13,7 +13,7 @@ import (
 // ACP sessions keep the selected profile in the session's controller placement.
 func readNativeWorkerExecution(ctx context.Context, c *client, sid string, requested wire.SessionProfile) (api.WorkExecutionSettings, string, error) {
 	if strings.HasPrefix(requested.Model, "acp:") {
-		return readNativeACPWorkerExecution(ctx, c, sid, value(requested.ServiceTier))
+		return readNativeACPWorkerExecution(ctx, c, sid)
 	}
 	var options wire.PresentationSnapshot
 	if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/presentation", nil, &options, "", ""); err != nil {
@@ -72,7 +72,7 @@ func readNativeWorkerExecution(ctx context.Context, c *client, sid string, reque
 }
 
 // The provider catalog and presentation can be empty on an ACP-only Host.
-func readNativeACPWorkerExecution(ctx context.Context, c *client, sid, tier string) (api.WorkExecutionSettings, string, error) {
+func readNativeACPWorkerExecution(ctx context.Context, c *client, sid string) (api.WorkExecutionSettings, string, error) {
 	var state wire.SessionState
 	path := "/sessions/" + idPath(sid)
 	if err := c.json(ctx, "GET", path+"/state", nil, &state, "", ""); err != nil {
@@ -86,16 +86,24 @@ func readNativeACPWorkerExecution(ctx context.Context, c *client, sid, tier stri
 		return api.WorkExecutionSettings{}, "", nil // The current session did not select an ACP agent.
 	}
 	actual := api.WorkExecutionSettings{Model: value(placement.ProfileId), Effort: value(placement.ReasoningEffort)}
-	if tier == "priority" {
-		var status wire.StatusSnapshot
-		if err := c.json(ctx, "GET", path+"/status", nil, &status, "", ""); err != nil {
-			return api.WorkExecutionSettings{}, "", err
+	tierFound := false
+	for option, raw := range placement.SessionConfigValues {
+		// Core classifies the ACP option by its normalized ID, and stores
+		// the actual wire choice under the Agent's original option ID.
+		if strings.NewReplacer("_", "", "-", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(option))) != "servicetier" {
+			continue
 		}
-		if value(status.Session.Id) != sid || status.ModelStatus.FastMode == nil {
+		tier, ok := raw.(string)
+		if !ok || tierFound {
 			return api.WorkExecutionSettings{}, "", errors.New("Caelis native Worker speed readback is incomplete")
 		}
-		if *status.ModelStatus.FastMode {
+		tierFound = true
+		switch tier {
+		case "fast", "priority":
 			actual.ServiceTier = "priority"
+		case "default", "standard":
+		default:
+			return api.WorkExecutionSettings{}, "", errors.New("Caelis native Worker speed is unsupported")
 		}
 	}
 	return actual, value(placement.Model), nil

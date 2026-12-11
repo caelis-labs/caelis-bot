@@ -191,8 +191,13 @@ func (s *Server) Revoke(peer string) error {
 		revoked.Revoked = true
 		s.state.Grants[peer] = revoked
 	}
+	aliases := s.state.LegacyProfiles[peer]
+	delete(s.state.LegacyProfiles, peer)
 	if err := s.save(); err != nil {
 		s.state.Grants[peer] = old
+		if aliases != nil {
+			s.state.LegacyProfiles[peer] = aliases
+		}
 		return err
 	}
 	return nil
@@ -380,7 +385,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(profileUnavailable())
 		}
 		if in.ProfileQuery == nil {
-			out.Profiles, err = s.legacyProfiles(peer, out.Profiles)
+			out.Profiles, err = s.legacyProfiles(ctx, peer, out.Profiles)
 			if err != nil {
 				return fail(profileUnavailable())
 			}
@@ -419,8 +424,13 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		delete(s.state.Bindings, peer)
 		delete(s.state.Preparations, peer)
 		delete(s.state.Profiles, peer)
+		aliases := s.state.LegacyProfiles[peer]
+		delete(s.state.LegacyProfiles, peer)
 		if err := s.save(); err != nil {
 			s.state.Grants[peer] = old
+			if aliases != nil {
+				s.state.LegacyProfiles[peer] = aliases
+			}
 			s.state.Bindings[peer], s.state.Preparations[peer], s.state.Profiles[peer] = bindings, preparations, profiles
 			return fail(err)
 		}
