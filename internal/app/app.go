@@ -83,6 +83,7 @@ type Application struct {
 	updatePrepared          bool
 	cancel                  context.CancelFunc
 	runtimeCtx              context.Context
+	conversationSelections  conversationSelections
 	startupCancel           context.CancelFunc
 	workers                 sync.WaitGroup
 	companion               *bot.Runtime
@@ -717,6 +718,7 @@ func (a *Application) WorkTerminal(ctx context.Context, id string) (api.Terminal
 // Close is the explicit application-exit boundary. Cancellation stops wakeups
 // before the adapter cleans only owned work; shared servers remain alive.
 func (a *Application) Close() error {
+	a.conversationSelections.stop()
 	if a.setup != nil && a.setup.codexInstallation != nil {
 		a.setup.codexInstallation.close()
 	}

@@ -516,16 +516,28 @@ func TestACPResidentPromotionKeepsRunningWorkerAndToolIsolation(t *testing.T) {
 	e.mu.Lock()
 	original := e.workers[in.ID].connection
 	e.mu.Unlock()
-	if err := e.EnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta", Effort: "high"}); err != nil {
-		t.Fatal(err)
+	rejected := errors.New("fixture tool binding refused")
+	if enabled, err := e.TryEnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta"}, func() error {
+		return rejected
+	}); enabled || !errors.Is(err, rejected) {
+		t.Fatalf("failed binding = %v, %v", enabled, err)
 	}
-	if err := e.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: options.Notebook, Command: options.Agent.Command, Args: []string{"--bot-tools"}, PublishCaelisMCP: func(dir string) (string, error) {
-		if dir != options.Notebook {
-			t.Fatalf("MCP escaped Notebook: %s", dir)
-		}
-		return filepath.Join(dir, "fixture-mcp.json"), nil
-	}}); err != nil {
-		t.Fatal(err)
+	e.mu.Lock()
+	restored := e.retained && e.resident == nil && e.workers[in.ID].connection == original
+	e.mu.Unlock()
+	if !restored {
+		t.Fatal("failed resident binding changed the original Worker owner")
+	}
+	enabled, err := e.TryEnableResident(t.Context(), options.Agent, api.ExecutionSettings{Model: "beta", Effort: "high"}, func() error {
+		return e.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: options.Notebook, Command: options.Agent.Command, Args: []string{"--bot-tools"}, PublishCaelisMCP: func(dir string) (string, error) {
+			if dir != options.Notebook {
+				t.Fatalf("MCP escaped Notebook: %s", dir)
+			}
+			return filepath.Join(dir, "fixture-mcp.json"), nil
+		}})
+	})
+	if err != nil || !enabled {
+		t.Fatalf("enable ACP resident = %v, %v", enabled, err)
 	}
 	if err := e.Connect(t.Context()); err != nil {
 		t.Fatal(err)

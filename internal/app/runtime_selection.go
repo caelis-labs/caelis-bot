@@ -103,6 +103,11 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	if v.Model == "" {
 		return errors.New("select a model")
 	}
+	ctx, order, done := s.app.conversationSelections.begin(ctx)
+	defer done()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p, err := s.Profile(id)
 	if err != nil {
 		return err
@@ -121,7 +126,7 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	if err := api.ValidateWorkExecution(v, options); err != nil {
 		return err
 	}
-	if err := s.app.activateRuntime(ctx, p, !s.app.HasRuntimeChoice(), v); err != nil {
+	if err := s.app.activateRuntimeSelection(ctx, order, p, !s.app.HasRuntimeChoice(), v); err != nil {
 		return err
 	}
 	s.metadataMu.Lock()
