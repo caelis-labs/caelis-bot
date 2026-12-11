@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,11 +21,23 @@ func (e *recentRevisionEngine) RecentSnapshot() api.Snapshot {
 	return v
 }
 
+func (e *recentRevisionEngine) Close(context.Context) error { return nil }
+
+func configurePetTestChat(t *testing.T, s *Service) {
+	t.Helper()
+	s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
+	// Join both chat writers before TempDir removes their databases.
+	t.Cleanup(func() {
+		if err := s.Shutdown(); err != nil {
+			t.Errorf("shut down pet test service: %v", err)
+		}
+	})
+}
+
 func TestPetUpdateSkipsUnchangedProjectionAndObservesNativeTransitions(t *testing.T) {
 	e := &recentRevisionEngine{revisionEngine: revisionEngine{revision: 7, snapshotEngine: snapshotEngine{value: api.Snapshot{Revision: 7, Phase: "working", CurrentTurn: "turn", Items: []api.Item{{Kind: "assistant", Text: "reply", TurnKey: "turn"}}}}}}
 	s := NewService(e, nil, nil, nil, nil)
-	s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
-	defer s.chat.Close()
+	configurePetTestChat(t, s)
 	first := s.PetSnapshotUpdate(0, "", "").Snapshot
 	if next := s.PetSnapshotUpdate(first.Revision, first.BotStatus, first.ProcessEpoch); next.Changed || e.recentCalls != 1 || e.calls != 0 {
 		t.Fatal("unchanged pet poll projected history", next, e.recentCalls, e.calls)
@@ -77,8 +90,7 @@ func TestPetUpdateStillReconcilesOriginalDraftReceipt(t *testing.T) {
 func TestPetPreviewRetainsCompletedIMWhenNativeHistoryIsEmpty(t *testing.T) {
 	e := &recentRevisionEngine{revisionEngine: revisionEngine{revision: 7, snapshotEngine: snapshotEngine{value: api.Snapshot{Revision: 7, Connection: "offline"}}}}
 	s := NewService(e, nil, nil, nil, nil)
-	s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
-	defer s.chat.Close()
+	configurePetTestChat(t, s)
 	s.chat.Observe([]api.Item{{ID: "saved-answer", Kind: "assistant", Text: "completed answer", Status: "completed", TurnKey: "saved-turn"}})
 	first := s.PetSnapshotUpdate(0, "", "").Snapshot
 	if len(first.Items) != 1 || first.Items[0].ID != "saved-answer" {
