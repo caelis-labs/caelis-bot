@@ -362,6 +362,8 @@ func safeRejectionDetail(code string) string {
 	switch code {
 	case "channel_pairing_changed", "machine_unknown", "original_machine_unavailable", "peer_authorization_revoked", "peer_authentication_required", "original_peer_proof_required", "worker_not_ready", "bot_worker_contract_incompatible", "bot_peer_identity_changed", "invalid_bot_address", "invalid_bot_name", "invalid_name", "machine_has_tasks", "pairing_request_not_dispatched", "bot_peer_unreachable", "pairing_request_conflict", "pairing_request_pending", "pairing_requests_full", "invalid_pairing_request", "invalid_peer_name", "bot_connection_changed", "bot_connection_target_unconfirmed":
 		return code
+	case "weixin_pause_not_applied":
+		return code
 	}
 	return ""
 }
