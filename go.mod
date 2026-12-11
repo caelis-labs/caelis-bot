@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/caelis-labs/acp-go-sdk v1.10.0
+	github.com/caelis-labs/acp-go-sdk v1.12.0
 	github.com/caelis-labs/memory v0.6.1
 	github.com/coder/websocket v1.8.16
 	github.com/deploymenttheory/go-bindings-win32 v0.7.0
