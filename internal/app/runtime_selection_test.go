@@ -37,7 +37,11 @@ func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
 		},
 	} {
 		t.Run(tc.runtime+"/"+tc.catalog.State, func(t *testing.T) {
-			a, err := newApplication(t.TempDir(), Host{}, func(id string) (providerFactory, error) {
+			root := t.TempDir()
+			// Keep diagnostic writes within the fixture's lifetime. The product's
+			// async logger deliberately lets an in-flight write finish after Close.
+			host := Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}
+			a, err := newApplication(root, host, func(id string) (providerFactory, error) {
 				return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) {
 					return &switchEngine{testEngine: newTestEngine(), id: id}, nil
 				}}, nil
