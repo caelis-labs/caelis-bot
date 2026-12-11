@@ -180,19 +180,20 @@
 }
 
 .worker-tab-bar {
+  --worker-tab-height: 38px;
   position: relative;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  padding-block-start: calc(var(--chat-toolbar-height) - var(--worker-tab-height));
   padding-inline-end: var(--window-tools-space);
   background: color-mix(in oklab, var(--caelis-chat), var(--accent) 7%);
 }
 
 .worker-tab-strip {
   display: flex;
-  align-self: flex-end;
   gap: 3px;
   min-width: 0;
   padding-inline: 10px;
@@ -207,7 +208,7 @@
   align-items: center;
   flex: none;
   width: clamp(122px, 16vw, 188px);
-  height: 38px;
+  height: var(--worker-tab-height);
   border-radius: 14px 14px 0 0;
   color: var(--muted);
 }
