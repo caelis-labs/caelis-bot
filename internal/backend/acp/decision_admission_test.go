@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,16 +28,23 @@ func (f retainedDecisionFixture) DecideRetainedApproval(ctx context.Context, d a
 
 type decisionWriteCounter struct {
 	io.WriteCloser
-	writes int
+	writes      int
+	transmitted chan struct{}
+	finishWrite chan struct{}
 }
 
 func (w *decisionWriteCounter) Write(p []byte) (int, error) {
 	w.writes++
-	return w.WriteCloser.Write(p)
+	n, err := w.WriteCloser.Write(p)
+	if w.writes == 1 && err == nil && w.transmitted != nil {
+		close(w.transmitted)
+		<-w.finishWrite
+	}
+	return n, err
 }
 
 func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
-	for _, name := range []string{"drained", "disconnected"} {
+	for _, name := range []string{"drained", "drained-disconnect", "disconnected"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				turn := &turn{id: "turn", request: "prompt", done: make(chan struct{})}
@@ -48,6 +56,12 @@ func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
 				peerOutput, peerInput := io.Pipe()
 				response, output := io.Pipe()
 				writer := &decisionWriteCounter{WriteCloser: output}
+				releaseWrite := func() {}
+				if name == "drained-disconnect" {
+					writer.transmitted = make(chan struct{})
+					writer.finishWrite = make(chan struct{})
+					releaseWrite = sync.OnceFunc(func() { close(writer.finishWrite) })
+				}
 				rpc, err := wire.NewUnstartedConnection(func(ctx context.Context, _ string, raw json.RawMessage) (any, *wire.RequestError) {
 					return stableCallback(ctx, raw, func(ctx context.Context, in wire.RequestPermissionRequest) (wire.RequestPermissionResponse, error) {
 						return c.requestPermission(ctx, in, raw)
@@ -57,6 +71,7 @@ func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer func() {
+					releaseWrite()
 					_ = response.Close()
 					_ = rpc.Close()
 					_ = rpc.Wait(context.Background())
@@ -103,7 +118,7 @@ func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
 				}
 
 				want := "unknown"
-				if name == "drained" {
+				if name != "disconnected" {
 					// One response frame is written. It remains owned by the old Runtime.
 					tail, err := bufio.NewReader(response).ReadBytes('\n')
 					if err != nil {
@@ -116,6 +131,19 @@ func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
 					if err := json.Unmarshal(append(prefix[:], tail...), &frame); err != nil || frame.ID != "native-request" ||
 						frame.Result.Outcome.Selected == nil || frame.Result.Outcome.Selected.OptionId != "fixture-reject" {
 						t.Fatalf("original response = %+v, %v", frame, err)
+					}
+					if name == "drained-disconnect" {
+						// The peer read the complete response, then closed before
+						// the local writer could publish its successful receipt.
+						<-writer.transmitted
+						_ = rpc.Close()
+						synctest.Wait()
+						select {
+						case err := <-result:
+							t.Fatalf("decision returned before the original write receipt: %v", err)
+						default:
+						}
+						releaseWrite()
 					}
 					want = "accepted"
 				} else {

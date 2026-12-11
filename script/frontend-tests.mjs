@@ -1,4 +1,7 @@
 import {spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 export const frontendTests = [
@@ -44,7 +47,38 @@ export const frontendTests = [
   'script/chat-a2ui.test.mjs',
 ];
 
+function requireEpochPhase(result, phase) {
+  if (result.status === 0) return;
+  const cause = result.error?.message ?? result.signal ?? `exit ${result.status}`;
+  throw new Error(`Web epoch proof ${phase} failed (${cause})\n${result.stdout ?? ''}${result.stderr ?? ''}`);
+}
+
+export function withWebEpochProof(consume) {
+  const directory = mkdtempSync(join(tmpdir(), 'bot-epoch-cache-'));
+  const binary = join(directory, process.platform === 'win32' ? 'websurface.test.exe' : 'websurface.test');
+  const proof = join(directory, 'proof.json');
+  const env = {...process.env, GOWORK: 'off'};
+  try {
+    // Compilation and linking belong to suite preparation. The original
+    // proof deadline starts only when the compiled Go test is executed.
+    requireEpochPhase(spawnSync('go', ['test', '-c', '-o', binary, './internal/websurface'], {
+      cwd: new URL('..', import.meta.url), env, encoding: 'utf8',
+    }), 'compilation');
+    requireEpochPhase(spawnSync(binary, ['-test.run=^TestChatResetCacheEpochSequence$', '-test.count=1'], {
+      cwd: new URL('../internal/websurface/', import.meta.url),
+      env: {...env, CAELIS_BOT_TEST_EPOCH_PROOF: proof}, encoding: 'utf8', timeout: 180000,
+    }), 'execution');
+    return consume(proof);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = spawnSync(process.execPath, ['--test', ...frontendTests], {stdio: 'inherit'});
-  process.exit(result.status ?? 1);
+  process.exitCode = withWebEpochProof(proof => {
+    const result = spawnSync(process.execPath, ['--test', ...frontendTests], {
+      env: {...process.env, CAELIS_BOT_TEST_EPOCH_PREPARED: proof}, stdio: 'inherit',
+    });
+    return result.status ?? 1;
+  });
 }

@@ -33,6 +33,12 @@ type retainedWorker interface {
 type localWorkers struct {
 	detachMu            sync.Mutex
 	settingsMu          sync.Mutex
+	selectionCtx        context.Context
+	stopSelectionCtx    context.CancelFunc
+	selectionAttempts   sync.WaitGroup
+	selectionStarted    uint64
+	selectionCommitted  uint64
+	selectionsClosed    bool
 	path, root          string
 	defaultRuntime      string
 	approvalFingerprint string
@@ -234,11 +240,19 @@ func detachRuntimeObserver(ctx context.Context, owner interface{ Close(context.C
 }
 
 func (w *localWorkers) SelectFirstRuntime(id string) error {
-	w.settingsMu.Lock()
+	return w.selectWorkerRuntime(context.Background(), id)
+}
+
+func (w *localWorkers) selectWorkerRuntime(ctx context.Context, id string) error {
+	ctx, order, done := w.beginWorkerSelection(ctx)
+	defer done()
+	if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
+		return err
+	}
 	defer w.settingsMu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.persistSelectionLocked(id, w.choices)
+	return w.commitWorkerSelection(ctx, order, id, w.choices)
 }
 
 func (w *localWorkers) DefaultRuntime() string {
@@ -664,6 +678,7 @@ func (w *localWorkers) persistSelectionLocked(runtime string, choices map[string
 }
 
 func (w *localWorkers) Close() error {
+	w.stopWorkerSelections()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var err error
@@ -702,6 +717,7 @@ func (w *localWorkers) CanDetachForUpdate() error {
 }
 
 func (w *localWorkers) CloseForUpdate() error {
+	w.stopWorkerSelections()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var err error
