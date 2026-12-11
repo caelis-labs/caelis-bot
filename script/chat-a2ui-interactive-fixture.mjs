@@ -50,11 +50,9 @@ window.fixtureInteractiveCards = async () => {
  const checkCardDisclosures = () => {
   if (root()?.querySelector('details, summary')) throw Error('submitted values were disclosed inside the card');
  };
- let finish;
- window.fixtureAnswerDispatch = (id,text) => {
-  submitted.push({id,text});
-  return new Promise(resolve => {finish = resolve;});
- };
+ window.fixtureAnswerDispatch = (id,text) => new Promise(finish => {
+  submitted.push({id,text,finish});
+ });
  const accept = async (index) => {
   const call = submitted[index];
   const pending = () => document.querySelector('[data-message-id="outgoing:'+call.id+'"] .message.user');
@@ -68,7 +66,7 @@ window.fixtureInteractiveCards = async () => {
   try {
    await wait('ordinary echo replaces its optimistic message '+index, () => echoed(index) && !pending());
   } finally {
-   finish(receipt);
+   call.finish(receipt);
   }
   checkCardDisclosures();
  };
@@ -122,7 +120,7 @@ window.fixtureInteractiveCards = async () => {
   await calculate(['×','2','='], '30');
   await calculate(['÷','0','='], '无法计算，请输入新数字');
   await calculate(['清除'], '0');
-  if (submitted.length !== 1) throw Error('calculator dispatched');
+  if (submitted.length !== 1) throw Error('Unexpected send after the calculator: '+JSON.stringify(submitted.map(({id,text}) => ({id,text}))));
   checks.push('计算器 12 + 3 = 15、× 2 = 30、除零与清除，零提交');
   if (capture === 'interactive-calculator') return finishCapture();
 
