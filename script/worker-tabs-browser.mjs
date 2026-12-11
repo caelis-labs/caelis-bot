@@ -254,16 +254,22 @@ async page=>{
  }
  await page.screenshot({path:prefix+'-no-background-spinner.png'});
  await page.evaluate(statuses=>window.fixtureWorkerStatuses(statuses),{[a.id]:'running',[b.id]:'running',[c.id]:'running'});
- await tab(c).press('Escape');
- await tab(c).press('Home');
- await expectActive(a);
- await tab(a).press('End');
- await expectActive(c);
+ const expectFocused=async task=>{
+  await expectActive(task);
+  check(await tab(task).evaluate(node=>node===document.activeElement),'keyboard focus did not follow the selected Worker tab');
+ };
+ await expectFocused(c);
+ await page.keyboard.press('Home');
+ await expectFocused(a);
+ await page.keyboard.press('End');
+ await expectFocused(c);
  await tooltip.getByText(c.title,{exact:true}).waitFor();
- check(await tooltip.innerText()===c.title,'missing model fields added placeholder text');
+ check(await tab(c).getAttribute('aria-describedby')===await tooltip.getAttribute('id'),'focused Worker tab was not associated with its tooltip');
+ check(await tooltip.textContent()===c.title,'missing model fields added placeholder text');
  check(await tab(c).locator('.worker-tab-title').evaluate(node=>node.scrollWidth>node.clientWidth),'long title was not ellipsized');
- await tab(c).press('Escape');
+ await page.keyboard.press('Escape');
  await tooltip.waitFor({state:'hidden'});
+ await expectFocused(c);
  // Open enough tabs to exceed the former five-task history cache.
  for(const task of tasks.slice(3)){
   await capsule(task).click();

@@ -100,7 +100,12 @@ stream_max_retries = 0
 		}
 		return codex.NewWorkOwner(codex.SessionOptions{Binary: binary, Directory: filepath.Join(private, "work"), WorkRoot: filepath.Join(root, "Tasks"), StateFile: filepath.Join(private, "worker.json")})
 	}
-	if err := a.localWork.persistModelChoice("codex", api.WorkExecutionSettings{Model: "fixture-saved", Effort: "medium", Profile: api.WorkerProfileID("codex", "fixture-saved")}); err != nil {
+	a.localWork.mu.Lock()
+	err = a.localWork.persistSelectionLocked("codex", map[string]api.WorkExecutionSettings{
+		"codex": {Model: "fixture-saved", Effort: "medium", Profile: api.WorkerProfileID("codex", "fixture-saved")},
+	})
+	a.localWork.mu.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Start(); err != nil {

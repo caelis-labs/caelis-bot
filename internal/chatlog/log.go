@@ -51,13 +51,14 @@ type Log struct {
 	closeOnce        sync.Once
 	projectionOnce   sync.Once
 	projection       sync.WaitGroup
+	archiveStartup   chan struct{}
 	archiveIssue     atomic.Bool
 	visibleLimit     int
 }
 
 func Open(path string) *Log {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Log{path: path, dirty: map[string]api.Item{}, pendingInputs: map[string]api.Item{}, startupIndex: map[string]int{}, offPage: map[string]api.Item{}, visibleLimit: pageSize, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	l := &Log{path: path, dirty: map[string]api.Item{}, pendingInputs: map[string]api.Item{}, startupIndex: map[string]int{}, offPage: map[string]api.Item{}, visibleLimit: pageSize, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), archiveStartup: make(chan struct{})}
 	go l.run(ctx)
 	return l
 }

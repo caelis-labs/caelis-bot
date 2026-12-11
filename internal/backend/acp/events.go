@@ -407,25 +407,29 @@ func (e *Engine) decide(ctx context.Context, d api.Decision, work *api.WorkDecis
 	// Runtime can change while the peer drains this connection.
 	api.ReleaseDecisionAdmission(ctx)
 	turnDone := i.turn.done
+wait:
 	for {
 		select {
 		case written := <-i.written:
 			if written {
 				return nil
 			}
+			break wait
 		case <-ctx.Done():
+			break wait
 		case <-disconnected:
+			disconnected = nil
 		case <-turnDone:
-			select {
-			case <-i.writeStarted:
-				// The peer can finish the turn before the write callback
-				// confirms the response it just read.
-				turnDone = nil
-				continue
-			default:
-			}
+			turnDone = nil
 		}
-		break
+		select {
+		case <-i.writeStarted:
+			// A peer can finish its turn or close immediately after reading
+			// the frame, before the writer settles the receipt. Once the
+			// write has started, let that writer report its original outcome.
+		default:
+			break wait
+		}
 	}
 	select {
 	case written := <-i.written:

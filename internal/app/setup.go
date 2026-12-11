@@ -16,6 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/caelisruntime"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
@@ -431,7 +432,11 @@ func (s *runtimeSetup) selectModel(ctx context.Context, r api.SetupRequest) (api
 	return out, e
 }
 func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) error {
-	s.mu.Lock()
+	ctx, order, done := s.app.conversationSelections.begin(ctx)
+	defer done()
+	if err := lockwait.Lock(ctx, &s.mu); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	out, e := s.preparedState(ctx, v)
 	if e != nil {
@@ -442,6 +447,9 @@ func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) erro
 	}
 
 	if !s.reconnectRequired && s.canReuseRuntime(v) {
+		if err := s.app.confirmExistingRuntime(ctx, order, v); err != nil {
+			return err
+		}
 		s.metadataMu.Lock()
 		s.pending, s.fresh = "", false
 		s.metadataMu.Unlock()
@@ -454,7 +462,7 @@ func (s *runtimeSetup) Activate(ctx context.Context, v api.RuntimeSettings) erro
 		// confirm the chosen parameters before publishing the Runtime binding.
 		selection = append(selection, *out.SelectedExecution)
 	}
-	if e = s.app.activateRuntime(ctx, v, first, selection...); e != nil {
+	if e = s.app.activateRuntimeSelection(ctx, order, v, first, selection...); e != nil {
 		delete(s.prepared, v.Runtime)
 		return e
 	}

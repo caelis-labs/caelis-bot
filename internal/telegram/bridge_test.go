@@ -14,10 +14,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf16"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/secretstore"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	tg "github.com/mymmrac/telego"
@@ -254,7 +256,7 @@ func TestTelegramQuoteOfMarkedSecretNeverEntersIngressOrModel(t *testing.T) {
 	queued := b.queuedUpdateLocked(u)
 	b.mu.Unlock()
 	encoded, _ := json.Marshal(queued)
-	if strings.Contains(string(encoded), "PRIVATE_QUOTE_SENTINEL") || b.quotedMessage(queued.Message, 123, 20) != nil {
+	if strings.Contains(string(encoded), "PRIVATE_QUOTE_SENTINEL") || b.quotedMessage(t.Context(), queued.Message, 123, 20) != nil {
 		t.Fatal("marked secret quote re-entered ordinary input")
 	}
 }
@@ -399,11 +401,11 @@ func TestPairingRequiresNoncePrivateChatAndDesktopConfirmation(t *testing.T) {
 	if b.candidate.From.ID != 20 {
 		t.Fatal("candidate was replaced")
 	}
-	s, e := b.Confirm()
+	s, e := b.Confirm(b.Status().ConfirmationID)
 	if e != nil || !s.Paired || b.state.UserID != 20 {
 		t.Fatal("confirm failed", e)
 	}
-	if _, e = b.Confirm(); e == nil {
+	if _, e = b.Confirm(b.Status().ConfirmationID); e == nil {
 		t.Fatal("consumed nonce accepted")
 	}
 }
@@ -1546,25 +1548,84 @@ func TestExistingWebhookRequiresExplicitTakeoverAndCloseCancelsPolling(t *testin
 	}
 }
 func TestDesktopFileCopiedBeforeComposerConsumesOriginal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, f, path := stagedDesktopAttachment(t)
+		b.sendFile(t.Context(), f, "upload", path)
+		if f.documents != 1 || len(f.documentBytes) != 1 || f.documentBytes[0] != "original bytes" {
+			t.Fatalf("first upload sent %d documents and %d payloads, issue=%q", f.documents, len(f.documentBytes), b.Status().Issue)
+		}
+		b.sendFile(t.Context(), f, "upload", path)
+		if f.documents != 1 {
+			t.Fatalf("same upload was repeated: sends=%d", f.documents)
+		}
+
+		b.Close()
+		reopened, err := Open(filepath.Dir(b.path), Host{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		if reopened.state.ChatID != 10 || !reopened.state.Messages["upload"].Skip {
+			t.Fatalf("reopened upload lost its delivery receipt: %+v", reopened.state.Messages["upload"])
+		}
+		reopened.sendFile(t.Context(), f, "upload", path)
+		if f.documents != 1 {
+			t.Fatalf("reopen replayed a delivered upload: sends=%d", f.documents)
+		}
+	})
+}
+
+func TestDesktopFileLedgerDeadlineDoesNotSendOrReplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, f, path := stagedDesktopAttachment(t)
+		entered, release := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		held := errors.New("synthetic writer released")
+		go func() {
+			done <- localstate.Write(b.path, localstate.PrepareWrite(func() (any, error) {
+				close(entered)
+				<-release
+				return nil, held
+			}))
+		}()
+		<-entered
+		started := time.Now()
+		b.sendFile(t.Context(), f, "upload", path)
+		elapsed := time.Since(started)
+		close(release)
+		if err := <-done; !errors.Is(err, held) {
+			t.Fatalf("could not release the staged writer: %v", err)
+		}
+		record := b.state.Messages["upload"]
+		t.Logf("blocked ledger: elapsed=%s, sends=%d, issue=%q, receipt=%v", elapsed, f.documents, b.Status().Issue, record.IDs)
+		if f.documents != 0 || b.Status().Issue != "storage" || len(record.IDs) != 1 || record.IDs[0] != -1 {
+			t.Fatalf("ledger timeout reached transport or lost the reserved receipt: sends=%d, receipt=%+v", f.documents, record)
+		}
+		b.sendFile(t.Context(), f, "upload", path)
+		if f.documents != 0 {
+			t.Fatalf("reserved upload replayed after storage returned: sends=%d", f.documents)
+		}
+	})
+}
+
+func stagedDesktopAttachment(t *testing.T) (*Bridge, *fakeClient, string) {
+	t.Helper()
 	b, f := testBridge(t, Host{})
 	paired(b)
 	source := filepath.Join(t.TempDir(), "example.txt")
-	os.WriteFile(source, []byte("original bytes"), 0600)
-	b.Accepted(api.Submission{ID: "desktop-1", Text: "input"}, []api.InputFile{{Name: "example.txt", Path: source}}, api.Receipt{Outcome: "accepted"})
-	os.Remove(source)
-	var path string
-	for _, relative := range b.state.PendingFiles {
-		path = filepath.Join(b.root, relative)
+	if err := os.WriteFile(source, []byte("original bytes"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	b.Accepted(api.Submission{ID: "desktop-1", Text: "input"}, []api.InputFile{{Name: "example.txt", Path: source}}, api.Receipt{Outcome: "accepted"})
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(b.root, b.state.PendingFiles["upload:desktop-1:0"])
 	data, e := os.ReadFile(path)
 	if e != nil || string(data) != "original bytes" {
-		t.Fatal("copy was too late")
+		t.Fatalf("attachment copy was not ready: bytes=%d, error=%v", len(data), e)
 	}
-	b.sendFile(t.Context(), f, "upload", path)
-	b.sendFile(t.Context(), f, "upload", path)
-	if f.documents != 1 {
-		t.Fatal("attachment duplicated")
-	}
+	return b, f, path
 }
 
 func TestReadyBackendLoopMirrorsNewOutputAndFailure(t *testing.T) {
@@ -2082,5 +2143,34 @@ func TestMalformedA2UIWireFallbackDoesNotExposeSource(t *testing.T) {
 	}
 	if items[0].Text != final || history.Items[0].Text != block {
 		t.Fatal("mirror changed stored source")
+	}
+}
+
+func TestStreamedProseCanFinishWithCardFallbackAfterReopen(t *testing.T) {
+	b, f := testBridge(t, Host{})
+	paired(b)
+	items := []api.Item{{ID: "reply", Kind: "assistant", Status: "inProgress", Text: "Draft prose\n\n<a2ui>\nroot = Text("}}
+	snapshot := api.Snapshot{Items: items}
+	b.mirror(t.Context(), f, snapshot)
+	if f.sends != 1 || f.messages[0].Text != "Draft prose" {
+		t.Fatalf("unexpected streaming send: %#v", f.messages)
+	}
+
+	b.Close()
+	b, err := Open(filepath.Dir(b.path), Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if b.state.ChatID != 10 {
+		t.Fatalf("reopened ledger lost its synthetic chat: %d", b.state.ChatID)
+	}
+	items[0].Status = "completed"
+	items[0].Text = "Revised prose\n\n<a2ui>\nroot = Text(\"hidden source\")\n</a2ui>"
+	b.mirror(t.Context(), f, snapshot)
+	b.mirror(t.Context(), f, snapshot)
+	if f.sends != 1 || f.edits != 1 || f.editIDs[0] != 1 ||
+		f.messages[1].Text != "Revised prose\n\n**Card** · Unavailable" {
+		t.Fatalf("unexpected completed edit: ids=%v messages=%#v", f.editIDs, f.messages)
 	}
 }

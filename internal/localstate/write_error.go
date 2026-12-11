@@ -26,6 +26,22 @@ type WriteError struct {
 	Completion <-chan WriteCompletion
 }
 
+// ReconcileWriteCompletion publishes the writer result after the owner has
+// reconciled a timed-out attempt. Call it before returning the WriteError.
+func (e *WriteError) ReconcileWriteCompletion(reconcile func(WriteCompletion)) {
+	if e.Completion == nil {
+		return
+	}
+	original := e.Completion
+	settled := make(chan WriteCompletion, 1)
+	e.Completion = settled
+	go func() {
+		result := <-original
+		reconcile(result)
+		settled <- result
+	}()
+}
+
 type WriteCompletion struct {
 	Err     error
 	Elapsed time.Duration
@@ -82,6 +98,7 @@ const (
 
 type writeAttempt struct {
 	started     time.Time
+	ctx         context.Context
 	stage       atomic.Int32
 	publication atomic.Uint32
 }
@@ -90,10 +107,21 @@ func (a *writeAttempt) replace(operation func() error) error {
 	if a.publication.Load() == publicationUnrestricted {
 		return a.run(writeRename, operation)
 	}
+	if a.ctx != nil && a.ctx.Err() != nil {
+		a.publication.CompareAndSwap(publicationPending, publicationCancelled)
+		return a.failure(a.ctx.Err())
+	}
 	if !a.publication.CompareAndSwap(publicationPending, publicationStarted) {
+		if a.ctx != nil && a.ctx.Err() != nil {
+			return a.failure(a.ctx.Err())
+		}
 		return a.failure(context.DeadlineExceeded)
 	}
 	return a.run(writeRename, func() error {
+		if a.ctx != nil && a.ctx.Err() != nil {
+			a.publication.Store(publicationCancelled)
+			return a.ctx.Err()
+		}
 		err := operation()
 		switch {
 		case err == nil:

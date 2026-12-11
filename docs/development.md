@@ -45,6 +45,9 @@ pinned Sparkle and Caelis Runtime artifacts; their versions and hashes are in so
 | `make schema` | Explicit Codex schema regeneration from the pinned baseline |
 
 Use `make check`, `make smoke` and `make build` for affected preparation paths.
+On macOS, `bash script/hotkey-native-test.sh --synthetic` checks shortcut
+callbacks and conflicts against an isolated registry. The GitHub-hosted macOS
+job also checks cross-process Carbon registration.
 Check protocol generation only when changing its inputs; commit the manifest and
 consumed generated contracts together. CI routing and exact-source release gates
 are described in [branch policy](release.md#required-checks-and-branch-policy).
@@ -206,6 +209,12 @@ Set `BOT_INPUT_MENU_BASELINE` to a commit SHA to preview that commit's renderer,
 fixtures and assets. If its dependency lockfile differs, run the preview from a
 checkout of that commit with its own installed dependencies.
 Check real focus, hit regions, display scaling and permissions when affected.
+
+For the model picker, run `BOT_SETTINGS_MODEL_PICKER=1 bash script/build_and_run.sh --settings-preview`.
+The native settings preview captures the wide and narrow light and dark layouts using
+a synthetic model catalog. It exercises cancellation, provider switching, scroll
+position, and confirmation and readback for conversation, Worker and onboarding.
+Screenshots and JSON readback are written to `.cache/settings-acceptance`.
 
 The main-chat placeholder uses only local calendar and foreground snapshot facts.
 An active Worker can supply a hint while the resident composer accepts new

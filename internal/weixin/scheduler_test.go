@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -798,12 +799,20 @@ func TestMalformedA2UIWireFallbackDoesNotExposeSource(t *testing.T) {
 }
 
 func TestA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T) {
-	const assets = "../../frontend/dist"
-	if _, err := os.Stat(assets + "/a2ui-channel.js"); err != nil {
-		t.Skip("build frontend assets first")
-	}
+	// Keep scheduler, receipts and quota under race coverage independently
+	// of the real compiler's wall-clock watchdog.
+	assets := fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var A2uiChannel = {projectChannelCard: source => {
+ if (source.includes('推荐静音工坊')) return '**推荐静音工坊**';
+ if (source.includes('周末工作坊')) return '**周末工作坊**\n\n| 方案 | 路程 | 费用 |\n\n120.50\n\n**时间** · 周六\n\n✓ 地铁\n\n**按钮标签** · 重置路线';
+ return '';
+}};`)}}
+	testA2UICardsUseOriginalWeixinTextAndQuota(t, textchannel.NewCardProjector(assets))
+}
+
+func testA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T, projector *textchannel.CardProjector) {
+	t.Helper()
 	f := newDeliveryFixture(t)
-	f.b.host.Cards = textchannel.NewCardProjector(os.DirFS(assets))
+	f.b.host.Cards = projector
 	reads := 0
 	f.b.host.Artifact = func(id string) (string, error) {
 		reads++
@@ -831,6 +840,7 @@ func TestA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T) {
 	item.Artifacts, item.Links = []api.Artifact{file}, []api.ChatLink{{Destination: link, File: file}}
 	f.poll()
 	f.poll()
+	installCardFixture(f, echoCardFixture)
 	f.reopen()
 	f.poll()
 	bodies := f.sent()

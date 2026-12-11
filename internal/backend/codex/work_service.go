@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 )
@@ -222,8 +223,34 @@ func (s *Session) DecideWork(ctx context.Context, in api.WorkDecision) error {
 		return api.DecisionValidationError{Message: "original pending Worker request unavailable"}
 	}
 	t.Requests[in.RequestID] = taskReceipt{Kind: "decision", IntentFingerprint: digest, Outcome: "unknown", Phase: "dispatching"}
-	if err := s.save(); err != nil {
-		delete(t.Requests, in.RequestID)
+	if err := s.saveBinding(func(path string, value any) error {
+		return localstate.WriteAdmissionContext(ctx, path, value)
+	}); err != nil {
+		var failure *localstate.WriteError
+		if !errors.As(err, &failure) || !failure.MayHavePublished {
+			delete(t.Requests, in.RequestID)
+		} else {
+			failure.ReconcileWriteCompletion(func(result localstate.WriteCompletion) {
+				var final *localstate.WriteError
+				if !errors.As(result.Err, &final) || final.MayHavePublished {
+					return
+				}
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.binding.Tasks[in.TaskID] != t {
+					return
+				}
+				r := t.Requests[in.RequestID]
+				if r.Kind == "decision" && r.IntentFingerprint == digest && r.Phase == "dispatching" && r.Outcome == "unknown" {
+					_ = s.clearUnsentDecisionLocked(t, in.RequestID)
+				}
+			})
+		}
+		s.mu.Unlock()
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		err = errors.Join(err, s.clearUnsentDecisionLocked(t, in.RequestID))
 		s.mu.Unlock()
 		return err
 	}
@@ -248,6 +275,14 @@ func (s *Session) DecideWork(ctx context.Context, in api.WorkDecision) error {
 	}
 	return err
 }
+
+// An intervening checkpoint may have copied the original fence while its
+// first write was unresolved. Persist the removal before admitting a retry.
+func (s *Session) clearUnsentDecisionLocked(task *taskRecord, id string) error {
+	delete(task.Requests, id)
+	return s.save()
+}
+
 func (s *Session) WorkApprovalURL(ctx context.Context, task, id string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

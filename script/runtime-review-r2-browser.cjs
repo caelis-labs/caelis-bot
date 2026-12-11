@@ -6,6 +6,7 @@ async page=>{
  const picker=page.locator('.runtime-model-picker');
  const confirm=picker.getByRole('button',{name:'确认',exact:true});
  const refresh=picker.locator('.model-picker-refresh');
+ const openRefresh=()=>picker.locator('.model-picker-source-actions summary').press('Enter');
  const select=label=>picker.getByRole('button',{name:label,exact:true}).click();
  const tab=label=>picker.getByRole('tab',{name:label,exact:true}).click();
  const open=async()=>{
@@ -48,6 +49,7 @@ async page=>{
   await open();
   await select('Additional codex');
   await page.evaluate(()=>{window.fixtureCatalogScript={'RefreshSavedSetup:codex':[{state:'unavailable',models:[]}]}});
+  await openRefresh();
   await refresh.click();
   await picker.locator('.settings-note[role=status]').last().waitFor();
   check(await picker.getByRole('button',{name:'Additional codex',exact:true}).isVisible(),'failed observation erased the last good model list');
@@ -58,9 +60,11 @@ async page=>{
   await tab('Antigravity');
   await picker.getByRole('button',{name:'Gemini Fixture',exact:true}).waitFor();
   await page.evaluate(()=>{window.fixtureCatalogScript={'RefreshSavedSetup:antigravity':[{catalogRefreshing:true}]}});
+  await openRefresh();
   await refresh.click();
   await page.waitForFunction(()=>window.fixtureCatalogProbes.some(([method,source])=>method==='RefreshSavedSetup'&&source==='antigravity'));
   await page.waitForFunction(()=>window.fixtureCatalogProbes.filter(([method,source])=>method==='InspectSavedSetup'&&source==='antigravity').length===2,null,{timeout:3200});
+  await openRefresh();
   await page.waitForFunction(()=>document.querySelector('.model-picker-refresh')?.disabled===false);
   const calls=await page.evaluate(()=>window.fixtureCatalogProbes);
   check(calls.filter(([method])=>method==='RefreshSavedSetup').length===1&&calls.every(([,source])=>['codex','antigravity'].includes(source)),'observation started another refresh or loaded an unrelated source');

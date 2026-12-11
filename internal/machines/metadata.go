@@ -136,8 +136,17 @@ func (s *Service) ManageMachine(in api.MachineMutation) (result api.MachineMutat
 		delete(s.state.Profiles, in.MachineID)
 		s.state.Reservations = maps.Clone(s.state.Reservations)
 		s.state.ReservationKeys = maps.Clone(s.state.ReservationKeys)
+		if len(s.state.LocalReservations) != 0 {
+			s.state.LocalReservations = maps.Clone(s.state.LocalReservations)
+			s.state.Routes = maps.Clone(s.state.Routes)
+			s.state.Runtimes = maps.Clone(s.state.Runtimes)
+		}
 		for task, machine := range s.state.Routes {
 			if machine == in.MachineID {
+				if s.state.LocalReservations[task] {
+					s.state.removeReservation(task)
+					continue
+				}
 				delete(s.state.Reservations, task)
 				delete(s.state.ReservationKeys, task)
 			}

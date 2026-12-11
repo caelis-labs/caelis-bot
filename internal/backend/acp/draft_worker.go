@@ -69,7 +69,9 @@ func (e *Engine) dispatchDraftWorker(ctx context.Context, s *session, c *connect
 		e.finishDraftWorkerPrompt(s, id, p, preWrite)
 		return api.Receipt{ID: id, Outcome: "unknown"}, err
 	}
+	finishSettlement := e.trackPromptSettlement()
 	go func() {
+		defer finishSettlement()
 		_, _ = req.draft.Wait(e.life)
 		e.finishDraftWorkerPrompt(s, id, p, false)
 	}()

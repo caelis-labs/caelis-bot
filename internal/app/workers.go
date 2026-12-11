@@ -33,6 +33,12 @@ type retainedWorker interface {
 type localWorkers struct {
 	detachMu            sync.Mutex
 	settingsMu          sync.Mutex
+	selectionCtx        context.Context
+	stopSelectionCtx    context.CancelFunc
+	selectionAttempts   sync.WaitGroup
+	selectionStarted    uint64
+	selectionCommitted  uint64
+	selectionsClosed    bool
 	path, root          string
 	defaultRuntime      string
 	approvalFingerprint string
@@ -84,9 +90,10 @@ func (a *Application) configureWorkers() error {
 		if err != nil {
 			return nil, err
 		}
+		if agent, ok := registeredACPAgent(id, settings.CLIPath); ok {
+			return acp.New(acp.Options{Agent: agent, Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
+		}
 		switch id {
-		case acp.Antigravity:
-			return acp.New(acp.Options{Agent: acp.AntigravityAgent(settings.CLIPath), Directory: dir, Notebook: filepath.Join(a.root, "Notebook"), WorkRoot: filepath.Join(a.root, "Tasks"), WorkExecution: work}, true)
 		case "codex":
 			return codex.NewRetainedWorkOwner(codex.SessionOptions{Diagnostics: a.host.Diagnostics, Binary: settings.CLIPath, WorkExecution: work, Directory: filepath.Join(dir, "Work"), WorkRoot: filepath.Join(a.root, "Tasks"), StateFile: filepath.Join(dir, binding)})
 		case "caelis":
@@ -203,16 +210,18 @@ func (w *localWorkers) DetachTarget(ctx context.Context, id string) error {
 	return nil
 }
 
-func (w *localWorkers) BeginResidentSwitch(ctx context.Context, id string) error {
+// Reuse an existing ACP owner without fencing its Worker routes. Otherwise
+// reserve the namespace so a Worker facade cannot open during the handoff.
+func (w *localWorkers) beginResidentSwitch(id string) retainedWorker {
 	w.mu.Lock()
-	w.switching = id
-	w.mu.Unlock()
-	if err := w.DetachTarget(ctx, id); err != nil {
-		w.EndResidentSwitch()
-		return err
+	defer w.mu.Unlock()
+	owner := w.owners[id]
+	if _, adoptable := owner.(*acp.Engine); !adoptable {
+		w.switching = id
 	}
-	return nil
+	return owner
 }
+
 func (w *localWorkers) EndResidentSwitch() { w.mu.Lock(); w.switching = ""; w.mu.Unlock() }
 
 func detachRuntimeObserver(ctx context.Context, owner interface{ Close(context.Context) error }) error {
@@ -234,11 +243,19 @@ func detachRuntimeObserver(ctx context.Context, owner interface{ Close(context.C
 }
 
 func (w *localWorkers) SelectFirstRuntime(id string) error {
-	w.settingsMu.Lock()
+	return w.selectWorkerRuntime(context.Background(), id)
+}
+
+func (w *localWorkers) selectWorkerRuntime(ctx context.Context, id string) error {
+	ctx, order, done := w.beginWorkerSelection(ctx)
+	defer done()
+	if err := lockwait.Lock(ctx, &w.settingsMu); err != nil {
+		return err
+	}
 	defer w.settingsMu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.persistSelectionLocked(id, w.choices)
+	return w.commitWorkerSelection(ctx, order, id, w.choices)
 }
 
 func (w *localWorkers) DefaultRuntime() string {
@@ -664,6 +681,7 @@ func (w *localWorkers) persistSelectionLocked(runtime string, choices map[string
 }
 
 func (w *localWorkers) Close() error {
+	w.stopWorkerSelections()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var err error
@@ -702,6 +720,7 @@ func (w *localWorkers) CanDetachForUpdate() error {
 }
 
 func (w *localWorkers) CloseForUpdate() error {
+	w.stopWorkerSelections()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var err error
