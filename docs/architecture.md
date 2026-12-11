@@ -110,8 +110,8 @@ returns a compatibility error. Older Hosts continue to support their existing
 native and Worker choices.
 
 Antigravity launches the official `agy acp` over stdio. The adapter uses the
-published Go SDK v1.10.0 to offer draft wire v2 (`schema-v2.0.0-beta.4`) and
-accept stable wire v1 (`schema-v1.35.0`). Each protocol uses its typed
+published Go SDK v1.12.0 to offer draft wire v2 (`schema-v2.0.0-beta.6`) and
+accept stable wire v1 (`schema-v1.37.0`). Each protocol uses its typed
 session, configuration, prompt, cancellation and reverse-request payloads.
 V1 resolves the turn from its prompt response. V2 records the insertion
 receipt and waits for the matching user message and terminal foreground state.

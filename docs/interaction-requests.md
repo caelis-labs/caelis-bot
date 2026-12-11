@@ -7,7 +7,7 @@
 | 来源 | 请求字段及选项 | 提交与取消 | 结束及特殊情况 |
 | --- | --- | --- | --- |
 | ACP v1 权限 | `session/request_permission` 带 `sessionId`、`toolCall`、按原顺序的 `options`。每项保留 `optionId`、`name`、`kind`。工具描述可含命令、位置、原始输入。 | `Decide` 经创建请求的 stdio 连接回复 `selected` 和原 `optionId`，拒绝也是一个原选项。Turn 取消时客户端答 `cancelled`。 | `allow_once`、`allow_always`、`reject_once`、`reject_always` 指示呈现。记忆范围和期限由 Agent 管理，显示原名称。协议没有该权限卡的独立 TTL。 |
-| ACP v2 权限 | Bot 使用 `acp-go-sdk v1.10.0` 中锁定的 `schema-v2.0.0-beta.4`，优先协商 v2，再兼容 v1。v2 请求使用 `sessionId`、`title`、可选 `description`、可选 `subject` 和原 `options`。 | 同一原始响应路径返回 `selected(optionId)`。v2 中 Agent 用 `$/cancel_request` 通知取消等待，Client 使用 `cancelled` 收尾。 | 对含扩展或复杂主体的请求保留原始详情和原生选项，仅向兼容的直接交互面投射，按原连接、原请求查回执。 |
+| ACP v2 权限 | Bot 使用 `acp-go-sdk v1.12.0` 中锁定的 `schema-v2.0.0-beta.6`，优先协商 v2，再兼容 v1。v2 请求使用 `sessionId`、`title`、可选 `description`、可选 `subject` 和原 `options`。 | 同一原始响应路径返回 `selected(optionId)`。v2 中 Agent 用 `$/cancel_request` 通知取消等待，Client 使用 `cancelled` 收尾。 | 对含扩展或复杂主体的请求保留原始详情和原生选项，仅向兼容的直接交互面投射，按原连接、原请求查回执。 |
 | ACP v1/v2 Elicitation | 已协商的 `elicitation/create` form 模式，绑定原 Session，保留每个字符串字段、必填项及枚举或 `oneOf`。当前适配器接受其已识别的字符串约束。 | `accept` 加按字段 ID 的内容或 `decline`。请求被取消时回 `cancel`。 | URL 模式、无 Session 的 form 及不支持的 schema 由适配器按原协议拒绝。 |
 | Codex 命令与网络 | `item/commandExecution/requestApproval`。原 thread、turn、item、RPC request，命令、工作目录、理由、网络及额外权限，可提供一次、会话、规则修订、拒绝、取消。 | `Decide` 把展现的 ID 映回原 `availableDecisions` 的 JSON 值，在原 request 上回复。 | 缺少或无法识别的可选项时保留源提示与收起。Turn 完结、原请求已处理、连接丢失按原事件与发送回执对账。 |
 | Codex 文件与权限 | `item/fileChange/requestApproval` 展示路径、diff 与可选目录；`item/permissions/requestApproval` 展示目录和请求的网络或文件权限。 | 文件回复原协议的允许一次、按会话、拒绝或取消，按可核验详情提供授权项。权限回复以 `scope: turn` 返回明确对象或空权限。 | 文件变更的授权范围与 Turn 权限是不同的原生语义。 |
@@ -18,7 +18,7 @@
 | Bot 的 Codex 工作目录信任 | Bot 在发现自己的工作目录明确标为 untrusted 时生成卡片，目标是该目录。原选项仅信任该目录和拒绝。 | 由 Codex 适配器读写并回读目录信任配置，沿专用确认路径。 | 原配置写入未知时保留未知，禁止盲目重写。收起可回到聊天；连接恢复仍等原决定。 |
 | Bot 的 Worker 通知、配对和系统交互 | Worker 唤醒与 `bot_interactions` 只是转呈原请求。远端机器配对、Telegram/微信配对、系统授权属于各自设置入口，带独立目标和有效期。 | Worker 决定沿原本机或 peer 的 owner 和原操作回执。配对和操作系统授权继续从各自入口确认。 | 转呈、系统唤醒、编辑草稿和展开/收起都无决定副作用。消息渠道只承载适配器可安全表示的同一原请求。 |
 
-[ACP v1 权限](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) · [ACP v1 取消](https://agentclientprotocol.com/protocol/v1/prompt-turn#cancellation) · [ACP v2 权限与取消](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission) · [Bot 当前所用的 v2 schema 版本](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4) · [ACP Elicitation](https://agentclientprotocol.com/protocol/v1/elicitation) · [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Caelis Control schema](../protocol/caelis/openapi.json)
+[ACP v1 权限](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) · [ACP v1 取消](https://agentclientprotocol.com/protocol/v1/prompt-turn#cancellation) · [ACP v2 权限与取消](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission) · [Bot 当前所用的 v2 schema 版本](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6) · [ACP Elicitation](https://agentclientprotocol.com/protocol/v1/elicitation) · [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Caelis Control schema](../protocol/caelis/openapi.json)
 
 本仓 [ACP 稳定适配器](../internal/backend/acp/events.go)、[ACP v2 适配器](../internal/backend/acp/draft.go)、[Codex 处理器](../internal/backend/codex/approvals.go)、[Caelis 处理器](../internal/backend/caelis/commands.go) 和 [问题账本](../internal/textchannel/question_lifecycle.go) 限定实际支持范围。
 
