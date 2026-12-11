@@ -65,6 +65,11 @@ async page => {
  await dialog.getByRole('button',{name:'Additional codex'}).click();
  await slider.press('ArrowLeft');
  await selectSpeed(dialog,'Fast');
+ const fast=tier(dialog,'Fast');
+ const hoveredColor=await fast.evaluate(node=>getComputedStyle(node.nextElementSibling).backgroundColor);
+ await page.mouse.move(0,0);
+ const selectedColor=await fast.evaluate(node=>getComputedStyle(node.nextElementSibling).backgroundColor);
+ assert(hoveredColor===selectedColor,'hover hid the selected speed background');
  assert((await saves()).length===0,'keyboard or model selection saved before confirmation');
  await page.mouse.move(0,0);
  await page.screenshot({path:screenshotPrefix+'-conversation-draft.png',animations:'disabled'});

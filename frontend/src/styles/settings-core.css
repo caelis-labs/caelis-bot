@@ -1050,7 +1050,7 @@ dialog.runtime-model-compact label.runtime-parameter-heading {
   pointer-events: none;
 }
 
-.model-speed-segments input:not(:disabled):hover + .model-speed-icon {
+.model-speed-segments input:not(:disabled, :checked):hover + .model-speed-icon {
   background: var(--caelis-hover);
 }
 
