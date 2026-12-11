@@ -489,7 +489,11 @@ static NSPanel *taskPanel(NSString *title) {
         self.promptWindow.hasShadow=YES;
         NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:(NSRect){NSZeroPoint,frame.size}];
         scroll.hasVerticalScroller=YES;scroll.autohidesScrollers=YES;
-        scroll.backgroundColor=NSColor.windowBackgroundColor;
+        // Use the same opaque reading surface as the Caelis content palette.
+        scroll.backgroundColor=[NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+            BOOL dark=[[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+            return dockColor(dark,0xffffff,0x212127,1);
+        }];
         scroll.borderType=NSBezelBorder;
         NSTextView *body=[[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
         body.editable=NO;body.selectable=YES;
