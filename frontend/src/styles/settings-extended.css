@@ -379,9 +379,28 @@
   }
 }
 
+.weixin-mark {
+  height: auto;
+  aspect-ratio: 1;
+  padding: clamp(13px, 2.7vh, 22px);
+  border-radius: 50%;
+  background: #087e49;
+  color: #fff;
+}
+
+.weixin-verification input {
+  width: 100%;
+}
+
+.settings-window .channel-setup .weixin-verification button.channel-setup-primary {
+  margin-top: 4px;
+}
+
 .weixin-qr {
   display: block;
-  margin: 10px 0 16px;
+  width: min(280px, calc(100% - 16px));
+  height: auto;
+  margin: 10px auto 16px;
   border: 8px solid #ffffff;
   border-radius: 10px;
   box-shadow: var(--shadow-xs);
