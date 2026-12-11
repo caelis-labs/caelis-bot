@@ -3,6 +3,19 @@
 ## [0.32.1](https://github.com/caelis-labs/caelis-bot/compare/v0.32.0...v0.32.1) (2026-12-11)
 
 
+### Desktop and chat
+
+* Render responsive A2UI cards with chat media and preserve readable projections in text channels ([#437](https://github.com/caelis-labs/caelis-bot/pull/437)).
+* Show the native macOS text caret, bring background chat forward when clicking the desktop pet, and match the original-task-prompt viewer to the current appearance ([#439](https://github.com/caelis-labs/caelis-bot/pull/439)).
+* Rotate localized empty-composer suggestions using local time, holidays, and confirmed Worker activity ([#441](https://github.com/caelis-labs/caelis-bot/pull/441)).
+
+### Workers and runtime
+
+* Show every visible Worker in the task list, including interrupted and older tasks ([#438](https://github.com/caelis-labs/caelis-bot/pull/438)).
+* Place full-message copy actions below Worker messages, with mouse and keyboard access and complete copying from folded messages ([#444](https://github.com/caelis-labs/caelis-bot/pull/444)).
+* Restore a saved desktop Worker tab only when it is available in the current profile ([#447](https://github.com/caelis-labs/caelis-bot/pull/447)).
+* Bundle [Caelis Core v0.93.4](https://github.com/caelis-labs/caelis/releases/tag/v0.93.4) and verify the compatible Host upgrade ([#445](https://github.com/caelis-labs/caelis-bot/pull/445)).
+
 ### Bug Fixes
 
 * decouple Worker admission from runtime model discovery ([#436](https://github.com/caelis-labs/caelis-bot/issues/436)) ([0dd6445](https://github.com/caelis-labs/caelis-bot/commit/0dd64458131854d73e3e7014c8bebe5ac219f625))
