@@ -22,7 +22,7 @@ const catalogFor=runtime=>{
  if(runtime==='codex'){
   choices.push(...Array.from({length:7},(_,i)=>({...choices[0],model:'fixture/model-'+(i+3),name:'Codex Fixture '+(i+3)})));
   choices.push({...choices[0],model:'fixture/custom-speed',name:'Custom Speed Fixture',
-   serviceTiers:[{id:'reserved',name:'Reserved',description:'A native custom service tier'},{id:'priority',name:'Fast'}],defaultServiceTier:'reserved'});
+   serviceTiers:[{id:'reserved',name:'Reserved',description:'A native custom service tier'},{id:'throughput',name:'Throughput lane'},{id:'priority',name:'Fast'}],defaultServiceTier:'reserved'});
  }
  return choices;
 };

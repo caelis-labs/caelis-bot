@@ -3,7 +3,6 @@ import {Recovery} from '../../SurfaceBoundary';
 import {CaretUpDownIcon, LightningIcon} from '../../SettingsIcons';
 import {DotsThreeIcon} from '@phosphor-icons/react/dist/csr/DotsThree';
 import {GaugeIcon} from '@phosphor-icons/react/dist/csr/Gauge';
-import {SlidersHorizontalIcon} from '@phosphor-icons/react/dist/csr/SlidersHorizontal';
 import caelisIcon from './provider-icons/caelis.svg';
 import codexIcon from './provider-icons/codex.png';
 import antigravityIcon from './provider-icons/antigravity.svg';
@@ -181,11 +180,11 @@ export function ModelParameters({model,value,disabled=false,onChange}:{
  </div>;
 }
 
-function SpeedIcon({tier}:{tier:string}) {
+function speedIcon(tier:string) {
  if(tier==='ultrafast')return <span className="model-speed-double"><LightningIcon size={17}/><LightningIcon size={17}/></span>;
  if(tier==='fast'||tier==='priority')return <LightningIcon size={19}/>;
  if(!tier||tier==='standard'||tier==='default')return <GaugeIcon size={19}/>;
- return <SlidersHorizontalIcon size={18}/>;
+ return null;
 }
 
 function SpeedSegments({tiers,value,disabled,onChange}:{
@@ -199,10 +198,11 @@ function SpeedSegments({tiers,value,disabled,onChange}:{
    {tiers.map(tier=>{
     const name=tierName(tier.id,tier.name,t);
     const tip=[name,tier.description].filter(Boolean).join(' — ');
-    return <label key={tier.id} title={tip}>
+    const icon=speedIcon(tier.id);
+    return <label key={tier.id} title={tip} className={icon?undefined:'model-speed-named'}>
      <input type="radio" name={id} value={tier.id} checked={value===tier.id} aria-label={name}
       disabled={disabled} onChange={()=>onChange(tier.id)}/>
-     <span className="model-speed-icon" aria-hidden="true"><SpeedIcon tier={tier.id}/></span>
+     <span className="model-speed-icon" aria-hidden="true">{icon||name}</span>
     </label>;
    })}
   </div>
@@ -231,7 +231,10 @@ function EffortScale({efforts,value,disabled,onChange}:{efforts:string[];value:s
  const hasValue=preview!==null||selected>=0;
  const label=(hasValue?getEffortName(efforts[index],t):getEffortName(value,t))||t('runtime.default');
  return <div className="runtime-effort-control">
-  <label className="runtime-parameter-heading" htmlFor={id}>{t('runtime.reasoningEffort')}</label>
+  <div className="model-effort-label">
+   <label className="runtime-parameter-heading" htmlFor={id}>{t('runtime.reasoningEffort')}</label>
+   <span className="model-effort-value" aria-hidden="true">{label}</span>
+  </div>
   <div className="model-effort-scale" data-value={hasValue} style={{'--effort-fill':percent(hasValue?index:0)} as CSSProperties}>
    <div className="model-effort-rail" aria-hidden="true">{efforts.map((level,i)=><span key={level} style={{left:percent(i)}} data-past={hasValue&&i<=index}/>)}</div>
    <input type="range" ref={input} id={id} min={0} max={efforts.length-1} step={1} value={index} disabled={disabled} aria-valuetext={label} title={label}
