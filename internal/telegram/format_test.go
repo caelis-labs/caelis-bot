@@ -571,7 +571,13 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 		}
 		reply(w, 200, `{"ok":true,"result":{"message_id":81,"date":0,"chat":{"id":10,"type":"private"}}}`)
 	})
-	b, _ := testBridge(t, Host{Cards: textchannel.NewCardProjector(os.DirFS(assets)), Artifact: func(id string) (string, error) {
+	// Finish trusted catalog initialization before measuring the wire behavior.
+	cards := textchannel.NewCardProjector(os.DirFS(assets))
+	warm := api.Item{Kind: "assistant", Status: "completed", Text: "<a2ui>\nroot = Text(\"Test catalog ready\",\"title\")\n</a2ui>"}
+	if got := cards.ProjectReply(warm, nil, false); !strings.Contains(got, "Test catalog ready") {
+		t.Fatalf("unable to initialize the built channel bundle: %q", got)
+	}
+	b, _ := testBridge(t, Host{Cards: cards, Artifact: func(id string) (string, error) {
 		if id == "plain" {
 			return ordinaryPath, nil
 		}
