@@ -180,13 +180,15 @@ test('completion is a verified transition and expires without replay after 30 se
  assert.equal(f.match('en',task).expiry,30_100);
  f.tick(1);
  assert.ok(!ids(f.match('en',task),'context').includes('completed'));
- const residentDone={...ready,phase:'completed',currentTurn:'one'};
- assert.deepEqual(observeAmbientTask(resident,residentDone,noAmbientTask,100),task);
+ const residentDone={...ready,phase:'completed',currentTurn:'one',workerStatuses:{}};
+ const observedResident={...resident,workerStatuses:{}};
+ assert.deepEqual(observeAmbientTask(observedResident,residentDone,noAmbientTask,100),task);
  for (const [before,next] of [
-  [null,complete],[null,residentDone],[resident,{...residentDone,currentTurn:''}],
-  [resident,{...residentDone,currentTurn:'another'}],[resident,{...residentDone,phase:'interrupted'}],
-  [resident,{...residentDone,phase:'failed'}],[resident,{...residentDone,processEpoch:'replacement'}],
-  [{...resident, maintenance:'dreaming'},residentDone],[resident,ready],[worker,ready],
+  [null,complete],[null,residentDone],[resident,residentDone],[observedResident,{...residentDone,workerStatuses:undefined}],
+  [observedResident,{...residentDone,currentTurn:''}],
+  [observedResident,{...residentDone,currentTurn:'another'}],[observedResident,{...residentDone,phase:'interrupted'}],
+  [observedResident,{...residentDone,phase:'failed'}],[observedResident,{...residentDone,processEpoch:'replacement'}],
+  [{...observedResident, maintenance:'dreaming'},residentDone],[resident,ready],[worker,ready],
   [worker,{...complete,workerStatuses:{one:'cancelled'}}],[worker,{...complete,workerStatuses:{one:'failed'}}],
   [worker,{...complete,workerStatuses:{one:'completed',two:'attention'}}],
   [{...worker, workerStatuses:{one:'running',two:'running'}},complete],

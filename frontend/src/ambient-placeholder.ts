@@ -13,14 +13,16 @@ export function observeAmbientTask(before: TaskObservation | null, next: TaskObs
  // Sending a new resident turn is separate from steering an existing one.
  if (next.connection !== 'ready' || !next.canSend || next.canSteer || next.maintenance ||
      !['idle', 'completed'].includes(next.phase)) return noAmbientTask;
- const statuses = Object.values(next.workerStatuses ?? {});
+ const { workerStatuses } = next;
+ const statuses = Object.values(workerStatuses ?? {});
  if (statuses.some(running)) return { active: true, completedUntil: 0 };
  if (!next.processEpoch || before?.processEpoch !== next.processEpoch || before.connection !== 'ready' ||
-     before.maintenance || statuses.some(status => !settled(status))) return noAmbientTask;
+     before.maintenance || !before.workerStatuses || !workerStatuses ||
+     statuses.some(status => !settled(status))) return noAmbientTask;
 
- const knownWorkers = Object.entries(before.workerStatuses ?? {});
+ const knownWorkers = Object.entries(before.workerStatuses);
  const workersSettled = knownWorkers.every(([id, status]) =>
-  running(status) ? next.workerStatuses?.[id] === 'completed' : settled(status) && !!next.workerStatuses?.[id]);
+  running(status) ? workerStatuses[id] === 'completed' : settled(status) && !!workerStatuses[id]);
  if (!workersSettled) return noAmbientTask;
  const workersFinished = knownWorkers.some(([, status]) => running(status));
  // Some adapters clear the turn at terminal or project aggregate work as
