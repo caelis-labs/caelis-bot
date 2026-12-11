@@ -24,6 +24,10 @@ open = Button(Text("Show preview"),variant="primary",fill=true,action=Event("set
 
 A set event updates existing absolute paths in one local operation using the pre-click values. Use a Text child, or an Icon child with the Button’s accessible `label`. Use `openUrl(url)` as a Button action to open HTTP(S) on click. Use `Show`, `enabled` and `selected` to reflect the same data. A submit button sends ordinary user text back to the Session that supplied the card. For example, use `Event("submit",{city:$/city},userMessage="Check the weather in {city}.")`. Include only the fields needed for that request. Use sample data in demonstrations and keep secrets out of cards. Inputs reset when chat is reopened. Telegram and Weixin read the initial card as Markdown, including the chart data, fields and action labels.
 
+If a channel shows an unavailable card, point the user to the original card in
+Caelis Bot chat. Keep the original result and its delivery receipt when checking
+what happened.
+
 ## Preview and deliver
 
 For an inline card, put `<a2ui>` and `</a2ui>` on their own lines at column one, with blank lines separating the block from prose. For a complex card, save the Express body alone as a UTF-8 `.a2ui` file in Notebook. Choose the file in the installed [offline preview](../assets/a2ui-preview.html), try the controls at wide and narrow widths and fix diagnostics. Preview actions stay local. Inline image data works offline. Use Choose companion images for a relative filename when opening the HTML locally. A remote image needs connectivity unless the browser already cached it. Use the catalog below with the existing Express syntax and set and submit events.

@@ -36,7 +36,9 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 			routes[key] = token
 			_, observed := b.state.Delivery.Seen[key]
 			fresh := item.SeenAt != 0 && item.SeenAt >= startAt*1000
-			if b.state.Outputs[key].State != "skip" && (fresh || observed || legacyResults[item.ID]) {
+			// Receipt and prompt metadata still reconcile below. Only output
+			// eligible for delivery or recovery needs a new projected body.
+			if (fresh || observed || legacyResults[item.ID]) && (b.canEnqueueDeliveryLocked(key) || b.recoverableDispositionLocked(key)) {
 				candidates = append(candidates, item)
 			}
 		}
@@ -172,7 +174,9 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]string {
 		if oldFiles {
 			fileSlots = 0
 		}
-		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots {
+		// A settled text reply may have contained a projected card even if
+		// the original IM item has no prose.
+		if strings.TrimSpace(item.Text) == "" && len(item.Artifacts) > fileSlots && !deliveryAttempt(b.state.Outputs[key]) {
 			if names := artifactNames(item.Artifacts); len(names) > 0 {
 				deferred := artifactNames(item.Artifacts[fileSlots:])
 				// The file list is a text reply. Actual artifact uploads retain
@@ -239,6 +243,11 @@ func readyDeliveryItem(item api.Item) bool {
 	return item.Status == "completed" || item.Status == "accepted" || item.Status == "failed"
 }
 
+func (b *Bridge) canEnqueueDeliveryLocked(key string) bool {
+	out, exists := b.state.Outputs[key]
+	return !exists || out.State == "pending" || out.State == "preparing"
+}
+
 func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
 	if !b.replyCurrentLocked(q) {
 		return
@@ -247,7 +256,7 @@ func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
 		b.state.Outputs[q.Key] = outbound{State: old.State, Reason: "delivery:" + q.Key + ":compact"}
 		return
 	}
-	if old, exists := b.state.Outputs[q.Key]; exists && old.State != "pending" && old.State != "preparing" {
+	if !b.canEnqueueDeliveryLocked(q.Key) {
 		return
 	}
 	for i, old := range b.state.Delivery.Queue {

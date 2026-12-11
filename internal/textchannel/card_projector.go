@@ -39,8 +39,12 @@ func NewCardProjector(assets fs.FS) *CardProjector {
 	return &CardProjector{assets: assets}
 }
 
-// The second result means the projection reached a deterministic outcome.
 func (p *CardProjector) project(source string, chinese bool) (string, bool) {
+	return p.projectCard(source, chinese, false)
+}
+
+// The second result means the projection reached a deterministic outcome.
+func (p *CardProjector) projectCard(source string, chinese, retryInterrupted bool) (string, bool) {
 	if len(source) > api.MaxA2UISourceBytes || !utf8.ValidString(source) {
 		return "", true
 	}
@@ -61,6 +65,11 @@ func (p *CardProjector) project(source string, chinese bool) (string, bool) {
 		return "", false
 	}
 	value, complete := p.run(source, chinese)
+	// An interrupt discards the VM. A file can be projected once more from
+	// the same authorized bytes before the channel commits to a reply.
+	if !complete && retryInterrupted && p.vm == nil && p.load() {
+		value, complete = p.run(source, chinese)
+	}
 	if !complete {
 		return "", false
 	}
@@ -238,7 +247,7 @@ func (p *CardProjector) projectFile(id string, resolve func(string) (string, err
 	if err != nil || len(data) > api.MaxA2UISourceBytes {
 		return ""
 	}
-	value, complete := p.project(strings.TrimSpace(string(data)), chinese)
+	value, complete := p.projectCard(strings.TrimSpace(string(data)), chinese, true)
 	if !complete {
 		return ""
 	}

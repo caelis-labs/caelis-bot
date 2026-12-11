@@ -71,16 +71,20 @@ func TestCardProjectorTimeoutDoesNotPoisonInlineOrFile(t *testing.T) {
 					return path, nil
 				}
 			}
-			if body := projector.ProjectReply(item, open, false); body != "**Card** · Unavailable" {
-				t.Fatalf("interrupted projection body = %q", body)
+			want := "**Card** · Unavailable"
+			if fromFile {
+				want = "**Card**\n\nretained"
+			}
+			if body := projector.ProjectReply(item, open, false); body != want {
+				t.Fatalf("interrupted projection body = %q, want %q", body, want)
 			}
 			for range 2 {
 				if body := projector.ProjectReply(item, open, false); body != "**Card**\n\nretained" {
 					t.Fatalf("interrupted source did not recover: %q", body)
 				}
 			}
-			if fromFile && reads != 2 {
-				t.Fatalf("file reads = %d, want one interrupted read and one success", reads)
+			if fromFile && reads != 1 {
+				t.Fatalf("file reads = %d, want one read across projection recovery", reads)
 			}
 		})
 	}
