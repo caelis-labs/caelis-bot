@@ -168,7 +168,10 @@ async page=>{
  const names=Object.fromEntries(Object.entries(routes).map(([name,r])=>[r.path,name.split('.').at(-1)]));
  const fixturesPayload={main:mainStages,failed:failedFixture,cancelled:cancelledFixture,tasks:[taskMain,taskFailed,taskCancelled],pngBase64};
 
- await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
+ // Reopening the workbench must not destroy in-flight web fixture calls.
+ const runtime=await page.context().newPage();
+ await runtime.addScriptTag({content:source.replace('export const Call=','window.fixtureCall=')});
+ await page.bringToFront();
  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{
   value:{writeText:async text=>{window.fixtureCopied=text}},
  }));
@@ -208,7 +211,7 @@ async page=>{
    return route.fulfill({json:{value:target[method]}});
   }
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
-  const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  const value=await runtime.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
   return route.fulfill({json:{value}});
  });
 
@@ -607,6 +610,8 @@ async page=>{
  await page.mouse.move(0,0);
  await page.screenshot({path:`${out}/review-turn-status-and-steering.png`});
 
+ await page.unrouteAll({behavior:'wait'});
+ await runtime.close();
  check(errors.length===0,'uncaught renderer errors: '+errors.join('\n'));
  return {
   passed:true,
