@@ -330,6 +330,7 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		}
 		s.binding.PastThreads = append(append([]string{}, old.PastThreads...), source)
 		s.binding.Context, s.binding.Unsubmitted = contextseed.State{}, true
+		s.binding.CompletionHistoryChecked = true
 		if err := s.save(); err != nil {
 			s.binding = old
 			return err

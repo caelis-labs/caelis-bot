@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -69,6 +70,68 @@ func readThreadState(ctx context.Context, c *Client, id string) (nativeThread, e
 		response.Thread.Turns = recent.Data
 	}
 	return response.Thread, nil
+}
+
+// A binding from before resident counting can have just the latest turn.
+// Recover only terminal identities, never project items or restore execution
+// from this optional read. Keep native admission independent of the scan.
+func (s *Session) observeCompletionHistory(c *Client, epoch uint64, thread string) {
+	ctx, cancel := s.operation(context.Background(), 3*time.Second)
+	defer cancel()
+	const pageSize = 100
+	var found api.ResidentCompletions
+	var cursor string
+	for range 4 {
+		s.mu.Lock()
+		current := s.client == c && s.epoch == epoch && s.binding.ThreadID == thread &&
+			!s.closed && !s.closing && s.binding.Completions.Count(thread) < api.RenewalTurnThreshold
+		s.mu.Unlock()
+		if !current {
+			return
+		}
+		params := map[string]any{"threadId": thread, "itemsView": "notLoaded", "sortDirection": "desc", "limit": pageSize, "cursor": cursorOrNil(cursor)}
+		raw, err := c.rpc.observe(ctx, "thread/turns/list", params)
+		if err != nil {
+			// Older peers can lack metadata-only paging. Do not request
+			// full turns as a fallback. Retry transient errors on reconnect.
+			if unsupportedHistory(err) {
+				break
+			}
+			return
+		}
+		var page struct {
+			Data       []struct{ ID, Status string }
+			NextCursor string
+		}
+		if json.Unmarshal(raw, &page) != nil || page.Data == nil || len(page.Data) > pageSize {
+			return
+		}
+		for _, turn := range page.Data {
+			if turn.Status == "completed" {
+				found.Record(thread, turn.ID)
+			}
+		}
+		if found.Count(thread) >= api.RenewalTurnThreshold || page.NextCursor == "" || page.NextCursor == cursor || len(page.Data) == 0 {
+			break
+		}
+		cursor = page.NextCursor
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != c || s.epoch != epoch || s.binding.ThreadID != thread || s.closed || s.closing {
+		return
+	}
+	// Merge with callbacks completed while the read was outstanding.
+	for id := range found.Turns {
+		s.binding.Completions.Record(thread, id)
+	}
+	s.binding.CompletionHistoryChecked = true
+	if s.save() != nil {
+		s.binding.CompletionHistoryChecked = false
+		return
+	}
+	s.update()
 }
 
 func (s *Session) Revision() uint64 {

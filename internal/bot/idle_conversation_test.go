@@ -74,6 +74,7 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 			}
 			input := api.Submission{ID: "next-user", Text: "return to work"}
 			if scenario.control {
+				input.SystemOwner = "original"
 				input.ModelInputOverride = "hidden native control envelope"
 			}
 			if receipt, err := r.SubmitUser(ctx, input, nil); err != nil || receipt.Outcome != "accepted" {

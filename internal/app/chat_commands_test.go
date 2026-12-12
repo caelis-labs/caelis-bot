@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -66,11 +70,12 @@ func TestRemoteCommandsAreHiddenFromChatAcrossReload(t *testing.T) {
 type idleActivityEngine struct {
 	*testEngine
 	api.ConversationRuntime
-	activityMu sync.Mutex
-	session    string
-	renewals   int
-	turns      int
-	submitted  map[string]string
+	activityMu       sync.Mutex
+	session          string
+	renewals         int
+	turns            int
+	unsynced, upload bool
+	submitted        map[string]string
 }
 
 func (*idleActivityEngine) Snapshot() api.Snapshot { return api.Snapshot{CanSend: true} }
@@ -78,7 +83,7 @@ func (*idleActivityEngine) Snapshot() api.Snapshot { return api.Snapshot{CanSend
 func (e *idleActivityEngine) ConversationState() api.ConversationState {
 	e.activityMu.Lock()
 	defer e.activityMu.Unlock()
-	return api.ConversationState{Session: e.session, Observed: true, Idle: true, CompletedTurns: e.turns}
+	return api.ConversationState{Session: e.session, Observed: !e.unsynced, Idle: true, CompletedTurns: e.turns}
 }
 
 func (e *idleActivityEngine) RenewIdleConversation(_ context.Context, _ string, _ api.ConversationState) error {
@@ -89,25 +94,36 @@ func (e *idleActivityEngine) RenewIdleConversation(_ context.Context, _ string, 
 	return nil
 }
 
-func (e *idleActivityEngine) Submit(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
+func (e *idleActivityEngine) Submit(_ context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	e.activityMu.Lock()
 	defer e.activityMu.Unlock()
 	if _, exists := e.submitted[in.ID]; !exists {
 		e.submitted[in.ID] = e.session
+		e.upload = len(files) == 1 && in.ModelInputOverride != ""
 	}
 	return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 }
 
 func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
-	for _, controlFirst := range []bool{false, true} {
-		name, owner, want := "first", "replacement", 1
+	for _, name := range []string{"first", "first-attachment", "after-status"} {
+		controlFirst := name == "after-status"
+		owner, want := "replacement", 1
 		if controlFirst {
-			name, owner, want = "after-status", "original", 0
+			owner, want = "original", 0
 		}
 		for _, channel := range []string{"desktop", "telegram", "weixin"} {
 			t.Run(name+"/"+channel, func(t *testing.T) {
 				engine := &idleActivityEngine{testEngine: newTestEngine(), session: "original", submitted: map[string]string{}}
-				a, _ := fixtureApp(t, engine, Host{ResolveFiles: func([]string) ([]api.InputFile, error) { return nil, nil }})
+				var files []api.InputFile
+				a, root := fixtureApp(t, engine, Host{ResolveFiles: func([]string) ([]api.InputFile, error) { return files, nil }, ConsumeFiles: func([]string) error { return nil }})
+				if name == "first-attachment" {
+					p := filepath.Join(t.TempDir(), "selected.txt")
+					if err := os.WriteFile(p, []byte("synthetic"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					files = []api.InputFile{{Name: "selected.txt", Path: p}}
+					backend.ConfigureWorkerInputs(a.Backend, filepath.Join(root, "WorkerInputs"))
+				}
 				startNoticeResident(t, a)
 				a.Backend.SetUserSubmitter(a.companion.SubmitUser)
 				ctx := t.Context()
@@ -115,6 +131,9 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 				a.Backend.ObserveChat(api.Snapshot{Items: []api.Item{
 					{ID: "outgoing:old", RequestID: "old", Kind: "user", Status: "accepted", Text: "previous user message", SeenAt: last.UnixMicro()},
 				}})
+				if activity, _, err := a.Backend.BotConversationActivity(ctx, ""); err != nil || !activity.Equal(last) {
+					t.Fatal("history not ready", activity, err)
+				}
 				if controlFirst {
 					control := api.Submission{ID: "desktop-status", Text: "/status"}
 					for range 2 {
@@ -135,12 +154,15 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 				engine.turns = api.RenewalTurnThreshold
 				engine.activityMu.Unlock()
 				in := api.Submission{ID: channel + ":ordinary", Text: "continue with my question"}
+				if len(files) > 0 {
+					in.FileIDs = []string{"selected"}
+				}
 				submit := a.Backend.Submit
 				if channel != "desktop" {
 					ingress := api.Item{ID: "channel-input:" + in.ID, RequestID: in.ID, Kind: "user", Status: "received", Text: in.Text}
 					a.Backend.ObserveChat(api.Snapshot{Items: []api.Item{ingress}})
 					submit = func(ctx context.Context, input api.Submission) (api.Receipt, error) {
-						return backend.SubmitRemote(ctx, a.Backend, input, nil)
+						return backend.SubmitRemote(ctx, a.Backend, input, files)
 					}
 				}
 				if receipt, err := submit(ctx, in); err != nil || receipt.Outcome != "accepted" {
@@ -154,10 +176,64 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 				}
 				engine.activityMu.Lock()
 				defer engine.activityMu.Unlock()
+				if engine.upload != (len(files) > 0) {
+					t.Fatal("attachment did not reach model input")
+				}
 				if engine.renewals != want || engine.submitted[in.ID] != owner || len(engine.submitted) != 1 {
 					t.Fatalf("wrong binding or duplicate message: %d %v", engine.renewals, engine.submitted)
 				}
 			})
 		}
+	}
+}
+
+func TestResidentSyncAndCountWakeIdleConversation(t *testing.T) {
+	for _, edge := range []string{"feed-sync", "completion-count"} {
+		t.Run(edge, func(t *testing.T) {
+			root := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				e := &idleActivityEngine{testEngine: newTestEngine(), session: "main", unsynced: edge == "feed-sync", turns: api.RenewalTurnThreshold}
+				if edge == "completion-count" {
+					e.turns--
+				}
+				r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "fixture", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				routes, err := replyroute.Open(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				controls, err := textchannel.Open(root, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := backend.NewService(e, nil, nil, nil, nil)
+				defer srv.Shutdown()
+				a := &Application{engine: e, Backend: srv, textControl: controls, replyRoutes: routes, companion: r}
+				r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
+					return time.Now().Add(-30 * time.Hour), false, nil
+				})
+				r.Start(e)
+				defer r.Close()
+				a.observeResident(ctx, &residentRuntime{engine: e, bot: r})
+				defer func() { cancel(); a.workers.Wait() }()
+				// The visible snapshot stays ready throughout bootstrap and sync.
+				snapshot := api.Snapshot{Connection: "ready", Phase: "completed", RuntimeOwner: "main", CanSend: true}
+				e.snapshots <- snapshot
+				synctest.Wait()
+				if e.renewals != 0 {
+					t.Fatal("premature renewal")
+				}
+				e.unsynced, e.turns = false, api.RenewalTurnThreshold
+				e.snapshots <- snapshot
+				synctest.Wait()
+				if e.renewals != 1 {
+					t.Fatal("missed native readiness edge", e.renewals)
+				}
+			})
+		})
 	}
 }

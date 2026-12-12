@@ -104,12 +104,14 @@ func (r *Runtime) reconcileLegacyDream() error {
 func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	done, _ := r.BeginUserActivity()
 	defer done()
-	ordinary := !in.HostNotice && !in.Scheduled && in.SystemSource == "" && in.ModelInputOverride == "" && in.ID != ""
+	// A user-selected upload can add a model envelope to ordinary input.
+	// Original question replies and quotes carry their native owner.
+	ordinary := !in.HostNotice && !in.Scheduled && in.SystemSource == "" && in.SystemOwner == "" && in.ID != ""
 	var duplicate bool
 	r.step.Lock()
 	if r.idle != nil && !r.paused && !r.remoteRecoveryPending(in) {
 		r.step.Unlock()
-		if ordinary && in.SystemOwner == "" {
+		if ordinary {
 			duplicate = r.checkRenewal(ctx, in.ID)
 		} else if !in.HostNotice && !in.Scheduled {
 			r.RecordInteraction()

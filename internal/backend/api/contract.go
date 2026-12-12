@@ -439,7 +439,7 @@ type Submission struct {
 	SystemOwner string `json:"-"`
 	// OriginRequests is host-captured registration provenance, not a grant.
 	OriginRequests []string `json:"-"`
-	// ModelInputOverride is a host-owned model input for an async question reply.
+	// ModelInputOverride carries an async answer or user-selected upload metadata.
 	// The visible user body remains Text and is retained under the original ID.
 	ModelInputOverride string `json:"-"`
 	// AttachmentOffsets are host-owned byte positions in Text, one per input file.

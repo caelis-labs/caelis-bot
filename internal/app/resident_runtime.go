@@ -168,7 +168,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 		var historyRepairOwner string
 		type admissionState struct {
 			owner, turn, connection, phase, receipt, outcome string
-			canSend                                          bool
+			canSend, renewalReady                            bool
 		}
 		var priorAdmission admissionState
 		for {
@@ -188,8 +188,22 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				continue
 			}
 			revision = snapshot.Revision
-			admission := admissionState{snapshot.RuntimeOwner, snapshot.CurrentTurn, snapshot.Connection, snapshot.Phase,
-				snapshot.LastReceipt.ID, snapshot.LastReceipt.Outcome, snapshot.CanSend}
+			admission := admissionState{
+				owner: snapshot.RuntimeOwner, turn: snapshot.CurrentTurn, connection: snapshot.Connection,
+				phase: snapshot.Phase, receipt: snapshot.LastReceipt.ID, outcome: snapshot.LastReceipt.Outcome,
+				canSend: snapshot.CanSend,
+			}
+			// Native feed sync and legacy count recovery can complete after
+			// CanSend, without a new turn, phase change or input receipt.
+			if snapshot.CanSend {
+				switch source := entry.engine.(type) {
+				case interface{ ResidentRenewalReady() bool }:
+					admission.renewalReady = source.ResidentRenewalReady()
+				case api.ConversationStateSource:
+					head := source.ConversationState()
+					admission.renewalReady = head.Observed && head.CompletedTurns >= api.RenewalTurnThreshold
+				}
+			}
 			for i, item := range snapshot.Items {
 				if len(item.AsyncQuestions) == 0 {
 					continue

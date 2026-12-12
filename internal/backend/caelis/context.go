@@ -66,6 +66,18 @@ func (s *Session) conversationLocked() api.ConversationState {
 	}
 	return out
 }
+
+// ResidentRenewalReady is the feed edge needed by the host observer.
+// Avoid scanning the operation and approval journals on every publication.
+// The host rechecks the full native state when admitting a renewal.
+func (s *Session) ResidentRenewalReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.state.Session.SessionId
+	v := s.state.Views[id]
+	return s.connected && !s.closed && v != nil && v.CommandCaughtUp && s.state.Completions.Count(id) >= api.RenewalTurnThreshold
+}
+
 func (s *Session) ConversationState() api.ConversationState {
 	s.mu.Lock()
 	defer s.mu.Unlock()

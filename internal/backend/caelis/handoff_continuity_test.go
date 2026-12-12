@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -370,5 +371,32 @@ func TestRebuildOnlyConfirmedCaelisLoss(t *testing.T) {
 				t.Fatal("created without proof", err, creates.Load())
 			}
 		})
+	}
+}
+
+func TestResidentRenewalReadyOnFeedSync(t *testing.T) {
+	state := wire.SessionState{SessionId: "main", ProtocolVersion: 1, ApiVersion: "v1", EnvelopeVersion: "caelis.control.envelope/v1", Run: wire.RunState{TurnId: pointer("last"), Status: pointer("completed"), Active: pointer(false)}}
+	s := fixtureSession(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		body, _ := json.Marshal(state)
+		fmt.Fprintf(w, "event: caelis.control.bootstrap\ndata: %s\n\n", body)
+		body, _ = json.Marshal(wire.SessionFeedDelivery{Kind: "sync", Source: "exact", NextCursor: pointer("cursor")})
+		fmt.Fprintf(w, "event: caelis.control.delivery\ndata: %s\n\n", body)
+	})
+	v := s.state.Views["main"]
+	v.State, v.Cursor = state, "cursor"
+	for i := range api.RenewalTurnThreshold {
+		s.state.Completions.Record("main", fmt.Sprint(i))
+	}
+	before := s.Snapshot()
+	if s.ResidentRenewalReady() || !before.CanSend {
+		t.Fatal("bootstrap must not admit renewal")
+	}
+	if err := s.watch(t.Context(), s.client, "main", "instance"); err != io.EOF {
+		t.Fatal(err)
+	}
+	after := s.Snapshot()
+	if !s.ResidentRenewalReady() || !after.CanSend || before.CurrentTurn != after.CurrentTurn || before.Phase != after.Phase || before.Connection != after.Connection || after.Revision == before.Revision {
+		t.Fatal("sync must publish readiness even without a new turn")
 	}
 }
