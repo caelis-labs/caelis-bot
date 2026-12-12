@@ -116,3 +116,20 @@ func TestInteractionTodoExcludesReceiptReconciliation(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalReadExplainsOnlyOfferedSessionScope(t *testing.T) {
+	for _, scope := range []string{"once", "session", "conversation", "allow_session", "always", ""} {
+		a := api.Approval{ID: "original", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "opaque", Scope: scope}}}
+		f := &retainedInteractionFixture{approvals: []api.Approval{a}}
+		out := readInteraction(f, map[string]any{"kind": "approval", "id": a.ID})
+		if string(encoded(out.StructuredContent["data"])) != string(encoded(a)) || f.decision.ID != "" {
+			t.Fatal("changed native offer or made a decision")
+		}
+		for _, reply := range []api.ToolResult{out, interactionPage(f, nil)} {
+			want := scope == "session" || scope == "conversation" || scope == "allow_session"
+			if got := strings.Contains(str(reply.StructuredContent, "guidance"), "session"); got != want {
+				t.Errorf("session explanation for scope %q = %t", scope, got)
+			}
+		}
+	}
+}

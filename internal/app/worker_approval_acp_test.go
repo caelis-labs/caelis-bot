@@ -190,6 +190,22 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Fatal(err)
 	}
 	checkReceipt(userOnly)
+
+	// A malformed response is rejected locally. The same native request
+	// remains pending and can still accept its original offered choice.
+	bad := decision(bridgeable)
+	bad.Answers = map[string][]string{"extra": {"synthetic"}}
+	input, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "decide", "approval": bad.ID, "choice": bad.Choice, "answers": bad.Answers}})
+	out := a.companion.CallTool(ctx, "bot_interactions", input)
+	op := api.WorkDecision{TaskID: bridgeable.TaskID, Decision: bad}
+	op.RequestID = api.WorkDecisionRequestID(op.TaskID, bad)
+	receipt, err := owner.ReadWorkOperation(ctx, api.WorkOperationQuery{TaskID: op.TaskID, RequestID: op.RequestID, Kind: "decision", Fingerprint: api.WorkFingerprint(op)})
+	if err != nil || receipt.Pending || receipt.Outcome != "rejected" {
+		t.Fatalf("unexpected validation receipt %q, pending=%t, err=%v", receipt.Outcome, receipt.Pending, err)
+	}
+	if !out.IsError || out.StructuredContent["outcome"] != "rejected" || !strings.Contains(out.Content[0]["text"], "does not take answers") {
+		t.Errorf("resident lost the pre-dispatch reason: %v", out.StructuredContent["error"])
+	}
 	for range 2 {
 		reply := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+bridgeable.ID+`","choice":"native-reject-once"}}`))
 		result, ok := reply.StructuredContent["data"].(api.Approval)

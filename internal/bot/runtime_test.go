@@ -296,36 +296,84 @@ func TestPrivateBridgeRejectsWrongTokenAndRoundTripsRealMCP(t *testing.T) {
 
 func TestPrivateBridgeAuthenticatesServiceAndVersion(t *testing.T) {
 	r, _, _ := fixture(t)
-	r.action = func(string) error { return nil }
 	bridge, err := Serve(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bridge.Close()
 	config := bridge.Config("fixture")
+	var schedule *api.ToolConnection
 	for _, service := range config.Services {
 		scoped := config.ForService(service)
 		if scoped == nil || scoped.Env["CAELIS_BOT_TOKEN"] == "" || scoped.Env["CAELIS_BOT_TOKEN"] == config.Env["CAELIS_BOT_TOKEN"] {
 			t.Fatal("missing independent bearer", service.Name)
 		}
+		if service.Name == "caelis_schedule" {
+			schedule = scoped
+		}
 	}
-	personal := config.ForService(config.Services[3])
-	endpoint, token := personal.Env["CAELIS_BOT_ENDPOINT"], personal.Env["CAELIS_BOT_TOKEN"]
-	call := toolRequest{Token: token, ID: json.RawMessage(`1`), Version: 2, Name: "bot_gesture", Arguments: json.RawMessage(`{"action":"nod"}`)}
+	if schedule == nil {
+		t.Fatal("schedule service missing")
+	}
+	endpoint, token := schedule.Env["CAELIS_BOT_ENDPOINT"], schedule.Env["CAELIS_BOT_TOKEN"]
+	call := toolRequest{Token: token, ID: json.RawMessage(`1`), Version: 2, Name: "bot_schedule", Arguments: json.RawMessage(`{"request":{"type":"context"}}`)}
 	if out := forward(endpoint, call); out.IsError {
 		t.Fatal("scoped call failed")
 	}
-	call.Name, call.Arguments = "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`)
+	call.Name, call.Arguments = "bot_tasks", json.RawMessage(`{"request":{"type":"environments"}}`)
+	if err := r.ConfigureTasks(&compactTasks{}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if out := forward(endpoint, call); !out.IsError {
 		t.Fatal("a valid bearer reached a sibling service")
 	}
-	call.Name, call.Arguments, call.Version = "bot_gesture", json.RawMessage(`{"action":"nod"}`), 1
+	call.Name, call.Arguments, call.Version = "bot_clock", json.RawMessage(`{}`), 1
 	if out := forward(endpoint, call); !out.IsError {
 		t.Fatal("a scoped bearer authenticated the legacy protocol")
 	}
 	call.Token = config.Env["CAELIS_BOT_TOKEN"]
 	if out := forward(endpoint, call); out.IsError {
 		t.Fatal("the original aggregate protocol no longer works")
+	}
+}
+
+type scopedResidentFixture struct{ *fakeEngine }
+
+func (scopedResidentFixture) ResidentMCPInvocation(string, string) (api.ToolInvocation, bool) {
+	return api.ToolInvocation{}, false
+}
+
+func TestDirectACPStillPublishesDream(t *testing.T) {
+	r, engine, _ := fixture(t)
+	r.provider, r.engine = "antigravity", scopedResidentFixture{engine}
+	bridge, err := Serve(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	path, err := bridge.Config("fixture").PublishScopedMCP(t.TempDir(), "synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := readResidentMCPConnection(path)
+	if err != nil || !strings.Contains(string(encoded(c.Catalog)), "bot_dream") || strings.Contains(string(encoded(c.Catalog)), "bot_gesture") {
+		t.Fatal("invalid direct ACP catalog", err)
+	}
+}
+
+func TestStaleStdioCannotForwardGesture(t *testing.T) {
+	input := `{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_gesture","arguments":{"action":"nod"}}}
+`
+	t.Setenv("CAELIS_BOT_TOOL_CATALOG", `[{"name":"bot_gesture"},{"name":"bot_tasks"}]`)
+	var out bytes.Buffer
+	err := serveStdio(strings.NewReader(input), &out, os.Getenv, func(toolRequest) toolResult {
+		t.Fatal("forwarded retired tool")
+		return toolResult{}
+	})
+	if err != nil || strings.Contains(out.String(), "bot_gesture") || !strings.Contains(out.String(), "bot_tasks") || !strings.Contains(out.String(), `"isError":true`) {
+		t.Fatal("stale catalog or call accepted", err)
 	}
 }
 
@@ -363,6 +411,7 @@ func TestCaelisResidentBridgeKeepsHostAccessControl(t *testing.T) {
 	}{
 		{"unrelated-service-token", "bot_tasks", caelisMCPBridgeVersion},
 		{connection.Token, "bot_dream", caelisMCPBridgeVersion},
+		{connection.Token, "bot_gesture", caelisMCPBridgeVersion},
 		{connection.Token, "bot_tasks", 2},
 	} {
 		invalid := call
@@ -397,14 +446,14 @@ func TestBotApprovalIsAnExplicitToolAllowlist(t *testing.T) {
 	}
 	defer b.Close()
 	c := b.Config("synthetic")
-	if len(c.ApprovedTools) != 5 {
+	if len(c.ApprovedTools) != 4 {
 		t.Fatal("approval scope grew without review")
 	}
 	policy := map[string]bool{}
 	for _, name := range c.ApprovedTools {
 		policy[name] = true
 	}
-	for _, name := range []string{"bot_schedule", "bot_gesture", "bot_tasks", "bot_interactions", "bot_dream"} {
+	for _, name := range []string{"bot_schedule", "bot_tasks", "bot_interactions", "bot_dream"} {
 		if !policy[name] {
 			t.Fatal("owned tool approval missing", name)
 		}
@@ -486,7 +535,7 @@ func TestQueuedWakeRetainsRuntimeAcrossRestart(t *testing.T) {
 func TestApplicationToolHandlerHonorsCancellationAndShutdown(t *testing.T) {
 	r, _, _ := fixture(t)
 	defs := r.Definitions()
-	if len(defs) != 7 {
+	if len(defs) != 6 {
 		t.Fatal("incomplete application catalog")
 	}
 	defs[0].Name = "foreign"

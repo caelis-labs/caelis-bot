@@ -287,12 +287,17 @@ func collapsedTaskText(value string) string {
 	return value[:front] + fmt.Sprintf("[已折叠 %d bytes]", back-front) + value[back:]
 }
 
+const taskTransportBudget = 7 << 20
+
 func fullTaskValue(value map[string]any, q map[string]any) api.ToolResult {
-	encoded, _ := json.Marshal(value)
-	if len(encoded) > 7<<20 {
-		return compactError("message_too_large", errors.New("original native message exceeds the bounded tool transport; open the task in its native client"))
+	if len(encoded(value)) > taskTransportBudget {
+		return taskMessageTooLarge()
 	}
 	return boundedData(value, q)
+}
+
+func taskMessageTooLarge() api.ToolResult {
+	return compactError("message_too_large", errors.New("original native message exceeds the bounded tool transport; open the task in its native client"))
 }
 
 func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolResult {
@@ -401,7 +406,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			for _, message := range conversation.Messages {
 				if message.ID == id {
 					data := map[string]any{"status": conversation.Status, "message": message}
-					return r.workerResultValue(bounded, str(q, "task"), read, []api.TaskConversationMessage{message}, taskReadValue(data, conversation.Failure, q))
+					return r.workerResultValue(bounded, str(q, "task"), read, []api.TaskConversationMessage{message}, fullTaskValue(taskReadPayload(data, conversation.Failure), q))
 				}
 			}
 			return compactError("message_not_found", errors.New("messageId is not a completed User or Assistant message in this task"))
@@ -417,16 +422,22 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if offset < len(conversation.Messages) {
 			messages = append(messages, conversation.Messages[offset:min(len(conversation.Messages), offset+limit)]...)
 		}
-		if str(q, "view") != "full" {
-			for i := range messages {
-				messages[i].Text = collapsedTaskText(messages[i].Text)
+		view := str(q, "view")
+		full := view == "full" || view == "" && conversation.Status == "completed"
+		if full {
+			page, out := fullTaskPage(conversation, messages, offset, q)
+			// A pre-upgrade default read may carry a folded cursor. Try
+			// the original preview on the same snapshot and verify its digest.
+			if !out.IsError || view != "" || str(q, "cursor") == "" {
+				return r.workerResultValue(bounded, str(q, "task"), read, page, out)
 			}
 		}
-		data := map[string]any{"status": conversation.Status, "messages": messages}
-		if str(q, "view") == "full" && offset+len(messages) < len(conversation.Messages) {
-			data["nextOffset"] = offset + len(messages)
+		for i := range messages {
+			messages[i].Text = collapsedTaskText(messages[i].Text)
 		}
-		return r.workerResultValue(bounded, str(q, "task"), read, messages, taskReadValue(data, conversation.Failure, q))
+		data := map[string]any{"status": conversation.Status, "messages": messages}
+		out := fullTaskValue(taskReadPayload(data, conversation.Failure), q)
+		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
 	case "observe":
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
@@ -520,11 +531,42 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 
 // Keep a short failure accessible even when large original messages are chunked.
 // The chunked JSON retains the same fact as metadata, never an invented message.
-func taskReadValue(data map[string]any, failure *api.TaskFailure, q map[string]any) api.ToolResult {
+func taskReadPayload(data map[string]any, failure *api.TaskFailure) map[string]any {
 	value := map[string]any{"ok": true, "data": data}
 	if failure != nil {
 		data["failure"] = failure
 		value["failure"] = failure
 	}
-	return fullTaskValue(value, q)
+	return value
+}
+
+// Return the exact prefix used for both the cursor and the delivery proof.
+// JSON escaping can push a page of individually readable messages over budget.
+func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, offset int, q map[string]any) ([]api.TaskConversationMessage, api.ToolResult) {
+	data := map[string]any{"status": c.Status, "messages": page}
+	if offset+len(page) < len(c.Messages) {
+		data["nextOffset"] = offset + len(page)
+	}
+	value := taskReadPayload(data, c.Failure)
+	size := len(encoded(value))
+	if size > taskTransportBudget && len(page) > 1 {
+		// Subtract each removed row and its comma. Recompute just the
+		// envelope so nextOffset and failure metadata count toward the limit.
+		data["messages"] = page[:0]
+		rows := size - len(encoded(value))
+		for size > taskTransportBudget && len(page) > 1 {
+			rows -= len(encoded(page[len(page)-1])) + 1
+			page = page[:len(page)-1]
+			data["nextOffset"] = offset + len(page)
+			size = rows + len(encoded(value))
+		}
+		data["messages"] = page
+	}
+	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
+		return page, compactValue(value, false)
+	}
+	if size > taskTransportBudget {
+		return page, taskMessageTooLarge()
+	}
+	return page, boundedData(value, q)
 }

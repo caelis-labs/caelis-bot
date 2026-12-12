@@ -93,7 +93,14 @@ func interactionPage(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 	if end < len(entries) {
 		data["nextCursor"] = interactionToken(fingerprint, end)
 	}
-	return compactValue(map[string]any{"ok": true, "data": data}, false)
+	result := map[string]any{"ok": true, "data": data}
+	for _, a := range approvals {
+		if guidance := approvalGuidance(a); guidance != "" {
+			result["guidance"] = guidance
+			break
+		}
+	}
+	return compactValue(result, false)
 }
 func readInteraction(port api.WorkerInteractionPort, q map[string]any) api.ToolResult {
 	id, kind := str(q, "id"), str(q, "kind")
@@ -116,9 +123,15 @@ func readInteraction(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 	if value == nil {
 		return compactError("unavailable", errors.New("original Worker request unavailable"))
 	}
+	result := map[string]any{"ok": true, "data": value}
+	if a, ok := value.(api.Approval); ok {
+		if guidance := approvalGuidance(a); guidance != "" {
+			result["guidance"] = guidance
+		}
+	}
 	b := encoded(value)
 	if len(b) <= 12<<10 && str(q, "cursor") == "" {
-		return compactValue(map[string]any{"ok": true, "data": value}, false)
+		return compactValue(result, false)
 	}
 	// Page the exact renderer-safe native projection, not a paraphrase. JSON's
 	// text is carried verbatim in UTF-8 chunks, including Unicode boundaries.
@@ -136,5 +149,6 @@ func readInteraction(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 	if end < len(b) {
 		data["nextCursor"] = interactionToken(fingerprint, end)
 	}
-	return compactValue(map[string]any{"ok": true, "data": data}, false)
+	result["data"] = data
+	return compactValue(result, false)
 }

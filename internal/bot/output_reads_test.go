@@ -198,3 +198,61 @@ func TestObservationMovementDoesNotClaimOwnerUnavailableOrIssueFinishToken(t *te
 		}
 	}
 }
+
+func TestCompletedReadReturnsOneLosslessPageWhenItFits(t *testing.T) {
+	r, _, _ := fixture(t)
+	f := &largeMessageTasks{message: strings.Repeat("完整结果", 1500)}
+	r.ConfigureTasks(f, nil)
+	for _, view := range []string{"", "full", "preview"} {
+		req := map[string]any{"type": "read", "task": "owned"}
+		if view != "" {
+			req["view"] = view
+		}
+		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": req}))
+		data := out.StructuredContent["data"].(map[string]any)
+		messages, _ := data["messages"].([]api.TaskConversationMessage)
+		if out.IsError || len(messages) != 1 || (messages[0].Text == f.message) != (view != "preview") || data["nextCursor"] != nil || data["nextOffset"] != nil {
+			t.Errorf("view %q did not return the requested page", view)
+		}
+	}
+	// An earlier version chunked this same full page above 12 KiB.
+	data := map[string]any{"status": "completed", "messages": []api.TaskConversationMessage{{ID: "original", Role: "assistant", Text: f.message}}}
+	first := boundedData(map[string]any{"ok": true, "data": data}, nil)
+	chunk := first.StructuredContent["data"].(map[string]any)
+	request := encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": "full", "cursor": chunk["nextCursor"]}})
+	next := r.CallTool(t.Context(), "bot_tasks", request)
+	if next.IsError || next.StructuredContent["data"].(map[string]any)["offset"] != len(str(chunk, "json")) {
+		t.Fatal("upgrade restarted a partial full page")
+	}
+	f.message = "changed"
+	if !r.CallTool(t.Context(), "bot_tasks", request).IsError {
+		t.Fatal("stale continuation switched revisions")
+	}
+}
+
+type completedHistory struct{ compactTasks }
+
+func (*completedHistory) ReadTaskConversation(context.Context, string) (api.TaskConversation, error) {
+	c := api.TaskConversation{Status: "completed"}
+	for i := range 21 {
+		c.Messages = append(c.Messages, api.TaskConversationMessage{ID: fmt.Sprint(i), Role: "assistant", Text: strings.Repeat("原", 600)})
+	}
+	return c, nil
+}
+
+func TestCompletedReadContinuesOldPreviewAndNewFullCursors(t *testing.T) {
+	r, _, _ := fixture(t)
+	r.ConfigureTasks(&completedHistory{}, nil)
+	for _, prior := range []bool{false, true} {
+		raw := collectBoundedJSON(t, func(cursor string) api.ToolResult {
+			q := map[string]any{"type": "read", "task": "owned", "limit": 20, "cursor": cursor}
+			if prior && cursor == "" {
+				q["view"] = "preview" // Reproduce a cursor from the former default.
+			}
+			return r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
+		})
+		if strings.Contains(raw, "已折叠") != prior || strings.Contains(raw, `"nextOffset":20`) == prior {
+			t.Fatal("changed page projection during continuation")
+		}
+	}
+}

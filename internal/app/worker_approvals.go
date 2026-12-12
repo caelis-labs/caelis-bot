@@ -55,7 +55,7 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 		}
 	}
 	if current == nil {
-		return api.Approval{}, fmt.Errorf("original Worker approval is unavailable")
+		return api.Approval{}, api.DecisionValidationError{Message: "original Worker approval is unavailable"}
 	}
 	if current.HistoryOnly || current.Status != "pending" {
 		for _, v := range a.WorkerApprovals() {
@@ -63,14 +63,14 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 				return v, nil
 			}
 		}
-		return api.Approval{}, fmt.Errorf("original Worker approval is unavailable")
+		return api.Approval{}, api.DecisionValidationError{Message: "original Worker approval is unavailable"}
 	}
 	if current.URL != "" {
-		return api.Approval{}, fmt.Errorf("this approval requires direct user interaction")
+		return api.Approval{}, api.DecisionValidationError{Message: "this approval requires direct user interaction"}
 	}
 	for _, q := range current.Questions {
 		if q.Secret {
-			return api.Approval{}, fmt.Errorf("this approval contains a marked-secret field and requires direct user interaction")
+			return api.Approval{}, api.DecisionValidationError{Message: "this approval contains a marked-secret field and requires direct user interaction"}
 		}
 	}
 	offered := false
@@ -81,7 +81,7 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 		}
 	}
 	if !offered {
-		return api.Approval{}, fmt.Errorf("choice is not offered by the original request")
+		return api.Approval{}, api.DecisionValidationError{Message: "choice is not offered by the original request"}
 	}
 	err := a.Backend.DecideWorkerApproval(ctx, d)
 	for _, v := range a.WorkerApprovals() {

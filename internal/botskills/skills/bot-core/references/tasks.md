@@ -70,12 +70,10 @@ message. Existing approvals and questions keep their original choices and target
 
 ## Follow through and finish
 
-Completion notices bring work back without a polling loop. On a completed
-`worker_result` notice, call `bot_tasks` with `type:"read"`, the original task
-handle and `view:"full"`. Follow every `data.nextCursor` for the current page,
-then use `data.nextOffset` from the complete page to continue until all messages
-are collected. If you started with a folded preview, switch to a full read.
-Report what you could verify if a read fails or cannot be completed.
+Wait for `worker_result` without polling. On completion, call `bot_tasks`
+with `type:"read"`, the original task handle and `view:"full"`. Collect every
+page. Stop when no continuation remains. If a read fails, report only what
+you verified.
 
 Assess the result's artifacts and verification, then deliver the useful output
 and continue useful next steps under the initiative and permission boundaries in
@@ -112,23 +110,22 @@ resource cleanup or record what must wait using [Resources](resources.md).
 and `order` (`desc` by default, or `asc`). Dates use RFC3339 with a timezone.
 Undated old records stay undated. Refresh offset pages if tasks arrived meanwhile.
 
-`read` returns completed User and Assistant messages in FIFO order, ten by default,
-with `offset`/`limit` paging. The default `view:"preview"` can fold long messages.
-Use `view:"full"` for lossless pages when collecting results, or use `messageId`
-to retrieve one exact result located in a preview. `observe` returns bounded
-current output. A failed read is not an empty conversation or proof of failed
-execution. Reading preserves the Worker and its completion notice.
+`read` returns completed User and Assistant messages in order, ten by default
+(`offset`/`limit`). A page can be shorter than `limit`. Follow `nextOffset`
+even on short pages. Completed tasks default to `full`. Other states default to
+`preview`, which can fold long messages. Use `view:"full"` for lossless pages
+or `messageId` for one exact message. `observe` shows bounded current output.
+A read failure leaves the result unknown. Reading preserves the Worker and
+its completion notice.
 
-For a supported Codex Worker, a successful full read can clear unread results
-on the original execution host once the entire observed unread range has been
-returned. Finish every chunk of a full page before moving to the next page.
-An intervening new result or manual unread mark can preserve the unread
-indicator. Continue work through the same task handle.
+For `data.encoding:"json-chunk"`, repeat the same read with `data.nextCursor`
+as `cursor`. Join `data.json` in offset order through `complete:true` with
+the same SHA-256. Restart on revision change. Only then use `data.nextOffset`
+as `offset` without a cursor. Keep the target and other options fixed.
 
-For `data.encoding:"json-chunk"`, repeat the same read and target with
-`data.nextCursor`. Assemble `data.json` in offset order through `complete:true`,
-checking the same SHA-256. Restart if the revision changes. For `data.nextOffset`,
-continue the same read or list with the original options. Do not assess exact output from partial reads.
+Supported Codex hosts can clear unread status after the entire observed
+unread range is delivered. A newer result or manual unread mark can keep it
+unread. Continue work with the same task handle.
 
 A failed turn may include safe `failure` metadata: `source`, typed `code`, `reason`
 and original `execution`. Nullable retry fields can be unknown; `willRetry:false`

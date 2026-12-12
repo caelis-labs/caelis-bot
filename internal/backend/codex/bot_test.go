@@ -9,10 +9,19 @@ import (
 	"testing"
 )
 
-func TestResidentMCPInjectionOmitsMemoryInBothLayouts(t *testing.T) {
+func TestResidentMCPInjectionInBothLayouts(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		checkResidentMCPInjection(t, idle)
+	}
+}
+
+func checkResidentMCPInjection(t *testing.T, idle bool) {
 	r, err := bot.NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "codex", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if idle {
+		r.ConfigureIdleConversation(nil)
 	}
 	bridge, err := bot.Serve(r)
 	if err != nil {
@@ -32,13 +41,18 @@ func TestResidentMCPInjectionOmitsMemoryInBothLayouts(t *testing.T) {
 			}
 			service := raw.(map[string]any)
 			catalog := service["env"].(map[string]string)["CAELIS_BOT_TOOL_CATALOG"]
-			if strings.Contains(catalog, "bot_memory") || service["tools"].(map[string]any)["bot_memory"] != nil {
-				t.Fatal("Codex still injects memory", key)
+			for _, name := range []string{"bot_memory", "bot_gesture", "bot_dream"} {
+				if name == "bot_dream" && !idle {
+					continue
+				}
+				if strings.Contains(catalog, name) || service["tools"].(map[string]any)[name] != nil {
+					t.Fatal("Codex injected unavailable tool", key, name)
+				}
 			}
 			dream = dream || strings.Contains(catalog, "bot_dream")
 		}
-		if !dream {
-			t.Fatal("Codex lost Dream", old)
+		if dream == idle {
+			t.Fatal("wrong Dream visibility", old, idle)
 		}
 	}
 }

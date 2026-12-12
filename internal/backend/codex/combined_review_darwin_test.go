@@ -88,7 +88,7 @@ func nativeCombinedReview(t *testing.T, dream bool) {
 		}
 		output := []any{item}
 		if n == 3 && dream {
-			output = append(output, map[string]any{"id": "dream-sibling-item", "type": "function_call", "namespace": "mcp__caelis_personal", "name": "bot_gesture", "call_id": "provider-sibling-call", "arguments": `{"action":"attention"}`})
+			output = append(output, map[string]any{"id": "dream-sibling-item", "type": "function_call", "namespace": "mcp__caelis_tasks", "name": "bot_tasks", "call_id": "provider-sibling-call", "arguments": `{"request":{"type":"pin","task":"fixture","pinned":true}}`})
 		}
 		for i, entry := range output {
 			emit(map[string]any{"type": "response.output_item.done", "output_index": i, "item": entry})
@@ -108,8 +108,13 @@ func nativeCombinedReview(t *testing.T, dream bool) {
 	if err = os.WriteFile(filepath.Join(vault.Path(), "MEMORY.md"), []byte("Identity: fixture Bot. Stable preference: short replies. Standing constraint: ask before publishing.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "codex", func(string) error { siblingEffects.Add(1); return nil })
+	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "codex", nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.ConfigureTasks(handoffPinFixture{onPin: func() {
+		siblingEffects.Add(1)
+	}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := resident.ConfigureDream(vault, ""); err != nil {
@@ -284,7 +289,7 @@ func nativeCombinedReview(t *testing.T, dream bool) {
 	}
 	t.Log("native reminder -> reference read -> Dream -> Worker approval first seed -> one-time seed; supplied task/auth/review facts retained")
 	servers := s.connectionParams()["config"].(map[string]any)
-	for _, name := range []string{"caelis_context", "caelis_personal"} {
+	for _, name := range []string{"caelis_context", "caelis_tasks"} {
 		service, ok := servers["mcp_servers."+name].(map[string]any)
 		if !ok || service["env"].(map[string]string)["FIXTURE_AUTH"] != "synthetic-only" {
 			t.Fatal("new thread lost retained MCP configuration", name)

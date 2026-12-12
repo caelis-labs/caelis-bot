@@ -237,8 +237,10 @@ callback fields for an empty catalog.
 Existing background grants can still be revoked or used to complete their
 original schedules. New arrangements wake the resident as external material
 and any subsequent tool action follows native approval.
-Dream is no longer a resident tool. The next user message can rotate an idle
-Session while Bot retains its tasks and reminders.
+Codex and Caelis (including Core-managed ACP) omit `bot_dream`. The next
+user message can rotate an idle Session while Bot retains its tasks and
+reminders. Direct ACP still uses `bot_dream` for a scoped, terminal handoff.
+Keep prior handoffs and receipts bound to their original Runtime and call.
 
 Native Worker attachments use typed images or private Bot-owned file copies
 readable through the Worker's native file tool. Application Sessions continue

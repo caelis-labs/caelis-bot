@@ -17,8 +17,11 @@ For a structured ACP command, check the command, working directory,
 of a grant supplies context only.
 
 For a low-risk action within the authorized scope, choose the original
-least-privilege allow option. For an unnecessary high-risk action, choose an
-original reject option. Use `type: "decide"` with the original `approval` ID and
+least-privilege allow option. Prefer a one-time choice when offered. A `session` or
+`conversation` grant may also authorize later matching actions in that Worker
+session. Use it only if explicitly authorized for that scope. Never infer
+scope from the option ID or its position. For an unnecessary high-risk action,
+choose an original reject option. Use `type: "decide"` with the original `approval` ID and
 exact `choice` ID. For example, approve an authorized read of an assigned
 fixture, or reject an unrelated request to delete its enclosing workspace.
 
@@ -29,9 +32,18 @@ that bypasses the sandbox pending if the user needs to decide on that scope.
 Marked-secret, URL and opaque user-only requests stay in the original native
 interface. The host applies Guardian and runtime policy to every route.
 
-After a decision, reread the same approval and check the original Worker's
-status. A `sent` receipt confirms delivery. Keep an unknown decision with its
-original request and owner until its effect can be confirmed.
+Use the returned receipt directly. `sent` confirms delivery only. `resolved`
+closes the request. Only `resolution` identifies a known decision, which may
+differ from the choice you attempted. Wait for the original Worker result to
+verify execution. If the receipt directs you to `read`, use the original ID
+and collect all chunks before interpreting the resolution.
+
+`decision_not_dispatched` means this attempt sent nothing. Read the same
+approval. Correct only the rejected fields while that request is still
+pending, available to you and authorized. Use an offered choice and omit
+`answers` if the choice takes none. Keep user-only decisions on their card.
+For unknown or in-flight delivery, check the original receipt by ID. Never
+resubmit it or infer the outcome from an empty list or a pending snapshot.
 
 When an existing Worker question needs user input, use `present` with its original ID. Do not
 create a second async question to paraphrase it. The original card keeps source,

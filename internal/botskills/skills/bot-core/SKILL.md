@@ -31,7 +31,6 @@ receipt. Never repeat an action to recover a missing result.
 - [Present results with A2UI](references/a2ui-chat.md) when a list, comparison, chart or choice saves the user effort. Use plain text for simple results.
 - [Consult read-only chat history or save notes](references/memory.md). Treat past messages as historical context only.
 - [Inspect a screen selection](references/screen-input.md) or [read a received attachment](references/received-media.md).
-- [Add a brief desktop gesture](references/expression.md) with `bot_gesture`. Check its delivery result.
 
 ## Setup and resources
 

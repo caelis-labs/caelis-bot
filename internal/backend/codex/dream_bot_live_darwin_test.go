@@ -20,14 +20,25 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
+type handoffPinFixture struct {
+	api.TaskProvider
+	api.TaskCatalog
+	onPin func()
+}
+
+func (f handoffPinFixture) PinTask(id string, pinned bool) (api.TaskSummary, error) {
+	f.onPin()
+	return api.TaskSummary{ID: id, Pinned: pinned}, nil
+}
+
 // This uses the installed app-server binary, a local model fixture and the
 // real Bot MCP bridge. No user account or external model is contacted.
 func TestNativeBotDreamRenewal(t *testing.T) {
-	for _, gestureFirst := range []bool{false, true} {
-		t.Run(fmt.Sprint("gesture-first=", gestureFirst), func(t *testing.T) { nativeBotDreamRenewal(t, gestureFirst) })
+	for _, pinFirst := range []bool{false, true} {
+		t.Run(fmt.Sprint("pin-first=", pinFirst), func(t *testing.T) { nativeBotDreamRenewal(t, pinFirst) })
 	}
 }
-func nativeBotDreamRenewal(t *testing.T, gestureFirst bool) {
+func nativeBotDreamRenewal(t *testing.T, pinFirst bool) {
 	binary := os.Getenv("CAELIS_BOT_TEST_CODEX")
 	if binary == "" {
 		t.Skip("set CAELIS_BOT_TEST_CODEX to the installed CLI")
@@ -63,9 +74,9 @@ func nativeBotDreamRenewal(t *testing.T, gestureFirst bool) {
 		}
 		output := []any{item}
 		if n == 1 {
-			output = append(output, map[string]any{"id": "dream-sibling-item", "type": "function_call", "namespace": "mcp__caelis_personal", "name": "bot_gesture", "call_id": "provider-sibling-call", "arguments": `{"action":"attention"}`})
+			output = append(output, map[string]any{"id": "dream-sibling-item", "type": "function_call", "namespace": "mcp__caelis_tasks", "name": "bot_tasks", "call_id": "provider-sibling-call", "arguments": `{"request":{"type":"pin","task":"fixture","pinned":true}}`})
 		}
-		if n == 1 && gestureFirst {
+		if n == 1 && pinFirst {
 			output[0], output[1] = output[1], output[0]
 		}
 		for i, entry := range output {
@@ -83,14 +94,16 @@ func nativeBotDreamRenewal(t *testing.T, gestureFirst bool) {
 		t.Fatal(err)
 	}
 	defer vault.Close()
-	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "codex", func(string) error {
+	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.ConfigureTasks(handoffPinFixture{onPin: func() {
 		if _, err := os.Stat(filepath.Join(root, "handoff-codex.json")); os.IsNotExist(err) {
 			siblingBeforeHandoff.Add(1)
 		}
 		siblingEffects.Add(1)
-		return nil
-	})
-	if err != nil {
+	}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := resident.ConfigureDream(vault, ""); err != nil {
@@ -171,7 +184,7 @@ func nativeBotDreamRenewal(t *testing.T, gestureFirst bool) {
 	// Provider output order does not establish cross-service admission order.
 	// Already admitted work may precede Dream; no new effect may cross its fence.
 	before := siblingEffects.Load()
-	if out := resident.CallTool(ctx, "bot_gesture", json.RawMessage(`{"action":"attention"}`)); !out.IsError || siblingEffects.Load() != before {
+	if out := resident.CallTool(ctx, "bot_tasks", json.RawMessage(`{"request":{"type":"pin","task":"fixture","pinned":true}}`)); !out.IsError || siblingEffects.Load() != before {
 		t.Fatal("tool admitted after durable handoff", out)
 	}
 	if receipt, err := resident.SubmitSystem(ctx, api.SystemMessage{ID: "second-input", Source: api.SystemWorkerApproval, Text: "An original Worker approval is pending; inspect its original record."}); err != nil || receipt.Outcome != "accepted" {
@@ -208,7 +221,7 @@ func nativeBotDreamRenewal(t *testing.T, gestureFirst bool) {
 		t.Fatalf("native Codex seed: requests=%d handoff=%d core=%d consumed=%t", len(got), strings.Count(got[len(got)-1], "[Private Bot handoff:"), strings.Count(got[len(got)-1], "[Bot context:"), resident.PrepareHandoffContext().HandoffDigest == "")
 	}
 	servers := s.connectionParams()["config"].(map[string]any)
-	for _, name := range []string{"caelis_context", "caelis_personal"} {
+	for _, name := range []string{"caelis_context", "caelis_tasks"} {
 		service, ok := servers["mcp_servers."+name].(map[string]any)
 		if !ok || service["env"].(map[string]string)["FIXTURE_AUTH"] != "synthetic-only" {
 			t.Fatal("new thread lost retained MCP configuration", name)
