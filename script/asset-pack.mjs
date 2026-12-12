@@ -26,10 +26,18 @@ function file(root,path){
 function exactKeys(object,keys){assert.deepEqual(Object.keys(object).sort(),keys.sort(),'unsupported manifest fields');}
 function validatePresentation(p,basic){
  const activities=['working','waiting','dreaming'],feedback=['touch','waiting','attention','nod','celebrate'];
- exactKeys(p,['idle',...['activities','feedback','rig','turn'].filter(key=>key in p)]);
+ exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer'].filter(key=>key in p)]);
  assert.ok(Array.isArray(p.idle)&&p.idle.length>=1&&p.idle.length<=32&&new Set(p.idle).size===p.idle.length);
  assert.ok(!('rig' in p)||(!basic&&p.rig==='desktop-pet-v1'),'invalid desktop rig');
  assert.ok(!('turn' in p)||(!p.rig&&Number.isFinite(p.turn)&&p.turn>0&&p.turn<=1),'invalid character turn');
+ if('pointer' in p){
+  assert.ok(basic&&p.turn&&p.pointer,'pointer pose requires a basic character with turn');
+  exactKeys(p.pointer,['head','chest','eyes','tail','hair']);
+  const {head,chest,eyes,tail,hair}=p.pointer;
+  assert.ok(Array.isArray(tail)&&tail.length===3&&Array.isArray(hair)&&hair.length<=8);
+  const names=[head,chest,eyes,...tail,...hair];
+  assert.ok(names.every(name=>typeof name==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(name))&&new Set(names.map(name=>name.replaceAll('.',''))).size===names.length,'invalid pointer pose nodes');
+ }
  for(const [field,keys]of [['activities',activities],['feedback',feedback]])if(field in p){
   const map=p[field];
   assert.ok(map&&typeof map==='object'&&!Array.isArray(map)&&Object.keys(map).every(key=>keys.includes(key)),'unsupported presentation event');
@@ -122,6 +130,21 @@ export async function verifyPack(root='.',{strict=false}={}){
    check(doc);
    for(const clip of mappedClips.get(f.path)??[]){
     assert.equal((doc.animations??[]).filter(animation=>animation.name===clip).length,1,`missing or ambiguous mapped clip ${clip}: ${f.path}`);
+   }
+   for(const c of m.characters)for(const v of c.variants){
+    if(v.model!==f.path||!v.presentation?.pointer)continue;
+    const {head,chest,eyes,tail,hair}=v.presentation.pointer;
+    const index=name=>{
+     const matches=doc.nodes.flatMap((node,i)=>node.name?.replaceAll('.','')===name.replaceAll('.','')?[i]:[]);
+     assert.ok(matches.length===1&&doc.nodes[matches[0]].name===name,'missing or ambiguous pointer node '+name);
+     return matches[0];
+    };
+    const joints=[head,chest,...tail,...hair].map(index);
+    assert.ok(doc.skins.some(skin=>joints.every(i=>skin.joints.includes(i))),'missing pointer joints');
+    const mesh=doc.meshes[doc.nodes[index(eyes)].mesh];
+    for(const key of ['LookLeft','LookRight','LookUp','LookDown','Blink','Joy']){
+     assert.ok(mesh?.extras?.targetNames?.includes(key),'missing gaze morph '+key);
+    }
    }
    assert.ok(!/\/Users\/|\.blend\b|characters\/|sourceSHA|source_art|prompt/i.test(JSON.stringify(doc)),'private metadata in GLB');
    const result=await validator.validateBytes(new Uint8Array(bytes),{uri:f.path});

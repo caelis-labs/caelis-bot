@@ -31,7 +31,7 @@ for(const [name,key,seconds] of [
   const start=weights(0);
   const rest=joint('head').getWorldQuaternion(new Quaternion());
   // Test local rotation so a parent turning cannot move a rigid lock past this check.
-  for (const id of ['hairL','hairR','hairback','tailbase','tailflukes']) {
+  for (const id of ['hairL','hairR','hairback','tailbase','tailflukes','tailfan']) {
     const q=joint(id).quaternion;
     const first=q.clone();
     let sweep=0;

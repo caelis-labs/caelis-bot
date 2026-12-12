@@ -135,7 +135,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 
 | v5 | 变体声明 `presentation` 动作映射，角色可用 `hidden: true` 暂停生产选择 |
 
-首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.27，头像会随角色切换。
+首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.28，头像会随角色切换。
 模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
 请求隐藏角色或读取包含该角色的旧选择时，桌宠和头像一起回退默认形象。旧选择文件在启动时
 保留原样。开发时可运行 `make dev`，
@@ -144,7 +144,10 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 `presentation.idle` 由一个或多个待机片段组成，首个片段提供静态预览的起始帧。多个候选在
 循环边界随机切换，并排除当前片段。`activities` 可配置工作、等待和休眠循环。
 `feedback` 可配置触碰、进入等待、注视、点头和庆祝的单次反馈，结束后恢复最新活动。
-鲸鱼娘用现有片段表达工作、等待和触碰，可用 `turn` 配置指针和拖动转向的上限（弧度）。
+内置基础模型可用 `turn` 限制转向弧度。可选的 `pointer` 映射指定头、胸、眼部网格、发束与三段尾骨，
+启用后按原生窗口的左下角坐标和尺寸计算邻近范围，叠加局部注视与拖动惯性。眼部网格需提供
+`LookLeft`、`LookRight`、`LookUp`、`LookDown`、`Blink` 和 `Joy`。鲸鱼娘用这些形态键跟随指针，
+眨眼或闭眼时收回注视。减少动态效果时停用叠加。未提供映射的模型沿用原转向逻辑。
 Caelis 通过 `desktop-pet-v1` 保留现有的手脸、近身动作、视角修正和拖动跑步；纸飞机仍为
 该表现层的独立可选道具。社区包继续使用 v1 片段约定及静态回退。
 

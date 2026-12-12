@@ -14,11 +14,17 @@ def shape_portrait(face, pieces):
         brow=name.startswith("Arched brow")
         lash=name.startswith("Swept upper lash")
         mouth=name.startswith(("Coral smile","Smile opening","Smile canine"))
-        obj["caelisLayer"]="acting_iris" if name.startswith("Sapphire iris") else "acting_ink"
+        eye=name.startswith(("Sapphire iris","Ink pupil","Pupil glimmer","Key reflection","Lower reflection"))
+        obj["caelisLayer"]="acting_iris" if eye else "acting_ink"
         source=[v.co.copy() for v in obj.data.vertices]
         keys=[obj.shape_key_add(name=n) for n in ("Basis","Focus","Joy","Alert","Blink")]
+        gaze=[]
+        if eye:
+            gaze=[(obj.shape_key_add(name="Look"+direction),dx,dz) for direction,dx,dz in (
+                ("Left",-.023,0),("Right",.023,0),("Up",0,.016),("Down",0,-.016))]
         if mouth:
             keys.append(obj.shape_key_add(name="MouthClose"))
+        targets=[(k,0,0) for k in keys]+gaze
         for i,(x,y,z) in enumerate(source):
             def depth(x,z):
                 hit,p,_,_=face.ray_cast(Vector((x,-1,z)),Vector((0,1,0)))
@@ -28,11 +34,19 @@ def shape_portrait(face, pieces):
             offset=y-depth(x,z)
             u=(abs(x)-.175)/.114
             arch=max(0,1-u*u)
-            for key in keys:
-                style=key.name
+            for key,dx,dz in targets:
+                style="Basis" if dx or dz else key.name
                 if style=="Blink":
                     style="Basis" if mouth or brow else "Joy"
                 nx,nz,dy=x,z,offset
+                if dx or dz:
+                    # Preserve the iris crop at both lids. The gradient, pupil and
+                    # reflections travel together on the curved facial surface.
+                    lo,hi=lids(abs(x))
+                    t=(z-lo)/(hi-lo)
+                    nx+=dx
+                    low,high=lids(abs(nx))
+                    nz=low+t*(high-low)+dz*4*t*(1-t)
                 if mouth:
                     # The jaw is independent of the blink, brow and gaze.
                     # The lips meet along an arc; the tongue and tooth retreat
@@ -79,7 +93,7 @@ def shape_portrait(face, pieces):
                             nz+=.10*max(0,z-top)
                     else:
                         # Share a single resting aperture across both eyes.
-                        half=z-1.335
+                        half=nz-1.335
                         aperture=.935 if half>0 else .89
                         nz=1.334+half*aperture
                         # The standing drawing shows more iris above the pupil.
@@ -94,6 +108,7 @@ def shape_portrait(face, pieces):
                     nx=eye_center+.94*(nx-eye_center)
                     nz-=.008
                 elif not mouth:
+                    local_x=abs(nx if dx else x)
                     nx=eye_center+.798*(nx-eye_center)
                     # Open the entire painted eye around its optical center,
                     # including the blink stroke and lower lid.
@@ -102,11 +117,12 @@ def shape_portrait(face, pieces):
                     if style=="Basis":
                         # Counter the inward lean of the projected iris as
                         # the cheeks taper. Keep both pupils at the same aim.
-                        nx+=(1 if x>0 else -1)*.16*(1.348-nz)*arch
+                        local_arch=max(0,1-((local_x-.175)/.114)**2) if dx else arch
+                        nx+=(1 if x>0 else -1)*.16*(1.348-nz)*local_arch
                     nz=1.345+.966*(nz-1.345)
                     # Round the temporal corner as one surface, including the
                     # crease, lash and sclera. Keep the alert pose distinct.
-                    outer=max(0,min(1,(abs(x)-.219)/.054))
+                    outer=max(0,min(1,(local_x-.219)/.054))
                     outer=outer*outer*(3-2*outer)
                     nx+=(1 if x>0 else -1)*.003*outer
                     nz+=(.005 if style=="Alert" else -.002)*outer
@@ -319,7 +335,7 @@ def perform(scene,rig):
     }
     bones=rig.pose.bones
     arms=('upper_arm','forearm','hand')
-    joints=['head','hair.L','hair.R','hair.back','tail.base','tail.flukes']
+    joints=['head','hair.L','hair.R','hair.back','tail.base','tail.flukes','tail.fan']
     joints.extend(j+'.'+s for s in ('L','R') for j in arms)
     paths={bones[j].path_from_id('rotation_quaternion') for j in joints}
     animation=rig.animation_data
@@ -341,6 +357,7 @@ def perform(scene,rig):
             rotate('head',pitch,cant,yaw)
             rotate('tail.base',-.55*tail,.32*tail,tail)
             rotate('tail.flukes',.8*lag,tail+.3*lag,-.46*tail)
+            rotate('tail.fan',.64*lag,-.79*lag,.38*tail)
             rotate('hair.back',lag,-.35*cant,.6*lag)
             for side,sign in (('L',1),('R',-1)):
                 rotate('hair.'+side,.52*lag,lag-.45*cant,.35*lag*sign)

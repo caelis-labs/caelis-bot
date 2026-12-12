@@ -89,7 +89,7 @@ test('feedback uses its explicit mode and finishes back at the latest activity',
  player.dispose();
 });
 
-test('both shipped GLBs follow the production mapping; Whale Girl turns and resets on real drag samples',async()=>{
+test('both shipped GLBs follow the production mapping; Whale Girl leans and resets on sampled drags',async()=>{
  const defaultSource=characterSource(defaultCharacterKey,'');
  const caelis=await fromShipped(defaultSource);
  try{
@@ -121,13 +121,98 @@ test('both shipped GLBs follow the production mapping; Whale Girl turns and rese
    motion.update(1/30,i*33,'working',context);
   }
   assert.equal(whale.player.oneShot,false,'native drag preempts feedback');
-  assert.ok(whale.root.rotation.y>.2&&whale.root.rotation.y<=.4);
+  assert.equal(whale.root.rotation.y,0,'do not rotate the whole character');
+  assert.ok(whale.root.getObjectByName('chest').rotation.z<-.08);
   motion.rest(true);
   assert.equal(whale.root.rotation.y,0);assert.equal(whale.player.clip,'idle');assert.equal(motion.animates,false);
   motion.rest(false);
   assert.equal(whale.player.clip,'working');
  }finally{motion.dispose();whale.dispose();}
  assert.equal(whale.player.mixer.existingAction(gltf.animations.find(clip=>clip.name==='working')),null);
+});
+
+test('local gaze leads the head, respects expressions and releases every additive joint',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ const model=await fromShipped(source);
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const find=name=>model.root.getObjectByName(name);
+ const eye=find('acting_iris').children[0];
+ const read=key=>eye.morphTargetInfluences[eye.morphTargetDictionary[key]];
+ const gaze=()=>['LookLeft','LookRight','LookUp','LookDown'].reduce((sum,n)=>sum+read(n),0);
+ const joints=['head','chest','tailbase','tailflukes','tailfan','hairL','hairR','hairback'];
+ const rotations=()=>joints.map(name=>find(name).quaternion.clone());
+ const compare=base=>rotations().map((q,i)=>q.angleTo(base[i]));
+ const actor={x:100,y:300,width:180,height:240};
+ let frame=0;
+ const tick=(x,y,interaction={},activity='idle')=>{
+  const context={actor,pointer:{x:x+actor.x,y:y+actor.y,hovering:false},interaction,sampledAtUptime:++frame/30};
+  motion.contextChanged(context);motion.update(1/30,frame*1000/30,activity,context);
+ };
+ try{
+  // Outside the rectangular window, and thus also outside the native hit mask.
+  tick(191,158);
+  const early=rotations();
+  assert.ok(read('LookRight')>.3);
+  motion.rest(false);tick(500,158);
+  assert.ok(compare(early)[0]<.025,'the eyes lead the head');
+  for(let i=0;i<22;i++)tick(191,158);
+  assert.ok(read('LookRight')>.59);
+  const right=rotations();
+  motion.rest(false);
+  for(let i=0;i<23;i++)tick(500,158);
+  assert.ok(compare(right)[0]>.2,'local head follow');
+  assert.equal(model.root.rotation.y,0);
+  for(let i=0;i<22;i++)tick(-8,227,{input:true});
+  assert.ok(read('LookUp')>.25&&read('LookLeft')>.25,'Y is up even with a panel focused');
+  for(let i=0;i<34;i++)tick(40,110,{menu:true});
+  assert.ok(gaze()<.001);
+  motion.rest(false);
+  for(let i=0;i<80;i++)tick(160,115);
+  assert.ok(read('Blink')>.99&&gaze()<.001,'idle blink withdraws the entire iris');
+  for(const cue of ['nod','celebrate']){
+   motion.rest(false);motion.react(cue);
+   for(let i=0;i<(cue==='nod'?13:20);i++)tick(130,188);
+   assert.ok(read(cue==='nod'?'Blink':'Joy')>.98&&gaze()<.001);
+  }
+  motion.rest(false);motion.setActivity('working',true);
+  for(let i=0;i<24;i++)tick(152,175,{},'working');
+  assert.ok(read('Focus')>.85&&read('LookRight')>.18);
+  motion.setActivity('dreaming',true);tick(70,120,{},'dreaming');assert.equal(gaze(),0);
+  motion.setActivity('idle',true);
+  const drag=(vx,vy,count=19)=>{
+   motion.rest(false);
+   for(let i=0;i<count;i++)tick(88+i*vx,120+i*vy,{dragging:true});
+   return rotations();
+  };
+  const rest=drag(0,0),slow=drag(3,0);
+  const fast=drag(21,0);
+  assert.ok(compare(rest).every(angle=>angle>.02),'chest, head, locks and all three tail joints respond');
+  assert.ok(compare(rest)[1]>slow[1].angleTo(rest[1])*3,'speed affects lean');
+  const left=drag(-21,0);assert.ok(left[1].z>rest[1].z&&rest[1].z>fast[1].z);
+  const up=drag(0,20),down=drag(0,-20);assert.ok(up[2].x<rest[2].x&&down[2].x>rest[2].x);
+  tick(70,180);assert.ok(compare(rest)[4]>.03,'fin retains momentum on release');
+  for(let i=0;i<60;i++)tick(500,158);
+  const released=rotations();assert.ok(gaze()<.0001);
+  motion.rest(false);
+  for(let i=0;i<80;i++)tick(500,158);
+  assert.ok(compare(released).every(angle=>angle<.002),'returns to the same authored frame without drift');
+  motion.rest(true);tick(153,115);assert.equal(gaze(),0);
+  motion.rest(false);tick(153,115);assert.ok(gaze()>.2);
+  motion.dispose();assert.equal(gaze(),0,'model replacement releases the overlay');
+  const replacement=await CharacterMotion.load(model);
+  replacement.attach(new Scene(),new OrthographicCamera());
+  replacement.update(1/30,0,'idle');
+  assert.equal(gaze(),0,'replacement has no stale target');
+  replacement.dispose();
+  // A model with an incomplete eye map must keep its legacy pointer turn.
+  delete eye.morphTargetDictionary.Joy;
+  const fallback=await CharacterMotion.load(model);
+  fallback.attach(new Scene(),new OrthographicCamera());
+  fallback.update(.1,0,'idle',{actor,pointer:{x:255,y:430,hovering:true},interaction:{}});
+  assert.ok(model.root.rotation.y>0&&gaze()===0);
+  fallback.dispose();
+ }finally{motion.dispose();model.dispose();}
 });
 
 test('disposing the desktop rig removes its prop and cancels a late native launch once',async t=>{

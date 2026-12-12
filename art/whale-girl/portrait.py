@@ -36,7 +36,7 @@ def paint_face(face, surface, fabric):
         tree.links.new(color.outputs["Color"],tree.nodes.get("Material Output").inputs["Surface"])
 
     painted_color(pearl,"Face paint")
-    painted_color(iris,"Iris")
+    painted_color(iris,"Face paint")
     painted_color(white,"Face paint")
 
     def oval(x,z,w,h):
@@ -156,7 +156,7 @@ def paint_face(face, surface, fabric):
         shape=top[::-1]+bottom[1:-1]
         obj=disc("Sapphire iris."+side,shape,iris,.014,sign,rings=24)
         obj["caelisLayer"]="painted_irises"
-        colors=obj.data.color_attributes.new(name="Iris",type="FLOAT_COLOR",domain="POINT")
+        colors=obj.data.color_attributes.new(name="Face paint",type="FLOAT_COLOR",domain="POINT")
         iris_shadow=Vector((.012,.019,.085))
         sapphire=Vector((.042,.078,.274))
         sky=Vector((.168,.387,.825))

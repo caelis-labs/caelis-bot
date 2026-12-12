@@ -253,6 +253,9 @@ def bind_clay(scene,rig,source):
         if arm:
             limb,arm_weights=hand.fit(hand.reflect(p))
             pos=pos.lerp(limb,arm)
+            # The elbow folds against the ribs when typing. Residual hip
+            # influence here pinches the inside of the elbow as the chest banks.
+            weights['chest']+=weights.pop('pelvis')
             weights={name:w*(1-arm) for name,w in weights.items()}
             weights.update({name:w*arm for name,w in arm_weights.items()})
         if arm>.99 and p.z<.659:outline_indices.append(v.index)

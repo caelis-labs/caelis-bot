@@ -97,7 +97,8 @@ tail_root = (0,.145,.712)
 bend = (.305,.555,.432)
 fork = (.71,.505,.572)
 for name, start, end, parent in [
-    ("tail.base",tail_root,bend,"pelvis"), ("tail.flukes",bend,fork,"tail.base")
+    ("tail.base",tail_root,bend,"pelvis"), ("tail.flukes",bend,fork,"tail.base"),
+    ("tail.fan",fork,(fork[0],fork[1],fork[2]+.246),"tail.flukes")
 ]:
     bone = rig.data.edit_bones.new(name)
     bone.head, bone.tail = start, end
@@ -316,6 +317,14 @@ for i,(x,lo,hi,depth) in enumerate(stations):
 faces.extend([tuple(reversed(range(16))),tuple(range(len(verts)-16,len(verts)))])
 flukes=surface("Paired whale flukes",verts,[tuple(reversed(f)) for f in faces],tail_paint,"tail.flukes",2)
 countershade(flukes,16)
+# Keep the saddle welded to the stem while the blades flex about the fork.
+fan=flukes.vertex_groups.new(name="tail.fan")
+for v in flukes.data.vertices:
+    reach=(v.co-Vector(fork)).length
+    t=max(0,min(1,(reach-.063)/.196))
+    weight=t*t*(3-2*t)
+    flukes.vertex_groups["tail.flukes"].add([v.index],1-weight,"REPLACE")
+    fan.add([v.index],weight,"REPLACE")
 
 from fit import fit
 fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols)

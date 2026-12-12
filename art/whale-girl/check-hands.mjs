@@ -35,6 +35,7 @@ for(let i=0;i<position.count;i++){
   }
   assert.ok(Math.abs(total-1)<.0002,'unnormalized arm skin weights');
   for(const side of ['L','R']){
+    if(blend.has('forearm'+side))assert.ok(!blend.has('pelvis'),'hip influence pinches the elbow when leaning');
     if(blend.has('chest')&&blend.has('upper_arm'+side))shoulders[side]++;
     if(blend.has('pelvis')&&blend.has('leg'+side))hips[side]++;
     if((blend.has('forearm'+side)||blend.has('forearm_twist'+side))&&blend.has('hand'+side))wrists[side]++;

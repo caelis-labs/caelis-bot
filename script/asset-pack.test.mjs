@@ -31,6 +31,10 @@ test('verified import is exact, rejects extra source files, symlinks and corrupt
   invalid.characters[1].variants[0].presentation.feedback.touch='not-in-the-glb';
   writeFileSync(join(source,manifestPath),JSON.stringify(invalid));
   await assert.rejects(verifyPack(source),/missing or ambiguous mapped clip/);
+  const broken=structuredClone(m);
+  broken.characters[1].variants[0].presentation.pointer.tail[2]='tail.missing';
+  writeFileSync(join(source,manifestPath),JSON.stringify(broken));
+  await assert.rejects(verifyPack(source),/missing or ambiguous pointer node/);
   writeFileSync(join(source,manifestPath),JSON.stringify(m));
   const original=readFileSync(join(dest,m.files[0].path));
   writeFileSync(join(source,'authoring.blend'),'private');await assert.rejects(importPack(source,dest),/unlisted/);rmSync(join(source,'authoring.blend'));
@@ -63,6 +67,9 @@ test('v5 validates presentation and visibility while v4 manifests retain their o
  reject(m=>{m.characters[1].hidden='yes';});
  reject(m=>{m.characters[1].variants[0].presentation.feedback.click='nod';});
  reject(m=>{m.characters[1].variants[0].presentation.turn=2;});
+ reject(m=>{m.characters[1].variants[0].presentation.pointer.tail=['tail'];});
+ reject(m=>{m.characters[1].variants[0].presentation.pointer.chest='head';});
+ reject(m=>{m.characters[0].variants[0].presentation.pointer=m.characters[1].variants[0].presentation.pointer;});
  reject(m=>{m.characters[1].variants[0].presentation.idle.push('idle');});
  reject(m=>{m.characters[1].variants[0].presentation.rig='desktop-pet-v1';});
  const legacy=readManifest();

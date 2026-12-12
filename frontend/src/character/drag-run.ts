@@ -11,6 +11,7 @@ export class DragMotion {
  private snapshot:DesktopContext|undefined;
  private previous:{x:number;y:number;time:number}|undefined;
  private clock=0;private age=Infinity;private targetSpeed=0;private targetYaw=0;
+ velocityX=0;velocityY=0;
  private speed=new Spring();private blend=new Spring();private facing=new Spring();
  phase=0;amount=0;yaw=0;pace=0;
  update(dt:number,context?:DesktopContext){
@@ -26,6 +27,7 @@ export class DragMotion {
      if(elapsed>.008&&elapsed<.6){
       const scale=clamp(context.actor.width/180,.65,1.6);
       const vx=(x-this.previous.x)/elapsed/scale,vy=(y-this.previous.y)/elapsed/scale;
+      this.velocityX=clamp(vx/650,-1,1);this.velocityY=clamp(vy/650,-1,1);
       this.targetSpeed=clamp(Math.hypot(vx,vy),0,1400);this.age=0;
       if(this.targetSpeed>18)this.targetYaw=Math.abs(vx)>Math.abs(vy)*.22?Math.sign(vx)*1.15:0;
      }
@@ -34,6 +36,7 @@ export class DragMotion {
    }else this.previous=undefined;
   }
   if(!dragging){this.previous=undefined;this.targetSpeed=0;this.targetYaw=0;}
+  if(!dragging||this.age>=.22||this.targetSpeed<=18)this.velocityX=this.velocityY=0;
   const speed=this.speed.step(dragging&&this.age<.22?this.targetSpeed:0,dt,.18);
   this.pace=clamp(speed/650,0,1);
   this.amount=this.blend.step(dragging?clamp((speed-12)/90,0,1):0,dt,dragging?.16:.30);
@@ -42,7 +45,7 @@ export class DragMotion {
   this.phase=(this.phase+dt*Math.PI*2*(1.35+this.pace*1.15)*this.amount)%(Math.PI*2);
   return this;
  }
- reset(){this.snapshot=undefined;this.previous=undefined;this.age=Infinity;this.targetSpeed=this.targetYaw=0;this.speed.reset();this.blend.reset();this.facing.reset();this.phase=this.amount=this.yaw=this.pace=0;}
+ reset(){this.velocityX=this.velocityY=0;this.snapshot=undefined;this.previous=undefined;this.age=Infinity;this.targetSpeed=this.targetYaw=0;this.speed.reset();this.blend.reset();this.facing.reset();this.phase=this.amount=this.yaw=this.pace=0;}
 }
 
 type Bone={node:Object3D;bind:Quaternion;position:Vector3;before:Quaternion;beforePosition:Vector3};
