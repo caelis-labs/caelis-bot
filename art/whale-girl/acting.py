@@ -208,10 +208,17 @@ def author_clips(rig, meshes, fit_landmark):
         rig.animation_data.action=action
         slot=action.slots[0]
         rig.animation_data.action_slot=slot
-        # Replace only the arm and hand orientations owned by this gesture.
+        # Clear the imported per-frame keys on the channels we reauthor.
+        # Otherwise a weight shift lasts one frame at each celebration beat.
         bag=action.layers[0].strips[0].channelbag(slot)
+        rotations=[joint+"."+side for side in ("L","R") for joint in ("upper_arm","forearm","hand")]
+        if label=="celebrate":
+            rotations.extend(("chest","leg.L","knee.L","foot.L"))
+        replaced={rig.pose.bones[name].path_from_id("rotation_quaternion") for name in rotations}
+        if label=="celebrate":
+            replaced.add(rig.pose.bones["leg.L"].path_from_id("location"))
         for curve in list(bag.fcurves):
-            if any('["'+joint+'.' in curve.data_path for joint in ("upper_arm","forearm","hand")) and curve.data_path.endswith("rotation_quaternion"):
+            if curve.data_path in replaced:
                 bag.fcurves.remove(curve)
         for mesh in meshes:
             keys=mesh.data.shape_keys

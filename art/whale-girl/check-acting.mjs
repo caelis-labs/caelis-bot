@@ -71,6 +71,17 @@ for(const [name,key,seconds] of [
   if (name==='celebrate') {
     assert.ok(point('handR').y>point('head').y && point('footL').y>point('footR').y+.06,
       'lift the opposite foot during the wave');
+    // A correct peak can still be a single-frame pop over baked leg keys.
+    const joints=['footL','kneeL','head'];
+    let previous;
+    for(let frame=0;frame<=Math.round(clip.duration*30);frame++){
+      mixer.setTime(frame/30);
+      const pose=joints.map(point);
+      if(previous)for(const [index,p] of pose.entries()){
+        assert.ok(p.distanceTo(previous[index])<.035,'celebration jump on '+joints[index]+' at frame '+(frame+1));
+      }
+      previous=pose;
+    }
   }
   const end=weights(clip.duration);
   for(let i=0;i<faces.length;i++){
