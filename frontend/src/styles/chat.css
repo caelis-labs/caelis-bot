@@ -621,37 +621,6 @@ button.sent-file:focus-visible {
   outline-offset: 2px;
 }
 
-.artifact-context-menu {
-  position: fixed;
-  z-index: 80;
-  width: 195px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--caelis-popover);
-  box-shadow: var(--shadow-popover);
-  transform-origin: top left;
-}
-
-.artifact-context-menu button {
-  display: block;
-  width: 100%;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  transition: background-color var(--duration-fast) ease;
-}
-
-.artifact-context-menu button:hover,
-.artifact-context-menu button:focus-visible {
-  background: var(--caelis-hover);
-}
-
 /* Markdown & Copy Controls */
 .copy-text {
   display: grid;
@@ -2185,8 +2154,7 @@ button.sent-file:focus-visible {
     }
   }
   .attachment-menu,
-  .message-menu,
-  .artifact-context-menu {
+  .message-menu {
     animation: popover-pop var(--duration-fast) var(--ease-out);
   }
 }
@@ -2279,7 +2247,12 @@ button.sent-file:focus-visible {
 .message-menu {
   position: fixed;
   z-index: 60;
-  width: 168px;
+  width: max-content;
+  min-width: min(168px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);

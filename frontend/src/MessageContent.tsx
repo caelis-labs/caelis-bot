@@ -4,7 +4,7 @@ import Markdown, {type ExtraProps, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CheckIcon } from './SettingsIcons';
 import { backend, desktop } from './desktop';
-import { cleanMediaLabel, isLocalChatFile, messageURL } from './message-url';
+import { cleanMediaLabel, messageURL } from './message-url';
 import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
 import { markdownChunks } from './markdown-chunks';
@@ -12,6 +12,7 @@ import { remarkChatA2ui } from './chat-a2ui-markdown';
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
 import { ChatA2uiBlock } from './ChatA2uiBlock';
 import { ChatA2uiReply } from './chat-a2ui-submit';
+import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
 import { ArtifactLink } from './ArtifactLink';
 import { MessageImage } from './MediaMessage';
 import type { ChatLink } from './backend/contract';
@@ -34,9 +35,18 @@ function plain(children:ReactNode):string {
 }
 function ExternalLink({url,children,report}:{url?:string;children:ReactNode;report:(error:string)=>void}) {
  const {t} = useI18n();
+ const {anchor,trigger,close}=useChatMenu();
  const safe=messageURL(url??'');
  if(!safe)return <span>{children}</span>;
- return <button type="button" role="link" className="message-link" title={safe} onClick={()=>void backend('OpenMessageLink',safe).catch(()=>report(t('chat.openLinkFailed')))}>{children}</button>;
+ const open=()=>void backend('OpenMessageLink',safe).catch(()=>report(t('chat.openLinkFailed')));
+ const copy=()=>void desktop('CopyText',safe).catch(()=>report(t('chat.copyFailed')));
+ return <>
+  <button type="button" role="link" className="message-link" title={safe} onClick={open} {...trigger}>{children}</button>
+  {anchor&&<ChatActionMenu anchor={anchor} label={t('chat.linkActions')} close={close} actions={[
+   {label:t('chat.openLink'),run:open},
+   {label:t('chat.copyLink'),run:copy},
+  ]}/>}
+ </>;
 }
 type A2uiState = 'receiving' | 'final';
 
@@ -82,17 +92,14 @@ function MarkdownLink({href, label, image=false}:{href: string|undefined; label:
  if(target?.image){
   const display = cleanMediaLabel(rawLabel, target.file.name || t('chat.imageOpen')) || t('chat.imageOpen');
   const caption=display===target.file.name||display!==rawLabel.trim()?undefined:display;
-  return <MessageImage value={target.image} label={display} caption={caption} inline report={report}/>;
+  return <MessageImage key={target.image.id} value={target.image} label={display} caption={caption} inline report={report}/>;
  }
  if(href===unavailableImage || target && !target.file.id && localImageDestination(target.destination,image)){
   const display = cleanMediaLabel(rawLabel, target?.file.name ?? '');
   return <span className="message-media-label">{display || label}</span>;
  }
- if(target&&isLocalChatFile(target.file.id)){
-  return <button type="button" role="link" className="message-link" title={target.file.name} onClick={()=>void desktop('OpenLocalChatFile',target.file.id).catch(()=>report(t('chat.artifactUnavailable')))}>{label}</button>;
- }
- if(target)return <ArtifactLink file={target.file} label={label} report={report}/>;
- return <ExternalLink url={href} report={report}>{label}</ExternalLink>;
+ if(target)return <ArtifactLink key={target.file.id} file={target.file} label={label} report={report}/>;
+ return <ExternalLink key={href} url={href} report={report}>{label}</ExternalLink>;
 }
 
 function MarkdownParagraph({node,children}: React.ComponentProps<'p'> & ExtraProps) {
@@ -118,7 +125,16 @@ function MarkdownImage({src,alt}:React.ComponentProps<'img'>) {
 function MarkdownPre({children}:React.ComponentProps<'pre'>) {
  const {t} = useI18n();
  const {report} = useContext(MarkdownChunkContext);
- return <div className="code-block"><CopyText text={plain(children)} label={t('chat.copyCode')} report={report}/><pre tabIndex={0}>{children}</pre></div>;
+ const {anchor,trigger,close}=useChatMenu();
+ const text=plain(children);
+ const label=t('chat.copyCode');
+ return <div className="code-block">
+  <CopyText text={text} label={label} report={report}/>
+  <pre tabIndex={0} {...trigger}>{children}</pre>
+  {anchor&&<ChatActionMenu anchor={anchor} label={label} close={close} actions={[
+   {label,run:()=>void desktop('CopyText',text).catch(()=>report(t('chat.copyFailed')))},
+  ]}/>}
+ </div>;
 }
 
 function MarkdownTable({children}:React.ComponentProps<'table'>) {

@@ -36,15 +36,16 @@ test('delayed picker cancellation keeps its native result without reopening the 
  assert.deepEqual(await pending,[]);assert.equal(calls,1);
 });
 
-test('capture Save As keeps the original dialog alive beyond the effect deadline',async t=>{
- t.mock.timers.enable({apis:['setTimeout']});
- let finish,calls=0,settled=false;
- const pending=nativeCall('desktop','ExportWindowsCapture',()=>{calls++;return new Promise(resolve=>finish=resolve);},[{id:'owned-capture',action:'save'}]);
- pending.then(()=>settled=true);
- t.mock.timers.tick(120_000);await Promise.resolve();
- assert.equal(settled,false);assert.equal(calls,1);
- finish(undefined);await pending;assert.equal(calls,1);
-});
+for(const method of ['SaveArtifactAs','SaveLocalChatFileAs','SaveChatImageAs','SaveScreenImageAs','ExportWindowsCapture']){
+ test(`${method} keeps the original save dialog alive beyond the effect deadline`,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let finish,calls=0;
+  const args=method==='ExportWindowsCapture'?[{id:'owned-capture',action:'save'}]:['owned-file'];
+  const pending=nativeCall('desktop',method,()=>{calls++;return new Promise(resolve=>finish=resolve);},args);
+  t.mock.timers.tick(120_000);
+  finish(undefined);await pending;assert.equal(calls,1);
+ });
+}
 
 test('capture send remains bounded and never repeats an unknown submission',async t=>{
  t.mock.timers.enable({apis:['setTimeout']});

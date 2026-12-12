@@ -216,6 +216,21 @@ func (s *Service) SaveArtifactAs(id, name string) error {
 	if err != nil {
 		return err
 	}
+	source, err := os.Open(path)
+	if err != nil {
+		return errors.New("文件已不可用")
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("文件已不可用")
+	}
+	return s.saveFileAs(path, name, source)
+}
+
+// Keep the verified source open while the native picker is up. Never reopen
+// a path from a message after the user has chosen the destination.
+func (s *Service) saveFileAs(path, name string, source io.Reader) error {
 	if s.saveArtifactPath == nil {
 		return errors.New("另存为暂不可用")
 	}
@@ -229,15 +244,6 @@ func (s *Service) SaveArtifactAs(id, name string) error {
 	}
 	if filepath.Clean(target) == filepath.Clean(path) {
 		return nil
-	}
-	source, err := os.Open(path)
-	if err != nil {
-		return errors.New("文件已不可用")
-	}
-	defer source.Close()
-	info, err := source.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("文件已不可用")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".caelis-artifact-*")
 	if err != nil {

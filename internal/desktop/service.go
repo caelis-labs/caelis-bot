@@ -136,7 +136,7 @@ type Service struct {
 	resolveArtifactCopy     func(string) (api.TaskFileCopy, error)
 	originalMediaImage      func(string) (api.InputFile, []byte, error)
 	revealMediaFile         func(string) error
-	originalScreenImage     func(string) (api.InputFile, error)
+	originalScreenImage     func(string) (api.InputFile, []byte, error)
 	submitLocalImageQuote   func(context.Context, api.Submission, func(api.Item, string) (api.InputFile, error)) (api.Receipt, error)
 	openArtifactFile        func(string) error
 	saveArtifactPath        func(string) (string, error)

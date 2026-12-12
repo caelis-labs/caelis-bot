@@ -63,7 +63,8 @@ func (s *Service) quotedMediaFile(item api.Item, id string) (api.InputFile, erro
 	}
 	if screenID, ok := strings.CutPrefix(id, "screen:"); ok && item.Screen != nil &&
 		slices.ContainsFunc(item.Screen.Images, func(image api.ScreenImage) bool { return image.ID == screenID }) {
-		return OriginalScreenImage(s, screenID)
+		file, _, err := OriginalScreenImage(s, screenID)
+		return file, err
 	}
 	matches := func(image api.MediaImage) bool { return image.ID == id && !image.Unavailable }
 	if item.Media != nil && slices.ContainsFunc(item.Media.Images, matches) ||
