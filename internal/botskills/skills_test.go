@@ -211,8 +211,8 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 		t.Fatal("invalid bundled metadata")
 	}
 	catalog := Instructions(p)
-	if !strings.Contains(string(body), "(references/a2ui-chat.md)") || strings.Contains(catalog, "Desktop chat presentation") {
-		t.Fatal("desktop presentation must be available through on-demand bot-core routing")
+	if !strings.Contains(description, "A2UI") || !strings.Contains(string(body), "(references/a2ui-chat.md)") || strings.Contains(catalog, "references/") {
+		t.Fatal("discover A2UI through metadata and load its reference only through the manual")
 	}
 	_, skillBody, hasBody := strings.Cut(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n---\n")
 	if strings.Contains(catalog, "bot-dream") {
@@ -270,7 +270,43 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 	}
 }
 
-func TestInstalledA2uiReferenceDocumentsCharts(t *testing.T) {
+func TestInstalledTaskRouting(t *testing.T) {
+	path, err := InstallProject(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text",
+		"native completion notice", "no signal", "reasonable time to recheck", "one timed wake only if",
+		"Never poll, chain timers or promise real-time monitoring",
+		"legacy callbacks as read-only", "confirmed delivery of the final page",
+	} {
+		if !strings.Contains(index, required) {
+			t.Errorf("missing shared guidance %q", required)
+		}
+	}
+	_, description := metadata(string(body))
+	if strings.Contains(description, "callback") || strings.Contains(description, "local events") {
+		t.Error("retired callback capability advertised in discovery")
+	}
+	for _, retired := range []string{"register a local callback", "register a callback", "reliable event", "listen for"} {
+		if strings.Contains(index, retired) {
+			t.Errorf("retired callback route %q in the manual", retired)
+		}
+	}
+	for _, detail := range []string{"eventCallbackAvailable", "read_callback", "createSurface", "Event("} {
+		if strings.Contains(index, detail) {
+			t.Errorf("keep %q in its workflow reference", detail)
+		}
+	}
+}
+
+func TestInstalledA2uiReference(t *testing.T) {
 	path, err := Install(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -279,8 +315,12 @@ func TestInstalledA2uiReferenceDocumentsCharts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(body)
-	for _, required := range []string{"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped"} {
+	text := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
+		"plain text", "original Session", "Web cannot submit", "static Markdown",
+		"cannot grant permission", "original receipt", "Keep secrets out",
+	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("installed a2ui-chat.md missing %q", required)
 		}

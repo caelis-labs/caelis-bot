@@ -87,6 +87,44 @@ test('the examples compile to one v1.0 surface each and are accepted by the pinn
  }
 });
 
+test('bot-core examples work inline and retain useful text on static channels', async () => {
+ const guide = readFileSync(new URL('../internal/botskills/skills/bot-core/references/a2ui-chat.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+ const examples = [...guide.matchAll(/^```text\n([\s\S]*?)\n```$/gm)];
+ const cards = new Map();
+ for (const [, example] of examples) {
+  const {blocks} = render(example);
+  assert.equal(blocks.length, 1, example);
+  const [{body, closed, permitted}] = blocks;
+  assert.ok(closed && permitted, example);
+  const prose = readableChatReply(example, false, '');
+  assert.ok(prose && example.startsWith(prose + '\n\n<a2ui>'), 'keep a readable lead outside the card');
+  const {message, diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic, undefined, JSON.stringify(diagnostic));
+  assert.equal(message.version, '1.0');
+  const kind = message.createSurface.components.find(c => ['List', 'Table', 'ChoicePicker'].includes(c.component))?.component;
+  assert.ok(kind && !cards.has(kind), example);
+  cards.set(kind, body);
+ }
+ assert.deepEqual([...cards.keys()].sort(), ['ChoicePicker', 'List', 'Table']);
+ for (const chinese of [false, true]) {
+  assert.match(projectChannelCard(cards.get('List'), chinese), /Library.*10:00[\s\S]*Florist.*10:45[\s\S]*Bakery.*11:30/);
+  assert.match(projectChannelCard(cards.get('Table'), chinese), /Train.*25 min.*\$8[\s\S]*Bus.*45 min.*\$3/);
+  assert.match(projectChannelCard(cards.get('ChoicePicker'), chinese), /Walking[\s\S]*Cycling[\s\S]*Suggest a route/);
+ }
+ await withCard(cards.get('ChoicePicker'), async ({data, press, find, sent}) => {
+  assert.equal(find('send').toJSON().enabled, false);
+  data.set('/mode', ['walking']);
+  assert.equal(find('send').toJSON().enabled, true);
+  await press('clear');
+  assert.deepEqual(data.get('/mode'), []);
+  assert.equal(find('send').toJSON().enabled, false);
+  data.set('/mode', ['cycling']);
+  assert.deepEqual(sent, []);
+  await press('send');
+  assert.deepEqual(sent, ['Suggest a cycling route to the park.']);
+ });
+});
+
 test('composed layouts compile, project initial data, and open in the packaged authoring preview', () => {
  const fixtures = [
   ['telegram-connection', /连接 Telegram/, 40],

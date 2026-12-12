@@ -328,7 +328,7 @@ func TestNativeHostIntegration(t *testing.T) {
 	// Instrument only this temporary installed bundle. Assert staged native reads
 	// without coupling the contract to the guide's editorial headings.
 	skillMarkers := map[string]string{}
-	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md"} {
+	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "references/a2ui-chat.md"} {
 		path := filepath.Join(filepath.Dir(skillPath), relative)
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -624,7 +624,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		s := openResident()
 		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}, {Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", "tasks.md")}}}
-		for _, ref := range []string{"interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md"} {
+		refs := []string{"interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
+		for _, ref := range refs {
 			steps = append(steps, modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", ref)}})
 		}
 		model.set("CASE_SKILL", steps...)
@@ -639,7 +640,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 			t.Fatal("native user input did not preserve submission identity")
 		}
 		requests := model.seen("CASE_SKILL")
-		if len(requests) != 7 {
+		if len(requests) != len(steps)+1 {
 			t.Fatalf("skill/reference loading did not complete: %d requests", len(requests))
 		}
 		first, _ := json.Marshal(requests[0])
@@ -654,7 +655,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) || strings.Contains(string(second), skillMarkers["references/tasks.md"]) || !strings.Contains(string(third), skillMarkers["references/tasks.md"]) {
 			t.Fatal("progressive native reads did not expose skill and reference")
 		}
-		for i, marker := range []string{skillMarkers["references/interactions.md"], skillMarkers["references/screen-input.md"], skillMarkers["references/recovery.md"], skillMarkers["references/telegram-setup.md"]} {
+		for i, ref := range refs {
+			marker := skillMarkers["references/"+ref]
 			before, _ := json.Marshal(requests[i+2])
 			after, _ := json.Marshal(requests[i+3])
 			if strings.Contains(string(before), marker) || !strings.Contains(string(after), marker) {

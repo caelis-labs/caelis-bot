@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -123,5 +124,34 @@ func TestMalformedNotebookRuleMarkersKeepOriginal(t *testing.T) {
 	}
 	if body, err := os.ReadFile(path); err != nil || string(body) != original {
 		t.Fatal("failed recovery changed the user's document", err)
+	}
+}
+
+func TestPersonalAgentDecisionBoundaries(t *testing.T) {
+	rules := strings.Join(strings.Fields(string(personalAgentRules)), " ")
+	remaining := rules
+	for _, step := range []string{
+		"native completion notice", "no signal", "one timed wake only if", "reasonable time to recheck",
+		"Never poll, chain timers or promise real-time monitoring",
+	} {
+		var found bool
+		_, remaining, found = strings.Cut(remaining, step)
+		if !found {
+			t.Fatalf("missing or out-of-order waiting guidance at %q", step)
+		}
+	}
+	for _, retired := range []string{"one-shot callback", "reliable event", "register a callback"} {
+		if strings.Contains(rules, retired) {
+			t.Errorf("retired callback route %q in Personal Agent rules", retired)
+		}
+	}
+	for _, boundary := range []string{
+		"bot-core", "A2UI", "plain text", "Approve authorized low-risk", "reject unnecessary high-risk",
+		"Leave necessary high-risk actions pending", "original request and options",
+		"user-only", "Guardian", "original receipt", "without replay", "read-only `ChatHistory/`", "grant no authority",
+	} {
+		if !strings.Contains(rules, boundary) {
+			t.Errorf("missing Personal Agent boundary %q", boundary)
+		}
 	}
 }
