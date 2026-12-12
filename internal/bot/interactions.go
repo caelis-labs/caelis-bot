@@ -43,10 +43,7 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 			}
 		}
 		approval, err := port.DecideWorkerApproval(ctx, decision)
-		if err != nil {
-			return compactValue(map[string]any{"ok": false, "outcome": "unknown", "data": approval, "error": map[string]string{"code": "native_decision", "message": err.Error()}}, true)
-		}
-		return compactValue(map[string]any{"ok": true, "outcome": approval.Status, "data": approval, "next": map[string]any{"tool": "bot_interactions", "request": map[string]any{"type": "list"}}}, false)
+		return decisionResult(decision.ID, approval, err)
 	case "present":
 		presenter, ok := port.(api.WorkerQuestionPresenter)
 		if !ok {
@@ -76,4 +73,49 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 		return compactValue(map[string]any{"ok": receipt.Outcome == "accepted", "outcome": receipt.Outcome, "data": receipt}, receipt.Outcome != "accepted")
 	}
 	return compactError("invalid_arguments", errors.New("unknown Worker interaction action"))
+}
+
+// A returned approval can be a previously settled record. Only the native
+// resolution can identify the chosen response, never the attempted choice.
+func decisionResult(id string, approval api.Approval, err error) api.ToolResult {
+	status := approval.Status
+	if err != nil || status == "" {
+		status = "unknown"
+	}
+	confirmed := status == "sent" || status == "resolved"
+	value := map[string]any{"ok": confirmed, "outcome": status, "data": approval}
+	if confirmed {
+		value["guidance"] = approvalGuidance(approval)
+	} else {
+		value["guidance"] = "Decision unconfirmed. Do not send it again. Check only the original approval receipt."
+		value["next"] = approvalRead(id)
+		value["error"] = map[string]string{"code": "native_decision", "message": "Worker decision unconfirmed."}
+	}
+	return compactValue(value, !confirmed)
+}
+
+func approvalRead(id string) map[string]any {
+	return map[string]any{"tool": "bot_interactions", "request": map[string]any{"type": "read", "kind": "approval", "id": id}}
+}
+
+func approvalGuidance(a api.Approval) string {
+	switch a.Status {
+	case "sent":
+		return "Decision sent. Delivery alone confirms neither approval nor execution. Wait for the Worker result."
+	case "resolved":
+		if a.Resolution == nil {
+			return "Approval request closed without a known decision. Do not infer approval or execution."
+		}
+		return "Approval request closed. Use the recorded resolution. Verify execution separately from the Worker result."
+	case "pending":
+		for _, choice := range a.Choices {
+			switch choice.Scope {
+			case "session", "conversation", "allow_session":
+				return "A session or conversation grant can cover later matching requests in this Worker session. Prefer a one-time choice when offered. Use broader scope only when explicitly authorized."
+			}
+		}
+	case "unknown", "sending", "dispatching":
+		return "Decision unconfirmed. Keep the original receipt and do not repeat the decision."
+	}
+	return ""
 }

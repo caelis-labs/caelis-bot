@@ -31,7 +31,7 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			const revision = "observed-opaque-revision"
 			var revised atomic.Bool
 			resultText := "Original Worker result"
-			if mode == "chunks" || mode == "folded-result" || mode == "skipped-chunk" {
+			if mode == "whole-page" || mode == "chunks" || mode == "folded-result" || mode == "skipped-chunk" {
 				resultText = strings.Repeat("完整结果", 2000)
 			}
 			if mode == "full-pages" {
@@ -145,8 +145,10 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			switch mode {
 			case "older-result", "newer-unread-result":
 				args["messageId"] = "msg-" + opaque(threadID, old.ID, "old-result")
-			case "whole-page", "folded-result":
+			case "whole-page":
 				args = map[string]any{}
+			case "folded-result":
+				args = map[string]any{"view": "preview"}
 			case "missing-message":
 				args["messageId"] = "missing"
 			case "invalid-cursor":
@@ -170,14 +172,14 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			case "full-pages", "revision-between-pages":
 				// The first page can carry an exact short result even in preview.
 				// The next page must carry the original long result, not its fold.
-				if out := call("read", map[string]any{"offset": 0, "limit": 1}); out.IsError {
+				if out := call("read", map[string]any{"offset": 0, "limit": 1, "view": "preview"}); out.IsError {
 					t.Fatal(out)
 				}
 				checkNoUpdate()
 				if mode == "revision-between-pages" {
 					revised.Store(true)
 				} else {
-					preview := call("read", map[string]any{"offset": 2, "limit": 1})
+					preview := call("read", map[string]any{"offset": 2, "limit": 1, "view": "preview"})
 					if preview.IsError || preview.OnDelivery != nil {
 						t.Fatal("folded preview was accepted as a full result")
 					}

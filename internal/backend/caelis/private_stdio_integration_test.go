@@ -354,7 +354,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 					t.Fatal("Core failed to initialize resident stdio", value(server.Warning))
 				}
 				return value(server.Ready) && slices.Equal(sortedTools(server.Tools),
-					[]string{"bot_delegate", "bot_gesture", "bot_interactions", "bot_schedule", "bot_schedule_update", "bot_tasks"})
+					[]string{"bot_delegate", "bot_interactions", "bot_schedule", "bot_schedule_update", "bot_tasks"})
 			}
 		}
 		return false
@@ -560,7 +560,7 @@ return 'RESIDENT_SCOPE_OK';
 	if !strings.Contains(workerOutput, strings.TrimSpace(payload)) || strings.Count(workerOutput, "not_found") != 6 {
 		t.Fatal("original Worker catalog or native attachment Read differs", workerOutput)
 	}
-	t.Log("native Worker tool search returned not_found for all six resident tools and found Read; Read returned the selected attachment bytes")
+	t.Log("native Worker tool search returned not_found for the five resident tools and retired gesture and found Read; Read returned the selected attachment bytes")
 	for _, server := range readStatus(s, original.Binding.SessionId).Servers {
 		if server.Name == privateTasksService {
 			t.Fatal("Worker inherited private services")
@@ -753,7 +753,6 @@ return 'RESIDENT_SCOPE_OK';
 	})
 	review(`{"option_id":"allow_once"}`, nil)
 	run("CASE_STDIO_NATIVE_SCHEDULE_CONTEXT", "bot_schedule", map[string]any{"request": map[string]any{"type": "context"}}, nil)
-	run("CASE_STDIO_NATIVE_GESTURE", "bot_gesture", map[string]any{"action": "nod"}, nil)
 	schedule := map[string]any{"type": "after", "id": "native-reviewed-schedule", "seconds": 3600, "context": "Read the original fixture result."}
 	scheduleArgs := map[string]any{"request": schedule}
 	review(`{"option_id":"cancel","rationale":"Reject the synthetic registration."}`, nil)

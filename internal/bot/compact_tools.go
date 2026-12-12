@@ -70,9 +70,6 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	if name == "bot_dream" {
 		return r.callDreamTool(ctx, args)
 	}
-	if name == "bot_gesture" {
-		return compact(r.callLegacyTool(ctx, name, raw), nil)
-	}
 	if name == "bot_delegate" {
 		return r.callDelegate(ctx, args)
 	}
@@ -95,9 +92,12 @@ func compactError(code string, err error) api.ToolResult {
 	}
 	return compactValue(v, true)
 }
+
+const modelOutputBudget = 31 << 10
+
 func compactValue(value map[string]any, failed bool) api.ToolResult {
 	b, _ := json.Marshal(value)
-	if len(b) > 31<<10 {
+	if len(b) > modelOutputBudget {
 		retained := map[string]any{}
 		var data map[string]any
 		_ = json.Unmarshal(encoded(value["data"]), &data)
@@ -110,7 +110,7 @@ func compactValue(value map[string]any, failed bool) api.ToolResult {
 		}
 		original := value
 		value = map[string]any{"ok": false, "nativeOK": original["ok"], "data": retained, "error": map[string]string{"code": "model_output_budget", "message": "Native output exceeded the model budget. Narrow reads; retain the original mutation receipt and never replay for output."}}
-		for _, key := range []string{"outcome", "next", "automation", "clock"} {
+		for _, key := range []string{"outcome", "next", "automation", "clock", "guidance"} {
 			if v, ok := original[key]; ok {
 				value[key] = v
 			}

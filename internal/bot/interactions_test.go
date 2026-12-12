@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -67,5 +68,52 @@ func TestPresentOriginalWorkerQuestionDoesNotAnswerOrDecide(t *testing.T) {
 	result := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"present","question":"Q7","presentation":{"title":"Which demo connection?","context":"For the isolated demo only.","options":["Manual login","Existing connection"]}}}`)
 	if result.StructuredContent["outcome"] != "accepted" || f.answer != "" || f.decision.ID != "" {
 		t.Fatal(result, f)
+	}
+}
+
+type decisionReceiptFixture struct {
+	workerInteractionFixture
+	status string
+	err    error
+}
+
+func (f *decisionReceiptFixture) DecideWorkerApproval(_ context.Context, d api.Decision) (api.Approval, error) {
+	f.decision = d
+	return api.Approval{ID: d.ID, Owner: "task", Status: f.status}, f.err
+}
+
+func TestDecisionReceiptsSeparateDeliveryFromExecution(t *testing.T) {
+	r, _, _ := fixture(t)
+	for _, status := range []string{"sent", "resolved", "unknown", "sending", "dispatching", ""} {
+		f := &decisionReceiptFixture{status: status}
+		if status == "" {
+			f.err = context.DeadlineExceeded
+		}
+		r.ConfigureWorkerInteractions(f)
+		out := r.CallTool(t.Context(), "bot_interactions", encoded(map[string]any{"request": map[string]string{"type": "decide", "approval": "native-worker", "choice": "once"}}))
+		v := out.StructuredContent
+		if f.decision.Choice != "once" || f.decision.ID != "native-worker" || str(v, "guidance") == "" {
+			t.Errorf("missing receipt guidance for %q", status)
+		}
+		if status == "sent" || status == "resolved" {
+			if out.IsError || v["outcome"] != status || v["next"] != nil || !strings.Contains(str(v, "guidance"), "execution") {
+				t.Errorf("unexpected follow-up for %s", status)
+			}
+			continue
+		}
+		next, _ := v["next"].(map[string]any)
+		request, _ := next["request"].(map[string]any)
+		if !out.IsError || v["ok"] != false || next["tool"] != "bot_interactions" || request["type"] != "read" || request["kind"] != "approval" || request["id"] != "native-worker" {
+			t.Errorf("no exact reconciliation for %q", status)
+		}
+		if (status == "" || status == "unknown") && v["outcome"] != "unknown" {
+			t.Error("lost unknown outcome")
+		}
+	}
+	denied := api.Approval{ID: "original", Status: "resolved", HistoryOnly: true,
+		Resolution: &api.ApprovalResolution{ChoiceID: "native-reject", Outcome: "declined"}}
+	out := decisionResult(denied.ID, denied, nil)
+	if out.IsError || string(encoded(out.StructuredContent["data"])) != string(encoded(denied)) || out.StructuredContent["next"] != nil {
+		t.Fatal("historical resolution changed")
 	}
 }

@@ -166,14 +166,6 @@ func (r *Runtime) callLegacyTool(ctx context.Context, name string, args json.Raw
 			}
 			return result("已移除", r.Remove(in.ID))
 		}
-	case "bot_gesture":
-		var in struct {
-			Action string `json:"action"`
-		}
-		if json.Unmarshal(args, &in) != nil {
-			return result(nil, errors.New("无效的动作参数"))
-		}
-		return result("已交给角色；隐藏时不强制显示", r.Perform(in.Action))
 	}
 	return result(nil, errors.New("不支持的 Bot 操作"))
 }
@@ -196,7 +188,6 @@ func Serve(r *Runtime) (*Bridge, error) {
 			{Name: "caelis_context", Token: rand.Text(), Tools: []string{"bot_dream"}},
 			{Name: "caelis_tasks", Token: rand.Text(), Tools: []string{"bot_tasks", "bot_delegate", "bot_interactions"}},
 			{Name: "caelis_schedule", Token: rand.Text(), Tools: []string{"bot_schedule", "bot_schedule_update"}},
-			{Name: "caelis_personal", Token: rand.Text(), Tools: []string{"bot_gesture"}},
 		}
 		if r.idle != nil {
 			b.services = b.services[1:]
@@ -362,6 +353,9 @@ func (b *Bridge) Config(executable string) *api.ToolConnection {
 		"CAELIS_BOT_TOOL_CATALOG": string(raw),
 	}
 	config.ApprovedTools, config.Services = botpolicy.ApprovedTools(), b.services
+	if b.runtime.idle != nil {
+		config.ApprovedTools = slices.DeleteFunc(config.ApprovedTools, func(name string) bool { return name == "bot_dream" })
+	}
 	return config.Clone()
 }
 
@@ -390,7 +384,6 @@ func toolSpecs() []any {
 		map[string]any{"name": "bot_task_stop", "description": "Interrupt the exact active turn of a Bot-owned task at the user's request. Does not quit the app or stop unrelated work. A returned running status means interruption is still awaiting native confirmation.", "inputSchema": schema(map[string]any{"id": str("Owned Bot task handle")}, "id")},
 		map[string]any{"name": "bot_clock", "description": "Read local time and the resident scheduling boundary before creating reminders.", "inputSchema": schema(map[string]any{})},
 		map[string]any{"name": "bot_reminders", "description": "Save or remove user-requested reminders. Use bot_reminders_list to read schedules. Save uses a stable id (letters, digits, hyphen, underscore), making identical retries idempotent. Choose one of at (RFC3339), everyMinutes, daily (HH:MM), or times (multiple HH:MM). Calendar rules require an IANA timeZone. Optional windowStart/windowEnd use an inclusive start and exclusive end, including overnight windows; everyMinutes anchors to windowStart (otherwise midnight) on each selected weekday. Weekdays are literal Monday=1 through Sunday=7, not legal workdays. Use native calendar fields for timing, leaving holiday or other semantic checks in prompt. App must remain running. Sleeping occurrences coalesce; quit pauses missed execution. Do not use shell sleep or external schedulers.", "inputSchema": schema(reminderFields(map[string]any{"operation": map[string]any{"type": "string", "enum": []string{"save", "remove"}}, "id": str("Stable reminder identifier"), "label": str("Short user-facing title"), "prompt": str("Self-contained instruction to execute on activation"), "at": str("One-off timestamp with UTC offset"), "everyMinutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 10080}, "daily": str("Daily local HH:MM"), "timeZone": str("IANA time zone, such as Asia/Shanghai")}), "operation")},
-		map[string]any{"name": "bot_gesture", "description": "Briefly animate the desktop companion for feedback. Respects hidden state and reduced motion. Does not grant approval, move windows, steal focus, or execute other actions.", "inputSchema": schema(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"attention", "nod", "celebrate"}}}, "action")},
 	}
 }
 
@@ -455,7 +448,9 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 					if json.Unmarshal([]byte(raw), &defs) != nil {
 						return errors.New("invalid native Bot catalog")
 					}
-					specs = slices.DeleteFunc(defs, func(d api.ToolDefinition) bool { return d.Name == "bot_care" || d.Name == "bot_care_read" })
+					specs = slices.DeleteFunc(defs, func(d api.ToolDefinition) bool {
+						return d.Name == "bot_care" || d.Name == "bot_care_read" || d.Name == "bot_gesture"
+					})
 				} else if env("CAELIS_BOT_TOOLS_VERSION") == "2" {
 					defs := toolDefinitions()
 					specs = defs
@@ -467,6 +462,11 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 				var call toolRequest
 				if json.Unmarshal(req.Params, &call) != nil {
 					rpcError = map[string]any{"code": -32602, "message": "Invalid tool arguments"}
+					break
+				}
+				// Old resident threads can retain a discovered schema or an older endpoint.
+				if call.Name == "bot_gesture" {
+					value = compactError("retired", errors.New("This tool is retired. No action was performed."))
 					break
 				}
 				call.ID = req.ID
@@ -573,6 +573,14 @@ func forwardFailure(req toolRequest, message string) toolResult {
 	var next map[string]any
 	if req.Name == "bot_schedule_update" {
 		next = map[string]any{"tool": "bot_schedule", "request": map[string]any{"type": "list"}}
+	}
+	if req.Name == "bot_interactions" {
+		var in struct {
+			Request struct{ Type, Approval string }
+		}
+		if json.Unmarshal(req.Arguments, &in) == nil && in.Request.Type == "decide" && in.Request.Approval != "" && len(in.Request.Approval) <= 1024 {
+			next = approvalRead(in.Request.Approval)
+		}
 	}
 	if next != nil {
 		out.StructuredContent["next"] = next

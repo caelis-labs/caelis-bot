@@ -226,21 +226,41 @@ func TestCompactScheduleRegistrationAndNamespaces(t *testing.T) {
 		}
 	}
 }
-func TestCompactGesture(t *testing.T) {
+func TestGestureIsHostOnly(t *testing.T) {
 	r, _, _ := fixture(t)
 	calls := 0
 	r.action = func(string) error { calls++; return nil }
-	for _, a := range []string{"attention", "nod", "celebrate"} {
-		invokeCompact(t, r, "bot_gesture", `{"action":"`+a+`"}`)
+	for _, defs := range [][]api.ToolDefinition{r.Definitions(), r.LegacyDefinitions()} {
+		for _, d := range defs {
+			if d.Name == "bot_gesture" {
+				t.Error("gesture still discoverable")
+			}
+		}
+	}
+	args := json.RawMessage(`{"action":"nod"}`)
+	current := r.CallTool(t.Context(), "bot_gesture", args)
+	legacy := r.callLegacyTool(t.Context(), "bot_gesture", args)
+	if !current.IsError || !legacy.IsError || calls != 0 {
+		t.Fatal("model reached the native character")
+	}
+	for _, action := range []string{"attention", "nod", "celebrate"} {
+		if err := r.Perform(action); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if calls != 3 {
-		t.Fatal("gesture lost")
+		t.Fatal("host animation path changed")
 	}
 }
+
 func TestCompactTransportUncertaintyKeepsOriginalRecovery(t *testing.T) {
 	out := forwardFailure(toolRequest{Version: 2, Name: "bot_delegate", Arguments: json.RawMessage(`{"prompt":"Test"}`)}, "Connection interrupted")
 	if !out.IsError || out.StructuredContent["outcome"] != "unknown" || out.StructuredContent["next"] != nil {
 		t.Fatal("transport uncertainty suggested a new model ID", out)
+	}
+	out = forwardFailure(toolRequest{Version: 2, Name: "bot_interactions", Arguments: json.RawMessage(`{"request":{"type":"decide","approval":"original","choice":"once"}}`)}, "Connection interrupted")
+	if !out.IsError || out.StructuredContent["outcome"] != "unknown" || string(encoded(out.StructuredContent["next"])) != string(encoded(approvalRead("original"))) {
+		t.Fatal("lost original approval after transport failure")
 	}
 }
 

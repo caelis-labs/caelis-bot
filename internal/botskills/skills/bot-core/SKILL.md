@@ -23,7 +23,6 @@ to confirm the current name, input schema, and availability before calling.
 | Reuse or clean up workspaces, artifacts, caches, or downloads | [Resources](references/resources.md) | Check the resource owner and active users before reclaiming it. |
 | Build a useful local presentation or chart in desktop and Web chat | [A2UI](references/a2ui-chat.md) | Check the response against the local component catalog and validation workflow. |
 | Use a screen selection or inspect an inbound attachment | [Screen input](references/screen-input.md), [Received media](references/received-media.md) | Inspect the actual referenced selection or attachment before drawing conclusions. |
-| Add a brief desktop gesture | `bot_gesture` · [Expression](references/expression.md) | Use the tool's result for delivery feedback. |
 | Set up a private Skill, MCP server, plugin, or computer interaction | [Extensions](references/plugins.md) | Verify discovery or read the original plugin receipt. |
 | Connect a remote Worker, Telegram, or Weixin | [Remote Workers](references/remote-connections.md), [Telegram](references/telegram-setup.md), [Weixin](references/weixin-setup.md) | Check the selected connection and its reported state. |
 

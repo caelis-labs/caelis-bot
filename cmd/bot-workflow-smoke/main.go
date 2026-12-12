@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -50,6 +49,15 @@ func submit(ctx context.Context, s *codex.Session, id, text string) error {
 	}
 	return wait(ctx, s)
 }
+func hasWakeReply(v api.Snapshot, marker string) bool {
+	for _, item := range v.Items {
+		if item.Kind == "assistant" && strings.TrimSpace(item.Text) == marker {
+			return true
+		}
+	}
+	return false
+}
+
 func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -70,8 +78,7 @@ func run() error {
 	if e = initial.Close(ctx); e != nil {
 		return e
 	}
-	var gestures atomic.Int32
-	companion, e := bot.New(filepath.Join(dir, "bot.json"), func(string) error { gestures.Add(1); return nil })
+	companion, e := bot.New(filepath.Join(dir, "bot.json"), nil)
 	if e != nil {
 		return e
 	}
@@ -110,18 +117,18 @@ func run() error {
 	if !found {
 		return errors.New("resume lost history")
 	}
-	prompt := `This is an isolated Caelis Bot integration test. Discover the appropriate tools using the native discovery entry point (tool_search, or ALL_TOOLS metadata if only Code Mode is exposed). Read the local time, briefly nod the desktop pet, then save a reminder with id synthetic-check, label Synthetic, prompt Only reply synthetic-reminder, and everyMinutes 60; list reminders. Do not use shell, files, external services or network. Reply only bot-tools-ok after successful tool receipts.`
+	prompt := `This is an isolated Caelis Bot integration test. Discover the appropriate tools using the native discovery entry point (tool_search, or ALL_TOOLS metadata if only Code Mode is exposed). Read the local time, then save a reminder with id synthetic-check, label Synthetic, prompt Only reply synthetic-reminder, and everyMinutes 60; list reminders. Do not use shell, files, external services or network. Reply only bot-tools-ok after successful tool receipts.`
 	fmt.Fprintln(os.Stderr, "stage: tools on resumed thread")
 	if e = submit(ctx, s, "tools-after-resume", prompt); e != nil {
 		return e
 	}
-	if gestures.Load() != 1 || len(companion.State().Schedules) != 1 {
-		return fmt.Errorf("MCP tools missing after resume: gestures=%d schedules=%d", gestures.Load(), len(companion.State().Schedules))
+	if len(companion.State().Schedules) != 1 {
+		return fmt.Errorf("MCP tools missing after resume: schedules=%d", len(companion.State().Schedules))
 	}
 	if e = companion.Remove("synthetic-check"); e != nil {
 		return e
 	}
-	_, e = companion.Upsert(bot.Schedule{ID: "wake-check", Label: "Synthetic wake", Prompt: "Use only bot_gesture with action attention, then reply scheduled-wake-ok. Do not use other tools or access files or network.", At: time.Now().Add(2 * time.Second).Format(time.RFC3339)})
+	_, e = companion.Upsert(bot.Schedule{ID: "wake-check", Label: "Synthetic wake", Prompt: "Only reply scheduled-wake-ok. Do not use tools or access files or network.", At: time.Now().Add(2 * time.Second).Format(time.RFC3339)})
 	if e != nil {
 		return e
 	}
@@ -144,8 +151,8 @@ func run() error {
 	if e = wait(ctx, s); e != nil {
 		return e
 	}
-	if gestures.Load() != 2 {
-		return errors.New("scheduled activation did not reach character driver")
+	if !hasWakeReply(s.Snapshot(), "scheduled-wake-ok") {
+		return errors.New("scheduled activation reply missing")
 	}
 	prompt = `This is an isolated Bot task integration test. Discover the current caelis_bot task tools. Start two independent local Bot tasks with distinct calls. Each must only return a different short marker, without tools, files, network or shell. Read both tasks' completed User and Assistant messages by their returned task handles. Continue the first task with its handle, asking it to return its marker followed by done; read that task again and inspect the completed messages. Do not provide a requestId to bot_delegate, use Codex App task tools or native subagents. The host may create private task directories; do not otherwise access files or external services. Return one short combined answer.`
 	fmt.Fprintln(os.Stderr, "stage: owned workspace tasks")
@@ -186,7 +193,7 @@ func run() error {
 	if len(binding.Tasks) != 2 || len(workspaces) != 2 || requests != 3 {
 		return fmt.Errorf("task acceptance incomplete: tasks=%d workspaces=%d acceptedRequests=%d", len(binding.Tasks), len(workspaces), requests)
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"testedCodex": codex.TestedVersion, "resumedHistory": true, "mcpOnResume": true, "scheduledActivation": true, "characterCalls": gestures.Load(), "ownedTasks": len(binding.Tasks), "isolatedWorkspaces": len(workspaces), "acceptedTaskRequests": requests})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"testedCodex": codex.TestedVersion, "resumedHistory": true, "mcpOnResume": true, "scheduledActivation": true, "ownedTasks": len(binding.Tasks), "isolatedWorkspaces": len(workspaces), "acceptedTaskRequests": requests})
 }
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--bot-tools" {

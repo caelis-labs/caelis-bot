@@ -417,16 +417,26 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if offset < len(conversation.Messages) {
 			messages = append(messages, conversation.Messages[offset:min(len(conversation.Messages), offset+limit)]...)
 		}
-		if str(q, "view") != "full" {
+		view := str(q, "view")
+		full := view == "full" || view == "" && conversation.Status == "completed"
+		data := map[string]any{"status": conversation.Status, "messages": messages}
+		var out api.ToolResult
+		if full {
+			if offset+len(messages) < len(conversation.Messages) {
+				data["nextOffset"] = offset + len(messages)
+			}
+			out = taskReadValue(data, conversation.Failure, q)
+		}
+		// An omitted view used to mean preview. Only resume that projection
+		// when its exact digest matches the supplied cursor. Never reread the owner.
+		if !full || out.IsError && view == "" && str(q, "cursor") != "" {
+			delete(data, "nextOffset")
 			for i := range messages {
 				messages[i].Text = collapsedTaskText(messages[i].Text)
 			}
+			out = taskReadValue(data, conversation.Failure, q)
 		}
-		data := map[string]any{"status": conversation.Status, "messages": messages}
-		if str(q, "view") == "full" && offset+len(messages) < len(conversation.Messages) {
-			data["nextOffset"] = offset + len(messages)
-		}
-		return r.workerResultValue(bounded, str(q, "task"), read, messages, taskReadValue(data, conversation.Failure, q))
+		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
 	case "observe":
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
@@ -525,6 +535,12 @@ func taskReadValue(data map[string]any, failure *api.TaskFailure, q map[string]a
 	if failure != nil {
 		data["failure"] = failure
 		value["failure"] = failure
+	}
+	// Completed pages can use the whole reply budget. Keep continuations on
+	// the original chunk path, including cursors issued before an upgrade.
+	if data["status"] == "completed" && data["messages"] != nil && str(q, "view") != "preview" &&
+		str(q, "cursor") == "" && len(encoded(value)) <= modelOutputBudget {
+		return compactValue(value, false)
 	}
 	return fullTaskValue(value, q)
 }

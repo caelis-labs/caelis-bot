@@ -107,7 +107,7 @@ async function startReadObserver(directory, env) {
 }
 
 const longResult = round => `WORKER_REPORT_NATIVE_RESULT_${round}\n` +
-  `Worker ${round} synthetic verification details.\n`.repeat(400) +
+  `Worker ${round} synthetic verification details.\n`.repeat(round === 1 ? 400 : 900) +
   `WORKER_REPORT_FINAL_SENTINEL_${round}`;
 
 function mcpData(output) {
@@ -123,8 +123,7 @@ async function collectResult(report, latest, output, collections, readState) {
   if (!output) {
     collection = { task: report[1], offset: 0, pages: 0, chunks: 0, texts: [], parts: [] };
     collections.push(collection);
-    // Exercise the old tool default on the first report. Its folded payload
-    // must leave the native revision alone before the model asks for full.
+    // An explicit folded preview must leave the native revision alone.
     collection.stage = collections.length === 1 ? 'preview' : 'full';
     collection.before = await readState(collection.task);
     assert.equal(collection.before.firstUnread?.type, 'turn');
@@ -173,7 +172,7 @@ async function collectResult(report, latest, output, collections, readState) {
 function collectionRequest(collection, cursor) {
   return {
     type: 'read', task: collection.task, limit: 2, offset: collection.offset,
-    ...(collection.stage === 'full' && { view: 'full' }), ...(cursor && { cursor }),
+    view: collection.stage, ...(cursor && { cursor }),
   };
 }
 
@@ -437,7 +436,8 @@ async function scenario(mode) {
         const iteration = collections[index];
         assert.equal(iteration.finished, true, 'resident fully collected before reporting');
         assert.equal(iteration.pages, index + 1);
-        assert.ok(iteration.chunks > iteration.pages, 'the resident followed native chunk cursors');
+        if (index === 0) assert.equal(iteration.chunks, 0, 'the completed result fits in one response');
+        else assert.ok(iteration.chunks > iteration.pages, 'the resident followed native chunk cursors');
         assert.equal(iteration.before.firstUnread.turnId, native.worker.run);
         const after = await until('original owner acknowledged the complete collection', async () => {
           const state = await observer.read(native.worker.thread);

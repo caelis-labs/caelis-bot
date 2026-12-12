@@ -138,7 +138,9 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				if action != "list" {
 					args["task"] = task.ID
 				}
-				if action == "read" && mode != "folded" {
+				if action == "read" && mode == "folded" {
+					args["view"] = "preview"
+				} else if action == "read" {
 					args["messageId"] = message.ID
 				}
 				if cursor != "" {

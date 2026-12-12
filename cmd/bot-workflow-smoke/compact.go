@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -45,8 +44,7 @@ func runCompact() error {
 	if base == "" {
 		defer os.RemoveAll(dir)
 	}
-	var gestures atomic.Int32
-	resident, e := bot.NewForRuntime(filepath.Join(dir, "bot.json"), provider, func(string) error { gestures.Add(1); return nil })
+	resident, e := bot.NewForRuntime(filepath.Join(dir, "bot.json"), provider, nil)
 	if e != nil {
 		return e
 	}
@@ -140,11 +138,11 @@ func runCompact() error {
 		}
 		return err
 	}
-	if e = run("memory-schedule", `For this isolated test, read fresh local time, nod once, remember the synthetic preference "COMPACT_ACCEPTANCE concise" with requestId compact-memory-once, then recall it. Test the pure condition event.count >= 20 with sample {"count":23}. Save two arrangements: a calendar reminder id compact-calendar, label Compact calendar, prompt Only reply compact-reminder, every 60 minutes; and a clock-only Bot wake id compact-event in 3600 seconds, context Only reply compact-event. Use the current timezone. List both saved arrangements. Do not publish events or use shell, files (except the provided skill), network, native subagents or external services. Report verified registrations briefly.`); e != nil {
+	if e = run("memory-schedule", `For this isolated test, read fresh local time, remember the synthetic preference "COMPACT_ACCEPTANCE concise" with requestId compact-memory-once, then recall it. Test the pure condition event.count >= 20 with sample {"count":23}. Save two arrangements: a calendar reminder id compact-calendar, label Compact calendar, prompt Only reply compact-reminder, every 60 minutes; and a clock-only Bot wake id compact-event in 3600 seconds, context Only reply compact-event. Use the current timezone. List both saved arrangements. Do not publish events or use shell, files (except the provided skill), network, native subagents or external services. Report verified registrations briefly.`); e != nil {
 		return e
 	}
-	if gestures.Load() != 1 || len(resident.State().Schedules) != 1 {
-		return fmt.Errorf("model did not complete gestures/calendar: %d/%d", gestures.Load(), len(resident.State().Schedules))
+	if len(resident.State().Schedules) != 1 {
+		return fmt.Errorf("calendar registration missing: %d", len(resident.State().Schedules))
 	}
 	recalled, e := memory.ReadMemory(ctx, "COMPACT_ACCEPTANCE")
 	if e != nil || len(recalled.Evidence) != 1 {
@@ -220,8 +218,7 @@ func runCompact() error {
 	evidence["typedRemoveMemoryCorrectForget"] = true
 	// Register through the model's real user turn. Caelis requires the native
 	// background grant; directly inserting host state cannot replace it.
-	before := gestures.Load()
-	if e = run("wake-registration", `Read fresh local time, then save exactly one one-off Bot reminder with id compact-wake, label Compact wake, scheduled 90 seconds after that fresh time. Its exact prompt must be: Use only bot_gesture with action attention, then reply COMPACT_WAKE_DONE. Do not access files, shell, network or other tools. Use the clock's actual named timezone. Confirm its native receipt and finish your turn. Do not sleep or poll.`); e != nil {
+	if e = run("wake-registration", `Read fresh local time, then save exactly one one-off Bot reminder with id compact-wake, label Compact wake, scheduled 90 seconds after that fresh time. Its exact prompt must be: Only reply COMPACT_WAKE_DONE. Do not access files, shell, network or tools. Use the clock's actual named timezone. Confirm its native receipt and finish your turn. Do not sleep or poll.`); e != nil {
 		return e
 	}
 	for {
@@ -238,8 +235,8 @@ func runCompact() error {
 	if e = compactWait(ctx, engine); e != nil {
 		return e
 	}
-	if gestures.Load() != before+1 {
-		return errors.New("real scheduled activation missed character callback")
+	if !hasWakeReply(engine.Snapshot(), "COMPACT_WAKE_DONE") {
+		return errors.New("scheduled activation reply missing")
 	}
 	resident.Remove("compact-wake")
 	evidence["scheduledModelActivation"] = true

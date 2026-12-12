@@ -66,6 +66,9 @@ func TestContinuityInvitationUsesSystemReceiptAndAllowsDeferral(t *testing.T) {
 				t.Fatal("wrong independent input route", f.inputs)
 			}
 			text := f.inputs[0].Text
+			if strings.Contains(text, "bot_dream") {
+				t.Fatal("memory review directed a resident to an unavailable tool")
+			}
 			for _, required := range []string{"continuity_review", "unavailable", "Current user instructions", "Keep working", "references/memory.md", "separate decisions", api.SilentReminder} {
 				if !strings.Contains(text, required) {
 					t.Fatal("missing invitation boundary", required)
