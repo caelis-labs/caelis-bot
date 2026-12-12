@@ -81,7 +81,7 @@ func TestTextApprovalWorksWhileResidentSubmitIsGated(t *testing.T) {
 	freshWindow(b, "prior-owner-input")
 	p := &protocol{client: server.Client(), base: server.URL, token: "fixture"}
 	b.output(t.Context(), p)
-	if len(texts) != 1 || !strings.Contains(texts[0], "**[A1]") || !strings.Contains(texts[0], "[1] 允许") || !strings.Contains(texts[0], "**提示：发送 /approve A1 + 选项标号**") {
+	if len(texts) != 1 || strings.Contains(texts[0], "**") || !strings.Contains(texts[0], "[A1]") || !strings.Contains(texts[0], "[1] 允许") || !strings.Contains(texts[0], "提示：发送 /approve A1 + 选项标号") {
 		t.Fatalf("missing text card: %#v", texts)
 	}
 	b.state.Inbox = []inbound{{ID: "weixin:bot:1", Text: "/approve A1 1", ContextToken: "ctx"}}
@@ -260,7 +260,7 @@ func TestMultiQuestionWeixinTextCompletesOneNativeRequest(t *testing.T) {
 	freshWindow(b, "prior-owner-input")
 	p := &protocol{client: server.Client(), base: server.URL, token: "fixture"}
 	b.output(t.Context(), p)
-	if len(texts) != 1 || !strings.Contains(texts[0], "**[Q1] 主题（必填）**") || !strings.Contains(texts[0], "**[Q2] 深度（必填）**") || !strings.Contains(texts[0], "**提示：发送 /answer Q2 + 选项标号**") || strings.Contains(texts[0], "回答请输入") {
+	if len(texts) != 1 || strings.Contains(texts[0], "**") || !strings.Contains(texts[0], "[Q1] 主题（必填）") || !strings.Contains(texts[0], "[Q2] 深度（必填）") || !strings.Contains(texts[0], "提示：发送 /answer Q2 + 选项标号") || strings.Contains(texts[0], "回答请输入") {
 		t.Fatalf("missing two phone fields: %#v", texts)
 	}
 	freshWindow(b, "weixin:bot:1")
@@ -310,7 +310,7 @@ func TestWeixinAsyncQuestionCardUsesApprovalStyle(t *testing.T) {
 	freshWindow(b, "owner-input")
 	p := &protocol{client: server.Client(), base: server.URL, token: "fixture"}
 	b.output(t.Context(), p)
-	if len(texts) != 1 || !strings.Contains(texts[0], "**[Q1] 测试题 1：请选择一个选项。**") || !strings.Contains(texts[0], "[1] 甲\n[2] 乙\n[3] 丙") || !strings.Contains(texts[0], "**提示：发送 /answer Q1 + 选项标号**") || !strings.Contains(texts[0], "**[Q2] 测试题 2（开放回答）：请写一句简短的测试内容。**") || !strings.Contains(texts[0], "**提示：发送 /answer Q2 + 完整回答**") || strings.Contains(texts[0], "回答请输入") {
+	if len(texts) != 1 || strings.Contains(texts[0], "**") || !strings.Contains(texts[0], "[Q1] 测试题 1：请选择一个选项。") || !strings.Contains(texts[0], "[1] 甲\n[2] 乙\n[3] 丙") || !strings.Contains(texts[0], "提示：发送 /answer Q1 + 选项标号") || !strings.Contains(texts[0], "[Q2] 测试题 2（开放回答）：请写一句简短的测试内容。") || !strings.Contains(texts[0], "提示：发送 /answer Q2 + 完整回答") || strings.Contains(texts[0], "回答请输入") {
 		t.Fatal(texts)
 	}
 }

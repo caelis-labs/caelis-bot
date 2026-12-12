@@ -605,8 +605,16 @@ App and Web read the full shared IM. The resident records each accepted human
 prompt with the native conversation binding, original request ID, authenticated
 input surface and admission order. A new remote pairing gets its own binding.
 Ordinary channel prompts and steers select their paired destination. An accepted
-main composer or native capture prompt selects local delivery. Commands, decisions,
-observation, drafts, and native Worker and scheduler inputs leave that record alone.
+main composer or native capture prompt selects local delivery. Only a paired
+owner's `/r` or `/refresh` can select a new destination without a prompt. The
+host checkpoints that explicit handoff with its own input identity and captures
+the current publication boundary. It preserves earlier request ownership,
+native receipts and work. If a resident assistant item is streaming in the
+current turn, the new generation records its native item and turn IDs. Only
+its completed version can cross the boundary. The transcript keeps its first
+display time. Reselecting the same binding keeps the generation
+and any eligible Weixin continuation. Other commands, decisions, observation,
+drafts, and native Worker and scheduler inputs leave the destination alone.
 An upgraded profile starts with local delivery. A newer uncertain cross-surface
 input fences remote pushes while native evidence settles the original receipt.
 An unavailable or uncommitted route checkpoint also fences delivery and keeps
@@ -627,7 +635,10 @@ Authenticated ingress commits before cursor advance; accepted/unknown sends neve
 Callback/control/ordinary input and output loops remain independent. Telegram pairs one
 private chat with desktop confirmation and coalesces edits under rate limits. Weixin is
 a paired-owner private channel with an owner-input window, bounded allowance and expiry;
-Desktop/TG input does not refresh it. The inbox retains bounded iLink image/file
+Desktop/TG input does not refresh it. Weixin admits commands in inbox order
+even when a later input in the same receive batch already owns the window.
+Only the current window can release held parts or spend its allowance.
+The inbox retains bounded iLink image/file
 references until dispatch, downloads only from the Weixin CDN, and uses the same
 private attachment store and native prompt inputs as desktop uploads. Text and
 attachments retain their order in the native prompt. A failed attachment rejects
@@ -635,6 +646,32 @@ the whole message and keeps its original receipt. The shared-IM spool prioritize
 and results over progress. Explicit excerpts cannot acknowledge full bodies; `/r` resumes
 only eligible unattempted content from bounded current IM. Native options stay complete.
 Channel failures/budgets cannot alter other output or execution authority.
+
+The channel host handles controls without submitting a turn. `/status` uses
+the resident execution readback and the owned active Worker count. Only the
+active Codex ChatGPT adapter can supply subscription percentages. It reads
+[`account/rateLimits/read`](https://developers.openai.com/codex/app-server/)
+using the pinned v2 response schema, selects the Codex bucket or legacy single
+view and reports each valid window separately. Context tokens, credits and
+missing values never become quota estimates. `/model` uses the desktop catalog
+and conversation selection path for that connection. Owner-bound page codes
+expire on navigation, restart or after ten minutes. Confirmation consumes the
+draft once and rechecks the current selection and offered parameters.
+
+Telegram uses [inline keyboards](https://core.telegram.org/bots/api#inlinekeyboardbutton)
+with short opaque callback data and [edits the confirmed message](https://core.telegram.org/bots/api#editmessagetext).
+Native choices bind to the original private pairing, message, request, visible
+scope and issued short reference. The final keyboard follows confirmation of
+all earlier parts. The host checks every part's message ID and digest before
+binding the card. If a native card exceeds the private edit cache limit,
+only the confirmed button part is retained for status edits. A Worker
+history entry or a missing card cannot confirm an uncertain decision.
+Only the original resolution can replace that status. Unsupported or
+ambiguous ACP operations and incomplete Codex diffs stay on desktop.
+Weixin uses explicit numbered plain-text commands. Both adapters resolve the
+same native choices and original receipts. The host accepts the previous
+Weixin question digest for upgrade reconciliation only.
+
 Inline Express and owned A2UI attachments share a static Markdown projection
 through the pinned desktop compiler and catalog. The packaged projector runs
 without a browser or OS capabilities and reads only owned card handles. It

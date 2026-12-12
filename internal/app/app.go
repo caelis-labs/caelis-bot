@@ -314,6 +314,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
 			Snapshot:    app.channelSnapshot,
 			ReplyRoutes: app.replyRoutes,
+			Resident:    app.channelControls(),
 			Cards:       textchannel.NewCardProjector(app.host.ProductAssets),
 			Diagnostics: app.host.Diagnostics.Write,
 			Recovery:    app.Backend.RecoveryState,
@@ -343,6 +344,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 			Diagnostics: app.host.Diagnostics,
 			Snapshot:    app.channelSnapshot,
 			ReplyRoutes: app.replyRoutes,
+			Resident:    app.channelControls(),
 			Cards:       textchannel.NewCardProjector(app.host.ProductAssets),
 			WorkStates:  app.workerStates,
 			Recovery:    app.Backend.RecoveryState,

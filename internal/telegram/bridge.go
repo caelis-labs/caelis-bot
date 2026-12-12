@@ -32,6 +32,7 @@ import (
 )
 
 type Host struct {
+	Resident    textchannel.ResidentControls
 	ReplyRoutes *replyroute.Store
 	Cards       *textchannel.CardProjector
 	Snapshot    func() api.Snapshot
@@ -66,13 +67,16 @@ type delivery struct {
 	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`    // Confirmed parts contained only prose or placeholders.
 	Rejected          []string `json:"rejected,omitempty"`         // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
+	ApprovalPair      string   `json:"approvalPair,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
 	AsyncBinding      string   `json:"asyncBinding,omitempty"`
 	AsyncEditRejected bool     `json:"asyncEditRejected,omitempty"`
 	AsyncButtons      []string `json:"asyncButtons,omitempty"`
 	Closed            bool     `json:"closed,omitempty"`       // Native terminal/disappeared; old callback stays fenced.
 	Terminal          string   `json:"terminal,omitempty"`     // Short terminal status, not native payload.
+	Unconfirmed       bool     `json:"unconfirmed,omitempty"`  // A vanished card cannot settle an uncertain write.
 	ApprovalBody      []string `json:"approvalBody,omitempty"` // Private, bounded original approval card parts for original-message edits.
+	ApprovalTail      string   `json:"approvalTail,omitempty"` // Only the confirmed button part of an oversized native card.
 	Skip              bool     `json:"skip,omitempty"`
 }
 type document struct {
@@ -95,6 +99,7 @@ type document struct {
 	Messages       map[string]delivery `json:"messages"` // IDs and digests; approval cards also retain only their sent text.
 }
 type Bridge struct {
+	menu                modelMenu
 	configMu            sync.Mutex
 	asyncEdits          map[string]bool // confirmed message markup edits in this pairing
 	mu                  sync.Mutex
@@ -1085,6 +1090,9 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	}
 	b.mu.Unlock()
 	if exists {
+		if localCommand(command) {
+			return true, false
+		}
 		if textchannel.IsCommand(m.Text) && b.host.TextControl != nil {
 			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 			b.mirrorNotices(ctx, c)
@@ -1106,6 +1114,20 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	}
 	outcome := "handled"
 	switch command {
+	case "/r", "/refresh":
+		if strings.TrimSpace(m.Text) != command {
+			b.sendInputFeedback(ctx, c, chat, request, "请单独发送 /r 接回后续消息。")
+			break
+		}
+		s := b.host.Snapshot()
+		b.mu.Lock()
+		ok := !b.closed && !b.updating && endpoint == b.endpointLocked() && b.host.ReplyRoutes.Refresh(s, endpoint, request)
+		b.mu.Unlock()
+		b.sendInputFeedback(ctx, c, chat, request, textchannel.RefreshFeedback(s, ok))
+	case "/model":
+		b.openModels(ctx, c, chat, request, endpoint.Binding)
+	case "/help":
+		b.sendInputFeedback(ctx, c, chat, request, textchannel.ChannelHelp)
 	case "/start":
 		b.sendInputFeedback(ctx, c, chat, request, b.text("Connected. Send a message or file. /stop stops work; /status checks it.", "已连接。直接发送消息或文件即可。/stop 停止工作，/status 查看状态。"))
 	case "/stop":
@@ -1147,6 +1169,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		} else if !state.Automatic && !state.InProgress {
 			text = b.text("Caelis Bot is online; the Runtime is temporarily offline. Recovery remains available.", "Caelis Bot 在线，Runtime 暂时离线；可以继续恢复连接。")
 		}
+		text += b.host.Resident.Status(ctx)
 		if b.host.TextControl != nil {
 			b.host.TextControl.Publish(textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request}, text)
 			b.mirrorNotices(ctx, c)
@@ -1451,10 +1474,10 @@ func (b *Bridge) rejectionNotice(message string) string {
 // or ordering has changed.
 func approvalFingerprint(a api.Approval) string {
 	value, _ := json.Marshal(struct {
-		ID      string       `json:"id"`
-		TurnKey string       `json:"turnKey"`
-		Choices []api.Choice `json:"choices"`
-	}{a.ID, a.TurnKey, a.Choices})
+		Card         api.Approval
+		Task, Native string
+		Disclosure   *api.ApprovalDisclosure
+	}{a, a.TaskID, a.NativeID, a.ChannelDisclosure})
 	return digest(string(value))
 }
 func callbackID(a api.Approval, choice string) string {
@@ -1542,13 +1565,17 @@ func asyncQuestionButtons(questions []textchannel.AsyncButtonQuestion) (string, 
 				if len(questions) > 1 {
 					label = "[" + q.ShortID + "] " + label
 				}
-				if !utf8.ValidString(label) || strings.TrimSpace(label) == "" || utf16Length(label) > 64 {
+				if !utf8.ValidString(label) || strings.TrimSpace(option) == "" || len(keys.InlineKeyboard) >= 90 {
 					return "", nil, false
 				}
 				for _, r := range label {
 					if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
 						return "", nil, false
 					}
+				}
+				if utf16Length(label) > 64 {
+					label = fmt.Sprintf("[%s] 选项 %d", q.ShortID, index+1)
+					line += "\n" + label + " · " + option
 				}
 				keys.InlineKeyboard = append(keys.InlineKeyboard, []tg.InlineKeyboardButton{{Text: label, CallbackData: asyncQuestionCallbackID(q, index)}})
 			}
@@ -1611,8 +1638,11 @@ func (b *Bridge) callback(ctx context.Context, c client, q *tg.CallbackQuery) bo
 	owner, chat := b.state.UserID, b.state.ChatID
 	b.mu.Unlock()
 	m, ok := q.Message.(*tg.Message)
-	if !ok || q.From.ID != owner || m.Chat.ID != chat {
+	if !ok || owner == 0 || chat == 0 || q.From.IsBot || q.From.ID != owner || m.Chat.ID != chat || m.Chat.Type != "" && m.Chat.Type != "private" {
 		return true
+	}
+	if strings.HasPrefix(q.Data, "m:") {
+		return b.modelCallback(ctx, c, q, m)
 	}
 	if isRecoveryButton(q.Data) {
 		return b.recoveryCallback(ctx, c, q, m)
@@ -1625,22 +1655,19 @@ func (b *Bridge) callback(ctx context.Context, c client, q *tg.CallbackQuery) bo
 	if b.asyncQuestionCallback(ctx, c, q, m, chat) {
 		return true
 	}
+	if b.host.TextControl != nil {
+		return b.nativeCallback(ctx, c, q, m, snapshot)
+	}
 	for _, a := range snapshot.Approvals {
-		if a.Status != "pending" || len(a.Questions) > 0 || a.URL != "" {
+		if !textchannel.ChannelActionable(a) || a.Status != "pending" || len(a.Questions) > 0 || a.URL != "" {
 			continue
 		}
 		currentKeys, valid := b.approvalKeyboard(a)
 		if !valid {
 			continue
 		}
-		for index, choice := range a.Choices {
+		for _, choice := range a.Choices {
 			if q.Data == callbackID(a, choice.ID) {
-				if b.host.TextControl != nil {
-					if feedback, claimed := b.host.TextControl.Claimed(a.ID); claimed {
-						b.answer(ctx, c, q.ID, feedback)
-						return true
-					}
-				}
 				key := "approval-decision:" + a.ID
 				b.mu.Lock()
 				record := b.state.Messages["approval:"+a.ID]
@@ -1666,20 +1693,7 @@ func (b *Bridge) callback(ctx context.Context, c client, q *tg.CallbackQuery) bo
 					defer b.recoveryWait.Done()
 					work, stop := context.WithTimeout(ctx, 16*time.Second)
 					defer stop()
-					var err error
-					if b.host.TextControl != nil {
-						_, short, cardErr := b.host.TextControl.Card(a)
-						if cardErr != nil || short == "" {
-							err = errors.New("approval catalog unavailable")
-						} else {
-							feedback := b.host.TextControl.Handle(work, textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: "callback:" + q.ID, Text: fmt.Sprintf("/approve %s %d", short, index+1)}, b.host.Snapshot())
-							if feedback != "决定已提交，等待 Runtime 确认。" {
-								err = errors.New("approval not confirmed")
-							}
-						}
-					} else {
-						err = b.host.Decide(work, api.Decision{ID: a.ID, Choice: choice.ID})
-					}
+					err := b.host.Decide(work, api.Decision{ID: a.ID, Choice: choice.ID})
 					outcome := "handled"
 					if err != nil {
 						outcome = "unknown"
@@ -1848,55 +1862,75 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 	visible := make(map[string]bool, len(s.Approvals))
 	for _, a := range s.Approvals {
 		visible[a.ID] = true
-		if a.Status == "resolved" {
-			b.closeApproval(ctx, c, chat, a.ID, approvalMessageText(a), b.approvalResultText(a.Resolution))
+		if a.Status == "resolved" || a.HistoryOnly {
+			b.closeApproval(ctx, c, chat, a, textchannel.ButtonCard(a, ""))
 			continue
 		}
 		b.mu.Lock()
-		closed := b.state.Messages["approval:"+a.ID].Closed
+		card := b.state.Messages["approval:"+a.ID]
 		decision := b.state.Inputs["approval-decision:"+a.ID]
 		b.mu.Unlock()
-		if b.host.TextControl != nil {
-			if _, claimed := b.host.TextControl.Claimed(a.ID); claimed && decision == "" {
-				decision = "submitted"
-			}
+		if b.host.TextControl != nil && decision == "" {
+			decision = b.host.TextControl.DecisionState(a.ID)
 		}
 		ctx, token, current := b.replyContext(ctx, replyroute.Session(s))
 		if !current || token.Generation != 0 && !b.host.ReplyRoutes.Includes(token, "approval:"+a.ID, a.SeenAt) {
 			continue
 		}
-		if closed {
+		if card.Closed {
 			continue // A terminal fence cannot be reopened by stale recovery state.
 		}
-		original := approvalMessageText(a)
-		text := original
-		if b.host.TextControl != nil {
-			if card, _, err := b.host.TextControl.Card(a); err == nil && card != "" {
-				text = card
+		if card.ApprovalTail != "" && (decision != "" || a.Status == "sent" || a.Status == "sending" || a.Status == "unknown") {
+			feedback := b.submittedDecisionText()
+			if decision == "unknown" || a.Status == "unknown" {
+				feedback = b.unconfirmedDecisionText()
+			}
+			b.editApprovalTail(ctx, c, "approval:"+a.ID, chat, card, feedback)
+			continue
+		}
+		original := textchannel.ButtonCard(a, "")
+		var short string
+		if decision != "" {
+			// Keep transient claim feedback out of the saved original. A
+			// subsequent native receipt must replace that feedback in place.
+			if len(card.ApprovalBody) != 0 {
+				original = strings.Join(card.ApprovalBody, "")
+			}
+		} else if b.host.TextControl != nil {
+			if card, ref, err := b.host.TextControl.Card(a); err == nil && card != "" {
+				short = ref
 				original = card
 			}
 		}
+		text := original
 		if text == "" {
 			text = b.text("Decision needed.", "需要决定。")
 		}
 		var keys *tg.InlineKeyboardMarkup
 		if a.Status == "pending" && decision != "" {
 			if decision == "unknown" {
-				text += "\n" + b.text("The decision result is uncertain. The original request is retained; check /status.", "审批结果暂未确认，原请求已保留；请查看 /status。")
+				text += "\n" + b.unconfirmedDecisionText()
 			} else {
-				text += "\n" + b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
+				text += "\n" + b.submittedDecisionText()
+			}
+		} else if a.Status == "pending" && !textchannel.ChannelActionable(a) {
+			unavailable = true
+			b.setIssue("approval_unavailable")
+			if b.host.TextControl == nil {
+				text += "\n" + b.text("Approval options are unavailable here. Complete this request in Caelis Bot on your Mac.", "请在桌面核对完整请求并处理。")
+			}
+		} else if a.Status == "pending" && a.URL == "" && b.host.TextControl != nil {
+			if short != "" {
+				var compact bool
+				keys, compact = nativeKeyboard(a, b.host.TextControl.NativeButtons(a))
+				if compact {
+					original = textchannel.ButtonCard(a, short)
+					text = original
+				}
 			}
 		} else if a.Status == "pending" && len(a.Questions) == 0 && a.URL == "" && len(a.Choices) > 0 {
 			var valid bool
 			keys, valid = b.approvalKeyboard(a)
-			if valid && b.host.TextControl != nil {
-				if _, short, err := b.host.TextControl.Card(a); err == nil && short != "" {
-					text = textchannel.ButtonCard(a, short)
-					original = text
-				} else {
-					valid = false
-				}
-			}
 			if !valid {
 				keys = nil
 				unavailable = true
@@ -1904,7 +1938,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				text += "\n" + b.text("Approval options are unavailable here. Complete this request in Caelis Bot on your Mac.", "此处无法显示审批选项，请在 Mac 的 Caelis Bot 中完成此请求。")
 			}
 		} else if a.Status == "sent" || a.Status == "sending" {
-			text += "\n" + b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
+			text += "\n" + b.submittedDecisionText()
 		} else if a.Status == "unknown" {
 			text += "\n" + b.text("The decision result is uncertain. Check the original request on your Mac; do not submit it again.", "决定结果暂不确定。请在 Mac 核对原请求，不要再次提交。")
 		} else if a.Status == "pending" && len(a.Questions) > 0 && b.host.TextControl != nil {
@@ -1933,7 +1967,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		}
 		b.mu.Unlock()
 		for _, id := range vanished {
-			b.closeApproval(ctx, c, chat, id, "", b.text("Handled", "已处理"))
+			b.closeApproval(ctx, c, chat, api.Approval{ID: id}, "")
 		}
 	}
 	b.mu.Lock()
@@ -1965,8 +1999,7 @@ func (b *Bridge) approvalResultText(r *api.ApprovalResolution) string {
 
 func approvalBodyParts(original string) []string {
 	// The private delivery ledger is a recovery aid, not a second transcript.
-	// Very large native payloads keep their original Telegram text and only
-	// lose the keyboard at terminal state.
+	// Very large native payloads can retain just the last confirmed part.
 	if original == "" || utf16Length(original) > 16000 {
 		return nil
 	}
@@ -1981,8 +2014,10 @@ func (b *Bridge) sendApprovalText(ctx context.Context, c client, key string, cha
 	b.mu.Lock()
 	record := b.state.Messages[key]
 	if !record.Closed {
-		if !slices.Equal(record.ApprovalBody, parts) {
+		tailChanged := record.ApprovalTail != "" && !strings.HasSuffix(original, record.ApprovalTail)
+		if !slices.Equal(record.ApprovalBody, parts) || tailChanged {
 			record.ApprovalBody = append([]string(nil), parts...)
+			record.ApprovalTail = ""
 			b.state.Messages[key] = record
 			if b.saveLocked() != nil {
 				b.mu.Unlock()
@@ -1991,11 +2026,11 @@ func (b *Bridge) sendApprovalText(ctx context.Context, c client, key string, cha
 		}
 	}
 	b.mu.Unlock()
+	// The private edit cache is optional. Keep the original wire split for
+	// uncached cards and verify every sent part before binding any message.
 	if len(parts) == 0 {
-		b.sendText(ctx, c, key, chat, text, keys)
-		return nil
-	}
-	if suffix, ok := strings.CutPrefix(text, original); ok && utf16Length(parts[len(parts)-1])+utf16Length(suffix) <= 4000 {
+		parts = splitText(text)
+	} else if suffix, ok := strings.CutPrefix(text, original); ok && utf16Length(parts[len(parts)-1])+utf16Length(suffix) <= 4000 {
 		parts[len(parts)-1] += suffix
 	} else {
 		parts = splitTextLimit(text, 3800)
@@ -2008,68 +2043,76 @@ func (b *Bridge) sendApprovalText(ctx context.Context, c client, key string, cha
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	record = b.state.Messages[key]
-	if len(record.IDs) < len(messages) || len(record.Hashes) < len(messages) {
+	if record.Skip || record.Closed || record.ApprovalPair != b.endpointLocked().Binding ||
+		record.Keyboard != keyboardDigest(keys) || !record.confirmsReply(messages) {
 		return nil
 	}
-	var ids []int
-	for i, message := range messages {
-		if record.IDs[i] <= 0 || record.Hashes[i] != outgoingDigest(message) {
-			return nil
+	if b.host.TextControl != nil && keys != nil && len(record.ApprovalBody) == 0 && len(parts) > 0 {
+		if last := parts[len(parts)-1]; record.ApprovalTail != last {
+			record.ApprovalTail = strings.Clone(last)
+			b.state.Messages[key] = record
+			if b.saveLocked() != nil {
+				return nil
+			}
 		}
-		ids = append(ids, record.IDs[i])
 	}
-	return ids
+	return slices.Clone(record.IDs)
 }
 
-func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, id, original, status string) {
-	key := "approval:" + id
+func (b *Bridge) submittedDecisionText() string {
+	return b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
+}
+
+func (b *Bridge) unconfirmedDecisionText() string {
+	return b.text("Decision unconfirmed. Check the original request. Do not resubmit.", "决定结果未确认，请核对原请求，不要重复提交。")
+}
+
+func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, a api.Approval, original string) {
+	key := "approval:" + a.ID
+	// HistoryOnly fences a second decision. It says nothing about whether
+	// the first decision reached the Worker. Absence cannot prove that either.
+	resolved := a.Status == "resolved" && a.Resolution != nil
+	unknown := a.HistoryOnly && a.Status != "resolved" ||
+		b.host.TextControl != nil && b.host.TextControl.DecisionState(a.ID) == "unknown"
+	status, uncertain := b.approvalResultText(a.Resolution), b.unconfirmedDecisionText()
 	b.mu.Lock()
 	record, exists := b.state.Messages[key]
 	if !exists || record.Skip || len(record.IDs) == 0 {
 		b.mu.Unlock()
 		return
 	}
-	if record.Closed {
-		changed := false
-		// A native resolution can race the local respond return. Upgrade a
-		// neutral terminal card only when the same approval later has a decision.
-		if (record.Terminal == "Handled" || record.Terminal == "已处理") && status != "Handled" && status != "已处理" {
-			record.Terminal = status
+	unconfirmed := !resolved && (unknown || record.Unconfirmed || b.state.Inputs["approval-decision:"+a.ID] == "unknown")
+	if unconfirmed {
+		status = uncertain
+	}
+	// A late original resolution can replace a neutral or uncertain status.
+	if record.Closed && record.Terminal != "" && record.Terminal != "Handled" && record.Terminal != "已处理" && !(record.Unconfirmed && resolved) {
+		status, unconfirmed = record.Terminal, record.Unconfirmed
+	}
+	changed := !record.Closed || record.Terminal != status || record.Unconfirmed != unconfirmed
+	record.Closed, record.Terminal, record.Unconfirmed = true, status, unconfirmed
+	if len(record.ApprovalBody) == 0 && record.ApprovalTail == "" && original != "" {
+		if parts := approvalBodyParts(original); len(parts) == len(record.IDs) {
+			record.ApprovalBody = parts
 			changed = true
-		} else if record.Terminal != "" {
-			status = record.Terminal
 		}
-		if len(record.ApprovalBody) == 0 && original != "" {
-			record.ApprovalBody = approvalBodyParts(original)
-			changed = true
-		}
-		if changed {
-			b.state.Messages[key] = record
-			if b.saveLocked() != nil {
-				b.mu.Unlock()
-				return
-			}
-		}
-	} else {
-		record.Closed = true
-		record.Terminal = status
-		if len(record.ApprovalBody) == 0 && original != "" {
-			record.ApprovalBody = approvalBodyParts(original)
-		}
+	}
+	if changed {
 		b.state.Messages[key] = record
 		if b.saveLocked() != nil {
 			b.mu.Unlock()
 			return
 		}
 	}
-	b.mu.Unlock()
 	for _, messageID := range record.IDs {
 		if messageID <= 0 {
+			b.mu.Unlock()
 			return // An unconfirmed part must not become a new terminal message.
 		}
 	}
+	b.mu.Unlock()
 	if len(record.ApprovalBody) != len(record.IDs) {
-		b.clearApprovalMarkup(ctx, c, key, chat, record)
+		b.editApprovalTail(ctx, c, key, chat, record, status)
 		return
 	}
 	// Original card parts stay on their original message IDs. Only the final
@@ -2085,59 +2128,71 @@ func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, id, or
 	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
 }
 
-// Legacy cards without a stored body can still lose their old keyboard safely
-// without replacing the unknown original text or creating a new message.
-func (b *Bridge) clearApprovalMarkup(ctx context.Context, c client, key string, chat int64, record delivery) {
-	if b.backingOff() {
+// Only edit the original button message. Legacy cards with no saved text
+// can still lose their keyboard without replacing any original content.
+func (b *Bridge) editApprovalTail(ctx context.Context, c client, key string, chat int64, record delivery, status string) {
+	b.mu.Lock()
+	active := b.state.Messages[key]
+	if time.Now().Before(b.retryUntil) || !b.replyCurrentLocked(ctx) || b.state.ChatID != chat ||
+		active.ApprovalPair != "" && active.ApprovalPair != b.endpointLocked().Binding ||
+		active.ApprovalPair != record.ApprovalPair || active.Closed != record.Closed || active.Terminal != record.Terminal ||
+		active.ApprovalTail != record.ApprovalTail || len(active.IDs) == 0 {
+		b.mu.Unlock()
 		return
 	}
-	if record.Keyboard == "" || len(record.IDs) == 0 {
+	part := len(active.IDs) - 1
+	id := active.IDs[part]
+	if id <= 0 {
+		b.mu.Unlock()
 		return
 	}
-	part := len(record.IDs) - 1
-	if record.IDs[part] <= 0 {
+	attempt := "terminal-markup"
+	value := plainText(record.ApprovalTail + "\n" + status)
+	edit := record.ApprovalTail != "" && len(active.Hashes) > part && utf16Length(value.Text) <= 4096
+	if edit {
+		attempt = outgoingDigest(value)
+	}
+	unchanged := active.Keyboard == "" && (!edit || active.Hashes[part] == attempt)
+	rejected := len(active.Rejected) > part && active.Rejected[part] == attempt
+	b.mu.Unlock()
+	if unchanged || rejected {
 		return
 	}
-	if len(record.Rejected) > part && record.Rejected[part] == "terminal-markup" {
+	ctx = withDeliveryTrace(ctx, b.host.Diagnostics, key, part)
+	var err error
+	if edit {
+		err = c.Edit(ctx, chat, id, value, nil)
+	} else {
+		err = c.EditMarkup(ctx, chat, id, nil)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	current := b.state.Messages[key]
+	if b.state.ChatID != chat || current.ApprovalPair != record.ApprovalPair || len(current.IDs) != part+1 || current.IDs[part] != id {
 		return
 	}
-	if err := c.EditMarkup(withDeliveryTrace(ctx, b.host.Diagnostics, key, part), chat, record.IDs[part], nil); err != nil {
-		b.mu.Lock()
+	if err != nil {
 		b.issue = issueOf(err)
 		var transport *transportError
 		if errors.As(err, &transport) && definiteBotRejection(transport.code) {
-			current := b.state.Messages[key]
 			for len(current.Rejected) <= part {
 				current.Rejected = append(current.Rejected, "")
 			}
-			current.Rejected[part] = "terminal-markup"
+			current.Rejected[part] = attempt
 			b.state.Messages[key] = current
 			_ = b.saveLocked()
 		} else {
 			b.issue = "delivery_uncertain"
 			b.retryUntil = time.Now().Add(2 * time.Second)
 		}
-		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
-	current := b.state.Messages[key]
+	if edit && len(current.Hashes) > part {
+		current.Hashes[part] = attempt
+	}
 	current.Keyboard = ""
 	b.state.Messages[key] = current
 	_ = b.saveLocked()
-	b.mu.Unlock()
-}
-func approvalMessageText(a api.Approval) string {
-	parts := make([]string, 0, 5)
-	seen := map[string]bool{}
-	for _, value := range []string{a.Title, a.Action, a.Target, a.Description, a.Details} {
-		value = strings.TrimSpace(value)
-		if value != "" && !seen[value] {
-			parts = append(parts, value)
-			seen[value] = true
-		}
-	}
-	return strings.Join(parts, "\n")
 }
 func splitText(text string) []string { return splitTextLimit(text, 4000) }
 
@@ -2368,6 +2423,10 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		id := record.IDs[part]
 		attempt := hash + ":" + keyboard
 		unchanged := record.Hashes[part] == hash && (part != len(messages)-1 || record.Keyboard == keyboard)
+		if keys != nil && (id == -1 || id == -2 && unchanged || record.Rejected[part] == attempt) {
+			b.mu.Unlock()
+			return
+		}
 		if id == -1 || (id == -2 || id > 0) && unchanged || record.Rejected[part] == attempt {
 			b.mu.Unlock()
 			continue
@@ -2413,6 +2472,9 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard
+				if strings.HasPrefix(key, "approval:") {
+					record.ApprovalPair = pair
+				}
 				record.AsyncEditRejected = false
 				if source, ok := ctx.Value(asyncSendKey{}).(asyncSend); ok {
 					record.AsyncPair, record.AsyncBinding, record.AsyncButtons = pair, source.binding, source.buttons

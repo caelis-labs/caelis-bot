@@ -29,6 +29,18 @@ func (b *Bridge) replyTokenLocked(owner, id string, seenAt int64) (replyroute.To
 	return token, ok && b.host.ReplyRoutes.Includes(token, id, seenAt)
 }
 
+func (b *Bridge) itemRouteLocked(item api.Item) (replyroute.Token, int64, bool) {
+	if b.host.ReplyRoutes == nil {
+		return replyroute.Token{}, item.SeenAt, true
+	}
+	token, ok := b.host.ReplyRoutes.Current(item.ChatOwner, b.endpointLocked())
+	if !ok {
+		return replyroute.Token{}, 0, false
+	}
+	at, included := b.host.ReplyRoutes.ItemPublication(token, item)
+	return token, at, included
+}
+
 func isControlDelivery(q queuedDelivery) bool {
 	return strings.HasPrefix(q.Key, "notice:") || strings.HasPrefix(q.Key, "local:")
 }

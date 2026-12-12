@@ -16,7 +16,7 @@ func ingressCommandName(text string) string {
 
 func localCommand(name string) bool {
 	switch name {
-	case "/status", "/stop", "/start":
+	case "/status", "/stop", "/start", "/r", "/refresh", "/help", "/model":
 		return true
 	default:
 		return false

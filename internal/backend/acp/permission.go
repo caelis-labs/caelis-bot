@@ -53,6 +53,9 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	}
 	if command := shellPermission(tool, fields, directory); command != nil {
 		card.Command = command
+		if knownOptions {
+			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: command.Tool}
+		}
 		if knownOptions && once {
 			// The full native operation remains in the disclosure. Only a
 			// fully represented, one-time choice enters the resident bridge.
@@ -171,7 +174,7 @@ func (s *session) retainPermissionResult(card api.Approval, selected string, wri
 	// Keep receipt readback for previously bridgeable requests without retaining
 	// the command or raw payload. HistoryOnly prevents a second decision.
 	card.Description, card.Action, card.Details, card.URL, card.Target = "", "", "", "", ""
-	card.Command, card.Sections, card.Questions = nil, nil, nil
+	card.Command, card.Sections, card.Questions, card.ChannelDisclosure = nil, nil, nil, nil
 	if !eligible {
 		card.Choices = nil
 	}

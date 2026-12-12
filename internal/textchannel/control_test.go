@@ -23,7 +23,7 @@ func TestTextApprovalCatalogClaimAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(card, "提示：发送 /approve "+id+" + 选项标号") || !strings.Contains(card, "[2] 允许\n") || !strings.Contains(card, "[3] 允许\n") || strings.Contains(card, "（范围：") {
+	if !strings.Contains(card, "提示：发送 /approve "+id+" + 选项标号") || !strings.Contains(card, "[2] 允许（仅本次）\n") || !strings.Contains(card, "[3] 允许（始终）\n") || strings.Contains(card, "（范围：") {
 		t.Fatal(card)
 	}
 	snap := api.Snapshot{Approvals: []api.Approval{a}}

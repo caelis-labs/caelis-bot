@@ -471,6 +471,7 @@ func (s *Session) publishSnapshot() {
 		out.Items[i].ImageOutput = s.state.Items[i].ImageOutput
 	}
 	for i := range out.Approvals {
+		out.Approvals[i].DiffOmitted = s.state.Approvals[i].DiffOmitted
 		out.Approvals[i].TaskID = s.state.Approvals[i].TaskID
 		out.Approvals[i].NativeID = s.state.Approvals[i].NativeID
 	}
@@ -531,6 +532,7 @@ func (s *Session) Snapshot() api.Snapshot {
 			out.Items[i].ImageOutput = snapshot.Items[i].ImageOutput
 		}
 		for i := range out.Approvals {
+			out.Approvals[i].DiffOmitted = snapshot.Approvals[i].DiffOmitted
 			out.Approvals[i].TaskID = snapshot.Approvals[i].TaskID
 			out.Approvals[i].NativeID = snapshot.Approvals[i].NativeID
 		}

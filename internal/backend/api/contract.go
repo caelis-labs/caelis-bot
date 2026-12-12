@@ -326,6 +326,14 @@ type ApprovalCommand struct {
 }
 
 type Approval struct {
+	// ChannelDisclosure is an adapter-verified presentation of otherwise
+	// opaque details. Nil leaves those details on the original desktop card.
+	// It never changes the native catalog or Guardian eligibility.
+	ChannelDisclosure *ApprovalDisclosure `json:"-"`
+	// A bounded native diff preview must not authorize a phone decision
+	// when any of the requested file changes could not be retained.
+	DiffOmitted bool `json:"-"`
+
 	// NativeID preserves the native identity when a host uses a source-scoped
 	// presentation reference. Never accepted from renderer JSON as authority.
 	NativeID string `json:"-"`
@@ -358,6 +366,12 @@ type Approval struct {
 	Choices     []Choice            `json:"choices"`
 	Questions   []Question          `json:"questions"`
 	URL         string              `json:"url"`
+}
+
+type ApprovalDisclosure struct {
+	Tool, Effect, Scope    string
+	CommandLine, Directory string
+	Grants                 map[string]string
 }
 
 // GuardianEligible is deliberately narrow: the resident Bot can inspect the

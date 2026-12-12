@@ -59,11 +59,11 @@ func TestDeliveryLastSlotKeepsOriginalApprovalCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.poll()
-	assertDeliveryTexts(t, f, markdownApprovalCard(original))
+	assertDeliveryTexts(t, f, original)
 	f.reopen()
 	f.window("next")
 	f.poll()
-	assertDeliveryTexts(t, f, markdownApprovalCard(original))
+	assertDeliveryTexts(t, f, original)
 }
 
 func TestDeliveryExcerptDoesNotReserveSpaceForNote(t *testing.T) {

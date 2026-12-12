@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // Wire fixtures use the real transport and session projection. They control
@@ -1034,6 +1035,21 @@ func TestFileApprovalCarriesNativeDiffAndDenial(t *testing.T) {
 	response := <-f.answers
 	if string(response.ID) != "88" || string(response.Result) != `{"decision":"decline"}` {
 		t.Fatal("denial misrouted")
+	}
+}
+
+func TestFileApprovalWithOmittedDiffRequiresDesktopReview(t *testing.T) {
+	s, f := sessionPair(t, "hold")
+	sendSynthetic(t, s, "large-file-approval")
+	item := nativeItem{ID: "file-native", Type: "fileChange", Changes: []nativeChange{
+		{Path: "a", Diff: "+visible"},
+		{Path: "b", Diff: strings.Repeat("+", (64<<10)+1)},
+	}}
+	f.emit(wireMessage{Method: "item/started", Params: raw(map[string]any{"threadId": "thread-native", "turnId": "run-native", "item": item})})
+	f.emit(wireMessage{ID: raw(88), Method: "item/fileChange/requestApproval", Params: raw(map[string]string{"threadId": "thread-native", "turnId": "run-native", "itemId": item.ID})})
+	a := awaitState(t, s, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
+	if textchannel.ChannelActionable(a) || a.NoticeKey != "chat.workbenchDiffTruncated" || !strings.Contains(a.Details, "+visible") || len(a.Choices) != 4 {
+		t.Fatal("missing diff can be approved from a partial disclosure or changed the native options")
 	}
 }
 

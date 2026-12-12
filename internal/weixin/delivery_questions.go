@@ -10,7 +10,7 @@ import (
 )
 
 type questionField struct {
-	id, body string
+	id, body, legacy string
 }
 
 type questionDeliveryView struct {
@@ -42,7 +42,7 @@ func (b *Bridge) questionView(itemID string) questionDeliveryView {
 			continue
 		}
 		var body strings.Builder
-		fmt.Fprintf(&body, "**[%s] %s**\n", q.ShortID, q.Title)
+		title := fmt.Sprintf("[%s] %s", q.ShortID, q.Title)
 		for i, option := range q.Options {
 			fmt.Fprintf(&body, "[%d] %s\n", i+1, option)
 		}
@@ -50,8 +50,9 @@ func (b *Bridge) questionView(itemID string) questionDeliveryView {
 		if len(q.Options) > 0 {
 			suffix = " + 选项标号"
 		}
-		fmt.Fprintf(&body, "**提示：发送 /answer %s%s**", q.ShortID, suffix)
-		view.pending = append(view.pending, questionField{id: q.ShortID, body: body.String()})
+		hint := fmt.Sprintf("提示：发送 /answer %s%s", q.ShortID, suffix)
+		view.pending = append(view.pending, questionField{id: q.ShortID, body: title + "\n" + body.String() + hint,
+			legacy: "**" + title + "**\n" + body.String() + "**" + hint + "**"})
 	}
 	return view
 }
@@ -108,12 +109,17 @@ func (b *Bridge) enqueueQuestionFieldsLocked(item api.Item, view questionDeliver
 	// Main froze the whole card before splitting it. Its original body
 	// describes coverage even if only a numbered part acquired a receipt.
 	prefix := "question:" + item.ID + ":"
-	var bodies, ids []string
+	var bodies, legacy, ids []string
 	for _, field := range view.pending {
 		bodies = append(bodies, field.body)
+		legacy = append(legacy, field.legacy)
 		ids = append(ids, field.id)
 	}
 	key := prefix + textDigest(strings.Join(bodies, "\n\n"))
+	// Pre-plain-text ledgers keyed the same fields by their Markdown body.
+	if prior := prefix + textDigest(strings.Join(legacy, "\n\n")); b.deliveryAttemptedLocked(prior) {
+		key = prior
+	}
 	if b.deliveryAttemptedLocked(key) {
 		b.recordQuestionAttemptLocked(key, view.binding, ids)
 		return

@@ -309,3 +309,129 @@ func TestTelegramDoesNotCreateClosedWorkerQuestionMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestPairedRefreshDuringDesktopTurn(t *testing.T) {
+	root := t.TempDir()
+	routes, err := replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if _, err := routes.Submit(replyroute.FromLocal(ctx), replyReceiptEngine{}, api.Submission{ID: "desktop"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := api.Snapshot{Connection: "ready", RuntimeOwner: "scope", Phase: "working", CurrentTurn: "desktop-turn", LastReceipt: api.Receipt{ID: "desktop", Outcome: "accepted"}}
+	add := func(id string, history bool) {
+		s.Items = append(s.Items, api.Item{ID: id, TurnKey: s.CurrentTurn, Kind: "assistant", ChatOwner: "scope", SeenAt: time.Now().UnixMicro(), Status: "completed", Text: id, ChatHistoryOnly: history})
+	}
+	add("old", false)
+	control, err := textchannel.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := Host{ReplyRoutes: routes, Snapshot: func() api.Snapshot { return s }, TextControl: control}
+	b, err := Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired(b)
+	c := new(fakeClient)
+	b.input(ctx, c, message(4, 10, 21, "/r"))
+	b.input(ctx, c, message(5, 10, 20, "/help"))
+	if _, ok := routes.Current("scope", b.endpointLocked()); ok {
+		t.Fatal("unpaired sender or help redirected output")
+	}
+	b.input(ctx, c, message(6, 10, 20, "/refresh"))
+	b.input(ctx, c, message(6, 10, 20, "/refresh"))
+	token, ok := routes.Current("scope", b.endpointLocked())
+	if !ok || routes.IsInput(token, "desktop") || routes.IsInput(token, b.inputIDLocked(6)) {
+		t.Fatal("wrong route or native input attribution")
+	}
+	add("restored", true)
+	add("unique-business-output", false)
+	b.mirror(ctx, c, s)
+	routes, err = replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.ReplyRoutes = routes
+	b, err = Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mirror(ctx, c, s)
+	if !routes.Matches(token) {
+		t.Fatal("lost takeover across restart")
+	}
+	_, err = routes.Submit(replyroute.FromLocal(ctx), replyReceiptEngine{}, api.Submission{ID: "desktop-next"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.input(ctx, c, message(6, 10, 20, "/refresh"))
+	add("local-only", false)
+	b.mirror(ctx, c, s)
+	got := strings.Join(c.texts, "|")
+	if strings.Contains(got, "old") || strings.Contains(got, "restored") || strings.Contains(got, "local-only") || strings.Count(got, "正在工作") != 1 || strings.Count(got, "unique-business-output") != 1 || routes.Matches(token) {
+		t.Fatalf("unexpected output: %s", got)
+	}
+	s.Phase = "completed"
+	b.input(ctx, c, message(7, 10, 20, "/r"))
+	b.mirror(ctx, c, s)
+	if !strings.Contains(c.texts[len(c.texts)-1], "空闲") {
+		t.Fatal(c.texts)
+	}
+}
+
+func TestRefreshTakesOnlyFinalVersionOfLiveDesktopStream(t *testing.T) {
+	root := t.TempDir()
+	routes, err := replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute).UnixMicro()
+	stream := api.Item{ID: api.ChatID("scope", "stream"), Kind: "assistant", TurnKey: "turn", ChatOwner: "scope", Status: "inProgress", SeenAt: old, Text: "partial"}
+	s := api.Snapshot{RuntimeOwner: "scope", CurrentTurn: stream.TurnKey, Phase: "working", Connection: "ready", Items: []api.Item{stream}}
+	for _, id := range []string{"finished", "past", "restored", "other"} {
+		item := stream
+		item.ID, item.Text = id, "not live"
+		switch id {
+		case "finished":
+			item.Status = "completed"
+		case "past":
+			item.TurnKey = "previous"
+		case "restored":
+			item.ChatHistoryOnly = true
+		case "other":
+			item.ChatOwner = "other"
+		}
+		s.Items = append(s.Items, item)
+	}
+	host := Host{Snapshot: func() api.Snapshot { return s }, ReplyRoutes: routes}
+	b, err := Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired(b)
+	c := new(fakeClient)
+	b.input(t.Context(), c, message(7, 10, 20, "/r"))
+	b.mirror(t.Context(), c, s)
+	host.ReplyRoutes, err = replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CurrentTurn, s.Phase = "", "completed"
+	for i := range s.Items {
+		s.Items[i].Status = "completed"
+	}
+	s.Items[0].Text = "same item final"
+	b.mirror(t.Context(), c, s)
+	b.mirror(t.Context(), c, s)
+	got := strings.Join(c.texts, "|")
+	if strings.Contains(got, "not live") || strings.Contains(got, "partial") || strings.Count(got, "same item final") != 1 {
+		t.Fatal(got)
+	}
+}

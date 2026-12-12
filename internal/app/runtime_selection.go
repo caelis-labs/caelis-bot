@@ -12,6 +12,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // Catalog inspection does not change either selection.
@@ -93,13 +94,13 @@ func (s *runtimeSetup) SaveSelectedModel(ctx context.Context, scope, id string, 
 		}
 		return nil
 	case "conversation":
-		return s.applySelectedModel(ctx, scope, id, v)
+		return s.applySelectedModel(ctx, nil, id, v)
 	default:
 		return errors.New("invalid model scope")
 	}
 }
 
-func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id string, v api.WorkExecutionSettings) error {
+func (s *runtimeSetup) applySelectedModel(ctx context.Context, original *textchannel.ResidentSelection, id string, v api.WorkExecutionSettings) error {
 	if v.Model == "" {
 		return errors.New("select a model")
 	}
@@ -125,6 +126,21 @@ func (s *runtimeSetup) applySelectedModel(ctx context.Context, _ string, id stri
 	}
 	if err := api.ValidateWorkExecution(v, options); err != nil {
 		return err
+	}
+	if original != nil {
+		current, err := s.app.channelSelection(ctx)
+		if err != nil || current != *original || current.Runtime != id || !s.app.HasRuntimeChoice() {
+			return errors.New("resident selection changed")
+		}
+		matches := 0
+		for _, m := range options {
+			if m.Model == v.Model {
+				matches++
+			}
+		}
+		if state.State != "ready" || matches != 1 {
+			return errors.New("ambiguous model")
+		}
 	}
 	if err := s.app.activateRuntimeSelection(ctx, order, p, !s.app.HasRuntimeChoice(), v); err != nil {
 		return err
