@@ -665,7 +665,10 @@ func approvalIntro(a api.Approval) []string {
 		lines = append(lines, "目标："+a.Target)
 	}
 	if a.DiffOmitted {
-		lines = append(lines, "文件差异缺失或过长，当前预览不完整。")
+		lines = append(lines, "当前预览不完整，无法核对全部文件变更。")
+		if a.FileChange {
+			a.Details = ""
+		}
 	}
 	// Unstructured details cannot be reliably scrubbed. Suppress them for a
 	// request with a Runtime-marked secret field, keeping operation and target.

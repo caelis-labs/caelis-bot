@@ -1,6 +1,8 @@
 package codex
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,13 +20,14 @@ func TestWorkerFileApprovalUsesOriginalPreviewAndOffer(t *testing.T) {
 	thread, turn := workerNativeTarget(t, s, task.ID)
 	diff := strings.Repeat("x", 64<<10-len("+END")) + "+END"
 	item := nativeItem{ID: "edit", Type: "fileChange", Status: "inProgress", Changes: []nativeChange{
-		{Path: "one", Diff: "+first"}, {Path: "two", Diff: diff, Kind: raw(map[string]string{"type": "add"})},
+		{Path: "one", Diff: "+first", Kind: raw(map[string]string{"type": "delete"})},
+		{Path: "two", Diff: diff, Kind: raw(map[string]string{"type": "add"})},
 	}}
 	f.emit(wireMessage{Method: "item/started", Params: raw(map[string]any{"threadId": thread, "turnId": turn, "item": item})})
 	request := map[string]any{"threadId": thread, "turnId": turn, "itemId": item.ID, "availableDecisions": []string{"decline", "accept"}}
 	f.emit(wireMessage{ID: raw(88), Method: "item/fileChange/requestApproval", Params: raw(request)})
 	a := awaitState(t, s, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
-	if a.Owner != "task" || a.TaskID != task.ID || a.Details != "one\n+first\ntwo\n"+diff+"\n" || !textchannel.ChannelActionable(a) {
+	if a.Owner != "task" || a.TaskID != task.ID || a.Details != "【删除】one\n+first\n【新增】two\n"+diff+"\n" || !textchannel.ChannelActionable(a) {
 		t.Fatalf("wrong Worker or incomplete native preview: task=%t bytes=%d omitted=%t", a.TaskID == task.ID, len(a.Details), a.DiffOmitted)
 	}
 	if len(a.Choices) != 2 || a.Choices[0].ID != "decline" || a.Choices[1].ID != "accept" {
@@ -82,7 +85,8 @@ func TestFileApprovalPreviewIsolation(t *testing.T) {
 	task := newTask(t, manager, "worker-scope")
 	thread, turn := workerNativeTarget(t, s, task.ID)
 	other, _ := workerNativeTarget(t, s, newTask(t, manager, "second-worker").ID)
-	full := []nativeChange{{Path: "worker", Diff: "+only this Worker"}}
+	update := raw(map[string]string{"type": "update"})
+	full := []nativeChange{{Path: "worker", Diff: "+only this Worker", Kind: update}}
 	for i, tc := range []struct {
 		name, source, run string
 		changes           []nativeChange
@@ -93,9 +97,11 @@ func TestFileApprovalPreviewIsolation(t *testing.T) {
 		{"other turn", thread, "other-run", full},
 		{"other item", thread, turn, full},
 		{"completed", thread, turn, full},
-		{"no path", thread, turn, []nativeChange{{Diff: "+content"}}},
-		{"partial", thread, turn, []nativeChange{full[0], {Path: "missing"}}},
-		{"oversize", thread, turn, []nativeChange{full[0], {Path: "too-big", Diff: strings.Repeat("x", 64<<10+1)}}},
+		{"no path", thread, turn, []nativeChange{{Diff: "+content", Kind: update}}},
+		{"no kind", thread, turn, []nativeChange{{Path: "untagged", Diff: "+content"}}},
+		{"bad move", thread, turn, []nativeChange{{Path: "original", Kind: json.RawMessage(`{"type":"update","move_path":""}`), Diff: "+content"}}},
+		{"partial", thread, turn, []nativeChange{full[0], {Path: "missing", Kind: update}}},
+		{"oversize", thread, turn, []nativeChange{full[0], {Path: "too-big", Diff: strings.Repeat("x", 64<<10+1), Kind: update}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := fmt.Sprintf("file-%d", i)
@@ -123,7 +129,7 @@ func TestFileApprovalPreviewIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			card, short, err := store.Card(a)
-			if err != nil || short != "" || strings.Contains(card, "/approve") || !strings.Contains(card, "桌面") || len(store.NativeButtons(a)) != 0 {
+			if err != nil || short != "" || strings.Contains(card, "/approve") || !strings.Contains(card, "桌面") || len(store.NativeButtons(a)) != 0 || strings.Contains(card, "+content") {
 				t.Fatal("incomplete review got a mobile control", err)
 			}
 		})
@@ -148,7 +154,7 @@ func TestWorkerFileApprovalRespectsExplicitDecisionCatalog(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := fmt.Sprintf("edit-%d", i)
-			item := nativeItem{ID: id, Type: "fileChange", Changes: []nativeChange{{Path: "notes.txt", Diff: "+new"}}}
+			item := nativeItem{ID: id, Type: "fileChange", Changes: []nativeChange{{Path: "notes.txt", Diff: "+new", Kind: raw(map[string]string{"type": "add"})}}}
 			f.emit(wireMessage{Method: "item/started", Params: raw(map[string]any{"threadId": thread, "turnId": turn, "item": item})})
 			params := map[string]any{"threadId": thread, "turnId": turn, "itemId": id}
 			if tc.name != "protocol default" {
@@ -165,6 +171,70 @@ func TestWorkerFileApprovalRespectsExplicitDecisionCatalog(t *testing.T) {
 			}
 			if !slices.Contains(tc.want, "accept") && s.Decide(t.Context(), api.Decision{ID: a.ID, Choice: "accept"}) == nil {
 				t.Fatal("unoffered allow")
+			}
+		})
+	}
+}
+
+func TestFileApprovalBindsOperationToEachPath(t *testing.T) {
+	const content = "原文\n"
+	approval := func(kind string) api.Approval {
+		p := prompt{view: api.Approval{ID: "same", Status: "pending"}, choices: make(map[string]any)}
+		preview := fileChangePreview([]nativeChange{{Path: "a.md", Kind: json.RawMessage(kind), Diff: content}})
+		p.projectFileApproval(preview, "", []json.RawMessage{raw("accept")})
+		return p.view
+	}
+	add := approval(`{"type":"add"}`)
+	store, err := textchannel.Open(t.TempDir(), func(context.Context, api.Decision) error {
+		t.Fatal("old add button approved another operation")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Card(add); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BindCard("telegram", "chat", "1", add); err != nil {
+		t.Fatal(err)
+	}
+	buttons := store.NativeButtons(add)
+	if len(buttons) != 1 || !store.ConfirmedCard("telegram", "chat", "1", add) {
+		t.Fatal("missing original button")
+	}
+	for _, tc := range []struct{ kind, heading string }{
+		{`{"type":"delete"}`, "【删除】a.md"},
+		{`{"type":"update"}`, "【修改】a.md"},
+		{`{"type":"update","move_path":null}`, "【修改】a.md"},
+		{`{"type":"update","move_path":"docs/新 名.md"}`, "【修改并移动】源文件 a.md\n目标文件 docs/新 名.md"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			changed := approval(tc.kind)
+			if changed.DiffOmitted || changed.Details != tc.heading+"\n"+content+"\n" || !textchannel.ChannelActionable(changed) {
+				t.Fatalf("operation or exact contents missing: %q", changed.Details)
+			}
+			if store.ConfirmedCard("telegram", "chat", "1", changed) || len(store.NativeButtons(changed)) != 0 {
+				t.Fatal("changed operation inherited the add preview")
+			}
+			store.HandleNativeButton(t.Context(), textchannel.Inbound{Channel: "telegram", Conversation: "chat", ID: t.Name()}, buttons[0], api.Snapshot{Approvals: []api.Approval{changed}})
+		})
+	}
+}
+
+func TestFileApprovalAmbiguousChangeRequiresDesktop(t *testing.T) {
+	for _, kind := range []string{
+		"", "null", `"delete"`, `{}`, `{"type":"replace"}`, `{"type":"add","type":"delete"}`,
+		`{"type":"update","move_path":""}`, `{"type":"update","move_path":false}`,
+		`{"type":"update","movePath":"new"}`, `{"type":"delete","move_path":"new"}`,
+		`{"type":"update","move_path":"bad\npath"}`,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			got := fileChangePreview([]nativeChange{
+				{Path: "a", Kind: json.RawMessage(`{"type":"add"}`), Diff: "+x"},
+				{Path: "b", Kind: json.RawMessage(kind), Diff: "@@ -1 +1 @@\n-before\n+after"},
+			})
+			if got.complete {
+				t.Fatal("ambiguous operation allowed in a mixed request")
 			}
 		})
 	}

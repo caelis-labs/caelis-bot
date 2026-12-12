@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"strings"
+	"unicode"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -15,17 +17,73 @@ type filePreview struct {
 	complete bool
 }
 
+func readableFilePath(path string) bool {
+	return path != "" && strings.TrimSpace(path) == path && !strings.ContainsFunc(path, func(r rune) bool {
+		return !unicode.IsPrint(r) || r == unicode.ReplacementChar
+	})
+}
+
+// PatchChangeKind is a tagged object. Decode its exact keys so duplicate
+// directions and unrecognized move destinations cannot look like plain edits.
+func fileChangeHeader(change nativeChange) string {
+	dec := json.NewDecoder(bytes.NewReader(change.Kind))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	var action string
+	var move *string
+	var hasMove bool
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "type":
+			if action != "" || dec.Decode(&action) != nil || action == "" {
+				return ""
+			}
+		case "move_path":
+			if hasMove || dec.Decode(&move) != nil {
+				return ""
+			}
+			hasMove = true
+		default:
+			return ""
+		}
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return ""
+	}
+	switch {
+	case action == "add" && !hasMove:
+		return "【新增】" + change.Path
+	case action == "delete" && !hasMove:
+		return "【删除】" + change.Path
+	case action == "update" && move == nil:
+		return "【修改】" + change.Path
+	case action == "update" && move != nil && readableFilePath(*move) && *move != change.Path:
+		return "【修改并移动】源文件 " + change.Path + "\n目标文件 " + *move
+	}
+	return ""
+}
+
 // The workbench can shorten both paths and patches. Capture the native changes
 // before that projection, without putting Worker items in the resident timeline.
 func fileChangePreview(changes []nativeChange) filePreview {
 	var body strings.Builder
 	complete := len(changes) > 0
 	for _, change := range changes {
-		if strings.TrimSpace(change.Path) == "" {
+		if !readableFilePath(change.Path) {
 			complete = false
 			continue
 		}
-		body.WriteString(change.Path)
+		header := fileChangeHeader(change)
+		if header == "" {
+			complete = false
+			header = "【操作未确认】" + change.Path
+		}
+		body.WriteString(header)
 		body.WriteByte('\n')
 		if change.diffOmitted || len(change.Diff) > fileChangeDiffLimit || strings.TrimSpace(change.Diff) == "" {
 			complete = false
