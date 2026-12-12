@@ -310,11 +310,14 @@ test('named stride follows samples through reversal, silence, dreaming and repla
     if(i>=20){
      assert.ok(m.root.rotation.y*sign>.90);
      const stride=point('footL').z-point('footR').z;
-     const swing=point('handL').z-point('handR').z;
-     steps.push([stride,swing]);
+     steps.push(stride);
+     for(const side of ['L','R']){
+      const wrist=point('hand'+side),shoulder=point('upper_arm'+side);
+      assert.ok(wrist.z<shoulder.z-.15&&wrist.y<shoulder.y,'swept arms during a sustained drag');
+     }
     }
    }
-   for(const lead of [1,-1])assert.ok(steps.some(([foot,hand])=>foot*lead>.23&&hand*lead<-.12),'opposite hand and lead foot');
+   for(const lead of [1,-1])assert.ok(steps.some(foot=>foot*lead>.23),'alternate the lead foot');
   }
   for(let i=0;i<42;i++)tick();
   assert.ok(Math.abs(m.root.rotation.y)<.001,'stale drag settles');

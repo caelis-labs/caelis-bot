@@ -135,7 +135,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 | v5 | 变体声明 `presentation` 动作映射，角色可用 `hidden: true` 暂停生产选择 |
 | v6 | 可选的原地跑步、停留问候、局部关节与追视响应参数 |
 
-首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.30，头像会随角色切换。
+首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.31，头像会随角色切换。
 模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
 请求隐藏角色或读取包含该角色的旧选择时，桌宠和头像一起回退默认形象。旧选择文件在启动时
 保留原样。开发时可运行 `make dev`，

@@ -345,17 +345,16 @@ def pose_arm(rig,side,label,frame,amount):
 
     if label=='working':
         tap=sign*amount
-        target(.187+.009*tap,-.187,.845+.012*tap,(.32,-.045,.756),
+        target(.196+.004*tap,-.198,.845+.012*tap,(.32,-.045,.756),
                (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
         return
     if label=='run':
-        # Positive swing sends this hand behind the chest as the same
-        # foot advances. Drive the elbow back, keeping the forearm bent.
-        back=amount
-        target(.272+.019*back,-.086+.113*back,.795-.063*back,
-               (.30,.105,.752),(.14,-.96,.14-.66*back),(-.92,.17,-.28),align=.78)
+        # Let the elbows lead, followed by the wrists and fingertips.
+        beat=sign*sin(amount)
+        lift=.009*beat+.007*sin(2*amount-.42)
+        target(.318,.168,.745+lift,(.294,.178,.725),
+               (.64,.47,-.615+.15*beat),(0,-.45,-1),.13,align=.65)
         return
-
     # The upper arm hangs beside the bodice. Elbow flexion carries the
     # knuckles just ahead of the flared hem, with a small finger drop.
     ease=amount if label in ('nod','idle','dream','peek') else 0
@@ -369,7 +368,7 @@ def pose_arm(rig,side,label,frame,amount):
     elif label=='celebrate':
         target(.34,-.136,.997,(.39,.01,.825),(.63,-.17,.73),(.28,-1,0),.26)
     elif label=='listen':
-        target(.147,-.175,.791,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
+        target(.175,-.188,.801,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
         amount=.72+.23*amount
     elif label=='ask' and side=='R':
         target(.234,-.19,.837,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.4,align=.48)

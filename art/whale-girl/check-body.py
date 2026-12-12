@@ -48,14 +48,23 @@ def intersections(mesh):
 
 assert intersections(body.data) == 0, 'rest mesh intersects itself'
 depsgraph = bpy.context.evaluated_depsgraph_get()
+
+def surface(obj):
+    mesh = obj.evaluated_get(depsgraph).data
+    return BVHTree.FromPolygons([v.co[:] for v in mesh.vertices], [p.vertices[:] for p in mesh.polygons])
+
+
+shoes = [o for o in scene.objects if o.name.startswith(('Mary Jane upper.', 'Mary Jane heel.'))]
+skirt = scene.objects['Caelis / sage flared skirt']
+assert len(shoes) == 4
 failures = []
 for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','run'):
     anim = rig.animation_data
     anim.action = bpy.data.actions[name]
     anim.action_slot = anim.action.slots[0]
     first,last = map(int,anim.action.frame_range)
-    # Speed drives stride phase continuously. The inside elbow can fold
-    # between two clean frames during the return swing.
+    # Speed drives stride phase continuously. Test between keys as the
+    # heel rolls up under the skirt and the arms sweep past the shoulder.
     steps = 5 if name == 'run' else 1
     samples = (last-first)*steps+1
     for sample in range(samples):
@@ -64,5 +73,10 @@ for name in ('idle','working','attention','nod','celebrate','peek','sway','ask',
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,count))
+        if name == 'run':
+            hem = surface(skirt)
+            for shoe in shoes:
+                if surface(shoe).overlap(hem):
+                    failures.append((name,frame,shoe.name))
     print(name,samples,'samples checked',flush=True)
 assert not failures, failures

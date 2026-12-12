@@ -70,9 +70,9 @@ def run(scene, rig):
         root=bones['root']
         root.location=root.bone.matrix_local.to_quaternion().inverted() @ Vector((.014*sin(t),0,rise))
         root.keyframe_insert('location',frame=frame)
-        rotate(bones['chest'],.115+.035*sin(2*t),-.045*sin(t),.114*cos(t))
-        rotate(bones['head'],-.079-.041*sin(2*t-.57),.042*sin(t-.48),-.087*cos(t-.26))
-        rotate(bones['hair.back'],.081+.052*cos(2*t-.55),.11*sin(t-.85))
+        rotate(bones['chest'],.529+.028*sin(2*t),-.045*sin(t),.031*cos(t))
+        rotate(bones['head'],-.417-.037*sin(2*t-.57),.042*sin(t-.48),-.087*cos(t-.26))
+        rotate(bones['hair.back'],.482+.046*cos(2*t-.55),.11*sin(t-.85))
         rotate(bones['tail.base'],.044*sin(2*t-.6),-.045*cos(t),.075*sin(t))
         rotate(bones['tail.flukes'],.084*cos(t-.64),.082*sin(t-.8),-.073*cos(t-.59))
         rotate(bones['tail.fan'],.18*cos(t-1.10),-.088*cos(t-.99),.065*sin(2*t-.81))
@@ -84,13 +84,13 @@ def run(scene, rig):
             recovery=max(0,-sin(cycle))
             # Flatten the landing, then roll onto the ball of the shoe
             # before toe-off. The recovering heel leads the toes.
-            pitch=.27*max(0,-front)**3-.085*max(0,front)**3+.055*recovery
+            pitch=.915*max(0,-front)**3-.14*max(0,front)**3+.13*recovery
             ankle=-min(p.y*sin(pitch)+p.z*cos(pitch) for p in shoe)
-            lift=.048*max(0,abs(front)-.59)/.41+.038*recovery
+            lift=(.052-.006*max(0,-front))*max(0,abs(front)-.59)/.41+.029*recovery
             hip=joint('leg').bone
             shin=joint('knee').bone
             a,b=abs(hip.head_local.z-hip.tail_local.z),abs(shin.head_local.z-shin.tail_local.z)
-            y=-.154*front+.035*recovery
+            y=-.154*front+.062*max(0,-front)+.03*recovery
             z=hip.head_local.z+rise-ankle-lift
             distance=min(a+b-.0001,sqrt(y*y+z*z))
             thigh=atan2(y,z)-acos((a*a+distance*distance-b*b)/(2*a*distance))
@@ -98,9 +98,13 @@ def run(scene, rig):
             rotate(joint('leg'),thigh)
             rotate(joint('knee'),knee)
             rotate(joint('foot'),pitch-thigh-knee)
-            rotate(joint('skirt'),-.115*cos(cycle-.51),-.054*sign*bounce,-.085*cos(t-.46))
-            pose_arm(rig,side,'run',frame,front)
-            rotate(joint('hair'),.072+.038*bounce,.08*sin(t-.62)+sign*.055*sin(2*t-.42))
+            rotate(joint('skirt'),-.094*cos(cycle-.51)+.103,-.054*sign*bounce,-.085*cos(t-.46))
+            # Lift the hem with the stride, keeping the waist anchored to the pelvis.
+            skirt=joint('skirt')
+            skirt.location=skirt.bone.matrix_local.to_quaternion().inverted() @ Vector((0,.015,.108+.019*bounce))
+            skirt.keyframe_insert('location',frame=frame,group=skirt.name)
+            pose_arm(rig,side,'run',frame,t)
+            rotate(joint('hair'),.613+.046*bounce,.045*sin(t-.62)+sign*.035*sin(2*t-.42))
         for bone in bones:
             if bone.name.split('.')[0] in ('leg','knee','foot','chest','head','hair','upper_arm','forearm','hand','skirt','tail'):
                 bone.keyframe_insert('rotation_quaternion',frame=frame,group=bone.name)

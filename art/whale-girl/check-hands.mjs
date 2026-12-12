@@ -92,13 +92,13 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(shoulder.y-elbow.y>.10 && elbow.y-wrist.y>.075,
     'arm must hang beside the torso');
   const upper=elbow.clone().sub(shoulder), fore=wrist.clone().sub(elbow);
-  assert.ok(upper.length()>.13 && upper.length()<.15 && fore.length()>.117 && fore.length()<.13,
+  assert.ok(upper.length()>.14 && upper.length()<.15 && fore.length()>.148 && fore.length()<.16,
     'arm segments must fit the gathered sleeve');
   assert.ok(point('thumb02'+side).z>point('pinky02'+side).z+.025,
     'relaxed thumb must lead the little finger toward the front');
   const flexion=upper.angleTo(fore)*180/Math.PI;
   assert.ok(flexion>20 && flexion<34,'resting elbow should stay softly extended');
-  assert.ok(sign*(wrist.x-shoulder.x)>.105 && sign*(wrist.x-shoulder.x)<.14 && wrist.z>.088,
+  assert.ok(sign*(wrist.x-shoulder.x)>.105 && sign*(wrist.x-shoulder.x)<.15 && wrist.z>.088,
     'resting arm must clear the skirt without spreading sideways');
   const across=point('pinky01'+side).sub(point('index01'+side));
   const normal=across.cross(palm.clone().sub(wrist)).normalize().multiplyScalar(sign);
@@ -132,7 +132,11 @@ for(const clip of animations){
         assert.ok(palm.y>.60&&wrist.z>.16,'turn one palm up when asking');
       }
       if(clip.name==='run'){
-        assert.ok(elbow.y<shoulder.y-.062,'running elbow should stay down');
+        assert.ok(elbow.y<shoulder.y-.012 && wrist.y<elbow.y,'arms must sweep slightly downward');
+        assert.ok(shoulder.z-wrist.z>.18 && Math.abs(wrist.x-shoulder.x)>.12,
+          'sweep both hands behind and clear of the torso');
+        const flexion=elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
+        assert.ok(flexion>.18 && flexion<.56,'soft elbow on the backward sweep');
         const bend=wrist.clone().sub(elbow).angleTo(point('middle01'+side).sub(wrist));
         assert.ok(bend<.25,'running wrist should follow the forearm');
       }

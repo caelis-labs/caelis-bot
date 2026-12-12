@@ -193,3 +193,91 @@ def fit_stature(scene, rig):
         bone.align_roll(up)
     bpy.ops.object.mode_set(mode="OBJECT")
     scene.frame_set(1)
+
+
+def tailor_sleeves(scene,rig):
+    """Fit a longer lower arm under each gather without changing finger lengths."""
+    moves={}
+    for side in ('L','R'):
+        shoulder=rig.data.bones['upper_arm.'+side].head_local
+        wrist=rig.data.bones['hand.'+side].head_local
+        elbow=rig.data.bones['forearm.'+side].head_local
+        axis=(wrist-elbow).normalized()
+        line=(elbow-shoulder).normalized()
+        high=line*.007
+        low=axis*.029
+        moves[side]=(high,high+low)
+        # Restrict the fit to the arm band between the hips and chin.
+        for name in ('Whale Girl / continuous figure','Contour / Whale Girl palms'):
+            obj=scene.objects[name]
+            for v in obj.data.vertices:
+                if (v.co.x>0)!=(side=='L') or abs(v.co.x)<.14 or not .68 < v.co.z < 1.04:
+                    continue
+                aft=smooth(-.012,.115,(v.co-elbow).dot(axis))
+                upper=smooth(.01,.14,(v.co-shoulder).dot(line))
+                # Allow the underside of the gathered sleeve to fold without
+                # exposing the upper arm as it swings back at the shoulder.
+                centre=shoulder+line*(v.co-shoulder).dot(line)
+                pressure=.21*smooth(.14,.171,abs(v.co.x))*(1-smooth(.193,.264,abs(v.co.x)))
+                v.co=v.co.lerp(centre,pressure)+high*upper+low*aft
+            obj.data.update()
+        sleeve=scene.objects['Gathered sleeve and lace.'+side]
+        vertices=sleeve.data.vertices
+        centres=[]
+        for i in range(0,len(vertices),SLEEVE_SECTIONS):
+            ring=vertices[i:i+SLEEVE_SECTIONS]
+            centres.append(sum((v.co for v in ring),Vector())/len(ring))
+        def refit(p,row):
+            radial=p-centres[row]
+            narrowing=(.142-.054*smooth(12,18,row))*smooth(1,6,row)
+            cap=smooth(.008,.052,-radial.y)*(1-smooth(3,6,row))*smooth(0,2,row)
+            return p-Vector((0,.013*cap,0))-radial*narrowing+high*smooth(2,7,row)+(low-axis*.006)*smooth(7,17,row)
+        for prefix in ('','Contour / '):
+            for name in ('Gathered sleeve and lace.', 'Pearl cuff button.'):
+                obj=scene.objects.get(prefix+name+side)
+                if obj is None:continue
+                for v in obj.data.vertices:
+                    v.co=refit(v.co,v.index//SLEEVE_SECTIONS if name.startswith('Gathered') else 17)
+                obj.data.update()
+    bpy.context.view_layer.objects.active=rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    edits=rig.data.edit_bones
+    shifts=[]
+    for side,(high,both) in moves.items():
+        upper=edits['upper_arm.'+side]
+        fore=edits['forearm.'+side]
+        shifts.append((upper,upper.head.copy(),upper.tail+high))
+        shifts.append((fore,fore.head+high,fore.tail+both))
+        for child in fore.children_recursive:
+            shifts.append((child,child.head+both,child.tail+both))
+    for joint,head,tail in shifts:
+        joint.head,joint.tail=head,tail
+    bpy.ops.object.mode_set(mode='OBJECT')
+    scene.frame_set(1)
+
+
+def clear_curls(scene):
+    for obj in scene.objects:
+        name=obj.name.removeprefix('Contour / ')
+        if not name.startswith(('Hair / Breaking wave','Hair / Under curl','Hair / Collar wave')):continue
+        # The two cheek curls follow the temples more closely than the back hair.
+        if 'Breaking wave' not in name:
+            head=obj.vertex_groups.get('head') or obj.vertex_groups.new(name='head')
+            for v in obj.data.vertices:
+                for g in list(v.groups):
+                    group=obj.vertex_groups[g.group]
+                    if group==head:continue
+                    weight=.57*g.weight
+                    group.add([v.index],weight,'SUBTRACT')
+                    head.add([v.index],weight,'ADD')
+        for v in obj.data.vertices:
+            x,y,z=v.co
+            if 'Breaking wave' in name:
+                v.co.y+=.104*(1-smooth(.815,1.145,z))
+            else:
+                blend=1-smooth(.96,1.20,z)
+                v.co.z+=.067*blend
+                v.co.y-=.018*blend
+                v.co.x*=1-.142*blend
+        obj.data.update()
