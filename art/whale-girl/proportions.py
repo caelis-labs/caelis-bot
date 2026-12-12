@@ -1,17 +1,18 @@
 """Fit the standing figure, joint pivots and sewn layers to one set of landmarks."""
 import bpy
+from math import exp
 from mathutils import Quaternion, Vector
 from body import smooth
 from dress import SLEEVE_SECTIONS
 
 
 def fit_stature(scene, rig):
-    # Keep the face, crown, head socket and all expression keys rigid.
+    # Keep the head socket and crown fixed relative to the eye line.
     # In head widths the visible legs and shoes, skirt and bodice span
-    # about .68, .87 and .48. Fit each region independently.
-    rise = .405
-    heights = [(0,0),(.12,.177),(.265,.478),(.48,.773),(.72,1.093),
-               (.935,1.333),(.998,1.403)]
+    # about .30, .79 and .37. Fit each region independently.
+    rise = .018
+    heights = [(0,0),(.12,.113),(.265,.215),(.48,.467),(.72,.732),
+               (.935,.949),(.998,1.016)]
 
     def height(z):
         for (a,b),(c,d) in zip(heights,heights[1:]):
@@ -20,25 +21,33 @@ def fit_stature(scene, rig):
         return z+rise
 
     def head(p):
-        return p+Vector((0,0,rise))
+        # Carry the cheeks into a lower, round jaw while leaving the
+        # mouth centre and the head socket in their original positions.
+        x,y,z=p
+        pad=exp(-((abs(x)-.140)/.085)**2-((z-1.066)/.062)**2)
+        pad*=(1-smooth(1.075,1.13,z))*smooth(.025,.090,abs(x))*(1-smooth(-.065,.04,y))
+        return Vector((x*(1+.055*pad),y-.016*pad,z+rise-.018*pad))
 
     def tail(p):
         x,y,z=p
-        return Vector((x,y,z+.382-.173*smooth(.14,.49,y)))
+        return Vector((x*1.18,y,.64+(z-.64)*.98-.027*smooth(.14,.49,y)))
 
     def leg(p):
         x,y,z=p
         sign=1 if x>=0 else -1
         calf=smooth(.09,.18,z)*(1-smooth(.25,.34,z))
-        distance=.012+.048*(1-smooth(.12,.375,z))
-        width=1+.29*calf
+        distance=.006+.016*(1-smooth(.12,.375,z))
+        width=1+.055*calf
         return Vector((x+(x-sign*.113)*(width-1)+sign*distance,
-                       .02+(y-.02)*width,height(z)))
+                       .02+(y-.02)*(1-.14*calf),height(z)))
 
     def dress(p):
         x,y,z=p
-        waist=smooth(.35,.73,z)
-        return Vector((x*(1.10-.34*waist),.021+(y-.021)*(1.095-.19*waist),height(z)))
+        waist=smooth(.32,.73,z)
+        # The skirt springs away from the waistband, then turns inward
+        # at the lace. Move the facing and embroidery on the same arc.
+        flare=.165*exp(-((z-.535)/.161)**2)*(1-smooth(.60,.74,z))
+        return Vector((x*(.98-.22*waist+flare),.021+(y-.021)*(1.09-.185*waist+.6*flare),height(z)))
 
     def torso(p):
         x,y,z=p
@@ -56,12 +65,12 @@ def fit_stature(scene, rig):
         wrist=rig.data.bones["hand."+side].head_local.copy()
         axis=(wrist-shoulder).normalized()
         reach=(wrist-shoulder).length
-        turn=Quaternion((0,1,0),-.203*sign)
-        start=Vector((.165*sign,shoulder.y,1.314))
+        turn=Quaternion((0,1,0),-.123*sign)
+        start=Vector((.157*sign,shoulder.y,.931))
         spread[sign]=(shoulder,axis,reach,turn,start)
 
     def limb(p, sign):
-        # Gain reach along the arm, without stretching the fingers. Follow
+        # Shorten each arm along its axis, without stretching the fingers. Follow
         # the twist smoothly from the elbow through the wrist into the palm.
         shoulder,axis,reach,turn,start=spread[sign]
         t=(p-shoulder).dot(axis)
@@ -69,9 +78,13 @@ def fit_stature(scene, rig):
         radial=p-shoulder-axis*t
         wrist=smooth(.72,1.04,fraction)
         twist=Quaternion(axis,sign*.08*smooth(.53,1.04,fraction))
-        length=t+.235*max(0,min(reach,t))+.09*max(0,t-reach)
-        width=.87+.25*wrist
-        return start+turn @ (axis*length+twist @ radial*width)
+        length=t-.175*max(0,min(reach,t))-.24*max(0,t-reach)
+        width=.77+.10*wrist
+        elbow=reach*.825*.53
+        bend=Quaternion((0,1,0),-.398*sign)
+        rotation=turn @ Quaternion().slerp(bend,smooth(.28,.74,fraction))
+        centre=axis*min(length,elbow)+bend @ axis*max(0,length-elbow)
+        return start+turn @ centre+rotation @ twist @ radial*width
 
     def figure(p, v, groups):
         arm=sum(g.weight for g in v.groups if groups[g.group].name.startswith(
@@ -90,7 +103,7 @@ def fit_stature(scene, rig):
         # so the turned wrist band shows between them.
         station=17 if row is None else row
         pull=.74*smooth(6,12,station)+.26*smooth(15,19,station)
-        result=limb(p,side)+Vector((side*.066,-.025,-.054))*pull
+        result=limb(p,side)+Vector((side*.045,-.009,-.013))*pull
         if row is None:
             return result
         _,axis,_,turn,start=spread[side]
@@ -99,7 +112,7 @@ def fit_stature(scene, rig):
         normal=offset-axis*offset.dot(axis)
         # Round the puff over the elbow and flare the lace without
         # scaling the cuff band or its sewn button.
-        ease=(.25,.26,.25,.18,.08,.06,.09,.13,.12,.10,.06,
+        ease=(.16,.22,.22,.15,.02,-.03,.00,.05,.05,.01,.00,
               0,.04,.10,.10,.04,0,0,.045,.05,.06,.05)
         result+=normal*ease[row]
         result.y+=.021*smooth(.005,.06,normal.y)*(1-smooth(2,6,row))
@@ -179,29 +192,4 @@ def fit_stature(scene, rig):
         bone.head,bone.tail=start,end
         bone.align_roll(up)
     bpy.ops.object.mode_set(mode="OBJECT")
-    open_hands(rig)
     scene.frame_set(1)
-
-
-def open_hands(rig):
-    """Show the backs of both hands while resting. Keep the wave palm forward."""
-    for name in ("idle","nod","attention","celebrate"):
-        action=bpy.data.actions[name]
-        curves=action.layers[0].strips[0].channelbag(action.slots[0]).fcurves
-        for side,sign in (("L",1),("R",-1)):
-            bone=rig.pose.bones["forearm."+side]
-            path=bone.path_from_id("rotation_quaternion")
-            channels=[curves.find(path,index=i) for i in range(4)]
-            for points in zip(*(c.keyframe_points for c in channels)):
-                frame=points[0].co.x
-                weight=1
-                if name=="celebrate":
-                    weight=1-smooth(1,12,frame)+smooth(36,49,frame)
-                if name=="attention":
-                    weight=1-smooth(1,14,frame)+smooth(30,46,frame)
-                rotation=Quaternion([p.co.y for p in points])
-                rotation @= Quaternion((0,1,0),sign*.42*weight)
-                for point,value in zip(points,rotation.normalized()):
-                    point.co.y=value
-            for curve in channels:
-                curve.update()

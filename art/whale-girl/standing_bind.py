@@ -98,13 +98,15 @@ def use_standing_arms(scene,rig):
                 bag.fcurves.remove(curve)
         previous={}
         for name in names:
+            if name.startswith(("upper_arm.","forearm.","hand.")):
+                # These orientations will be solved on the finished sleeve.
+                rig.pose.bones[name].matrix_basis=identity
+                continue
             rotations=[]
             for i,frame in frames.items():
                 local=inverse_local[name] @ frame[name]
                 assert local.translation.length<.0001,(action.name,name,i,local.translation)
                 q=fitted_rotation(name,local.to_quaternion())
-                if action.name=="working" and name=="upper_arm.R":
-                    q=Quaternion().slerp(q,.91)
                 if name in previous:q.make_compatible(previous[name])
                 previous[name]=q
                 rotations.append((i,q))

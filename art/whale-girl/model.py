@@ -376,6 +376,9 @@ fit_stature(scene,rig)
 paint_exposed_skin(figure,rig)
 from standing_bind import open_greeting_thumb
 open_greeting_thumb(rig)
+
+from acting import perform
+perform(scene,rig)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.
@@ -383,8 +386,8 @@ for area in bpy.context.screen.areas:
     if area.type=="VIEW_3D":
         space=area.spaces.active
         space.region_3d.view_rotation=Euler((pi/2,0,0)).to_quaternion()
-        space.region_3d.view_location=(0,0,1.10)
-        space.region_3d.view_distance=3.48
+        space.region_3d.view_location=(0,0,.91)
+        space.region_3d.view_distance=2.93
         space.region_3d.view_perspective="ORTHO"
         space.overlay.show_overlays=False
         space.overlay.show_extras=False

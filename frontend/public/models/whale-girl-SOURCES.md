@@ -7,8 +7,8 @@ This is an unofficial fan character. The supplied reference identifies its licen
 
 Caelis Bot contributors created the 3D adaptation, including the fitted Q-style body,
 face, blue-violet hair, maid outfit, whale fins and tail, five animated performances
-and the rendered portrait. Version 1.27.0 uses the supplied four-view drawing to
-refit the skeleton and dress, resculpt the face, layered curls, fins and tail, and
-adjust hand poses. The contributors license this adaptation, including
+and the rendered portrait. Version 1.27.0 uses the supplied character drawings
+to fit a shorter skeleton and bell skirt, resculpt the face, layered curls,
+fins and tail, and restage all five gestures. The contributors license this adaptation, including
 their Caelis geometry contributions as used here, under the same CC BY-NC-SA 4.0 terms.
 Third-party rights remain with their respective holders.

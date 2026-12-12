@@ -9,8 +9,8 @@ identifies its license as [CC BY-NC-SA 4.0](https://creativecommons.org/licenses
 Caelis Bot contributors adapted the design into 3D with a fitted body and FK
 skeleton, shaped the face and hair, modeled the fins, tail, outfit and footwear,
 painted the materials, and authored five animated performances. Version 1.27.0
-uses the supplied four-view drawing to refit the skeleton and dress, resculpt the
-face, layered curls, fins and tail, and adjust hand poses. The contributors
+uses the supplied character drawings to fit a shorter skeleton and bell skirt,
+resculpt the face, layered curls, fins and tail, and restage all five gestures. The contributors
 make their rights in this adaptation, including their contributions to the Caelis
 geometry as incorporated here, available under the same CC BY-NC-SA 4.0 terms.
 Third-party rights remain with their respective holders.

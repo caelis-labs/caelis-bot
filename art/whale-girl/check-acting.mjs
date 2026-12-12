@@ -1,7 +1,7 @@
 // Verify that the delivered face curves survived the Blender action merge.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {AnimationMixer, LoopOnce, Raycaster, Vector3} from 'three';
+import {AnimationMixer, LoopOnce, Quaternion, Raycaster, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 const data=readFileSync(process.argv[2]);
@@ -14,7 +14,7 @@ model.scene.traverse(node=>{
 assert.ok(faces.length>=2,'missing animated eye or ink mesh');
 for(const [name,key,seconds] of [
   ['idle','Blink',80/30], ['working','Focus',2], ['celebrate','Joy',20/30],
-  ['attention','Alert',13/30], ['nod','Focus',12/30],
+  ['attention','Alert',13/30], ['nod','Blink',12/30],
 ]){
   const clip=model.animations.find(clip=>clip.name===name);
   assert.ok(clip,name);
@@ -26,11 +26,51 @@ for(const [name,key,seconds] of [
     mixer.setTime(time);
     return faces.map(mesh=>mesh.morphTargetInfluences[mesh.morphTargetDictionary[key]]);
   };
+  const joint=id=>model.scene.getObjectByName(id);
+  const point=id=>joint(id).getWorldPosition(new Vector3());
   const start=weights(0);
+  const rest=joint('head').getWorldQuaternion(new Quaternion());
+  // Test local rotation so a parent turning cannot move a rigid lock past this check.
+  for (const id of ['hairL','hairR','hairback','tailbase','tailflukes']) {
+    const q=joint(id).quaternion;
+    const first=q.clone();
+    let sweep=0;
+    for (let i=1;i<30;i++) {
+      mixer.setTime(clip.duration*i/30);
+      sweep=Math.max(sweep,q.angleTo(first));
+    }
+    assert.ok(sweep>.03,name+' missing follow-through on '+id);
+    mixer.setTime(0);
+  }
   const peak=weights(seconds);
+  if (name==='nod') {
+    const rotation=joint('head').getWorldQuaternion(new Quaternion()).multiply(rest.invert());
+    assert.ok(new Vector3(0,0,1).applyQuaternion(rotation).y<-.26,'bow the head with both eyes closed');
+  }
+  if (name==='working') {
+    for (const [time,side] of [[20/30,1],[38/30,-1]]) {
+      mixer.setTime(time);
+      const left=point('handL'),right=point('handR');
+      assert.ok((left.y-right.y)*side>.020,'alternate the keystrokes');
+      for (const hand of [left,right]) {
+        assert.ok(hand.z>.17 && hand.y<point('head').y-.15,'keep typing hands forward and clear of the mouth');
+      }
+    }
+  }
+  if (name==='attention') {
+    for(const side of ['L','R']){
+      const wrist=point('hand'+side);
+      assert.ok(Math.abs(wrist.x)<Math.abs(point('forearm'+side).x) && wrist.y<.79,
+        'draw the hands inward at the waist');
+    }
+  }
+  if (name==='celebrate') {
+    assert.ok(point('handR').y>point('head').y && point('footL').y>point('footR').y+.06,
+      'lift the opposite foot during the wave');
+  }
   const end=weights(clip.duration);
   for(let i=0;i<faces.length;i++){
-    assert.ok(peak[i] > (name === 'nod' ? .35 : .97),name+' expression peak');
+    assert.ok(peak[i] > .97,name+' expression peak');
     assert.ok(Math.abs(start[i]-end[i])<.005,name+' endpoints');
     assert.ok(peak[i]-start[i]>.08,name+' curve was flattened');
   }
@@ -67,7 +107,7 @@ if (process.argv.includes('--jaw')) {
   mixer.setTime(0);
   model.scene.updateMatrixWorld(true);
   const socket=model.scene.getObjectByName('head').getWorldPosition(new Vector3()).y;
-  assert.ok(socket>1.4 && socket<1.44,'head socket must align with the standing figure');
+  assert.ok(socket>1.02 && socket<1.04,'head socket must align with the standing figure');
   for (const x of [-.025,0,.025]) {
     for (const y of [socket-.015,socket-.010,socket-.004]) {
       const ray=new Raycaster(new Vector3(x,y,1),new Vector3(0,0,-1));

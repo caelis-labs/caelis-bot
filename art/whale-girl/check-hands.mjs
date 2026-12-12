@@ -1,7 +1,7 @@
 // Check the two continuous arm-to-fingertip surfaces after glTF export.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {AnimationMixer, FrontSide, Quaternion, Vector3} from 'three';
+import {AnimationMixer, Box3, FrontSide, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 const bytes=readFileSync(process.argv[2]);
@@ -72,8 +72,15 @@ mixer.clipAction(animations.find(a=>a.name==='idle')).play();
 mixer.setTime(0);
 scene.updateMatrixWorld(true);
 const point=name=>scene.getObjectByName(name).getWorldPosition(new Vector3());
+// Use the actual skinned hem, sole and crown in the delivered standing pose.
+const bounds=name=>new Box3().setFromObject(scene.getObjectByName(name),true);
+const dress=bounds('maid_dress'),sole=bounds('maid_footwear').min.y;
+const height=bounds('accessories').max.y-sole;
+const exposed=(dress.min.y-sole)/height, width=(dress.max.x-dress.min.x)/height;
+assert.ok(exposed>.095 && exposed<.125,'keep the short stocking and shoe silhouette');
+assert.ok(width>.50 && width<.57,'the bell skirt should span about half the standing height');
 const shoulderSpan=point('upper_armL').x-point('upper_armR').x;
-assert.ok(shoulderSpan>.31 && shoulderSpan<.35,'shoulders must fit the maid bodice');
+assert.ok(shoulderSpan>.30 && shoulderSpan<.33,'shoulders must fit the maid bodice');
 for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(shoulders[side]>8 && hips[side]>8,'missing shoulder or hip transition '+side);
   for(const digit of ['thumb','index','middle','ring','pinky'])
@@ -81,20 +88,20 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(wrists[side]>8,'no blended wrist '+side);
   const elbow=point('forearm'+side),wrist=point('hand'+side),palm=point('middle01'+side);
   const shoulder=point('upper_arm'+side);
-  assert.ok(shoulder.y-elbow.y>.12 && elbow.y-wrist.y>.11,
+  assert.ok(shoulder.y-elbow.y>.085 && elbow.y-wrist.y>.041,
     'arm must hang beside the torso');
   const upper=elbow.clone().sub(shoulder), fore=wrist.clone().sub(elbow);
-  assert.ok(upper.length()>.20 && upper.length()<.22 && fore.length()>.18 && fore.length()<.20,
+  assert.ok(upper.length()>.13 && upper.length()<.15 && fore.length()>.117 && fore.length()<.13,
     'arm segments must fit the gathered sleeve');
   assert.ok(point('thumb02'+side).z>point('pinky02'+side).z+.025,
     'relaxed thumb must lead the little finger toward the front');
   const flexion=upper.angleTo(fore)*180/Math.PI;
-  assert.ok(flexion>4 && flexion<20,'resting elbow should stay softly extended');
-  assert.ok(sign*(wrist.x-shoulder.x)>.26 && sign*(wrist.x-shoulder.x)<.30,
+  assert.ok(flexion>17 && flexion<27,'resting elbow should stay softly extended');
+  assert.ok(sign*(wrist.x-shoulder.x)>.19 && sign*(wrist.x-shoulder.x)<.22,
     'resting arm must clear the skirt without spreading sideways');
   const across=point('pinky01'+side).sub(point('index01'+side));
   const normal=across.cross(palm.clone().sub(wrist)).normalize().multiplyScalar(sign);
-  assert.ok(sign*normal.x<-.10 && normal.y<-.5 && normal.z<-.65,
+  assert.ok(sign*normal.x<-.05 && normal.y<-.7 && normal.z<-.58,
     'relaxed hands must show the backs, palms facing down and inward');
   const bend=wrist.clone().sub(elbow).angleTo(palm.sub(wrist))*180/Math.PI;
   assert.ok(bend<13,'excessive resting wrist bend '+side);
