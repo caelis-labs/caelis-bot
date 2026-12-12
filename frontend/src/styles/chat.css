@@ -2694,11 +2694,15 @@ dialog.screen-viewer[open]::backdrop {
   max-height: 280px;
 }
 
+dialog.chat-image-viewer[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .chat-image-close {
-  position: absolute;
-  z-index: 1;
-  top: 16px;
-  right: 16px;
+  align-self: flex-end;
+  flex: none;
   display: grid;
   place-items: center;
   width: 30px;
@@ -2717,9 +2721,16 @@ dialog.screen-viewer[open]::backdrop {
 
 .screen-full-image {
   display: block;
-  max-width: 88vw;
+  align-self: center;
+  min-height: 0;
+  max-width: min(100%, 88vw);
   max-height: 78vh;
   object-fit: contain;
+}
+
+.chat-image-viewer .media-image-caption {
+  margin: 0;
+  padding: 0;
 }
 
 /* Draft Image Viewer Dialog */
