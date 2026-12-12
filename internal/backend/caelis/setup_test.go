@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -150,15 +151,9 @@ func TestNativeSetupIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	provider := ""
-	for _, p := range providers {
-		if strings.Contains(strings.ToLower(p.Value), "chat-compatible") {
-			provider = p.Value
-			break
-		}
-	}
-	if provider == "" {
-		t.Fatal("native compatible provider missing")
+	const provider = "custom"
+	if !slices.ContainsFunc(providers, func(p api.SetupChoice) bool { return p.Value == provider }) {
+		t.Fatal("native custom provider missing")
 	}
 	// This fixture never sends a paid inference request; it validates configuration receipts.
 	r := api.SetupRequest{Settings: settings, Action: "connect-model", Provider: provider, BaseURL: "http://127.0.0.1:1/v1", Model: "gpt-4.1", APIKey: "SYNTHETIC_SETUP_KEY"}

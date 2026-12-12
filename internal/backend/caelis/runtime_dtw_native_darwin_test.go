@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,10 +85,11 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 		}
 	}()
 	key := "CASE_DTW_RUNTIME_RESIDENT"
-	skill := ""
-	model.set(key, modelStep{Name: "tool_search", Args: map[string]any{"query": "Desktop World apps exec", "limit": 2}, Entered: entered, Block: release}, modelStep{Name: "Skill", BuildArgs: func() any { return map[string]any{"name": skill} }}, modelStep{Name: "mcp_call", BuildArgs: func() any {
-		return map[string]any{"tool_name": discoveredDTWTool(t, model, key, "apps"), "arguments": map[string]any{"query": app}}
-	}})
+	const skill = "desktop-world:dtw"
+	model.set(key,
+		modelStep{Name: "Skill", Args: map[string]any{"name": skill}, Entered: entered, Block: release},
+		modelStep{Name: "dtw__apps", Args: map[string]any{"query": app}},
+	)
 	if r, e := s.Submit(ctx, api.Submission{ID: "runtime-resident-original", Text: key}, nil); e != nil || r.Outcome != "accepted" {
 		t.Fatal("resident submit", e)
 	}
@@ -98,24 +100,37 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 	}
 	sid := s.ConversationState().Session
 	directory := waitFixedDTW(t, ctx, client, sid)
+	skillReady := false
 	for _, v := range directory.Skills {
-		if value(v.Name) == "desktop-world:dtw" && strings.HasSuffix(v.Path, "/skills/dtw/SKILL.md") && v.Status == "ready" {
-			skill = value(v.Name)
+		if value(v.Name) == skill && strings.HasSuffix(v.Path, "/skills/dtw/SKILL.md") && v.Status == "ready" {
+			skillReady = true
 		}
 	}
-	if skill == "" {
+	if !skillReady {
 		t.Fatal("fixed Skill absent")
 	}
 	close(release)
 	released = true
-	waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend && len(model.seen(key)) >= 4 })
-	appsCall := dtwReturnedApp(model.seen(key), discoveredDTWTool(t, model, key, "apps"), app)
+	waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend && len(model.seen(key)) >= 3 })
+	requests := model.seen(key)
+	names := providerToolNames(requests[0])
+	for _, name := range []string{"Skill", "dtw__apps", "dtw__exec"} {
+		if !slices.Contains(names, name) {
+			t.Fatal("provider catalog omitted", name)
+		}
+	}
+	_, content := dtwToolOutput(requests, "Skill", map[string]string{"name": skill})
+	if !strings.Contains(content, `<skill_content name="desktop-world:dtw">`) {
+		t.Fatal("DTW Skill was not loaded")
+	}
+	appsCall := dtwReturnedApp(requests, app)
 	if appsCall == "" {
 		t.Fatal("probe app was not returned by native apps")
 	}
 	execKey := "CASE_DTW_RUNTIME_EXEC"
-	source := "const observation=await app.look(); return {probe:'BOT_RUNTIME_RESIDENT',observed:!!observation};"
-	setFixedDTWRead(t, model, execKey, app, source, nil, nil)
+	const residentProbe = "BOT_RUNTIME_RESIDENT"
+	source := dtwReadSource(residentProbe)
+	model.set(execKey, modelStep{Name: "dtw__exec", Args: map[string]any{"app": app, "source": source}})
 	if _, err = s.Submit(ctx, api.Submission{ID: "runtime-read-original", Text: execKey}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +145,11 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 		t.Fatal("original approval/options changed on reconnect")
 	}
 	approveDTWApp(t, ctx, s, app, source)
-	waitAcceptance(t, ctx, func() bool {
-		return s.Snapshot().CanSend && dtwCompletedCall(model, execKey, "BOT_RUNTIME_RESIDENT") != ""
-	})
+	waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend && len(model.seen(execKey)) >= 2 })
+	residentCall := dtwCompletedRead(model.seen(execKey), app, residentProbe)
+	if residentCall == "" {
+		t.Fatal("resident read did not return an app observation")
+	}
 	var configured wire.SessionConfiguration
 	if err = client.json(ctx, "GET", "/sessions/"+idPath(sid)+"/configuration", nil, &configured, "", ""); err != nil || configured.Profile == nil {
 		t.Fatal("resident configuration", err)
@@ -148,8 +165,8 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 			close(wrelease)
 		}
 	}()
-	wsource := "const observation=await app.look(); return {probe:'BOT_RUNTIME_WORKER',observed:!!observation};"
-	setFixedDTWRead(t, model, workerKey, app, wsource, went, wrelease)
+	const workerProbe = "BOT_RUNTIME_WORKER"
+	model.set(workerKey, modelStep{Name: "dtw__exec", Args: map[string]any{"app": app, "source": dtwReadSource(workerProbe)}, Entered: went, Block: wrelease})
 	owner, err := NewWorkOwner(Options{RequireApproval: true, Directory: filepath.Join(root, "worker-owner"), Settings: settings, WorkSourceIdentity: "bot-native-worker", WorkExecution: api.WorkExecutionSettings{Model: selector}})
 	if err != nil {
 		t.Fatal(err)
@@ -178,14 +195,15 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 	close(wrelease)
 	wreleased = true
 	waitAcceptance(t, ctx, func() bool { v, e := owner.ReadWork(ctx, task.ID); return e == nil && v.Status == "completed" })
-	if dtwCompletedCall(model, workerKey, "BOT_RUNTIME_WORKER") == "" || len(model.seen("DTW_GUARDIAN")) != 1 {
+	workerCall := dtwCompletedRead(model.seen(workerKey), app, workerProbe)
+	if workerCall == "" || len(model.seen("DTW_GUARDIAN")) != 1 {
 		t.Fatal("Worker actual exec output or separate Guardian app decision absent")
 	}
 	var wc wire.SessionConfiguration
 	if err = client.json(ctx, "GET", "/sessions/"+idPath(wsid)+"/configuration", nil, &wc, "", ""); err != nil || wc.Profile != nil || wc.Native == nil || wc.Native.Plugins != nil {
 		t.Fatal("Bot overrode native Worker configuration", err)
 	}
-	evidence := map[string]any{"resident_session": sid, "worker_session": wsid, "resident_apps_call": appsCall, "resident_call": dtwCompletedCall(model, execKey, "BOT_RUNTIME_RESIDENT"), "worker_call": dtwCompletedCall(model, workerKey, "BOT_RUNTIME_WORKER"), "resident_original_approval": before, "worker_guardian_decisions": len(model.seen("DTW_GUARDIAN")), "model_decisions": "synthetic", "mcp_os_reads": "real", "bot_dtw_injection": false}
+	evidence := map[string]any{"resident_session": sid, "worker_session": wsid, "resident_apps_call": appsCall, "resident_call": residentCall, "worker_call": workerCall, "resident_original_approval": before, "worker_guardian_decisions": len(model.seen("DTW_GUARDIAN")), "model_decisions": "synthetic", "mcp_os_reads": "real", "bot_dtw_injection": false}
 	b, _ := json.MarshalIndent(evidence, "", "  ")
 	if err = os.WriteFile(filepath.Join(root, "adapter-summary.json"), b, 0600); err != nil {
 		t.Fatal(err)
@@ -197,12 +215,6 @@ func TestNativeRuntimeDesktopWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("formal Core builtin: resident + native Worker, own app decisions, original pending approval reconnect; evidence", root)
-}
-
-func setFixedDTWRead(t *testing.T, m *acceptanceModel, key, app, source string, entered chan struct{}, block chan struct{}) {
-	m.set(key, modelStep{Name: "tool_search", Args: map[string]any{"query": "Desktop World apps exec", "limit": 2}, Entered: entered, Block: block}, modelStep{Name: "mcp_call", BuildArgs: func() any {
-		return map[string]any{"tool_name": discoveredDTWTool(t, m, key, "exec"), "arguments": map[string]any{"app": app, "source": source}}
-	}})
 }
 
 func waitFixedDTW(t *testing.T, ctx context.Context, c *client, sid string) wire.SessionMCPStatus {
