@@ -313,6 +313,11 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	if selectedProfile == "" {
 		selectedProfile = execution.Profile
 	}
+	if selectedProfile == "" && in.Effort != "" {
+		// Followed and runtime-default models may have no profile ID. Pin the
+		// resolved selector so advanceWorker verifies effort before the first prompt.
+		selectedProfile = api.WorkerProfileID("caelis", execution.Model)
+	}
 	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: selectedProfile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
 	if s.workSourceIdentity != "" {
 		w.NativeScope = digest([]byte(s.workSourceIdentity + "\x00" + rand.Text()))
