@@ -124,7 +124,7 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
   assert.ok(whale.root.rotation.y>.96,'face the direction of movement');
   const foot=whale.root.getObjectByName('footL');
   const pose=foot.getWorldPosition(new Vector3());
-  motion.setActivity('waiting',true);motion.view();
+  motion.setActivity('waiting',false);motion.view();
   assert.equal(whale.player.clip,'listen','no entry cue during drag');
   assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve running phase on synchronous redraw');
   assert.equal(motion.react('attention'),false);
@@ -269,7 +269,7 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  }
  const facing=caelis.root.quaternion.clone(),shoe=caelis.root.getObjectByName('footL').quaternion.clone();
  assert.ok(facing.y<-.4);
- motion.setActivity('waiting',true);motion.view();
+ motion.setActivity('waiting',false);motion.view();
  assert.equal(caelis.player.oneShot,false);
  assert.ok(facing.angleTo(caelis.root.quaternion)<.002&&shoe.angleTo(caelis.root.getObjectByName('footL').quaternion)<.002);
  motion.contextChanged();motion.setActivity('idle',true);motion.rest(false);

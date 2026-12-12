@@ -89,7 +89,7 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(wrists[side]>8,'no blended wrist '+side);
   const elbow=point('forearm'+side),wrist=point('hand'+side),palm=point('middle01'+side);
   const shoulder=point('upper_arm'+side);
-  assert.ok(shoulder.y-elbow.y>.085 && elbow.y-wrist.y>.041,
+  assert.ok(shoulder.y-elbow.y>.10 && elbow.y-wrist.y>.075,
     'arm must hang beside the torso');
   const upper=elbow.clone().sub(shoulder), fore=wrist.clone().sub(elbow);
   assert.ok(upper.length()>.13 && upper.length()<.15 && fore.length()>.117 && fore.length()<.13,
@@ -97,12 +97,12 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(point('thumb02'+side).z>point('pinky02'+side).z+.025,
     'relaxed thumb must lead the little finger toward the front');
   const flexion=upper.angleTo(fore)*180/Math.PI;
-  assert.ok(flexion>17 && flexion<27,'resting elbow should stay softly extended');
-  assert.ok(sign*(wrist.x-shoulder.x)>.19 && sign*(wrist.x-shoulder.x)<.22,
+  assert.ok(flexion>20 && flexion<34,'resting elbow should stay softly extended');
+  assert.ok(sign*(wrist.x-shoulder.x)>.105 && sign*(wrist.x-shoulder.x)<.14 && wrist.z>.088,
     'resting arm must clear the skirt without spreading sideways');
   const across=point('pinky01'+side).sub(point('index01'+side));
   const normal=across.cross(palm.clone().sub(wrist)).normalize().multiplyScalar(sign);
-  assert.ok(sign*normal.x<-.05 && normal.y<-.7 && normal.z<-.58,
+  assert.ok(sign*normal.x<-.58 && normal.y<-.54 && normal.z<-.25,
     'relaxed hands must show the backs, palms facing down and inward');
   const bend=wrist.clone().sub(elbow).angleTo(palm.sub(wrist))*180/Math.PI;
   assert.ok(bend<13,'excessive resting wrist bend '+side);
@@ -117,15 +117,36 @@ scene.updateMatrixWorld(true);
 const span=point('pinky01R').sub(point('index01R'));
 const fingers=point('middle01R').sub(point('handR'));
 assert.ok(span.cross(fingers).normalize().negate().z>.72,'greeting must show the palm');
-const previous=new Map();
-for(let frame=0;frame<wave.duration*60;frame++){
-  mixer.setTime(frame/60);
-  scene.updateMatrixWorld(true);
-  for(const side of ['L','R'])for(const joint of ['upper_arm','forearm','hand']){
-    const name=joint+side;
-    const q=scene.getObjectByName(name).getWorldQuaternion(new Quaternion());
-    if(previous.has(name))assert.ok(q.angleTo(previous.get(name))<Math.PI/5,'abrupt wave rotation '+name);
-    previous.set(name,q);
+for(const clip of animations){
+  mixer.stopAllAction();
+  mixer.clipAction(clip).play();
+  const previous=new Map();
+  for(let frame=0;frame<clip.duration*60;frame++){
+    mixer.setTime(frame/60);
+    scene.updateMatrixWorld(true);
+    for(const side of ['L','R']){
+      const wrist=point('hand'+side),shoulder=point('upper_arm'+side),elbow=point('forearm'+side);
+      if(clip.name==='ask'&&frame===36&&side==='R'){
+        const across=point('pinky01R').sub(point('index01R'));
+        const palm=across.cross(point('middle01R').sub(wrist)).normalize().negate();
+        assert.ok(palm.y>.60&&wrist.z>.16,'turn one palm up when asking');
+      }
+      if(clip.name==='run'){
+        assert.ok(elbow.y<shoulder.y-.062,'running elbow should stay down');
+        const bend=wrist.clone().sub(elbow).angleTo(point('middle01'+side).sub(wrist));
+        assert.ok(bend<.25,'running wrist should follow the forearm');
+      }
+      if(['idle','nod','dream'].includes(clip.name)){
+        assert.ok(shoulder.y-wrist.y>Math.abs(wrist.x-shoulder.x),'lower resting wrists');
+      }
+      if(clip.name==='listen')assert.ok(Math.abs(wrist.x)<.20&&wrist.z>.13,'soft hands in front of apron');
+      for(const joint of ['upper_arm','forearm','hand']){
+        const name=joint+side;
+        const q=scene.getObjectByName(name).getWorldQuaternion(new Quaternion());
+        if(previous.has(name))assert.ok(q.angleTo(previous.get(name))<.30,'abrupt rotation '+clip.name+' '+name);
+        previous.set(name,q);
+      }
+    }
   }
 }
 const palette=new Map();

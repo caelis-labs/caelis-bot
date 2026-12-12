@@ -386,7 +386,8 @@ paint_exposed_skin(figure,rig)
 from standing_bind import open_greeting_thumb
 open_greeting_thumb(rig)
 
-from acting import perform
+from acting import perform,fit_elbows
+fit_elbows(figure)
 perform(scene,rig)
 from motion import add_motion
 add_motion(scene,rig)

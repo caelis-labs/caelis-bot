@@ -146,7 +146,7 @@ def assemble_portrait(scene):
     return meshes
 
 
-def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal):
+def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal,align=0):
     """Place wrist and fingertips in chest space; keep both segment lengths."""
     bones=[rig.pose.bones[n+"."+side] for n in ("upper_arm","forearm","hand")]
     root=bones[0].bone.head_local
@@ -157,7 +157,9 @@ def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal)
     along=(a*a-b*b+reach*reach)/(2*reach)
     outside=Vector(pole)-root
     elbow=root+axis*along+(outside-axis*outside.dot(axis)).normalized()*sqrt(max(0,a*a-along*along))
-    directions=(elbow-root,root+axis*reach-elbow,Vector(fingers))
+    lower=root+axis*reach-elbow
+    aim=Vector(fingers).normalized().lerp(lower.normalized(),align)
+    directions=(elbow-root,lower,aim)
     parent=Quaternion()
     for bone,direction in zip(bones,directions):
         rest=bone.bone.matrix_local.to_quaternion()
@@ -308,6 +310,85 @@ def author_clips(rig, meshes, fit_landmark):
     scene.frame_set(1)
 
 
+def fit_elbows(figure):
+    # The fitted elbow lies outside the rib cage. Keep turning forearm
+    # influence off the underarm bridge when the wrists move inward.
+    from body import smooth
+    groups=figure.vertex_groups
+    for vertex in figure.data.vertices:
+        x,y,z=vertex.co
+        if z<.745 or z>.925 or abs(x)>.34:
+            continue
+        side='.L' if x>0 else '.R'
+        weights={groups[item.group].name:item.weight for item in vertex.groups}
+        upper,fore='upper_arm'+side,'forearm'+side
+        if not weights.get(upper) or not weights.get(fore):
+            continue
+        blend=smooth(.745,.801,z)*(1-smooth(.86,.925,z))
+        # The back of the sleeve folds more tightly when the palm turns up.
+        support=.58+.18*smooth(-.020,.003,y)
+        shift=weights[fore]*support*blend*(1-smooth(.195,.283,abs(x)))
+        groups[fore].add([vertex.index],weights[fore]-shift,'REPLACE')
+        groups[upper].add([vertex.index],weights[upper]+shift,'REPLACE')
+
+
+def pose_arm(rig,side,label,frame,amount):
+    """Keep wrists clear of the bell skirt and aim elbows below the shoulder."""
+    sign=1 if side=='L' else -1
+    bones=[rig.pose.bones[name+'.'+side] for name in ('upper_arm','forearm','hand')]
+    def target(x,y,z,pole,direction,normal,roll=.15,align=0):
+        px,py,pz=pole
+        dx,dy,dz=direction
+        nx,ny,nz=normal
+        solve_arm(rig,side,(sign*x,y,z),(sign*px,py,pz),(sign*dx,dy,dz),.88,roll,
+                  Vector((sign*nx,ny,nz)),align)
+
+    if label=='working':
+        tap=sign*amount
+        target(.187+.009*tap,-.187,.845+.012*tap,(.32,-.045,.756),
+               (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
+        return
+    if label=='run':
+        # Positive swing sends this hand behind the chest as the same
+        # foot advances. Drive the elbow back, keeping the forearm bent.
+        back=amount
+        target(.272+.019*back,-.086+.113*back,.795-.063*back,
+               (.30,.105,.752),(.14,-.96,.14-.66*back),(-.92,.17,-.28),align=.78)
+        return
+
+    # The upper arm hangs beside the bodice. Elbow flexion carries the
+    # knuckles just ahead of the flared hem, with a small finger drop.
+    ease=amount if label in ('nod','idle','dream','peek') else 0
+    target(.278+.003*sign-.009*ease,-.098-.012*ease,.736+.006*ease,
+           (.256,.13,.80),(.38,-.64,-.73),(-.79,.50,-.32))
+    relaxed=[b.rotation_quaternion.copy() for b in bones]
+    if label in ('celebrate','greet') and side=='R':
+        period=13 if label=='celebrate' else 9
+        target(.332,-.141,1.052,(.40,-.050,.84),
+               (.26-.42*sin((frame-12)*pi/period),-.07,.95),(0,-1,0),.26)
+    elif label=='celebrate':
+        target(.34,-.136,.997,(.39,.01,.825),(.63,-.17,.73),(.28,-1,0),.26)
+    elif label=='listen':
+        target(.147,-.175,.791,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
+        amount=.72+.23*amount
+    elif label=='ask' and side=='R':
+        target(.234,-.19,.837,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.4,align=.48)
+    elif label=='attention':
+        target(.216,-.147,.754,(.32,.03,.82),(-.64,-.45,-.53),(-1,.66,-.1),.26)
+    elif label=='nod':
+        target(.235,-.138,.742,(.325,.053,.794),(-.28,-.56,-.73),(-.62,.69,-.27))
+    elif label=='sway':
+        target(.32,-.156,.811,(.307,.064,.74),(.72,-.63,-.14),(-.15,.5,-.82))
+    elif label=='peek' and side=='R':
+        target(.227,-.168,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
+    elif label=='dream':
+        target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11))
+    else:
+        return
+    for bone,start in zip(bones,relaxed):
+        bone.rotation_quaternion=start.slerp(bone.rotation_quaternion,amount)
+
+
 def perform(scene,rig):
     """Pose against the fitted joints. Angles are in chest space, in degrees."""
     from math import radians
@@ -361,41 +442,7 @@ def perform(scene,rig):
             rotate('hair.back',lag,-.35*cant,.6*lag)
             for side,sign in (('L',1),('R',-1)):
                 rotate('hair.'+side,.52*lag,lag-.45*cant,.35*lag*sign)
-                upper,fore,hand=[bones[j+'.'+side] for j in arms]
-                relaxed=(Quaternion(),Quaternion((0,1,0),sign*.26),Quaternion())
-                if label=='working':
-                    # Look over two alternating keystrokes, well below the chin.
-                    tap=sign*amount
-                    wrist=(sign*(.187+.009*tap),-.187,.845+.012*tap)
-                    pole=(sign*.43,-.04,.81)
-                    direction=(-.63*sign,-.71,-.22+.19*tap)
-                    normal=(0,.15,-1)
-                elif label=='attention':
-                    wrist=(sign*.216,-.147,.754)
-                    pole=(sign*.38,.02,.88)
-                    direction=(-.64*sign,-.45,-.53)
-                    normal=(-sign,.66,-.1)
-                elif label=='celebrate' and side=='R':
-                    wrist=(-.332,-.141,1.052)
-                    pole=(-.40,-.050,.84)
-                    direction=(-.26+.42*sin((frame-12)*pi/13),-.07,.95)
-                    normal=(0,-1,0)
-                elif label=='celebrate':
-                    wrist=(.406,-.061,.971)
-                    pole=(.35,0,.83)
-                    direction=(.90,-.11,.35)
-                    normal=(.28,-1,0)
-                else:
-                    lower=amount*(.23 if label=='nod' else .065)
-                    axis=upper.bone.matrix_local.to_quaternion()
-                    upper.rotation_quaternion=axis.inverted() @ Quaternion((0,1,0),sign*lower) @ axis
-                    fore.rotation_quaternion=relaxed[1]
-                    hand.rotation_quaternion=relaxed[2]
-                    continue
-                solve_arm(rig,side,wrist,pole,direction,.90,.10 if label=="working" else .26,Vector(normal))
-                if label!='working':
-                    for joint,start in zip((upper,fore,hand),relaxed):
-                        joint.rotation_quaternion=start.slerp(joint.rotation_quaternion,amount)
+                pose_arm(rig,side,label,frame,amount)
             for name in joints:
                 bone=bones[name]
                 q=bone.rotation_quaternion.copy()

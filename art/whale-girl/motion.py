@@ -1,7 +1,7 @@
 """Local-space performance clips. Host movement is never baked into the stride."""
 from math import acos, atan2, cos, pi, sin, sqrt
 
-import bpy
+from acting import pose_arm
 from mathutils import Euler, Matrix, Vector
 
 
@@ -99,18 +99,7 @@ def run(scene, rig):
             rotate(joint('knee'),knee)
             rotate(joint('foot'),pitch-thigh-knee)
             rotate(joint('skirt'),-.115*cos(cycle-.51),-.054*sign*bounce,-.085*cos(t-.46))
-            upper,fore=joint('upper_arm'),joint('forearm')
-            direction=Vector((.75*sign,.53*front-.15,-.76))
-            elbow=upper.bone
-            upper_q=(elbow.tail_local-elbow.head_local).rotation_difference(direction)
-            rest=elbow.matrix_local.to_quaternion()
-            upper.rotation_quaternion=rest.inverted() @ upper_q @ rest
-            wrist=fore.bone
-            target=Vector((.57*sign,.57*front-.76,-.14-.42*front))
-            fore_q=(wrist.tail_local-wrist.head_local).rotation_difference(target)
-            rest=wrist.matrix_local.to_quaternion()
-            fore.rotation_quaternion=rest.inverted() @ upper_q.inverted() @ fore_q @ rest
-            rotate(joint('hand'),.16)
+            pose_arm(rig,side,'run',frame,front)
             rotate(joint('hair'),.072+.038*bounce,.08*sin(t-.62)+sign*.055*sin(2*t-.42))
         for bone in bones:
             if bone.name.split('.')[0] in ('leg','knee','foot','chest','head','hair','upper_arm','forearm','hand','skirt','tail'):
@@ -136,9 +125,7 @@ def expression(scene,name,length,keys):
 
 def gestures(scene,rig):
     """Short variations are sampled only when selected by the host."""
-    from acting import solve_arm
     from math import radians
-    from mathutils import Quaternion
 
     # Frame, head pitch/bank/yaw in degrees, arm reach, secondary lag, fluke.
     scores={
@@ -186,22 +173,9 @@ def gestures(scene,rig):
             turn('tail.fan',lag,-1.2*lag,.82*sweep)
             for side,sign in (('L',1),('R',-1)):
                 turn('hair.'+side,.5*lag,lag-.45*bank,.35*lag*sign)
-                arm,fore,hand=[bones[label+'.'+side] for label in ('upper_arm','forearm','hand')]
-                neutral=(Quaternion(),Quaternion((0,1,0),sign*.26),Quaternion())
-                if name=='greet' and side=='R':
-                    wrist=(-.332,-.141,1.052)
-                    direction=(-.26+.42*sin((frame-12)*pi/9),-.07,.95)
-                    solve_arm(rig,side,wrist,(-.40,-.05,.84),direction,.90,.26,Vector((0,-1,0)))
-                elif name in ('ask','listen'):
-                    solve_arm(rig,side,(sign*.216,-.147,.754),(sign*.38,.02,.88),
-                              (-.64*sign,-.45,-.53),.90,.26,Vector((-sign,.66,-.1)))
-                else:
-                    lift=-.32 if name=='sway' else .20
-                    rotate(arm,0,lift*sign,0)
-                    fore.rotation_quaternion=neutral[1]
-                    hand.rotation_quaternion=neutral[2]
-                for bone,start in zip((arm,fore,hand),neutral):
-                    bone.rotation_quaternion=start.slerp(bone.rotation_quaternion,reach)
+                pose_arm(rig,side,name,frame,reach)
+                for label in ('upper_arm','forearm','hand'):
+                    bone=bones[label+'.'+side]
                     bone.keyframe_insert('rotation_quaternion',frame=frame,group=bone.name)
         record(rig,name,sorted(beats),gesture)
         expression(scene,name,score[-1][0],faces[name])

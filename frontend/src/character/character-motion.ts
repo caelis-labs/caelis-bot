@@ -54,7 +54,9 @@ export class CharacterMotion {
   const running=this.restore();
   if(this.sleeping)this.resetMotion();
   this.character.player.setActivity(activity,animate&&!this.dragging);this.rig?.capture();
-  if(running&&animate&&!this.sleeping)this.rig?.resumeStride();
+  // The host suppresses entry feedback while dragging. Synchronous draws
+  // still need the current stride, without advancing it a second time.
+  if(running&&!this.quiet&&!this.sleeping)this.rig?.resumeStride();
   if(activity!=='idle')this.rig?.interrupt();
  }
  react(feedback:Feedback){
