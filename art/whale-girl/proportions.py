@@ -147,8 +147,6 @@ def fit_stature(scene, rig):
         else:
             for v in obj.data.vertices:
                 v.co=transform(v.co) if transform else figure(v.co,v,obj.vertex_groups)
-                if obj.get("caelisLayer")=="back_hair" and not name.startswith(("Hair / Collar wave","Hair / Under curl")):
-                    v.co.y+=.038*(1-smooth(1.12,1.54,v.co.z))
         obj.data.update()
 
     # Fit each endpoint with its owner. The shin shares an ankle with the

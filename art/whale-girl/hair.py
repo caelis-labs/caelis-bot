@@ -77,6 +77,10 @@ def sweep_back(surface, material):
             vertices,faces=[],[]
             centers=[]
             for i,(x,y,z,w,d) in enumerate(rings):
+                # Clear the puff sleeves before deriving the contour shell.
+                if name not in ("Collar wave","Under curl"):
+                    fall=min(1,max(0,(1.135-z)/.42))
+                    y+=.038*fall*fall*(3-2*fall)
                 flutter=sign*(i/(len(rings)-1))**2
                 centers.append(Vector((sign*(x+.023*flutter*sin(index)),y+.017*flutter,
                                        z+.033*flutter*cos(2*index))))

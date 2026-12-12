@@ -7,6 +7,16 @@ scene = bpy.context.scene
 body = scene.objects['Whale Girl / continuous figure']
 rig = body.find_armature()
 assert rig and len([o for o in scene.objects if o.type == 'ARMATURE']) == 1
+# Thin, reversed hair shells should follow every lock through fitting.
+# Detached contours leave solid dark hooks at the ends of moving curls.
+shells = [o for o in scene.objects if o.name.startswith("Contour / Hair /")]
+assert shells, "no hair outlines"
+for shell in shells:
+    lock = scene.objects[shell.name.removeprefix("Contour / ")]
+    assert len(shell.data.vertices) == len(lock.data.vertices)
+    gap = max((a.co-b.co).length for a,b in zip(shell.data.vertices,lock.data.vertices))
+    assert gap < .004, (shell.name, "detached contour", gap)
+
 bm = bmesh.new()
 bm.from_mesh(body.data)
 assert all(e.is_manifold for e in bm.edges), 'body has an open or non-manifold edge'

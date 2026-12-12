@@ -75,6 +75,12 @@ if (process.argv.includes('--jaw')) {
         'a visible band of neck must separate the collar and jaw');
     }
   }
+  // Check both tails below the knot, where the blouse curves forward.
+  for (const x of [-.021,.021]) {
+    const ray=new Raycaster(new Vector3(x,socket-.114,1),new Vector3(0,0,-1));
+    assert.equal(ray.intersectObject(model.scene,true)[0]?.object.material.name,'Maid / indigo neck ribbon',
+      'collar ribbon must stay outside the blouse');
+  }
   const closed=bounds(lip);
   assert.ok(lip.morphTargetInfluences[lip.morphTargetDictionary.MouthClose]>.99);
   for (const mesh of [lip,tooth,interior]) mesh.morphTargetInfluences[mesh.morphTargetDictionary.MouthClose]=0;
