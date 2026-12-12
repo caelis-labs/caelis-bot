@@ -271,7 +271,7 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 	// Presentation tokens are confined to the UI thread. Closing a panel
 	// invalidates delayed renderer acknowledgements without cancelling work.
 	var presentation surfacePresentations
-	var settingsMode, setupMode atomic.Bool
+	var settingsMode settingsWindowMode
 	prepare := func(window *application.WebviewWindow, surface, section string) {
 		token := presentation.prepare(surface)
 		window.ExecJS(fmt.Sprintf("(function prepare(){if(window.prepareSurface)window.prepareSurface(%q,%d,%q);else setTimeout(prepare,50)})()", surface, token, section))
@@ -289,9 +289,8 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 		})
 	}
 	showHistory := func(section string) {
-		if setupMode.Swap(false) {
+		if settingsMode.dismissWelcome() {
 			presentation.cancel("settings")
-			settingsMode.Store(false)
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
@@ -316,13 +315,13 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 			return
 		}
 		s.presentSettings(application.InvokeSync, func(welcome bool, title, section string) {
-			settingsMode.Store(true)
+			resize := settingsMode.open(welcome)
 			if welcome {
 				presentation.cancel("chat")
 				history.Hide()
 				history.ExecJS("window.dispatchEvent(new Event('history-close'))")
 			}
-			if setupMode.Swap(welcome) != welcome {
+			if resize {
 				settings.Hide()
 				if welcome {
 					settings.SetSize(640, 660)
@@ -343,16 +342,16 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 	}
 	s.closeSettings = func() {
 		application.InvokeSync(func() {
-			if !settingsMode.Load() {
+			if !settingsMode.visible.Load() {
 				return
 			}
 			presentation.cancel("settings")
-			settingsMode.Store(false)
+			settingsMode.visible.Store(false)
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 			settings.Hide()
 		})
 	}
-	s.settingsVisible = func() bool { return settingsMode.Load() && settings.IsVisible() }
+	s.settingsVisible = func() bool { return settingsMode.visible.Load() && settings.IsVisible() }
 	s.historyVisible = func() bool { return history.IsVisible() }
 	s.petChatCanHide = func() bool {
 		return history.IsVisible() && history.IsFocused() && !history.IsMinimised()
@@ -362,7 +361,7 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 			return
 		}
 		application.InvokeSync(func() {
-			if settingsMode.Load() && settings.IsVisible() {
+			if settingsMode.visible.Load() && settings.IsVisible() {
 				activateWindowsWindow(settings)
 				settings.ExecJS("window.dispatchEvent(new Event('settings-open'))")
 			} else {

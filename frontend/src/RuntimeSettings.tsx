@@ -78,7 +78,12 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
    const next = onboarding ? await call<SetupState>('ApplySetup', request(p, 'prepare')) : await call<SetupState>('InspectSetup', p);
    if (generation !== epoch.current) return;
    setState(next);
-  }).catch(e => { if (generation === epoch.current) { setError(errorText(e)); setPreparationFailed(true); } }).finally(() => { if (generation === epoch.current) { working.current = false; setBusy(''); } });
+  }).catch(e => {
+   if (generation !== epoch.current) return;
+   // Onboarding owns its retry state. A provider failure must not follow Back to the welcome page.
+   if (!onboarding) setError(errorText(e));
+   setPreparationFailed(true);
+  }).finally(() => { if (generation === epoch.current) { working.current = false; setBusy(''); } });
  }, [id, preparationAttempt]);
  const run = async (action: string, fields: Partial<SetupRequest> = {}) => {
   if(id==='codex'&&['install','update'].includes(action)){await codexInstall.start(action);return;}
@@ -158,7 +163,8 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  </section>;
  if (onboarding && !locationOpen && (!state||profile.runtime!==id||state.state==='catalog_pending')) return preparationFailed ? <section className="runtime-onboarding">
   <SetupBack onClick={() => setID('')}/>
-  <button className="primary" onClick={() => setPreparationAttempt(v => v + 1)}>{t('settings.runtimeTryAgain')}</button>
+  <header><h1>{name}</h1></header>
+  <Recovery message={t('chat.setupLoadFailed')} onRetry={()=>setPreparationAttempt(v=>v+1)}/>
  </section> : <>{codexInstall.dialog}<SetupLoading/></>;
  const serviceNeedsApply = id === 'caelis' && !!state?.installation.installed && !(onboarding && state.installation.bundled && ['ready','models'].includes(state.state)) && (state.state === 'service' || state.serviceUpdateAvailable || state.state === 'incompatible' && state.installation.updateState === 'current');
  const updateAvailable = !state?.installation.bundled && state?.installation.updateState === 'available';

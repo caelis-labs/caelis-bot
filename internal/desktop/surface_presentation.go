@@ -1,5 +1,23 @@
 package desktop
 
+import "sync/atomic"
+
+// The retained settings window keeps its last frame even when opening chat
+// hides it. Resize only when switching between welcome and regular settings.
+type settingsWindowMode struct {
+	visible atomic.Bool
+	welcome atomic.Bool
+}
+
+func (m *settingsWindowMode) open(welcome bool) (resize bool) {
+	m.visible.Store(true)
+	return m.welcome.Swap(welcome) != welcome
+}
+
+func (m *settingsWindowMode) dismissWelcome() bool {
+	return m.welcome.Load() && m.visible.Swap(false)
+}
+
 // UI-thread owned. Closing one retained window invalidates only that window's
 // outstanding paint acknowledgement, never its sibling's presentation or work.
 type surfacePresentations struct {

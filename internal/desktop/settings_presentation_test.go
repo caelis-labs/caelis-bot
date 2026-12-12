@@ -2,6 +2,26 @@ package desktop
 
 import "testing"
 
+func TestSettingsFrameAfterWelcome(t *testing.T) {
+	var mode settingsWindowMode
+	if !mode.open(true) || mode.open(true) {
+		t.Fatal("welcome must resize once")
+	}
+	if !mode.dismissWelcome() || mode.dismissWelcome() || mode.visible.Load() {
+		t.Fatal("opening chat must dismiss welcome only once")
+	}
+	if !mode.open(false) {
+		t.Fatal("settings inherited the smaller welcome frame")
+	}
+	if mode.dismissWelcome() || !mode.visible.Load() {
+		t.Fatal("opening chat hid regular settings")
+	}
+	mode.visible.Store(false)
+	if mode.open(false) {
+		t.Fatal("reopening regular settings discarded its user-selected size")
+	}
+}
+
 func TestSettingsPresentationDoesNotReadServiceStateOnUIThread(t *testing.T) {
 	for _, section := range []string{"general", "setup"} {
 		t.Run(section, func(t *testing.T) {

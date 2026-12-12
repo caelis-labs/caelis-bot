@@ -203,7 +203,7 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
    {!choice ? <div className="runtime-connect-catalog">{[...catalog.choices].sort((a,b)=>Number(b.id==='magpie')-Number(a.id==='magpie')).map(c => <button key={c.id} disabled={busy} onClick={() => select(c)}><ProviderLogo id={c.id}/><span><strong>{providerNames[c.id] || c.name}</strong>{c.id==='magpie'&&<small>{t('connections.magpieHint')}</small>}</span><SettingsChevron/></button>)}</div> : <>
     {!inline && !initialChoice && <><button className="text-action" disabled={busy} onClick={() => { optionsSerial.current++; setLoading(false); setChoice(null); setAPIKey(''); setError(''); }}>{t('connections.backToChoices')}</button>
     {!onboarding&&<h3 className="runtime-connect-choice">{providerNames[choice.id] || (choice.id==='custom'?t('runtime.providerCustom'):choice.name)}</h3>}</>}
-    {choice.custom && <><label>{t('connections.startCommand')}<input disabled={busy} value={command} onChange={e => setCommand(e.target.value)} placeholder={t('connections.startCommandPlaceholder')}/></label></>}
+    {choice.custom && <label className="provider-command">{t('connections.startCommand')}<input disabled={busy} value={command} onChange={e => setCommand(e.target.value)} placeholder={t('connections.startCommandPlaceholder')}/></label>}
     {onboarding&&kind==='api-key'&&reuseAuth&&<p className="provider-saved-credentials">{t('settings.setupSavedCredentials')}</p>}
     {kind === 'api-key' ? <div className={onboarding?`provider-config-group${choice.id==='custom'?' provider-custom-config':''}`:'provider-settings-config'}>
      {onboarding&&builtinProvider&&<>

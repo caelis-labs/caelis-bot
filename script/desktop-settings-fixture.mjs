@@ -28,7 +28,8 @@ const catalogFor=runtime=>{
 };
 const selections=[],probes=[];
 window.fixtureSelections=selections;window.fixtureCatalogProbes=probes;
-let onboarding=params.get('surface')==='onboarding';
+const gatewayFixture=params.has('gateway');
+let onboarding=params.get('surface')==='onboarding'||gatewayFixture;
 const deviceFixture=params.has('deviceLogin');
 let deviceStarted=false;
 const setup=(settings)=>{
@@ -136,11 +137,26 @@ export const Call={ByName:async(name,...args)=>{
   setTimeout(()=>{item.status='enabled';plugins.syncState='';plugins.revision++},2000);return structuredClone(plugins);
  }
  case 'SetupOverview':return {active:chatRuntime,hasRuntimeChoice:!onboarding,onboarding,pending:''};
+ case 'RuntimeConnectionCatalog':
+  if(gatewayFixture)return {choices:args[0]==='api-key'?[{id:'magpie',name:'Magpie'}]:[]};
+  throw Error('No fixture catalog');
+ case 'SetupCatalog':{
+  const {provider,action,baseUrl}=args[0];
+  if(!gatewayFixture||provider!=='magpie')throw Error('Unexpected provider');
+  if(action==='endpoints')return [{value:'http://127.0.0.1:3425/v1',noAuth:true}];
+  if(action!=='models'||!baseUrl)throw Error('Unexpected read');
+  return Array.from({length:12},(_,i)=>{
+   const value='fixture/model-'+(i+1);
+   return {value,label:'Fixture Model '+(i+1),parameters:{...optionFor('caelis'),model:value}};
+  });
+ }
  case 'FeatureGuidePending':return false;
  case 'RuntimeSettings':return {runtime:chatRuntime,cliPath:'',caelisStore:''};
  case 'ApplySetup': {
   const request=args[0];
+  if(request.action==='prepare'&&window.fixtureRuntimeFailure===request.settings.runtime)throw Error('Synthetic preparation failure');
   if(request.action==='use-model'){selections.push(request);return {...setup(request.settings),selectedModel:request.model,selectedExecution:request.parameters};}
+  if(gatewayFixture&&request.action==='prepare')return {...setup(request.settings),state:'models',models:[]};
   if(request.action==='prepare'||request.action==='detect')return setup(request.settings);
   if(deviceFixture&&request.action==='login'){deviceStarted=true;return setup(request.settings);}
   throw Error('Synthetic action unavailable');
