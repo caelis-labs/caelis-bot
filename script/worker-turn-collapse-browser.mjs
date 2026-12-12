@@ -286,8 +286,13 @@ async page=>{
 
  // 2. Scroll up to read Turn 1, expand Turn 1 manually, and verify both
  // manual expansion and reading position survive Stage 1 (live update) and Stage 2 (Turn 2 completion & auto-collapse).
- await scrollEl.evaluate(el=>{el.scrollTop=0;});
- await page.waitForFunction(()=>document.querySelector('.worker-chat-scroll').scrollTop===0);
+ // A programmatic scroll while following is corrected back to the latest output.
+ await scrollEl.hover();
+ await page.mouse.wheel(0,-5000);
+ await page.waitForFunction(()=>{
+  const el=document.querySelector('.worker-chat-scroll');
+  return !el.hasAttribute('data-following')&&el.scrollTop<1;
+ });
  await turn1El.locator(':scope > .worker-turn-process > button').click();
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='true','turn 1 did not expand');
  const t1ProcessOrder=await turn1El.locator('.worker-turn-process-body').evaluate(el=>[...el.children].map(child=>
