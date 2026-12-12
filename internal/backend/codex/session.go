@@ -1230,7 +1230,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	}
 	if in.Scheduled {
 		s.binding.Scheduled[in.ID] = ""
-		if len(in.OriginRequests) > 0 && !in.Dream {
+		if len(in.OriginRequests) > 0 {
 			if s.binding.ScheduledOrigins == nil {
 				s.binding.ScheduledOrigins = map[string][]api.InputSource{}
 			}
@@ -1240,12 +1240,6 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 			}
 			s.binding.ScheduledOrigins[in.ID] = sources
 		}
-	}
-	if in.Dream {
-		if s.binding.Dreams == nil {
-			s.binding.Dreams = map[string]dreamRecord{}
-		}
-		s.binding.Dreams[in.ID] = dreamRecord{Thread: threadID}
 	}
 	if !report {
 		s.binding.DelegationText = in.Text

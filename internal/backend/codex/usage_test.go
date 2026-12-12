@@ -8,7 +8,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func TestDreamRenewalAcceptsFirstUsageOfNewThread(t *testing.T) {
+func TestIdleRenewalAcceptsFirstUsageOfNewThread(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	f.mu.Lock()
 	f.handle = func(m wireMessage) (any, bool) {
@@ -35,14 +35,14 @@ func TestDreamRenewalAcceptsFirstUsageOfNewThread(t *testing.T) {
 		f.emit(wireMessage{Method: "turn/completed", Params: raw(map[string]any{"threadId": thread, "turn": nativeTurn{ID: turn, Status: "completed"}})})
 		awaitState(t, s, func(v api.Snapshot) bool { return v.Phase == "completed" })
 	}
-	if receipt, err := s.SubmitDream(t.Context(), api.Submission{ID: "dream-usage", Text: "system maintenance"}); err != nil || receipt.Outcome != "accepted" {
+	if receipt, err := s.Submit(t.Context(), api.Submission{ID: "old-usage", Text: "hello"}, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)
 	}
-	finish("thread-native", "dream-usage-turn", 80000, 9000000)
+	finish("thread-native", "old-usage-turn", 80000, 9000000)
 	if got := s.ConversationState().Usage; got.Used != 80000 {
 		t.Fatal("old thread usage not established", got)
 	}
-	if err := s.RenewConversation(t.Context(), "dream-usage", "thread-native"); err != nil {
+	if err := s.RenewIdleConversation(t.Context(), "idle-usage", s.ConversationState()); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.ConversationState().Usage; !got.ModelAt.IsZero() {

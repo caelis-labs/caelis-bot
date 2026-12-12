@@ -58,15 +58,9 @@ func handoffDigest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (h *handoffStore) save(callID, source, text string) error {
-	return h.saveTurn(callID, source, "", text)
-}
-
-func (h *handoffStore) saveTurn(callID, source, turn, text string) error {
-	return h.saveTurnWithMemory(callID, source, turn, text, "")
-}
-
-func (h *handoffStore) saveTurnWithMemory(callID, source, turn, text, memoryDigest string) error {
+// Only the legacy Notebook migration can import a summary. It has no
+// native tool turn and cannot start a tool-based renewal.
+func (h *handoffStore) importLegacy(callID, source, text string) error {
 	text = strings.TrimSpace(text)
 	if callID == "" || source == "" || text == "" || len(text) > 16<<10 {
 		return errors.New("handoff requires an original call, source session and bounded summary")
@@ -74,17 +68,17 @@ func (h *handoffStore) saveTurnWithMemory(callID, source, turn, text, memoryDige
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.state.CallID != "" {
-		if h.state.CallID == callID && h.state.Source == source && h.state.Turn == turn && h.state.Text == text && h.state.MemoryDigest == memoryDigest {
+		if h.state.CallID == callID && h.state.Source == source && h.state.Turn == "" && h.state.Text == text && h.state.MemoryDigest == "" {
 			return nil
 		}
 		return errors.New("earlier handoff remains pending; reconcile its original receipt")
 	}
 	for _, receipt := range h.state.Receipts {
-		if receipt.CallID == callID && receipt.Source == source && receipt.Turn == turn {
+		if receipt.CallID == callID && receipt.Source == source && receipt.Turn == "" {
 			return errors.New("original handoff call already has a terminal receipt")
 		}
 	}
-	next := handoffState{Version: 1, CallID: callID, Source: source, Turn: turn, Text: text, Digest: handoffDigest(text), MemoryDigest: memoryDigest, Receipts: h.state.Receipts}
+	next := handoffState{Version: 1, CallID: callID, Source: source, Text: text, Digest: handoffDigest(text), Receipts: h.state.Receipts}
 	if err := localstate.Write(h.path, next); err != nil {
 		return err
 	}

@@ -14,17 +14,13 @@ import (
 
 type legacyDreamEngine struct {
 	fakeEngine
-	state                    api.ConversationState
-	outcome                  string
-	renewErr                 error
-	calls, cancels, renewals int
+	state             api.ConversationState
+	outcome           string
+	renewErr          error
+	cancels, renewals int
 }
 
 func (e *legacyDreamEngine) ConversationState() api.ConversationState { return e.state }
-func (e *legacyDreamEngine) SubmitDream(context.Context, api.Submission) (api.Receipt, error) {
-	e.calls++
-	return api.Receipt{Outcome: "accepted"}, nil
-}
 func (e *legacyDreamEngine) DreamResult(id string) (api.Receipt, api.ConversationState) {
 	return api.Receipt{ID: id, Outcome: e.outcome}, e.state
 }
@@ -56,7 +52,7 @@ func TestNoAutomaticDreamEvenAfterUpgradeAndHighUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if e.calls != 0 || e.renewals != 0 {
+	if len(e.submissions) != 0 || e.renewals != 0 {
 		t.Fatalf("host dispatched Dream or upgrade renewal: %+v", e)
 	}
 }
@@ -80,7 +76,7 @@ func TestLegacyUnknownReceiptNeverReplays(t *testing.T) {
 	for range 3 {
 		_ = r.Tick(t.Context())
 	}
-	if e.calls != 0 || e.renewals != 0 {
+	if len(e.submissions) != 0 || e.renewals != 0 {
 		t.Fatal("replayed unknown maintenance receipt")
 	}
 	r2, err := New(r.path, nil)

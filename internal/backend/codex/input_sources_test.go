@@ -41,10 +41,7 @@ func TestRenewalDoesNotRelabelPriorInputs(t *testing.T) {
 	if len(before.InputSources) != 1 {
 		t.Fatal("missing initial input source")
 	}
-	if r, err := s.SubmitDream(t.Context(), api.Submission{ID: "dream-review", Text: "Fixture maintenance"}); err != nil || r.Outcome != "accepted" {
-		t.Fatal(r, err)
-	}
-	if err := s.RenewConversation(t.Context(), "dream-review", "thread-native"); err != nil {
+	if err := s.RenewIdleConversation(t.Context(), "idle-review", s.ConversationState()); err != nil {
 		t.Fatal(err)
 	}
 	after := service.Snapshot()

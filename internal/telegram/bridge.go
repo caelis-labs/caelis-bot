@@ -550,7 +550,7 @@ func (b *Bridge) text(en, zh string) string {
 // Accepted runs before the desktop consumes selected files. Stage private copies
 // immediately; the bridge cannot retain arbitrary mutable composer paths.
 func (b *Bridge) Accepted(in api.Submission, files []api.InputFile, _ api.Receipt) {
-	if b.host.ReplyRoutes != nil || strings.HasPrefix(in.ID, "telegram:") || in.Dream || in.Scheduled || in.ScreenInput {
+	if b.host.ReplyRoutes != nil || strings.HasPrefix(in.ID, "telegram:") || in.Scheduled || in.ScreenInput {
 		return
 	}
 	b.mu.Lock()

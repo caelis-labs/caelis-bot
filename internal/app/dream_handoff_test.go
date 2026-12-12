@@ -3,13 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"github.com/caelis-labs/caelis-bot/internal/tasks"
-	"github.com/caelis-labs/caelis-bot/internal/textchannel"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/handofffixture"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 type handoffNoticeEngine struct {
@@ -33,15 +35,15 @@ func (e *handoffNoticeEngine) SubmitSystem(ctx context.Context, in api.SystemMes
 func TestWorkerInteractionProducersWaitForHandoffAndDoNotInvalidateIt(t *testing.T) {
 	e := &handoffNoticeEngine{workerApprovalEngine: &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{{ID: "original-approval", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "allowOnce"}}}}}}, creating: make(chan struct{}), create: make(chan struct{}), adopted: make(chan struct{}), finish: make(chan struct{})}
 	a, root := fixtureApp(t, e, Host{})
-	startNoticeResident(t, a)
+	call := api.ToolInvocation{Provider: e.ProviderInfo().ID, CallID: "original-dream", Session: "old-session", Turn: "terminal"}
+	handofffixture.Pending(t, root, call, "Original tasks and read-only limits; Notebook/review.md lines 30 onward unread.")
+	if err := a.PreparePersonal(); err != nil {
+		t.Fatal(err)
+	}
+	a.companion.BindEngine(e)
 	owner := &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}
 	wireTestWorkers(t, a, workPool(root, "codex", map[string]*workerFixture{"codex": owner}))
 	owner.states["work-one"] = api.WorkState{Task: api.Task{ID: "work-one"}, AsyncQuestions: []api.Item{{ID: "worker-question:original", TurnKey: "worker-turn", Kind: "assistant", AsyncCallID: "original-question", AsyncQuestions: []api.AsyncQuestion{{Title: "Choose", Options: []string{"A", "B"}}}}}}
-	call := api.ToolInvocation{Provider: e.ProviderInfo().ID, CallID: "original-dream", Session: "old-session", Turn: "terminal"}
-	out := a.companion.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original tasks and read-only limits; Notebook/review.md lines 30 onward unread."}`))
-	if out.IsError || out.CheckTurnComplete == nil {
-		t.Fatal(out)
-	}
 	renewed := make(chan error, 1)
 	go func() { renewed <- a.companion.RenewPendingToolHandoff(t.Context()) }()
 	<-e.creating
@@ -82,7 +84,12 @@ func TestHumanWorkerAnswerSupersedesDreamButAgentAnswerDoesNot(t *testing.T) {
 		t.Run(channel, func(t *testing.T) {
 			e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
 			a, root := fixtureApp(t, e, Host{})
-			startNoticeResident(t, a)
+			call := api.ToolInvocation{Provider: e.ProviderInfo().ID, CallID: "dream-before-answer", Session: "old", Turn: "turn"}
+			path := handofffixture.Pending(t, root, call, "Original Worker question remains pending; keep its original records.")
+			if err := a.PreparePersonal(); err != nil {
+				t.Fatal(err)
+			}
+			a.companion.BindEngine(e)
 			owner := &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}
 			pool := workPool(root, "codex", map[string]*workerFixture{"codex": owner})
 			wireTestWorkers(t, a, pool)
@@ -99,11 +106,6 @@ func TestHumanWorkerAnswerSupersedesDreamButAgentAnswerDoesNot(t *testing.T) {
 			state.AsyncQuestions = []api.Item{{ID: "original-question", TurnKey: "original-turn", Kind: "assistant", AsyncCallID: "original-call", AsyncQuestions: []api.AsyncQuestion{{Title: "Which file?"}}}}
 			owner.states[work.ID] = state
 			a.observeWorkerQuestions(t.Context())
-			call := api.ToolInvocation{Provider: e.ProviderInfo().ID, CallID: "dream-before-answer", Session: "old", Turn: "turn"}
-			out := a.companion.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original Worker question remains pending; keep its original records."}`))
-			if out.IsError || out.CheckTurnComplete == nil {
-				t.Fatal(out)
-			}
 			if channel == "bot" {
 				q := a.WorkerQuestions()[0]
 				receipt, err := a.AnswerWorkerQuestion(t.Context(), q.ID+"@"+q.Binding, "README.md", "original-answer")
@@ -119,7 +121,12 @@ func TestHumanWorkerAnswerSupersedesDreamButAgentAnswerDoesNot(t *testing.T) {
 			if owner.sends != 1 {
 				t.Fatal("original Worker answer replayed", owner.sends)
 			}
-			if err := out.CheckTurnComplete(); (err != nil) != (channel != "bot") {
+			data, err := os.ReadFile(path)
+			var journal struct {
+				CallID     string
+				Superseded bool
+			}
+			if err != nil || json.Unmarshal(data, &journal) != nil || journal.CallID != call.CallID || journal.Superseded != (channel != "bot") {
 				t.Fatal("wrong human/Agent priority", channel, err)
 			}
 		})

@@ -16,9 +16,6 @@ import (
 
 func (r *Runtime) Definitions() []api.ToolDefinition {
 	out := toolDefinitions()
-	if r.idle != nil {
-		out = slices.DeleteFunc(out, func(d api.ToolDefinition) bool { return d.Name == "bot_dream" })
-	}
 	if p, ok := r.engine.(api.ApplicationCapabilityProvider); ok {
 		caps := p.ApplicationCapabilities()
 		out = slices.DeleteFunc(out, func(d api.ToolDefinition) bool {
@@ -50,7 +47,7 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	if stopped {
 		return compactError("stopped", errors.New("Bot stopped"))
 	}
-	if r.handoffBlocksTool(ctx, name) {
+	if r.handoffBlocksTool(ctx) {
 		return compactError("context_handoff", errors.New("Bot context is handing off; finish this turn without starting more work"))
 	}
 	var def *api.ToolDefinition
@@ -71,9 +68,6 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 			}
 		}
 		return compactError("invalid_arguments", err)
-	}
-	if name == "bot_dream" {
-		return r.callDreamTool(ctx, args)
 	}
 	if name == "bot_delegate" {
 		return r.callDelegate(ctx, args)

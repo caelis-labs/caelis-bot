@@ -31,7 +31,7 @@ func (r *Runtime) submitIdleConversation(ctx context.Context, in api.Submission,
 	conversation, observable := r.engine.(api.ConversationRuntime)
 	renew, supported := r.engine.(api.IdleConversationRenewal)
 	known := in.ID == idle.lastRequest
-	realUser := !in.HostNotice && !in.Scheduled && !in.Dream && in.ModelInputOverride == ""
+	realUser := !in.HostNotice && !in.Scheduled && in.ModelInputOverride == ""
 	if !known && realUser && observable && supported && idle.activity != nil {
 		read, cancel := context.WithTimeout(ctx, 2*time.Second)
 		latest, alreadyRecorded, err := idle.activity(read, in.ID)

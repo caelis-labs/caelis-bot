@@ -14,11 +14,6 @@ type ToolResult struct {
 	Content           []map[string]string `json:"content"`
 	IsError           bool                `json:"isError"`
 	StructuredContent map[string]any      `json:"structuredContent,omitzero"`
-	// TurnComplete is an adapter disposition, never a model-visible instruction.
-	TurnComplete bool `json:"-"`
-	// Recheck whether the original handoff is still valid before acknowledging
-	// it. Persisted result retries retain their original bytes.
-	CheckTurnComplete func() error `json:"-"`
 	// OnDelivery receives the outcome of writing this response to the caller's
 	// transport. A discarded response must not count toward result retrieval.
 	OnDelivery func(bool) `json:"-"`
@@ -50,11 +45,6 @@ func ToolInvocationFromContext(ctx context.Context) (ToolInvocation, bool) {
 		return invocation, ok && invocation.Provider == "caelis" && invocation.CallID != "" && invocation.Session == "" && invocation.Turn == "" && invocation.TurnKey == ""
 	}
 	return invocation, ok && invocation.Provider != "" && invocation.CallID != "" && invocation.Session != "" && invocation.Turn != ""
-}
-
-// ToolTurnTerminator stops the exact Codex Turn after a terminal Bot MCP tool.
-type ToolTurnTerminator interface {
-	CompleteToolTurn(context.Context, ToolInvocation) error
 }
 
 // ToolContextRenewer creates and commits a fresh resident Session for a durable
