@@ -662,7 +662,12 @@ Telegram uses [inline keyboards](https://core.telegram.org/bots/api#inlinekeyboa
 with short opaque callback data and [edits the confirmed message](https://core.telegram.org/bots/api#editmessagetext).
 Native choices bind to the original private pairing, message, request, visible
 scope and issued short reference. The final keyboard follows confirmation of
-all earlier parts. Unsupported or ambiguous ACP operations stay on desktop.
+all earlier parts. The host checks every part's message ID and digest before
+binding the card. If a native card exceeds the private edit cache limit,
+only the confirmed button part is retained for status edits. A Worker
+history entry or a missing card cannot confirm an uncertain decision.
+Only the original resolution can replace that status. Unsupported or
+ambiguous ACP operations and incomplete Codex diffs stay on desktop.
 Weixin uses explicit numbered plain-text commands. Both adapters resolve the
 same native choices and original receipts. The host accepts the previous
 Weixin question digest for upgrade reconciliation only.

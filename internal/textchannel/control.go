@@ -793,6 +793,7 @@ func (s *Store) DecisionState(id string) string {
 	defer s.mu.Unlock()
 	return s.state.Claims[id].State
 }
+
 func label(c api.Choice) string {
 	if c.Label != "" {
 		return c.Label

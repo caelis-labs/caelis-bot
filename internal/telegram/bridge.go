@@ -76,6 +76,7 @@ type delivery struct {
 	Terminal          string   `json:"terminal,omitempty"`     // Short terminal status, not native payload.
 	Unconfirmed       bool     `json:"unconfirmed,omitempty"`  // A vanished card cannot settle an uncertain write.
 	ApprovalBody      []string `json:"approvalBody,omitempty"` // Private, bounded original approval card parts for original-message edits.
+	ApprovalTail      string   `json:"approvalTail,omitempty"` // Only the confirmed button part of an oversized native card.
 	Skip              bool     `json:"skip,omitempty"`
 }
 type document struct {
@@ -1879,6 +1880,14 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		if card.Closed {
 			continue // A terminal fence cannot be reopened by stale recovery state.
 		}
+		if card.ApprovalTail != "" && (decision != "" || a.Status == "sent" || a.Status == "sending" || a.Status == "unknown") {
+			feedback := b.submittedDecisionText()
+			if decision == "unknown" || a.Status == "unknown" {
+				feedback = b.unconfirmedDecisionText()
+			}
+			b.editApprovalTail(ctx, c, "approval:"+a.ID, chat, card, feedback)
+			continue
+		}
 		original := textchannel.ButtonCard(a, "")
 		var short string
 		if decision != "" {
@@ -1902,7 +1911,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			if decision == "unknown" {
 				text += "\n" + b.unconfirmedDecisionText()
 			} else {
-				text += "\n" + b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
+				text += "\n" + b.submittedDecisionText()
 			}
 		} else if a.Status == "pending" && !textchannel.ChannelActionable(a) {
 			unavailable = true
@@ -1929,7 +1938,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 				text += "\n" + b.text("Approval options are unavailable here. Complete this request in Caelis Bot on your Mac.", "此处无法显示审批选项，请在 Mac 的 Caelis Bot 中完成此请求。")
 			}
 		} else if a.Status == "sent" || a.Status == "sending" {
-			text += "\n" + b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
+			text += "\n" + b.submittedDecisionText()
 		} else if a.Status == "unknown" {
 			text += "\n" + b.text("The decision result is uncertain. Check the original request on your Mac; do not submit it again.", "决定结果暂不确定。请在 Mac 核对原请求，不要再次提交。")
 		} else if a.Status == "pending" && len(a.Questions) > 0 && b.host.TextControl != nil {
@@ -1990,8 +1999,7 @@ func (b *Bridge) approvalResultText(r *api.ApprovalResolution) string {
 
 func approvalBodyParts(original string) []string {
 	// The private delivery ledger is a recovery aid, not a second transcript.
-	// Very large native payloads keep their original Telegram text and only
-	// lose the keyboard at terminal state.
+	// Very large native payloads can retain just the last confirmed part.
 	if original == "" || utf16Length(original) > 16000 {
 		return nil
 	}
@@ -2006,8 +2014,10 @@ func (b *Bridge) sendApprovalText(ctx context.Context, c client, key string, cha
 	b.mu.Lock()
 	record := b.state.Messages[key]
 	if !record.Closed {
-		if !slices.Equal(record.ApprovalBody, parts) {
+		tailChanged := record.ApprovalTail != "" && !strings.HasSuffix(original, record.ApprovalTail)
+		if !slices.Equal(record.ApprovalBody, parts) || tailChanged {
 			record.ApprovalBody = append([]string(nil), parts...)
+			record.ApprovalTail = ""
 			b.state.Messages[key] = record
 			if b.saveLocked() != nil {
 				b.mu.Unlock()
@@ -2037,7 +2047,20 @@ func (b *Bridge) sendApprovalText(ctx context.Context, c client, key string, cha
 		record.Keyboard != keyboardDigest(keys) || !record.confirmsReply(messages) {
 		return nil
 	}
+	if b.host.TextControl != nil && keys != nil && len(record.ApprovalBody) == 0 && len(parts) > 0 {
+		if last := parts[len(parts)-1]; record.ApprovalTail != last {
+			record.ApprovalTail = strings.Clone(last)
+			b.state.Messages[key] = record
+			if b.saveLocked() != nil {
+				return nil
+			}
+		}
+	}
 	return slices.Clone(record.IDs)
+}
+
+func (b *Bridge) submittedDecisionText() string {
+	return b.text("Submitted; waiting for the Runtime result.", "已提交，等待 Runtime 确认结果。")
 }
 
 func (b *Bridge) unconfirmedDecisionText() string {
@@ -2068,7 +2091,7 @@ func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, a api.
 	}
 	changed := !record.Closed || record.Terminal != status || record.Unconfirmed != unconfirmed
 	record.Closed, record.Terminal, record.Unconfirmed = true, status, unconfirmed
-	if len(record.ApprovalBody) == 0 && original != "" {
+	if len(record.ApprovalBody) == 0 && record.ApprovalTail == "" && original != "" {
 		if parts := approvalBodyParts(original); len(parts) == len(record.IDs) {
 			record.ApprovalBody = parts
 			changed = true
@@ -2081,14 +2104,15 @@ func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, a api.
 			return
 		}
 	}
-	b.mu.Unlock()
 	for _, messageID := range record.IDs {
 		if messageID <= 0 {
+			b.mu.Unlock()
 			return // An unconfirmed part must not become a new terminal message.
 		}
 	}
+	b.mu.Unlock()
 	if len(record.ApprovalBody) != len(record.IDs) {
-		b.clearApprovalMarkup(ctx, c, key, chat, record)
+		b.editApprovalTail(ctx, c, key, chat, record, status)
 		return
 	}
 	// Original card parts stay on their original message IDs. Only the final
@@ -2104,47 +2128,71 @@ func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, a api.
 	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
 }
 
-// Legacy cards without a stored body can still lose their old keyboard safely
-// without replacing the unknown original text or creating a new message.
-func (b *Bridge) clearApprovalMarkup(ctx context.Context, c client, key string, chat int64, record delivery) {
-	if b.backingOff() {
+// Only edit the original button message. Legacy cards with no saved text
+// can still lose their keyboard without replacing any original content.
+func (b *Bridge) editApprovalTail(ctx context.Context, c client, key string, chat int64, record delivery, status string) {
+	b.mu.Lock()
+	active := b.state.Messages[key]
+	if time.Now().Before(b.retryUntil) || !b.replyCurrentLocked(ctx) || b.state.ChatID != chat ||
+		active.ApprovalPair != "" && active.ApprovalPair != b.endpointLocked().Binding ||
+		active.ApprovalPair != record.ApprovalPair || active.Closed != record.Closed || active.Terminal != record.Terminal ||
+		active.ApprovalTail != record.ApprovalTail || len(active.IDs) == 0 {
+		b.mu.Unlock()
 		return
 	}
-	if record.Keyboard == "" || len(record.IDs) == 0 {
+	part := len(active.IDs) - 1
+	id := active.IDs[part]
+	if id <= 0 {
+		b.mu.Unlock()
 		return
 	}
-	part := len(record.IDs) - 1
-	if record.IDs[part] <= 0 {
+	attempt := "terminal-markup"
+	value := plainText(record.ApprovalTail + "\n" + status)
+	edit := record.ApprovalTail != "" && len(active.Hashes) > part && utf16Length(value.Text) <= 4096
+	if edit {
+		attempt = outgoingDigest(value)
+	}
+	unchanged := active.Keyboard == "" && (!edit || active.Hashes[part] == attempt)
+	rejected := len(active.Rejected) > part && active.Rejected[part] == attempt
+	b.mu.Unlock()
+	if unchanged || rejected {
 		return
 	}
-	if len(record.Rejected) > part && record.Rejected[part] == "terminal-markup" {
+	ctx = withDeliveryTrace(ctx, b.host.Diagnostics, key, part)
+	var err error
+	if edit {
+		err = c.Edit(ctx, chat, id, value, nil)
+	} else {
+		err = c.EditMarkup(ctx, chat, id, nil)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	current := b.state.Messages[key]
+	if b.state.ChatID != chat || current.ApprovalPair != record.ApprovalPair || len(current.IDs) != part+1 || current.IDs[part] != id {
 		return
 	}
-	if err := c.EditMarkup(withDeliveryTrace(ctx, b.host.Diagnostics, key, part), chat, record.IDs[part], nil); err != nil {
-		b.mu.Lock()
+	if err != nil {
 		b.issue = issueOf(err)
 		var transport *transportError
 		if errors.As(err, &transport) && definiteBotRejection(transport.code) {
-			current := b.state.Messages[key]
 			for len(current.Rejected) <= part {
 				current.Rejected = append(current.Rejected, "")
 			}
-			current.Rejected[part] = "terminal-markup"
+			current.Rejected[part] = attempt
 			b.state.Messages[key] = current
 			_ = b.saveLocked()
 		} else {
 			b.issue = "delivery_uncertain"
 			b.retryUntil = time.Now().Add(2 * time.Second)
 		}
-		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
-	current := b.state.Messages[key]
+	if edit && len(current.Hashes) > part {
+		current.Hashes[part] = attempt
+	}
 	current.Keyboard = ""
 	b.state.Messages[key] = current
 	_ = b.saveLocked()
-	b.mu.Unlock()
 }
 func splitText(text string) []string { return splitTextLimit(text, 4000) }
 

@@ -198,3 +198,43 @@ func TestOversizedApprovalCannotBindAfterUnknownMiddlePart(t *testing.T) {
 		t.Fatal("partial approval bound, continued or replayed after uncertain send", record.IDs)
 	}
 }
+
+func TestOversizedWorkerDisconnectKeepsButtonMessageAndUncertainty(t *testing.T) {
+	a := api.Approval{ID: "worker", Owner: "task", TaskID: "job", Status: "pending", Action: "permission",
+		Command:           &api.ApprovalCommand{Tool: "run_command", Line: strings.Repeat("x", 19572) + "END"},
+		ChannelDisclosure: &api.ApprovalDisclosure{Tool: "run_command"},
+		Choices:           []api.Choice{{ID: "reject", Label: "Reject", Scope: "reject_once"}}}
+	s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
+	calls := 0
+	control, err := textchannel.Open(t.TempDir(), func(context.Context, api.Decision) error {
+		calls++
+		s.Approvals = []api.Approval{{ID: a.ID, Owner: a.Owner, TaskID: a.TaskID, Status: "unknown", HistoryOnly: true}}
+		return context.Canceled
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, c := testBridge(t, Host{Chinese: func() bool { return true }, Snapshot: func() api.Snapshot { return s }, TextControl: control})
+	paired(b)
+	b.mirror(t.Context(), c, s)
+	before := c.sends
+	if before < 5 || c.keyboards[before-1] == nil {
+		t.Fatal("missing original keyboard")
+	}
+	last := c.texts[before-1]
+	card := b.state.Messages["approval:worker"]
+	id := card.IDs[before-1]
+	q := &tg.CallbackQuery{ID: "first", From: tg.User{ID: 20}, Message: &tg.Message{MessageID: id, Chat: tg.Chat{ID: 10}}, Data: c.keyboards[before-1].InlineKeyboard[0][0].CallbackData}
+	b.callback(t.Context(), c, q)
+	b.recoveryWait.Wait()
+	b.mirror(t.Context(), c, s)
+	if got := c.texts[len(c.texts)-1]; calls != 1 || c.sends != before || len(c.editIDs) != 1 || c.editIDs[0] != id || !strings.HasPrefix(got, last+"\n") || !strings.Contains(got, "未确认") || b.state.Messages["approval:worker"].Keyboard != "" {
+		t.Fatalf("missing original tail or uncertainty: calls=%d sends=%d edits=%v", calls, c.sends, c.editIDs)
+	}
+	s.Approvals[0].Status = "resolved"
+	s.Approvals[0].Resolution = &api.ApprovalResolution{ChoiceID: "reject", Outcome: "declined"}
+	b.mirror(t.Context(), c, s)
+	if got := c.texts[len(c.texts)-1]; !strings.HasPrefix(got, last+"\n") || !strings.Contains(got, "已拒绝") || strings.Contains(got, "未确认") || c.sends != before || calls != 1 {
+		t.Fatal("late Worker receipt did not replace the status in place")
+	}
+}
