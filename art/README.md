@@ -1,7 +1,6 @@
 # Character studio
 
-Caelis is available in **Settings → Appearance → Character**. Whale Girl ships
-with the pack and remains hidden in the production catalog.
+Caelis is the default. Choose Caelis or Whale Girl in **Settings → Appearance → Character**.
 The [built-in manifest](../resources/character-pack.json) pins their finished assets.
 Application builds use these files directly. Blender 5.2.1 is used for authoring.
 

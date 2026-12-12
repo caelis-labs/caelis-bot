@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -359,64 +360,61 @@ func TestBotPresentationFollowsCharacterWithoutRewritingLegacySelection(t *testi
 	}
 }
 
-func TestHiddenBuiltinsResolveBeforeSelectionAndOnUpgrade(t *testing.T) {
-	for _, id := range []string{"builtin:whale-girl/maid", "builtin:stick"} {
-		t.Run(id, func(t *testing.T) {
-			root := t.TempDir()
-			selectionPath := filepath.Join(root, "selection.json")
-			legacy := Selection{id, "follow"}
-			body, err := json.Marshal(legacy)
-			if err != nil {
-				t.Fatal(err)
+func TestRetiredStickResolvesBeforeSelectionAndOnUpgrade(t *testing.T) {
+	const id = "builtin:stick"
+	root := t.TempDir()
+	selectionPath := filepath.Join(root, "selection.json")
+	legacy := Selection{id, "follow"}
+	body, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(selectionPath, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDefault := func(state State) {
+		t.Helper()
+		a := state.Appearance
+		if a.Selection != defaultSelection() || a.Key != defaultSelection().Character || a.Model != "" || a.Avatar != "" {
+			t.Fatalf("default appearance not fully resolved: %+v", a)
+		}
+		for _, choice := range state.Characters {
+			if choice.ID == id {
+				t.Fatalf("hidden choice surfaced: %+v", choice)
 			}
-			if err = os.WriteFile(selectionPath, body, 0600); err != nil {
-				t.Fatal(err)
-			}
-			registry, err := NewRegistry(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertDefault := func(state State) {
-				t.Helper()
-				a := state.Appearance
-				if a.Selection != defaultSelection() || a.Key != defaultSelection().Character || a.Model != "" || a.Avatar != "" {
-					t.Fatalf("default appearance not fully resolved: %+v", a)
-				}
-				for _, choice := range state.Characters {
-					if choice.ID == id {
-						t.Fatalf("hidden choice surfaced: %+v", choice)
-					}
-				}
-			}
-			assertDefault(registry.BotState())
-			got, err := os.ReadFile(selectionPath)
-			if err != nil || !bytes.Equal(got, body) {
-				t.Fatalf("upgrade rewrote the original profile: %v", err)
-			}
+		}
+	}
+	assertDefault(registry.BotState())
+	got, err := os.ReadFile(selectionPath)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("upgrade rewrote the original profile: %v", err)
+	}
 
-			p := testPack(t)
-			if _, err = registry.Install(archiveFile(t, p)); err != nil {
-				t.Fatal(err)
-			}
-			external := Selection{characterKey(packageKey(p.Manifest), "orbit", "day"), "follow"}
-			if _, err = registry.Select(external); err != nil {
-				t.Fatal(err)
-			}
-			state, err := registry.Select(legacy)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertDefault(state)
-			got, err = os.ReadFile(selectionPath)
-			var saved Selection
-			if err != nil || json.Unmarshal(got, &saved) != nil || saved != defaultSelection() {
-				t.Fatalf("direct selection did not save the resolved default: %+v, %v", saved, err)
-			}
-		})
+	p := testPack(t)
+	if _, err = registry.Install(archiveFile(t, p)); err != nil {
+		t.Fatal(err)
+	}
+	external := Selection{characterKey(packageKey(p.Manifest), "orbit", "day"), "follow"}
+	if _, err = registry.Select(external); err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.Select(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDefault(state)
+	got, err = os.ReadFile(selectionPath)
+	var saved Selection
+	if err != nil || json.Unmarshal(got, &saved) != nil || saved != defaultSelection() {
+		t.Fatalf("direct selection did not save the resolved default: %+v, %v", saved, err)
 	}
 }
 
-func TestHiddenBuiltinAssetsRemainValidAndOneFlagRestoresCatalogEntry(t *testing.T) {
+func TestWhaleGirlCatalogSelectionAndRestore(t *testing.T) {
 	const id = "builtin:whale-girl/maid"
 	find := func(figures []builtinFigure) builtinFigure {
 		t.Helper()
@@ -429,7 +427,7 @@ func TestHiddenBuiltinAssetsRemainValidAndOneFlagRestoresCatalogEntry(t *testing
 		return builtinFigure{}
 	}
 	current := find(builtinFigures)
-	if !current.hidden || current.model == "" || current.avatar == "" {
+	if current.hidden || current.choice.Name != "鲸鱼娘" || current.model == "" || current.avatar == "" {
 		t.Fatal(current)
 	}
 
@@ -445,15 +443,42 @@ func TestHiddenBuiltinAssetsRemainValidAndOneFlagRestoresCatalogEntry(t *testing
 	}
 	for _, character := range pack.Characters {
 		if string(character["id"]) == `"whale-girl"` {
-			delete(character, "hidden")
+			character["hidden"] = json.RawMessage("true")
 		}
 	}
 	manifest["characters"], _ = json.Marshal(pack.Characters)
 	body, _ := json.Marshal(manifest)
-	visible := find(readBuiltinFigures(string(body)))
-	if visible.hidden || visible.figure != current.figure || visible.choice != current.choice {
-		t.Fatal(visible)
+	hidden := find(readBuiltinFigures(string(body)))
+	if !hidden.hidden || hidden.figure != current.figure || hidden.choice != current.choice {
+		t.Fatal(hidden)
 	}
+
+	root := t.TempDir()
+	registry, err := NewRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := registry.BotState()
+	if initial.Appearance.Selection != defaultSelection() || !slices.Contains(initial.Characters, current.choice) {
+		t.Fatal(initial)
+	}
+	selection := Selection{Character: id, Avatar: "follow"}
+	if _, err := registry.Select(selection); err != nil {
+		t.Fatal(err)
+	}
+	check := func(state State) {
+		t.Helper()
+		a := state.Appearance
+		if a.Selection != selection || a.Key != id || a.Model != current.model || a.Avatar != current.avatar || state.Notice != "" {
+			t.Fatalf("whale model and portrait must stay together: %+v", state)
+		}
+	}
+	check(registry.BotState())
+	restored, err := NewRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(restored.BotState())
 	for _, url := range []string{current.model, current.avatar} {
 		data, err := os.ReadFile(filepath.Join("../../frontend/public", url))
 		if err != nil {

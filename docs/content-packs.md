@@ -135,9 +135,10 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 
 | v5 | 变体声明 `presentation` 动作映射，角色可用 `hidden: true` 暂停生产选择 |
 
-首次启动默认使用 Caelis。鲸鱼娘 1.27 的模型、头像、署名和动作随包保留，当前在生产目录隐藏。
+首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.27，头像会随角色切换。
+模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
 请求隐藏角色或读取包含该角色的旧选择时，桌宠和头像一起回退默认形象。旧选择文件在启动时
-保留原样。恢复生产选择只需移除清单对应角色的 `hidden`。开发时可运行 `make dev`，
+保留原样。开发时可运行 `make dev`，
 打开 `/character-preview-test.html` 检查内置角色和静态回退模型的实际 WebGL 预览与释放。
 
 `presentation.idle` 由一个或多个待机片段组成，首个片段提供静态预览的起始帧。多个候选在
