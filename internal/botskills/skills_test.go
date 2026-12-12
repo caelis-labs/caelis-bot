@@ -211,8 +211,8 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 		t.Fatal("invalid bundled metadata")
 	}
 	catalog := Instructions(p)
-	if !strings.Contains(string(body), "(references/a2ui-chat.md)") || strings.Contains(catalog, "Desktop chat presentation") {
-		t.Fatal("desktop presentation must be available through on-demand bot-core routing")
+	if !strings.Contains(description, "A2UI") || !strings.Contains(string(body), "(references/a2ui-chat.md)") || strings.Contains(catalog, "references/") {
+		t.Fatal("discover A2UI through metadata and load its reference only through the manual")
 	}
 	_, skillBody, hasBody := strings.Cut(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n---\n")
 	if strings.Contains(catalog, "bot-dream") {
@@ -270,7 +270,29 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 	}
 }
 
-func TestInstalledA2uiReferenceDocumentsCharts(t *testing.T) {
+func TestInstalledTaskRouting(t *testing.T) {
+	path, err := InstallProject(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text"} {
+		if !strings.Contains(index, required) {
+			t.Errorf("missing shared guidance %q", required)
+		}
+	}
+	for _, detail := range []string{"eventCallbackAvailable", "read_callback", "createSurface", "Event("} {
+		if strings.Contains(index, detail) {
+			t.Errorf("keep %q in its workflow reference", detail)
+		}
+	}
+}
+
+func TestInstalledA2uiReference(t *testing.T) {
 	path, err := Install(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -279,8 +301,12 @@ func TestInstalledA2uiReferenceDocumentsCharts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(body)
-	for _, required := range []string{"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped"} {
+	text := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
+		"plain text", "original Session", "Web cannot submit", "static Markdown",
+		"cannot grant permission", "original receipt", "Keep secrets out",
+	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("installed a2ui-chat.md missing %q", required)
 		}
