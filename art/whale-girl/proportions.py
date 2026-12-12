@@ -36,8 +36,9 @@ def fit_stature(scene, rig):
         x,y,z=p
         sign=1 if x>=0 else -1
         calf=smooth(.09,.18,z)*(1-smooth(.25,.34,z))
-        distance=.006+.016*(1-smooth(.12,.375,z))
-        width=1+.055*calf
+        # Bring the ankle under the knee, retaining the soft calf contour.
+        distance=.006+.006*(1-smooth(.12,.375,z))
+        width=.914+.029*calf+.086*smooth(.28,.39,z)
         return Vector((x+(x-sign*.113)*(width-1)+sign*distance,
                        .02+(y-.02)*(1-.14*calf),height(z)))
 
@@ -54,7 +55,8 @@ def fit_stature(scene, rig):
         waist=smooth(.48,.72,z)
         shoulder=smooth(.73,.92,z)
         neck=smooth(.94,1.007,z)
-        width=.93-.17*waist+.035*shoulder+.035*neck
+        # Give the shoulder straps more room above the fitted waistband.
+        width=.93-.17*waist+.225*shoulder-.145*neck
         depth=.99-.085*waist+.17*shoulder-.13*neck
         drop=.012*shoulder*smooth(.06,.18,abs(x))
         return Vector((x*width,.021+(y-.021)*depth,height(z)-drop))
@@ -66,7 +68,7 @@ def fit_stature(scene, rig):
         axis=(wrist-shoulder).normalized()
         reach=(wrist-shoulder).length
         turn=Quaternion((0,1,0),-.123*sign)
-        start=Vector((.157*sign,shoulder.y,.931))
+        start=Vector((.180*sign,shoulder.y,.931))
         spread[sign]=(shoulder,axis,reach,turn,start)
 
     def limb(p, sign):
@@ -139,7 +141,7 @@ def fit_stature(scene, rig):
                 v.co=sleeve(v.co,side,row)
             obj.data.update()
             continue
-        elif name.startswith(("Mary Jane","Caelis / ivory sock")):
+        elif name.startswith(("Mary Jane","Caelis / ivory sock","Stocking instep")):
             transform=leg
         elif name.startswith(("Caelis / sage flared skirt","Whale hem","Scalloped white apron",
                               "Pleated apron border","Embroidered whale")):
@@ -204,8 +206,8 @@ def tailor_sleeves(scene,rig):
         elbow=rig.data.bones['forearm.'+side].head_local
         axis=(wrist-elbow).normalized()
         line=(elbow-shoulder).normalized()
-        high=line*.007
-        low=axis*.029
+        high=line*.012
+        low=axis*.045
         moves[side]=(high,high+low)
         # Restrict the fit to the arm band between the hips and chin.
         for name in ('Whale Girl / continuous figure','Contour / Whale Girl palms'):
@@ -231,6 +233,7 @@ def tailor_sleeves(scene,rig):
             radial=p-centres[row]
             narrowing=(.142-.054*smooth(12,18,row))*smooth(1,6,row)
             narrowing+=.056*smooth(10,14,row)*(1-smooth(14,18,row))
+            narrowing-=.21*smooth(1,5,row)*(1-smooth(7,11,row))
             cap=smooth(.008,.052,-radial.y)*(1-smooth(3,6,row))*smooth(0,2,row)
             return p-Vector((0,.013*cap,0))-radial*narrowing+high*smooth(2,7,row)+(low-axis*.006)*smooth(7,17,row)
         for prefix in ('','Contour / '):
@@ -239,6 +242,14 @@ def tailor_sleeves(scene,rig):
                 if obj is None:continue
                 for v in obj.data.vertices:
                     v.co=refit(v.co,v.index//SLEEVE_SECTIONS if name.startswith('Gathered') else 17)
+                if name.startswith('Gathered'):
+                    # Roll the two ivory flounces over the gathered edge.
+                    for row in (11,12,13,17,18,19,20):
+                        first=row*SLEEVE_SECTIONS
+                        ring=obj.data.vertices[first:first+SLEEVE_SECTIONS]
+                        pts=[v.co.copy() for v in ring]
+                        for i,v in enumerate(ring):
+                            v.co=.46*pts[i]+.27*(pts[i-1]+pts[(i+1)%len(pts)])
                 obj.data.update()
     bpy.context.view_layer.objects.active=rig
     rig.select_set(True)

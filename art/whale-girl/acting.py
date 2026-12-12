@@ -326,8 +326,8 @@ def fit_elbows(figure):
             continue
         blend=smooth(.745,.801,z)*(1-smooth(.86,.925,z))
         # The back of the sleeve folds more tightly when the palm turns up.
-        support=.58+.18*smooth(-.020,.003,y)
-        shift=weights[fore]*support*blend*(1-smooth(.195,.283,abs(x)))
+        support=.56+.18*smooth(-.020,.003,y)
+        shift=weights[fore]*support*blend*(1-smooth(.191,.278,abs(x)))
         groups[fore].add([vertex.index],weights[fore]-shift,'REPLACE')
         groups[upper].add([vertex.index],weights[upper]+shift,'REPLACE')
 
@@ -345,7 +345,7 @@ def pose_arm(rig,side,label,frame,amount):
 
     if label=='working':
         tap=sign*amount
-        target(.196+.004*tap,-.198,.845+.012*tap,(.32,-.045,.756),
+        target(.218+.004*tap,-.194,.845+.012*tap,(.32,-.045,.756),
                (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
         return
     if label=='lift':
@@ -362,9 +362,14 @@ def pose_arm(rig,side,label,frame,amount):
             axis=basis.inverted() @ Vector((0,-sign,0))
             joint.rotation_quaternion=Quaternion(axis,angle) @ joint.rotation_quaternion
         return
+    if label=='idle':
+        reach=.367+.002*sign-.011*amount
+        target(reach,-.046-.010*amount,.778-.013*amount,(.276,.064,.776),
+               (.76,-.41,-.54),(-.53,.68,-.56),.18)
+        return
     # The upper arm hangs beside the bodice. Elbow flexion carries the
     # knuckles just ahead of the flared hem, with a small finger drop.
-    ease=amount if label in ('nod','idle','dream','peek') else 0
+    ease=amount if label in ('nod','dream','peek') else 0
     target(.278+.003*sign-.009*ease,-.098-.012*ease,.736+.006*ease,
            (.256,.13,.80),(.38,-.64,-.73),(-.79,.50,-.32))
     relaxed=[b.rotation_quaternion.copy() for b in bones]
@@ -378,7 +383,7 @@ def pose_arm(rig,side,label,frame,amount):
         target(.175,-.188,.801,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
         amount=.72+.23*amount
     elif label=='ask' and side=='R':
-        target(.234,-.19,.837,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.4,align=.48)
+        target(.257,-.210,.829,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.32,align=.48)
     elif label=='attention':
         target(.216,-.147,.754,(.32,.03,.82),(-.64,-.45,-.53),(-1,.66,-.1),.26)
     elif label=='nod':
@@ -386,7 +391,7 @@ def pose_arm(rig,side,label,frame,amount):
     elif label=='sway':
         target(.32,-.156,.811,(.307,.064,.74),(.72,-.63,-.14),(-.15,.5,-.82))
     elif label=='peek' and side=='R':
-        target(.227,-.168,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
+        target(.239,-.178,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
     elif label=='dream':
         target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11))
     else:

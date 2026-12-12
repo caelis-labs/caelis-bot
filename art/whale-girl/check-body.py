@@ -72,6 +72,12 @@ for name in ('idle','working','attention','nod','celebrate','peek','sway','ask',
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,count))
+        # The stocking and shoe meshes share their foot's lateral motion.
+        # Keep the whole shoe on its side of the midline during leg swings.
+        for shoe in shoes:
+            side = 1 if shoe.name.endswith('.L') else -1
+            if any(side * v.co.x <= 0 for v in shoe.evaluated_get(depsgraph).data.vertices):
+                failures.append((name,frame,shoe.name,'crossed midline'))
         if name == 'lift':
             hem = surface(skirt)
             for shoe in shoes:

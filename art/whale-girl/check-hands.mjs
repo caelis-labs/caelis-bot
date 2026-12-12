@@ -75,13 +75,20 @@ scene.updateMatrixWorld(true);
 const point=name=>scene.getObjectByName(name).getWorldPosition(new Vector3());
 // Use the actual skinned hem, sole and crown in the delivered standing pose.
 const bounds=name=>new Box3().setFromObject(scene.getObjectByName(name),true);
-const dress=bounds('maid_dress'),sole=bounds('maid_footwear').min.y;
+const dress=bounds('maid_dress'),shoes=bounds('maid_footwear'),sole=shoes.min.y;
 const height=bounds('accessories').max.y-sole;
 const exposed=(dress.min.y-sole)/height, width=(dress.max.x-dress.min.x)/height;
 assert.ok(exposed>.095 && exposed<.125,'keep the short stocking and shoe silhouette');
 assert.ok(width>.50 && width<.57,'the bell skirt should span about half the standing height');
 const shoulderSpan=point('upper_armL').x-point('upper_armR').x;
-assert.ok(shoulderSpan>.30 && shoulderSpan<.33,'shoulders must fit the maid bodice');
+const stance=point('footL').x-point('footR').x;
+const shoeSpan=shoes.max.x-shoes.min.x;
+assert.ok(shoulderSpan>.35 && shoulderSpan<.37,'shoulders must fit the maid bodice');
+assert.ok(stance>.24 && stance<.26 && shoeSpan/shoulderSpan>1.15 && shoeSpan/shoulderSpan<1.25,
+  'keep the ankle spacing and shoes in proportion to the shoulders');
+const skin=bounds('body');
+assert.ok(skin.min.x<dress.min.x && skin.max.x>dress.max.x,
+  'both resting hands should reach just past the skirt');
 for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(shoulders[side]>8 && hips[side]>8,'missing shoulder or hip transition '+side);
   for(const digit of ['thumb','index','middle','ring','pinky'])
@@ -89,20 +96,20 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(wrists[side]>8,'no blended wrist '+side);
   const elbow=point('forearm'+side),wrist=point('hand'+side),palm=point('middle01'+side);
   const shoulder=point('upper_arm'+side);
-  assert.ok(shoulder.y-elbow.y>.10 && elbow.y-wrist.y>.075,
+  assert.ok(shoulder.y-elbow.y>.10 && elbow.y-wrist.y>.052,
     'arm must hang beside the torso');
   const upper=elbow.clone().sub(shoulder), fore=wrist.clone().sub(elbow);
-  assert.ok(upper.length()>.14 && upper.length()<.15 && fore.length()>.148 && fore.length()<.16,
+  assert.ok(upper.length()>.146 && upper.length()<.157 && fore.length()>.162 && fore.length()<.176,
     'arm segments must fit the gathered sleeve');
   assert.ok(point('thumb02'+side).z>point('pinky02'+side).z+.025,
     'relaxed thumb must lead the little finger toward the front');
   const flexion=upper.angleTo(fore)*180/Math.PI;
-  assert.ok(flexion>20 && flexion<34,'resting elbow should stay softly extended');
-  assert.ok(sign*(wrist.x-shoulder.x)>.105 && sign*(wrist.x-shoulder.x)<.15 && wrist.z>.088,
-    'resting arm must clear the skirt without spreading sideways');
+  assert.ok(flexion>30 && flexion<43,'resting elbow should stay softly extended');
+  assert.ok(sign*(wrist.x-shoulder.x)>.215 && sign*(wrist.x-shoulder.x)<.25 && wrist.z>.05 && wrist.z<.09,
+    'reach diagonally out with the wrists just ahead of the hips');
   const across=point('pinky01'+side).sub(point('index01'+side));
   const normal=across.cross(palm.clone().sub(wrist)).normalize().multiplyScalar(sign);
-  assert.ok(sign*normal.x<-.58 && normal.y<-.54 && normal.z<-.25,
+  assert.ok(sign*normal.x<-.20 && normal.y<-.68 && normal.z<-.40,
     'relaxed hands must show the backs, palms facing down and inward');
   const bend=wrist.clone().sub(elbow).angleTo(palm.sub(wrist))*180/Math.PI;
   assert.ok(bend<13,'excessive resting wrist bend '+side);
@@ -136,7 +143,11 @@ for(const clip of animations){
         assert.ok(wrist.z>shoulder.z+.04&&Math.abs(wrist.x)>.23,'keep wrists forward of the skirt');
         assert.ok(point('middle01'+side).y<wrist.y,'fingertips should hang below the wrist');
       }
-      if(['idle','nod','dream'].includes(clip.name)){
+      if(clip.name==='idle'){
+        assert.ok(shoulder.y-elbow.y>.095 && elbow.y-wrist.y>.04 && point('middle01'+side).y<wrist.y,
+          'keep a downward slope from the shoulder to the fingertips');
+      }
+      if(['nod','dream'].includes(clip.name)){
         assert.ok(shoulder.y-wrist.y>Math.abs(wrist.x-shoulder.x),'lower resting wrists');
       }
       if(clip.name==='listen')assert.ok(Math.abs(wrist.x)<.20&&wrist.z>.13,'soft hands in front of apron');
