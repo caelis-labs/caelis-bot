@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/callbackfixture"
 )
 
 type callbackAppEngine struct {
@@ -81,6 +82,7 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 		return a
 	}
 
+	tickets := callbackfixture.Seed(t, root, "fixture", time.Now(), callbackfixture.Request{ID: "app-cb-1"}, callbackfixture.Request{ID: "app-cb-2"})
 	e1 := newCallbackAppEngine(false) // busy during initial delivery
 	a1 := openApp(e1)
 	if a1.eventCallbacks == nil {
@@ -88,29 +90,15 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 	}
 	firstAddr := a1.eventCallbacks.Addr()
 
-	// Register two callbacks via the resident private tool.
-	reg1 := a1.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(
-		`{"request":{"type":"callback","id":"app-cb-1","label":"App CB 1","context":"Follow up 1"}}`,
-	))
-	if reg1.IsError {
-		t.Fatalf("register app-cb-1 failed: %+v", reg1.StructuredContent)
+	if stale := a1.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"callback","id":"new-cb"}}`)); !stale.IsError {
+		t.Fatal("upgrade still issues new tickets")
 	}
-	reg2 := a1.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(
-		`{"request":{"type":"callback","id":"app-cb-2","label":"App CB 2","context":"Follow up 2"}}`,
-	))
-	if reg2.IsError {
-		t.Fatalf("register app-cb-2 failed: %+v", reg2.StructuredContent)
-	}
-
-	d1 := reg1.StructuredContent["delivery"].(map[string]any)
-	h1 := d1["headers"].(map[string]string)
-	d2 := reg2.StructuredContent["delivery"].(map[string]any)
-	h2 := d2["headers"].(map[string]string)
+	d1, d2 := tickets["app-cb-1"], tickets["app-cb-2"]
 
 	// Deliver app-cb-1 while Bot is busy, then restart the entire Application.
 	client := &http.Client{Timeout: 5 * time.Second}
-	req1, _ := http.NewRequest(http.MethodPost, d1["url"].(string), strings.NewReader(`{"from":"before-restart"}`))
-	req1.Header.Set("Authorization", h1["Authorization"])
+	req1, _ := http.NewRequest(http.MethodPost, d1.URL, strings.NewReader(`{"from":"before-restart"}`))
+	req1.Header.Set("Authorization", "Bearer "+d1.DeliveryToken)
 	req1.Header.Set("Content-Type", "application/json")
 	resp1, err := client.Do(req1)
 	if err != nil || resp1.StatusCode != http.StatusOK {
@@ -132,8 +120,8 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 	}
 
 	// An in-flight watcher from before restart delivers app-cb-2 to the original URL!
-	req2, _ := http.NewRequest(http.MethodPost, d2["url"].(string), strings.NewReader(`{"from":"after-restart"}`))
-	req2.Header.Set("Authorization", h2["Authorization"])
+	req2, _ := http.NewRequest(http.MethodPost, d2.URL, strings.NewReader(`{"from":"after-restart"}`))
+	req2.Header.Set("Authorization", "Bearer "+d2.DeliveryToken)
 	req2.Header.Set("Content-Type", "application/json")
 	resp2, err := client.Do(req2)
 	if err != nil || resp2.StatusCode != http.StatusOK {
@@ -176,6 +164,7 @@ func TestBindResidentFailurePreservesActiveEventCallbackNotifier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte(`{"runtime":"fixture","cliPath":""}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	d := callbackfixture.Seed(t, root, "fixture", time.Now(), callbackfixture.Request{ID: "still-alive"})["still-alive"]
 	activeEngine := newCallbackAppEngine(true)
 	a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
 		return providerFactory{
@@ -199,17 +188,9 @@ func TestBindResidentFailurePreservesActiveEventCallbackNotifier(t *testing.T) {
 		t.Fatal("expected preparePeer to fail when ConfigureBotTools fails")
 	}
 
-	// Register and deliver a callback on the active resident; it must still wake!
-	reg := a.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(
-		`{"request":{"type":"callback","id":"still-alive","label":"Still Alive","context":"Verify active notifier"}}`,
-	))
-	if reg.IsError {
-		t.Fatalf("register still-alive failed: %+v", reg.StructuredContent)
-	}
-	d := reg.StructuredContent["delivery"].(map[string]any)
-	h := d["headers"].(map[string]string)
-	req, _ := http.NewRequest(http.MethodPost, d["url"].(string), strings.NewReader(`{"alive":true}`))
-	req.Header.Set("Authorization", h["Authorization"])
+	// A legacy delivery must still wake the active resident.
+	req, _ := http.NewRequest(http.MethodPost, d.URL, strings.NewReader(`{"alive":true}`))
+	req.Header.Set("Authorization", "Bearer "+d.DeliveryToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -224,5 +205,45 @@ func TestBindResidentFailurePreservesActiveEventCallbackNotifier(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("active resident stopped receiving callback wakes after candidate bind failure")
+	}
+}
+
+func TestApplicationCallbackStorageFailureKeepsScheduler(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte(`{"runtime":"fixture","cliPath":""}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "event-callbacks.sqlite")
+	if err := os.WriteFile(path, []byte("damaged fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine := newCallbackAppEngine(true)
+	a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+		return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) { return engine, nil }}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if a.eventCallbacks != nil {
+		t.Fatal("opened damaged ledger")
+	}
+	contextResult := a.companion.CallTool(t.Context(), "bot_schedule", []byte(`{"request":{"type":"context"}}`))
+	if contextResult.IsError || contextResult.StructuredContent["unreadCallbacks"] != nil || contextResult.StructuredContent["eventCallbackAvailable"] != false {
+		t.Fatal("lost clock or claimed an empty inbox")
+	}
+	for _, q := range []string{`{"request":{"type":"inbox"}}`, `{"request":{"type":"list","kind":"callback"}}`} {
+		if !a.companion.CallTool(t.Context(), "bot_schedule", []byte(q)).IsError {
+			t.Fatal("damaged history reported as empty")
+		}
+	}
+	if result := a.companion.CallTool(t.Context(), "bot_schedule_update", []byte(`{"request":{"type":"after","seconds":300,"id":"later","context":"check"}}`)); result.IsError {
+		t.Fatal("damaged history blocked timer")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "damaged fixture" {
+		t.Fatal("damaged ledger replaced")
 	}
 }

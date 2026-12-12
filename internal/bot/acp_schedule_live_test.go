@@ -12,6 +12,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/callbackfixture"
 )
 
 func TestLiveACPReminderAndLocalCallback(t *testing.T) {
@@ -36,8 +37,9 @@ func TestLiveACPReminderAndLocalCallback(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	clock := func() time.Time { return now }
+	ticket := callbackfixture.Seed(t, root, acp.Antigravity, now, callbackfixture.Request{ID: "live-cb"})["live-cb"]
 	callbacks, err := eventcallback.Start(root, eventcallback.Options{
-		Now:             clock,
+
 		CoalesceWindow:  time.Second,
 		MinWakeInterval: time.Second,
 	})
@@ -58,11 +60,8 @@ func TestLiveACPReminderAndLocalCallback(t *testing.T) {
 	if _, err := r.Upsert(Schedule{ID: "live-clock", Label: "Synthetic timer", At: now.Add(time.Minute).Format(time.RFC3339), Prompt: "Reply with CLOCK_FIRED only. No tools."}); err != nil {
 		t.Fatal(err)
 	}
-	reg := invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"callback","id":"live-cb","label":"Live ACP callback","context":"Acknowledge live callback."}}`)
-	delivery := reg.StructuredContent["delivery"].(map[string]any)
-	headers := delivery["headers"].(map[string]string)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, delivery["url"].(string), strings.NewReader(`{"ready":true}`))
-	req.Header.Set("Authorization", headers["Authorization"])
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ticket.URL, strings.NewReader(`{"ready":true}`))
+	req.Header.Set("Authorization", "Bearer "+ticket.DeliveryToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {

@@ -47,13 +47,6 @@ func calendarTrigger() tc.Schema {
 func scheduleDefinitions() []api.ToolDefinition {
 	updates := []tc.Schema{
 		tc.Branch("save", tc.Schema{"id": tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}, "label": text(160), "prompt": text(4096), "trigger": calendarTrigger()}, "id", "label", "prompt", "trigger"),
-		tc.Branch("callback", tc.Schema{
-			"id":         tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
-			"label":      text(160),
-			"context":    text(4096),
-			"ttlSeconds": tc.Integer(30, 604800),
-			"until":      tc.String("Optional RFC3339 expiry with offset (mutually exclusive with ttlSeconds; 30s to 7d)"),
-		}, "id"),
 		tc.Branch("remove", tc.Schema{"automation": text(256)}, "automation"),
 	}
 	for _, kind := range []string{"after", "at", "interval"} {
@@ -72,13 +65,13 @@ func scheduleDefinitions() []api.ToolDefinition {
 	}
 	page := tc.Schema{"limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}
 	return []api.ToolDefinition{
-		tc.Definition("bot_schedule", "Read local time, active arrangements, unread local event callback inbox, arrangement metadata, or retrieve a delivered callback body in lossless pages. read_callback marks a letter read and auto-cleans its stored body only after all pages are confirmed delivered. See bot-core events guidance.", tc.Request(
+		tc.Definition("bot_schedule", "Read local time, active arrangements, legacy callback inbox, arrangement metadata, or retrieve a delivered callback body in lossless pages. read_callback clears a letter only after all pages are confirmed delivered. A readOnly result leaves it unread. See bot-core events guidance.", tc.Request(
 			tc.Branch("context", tc.Schema{}),
 			tc.Branch("list", tc.Schema{"kind": tc.Enum("calendar", "registered", "callback"), "query": tc.String("Search label or ID"), "limit": tc.Integer(1, 50), "cursor": tc.String("Opaque nextCursor; preserve filters")}),
 			tc.Branch("inbox", page),
 			tc.Branch("read", tc.Schema{"handle": text(256), "cursor": tc.String("Opaque nextCursor for original JSON")}, "handle"),
 			tc.Branch("read_callback", tc.Schema{"id": text(128), "cursor": tc.String("Opaque nextCursor for the next body page"), "maxBytes": tc.Integer(256, 8192)}, "id"))),
-		tc.Definition("bot_schedule_update", "Arrange a timed Bot wake (after, at, interval), save a calendar reminder (save), register a one-shot local event callback (callback, minting a single-use loopback HTTP delivery URL and bearer ticket), or cancel by exact handle (remove). Stable IDs make retries idempotent; delivery tokens are disclosed only once on creation. See bot-core events guidance.", tc.Request(updates...)),
+		tc.Definition("bot_schedule_update", "Arrange a timed Bot wake (after, at, interval), save a calendar reminder (save), or cancel by exact handle (remove). Stable IDs make retries idempotent. See bot-core events guidance.", tc.Request(updates...)),
 	}
 }
 func toolDefinitions() []api.ToolDefinition {

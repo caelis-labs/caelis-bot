@@ -2,7 +2,7 @@
 
 Use this page for calendar times and recurring reminders. Use
 [Follow-ups](follow-ups.md) to choose the wake source and handle continuation;
-[Events](events.md) covers delayed work and one-shot local event callbacks.
+[Events](events.md) covers delayed work and reading legacy callback letters.
 
 Read fresh local time and timezone with `bot_schedule`
 `request:{"type":"context"}`; list saved reminders with
