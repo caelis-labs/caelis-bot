@@ -28,6 +28,26 @@ type Route={page:'home'}|{page:'runtime'|'providers'|'team';id:ID}|{page:'connec
 const providerName=(id:string,label:string)=>({codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama',custom:'Custom'}[id]||label||id);
 const decode=(value:string):[ID,string]=>JSON.parse(value);
 const emptyModel={model:'',effort:'',serviceTier:''};
+function connectionModels(runtime:string,options:RuntimeView['models']){
+ return options.filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model}));
+}
+
+// A label read must never supply picker options or change the saved selection.
+function useSavedModelName(runtime:ID|undefined,model:string,refreshKey:number){
+ const [result,setResult]=useState<{runtime:ID;model:string;name:string}>();
+ useEffect(()=>{
+  if(!runtime||!model)return;
+  const controller=new AbortController(),{signal}=controller;
+  void backendRead<RuntimeView['models']|null>(signal,'SetupModels',runtime)
+   .then(options=>pickerModelNames(connectionModels(runtime,options??[])).find(m=>m.selector===model)?.name.trim())
+   .catch(()=>undefined)
+   .then(name=>{if(!signal.aborted)setResult({runtime,model,name:name||model})});
+  return()=>controller.abort();
+ },[runtime,model,refreshKey]);
+ if(!runtime||!model)return model;
+ return result?.runtime===runtime&&result.model===model?result.name:undefined;
+}
+
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,boolean>>>({});
@@ -187,7 +207,9 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    else if(['install','update'].includes(act)){setOperationError(textError(e));}else{setOperation('');throw e;}
   }
  });};
- const models=Object.entries(views).flatMap(([runtime,v])=>(v?.models??[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
+ const models=Object.entries(views).flatMap(([runtime,v])=>connectionModels(runtime,v?.models??[]));
+ const summarySource=active&&route.page==='home'?runtimeIDs.find(runtime=>runtime===botID&&!views[runtime]):undefined;
+ const savedName=useSavedModelName(summarySource,bot.model,refreshKey);
  const botModels=pickerModelNames(models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state)));
  const workerModels=workerPickerModels(models);
  const pickerModels=editing==='work'?workerModels:botModels;
@@ -221,15 +243,16 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const value=modelValue(scope), found=(scope==='work'?workerModels:botModels).find(m=>m.model===value.model);
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
-  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
+  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?savedName:worker.model)||t(runtime?'runtime.default':'runtime.selectModel');
   const source=runtime&&runtime!=='conversation'?runtime:'';
   const provider=source==='caelis'&&sourceModel.startsWith('acp:')?t('settings.acpViaCaelis'):source?name(source):'';
   const status=views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?t('runtime.modelUnavailable'):views[runtime as ID]&&!['ready','catalog_pending'].includes(views[runtime as ID]!.state.state)?t('runtime.notConnected'):'';
-  const title=runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading');
+  const loading=!failed&&(!loaded||scope==='conversation'&&savedName===undefined);
+  const title=loading?t('common.loading'):runtime||loaded?label:t('settings.runtimeStatusFailed');
   const detail=[explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
   const hint=status||(explicitModel&&getEffortName(value.effort||'',t));
   const description=[title,provider,detail].filter(Boolean).join(' · ');
-  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} disabled={!loaded&&!failed} aria-label={description} title={description} onClick={event=>{openPicker(scope,event.currentTarget)}}>
+  return <button className="runtime-model-summary" aria-busy={loading} disabled={!loaded&&!failed} aria-label={description} title={description} onClick={event=>{openPicker(scope,event.currentTarget)}}>
    <span>{source&&<ModelSourceIcon source={source}/>}<strong>{title}</strong>{hint&&<small>{hint}</small>}</span>
    <CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/>
   </button>;
