@@ -186,12 +186,12 @@ func stableCallback[T any, R any](ctx context.Context, raw json.RawMessage, call
 	return result, nil
 }
 
-func (c *connection) openSession(ctx context.Context, cwd, id string, servers []wire.McpServer, system *wire.SystemPrompt) error {
+func (c *connection) openSession(ctx context.Context, cwd, id string, servers []wire.McpServer, system *wire.SystemPrompt, beforeCreate func() error) error {
 	if id != "" && !c.capabilities.LoadSession {
 		return errSessionNotRestorable
 	}
 	if c.usingV2() {
-		return c.openDraftSession(ctx, cwd, id, servers, system)
+		return c.openDraftSession(ctx, cwd, id, servers, system, beforeCreate)
 	}
 	if id != "" {
 		result, err := wire.SendRequest[wire.LoadSessionResponse](c.rpc, ctx, wire.AgentMethodSessionLoad, wire.LoadSessionRequest{SessionId: wire.SessionId(id), Cwd: cwd, McpServers: servers, SystemPrompt: system})
@@ -200,6 +200,11 @@ func (c *connection) openSession(ctx context.Context, cwd, id string, servers []
 		}
 		c.config = result.ConfigOptions
 		return nil
+	}
+	if beforeCreate != nil {
+		if err := beforeCreate(); err != nil {
+			return err
+		}
 	}
 	result, err := wire.SendRequest[wire.NewSessionResponse](c.rpc, ctx, wire.AgentMethodSessionNew, wire.NewSessionRequest{Cwd: cwd, McpServers: servers, SystemPrompt: system})
 	if err != nil {
@@ -246,7 +251,7 @@ func convertProtocol[T any](in any) (out T, err error) {
 var errSessionNotRestorable = errors.New("the agent cannot reopen the original ACP session")
 
 func sessionLoadError(err error) error {
-	if rpcErrorCode(err, -32601) || rpcErrorCode(err, -32602) || rpcErrorCode(err, int(v2.ErrorCodeResourceNotFound(-32002))) {
+	if rpcErrorCode(err, -32601) || rpcErrorCode(err, int(v2.ErrorCodeResourceNotFound(-32002))) {
 		return errors.Join(errSessionNotRestorable, err)
 	}
 	return err

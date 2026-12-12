@@ -64,7 +64,7 @@ func (e *Engine) ConversationState() api.ConversationState {
 	if s == nil {
 		return api.ConversationState{}
 	}
-	return api.ConversationState{Session: s.Session, Turn: s.Turn, TurnKey: s.Turn, Status: s.Phase,
+	return api.ConversationState{CompletedTurns: s.Completions.Count(s.Session), Session: s.Session, Turn: s.Turn, TurnKey: s.Turn, Status: s.Phase,
 		Observed: e.state == "ready" && s.connection != nil, Idle: e.canSend(s)}
 }
 
@@ -89,14 +89,41 @@ func (e *Engine) RenewAfterTool(ctx context.Context, call api.ToolInvocation) (s
 		return "", err
 	}
 	defer e.op.Unlock()
-	return e.rotate(ctx, call.CallID, call.Session, call.Turn, false)
+	return e.rotate(ctx, call.CallID, call.Session, call.Turn, legacyRotation)
+}
+
+type rotationMode int
+
+const (
+	legacyRotation rotationMode = iota
+	restoreRotation
+	dailyRotation
+)
+
+func (e *Engine) RenewIdleConversation(ctx context.Context, id string, head api.ConversationState) error {
+	if id == "" || head.Session == "" || !head.Observed || !head.Idle {
+		return api.ErrConversationRenewalRejected
+	}
+	if err := lockwait.Lock(ctx, &e.op); err != nil {
+		return err
+	}
+	defer e.op.Unlock()
+	_, err := e.rotate(ctx, id, head.Session, head.Turn, dailyRotation)
+	return err
+}
+
+// Called with e.mu held, both before native creation and at adoption.
+func (e *Engine) canRotate(s *session, turn string) bool {
+	return e.resident == s && !e.closed && !e.reconnecting && e.canSend(s) &&
+		s.Turn == turn && s.Phase != "unknown" && s.LastReceipt.Outcome != "unknown" &&
+		len(s.approvals) == 0 && s.PendingSeed == nil
 }
 
 // rotate shares native admission with submit, but keeps the retired connection
 // alive for its in-flight updates and decisions. The native create gets one
 // durable intent before any request. A restart can only read that original
 // outcome, since ACP new-session has no standard idempotency key.
-func (e *Engine) rotate(ctx context.Context, id, source, turn string, restoreFailed bool) (string, error) {
+func (e *Engine) rotate(ctx context.Context, id, source, turn string, mode rotationMode) (string, error) {
 	e.mu.Lock()
 	for _, s := range e.residents() {
 		if old, ok := s.Renewals[id]; ok {
@@ -118,32 +145,54 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, restoreFai
 		}
 	}
 	s := e.resident
-	if e.closed || s == nil || s.Session != source || !restoreFailed &&
+	if e.closed || s == nil || s.Session != source || mode == dailyRotation && !e.canRotate(s, turn) || mode == legacyRotation &&
 		(s.connection == nil || s.Turn != turn || (s.active == nil && s.Phase != "completed")) {
 		e.mu.Unlock()
 		return "", api.ErrConversationRenewalRejected
+	}
+	if mode == dailyRotation {
+		for _, entry := range s.Renewals {
+			if entry.Source == source && entry.Outcome == "unknown" {
+				e.mu.Unlock()
+				return "", api.ErrConversationRenewalUnknown
+			}
+		}
 	}
 	e.mu.Unlock()
 	if err := api.CheckRenewalGuard(ctx); err != nil {
 		return "", err
 	}
-	e.mu.Lock()
-	if s.Renewals == nil {
-		s.Renewals = map[string]renewal{}
-	}
+	// A failed initialize or local setup cannot have created a session.
+	// Reserve the original identity only at the session/new boundary, before
+	// either protocol can lose a response or the process can terminate.
 	record := renewal{Source: source, Turn: turn, Outcome: "unknown"}
-	s.Renewals[id] = record
-	err := s.save()
-	e.mu.Unlock()
-	if err != nil {
-		return "", errors.Join(api.ErrConversationRenewalUnknown, err)
+	dispatched := false
+	beforeCreate := func() error {
+		if err := api.CheckRenewalGuard(ctx); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.closed || e.resident != s || mode == dailyRotation && !e.canRotate(s, turn) {
+			return api.ErrConversationRenewalDeferred
+		}
+		if s.Renewals == nil {
+			s.Renewals = map[string]renewal{}
+		}
+		s.Renewals[id] = record
+		if err := s.save(); err != nil {
+			delete(s.Renewals, id)
+			return err
+		}
+		dispatched = true
+		return nil
 	}
-
 	fresh := &session{path: s.path, savedSession: savedSession{Version: 1, Phase: "idle", RenewedBy: id, Operations: map[string]operation{}}}
-	c, err := e.launch(ctx, fresh, s.Workspace, "", true)
+	c, err := e.launchSession(ctx, fresh, s.Workspace, "", true, beforeCreate)
 	if err != nil {
-		// Failed negotiation and an interrupted create share an error return.
-		// Only a definitive native rejection can retire this creation intent.
+		if !dispatched {
+			return "", errors.Join(api.ErrConversationRenewalDeferred, err)
+		}
 		if rpcErrorCode(err, -32602) || rpcErrorCode(err, -32601) || rpcErrorCode(err, -32000) {
 			return "", e.finishRenewal(s, id, record, "rejected", api.ErrConversationRenewalRejected)
 		}
@@ -160,7 +209,7 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, restoreFai
 		return "", e.finishRenewal(s, id, record, "rejected", api.ErrConversationRenewalRejected)
 	}
 	fresh.Session, fresh.Workspace, fresh.Execution = string(c.id), s.Workspace, actual
-	if restoreFailed {
+	if mode == restoreRotation {
 		fresh.Items = []api.Item{{
 			ID: "acp-context-" + api.WorkFingerprint(fresh.Session), Kind: "controlNotice", Status: "completed",
 			Text:   "Earlier messages are saved. New messages will use a fresh context.",
@@ -173,6 +222,9 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, restoreFai
 	err = api.CommitRenewal(ctx, fresh.Session, func() error {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if fresh.Session == "" || fresh.Session == source || mode == dailyRotation && !e.canRotate(s, turn) {
+			return api.ErrConversationRenewalDeferred
+		}
 		record.Destination, record.Outcome = fresh.Session, "accepted"
 		archive := e.archivePath(s.Session)
 		s.Renewals[id] = record
@@ -191,7 +243,12 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, restoreFai
 		s.path = archive
 		fresh.connection = c
 		e.past = append(e.past, s)
-		e.resident, e.state, e.issue, e.epoch = fresh, "ready", "", rand.Text()
+		e.resident, e.state, e.issue = fresh, "ready", ""
+		// A daily switch stays inside the healthy ingress generation. Bound
+		// replies still carry their original SystemOwner.
+		if mode != dailyRotation {
+			e.epoch = rand.Text()
+		}
 		e.signal()
 		adopted = true
 		return nil

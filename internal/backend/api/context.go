@@ -78,6 +78,7 @@ type ContextSeed struct {
 // ConversationState describes only the resident conversation. Worker activity
 // cannot be mistaken for another resident turn or a successful Dream.
 type ConversationState struct {
+	CompletedTurns        int // Distinct resident completions, saturated at RenewalTurnThreshold.
 	Session, Turn, Status string
 	// TurnKey is the presentation identity of Turn, for attributing host events.
 	TurnKey   string

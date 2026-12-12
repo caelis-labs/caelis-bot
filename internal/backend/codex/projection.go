@@ -102,6 +102,9 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 		s.binding.AsyncAdmission.begin(turn.ID)
 		_ = s.save()
 	}
+	if thread == s.binding.ThreadID && turn.Status == "completed" && s.binding.Completions.Record(thread, turn.ID) {
+		_ = s.save()
+	}
 	_, knownTurn := s.runs[turn.ID]
 	s.runs[turn.ID] = turn.Status
 	for id, source := range s.binding.HostReportTurns {

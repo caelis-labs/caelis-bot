@@ -11,6 +11,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/backend/contextseed"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 func (s *Session) cleanupContextLocked() {
@@ -25,7 +26,7 @@ func (s *Session) cleanupContextLocked() {
 	}
 }
 func (s *Session) conversationLocked() api.ConversationState {
-	out := api.ConversationState{Session: s.state.Session.SessionId}
+	out := api.ConversationState{CompletedTurns: s.state.Completions.Count(s.state.Session.SessionId), Session: s.state.Session.SessionId}
 	if s.tools != nil {
 		out.DesiredRuntimeVersion = s.tools.RuntimeVersion
 	}
@@ -65,6 +66,18 @@ func (s *Session) conversationLocked() api.ConversationState {
 	}
 	return out
 }
+
+// ResidentRenewalReady is the feed edge needed by the host observer.
+// Avoid scanning the operation and approval journals on every publication.
+// The host rechecks the full native state when admitting a renewal.
+func (s *Session) ResidentRenewalReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.state.Session.SessionId
+	v := s.state.Views[id]
+	return s.connected && !s.closed && v != nil && v.CommandCaughtUp && s.state.Completions.Count(id) >= api.RenewalTurnThreshold
+}
+
 func (s *Session) ConversationState() api.ConversationState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,7 +186,9 @@ func (s *Session) RenewAfterTool(ctx context.Context, invocation api.ToolInvocat
 func toolRenewalID(id string) string { return "tool-renew-" + digest([]byte(id)) }
 
 func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
-	s.step.Lock()
+	if err := lockwait.Lock(ctx, &s.step); err != nil {
+		return err
+	}
 	defer s.step.Unlock()
 	return s.renewConversationLocked(ctx, id, source, toolTurn, idleTurn, nil)
 }
@@ -379,16 +394,8 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
-	// Reattach the same existing authorization to the new internal session.
-	for key, old := range grants {
-		if old.Grant.Revoked {
-			continue
-		}
-		g, err := s.createGrant(ctx, sid, old.Grant.Source, old.Grant.AuthorizationOperationId)
-		if err != nil {
-			return err
-		}
-		grants[key] = grantRecord{Grant: g, Fingerprint: old.Fingerprint}
+	if err := s.reattachGrants(ctx, sid, grants); err != nil {
+		return err
 	}
 	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
@@ -426,21 +433,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		return errors.New("原对话已有新活动，交接未切换")
 	}
 	err := api.CommitRenewal(ctx, sid, func() error {
-		old := s.state
-		s.state.Session, s.state.RenewedBy, s.state.Grants = next, id, grants
-		s.state.Context = contextseed.State{}
-		s.state.CommandFollowups = clone(old.CommandFollowups)
-		for id, followup := range s.state.CommandFollowups {
-			if followup.Session == "" {
-				followup.Session = source
-				s.state.CommandFollowups[id] = followup
-			}
-		}
-		s.state.PastSessions = append(append([]string{}, old.PastSessions...), source)
-		s.state.Views[sid] = &view{State: state, Items: []api.Item{}, Seen: map[string]bool{}}
-		if err := s.saveLocked(); err != nil {
-			delete(s.state.Views, sid)
-			s.state = old
+		if err := s.adoptResidentLocked(source, id, next, state, grants); err != nil {
 			return err
 		}
 		s.ensureStreamLocked(sid)
@@ -531,3 +524,40 @@ func (s *Session) renewalReadyLocked(source, renewal string, toolHandoff bool) b
 }
 
 var _ api.ConversationRuntime = (*Session)(nil)
+
+func (s *Session) reattachGrants(ctx context.Context, sid string, grants map[string]grantRecord) error {
+	// Reattach the same existing authorization to the new internal session.
+	for key, old := range grants {
+		if old.Grant.Revoked {
+			continue
+		}
+		g, err := s.createGrant(ctx, sid, old.Grant.Source, old.Grant.AuthorizationOperationId)
+		if err != nil {
+			return err
+		}
+		grants[key] = grantRecord{Grant: g, Fingerprint: old.Fingerprint}
+	}
+	return nil
+}
+
+func (s *Session) adoptResidentLocked(source, id string, next wire.SessionBinding, state wire.SessionState, grants map[string]grantRecord) error {
+	sid := next.SessionId
+	old := s.state
+	s.state.Session, s.state.RenewedBy, s.state.Grants = next, id, grants
+	s.state.Context = contextseed.State{}
+	s.state.CommandFollowups = clone(old.CommandFollowups)
+	for id, followup := range s.state.CommandFollowups {
+		if followup.Session == "" {
+			followup.Session = source
+			s.state.CommandFollowups[id] = followup
+		}
+	}
+	s.state.PastSessions = append(append([]string{}, old.PastSessions...), source)
+	s.state.Views[sid] = &view{State: state, Items: []api.Item{}, Seen: map[string]bool{}}
+	if err := s.saveLocked(); err != nil {
+		delete(s.state.Views, sid)
+		s.state = old
+		return err
+	}
+	return nil
+}

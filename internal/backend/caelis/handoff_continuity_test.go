@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -322,5 +323,80 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 				t.Fatal("unused original blocked later Dream", id, err, creates.Load())
 			}
 		})
+	}
+}
+
+func TestRebuildOnlyConfirmedCaelisLoss(t *testing.T) {
+	for _, mode := range []string{"missing", "archived", "bare-404", "unavailable", "foreign", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			profile := wire.SessionProfile{Model: "original-model", Execution: "workspace-write"}
+			s, creates, _ := continuityFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+				case "/sessions/main/profile":
+					switch mode {
+					case "archived":
+						writeFixture(w, wire.SessionBinding{SessionId: "main", PrincipalId: "owner", Archived: true, Profile: profile})
+					case "foreign":
+						writeFixture(w, wire.SessionBinding{SessionId: "main", PrincipalId: "other", Archived: true, Profile: profile})
+					case "bare-404":
+						http.NotFound(w, r)
+					case "unavailable":
+						w.WriteHeader(503)
+						writeFixture(w, map[string]string{"code": "not_found"})
+					default:
+						w.WriteHeader(404)
+						writeFixture(w, map[string]string{"code": "not_found"})
+					}
+				case "/sessions/next/configuration":
+					writeFixture(w, wire.SessionConfiguration{SessionId: "next", Revision: "1", Profile: &profile})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.state.StoreID = "fixture-store"
+			s.executionMode = profile.Execution
+			s.state.Session.Profile = profile
+			s.state.LastReceipt = api.Receipt{ID: "original-input", Outcome: "accepted"}
+			s.state.Operations["original-input"] = journal{Path: "/sessions/main/prompt", Outcome: "committed"}
+			if mode == "unknown" {
+				s.state.Operations["restore-"+digest([]byte("main"))] = journal{Path: "/sessions", Outcome: "unknown"}
+			}
+			before := s.Snapshot().LastReceipt.ChatOwner
+			err := s.ensureSession(t.Context(), s.client)
+			if mode == "missing" || mode == "archived" {
+				if err != nil || creates.Load() != 1 || s.state.Session.SessionId != "next" || len(s.state.PastSessions) != 1 || s.state.PastSessions[0] != "main" || before == "" || s.Snapshot().LastReceipt.ChatOwner != before {
+					t.Fatal("rebuild or previous receipt", err, creates.Load())
+				}
+			} else if err == nil || creates.Load() != 0 || s.state.Session.SessionId != "main" {
+				t.Fatal("created without proof", err, creates.Load())
+			}
+		})
+	}
+}
+
+func TestResidentRenewalReadyOnFeedSync(t *testing.T) {
+	state := wire.SessionState{SessionId: "main", ProtocolVersion: 1, ApiVersion: "v1", EnvelopeVersion: "caelis.control.envelope/v1", Run: wire.RunState{TurnId: pointer("last"), Status: pointer("completed"), Active: pointer(false)}}
+	s := fixtureSession(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		body, _ := json.Marshal(state)
+		fmt.Fprintf(w, "event: caelis.control.bootstrap\ndata: %s\n\n", body)
+		body, _ = json.Marshal(wire.SessionFeedDelivery{Kind: "sync", Source: "exact", NextCursor: pointer("cursor")})
+		fmt.Fprintf(w, "event: caelis.control.delivery\ndata: %s\n\n", body)
+	})
+	v := s.state.Views["main"]
+	v.State, v.Cursor = state, "cursor"
+	for i := range api.RenewalTurnThreshold {
+		s.state.Completions.Record("main", fmt.Sprint(i))
+	}
+	before := s.Snapshot()
+	if s.ResidentRenewalReady() || !before.CanSend {
+		t.Fatal("bootstrap must not admit renewal")
+	}
+	if err := s.watch(t.Context(), s.client, "main", "instance"); err != io.EOF {
+		t.Fatal(err)
+	}
+	after := s.Snapshot()
+	if !s.ResidentRenewalReady() || !after.CanSend || before.CurrentTurn != after.CurrentTurn || before.Phase != after.Phase || before.Connection != after.Connection || after.Revision == before.Revision {
+		t.Fatal("sync must publish readiness even without a new turn")
 	}
 }

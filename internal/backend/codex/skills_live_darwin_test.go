@@ -266,10 +266,11 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		t.Fatal("bot-core routes or progressive disclosure missing")
 	}
 	old := s.ConversationState().Session
-	// Simulate resuming after a long absence without waiting on wall time.
-	resident.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
-		return time.Now().Add(-49 * time.Hour), false, nil
-	})
+	// Exercise native skill discovery across a new binding. Host eligibility
+	// uses a controlled clock in the lifecycle tests.
+	if err := s.RenewIdleConversation(ctx, "skills-renewal", s.ConversationState()); err != nil {
+		t.Fatal(err)
+	}
 	r, err = resident.SubmitUser(ctx, api.Submission{ID: "after-idle", Text: "A new topic."}, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)

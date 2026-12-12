@@ -29,6 +29,16 @@ type residentRuntime struct {
 // Called with the application lifecycle locked. Both residents use the same
 // Notebook, the same task manager, and provider-specific native bindings.
 func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettings, resident *bot.Runtime) (*residentRuntime, error) {
+	resident.ConfigureRenewalGuards(func() bool { return a.currentEngine() == engine }, func() bool {
+		if a.textControl != nil {
+			for _, q := range a.textControl.ActiveChatQuestions() {
+				if !q.WorkerSource && q.InInteractionQueue(time.Now().Unix()) {
+					return true
+				}
+			}
+		}
+		return false
+	})
 	resident.ConfigureReplyRoutes(a.replyRoutes)
 	resident.BindEngine(engine)
 
@@ -158,7 +168,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 		var historyRepairOwner string
 		type admissionState struct {
 			owner, turn, connection, phase, receipt, outcome string
-			canSend                                          bool
+			canSend, renewalReady                            bool
 		}
 		var priorAdmission admissionState
 		for {
@@ -178,11 +188,21 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				continue
 			}
 			revision = snapshot.Revision
-			admission := admissionState{snapshot.RuntimeOwner, snapshot.CurrentTurn, snapshot.Connection, snapshot.Phase,
-				snapshot.LastReceipt.ID, snapshot.LastReceipt.Outcome, snapshot.CanSend}
-			if admission != priorAdmission {
-				priorAdmission = admission
-				entry.bot.RequestTick()
+			admission := admissionState{
+				owner: snapshot.RuntimeOwner, turn: snapshot.CurrentTurn, connection: snapshot.Connection,
+				phase: snapshot.Phase, receipt: snapshot.LastReceipt.ID, outcome: snapshot.LastReceipt.Outcome,
+				canSend: snapshot.CanSend,
+			}
+			// Native feed sync and legacy count recovery can complete after
+			// CanSend, without a new turn, phase change or input receipt.
+			if snapshot.CanSend {
+				switch source := entry.engine.(type) {
+				case interface{ ResidentRenewalReady() bool }:
+					admission.renewalReady = source.ResidentRenewalReady()
+				case api.ConversationStateSource:
+					head := source.ConversationState()
+					admission.renewalReady = head.Observed && head.CompletedTurns >= api.RenewalTurnThreshold
+				}
 			}
 			for i, item := range snapshot.Items {
 				if len(item.AsyncQuestions) == 0 {
@@ -200,6 +220,11 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 					continue
 				}
 				snapshot.Items[i] = card
+			}
+			// Register pending answers before a ready edge can wake the resident.
+			if admission != priorAdmission {
+				priorAdmission = admission
+				entry.bot.RequestTick()
 			}
 			if a.Weixin != nil {
 				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))

@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -347,5 +351,59 @@ func TestTerminalToolUnknownCreateKeepsOriginalAttemptAcrossRestart(t *testing.T
 	restored := NewSession(s.opts)
 	if restored.binding.ThreadID != original.Session || restored.binding.ToolRenewal == nil || restored.binding.ToolRenewal.CallID != original.CallID || !restored.binding.ToolRenewal.Attempted || restored.binding.ToolRenewal.NewThread != "" {
 		t.Fatal("original unknown attempt not retained", restored.binding)
+	}
+}
+
+func TestResidentCompletionCountSurvivesNativeReplayAndRestart(t *testing.T) {
+	s, f := sessionPair(t, "early-terminal")
+	if receipt := sendSynthetic(t, s, "first-resident-turn"); receipt.Outcome != "accepted" {
+		t.Fatal("input rejected", receipt)
+	}
+	awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend && v.Phase == "completed" })
+	original := s.ConversationState()
+	if original.CompletedTurns != 1 {
+		t.Fatal("missing completion", original.CompletedTurns)
+	}
+	s.mu.Lock()
+	s.applyTurn(original.Session, nativeTurn{ID: original.Turn, Status: "completed"}, true)
+	s.applyTurn("worker-thread", nativeTurn{ID: "worker", Status: "completed"}, true)
+	if got := s.binding.Completions.Count(original.Session); got != 1 {
+		s.mu.Unlock()
+		t.Fatal("replay or Worker counted", got)
+	}
+	for i := 1; i < api.RenewalTurnThreshold; i++ {
+		s.binding.Completions.Record(original.Session, fmt.Sprint(i))
+	}
+	err := s.save()
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewSession(s.opts)
+	defer reopened.cancelLife()
+	if got := reopened.ConversationState().CompletedTurns; got != 200 {
+		t.Fatal("lost count", got)
+	}
+	f.mu.Lock()
+	f.handle = func(m wireMessage) (any, bool) {
+		if m.Method == "thread/start" {
+			return map[string]any{"thread": nativeThread{ID: "renewed"}}, true
+		}
+		return nil, false
+	}
+	f.mu.Unlock()
+	r, err := bot.NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.BindEngine(s)
+	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
+		return time.Now().Add(-25 * time.Hour), false, nil
+	})
+	if err := r.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if next := s.ConversationState(); next.Session != "renewed" || next.CompletedTurns != 0 {
+		t.Fatal("native daily renewal not applied")
 	}
 }

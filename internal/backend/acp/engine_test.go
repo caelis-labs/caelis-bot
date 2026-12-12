@@ -19,9 +19,16 @@ import (
 	"github.com/caelis-labs/acp-go-sdk/transport/stdio"
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "--bot-tools" {
+		if bot.RunStdioArgs(os.Args[2:], os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--acp-draft-fixture" {
 		runDraftFixture()
 		os.Exit(0)
@@ -55,6 +62,9 @@ type fixtureAgent struct {
 }
 
 func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (wire.InitializeResponse, error) {
+	if a.mode == "renewal-exit" && os.Getenv("BOT_TEST_ACP_EXIT") == "initialize" {
+		os.Exit(1)
+	}
 	version := wire.ProtocolVersion(wire.WireProtocolVersion)
 	if a.mode == "version" {
 		version += 2
@@ -84,6 +94,9 @@ func (a *fixtureAgent) options() []wire.SessionConfigOption {
 	return config
 }
 func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) (wire.NewSessionResponse, error) {
+	if a.mode == "renewal-exit" && os.Getenv("BOT_TEST_ACP_EXIT") == "session/new" {
+		os.Exit(1)
+	}
 	if a.mode == "auth-required" {
 		return wire.NewSessionResponse{}, wire.NewAuthRequired(nil)
 	}
@@ -103,6 +116,9 @@ func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) 
 	return wire.NewSessionResponse{SessionId: wire.SessionId(rand.Text()), ConfigOptions: a.options()}, nil
 }
 func (a *fixtureAgent) LoadSession(ctx context.Context, in wire.LoadSessionRequest) (wire.LoadSessionResponse, error) {
+	if a.mode == "invalid-load" {
+		return wire.LoadSessionResponse{}, wire.NewInvalidParams(nil)
+	}
 	if err := a.update(ctx, in.SessionId, "REPLAY MUST STAY OUT"); err != nil {
 		return wire.LoadSessionResponse{}, err
 	}

@@ -104,7 +104,20 @@ func (r *Runtime) reconcileLegacyDream() error {
 func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	done, _ := r.BeginUserActivity()
 	defer done()
+	// A user-selected upload can add a model envelope to ordinary input.
+	// Original question replies and quotes carry their native owner.
+	ordinary := !in.HostNotice && !in.Scheduled && in.SystemSource == "" && in.SystemOwner == "" && in.ID != ""
+	var duplicate bool
 	r.step.Lock()
+	if r.idle != nil && !r.paused && !r.remoteRecoveryPending(in) {
+		r.step.Unlock()
+		if ordinary {
+			duplicate = r.checkRenewal(ctx, in.ID)
+		} else if !in.HostNotice && !in.Scheduled {
+			r.RecordInteraction()
+		}
+		r.step.Lock()
+	}
 	defer r.step.Unlock()
 	if r.remoteRecoveryPending(in) {
 		return api.Receipt{}, api.ErrRecoveryPending
@@ -120,13 +133,17 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 		rejected.Message = "应用正在更新，请稍后发送"
 		return reject()
 	}
-	if in.SystemOwner != "" {
-		// A chat interaction has already bound a native Session. Continuity
-		// work can run on ordinary input without replacing this target.
-		return r.replyRoutes.Submit(ctx, r.engine, in, files)
+	submit := func() (api.Receipt, error) {
+		out, err := r.replyRoutes.Submit(ctx, r.engine, in, files)
+		if r.idle != nil && ordinary && !duplicate && out.ID == in.ID && (out.Outcome == "accepted" || out.Outcome == "unknown") {
+			r.recordHuman(true)
+		}
+		return out, err
 	}
-	if r.idle != nil {
-		return r.submitIdleConversation(ctx, in, files)
+	// An original reply must retain its target. Direct ACP still reconciles
+	// old handoffs in the legacy path below before admitting ordinary input.
+	if in.SystemOwner != "" || !r.legacyHandoff() {
+		return submit()
 	}
 	if err := r.reconcileLegacyDream(); err != nil {
 		// A bad historical file cannot disable the current bound conversation.
@@ -199,7 +216,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 			_ = d.save() // native binding and original receipt remain authoritative
 		}
 	}
-	return r.replyRoutes.Submit(ctx, r.engine, in, files)
+	return submit()
 }
 
 func terminalConversationStatus(status string) bool {

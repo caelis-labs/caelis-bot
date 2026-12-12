@@ -13,7 +13,7 @@ func (r *Runtime) BeginUserActivity() (func(), error) {
 	r.continuity.Lock()
 	r.userWaiting.Add(1)
 	var err error
-	if r.idle == nil && r.handoff != nil {
+	if r.legacyHandoff() && r.handoff != nil {
 		err = r.handoff.supersede()
 	}
 	r.continuity.Unlock()
@@ -27,7 +27,7 @@ func (r *Runtime) BeginUserActivity() (func(), error) {
 func (r *Runtime) handoffBlocksTool(ctx context.Context) bool {
 	invocation, bound := api.ToolInvocationFromContext(ctx)
 	nativeCall := bound && invocation.Provider == "caelis" && !invocation.CaelisMCP
-	if r.idle == nil && r.handoff != nil {
+	if r.legacyHandoff() && r.handoff != nil {
 		pending := r.handoff.pending()
 		if pending.CallID != "" && (!nativeCall || pending.Source == invocation.Session) {
 			return true

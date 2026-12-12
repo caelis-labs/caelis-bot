@@ -198,7 +198,7 @@ func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text stri
 	if !ok || s.workerQuestions != nil && hasPendingWorkerQuestion(s.workerQuestions(id)) {
 		return api.Receipt{ID: request, Outcome: "rejected"}
 	}
-	defer s.beginUserActivity()()
+	defer s.beginInteraction()()
 	in := api.TaskMessage{ID: id, RequestID: request, Prompt: text}
 	task, err := v.SendTask(api.WithWorkerUserMessage(ctx, in), in)
 	outcome := workbenchOutcome(task, err)
@@ -224,7 +224,7 @@ func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
 	if !ok {
 		return "rejected"
 	}
-	defer s.beginUserActivity()()
+	defer s.beginInteraction()()
 	task, err := v.StopTaskAt(ctx, id, token)
 	outcome := workbenchOutcome(task, err)
 	if err == nil && outcome == "unknown" {

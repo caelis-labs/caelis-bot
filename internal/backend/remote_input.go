@@ -15,6 +15,8 @@ import (
 func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	if in.SystemOwner == "" {
 		defer s.beginUserActivity()()
+	} else {
+		defer s.beginInteraction()()
 	}
 	s.admission.RLock()
 	defer s.admission.RUnlock()

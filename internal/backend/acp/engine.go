@@ -39,7 +39,8 @@ type operation struct {
 }
 
 type savedSession struct {
-	LastActivityAt                          int64 `json:",omitempty"`
+	Completions                             api.ResidentCompletions `json:"residentCompletions,omitzero"`
+	LastActivityAt                          int64                   `json:",omitempty"`
 	Version                                 int
 	RenewedBy                               string
 	Renewals                                map[string]renewal
@@ -204,6 +205,13 @@ func readSession(path string) (*session, error) {
 	if json.Unmarshal(data, &s.savedSession) != nil || s.Version != 1 || s.Operations == nil || (s.Session != "" && !filepath.IsAbs(s.Workspace)) {
 		return nil, errors.New("invalid saved ACP session binding")
 	}
+	if s.Task.ID == "" && s.Completions.Session == "" {
+		for _, op := range s.Operations {
+			if op.Terminal == "completed" {
+				s.Completions.Record(s.Session, op.Turn)
+			}
+		}
+	}
 	if s.Task.ID != "" && s.LastActivityAt == 0 {
 		for _, item := range s.Items {
 			s.LastActivityAt = max(s.LastActivityAt, item.SeenAt/1000)
@@ -285,7 +293,7 @@ func (e *Engine) Connect(ctx context.Context) error {
 	defer cancel()
 	err := e.open(ctx, s, e.options.Notebook, api.WorkModel(e.options.Execution), true)
 	if errors.Is(err, errSessionNotRestorable) && s.Session != "" {
-		_, err = e.rotate(ctx, "restore:"+api.WorkFingerprint(s.Session), s.Session, "", true)
+		_, err = e.rotate(ctx, "restore:"+api.WorkFingerprint(s.Session), s.Session, "", restoreRotation)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
