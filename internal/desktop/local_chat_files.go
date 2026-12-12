@@ -186,15 +186,47 @@ func (s *Service) LocalChatImage(id string, thumbnail bool) (string, error) {
 	return messageimage.FileDataURL(f, thumbnail)
 }
 
-func (s *Service) OpenLocalChatFile(id string) error {
+func (s *Service) localChatFilePath(id string) (string, error) {
 	f, err := s.openLocalChatFile(id)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	return f.Name(), nil
+}
+
+func (s *Service) OpenLocalChatFile(id string) error {
+	path, err := s.localChatFilePath(id)
 	if err != nil {
 		return err
 	}
-	path := f.Name()
-	_ = f.Close()
 	if s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
 		return errLocalChatFile
 	}
 	return nil
+}
+
+func (s *Service) RevealLocalChatFile(id string) error {
+	path, err := s.localChatFilePath(id)
+	if err != nil || s.revealMediaFile == nil {
+		return errLocalChatFile
+	}
+	return s.revealMediaFile(path)
+}
+
+func (s *Service) CopyLocalChatFilePath(id string) error {
+	path, err := s.localChatFilePath(id)
+	if err != nil {
+		return err
+	}
+	return s.CopyText(path)
+}
+
+func (s *Service) SaveLocalChatFileAs(id string) error {
+	f, err := s.openLocalChatFile(id)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return s.saveFileAs(f.Name(), artifactDisplayName(f.Name()), f)
 }

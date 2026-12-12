@@ -1,11 +1,11 @@
-import {createContext,useCallback,useContext,useEffect,useRef,useState,type CSSProperties,type KeyboardEvent,type MouseEvent} from 'react';
+import {createContext,useContext,useEffect,useRef,useState,type CSSProperties} from 'react';
 import {createPortal} from 'react-dom';
 import {backend,desktop} from './desktop';
 import type {MediaImage,MediaPresentation} from './backend/contract';
 import {useI18n} from './i18n';
 import {XIcon} from './SettingsIcons';
 import {AttachmentPreview} from './AttachmentPreview';
-import {ChatActionMenu,type MenuAnchor} from './ChatActionMenu';
+import {ChatActionMenu,useChatMenu} from './ChatActionMenu';
 import {cleanMediaLabel,isLocalChatFile} from './message-url';
 import {isWebSurface} from './transport';
 
@@ -16,7 +16,7 @@ const imageURL=(source:ImageSource,id:string,thumbnail:boolean)=>{
  if(source==='screen')return backend<string>('ScreenImage',id,thumbnail);
  return isLocalChatFile(id)?desktop<string>('LocalChatImage',id,thumbnail):backend<string>('MediaImage',id,thumbnail);
 };
-const validImageURL=(data:string)=>/^data:image\/(png|jpeg|gif|webp);base64,/.test(data);
+const imageFormat=(data:string)=>/^data:image\/(png|jpeg|gif|webp);base64,/.exec(data)?.[1];
 
 export function useImageURL(source:ImageSource,id:string,thumbnail:boolean,enabled:boolean){
  const [state,setState]=useState<{url:string;failed:boolean}>({url:'',failed:false});
@@ -24,7 +24,7 @@ export function useImageURL(source:ImageSource,id:string,thumbnail:boolean,enabl
   let active=true;
   setState({url:'',failed:!enabled});
   if(enabled)void imageURL(source,id,thumbnail).then(data=>{
-   if(active)setState(validImageURL(data)?{url:data,failed:false}:{url:'',failed:true});
+   if(active)setState(imageFormat(data)?{url:data,failed:false}:{url:'',failed:true});
   }).catch(()=>{if(active)setState({url:'',failed:true});});
   return()=>{active=false;};
  },[source,id,thumbnail,enabled]);
@@ -37,7 +37,7 @@ function canCopyInBrowser(){
   (ClipboardItem.supports?.('image/png')??true);
 }
 async function pngBlob(data:string){
- if(!validImageURL(data))throw new Error('image unavailable');
+ if(!imageFormat(data))throw new Error('image unavailable');
  const blob=await (await fetch(data)).blob();
  if(blob.type==='image/png')return blob;
  const image=new Image();
@@ -60,8 +60,8 @@ export function MessageImage({value,label=value.name,caption,inline=false,attach
  const quote=useContext(ChatImageQuote);
  const safeLabel=cleanMediaLabel(label,value.name)||t('chat.imageOpen');
  const trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const [open,setOpen]=useState(false),[menu,setMenu]=useState<MenuAnchor|null>(null),[openFeedback,setOpenFeedback]=useState(false),[actionError,setActionError]=useState('');
- const closeMenu=useCallback(()=>setMenu(null),[]);
+ const [open,setOpen]=useState(false),[openFeedback,setOpenFeedback]=useState(false),[actionError,setActionError]=useState('');
+ const {anchor:menu,close:closeMenu,trigger:menuTrigger}=useChatMenu();
  const available=!!value.id&&!value.unavailable;
  const thumbnail=useImageURL(source,value.id,true,available);
  const full=useImageURL(source,value.id,false,open&&available);
@@ -86,7 +86,7 @@ export function MessageImage({value,label=value.name,caption,inline=false,attach
   (full.url||thumbnail.url).startsWith('data:image/webp;');
  const useBrowserClipboard=web||windowsWebP;
  const copyable=!!(thumbnail.url||full.url)&&(!useBrowserClipboard||canCopyInBrowser());
- const revealable=!web&&!!(thumbnail.url||full.url);
+ const preview=full.url||thumbnail.url;
  const quotable=!!quote&&available;
  const reportFailure=(message:string)=>{if(open)setActionError(message);else report?.(message);};
  const copy=async()=>{
@@ -100,43 +100,45 @@ export function MessageImage({value,label=value.name,caption,inline=false,attach
    }
   }catch{reportFailure(t('chat.screenCopyFailed'));}
  };
- const reveal=()=>void desktop(source==='screen'?'RevealScreenImage':'RevealChatImage',value.id).catch(()=>reportFailure(t('chat.artifactUnavailable')));
+ const fileAction=(method:string)=>void desktop(method,value.id).catch(()=>reportFailure(t('chat.artifactUnavailable')));
+ const save=async()=>{
+  if(!web)return fileAction(source==='screen'?'SaveScreenImageAs':'SaveChatImageAs');
+  try{
+   // Use the full retained image and its actual type, not the thumbnail or a URL from Markdown.
+   const data=full.url||await imageURL(source,value.id,false);
+   const format=imageFormat(data);
+   if(!format)throw new Error('image unavailable');
+   const link=document.createElement('a');
+   link.href=data;
+   const stem=cleanMediaLabel(value.name).replace(/\.[^.]+$/,'').replace(/[\\/:*?"<>|]/g,'_');
+   link.download=(stem||'image')+'.'+format;
+   link.click();
+  }catch{reportFailure(t('chat.artifactUnavailable'));}
+ };
  const actions=[
-  ...(copyable?[{label:t('chat.copyImage'),run:()=>void copy()}]:[]),
-  ...(revealable?[{label:t(navigator.platform.startsWith('Mac')?'chat.revealInFinder':'chat.revealFile'),run:reveal}]:[]),
+  ...(copyable?[{label:t('chat.copyImage'),run:copy}]:[]),
+  ...(preview&&!web?[
+   {label:t(navigator.platform.startsWith('Mac')?'chat.revealInFinder':'chat.revealFile'),run:()=>fileAction(source==='screen'?'RevealScreenImage':'RevealChatImage')},
+   {label:t('chat.copyArtifactPath'),run:()=>fileAction(source==='screen'?'CopyScreenImagePath':'CopyChatImagePath')},
+  ]:[]),
+  ...(preview?[{label:t('chat.saveArtifactAs'),run:save}]:[]),
   ...(quotable&&!open?[{label:t('chat.quoteMessage'),run:()=>quote(source==='screen'?'screen:'+value.id:value.id)}]:[]),
  ];
- const contextMenu=(event:MouseEvent<HTMLElement>)=>{
-  if(!actions.length)return;
-  event.preventDefault();event.stopPropagation();
-  const target=event.currentTarget;
-  if(event.clientX||event.clientY)setMenu({x:event.clientX,y:event.clientY,target});
-  else {
-   const box=target.getBoundingClientRect();
-   setMenu({x:box.left,y:box.bottom+4,target});
-  }
- };
- const keys=(event:KeyboardEvent<HTMLElement>)=>{
-  if(!actions.length||(event.key!=='ContextMenu'&&!(event.shiftKey&&event.key==='F10')))return;
-  event.preventDefault();event.stopPropagation();
-  const box=event.currentTarget.getBoundingClientRect();
-  setMenu({x:box.left,y:box.bottom+4,target:event.currentTarget});
- };
+ const menuProps=actions.length?menuTrigger:undefined;
  const openImage=()=>{
   if(available){setOpen(true);return;}
   setOpenFeedback(true);report?.(t('chat.mediaUnavailable'));
  };
  const aspectStyle:CSSProperties|undefined=value.width>0&&value.height>0?{aspectRatio:`${value.width} / ${value.height}`}:undefined;
- const preview=full.url||thumbnail.url;
  const fallback=t('chat.mediaUnavailable');
  return <>
   {thumbnail.failed?<span className={`media-fallback${inline?' media-inline-fallback':''}`}>
-   <button ref={trigger} type="button" className={attachment?'sent-file':'media-fallback-label'} onClick={openImage} onContextMenu={contextMenu} onKeyDown={keys}
+   <button ref={trigger} type="button" className={attachment?'sent-file':'media-fallback-label'} onClick={event=>{event.stopPropagation();openImage();}} {...menuProps}
     aria-label={safeLabel}>{attachment?<AttachmentPreview name={safeLabel} image/>:caption||fallback}</button>
    {openFeedback&&<small className="media-fallback-feedback" role="status">{fallback}</small>}
   </span>:<span className={`media-image${source==='screen'?' screen-chat-image':''}${inline?' media-inline-image':''}`}>
-   {thumbnail.url?<button ref={trigger} className="media-thumbnail" type="button" onClick={openImage}
-    onContextMenu={contextMenu} onKeyDown={keys} aria-haspopup={actions.length?'menu':undefined} aria-label={t('chat.mediaOpen',{name:safeLabel})}>
+   {thumbnail.url?<button ref={trigger} className="media-thumbnail" type="button" onClick={event=>{event.stopPropagation();openImage();}}
+    {...menuProps} aria-label={t('chat.mediaOpen',{name:safeLabel})}>
     <img src={thumbnail.url} alt={safeLabel} onError={thumbnail.fail}/>
    </button>:<span className="media-thumbnail media-thumbnail-loading" aria-busy="true" aria-label={safeLabel} style={aspectStyle}/>}
    {caption&&<span className="media-image-caption">{caption}</span>}
@@ -145,10 +147,10 @@ export function MessageImage({value,label=value.name,caption,inline=false,attach
   {open&&createPortal(<dialog className="screen-viewer chat-image-viewer" ref={dialog} aria-label={safeLabel}
    onCancel={event=>{event.preventDefault();dismiss();}} onContextMenu={event=>event.stopPropagation()}
    onKeyDown={event=>{if(event.key==='Escape'||(event.metaKey&&event.key==='w')){event.preventDefault();event.stopPropagation();dismiss();}}}
-   onClick={event=>{if(event.target===event.currentTarget)dismiss();}}>
+   onClick={event=>{event.stopPropagation();if(event.target===event.currentTarget)dismiss();}}>
    <button type="button" className="chat-image-close" onClick={dismiss} aria-label={t('common.close')}><XIcon size={17} aria-hidden="true"/></button>
    {full.failed&&!preview?<p role="status">{fallback}</p>:preview?<img className="screen-full-image" tabIndex={0} src={preview} alt={safeLabel}
-    onError={full.fail} onContextMenu={contextMenu} onKeyDown={keys}/>:<span className="media-viewer-loading" aria-busy="true"/>}
+    onError={full.fail} {...menuProps}/>:<span className="media-viewer-loading" aria-busy="true"/>}
    {caption&&<p className="media-image-caption">{caption}</p>}
    {actionError&&<p role="status">{actionError}</p>}
    {menu&&dialog.current&&actions.length>0&&<ChatActionMenu anchor={menu} label={t('chat.imageActions')} actions={actions} close={closeMenu} container={dialog.current}/>}

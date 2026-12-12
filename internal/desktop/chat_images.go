@@ -1,9 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,21 +11,20 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 )
 
-func (s *Service) originalChatImage(id string) (string, []byte, error) {
+func (s *Service) originalChatImage(id string) (api.InputFile, []byte, error) {
 	if strings.HasPrefix(id, localChatFilePrefix) {
 		f, err := s.openLocalChatFile(id)
 		if err != nil {
-			return "", nil, err
+			return api.InputFile{}, nil, err
 		}
 		defer f.Close()
 		data, err := messageimage.OriginalFileBytes(f)
-		return f.Name(), data, err
+		return api.InputFile{Name: artifactDisplayName(f.Name()), Path: f.Name()}, data, err
 	}
 	if s.originalMediaImage == nil {
-		return "", nil, errors.New("image unavailable")
+		return api.InputFile{}, nil, errors.New("image unavailable")
 	}
-	file, data, err := s.originalMediaImage(id)
-	return file.Path, data, err
+	return s.originalMediaImage(id)
 }
 
 func (s *Service) CopyChatImage(id string) error {
@@ -34,14 +33,6 @@ func (s *Service) CopyChatImage(id string) error {
 		return err
 	}
 	return s.copyImage(data)
-}
-
-func (s *Service) RevealChatImage(id string) error {
-	path, _, err := s.originalChatImage(id)
-	if err != nil || path == "" || s.revealMediaFile == nil {
-		return errors.New("image file unavailable")
-	}
-	return s.revealMediaFile(path)
 }
 
 // A native-only quote may refer to an image that the desktop resolved at the
@@ -61,17 +52,58 @@ func (s *Service) quotedLocalImage(item api.Item, id string) (api.InputFile, err
 	if !slices.ContainsFunc(item.Links, func(link api.ChatLink) bool { return link.Image != nil && link.Image.ID == id }) {
 		return api.InputFile{}, errLocalChatFile
 	}
-	path, _, err := s.originalChatImage(id)
-	return api.InputFile{Name: filepath.Base(path), Path: path}, err
+	file, _, err := s.originalChatImage(id)
+	return file, err
+}
+
+func (s *Service) screenImage(id string) (api.InputFile, []byte, error) {
+	if s.originalScreenImage == nil {
+		return api.InputFile{}, nil, errors.New("image file unavailable")
+	}
+	return s.originalScreenImage(id)
+}
+
+func (s *Service) revealImage(file api.InputFile, _ []byte, err error) error {
+	if err != nil || file.Path == "" || s.revealMediaFile == nil {
+		return errors.New("image file unavailable")
+	}
+	return s.revealMediaFile(file.Path)
+}
+
+func (s *Service) copyImagePath(file api.InputFile, _ []byte, err error) error {
+	if err != nil || file.Path == "" {
+		return errors.New("image file unavailable")
+	}
+	return s.CopyText(file.Path)
+}
+
+func (s *Service) saveImageAs(file api.InputFile, data []byte, err error) error {
+	if err != nil || len(data) == 0 {
+		return errors.New("image file unavailable")
+	}
+	return s.saveFileAs(file.Path, file.Name, bytes.NewReader(data))
+}
+
+func (s *Service) RevealChatImage(id string) error {
+	return s.revealImage(s.originalChatImage(id))
+}
+
+func (s *Service) CopyChatImagePath(id string) error {
+	return s.copyImagePath(s.originalChatImage(id))
+}
+
+func (s *Service) SaveChatImageAs(id string) error {
+	return s.saveImageAs(s.originalChatImage(id))
 }
 
 func (s *Service) RevealScreenImage(id string) error {
-	if s.originalScreenImage == nil || s.revealMediaFile == nil {
-		return errors.New("image file unavailable")
-	}
-	file, err := s.originalScreenImage(id)
-	if err != nil {
-		return err
-	}
-	return s.revealMediaFile(file.Path)
+	return s.revealImage(s.screenImage(id))
+}
+
+func (s *Service) CopyScreenImagePath(id string) error {
+	return s.copyImagePath(s.screenImage(id))
+}
+
+func (s *Service) SaveScreenImageAs(id string) error {
+	return s.saveImageAs(s.screenImage(id))
 }

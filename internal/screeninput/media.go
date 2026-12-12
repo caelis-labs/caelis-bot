@@ -201,17 +201,17 @@ func (m *Media) Bytes(id string, thumbnail bool) ([]byte, string, error) {
 }
 
 // OriginalFile resolves the persisted selection through its screen media ID.
-func (m *Media) OriginalFile(id string) (api.InputFile, error) {
-	_, mime, err := m.Bytes(id, false)
+func (m *Media) OriginalFile(id string) (api.InputFile, []byte, error) {
+	data, mime, err := m.Bytes(id, false)
 	if err != nil {
-		return api.InputFile{}, err
+		return api.InputFile{}, nil, err
 	}
 	key, index, _ := strings.Cut(id, "-")
 	name := "screenshot.png"
 	if mime == "image/jpeg" {
 		name = "screenshot.jpg"
 	}
-	return api.InputFile{Name: name, Path: filepath.Join(m.root, key, index)}, nil
+	return api.InputFile{Name: name, Path: filepath.Join(m.root, key, index)}, data, nil
 }
 
 func (m *Media) DataURL(id string, thumbnail bool) (string, error) {

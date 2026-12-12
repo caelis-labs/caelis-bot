@@ -81,7 +81,7 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	}
 	s.originalMediaImage = func(id string) (api.InputFile, []byte, error) { return backend.OriginalMediaImage(back, id) }
 	s.revealMediaFile = host.RevealFile
-	s.originalScreenImage = func(id string) (api.InputFile, error) { return backend.OriginalScreenImage(back, id) }
+	s.originalScreenImage = func(id string) (api.InputFile, []byte, error) { return backend.OriginalScreenImage(back, id) }
 	s.submitLocalImageQuote = func(ctx context.Context, input api.Submission, resolve func(api.Item, string) (api.InputFile, error)) (api.Receipt, error) {
 		return backend.SubmitWithLocalImageQuote(ctx, back, input, resolve)
 	}
