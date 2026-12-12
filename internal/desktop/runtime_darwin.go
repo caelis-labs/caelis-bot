@@ -193,7 +193,7 @@ func Run(assets fs.FS) error {
 		}
 		syncMacDock(history, settings, opening)
 	}
-	var settingsMode, setupMode atomic.Bool
+	var settingsMode settingsWindowMode
 	var presentation surfacePresentations
 	prepare := func(window *application.WebviewWindow, surface, section string) {
 		token := presentation.prepare(surface)
@@ -226,13 +226,13 @@ func Run(assets fs.FS) error {
 			return
 		}
 		s.presentSettings(application.InvokeSync, func(welcome bool, title, section string) {
-			settingsMode.Store(true)
+			resize := settingsMode.open(welcome)
 			if welcome {
 				presentation.cancel("chat")
 				history.Hide()
 				history.ExecJS("window.dispatchEvent(new Event('history-close'))")
 			}
-			if setupMode.Swap(welcome) != welcome {
+			if resize {
 				settings.Hide()
 				if welcome {
 					resizeMacContextWindow(settings, 640, 660)
@@ -249,17 +249,17 @@ func Run(assets fs.FS) error {
 		application.InvokeSync(func() {
 			// Onboarding may already have opened chat before its completion
 			// callback closes settings. Do not hide that new chat view.
-			if !settingsMode.Load() {
+			if !settingsMode.visible.Load() {
 				return
 			}
 			presentation.cancel("settings") // Ignore acknowledgements after dismissal.
-			settingsMode.Store(false)
+			settingsMode.visible.Store(false)
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 			settings.Hide()
 			syncDock(false)
 		})
 	}
-	s.settingsVisible = func() bool { return settingsMode.Load() && macWindowVisible(settings) }
+	s.settingsVisible = func() bool { return settingsMode.visible.Load() && macWindowVisible(settings) }
 	s.saveDiagnosticPath = func() (string, error) {
 		return nativeApp.Dialog.SaveFile().AttachToWindow(settings).SetFilename("Caelis-Bot-diagnostics.json").
 			SetMessage(s.text("native.diagnosticExportMessage", nil)).
@@ -297,9 +297,8 @@ func Run(assets fs.FS) error {
 		history.UnMinimise()
 		history.Show()
 		history.Focus()
-		if setupMode.Swap(false) {
+		if settingsMode.dismissWelcome() {
 			presentation.cancel("settings")
-			settingsMode.Store(false)
 			settings.Hide()
 			settings.ExecJS("window.dispatchEvent(new Event('settings-close'))")
 		}
@@ -335,7 +334,7 @@ func Run(assets fs.FS) error {
 			return
 		}
 		application.InvokeSync(func() {
-			if settingsMode.Load() && macWindowOpen(settings) {
+			if settingsMode.visible.Load() && macWindowOpen(settings) {
 				settings.UnMinimise()
 				settings.Show()
 				settings.Focus()
@@ -373,7 +372,7 @@ func Run(assets fs.FS) error {
 			if !macWindowOpen(history) && !macWindowOpen(settings) {
 				return
 			}
-			if settingsMode.Load() {
+			if settingsMode.visible.Load() {
 				syncDock(true)
 				settings.UnMinimise()
 				settings.Show()
@@ -449,9 +448,9 @@ func Run(assets fs.FS) error {
 		populate(applicationMenu.AddSubmenu(appName), state.Locale)
 		applicationMenu.AddRole(application.EditMenu)
 		nativeApp.Menu.Set(applicationMenu)
-		if settingsMode.Load() {
+		if settingsMode.visible.Load() {
 			key := "native.settingsTitle"
-			if setupMode.Load() {
+			if settingsMode.welcome.Load() {
 				key = "native.welcomeTitle"
 			}
 			settings.SetTitle(strings.Replace(i18n.Text(state.Locale, key, nil), "Caelis Bot", appName, 1))

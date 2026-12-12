@@ -19,6 +19,41 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
   (await wait(()=>summaries()[index]&&!summaries()[index].disabled&&summaries()[index])).click();
   return wait(()=>dialog()?.open&&dialog());
  };
+ if(new URLSearchParams(location.search).has('gateway')){
+  const providers=()=>document.querySelector('.onboarding-provider-list button');
+  if(stage==='capture'){
+   (await wait(()=>document.querySelector('.onboarding-route-primary'))).click();
+   (await wait(providers)).click();
+   await wait(()=>model('Fixture Model 1')?.getAttribute('aria-pressed')==='true'&&document.querySelector('.runtime-effort-control'));
+   await settle();
+  }
+  const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+  const back=bounds('.setup-back'),title=bounds('.provider-brand-title');
+  const panel=bounds('.provider-config-group'),list=bounds('.model-picker-list'),parameters=bounds('.model-parameters');
+  const page=document.querySelector('.setup-page');
+  const geometry={left:panel.left,right:innerWidth-panel.right,backGap:title.top-back.bottom,
+   parameterGap:parameters.top-list.bottom,overflow:page.scrollWidth-page.clientWidth,
+   footerBottom:bounds('.provider-config-footer').bottom};
+  if(stage==='capture')return geometry;
+  check(geometry.left>=16&&Math.abs(geometry.left-geometry.right)<=1&&Math.abs(back.left-title.left)<=1&&
+   geometry.backGap>=8&&geometry.parameterGap>=8&&geometry.overflow===0&&geometry.footerBottom<=innerHeight,
+   'provider layout: '+JSON.stringify(geometry));
+  model('Fixture Model 2').click();
+  await wait(()=>model('Fixture Model 2').getAttribute('aria-pressed')==='true');
+  document.querySelector('.setup-back').click();
+  await wait(providers);
+  check(!window.fixtureCalls.includes('StartRuntimeConnection'),'browsing started a connection');
+  document.querySelector('.setup-back').click();
+  window.fixtureRuntimeFailure='codex';
+  (await wait(()=>[...document.querySelectorAll('.onboarding-routes button')].find(item=>item.textContent.includes('Codex')))).click();
+  await wait(()=>document.querySelector('.runtime-onboarding [role=status] button'));
+  check(document.querySelector('.runtime-onboarding h1')?.textContent.includes('Codex')&&!document.body.innerText.includes('Synthetic preparation failure'),
+   'preparation failure needs a safe, named retry surface');
+  document.querySelector('.setup-back').click();
+  await wait(()=>document.querySelector('.onboarding-routes'));
+  check(!document.querySelector('.runtime-welcome .operation-error'),'preparation failure followed Back');
+  return {returned:true,preparationErrorCleared:true};
+ }
  if(stage==='capture'){
   let scope;
   if(onboarding){

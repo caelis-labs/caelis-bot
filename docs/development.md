@@ -214,6 +214,9 @@ For the model picker, run `BOT_SETTINGS_MODEL_PICKER=1 bash script/build_and_run
 The native settings preview captures the wide and narrow light and dark layouts using
 a synthetic model catalog. It exercises cancellation, provider switching, scroll
 position, and confirmation and readback for conversation, Worker and onboarding.
+It also opens Magpie from the welcome provider list at 640 and 360 pixels,
+checks the back link, margins and parameter spacing, then changes the draft
+model and returns without starting a connection. The gateway catalog is mocked.
 Screenshots and JSON readback are written to `.cache/settings-acceptance`.
 
 The main-chat placeholder uses only local calendar and foreground snapshot facts.

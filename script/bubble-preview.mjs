@@ -519,10 +519,12 @@ if(previewParams.get('fixture')==='worker-tabs'){
  void (async()=>{
   try{
    (await waitFor(()=>find('.desktop-split-toggle'))).click();
-   (await waitFor(()=>find('.desktop-worker-row:nth-child(2)'))).click();
+   const row=task=>[...document.querySelectorAll('.desktop-worker-list:not([hidden]) .desktop-worker-row')]
+    .find(node=>node.querySelector('strong')?.textContent===task.title);
+   (await waitFor(()=>row(tasks[0]))).click();
    type(await waitFor(editor),'保留任务 A 的草稿');
    find('.worker-tab-add').click();
-   (await waitFor(()=>find('.desktop-worker-list:not([hidden]) .desktop-worker-row'))).click();
+   (await waitFor(()=>row(tasks[1]))).click();
    type(await waitFor(editor),'保留任务 B 的草稿');
    tabs()[0].click();
    await waitFor(()=>editor()?.value==='保留任务 A 的草稿');

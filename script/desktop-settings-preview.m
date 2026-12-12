@@ -62,11 +62,13 @@
 }
 
 - (void)loadModelPickerFixture:(NSUInteger)index {
- BOOL onboarding=index==4, narrow=index>=2, dark=index%2==0;
+ BOOL onboarding=index==4, gateway=index>=5, narrow=index>=2, dark=index%2==0;
  NSString *surface=onboarding?@"onboarding":@"settings", *theme=dark?@"dark":@"light";
- [self.settings setContentSize:narrow?NSMakeSize(322,640):NSMakeSize(1040,760)];
+ NSSize size=narrow?NSMakeSize(322,640):NSMakeSize(1040,760);
+ if(gateway)size=dark?NSMakeSize(360,560):NSMakeSize(640,628);
+ [self.settings setContentSize:size];
  self.settings.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
- NSURL *url=[NSURL URLWithString:[self.url stringByAppendingFormat:@"?surface=%@&picker=1&theme=%@&case=%lu",surface,theme,index]];
+ NSURL *url=[NSURL URLWithString:[self.url stringByAppendingFormat:@"?surface=%@&picker=1&theme=%@&case=%lu%@",surface,theme,index,gateway?@"&section=setup&gateway=1":@""]];
  [self.settingsWeb loadRequest:[NSURLRequest requestWithURL:url]];
  [self checkModelPicker:index attempt:0];
 }
@@ -86,6 +88,7 @@
   }
   BOOL onboarding=index==4;
   NSString *name=onboarding?@"native-model-onboarding":[NSString stringWithFormat:@"native-model-picker-%@-%@",index<2?@"wide":@"narrow",index%2?@"light":@"dark"];
+  if(index>=5)name=index==5?@"gateway-light":@"gateway-narrow-dark";
   NSDictionary *args=@{@"onboarding":@(onboarding)};
   [self.settingsWeb callAsyncJavaScript:@"return await window.runModelPickerFixture('capture',onboarding)" arguments:args inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id capture,NSError *captureError){
    if(captureError){[self finishModelPicker:[NSString stringWithFormat:@"%@ %@",captureError.localizedDescription,captureError.userInfo]];return;}
@@ -99,7 +102,7 @@
      if(![json writeToFile:[self.evidence stringByAppendingPathComponent:[name stringByAppendingString:@".json"]] atomically:YES]){
       [self finishModelPicker:@"fixture readback could not be saved"];return;
      }
-     if(onboarding)[self finishModelPicker:@"passed"];else [self loadModelPickerFixture:index+1];
+     if(index==6)[self finishModelPicker:@"passed"];else [self loadModelPickerFixture:index+1];
     }];
    }];
   }];

@@ -15,7 +15,7 @@
   max-width: 620px;
   margin: 0 auto;
   overflow: auto;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
   background: var(--caelis-content);
   padding: 28px 36px;
 }
@@ -674,6 +674,7 @@
 }
 
 .settings-window .onboarding-connection.connection-detail {
+  width: 100%;
   padding: 0;
 }
 
@@ -697,6 +698,8 @@
 }
 
 .settings-window .setup-flow .onboarding-connection .connection-detail-header {
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0;
   margin-bottom: 18px;
 }
@@ -705,7 +708,7 @@
   font-size: 24px;
 }
 
-.connection-detail-body > label,
+.connection-detail-body .provider-command,
 .settings-window .provider-settings-config > label {
   display: flex;
   flex-direction: column;
@@ -717,7 +720,7 @@
   font-weight: 500;
 }
 
-.connection-detail-body > label input,
+.connection-detail-body .provider-command input,
 .settings-window .provider-settings-config > label > :is(input, .settings-select) {
   display: block;
   width: 100%;
@@ -809,8 +812,7 @@
   padding: 10px 0;
 }
 
-.settings-window .setup-flow .onboarding-connection .provider-config-group > label + label,
-.settings-window .setup-flow .onboarding-connection .provider-config-group > .model-parameters {
+.settings-window .setup-flow .onboarding-connection .provider-config-group > label + label {
   border-top: 1px solid var(--caelis-border-subtle);
 }
 
@@ -840,9 +842,24 @@
   padding: 5px 12px;
 }
 
+.settings-window .setup-flow .onboarding-connection .provider-config-group > .model-picker-list {
+  margin-block: 0 12px;
+}
+
+.settings-window .setup-flow .onboarding-connection .provider-config-group > .model-picker-list:first-child {
+  margin-top: 14px;
+}
+
 .settings-window .setup-flow .onboarding-connection .provider-config-group .model-parameters {
   margin: 0;
-  padding: 14px 0;
+  padding-bottom: 12px;
+}
+
+@media (min-width: 541px) {
+  .settings-window .setup-flow .onboarding-connection .provider-config-group .model-parameters {
+    grid-template-columns: 110px minmax(0, 1fr);
+    column-gap: 16px;
+  }
 }
 
 .settings-window .setup-flow .onboarding-connection .provider-field-hint {
@@ -1050,7 +1067,7 @@
 @supports (position-area: block-start) {
   .provider-field-tooltip[popover] {
     inset: auto;
-    margin: 0;
+    margin: 6px 12px;
     position-area: block-start;
     position-try-fallbacks: flip-block;
   }
