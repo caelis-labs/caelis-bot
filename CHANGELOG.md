@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.34.0](https://github.com/caelis-labs/caelis-bot/compare/v0.33.0...v0.34.0) (2026-12-12)
+
+
+### Features
+
+* **character:** animate Whale Girl's idle, nap, rice meal and fluke glance ([#518](https://github.com/caelis-labs/caelis-bot/issues/518)) ([a5dcde5](https://github.com/caelis-labs/caelis-bot/commit/a5dcde58b13235796e8a8c0615f82be3dec9784d))
+
+
+### Bug Fixes
+
+* preserve Codex worker file approvals and Telegram question titles ([#515](https://github.com/caelis-labs/caelis-bot/issues/515)) ([5861735](https://github.com/caelis-labs/caelis-bot/commit/5861735725e991654e5f306fb9a46536b6f427de))
+* **runtime:** commit the first Codex selection before admitting chat ([#516](https://github.com/caelis-labs/caelis-bot/issues/516)) ([81db3b7](https://github.com/caelis-labs/caelis-bot/commit/81db3b72b84e723ad27a4407d04765f4a887d69d))
+* **ui:** show the saved model name and keep preview controls off images ([#514](https://github.com/caelis-labs/caelis-bot/issues/514)) ([02af8e9](https://github.com/caelis-labs/caelis-bot/commit/02af8e9251e3ec23c4d9231320fe949a70121ea4))
+
 ## [0.33.0](https://github.com/caelis-labs/caelis-bot/compare/v0.32.2...v0.33.0) (2026-12-12)
 
 
