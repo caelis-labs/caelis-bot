@@ -111,7 +111,8 @@ and `order` (`desc` by default, or `asc`). Dates use RFC3339 with a timezone.
 Undated old records stay undated. Refresh offset pages if tasks arrived meanwhile.
 
 `read` returns completed User and Assistant messages in order, ten by default
-(`offset`/`limit`). Completed tasks default to `full`. Other states default to
+(`offset`/`limit`). A page can be shorter than `limit`. Follow `nextOffset`
+even on short pages. Completed tasks default to `full`. Other states default to
 `preview`, which can fold long messages. Use `view:"full"` for lossless pages
 or `messageId` for one exact message. `observe` shows bounded current output.
 A read failure leaves the result unknown. Reading preserves the Worker and

@@ -35,8 +35,15 @@ interface. The host applies Guardian and runtime policy to every route.
 Use the returned receipt directly. `sent` confirms delivery only. `resolved`
 closes the request. Only `resolution` identifies a known decision, which may
 differ from the choice you attempted. Wait for the original Worker result to
-verify execution. For an unconfirmed decision, check the original approval by
-ID when needed. Never resubmit it or infer the outcome from an empty list.
+verify execution. If the receipt directs you to `read`, use the original ID
+and collect all chunks before interpreting the resolution.
+
+`decision_not_dispatched` means this attempt sent nothing. Read the same
+approval. Correct only the rejected fields while that request is still
+pending, available to you and authorized. Use an offered choice and omit
+`answers` if the choice takes none. Keep user-only decisions on their card.
+For unknown or in-flight delivery, check the original receipt by ID. Never
+resubmit it or infer the outcome from an empty list or a pending snapshot.
 
 When an existing Worker question needs user input, use `present` with its original ID. Do not
 create a second async question to paraphrase it. The original card keeps source,

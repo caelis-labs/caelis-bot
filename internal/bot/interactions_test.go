@@ -2,6 +2,8 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -115,5 +117,49 @@ func TestDecisionReceiptsSeparateDeliveryFromExecution(t *testing.T) {
 	out := decisionResult(denied.ID, denied, nil)
 	if out.IsError || string(encoded(out.StructuredContent["data"])) != string(encoded(denied)) || out.StructuredContent["next"] != nil {
 		t.Fatal("historical resolution changed")
+	}
+}
+
+func TestDecisionValidationIsDistinctFromUncertainDelivery(t *testing.T) {
+	const id = "original"
+	card := api.Approval{ID: id, Owner: "task", Status: "pending"}
+	validation := api.DecisionValidationError{Message: "Enter a valid answer for each required field."}
+	for _, err := range []error{validation, &validation, fmt.Errorf("private: %w", validation), fmt.Errorf("private: %w", &validation), api.DecisionValidationError{Message: "private answer"}} {
+		out := decisionResult(id, card, err)
+		v := out.StructuredContent
+		if !out.IsError || v["outcome"] != "rejected" || v["ok"] != false || !strings.Contains(out.Content[0]["text"], "decision_not_dispatched") ||
+			strings.Contains(out.Content[0]["text"], "private") || !strings.Contains(str(v, "guidance"), "pending") || string(encoded(v["next"])) != string(encoded(approvalRead(id))) {
+			t.Errorf("no safe correction for %T: %v", err, v["error"])
+		}
+	}
+	for _, err := range []error{context.DeadlineExceeded, fmt.Errorf("%s", validation.Message)} {
+		out := decisionResult(id, card, err)
+		if !out.IsError || out.StructuredContent["outcome"] != "unknown" || !strings.Contains(str(out.StructuredContent, "guidance"), "Do not send") {
+			t.Error("uncertain delivery allowed a correction")
+		}
+	}
+}
+
+func TestLargeDecisionRetainsOriginalDeclineOrExactRead(t *testing.T) {
+	card := api.Approval{ID: "original", Owner: "task", Status: "resolved", HistoryOnly: true, Description: strings.Repeat("x", 32<<10),
+		Resolution: &api.ApprovalResolution{ChoiceID: "reject", Outcome: "declined", Scope: "once"}}
+	for _, huge := range []bool{false, true} {
+		if huge {
+			card.Resolution.ChoiceID = strings.Repeat("<", 32<<10)
+		}
+		out := decisionResult(card.ID, card, nil)
+		v := out.StructuredContent
+		var got api.Approval
+		if len(encoded(v)) > modelOutputBudget || out.Content[0]["text"] != string(encoded(v)) || json.Unmarshal(encoded(v["data"]), &got) != nil ||
+			got.ID != card.ID || v["outcome"] != "resolved" || !strings.Contains(str(v, "guidance"), "execution") {
+			t.Fatal("lost the original receipt or exceeded budget")
+		}
+		if huge {
+			if got.Resolution != nil || string(encoded(v["next"])) != string(encoded(approvalRead(card.ID))) || !strings.Contains(str(v, "guidance"), "read") {
+				t.Error("oversized resolution lacks original read")
+			}
+		} else if got.Resolution == nil || *got.Resolution != *card.Resolution {
+			t.Error("lost the recorded decline")
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 type workerResultDeliveryTasks struct {
 	compactTasks
+	messages  []api.TaskConversationMessage
 	confirmed chan workerread.Proof
 	entered   chan struct{}
 	canceled  chan struct{}
@@ -38,12 +39,70 @@ func (p *workerResultDeliveryTasks) ReadTaskConversation(ctx context.Context, _ 
 		}
 		return api.TaskConversation{}, ctx.Err()
 	}
-	messages := []api.TaskConversationMessage{{ID: "worker-final", Role: "assistant", Text: "Fixture final answer"}}
+	messages := p.messages
+	if messages == nil {
+		messages = []api.TaskConversationMessage{{ID: "worker-final", Role: "assistant", Text: "Fixture final answer"}}
+	}
 	read := workerread.FromContext(ctx)
 	required := workerread.Delivered(messages)
 	read.Collection = &workerread.Collection{Key: "fixture-owned-revision", Required: required}
 	read.Confirm = func(proof workerread.Proof) { p.confirmed <- proof }
 	return api.TaskConversation{Status: "completed", Messages: messages}, nil
+}
+
+func TestCompletedReadShrinksOnlyOversizedPages(t *testing.T) {
+	r, _, _ := fixture(t)
+	f := &workerResultDeliveryTasks{confirmed: make(chan workerread.Proof, 2)}
+	for i := range 10 {
+		f.messages = append(f.messages, api.TaskConversationMessage{ID: fmt.Sprint(i), Role: "assistant", Text: strings.Repeat("<", 128<<10)})
+	}
+	r.ConfigureTasks(f, nil)
+	read := func(q map[string]any) api.ToolResult {
+		t.Helper()
+		q["type"], q["task"] = "read", "owned"
+		before := f.calls.Load()
+		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
+		if f.calls.Load() != before+1 || len(encoded(out.StructuredContent)) > modelOutputBudget {
+			t.Fatal("owner reread or unbounded page")
+		}
+		return out
+	}
+	first := read(map[string]any{})
+	page, _ := first.StructuredContent["data"].(map[string]any)
+	expected := map[string]any{"status": "completed", "messages": f.messages[:9], "nextOffset": 9}
+	if first.IsError || page["sha256"] != interactionFingerprint(expected) || page["nextCursor"] == nil || first.OnDelivery == nil {
+		t.Fatal("aggregate overflow did not yield the first nine messages and nextOffset", first.StructuredContent["error"])
+	}
+	first.OnDelivery(true)
+	next := read(map[string]any{"view": "full", "cursor": page["nextCursor"]})
+	part, _ := next.StructuredContent["data"].(map[string]any)
+	if next.IsError || part["sha256"] != page["sha256"] || part["offset"] != len(str(page, "json")) {
+		t.Fatal("restarted the reduced page")
+	}
+	tail := read(map[string]any{"offset": 9})
+	last, _ := tail.StructuredContent["data"].(map[string]any)
+	if tail.IsError || last["sha256"] != interactionFingerprint(map[string]any{"status": "completed", "messages": f.messages[9:]}) {
+		t.Fatal("lost the tail")
+	}
+	preview := read(map[string]any{"view": "preview"}).StructuredContent["data"].(map[string]any)
+	if preview["nextCursor"] == nil || read(map[string]any{"cursor": preview["nextCursor"]}).IsError {
+		t.Fatal("lost old folded cursor on oversized page")
+	}
+	f.messages[0].Text = "changed"
+	if stale := read(map[string]any{"cursor": page["nextCursor"]}); !stale.IsError || stale.OnDelivery != nil {
+		t.Fatal("accepted a stale page")
+	}
+
+	// A complete short prefix must not count the omitted message as delivered.
+	f.messages = []api.TaskConversationMessage{{ID: "small", Role: "assistant", Text: "done"}, {ID: "oversized", Role: "assistant", Text: strings.Repeat("x", 7<<20)}}
+	prefix := read(map[string]any{})
+	if prefix.IsError || prefix.OnDelivery == nil || prefix.StructuredContent["data"].(map[string]any)["nextOffset"] != 1 {
+		t.Fatal("no short prefix")
+	}
+	prefix.OnDelivery(true)
+	if out := read(map[string]any{"offset": 1}); !out.IsError || !strings.Contains(out.Content[0]["text"], "message_too_large") || out.OnDelivery != nil || len(f.confirmed) != 0 {
+		t.Fatal("oversized single message was lost or acknowledged")
+	}
 }
 
 type rejectToolResponse struct {

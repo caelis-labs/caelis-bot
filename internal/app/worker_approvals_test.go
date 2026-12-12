@@ -188,6 +188,14 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 	startNoticeResident(t, a)
 	a.companion.ConfigureWorkerInteractions(a)
 	a.observeWorkerApprovalNotice(t.Context(), a.allApprovalSnapshot())
+	bad := a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"authorized-read","choice":"not-offered"}}`))
+	if !bad.IsError || bad.StructuredContent["outcome"] != "rejected" || !strings.Contains(bad.Content[0]["text"], "not offered") || len(e.decisions) != 0 {
+		t.Errorf("unoffered choice was dispatched or reported as uncertain: %v", bad.StructuredContent["error"])
+	}
+	hidden := a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"user-only","choice":"host-allow"}}`))
+	if !hidden.IsError || hidden.StructuredContent["outcome"] != "rejected" || strings.Contains(hidden.Content[0]["text"], "example.test") || len(e.decisions) != 0 {
+		t.Error("user-only decision crossed its boundary or lost its rejection")
+	}
 	for _, selection := range [][2]string{{"authorized-read", "host-allow"}, {"unneeded-delete", "host-reject"}} {
 		// The test supplies the resident's judgment. The fixture only observes
 		// original approval dispatch and never applies the described action.
