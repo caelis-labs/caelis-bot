@@ -104,12 +104,12 @@ def shape_portrait(face, pieces):
                         # the cheeks taper. Keep both pupils at the same aim.
                         nx+=(1 if x>0 else -1)*.16*(1.348-nz)*arch
                     nz=1.345+.966*(nz-1.345)
-                    # Lift and spread the outer third as one surface so the
-                    # white, lash and crease meet at the drawn corner.
+                    # Round the temporal corner as one surface, including the
+                    # crease, lash and sclera. Keep the alert pose distinct.
                     outer=max(0,min(1,(abs(x)-.219)/.054))
                     outer=outer*outer*(3-2*outer)
-                    nx+=(1 if x>0 else -1)*.0075*outer
-                    nz+=.012*outer
+                    nx+=(1 if x>0 else -1)*.003*outer
+                    nz+=(.005 if style=="Alert" else -.002)*outer
                 key.data[i].co=(nx,depth(nx,nz)+dy,nz)
         for vertex,point in zip(obj.data.vertices,keys[0].data):
             vertex.co=point.co

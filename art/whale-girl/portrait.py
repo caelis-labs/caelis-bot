@@ -10,24 +10,21 @@ EYE_RADIUS=.1075
 def lids(x):
     u=max(-1,min(1,(x-EYE_CENTER)/EYE_RADIUS))
     arc=sqrt(max(0,1-u*u))
-    corner=1.338-.004*u+.009*max(0,-u)**3
-    return corner-.070*arc, corner+.067*arc*(1-.19*u-.045*u*u)
+    corner=1.336-.005*u+.006*max(0,-u)**3
+    return corner-.069*arc, corner+.070*arc*(1-.06*u-.03*u*u)
 
 
 def lash_rim(t):
     x=EYE_CENTER+(2*t-1)*EYE_RADIUS
     z=lids(x)[1]
     w=max(0,sin(pi*t))**.68
-    thickness=(.010+.036*t)*w*(.87+.13*sin(pi*t)**2)
-    return ((x+.005*w*t,z+.63*thickness),(x,z-.37*thickness))
+    thickness=(.009+.028*t)*w*(.91+.09*sin(pi*t)**2)
+    return ((x+.005*w*t,z+.71*thickness),(x,z-.29*thickness))
 
 
 def paint_face(face, surface, fabric):
     ink = fabric("Indigo lash line", "302339")
-    pearl = fabric("Porcelain sclera", "fff8f5")
-    sclera_shader=pearl.node_tree.nodes.get("Principled BSDF")
-    sclera_shader.inputs["Emission Color"].default_value=(.38,.365,.36,1)
-    sclera_shader.inputs["Emission Strength"].default_value=1
+    pearl = fabric("Porcelain sclera", "eef7ff")
     white=fabric("Warm ivory sclera","fff9f5")
     iris = fabric("Graduated sapphire", "3971be")
     def painted_color(material, layer):
@@ -38,6 +35,7 @@ def paint_face(face, surface, fabric):
         color.layer_name=layer
         tree.links.new(color.outputs["Color"],tree.nodes.get("Material Output").inputs["Surface"])
 
+    painted_color(pearl,"Face paint")
     painted_color(iris,"Iris")
     painted_color(white,"Face paint")
 
@@ -132,7 +130,7 @@ def paint_face(face, surface, fabric):
             height=(v.co.z-lo)/max(.001,hi-lo)
             outer=(x-EYE_CENTER+EYE_RADIUS)/(2*EYE_RADIUS)
             shade=max(0,min(1,(height-.47)/.47))**1.3*(.40+.60*outer)
-            tint=Vector((.99,.952,.948)).lerp(Vector((.70,.64,.74)),shade)
+            tint=Vector((.965,.931,.937)).lerp(Vector((.53,.50,.68)),shade)
             sclera.data[v.index].color=(*tint,1)
         fold=[]
         for i in range(41):
@@ -145,7 +143,7 @@ def paint_face(face, surface, fabric):
         lash_strip("Lid crease."+side,fold,crease,.012,sign)
         # Crop the painted disk at the lid margins so the iris sits under
         # the lashes, even at the quiet standing pose.
-        iris_width=.0708
+        iris_width=.0714
         iris_upper=.087
         iris_lower=.072
         top,bottom=[],[]
@@ -159,58 +157,75 @@ def paint_face(face, surface, fabric):
         obj=disc("Sapphire iris."+side,shape,iris,.014,sign,rings=24)
         obj["caelisLayer"]="painted_irises"
         colors=obj.data.color_attributes.new(name="Iris",type="FLOAT_COLOR",domain="POINT")
-        iris_shadow=Vector((.013,.020,.093))
-        sapphire=Vector((.080,.144,.422))
-        sky=Vector((.163,.413,.916))
-        ice=Vector((.595,.874,1))
+        iris_shadow=Vector((.012,.019,.085))
+        sapphire=Vector((.042,.078,.274))
+        sky=Vector((.168,.387,.825))
+        ice=Vector((.523,.77,.971))
         def transition(value,softness):
             t=max(0,min(1,.5+value/softness))
             return t*t*(3-2*t)
-        for v in obj.data.vertices:
-            x,y,z=v.co
+        def iris_tone(x,z):
             dx=(abs(x)-EYE_CENTER+.0045)/iris_width
             dz=(z-1.338)/(iris_upper if z>1.338 else iris_lower)
             r=sqrt(dx*dx+dz*dz)
-            # Three nested upward arcs fill the lower iris in Eye Detail.
-            # Place the wavy overhead reflection separately, above the pupil.
-            tone=iris_shadow.lerp(sapphire,transition(.15-.57*dx*dx-dz,.16))
-            tone=tone.lerp(sky,transition(-.20-.60*dx*dx-dz,.13))
-            lens=((dx+.025)/.67)**2+((dz+.91)/.48)**2
-            tone=tone.lerp(ice,transition(1-lens,.27))
-            cap=((dx+.10)/.79)**2+((dz-.57)/.36)**2
-            crest=.31+.055*sin(6*dx)-.065*dx
-            reflection=transition(1-cap,.45)*transition(dz-crest,.11)
-            tone=tone.lerp(Vector((.095,.121,.325)),reflection)
-            edge=transition(r-.94,.12)*(.48+.28*max(0,dz))
+            # A deep limbal ring surrounds the three pools of reflected blue.
+            # Let the overhead light bend around the dark centre of each eye.
+            tone=iris_shadow.lerp(sapphire,transition(.416-.29*dx*dx-dz,.29))
+            tone=tone.lerp(sky,transition(.088-.44*dx*dx-dz,.16))
+            lens=((dx+.025)/.56)**2+((dz+.891)/.59)**2
+            tone=tone.lerp(ice,transition(1-lens,.35))
+            cap=((dx+.045)/.75)**2+((dz-.575)/.33)**2
+            crest=.359+.039*sin(9*dx)-.022*dx
+            reflection=transition(1-cap,.35)*transition(dz-crest,.12)
+            tone=tone.lerp(Vector((.073,.106,.304)),reflection)
+            edge=transition(r-.946,.092)*(.70+.21*max(0,dz))
             tone=tone.lerp(iris_shadow,edge)
-            colors.data[v.index].color=(*tone,1)
-        pupil=fabric("Violet pupil "+side,"32407c")
-        disc("Ink pupil."+side,oval(.1675,1.349,.018,.032),pupil,.015,sign)
+            glint=((abs(dx)-.742)/.067)**2+((dz+.578)/.072)**2
+            return tone.lerp(ice,.81*exp(-glint))
+
+        for v in obj.data.vertices:
+            colors.data[v.index].color=(*iris_tone(v.co.x,v.co.z),1)
+        pupil=fabric("Violet pupil "+side,"1c2149")
+        painted_color(pupil,"Face paint")
+        # Hair framing uses the pupil disc as a landmark. Keep the support
+        # fixed and paint the shorter oval on it with a feathered rim.
+        core=disc("Ink pupil."+side,oval(.1675,1.349,.018,.032),pupil,.015,sign)
+        ink_color=core.data.color_attributes.new(name="Face paint",type="FLOAT_COLOR",domain="POINT")
+        for v in core.data.vertices:
+            t=transition(1.35-v.co.z,.056)
+            tint=Vector((.011,.017,.077)).lerp(Vector((.043,.084,.241)),t)
+            radius=((abs(v.co.x)-.1675)/.0178)**2+((v.co.z-1.347)/.0225)**2
+            pigment=iris_tone(v.co.x,v.co.z).lerp(tint,transition(1-radius,.34))
+            ink_color.data[v.index].color=(*pigment,1)
         glow=fabric("Submerged pupil light "+side,"9ac6ee")
         painted_color(glow,"Face paint")
-        facet=disc("Pupil glimmer."+side,oval(.1675,1.345,.0094,.016),glow,.017,sign)
+        facet=disc("Pupil glimmer."+side,oval(.1675,1.346,.0141,.0165),glow,.017,sign)
         light=facet.data.color_attributes.new(name="Face paint",type="FLOAT_COLOR",domain="POINT")
         for v in facet.data.vertices:
             t=transition(1.345-v.co.z,.030)
-            tint=Vector((.19,.34,.65)).lerp(Vector((.51,.77,.95)),t)
+            tint=Vector((.335,.587,.882)).lerp(Vector((.560,.817,.978)),t)
             light.data[v.index].color=(*tint,1)
-        # The portrait's soft upper gleam has a smaller satellite just
-        # below it. The lower blue pool supplies the opposite reflection.
-        gx=.1515
-        gleam=[(x+.23*(z-1.375),z) for x,z in oval(gx,1.375,.013,.0098)]
-        disc("Key reflection."+side,gleam,pearl,.020,sign)
-        disc("Lower reflection."+side,oval(gx+.034,1.369,.0053,.0046),pearl,.020,sign)
+        # Paint translucent-looking highlights in the same opaque colour
+        # layer so the lashes still occlude them throughout the blink.
+        for name,cx,cz,rx,rz in (("Key reflection",.1955,1.382,.0084,.0062),
+                                 ("Lower reflection",.1675,1.3758,.0058,.0047)):
+            dot=disc(name+"."+side,oval(cx,cz,rx,rz),pearl,.020,sign,rings=6)
+            light=dot.data.color_attributes.new(name="Face paint",type="FLOAT_COLOR",domain="POINT")
+            for v in dot.data.vertices:
+                radius=((abs(v.co.x)-cx)/rx)**2+((v.co.z-cz)/rz)**2
+                tint=Vector((.950,.980,1)).lerp(Vector((.415,.593,.869)),radius**2)
+                light.data[v.index].color=(*tint,1)
         # The plum edge dissolves around the outer corner. A separate
         # tapered stroke swept from the upper arch gives the tip its lift.
         corner=[]
         for i in range(41):
             t=i/40
-            angle=1.06-1.44*t
+            angle=1.02-1.50*t
             x=EYE_CENTER+EYE_RADIUS*cos(angle)
             z=lids(x)[1 if angle>=0 else 0]
-            thickness=.016*sin(pi*t)**.88
-            point=max(0,1-abs(t-.62)/.34)
-            corner.append(((x+thickness+.020*point,z+.26*thickness+.008*point),
+            thickness=.014*sin(pi*t)**.82
+            point=exp(-((t-.57)/.172)**2)*sin(pi*t)
+            corner.append(((x+thickness+.009*point,z+.26*thickness+.003*point),
                            (x-.47*thickness,z-.18*thickness)))
         plum=fabric("Plum outer lash "+side,"583847")
         painted_color(plum,"Face paint")
@@ -218,17 +233,17 @@ def paint_face(face, surface, fabric):
         pigment=canthus.data.color_attributes.new(name="Face paint",type="FLOAT_COLOR",domain="POINT")
         for v in canthus.data.vertices:
             t=(v.index//2)/(len(corner)-1)
-            tint=Vector((.033,.019,.033)).lerp(Vector((.135,.040,.047)),sin(pi*t)**.8)
+            tint=Vector((.033,.019,.033)).lerp(Vector((.171,.055,.067)),t**1.8)
             pigment.data[v.index].color=(*tint,1)
         # The lower edge of the flick grows out of the descending lash.
         # The short tapered point leaves the middle of the arc continuous.
         wing=[]
-        start=.855
+        start=.805
         z0=lash_rim(start)[0][1]
         for i in range(17):
             t=i/16
-            x=EYE_CENTER+EYE_RADIUS*(2*(start+.115*t)-1)
-            crest=z0-.001+.0055*t**1.7
+            x=EYE_CENTER+EYE_RADIUS*(2*(start+.129*t)-1)
+            crest=z0-.002+.003*t**1.7
             width=.009*(1-t)**.83
             wing.append(((x,crest),(x,crest-width)))
         flick=lash_strip("Swept upper lash tip."+side,wing,ink,.0245,sign)
@@ -238,9 +253,9 @@ def paint_face(face, surface, fabric):
             angle=-.11-1.00*t
             x=EYE_CENTER+EYE_RADIUS*cos(angle)
             z=lids(x)[0]
-            w=.00018+.0022*sin(pi*t)**.78
+            w=.00012+.0014*sin(pi*t)**.87
             lower.append(((x+.28*w,z+w),(x-.28*w,z-w)))
-        lash_strip("Outer lower lid."+side,lower,fabric("Rosewood lower lid "+side,"a07478"),.013,sign)
+        lash_strip("Outer lower lid."+side,lower,fabric("Rosewood lower lid "+side,"bd898c"),.013,sign)
         lash=[lash_rim((x-EYE_CENTER+EYE_RADIUS)/(2*EYE_RADIUS)) for x,z in upper]
         arch=lash_strip("Swept upper lash."+side,lash,ink,.024,sign)
         for strip in (arch,flick):
