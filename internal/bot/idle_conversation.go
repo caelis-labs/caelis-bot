@@ -173,8 +173,16 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 	now := r.localNow()
 	start := localBoundary(now)
 	day := start.Format(time.DateOnly)
+	// Pair with system delivery under step. A notice already dispatched
+	// finishes first. A later notice sees the flight before native admission.
 	c := &r.daily
+	r.step.Lock()
+	if r.paused || !foreground && r.userWaiting.Load() != 0 {
+		r.step.Unlock()
+		return
+	}
 	c.mu.Lock()
+	r.step.Unlock()
 	if f := c.flight; f != nil {
 		c.mu.Unlock()
 		if foreground {

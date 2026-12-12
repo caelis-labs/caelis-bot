@@ -89,6 +89,10 @@ func antigravityAccountIdentity() string {
 }
 
 func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, resident bool) (*connection, error) {
+	return e.launchSession(ctx, s, cwd, id, resident, nil)
+}
+
+func (e *Engine) launchSession(ctx context.Context, s *session, cwd, id string, resident bool, beforeCreate func() error) (*connection, error) {
 	binary, err := e.options.Agent.binary()
 	if err != nil {
 		return nil, err
@@ -157,7 +161,7 @@ func (e *Engine) launch(ctx context.Context, s *session, cwd, id string, residen
 			client.promptInstructions = instructions
 		}
 	}
-	if err := client.openSession(ctx, cwd, id, servers, system); err != nil {
+	if err := client.openSession(ctx, cwd, id, servers, system, beforeCreate); err != nil {
 		return nil, err
 	}
 	if s != nil && e.options.Agent.ID == Antigravity && !residentPolicy {

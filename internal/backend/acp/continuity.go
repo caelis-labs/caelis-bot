@@ -150,11 +150,6 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, mode rotat
 		e.mu.Unlock()
 		return "", api.ErrConversationRenewalRejected
 	}
-	e.mu.Unlock()
-	if err := api.CheckRenewalGuard(ctx); err != nil {
-		return "", err
-	}
-	e.mu.Lock()
 	if mode == dailyRotation {
 		for _, entry := range s.Renewals {
 			if entry.Source == source && entry.Outcome == "unknown" {
@@ -163,22 +158,41 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, mode rotat
 			}
 		}
 	}
-	if s.Renewals == nil {
-		s.Renewals = map[string]renewal{}
-	}
-	record := renewal{Source: source, Turn: turn, Outcome: "unknown"}
-	s.Renewals[id] = record
-	err := s.save()
 	e.mu.Unlock()
-	if err != nil {
-		return "", errors.Join(api.ErrConversationRenewalUnknown, err)
+	if err := api.CheckRenewalGuard(ctx); err != nil {
+		return "", err
 	}
-
+	// A failed initialize or local setup cannot have created a session.
+	// Reserve the original identity only at the session/new boundary, before
+	// either protocol can lose a response or the process can terminate.
+	record := renewal{Source: source, Turn: turn, Outcome: "unknown"}
+	dispatched := false
+	beforeCreate := func() error {
+		if err := api.CheckRenewalGuard(ctx); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.closed || e.resident != s || mode == dailyRotation && !e.canRotate(s, turn) {
+			return api.ErrConversationRenewalDeferred
+		}
+		if s.Renewals == nil {
+			s.Renewals = map[string]renewal{}
+		}
+		s.Renewals[id] = record
+		if err := s.save(); err != nil {
+			delete(s.Renewals, id)
+			return err
+		}
+		dispatched = true
+		return nil
+	}
 	fresh := &session{path: s.path, savedSession: savedSession{Version: 1, Phase: "idle", RenewedBy: id, Operations: map[string]operation{}}}
-	c, err := e.launch(ctx, fresh, s.Workspace, "", true)
+	c, err := e.launchSession(ctx, fresh, s.Workspace, "", true, beforeCreate)
 	if err != nil {
-		// Failed negotiation and an interrupted create share an error return.
-		// Only a definitive native rejection can retire this creation intent.
+		if !dispatched {
+			return "", errors.Join(api.ErrConversationRenewalDeferred, err)
+		}
 		if rpcErrorCode(err, -32602) || rpcErrorCode(err, -32601) || rpcErrorCode(err, -32000) {
 			return "", e.finishRenewal(s, id, record, "rejected", api.ErrConversationRenewalRejected)
 		}

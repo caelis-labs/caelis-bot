@@ -278,6 +278,15 @@ func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.Syst
 	if pending != nil && !pending() {
 		return rejected, nil
 	}
+	// Never hold step waiting behind native renewal. Nothing has been
+	// dispatched or journaled yet, so the producer can recheck the original
+	// request on its next observation and retry with exactly the same ID.
+	r.daily.mu.Lock()
+	renewing := r.daily.flight != nil
+	r.daily.mu.Unlock()
+	if renewing || r.userWaiting.Load() != 0 {
+		return rejected, nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if recorded, exists := d.state.Records[message.ID]; exists {

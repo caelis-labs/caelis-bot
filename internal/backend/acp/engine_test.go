@@ -62,6 +62,9 @@ type fixtureAgent struct {
 }
 
 func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (wire.InitializeResponse, error) {
+	if a.mode == "renewal-exit" && os.Getenv("BOT_TEST_ACP_EXIT") == "initialize" {
+		os.Exit(1)
+	}
 	version := wire.ProtocolVersion(wire.WireProtocolVersion)
 	if a.mode == "version" {
 		version += 2
@@ -91,6 +94,9 @@ func (a *fixtureAgent) options() []wire.SessionConfigOption {
 	return config
 }
 func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) (wire.NewSessionResponse, error) {
+	if a.mode == "renewal-exit" && os.Getenv("BOT_TEST_ACP_EXIT") == "session/new" {
+		os.Exit(1)
+	}
 	if a.mode == "auth-required" {
 		return wire.NewSessionResponse{}, wire.NewAuthRequired(nil)
 	}

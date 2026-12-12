@@ -392,3 +392,47 @@ func TestUncertainDailyCreateRemainsSingleAcrossRestart(t *testing.T) {
 		t.Fatal("unknown create replayed or input lost", err, e.calls)
 	}
 }
+
+func TestRenewalDefersWorkerNoticeUntilOriginalRecheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, e, _ := dailyFixture(t)
+		started := make(chan struct{})
+		e.onRenew = func(ctx context.Context) { close(started); <-ctx.Done() }
+		done := make(chan error, 1)
+		go func() { done <- r.Tick(t.Context()) }()
+		<-started
+		msg := api.SystemMessage{Source: api.SystemWorkerApproval, ID: "worker-request", Text: "pending"}
+		pending := true
+		notify := func() api.Receipt {
+			out, err := r.SubmitSystemWhen(t.Context(), msg, func() bool { return pending })
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		if out := notify(); !out.Deferred || len(e.submissions) != 0 {
+			t.Fatal("notice entered native dispatch during renewal", out)
+		}
+		start := time.Now()
+		out, err := r.SubmitUser(t.Context(), api.Submission{ID: "foreground", Text: "hello"}, nil)
+		if err != nil || out.Outcome != "accepted" || time.Since(start) != foregroundBudget {
+			t.Fatal(out, err, time.Since(start))
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		pending = false
+		if out := notify(); !out.Deferred || len(e.submissions) != 1 {
+			t.Fatal("lost pending check", out)
+		}
+		pending = true
+		for range 2 {
+			if out := notify(); out.Outcome != "accepted" || out.ID != msg.ID {
+				t.Fatal(out)
+			}
+		}
+		if len(e.submissions) != 2 || e.submissions[0].ID != "foreground" || e.submissions[1].ID != msg.ID {
+			t.Fatal("lost or duplicated a submission")
+		}
+	})
+}

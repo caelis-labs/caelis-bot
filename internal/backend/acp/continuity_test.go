@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -86,5 +87,45 @@ func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *t
 	reopened := fixtureEngine(t, options, false)
 	if got, err := reopened.RenewAfterTool(t.Context(), call); err != nil || got != id {
 		t.Fatalf("restart lost the original handoff receipt: %q %v", got, err)
+	}
+}
+
+func TestRenewalExitBeforeAndAfterNativeDispatch(t *testing.T) {
+	for _, stage := range []string{"initialize", "session/new"} {
+		t.Run(stage, func(t *testing.T) {
+			opts := fixtureOptions(t, "renewal-exit")
+			e := fixtureEngine(t, opts, false)
+			if err := e.Connect(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			head := e.ConversationState()
+			t.Setenv("BOT_TEST_ACP_EXIT", stage)
+			err := e.RenewIdleConversation(t.Context(), "original", head)
+			sent := stage == "session/new"
+			if err == nil || errors.Is(err, api.ErrConversationRenewalUnknown) != sent {
+				t.Fatalf("dispatch boundary: %v", err)
+			}
+			if err := e.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("BOT_TEST_ACP_EXIT", "")
+			restarted := fixtureEngine(t, opts, false)
+			if err := restarted.Connect(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			current := restarted.ConversationState()
+			if !current.Idle || current.Session != head.Session {
+				t.Fatal("lost original binding")
+			}
+			if sent {
+				for _, id := range []string{"original", "later"} {
+					if err := restarted.RenewIdleConversation(t.Context(), id, current); !errors.Is(err, api.ErrConversationRenewalUnknown) {
+						t.Fatal("unconfirmed create was replayed", err)
+					}
+				}
+			} else if err := restarted.RenewIdleConversation(t.Context(), "later", current); err != nil || restarted.ConversationState().Session == head.Session {
+				t.Fatal("failed initialize prevented a later renewal", err)
+			}
+		})
 	}
 }

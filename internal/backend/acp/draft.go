@@ -12,7 +12,7 @@ import (
 
 type draftClient struct{ connection *connection }
 
-func (c *connection) openDraftSession(ctx context.Context, cwd, id string, servers []wire.McpServer, system *wire.SystemPrompt) error {
+func (c *connection) openDraftSession(ctx context.Context, cwd, id string, servers []wire.McpServer, system *wire.SystemPrompt, beforeCreate func() error) error {
 	var mcp []v2.McpServer
 	for _, server := range servers {
 		switch {
@@ -33,6 +33,11 @@ func (c *connection) openDraftSession(ctx context.Context, cwd, id string, serve
 	}
 	var options []v2.SessionConfigOption
 	if id == "" {
+		if beforeCreate != nil {
+			if err := beforeCreate(); err != nil {
+				return err
+			}
+		}
 		result, err := c.draft.NewSession(ctx, v2.NewSessionRequest{Cwd: v2.AbsolutePath(cwd), McpServers: mcp, SystemPrompt: prompt})
 		if err != nil {
 			return err
