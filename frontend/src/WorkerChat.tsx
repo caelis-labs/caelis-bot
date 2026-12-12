@@ -253,19 +253,24 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
   const ms=turn.first?history?.elapsedMs?.[turn.turnKey]:undefined;
   const terminal=part.terminalState;
   const state=part.running?'running':terminal;
-  const processLabel=part.running?t('chat.statusInProgress'):terminal?workerTurnProcessLabel(terminal,ms,t):t('chat.workbenchTurnActivity');
+  let processLabel=part.running?t('chat.statusInProgress'):terminal?workerTurnProcessLabel(terminal,ms,t):t('chat.workbenchTurnActivity');
   const detachedTools=!part.running&&!turn.first&&!part.finalReply&&part.process.length>0&&part.process.every(row=>!!row.tool);
   const showTerminal=!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
   const reason=showTerminal&&isLatestTurn?workerFailureReason(failure,t):undefined;
-  const staticDuration=!part.process.length&&part.terminalState&&formatWorkerTurnDuration(ms,t)?processLabel:undefined;
+  const staticDuration=!part.process.length&&terminal&&formatWorkerTurnDuration(ms,t)?processLabel:undefined;
+  // Only fold by default when the turn has a settled reply outside its process.
+  // Each segment keeps its own explicit override across updates.
+  const defaultOpen=!part.finalReply;
   const appendProcess=(rows:WorkerMessage[],key:string)=>{
    if(!rows.length)return;
    if(detachedTools)nodes.push(...renderGroups(rows));
    else nodes.push(<WorkerDisclosure key={`process:${key}`} className="worker-turn-process" state={state}
-    open={!!expandedTurns?.[key]} onToggle={next=>onToggleTurn?.(key,next)} lazy onInteract={onInteract}
+    defaultOpen={defaultOpen} open={expandedTurns?.[key]} onToggle={next=>onToggleTurn?.(key,next)} lazy onInteract={onInteract}
     label={<span className="worker-turn-process-label">{processLabel}</span>}>
     <div className="worker-turn-process-body">{renderGroups(rows)}</div>
    </WorkerDisclosure>);
+   // Steering splits the process, but the elapsed time belongs to the whole turn.
+   if(terminal&&ms!==undefined)processLabel=workerTurnProcessLabel(terminal,undefined,t);
   };
   let process:WorkerMessage[]=[];
   let processKey=turn.key;

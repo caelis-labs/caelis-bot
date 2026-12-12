@@ -896,3 +896,31 @@ test('Worker copy eligibility follows the active turn and a settled final reply'
  const settled={...native,rows:native.rows.map(r=>r.id==='provisional-final'?{...r,status:'completed'}:r)};
  assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });
+
+test('WorkerChat opens every active process segment and only folds completed turns with a final reply',async t=>{
+ const {createServer}=await import('vite');
+ const {default:React}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
+ t.after(()=>server.close());
+ const {WorkerChat}=await server.ssrLoadModule('/src/WorkerChat.tsx');
+ const row=(turnKey,id,kind,workerPhase)=>({turnKey,id,historyId:id,kind,text:id,status:'completed',workerPhase});
+ const items=[
+  row('done','old-input','user'),row('done','old-progress','assistant','commentary'),row('done','old-final','assistant','final_answer'),
+  row('partial','partial-input','user'),row('partial','only-output','assistant','commentary'),
+  row('live','input','user'),row('live','before-steer','assistant','commentary'),
+  row('live','steer','user'),row('live','after-steer','assistant','commentary'),
+  row('live','reply','assistant','final_answer'),
+  row('later','later-input','user'),
+ ];
+ const render=completed=>{
+  const turnStatuses={done:'completed',partial:'completed',...(completed?{live:'completed'}:{})};
+  const conversation={messages:[],history:{items,turnStatuses}};
+  const observation={task:{id:'fixture',status:'running'},activeTurnKey:completed?'later':'live',items:[]};
+  const html=renderToStaticMarkup(React.createElement(WorkerChat,{id:'fixture',output:{conversation,observation}}));
+  return Array.from(html.matchAll(/data-worker-message="([^"]+)"/g),match=>match[1]);
+ };
+ const history=['old-input','old-final','partial-input','only-output'];
+ assert.deepEqual(render(false),[...history,'input','before-steer','steer','after-steer','reply','later-input']);
+ assert.deepEqual(render(true),[...history,'input','steer','reply','later-input']);
+});
