@@ -37,7 +37,7 @@ def shape_portrait(face, pieces):
                     # The jaw is independent of the blink, brow and gaze.
                     # The lips meet along an arc; the tongue and tooth retreat
                     # behind that seam instead of leaving a white horizontal line.
-                    nx=.90*x
+                    nx=.975*x
                     nz=1.213+(z-1.214)*1.15+.0014*x/.073
                     if style=="MouthClose":
                         nx=.75*x
@@ -87,7 +87,7 @@ def shape_portrait(face, pieces):
                     nx=eye_center+.94*(nx-eye_center)
                     nz-=.008
                 elif not mouth:
-                    nx=eye_center+.81*(nx-eye_center)
+                    nx=eye_center+.798*(nx-eye_center)
                     # Open the entire painted eye around its optical center,
                     # including the blink stroke and lower lid.
                     pivot=.168 if x>=0 else -.168
@@ -96,7 +96,7 @@ def shape_portrait(face, pieces):
                         # Counter the inward lean of the projected iris as
                         # the cheeks taper. Keep both pupils at the same aim.
                         nx+=(1 if x>0 else -1)*.16*(1.348-nz)*arch
-                    nz=1.345+.944*(nz-1.345)
+                    nz=1.345+.966*(nz-1.345)
                     # Lift and spread the outer third as one surface so the
                     # white, lash and crease meet at the drawn corner.
                     outer=max(0,min(1,(abs(x)-.219)/.054))
@@ -168,7 +168,7 @@ def author_clips(rig, meshes, fit_landmark):
     scene=bpy.context.scene
     actions=list(bpy.data.actions)
     # In each row: wrist target, elbow pole and relaxed fingertip direction.
-    rests={side:((sign*.382,-.068,.672),(sign*.324,.075,.853),(sign*.42,-.19,-.887))
+    rests={side:((sign*.438,-.087,.710),(sign*.364,.057,.854),(sign*.615,-.27,-.764))
            for side,sign in (("L",1),("R",-1))}
     focus={"R":((-.169,-.264,1.118),(-.36,-.18,.81),(.94,-.22,.12)),
            "L":((.122,-.221,.764),(.42,-.03,.79),(-.75,-.28,-.29))}
@@ -177,10 +177,10 @@ def author_clips(rig, meshes, fit_landmark):
     frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,.89),(61,1),(121,.89)],
             "nod":[(1,0),(13,.4),(28,0)],"attention":[(1,0),(14,1),(30,.82),(46,0)],
             "celebrate":[(1,0),(12,.94),(21,1),(29,.93),(36,.98),(49,0)]}
-    closed={"idle":[(1,1),(28,1),(39,.72),(51,.44),(66,.86),(75,1),(121,1)],
+    closed={"idle":[(1,1),(20,.86),(39,.30),(51,.05),(66,.63),(75,1),(121,1)],
             "working":[(1,.97),(34,1),(62,.84),(82,.96),(121,.97)],
             "celebrate":[(1,1),(7,.54),(12,.08),(19,0),(27,.25),(34,.06),(42,.48),(49,1)],
-            "attention":[(1,1),(9,.78),(17,.43),(28,.60),(39,.92),(46,1)],
+            "attention":[(1,1),(9,.78),(17,.21),(28,.54),(39,.92),(46,1)],
             "nod":[(1,1),(9,.87),(15,.62),(22,.90),(28,1)]}
     for action in actions:
         label=action.name
@@ -238,7 +238,7 @@ def author_clips(rig, meshes, fit_landmark):
                 # In the standing pose the hands hang beside the skirt,
                 # palms towards the thighs. Turn them forward for gestures.
                 sign=1 if side=="L" else -1
-                normal=Vector((-sign*.98,.16,-.04)).lerp(Vector((0,-1,0)),w).normalized()
+                normal=Vector((-sign*.91,.36,-.20)).lerp(Vector((0,-1,0)),w).normalized()
                 solve_arm(rig,side,fit_landmark(wrist),fit_landmark(pole),direction,
                           1+(palm-1)*w,.76*(1-w),normal)
                 hand=rig.pose.bones["hand."+side]

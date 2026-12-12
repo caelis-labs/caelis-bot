@@ -66,8 +66,10 @@ if (process.argv.includes('--jaw')) {
   mixer.clipAction(model.animations.find(a=>a.name==='idle')).reset().play();
   mixer.setTime(0);
   model.scene.updateMatrixWorld(true);
+  const socket=model.scene.getObjectByName('head').getWorldPosition(new Vector3()).y;
+  assert.ok(socket>1.4 && socket<1.44,'head socket must align with the standing figure');
   for (const x of [-.025,0,.025]) {
-    for (const y of [.999,1.004,1.010]) {
+    for (const y of [socket-.015,socket-.010,socket-.004]) {
       const ray=new Raycaster(new Vector3(x,y,1),new Vector3(0,0,-1));
       assert.equal(ray.intersectObject(model.scene,true)[0]?.object.material.name,'Caelis / soft hand skin',
         'a visible band of neck must separate the collar and jaw');

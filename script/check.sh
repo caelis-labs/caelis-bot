@@ -16,7 +16,7 @@ if [[ "$mode" == all || "${CI_CHECK_ART:-false}" == true ]]; then
   whale=frontend/public/models/whale-girl-maid-v1.glb
   node art/whale-girl/check-acting.mjs "$whale" --jaw
   node art/whale-girl/check-outfit.mjs "$whale" --continuous
-  node art/whale-girl/check-hands.mjs "$whale" --continuous --compact
+  node art/whale-girl/check-hands.mjs "$whale"
   node art/whale-girl/check-portrait.mjs "$whale"
 fi
 npm run check:a2ui-reference

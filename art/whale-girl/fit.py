@@ -260,8 +260,7 @@ def fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols):
     from dress import gather_sleeves
     gather_sleeves(rig, surface, navy, white)
 
-    from hair import style_locks
-    lock_material=style_locks(tube,fabric)
+    lock_material=fabric("Whale hair / painted indigo locks","364f91")
     # The reference has a single sweeping cowlick with a hooked left tip.
     tube("Hooked crown lock",[(.076,-.045,1.89,.012,.009),(.098,.018,2.011,.027,.016),(.091,.043,2.102,.052,.022),
          (-.072,-.020,2.199,.048,.024),(-.219,-.128,2.165,.031,.016),(-.263,-.171,2.096,.021,.012),
@@ -366,9 +365,7 @@ def fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols):
                 p.x=axis+(p.x-axis)*(1-.35*ankle+.08*exp(-((z-.225)/.054)**2))
                 p.y=.021+(p.y-.021)*(1-.26*ankle)
                 p.z+=.160*ease(.115,.29,z)
-            if obj.name.startswith(("Temple ribbon","Temple bow knot")):
-                p.x-=.019
-                p.y+=.173
+
             if obj.name in ("Bound headdress seam","Pleated pearl headdress"):
                 p.y+=.112*ease(.18,.46,abs(x))
             if obj.name.startswith(("Collar bow","Knotted collar")):
@@ -465,7 +462,8 @@ def fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols):
                 # The leveled portrait turns inward at the outer cheek,
                 # then descends more gently to the center of the chin.
                 outer=ease(.120,.224,x)*exp(-((p.z-1.197)/.058)**2)
-                p.x-=(1 if p.x>0 else -1)*.033*outer
+                p.x-=(1 if p.x>0 else -1)*.015*outer
+                p.z-=.008*outer
                 p.z-=.013*(1-ease(1.142,1.179,p.z))*exp(-(x/.100)**2)
             return p
         if obj.data.shape_keys:
@@ -481,7 +479,6 @@ def fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols):
     seat_waist_bow(scene,skirt,blouse)
     from hair import sweep_back
     scalp=bpy.data.objects["Hair / continuous wrapped scalp"]
-    sweep_back(surface,lock_material,scalp)
     from framing import frame_face
     soften_chin(face,[obj for obj in scene.objects if obj.name=="Soft nose shadow" or
                       obj.get("caelisLayer") in ("acting_ink","acting_iris")])
@@ -503,6 +500,7 @@ def fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols):
             for v in obj.data.vertices:
                 v.co=standing_proportions(v.co)
 
+    sweep_back(surface,lock_material)
     for side in ("L","R"):
         sock=bpy.data.objects["Caelis / ivory sock "+side]
         shin,foot=(sock.vertex_groups[k+"."+side] for k in ("knee","foot"))

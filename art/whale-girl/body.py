@@ -193,6 +193,7 @@ def paint_exposed_skin(figure,rig):
     paint=skin.node_tree.nodes.new('ShaderNodeVertexColor')
     paint.layer_name=tint.name
     skin.node_tree.links.new(paint.outputs['Color'],shader.inputs['Base Color'])
+    jaw=rig.data.bones["head"].head_local.z
     pads={}
     for side,sign in [('L',1),('R',-1)]:
         wrist,index,middle,pinky=[rig.data.bones[n+'.'+side].head_local for n in
@@ -201,7 +202,7 @@ def paint_exposed_skin(figure,rig):
         pads[side]=(wrist.lerp(middle,.7),normal)
     for vertex in mesh.vertices:
         p=vertex.co
-        under_chin=smooth(.965,1.018,p.z)*(1-smooth(.06,.14,abs(p.x)))
+        under_chin=smooth(jaw-.049,jaw+.004,p.z)*(1-smooth(.06,.14,abs(p.x)))
         center,normal=pads['L' if p.x>=0 else 'R']
         palm=exp(-(p-center).length_squared/.0024)*smooth(-.1,.66,vertex.normal.dot(normal))
         warm=min(1.,under_chin+.73*palm)

@@ -101,8 +101,8 @@ def paint_face(face, surface, fabric):
         normal=vertex.normal
         turn=max(0., (abs(normal.x)-.5)*1.6, -normal.z-.35, normal.y)
         skin.data[vertex.index].color_srgb=(
-            (254-8*turn)/255, (245-26*blush-10*flush-15*turn-5*nose)/255,
-            (243-25*blush-9*flush-15*turn-4*nose)/255, 1)
+            (254-8*turn)/255, (245-41*blush-14*flush-15*turn-5*nose)/255,
+            (243-36*blush-11*flush-15*turn-4*nose)/255, 1)
 
 
     disc("Soft nose shadow",oval(0,1.273,.0044,.0022),fabric("Peach nose tint","efcfc0"),.005)
@@ -159,10 +159,10 @@ def paint_face(face, surface, fabric):
         obj=disc("Sapphire iris."+side,shape,iris,.014,sign,rings=24)
         obj["caelisLayer"]="painted_irises"
         colors=obj.data.color_attributes.new(name="Iris",type="FLOAT_COLOR",domain="POINT")
-        iris_shadow=Vector((.025,.034,.134))
-        sapphire=Vector((.113,.181,.459))
-        sky=Vector((.234,.440,.783))
-        ice=Vector((.535,.800,.953))
+        iris_shadow=Vector((.013,.020,.093))
+        sapphire=Vector((.080,.144,.422))
+        sky=Vector((.163,.413,.916))
+        ice=Vector((.595,.874,1))
         def transition(value,softness):
             t=max(0,min(1,.5+value/softness))
             return t*t*(3-2*t)
@@ -196,10 +196,10 @@ def paint_face(face, surface, fabric):
             light.data[v.index].color=(*tint,1)
         # The portrait's soft upper gleam has a smaller satellite just
         # below it. The lower blue pool supplies the opposite reflection.
-        gx=.1635
-        gleam=[(x+.23*(z-1.375),z) for x,z in oval(gx,1.375,.0107,.0071)]
+        gx=.1515
+        gleam=[(x+.23*(z-1.375),z) for x,z in oval(gx,1.375,.013,.0098)]
         disc("Key reflection."+side,gleam,pearl,.020,sign)
-        disc("Lower reflection."+side,oval(gx+.006,1.362,.0035,.0025),pearl,.020,sign)
+        disc("Lower reflection."+side,oval(gx+.034,1.369,.0053,.0046),pearl,.020,sign)
         # The plum edge dissolves around the outer corner. A separate
         # tapered stroke swept from the upper arch gives the tip its lift.
         corner=[]
@@ -295,11 +295,11 @@ def paint_face(face, surface, fabric):
             if not hit:
                 raise ValueError("Smile opening outside lower cheek")
             verts.append((xx,p.y-.011,zz))
-            tongue=max(0,min(1,(.83-.48*u*u+.025*u-height)/.14+.5))
+            tongue=max(0,min(1,(.73-.37*u*u+.025*u-height)/.14+.5))
             tongue=tongue*tongue*(3-2*tongue)
             corner=abs(u)**3*height
-            roof=Vector((.82,.263,.218)).lerp(Vector((.245,.051,.050)),corner)
-            petal=Vector((1,.64,.58)).lerp(Vector((.98,.40,.38)),height*.60+abs(u)*.23)
+            roof=Vector((.72,.172,.177)).lerp(Vector((.245,.051,.050)),corner)
+            petal=Vector((1,.55,.49)).lerp(Vector((.98,.29,.31)),height*.60+abs(u)*.23)
             tones.append((*roof.lerp(petal,tongue),1))
             if i and j:
                 k=len(verts)-1

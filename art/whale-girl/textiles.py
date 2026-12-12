@@ -37,12 +37,12 @@ def fit_apron(scene):
     bodice_surface = BVHTree.FromPolygons([v.co for v in bodice.vertices],[p.vertices[:] for p in bodice.polygons])
     def adjust(p, t, u):
         old = twill.ray_cast((p.x,-1,p.z),(0,1,0))[0]
-        p.x *= 1-.055*t
-        p.z += t**1.26*(.052-.008*u*u)
+        p.x *= 1+.026*t
+        p.z += t**1.26*(.047-.006*u*u+.036*u**4)
         new = twill.ray_cast((p.x,-1,p.z),(0,1,0))[0]
         if old is not None and new is not None:
             p.y += new.y-old.y
-        p.y -= .0045*sin(pi*t)*cos(2.8*pi*u+.35*t)
+        p.y -= sin(pi*t)*(.008+.006*cos(2.8*pi*u+.35*t)+.011*exp(-((t-.35+.29*u*u)/.059)**2))
         if t < .28:
             lining = bodice_surface.ray_cast((p.x,-1,p.z),(0,1,0))[0]
             if lining is not None:
@@ -65,14 +65,14 @@ def fit_apron(scene):
         gather = cos(i*.83+.43*sin(i*.16))
         for j in range(5):
             s = j/4
-            width = (.021+.012*sin(pi*t/2))*(1+.19*gather)
+            width = (.023+.018*sin(pi*t/2))*(1+.29*gather)
             p = base + outward*(s*width)
             sample = twill.ray_cast((p.x,-1,p.z),(0,1,0))[0]
             # The trim folds toward the viewer. Follow the support surface at
             # its free edge as well as at the inner seam.
             if sample is not None:
                 p.y = min(p.y, sample.y-.008)
-            p.y -= .0025+.005*sin(pi*s)+(.005+.005*gather)*s
+            p.y -= .0025+.005*sin(pi*s)+(.009+.009*gather)*s
             border.data.vertices[i*5+j].co = p
     panel.data.update()
     border.data.update()
@@ -140,7 +140,7 @@ def embroider_whale(scene, panel, bright):
                 row = []
                 for j in range(5-i):
                     p = poly[a]+(poly[b]-poly[a])*j/4+(poly[c]-poly[a])*i/4
-                    row.append(pattern.vertex(.105+.036*p.x,.455+.033*p.y,.004+.0012*slot))
+                    row.append(pattern.vertex(.086+.049*p.x,.452+.044*p.y,.004+.0012*slot))
                 if previous:
                     for k,v in enumerate(row):
                         pattern.face((previous[k],previous[k+1],v),slot)
@@ -249,12 +249,12 @@ def finish_textiles(scene, fabric, linear):
                            bs.inputs["Base Color"])
         return mat
 
-    twill = dyed("Indigo skirt cloth","3a4278")
-    velvet = dyed("Maid / navy sleeve velvet","333962")
+    twill = dyed("Indigo skirt cloth","354276")
+    velvet = dyed("Maid / navy sleeve velvet","313d71")
     cotton = dyed("Maid / warm pearl cotton","f7f1f3")
     lace = dyed("Maid / gathered ivory edging","fffafa")
     satin = dyed("Maid / blue satin hem knots","252c4e",.84,False)
-    gold = dyed("Maid / champagne silk binding","bfa481",.78,False)
+    gold = dyed("Maid / champagne silk binding","d7ac71",.78,False)
     bright = dyed("Maid / ivory embroidery thread","f8f3ed",.93,False)
     from tailoring import cuff_button, hang_hem, shoulder_ruffle, tie_bows
     tie_bows(scene, cotton, dyed("Maid / cool ribbon lining","c9c2d4"),
@@ -267,7 +267,7 @@ def finish_textiles(scene, fabric, linear):
         row,col = divmod(v.index,65)
         t,u = row/28, abs(col/32-1)
         sag = t-(.30-.28*u*u)
-        drape = .33*exp(-((sag-.019)/.055)**2)*(.6+.4*u)
+        drape = .46*exp(-((sag-.019)/.055)**2)*(.6+.4*u)
         side = .42*exp(-((u-(.90-.39*t))/.10)**2)*sin(pi*t)**.72
         return cotton_shadow(drape+side+.08*u**6+.30*exp(-((t-.065)/.022)**2))
     cloth_paint(panel,{0:cotton},apron_fold)
@@ -275,7 +275,7 @@ def finish_textiles(scene, fabric, linear):
     def flounce(v,_):
         i,j = divmod(v.index,5)
         wave = (.5-.5*cos(i*.83+.43*sin(i*.16)))**1.6
-        return cotton_shadow(.45*wave*(.34+.66*j/4)+.23*(1-j/4)**3)
+        return cotton_shadow(.65*wave*(.34+.66*j/4)+.23*(1-j/4)**3)
     cloth_paint(border,{0:lace},flounce)
 
     def skirt_fold(v,slot):

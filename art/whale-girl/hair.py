@@ -1,121 +1,107 @@
-"""Shape the bangs and long curls as broad, individually tapered locks."""
+"""Swept, tapered locks in standing space. Lengths and widths are in metres."""
 from math import cos, pi, sin
 from mathutils import Quaternion, Vector
 
 
-def style_locks(tube, fabric):
-    silk=fabric("Whale hair / painted indigo locks","364f91")
-    def lock(name,guide,joint,shade):
-        # Sample a smooth guide before building rings; the distal taper can
-        # turn back on itself without broadening the tip at subdivision.
-        rings=[]
-        for i,(b,c) in enumerate(zip(guide,guide[1:])):
-            a=guide[max(0,i-1)]
-            d=guide[min(i+2,len(guide)-1)]
-            for step in range(4):
-                t=step/4
-                rings.append(tuple(.5*(2*q+(-p+r)*t+(2*p-5*q+4*r-s)*t*t+
-                            (-p+3*q-3*r+s)*t**3) for p,q,r,s in zip(a,b,c,d)))
-        rings.append(guide[-1])
-        obj=tube("Hair / "+name,rings,silk,joint)
-        obj["caelisLayer"]="ocean_curls"
-        for v in obj.data.vertices:
-            row,col=divmod(v.index,12)
-            t=row/(len(rings)-1)
-            center=Vector(rings[row][:3])
-            tangent=(Vector(rings[min(row+1,len(rings)-1)][:3])-
-                     Vector(rings[max(0,row-1)][:3])).normalized()
-            across_axis=tangent.cross(Vector((0,1,0))).normalized()
-            front=tangent.cross(across_axis)
-            a=2*pi*col/12
-            width,thickness=rings[row][3:]
-            width*=.73-.13*t
-            depth=thickness*.48*sin(a)
-            blade=across_axis*width*cos(a)+front*depth
-            twist=.46*sin(pi*t*1.4+shade*.51)
-            v.co=center+Quaternion(tangent,twist) @ blade
+def sweep_back(surface, material):
+    # Each control ring has a centre, half-width and thickness. Split the
+    # lower mass around the waist knot. The small return curls turn back
+    # towards the face and frame the larger waves from the side.
+    paths = {
+        "Nape": [
+            (.045,.19,1.50,.065,.05),(.078,.235,1.32,.174,.093),
+            (.095,.251,1.13,.191,.115),(.125,.295,1.01,.169,.103),
+            (.153,.338,.91,.157,.089),(.267,.334,.823,.112,.072),
+            (.310,.302,.745,.055,.046),(.267,.29,.69,.027,.022),
+            (.226,.288,.699,.001,.001)],
+        "Cascade": [
+            (.123,.20,1.52,.05,.04),(.188,.214,1.34,.143,.09),
+            (.224,.229,1.13,.159,.108),(.307,.286,.972,.155,.091),
+            (.403,.342,.838,.121,.087),(.396,.371,.718,.082,.064),
+            (.354,.374,.634,.043,.035),(.371,.342,.575,.019,.016),
+            (.416,.32,.56,.001,.001)],
+        "Lateral wave": [
+            (.215,.114,1.49,.05,.04),(.257,.122,1.33,.126,.105),
+            (.289,.131,1.144,.143,.122),(.356,.166,1.012,.143,.114),
+            (.458,.22,.897,.128,.108),(.513,.256,.773,.104,.084),
+            (.501,.266,.649,.064,.052),(.457,.239,.589,.035,.026),
+            (.459,.212,.532,.016,.014),(.498,.193,.517,.001,.001)],
+        "Breaking wave": [
+            (.239,.099,1.39,.055,.038),(.302,.071,1.218,.066,.062),
+            (.363,.044,1.065,.058,.049),(.461,.052,.946,.061,.054),
+            (.506,.076,.846,.056,.046),(.502,.103,.742,.046,.034),
+            (.445,.131,.653,.032,.025),(.442,.116,.580,.020,.016),
+            (.476,.093,.544,.012,.008),(.507,.068,.556,.001,.001)],
+        "Collar wave": [
+            (.26,-.022,1.28,.034,.028),(.292,-.073,1.162,.06,.042),
+            (.278,-.112,1.08,.041,.038),(.225,-.145,1.015,.037,.034),
+            (.216,-.161,.956,.030,.026),(.237,-.163,.923,.021,.016),
+            (.261,-.156,.934,.008,.007),(.266,-.141,.953,.001,.001)],
+        "Under curl": [
+            (.269,-.054,1.24,.027,.025),(.303,-.090,1.113,.045,.034),
+            (.278,-.137,1.031,.026,.024),(.235,-.150,.985,.022,.017),
+            (.248,-.174,.929,.015,.011),(.271,-.181,.915,.006,.005),
+            (.293,-.168,.930,.001,.001)],
+        "Upper flick": [
+            (.264,.055,1.294,.05,.035),(.319,.021,1.181,.041,.03),
+            (.38,.012,1.093,.026,.021),(.456,.021,1.062,.019,.013),
+            (.512,.045,1.095,.009,.008),(.496,.071,1.137,.001,.001)],
+        "Sea spray": [
+            (.27,.098,1.26,.039,.03),(.346,.074,1.105,.055,.04),
+            (.483,.092,1.025,.034,.026),(.614,.137,.964,.028,.021),
+            (.664,.16,.86,.019,.015),(.641,.185,.807,.013,.009),
+            (.575,.201,.777,.007,.006),(.532,.201,.789,.001,.001)],
+        "Outer flick": [
+            (.349,.102,1.114,.017,.015),(.411,.106,1.025,.034,.028),
+            (.509,.122,.999,.019,.015),(.57,.134,1.024,.011,.009),
+            (.566,.157,1.092,.001,.001)],
+        "Crown part": [
+            (.016,.088,1.587,.04,.03),(.043,.238,1.51,.098,.061),
+            (.06,.296,1.392,.132,.062),(.077,.309,1.251,.113,.066),
+            (.066,.352,1.139,.089,.052),(.029,.391,1.057,.045,.037),
+            (.004,.405,1.01,.001,.001)]
+    }
+
+    def sample(path):
+        for i,(b,c) in enumerate(zip(path,path[1:])):
+            a,d=path[max(i-1,0)],path[min(i+2,len(path)-1)]
+            for step in range(5):
+                t=step/5
+                yield tuple(.5*(2*q+(-p+r)*t+(2*p-5*q+4*r-s)*t*t+
+                                 (-p+3*q-3*r+s)*t**3) for p,q,r,s in zip(a,b,c,d))
+        yield path[-1]
 
     for side,sign in (("L",1),("R",-1)):
-        sidefall=[(.34,.062,1.57,.062),(.42,.075,1.40,.105),(.46,.084,1.23,.116),
-                  (.51,.108,1.09,.122),(.60,.122,.965,.110),(.65,.126,.85,.075),
-                  (.642,.112,.775,.039),(.598,.094,.722,.015),(.570,.078,.719,.002)]
-        collar=[(.32,-.05,1.48,.065),(.353,-.112,1.32,.088),(.339,-.150,1.20,.091),
-                (.291,-.174,1.10,.080),(.275,-.187,1.011,.065),(.304,-.195,.934,.047),
-                (.344,-.199,.879,.029),(.351,-.192,.830,.013),(.339,-.177,.808,.002)]
-        for label,path,shade in (("Lateral wave",sidefall,-1),("Collar wave",collar,1)):
-            guide=[]
-            for j,(x,y,z,w) in enumerate(path):
-                t=j/(len(path)-1)
-                guide.append((sign*(x+.020*sign*sin(pi*t)*t),y+.015*sign*t,z+.019*sign*t*t,w,w*.38))
-            lock(label+"."+side,guide,"hair."+side,shade)
-    return silk
-
-
-def sweep_back(surface,material,scalp):
-    """A folded mantle follows the occiput, with overlapping tips only at the hem."""
-    from mathutils.bvhtree import BVHTree
-    cap=BVHTree.FromPolygons([v.co for v in scalp.data.vertices],[p.vertices[:] for p in scalp.data.polygons])
-    def mantle(t,u):
-        a=u*1.93
-        bell=t*t*(3-2*t)
-        phase=7.4*a+.75*sin(2*a)+.88*sin(2*pi*t+1.2*a)
-        flute=cos(phase)
-        split=(.5+.5*flute)**1.55
-        hem=.836+.052*abs(u)+.038*cos(3*a+.5)-.077*split
-        z=1.67+(hem-1.67)*t
-        wave=sin(2.3*pi*t+.72*a)
-        radius=.237+.185*bell+.045*wave*t+.063*t*t
-        axis=.045+.104*bell
-        depth=.178+.094*bell+.038*wave*t
-        relief=(.008+.022*bell)*flute
-        p=Vector(((radius+relief)*sin(a)+.025*t*sin(2*a+5*t),
-                  axis+(depth+relief)*cos(a),z))
-        radial=Vector((sin(a),cos(a),0))
-        if z>1.29:
-            center=Vector((0,.045,z))
-            hit=cap.ray_cast(center+radial,-radial)[0]
-            if hit is not None:
-                w=min(1,(z-1.29)/.17)
-                root=min(1,max(0,(z-1.48)/.14))
-                lift=.003+.003*flute-.011*root
-                p+=radial*((hit-p).dot(radial)+lift)*w*w*(3-2*w)
-        return p,radial
-
-    def panel(name,rows,cols,axis=None):
-        verts,faces,weights=[],[],[]
-        for j in range(rows):
-            t=j/(rows-1)
-            for i in range(cols):
-                across=2*i/(cols-1)-1
-                if axis is None:
-                    u=across
-                    p,_=mantle(t,u)
-                else:
-                    sweep=.072*sin(2*pi*t+2.3*axis)*t
-                    width=.125*sin(pi*(.11+.89*t))**.76+.001
-                    u=axis+sweep+across*width
-                    p,radial=mantle(.13+.87*t,u)
-                    p+=radial*(.003+.021*(1-across*across)*sin(pi*t)**.72)
-                    p.z-=(.078+.030*cos(6*axis))*t**3
-                    p.x+=(.040*sin(6*axis+1.2)+.045*axis)*t**4
-                verts.append(p)
-                weights.append((max(0,min(1,(1.45-p.z)/.35)),min(1,abs(u))**3,u))
-                if j and i:
-                    k=len(verts)-1
-                    faces.append((k-cols-1,k-cols,k,k-1))
-        obj=surface("Hair / "+name,verts,faces,material,"head",0)
-        obj["caelisLayer"]="back_hair"
-        if axis is None:
-            edge=obj.modifiers.new("Folded lower edge","SOLIDIFY")
-            edge.thickness=.010
-            obj.modifiers.move(len(obj.modifiers)-1,0)
-        follow=obj.vertex_groups.new(name="hair.back")
-        sides=[obj.vertex_groups.new(name="hair."+label) for label in ("R","L")]
-        for i,(w,side,u) in enumerate(weights):
-            obj.vertex_groups["head"].add([i],1-w,"REPLACE")
-            follow.add([i],w*(1-side),"REPLACE")
-            sides[int(u>0)].add([i],w*side,"REPLACE")
-
-    panel("Continuous waved mantle",37,105)
-    for i,axis in enumerate((-.85,-.56,-.29,-.035,.24,.53,.83)):
-        panel("Mantle fold "+str(i+1),32,9,axis)
+        for index,(name,path) in enumerate(paths.items()):
+            rings=list(sample(path))
+            vertices,faces=[],[]
+            centers=[]
+            for i,(x,y,z,w,d) in enumerate(rings):
+                flutter=sign*(i/(len(rings)-1))**2
+                centers.append(Vector((sign*(x+.023*flutter*sin(index)),y+.017*flutter,
+                                       z+.033*flutter*cos(2*index))))
+            for i,(*_,width,depth) in enumerate(rings):
+                t=i/(len(rings)-1)
+                tangent=(centers[min(i+1,len(rings)-1)]-centers[max(0,i-1)]).normalized()
+                axis=tangent.cross(Vector((0,1,0))).normalized()
+                twist=.46*sin(pi*t*1.7+index*.7)
+                axis=Quaternion(tangent,sign*twist) @ axis
+                normal=tangent.cross(axis)
+                for j in range(14):
+                    a=2*pi*j/14
+                    vertices.append(centers[i]+axis*width*cos(a)+normal*depth*sin(a))
+                    if i:
+                        k=(i-1)*14+j
+                        n=(i-1)*14+(j+1)%14
+                        faces.append((k,n,n+14,k+14))
+            faces.extend([tuple(reversed(range(14))),tuple(range(len(vertices)-14,len(vertices)))])
+            obj=surface("Hair / "+name+"."+side,vertices,faces,material,"head",0)
+            obj["caelisLayer"]="back_hair"
+            bone="hair.back" if name in ("Nape","Cascade","Crown part") else "hair."+side
+            follow=obj.vertex_groups.new(name=bone)
+            for i,center in enumerate(centers):
+                w=min(1,max(0,(1.345-center.z)/.325))
+                w=w*w*(3-2*w)
+                row=list(range(i*14,i*14+14))
+                obj.vertex_groups["head"].add(row,1-w,"REPLACE")
+                follow.add(row,w,"REPLACE")
