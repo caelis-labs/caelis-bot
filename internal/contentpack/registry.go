@@ -79,7 +79,7 @@ func NewRecoveringRegistry(root string) *Registry {
 	return &Registry{root: root, entries: map[string]entry{}, selection: defaultSelection(), revision: 1, notice: "外观存储暂不可用，已使用内置形象；将自动重试", loadErr: err}
 }
 
-func defaultSelection() Selection { return Selection{Character: "builtin:caelis", Avatar: "follow"} }
+func defaultSelection() Selection { return Selection{Character: defaultCharacter, Avatar: "follow"} }
 func NewRegistry(root string) (*Registry, error) {
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return nil, e

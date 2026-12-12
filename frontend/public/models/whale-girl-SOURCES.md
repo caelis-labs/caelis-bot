@@ -6,8 +6,21 @@ This is an unofficial fan character. The supplied reference identifies its licen
 [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 Caelis Bot contributors created the 3D adaptation, including the fitted Q-style body,
-face, blue-violet hair, maid outfit, whale fins and tail, five animated performances
-and the rendered portrait. Version 1.26.0 revises the neckline, arm proportions, hand
-orientation and animated mouth. The contributors license this adaptation, including
+face, sapphire-blue hair, maid outfit, whale fins and tail, twelve animated performances
+and the rendered portrait. Version 1.36.0 uses the supplied character drawings
+to fit a shorter skeleton and bell skirt, resculpt the face, layered curls,
+fins and tail, restage all five gestures and add four gaze morph targets
+and a separate fluke joint. This revision includes a suspended pose, two more idle
+variations, a greeting, separate waiting entry and loop, and a sleeping pose.
+The idle pose breathes and blinks quietly. A short typing gesture, a
+question, a glance and a sway each return to this resting pose.
+The celebration shifts her weight smoothly onto one foot as she waves.
+Refitted elbow weights support lowered resting arms, a palm-up question,
+folded hands over the apron and gently hanging wrists. Both feet swing
+under the hem during a drag. Longer forearms, rounded sleeves and wider straps
+balance the closer stance and slimmer stockings and shoes. A gradient follows the blue curls
+down to sky-blue tips. Turned temple ribbons, a gathered headpiece and a
+pleated apron with a whale appliqué complete the dress.
+The contributors license this adaptation, including
 their Caelis geometry contributions as used here, under the same CC BY-NC-SA 4.0 terms.
 Third-party rights remain with their respective holders.

@@ -13,11 +13,11 @@ def cut_sleeve(sleeve):
     rings = [[v.co.copy() for v in vertices[i:i+n]] for i in range(0, len(vertices), n)]
     centers = [sum(row, Vector()) / n for row in rings]
     # Station on the bound arm, pattern radius, amount taken up by gathers.
-    cut = [(0,0,0), (1,0,0), (2,0,0), (3,.059,.015), (4,.062,.020),
-           (4.9,.067,.027), (5.65,.072,.032), (6.40,.076,.055), (7.00,.079,.094),
-           (7.40,.076,.13), (7.71,.063,.15), (7.88,.051,.055), (7.98,.054,.046),
-           (8.16,.062,.095), (8.38,.061,.086), (8.54,.052,.040), (8.70,.052,.012),
-           (9.06,.053,.012), (9.53,.058,.032), (9.63,.060,.046), (9.64,.053,.033), (9.49,.048,.018)]
+    cut = [(0,0,0), (1,0,0), (2,0,0), (3,.066,.025), (4,.079,.035),
+           (4.9,.094,.046), (5.65,.101,.055), (6.40,.106,.082), (7.00,.107,.112),
+           (7.40,.101,.16), (7.71,.086,.18), (7.88,.058,.08), (7.98,.061,.052),
+           (8.16,.081,.16), (8.38,.080,.145), (8.54,.058,.047), (8.70,.056,.012),
+           (9.06,.056,.012), (9.53,.074,.105), (9.63,.079,.134), (9.64,.073,.121), (9.49,.066,.066)]
     along = (centers[9]-centers[3]).normalized()
     base = rings[3][0]-centers[3]
     across = (base-along*along.dot(base)).normalized()
@@ -42,7 +42,7 @@ def cut_sleeve(sleeve):
             if i < 5:
                 p = rings[k][j].lerp(rings[k+1][j],t).lerp(p,(i-1)/3)
             if i >= 17:
-                p += axis*(.002*wave*min(1,(i-16)/2))
+                p += axis*(.008*wave*min(1,(i-16)/2))
             vertices[i*n+j].co = p
     for f in sleeve.data.polygons:
         row = f.index//n + 1
@@ -180,19 +180,19 @@ def ribbon_piece(obj, origin, sign, back, tail, dye, lining):
     rows = 36 if tail else 56
     cols = 13
     depth = 1 if back else -1
-    width = .171 if back else .071
+    width = .213 if back else .080
     for i in range(rows + 1):
         t = i/rows
         for j in range(cols):
             u = 2*j/(cols-1)-1
             if tail:
-                span = (.017+.036*t**.58) if back else (.007+.009*t**.60)
-                across = (.011+.139*t+.025*sin(pi*t)) if back else (.008+.030*t)
+                span = (.026+.041*t**.58) if back else (.007+.009*t**.60)
+                across = (.011+.164*t+.030*sin(pi*t)) if back else (.008+.030*t)
                 drop = .212 if back else .084
                 x = sign*(across+span*u)
                 z = -drop*t+(.014 if back else .010)*(1-abs(u))*t**9
                 z += (.024 if back else .005)*u*t
-                lift = (.130*t + .031*sin(pi*t) if back else .026*t-.005*sin(pi*t))
+                lift = (.130*t + .031*sin(pi*t) if back else .024*t+.001*sin(pi*t))
                 lift += (.013 if back else .004)*(1-u*u)*sin(pi*t)
                 lift += (.012 if back else .003)*u*cos(pi*t)
                 shade = .12+.36*exp(-((u+.43-.31*t)/.22)**2)*sin(pi*t)**.6
@@ -202,7 +202,7 @@ def ribbon_piece(obj, origin, sign, back, tail, dye, lining):
                 # turned end and back. The near and return layers share that turn.
                 a = 2*pi*t
                 reach = (1-cos(a))*.5
-                h = (.014+.044*reach**.63) if back else (.007+.020*reach**.64)
+                h = (.026+.057*reach**.63) if back else (.007+.020*reach**.64)
                 x = sign*(.002+width*reach-(.011 if back else .006)*abs(u)**3*reach**3)
                 z = (.026 if back else .010)*reach + u*h
                 z += (.008 if back else .003)*sin(a+.4)*reach
@@ -250,10 +250,10 @@ def tie_bows(scene, cotton, pearl_reverse, navy, navy_reverse):
         knot = scene.objects[center_name]
         points = knot.data.vertices
         center = sum((v.co for v in points),Vector())/len(points)
-        origin = Vector((0,.176,.723)) if back else Vector((0,-.110,.937))
+        origin = Vector((0,.223,.704)) if back else Vector((0,-.092,.937))
         for v in points:
             d = v.co-center
-            v.co = origin+Vector((d.x*(.60 if back else .68), d.y*.68, d.z*(.69 if back else 1.08)))
+            v.co = origin+Vector((d.x*(.87 if back else .68), d.y*.68, d.z*(1.01 if back else 1.08)))
             v.co.y += .012 if back else -.008
         knot.data.update()
         for side,sign in [('L',1),('R',-1)]:
@@ -323,8 +323,8 @@ def turn_petticoat(skirt, start, count):
             rim[j//4] = mesh.vertices[lo].co.copy()
     if any(p is None for p in rim):
         raise ValueError("Incomplete seam between skirt and petticoat")
-    turns = [(-.002,.001,.005),(.000,.003,.014),(.006,.007,.028),
-             (.008,.011,.044),(.007,.010,.048),(.005,.010,.050)]
+    turns = [(-.002,.001,.005),(.000,.003,.014),(.009,.011,.031),
+             (.014,.020,.047),(.013,.018,.054),(.009,.017,.057)]
     for j in range(count):
         i,u = j//4,(j%4)/4
         p,q,r,s = (rim[(i+k)%len(rim)] for k in (-1,0,1,2))
@@ -360,7 +360,7 @@ def hang_hem(scene):
             strength = t*t*(3-2*t)
             phase = 8*(a+pi/2) + .39*sin(3*a+.36) + .44*(1-t)
             ridge = .5+.5*cos(phase)
-            depth = (.002+.014*ridge-.029*(1-ridge)**3)*strength
+            depth = (.004+.019*ridge-.034*(1-ridge)**3)*strength
             direction = Vector((x, y-.024, 0)).normalized()
             # The panel, piping, bows and white lining use the same signed
             # displacement from the original shell. Their clearances survive it.
@@ -369,6 +369,6 @@ def hang_hem(scene):
             delta = side_drape(meridian(sections,a), z, ridge)
             elliptical = Vector((cos(a),sin(a)/1.62,0))
             v.co += elliptical*(lateral*delta) + direction*depth*(1-.82*lateral)
-            v.co.z += strength*(.018*side-.004+.010*ridge-.011*(1-ridge)**3)
+            v.co.z += strength*(.021*side+.013+.011*ridge-.015*(1-ridge)**3)
         obj.data.update()
     turn_petticoat(skirt,lining_start,rows)

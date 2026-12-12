@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'vite';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {AnimationClip,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
+import {AnimationClip,Vector3,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
 import validator from 'gltf-validator';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
@@ -89,7 +89,7 @@ test('feedback uses its explicit mode and finishes back at the latest activity',
  player.dispose();
 });
 
-test('both shipped GLBs follow the production mapping; Whale Girl turns and resets on real drag samples',async()=>{
+test('both shipped GLBs follow the production mapping; Whale Girl leans and resets on sampled drags',async()=>{
  const defaultSource=characterSource(defaultCharacterKey,'');
  const caelis=await fromShipped(defaultSource);
  try{
@@ -121,13 +121,113 @@ test('both shipped GLBs follow the production mapping; Whale Girl turns and rese
    motion.update(1/30,i*33,'working',context);
   }
   assert.equal(whale.player.oneShot,false,'native drag preempts feedback');
-  assert.ok(whale.root.rotation.y>.2&&whale.root.rotation.y<=.4);
+  assert.equal(whale.root.rotation.y,0,'stay facing the viewer while held');
+  const foot=whale.root.getObjectByName('footL');
+  const pose=foot.getWorldPosition(new Vector3());
+  motion.setActivity('waiting',false);motion.view();
+  assert.equal(whale.player.clip,'idle','no entry cue during drag');
+  assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve suspension phase on synchronous redraw');
+  assert.equal(motion.react('attention'),false);
+  motion.setActivity('working',true);
   motion.rest(true);
   assert.equal(whale.root.rotation.y,0);assert.equal(whale.player.clip,'idle');assert.equal(motion.animates,false);
   motion.rest(false);
   assert.equal(whale.player.clip,'working');
  }finally{motion.dispose();whale.dispose();}
  assert.equal(whale.player.mixer.existingAction(gltf.animations.find(clip=>clip.name==='working')),null);
+});
+
+test('local gaze leads the head, respects expressions and releases every additive joint',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ // Exercise the optional local layer independently of a drag clip.
+ const model=await fromShipped({...source,presentation:{...source.presentation,lift:undefined}});
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const find=name=>model.root.getObjectByName(name);
+ const eye=find('acting_iris').children[0];
+ const read=key=>eye.morphTargetInfluences[eye.morphTargetDictionary[key]];
+ const gaze=()=>['LookLeft','LookRight','LookUp','LookDown'].reduce((sum,n)=>sum+read(n),0);
+ const joints=['head','chest','tailbase','tailflukes','tailfan','hairL','hairR','hairback'];
+ const rotations=()=>joints.map(name=>find(name).quaternion.clone());
+ const compare=base=>rotations().map((q,i)=>q.angleTo(base[i]));
+ const actor={x:100,y:300,width:180,height:240};
+ let frame=0;
+ const tick=(x,y,interaction={},activity='idle')=>{
+  const context={actor,pointer:{x:x+actor.x,y:y+actor.y,hovering:false},interaction,sampledAtUptime:++frame/30};
+  motion.contextChanged(context);motion.update(1/30,frame*1000/30,activity,context);
+ };
+ try{
+  // Outside the rectangular window, and thus also outside the native hit mask.
+  tick(191,158);
+  const early=rotations();
+  assert.ok(read('LookRight')>.3);
+  motion.rest(false);tick(500,158);
+  assert.ok(compare(early)[0]<.025,'the eyes lead the head');
+  for(let i=0;i<22;i++)tick(191,158);
+  assert.ok(read('LookRight')>.59);
+  const right=rotations();
+  const checkRedraw=()=>{
+   // pet.ts draws synchronously after both calls, before the next animation tick.
+   motion.view();
+   assert.ok(read('LookRight')>.59&&compare(right)[0]<.002,'preserve gaze on synchronous redraw');
+  };
+  motion.setActivity('working',true);checkRedraw();
+  motion.react('attention');checkRedraw();
+  motion.setActivity('idle',true);
+  motion.rest(false);
+  for(let i=0;i<23;i++)tick(500,158);
+  assert.ok(compare(right)[0]>.2,'local head follow');
+  assert.equal(model.root.rotation.y,0);
+  for(let i=0;i<22;i++)tick(-8,227,{input:true});
+  assert.ok(read('LookUp')>.25&&read('LookLeft')>.25,'Y is up even with a panel focused');
+  for(let i=0;i<34;i++)tick(40,110,{menu:true});
+  assert.ok(gaze()<.001);
+  motion.rest(false);
+  for(let i=0;i<80;i++)tick(160,115);
+  assert.ok(read('Blink')>.99&&gaze()<.001,'idle blink withdraws the entire iris');
+  for(const cue of ['nod','celebrate']){
+   motion.rest(false);motion.react(cue);
+   for(let i=0;i<(cue==='nod'?13:20);i++)tick(130,188);
+   assert.ok(read(cue==='nod'?'Blink':'Joy')>.98&&gaze()<.001);
+  }
+  motion.rest(false);motion.setActivity('working',true);
+  for(let i=0;i<24;i++)tick(152,175,{},'working');
+  assert.ok(read('Focus')>.85&&read('LookRight')>.18);
+  motion.setActivity('dreaming',true);tick(70,120,{},'dreaming');assert.equal(gaze(),0);
+  motion.setActivity('idle',true);
+  const drag=(vx,vy,count=19)=>{
+   motion.rest(false);
+   for(let i=0;i<count;i++)tick(88+i*vx,120+i*vy,{dragging:true});
+   return rotations();
+  };
+  const rest=drag(0,0),slow=drag(3,0);
+  const fast=drag(21,0);
+  assert.ok(compare(rest).every(angle=>angle>.02),'chest, head, locks and all three tail joints respond');
+  assert.ok(compare(rest)[1]>slow[1].angleTo(rest[1])*3,'speed affects lean');
+  const left=drag(-21,0);assert.ok(left[1].z>rest[1].z&&rest[1].z>fast[1].z);
+  const up=drag(0,20),down=drag(0,-20);assert.ok(up[2].x<rest[2].x&&down[2].x>rest[2].x);
+  tick(70,180);assert.ok(compare(rest)[4]>.03,'fin retains momentum on release');
+  for(let i=0;i<60;i++)tick(500,158);
+  const released=rotations();assert.ok(gaze()<.0001);
+  motion.rest(false);
+  for(let i=0;i<80;i++)tick(500,158);
+  assert.ok(compare(released).every(angle=>angle<.002),'returns to the same authored frame without drift');
+  motion.rest(true);tick(153,115);assert.equal(gaze(),0);
+  motion.rest(false);tick(153,115);assert.ok(gaze()>.2);
+  motion.dispose();assert.equal(gaze(),0,'model replacement releases the overlay');
+  const replacement=await CharacterMotion.load(model);
+  replacement.attach(new Scene(),new OrthographicCamera());
+  replacement.update(1/30,0,'idle');
+  assert.equal(gaze(),0,'replacement has no stale target');
+  replacement.dispose();
+  // A model with an incomplete eye map must keep its legacy pointer turn.
+  delete eye.morphTargetDictionary.Joy;
+  const fallback=await CharacterMotion.load(model);
+  fallback.attach(new Scene(),new OrthographicCamera());
+  fallback.update(.1,0,'idle',{actor,pointer:{x:255,y:430,hovering:true},interaction:{}});
+  assert.ok(model.root.rotation.y>0&&gaze()===0);
+  fallback.dispose();
+ }finally{motion.dispose();model.dispose();}
 });
 
 test('disposing the desktop rig removes its prop and cancels a late native launch once',async t=>{
@@ -163,6 +263,16 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  camera.position.z=5;camera.updateMatrixWorld();
  motion.attach(scene,camera);
  assert.equal(scene.children.length,1);
+ for(let i=0;i<30;i++){
+  const context={sampledAtUptime:i/30,actor:{x:0,y:0,width:180,height:240},pointer:{x:100-14*i,y:140},interaction:{dragging:true}};
+  motion.contextChanged(context);motion.update(1/30,i*33,'idle',context);
+ }
+ const facing=caelis.root.quaternion.clone(),shoe=caelis.root.getObjectByName('footL').quaternion.clone();
+ assert.ok(facing.y<-.4);
+ motion.setActivity('waiting',false);motion.view();
+ assert.equal(caelis.player.oneShot,false);
+ assert.ok(facing.angleTo(caelis.root.quaternion)<.002&&shoe.angleTo(caelis.root.getObjectByName('footL').quaternion)<.002);
+ motion.contextChanged();motion.setActivity('idle',true);motion.rest(false);
  motion.preview('idle','plane_play','idle');
  for(let i=0;i<70;i++)motion.update(1/30,i*33,'idle');
  const [launch]=calls;
@@ -173,4 +283,193 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  complete(true);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(calls,[launch,['FinishPlane',launch[1],false]]);
+});
+
+test('lift holds without movement, survives reversal and eases down before sleep',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ const m=await fromShipped(source),scene=new Scene(),camera=new OrthographicCamera();
+ const motion=await CharacterMotion.load(m);
+ motion.attach(scene,camera);
+ const point=name=>m.root.worldToLocal(m.root.getObjectByName(name).getWorldPosition(new Vector3()));
+ let context,x=240,time=0;
+ const sample=(velocity,dragging=true)=>{
+  context={sampledAtUptime:time,actor:{x:x-90,y:0,width:180,height:240},pointer:{x,y:98,hovering:false},interaction:{dragging}};
+  motion.contextChanged(context);
+  x+=velocity/8;
+ };
+ const tick=(activity='idle')=>{
+  motion.update(1/32,time*1000,activity,context);motion.view();time+=1/32;
+  m.root.updateMatrixWorld(true);
+ };
+ try{
+  const height=()=>point('root').y;
+  tick();
+  const start=height();
+  sample(0);
+  for(let i=0;i<24;i++)tick();
+  const swing=[];
+  for(let i=0;i<80;i++){
+   tick();
+   assert.ok(height()>start+.07,'still held after velocity expires');
+   swing.push(point('footL').z-point('footR').z);
+  }
+  assert.ok(Math.min(...swing)<-.04&&Math.max(...swing)>.04,'feet keep swinging');
+  for(const sign of [1,-1]){
+   for(let i=0;i<42;i++){
+    if(i%4===0)sample(580*sign);
+    tick();
+    assert.equal(m.root.rotation.y,0);
+    assert.ok(height()>start+.07);
+    for(const side of ['L','R']){
+     assert.ok(point('hand'+side).y<point('upper_arm'+side).y-.18,'relaxed arms');
+    }
+   }
+  }
+  sample(0,false);tick();
+  assert.ok(height()>start+.05,'avoid snapping to the floor');
+  for(let i=0;i<42;i++)tick();
+  assert.ok(Math.abs(height()-start)<.002,'return to the standing pose');
+  sample(0);
+  for(let i=0;i<24;i++)tick();
+  assert.ok(height()>start+.07);
+  motion.setActivity('dreaming',true);motion.view();
+  assert.equal(m.player.clip,'dream');assert.equal(m.root.rotation.y,0);
+  assert.ok(Math.abs(height()-start)<.002,'sleep cancels suspension');
+  assert.equal(motion.react('nod'),false);
+  for(let i=0;i<18;i++){if(i%4===0)sample(450);tick('dreaming');}
+  assert.equal(m.root.rotation.y,0);
+  const eye=m.root.getObjectByName('acting_iris').children[0];
+  assert.ok(eye.morphTargetInfluences[eye.morphTargetDictionary.Blink]>.99);
+  sample(0,false);motion.setActivity('waiting',true);
+  assert.equal(m.player.clip,'ask');
+  for(let i=0;i<75;i++)tick('waiting');
+  assert.equal(m.player.clip,'idle');assert.equal(m.player.oneShot,false);
+ }finally{motion.dispose();m.dispose();}
+});
+
+test('hover greets once, respects interruptions and cooldown, and an unmapped figure stays quiet',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ for(const mapped of [true,false]){
+  const presentation=structuredClone(source.presentation);
+  if(!mapped)delete presentation.feedback.greet;
+  const model=await fromShipped({...source,presentation});
+  const motion=await CharacterMotion.load(model);
+  motion.attach(new Scene(),new OrthographicCamera());
+  let time=0;
+  const step=(frames,hovering=true,interaction={})=>{
+   const context={actor:{x:0,y:0,width:180,height:240},pointer:{x:98,y:123,hovering},interaction};
+   motion.contextChanged(context);
+   for(let i=0;i<frames;i++)motion.update(.05,time+=50,'idle',context);
+  };
+  try{
+   step(6);assert.equal(model.player.oneShot,false);
+   step(2,false);step(6);assert.equal(model.player.oneShot,false);
+   step(4);assert.equal(model.player.feedback,mapped?'greet':undefined);
+   step(2,true,{menu:true});assert.equal(model.player.oneShot,false);
+   step(20);assert.equal(model.player.oneShot,false);
+   step(480);assert.equal(model.player.oneShot,false,'no replay while lingering');
+   step(2,false);step(10);assert.equal(model.player.oneShot,mapped);
+   motion.setActivity('working',true);assert.equal(model.player.clip,'working');
+   motion.rest(true);step(20);assert.equal(model.player.oneShot,false);
+  }finally{motion.dispose();model.dispose();}
+ }
+});
+
+test('a different skeleton and renamed actions use a clip stride with no tail or eyes',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ const gltf=await parse('frontend/public'+source.url);
+ const presentation={idle:['rest'],run:{clip:'skip',yaw:.73,strideHz:[1,1.5]},pointer:{head:'cap',chest:'stem'},turn:.3};
+ for(const [name,newName] of [['head','cap'],['chest','stem'],['footL','shoe']]){
+  gltf.scene.getObjectByName(name).name=newName;
+  for(const clip of gltf.animations)for(const track of clip.tracks)if(track.name.startsWith(name+'.'))track.name=newName+track.name.slice(name.length);
+ }
+ gltf.animations.find(a=>a.name==='idle').name='rest';
+ gltf.animations.find(a=>a.name==='lift').name='skip';
+ const model=prepareCharacter(gltf,{presentation,bundled:true,url:'renamed.glb'});
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ try{
+  const shoe=model.root.getObjectByName('shoe'),cap=model.root.getObjectByName('cap');
+  const angles=[],head=cap.quaternion.clone();
+  for(let i=0;i<70;i++){
+   const context={sampledAtUptime:i/30,actor:{x:0,y:0,width:180,height:240},pointer:{x:i<20?176:90+16*i,y:158},interaction:{dragging:i>=20}};
+   motion.contextChanged(context);motion.update(1/30,i*33,'idle',context);
+   if(i===18)assert.ok(head.angleTo(cap.quaternion)>.10);
+   if(i>36)angles.push(shoe.quaternion.clone());
+  }
+  assert.ok(angles.some(q=>angles[0].angleTo(q)>.25));
+  assert.ok(Math.abs(model.root.rotation.y-.73)<.001);
+ }finally{motion.dispose();model.dispose();}
+});
+
+test('scheduled clips leave quiet gaps, yield to input and never replay during waiting',()=>{
+ const player=new CharacterAnimation(new Object3D(),['rest','look','stretch','type','ask'].map(name=>track(name)),{
+  idle:['rest','look','stretch'],activities:{working:'type'},feedback:{waiting:'ask'},
+  intervals:{look:[15,30],stretch:[45,90],type:[12,20]},
+ },{random:()=>0});
+ try{
+  step(player,14);assert.equal(player.clip,'rest');
+  step(player,1.5);assert.equal(player.clip,'look');
+  step(player,1);assert.equal(player.clip,'rest');
+  const changes=[];
+  for(let i=0;i<35*30&&player.clip!=='stretch';i++){
+   const before=player.clip;player.update(1/30);
+   if(before!==player.clip)changes.push(player.clip);
+  }
+  assert.deepEqual(changes,['look','rest','stretch']);
+  player.update(.05,true);assert.equal(player.clip,'rest');
+  player.setActivity('waiting');assert.equal(player.clip,'ask');
+  step(player,2);assert.equal(player.clip,'rest');
+  step(player,60);assert.equal(player.clip,'rest');
+  player.setActivity('working');assert.equal(player.clip,'type');
+  step(player,3);assert.equal(player.clip,'rest');
+  player.react('waiting');step(player,2);assert.equal(player.clip,'rest','feedback must not restart work');
+  // Only neutral time counts: two 1 s clips and two .4 s fades precede the 12 s gap.
+  let elapsed=5;
+  while(player.clip==='rest'&&elapsed<16){player.update(1/30);elapsed+=1/30;}
+  assert.equal(player.clip,'type');
+  assert.ok(elapsed>=14.8&&elapsed<15.1,'work must resume after 12 quiet seconds');
+  player.setActivity('idle');assert.equal(player.clip,'rest');
+  for(let i=0;i<600;i++)player.update(.05,true);
+  player.update(.05);assert.equal(player.clip,'rest');
+ }finally{player.dispose();}
+});
+
+test('a released lift allows ambient clips to resume after the spring settles',async()=>{
+ const {DragMotion}=await server.ssrLoadModule('/src/character/drag-run.ts');
+ const player=new CharacterAnimation(new Object3D(),['stand','look','hold'].map(name=>track(name)),{
+  idle:['stand','look'],intervals:{look:[15,15]},lift:'hold',
+ });
+ const drag=new DragMotion(undefined,player.liftDuration);
+ const held={pointer:{x:90,y:120},interaction:{dragging:true}};
+ const tick=context=>{
+  drag.update(1/30,context);
+  player.setDrag(drag.phase,drag.amount);
+  player.update(1/30,!!context);
+ };
+ try{
+  for(let i=0;i<30;i++)tick(held);
+  for(let i=0;i<14*30;i++)tick();
+  assert.equal(player.clip,'stand');
+  for(let i=0;i<4*30&&player.clip==='stand';i++)tick();
+  assert.equal(player.clip,'look');
+ }finally{player.dispose();}
+});
+
+test('rapid work re-entry preserves the pose still fading out',()=>{
+ const root=new Object3D();
+ const rest=new AnimationClip('stand',1,[new NumberKeyframeTrack('.position[y]',[0,1],[0,0])]);
+ const type=new AnimationClip('type',4,[new NumberKeyframeTrack('.position[y]',[0,2,4],[0,1,0])]);
+ const player=new CharacterAnimation(root,[rest,type],{
+  idle:['stand'],activities:{working:'type'},intervals:{type:[12,20]},
+ });
+ try{
+  player.setActivity('working');step(player,2);
+  player.setActivity('idle');player.update(.1);
+  const before=root.position.y;
+  assert.ok(before>.8);
+  player.setActivity('working');
+  assert.ok(Math.abs(root.position.y-before)<1e-5);
+  step(player,2);assert.equal(player.clip,'stand');
+ }finally{player.dispose();}
 });

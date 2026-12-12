@@ -8,9 +8,11 @@ const clamp=(x:number,min:number,max:number)=>Math.max(min,Math.min(max,x));
 
 /** Observe existing native snapshots. Never write placement or call the backend. */
 export class DragMotion {
+ constructor(private settings={yaw:1.15,strideHz:[1.35,2.5]},private liftDuration?:number){}
  private snapshot:DesktopContext|undefined;
  private previous:{x:number;y:number;time:number}|undefined;
  private clock=0;private age=Infinity;private targetSpeed=0;private targetYaw=0;
+ velocityX=0;velocityY=0;
  private speed=new Spring();private blend=new Spring();private facing=new Spring();
  phase=0;amount=0;yaw=0;pace=0;
  update(dt:number,context?:DesktopContext){
@@ -26,32 +28,42 @@ export class DragMotion {
      if(elapsed>.008&&elapsed<.6){
       const scale=clamp(context.actor.width/180,.65,1.6);
       const vx=(x-this.previous.x)/elapsed/scale,vy=(y-this.previous.y)/elapsed/scale;
+      this.velocityX=clamp(vx/650,-1,1);this.velocityY=clamp(vy/650,-1,1);
       this.targetSpeed=clamp(Math.hypot(vx,vy),0,1400);this.age=0;
-      if(this.targetSpeed>18)this.targetYaw=Math.abs(vx)>Math.abs(vy)*.22?Math.sign(vx)*1.15:0;
+      if(this.targetSpeed>18)this.targetYaw=Math.abs(vx)>Math.abs(vy)*.22?Math.sign(vx)*this.settings.yaw:0;
      }
     }
     this.previous={x,y,time};
    }else this.previous=undefined;
   }
   if(!dragging){this.previous=undefined;this.targetSpeed=0;this.targetYaw=0;}
+  if(!dragging||this.age>=.22||this.targetSpeed<=18)this.velocityX=this.velocityY=0;
+  // A held clip uses its own tempo. Stale motion samples release inertia,
+  // while the native drag flag alone keeps the character suspended.
+  if(this.liftDuration){
+   this.amount=this.blend.step(dragging?1:0,dt,dragging?.19:.32);
+   this.phase=(this.phase+dt*Math.PI*2/this.liftDuration*this.amount)%(Math.PI*2);
+   return this;
+  }
   const speed=this.speed.step(dragging&&this.age<.22?this.targetSpeed:0,dt,.18);
   this.pace=clamp(speed/650,0,1);
   this.amount=this.blend.step(dragging?clamp((speed-12)/90,0,1):0,dt,dragging?.16:.30);
   this.yaw=this.facing.step(this.targetYaw,dt,.26);
   // Keep phase continuous through reversals and easing out; no repeated start frame.
-  this.phase=(this.phase+dt*Math.PI*2*(1.35+this.pace*1.15)*this.amount)%(Math.PI*2);
+  const [slow,fast]=this.settings.strideHz;
+  this.phase=(this.phase+dt*Math.PI*2*(slow+this.pace*(fast-slow))*this.amount)%(Math.PI*2);
   return this;
  }
- reset(){this.snapshot=undefined;this.previous=undefined;this.age=Infinity;this.targetSpeed=this.targetYaw=0;this.speed.reset();this.blend.reset();this.facing.reset();this.phase=this.amount=this.yaw=this.pace=0;}
+ reset(){this.velocityX=this.velocityY=0;this.snapshot=undefined;this.previous=undefined;this.age=Infinity;this.targetSpeed=this.targetYaw=0;this.speed.reset();this.blend.reset();this.facing.reset();this.phase=this.amount=this.yaw=this.pace=0;}
 }
 
 type Bone={node:Object3D;bind:Quaternion;position:Vector3;before:Quaternion;beforePosition:Vector3};
 /** A local gait over the authored rig. Native Window Server remains movement owner. */
 export class DragRunPose {
- readonly motion=new DragMotion();
  readonly supported:boolean;
  private bones=new Map<string,Bone>();private nearRun:NearGesturePose;
  private rootPosition=new Vector3();private rootRotation=new Quaternion();private applied=false;
+ private position=new Vector3();
  private q=new Quaternion();private euler=new Euler();private xAxis=new Vector3(1,0,0);
  constructor(private root:Object3D){
   this.nearRun=new NearGesturePose(root);
@@ -61,17 +73,28 @@ export class DragRunPose {
   }
   this.supported=root.userData.desktopPetLocomotion==='drag-run-v1'&&['leg.L','leg.R','knee.L','knee.R','foot.L','foot.R'].every(n=>this.bones.has(n));
  }
- restore(){
-  if(!this.applied)return;
-  for(const b of this.bones.values()){b.node.quaternion.copy(b.before);b.node.position.copy(b.beforePosition);}
-  this.root.position.copy(this.rootPosition);this.root.quaternion.copy(this.rootRotation);this.applied=false;
+ // When an activity change draws between ticks, swap the sampled pose
+ // back without advancing wrist springs or touching the native snapshot.
+ private swap(node:Object3D,rotation:Quaternion,position:Vector3){
+  this.q.copy(node.quaternion);this.position.copy(node.position);
+  node.quaternion.copy(rotation);node.position.copy(position);
+  rotation.copy(this.q);position.copy(this.position);
  }
+ private exchange(){
+  for(const b of this.bones.values())this.swap(b.node,b.before,b.beforePosition);
+  this.swap(this.root,this.rootRotation,this.rootPosition);
+  this.applied=!this.applied;
+ }
+ restore(){
+  if(!this.applied)return false;
+  this.exchange();return true;
+ }
+ resume(){if(!this.applied)this.exchange();}
  private angle(name:string,angle:number,weight:number){
   const b=this.bones.get(name);if(!b)return;
   b.node.quaternion.slerp(this.q.copy(b.bind).multiply(new Quaternion().setFromAxisAngle(this.xAxis,angle)),weight);
  }
- apply(dt:number,context?:DesktopContext){
-  const {amount,phase,pace,yaw}=this.motion.update(dt,context);
+ apply(dt:number,{amount,phase,pace,yaw}:DragMotion){
   if(!this.supported||amount<.00001)return;
   for(const b of this.bones.values()){b.before.copy(b.node.quaternion);b.beforePosition.copy(b.node.position);}
   this.rootPosition.copy(this.root.position);this.rootRotation.copy(this.root.quaternion);this.applied=true;
@@ -103,5 +126,5 @@ export class DragRunPose {
   this.angle('hair.L',airplane?flight.sideHairTrail:.09,amount);this.angle('hair.R',airplane?flight.sideHairTrail:.09,amount);
   this.nearRun.apply(dt,undefined,true,{amount,phase,pace,airplane});
  }
- rest(){this.restore();this.motion.reset();this.nearRun.reset();}
+ rest(){this.restore();this.nearRun.reset();}
 }

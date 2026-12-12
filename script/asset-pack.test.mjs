@@ -31,6 +31,14 @@ test('verified import is exact, rejects extra source files, symlinks and corrupt
   invalid.characters[1].variants[0].presentation.feedback.touch='not-in-the-glb';
   writeFileSync(join(source,manifestPath),JSON.stringify(invalid));
   await assert.rejects(verifyPack(source),/missing or ambiguous mapped clip/);
+  const missingLift=structuredClone(m);
+  missingLift.characters[1].variants[0].presentation.lift='absent';
+  writeFileSync(join(source,manifestPath),JSON.stringify(missingLift));
+  await assert.rejects(verifyPack(source),/missing or ambiguous mapped clip/);
+  const broken=structuredClone(m);
+  broken.characters[1].variants[0].presentation.pointer.tail[2]='tail.missing';
+  writeFileSync(join(source,manifestPath),JSON.stringify(broken));
+  await assert.rejects(verifyPack(source),/missing or ambiguous pointer node/);
   writeFileSync(join(source,manifestPath),JSON.stringify(m));
   const original=readFileSync(join(dest,m.files[0].path));
   writeFileSync(join(source,'authoring.blend'),'private');await assert.rejects(importPack(source,dest),/unlisted/);rmSync(join(source,'authoring.blend'));
@@ -63,6 +71,9 @@ test('v5 validates presentation and visibility while v4 manifests retain their o
  reject(m=>{m.characters[1].hidden='yes';});
  reject(m=>{m.characters[1].variants[0].presentation.feedback.click='nod';});
  reject(m=>{m.characters[1].variants[0].presentation.turn=2;});
+ reject(m=>{m.characters[1].variants[0].presentation.pointer.tail=['tail'];});
+ reject(m=>{m.characters[1].variants[0].presentation.pointer.chest='head';});
+ reject(m=>{m.characters[0].variants[0].presentation.pointer=m.characters[1].variants[0].presentation.pointer;});
  reject(m=>{m.characters[1].variants[0].presentation.idle.push('idle');});
  reject(m=>{m.characters[1].variants[0].presentation.rig='desktop-pet-v1';});
  const legacy=readManifest();
@@ -72,4 +83,39 @@ test('v5 validates presentation and visibility while v4 manifests retain their o
   for(const variant of character.variants)delete variant.presentation;
  }
  assert.equal(validateManifest(legacy),legacy);
+});
+
+test('v6 validates optional motion settings and keeps shipped v5 mappings readable',()=>{
+ const edit=fn=>{
+  const pack=readManifest(),p=pack.characters[1].variants[0].presentation;
+  delete p.lift;
+  p.run={clip:'skip',yaw:1.04,strideHz:[1.05,1.97]};
+  fn(p);
+  return ()=>validateManifest(pack);
+ };
+ for(const invalid of [
+  p=>p.lift='hang',p=>{delete p.run;p.lift=p.idle[0]},p=>{delete p.run;p.lift='../hang'},
+  p=>p.run.yaw=3,p=>p.run.strideHz=[2,1],p=>p.run.strideHz=[1,NaN],p=>p.run.clip=p.idle[0],
+  p=>p.pointer.origin=[0,1.5],p=>p.pointer.inertia=-1,p=>p.pointer.hair=['h.ead'],p=>p.run.path='foo.glb',
+ ])assert.throws(edit(invalid));
+ assert.doesNotThrow(edit(p=>{p.pointer={head:'crown',chest:'trunk'};}));
+ const old=readManifest();old.contractVersion=5;
+ for(const character of old.characters)for(const {presentation:p} of character.variants){
+  delete p.intervals;delete p.run;delete p.lift;delete p.feedback.greet;
+  if(p.pointer){delete p.pointer.origin;delete p.pointer.inertia;}
+ }
+ assert.equal(validateManifest(old),old);
+});
+
+test('timed motion requires dedicated clips and valid quiet intervals; v6 stays untimed',()=>{
+ const pack=readManifest(),p=pack.characters[1].variants[0].presentation;
+ for(const change of [
+  v=>v.intervals.peek=[30,15],v=>v.intervals.sway=[0,10],v=>delete v.intervals.working,
+  v=>v.feedback.touch='peek',v=>v.intervals.idle=[1,2],
+ ]){
+  const copy=structuredClone(pack);change(copy.characters[1].variants[0].presentation);
+  assert.throws(()=>validateManifest(copy));
+ }
+ pack.contractVersion=6;assert.throws(()=>validateManifest(pack));
+ delete p.intervals;assert.equal(validateManifest(pack),pack);
 });

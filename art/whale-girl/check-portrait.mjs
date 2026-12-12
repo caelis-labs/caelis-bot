@@ -15,6 +15,7 @@ async function standingPortrait(path) {
   const painted=new Map();
   const names=['Warm ivory sclera','Porcelain sclera','Graduated sapphire','Indigo lash line',
     'Plum outer lash R','Plum outer lash L','Violet pupil R','Violet pupil L',
+    'Submerged pupil light R','Submerged pupil light L',
     'Warm lip tint','Smile interior','Peach blush gradient'];
   scene.traverse(mesh=>{
     const name=mesh.material?.name;
@@ -23,7 +24,7 @@ async function standingPortrait(path) {
     const jaw = mesh.morphTargetDictionary?.MouthClose;
     if (jaw !== undefined) mesh.morphTargetInfluences[jaw] = 0;
     const geometry=mesh.geometry;
-    if(['Indigo lash line','Smile interior'].includes(name)){
+    if(['Indigo lash line','Smile interior','Graduated sapphire','Porcelain sclera'].includes(name)){
       const c=geometry.attributes.color;
       if(c && mesh.material.vertexColors){
         let min=Infinity,max=-Infinity;
@@ -42,10 +43,11 @@ async function standingPortrait(path) {
   });
   const eyes=[[-1,'R'],[1,'L']].map(([side,label])=>{
     const pieces=name=>groups.get(name).filter(triangle=>triangle[0].x*side>0);
-    const eye=pieces(groups.has('Warm ivory sclera')?'Warm ivory sclera':'Porcelain sclera'), iris=pieces('Graduated sapphire');
+    const eye=pieces('Warm ivory sclera'), iris=pieces('Graduated sapphire');
     const lash=pieces('Indigo lash line'), outer=pieces('Plum outer lash '+label);
     const pupil=pieces('Violet pupil '+label);
-    return measure(eye,iris,lash,outer,pupil);
+    const light=pieces('Submerged pupil light '+label);
+    return measure(eye,iris,lash,outer,pupil,light);
   });
   return {eyes,groups,painted};
 }
@@ -136,7 +138,7 @@ function checkLip(groups) {
   }
 }
 
-function measure(eye,iris,lash,wing,pupil) {
+function measure(eye,iris,lash,wing,pupil,light) {
   const {left,right,low,high}=bounds(eye);
   const width=right-left, height=high-low;
   const irisBounds=bounds(iris), pupilBounds=bounds(pupil);
@@ -156,7 +158,9 @@ function measure(eye,iris,lash,wing,pupil) {
       centralSamples++;
     }
   }
-  return {width,height,low,high,pupilY:(pupilBounds.high+pupilBounds.low)/2,
+  const glimmer=bounds(light);
+  const pupilLightAspect=(glimmer.high-glimmer.low)/(glimmer.right-glimmer.left);
+  return {width,height,low,high,pupilLightAspect,pupilY:(pupilBounds.high+pupilBounds.low)/2,
     pupilX:(pupilBounds.left+pupilBounds.right)/2,irisWidth:(irisBounds.right-irisBounds.left)/width,
     white:white/aperture,roundness:aperture/(samples*height),lash:centralThickness/centralSamples};
 }
@@ -169,9 +173,13 @@ for(const name of ['Indigo lash line','Smile interior']){
   const color=painted.get(name);
   assert.ok(color && color.max-color.min>.01 && color.min<.60,'lost exported face paint on '+name);
 }
+const iris=painted.get('Graduated sapphire'),reflection=painted.get('Porcelain sclera');
+assert.ok(iris?.min<.06 && iris.max>.65,'missing indigo-to-sky iris paint');
+assert.ok(reflection?.min>.35 && reflection.min<.8 && reflection.max>.9,
+  'the reflection must fade from a bright core to a tinted rim');
 checkLip(groups);
 checkSclera(groups);
-for (const key of ['width','height','low','high','pupilY','roundness','irisWidth','white','lash']) {
+for (const key of ['width','height','low','high','pupilLightAspect','pupilY','roundness','irisWidth','white','lash']) {
   assert.ok(Math.abs(eyes[0][key]-eyes[1][key])<1e-5,'resting eyes differ in '+key);
 }
 assert.ok(Math.abs(eyes[0].pupilX+eyes[1].pupilX)<1e-5,'pupils differ in distance from midline');
@@ -181,6 +189,8 @@ for (const eye of eyes) {
   assert.ok(scale('height')>1.00 && scale('height')<1.10,'standing eye height at equal pupil spacing');
   assert.ok(eye.white>.22 && eye.white<.40,'sclera must remain visible on either side of the iris');
   assert.ok(eye.irisWidth>.59 && eye.irisWidth<.73,'iris does not match the illustrated opening');
+  assert.ok(eye.height/eye.width>.86 && eye.roundness>.78,'keep the softly rounded lid opening');
+  assert.ok(eye.pupilLightAspect>1.25 && eye.pupilLightAspect<2.05,'keep a short oval pupil');
   assert.ok(eye.lash>baseline.lash*.61,'upper lash lost its weight');
 }
 console.log('Whale Girl standing eyes',JSON.stringify(eyes));

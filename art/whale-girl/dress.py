@@ -21,12 +21,12 @@ def mary_janes(surface,tube,leather,stocking,welt,brass):
                 rear=(1+sin(a))/2
                 x=cos(a)*(.078-.018*rear)
                 y=-.032+.127*sin(a)
-                arch=.017*exp(-((y-.029)/.048)**2)+.019*rear**4
-                z=(.003+arch,.009+arch,.019+arch,.036+.021*rear+.006*cos(a)**2,
-                   .055+.023*rear-.004*cos(a)**2,.066+.021*rear,.065+.022*rear,.052+.022*rear)[row]
+                arch=.026*exp(-((y-.029)/.048)**2)+.028*rear**4
+                z=(.003+arch,.009+arch,.019+arch,.041+.032*rear+.006*cos(a)**2,
+                   .063+.040*rear-.005*cos(a)**2,.073+.040*rear,.071+.040*rear,.052+.028*rear)[row]
                 scale=(.93,.99,1,.995,.90,.99,.92,.88)[row]
                 if row>=5:
-                    x=.053*cos(a);y=.010+.066*sin(a)
+                    x=.063*cos(a);y=.004+.081*sin(a)
                 verts.append((sign*(.119+x*scale),y,z))
                 if row:
                     k=(row-1)*steps+j;n=(row-1)*steps+(j+1)%steps
@@ -56,20 +56,23 @@ def mary_janes(surface,tube,leather,stocking,welt,brass):
             return surface(name+"."+side,vertices,quads,mat,joint,1)
         foot_piece("Stocking instep",rings,stocking)
         foot_piece("Mary Jane heel",[(.066,.003,.040,.028),(.066,.006,.045,.030),
-                   (.064,.024,.048,.033),(.062,.032,.050,.034)],welt)
+                   (.064,.036,.048,.033),(.062,.047,.050,.034)],welt)
         verts,faces=[],[]
         for i in range(29):
             u=2*i/28-1
             for j in range(4):
-                y=-.075+.035*u*u+(j-1.5)*.0048
-                z=.057+.023*sqrt(max(0,1-u*u))+.006*u+.0031*(j-1.5)
+                y=-.060+.027*u*u+(j-1.5)*.009
+                z=.087+.036*sqrt(max(0,1-u*u))+.002*u+.0046*(j-1.5)
                 verts.append((sign*(.119+.064*u),y,z))
                 if i and j:
                     k=len(verts)-1;faces.append((k-5,k-4,k,k-1))
         surface("Mary Jane instep strap."+side,verts,faces,leather,joint,1)
-        tube("Mary Jane brass clasp."+side,[(sign*x,y,z,.0027,.0027) for x,y,z in
-             ((.171,-.054,.073),(.177,-.051,.065),(.178,-.037,.065),
-              (.172,-.040,.076),(.171,-.054,.073))],brass,joint)
+        for d in (-1,1):
+            tube(f"Mary Jane bow {d}.{side}",[(sign*(.18+d*x*.40),-.045+d*x*.84,.09+z,w,h)
+                 for x,z,w,h in [(0,0,.009,.006),(.016,.002,.015,.012),
+                                  (.029,.008,.023,.017),(.036,.011,.017,.010)]],leather,joint)
+        tube("Mary Jane brass clasp."+side,[(sign*.18,-.054,.077,.006,.006),
+             (sign*.18,-.059,.088,.016,.012),(sign*.18,-.054,.102,.006,.006)],brass,joint)
 
 
 def finish_skirt(skirt, surface, fabric, white):

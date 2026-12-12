@@ -1,4 +1,4 @@
-"""Blender authoring check for the continuous figure and its five performances."""
+"""Blender authoring check for the continuous figure and its performances."""
 import bpy
 import bmesh
 from mathutils.bvhtree import BVHTree
@@ -7,6 +7,16 @@ scene = bpy.context.scene
 body = scene.objects['Whale Girl / continuous figure']
 rig = body.find_armature()
 assert rig and len([o for o in scene.objects if o.type == 'ARMATURE']) == 1
+# Thin, reversed hair shells should follow every lock through fitting.
+# Detached contours leave solid dark hooks at the ends of moving curls.
+shells = [o for o in scene.objects if o.name.startswith("Contour / Hair /")]
+assert shells, "no hair outlines"
+for shell in shells:
+    lock = scene.objects[shell.name.removeprefix("Contour / ")]
+    assert len(shell.data.vertices) == len(lock.data.vertices)
+    gap = max((a.co-b.co).length for a,b in zip(shell.data.vertices,lock.data.vertices))
+    assert gap < .004, (shell.name, "detached contour", gap)
+
 bm = bmesh.new()
 bm.from_mesh(body.data)
 assert all(e.is_manifold for e in bm.edges), 'body has an open or non-manifold edge'
@@ -38,16 +48,63 @@ def intersections(mesh):
 
 assert intersections(body.data) == 0, 'rest mesh intersects itself'
 depsgraph = bpy.context.evaluated_depsgraph_get()
+
+def surface(obj):
+    mesh = obj.evaluated_get(depsgraph).data
+    return BVHTree.FromPolygons([v.co[:] for v in mesh.vertices], [p.vertices[:] for p in mesh.polygons])
+
+
+shoes = [o for o in scene.objects if o.name.startswith(('Mary Jane upper.', 'Mary Jane heel.'))]
+skirt = scene.objects['Caelis / sage flared skirt']
+assert len(shoes) == 4
 failures = []
-for name in ('idle','working','attention','nod','celebrate'):
+for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','lift'):
     anim = rig.animation_data
     anim.action = bpy.data.actions[name]
     anim.action_slot = anim.action.slots[0]
     first,last = map(int,anim.action.frame_range)
-    for frame in range(first,last+1):
-        scene.frame_set(frame)
+    # Sample between keys as the hanging feet swing below the lace.
+    steps = 2 if name == 'lift' else 1
+    samples = (last-first)*steps+1
+    for sample in range(samples):
+        frame = first+sample/steps
+        scene.frame_set(int(frame),subframe=frame%1)
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,count))
-    print(name,last-first+1,'frames checked',flush=True)
+        # The stocking and shoe meshes share their foot's lateral motion.
+        # Keep the whole shoe on its side of the midline during leg swings.
+        for shoe in shoes:
+            side = 1 if shoe.name.endswith('.L') else -1
+            if any(side * v.co.x <= 0 for v in shoe.evaluated_get(depsgraph).data.vertices):
+                failures.append((name,frame,shoe.name,'crossed midline'))
+        if name == 'lift':
+            hem = surface(skirt)
+            for shoe in shoes:
+                if surface(shoe).overlap(hem):
+                    failures.append((name,frame,shoe.name))
+    print(name,samples,'samples checked',flush=True)
+
+# A clean key pose at either end can still pinch the underarm at a
+# partial rotation, especially when lifting a working or waiting figure.
+def sample_pose(name, frame):
+    anim.action = bpy.data.actions[name]
+    anim.action_slot = anim.action.slots[0]
+    scene.frame_set(frame)
+    return [bone.matrix_basis.copy() for bone in rig.pose.bones]
+
+
+transitions = [('working',60,1),('working',38,36),('listen',30,1),
+               ('ask',19,1),('peek',38,1),('sway',44,1)]
+for name, frame, held in transitions:
+    first,second = sample_pose(name,frame),sample_pose('lift',held)
+    anim.action = None
+    for weight in (.15,.25,.35,.45,.55,.65,.75,.85):
+        for bone,start,end in zip(rig.pose.bones,first,second):
+            bone.matrix_basis = start.lerp(end, weight)
+        depsgraph.update()
+        count = intersections(body.evaluated_get(depsgraph).data)
+        if count:
+            failures.append((name,frame,'lift',held,weight,count))
+print(len(transitions)*8,'suspension blends checked',flush=True)
 assert not failures, failures

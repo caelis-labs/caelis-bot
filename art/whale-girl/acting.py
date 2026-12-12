@@ -1,5 +1,5 @@
 """Character-specific acting keys for the five basic desktop clips."""
-from math import atan2, pi, sin, sqrt
+from math import atan2, cos, pi, sin, sqrt
 import bpy
 from mathutils import Quaternion, Vector
 from portrait import lids
@@ -14,11 +14,17 @@ def shape_portrait(face, pieces):
         brow=name.startswith("Arched brow")
         lash=name.startswith("Swept upper lash")
         mouth=name.startswith(("Coral smile","Smile opening","Smile canine"))
-        obj["caelisLayer"]="acting_iris" if name.startswith("Sapphire iris") else "acting_ink"
+        eye=name.startswith(("Sapphire iris","Ink pupil","Pupil glimmer","Key reflection","Lower reflection"))
+        obj["caelisLayer"]="acting_iris" if eye else "acting_ink"
         source=[v.co.copy() for v in obj.data.vertices]
         keys=[obj.shape_key_add(name=n) for n in ("Basis","Focus","Joy","Alert","Blink")]
+        gaze=[]
+        if eye:
+            gaze=[(obj.shape_key_add(name="Look"+direction),dx,dz) for direction,dx,dz in (
+                ("Left",-.023,0),("Right",.023,0),("Up",0,.016),("Down",0,-.016))]
         if mouth:
             keys.append(obj.shape_key_add(name="MouthClose"))
+        targets=[(k,0,0) for k in keys]+gaze
         for i,(x,y,z) in enumerate(source):
             def depth(x,z):
                 hit,p,_,_=face.ray_cast(Vector((x,-1,z)),Vector((0,1,0)))
@@ -28,17 +34,30 @@ def shape_portrait(face, pieces):
             offset=y-depth(x,z)
             u=(abs(x)-.175)/.114
             arch=max(0,1-u*u)
-            for key in keys:
-                style=key.name
+            for key,dx,dz in targets:
+                style="Basis" if dx or dz else key.name
                 if style=="Blink":
                     style="Basis" if mouth or brow else "Joy"
                 nx,nz,dy=x,z,offset
+                if dx or dz:
+                    # Preserve the iris crop at both lids. The gradient, pupil and
+                    # reflections travel together on the curved facial surface.
+                    lo,hi=lids(abs(x))
+                    t=(z-lo)/(hi-lo)
+                    nx+=dx
+                    low,high=lids(abs(nx))
+                    nz=low+t*(high-low)+dz*4*t*(1-t)
                 if mouth:
                     # The jaw is independent of the blink, brow and gaze.
                     # The lips meet along an arc; the tongue and tooth retreat
                     # behind that seam instead of leaving a white horizontal line.
-                    nx=.90*x
+                    nx=.975*x
                     nz=1.213+(z-1.214)*1.15+.0014*x/.073
+                    if style in ("Focus","Alert"):
+                        # The jaw key is additive. Round the vowel while
+                        # thinking and turn the corners down for a pout.
+                        nx-=(.34 if style=="Focus" else .29)*x
+                        nz-=(.011 if style=="Focus" else .025)*(x/.073)**2
                     if style=="MouthClose":
                         nx=.75*x
                         nz=1.211+.009*(x/.073)**2+(z-1.214)*.057
@@ -48,7 +67,7 @@ def shape_portrait(face, pieces):
                             dy=-.00765 if name=="Smile opening" else -.00725
                             nz=1.211+.009*(x/.073)**2+(z-1.214)*.020
                 elif brow:
-                    nz+= {"Basis":-.010,"Focus":-.018+.023*u+(.007 if x<0 else 0),"Joy":.012-.018*u,"Alert":.026}[style]
+                    nz+= {"Basis":-.010,"Focus":.012-.009*u+(.013 if x<0 else 0),"Joy":.012-.018*u,"Alert":-.037+.046*u}[style]
                 elif style=="Joy":
                     # The closed lid forms an upward arc; withdraw the eye paint
                     # just beneath it so no iris is exposed at either corner.
@@ -65,21 +84,23 @@ def shape_portrait(face, pieces):
                             # Carry the sideways gaze along the lid margins.
                             # A full iris has little spare white at either end.
                             lo,hi=lids(abs(x))
-                            nx-=.010
+                            nx-=.006
                             low,high=lids(abs(nx))
                             nz=low+(z-lo)*(high-low)/max(.001,hi-lo)
-                        nz=1.343+.014*u+(nz-1.345)*(.52 if nz>1.345 else .91)
+                        nz=1.340-.004*u+(nz-1.345)*(1.10 if nz>1.345 else .92)
                         if lash:
                             top=lids(abs(x))[1]
-                            nz+=.57*max(0,z-top)
+                            nz+=.10*max(0,z-top)
                     else:
                         # Share a single resting aperture across both eyes.
-                        half=z-1.335
+                        half=nz-1.335
                         aperture=.935 if half>0 else .89
                         nz=1.334+half*aperture
                         # The standing drawing shows more iris above the pupil.
                         opening=.40
                         nz+=opening*max(0,nz-1.335)+.055*max(0,1.335-nz)
+                elif style=="Alert":
+                    nz=1.333+.023*u+(nz-1.345)*(.83 if nz>1.345 else .90)
                 # Register all painted layers to the same pupil in each eye.
                 # Reproject *after* fitting so the ink stays on the curved skin.
                 eye_center=.172 if x>=0 else -.172
@@ -87,7 +108,8 @@ def shape_portrait(face, pieces):
                     nx=eye_center+.94*(nx-eye_center)
                     nz-=.008
                 elif not mouth:
-                    nx=eye_center+.81*(nx-eye_center)
+                    local_x=abs(nx if dx else x)
+                    nx=eye_center+.798*(nx-eye_center)
                     # Open the entire painted eye around its optical center,
                     # including the blink stroke and lower lid.
                     pivot=.168 if x>=0 else -.168
@@ -95,14 +117,15 @@ def shape_portrait(face, pieces):
                     if style=="Basis":
                         # Counter the inward lean of the projected iris as
                         # the cheeks taper. Keep both pupils at the same aim.
-                        nx+=(1 if x>0 else -1)*.16*(1.348-nz)*arch
-                    nz=1.345+.944*(nz-1.345)
-                    # Lift and spread the outer third as one surface so the
-                    # white, lash and crease meet at the drawn corner.
-                    outer=max(0,min(1,(abs(x)-.219)/.054))
+                        local_arch=max(0,1-((local_x-.175)/.114)**2) if dx else arch
+                        nx+=(1 if x>0 else -1)*.16*(1.348-nz)*local_arch
+                    nz=1.345+.966*(nz-1.345)
+                    # Round the temporal corner as one surface, including the
+                    # crease, lash and sclera. Keep the alert pose distinct.
+                    outer=max(0,min(1,(local_x-.219)/.054))
                     outer=outer*outer*(3-2*outer)
-                    nx+=(1 if x>0 else -1)*.0075*outer
-                    nz+=.012*outer
+                    nx+=(1 if x>0 else -1)*.003*outer
+                    nz+=(.005 if style=="Alert" else -.002)*outer
                 key.data[i].co=(nx,depth(nx,nz)+dy,nz)
         for vertex,point in zip(obj.data.vertices,keys[0].data):
             vertex.co=point.co
@@ -123,7 +146,7 @@ def assemble_portrait(scene):
     return meshes
 
 
-def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal):
+def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal,align=0):
     """Place wrist and fingertips in chest space; keep both segment lengths."""
     bones=[rig.pose.bones[n+"."+side] for n in ("upper_arm","forearm","hand")]
     root=bones[0].bone.head_local
@@ -134,7 +157,9 @@ def solve_arm(rig, side, target, pole, fingers, palm, forearm_roll, palm_normal)
     along=(a*a-b*b+reach*reach)/(2*reach)
     outside=Vector(pole)-root
     elbow=root+axis*along+(outside-axis*outside.dot(axis)).normalized()*sqrt(max(0,a*a-along*along))
-    directions=(elbow-root,root+axis*reach-elbow,Vector(fingers))
+    lower=root+axis*reach-elbow
+    aim=Vector(fingers).normalized().lerp(lower.normalized(),align)
+    directions=(elbow-root,lower,aim)
     parent=Quaternion()
     for bone,direction in zip(bones,directions):
         rest=bone.bone.matrix_local.to_quaternion()
@@ -168,53 +193,39 @@ def author_clips(rig, meshes, fit_landmark):
     scene=bpy.context.scene
     actions=list(bpy.data.actions)
     # In each row: wrist target, elbow pole and relaxed fingertip direction.
-    rests={side:((sign*.382,-.068,.672),(sign*.324,.075,.853),(sign*.42,-.19,-.887))
+    rests={side:((sign*.438,-.087,.710),(sign*.364,.057,.854),(sign*.615,-.27,-.764))
            for side,sign in (("L",1),("R",-1))}
-    focus={"R":((-.169,-.264,1.118),(-.36,-.18,.81),(.94,-.22,.12)),
-           "L":((.122,-.221,.764),(.42,-.03,.79),(-.75,-.28,-.29))}
-    joy={"R":((-.35,-.304,1.283),(-.46,-.15,.995),(-.30,-.31,.95)),
-         "L":((.489,-.110,.822),(.31,.02,.80),(.90,-.23,-.30))}
-    frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,.89),(61,1),(121,.89)],
-            "nod":[(1,0),(13,.4),(28,0)],"attention":[(1,0),(14,1),(30,.82),(46,0)],
+    frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,0),(21,.89),(61,1),(99,.84),(121,0)],
+            "nod":[(1,0),(6,.14),(12,1),(16,1),(23,.10),(28,0)],"attention":[(1,0),(14,1),(30,.82),(46,0)],
             "celebrate":[(1,0),(12,.94),(21,1),(29,.93),(36,.98),(49,0)]}
-    closed={"idle":[(1,1),(28,1),(39,.72),(51,.44),(66,.86),(75,1),(121,1)],
-            "working":[(1,.97),(34,1),(62,.84),(82,.96),(121,.97)],
+    closed={"idle":[(1,1),(121,1)],
+            "working":[(1,1),(31,.87),(61,.50),(82,.68),(121,1)],
             "celebrate":[(1,1),(7,.54),(12,.08),(19,0),(27,.25),(34,.06),(42,.48),(49,1)],
-            "attention":[(1,1),(9,.78),(17,.43),(28,.60),(39,.92),(46,1)],
-            "nod":[(1,1),(9,.87),(15,.62),(22,.90),(28,1)]}
+            "attention":[(1,1),(8,.49),(14,.88),(26,.94),(37,.68),(46,1)],
+            "nod":[(1,1),(7,.78),(13,.95),(21,.58),(28,1)]}
     for action in actions:
         label=action.name
         rig.animation_data.action=action
         slot=action.slots[0]
         rig.animation_data.action_slot=slot
-        # Replace only the arm and hand orientations owned by this gesture.
+        # Clear the imported per-frame keys on the channels we reauthor.
+        # Otherwise a weight shift lasts one frame at each celebration beat.
         bag=action.layers[0].strips[0].channelbag(slot)
+        rotations=[joint+"."+side for side in ("L","R") for joint in ("upper_arm","forearm","hand")]
+        if label=="celebrate":
+            rotations.extend(("chest","leg.L","knee.L","foot.L"))
+        replaced={rig.pose.bones[name].path_from_id("rotation_quaternion") for name in rotations}
+        if label=="celebrate":
+            replaced.add(rig.pose.bones["leg.L"].path_from_id("location"))
         for curve in list(bag.fcurves):
-            if any('["'+joint+'.' in curve.data_path for joint in ("upper_arm","forearm","hand")) and curve.data_path.endswith("rotation_quaternion"):
+            if curve.data_path in replaced:
                 bag.fcurves.remove(curve)
         for mesh in meshes:
             keys=mesh.data.shape_keys
             anim=keys.animation_data_create()
             anim.action=None
-        # Sample the inherited neck motion before applying the key-pose tilt.
-        head=rig.pose.bones["head"]
-        neck_rest=head.bone.matrix_local.to_quaternion()
-        original={}
-        for frame,_ in frames[label]:
-            scene.frame_set(frame)
-            original[frame]=head.rotation_quaternion.copy()
-        if label in ("working","celebrate"):
-            for curve in list(bag.fcurves):
-                if curve.data_path==head.path_from_id("rotation_quaternion"):
-                    bag.fcurves.remove(curve)
-        previous_arm_keys={}
         for frame,strength in frames[label]:
             scene.frame_set(frame)
-            if label in ("working","celebrate"):
-                accent=(Quaternion((1,0,0),.064*strength) @ Quaternion((0,0,1),-.15*strength)
-                        if label=="working" else Quaternion((0,1,0),.20*strength))
-                head.rotation_quaternion=neck_rest.inverted() @ accent @ neck_rest @ original[frame]
-                head.keyframe_insert("rotation_quaternion",frame=frame,group="head")
             if label=="celebrate":
                 # Transfer weight onto the planted right foot. The left hip is
                 # under the skirt; toe and heel rise on the same leg chain.
@@ -229,46 +240,34 @@ def author_clips(rig, meshes, fit_landmark):
                 leg.location=leg.bone.matrix_local.to_quaternion().inverted() @ Vector((0,0,.052*strength))
                 leg.keyframe_insert("location",frame=frame,group=leg.name)
             for side in ("L","R"):
-                accent=joy if label=="celebrate" else focus if label in ("working","attention") else rests
                 w=0 if label in ("idle","nod") else strength*(.50 if label=="attention" else 1)
-                wrist,pole,direction=[Vector(a).lerp(Vector(b),w) for a,b in zip(rests[side],accent[side])]
-                if label=="celebrate" and side=="R":
-                    direction.x+=strength*.55*sin((frame-12)*pi/13)
-                palm=(.27+.73*w if side=="R" and label!="working" else .33 if side=="R" else .77+.13*w)
-                # In the standing pose the hands hang beside the skirt,
-                # palms towards the thighs. Turn them forward for gestures.
-                sign=1 if side=="L" else -1
-                normal=Vector((-sign*.98,.16,-.04)).lerp(Vector((0,-1,0)),w).normalized()
-                solve_arm(rig,side,fit_landmark(wrist),fit_landmark(pole),direction,
-                          1+(palm-1)*w,.76*(1-w),normal)
-                hand=rig.pose.bones["hand."+side]
-                hand.scale=(1+.07*w,)*3
-                hand.keyframe_insert("scale",frame=frame,group=hand.name)
-                for joint in ("upper_arm","forearm","hand"):
-                    bone=rig.pose.bones[joint+"."+side]
-                    # Blender interpolates quaternion channels separately.
-                    # Keep adjacent representations in the same hemisphere.
-                    q=bone.rotation_quaternion.copy()
-                    if bone.name in previous_arm_keys:
-                        q.make_compatible(previous_arm_keys[bone.name])
-                    bone.rotation_quaternion=q
-                    previous_arm_keys[bone.name]=q
-                    bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
+                # Only the frame-one standing pose defines the new arm bind.
+                # perform() solves all five gestures after fitting the sleeve.
+                if label=="idle" and frame==1:
+                    wrist,pole,direction=rests[side]
+                    sign=1 if side=="L" else -1
+                    normal=Vector((-sign*.91,.36,-.20)).normalized()
+                    solve_arm(rig,side,fit_landmark(wrist),fit_landmark(pole),direction,1,.76,normal)
+                    for joint in ("upper_arm","forearm","hand"):
+                        bone=rig.pose.bones[joint+"."+side]
+                        bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
                 spread={"thumb":.55,"index":.32,"middle":.11,"ring":-.13,"pinky":-.40}
                 for digit,fan in spread.items():
                     base=rig.pose.bones[digit+".00."+side]
                     rest=base.bone.matrix_local.to_quaternion()
                     opening=.19 if label=="idle" else w if label=="celebrate" else .18 if side=="R" else .10
+                    if label=="working":
+                        opening=.19+(opening-.19)*w
                     angle=fan*opening*(1 if side=="L" else -1)
-                    knuckle=.84*w if label=="working" and side=="R" else .035*(1-w)
+                    knuckle=.035+.025*w if label=="working" else .035*(1-w)
                     if digit=="thumb":
                         knuckle*=.70
                         if label=="working" and side=="R":
-                            angle+=.48*w
+                            angle+=.09*w
                     flex=Quaternion((0,0,1),knuckle*(1 if side=="R" else -1))
                     base.rotation_quaternion=rest.inverted() @ Quaternion((0,1,0),angle) @ flex @ rest
                     base.keyframe_insert("rotation_quaternion",frame=frame,group=base.name)
-                # Roll the finger chain towards the palm for the thinking hand.
+                # Roll the finger chain towards the palm for the typing gesture.
                 fan_axis=(rig.data.bones["pinky.01."+side].head_local-
                           rig.data.bones["index.01."+side].head_local).normalized()
                 if side=="R":
@@ -277,7 +276,7 @@ def author_clips(rig, meshes, fit_landmark):
                     for segment in ("01","02"):
                         finger=rig.pose.bones[digit+"."+segment+"."+side]
                         rest=finger.bone.matrix_local.to_quaternion()
-                        curl=.18+(.98*w if side=="R" else .39*w) if label=="working" else .07*(1-w)
+                        curl=.15+.15*w if label=="working" else .07*(1-w)
                         if digit=="thumb":
                             curl*=.57
                         relaxed=Quaternion(fan_axis,rest_curl*(.74 if segment=="02" else 1))
@@ -287,7 +286,7 @@ def author_clips(rig, meshes, fit_landmark):
             for mesh in meshes:
                 keys=mesh.data.shape_keys
                 for name in ("Focus","Joy","Alert","Blink"):
-                    active={"working":"Focus","celebrate":"Joy","attention":"Alert","nod":"Focus"}.get(label)
+                    active={"working":"Focus","celebrate":"Joy","attention":"Alert","nod":"Blink"}.get(label)
                     key=keys.key_blocks[name]
                     key.value=strength if name==active else 0
                     key.keyframe_insert("value",frame=frame)
@@ -317,4 +316,175 @@ def author_clips(rig, meshes, fit_landmark):
     rig.animation_data.action=bpy.data.actions["idle"]
     for mesh in meshes:
         mesh.data.shape_keys.animation_data.action=bpy.data.actions[mesh.name+"_idle"]
+    scene.frame_set(1)
+
+
+def fit_elbows(figure):
+    # The fitted elbow lies outside the rib cage. Keep turning forearm
+    # influence off the underarm bridge when the wrists move inward.
+    from body import smooth
+    groups=figure.vertex_groups
+    for vertex in figure.data.vertices:
+        x,y,z=vertex.co
+        if z<.745 or z>.925 or abs(x)>.34:
+            continue
+        side='.L' if x>0 else '.R'
+        weights={groups[item.group].name:item.weight for item in vertex.groups}
+        upper,fore='upper_arm'+side,'forearm'+side
+        if not weights.get(upper) or not weights.get(fore):
+            continue
+        blend=smooth(.745,.801,z)*(1-smooth(.86,.925,z))
+        # The back of the sleeve folds more tightly when the palm turns up.
+        support=.56+.18*smooth(-.020,.003,y)
+        shift=weights[fore]*support*blend*(1-smooth(.191,.278,abs(x)))
+        groups[fore].add([vertex.index],weights[fore]-shift,'REPLACE')
+        groups[upper].add([vertex.index],weights[upper]+shift,'REPLACE')
+
+
+def pose_arm(rig,side,label,frame,amount):
+    """Keep wrists clear of the bell skirt and aim elbows below the shoulder."""
+    sign=1 if side=='L' else -1
+    bones=[rig.pose.bones[name+'.'+side] for name in ('upper_arm','forearm','hand')]
+    def target(x,y,z,pole,direction,normal,roll=.15,align=0):
+        px,py,pz=pole
+        dx,dy,dz=direction
+        nx,ny,nz=normal
+        solve_arm(rig,side,(sign*x,y,z),(sign*px,py,pz),(sign*dx,dy,dz),.88,roll,
+                  Vector((sign*nx,ny,nz)),align)
+
+    def rest():
+        target(.367+.002*sign,-.046,.778,(.276,.064,.776),
+               (.76,-.41,-.54),(-.53,.68,-.56),.18)
+
+    if label=='working':
+        if frame in (1,121):
+            rest()
+            return
+        tap=sign*amount
+        target(.218+.004*tap,-.194,.845+.012*tap,(.32,-.045,.756),
+               (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
+        return
+    if label=='lift':
+        # Let the hands drop just ahead of the skirt, trailing the elbows.
+        sway=sign*sin(amount-.55)
+        target(.266+.011*sway,-.126+.022*sign*cos(amount-.52),.719+.006*sway,
+               (.255,.106,.778),(.28+.1*sway,-.52,-.85),(-.85,.44,-.23))
+        # Open the underarm fold during the blend out of typing. Counter
+        # most of that turn at the elbow so the fingers still point down.
+        upper,fore,_=bones
+        rest=upper.bone.matrix_local.to_quaternion()
+        elbow=rest @ upper.rotation_quaternion @ rest.inverted() @ fore.bone.matrix_local.to_quaternion()
+        for joint,basis,angle in ((upper,rest,.18),(fore,elbow,-.14)):
+            axis=basis.inverted() @ Vector((0,-sign,0))
+            joint.rotation_quaternion=Quaternion(axis,angle) @ joint.rotation_quaternion
+        return
+    if label in ('idle','ask','peek','sway'):
+        # These occasional gestures begin and end on the resting silhouette.
+        rest()
+    else:
+        ease=amount if label in ('nod','dream') else 0
+        target(.278+.003*sign-.009*ease,-.098-.012*ease,.736+.006*ease,
+               (.256,.13,.80),(.38,-.64,-.73),(-.79,.50,-.32))
+    relaxed=[b.rotation_quaternion.copy() for b in bones]
+    if label in ('celebrate','greet') and side=='R':
+        period=13 if label=='celebrate' else 9
+        target(.332,-.141,1.052,(.40,-.050,.84),
+               (.26-.42*sin((frame-12)*pi/period),-.07,.95),(0,-1,0),.26)
+    elif label=='celebrate':
+        target(.34,-.136,.997,(.39,.01,.825),(.63,-.17,.73),(.28,-1,0),.26)
+    elif label=='listen':
+        target(.175,-.188,.801,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
+        amount=.72+.23*amount
+    elif label=='ask' and side=='R':
+        target(.257,-.210,.829,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.32,align=.48)
+    elif label=='attention':
+        target(.216,-.147,.754,(.32,.03,.82),(-.64,-.45,-.53),(-1,.66,-.1),.26)
+    elif label=='nod':
+        target(.235,-.138,.742,(.325,.053,.794),(-.28,-.56,-.73),(-.62,.69,-.27))
+    elif label=='sway':
+        target(.32,-.156,.811,(.307,.064,.74),(.72,-.63,-.14),(-.15,.5,-.82))
+    elif label=='peek' and side=='R':
+        target(.239,-.178,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
+    elif label=='dream':
+        target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11))
+    else:
+        return
+    for bone,start in zip(bones,relaxed):
+        bone.rotation_quaternion=start.slerp(bone.rotation_quaternion,amount)
+
+
+def perform(scene,rig):
+    """Pose against the fitted joints. Angles are in chest space, in degrees."""
+    from math import radians
+    from mathutils import Euler
+    # Frame, pitch, cant, gaze direction, gesture, hair lag, tail sweep.
+    beats={
+        "idle":[(1,0,0,0,0,0,0),(49,-.25,0,0,1,.12,0),(113,0,0,0,0,0,0),
+                (121,0,0,0,0,0,0)],
+        "working":[(1,0,0,0,0,0,0),(21,9,-3,-4,1,1,-1),
+                   (39,8,-2,-3,-1,2,2),(61,5,4,4,1,-2,1),
+                   (79,8,3,2,-1,2,-2),(99,8,-1,-2,.7,1,-1),
+                   (121,0,0,0,0,0,0)],
+        "attention":[(1,0,0,0,0,0,0),(6,-4,-4,1,.35,-1,3),
+                     (14,1,-7,-5,1,5,-8),(20,-2,-4,-2,.90,-2,2),
+                     (29,2,3,3,.95,-4,-6),(37,-1,2,1,.52,3,4),
+                     (46,0,0,0,0,0,0)],
+        "nod":[(1,0,0,0,0,0,0),(6,-4,-1,0,.10,0,2),
+               (13,19,2,-1,1,-8,-4),(16,16,2,0,.88,-2,-6),
+               (23,-2,0,0,.15,6,2),(28,0,0,0,0,0,0)],
+        "celebrate":[(1,0,0,0,0,0,0),(6,3,-3,2,.25,2,6),
+                     (12,-3,6,0,.94,-5,-4),(21,-5,10,3,1,-6,-9),
+                     (29,-4,7,-2,.96,4,-5),(36,-3,9,1,1,-2,-7),
+                     (42,2,4,0,.48,5,5),(49,0,0,0,0,0,0)]
+    }
+    bones=rig.pose.bones
+    arms=('upper_arm','forearm','hand')
+    joints=['head','hair.L','hair.R','hair.back','tail.base','tail.flukes','tail.fan']
+    joints.extend(j+'.'+s for s in ('L','R') for j in arms)
+    paths={bones[j].path_from_id('rotation_quaternion') for j in joints}
+    animation=rig.animation_data
+    for label,timing in beats.items():
+        action=bpy.data.actions[label]
+        animation.action=action
+        animation.action_slot=action.slots[0]
+        curves=action.layers[0].strips[0].channelbag(action.slots[0]).fcurves
+        replaced=paths.copy()
+        if label=='idle':
+            # The imported chest has a baked location and scale on every
+            # frame. Replace both so the breath can interpolate between keys.
+            chest=bones['chest']
+            chest.scale=(1,1,1)
+            replaced.update(chest.path_from_id(channel) for channel in ('location','scale'))
+        for curve in list(curves):
+            if curve.data_path in replaced:
+                curves.remove(curve)
+        previous={}
+        for frame,pitch,cant,yaw,amount,lag,tail in timing:
+            def rotate(name,x,y,z):
+                rest=bones[name].bone.matrix_local.to_quaternion()
+                q=Euler(tuple(map(radians,(x,y,z)))).to_quaternion()
+                bones[name].rotation_quaternion=rest.inverted() @ q @ rest
+
+            if label=='idle':
+                # The shoulders follow the breath without a separate wrist swing.
+                chest.location=chest.bone.matrix_local.to_quaternion().inverted() @ Vector((0,0,.0035*amount))
+                chest.keyframe_insert('location',frame=frame,group='chest')
+            rotate('head',pitch,cant,yaw)
+            rotate('tail.base',-.55*tail,.32*tail,tail)
+            rotate('tail.flukes',.8*lag,tail+.3*lag,-.46*tail)
+            rotate('tail.fan',.64*lag,-.79*lag,.38*tail)
+            rotate('hair.back',lag,-.35*cant,.6*lag)
+            for side,sign in (('L',1),('R',-1)):
+                rotate('hair.'+side,.52*lag,lag-.45*cant,.35*lag*sign)
+                pose_arm(rig,side,label,frame,amount)
+            for name in joints:
+                bone=bones[name]
+                q=bone.rotation_quaternion.copy()
+                if name in previous:
+                    q.make_compatible(previous[name])
+                previous[name]=q
+                bone.rotation_quaternion=q
+                bone.keyframe_insert('rotation_quaternion',frame=frame,group=name)
+    animation.action=bpy.data.actions['idle']
+    animation.action_slot=animation.action.slots[0]
     scene.frame_set(1)

@@ -94,10 +94,11 @@ bpy.context.view_layer.objects.active = rig
 rig.select_set(True)
 bpy.ops.object.mode_set(mode="EDIT")
 tail_root = (0,.145,.712)
-bend = (.36,.610,.466)
-fork = (.975,.611,.803)
+bend = (.305,.555,.432)
+fork = (.71,.505,.572)
 for name, start, end, parent in [
-    ("tail.base",tail_root,bend,"pelvis"), ("tail.flukes",bend,fork,"tail.base")
+    ("tail.base",tail_root,bend,"pelvis"), ("tail.flukes",bend,fork,"tail.base"),
+    ("tail.fan",fork,(fork[0],fork[1],fork[2]+.246),"tail.flukes")
 ]:
     bone = rig.data.edit_bones.new(name)
     bone.head, bone.tail = start, end
@@ -153,42 +154,6 @@ brass=fabric("Shoe buckle brass","dbb968")
 welt=fabric("Indigo shoe welt","283452")
 mary_janes(surface,tube,patent,sock,welt,brass)
 
-for side, s in (("L",1),("R",-1)):
-    verts,faces=[],[]
-    # The upper navy surface folds over a scalloped pearl underside. The
-    # thickness falls towards the free tip and remains visible in profile.
-    samples=36
-    for i in range(samples+1):
-        t=i/samples
-        width=.012+.100*sin(pi*t)**.78
-        center=1.563-.137*sin(t*pi*.59)+.021*t**4
-        for j in range(16):
-            a=2*pi*j/16
-            scallop=.019*(.5+.5*cos(t*8*pi))*max(0,-cos(a))*sin(pi*t)
-            verts.append((s*(.335+.47*t),-.096+.29*t**1.30+(.008+.059*sin(pi*t))*sin(a),
-                          center+width*cos(a)-scallop))
-            if i:
-                k=(i-1)*16+j
-                n=(i-1)*16+(j+1)%16
-                faces.append((k,n,n+16,k+16))
-    faces.extend([tuple(reversed(range(16))),tuple(range(len(verts)-16,len(verts)))])
-    if s>0:
-        faces=[tuple(reversed(face)) for face in faces]
-    fin=surface("Scalloped head fin."+side,verts,faces,navy,"head",1)
-    fin.data.materials.append(white)
-    for poly in list(fin.data.polygons)[:samples*16]:
-        if cos(2*pi*(poly.index%16+.5)/16)<-.70:
-            poly.material_index=1
-    if side=="L":
-        for d in (-1,1):
-            tube("Temple ribbon loop "+str(d),[(s*(.456+d*x),-.350-y,1.588+z,w,h)
-                for x,y,z,w,h in [(0,0,0,.015,.012),(.030,.015,.014,.026,.012),
-                 (.064,.019,.030,.041,.017),(.082,.007,.041,.030,.009)]],blue,"head")
-            tube("Temple ribbon end "+str(d),[(.456,-.350,1.578,.016,.011),
-                 (.456+d*.028,-.347,1.533,.024,.013),(.456+d*.051,-.336,1.502,.014,.008)],blue,"head")
-        tube("Temple bow knot",[(.455,-.355,1.567,.013,.012),(.457,-.365,1.584,.025,.020),
-                                (.458,-.354,1.605,.015,.013)],blue,"head")
-
 tube("Back waist knot",[(0,.195,.762,.033,.029),(0,.217,.79,.049,.037),
                         (0,.223,.818,.037,.029)],white,"pelvis")
 for side,s in (("L",1),("R",-1)):
@@ -219,13 +184,6 @@ for label,material,rows in (("Pleated pearl headdress",white,6),("Bound headdres
                 k=i*rows+j
                 faces.append((k-rows-1,k-1,k,k-rows))
     cap=surface(label,vertices,faces,material,"head")
-    if rows==6:
-        shadow=fabric("Cool headdress pleat","d1d9e6")
-        cap.data.materials.append(shadow)
-        for poly in cap.data.polygons:
-            angle=pi*(poly.index//(rows-1)+.5)/128
-            if sin(34*angle+.32*sin(5*angle))>.94:
-                poly.material_index=1
     cap.modifiers.new("Fold thickness","SOLIDIFY").thickness=.0035
 
 # Place the apron directly on the front of the flared skirt.
@@ -315,13 +273,13 @@ def countershade(obj,rings):
         # Front-facing quarter of the lower surface catches the pale band.
         ventral=-cos(angle)+(.24 if rings==12 else -.22)*sin(angle)
         blend=max(0,min(1,(ventral-.38)/.46))
-        rgba=linear("354888").lerp(linear("94c5ed"),blend*blend*(3-2*blend))
+        rgba=linear("374b8c").lerp(linear("b7c9f0"),blend*blend*(3-2*blend))
         paint.data[vertex.index].color=(*rgba,1)
 
-stem=tube("Whale tail",[(*tail_root,.126,.112),(.015,.284,.668,.122,.111),
-    (.070,.425,.570,.119,.102),(.183,.558,.485,.113,.096),(*bend,.095,.087),
-    (.559,.679,.467,.092,.082),(.737,.703,.526,.084,.073),
-    (.867,.677,.633,.065,.063),(.938,.642,.730,.055,.055),
+stem=tube("Whale tail",[(*tail_root,.110,.104),(.002,.291,.623,.116,.115),
+    (.034,.397,.527,.140,.130),(.13,.482,.456,.135,.121),(*bend,.121,.113),
+    (.451,.586,.426,.105,.093),(.575,.581,.438,.088,.076),
+    (.651,.554,.467,.068,.067),(.690,.526,.527,.055,.055),
     (*fork,.049,.049)],tail_paint,"tail.base")
 countershade(stem,12)
 distal=stem.vertex_groups.new(name="tail.flukes")
@@ -332,9 +290,9 @@ for v in stem.data.vertices:
 
 # One watertight fluke. Each transverse section spans the upper lip of
 # one lobe and its softly rounded underside; the middle dips to the fork.
-half=[(0,-.045,.094,.061),(.042,-.038,.174,.062),(.093,-.010,.249,.060),
-      (.164,.027,.271,.053),(.225,.086,.281,.040),(.269,.154,.279,.030),
-      (.292,.220,.284,.020),(.299,.261,.289,.009)]
+half=[(0,-.051,.076,.059),(.042,-.046,.177,.068),(.093,-.017,.230,.069),
+      (.164,.014,.249,.061),(.225,.061,.260,.048),(.269,.136,.282,.034),
+      (.292,.227,.318,.023),(.302,.328,.341,.007)]
 stations=[(-x,lo,hi,d) for x,lo,hi,d in reversed(half[1:])]+half
 verts,faces=[],[]
 for i,(x,lo,hi,depth) in enumerate(stations):
@@ -344,7 +302,7 @@ for i,(x,lo,hi,depth) in enumerate(stations):
         # Cant the fork around the body so the lobes still spread in profile.
         verts.append((fork[0]+.887*x-.462*depth*sin(a),
                       fork[1]+.462*x+.887*depth*sin(a)+.22*x*x,
-                      fork[2]+z-.21*x))
+                      fork[2]+z-.12*x))
         if i:
             k=(i-1)*16+j
             n=(i-1)*16+(j+1)%16
@@ -352,9 +310,50 @@ for i,(x,lo,hi,depth) in enumerate(stations):
 faces.extend([tuple(reversed(range(16))),tuple(range(len(verts)-16,len(verts)))])
 flukes=surface("Paired whale flukes",verts,[tuple(reversed(f)) for f in faces],tail_paint,"tail.flukes",2)
 countershade(flukes,16)
+# Keep the saddle welded to the stem while the blades flex about the fork.
+fan=flukes.vertex_groups.new(name="tail.fan")
+for v in flukes.data.vertices:
+    reach=(v.co-Vector(fork)).length
+    t=max(0,min(1,(reach-.063)/.196))
+    weight=t*t*(3-2*t)
+    flukes.vertex_groups["tail.flukes"].add([v.index],1-weight,"REPLACE")
+    fan.add([v.index],weight,"REPLACE")
 
 from fit import fit
 fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols)
+# Fin tips trail behind the temple. The pearl lining is gathered into
+# the lower edge, with alternating large and small scallops on both faces.
+for side,sign in (("L",1),("R",-1)):
+    verts,faces=[],[]
+    samples=48
+    for i in range(samples+1):
+        t=i/samples
+        width=.003+.087*sin(pi*t**.72)**1.32
+        center=1.341-.145*sin(t*pi*.54)+.030*t**5
+        for j in range(16):
+            a=2*pi*j/16
+            scallop=.017*(.5+.5*cos(t*9*pi))*max(0,-cos(a))*sin(pi*t)**.45
+            verts.append((sign*(.263+.325*t),-.063+.273*t**1.25+(.005+.057*sin(pi*t))*sin(a),
+                          center+width*cos(a)-scallop))
+            if i:
+                k=(i-1)*16+j
+                n=(i-1)*16+(j+1)%16
+                faces.append((k,n,n+16,k+16))
+    faces.extend([tuple(reversed(range(16))),tuple(range(len(verts)-16,len(verts)))])
+    if sign>0:
+        faces=[tuple(reversed(face)) for face in faces]
+    fin=surface("Scalloped head fin."+side,verts,faces,navy,"head")
+    fin.data.materials.append(white)
+    for poly in list(fin.data.polygons)[:samples*16]:
+        if cos(2*pi*(poly.index%16+.5)/16)<-.39:
+            poly.material_index=1
+    from atelier import temple_piece
+    for wing in (-1,1):
+        for label,end in (("loop",False),("end",True)):
+            temple_piece(surface,f"Temple ribbon {label} {wing}.{side}",sign,wing,end,blue)
+    tube("Temple bow knot."+side,[(sign*.324,-.101,1.326,.012,.013),
+         (sign*.324,-.114,1.349,.023,.018),(sign*.324,-.101,1.372,.012,.011)],blue,"head")
+
 from wardrobe import complete_fitting_body, dress_bib, organize_wardrobe, paint_fabric
 from dress import fit_sleeves_to_arms
 fit_sleeves_to_arms(scene,rig)
@@ -369,9 +368,22 @@ figure=bind_clay(scene,rig,folder/"studies/body-clay-v1.blend")
 from textiles import finish_textiles
 finish_textiles(scene,fabric,linear)
 compact_arms(scene,rig)
+from proportions import fit_stature,tailor_sleeves,clear_curls
+fit_stature(scene,rig)
 paint_exposed_skin(figure,rig)
 from standing_bind import open_greeting_thumb
 open_greeting_thumb(rig)
+
+from acting import perform,fit_elbows
+fit_elbows(figure)
+perform(scene,rig)
+from motion import add_motion
+add_motion(scene,rig)
+# Preserve each gesture’s local joint rotations while extending the bind pose.
+tailor_sleeves(scene,rig)
+clear_curls(scene)
+from atelier import finish
+finish(scene,linear)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.
@@ -379,8 +391,8 @@ for area in bpy.context.screen.areas:
     if area.type=="VIEW_3D":
         space=area.spaces.active
         space.region_3d.view_rotation=Euler((pi/2,0,0)).to_quaternion()
-        space.region_3d.view_location=(0,0,.90)
-        space.region_3d.view_distance=2.86
+        space.region_3d.view_location=(0,0,.91)
+        space.region_3d.view_distance=2.93
         space.region_3d.view_perspective="ORTHO"
         space.overlay.show_overlays=False
         space.overlay.show_extras=False

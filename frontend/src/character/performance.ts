@@ -10,18 +10,16 @@ const duration:Record<NearGesture,number>={wave:2.4,think:4.8,ask:2.8};
 /** Shared local timeline for face and hands; no native or Agent work is scheduled. */
 export class LocalPerformance {
  private cue:{name:NearGesture;time:number}|undefined;
- private hovering=false;private clock=0;private nextGreeting=0;private activity:Activity='idle';
+ private activity:Activity='idle';
  private pendingAsk=false;
+ greet(){this.cue={name:'wave',time:0};}
  preview(name:NearGesture){this.cue={name,time:0};}
- reset(){this.cue=undefined;this.hovering=false;this.pendingAsk=false;}
+ reset(){this.cue=undefined;this.pendingAsk=false;}
  update(dt:number,state:PerformanceState):PerformanceFrame{
   const {activity,feedback,progress,director,context}=state;
-  this.clock+=dt;
   if(activity==='dreaming'){this.reset();return rest;}
-  const hover=!!context?.pointer.hovering,busy=interactionBusy(context),oneShot=feedback!==undefined;
+  const busy=interactionBusy(context),oneShot=feedback!==undefined;
   if(activity!==this.activity){this.activity=activity;this.cue=undefined;this.pendingAsk=activity==='waiting';}
-  if(hover&&!this.hovering&&!busy&&activity==='idle'&&this.clock>=this.nextGreeting){this.cue={name:'wave',time:-.25};this.nextGreeting=this.clock+24;}
-  this.hovering=hover;
   if(busy){this.cue=undefined;}
   if(!oneShot&&!busy&&this.pendingAsk){this.cue={name:'ask',time:0};this.pendingAsk=false;}
   if(this.cue&&!oneShot){this.cue.time+=dt;if(this.cue.time>=duration[this.cue.name]){this.cue=undefined;}}

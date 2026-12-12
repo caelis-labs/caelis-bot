@@ -4,7 +4,7 @@ import type { Activity, CharacterAnimation } from './animation';
 import { petWidth, petHeight } from './canvas-resolution';
 import { BehaviorDirector, PoseLayer, idleBehaviors, type IdleBehavior } from './behavior';
 import { interactionBusy, type DesktopContext } from './context';
-import { DragRunPose } from './drag-run';
+import { DragRunPose, type DragMotion } from './drag-run';
 import { FacialAnimation, type FacePreview } from './face';
 import { HeldPlaneAnchor } from './held-plane';
 import { releaseModel } from './load';
@@ -67,20 +67,26 @@ export class DesktopPerformance {
    if(flight.interrupted)this.finish(flight.id);
   }).catch(clear);
  }
- restore(){this.running.restore();this.pose.restore();}
+ restore(){
+  const running=this.running.restore();
+  this.pose.restore();
+  return running;
+ }
+ resumeStride(){this.running.resume();}
  capture(){this.pose.capture();}
  resetPose(){this.running.rest();this.pose.rest();}
  settle(){
   this.interrupt();this.pose.capture();this.pose.settle();
   this.face.rest();this.performance.reset();this.director.reset();
  }
+ greet(){this.performance.greet();}
  touch(){this.director.touched();this.face.acknowledge();}
  preview(kind:PreviewKind,name:string,activity:Activity){
   if(kind==='face'&&['blink','happy','curious','relaxed','soft_smile','joy','focused','expectant'].includes(name))this.face.preview(name as FacePreview);
   if(kind==='near'&&['wave','think','ask'].includes(name))this.performance.preview(name as NearGesture);
   if(kind==='idle'&&activity==='idle'&&idleBehaviors.includes(name as IdleBehavior))this.director.preview(name as IdleBehavior);
  }
- update(dt:number,now:number,activity:Activity,context:DesktopContext|undefined,player:CharacterAnimation,quiet:boolean){
+ update(dt:number,now:number,activity:Activity,context:DesktopContext|undefined,player:CharacterAnimation,quiet:boolean,drag:DragMotion){
   const state={activity,feedback:player.feedback,progress:player.progress,director:this.director,context};
   if(quiet){this.face.update(dt,state);return;}
   const launch=this.director.update(dt,activity,context,player.oneShot);
@@ -88,7 +94,7 @@ export class DesktopPerformance {
   const follow=point&&flight?{x:point.x+flight.originX,y:point.y+flight.originY}:undefined;
   const expression=this.performance.update(dt,state);
   this.pose.apply(dt,this.director,context,player.oneShot,follow,expression);
-  this.running.apply(dt,context);
+  this.running.apply(dt,drag);
   this.face.update(dt,state,expression);
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
