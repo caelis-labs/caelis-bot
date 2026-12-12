@@ -6,13 +6,15 @@ This is an unofficial fan character. The supplied reference identifies its licen
 [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 Caelis Bot contributors created the 3D adaptation, including the fitted Q-style body,
-face, sapphire-blue hair, maid outfit, whale fins and tail, twelve animated performances
-and the rendered portrait. Version 1.36.0 uses the supplied character drawings
+face, sapphire-blue hair, maid outfit, whale fins and tail, fifteen animated performances
+and the rendered portrait. Version 1.37.0 uses the supplied character drawings
 to fit a shorter skeleton and bell skirt, resculpt the face, layered curls,
 fins and tail, restage all five gestures and add four gaze morph targets
 and a separate fluke joint. This revision includes a suspended pose, two more idle
 variations, a greeting, separate waiting entry and loop, and a sleeping pose.
-The idle pose breathes and blinks quietly. A short typing gesture, a
+The resting arms hang closer to the apron. Two staggered breaths carry through
+the curls and flukes. A backward glance, a brief nap and a two-handed meal
+with a porcelain bowl of white rice play during quiet time. A short typing gesture, a
 question, a glance and a sway each return to this resting pose.
 The celebration shifts her weight smoothly onto one foot as she waves.
 Refitted elbow weights support lowered resting arms, a palm-up question,

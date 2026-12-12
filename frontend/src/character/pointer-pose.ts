@@ -57,10 +57,10 @@ export class PointerPose {
   joint.before.copy(joint.node.quaternion);
   joint.node.quaternion.premultiply(this.rotation.setFromEuler(this.euler.set(x,y,z,'YXZ')));
  }
- update(dt:number,context:DesktopContext|undefined,feedback:boolean,drag:DragMotion){
+ update(dt:number,context:DesktopContext|undefined,suppressGaze:boolean,drag:DragMotion){
   const gain=this.map.inertia??1,velocityX=drag.velocityX*gain,velocityY=drag.velocityY*gain;
   let x=0,y=0;
-  if(context&&!feedback&&!context.interaction.dragging&&!context.interaction.menu&&!context.interaction.pressing&&context.actor.width>0&&context.actor.height>0){
+  if(context&&!suppressGaze&&!context.interaction.dragging&&!context.interaction.menu&&!context.interaction.pressing&&context.actor.width>0&&context.actor.height>0){
    // Native Y points up. Hit testing follows the opaque silhouette, whereas
    // gaze starts just outside the window and fades with distance.
    const {pointer,actor}=context;

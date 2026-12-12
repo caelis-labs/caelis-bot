@@ -114,6 +114,15 @@ def gestures(scene,rig):
 
     # Frame, head pitch/bank/yaw in degrees, arm reach, secondary lag, fluke.
     scores={
+        'fluke':[(1,0,0,0,0,0,0),(15,3,-5,-6,0,3,2),(33,-4,7,28,0,-6,-3),
+                 (46,-6,9,37,0,-2,-10),(61,-3,7,36,0,5,-12),(77,1,4,27,0,-3,5),
+                 (95,-2,2,8,0,4,-3),(112,1,-1,-2,0,-2,1),(130,0,0,0,0,0,0)],
+        'nap':[(1,0,0,0,0,0,0),(32,6,4,2,.33,-2,2),(48,13,6,2,.52,-4,3),
+               (58,4,3,1,.47,4,1),(89,16,10,-3,.95,-4,-2),(108,17,11,-4,1,1,-3),
+               (156,12,9,-4,.84,2,1),(223,17,11,-4,1,-2,-3),
+               (272,12,9,-4,.84,2,1),(326,17,11,-4,1,-2,-3),
+               (345,18,12,-4,1,0,-2),(362,-5,-3,3,.5,6,5),(380,2,2,-2,.2,-3,-2),
+               (405,0,0,0,0,0,0)],
         'peek':[(1,0,0,0,0,0,0),(24,-2,-3,5,.12,1,1),(38,-3,-5,7,.23,.4,.4),
                 (53,-1,-3,4,.16,-1,-1),(72,1,1,-2,.04,.6,.5),(91,0,0,0,0,0,0)],
         'sway':[(1,0,0,0,0,0,0),(25,3,7,-3,.75,-5,-6),(44,-6,5,1,1,3,-3),
@@ -132,6 +141,11 @@ def gestures(scene,rig):
     neutral=(0,0,0,0,1)
     blink=(0,0,0,1,1)
     faces={
+        'fluke':{1:neutral,15:(.4,0,0,0,1),34:(0,0,.64,0,.36),55:(0,0,0,0,.19),
+                 69:(0,1,0,0,.17),80:(0,1,0,0,.33),96:neutral,130:neutral},
+        'nap':{1:neutral,23:neutral,42:blink,49:blink,57:neutral,68:neutral,
+               79:blink,105:blink,156:(0,0,0,1,.68),223:blink,272:(0,0,0,1,.71),
+               326:blink,349:blink,361:(0,0,.81,0,.38),371:neutral,375:blink,381:neutral,405:neutral},
         'peek':{1:neutral,24:(.62,0,0,0,.62),40:(.8,0,0,0,.28),57:neutral,
                 61:blink,65:neutral,91:neutral},
         'sway':{1:neutral,18:neutral,33:(0,1,0,0,.2),51:(0,1,0,0,.05),67:(0,0,0,0,.63),106:neutral},
@@ -152,6 +166,11 @@ def gestures(scene,rig):
                 bone.keyframe_insert('rotation_quaternion',frame=frame,group=joint)
             turn('head',pitch,bank,yaw)
             turn('chest',.2*pitch,.24*bank,.23*yaw)
+            if name=='nap':
+                chest=bones['chest']
+                rise={156:.016,272:.016}.get(frame,0)
+                chest.location=chest.bone.matrix_local.to_quaternion().inverted() @ Vector((0,0,rise))
+                chest.keyframe_insert('location',frame=frame,group='chest')
             turn('hair.back',lag,-.4*bank,.5*lag)
             turn('tail.base',-.6*sweep,.48*sweep,sweep)
             turn('tail.flukes',1.1*lag,sweep,-.48*sweep)

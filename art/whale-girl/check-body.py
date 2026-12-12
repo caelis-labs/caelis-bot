@@ -58,7 +58,7 @@ shoes = [o for o in scene.objects if o.name.startswith(('Mary Jane upper.', 'Mar
 skirt = scene.objects['Caelis / sage flared skirt']
 assert len(shoes) == 4
 failures = []
-for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','lift'):
+for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','lift','fluke','nap','rice'):
     anim = rig.animation_data
     anim.action = bpy.data.actions[name]
     anim.action_slot = anim.action.slots[0]
@@ -95,7 +95,9 @@ def sample_pose(name, frame):
 
 
 transitions = [('working',60,1),('working',38,36),('listen',30,1),
-               ('ask',19,1),('peek',38,1),('sway',44,1)]
+               ('ask',19,1),('peek',38,1),('sway',44,1),
+               ('rice',45,1),('rice',60,36),('rice',70,1),
+               ('nap',108,36),('fluke',46,1)]
 for name, frame, held in transitions:
     first,second = sample_pose(name,frame),sample_pose('lift',held)
     anim.action = None
