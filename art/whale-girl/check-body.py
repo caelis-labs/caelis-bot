@@ -94,7 +94,9 @@ def sample_pose(name, frame):
     return [bone.matrix_basis.copy() for bone in rig.pose.bones]
 
 
-for name, frame, held in [('working',60,1),('working',38,36),('listen',30,1)]:
+transitions = [('working',60,1),('working',38,36),('listen',30,1),
+               ('ask',19,1),('peek',38,1),('sway',44,1)]
+for name, frame, held in transitions:
     first,second = sample_pose(name,frame),sample_pose('lift',held)
     anim.action = None
     for weight in (.15,.25,.35,.45,.55,.65,.75,.85):
@@ -104,5 +106,5 @@ for name, frame, held in [('working',60,1),('working',38,36),('listen',30,1)]:
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,'lift',held,weight,count))
-print('24 suspension blends checked',flush=True)
+print(len(transitions)*8,'suspension blends checked',flush=True)
 assert not failures, failures

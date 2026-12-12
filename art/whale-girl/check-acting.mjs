@@ -39,7 +39,11 @@ for(const [name,key,seconds] of [
       mixer.setTime(clip.duration*i/30);
       sweep=Math.max(sweep,q.angleTo(first));
     }
-    assert.ok(sweep>.03,name+' missing follow-through on '+id);
+    if(name==='idle'){
+      assert.ok(sweep<.005,'idle hair and tail should rest: '+id);
+    }else{
+      assert.ok(sweep>.03,name+' missing follow-through on '+id);
+    }
     mixer.setTime(0);
   }
   const peak=weights(seconds);
@@ -76,7 +80,44 @@ for(const [name,key,seconds] of [
   }
   action.stop();
 }
-console.log('Whale Girl: five paired skeleton and face clips passed');
+// Sporadic clips return to the same posture as idle, even when played once.
+// Check the actual exported hands, head and tail as well as the face.
+const points=['chest','head','handL','handR','tailfan'].map(id=>model.scene.getObjectByName(id));
+let rest;
+const swings={};
+for(const name of ['idle','working','ask','peek','sway']){
+  const clip=model.animations.find(a=>a.name===name);
+  if(name==='working')assert.ok(Math.abs(clip.duration-4)<.01,'one four-second typing gesture');
+  const action=mixer.clipAction(clip).reset().setLoop(LoopOnce,1).play();
+  action.clampWhenFinished=true;
+  let rise=0,travel=0,previousChest;
+  const frames=Math.round(clip.duration*30);
+  for(let frame=0;frame<=frames;frame++){
+    mixer.setTime(clip.duration*frame/frames);
+    const pose=points.map(j=>({p:j.getWorldPosition(new Vector3()),q:j.getWorldQuaternion(new Quaternion()).normalize()}));
+    rest??=pose;
+    for(const [i,{p,q}] of pose.entries()){
+      const delta=p.distanceTo(rest[i].p);
+      if(frame===0||frame===frames){
+        assert.ok(delta<.002&&q.angleTo(rest[i].q)<.01,name+' changed its resting '+points[i].name);
+      }
+      if(points[i].name.startsWith('hand'))travel=Math.max(travel,delta);
+      if(name==='idle'){
+        if(points[i].name==='chest'){
+          if(previousChest)assert.ok(p.distanceTo(previousChest)<.00025,'abrupt breathing step');
+          previousChest=p;
+          rise=Math.max(rise,p.y-rest[i].p.y);
+        }
+        assert.ok(delta<.006&&q.angleTo(rest[i].q)<.009,'too much idle motion on '+points[i].name);
+      }
+    }
+  }
+  if(name==='idle')assert.ok(rise>.002,'idle should still breathe');
+  swings[name]=travel;
+  action.stop();
+}
+assert.ok(swings.peek>.025&&swings.peek<swings.sway*.7,'a small peek and a broader sway');
+console.log('Whale Girl: paired performances, resting posture, breathing and occasional gestures passed');
 // Both soles must stay off the floor throughout the held loop.
 const lift=model.animations.find(clip=>clip.name==='lift');
 const dress=model.scene.getObjectByName('maid_dress'),bounds=new Box3();
@@ -137,7 +178,8 @@ if (process.argv.includes('--jaw')) {
       mixer.setTime(clip.duration*frame/60);
       values.push(lip.morphTargetInfluences[lip.morphTargetDictionary.MouthClose]);
     }
-    assert.ok(Math.max(...values)-Math.min(...values)>.10,'mouth does not articulate in '+clip.name);
+    if(clip.name==='idle')assert.ok(Math.min(...values)>.99,'quiet idle should not mouth words');
+    else assert.ok(Math.max(...values)-Math.min(...values)>.10,'mouth does not articulate in '+clip.name);
     action.stop();
   }
   mixer.clipAction(model.animations.find(a=>a.name==='idle')).reset().play();

@@ -125,7 +125,7 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
   const foot=whale.root.getObjectByName('footL');
   const pose=foot.getWorldPosition(new Vector3());
   motion.setActivity('waiting',false);motion.view();
-  assert.equal(whale.player.clip,'listen','no entry cue during drag');
+  assert.equal(whale.player.clip,'idle','no entry cue during drag');
   assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve suspension phase on synchronous redraw');
   assert.equal(motion.react('attention'),false);
   motion.setActivity('working',true);
@@ -343,7 +343,7 @@ test('lift holds without movement, survives reversal and eases down before sleep
   sample(0,false);motion.setActivity('waiting',true);
   assert.equal(m.player.clip,'ask');
   for(let i=0;i<75;i++)tick('waiting');
-  assert.equal(m.player.clip,'listen');assert.equal(m.player.oneShot,false);
+  assert.equal(m.player.clip,'idle');assert.equal(m.player.oneShot,false);
  }finally{motion.dispose();m.dispose();}
 });
 
@@ -400,4 +400,76 @@ test('a different skeleton and renamed actions use a clip stride with no tail or
   assert.ok(angles.some(q=>angles[0].angleTo(q)>.25));
   assert.ok(Math.abs(model.root.rotation.y-.73)<.001);
  }finally{motion.dispose();model.dispose();}
+});
+
+test('scheduled clips leave quiet gaps, yield to input and never replay during waiting',()=>{
+ const player=new CharacterAnimation(new Object3D(),['rest','look','stretch','type','ask'].map(name=>track(name)),{
+  idle:['rest','look','stretch'],activities:{working:'type'},feedback:{waiting:'ask'},
+  intervals:{look:[15,30],stretch:[45,90],type:[12,20]},
+ },{random:()=>0});
+ try{
+  step(player,14);assert.equal(player.clip,'rest');
+  step(player,1.5);assert.equal(player.clip,'look');
+  step(player,1);assert.equal(player.clip,'rest');
+  const changes=[];
+  for(let i=0;i<35*30&&player.clip!=='stretch';i++){
+   const before=player.clip;player.update(1/30);
+   if(before!==player.clip)changes.push(player.clip);
+  }
+  assert.deepEqual(changes,['look','rest','stretch']);
+  player.update(.05,true);assert.equal(player.clip,'rest');
+  player.setActivity('waiting');assert.equal(player.clip,'ask');
+  step(player,2);assert.equal(player.clip,'rest');
+  step(player,60);assert.equal(player.clip,'rest');
+  player.setActivity('working');assert.equal(player.clip,'type');
+  step(player,3);assert.equal(player.clip,'rest');
+  player.react('waiting');step(player,2);assert.equal(player.clip,'rest','feedback must not restart work');
+  // Only neutral time counts: two 1 s clips and two .4 s fades precede the 12 s gap.
+  let elapsed=5;
+  while(player.clip==='rest'&&elapsed<16){player.update(1/30);elapsed+=1/30;}
+  assert.equal(player.clip,'type');
+  assert.ok(elapsed>=14.8&&elapsed<15.1,'work must resume after 12 quiet seconds');
+  player.setActivity('idle');assert.equal(player.clip,'rest');
+  for(let i=0;i<600;i++)player.update(.05,true);
+  player.update(.05);assert.equal(player.clip,'rest');
+ }finally{player.dispose();}
+});
+
+test('a released lift allows ambient clips to resume after the spring settles',async()=>{
+ const {DragMotion}=await server.ssrLoadModule('/src/character/drag-run.ts');
+ const player=new CharacterAnimation(new Object3D(),['stand','look','hold'].map(name=>track(name)),{
+  idle:['stand','look'],intervals:{look:[15,15]},lift:'hold',
+ });
+ const drag=new DragMotion(undefined,player.liftDuration);
+ const held={pointer:{x:90,y:120},interaction:{dragging:true}};
+ const tick=context=>{
+  drag.update(1/30,context);
+  player.setDrag(drag.phase,drag.amount);
+  player.update(1/30,!!context);
+ };
+ try{
+  for(let i=0;i<30;i++)tick(held);
+  for(let i=0;i<14*30;i++)tick();
+  assert.equal(player.clip,'stand');
+  for(let i=0;i<4*30&&player.clip==='stand';i++)tick();
+  assert.equal(player.clip,'look');
+ }finally{player.dispose();}
+});
+
+test('rapid work re-entry preserves the pose still fading out',()=>{
+ const root=new Object3D();
+ const rest=new AnimationClip('stand',1,[new NumberKeyframeTrack('.position[y]',[0,1],[0,0])]);
+ const type=new AnimationClip('type',4,[new NumberKeyframeTrack('.position[y]',[0,2,4],[0,1,0])]);
+ const player=new CharacterAnimation(root,[rest,type],{
+  idle:['stand'],activities:{working:'type'},intervals:{type:[12,20]},
+ });
+ try{
+  player.setActivity('working');step(player,2);
+  player.setActivity('idle');player.update(.1);
+  const before=root.position.y;
+  assert.ok(before>.8);
+  player.setActivity('working');
+  assert.ok(Math.abs(root.position.y-before)<1e-5);
+  step(player,2);assert.equal(player.clip,'stand');
+ }finally{player.dispose();}
 });

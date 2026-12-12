@@ -101,8 +101,21 @@ test('v6 validates optional motion settings and keeps shipped v5 mappings readab
  assert.doesNotThrow(edit(p=>{p.pointer={head:'crown',chest:'trunk'};}));
  const old=readManifest();old.contractVersion=5;
  for(const character of old.characters)for(const {presentation:p} of character.variants){
-  delete p.run;delete p.lift;delete p.feedback.greet;
+  delete p.intervals;delete p.run;delete p.lift;delete p.feedback.greet;
   if(p.pointer){delete p.pointer.origin;delete p.pointer.inertia;}
  }
  assert.equal(validateManifest(old),old);
+});
+
+test('timed motion requires dedicated clips and valid quiet intervals; v6 stays untimed',()=>{
+ const pack=readManifest(),p=pack.characters[1].variants[0].presentation;
+ for(const change of [
+  v=>v.intervals.peek=[30,15],v=>v.intervals.sway=[0,10],v=>delete v.intervals.working,
+  v=>v.feedback.touch='peek',v=>v.intervals.idle=[1,2],
+ ]){
+  const copy=structuredClone(pack);change(copy.characters[1].variants[0].presentation);
+  assert.throws(()=>validateManifest(copy));
+ }
+ pack.contractVersion=6;assert.throws(()=>validateManifest(pack));
+ delete p.intervals;assert.equal(validateManifest(pack),pack);
 });

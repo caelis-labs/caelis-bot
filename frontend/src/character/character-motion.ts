@@ -100,7 +100,7 @@ export class CharacterMotion {
     root.rotation.y=yaw+(facing-yaw)*drag.amount;
    }
   }
-  player.update(dt);
+  player.update(dt,interactionBusy(context)||!!context?.pointer.hovering);
   this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag);
   if(awake)this.pointer?.update(dt,context,player.oneShot,this.drag);
  }

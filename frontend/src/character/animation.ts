@@ -7,13 +7,14 @@ export const gestures:readonly Gesture[] = ['attention','nod','celebrate'];
 export type Feedback = Gesture | 'touch' | 'waiting' | 'greet';
 export type ClipMapping = {
  idle:readonly string[];
+ intervals?:Record<string,[number,number]>;
  lift?:string;
  run?:{clip?:string;yaw:number;strideHz:[number,number]};
  activities?:Partial<Record<Exclude<Activity,'idle'>,string>>;
  feedback?:Partial<Record<Feedback,string>>;
 };
 
-/** Native activity selects a loop. Only a feedback request selects LoopOnce. */
+/** Optional timed accents play once over a neutral loop, independently of feedback. */
 export class CharacterAnimation {
  readonly mixer:AnimationMixer;
  private dragClip?:AnimationAction;
@@ -24,6 +25,7 @@ export class CharacterAnimation {
  private idleAction:AnimationAction;
  private current:AnimationAction;
  private quietRest:AnimationAction;
+ private timers=new Map<AnimationAction,number>();
  private activity:Activity='idle';
  private reduced=false;
  private transition:'idle'|'base'|undefined;
@@ -55,6 +57,11 @@ export class CharacterAnimation {
   }
   this.idle=mapping.idle.flatMap(name=>this.actions.get(name)??[]);
   if(!this.idle.length)this.idle=[this.mixer.clipAction(new AnimationClip('',1,[]))];
+  for(const name of Object.keys(mapping.intervals??{})){
+   const action=this.actions.get(name);
+   if(action)this.timers.set(action,0);
+  }
+  this.resetTimers();
   this.idleAction=this.current=this.idle[0];
   this.allActions=[...new Set([...this.actions.values(),...this.idle])];
   this.quietRest=this.mixer.clipAction(this.current.getClip().clone());
@@ -71,22 +78,57 @@ export class CharacterAnimation {
  get oneShot(){return this.feedback!==undefined;}
  get animates(){return this.reduced?this.quietIdle&&this.idle[0].getClip().tracks.length>0:this.actions.size>0;}
 
+ private delay(action:AnimationAction){
+  const [min,max]=this.mapping.intervals![action.getClip().name];
+  return min+this.random()*(max-min);
+ }
+ private resetTimers(){
+  for(const action of this.timers.keys()){
+   this.timers.set(action,action.getClip().name===this.mapping.activities?.working?0:this.delay(action));
+  }
+ }
+ private schedule(seconds:number,busy:boolean){
+  if(this.activity!=='idle'&&this.activity!=='working')return;
+  if(busy||this.amount>0){
+   if(this.timers.has(this.current))this.play(this.idle[0]);
+   return;
+  }
+  if(this.current!==this.idle[0]||this.blend)return;
+  let due:AnimationAction|undefined;
+  for(const [action,left] of this.timers){
+   const work=action.getClip().name===this.mapping.activities?.working;
+   if(work!==(this.activity==='working'))continue;
+   this.timers.set(action,left-seconds);
+   if(left<=seconds)due=action;
+  }
+  if(!due)return;
+  // Avoid back-to-back accents when two clocks mature together.
+  for(const [action,left] of this.timers){
+   if(action!==due&&left<5)this.timers.set(action,5);
+  }
+  this.play(due);
+ }
  private finished=({action}:{action:AnimationAction})=>{
-  if(action===this.current&&this.oneShot)this.transition='base';
+  if(action===this.current&&(this.oneShot||this.timers.has(action)))this.transition='base';
  };
  private looped=({action}:{action:AnimationAction})=>{
-  if(action===this.current&&!this.oneShot&&this.activity==='idle'&&!this.reduced&&this.idle.length>1)this.transition='idle';
+  if(!this.timers.size&&action===this.current&&!this.oneShot&&this.activity==='idle'&&!this.reduced&&this.idle.length>1)this.transition='idle';
  };
  private base(){
   if(this.reduced)return this.idle[0];
-  return (this.activity!=='idle'&&this.actions.get(this.mapping.activities?.[this.activity]??''))||this.idleAction;
+  if(this.activity==='idle')return this.idleAction;
+  const action=this.actions.get(this.mapping.activities?.[this.activity]??'');
+  return action&&!this.timers.get(action)?action:this.idleAction;
  }
  private play(next:AnimationAction,feedback?:Feedback,fade=true){
   if(fade&&next===this.current&&feedback===this.feedback&&next.isRunning())return;
   const weights=new Map(this.allActions.map(action=>[action,action.isScheduled()&&action.enabled?action.weight:0]));
-  if(!next.isScheduled()||feedback!==undefined||this.feedback!==undefined&&next===this.current)next.reset();
-  next.setEffectiveTimeScale(1).setLoop(feedback===undefined?LoopRepeat:LoopOnce,Infinity);
-  next.clampWhenFinished=feedback!==undefined;
+  if(this.timers.has(next))this.timers.set(next,this.delay(next));
+  const once=feedback!==undefined||this.timers.has(next);
+  // Re-entering work mid-fade must not rewind a still-visible pose.
+  if(feedback!==undefined||!next.isRunning()||this.feedback!==undefined&&next===this.current)next.reset();
+  next.setEffectiveTimeScale(1).setLoop(once?LoopOnce:LoopRepeat,Infinity);
+  next.clampWhenFinished=once;
   if(fade){this.blend=weights;this.fadeElapsed=0;next.setEffectiveWeight(weights.get(next)??0);}
   else {this.mixer.stopAllAction();this.blend=undefined;next.reset().setEffectiveWeight(1);}
   this.current=next;this.feedback=feedback;next.play();this.sample(0);
@@ -95,12 +137,12 @@ export class CharacterAnimation {
  // unscaled weights for synchronous feedback, reversal and the next tick.
  setDrag(phase:number,amount:number){
   if(!this.dragClip)return;
-  this.amount=amount;
+  this.amount=amount<.00001?0:amount;
   this.phase=phase;
  }
  private sample(seconds:number){
   const drag=this.dragClip,amount=this.amount;
-  if(!drag||amount<.00001){if(drag?.isScheduled())drag.stop();this.mixer.update(seconds);return;}
+  if(!drag||amount===0){if(drag?.isScheduled())drag.stop();this.mixer.update(seconds);return;}
   drag.play().paused=true;
   drag.time=this.phase/(Math.PI*2)*drag.getClip().duration;
   drag.setEffectiveWeight(amount);
@@ -119,6 +161,7 @@ export class CharacterAnimation {
   if(activity===this.activity)return;
   this.activity=activity;
   if(!animate||this.reduced||activity==='dreaming'){this.rest();return;}
+  this.resetTimers();
   // Completed feedback resolves against the newest activity, even while its
   // previous base is still fading. A waiting cue can start on a quiet entry.
   if(!this.oneShot||this.feedback==='greet'){
@@ -132,10 +175,10 @@ export class CharacterAnimation {
  }
  rest(reduced=this.reduced){
   if(reduced)this.amount=0;
-  this.reduced=reduced;this.transition=undefined;this.play(this.base(),undefined,false);
+  this.reduced=reduced;this.transition=undefined;this.resetTimers();this.play(this.base(),undefined,false);
   if(this.reduced)this.update(0);
  }
- update(seconds:number){
+ update(seconds:number,busy=false){
   if(this.reduced){
    if(this.quietIdle){
     // Blend a slow idle into its authored first frame to also reduce amplitude.
@@ -144,6 +187,7 @@ export class CharacterAnimation {
    }
    return;
   }
+  if(this.timers.size)this.schedule(seconds,busy);
   if(this.blend){
    this.fadeElapsed+=seconds;
    const t=Math.min(1,this.fadeElapsed/.4),weight=t*t*t*(t*(t*6-15)+10);

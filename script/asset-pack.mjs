@@ -24,9 +24,10 @@ function file(root,path){
  return current;
 }
 function exactKeys(object,keys){assert.deepEqual(Object.keys(object).sort(),keys.sort(),'unsupported manifest fields');}
-function validatePresentation(p,basic,motion){
+function validatePresentation(p,basic,version){
+ const motion=version>=6;
  const activities=['working','waiting','dreaming'],feedback=['touch','waiting','attention','nod','celebrate',...(motion&&basic?['greet']:[])];
- exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer',...(motion?['run','lift']:[])].filter(key=>key in p)]);
+ exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer',...(motion?['run','lift']:[]),...(version>=7&&basic?['intervals']:[])].filter(key=>key in p)]);
  assert.ok(Array.isArray(p.idle)&&p.idle.length>=1&&p.idle.length<=32&&new Set(p.idle).size===p.idle.length);
  assert.ok(!('rig' in p)||(!basic&&p.rig==='desktop-pet-v1'),'invalid desktop rig');
  assert.ok(!('turn' in p)||(!p.rig&&Number.isFinite(p.turn)&&p.turn>0&&p.turn<=1),'invalid character turn');
@@ -54,6 +55,17 @@ function validatePresentation(p,basic,motion){
   const map=p[field];
   assert.ok(map&&typeof map==='object'&&!Array.isArray(map)&&Object.keys(map).every(key=>keys.includes(key)),'unsupported presentation event');
  }
+ if('intervals' in p){
+  const names=p.idle.slice(1);
+  if(p.activities?.working)names.push(p.activities.working);
+  exactKeys(p.intervals,names);
+  const clips=baseClips(p);
+  for(const name of names){
+   assert.equal(clips.filter(c=>c===name).length,1,'timed clips must be dedicated');
+   const range=p.intervals[name];
+   assert.ok(Array.isArray(range)&&range.length===2&&range.every(n=>Number.isFinite(n)&&n>0)&&range[0]<=range[1],'invalid quiet interval');
+  }
+ }
  assert.ok(presentationClips(p).every(id),'invalid mapped clip name');
 }
 function presentationClips(p){
@@ -63,7 +75,7 @@ function presentationClips(p){
 const baseClips=p=>[...p.idle,...Object.values(p.activities??{}),...Object.values(p.feedback??{})];
 export function validateManifest(m){
  exactKeys(m,['schemaVersion','packId','version','contractVersion','defaultCharacter','defaultVariant','characters','fallbackModel','props','branding','files']);
- assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5,6].includes(m.contractVersion),'unsupported runtime contract');
+ assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5,6,7].includes(m.contractVersion),'unsupported runtime contract');
  assert.ok(id(m.packId)&&/^\d+\.\d+\.\d+$/.test(m.version),'invalid pack version');
  assert.ok(Array.isArray(m.files)&&m.files.length>0&&m.files.length<=64);
  const paths=new Set();
@@ -95,7 +107,7 @@ export function validateManifest(m){
     const license=m.files.find(f=>f.path===v.model).license;
     for(const path of [v.avatar,v.notice]){use(path);assert.equal(m.files.find(f=>f.path===path).license,license);}
    }else assert.deepEqual(v.capabilities,['body-v1','face-v1','hands-v1','view-v1','drag-run-v1'],'new capabilities require a reviewed app contract change');
-   if(m.contractVersion>=5)validatePresentation(v.presentation,basic,m.contractVersion>=6);
+   if(m.contractVersion>=5)validatePresentation(v.presentation,basic,m.contractVersion);
    if(v.portrait){
     const p=v.portrait;exactKeys(p,['version','sourceSHA256','frameSize','columns','frameCount','fps','poster','clips']);
     assert.equal(p.version,1);assert.equal(p.sourceSHA256,m.files.find(f=>f.path===v.model).sha256,'portrait/model provenance mismatch');

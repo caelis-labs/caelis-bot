@@ -195,11 +195,11 @@ def author_clips(rig, meshes, fit_landmark):
     # In each row: wrist target, elbow pole and relaxed fingertip direction.
     rests={side:((sign*.438,-.087,.710),(sign*.364,.057,.854),(sign*.615,-.27,-.764))
            for side,sign in (("L",1),("R",-1))}
-    frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,.89),(61,1),(121,.89)],
+    frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,0),(21,.89),(61,1),(99,.84),(121,0)],
             "nod":[(1,0),(6,.14),(12,1),(16,1),(23,.10),(28,0)],"attention":[(1,0),(14,1),(30,.82),(46,0)],
             "celebrate":[(1,0),(12,.94),(21,1),(29,.93),(36,.98),(49,0)]}
-    closed={"idle":[(1,1),(20,.86),(39,.30),(51,.05),(66,.63),(75,1),(121,1)],
-            "working":[(1,.75),(31,.87),(61,.45),(82,.68),(121,.75)],
+    closed={"idle":[(1,1),(121,1)],
+            "working":[(1,1),(31,.87),(61,.50),(82,.68),(121,1)],
             "celebrate":[(1,1),(7,.54),(12,.08),(19,0),(27,.25),(34,.06),(42,.48),(49,1)],
             "attention":[(1,1),(8,.49),(14,.88),(26,.94),(37,.68),(46,1)],
             "nod":[(1,1),(7,.78),(13,.95),(21,.58),(28,1)]}
@@ -249,8 +249,10 @@ def author_clips(rig, meshes, fit_landmark):
                     base=rig.pose.bones[digit+".00."+side]
                     rest=base.bone.matrix_local.to_quaternion()
                     opening=.19 if label=="idle" else w if label=="celebrate" else .18 if side=="R" else .10
+                    if label=="working":
+                        opening=.19+(opening-.19)*w
                     angle=fan*opening*(1 if side=="L" else -1)
-                    knuckle=.060*w if label=="working" else .035*(1-w)
+                    knuckle=.035+.025*w if label=="working" else .035*(1-w)
                     if digit=="thumb":
                         knuckle*=.70
                         if label=="working" and side=="R":
@@ -343,7 +345,14 @@ def pose_arm(rig,side,label,frame,amount):
         solve_arm(rig,side,(sign*x,y,z),(sign*px,py,pz),(sign*dx,dy,dz),.88,roll,
                   Vector((sign*nx,ny,nz)),align)
 
+    def rest():
+        target(.367+.002*sign,-.046,.778,(.276,.064,.776),
+               (.76,-.41,-.54),(-.53,.68,-.56),.18)
+
     if label=='working':
+        if frame in (1,121):
+            rest()
+            return
         tap=sign*amount
         target(.218+.004*tap,-.194,.845+.012*tap,(.32,-.045,.756),
                (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
@@ -362,16 +371,13 @@ def pose_arm(rig,side,label,frame,amount):
             axis=basis.inverted() @ Vector((0,-sign,0))
             joint.rotation_quaternion=Quaternion(axis,angle) @ joint.rotation_quaternion
         return
-    if label=='idle':
-        reach=.367+.002*sign-.011*amount
-        target(reach,-.046-.010*amount,.778-.013*amount,(.276,.064,.776),
-               (.76,-.41,-.54),(-.53,.68,-.56),.18)
-        return
-    # The upper arm hangs beside the bodice. Elbow flexion carries the
-    # knuckles just ahead of the flared hem, with a small finger drop.
-    ease=amount if label in ('nod','dream','peek') else 0
-    target(.278+.003*sign-.009*ease,-.098-.012*ease,.736+.006*ease,
-           (.256,.13,.80),(.38,-.64,-.73),(-.79,.50,-.32))
+    if label in ('idle','ask','peek','sway'):
+        # These occasional gestures begin and end on the resting silhouette.
+        rest()
+    else:
+        ease=amount if label in ('nod','dream') else 0
+        target(.278+.003*sign-.009*ease,-.098-.012*ease,.736+.006*ease,
+               (.256,.13,.80),(.38,-.64,-.73),(-.79,.50,-.32))
     relaxed=[b.rotation_quaternion.copy() for b in bones]
     if label in ('celebrate','greet') and side=='R':
         period=13 if label=='celebrate' else 9
@@ -406,13 +412,12 @@ def perform(scene,rig):
     from mathutils import Euler
     # Frame, pitch, cant, gaze direction, gesture, hair lag, tail sweep.
     beats={
-        "idle":[(1,0,0,0,0,0,0),(30,-2,-3,4,.45,2,4),
-                (51,-1,-1,2,.2,-1,1),(78,3,3,-2,.65,-3,-5),
-                (90,1,2,-2,.18,2,-3),(121,0,0,0,0,0,0)],
-        "working":[(1,7,-3,-4,0,0,2),(21,9,-4,-6,1,1,-2),
-                   (39,8,-2,-3,-1,2,4),(61,5,8,6,1,-4,1),
-                   (79,8,5,3,-1,3,-5),(99,10,-2,-3,.7,1,-2),
-                   (121,7,-3,-4,0,0,2)],
+        "idle":[(1,0,0,0,0,0,0),(49,-.25,0,0,1,.12,0),(113,0,0,0,0,0,0),
+                (121,0,0,0,0,0,0)],
+        "working":[(1,0,0,0,0,0,0),(21,9,-3,-4,1,1,-1),
+                   (39,8,-2,-3,-1,2,2),(61,5,4,4,1,-2,1),
+                   (79,8,3,2,-1,2,-2),(99,8,-1,-2,.7,1,-1),
+                   (121,0,0,0,0,0,0)],
         "attention":[(1,0,0,0,0,0,0),(6,-4,-4,1,.35,-1,3),
                      (14,1,-7,-5,1,5,-8),(20,-2,-4,-2,.90,-2,2),
                      (29,2,3,3,.95,-4,-6),(37,-1,2,1,.52,3,4),
@@ -436,8 +441,15 @@ def perform(scene,rig):
         animation.action=action
         animation.action_slot=action.slots[0]
         curves=action.layers[0].strips[0].channelbag(action.slots[0]).fcurves
+        replaced=paths.copy()
+        if label=='idle':
+            # The imported chest has a baked location and scale on every
+            # frame. Replace both so the breath can interpolate between keys.
+            chest=bones['chest']
+            chest.scale=(1,1,1)
+            replaced.update(chest.path_from_id(channel) for channel in ('location','scale'))
         for curve in list(curves):
-            if curve.data_path in paths:
+            if curve.data_path in replaced:
                 curves.remove(curve)
         previous={}
         for frame,pitch,cant,yaw,amount,lag,tail in timing:
@@ -446,6 +458,10 @@ def perform(scene,rig):
                 q=Euler(tuple(map(radians,(x,y,z)))).to_quaternion()
                 bones[name].rotation_quaternion=rest.inverted() @ q @ rest
 
+            if label=='idle':
+                # The shoulders follow the breath without a separate wrist swing.
+                chest.location=chest.bone.matrix_local.to_quaternion().inverted() @ Vector((0,0,.0035*amount))
+                chest.keyframe_insert('location',frame=frame,group='chest')
             rotate('head',pitch,cant,yaw)
             rotate('tail.base',-.55*tail,.32*tail,tail)
             rotate('tail.flukes',.8*lag,tail+.3*lag,-.46*tail)
