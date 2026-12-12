@@ -34,7 +34,9 @@ func checkResidentMCPInjection(t *testing.T, idle bool) {
 			s.binding.ThreadID = "existing-thread"
 		}
 		config := s.connectionParams()["config"].(map[string]any)
-		dream := false
+		if config["mcp_servers.caelis_context"] != nil {
+			t.Fatal("retired context service is still configured")
+		}
 		for key, raw := range config {
 			if !strings.HasPrefix(key, "mcp_servers.") {
 				continue
@@ -42,17 +44,10 @@ func checkResidentMCPInjection(t *testing.T, idle bool) {
 			service := raw.(map[string]any)
 			catalog := service["env"].(map[string]string)["CAELIS_BOT_TOOL_CATALOG"]
 			for _, name := range []string{"bot_memory", "bot_gesture", "bot_dream"} {
-				if name == "bot_dream" && !idle {
-					continue
-				}
 				if strings.Contains(catalog, name) || service["tools"].(map[string]any)[name] != nil {
 					t.Fatal("Codex injected unavailable tool", key, name)
 				}
 			}
-			dream = dream || strings.Contains(catalog, "bot_dream")
-		}
-		if dream == idle {
-			t.Fatal("wrong Dream visibility", old, idle)
 		}
 	}
 }

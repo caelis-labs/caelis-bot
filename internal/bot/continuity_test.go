@@ -62,14 +62,14 @@ func TestContinuityInvitationUsesSystemReceiptAndAllowsDeferral(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			r, f, now := reviewTestRuntime(t, provider)
 			reviewTicks(t, r)
-			if len(f.inputs) != 1 || !f.inputs[0].HostNotice || f.inputs[0].Dream || !f.inputs[0].Scheduled {
+			if len(f.inputs) != 1 || !f.inputs[0].HostNotice || !f.inputs[0].Scheduled {
 				t.Fatal("wrong independent input route", f.inputs)
 			}
 			text := f.inputs[0].Text
 			if strings.Contains(text, "bot_dream") {
 				t.Fatal("memory review directed a resident to an unavailable tool")
 			}
-			for _, required := range []string{"continuity_review", "unavailable", "Current user instructions", "Keep working", "references/memory.md", "separate decisions", api.SilentReminder} {
+			for _, required := range []string{"continuity_review", "unavailable", "Current user instructions", "Keep working", "references/memory.md", "Review memory in the current session", api.SilentReminder} {
 				if !strings.Contains(text, required) {
 					t.Fatal("missing invitation boundary", required)
 				}

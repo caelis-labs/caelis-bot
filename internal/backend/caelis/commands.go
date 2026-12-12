@@ -87,10 +87,9 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	if len(scheduled) > 0 {
 		j := s.state.Operations[op]
 		j.WorkspaceRules, _ = ctx.Value(workspaceRulesKey{}).(bool)
-		j.Dream = scheduled[0].Dream
 		j.HostNotice = scheduled[0].HostNotice
 		j.SystemSource = scheduled[0].SystemSource
-		if j.Scheduled && !j.Dream {
+		if j.Scheduled {
 			j.OriginRequests = slices.Clone(scheduled[0].OriginRequests)
 			j.OriginOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()
 		}

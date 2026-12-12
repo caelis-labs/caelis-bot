@@ -112,13 +112,12 @@ type ContextUsage struct {
 	LastProviderCostCurrency                               string
 }
 
-// ConversationRuntime performs ordinary native session/turn operations. It has
-// no provider-compaction operation; the Bot owns when to dream and rotate.
 type ConversationStateSource interface{ ConversationState() ConversationState }
 
+// ConversationRuntime retains the original receipt and recovery operations for
+// pre-upgrade maintenance turns. It cannot initiate a new one.
 type ConversationRuntime interface {
 	ConversationStateSource
-	SubmitDream(context.Context, Submission) (Receipt, error)
 	DreamResult(string) (Receipt, ConversationState)
 	CancelDream(context.Context, string) error
 	RenewConversation(context.Context, string, string) error

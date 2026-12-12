@@ -114,10 +114,7 @@ type Runtime struct {
 	done             chan struct{}
 	cancel           context.CancelFunc
 
-	continuity      sync.Mutex            // human ingress and final binding adoption; no native reads
-	userGeneration  uint64                // guarded by continuity
-	registeringUser int                   // guarded by continuity
-	lastHumanTurn   api.ConversationState // guarded by continuity
+	continuity sync.Mutex // human ingress and final binding adoption; no native reads
 }
 
 func (r *Runtime) ConfigureWorkerInteractions(port api.WorkerInteractionPort) {
@@ -442,7 +439,7 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
 			// Keep queued feedback and scheduled input on their original receipts
 			// while the native handoff is reconciled and the destination prepared.
-			if err := r.renewToolHandoff(ctx); err != nil {
+			if err := r.RenewPendingToolHandoff(ctx); err != nil {
 				return nil
 			}
 		}

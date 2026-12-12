@@ -337,42 +337,19 @@ func TestPrivateBridgeAuthenticatesServiceAndVersion(t *testing.T) {
 	}
 }
 
-type scopedResidentFixture struct{ *fakeEngine }
-
-func (scopedResidentFixture) ResidentMCPInvocation(string, string) (api.ToolInvocation, bool) {
-	return api.ToolInvocation{}, false
-}
-
-func TestDirectACPStillPublishesDream(t *testing.T) {
-	r, engine, _ := fixture(t)
-	r.provider, r.engine = "antigravity", scopedResidentFixture{engine}
-	bridge, err := Serve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bridge.Close()
-	path, err := bridge.Config("fixture").PublishScopedMCP(t.TempDir(), "synthetic")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := readResidentMCPConnection(path)
-	if err != nil || !strings.Contains(string(encoded(c.Catalog)), "bot_dream") || strings.Contains(string(encoded(c.Catalog)), "bot_gesture") {
-		t.Fatal("invalid direct ACP catalog", err)
-	}
-}
-
-func TestStaleStdioCannotForwardGesture(t *testing.T) {
+func TestStaleStdioCannotListOrForwardRetiredTools(t *testing.T) {
 	input := `{"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":1,"method":"tools/list"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_gesture","arguments":{"action":"nod"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_dream","arguments":{"handoff":"stale summary"}}}
 `
-	t.Setenv("CAELIS_BOT_TOOL_CATALOG", `[{"name":"bot_gesture"},{"name":"bot_tasks"}]`)
+	t.Setenv("CAELIS_BOT_TOOL_CATALOG", `[{"name":"bot_gesture"},{"name":"bot_dream"},{"name":"bot_tasks"}]`)
 	var out bytes.Buffer
 	err := serveStdio(strings.NewReader(input), &out, os.Getenv, func(toolRequest) toolResult {
 		t.Fatal("forwarded retired tool")
 		return toolResult{}
 	})
-	if err != nil || strings.Contains(out.String(), "bot_gesture") || !strings.Contains(out.String(), "bot_tasks") || !strings.Contains(out.String(), `"isError":true`) {
+	if err != nil || strings.Contains(out.String(), "bot_gesture") || strings.Contains(out.String(), "bot_dream") || !strings.Contains(out.String(), "bot_tasks") || strings.Count(out.String(), `"isError":true`) != 2 {
 		t.Fatal("stale catalog or call accepted", err)
 	}
 }
@@ -446,14 +423,14 @@ func TestBotApprovalIsAnExplicitToolAllowlist(t *testing.T) {
 	}
 	defer b.Close()
 	c := b.Config("synthetic")
-	if len(c.ApprovedTools) != 4 {
+	if len(c.ApprovedTools) != 3 {
 		t.Fatal("approval scope grew without review")
 	}
 	policy := map[string]bool{}
 	for _, name := range c.ApprovedTools {
 		policy[name] = true
 	}
-	for _, name := range []string{"bot_schedule", "bot_tasks", "bot_interactions", "bot_dream"} {
+	for _, name := range []string{"bot_schedule", "bot_tasks", "bot_interactions"} {
 		if !policy[name] {
 			t.Fatal("owned tool approval missing", name)
 		}
@@ -535,7 +512,7 @@ func TestQueuedWakeRetainsRuntimeAcrossRestart(t *testing.T) {
 func TestApplicationToolHandlerHonorsCancellationAndShutdown(t *testing.T) {
 	r, _, _ := fixture(t)
 	defs := r.Definitions()
-	if len(defs) != 6 {
+	if len(defs) != 5 {
 		t.Fatal("incomplete application catalog")
 	}
 	defs[0].Name = "foreign"

@@ -163,10 +163,10 @@ inputs. The original Worker binding stays available for history and receipts.
 Bot keeps up to two idle Worker processes warm, preferring sessions that cannot
 reload. Under pressure it releases older idle processes. Continuation reopens
 only the original native session and requires its original workspace.
-A Dream uses the existing Bot handoff journal and rotates native admission
-once. Old in-flight output, permission choices and form requests retain their
-original connection. Bot consumes the handoff after durable acceptance in the
-successor.
+For a pre-upgrade handoff, Bot reconciles the original call and native
+receipt. Old in-flight output, permission choices and form requests retain
+their original connection. Only the matching successor receives the private
+summary, which is consumed after durable acceptance.
 
 Clock and legacy callback wakes use Bot's existing delivery ledger. Registration
 references remain provenance. ACP admits wakes while idle and checks
@@ -185,9 +185,9 @@ Explicit peer overrides use their own preparation and start operations. The
 target saves the selection with the original binding before it accepts start.
 Peers without those operations reject the override before execution.
 
-When a real user message arrives after at least 48 hours of inactivity, Bot may
-create a fresh resident Session through the native runtime. It checks the observed
-resident head and rereads Core's state before switching. Foreground work and pending
+On Codex and Caelis (including Core-managed ACP), the next real user message
+after at least 48 hours of inactivity can start a fresh resident Session.
+Bot checks the observed resident head and rereads Core's state before switching. Foreground work and pending
 decisions defer rotation. Bot routes subsequent prompts and wakes to the new resident.
 Approvals for past residents stay with Core clients that explicitly reopen them.
 An unsuccessful create keeps the existing binding and submits the message there
@@ -237,10 +237,10 @@ callback fields for an empty catalog.
 Existing background grants can still be revoked or used to complete their
 original schedules. New arrangements wake the resident as external material
 and any subsequent tool action follows native approval.
-Codex and Caelis (including Core-managed ACP) omit `bot_dream`. The next
-user message can rotate an idle Session while Bot retains its tasks and
-reminders. Direct ACP still uses `bot_dream` for a scoped, terminal handoff.
-Keep prior handoffs and receipts bound to their original Runtime and call.
+No resident offers a model tool for replacing its Session. Direct ACP has
+no idle replacement policy. It keeps the original Session unless recovery
+requires a new one. Memory review stays in the current Session and is
+independent of native compaction.
 
 Native Worker attachments use typed images or private Bot-owned file copies
 readable through the Worker's native file tool. Application Sessions continue

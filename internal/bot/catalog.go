@@ -73,7 +73,5 @@ func scheduleDefinitions() []api.ToolDefinition {
 	}
 }
 func toolDefinitions() []api.ToolDefinition {
-	out := append(taskDefinitions(), scheduleDefinitions()...)
-	out = append(out, tc.Definition("bot_dream", "Clear this Bot's current context and recalled tool schemas by handing off to a fresh internal Session. Assess context redundancy naturally after delivering a batch of work or when the goal clearly changes; use this actively when many obsolete task details or unneeded tools remain. Do not wait for a context limit, and do not Dream after every turn. First save durable knowledge in MEMORY.md and Notebook files. Provide a concise handoff with identity and standing constraints, the current goal, unfinished tasks and original handles, uncertain operations and original receipts, and the next action; keep completed work to brief results. Exclude long transcripts, tool schemas, and secrets. The Runtime durably saves the handoff before starting the new Session. Bot identity, task ownership, connections, and authorization stay in force.", tc.Object(tc.Schema{"handoff": text(16384)}, "handoff")))
-	return out
+	return append(taskDefinitions(), scheduleDefinitions()...)
 }

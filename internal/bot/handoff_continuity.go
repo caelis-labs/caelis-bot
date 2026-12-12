@@ -12,27 +12,10 @@ import (
 func (r *Runtime) BeginUserActivity() (func(), error) {
 	r.continuity.Lock()
 	r.userWaiting.Add(1)
-	r.userGeneration++
-	generation := r.userGeneration
-	r.registeringUser++
 	var err error
 	if r.idle == nil && r.handoff != nil {
 		err = r.handoff.supersede()
 	}
-	r.continuity.Unlock()
-
-	r.mu.Lock()
-	engine := r.engine
-	r.mu.Unlock()
-	var state api.ConversationState
-	if native, ok := engine.(api.ConversationStateSource); ok {
-		state = native.ConversationState()
-	}
-	r.continuity.Lock()
-	if generation == r.userGeneration {
-		r.lastHumanTurn = state
-	}
-	r.registeringUser--
 	r.continuity.Unlock()
 	return func() {
 		if r.userWaiting.Add(-1) == 0 {
@@ -41,20 +24,10 @@ func (r *Runtime) BeginUserActivity() (func(), error) {
 	}, err
 }
 
-func (r *Runtime) checkDreamCompletion(invocation api.ToolInvocation) error {
-	r.continuity.Lock()
-	defer r.continuity.Unlock()
-	pending := r.handoff.pending()
-	if r.idle != nil || pending.CallID != invocation.CallID || pending.Source != invocation.Session || pending.Turn != invocation.Turn || pending.Superseded || r.registeringUser != 0 {
-		return api.ErrConversationRenewalDeferred
-	}
-	return nil
-}
-
-func (r *Runtime) handoffBlocksTool(ctx context.Context, name string) bool {
+func (r *Runtime) handoffBlocksTool(ctx context.Context) bool {
 	invocation, bound := api.ToolInvocationFromContext(ctx)
 	nativeCall := bound && invocation.Provider == "caelis" && !invocation.CaelisMCP
-	if r.idle == nil && name != "bot_dream" && r.handoff != nil {
+	if r.idle == nil && r.handoff != nil {
 		pending := r.handoff.pending()
 		if pending.CallID != "" && (!nativeCall || pending.Source == invocation.Session) {
 			return true

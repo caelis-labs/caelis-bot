@@ -15,67 +15,31 @@ import (
 
 type guardedDreamEngine struct {
 	legacyDreamEngine
-	afterCreate        func()
-	beforeTurnSnapshot func()
-	creates            int
+	afterCreate func()
+	creates     int
 }
 
-func (e *guardedDreamEngine) ConversationState() api.ConversationState {
-	if e.beforeTurnSnapshot != nil {
-		e.beforeTurnSnapshot()
-	}
-	return e.state
-}
-
-func TestHumanIngressFencesDreamWhileNativeTurnSnapshotIsBlocked(t *testing.T) {
-	r, _, _ := fixture(t)
-	if err := r.openHandoff(); err != nil {
-		t.Fatal(err)
-	}
-	entered, release := make(chan struct{}), make(chan struct{})
-	e := &guardedDreamEngine{beforeTurnSnapshot: func() { close(entered); <-release }}
-	r.engine = e
-	done := make(chan func(), 1)
-	go func() { finish, _ := r.BeginUserActivity(); done <- finish }()
-	<-entered
-	call := api.ToolInvocation{Provider: r.provider, CallID: "original", Session: "old", Turn: "turn"}
-	out := r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original goal and its limits."}`))
-	close(release)
-	finish := <-done
-	defer finish()
-	if !out.IsError || out.TurnComplete || r.handoff.pending().CallID != "" {
-		t.Fatal("capture overtook human ingress registration", out)
-	}
-	if err := r.RenewPendingToolHandoff(t.Context()); err != nil || e.creates != 0 {
-		t.Fatal("creation overtook the queued human", err)
-	}
-}
-
-func TestHumanAlreadyWaitingBeforeDreamCaptureDefersOnlyItsOldTurn(t *testing.T) {
-	r, _, _ := fixture(t)
-	if err := r.openHandoff(); err != nil {
-		t.Fatal(err)
-	}
-	e := &guardedDreamEngine{legacyDreamEngine: legacyDreamEngine{fakeEngine: fakeEngine{outcome: "accepted"}, state: api.ConversationState{Session: "old", Turn: "turn", Status: "completed", Observed: true, Idle: true}}}
-	r.engine = e
-	done, err := r.BeginUserActivity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	call := api.ToolInvocation{Provider: r.provider, CallID: "original", Session: "old", Turn: "turn"}
-	out := r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original goal and its limits."}`))
-	if !out.IsError || out.TurnComplete || r.handoff.pending().CallID != "" {
-		t.Fatal("queued human correction preceded capture but was missed", out)
-	}
-	if err := r.RenewPendingToolHandoff(t.Context()); err != nil || e.creates != 0 || e.state.Session != "old" {
-		t.Fatal("old goal was renewed", err)
-	}
-	done()
-	e.state.Turn = "next-turn"
-	call.CallID, call.Turn = "next-call", "next-turn"
-	out = r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Corrected goal and its original limits."}`))
-	if out.IsError || r.handoff.pending().Superseded {
-		t.Fatal("later turn inherited the earlier correction fence", out)
+func TestRetiredDreamCannotCreateHandoff(t *testing.T) {
+	for _, provider := range []string{"codex", "caelis", "antigravity"} {
+		t.Run(provider, func(t *testing.T) {
+			r, err := NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), provider, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.openHandoff(); err != nil {
+				t.Fatal(err)
+			}
+			e := &guardedDreamEngine{}
+			r.BindEngine(e)
+			call := api.ToolInvocation{Provider: provider, CallID: "new", Session: "current", Turn: "active"}
+			out := r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original goal and its limits."}`))
+			if !out.IsError || r.handoff.pending().CallID != "" {
+				t.Fatal("retired call created a handoff")
+			}
+			if err := r.Tick(t.Context()); err != nil || e.creates != 0 {
+				t.Fatal("retired call initiated renewal", err)
+			}
+		})
 	}
 }
 
@@ -95,40 +59,6 @@ func (e *guardedDreamEngine) RenewAfterTool(ctx context.Context, _ api.ToolInvoc
 		return nil
 	})
 	return e.state.Session, err
-}
-
-func TestDreamReadsRequiredMemoryBeforeEndingTurn(t *testing.T) {
-	r, _, _ := fixture(t)
-	v, err := notebook.OpenVault(filepath.Join(t.TempDir(), "Notebook"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer v.Close()
-	if err := r.ConfigureDream(v, ""); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(v.Path(), "MEMORY.md")
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", CallID: "original", Session: "old", Turn: "turn"})
-	out := r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Keep task-original and authorization limits."}`))
-	if !out.IsError || out.TurnComplete || r.handoff.pending().CallID != "" {
-		t.Fatal("unreadable memory ended the owning turn", out)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("Identity and stable preferences."), 0600); err != nil {
-		t.Fatal(err)
-	}
-	out = r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Keep task-original and authorization limits."}`))
-	if out.IsError || out.CheckTurnComplete == nil || r.handoff.pending().MemoryDigest == "" {
-		t.Fatal("repaired memory did not allow the original unaccepted call", out)
-	}
 }
 
 func TestMemoryChangeDuringCreationKeepsOldConversation(t *testing.T) {
@@ -164,10 +94,12 @@ func TestMemoryChangeDuringCreationKeepsOldConversation(t *testing.T) {
 					}
 				}
 			}
-			invocation := api.ToolInvocation{Provider: "codex", CallID: "original", Session: "old", Turn: "turn"}
-			out := r.CallTool(api.WithToolInvocation(t.Context(), invocation), "bot_dream", json.RawMessage(`{"handoff":"Original goal; task-original; pending question; revoked scope; uncertain operation receipt-original."}`))
-			if out.IsError || out.CheckTurnComplete == nil {
-				t.Fatal(out)
+			digest, err := r.dreamMemoryDigest(t.Context())
+			if err != nil || digest == "" {
+				t.Fatal("missing original memory digest", err)
+			}
+			if err := r.handoff.saveTurnWithMemory("original", "old", "turn", "Original goal; task-original; pending question; revoked scope; uncertain operation receipt-original.", digest); err != nil {
+				t.Fatal(err)
 			}
 			if err := r.RenewPendingToolHandoff(t.Context()); err != nil {
 				t.Fatal(err)

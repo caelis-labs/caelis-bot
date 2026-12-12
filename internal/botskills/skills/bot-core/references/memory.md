@@ -43,7 +43,7 @@ Link to durable artifacts rather than copying builds or checkouts into Notebook.
 For retained temporary resources, record path, reason, cleanup owner and next step;
 follow [Resources](resources.md) when their dependency ends. When attention must
 return later, use [Follow-ups](follow-ups.md); a note alone cannot wake you.
-Retain original arrangement handles with open work. After a session handoff, inspect
+Retain original arrangement handles with open work. After a context change, inspect
 those arrangements before resuming or scheduling, rather than duplicating them.
 
 When asked to forget, update the authorized Bot memory files and their relevant
@@ -61,13 +61,13 @@ there is nothing useful to deliver.
 
 Review a useful slice using the core and relevant notes above. Consolidate and
 read back Notebook/MEMORY changes in small steps; save a dated note with the next
-slice if more remains. Updating memory does not require a new session. Decide
+slice if more remains. Review memory in the current session. Decide
 what to preserve from the current work using the original evidence and the user's
 latest instructions.
 
 ## Resume after automatic context renewal
 
-After a handoff, read the relevant Notebook files and verify the original
+When you resume with fresh context, read the relevant Notebook files and verify the original
 task and arrangement records. When the user asks about an earlier exchange,
 read the app's read-only `ChatHistory/` directory inside your Notebook. From
 the Notebook root, open the relevant `ChatHistory/YYYY/MM/DD.log` by local

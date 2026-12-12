@@ -122,7 +122,7 @@ type engine interface {
 // receipt. Unknown dispatches are reconciled from native evidence, without replay.
 func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	endpoint, ok := ctx.Value(sourceKey{}).(Endpoint)
-	if s == nil || !ok || in.ID == "" || in.HostNotice || in.Scheduled || in.Dream || in.SystemSource != "" {
+	if s == nil || !ok || in.ID == "" || in.HostNotice || in.Scheduled || in.SystemSource != "" {
 		return target.Submit(ctx, in, files)
 	}
 	if err := ctx.Err(); err != nil {

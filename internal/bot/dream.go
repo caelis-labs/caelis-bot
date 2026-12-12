@@ -61,8 +61,8 @@ func (r *Runtime) ConfigureDream(vault *notebook.Vault, _ string) error {
 	}
 	r.dream = d
 	if err := r.openHandoff(); err != nil {
-		// Dream stays unavailable while its original private record remains
-		// unreadable; the bound conversation and other tools stay available.
+		// Keep an unreadable private record intact and let the bound
+		// conversation and other tools continue.
 		r.handoff = nil
 	}
 	return nil
@@ -139,7 +139,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 	if r.handoff != nil {
 		pending := r.handoff.pending()
 		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
-			if err := r.renewToolHandoff(ctx); err != nil {
+			if err := r.RenewPendingToolHandoff(ctx); err != nil {
 				native, ok := r.engine.(api.ConversationStateSource)
 				if !ok || native.ConversationState().Session != pending.Source {
 					rejected.Deferred = true
@@ -177,7 +177,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 				text, err := d.vault.LegacyDreamHandoff(a.ID)
 				if err != nil || r.handoff == nil {
 					a.Ready = false // keep the old usable Session and the Notebook file
-				} else if err := r.handoff.save(a.ID, a.Session, text); err != nil {
+				} else if err := r.handoff.importLegacy(a.ID, a.Session, text); err != nil {
 					a.Ready = false // private persistence failed before any native create
 				} else {
 					err = p.RenewConversation(ctx, a.ID, a.Session)

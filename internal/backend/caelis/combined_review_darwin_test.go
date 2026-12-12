@@ -105,13 +105,6 @@ func TestNativeCombinedReview(t *testing.T) {
 		return seed, nil
 	}
 	config.ConsumeContext = resident.ConsumeHandoffContext
-	config.FinishTurn = func() {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			_ = resident.RenewPendingToolHandoff(ctx)
-		}()
-	}
 	s := New(Options{Directory: filepath.Join(root, "bot"), Settings: settings, Execution: api.ExecutionSettings{Model: modelSelector, Effort: "low", ApprovalMode: "workspace-write"}})
 	defer closeNativeFixture(t, s)
 	resident.Start(s)

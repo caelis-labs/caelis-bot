@@ -9,7 +9,20 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
+
+// Only tests create pre-upgrade tool records.
+func (h *handoffStore) saveTurn(callID, source, turn, text string) error {
+	return h.saveTurnWithMemory(callID, source, turn, text, "")
+}
+
+func (h *handoffStore) saveTurnWithMemory(callID, source, turn, text, memoryDigest string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.state = handoffState{Version: 1, CallID: callID, Source: source, Turn: turn, Text: text, Digest: handoffDigest(text), MemoryDigest: memoryDigest}
+	return localstate.Write(h.path, h.state)
+}
 
 func TestPrivateHandoffPersistsAcrossRestartAndConsumesOnlyAcceptedDigest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "handoff-codex.json")
@@ -17,10 +30,10 @@ func TestPrivateHandoffPersistsAcrossRestartAndConsumesOnlyAcceptedDigest(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.save("call-1", "old-session", "Identity; goal; pending task original receipt."); err != nil {
+	if err := h.importLegacy("call-1", "old-session", "Identity; goal; pending task original receipt."); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.save("call-2", "old-session", "overwrite"); err == nil {
+	if err := h.importLegacy("call-2", "old-session", "overwrite"); err == nil {
 		t.Fatal("overwrote unresolved original call")
 	}
 	h, err = openHandoff(path)
@@ -142,16 +155,15 @@ func TestUserCorrectionSupersedesPendingDreamWithoutReplay(t *testing.T) {
 	}
 }
 
-func TestDreamToolKeepsOriginalCallAndFencesBotEffectsThroughFirstInput(t *testing.T) {
+func TestLegacyHandoffKeepsOriginalCallAndFencesBotEffectsThroughFirstInput(t *testing.T) {
 	r, _, _ := fixture(t)
 	if err := r.openHandoff(); err != nil {
 		t.Fatal(err)
 	}
 	invocation := api.ToolInvocation{Provider: "codex", CallID: `"mcp-call-7"`, Session: "old-session", Turn: "original-turn"}
 	ctx := api.WithToolInvocation(t.Context(), invocation)
-	out := r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Identity; task handle task-123; unknown receipt receipt-456; next action."}`))
-	if out.IsError || out.CheckTurnComplete == nil || r.handoff.pending().CallID != invocation.CallID {
-		t.Fatal("original terminal call not saved", out)
+	if err := r.handoff.saveTurn(invocation.CallID, invocation.Session, invocation.Turn, "Identity; task handle task-123; unknown receipt receipt-456; next action."); err != nil {
+		t.Fatal(err)
 	}
 	other := json.RawMessage(`{"request":{"type":"context"}}`)
 	if accepted := r.CallTool(t.Context(), "bot_schedule", other); !accepted.IsError {
@@ -173,7 +185,7 @@ func TestDreamToolKeepsOriginalCallAndFencesBotEffectsThroughFirstInput(t *testi
 	if accepted := r.CallTool(t.Context(), "bot_schedule", other); accepted.IsError {
 		t.Fatal("new-session Bot tool stayed fenced", accepted)
 	}
-	if duplicate := r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Identity; task handle task-123; unknown receipt receipt-456; next action."}`)); !duplicate.IsError || duplicate.TurnComplete {
+	if duplicate := r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Identity; task handle task-123; unknown receipt receipt-456; next action."}`)); !duplicate.IsError {
 		t.Fatal("consumed original call replayed a second handoff", duplicate)
 	}
 	r2, err := NewForRuntime(r.path, "codex", nil)
@@ -229,8 +241,8 @@ func TestFailedDreamHandoffPreservesRecoverableSummaryAndOldContext(t *testing.T
 		t.Fatal(err)
 	}
 	invocation := api.ToolInvocation{Provider: "codex", CallID: `"mcp-call-unknown"`, Session: "old-session", Turn: "original-turn"}
-	if out := r.CallTool(api.WithToolInvocation(t.Context(), invocation), "bot_dream", json.RawMessage(`{"handoff":"Keep original task receipt-unknown."}`)); out.IsError || out.CheckTurnComplete == nil {
-		t.Fatal(out)
+	if err := r.handoff.saveTurn(invocation.CallID, invocation.Session, invocation.Turn, "Keep original task receipt-unknown."); err != nil {
+		t.Fatal(err)
 	}
 	if err := r.handoff.record(invocation.CallID, "", "unknown_fallback"); err != nil {
 		t.Fatal(err)

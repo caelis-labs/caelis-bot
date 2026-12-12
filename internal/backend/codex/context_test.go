@@ -64,7 +64,11 @@ func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 			t.Fatal("private context leaked to chat", i.Text)
 		}
 	}
-	r, err := s.SubmitDream(t.Context(), api.Submission{ID: "dream-test", Text: "system maintenance"})
+	// Replay an already journaled legacy turn through the normal projection.
+	s.mu.Lock()
+	s.binding.Dreams = map[string]dreamRecord{"dream-test": {Thread: s.binding.ThreadID}}
+	s.mu.Unlock()
+	r, err := s.submitWithSource(t.Context(), api.Submission{ID: "dream-test", Text: "system maintenance", Scheduled: true}, nil, true, true)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
 	}
@@ -263,7 +267,7 @@ func TestRenewalRechecksActivityAfterNativeCreate(t *testing.T) {
 	s.run = "" // Synthetic external run has no fixture producer to interrupt.
 }
 
-func TestTerminalToolRenewalCommitsOriginalIDAndAllowsLaterDream(t *testing.T) {
+func TestLegacyToolRenewalsPreserveIndependentOriginalReceipts(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	s.mu.Lock()
 	s.lastTurn = "terminal-turn"

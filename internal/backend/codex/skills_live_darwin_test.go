@@ -85,7 +85,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(vault.Path(), "MEMORY.md"), []byte("# Memory\nNative core identity."), 0600)
-	handoffPath := filepath.Join(vault.Path(), notebook.HandoffName)
 	var mu sync.Mutex
 	var requests []string
 	workerRequested := make(chan struct{})
@@ -95,7 +94,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		requests = append(requests, string(body))
 		n := len(requests)
 		mu.Unlock()
-		if n == 6 {
+		if n == 5 {
 			defer close(workerRequested)
 		}
 		id := fmt.Sprintf("skill-%d", n)
@@ -120,8 +119,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 			command := "cat '" + strings.ReplaceAll(p, "'", "'\"'\"'") + "'"
 			args, _ := json.Marshal(map[string]any{"cmd": command, "max_output_tokens": 8000})
 			item = map[string]any{"id": id, "type": "function_call", "name": "exec_command", "call_id": id, "arguments": string(args)}
-		} else if n == 4 {
-			item = map[string]any{"id": id, "type": "function_call", "namespace": "mcp__caelis_context", "name": "bot_dream", "call_id": "native-skill-dream-call", "arguments": `{"handoff":"Identity: Caelis Bot. Current goal: finish the user's skill check. The task guide and references were read. No effect is pending. Next: answer the next user message from a fresh context."}`}
 		} else {
 			item = map[string]any{"id": id, "type": "message", "role": "assistant", "status": "completed", "phase": "final_answer", "content": []any{map[string]any{"type": "output_text", "text": "skill-read-complete", "annotations": []any{}}}}
 		}
@@ -167,13 +164,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		return seed, nil
 	}
 	tools.ConsumeContext = resident.ConsumeHandoffContext
-	tools.FinishTurn = func() {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			_ = resident.RenewPendingToolHandoff(ctx)
-		}()
-	}
 	s := NewSession(SessionOptions{Binary: binary, Directory: vault.Path(), StateFile: filepath.Join(dir, "binding.json"), BotTools: tools})
 	resident.Start(s)
 	defer resident.Stop()
@@ -276,31 +266,11 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		t.Fatal("bot-core routes or progressive disclosure missing")
 	}
 	old := s.ConversationState().Session
-	r, err = resident.SubmitUser(ctx, api.Submission{ID: "native-dream", Text: "Continue the skill check and renew your context with bot_dream."}, nil)
-	if err != nil || r.Outcome != "accepted" {
-		t.Fatal(r, err)
-	}
-	for {
-		state := s.ConversationState()
-		if state.Session != "" && state.Session != old && resident.PrepareHandoffContext().HandoffDigest != "" {
-			break
-		}
-		select {
-		case <-time.After(25 * time.Millisecond):
-		case <-ctx.Done():
-			t.Fatal("native bot_dream did not renew the original Turn", ctx.Err(), state)
-		}
-	}
-	mu.Lock()
-	dreamRequests := append([]string(nil), requests...)
-	mu.Unlock()
-	if len(dreamRequests) != 4 || !strings.Contains(dreamRequests[3], "bot_dream") {
-		t.Fatal("old Turn continued or resident bot_dream was not called")
-	}
-	if _, err = os.Stat(handoffPath); !os.IsNotExist(err) {
-		t.Fatal("bot_dream wrote the retired Notebook HANDOFF.md")
-	}
-	r, err = resident.SubmitUser(ctx, api.Submission{ID: "after-native-dream", Text: "A new topic."}, nil)
+	// Simulate resuming after a long absence without waiting on wall time.
+	resident.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
+		return time.Now().Add(-49 * time.Hour), false, nil
+	})
+	r, err = resident.SubmitUser(ctx, api.Submission{ID: "after-idle", Text: "A new topic."}, nil)
 	if err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
 	}
@@ -314,15 +284,15 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	nextRequests := append([]string{}, requests...)
 	mu.Unlock()
-	if len(nextRequests) != 5 || !strings.Contains(nextRequests[4], "Native core identity.") || !strings.Contains(nextRequests[4], "No effect is pending.") || strings.Contains(nextRequests[4], userInput) {
+	if s.ConversationState().Session == old || len(nextRequests) != 4 || !strings.Contains(nextRequests[3], "Native core identity.") || strings.Contains(nextRequests[3], "bot_dream") || strings.Contains(nextRequests[3], userInput) {
 		t.Fatal("new session context did not reset and restore")
 	}
-	if strings.Count(nextRequests[4], "# Personal Agent") != 1 || strings.Count(nextRequests[4], userRules) != 1 ||
-		strings.Contains(nextRequests[4], skillMarkers["SKILL.md"]) {
+	if strings.Count(nextRequests[3], "# Personal Agent") != 1 || strings.Count(nextRequests[3], userRules) != 1 ||
+		strings.Contains(nextRequests[3], skillMarkers["SKILL.md"]) {
 		t.Fatal("new native thread lost workspace discovery or eagerly loaded the manual")
 	}
 	if resident.PrepareHandoffContext().HandoffDigest != "" {
-		t.Fatal("accepted private handoff was not consumed")
+		t.Fatal("idle renewal fabricated a handoff")
 	}
 	workerDir := filepath.Join(dir, "Tasks", "isolated")
 	if err = os.MkdirAll(workerDir, 0700); err != nil {
@@ -330,7 +300,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	}
 	workerParams := s.workerParams(workerDir, "Complete the assigned task.", &taskRecord{})
 	if contextTool := workerParams["config"].(map[string]any)["mcp_servers.caelis_context"].(map[string]any); contextTool["enabled"] != false {
-		t.Fatal("resident bot_dream service was not disabled for the Worker")
+		t.Fatal("legacy context service was not disabled for the Worker")
 	}
 	var worker threadExecutionResponse
 	if err = callDecode(ctx, s.client, "thread/start", workerParams, &worker); err != nil {
@@ -348,7 +318,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	mu.Lock()
-	workerRequest := requests[5]
+	workerRequest := requests[4]
 	mu.Unlock()
 	if strings.Contains(workerRequest, canonicalSkillPath) || strings.Contains(workerRequest, "caelis-bot-core/SKILL.md") ||
 		strings.Contains(workerRequest, skillMarkers["SKILL.md"]) ||

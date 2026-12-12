@@ -70,11 +70,6 @@ func (s *Session) ConversationState() api.ConversationState {
 	defer s.mu.Unlock()
 	return s.conversationLocked()
 }
-func (s *Session) SubmitDream(ctx context.Context, in api.Submission) (api.Receipt, error) {
-	in.Dream, in.Scheduled = true, true
-	in.HostNotice = true
-	return s.submit(ctx, in, nil, "external_material")
-}
 func (s *Session) DreamResult(id string) (api.Receipt, api.ConversationState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
