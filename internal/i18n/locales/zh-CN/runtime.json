@@ -300,8 +300,6 @@
   "payAsYouGo": "按量计费",
   "modelIdPlaceholder": "输入服务提供的模型 ID",
   "advancedOptional": "高级设置（可选）",
-  "providerModelActions": "{name} 模型操作",
-  "refreshProviderModels": "刷新 {name} 模型",
   "refreshModels": "刷新模型",
   "billingMode": "计费方式",
   "tokensPlaceholder": "Token 数量",

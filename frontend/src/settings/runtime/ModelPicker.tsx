@@ -1,7 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties} from 'react';
 import {Recovery} from '../../SurfaceBoundary';
 import {CaretUpDownIcon, LightningIcon} from '../../SettingsIcons';
-import {DotsThreeIcon} from '@phosphor-icons/react/dist/csr/DotsThree';
 import {GaugeIcon} from '@phosphor-icons/react/dist/csr/Gauge';
 import caelisIcon from './provider-icons/caelis.svg';
 import codexIcon from './provider-icons/codex.png';
@@ -29,50 +28,16 @@ export function ModelSummary({value, models, disabled, onClick, label, unbound =
 
 const providerIcons:Partial<Record<string,string>>={caelis:caelisIcon,codex:codexIcon,antigravity:antigravityIcon};
 
-function ModelSourceIcon({source}:{source:string}) {
+export function ModelSourceIcon({source}:{source:string}) {
  const icon=providerIcons[source];
  if(source==='caelis')return <span className="model-picker-source-icon" aria-hidden="true" style={{maskImage:`url("${caelisIcon}")`}}/>;
  return icon?<img className="model-picker-source-icon" src={icon} alt=""/>:null;
 }
 
-function SourceActions({name,pending,disabled,onRefresh}:{name:string;pending?:boolean;disabled:boolean;onRefresh:()=>void}) {
- const {t}=useI18n();
- const disclosure=useRef<HTMLDetailsElement>(null);
- useEffect(()=>{
-  const dismiss=(event:PointerEvent)=>{
-   const details=disclosure.current;
-   if(details?.open&&!details.contains(event.target as Node))details.open=false;
-  };
-  document.addEventListener('pointerdown',dismiss,true);
-  return()=>document.removeEventListener('pointerdown',dismiss,true);
- },[]);
- const close=(details:HTMLDetailsElement)=>{
-  details.open=false;
-  details.querySelector('summary')?.focus();
- };
- const label=t('runtime.providerModelActions',{name});
- return <details className="model-picker-source-actions" ref={disclosure}
-  onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;}}
-  onKeyDown={event=>{
-   if(event.key!=='Escape'||!event.currentTarget.open)return;
-   event.preventDefault();
-   event.stopPropagation();
-   close(event.currentTarget);
-  }}>
-  <summary aria-label={label} title={label}><DotsThreeIcon size={19} weight="bold" aria-hidden="true"/></summary>
-  <div className="model-picker-source-menu">
-   <button type="button" className="model-picker-refresh" disabled={pending||disabled} onPointerDown={event=>event.preventDefault()} onClick={event=>{
-    close(event.currentTarget.closest('details')!);
-    onRefresh();
-   }}>{t('runtime.refreshProviderModels',{name})}</button>
-  </div>
- </details>;
-}
-
-export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRefresh, emptyMessage}: {
+export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRetry, emptyMessage}: {
  title:string; description?:string; value:ModelSelection; models:ModelOption[]; inherited?:boolean; anchor?:HTMLElement|null; runtimeDefault?:ModelSelection|null; emptyMessage?:string;
  sources?:readonly ModelSource[]; modelSources?:Record<string,string>; initialSource?:string; selectedSource?:string;
- onSource?:(id:string)=>void; onRefresh?:(id:string)=>void;
+ onSource?:(id:string)=>void; onRetry?:(id:string)=>void;
  onSave:(value:ModelSelection)=>Promise<void>; onClose:()=>void; onReset?:()=>Promise<void>; onReload?:()=>Promise<void>;
 }) {
  const {t}=useI18n();
@@ -131,16 +96,13 @@ export function ModelPicker({title, description, value, models, inherited = fals
   finally {working.current=false;setBusy(false);}
  };
  const failed=!!currentSource?.failed&&!currentSource.pending;
- const retry=failed&&onRefresh&&<button type="button" className="text-action" disabled={busy} onClick={()=>onRefresh(source)}>{t('settings.runtimeTryAgain')}</button>;
- const header=sources&&<div className="model-picker-toolbar">
-  <div className="model-picker-sources" ref={sourceTabs} role="tablist" aria-label={t('runtime.modelSources')}
+ const retry=!currentSource?.pending&&onRetry&&<button type="button" className="text-action" disabled={busy} onClick={()=>onRetry(source)}>{t('settings.runtimeTryAgain')}</button>;
+ const header=sources&&<div className="model-picker-sources" ref={sourceTabs} role="tablist" aria-label={t('runtime.modelSources')}
    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocusedSource(null)}}
    onKeyDown={event=>moveChoiceFocus(event,'[role="tab"]','ArrowLeft','ArrowRight')}>
    {sources.map(item=><button type="button" role="tab" key={item.id} id={sourcePanelID+'-'+item.id} aria-controls={sourcePanelID}
     aria-selected={item.id===source} tabIndex={item.id===(focusedSource||source)?0:-1} onFocus={()=>setFocusedSource(item.id)}
     onClick={()=>{setSource(item.id);onSource?.(item.id)}}><ModelSourceIcon source={item.id}/><span>{item.label}</span></button>)}
-  </div>
-  {onRefresh&&currentSource&&<SourceActions key={source} name={currentSource.label} pending={currentSource.pending} disabled={busy} onRefresh={()=>onRefresh(source)}/>}
  </div>;
  return <SettingsDialog className="runtime-model-picker runtime-model-popover runtime-model-compact" anchor={anchor} title={title} description={description} headerContent={header} busy={busy} returnFocus={anchor} onClose={onClose}>
   <div className="model-picker-panel" id={sources?sourcePanelID:undefined} role={sources?'tabpanel':undefined} aria-labelledby={sources?sourcePanelID+'-'+source:undefined}
