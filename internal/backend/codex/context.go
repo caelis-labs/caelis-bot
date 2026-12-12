@@ -3,11 +3,13 @@ package codex
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/contextseed"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 type dreamRecord struct {
@@ -56,7 +58,7 @@ func (s *Session) conversationLocked() api.ConversationState {
 	if usageEvidence == "" {
 		usageEvidence = "no_live_usage_event"
 	}
-	view := api.ConversationState{
+	view := api.ConversationState{CompletedTurns: s.binding.Completions.Count(s.binding.ThreadID),
 		RuntimeVersion: s.binding.RuntimeVersion, DesiredRuntimeVersion: desired,
 		Session: s.binding.ThreadID, Turn: s.lastTurn, TurnKey: turnKey, Status: s.runs[s.lastTurn],
 		Observed:      s.bound && !s.loading && s.state.Connection == "ready" && !s.closed && !s.closing,
@@ -161,9 +163,13 @@ func (s *Session) RenewAfterTool(ctx context.Context, invocation api.ToolInvocat
 }
 
 func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
-	s.op.Lock()
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		return err
+	}
 	defer s.op.Unlock()
-	s.historyMu.Lock()
+	if err := lockwait.Lock(ctx, &s.historyMu); err != nil {
+		return err
+	}
 	defer s.historyMu.Unlock()
 	ctx, cancel := s.operation(ctx, 30*time.Second)
 	defer cancel()
@@ -372,3 +378,54 @@ func (s *Session) recordDeferredRenewal(id string, err error) error {
 }
 
 var _ api.ConversationRuntime = (*Session)(nil)
+
+// Resume may prove a previously used thread has no rollout. A thread/start
+// has no replay key, so journal intent before dispatch and only ever resume a
+// known target. Pending input and decisions stay with their original owner.
+func (s *Session) restoreMissingThread(ctx context.Context, c *Client, source string) (threadExecutionResponse, error) {
+	var response threadExecutionResponse
+	s.mu.Lock()
+	if s.binding.ThreadID != source || s.binding.Pending != nil || len(s.binding.PendingApprovalIDs) != 0 ||
+		s.binding.LastReceipt != nil && s.binding.LastReceipt.Outcome == "unknown" || s.binding.ToolRenewal != nil {
+		s.mu.Unlock()
+		return response, api.ErrConversationRenewalDeferred
+	}
+	prior := s.binding.Restore
+	if prior != nil {
+		s.mu.Unlock()
+		if prior.Source != source || prior.NewThread == "" {
+			return response, api.ErrConversationRenewalUnknown
+		}
+		params := s.connectionParams()
+		params["threadId"] = prior.NewThread
+		params["excludeTurns"] = true
+		if err := callDecode(ctx, c, "thread/resume", params, &response); err != nil {
+			return response, err
+		}
+		if response.Thread.ID != prior.NewThread {
+			return response, ErrProtocol
+		}
+		return response, nil
+	}
+	s.binding.Restore = &toolRenewalRecord{CallID: "restore-" + opaque(source), Source: source, Attempted: true}
+	err := s.save()
+	s.mu.Unlock()
+	if err != nil {
+		return response, err
+	}
+	err = callDecode(ctx, c, "thread/start", s.connectionParams(), &response)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		if definiteTaskRejection(err) {
+			s.binding.Restore = nil
+			err = errors.Join(err, s.save())
+		}
+		return response, err
+	}
+	if response.Thread.ID == "" || response.Thread.ID == source || slices.Contains(s.binding.PastThreads, response.Thread.ID) {
+		return response, ErrProtocol
+	}
+	s.binding.Restore.NewThread = response.Thread.ID
+	return response, s.save()
+}

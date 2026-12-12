@@ -25,10 +25,12 @@ import (
 )
 
 type binding struct {
-	Continuity     continuity.State  `json:"continuity,omitempty"`
-	AsyncAdmission asyncAdmission    `json:"asyncAdmission,omitempty"`
-	ToolLayout     int               `json:"toolLayout,omitempty"`
-	Artifacts      map[string]string `json:"artifacts,omitempty"`
+	Restore        *toolRenewalRecord      `json:"restore,omitempty"`
+	Completions    api.ResidentCompletions `json:"residentCompletions,omitzero"`
+	Continuity     continuity.State        `json:"continuity,omitempty"`
+	AsyncAdmission asyncAdmission          `json:"asyncAdmission,omitempty"`
+	ToolLayout     int                     `json:"toolLayout,omitempty"`
+	Artifacts      map[string]string       `json:"artifacts,omitempty"`
 	// Exact native owner used by this binding. An update detaches its observer;
 	// the next process must reconcile here before accepting new work.
 	OwnerEndpoint string                `json:"ownerEndpoint,omitempty"`
@@ -855,12 +857,13 @@ func (s *Session) connect(ctx context.Context) error {
 
 	var response threadExecutionResponse
 	err = callDecode(ctx, c, method, params, &response)
-	// Codex may not persist a thread until its first turn. Only an explicit
-	// never-submitted receipt permits replacing that missing, empty binding.
-	if err != nil && unused && nativeThreadError(err, "no rollout found for thread id ", threadID) {
-		method, threadID, paged = "thread/start", "", false
-		params = s.connectionParams()
-		err = callDecode(ctx, c, method, params, &response)
+	// Only the exact resume response for this thread proves it is gone.
+	// Authentication, transport and generic protocol failures stay on resume.
+	var replaced string
+	if nativeThreadError(err, "no rollout found for thread id ", threadID) {
+		replaced = threadID
+		response, err = s.restoreMissingThread(ctx, c, threadID)
+		method, threadID = "thread/start", ""
 	}
 	if err != nil {
 		closeAttempt()
@@ -886,6 +889,16 @@ func (s *Session) connect(ctx context.Context) error {
 	s.residentExecution = *response.execution()
 	s.historyPaged, s.historyCursor = paged, firstPage.NextCursor
 	s.state.HasEarlier = false
+	beforeRestore := s.binding
+	if replaced != "" {
+		if s.binding.LastReceipt != nil {
+			s.binding.LastReceiptOwner = s.receiptOwnerLocked()
+		}
+		s.binding.PastThreads = append(slices.Clone(s.binding.PastThreads), replaced)
+		s.binding.RenewedBy = s.binding.Restore.CallID
+		s.binding.Restore = nil
+		s.binding.Context = contextseed.State{}
+	}
 	s.binding.ThreadID = response.Thread.ID
 	if method == "thread/start" && s.opts.BotTools != nil {
 		s.binding.RuntimeVersion = s.opts.BotTools.RuntimeVersion
@@ -897,6 +910,10 @@ func (s *Session) connect(ctx context.Context) error {
 	s.binding.Unsubmitted = (method == "thread/start" || unused) && len(response.Thread.Turns) == 0
 	s.bound = true
 	if err = s.save(); err != nil {
+		if replaced != "" {
+			s.binding = beforeRestore
+			s.bound = false
+		}
 		s.mu.Unlock()
 		closeAttempt()
 		return s.connectionError("无法保存对话绑定，暂不发送消息", err)

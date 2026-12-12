@@ -280,6 +280,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 				return
 			}
 		}
+		app.recordInteraction()
 		body := app.textControl.DisplayInput(in, false)
 		item := api.Item{ID: "control-input:" + in.ID, RequestID: in.ID, Kind: "user", Text: body, Status: "accepted"}
 		if in.Channel == "telegram" || in.Channel == "weixin" {
@@ -492,6 +493,15 @@ func (a *Application) preparePersonalLocked() error {
 	return nil
 }
 
+func (a *Application) recordInteraction() {
+	a.mu.Lock()
+	resident := a.companion
+	a.mu.Unlock()
+	if resident != nil {
+		resident.RecordInteraction()
+	}
+}
+
 func (a *Application) beginUserActivity() func() {
 	a.mu.Lock()
 	resident := a.companion
@@ -605,6 +615,7 @@ func (a *Application) startRuntime() error {
 	a.cancel, a.companion, a.bridge, a.tasks, a.started = cancel, resident, entry.bridge, manager, true
 	a.Backend.SetBotStatus(resident.Status)
 	a.Backend.SetUserActivityObserver(a.beginUserActivity)
+	a.Backend.SetInteractionObserver(a.recordInteraction)
 	resident.Start(engine)
 	a.Backend.SetUserSubmitter(resident.SubmitUser)
 	if a.Telegram != nil {

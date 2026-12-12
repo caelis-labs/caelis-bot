@@ -185,14 +185,20 @@ Explicit peer overrides use their own preparation and start operations. The
 target saves the selection with the original binding before it accepts start.
 Peers without those operations reject the override before execution.
 
-On Codex and Caelis (including Core-managed ACP), the next real user message
-after at least 48 hours of inactivity can start a fresh resident Session.
-Bot checks the observed resident head and rereads Core's state before switching. Foreground work and pending
-decisions defer rotation. Bot routes subsequent prompts and wakes to the new resident.
-Approvals for past residents stay with Core clients that explicitly reopen them.
-An unsuccessful create keeps the existing binding and submits the message there
-under ordinary admission. Timers, reminders, Worker notices and transport commands
-leave the last conversation time unchanged.
+The host applies one daily policy to Codex, Caelis (including Core-managed
+ACP) and direct ACP. The local calendar day starts at 04:00. Renewal requires
+four hours without human input, no ordinary conversation since that boundary
+and 200 distinct completed turns in this resident. The binding retains up to
+200 native IDs across restarts. Actual callbacks count, Worker sessions do not.
+The clock, readiness transitions, wake and the first ordinary prompt share
+one attempt. Pending turns, approvals, answers and bound replies take priority.
+Human controls refresh the quiet period. Automated notices and timers do not.
+
+A committed binding routes future input. A failed switch leaves the source
+available and an uncertain creation keeps its original native receipt.
+Only proven loss of the original resident permits independent reconstruction.
+Normal renewal does no inference, summarization or additional prompt injection.
+The managed Notebook rules explain local time and on-demand history lookup.
 
 Codex defaults to `on-request`, `auto_review` and `workspace-write`; Caelis uses native
 Guardian auto-review and its workspace boundary. Only explicitly listed built-in Bot
@@ -237,9 +243,8 @@ callback fields for an empty catalog.
 Existing background grants can still be revoked or used to complete their
 original schedules. New arrangements wake the resident as external material
 and any subsequent tool action follows native approval.
-No resident offers a model tool for replacing its Session. Direct ACP has
-no idle replacement policy. It keeps the original Session unless recovery
-requires a new one. Memory review stays in the current Session and is
+No resident offers a model tool for replacing its Session. Memory review stays
+in the current Session and is
 independent of native compaction.
 
 Native Worker attachments use typed images or private Bot-owned file copies

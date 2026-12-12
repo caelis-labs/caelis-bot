@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
@@ -32,6 +34,7 @@ func openRetirementResident(t *testing.T, options Options) (*Engine, *bot.Runtim
 		t.Fatal(err)
 	}
 	r.BindEngine(e)
+	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) { return time.Now(), false, nil })
 	bridge, err := bot.Serve(r)
 	if err != nil {
 		t.Fatal(err)
@@ -147,5 +150,72 @@ func TestACPRecoverOriginalHandoffAfterNativeCommit(t *testing.T) {
 		}) {
 			t.Fatal("handoff changed destination or was not delivered exactly once", id)
 		}
+	}
+}
+
+func TestDailyACPRenewalAfterRestartKeepsReceipts(t *testing.T) {
+	opts := fixtureOptions(t, "bridge")
+	e, _ := openRetirementResident(t, opts)
+	owner := e.Snapshot().RuntimeOwner
+	if _, err := e.Submit(t.Context(), api.Submission{ID: "old-message", Text: "hello"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
+	if e.ConversationState().CompletedTurns != 1 {
+		t.Fatal("missing terminal turn")
+	}
+	e.mu.Lock()
+	for i := 1; i < api.RenewalTurnThreshold-1; i++ {
+		e.resident.Completions.Record(e.resident.Session, fmt.Sprint(i))
+	}
+	e.mu.Unlock()
+	callback := api.SystemMessage{Source: api.SystemCallback, ID: "original-callback", Text: "Synthetic callback", OriginRequests: []string{"old-message"}, Grants: []string{"schedule:registration"}}
+	if out, err := e.SubmitSystem(t.Context(), callback); err != nil || out.Outcome == "rejected" {
+		t.Fatal(out, err)
+	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.LastReceipt.ID == callback.ID && v.Phase == "completed" })
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, r := openRetirementResident(t, opts)
+	head := restarted.ConversationState()
+	if head.CompletedTurns != 200 {
+		t.Fatal("lost completed callback on restart", head.CompletedTurns)
+	}
+	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
+		return time.Now().Add(-25 * time.Hour), false, nil
+	})
+	in := api.Submission{ID: "first-after", Text: "work", NativeIngressFence: restarted.RecoveryState().Fence}
+	if out, err := r.SubmitUser(t.Context(), in, nil); err != nil || out.Outcome == "rejected" {
+		t.Fatal(out, err)
+	}
+	waitFor(t, restarted, func(v api.Snapshot) bool { return v.LastReceipt.ID == in.ID && v.Phase == "completed" })
+	if next := restarted.ConversationState(); next.Session == head.Session || next.CompletedTurns != 1 {
+		t.Fatal("first input missed the replacement")
+	}
+	if restarted.ReadSubmissionReceipt("old-message").ChatOwner != owner || restarted.ReadSubmissionReceipt(in.ID).ChatOwner == owner {
+		t.Fatal("receipt moved")
+	}
+	if _, err := r.SubmitUser(t.Context(), in, nil); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.ConversationState().CompletedTurns != 1 {
+		t.Fatal("replayed original input")
+	}
+}
+
+func TestInvalidLoadDoesNotRebuildACP(t *testing.T) {
+	opts := fixtureOptions(t, "invalid-load")
+	e := fixtureEngine(t, opts, false)
+	if err := e.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	original := e.ConversationState().Session
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := fixtureEngine(t, opts, false)
+	if err := reopened.Connect(t.Context()); err == nil || reopened.ConversationState().Session != original {
+		t.Fatal("invalid parameters are not proof of session loss")
 	}
 }

@@ -71,6 +71,7 @@ type Engine interface {
 // residentState is shared by all provider Sessions of this Bot. In particular,
 // a tool completing on an outgoing Session still writes the same Bot records.
 type residentState struct {
+	daily dailyCycle
 	mu    sync.Mutex
 	state State
 }
@@ -92,7 +93,7 @@ type Runtime struct {
 	callbacks        *eventcallback.Service
 	callbackUnreg    func()
 	dream            *dreamController  // guarded by step
-	idle             *idleConversation // guarded by step
+	idle             *idleConversation // configured before Start
 	handoff          *handoffStore     // application-private context seed
 	nativeErr        error
 	stopped          bool
@@ -357,6 +358,9 @@ func (r *Runtime) Start(engine Engine) {
 	r.cancel = cancel
 	r.done = make(chan struct{})
 	go r.run(ctx)
+	if r.idle != nil {
+		r.RequestTick()
+	}
 }
 func (r *Runtime) Stop() {
 	r.mu.Lock()
@@ -393,6 +397,11 @@ func (r *Runtime) PauseIfIdle(guard func() error) error {
 	if err := guard(); err != nil {
 		return err
 	}
+	r.daily.mu.Lock()
+	if r.daily.flight != nil {
+		r.daily.flight.cancel()
+	}
+	r.daily.mu.Unlock()
 	r.paused = true
 	return nil
 }
@@ -407,6 +416,11 @@ func (r *Runtime) ResumeAfterUpdate() {
 // Tick uses wall time after wake to dispatch authorized schedules and reports.
 func (r *Runtime) Tick(ctx context.Context) error {
 	r.step.Lock()
+	if !r.paused && r.idle != nil {
+		r.step.Unlock()
+		r.checkRenewal(ctx, "")
+		r.step.Lock()
+	}
 	err := r.tickLocked(ctx)
 	r.reportEventFault()
 	r.mu.Lock()
@@ -434,7 +448,7 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 	if r.userWaiting.Load() != 0 {
 		return nil
 	}
-	if r.idle == nil && r.handoff != nil {
+	if r.legacyHandoff() && r.handoff != nil {
 		pending := r.handoff.pending()
 		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
 			// Keep queued feedback and scheduled input on their original receipts
@@ -611,7 +625,7 @@ func (r *Runtime) Perform(action string) error {
 	return r.action(action)
 }
 func (r *Runtime) Clock() map[string]string {
-	now := r.now()
+	now := r.localNow()
 	zone := clockZone(now.Location())
 	status := "known"
 	if zone == "" {

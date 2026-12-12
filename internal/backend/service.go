@@ -73,6 +73,7 @@ type Service struct {
 	botStatus                   func() string
 	beforeInterrupt             func()
 	userActivity                func() func()
+	interaction                 func()
 	mu                          sync.Mutex
 	presentationRevision        uint64 // Local visible state independent of the engine and chat log.
 	draft                       api.Draft
@@ -824,6 +825,8 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 	if source == "" {
 		defer s.beginUserActivity()()
+	} else {
+		defer s.beginInteraction()()
 	}
 	s.mu.Lock()
 	commandHandler := s.commandHandler
@@ -1011,7 +1014,7 @@ func (s *Service) SetCommandHandler(handler func(context.Context, api.Submission
 // AnswerQuestion is the desktop's direct control entry. The shared text
 // controller still owns the short reference, original request and receipt.
 func (s *Service) AnswerQuestion(ctx context.Context, shortID, binding, value, requestID string) string {
-	defer s.beginUserActivity()()
+	defer s.beginInteraction()()
 	s.mu.Lock()
 	answer := s.questionAnswerer
 	s.mu.Unlock()
@@ -1037,6 +1040,27 @@ func (s *Service) SetUserActivityObserver(f func() func()) {
 	s.mu.Lock()
 	s.userActivity = f
 	s.mu.Unlock()
+}
+
+func (s *Service) SetInteractionObserver(f func()) {
+	s.mu.Lock()
+	s.interaction = f
+	s.mu.Unlock()
+}
+
+func (s *Service) recordInteraction() {
+	s.mu.Lock()
+	f := s.interaction
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+func (s *Service) beginInteraction() func() {
+	done := s.beginUserActivity()
+	s.recordInteraction()
+	return done
 }
 
 func (s *Service) beginUserActivity() func() {
@@ -1073,7 +1097,7 @@ func (s *Service) submitAndObserve(ctx context.Context, submit chatSubmitter, in
 }
 func (s *Service) SetInterruptObserver(f func()) { s.mu.Lock(); s.beforeInterrupt = f; s.mu.Unlock() }
 func (s *Service) Interrupt(ctx context.Context) error {
-	defer s.beginUserActivity()()
+	defer s.beginInteraction()()
 	s.mu.Lock()
 	stop := s.beforeInterrupt
 	s.mu.Unlock()
@@ -1083,7 +1107,7 @@ func (s *Service) Interrupt(ctx context.Context) error {
 	return s.currentEngine().Interrupt(ctx)
 }
 func (s *Service) Decide(ctx context.Context, d api.Decision) error {
-	defer s.beginUserActivity()()
+	defer s.beginInteraction()()
 	return s.decide(ctx, d)
 }
 
@@ -1223,6 +1247,7 @@ func (s *Service) ReadQuestionReceipt(shortID, binding, receiptKey string) strin
 }
 
 func (s *Service) DismissQuestion(ctx context.Context, shortID, binding, requestID string) string {
+	defer s.beginInteraction()()
 	s.mu.Lock()
 	dismiss := s.questionDismisser
 	s.mu.Unlock()

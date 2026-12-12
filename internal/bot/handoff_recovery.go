@@ -12,7 +12,7 @@ import (
 func (r *Runtime) RenewPendingToolHandoff(ctx context.Context) error {
 	r.handoffRenewal.Lock()
 	defer r.handoffRenewal.Unlock()
-	if r.idle != nil || r.handoff == nil {
+	if !r.legacyHandoff() || r.handoff == nil {
 		return nil
 	}
 	pending := r.handoff.pending()

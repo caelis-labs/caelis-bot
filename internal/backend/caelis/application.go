@@ -169,9 +169,24 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 		}
 	}
 	sid := b.SessionId
-	if e := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &b, "", ""); e != nil {
-		return e
+	var observed wire.SessionBinding
+	readErr := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &observed, "", "")
+	var missing *remoteError
+	gone := errors.As(readErr, &missing) && missing.Status == 404 && missing.Code == string(wire.ErrorCodeNotFound)
+	archived := readErr == nil && observed.SessionId == sid && observed.PrincipalId == principal && observed.Archived && observed.Profile.Execution == s.executionMode
+	if (gone || archived) && !s.retainedWorkers && b.PrincipalId == principal && b.Profile.Execution == s.executionMode {
+		// Discovery already matched the saved Store and principal. Only a
+		// previously bound resident can be replaced, never an initial create.
+		var err error
+		observed, err = s.rebuildResident(ctx, host, b)
+		if err != nil {
+			return err
+		}
+		sid = observed.SessionId
+	} else if readErr != nil {
+		return readErr
 	}
+	b = observed
 	if b.SessionId != sid || b.PrincipalId != principal || b.Archived || b.Profile.Execution != s.executionMode {
 		return errors.New("Caelis 对话绑定不匹配或已归档")
 	}
@@ -348,3 +363,71 @@ func (s *Session) SubmitSystem(ctx context.Context, message api.SystemMessage) (
 
 var _ api.WorkRuntime = (*Session)(nil)
 var _ api.SystemDelivery = (*Session)(nil)
+
+// This recovery is independent of the calendar. Never rebuild on a bare HTTP
+// status, a mismatched owner, a temporary read failure or a missing operation.
+func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.SessionBinding) (wire.SessionBinding, error) {
+	var next wire.SessionBinding
+	source := old.SessionId
+	op := "restore-" + digest([]byte(source))
+	s.mu.Lock()
+	if s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op, false) {
+		s.mu.Unlock()
+		return next, api.ErrConversationRenewalDeferred
+	}
+	profile := old.Profile
+	if cfg := s.state.Configurations[source]; cfg.SessionId == source && cfg.Profile != nil {
+		profile = *cfg.Profile
+	}
+	grants := clone(s.state.Grants)
+	j, exists := s.state.Operations[op]
+	s.mu.Unlock()
+	if !exists {
+		if profile.Model == "" || profile.Execution != s.executionMode || host.checkResidentModel(profile.Model) != nil {
+			return next, api.ErrConversationRenewalRejected
+		}
+		profile.McpServers = withResidentMCP(profile.McpServers, s.profile.McpServers)
+		profile.Tools, profile.ToolsVersion = nil, s.profile.ToolsVersion
+		profile.ToolSets = s.residentToolSets()
+		s.configureApproval(&profile)
+		if _, err := s.createResident(ctx, op, profile); err != nil {
+			return next, err
+		}
+	} else if j.Outcome == "unknown" {
+		if err := s.recoverOperation(ctx, op); err != nil {
+			return next, err
+		}
+	}
+	s.mu.Lock()
+	j = s.state.Operations[op]
+	s.mu.Unlock()
+	sid := j.Resource
+	if j.Path != "/sessions" || !succeeded(wire.Outcome(j.Outcome)) || sid == "" || sid == source {
+		return next, api.ErrConversationRenewalUnknown
+	}
+	if err := host.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &next, "", ""); err != nil {
+		return next, err
+	}
+	if next.SessionId != sid || next.PrincipalId != old.PrincipalId || next.Archived || next.Profile.Execution != s.executionMode {
+		return next, api.ErrConversationRenewalRejected
+	}
+	if err := s.checkReviewer(ctx, next); err != nil {
+		return next, err
+	}
+	var state wire.SessionState
+	if err := host.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); err != nil {
+		return next, err
+	}
+	if state.SessionId != sid || nativeRunActive(state) || state.Approval.Active != nil {
+		return next, api.ErrConversationRenewalDeferred
+	}
+	if err := s.reattachGrants(ctx, sid, grants); err != nil {
+		return next, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != host || s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op, false) || slices.Contains(s.state.PastSessions, sid) {
+		return next, api.ErrConversationRenewalDeferred
+	}
+	return next, s.adoptResidentLocked(source, op, next, state, grants)
+}

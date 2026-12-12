@@ -87,7 +87,7 @@ func TestMissingLinkedFileIsNotPresentedAsArtifact(t *testing.T) {
 	}
 }
 
-func TestMissingNativeThreadCanOnlyReplaceNeverSubmittedBinding(t *testing.T) {
+func TestMissingNativeThreadRebuildRequiresExactEvidenceAndNoPendingInput(t *testing.T) {
 	for _, state := range []string{"empty", "legacy", "submitted", "unknown", "other-error"} {
 		t.Run(state, func(t *testing.T) {
 			s, f := sessionPair(t, "early-terminal")
@@ -128,9 +128,14 @@ func TestMissingNativeThreadCanOnlyReplaceNeverSubmittedBinding(t *testing.T) {
 			peer.Close()
 			awaitState(t, s, func(v api.Snapshot) bool { return v.Connection == "offline" })
 			err := s.Connect(testContext(t))
-			if state == "empty" {
+			if state == "empty" || state == "submitted" || state == "legacy" {
 				if err != nil || starts != 1 || !s.Snapshot().CanSend {
-					t.Fatal("empty connection not recovered", err)
+					t.Fatal("connection not recovered", err)
+				}
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if len(s.binding.PastThreads) != 1 || s.binding.PastThreads[0] != "thread-native" || s.binding.ThreadID != "replacement" || state == "submitted" && s.receiptOwnerLocked() != opaque("codex", "thread-native") {
+					t.Fatal("lost original binding or receipt owner")
 				}
 			} else if err == nil || starts != 0 {
 				t.Fatal("replaced a binding without proof", state, err)

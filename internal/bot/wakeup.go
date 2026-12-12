@@ -56,7 +56,7 @@ func (r *Runtime) reportWork(reports api.TaskReporter) (pending, poll bool) {
 	return reports != nil, reports != nil
 }
 
-// There is no clock while all producers are idle. Bounded retries are kept
+// The daily boundary uses one alarm even when producers are idle. Retries are kept
 // for due input and active Workers on independently observed owners.
 func (r *Runtime) nextTick(now time.Time) time.Time {
 	r.step.Lock()
@@ -89,13 +89,16 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 		offer(retry)
 	}
 	r.mu.Unlock()
+	if r.idle != nil {
+		offer(r.nextRenewalCheck())
+	}
 	if _, poll := r.reportWork(reports); poll {
 		offer(retry)
 	}
 	if r.review != nil && r.review.err == nil && r.review.state.Pending != nil {
 		offer(retry)
 	}
-	if r.idle == nil && r.handoff != nil {
+	if r.legacyHandoff() && r.handoff != nil {
 		pending := r.handoff.pending()
 		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
 			offer(retry)

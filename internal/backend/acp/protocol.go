@@ -246,7 +246,7 @@ func convertProtocol[T any](in any) (out T, err error) {
 var errSessionNotRestorable = errors.New("the agent cannot reopen the original ACP session")
 
 func sessionLoadError(err error) error {
-	if rpcErrorCode(err, -32601) || rpcErrorCode(err, -32602) || rpcErrorCode(err, int(v2.ErrorCodeResourceNotFound(-32002))) {
+	if rpcErrorCode(err, -32601) || rpcErrorCode(err, int(v2.ErrorCodeResourceNotFound(-32002))) {
 		return errors.Join(errSessionNotRestorable, err)
 	}
 	return err

@@ -43,7 +43,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	service.SetUserSubmitter(resident.SubmitUser)
 	requestID := channel + ":synthetic:1"
 	service.ObserveChat(api.Snapshot{Items: []api.Item{
-		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-49 * time.Hour).UnixMicro()},
+		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-25 * time.Hour).UnixMicro()},
 		{ID: "test-history", Kind: "assistant", Text: "CORE_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()},
 	}})
 	service.StartBotHistoryArchive(root)
@@ -64,6 +64,15 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if s.ConversationState().Session != original.Session {
 		t.Fatal("background input replaced the resident")
 	}
+	// Both the user turn and the actual background callback must count.
+	if count := s.ConversationState().CompletedTurns; count != 2 {
+		t.Fatalf("resident completions = %d", count)
+	}
+	s.mu.Lock()
+	for i := 0; i < api.RenewalTurnThreshold-2; i++ {
+		s.state.Completions.Record(original.Session, fmt.Sprintf("earlier-%d", i))
+	}
+	s.mu.Unlock()
 	// The App ingress regression exercises the handler that writes this receipt.
 	service.ObserveChat(api.Snapshot{Items: []api.Item{
 		{ID: "control-input:desktop-status", RequestID: "desktop-status", Kind: "user", Text: "/status", Status: "accepted"},
@@ -94,7 +103,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	s.mu.Unlock()
 	if next.Session == original.Session || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
 		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" {
-		t.Fatal("native receipts did not preserve distinct owners after 49 idle hours", oldPath, newPath)
+		t.Fatal("native receipts did not preserve distinct owners after the daily threshold", oldPath, newPath)
 	}
 	calls := model.seen("CASE_IDLE_NEW")
 	first, _ := json.Marshal(calls[0])
@@ -127,7 +136,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if retainedPath != oldPath || freshPath != newPath || len(model.seen(wake.Text)) != 1 || len(model.seen(fresh.Text)) != 1 {
 		t.Fatal("Worker notices replayed or crossed resident ownership", retainedPath, freshPath)
 	}
-	t.Logf("%s ingress after 49 idle hours and a desktop control receipt used the next native Session once; original and later Worker notices retained distinct Session receipts; native Read retrieved projected history", channel)
+	t.Logf("%s ingress after the daily threshold and a desktop control receipt used the next native Session once; original and later Worker notices retained distinct Session receipts; native Read retrieved projected history", channel)
 }
 
 func TestNativeRetainedBackgroundGrant(t *testing.T) {

@@ -588,6 +588,10 @@ func (l *Log) LoadEarlier(ctx context.Context) error {
 func (l *Log) flush(ctx context.Context) error {
 	l.flushMu.Lock()
 	defer l.flushMu.Unlock()
+	return l.flushLocked(ctx)
+}
+
+func (l *Log) flushLocked(ctx context.Context) error {
 	l.mu.Lock()
 	loaded, empty := l.loaded, len(l.dirty) == 0 && len(l.questionOutcomes) == 0 && len(l.pendingInputs) == 0
 	l.mu.Unlock()

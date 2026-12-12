@@ -324,3 +324,51 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestRebuildOnlyConfirmedCaelisLoss(t *testing.T) {
+	for _, mode := range []string{"missing", "archived", "bare-404", "unavailable", "foreign", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			profile := wire.SessionProfile{Model: "original-model", Execution: "workspace-write"}
+			s, creates, _ := continuityFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+				case "/sessions/main/profile":
+					switch mode {
+					case "archived":
+						writeFixture(w, wire.SessionBinding{SessionId: "main", PrincipalId: "owner", Archived: true, Profile: profile})
+					case "foreign":
+						writeFixture(w, wire.SessionBinding{SessionId: "main", PrincipalId: "other", Archived: true, Profile: profile})
+					case "bare-404":
+						http.NotFound(w, r)
+					case "unavailable":
+						w.WriteHeader(503)
+						writeFixture(w, map[string]string{"code": "not_found"})
+					default:
+						w.WriteHeader(404)
+						writeFixture(w, map[string]string{"code": "not_found"})
+					}
+				case "/sessions/next/configuration":
+					writeFixture(w, wire.SessionConfiguration{SessionId: "next", Revision: "1", Profile: &profile})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			s.state.StoreID = "fixture-store"
+			s.executionMode = profile.Execution
+			s.state.Session.Profile = profile
+			s.state.LastReceipt = api.Receipt{ID: "original-input", Outcome: "accepted"}
+			s.state.Operations["original-input"] = journal{Path: "/sessions/main/prompt", Outcome: "committed"}
+			if mode == "unknown" {
+				s.state.Operations["restore-"+digest([]byte("main"))] = journal{Path: "/sessions", Outcome: "unknown"}
+			}
+			before := s.Snapshot().LastReceipt.ChatOwner
+			err := s.ensureSession(t.Context(), s.client)
+			if mode == "missing" || mode == "archived" {
+				if err != nil || creates.Load() != 1 || s.state.Session.SessionId != "next" || len(s.state.PastSessions) != 1 || s.state.PastSessions[0] != "main" || before == "" || s.Snapshot().LastReceipt.ChatOwner != before {
+					t.Fatal("rebuild or previous receipt", err, creates.Load())
+				}
+			} else if err == nil || creates.Load() != 0 || s.state.Session.SessionId != "main" {
+				t.Fatal("created without proof", err, creates.Load())
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 type HistoryFilter func(api.Item) bool
@@ -23,7 +24,14 @@ func conversationItem(item api.Item, exclude HistoryFilter) bool {
 // ConversationActivity reads the committed IM, including rows outside the
 // loaded chat page. A recurring native input ID keeps its first display time.
 func (l *Log) ConversationActivity(ctx context.Context, request string, exclude HistoryFilter) (time.Time, bool, error) {
-	if err := l.flush(ctx); err != nil {
+	// A background writer can already be flushing. Its transaction must
+	// not extend the foreground activity budget or be interrupted by it.
+	if err := lockwait.Lock(ctx, &l.flushMu); err != nil {
+		return time.Time{}, false, err
+	}
+	err := l.flushLocked(ctx)
+	l.flushMu.Unlock()
+	if err != nil {
 		return time.Time{}, false, err
 	}
 	db, err := l.open(ctx)

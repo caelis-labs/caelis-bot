@@ -31,6 +31,9 @@ func TestNotebookRulesCreateUpgradeAndPreserveUserBytes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if !bytes.Contains(personalAgentRules, []byte("current local date and time")) || !bytes.Contains(personalAgentRules, []byte("ChatHistory/")) {
+				t.Fatal("missing local time and history guidance")
+			}
 			if err := EnsureNotebookRules(notebook); err != nil {
 				t.Fatal(err)
 			}
