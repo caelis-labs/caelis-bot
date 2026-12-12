@@ -225,6 +225,15 @@ async page=>{
  const turn1El=page.locator('.worker-turn').nth(0);
  const turn2El=page.locator('.worker-turn').nth(1);
  const scrollEl=page.locator('.worker-chat-scroll');
+ const readHistory=async()=>{
+  // Programmatic scrolling (including locator.hover) is corrected while following.
+  await scrollEl.hover();
+  await page.mouse.wheel(0,-5000);
+  await page.waitForFunction(()=>{
+   const el=document.querySelector('.worker-chat-scroll');
+   return !el.hasAttribute('data-following')&&el.scrollTop<1;
+  });
+ };
 
  // The active process is visible alongside completed, folded history.
  await turn2El.locator('[data-worker-message="t2-input"]').waitFor();
@@ -286,13 +295,7 @@ async page=>{
 
  // 2. Scroll up to read Turn 1, expand Turn 1 manually, and verify both
  // manual expansion and reading position survive Stage 1 (live update) and Stage 2 (Turn 2 completion & auto-collapse).
- // A programmatic scroll while following is corrected back to the latest output.
- await scrollEl.hover();
- await page.mouse.wheel(0,-5000);
- await page.waitForFunction(()=>{
-  const el=document.querySelector('.worker-chat-scroll');
-  return !el.hasAttribute('data-following')&&el.scrollTop<1;
- });
+ await readHistory();
  await turn1El.locator(':scope > .worker-turn-process > button').click();
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='true','turn 1 did not expand');
  const t1ProcessOrder=await turn1El.locator('.worker-turn-process-body').evaluate(el=>[...el.children].map(child=>
@@ -586,6 +589,7 @@ async page=>{
  const stream=steeringTurn.locator('.worker-turn-process-body [data-worker-message="review-stream"]');
  await stream.waitFor();
  check(await stream.locator('.worker-message-actions').count()===0,'streaming output beside a follow-up got a copy action');
+ await readHistory();
  await checkCopy('review-final',reviewFinal,false);
  const stopped=reviewRow('review-old').locator('..');
  check(await stopped.locator('.worker-turn-terminal[data-state="cancelled"]').count()===1,'native interrupted status did not reach the history display');
