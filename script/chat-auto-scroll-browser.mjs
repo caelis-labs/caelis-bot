@@ -20,7 +20,7 @@ const pw = await import(pathToFileURL(pwModule).href);
 const browsers = (process.env.CHAT_SCROLL_BROWSERS || 'webkit,chromium').split(',').map(s => s.trim()).filter(Boolean);
 const surfaces = (process.env.CHAT_SCROLL_SURFACES || 'desktop,web').split(',').map(s => s.trim()).filter(Boolean);
 const baseline = process.env.CHAT_SCROLL_BASELINE === '1';
-const image = `data:image/png;base64,${readFileSync('frontend/public/portraits/caelis-sage-v2/poster.png').toString('base64')}`;
+const image = `data:image/png;base64,${readFileSync('frontend/public/portraits/caelis-sage-v3/poster.png').toString('base64')}`;
 
 const syntheticRuntime = `
 export const Call = {
