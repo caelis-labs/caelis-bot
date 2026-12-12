@@ -27,6 +27,7 @@ import (
 )
 
 type Host struct {
+	Resident    textchannel.ResidentControls
 	ReplyRoutes *replyroute.Store
 	Cards       *textchannel.CardProjector
 	Diagnostics *diagnosticlog.Logger
@@ -141,6 +142,7 @@ type document struct {
 	LocalIMSeeded    bool                `json:"localImSeeded,omitempty"`
 }
 type Bridge struct {
+	picker                        textchannel.ModelPicker
 	savedDigest, savedPath        string
 	deliveryPayloadPath           string
 	deliveryPayloads              map[string]bool
@@ -1283,27 +1285,6 @@ func outputKey(item api.Item) string { return "item:" + item.ID }
 func textDigest(s string) string {
 	hash := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(hash[:])
-}
-func markdownApprovalCard(card string) string {
-	lines := strings.Split(card, "\n")
-	if len(lines) > 0 {
-		lines[0] = "**" + lines[0] + "**"
-	}
-	for i, line := range lines {
-		if strings.HasPrefix(line, "[Q") && strings.Contains(line, "] ") || strings.HasPrefix(line, "提示：") {
-			lines[i] = "**" + line + "**"
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-func markdownQuestionCard(card string) string {
-	lines := strings.Split(card, "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(line, "[Q") && strings.Contains(line, "] ") || strings.HasPrefix(line, "提示：") {
-			lines[i] = "**" + line + "**"
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 func (b *Bridge) mirrorNotices(ctx context.Context, p *protocol) {
 	b.observeNotices()

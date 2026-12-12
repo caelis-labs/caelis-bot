@@ -228,3 +228,49 @@ func TestRoutedWeixinTerminalItemUsesOriginalOwnerAndPublication(t *testing.T) {
 		t.Fatal("guessed owner or replayed restored history", f.sent())
 	}
 }
+
+func TestWeixinRefreshTakesDesktopOutputWithoutRestoringHistory(t *testing.T) {
+	f := newDeliveryFixture(t)
+	routes, err := replyroute.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.b.host.ReplyRoutes = routes
+	take := func(endpoint replyroute.Endpoint, id string) {
+		t.Helper()
+		if _, err := routes.Submit(replyroute.WithSource(t.Context(), endpoint), routeReceiptEngine{}, api.Submission{ID: id}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take(replyroute.Endpoint{Channel: "local"}, "desktop")
+	add := func(id string) {
+		f.add(id, id, resultPriority)
+		f.snapshot.Items[len(f.snapshot.Items)-1].ChatOwner = "runtime"
+	}
+	add("old")
+	f.window("r1")
+	f.b.handleLocalCommand(t.Context(), f.p, inbound{ID: "r1", Text: "/r"})
+	token, ok := routes.Current("runtime", f.b.endpointLocked())
+	if !ok || len(f.sent()) != 1 || !strings.Contains(f.sent()[0], "正在工作") {
+		t.Fatal(token, f.sent())
+	}
+	f.advance(time.Second)
+	add("new")
+	f.poll()
+	f.b.state.Window.Used = windowSendLimit
+	add("held")
+	f.poll()
+	f.reopen()
+	f.window("r2")
+	f.b.handleLocalCommand(t.Context(), f.p, inbound{ID: "r2", Text: "/refresh"})
+	if !routes.Matches(token) {
+		t.Fatal("continuation lost the generation")
+	}
+	take(replyroute.Endpoint{Channel: "telegram", Binding: "tg"}, "other")
+	add("tg-only")
+	f.poll()
+	got := strings.Join(f.sent(), "|")
+	if strings.Contains(got, "old") || strings.Contains(got, "tg-only") || strings.Count(got, "new") != 1 || strings.Count(got, "held") != 1 {
+		t.Fatal(got)
+	}
+}

@@ -392,3 +392,47 @@ func (s *Store) IsInput(token Token, id string) bool {
 	current := s.state.Routes[token.Session]
 	return current.Token == token && current.Request == id
 }
+
+// Refresh is an authenticated host command, never a native submission. Serialize
+// it with prompt admission, so an older, late receipt cannot undo the handoff.
+// Keep the same generation on continuation (including Weixin's unsent parts).
+func (s *Store) Refresh(v api.Snapshot, endpoint Endpoint, command string) bool {
+	owner := Session(v)
+	if s == nil || owner == "" || command == "" || endpoint.Binding == "" ||
+		(endpoint.Channel != "telegram" && endpoint.Channel != "weixin") {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil || s.dirty {
+		return false
+	}
+	id := "refresh:" + command
+	next := input{Session: owner, Endpoint: endpoint, Accepted: true, At: s.now().UnixMicro()}
+	if _, exists := s.state.Inputs[id]; exists {
+		return false
+	}
+	if s.state.Archived {
+		if receipt, err := s.archivedReceipt(id, next); err != nil || receipt.ID != "" {
+			return false
+		}
+	}
+	s.state.Order++
+	next.Order = s.state.Order
+	s.state.Inputs[id] = next
+	current := s.state.Routes[owner]
+	if current.Endpoint != endpoint {
+		current = destination{
+			Token:  Token{Session: owner, Endpoint: endpoint, Generation: next.Order, Since: next.At},
+			Before: publicationBoundary(v, owner, next.At), Captured: true,
+		}
+	}
+	current.Order = next.Order
+	s.state.Routes[owner] = current
+	if s.save() != nil {
+		// A failed checkpoint must not be promoted by a later Observe.
+		s.loadErr = s.load()
+		return false
+	}
+	return true
+}

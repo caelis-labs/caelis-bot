@@ -3,6 +3,7 @@ package replyroute
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -123,5 +124,60 @@ func TestReplyDestinationRequiresAcceptedHumanIngress(t *testing.T) {
 	_, _ = store.Submit(remote, engine, api.Submission{ID: "human"}, nil)
 	if _, ok := store.Current("sess", endpoint); !ok || calls != 5 {
 		t.Fatalf("accepted prompt and its retry left %d native calls", calls)
+	}
+}
+
+func TestRefreshAcrossChannelsOrdersLateReceiptsAndTies(t *testing.T) {
+	root := t.TempDir()
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now()
+	store.now = func() time.Time { return stamp }
+	s := api.Snapshot{ChatOwner: "resident", CurrentTurn: "running", Items: []api.Item{{ID: "old", ChatOwner: "resident", Kind: "assistant", SeenAt: stamp.UnixMicro()}}}
+	wx := Endpoint{Channel: "weixin", Binding: "paired-a"}
+	tg := Endpoint{Channel: "telegram", Binding: "paired-b"}
+	local := Endpoint{Channel: "local"}
+	if _, err := store.beginInput("uncertain-desktop", input{Session: s.ChatOwner, Endpoint: local}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Refresh(s, tg, "telegram:1") {
+		t.Fatal("initial refresh failed")
+	}
+	token, ok := store.Current(s.ChatOwner, tg)
+	if !ok || store.Includes(token, "old", stamp.UnixMicro()) || !store.Includes(token, "new", stamp.UnixMicro()) {
+		t.Fatal("incorrect publication boundary", token)
+	}
+	s.LastReceipt = api.Receipt{ID: "uncertain-desktop", Outcome: "accepted", ChatOwner: s.ChatOwner}
+	store.Observe(s)
+	if !store.Matches(token) || store.IsInput(token, s.LastReceipt.ID) {
+		t.Fatal("late receipt reassigned the original request")
+	}
+	if !store.Refresh(s, wx, "weixin:1") || !store.Obsolete(token) {
+		t.Fatal("cross-channel takeover failed")
+	}
+	wxToken, ok := store.Current(s.ChatOwner, wx)
+	if !ok || !store.Refresh(s, wx, "weixin:2") || !store.Matches(wxToken) {
+		t.Fatal("continuation changed generation")
+	}
+	store, err = Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Refresh(s, tg, "telegram:1") || !store.Matches(wxToken) {
+		t.Fatal("duplicate refresh changed delivery after restart")
+	}
+	if !store.Refresh(s, tg, "telegram:2") || !store.Obsolete(wxToken) {
+		t.Fatal("return takeover failed")
+	}
+	var submitted int
+	engine := receiptFixture{view: s, submit: func(in api.Submission) api.Receipt { submitted++; return api.Receipt{ID: in.ID, Outcome: "accepted"} }}
+	if _, err := store.Submit(WithSource(t.Context(), wx), engine, api.Submission{ID: "ordinary"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh, ok := store.Current(s.ChatOwner, wx)
+	if !ok || !store.IsInput(fresh, "ordinary") || submitted != 1 {
+		t.Fatal("ordinary submission failed to switch destinations")
 	}
 }

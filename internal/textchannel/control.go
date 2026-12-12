@@ -38,6 +38,7 @@ type Inbound struct {
 	InputStatus                     string     // optional presentation status, never an execution receipt
 	ControlCommand                  bool       // recognized from the original transport input
 	observed                        bool
+	expectedNativeButton            *NativeButton
 	expectedQuestionBinding         string // immutable desktop card generation; never inferred from prose
 }
 type Outbound struct{ Channel, Conversation, ID, Text string }
@@ -480,6 +481,9 @@ func (s *Store) Card(a api.Approval) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lines := approvalIntro(a)
+	if !ChannelActionable(a) {
+		return strings.Join(append(lines, "请在桌面核对完整请求并处理。"), "\n"), "", nil
+	}
 	schema := catalogFingerprint(a)
 	add := func(kind string, p prompt) (string, error) {
 		encoded, _ := json.Marshal(p)
@@ -560,7 +564,7 @@ func (s *Store) Card(a api.Approval) (string, string, error) {
 			}
 			if s.state.Claims[a.ID].State == "" {
 				for number, o := range p.Options {
-					lines = append(lines, fmt.Sprintf("[%d] %s", number+1, o.Label))
+					lines = append(lines, fmt.Sprintf("[%d] %s", number+1, ScopedLabel(o.Label, o.Scope)))
 				}
 				lines = append(lines, "")
 				if q.Multiple && len(p.Options) > 0 {
@@ -604,7 +608,7 @@ func (s *Store) Card(a api.Approval) (string, string, error) {
 		}
 		if s.state.Claims[a.ID].State == "" {
 			for number, o := range p.Options {
-				lines = append(lines, fmt.Sprintf("[%d] %s", number+1, o.Label))
+				lines = append(lines, fmt.Sprintf("[%d] %s", number+1, ScopedLabel(o.Label, o.Scope)))
 			}
 			lines = append(lines, "", fmt.Sprintf("提示：发送 /approve %s + 选项标号", id))
 		}
@@ -639,23 +643,48 @@ func approvalIntro(a api.Approval) []string {
 		secret = secret || q.Secret
 	}
 	var lines []string
-	for _, value := range []string{a.Title, a.TaskTitle, a.Action} {
-		if value != "" {
+	action := a.Action
+	if action == "permission" {
+		action = "权限请求"
+	}
+	title := a.Title
+	if title == "" && a.TitleKey != "" {
+		title, _ = i18n.Lookup(i18n.Chinese, a.TitleKey, nil)
+	}
+	for _, value := range []string{title, a.TaskTitle, action} {
+		if value != "" && !slices.Contains(lines, value) {
 			lines = append(lines, value)
 		}
 	}
 	if len(lines) == 0 {
 		lines = append(lines, "需要处理的请求")
 	}
-	if a.Target != "" {
+	if a.Target != "" && a.Target != title {
 		lines = append(lines, "目标："+a.Target)
 	}
 	// Unstructured details cannot be reliably scrubbed. Suppress them for a
 	// request with a Runtime-marked secret field, keeping operation and target.
 	if !secret {
+		lines = append(lines, disclosureLines(a)...)
+		if a.ChannelDisclosure != nil || a.Action == "permission" {
+			a.Sections = nil
+			a.Details = ""
+		}
+		if jsonObject(a.Details) || a.Action == "permission" {
+			a.Details = ""
+		}
+		for i, c := range a.Choices {
+			if c.Details != "" {
+				lines = append(lines, fmt.Sprintf("选项 %d · %s：%s", i+1, label(c), compactDetail(c.Details)))
+			}
+		}
 		for _, section := range a.Sections {
 			if section.Text != "" {
-				lines = append(lines, section.Text)
+				detail := compactDetail(section.Text)
+				if heading, ok := i18n.Lookup(i18n.Chinese, section.TitleKey, nil); ok && heading != "" {
+					detail = heading + "：" + detail
+				}
+				lines = append(lines, detail)
 			}
 		}
 		for _, value := range []string{a.Description, a.Details} {
@@ -799,11 +828,14 @@ func (s *Store) BindCard(channel, conversation, messageID string, a api.Approval
 		binding.Secret = binding.Secret || q.Secret
 	}
 	for id, p := range s.state.Prompts {
-		if p.NativeID != a.ID || p.Schema != binding.Schema {
+		if p.NativeID != a.ID || p.Schema != binding.Schema || shortIDExpired(p.IssuedAt) {
 			continue
 		}
 		if binding.ShortID != "" {
 			binding.Ambiguous = true
+			if binding.ShortID < id {
+				continue
+			}
 		}
 		binding.ShortID = id
 	}
@@ -813,7 +845,7 @@ func (s *Store) BindCard(channel, conversation, messageID string, a api.Approval
 	key := cardKey(channel, conversation, messageID)
 	old, existed := s.state.Cards[key]
 
-	if existed {
+	if existed && old.Schema == binding.Schema && old.ShortID == binding.ShortID {
 		binding.IssuedAt = old.IssuedAt
 	}
 	if existed && old == binding {
@@ -1029,6 +1061,9 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 	_, async := s.state.AsyncQuestions[id]
 	prior := s.state.Claims[p.NativeID]
 	s.mu.Unlock()
+	if button := in.expectedNativeButton; button != nil && (!ok || async || p.Fingerprint != button.fingerprint || p.IssuedAt != button.IssuedAt) {
+		return s.reply(key, "原请求已失效，请查看最新请求。")
+	}
 	if in.expectedQuestionBinding != "" && !async {
 		return s.reply(key, "这条问题卡片已失效，请使用最新卡片。")
 	}
@@ -1056,7 +1091,7 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 			break
 		}
 	}
-	if current == nil || current.Status != "pending" || current.TurnKey != p.TurnKey || current.Owner != p.Owner {
+	if current == nil || current.Status != "pending" || (in.Channel == "telegram" || in.Channel == "weixin") && !ChannelActionable(*current) || current.TurnKey != p.TurnKey || current.Owner != p.Owner {
 		return s.reply(key, "原请求已失效或已处理，请查看最新请求。")
 	}
 	if p.Schema == "" || catalogFingerprint(*current) != p.Schema {

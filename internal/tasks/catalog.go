@@ -409,3 +409,11 @@ func (m *Manager) MoveTask(id, before string) error {
 	}
 	return err
 }
+
+// RunningCount uses the same owned activity as the desktop count without
+// refreshing task history, reading Worker content, or counting reservations.
+func (m *Manager) RunningCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.activeLocked()
+}

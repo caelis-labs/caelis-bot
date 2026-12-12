@@ -53,6 +53,9 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	}
 	if command := shellPermission(tool, fields, directory); command != nil {
 		card.Command = command
+		if knownOptions {
+			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: command.Tool}
+		}
 		if knownOptions && once {
 			// The full native operation remains in the disclosure. Only a
 			// fully represented, one-time choice enters the resident bridge.

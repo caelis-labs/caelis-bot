@@ -349,7 +349,7 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 		if len(a.Questions) > 0 {
 			priority = questionPriority
 		}
-		current = append(current, queuedDelivery{Key: "approval:" + a.ID + ":" + short, Body: markdownApprovalCard(body), Priority: priority, ApprovalID: a.ID})
+		current = append(current, queuedDelivery{Key: "approval:" + a.ID + ":" + short, Body: body, Priority: priority, ApprovalID: a.ID})
 	}
 	published := make(map[string]questionDeliveryView)
 	for _, item := range s.Items {
@@ -395,6 +395,11 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 			continue
 		} else if q.Priority <= questionPriority {
 			now, ok := valid[q.Key]
+			// The same immutable short ID may have been queued by an older
+			// renderer. Rebuild only before the first transport attempt.
+			if ok && q.ApprovalID != "" && q.ApprovalID == now.ApprovalID && now.Body != q.Body && !b.deliveryAttemptedLocked(q.Key) {
+				continue
+			}
 			if !ok || now.Body != q.Body {
 				b.state.Outputs[q.Key] = outbound{State: "obsolete", Reason: "interaction_changed"}
 				continue
@@ -437,7 +442,7 @@ func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
 		for _, a := range s.Approvals {
 			if a.ID == q.ApprovalID && a.Status == "pending" {
 				body, _, err := b.host.TextControl.Card(a)
-				return err == nil && markdownApprovalCard(body) == q.Body
+				return err == nil && body == q.Body
 			}
 		}
 		return false

@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 func subjectField(state wire.ApprovalFieldState, text string) wire.ApprovalField {
@@ -207,5 +208,31 @@ func TestWorkApprovalSubjectDecisionUsesOriginalNativeReceipt(t *testing.T) {
 	receipt, err := s.ReadWorkOperation(t.Context(), api.WorkOperationQuery{TaskID: in.TaskID, RequestID: in.RequestID, Kind: "decision", Fingerprint: api.WorkFingerprint(in)})
 	if err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("original native receipt was lost", receipt, err)
+	}
+}
+
+func TestChannelApprovalSubjectUsesOnlyCompletePublicGrants(t *testing.T) {
+	for _, worker := range []bool{true, false} {
+		a := testApproval()
+		a.Subject = subjectFixture()
+		opaque := subjectSnapshot(t, a, worker)
+		if textchannel.ChannelActionable(opaque) {
+			t.Fatal("opaque or truncated grant exposed")
+		}
+		sub := a.Subject
+		sub.OpaqueInput, sub.SensitiveInput, sub.TargetsTruncated, sub.GrantsTruncated = nil, nil, nil, nil
+		sub.Targets = sub.Targets[:1]
+		sub.Effect = subjectField(wire.ApprovalFieldStateKnown, "write to the named output")
+		sub.Grants[1].Scope = subjectField(wire.ApprovalFieldStateKnown, "reject the operation")
+		sub.Grants[0], sub.Grants[1] = sub.Grants[1], sub.Grants[0]
+		card := subjectSnapshot(t, a, worker)
+		control, err := textchannel.Open(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, ref, err := control.Card(card)
+		if err != nil || ref == "" || !strings.Contains(body, "fixture/output") || !strings.Contains(body, "Allow once：this operation") || strings.Contains(body, "option_id") || card.GuardianEligible() {
+			t.Fatal(body, err)
+		}
 	}
 }

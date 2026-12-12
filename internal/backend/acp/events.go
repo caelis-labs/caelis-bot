@@ -179,6 +179,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 			i.card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: i.card.Details}}
 			i.card.Action, i.card.Target, i.card.Details = "read", target, ""
 			i.card.Title, i.card.TitleKey = target, "chat.approveAgentRead"
+			i.card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: "read"}
 		}
 	} else {
 		i.card.Owner = "conversation"

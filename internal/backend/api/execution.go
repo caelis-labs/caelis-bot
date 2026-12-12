@@ -13,3 +13,6 @@ func ValidateExecutionSettings(v ExecutionSettings) error {
 	}
 	return nil
 }
+
+// SubscriptionWindow contains only a duration and remaining percentage.
+type SubscriptionWindow struct{ Minutes, Remaining int }

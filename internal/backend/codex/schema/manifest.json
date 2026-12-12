@@ -33,6 +33,7 @@
     "v2/McpToolCallProgressNotification.json": "64a32b8282226876e749bc107a81db89d20d5ce5cb86ee6a043b960763214b1d",
     "v2/ServerRequestResolvedNotification.json": "4f03d586a5af04edd912cad08cc97eceb658e7e06744565e6d41a93e04a55966",
     "v2/AccountLoginCompletedNotification.json": "d81e8821fd5a4a9ad118dfc3506ea156d32dcb18da388b336501bbc6a5ccb4a6",
+    "v2/GetAccountRateLimitsResponse.json": "a28d4d0e9181a498c58d4ae3b6b49aaa6ee7a33c0c9f81c1ad0bff223bfbbe3b",
     "v2/AccountUpdatedNotification.json": "9bf450d9d9ea23a2bac9c9cb0a68c2de8f89a97bdeb4485c91762bb4d43295b8",
     "v2/ErrorNotification.json": "d77732536ef8864799e4fbb5bf6965a9f1970a6195e523f144252a82287c08e7",
     "v2/ThreadClosedNotification.json": "d504cceb70e3397ad684924b08d3bff328a927be02ef4e3d482a18e27bab73de",

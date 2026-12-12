@@ -25,6 +25,9 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 			}
 		}
 		out.Target = strings.Join(targets, "\n")
+		if !sensitive && !opaque {
+			out.ChannelDisclosure = channelDisclosure(subject, p)
+		}
 		// An explicit unavailable/opaque/sensitive field is not permission to
 		// reconstruct it from older tool input or endpoint-private context.
 		if !sensitive && !opaque && !value(subject.SensitiveInput) && !value(subject.OpaqueInput) {
@@ -166,4 +169,43 @@ func approvalInputPresence(input any) (sensitive, opaque bool) {
 		}
 	}
 	return
+}
+
+// Only a complete, public subject can replace the disclosure on a phone.
+// Grant scopes are joined by original option ID, never by list order.
+func channelDisclosure(subject *wire.ApprovalSubject, p nativePermission) *api.ApprovalDisclosure {
+	if value(subject.SensitiveInput) || value(subject.OpaqueInput) || value(subject.GrantsTruncated) || value(subject.TargetsTruncated) {
+		return nil
+	}
+	full := func(f wire.ApprovalField) bool {
+		return f.State == wire.ApprovalFieldStateKnown && strings.TrimSpace(approvalFieldText(&f)) != ""
+	}
+	for _, field := range []*wire.ApprovalField{subject.Title, subject.Description, &subject.Tool, &subject.Effect, &subject.Scope} {
+		if field != nil && field.State != wire.ApprovalFieldStateUnavailable && !full(*field) {
+			return nil
+		}
+	}
+	if !full(subject.Operation) {
+		return nil
+	}
+	for _, target := range subject.Targets {
+		if !full(target) {
+			return nil
+		}
+	}
+	out := &api.ApprovalDisclosure{Tool: approvalFieldText(&subject.Tool), Effect: approvalFieldText(&subject.Effect), Scope: approvalFieldText(&subject.Scope), Grants: map[string]string{}}
+	for _, grant := range subject.Grants {
+		found := false
+		for _, opt := range p.Options {
+			if opt.ID == grant.OptionId {
+				found = true
+				break
+			}
+		}
+		if !found || !full(grant.Scope) || out.Grants[grant.OptionId] != "" {
+			return nil
+		}
+		out.Grants[grant.OptionId] = approvalFieldText(&grant.Scope)
+	}
+	return out
 }

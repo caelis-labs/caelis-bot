@@ -605,8 +605,13 @@ App and Web read the full shared IM. The resident records each accepted human
 prompt with the native conversation binding, original request ID, authenticated
 input surface and admission order. A new remote pairing gets its own binding.
 Ordinary channel prompts and steers select their paired destination. An accepted
-main composer or native capture prompt selects local delivery. Commands, decisions,
-observation, drafts, and native Worker and scheduler inputs leave that record alone.
+main composer or native capture prompt selects local delivery. Only a paired
+owner's `/r` or `/refresh` can select a new destination without a prompt. The
+host checkpoints that explicit handoff with its own input identity and captures
+the current publication boundary. It preserves earlier request ownership,
+native receipts and work. Reselecting the same binding keeps the generation
+and any eligible Weixin continuation. Other commands, decisions, observation,
+drafts, and native Worker and scheduler inputs leave the destination alone.
 An upgraded profile starts with local delivery. A newer uncertain cross-surface
 input fences remote pushes while native evidence settles the original receipt.
 An unavailable or uncommitted route checkpoint also fences delivery and keeps
@@ -635,6 +640,27 @@ the whole message and keeps its original receipt. The shared-IM spool prioritize
 and results over progress. Explicit excerpts cannot acknowledge full bodies; `/r` resumes
 only eligible unattempted content from bounded current IM. Native options stay complete.
 Channel failures/budgets cannot alter other output or execution authority.
+
+The channel host handles controls without submitting a turn. `/status` uses
+the resident execution readback and the owned active Worker count. Only the
+active Codex ChatGPT adapter can supply subscription percentages. It reads
+[`account/rateLimits/read`](https://developers.openai.com/codex/app-server/)
+using the pinned v2 response schema, selects the Codex bucket or legacy single
+view and reports each valid window separately. Context tokens, credits and
+missing values never become quota estimates. `/model` uses the desktop catalog
+and conversation selection path for that connection. Owner-bound page codes
+expire on navigation, restart or after ten minutes. Confirmation consumes the
+draft once and rechecks the current selection and offered parameters.
+
+Telegram uses [inline keyboards](https://core.telegram.org/bots/api#inlinekeyboardbutton)
+with short opaque callback data and [edits the confirmed message](https://core.telegram.org/bots/api#editmessagetext).
+Native choices bind to the original private pairing, message, request, visible
+scope and issued short reference. The final keyboard follows confirmation of
+all earlier parts. Unsupported or ambiguous ACP operations stay on desktop.
+Weixin uses explicit numbered plain-text commands. Both adapters resolve the
+same native choices and original receipts. The host accepts the previous
+Weixin question digest for upgrade reconciliation only.
+
 Inline Express and owned A2UI attachments share a static Markdown projection
 through the pinned desktop compiler and catalog. The packaged projector runs
 without a browser or OS capabilities and reads only owned card handles. It

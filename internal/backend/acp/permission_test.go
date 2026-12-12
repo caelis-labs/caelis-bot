@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
+	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 // The agent fixture exchanges options only. It never executes the command.
@@ -44,6 +46,14 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 	}
 	if len(card.Sections) != 1 || !strings.Contains(card.Sections[0].Text, `"BypassSandbox": true`) {
 		t.Fatalf("direct card lost the operation: %+v", card)
+	}
+	control, err := textchannel.Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ref, err := control.Card(card)
+	if err != nil || ref == "" || !strings.Contains(body, fixtureApprovalCommand) || !strings.Contains(body, directory) || strings.Contains(body, "toolCallId") || strings.Contains(body, "BypassSandbox") || len(control.NativeButtons(card)) != 2 {
+		t.Fatal("mobile projection lost native context or emitted protocol", body, err)
 	}
 	bad := api.Decision{ID: card.ID, Choice: "not-offered"}
 	if err := e.DecideWork(t.Context(), api.WorkDecision{TaskID: work.ID, RequestID: "invalid", Decision: bad}); err == nil {
@@ -91,6 +101,9 @@ func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
 			}
 			card, read, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
 			card.Owner = "task"
+			if textchannel.ChannelActionable(card) {
+				t.Fatal("unknown authority was actionable on mobile")
+			}
 			if err != nil || read != nil || card.GuardianEligible() || len(card.Choices) != 2 ||
 				card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
 				!strings.Contains(card.Details, "fixture-tool") {
@@ -175,5 +188,33 @@ func TestACPSettledUnknownRemainsHistoryWithOriginalDecisionReceipt(t *testing.T
 	receipt, err := e.ReadWorkOperation(t.Context(), query)
 	if err != nil || receipt.Outcome != "unknown" || len(worker.Operations) != 1 {
 		t.Fatalf("retired decision was replayed or overwritten: %+v (%v)", receipt, err)
+	}
+}
+
+func TestDraftCommandDisclosurePreservesUnknownSandboxAndOriginalScope(t *testing.T) {
+	for _, tc := range []struct {
+		extra string
+		ok    bool
+	}{{"", true}, {`,"_meta":{"sensitive":true}`, false}, {`,"extra":true`, false}, {`,"command":"different"`, false}} {
+		raw := json.RawMessage(`{"type":"command","cwd":"/fixture","command":"example"` + tc.extra + "}")
+		var subject v2.RequestPermissionSubject
+		if err := json.Unmarshal(raw, &subject); err != nil {
+			t.Fatal(err)
+		}
+		d := draftPermissionDisclosure(&subject, raw)
+		if (d != nil) != tc.ok {
+			t.Fatal(tc, d)
+		}
+		if tc.ok {
+			a := api.Approval{ID: "draft", Action: "permission", Status: "pending", ChannelDisclosure: d, Details: string(raw), Choices: []api.Choice{{ID: "persist", Label: "Always allow", Scope: "allow_always"}}}
+			s, err := textchannel.Open(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, ref, err := s.Card(a)
+			if err != nil || ref == "" || strings.Contains(body, "绕过沙箱") || !strings.Contains(body, "example") || !strings.Contains(body, "/fixture") || !strings.Contains(body, "始终允许") {
+				t.Fatal(body, err)
+			}
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
@@ -483,8 +484,8 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 	raw, _ := wire.InboundParamsFromContext(ctx)
 	fields := permissionObject(raw, "sessionId", "title", "options", "description", "subject")
 	var options []json.RawMessage
-	known := in.Subject == nil && card.Description == "" &&
-		json.Unmarshal(fields["options"], &options) == nil && len(options) == len(in.Options)
+	known := json.Unmarshal(fields["options"], &options) == nil && len(options) == len(in.Options)
+	once := card.Description == ""
 	ids := make(map[v2.PermissionOptionId]bool, len(in.Options))
 	for i, option := range in.Options {
 		if option.OptionId == "" || ids[option.OptionId] {
@@ -492,15 +493,18 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		}
 		ids[option.OptionId] = true
 		choice := permissionChoice(string(option.OptionId), option.Name, string(option.Kind))
-		known = known && permissionObject(options[i], "optionId", "kind", "name") != nil &&
-			(choice.Scope == "allow_once" || choice.Scope == "reject_once")
+		known = known && permissionObject(options[i], "optionId", "kind", "name") != nil
+		once = once && (choice.Scope == "allow_once" || choice.Scope == "reject_once")
 		card.Choices = append(card.Choices, choice)
 	}
 	original := originalPermissionDetails(raw)
 	if original == "" {
 		return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
 	}
-	if known {
+	if known && strings.TrimSpace(card.Title) != "" {
+		card.ChannelDisclosure = draftPermissionDisclosure(in.Subject, fields["subject"])
+	}
+	if known && in.Subject == nil && once {
 		card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: original}}
 	} else {
 		card.Details = original
@@ -524,4 +528,17 @@ func (d draftClient) CreateElicitation(ctx context.Context, in v2.CreateElicitat
 		return v2.CreateElicitationResponse{}, err
 	}
 	return convertProtocol[v2.CreateElicitationResponse](result)
+}
+
+// The v2 command subject has no sandbox flag. Preserve the reviewed command
+// and directory without implying a privilege mode or extending Bot authority.
+func draftPermissionDisclosure(subject *v2.RequestPermissionSubject, raw json.RawMessage) *api.ApprovalDisclosure {
+	if subject == nil {
+		return &api.ApprovalDisclosure{}
+	}
+	cmd := subject.Command
+	if cmd == nil || strings.TrimSpace(cmd.Command) == "" || cmd.Cwd == "" || permissionObject(raw, "type", "command", "cwd", "toolCallId") == nil {
+		return nil
+	}
+	return &api.ApprovalDisclosure{CommandLine: cmd.Command, Directory: string(cmd.Cwd)}
 }

@@ -19,17 +19,21 @@ review the current connection and open a new confirmation.
 
 ## Commands and delivery
 
-Each distinct valid private message, including attachments and standalone control commands, refreshes the local
-window. Desktop/Telegram inputs neither close nor renew it. New shared output can
-use remaining allowance regardless of its initiating entry; private Worker
-transcripts and old history are not mirrored.
+Each distinct valid private message refreshes the local send window. Desktop
+and Telegram inputs leave this window unchanged. New replies follow the most
+recent prompt or explicit handoff. Private Worker transcripts stay private.
 
-- `/r` or `/refresh`: continue retained unattempted reply parts and eligible recent
-  progress; no model request or work replay.
-- `/status`, `/help`: read local state or commands.
-- `/stop`: request native interruption.
-- `/approve`, `/answer`: decide the original pending request; see
-  [Interactions](interactions.md).
+- Suggest `/r` or `/refresh` to receive subsequent output here, including during
+  work started on desktop. On Weixin this also continues eligible unattempted
+  reply parts and recent progress. It never repeats work or copies old history.
+- Use `/status` for the main Bot model, active Worker count, available Codex
+  subscription windows and local delivery allowance. Use `/help` for commands.
+- Use `/model` and then `/model` followed by the exact code shown at each step.
+  Confirm or cancel on the last step. Only main Bot settings can change.
+- Use `/stop` to request interruption.
+- For [Interactions](interactions.md), use the exact short ID in the text.
+  Examples include `/approve A1 2` and `/answer Q1 1`. A quote or bare number
+  cannot identify a request.
 
 First meaningful output is prompt; later short output is combined. Approvals,
 questions and useful results take priority over progress/files. Native options
