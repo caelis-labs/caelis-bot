@@ -362,7 +362,11 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		return out
 	}
 	profileID := in.Start.Profile
-	explicit := in.Action == PrepareProfile || in.Action == StartProfile
+	withEffort := in.Action == PrepareEffort || in.Action == StartEffort
+	if withEffort != (in.Start.Effort != "") || len(in.Start.Effort) > 64 {
+		return fail(profileUnavailable())
+	}
+	explicit := in.Action == PrepareProfile || in.Action == StartProfile || withEffort && profileID != ""
 	if in.Action == ModelProfiles || in.Action == ScopedModelProfiles {
 		if s.profiles == nil {
 			return fail(profileUnavailable())
@@ -393,17 +397,14 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		out.ProfileSupport = true
 		return
 	}
-	if explicit {
-		if profileID == "" || s.profiles == nil {
-			return fail(profileUnavailable())
-		}
-		if in.Action == PrepareProfile {
-			in.Action = "prepare"
-		} else {
-			in.Action = "start"
-		}
-	} else if profileID != "" {
+	if explicit && (profileID == "" || s.profiles == nil) || !explicit && profileID != "" {
 		return fail(profileUnavailable())
+	}
+	switch in.Action {
+	case PrepareProfile, PrepareEffort:
+		in.Action = "prepare"
+	case StartProfile, StartEffort:
+		in.Action = "start"
 	}
 	if in.Action == "unpair" {
 		s.mu.Lock()
@@ -550,7 +551,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		bound := s.state.Bindings[peer][id]
 		s.mu.Unlock()
 		if exists {
-			if saved.Profile != profileID {
+			if saved.Profile != profileID || withEffort && saved.Effort != in.Start.Effort {
 				return fail(profileUnavailable())
 			}
 			selected = &saved
@@ -567,6 +568,9 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 				return fail(profileUnavailable())
 			}
 			work.Profile = profileID
+			if withEffort {
+				work.Effort = in.Start.Effort
+			}
 			selected = &work
 		}
 		harness := api.WorkerProfileHarness(profileID)
@@ -578,6 +582,28 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 	owner, work, err := s.owner(ctx, peer, id, in.Runtime, in.Action == "prepare" || in.Action == "start")
 	if err != nil {
 		return fail(err)
+	}
+	if withEffort && !explicit {
+		// The destination alone resolves its saved or followed Worker model.
+		s.mu.Lock()
+		saved, exists := s.state.Profiles[peer][id]
+		s.mu.Unlock()
+		if exists {
+			if saved.Profile != "" || saved.Effort != in.Start.Effort {
+				return fail(profileUnavailable())
+			}
+			selected = &saved
+		} else {
+			if in.Action != "prepare" {
+				return fail(profileUnavailable())
+			}
+			choice := api.WorkExecutionSettings{}
+			if work != nil {
+				choice = *work
+			}
+			choice.Profile, choice.Effort = "", in.Start.Effort
+			selected = &choice
+		}
 	}
 	if selected != nil {
 		work = selected
@@ -652,7 +678,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(err)
 		}
 		out.Task = api.Task{ID: id, Workspace: workspace}
-		if explicit {
+		if selected != nil {
 			if err = s.savePreparedProfile(peer, id, *selected); err != nil {
 				return fail(err)
 			}
@@ -708,7 +734,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(errors.New("peer_authorization_revoked"))
 		}
 		saved, hasProfile := s.state.Profiles[peer][id]
-		if explicit && (!hasProfile || selected == nil || saved != *selected) || !explicit && hasProfile {
+		if hasProfile != (selected != nil) || selected != nil && saved != *selected {
 			s.mu.Unlock()
 			return fail(profileUnavailable())
 		}

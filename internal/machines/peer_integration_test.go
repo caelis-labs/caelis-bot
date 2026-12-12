@@ -137,6 +137,12 @@ func (f *dualPeerNative) StartWork(_ context.Context, in api.WorkStart) (api.Tas
 		return api.Task{}, errors.New("caller_managed_target_configuration")
 	}
 	task := api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Status: "working", Outcome: "accepted"}
+	if in.Effort != "" {
+		if in.ExecutionOverride.Effort != in.Effort {
+			return api.Task{}, errors.New("effort did not reach destination")
+		}
+		task.Execution = in.ExecutionOverride
+	}
 	f.starts++
 	f.states[in.ID] = api.WorkState{Runtime: f.runtime, Task: task, ExecutionKey: "turn-one", StopExecutionKey: "original-owner-turn-one", Activity: "active", TurnKey: "turn-one", AsyncQuestions: []api.Item{{ID: "same-native-question", AsyncCallID: "native-call-original", AsyncQuestions: []api.AsyncQuestion{{Title: "Choose native answer", Options: []string{"one", "two"}}}}}}
 	q := api.WorkOperationQuery{TaskID: in.ID, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(in)}
@@ -321,7 +327,7 @@ func newDualPeerTarget(t *testing.T) *dualPeerTarget {
 			r.Body = io.NopCloser(bytes.NewReader(b))
 			var req workerpeer.Request
 			_ = json.Unmarshal(b, &req)
-			if req.Action == "start" && f.dropStart.CompareAndSwap(true, false) {
+			if req.IsStart() && f.dropStart.CompareAndSwap(true, false) {
 				rec := httptest.NewRecorder()
 				peer.ServeHTTP(rec, r)
 				if f.disconnectAfterStartLoss.Load() {
@@ -540,6 +546,40 @@ func TestBotPeerDualInstanceProductAuthorityAndFrozenOwner(t *testing.T) {
 	}
 	if _, err = restored.ReadTask(t.Context(), first.ID); err != nil || reopened.state.Runtimes[first.ID] != "caelis" || reopened.state.Routes[first.ID] != machine {
 		t.Fatal("reopen adopted another owner", err)
+	}
+}
+
+func TestPeerEffortReconcilesOriginalSubmission(t *testing.T) {
+	target := newDualPeerTarget(t)
+	service, manager, local, machine, _ := dualPeerConnect(t, target)
+	target.setDefault("caelis")
+	target.dropStart.Store(true)
+	in := api.TaskStart{Machine: machine, RequestID: "effort-original", Prompt: "synthetic", Effort: "deep"}
+	first, err := manager.StartTask(t.Context(), in)
+	if err == nil || first.ID == "" || target.dropStart.Load() {
+		t.Fatal(first, err)
+	}
+	target.setDefault("codex")
+	receipt, err := manager.ReconcileTaskRequest(t.Context(), first.ID, in.RequestID)
+	if err != nil || receipt.Outcome != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	if _, err = manager.SendTask(t.Context(), api.TaskMessage{ID: first.ID, RequestID: "effort-followup", Prompt: "continue"}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := manager.StartTask(t.Context(), in); err != nil || again.ID != first.ID || again.Outcome != "accepted" {
+		t.Fatal(again, err)
+	}
+	in.Effort = "changed"
+	if _, err = manager.StartTask(t.Context(), in); err == nil {
+		t.Fatal("changed effort reused original operation")
+	}
+	owner := target.ownerFor(service, "caelis")
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	execution := owner.states[first.ID].Task.Execution
+	if execution == nil || execution.Model != "B-caelis" || execution.Effort != "deep" || owner.starts != 1 || owner.sends != 1 || local.mutations.Load() != 0 {
+		t.Fatal(execution, owner.starts, owner.sends)
 	}
 }
 

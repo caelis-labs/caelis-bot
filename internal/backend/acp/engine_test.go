@@ -72,6 +72,9 @@ func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (
 
 func (a *fixtureAgent) options() []wire.SessionConfigOption {
 	raw := fmt.Sprintf(`[{"id":"pick","category":"model","name":"Model","type":"select","currentValue":%q,"options":[{"value":"alpha","name":"Alpha"},{"group":"other","name":"Other","options":[{"value":"beta","name":"Beta"}]}]},{"id":"effort","category":"thought_level","name":"Effort","type":"select","currentValue":%q,"options":[{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]`, a.model, a.effort)
+	if a.mode == "per-model" && a.model == "beta" {
+		raw = strings.Replace(raw, `{"value":"medium","name":"Medium"}`, `{"value":"deep","name":"Deep"}`, 1)
+	}
 	var config []wire.SessionConfigOption
 	// The model catalog can be nested in named groups.
 	raw = strings.Replace(raw, `{"value":"alpha","name":"Alpha"},`, `{"group":"default","name":"Default","options":[{"value":"alpha","name":"Alpha"}]},`, 1)
@@ -113,6 +116,9 @@ func (a *fixtureAgent) SetSessionConfigOption(_ context.Context, in wire.SetSess
 	if a.mode != "ignore-config" {
 		if setting.ConfigId == "pick" {
 			a.model = string(setting.Value)
+			if a.mode == "per-model" && a.model == "beta" {
+				a.effort = "deep"
+			}
 		} else if setting.ConfigId == "effort" {
 			a.effort = string(setting.Value)
 		}
@@ -494,6 +500,37 @@ func TestACPQuestionWriteCanCompleteAfterTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestACPPerModelEffort(t *testing.T) {
+	options := fixtureOptions(t, "per-model")
+	e := fixtureEngine(t, options, true)
+	catalog, err := Inspect(t.Context(), options.Agent, options.Directory)
+	if err != nil || len(catalog.Models) != 2 {
+		t.Fatal(catalog, err)
+	}
+	a, b := catalog.Models[0].Parameters, catalog.Models[1].Parameters
+	if !a.Default || b.Default || a.DefaultEffort != "medium" || b.DefaultEffort != "deep" || strings.Join(a.Efforts, ",") != "medium,high" || strings.Join(b.Efforts, ",") != "deep,high" {
+		t.Fatal(a, b)
+	}
+	saved := api.WorkExecutionSettings{Model: "beta", Effort: "deep"}
+	in := api.WorkStart{ID: "effort", Workspace: filepath.Join(options.Directory, "work"), TaskStart: api.TaskStart{RequestID: "request-effort", Title: "task", Prompt: "reply", Profile: api.WorkerProfileID(Antigravity, "beta"), Effort: "medium"}, ExecutionOverride: &saved}
+	var rejection *api.WorkMessageRejection
+	if task, err := e.StartWork(t.Context(), in); !errors.As(err, &rejection) || rejection.Code != "worker_effort_unsupported" || task.Outcome != "rejected" || len(e.WorkStates()) != 0 {
+		t.Fatal(task, err)
+	}
+	in.ID, in.RequestID, in.Effort = "valid", "request-valid", "high"
+	task, err := e.StartWork(t.Context(), in)
+	if err != nil || task.Execution == nil || task.Execution.Model != "beta" || task.Execution.Effort != "high" || saved.Effort != "deep" {
+		t.Fatal(task, err, saved)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		states := e.WorkStates()
+		return len(states) == 1 && states[0].Task.Status == "completed"
+	})
+	if got := e.WorkStates()[0].Task.Result; got != "done beta high" {
+		t.Fatal(got)
+	}
 }
 
 func TestACPWorkerProfileConfirmedAndFrozen(t *testing.T) {

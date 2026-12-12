@@ -14,7 +14,7 @@ to confirm the current name, input schema, and availability before calling.
 
 | I need to… | Tool or reference | How to confirm |
 | --- | --- | --- |
-| Start or steer work, choose a model or machine, exchange files, or manage a task card | `bot_delegate`, `bot_tasks` · [Tasks](references/tasks.md) | Read the original task and collect every page or chunk of its result. |
+| Start or steer work, choose a model, reasoning effort or machine, exchange files, or manage a task card | `bot_delegate`, `bot_tasks` · [Tasks](references/tasks.md) | Read the original task and collect every page or chunk of its result. |
 | Handle a Worker approval or question | `bot_interactions` · [Interactions](references/interactions.md) | Read the exact original request and choices. Follow its receipt and the original task. |
 | Wait on work or manage a reminder | `bot_schedule`, `bot_schedule_update` · [Follow-ups](references/follow-ups.md), [Reminders](references/reminders.md) | Check the original Worker notice or read back the saved arrangement before promising a wake. |
 | Schedule a clock wake, register a one-shot local callback, or read a callback letter | `bot_schedule_update`, `bot_schedule` · [Events](references/events.md) | Check `eventCallbackAvailable` before registering a callback. Read back the saved arrangement. On a callback wake, use `inbox` and page each `read_callback` through `complete: true`. The host clears the letter after confirmed delivery of the final page. |

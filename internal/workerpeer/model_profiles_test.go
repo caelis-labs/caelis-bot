@@ -119,6 +119,56 @@ func TestPeerModelProfilesAreFrozenByTarget(t *testing.T) {
 	}
 }
 
+func TestPeerTaskEffortFrozenByDestination(t *testing.T) {
+	for _, profile := range []string{"", api.WorkerProfileID("codex", "chosen")} {
+		t.Run("profile-"+profile, func(t *testing.T) {
+			owner := &profileOwner{fixtureOwner: newFixtureOwner()}
+			saved := api.WorkExecutionSettings{Model: "default", Effort: "normal"}
+			srv, err := Open(t.TempDir(), func(context.Context, string, string, string) (Owner, string, *api.WorkExecutionSettings, error) {
+				return owner, "codex", &saved, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.ConfigureModelProfiles(&profileTarget{profile: api.ModelProfile{ID: profile, Harness: "codex", Model: api.ModelOption{Model: "chosen"}}, effort: "normal"})
+			h := httptest.NewServer(srv)
+			defer h.Close()
+			conn := pairFixture(t, srv, h, "effort-origin")
+			in := api.WorkStart{ID: "effort-job", TaskStart: api.TaskStart{RequestID: "effort-request", Prompt: "test", Profile: profile, Effort: "deep"}}
+			prepared, err := Call(t.Context(), conn, Request{Action: PrepareEffort, Runtime: "codex", ID: in.ID, Start: in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Workspace = prepared.Task.Workspace
+			if saved.Effort != "normal" {
+				t.Fatal("modified peer preference")
+			}
+			saved.Model = "later"
+			start := Request{Action: StartEffort, Runtime: "codex", Start: in}
+			wrong := start
+			wrong.Start.Effort = "normal"
+			if _, err := Call(t.Context(), conn, wrong); err == nil {
+				t.Fatal("changed effort passed")
+			}
+			wrong = start
+			wrong.Action = StartProfile
+			if _, err := Call(t.Context(), conn, wrong); err == nil {
+				t.Fatal("legacy action passed")
+			}
+			if _, err := Call(t.Context(), conn, start); err != nil {
+				t.Fatal(err)
+			}
+			model := "default"
+			if profile != "" {
+				model = "chosen"
+			}
+			if owner.starts != 1 || owner.admitted == nil || owner.admitted.Model != model || owner.admitted.Effort != "deep" || owner.ops[in.RequestID].Fingerprint != api.WorkFingerprint(in) {
+				t.Fatal(owner.starts, owner.admitted, owner.ops)
+			}
+		})
+	}
+}
+
 func TestPeerWithoutModelProfilesCannotStartOverride(t *testing.T) {
 	server, httpServer, owners := peerFixture(t)
 	connection := pairFixture(t, server, httpServer, "old-peer-client")

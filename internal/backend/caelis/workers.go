@@ -296,10 +296,27 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 			return api.Task{}, errors.New("工作目录已发生重定向")
 		}
 	}
+	if in.Effort != "" && execution.Model == "" {
+		s.mu.Lock()
+		fallback := s.profile
+		s.mu.Unlock()
+		execution, e = s.readRuntimeDefault(ctx, fallback)
+		if e != nil {
+			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "worker_model_unavailable", Cause: e}
+		}
+	}
+	if err := execution.ApplyTaskEffort(ctx, in.Effort, s.Models); err != nil {
+		return api.Task{Outcome: "rejected"}, err
+	}
 	profile := wire.SessionProfile{Model: execution.Model, ReasoningEffort: pointer(execution.Effort), ServiceTier: pointer(execution.ServiceTier)}
 	selectedProfile := in.Profile
 	if selectedProfile == "" {
 		selectedProfile = execution.Profile
+	}
+	if selectedProfile == "" && in.Effort != "" {
+		// Followed and runtime-default models may have no profile ID. Pin the
+		// resolved selector so advanceWorker verifies effort before the first prompt.
+		selectedProfile = api.WorkerProfileID("caelis", execution.Model)
 	}
 	w := worker{HostStart: hostIntent, Native: true, Task: api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: selectedProfile, Status: "unknown", Outcome: "unknown"}, Fingerprint: fp, Start: &workerStart{Profile: profile, Prompt: in.Prompt, Files: inputs, PrivateMCP: private}}
 	if s.workSourceIdentity != "" {

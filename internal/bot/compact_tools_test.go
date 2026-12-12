@@ -86,6 +86,22 @@ func invokeCompact(t *testing.T, r *Runtime, name, raw string) api.ToolResult {
 	}
 	return out
 }
+func TestDelegateCreationEffort(t *testing.T) {
+	r, _, _ := fixture(t)
+	f := &compactTasks{}
+	r.ConfigureTasks(f, nil)
+	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "effort-choice"})
+	for _, bad := range []string{`{"prompt":"x","task":"owned","effort":"deep"}`, `{"prompt":"x","effort":""}`, `{"prompt":"x","effort":" "}`, `{"prompt":"x","effort":42}`} {
+		if !r.CallTool(ctx, "bot_delegate", json.RawMessage(bad)).IsError || f.starts+f.sends != 0 {
+			t.Fatal(bad)
+		}
+	}
+	out := r.CallTool(ctx, "bot_delegate", json.RawMessage(`{"prompt":"x","environment":"remote-one","profile":"target","effort":"deep"}`))
+	if out.IsError || f.start.Profile != "target" || f.start.Machine != "remote-one" || f.start.Effort != "deep" {
+		t.Fatal(out, f.start)
+	}
+}
+
 func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &compactTasks{}

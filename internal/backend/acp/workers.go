@@ -76,6 +76,9 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 	if in.ExecutionOverride != nil {
 		want = *in.ExecutionOverride
 	}
+	if in.Effort != "" {
+		want.Effort = in.Effort
+	}
 	task := api.Task{ID: in.ID, Title: in.Title, Workspace: in.Workspace, Profile: in.Profile, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "unknown", Outcome: "unknown"}
 	s = &session{path: filepath.Join(e.options.Directory, "acp-workers", in.ID+".json"), savedSession: savedSession{Version: 1, Phase: "idle", Prompt: in.Prompt, Task: task, Operations: map[string]operation{}}}
 	if err := e.open(ctx, s, in.Workspace, want, false); err != nil {
@@ -83,6 +86,10 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		code := "native_rejected"
 		if in.Profile != "" {
 			code = "profile_unavailable"
+		}
+		if in.Effort != "" && errors.Is(err, errThoughtLevel) {
+			// No session was bound. Preserve the refusal in the host ledger.
+			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "worker_effort_unsupported", Cause: err}
 		}
 		return task, &api.WorkMessageRejection{Code: code, Cause: err}
 	}

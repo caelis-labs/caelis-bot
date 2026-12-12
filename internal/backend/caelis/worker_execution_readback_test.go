@@ -148,6 +148,8 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 		{"standard", selected, "high", "service_tier", "default", "", true},
 		{"wrong profile", "acp:fixture:other", "high", "service_tier", "priority", "priority", false},
 		{"wrong effort", selected, "low", "service_tier", "priority", "priority", false},
+		{"followed model wrong effort", selected, "low", "service_tier", "priority", "priority", false},
+		{"runtime default exact", selected, "high", "service_tier", "priority", "priority", true},
 		{"wrong speed", selected, "high", "service_tier", "default", "priority", false},
 		{"unexpected fast", selected, "high", "service_tier", "fast", "", false},
 	} {
@@ -157,6 +159,10 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					var create wire.CreateSessionRequest
+					if err := json.NewDecoder(r.Body).Decode(&create); err != nil || value(create.Model) != selected || value(create.ReasoningEffort) != "high" {
+						t.Errorf("unexpected create: %+v %v", create, err)
+					}
 					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
 					writeFixture(w, wire.SessionState{SessionId: "native", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
@@ -172,15 +178,46 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 					http.NotFound(w, r)
 				}
 			})
-			s.workExecution = work // Inherit the stored Worker selection.
-			v, err := s.StartWork(authorizedWorkerCall(t.Context(), s), api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{
-				RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}})
+			s.workExecution = work
+			input := api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{
+				RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}}
+			switch test.name {
+			case "exact", "wrong effort", "followed model wrong effort", "runtime default exact":
+				s.workExecution.Effort = "low"
+				input.Effort = "high"
+				if test.name == "followed model wrong effort" {
+					// Conversation and remote defaults can resolve a model without a profile ID.
+					input.ExecutionOverride = &api.WorkExecutionSettings{Model: selected, Effort: "low", ServiceTier: test.requested}
+				} else if test.name == "runtime default exact" {
+					s.workExecution = api.WorkExecutionSettings{}
+				}
+				s.settings = setupFixture(t, func(w http.ResponseWriter, r *http.Request) {
+					if runtimeFixtureHandshake(w, r) {
+						return
+					}
+					if !strings.HasSuffix(r.URL.Path, "/completion/slash-arguments") {
+						t.Error(r.URL.Path)
+						http.NotFound(w, r)
+						return
+					}
+					writeFixture(w, []wire.SlashArgCandidate{{Value: selected, ModelSelection: &wire.ModelSelection{
+						Current: pointer(true), Fast: pointer(true), Efforts: []string{"high", "low"}, Effort: "low"}}})
+				})
+			}
+			ctx := authorizedWorkerCall(t.Context(), s)
+			v, err := s.StartWork(ctx, input)
 			if test.accepted {
 				if err != nil || prompts.Load() != 1 || v.Outcome != "accepted" || v.Execution == nil || *v.Execution != work {
 					t.Fatalf("selected ACP placement did not reach first prompt: %+v %v", v, err)
 				}
 			} else if err == nil || prompts.Load() != 0 || v.Outcome != "rejected" {
-				t.Fatalf("mismatched ACP placement was not refused: %+v %v", v, err)
+				t.Fatalf("mismatched ACP placement was not refused: %+v %v, prompts=%d", v, err, prompts.Load())
+			}
+			if input.Effort != "" {
+				op, err := s.ReadWorkOperation(ctx, api.WorkOperationQuery{TaskID: input.ID, RequestID: input.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(input)})
+				if err != nil || op.Outcome != v.Outcome {
+					t.Fatalf("original effort receipt differs: %+v %v", op, err)
+				}
 			}
 		})
 	}

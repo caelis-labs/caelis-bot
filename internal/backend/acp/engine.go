@@ -686,7 +686,7 @@ func (e *Engine) WorkerModels(ctx context.Context) ([]api.ModelOption, error) {
 		return nil, err
 	}
 	defer close()
-	return c.models(), nil
+	return c.workerCatalog(ctx)
 }
 func (e *Engine) RuntimeDefault(ctx context.Context) (api.WorkExecutionSettings, error) {
 	c, close, err := e.probe(ctx)

@@ -79,9 +79,14 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 	if in.Profile != "" {
 		action = workerpeer.PrepareProfile
 	}
+	if in.Effort != "" {
+		action = workerpeer.PrepareEffort
+	}
 	r, e := s.call(ctx, p, workerpeer.Request{Action: action, Runtime: runtime, ID: id, Start: api.WorkStart{TaskStart: in}})
 	if e != nil {
-		if in.Profile != "" {
+		if in.Effort != "" {
+			e = &api.WorkMessageRejection{Code: "worker_effort_unavailable", Cause: e}
+		} else if in.Profile != "" {
 			e = profileRejected()
 		}
 		return "", errors.Join(e, s.ReleaseWorkPreparation(id))
@@ -135,6 +140,9 @@ func (s *Service) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	action := "start"
 	if in.Profile != "" {
 		action = workerpeer.StartProfile
+	}
+	if in.Effort != "" {
+		action = workerpeer.StartEffort
 	}
 	return s.callWork(ctx, in.Machine, runtime, p, workerpeer.Request{Action: action, Runtime: runtime, Start: in})
 }
