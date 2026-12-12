@@ -18,7 +18,10 @@ Only finished runtime meshes, materials, rigs, morphs, animation and required po
 metadata are distributed. Application bundles use the finished assets listed in the character pack.
 The separate asset license grants only rights controlled by the maintainer.
 
-The `portraits/caelis-sage-v2` finished bust atlas set is rendered from the fitted
+The third sage revision refines the skirt, collar and cuffs, reshapes the hair
+locks and repaints the amber eyes and cheeks on the original rig.
+
+The `portraits/caelis-sage-v3` finished bust atlas set is rendered from the fitted
 sage-dress GLB identified by `portrait.sourceSHA256` in the official pack manifest.
 Eight local expression/pose recipes produce 120 frames at 20fps per clip; all use
 the same neutral loop boundary. Static alpha WebP atlases and the neutral PNG
