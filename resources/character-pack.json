@@ -26,7 +26,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "fe63424e9f8ce8176df4287f9526379ce717afee293721c037df02ae0db743c9",
+            "sourceSHA256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -86,7 +86,7 @@
     {
       "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "fe63424e9f8ce8176df4287f9526379ce717afee293721c037df02ae0db743c9"
+      "sha256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90"
     },
     {
       "path": "frontend/public/models/stick.glb",
@@ -131,47 +131,47 @@
     {
       "path": "frontend/public/portraits/caelis-sage-v3/companion.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "c7866fdfa862e9cea0e214602b38418be719726a1eeda49021453271f60b7995"
+      "sha256": "c1ac28ca3d8bc032d469c4614c355462c07e2207d5d0ded2503fe9bd171ffb6e"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/delight.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "41e35341285708d4ecf0a4522b991aa2566cbcf99644bba4f27dc38e952e5934"
+      "sha256": "d6281a8bacbd8f6262dc1f2b8f765ff9c7d7bb10604bc89dce9b35ddbb918003"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/dreaming.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "213bd61e57ee700902fa5f27391dd40eec013935f2ed5e905ba84c52b6deea4f"
+      "sha256": "2cc93bbb87649510d8061ae749346806efd81beb6f3c41d5315bbb83f0dadc3b"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/focus.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "5f0fd52bcffa01739ada367108b9d9925cdc109504b659d1a87754f5f03d22b0"
+      "sha256": "648d84a26118f81194084e43188ca5840bf1d2154a9a0def1b22d34b8c20ddd4"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/listen.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "15d8f2db1c8f4f5439f39c3c562b4807887e332ad8914a1234779d9948bef463"
+      "sha256": "90b12835a0f3191169e2df7d4d4c008f944417a42b376e5d2273649812bb7c29"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/poster.png",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "ef5b35a42318177dc3605a37f91a85c11b009325231df523a1b059b5d5046cbe"
+      "sha256": "cc20430dff7a8078570560bccab4e30ca6d1079faf937d9bfba9a6111668e236"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/scan.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "a2f455cfd0813c1f6489673091d667c693bb7c8c9e633b081a096715e94f2c46"
+      "sha256": "d63617c2d90e53ae5eb05c3021d3df5cf42d123639c25537310fd1a5af984e96"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/think.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "c9ebba5e79e956d1b866fa4f4d4e175d3d54e7933cd46c0e43e4adfa5d526e9b"
+      "sha256": "7faf2a03e52bd9a39208970ec19e4bab69af78aeed324f16bdc13b0a7b17c574"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/waiting.webp",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "82c2379a1262409fe206ec497ef631b2cd272f990f679e57d31348450136d623"
+      "sha256": "0f60a77377bde553e7394f92e2c4975c15d81715ef9f9cc1cdc9ff57dfd245a5"
     },
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
