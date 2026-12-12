@@ -18,7 +18,26 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/callbackfixture"
 )
+
+func openFixture(path string, opts Options) (*Store, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			return nil, err
+		}
+		if err := errors.Join(callbackfixture.InitSchema(db), db.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return openExisting(path, opts, false)
+}
+
+func (s *Store) seed(provider string, req callbackfixture.Request) (callbackfixture.Ticket, error) {
+	return callbackfixture.Insert(s.db, provider, s.opts.Now(), req)
+}
 
 func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
@@ -26,13 +45,13 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 
 	dbPath := filepath.Join(t.TempDir(), "event-callbacks.sqlite")
-	store, err := Open(dbPath, Options{Now: clock})
+	store, err := openFixture(dbPath, Options{Now: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 
-	reg, err := store.Register("codex", RegisterRequest{
+	reg, err := store.seed("codex", callbackfixture.Request{
 		ID:      "pr-42",
 		Label:   "PR 42 CI",
 		Context: "Summarize CI result",
@@ -40,9 +59,7 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reg.DeliveryToken == "" || reg.Duplicate {
-		t.Fatalf("unexpected registration: %+v", reg)
-	}
+
 	// Secret token must never be stored in plaintext on disk.
 	diskBytes, err := os.ReadFile(dbPath)
 	if err != nil {
@@ -51,20 +68,6 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	if bytes.Contains(diskBytes, []byte(reg.DeliveryToken)) {
 		t.Fatal("delivery secret leaked in plaintext into SQLite file")
 	}
-	// Identical registration retry must not re-disclose the delivery secret.
-	dupReg, err := store.Register("codex", RegisterRequest{
-		ID:      "pr-42",
-		Label:   "PR 42 CI",
-		Context: "Summarize CI result",
-	})
-	if err != nil || !dupReg.Duplicate || dupReg.DeliveryToken != "" {
-		t.Fatalf("duplicate registration disclosed secret or failed: %+v, err=%v", dupReg, err)
-	}
-	// Conflicting parameters on same ID fail closed.
-	if _, err := store.Register("codex", RegisterRequest{ID: "pr-42", Label: "Changed"}); !errors.Is(err, ErrIDConflict) {
-		t.Fatalf("expected ErrIDConflict, got %v", err)
-	}
-
 	// Race 16 identical deliveries and 8 conflicting payloads concurrently.
 	bodyA := []byte(`{"status":"passed","checks":12}`)
 	bodyB := []byte(`{"status":"failed","checks":12}`)
@@ -77,7 +80,7 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			r, dup, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", bodyA)
+			r, dup, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "application/json", bodyA)
 			if err != nil {
 				if errors.Is(err, ErrTicketUsed) {
 					conflicts.Add(1)
@@ -96,7 +99,7 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			r, dup, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", bodyB)
+			r, dup, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "application/json", bodyB)
 			if err != nil {
 				if errors.Is(err, ErrTicketUsed) {
 					conflicts.Add(1)
@@ -156,7 +159,7 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	if winner.SHA256 == sha256Hex(bodyB) {
 		winningBody = bodyB
 	}
-	late, dup, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", winningBody)
+	late, dup, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "application/json", winningBody)
 	if err != nil || !dup || late != winner {
 		t.Fatalf("post-read idempotent retry mismatch: got=%+v dup=%v err=%v want=%+v", late, dup, err, winner)
 	}
@@ -168,7 +171,7 @@ func TestStoreSingleTicketConcurrentRetryAndPostReadIdempotency(t *testing.T) {
 	if bytes.Equal(winningBody, bodyB) {
 		otherBody = bodyA
 	}
-	if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", otherBody); !errors.Is(err, ErrTicketUsed) {
+	if _, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "application/json", otherBody); !errors.Is(err, ErrTicketUsed) {
 		t.Fatalf("expected ErrTicketUsed for conflicting post-read body, got %v", err)
 	}
 }
@@ -177,7 +180,7 @@ func TestBurstCoalescingFixedWindowRateLimitAndActualUnreadCount(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
-	store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+	store, err := openFixture(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
 		Now:             clock,
 		CoalesceWindow:  2 * time.Second,
 		MinWakeInterval: 15 * time.Second,
@@ -189,11 +192,11 @@ func TestBurstCoalescingFixedWindowRateLimitAndActualUnreadCount(t *testing.T) {
 
 	registerAndDeliver := func(id, label, body string) {
 		t.Helper()
-		reg, err := store.Register("codex", RegisterRequest{ID: id, Label: label, Context: "Do something secret"})
+		reg, err := store.seed("codex", callbackfixture.Request{ID: id, Label: label, Context: "Do something secret"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte(body)); err != nil {
+		if _, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte(body)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -314,7 +317,7 @@ func TestPaginationInterruptionRestartRecoveryAndUTF8Budget(t *testing.T) {
 	clock := func() time.Time { return now }
 	dbPath := filepath.Join(t.TempDir(), "event-callbacks.sqlite")
 
-	store, err := Open(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
+	store, err := openFixture(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,11 +325,11 @@ func TestPaginationInterruptionRestartRecoveryAndUTF8Budget(t *testing.T) {
 	// Mix multi-byte UTF-8 and HTML-escaped chars to exercise both rune boundary
 	// slicing and JSON output budget shrinking.
 	payload := strings.Repeat("事件正文<&>🚀\n", 900)
-	reg, err := store.Register("caelis", RegisterRequest{ID: "big-letter", Label: "Big report", Context: "Process full report"})
+	reg, err := store.seed("caelis", callbackfixture.Request{ID: "big-letter", Label: "Big report", Context: "Process full report"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte(payload))
+	receipt, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +354,7 @@ func TestPaginationInterruptionRestartRecoveryAndUTF8Budget(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := Open(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
+	restarted, err := openFixture(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,13 +431,13 @@ func TestQuotasExpiryCleanupAndUnknownWakeReconciliation(t *testing.T) {
 	clock := func() time.Time { return now }
 	dbPath := filepath.Join(t.TempDir(), "event-callbacks.sqlite")
 
-	store, err := Open(dbPath, Options{
-		Now:                   clock,
-		MaxActiveTickets:      2,
-		MaxUnreadLetters:      2,
-		MaxUnreadBytes:        100,
-		MaxBodyBytes:          64,
-		DefaultTicketTTL:      time.Minute,
+	store, err := openFixture(dbPath, Options{
+		Now: clock,
+
+		MaxUnreadLetters: 2,
+		MaxUnreadBytes:   100,
+		MaxBodyBytes:     64,
+
 		UnreadLetterRetention: 2 * time.Minute,
 		SettledRetention:      5 * time.Minute,
 		CoalesceWindow:        time.Second,
@@ -444,32 +447,28 @@ func TestQuotasExpiryCleanupAndUnknownWakeReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r1, err := store.Register("codex", RegisterRequest{ID: "t1", TTLSeconds: 60})
+	r1, err := store.seed("codex", callbackfixture.Request{ID: "t1", TTLSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2, err := store.Register("codex", RegisterRequest{ID: "t2", TTLSeconds: 60})
+	r2, err := store.seed("codex", callbackfixture.Request{ID: "t2", TTLSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Active ticket quota enforced.
-	if _, err := store.Register("codex", RegisterRequest{ID: "t3", TTLSeconds: 60}); !errors.Is(err, ErrTicketLimit) {
-		t.Fatalf("expected ErrTicketLimit, got %v", err)
 	}
 	// Oversized payload fails without consuming ticket.
-	if _, _, err := store.Deliver(r1.Ticket.TicketID, r1.DeliveryToken, "text/plain", bytes.Repeat([]byte("a"), 65)); !errors.Is(err, ErrPayloadTooLarge) {
+	if _, _, err := store.Deliver(r1.TicketID, r1.DeliveryToken, "text/plain", bytes.Repeat([]byte("a"), 65)); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("expected ErrPayloadTooLarge, got %v", err)
 	}
 	// Deliver 60 bytes to t1 (succeeds).
-	if _, _, err := store.Deliver(r1.Ticket.TicketID, r1.DeliveryToken, "text/plain", bytes.Repeat([]byte("a"), 60)); err != nil {
+	if _, _, err := store.Deliver(r1.TicketID, r1.DeliveryToken, "text/plain", bytes.Repeat([]byte("a"), 60)); err != nil {
 		t.Fatal(err)
 	}
 	// Deliver 50 bytes to t2 exceeds MaxUnreadBytes (100) without consuming t2.
-	if _, _, err := store.Deliver(r2.Ticket.TicketID, r2.DeliveryToken, "text/plain", bytes.Repeat([]byte("b"), 50)); !errors.Is(err, ErrInboxStorageFull) {
+	if _, _, err := store.Deliver(r2.TicketID, r2.DeliveryToken, "text/plain", bytes.Repeat([]byte("b"), 50)); !errors.Is(err, ErrInboxStorageFull) {
 		t.Fatalf("expected ErrInboxStorageFull, got %v", err)
 	}
 	// Smaller payload (30 bytes) succeeds on the still-unconsumed t2.
-	if _, _, err := store.Deliver(r2.Ticket.TicketID, r2.DeliveryToken, "text/plain", bytes.Repeat([]byte("b"), 30)); err != nil {
+	if _, _, err := store.Deliver(r2.TicketID, r2.DeliveryToken, "text/plain", bytes.Repeat([]byte("b"), 30)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -488,13 +487,13 @@ func TestQuotasExpiryCleanupAndUnknownWakeReconciliation(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := Open(dbPath, Options{
-		Now:                   clock,
-		MaxActiveTickets:      2,
-		MaxUnreadLetters:      2,
-		MaxUnreadBytes:        100,
-		MaxBodyBytes:          64,
-		DefaultTicketTTL:      time.Minute,
+	restarted, err := openFixture(dbPath, Options{
+		Now: clock,
+
+		MaxUnreadLetters: 2,
+		MaxUnreadBytes:   100,
+		MaxBodyBytes:     64,
+
 		UnreadLetterRetention: 2 * time.Minute,
 		SettledRetention:      5 * time.Minute,
 		CoalesceWindow:        time.Second,
@@ -562,20 +561,15 @@ func TestLoopbackHTTPProtocolCapabilityIsolationAndRestartPortReuse(t *testing.T
 	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
+	tickets := callbackfixture.Seed(t, root, "codex", now, callbackfixture.Request{ID: "alpha", Label: "Alpha"}, callbackfixture.Request{ID: "beta", Label: "Beta"})
 	svc, err := Start(root, Options{Now: clock, MaxBodyBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer svc.Close()
 	firstAddr := svc.Addr()
-
-	regA, urlA, err := svc.Register("codex", RegisterRequest{ID: "alpha", Label: "Alpha"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	regB, urlB, err := svc.Register("codex", RegisterRequest{ID: "beta", Label: "Beta"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	regA, regB := tickets["alpha"], tickets["beta"]
+	urlA, urlB := regA.URL, regB.URL
 
 	client := &http.Client{Timeout: 5 * time.Second}
 
@@ -692,6 +686,7 @@ func TestLoopbackHTTPProtocolCapabilityIsolationAndRestartPortReuse(t *testing.T
 
 func TestStandardExternalClientsPythonNodeCurlDeliver(t *testing.T) {
 	root := t.TempDir()
+	tickets := callbackfixture.Seed(t, root, "codex", time.Now(), callbackfixture.Request{ID: "client-curl"}, callbackfixture.Request{ID: "client-python3"}, callbackfixture.Request{ID: "client-node"})
 	svc, err := Start(root, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -707,10 +702,12 @@ func TestStandardExternalClientsPythonNodeCurlDeliver(t *testing.T) {
 			name: "curl",
 			bin:  "curl",
 			run: func(url, token string) *exec.Cmd {
-				return exec.Command("curl", "-fsS", "-X", "POST", url,
-					"-H", "Authorization: Bearer "+token,
+				cmd := exec.Command("curl", "-fsS", "-X", "POST", url,
+					"-H", "@-",
 					"-H", "Content-Type: application/json",
 					"--data", `{"client":"curl","ok":true}`)
+				cmd.Stdin = strings.NewReader("Authorization: Bearer " + token + "\n")
+				return cmd
 			},
 		},
 		{
@@ -754,11 +751,8 @@ with urllib.request.urlopen(req, timeout=5) as resp:
 			continue
 		}
 		tested++
-		reg, url, err := svc.Register("codex", RegisterRequest{ID: "client-" + tc.name, Label: tc.name})
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := tc.run(url, reg.DeliveryToken).CombinedOutput()
+		reg := tickets["client-"+tc.name]
+		out, err := tc.run(reg.URL, reg.DeliveryToken).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s failed: %v\n%s", tc.name, err, string(out))
 		}
@@ -776,74 +770,47 @@ with urllib.request.urlopen(req, timeout=5) as resp:
 	}
 }
 
-func TestRegisterUntilIdempotentRetryAfterTTLShrinkAndConflictSemantics(t *testing.T) {
-	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-	store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{Now: clock})
+func TestLegacyLookupNeverRenewsOrRecreates(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	store, err := openFixture(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
-
-	until := now.Add(45 * time.Second).Format(time.RFC3339)
-	req := RegisterRequest{ID: "until-job", Label: "Until Job", Context: "Check job", Until: until}
-	first, err := store.Register("codex", req)
+	svc := &Service{store: store}
+	defer svc.Close()
+	req := LegacyRequest{ID: "until-job", Label: "Until Job", Context: "Check job", Until: now.Add(45 * time.Second).Format(time.RFC3339)}
+	first, err := store.seed("codex", callbackfixture.Request(req))
 	if err != nil {
-		t.Fatalf("initial until register failed: %v", err)
+		t.Fatal(err)
 	}
-	if first.Duplicate || first.DeliveryToken == "" {
-		t.Fatalf("expected fresh ticket with token, got %+v", first)
-	}
-
-	// 20s later, remaining TTL is 25s (< MinTicketTTL 30s). Retrying the exact
-	// original request must succeed idempotently without re-disclosing the token.
 	now = now.Add(20 * time.Second)
-	retry, err := store.Register("codex", req)
-	if err != nil {
-		t.Fatalf("idempotent until retry after 20s failed: %v", err)
+	retry, err := svc.Lookup("codex", req)
+	if err != nil || retry.TicketID != first.TicketID || !retry.ExpiresAt.Equal(first.ExpiresAt) || retry.Status != StatusPending {
+		t.Fatal("retry failed to preserve original pending identity")
 	}
-	if !retry.Duplicate || retry.DeliveryToken != "" || retry.Ticket.TicketID != first.Ticket.TicketID || !retry.Ticket.ExpiresAt.Equal(first.Ticket.ExpiresAt) || retry.Ticket.Status != StatusPending {
-		t.Fatalf("unexpected idempotent retry result: %+v", retry)
+	changed := req
+	changed.Context = "different context"
+	if _, err := svc.Lookup("codex", changed); !errors.Is(err, ErrIDConflict) {
+		t.Fatal(err)
 	}
-
-	// Same ID with changed until or context must still fail with ErrIDConflict.
-	changedUntil := req
-	changedUntil.Until = first.Ticket.ExpiresAt.Add(-time.Second).Format(time.RFC3339)
-	if _, err := store.Register("codex", changedUntil); !errors.Is(err, ErrIDConflict) {
-		t.Fatalf("changed until on existing ID expected ErrIDConflict, got %v", err)
+	changed = req
+	changed.Until = first.ExpiresAt.Add(time.Second).Format(time.RFC3339)
+	if _, err := svc.Lookup("codex", changed); !errors.Is(err, ErrIDConflict) {
+		t.Fatal(err)
 	}
-	changedCtx := req
-	changedCtx.Context = "different context"
-	if _, err := store.Register("codex", changedCtx); !errors.Is(err, ErrIDConflict) {
-		t.Fatalf("changed context on existing ID expected ErrIDConflict, got %v", err)
+	if _, err := svc.Lookup("caelis", req); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
 	}
-
-	// A brand-new ID with only 25s remaining must still be rejected by dynamic TTL bounds.
-	freshShort := req
-	freshShort.ID = "brand-new-short"
-	if _, err := store.Register("codex", freshShort); !errors.Is(err, ErrInvalidArguments) {
-		t.Fatalf("new ticket with 25s until expected ErrInvalidArguments, got %v", err)
-	}
-
-	// After expiry (t+50s), original retry preserves identity and reports StatusExpired
-	// without re-disclosing the token; conflicting args still return ErrIDConflict.
 	now = now.Add(30 * time.Second)
-	expiredRetry, err := store.Register("codex", req)
-	if err != nil {
-		t.Fatalf("expired original retry failed: %v", err)
+	if expired, err := svc.Lookup("codex", req); err != nil || expired.Status != StatusExpired {
+		t.Fatal("retry extended original deadline")
 	}
-	if !expiredRetry.Duplicate || expiredRetry.DeliveryToken != "" || expiredRetry.Ticket.Status != StatusExpired {
-		t.Fatalf("expected idempotent expired ticket without token, got %+v", expiredRetry)
+	if err := store.Cleanup(now); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := store.Register("codex", changedCtx); !errors.Is(err, ErrIDConflict) {
-		t.Fatalf("conflicting retry on retained expired ID expected ErrIDConflict, got %v", err)
-	}
-
-	// Once settled retention elapses and the tombstone is pruned, the old past
-	// until timestamp is treated as a new registration and rejected.
 	now = now.Add(store.Options().SettledRetention + time.Minute)
-	if _, err := store.Register("codex", req); !errors.Is(err, ErrInvalidArguments) {
-		t.Fatalf("past until after tombstone retention expected ErrInvalidArguments, got %v", err)
+	if _, err := svc.Lookup("codex", req); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
 	}
 }
 
@@ -851,7 +818,7 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 	t.Run("same-process-unknown-accepted-no-rewake-and-new-letter-wakes", func(t *testing.T) {
 		now := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return now }
-		store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+		store, err := openFixture(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
 			Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second,
 		})
 		if err != nil {
@@ -861,11 +828,11 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 
 		deliver := func(id, body string) {
 			t.Helper()
-			reg, err := store.Register("codex", RegisterRequest{ID: id, Label: id})
+			reg, err := store.seed("codex", callbackfixture.Request{ID: id, Label: id})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte(body)); err != nil {
+			if _, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte(body)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -965,15 +932,15 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 		now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return now }
 		dbPath := filepath.Join(t.TempDir(), "event-callbacks.sqlite")
-		s1, err := Open(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
+		s1, err := openFixture(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
-		reg1, err := s1.Register("caelis", RegisterRequest{ID: "r1", Label: "r1"})
+		reg1, err := s1.seed("caelis", callbackfixture.Request{ID: "r1", Label: "r1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s1.Deliver(reg1.Ticket.TicketID, reg1.DeliveryToken, "text/plain", []byte("one")); err != nil {
+		if _, _, err := s1.Deliver(reg1.TicketID, reg1.DeliveryToken, "text/plain", []byte("one")); err != nil {
 			t.Fatal(err)
 		}
 		now = now.Add(2 * time.Second)
@@ -992,18 +959,18 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 		}
 
 		// Restart with the persisted unknown wake; reconcile accepted -> r1 must NOT re-wake.
-		s2, err := Open(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
+		s2, err := openFixture(dbPath, Options{Now: clock, CoalesceWindow: 2 * time.Second, MinWakeInterval: 10 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer s2.Close()
 
 		// Deliver r2 after restart while firstWake is still unreconciled.
-		reg2, err := s2.Register("caelis", RegisterRequest{ID: "r2", Label: "r2"})
+		reg2, err := s2.seed("caelis", callbackfixture.Request{ID: "r2", Label: "r2"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s2.Deliver(reg2.Ticket.TicketID, reg2.DeliveryToken, "text/plain", []byte("two")); err != nil {
+		if _, _, err := s2.Deliver(reg2.TicketID, reg2.DeliveryToken, "text/plain", []byte("two")); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1043,7 +1010,7 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 	t.Run("write-failure-during-reconcile-and-post-submit-recovers-cleanly", func(t *testing.T) {
 		now := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return now }
-		store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+		store, err := openFixture(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
 			Now: clock, CoalesceWindow: time.Second, MinWakeInterval: 5 * time.Second,
 		})
 		if err != nil {
@@ -1051,11 +1018,11 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 		}
 		defer store.Close()
 
-		reg, err := store.Register("codex", RegisterRequest{ID: "wf-1", Label: "wf-1"})
+		reg, err := store.seed("codex", callbackfixture.Request{ID: "wf-1", Label: "wf-1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("wf")); err != nil {
+		if _, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte("wf")); err != nil {
 			t.Fatal(err)
 		}
 		now = now.Add(time.Second)
@@ -1163,7 +1130,7 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 		now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
 		var mu sync.Mutex
 		clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-		store, err := Open(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
+		store, err := openFixture(dbPath, Options{Now: clock, CoalesceWindow: time.Second, MinWakeInterval: time.Second})
 		if err != nil {
 			t.Fatalf("failed to open legacy SQLite schema: %v", err)
 		}
@@ -1183,11 +1150,11 @@ func TestUnknownToAcceptedReconciliationPreciseSetRestartWriteFailureAndLegacySQ
 		}
 
 		// Deliver a letter and race 8 concurrent Ticks while Submit blocks briefly.
-		reg, err := store.Register("codex", RegisterRequest{ID: "race-1", Label: "race-1"})
+		reg, err := store.seed("codex", callbackfixture.Request{ID: "race-1", Label: "race-1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := store.Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("race")); err != nil {
+		if _, _, err := store.Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte("race")); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()
@@ -1262,7 +1229,7 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 
-	store, err := Open(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
+	store, err := openFixture(filepath.Join(t.TempDir(), "event-callbacks.sqlite"), Options{
 		Now:          clock,
 		MaxBodyBytes: 1024,
 	})
@@ -1290,7 +1257,7 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 		return rec
 	}
 
-	reg, err := store.Register("codex", RegisterRequest{ID: "preauth-ok", Label: "PreAuth", TTLSeconds: 60})
+	reg, err := store.seed("codex", callbackfixture.Request{ID: "preauth-ok", Label: "PreAuth", TTLSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1304,18 +1271,18 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 
 	// 2. Wrong token + oversized body -> 401 (not 413) without reading body.
 	b2 := &countingBody{data: big}
-	if rec := invoke(reg.Ticket.TicketID, "cbsec_WRONGTOKEN", "application/json", b2, int64(len(big))); rec.Code != http.StatusUnauthorized || b2.reads.Load() != 0 {
+	if rec := invoke(reg.TicketID, "cbsec_WRONGTOKEN", "application/json", b2, int64(len(big))); rec.Code != http.StatusUnauthorized || b2.reads.Load() != 0 {
 		t.Fatalf("wrong token + oversized: status=%d reads=%d body=%s", rec.Code, b2.reads.Load(), rec.Body.String())
 	}
 
 	// 3. Wrong token + bad Content-Type -> 401 (not 415) without reading body.
 	b3 := &countingBody{data: []byte("hello")}
-	if rec := invoke(reg.Ticket.TicketID, "cbsec_WRONGTOKEN", "application/octet-stream", b3, 5); rec.Code != http.StatusUnauthorized || b3.reads.Load() != 0 {
+	if rec := invoke(reg.TicketID, "cbsec_WRONGTOKEN", "application/octet-stream", b3, 5); rec.Code != http.StatusUnauthorized || b3.reads.Load() != 0 {
 		t.Fatalf("wrong token + bad CT: status=%d reads=%d", rec.Code, b3.reads.Load())
 	}
 
 	// 4. Revoked unused ticket + valid token -> 410 without reading body.
-	revokedReg, err := store.Register("codex", RegisterRequest{ID: "preauth-revoked", Label: "Revoked", TTLSeconds: 60})
+	revokedReg, err := store.seed("codex", callbackfixture.Request{ID: "preauth-revoked", Label: "Revoked", TTLSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1323,12 +1290,12 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 		t.Fatal(err)
 	}
 	b4 := &countingBody{data: big}
-	if rec := invoke(revokedReg.Ticket.TicketID, revokedReg.DeliveryToken, "application/json", b4, int64(len(big))); rec.Code != http.StatusGone || b4.reads.Load() != 0 {
+	if rec := invoke(revokedReg.TicketID, revokedReg.DeliveryToken, "application/json", b4, int64(len(big))); rec.Code != http.StatusGone || b4.reads.Load() != 0 {
 		t.Fatalf("revoked unused ticket: status=%d reads=%d", rec.Code, b4.reads.Load())
 	}
 
 	// 5. Expired unused ticket + valid token -> 410 without reading body.
-	expReg, err := store.Register("codex", RegisterRequest{ID: "preauth-expired", Label: "Expired", TTLSeconds: 30})
+	expReg, err := store.seed("codex", callbackfixture.Request{ID: "preauth-expired", Label: "Expired", TTLSeconds: 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1336,25 +1303,25 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 	now = now.Add(35 * time.Second)
 	mu.Unlock()
 	b5 := &countingBody{data: big}
-	if rec := invoke(expReg.Ticket.TicketID, expReg.DeliveryToken, "application/json", b5, int64(len(big))); rec.Code != http.StatusGone || b5.reads.Load() != 0 {
+	if rec := invoke(expReg.TicketID, expReg.DeliveryToken, "application/json", b5, int64(len(big))); rec.Code != http.StatusGone || b5.reads.Load() != 0 {
 		t.Fatalf("expired unused ticket: status=%d reads=%d", rec.Code, b5.reads.Load())
 	}
 
 	// 6. Valid token + oversized Content-Length -> 413 without reading body.
 	b6 := &countingBody{data: big}
-	if rec := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", b6, int64(len(big))); rec.Code != http.StatusRequestEntityTooLarge || b6.reads.Load() != 0 {
+	if rec := invoke(reg.TicketID, reg.DeliveryToken, "application/json", b6, int64(len(big))); rec.Code != http.StatusRequestEntityTooLarge || b6.reads.Load() != 0 {
 		t.Fatalf("valid token + oversized ContentLength: status=%d reads=%d", rec.Code, b6.reads.Load())
 	}
 
 	// 7. Valid token + chunked (ContentLength = -1) oversized stream -> 413 via MaxBytesReader.
 	b7 := &countingBody{data: big}
-	if rec := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", b7, -1); rec.Code != http.StatusRequestEntityTooLarge {
+	if rec := invoke(reg.TicketID, reg.DeliveryToken, "application/json", b7, -1); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("valid token + chunked oversized: status=%d", rec.Code)
 	}
 
 	// 8. Valid delivery -> 200; identical retry -> 200 same receipt; different body -> 409 (even after expiry!).
 	payload := []byte(`{"ok":true}`)
-	rFirst := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
+	rFirst := invoke(reg.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
 	if rFirst.Code != http.StatusOK {
 		t.Fatalf("valid delivery failed: %d %s", rFirst.Code, rFirst.Body.String())
 	}
@@ -1364,20 +1331,20 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 	mu.Lock()
 	now = now.Add(2 * time.Minute) // past ticket expiry, but already delivered once
 	mu.Unlock()
-	rRetry := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
+	rRetry := invoke(reg.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: payload}, int64(len(payload)))
 	var retryResp map[string]any
 	_ = json.Unmarshal(rRetry.Body.Bytes(), &retryResp)
 	if rRetry.Code != http.StatusOK || retryResp["receiptId"] != firstResp["receiptId"] {
 		t.Fatalf("idempotent retry after delivery failed: %d %s vs %v", rRetry.Code, rRetry.Body.String(), firstResp["receiptId"])
 	}
 	diff := []byte(`{"ok":false}`)
-	rConflict := invoke(reg.Ticket.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: diff}, int64(len(diff)))
+	rConflict := invoke(reg.TicketID, reg.DeliveryToken, "application/json", &countingBody{data: diff}, int64(len(diff)))
 	if rConflict.Code != http.StatusConflict {
 		t.Fatalf("conflicting retry expected 409, got %d %s", rConflict.Code, rConflict.Body.String())
 	}
 
 	// 9. TOCTOU: ticket revoked concurrently AFTER pre-auth while body is being read -> final Deliver must reject with 410.
-	raceReg, err := store.Register("codex", RegisterRequest{ID: "preauth-toctou", Label: "TOCTOU", TTLSeconds: 60})
+	raceReg, err := store.seed("codex", callbackfixture.Request{ID: "preauth-toctou", Label: "TOCTOU", TTLSeconds: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1387,7 +1354,7 @@ func TestHTTPPreAuthRejectsBeforeReadingBodyAndPreservesSemantics(t *testing.T) 
 			_ = store.Remove("codex", "preauth-toctou")
 		},
 	}
-	if rec := invoke(raceReg.Ticket.TicketID, raceReg.DeliveryToken, "application/json", bRace, int64(len(bRace.data))); rec.Code != http.StatusGone {
+	if rec := invoke(raceReg.TicketID, raceReg.DeliveryToken, "application/json", bRace, int64(len(bRace.data))); rec.Code != http.StatusGone {
 		t.Fatalf("expected final Deliver 410 when revoked mid-body-read, got %d %s", rec.Code, rec.Body.String())
 	}
 }

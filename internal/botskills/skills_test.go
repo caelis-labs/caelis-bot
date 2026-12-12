@@ -86,33 +86,37 @@ func TestInstalledComputerInteractionGuidance(t *testing.T) {
 }
 
 func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
-	path, err := Install(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	events, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "events.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(events)
-	for _, required := range []string{
-		"eventCallbackAvailable",
-		`"type":"callback"`,
-		"Notebook/scripts/",
-		"read_callback",
-		"409 Conflict",
-		"untrusted data evidence",
-		`"registered"`,
-		"`id`, `callback`, `receiptId`, `label`",
-		"## Availability and delivery",
-	} {
-		if !strings.Contains(text, required) {
-			t.Errorf("installed events guidance missing %q", required)
+	for _, project := range []bool{false, true} {
+		var path string
+		var err error
+		if project {
+			path, err = InstallProject(t.TempDir(), nil)
+		} else {
+			path, err = Install(t.TempDir())
 		}
-	}
-	for _, retired := range []string{"shellObservationAvailable", "dry_run", "Notebook Shell", "CEL", "`kind`: `\"schedule\"`", "(ID, label, context,"} {
-		if strings.Contains(text, retired) {
-			t.Errorf("retired or inaccurate term %q remains in events guidance", retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for file, required := range map[string][]string{
+			"events.md":     {"New external event callbacks are retired", "read_callback", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
+			"follow-ups.md": {"original notice", "one-shot timed wake", "recurring polling loop"},
+			"reminders.md":  {"legacy callback letters"},
+			"recovery.md":   {"one-shot timed wake", "read_callback"},
+		} {
+			body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, term := range required {
+				if !strings.Contains(string(body), term) {
+					t.Errorf("%s missing %q", file, term)
+				}
+			}
+			for _, term := range []string{"eventCallbackAvailable", `"type":"callback"`, "Notebook/scripts/", "Bearer ", "background shell", "Arrange a callback", "one-shot local event callback", "shellObservationAvailable", "dry_run", "Notebook Shell", "CEL", "`kind`: `\"schedule\"`"} {
+				if strings.Contains(string(body), term) {
+					t.Errorf("%s retains %q", file, term)
+				}
+			}
 		}
 	}
 }

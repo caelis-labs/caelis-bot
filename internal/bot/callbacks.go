@@ -12,6 +12,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
+	tc "github.com/caelis-labs/caelis-bot/internal/toolcontract"
 )
 
 func (r *Runtime) ConfigureEventCallbacks(svc *eventcallback.Service) {
@@ -63,35 +64,17 @@ func (r *Runtime) eventCallbackService() *eventcallback.Service {
 	return svc
 }
 
-func (r *Runtime) eventCallbackAvailable() bool {
-	r.mu.Lock()
-	svc, engine := r.callbacks, r.engine
-	r.mu.Unlock()
-	if p, ok := engine.(api.ApplicationCapabilityProvider); ok && !p.ApplicationCapabilities().ScheduledActivation {
-		return false
-	}
-	return svc != nil
+func callbackHistoryError() api.ToolResult {
+	return compactError("callback_error", errors.New("Callback history unavailable"))
 }
 
-func (r *Runtime) unreadCallbackCount() int {
-	svc := r.eventCallbackService()
-	if svc == nil {
-		return 0
-	}
-	n, err := svc.UnreadCount(r.provider)
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-func (r *Runtime) callbackSchedule(ctx context.Context, name string, q map[string]any) (api.ToolResult, bool) {
+func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResult, bool) {
 	kind := str(q, "type")
 	handle := str(q, "handle")
 	automation := str(q, "automation")
 
 	managed := name == "bot_schedule" && (kind == "inbox" || kind == "read_callback" || (kind == "read" && strings.HasPrefix(handle, "callback:"))) ||
-		name == "bot_schedule_update" && (kind == "callback" || (kind == "remove" && strings.HasPrefix(automation, "callback:")))
+		name == "bot_schedule_update" && kind == "remove" && strings.HasPrefix(automation, "callback:")
 	if !managed {
 		return api.ToolResult{}, false
 	}
@@ -106,14 +89,14 @@ func (r *Runtime) callbackSchedule(ctx context.Context, name string, q map[strin
 		case "inbox":
 			items, err := svc.ListInbox(r.provider)
 			if err != nil {
-				return compactError("callback_error", err), true
+				return callbackHistoryError(), true
 			}
 			return callbackInboxPage(items, q), true
 		case "read":
 			id := strings.TrimPrefix(handle, "callback:")
 			ticket, ok, err := svc.GetTicket(r.provider, id)
 			if err != nil {
-				return compactError("callback_error", err), true
+				return callbackHistoryError(), true
 			}
 			if !ok {
 				return compactError("unavailable", errors.New("callback handle unavailable or retention elapsed")), true
@@ -130,6 +113,9 @@ func (r *Runtime) callbackSchedule(ctx context.Context, name string, q map[strin
 			if err != nil {
 				return callbackReadError(err), true
 			}
+			if svc.ReadOnly() {
+				return compactValue(map[string]any{"ok": true, "data": page, "readOnly": true}, false), true
+			}
 			out := compactValue(map[string]any{"ok": true, "data": page}, false)
 			if !out.IsError {
 				provider := r.provider
@@ -141,79 +127,56 @@ func (r *Runtime) callbackSchedule(ctx context.Context, name string, q map[strin
 		}
 	}
 
-	switch kind {
-	case "remove":
+	if name == "bot_schedule_update" {
+		if svc.ReadOnly() {
+			return compactError("callback_read_only", errors.New("Callback history is read-only")), true
+		}
 		id := strings.TrimPrefix(automation, "callback:")
 		if err := svc.Remove(r.provider, id); err != nil {
 			if errors.Is(err, eventcallback.ErrNotFound) {
 				return compactError("callback_not_found", err), true
 			}
-			return compactError("callback_error", err), true
+			return callbackHistoryError(), true
 		}
 		return compactValue(map[string]any{"ok": true}, false), true
-	case "callback":
-		if !r.eventCallbackAvailable() {
-			return compactError("callback_unavailable", errors.New("local event callback service is unavailable")), true
-		}
-		ttlSeconds := 0
-		if n, ok := q["ttlSeconds"].(float64); ok {
-			ttlSeconds = int(n)
-		}
-		reg, deliveryURL, err := svc.Register(r.provider, eventcallback.RegisterRequest{
-			ID:             str(q, "id"),
-			Label:          str(q, "label"),
-			Context:        str(q, "context"),
-			TTLSeconds:     ttlSeconds,
-			Until:          str(q, "until"),
-			OriginRequests: r.scheduleOrigin(ctx),
-		})
-		if err != nil {
-			return callbackRegisterError(err), true
-		}
-		if reg.Duplicate {
-			return compactValue(map[string]any{
-				"ok":         true,
-				"automation": "callback:" + reg.Ticket.ID,
-				"id":         reg.Ticket.ID,
-				"status":     reg.Ticket.Status,
-				"expiresAt":  reg.Ticket.ExpiresAt.Format(time.RFC3339),
-				"duplicate":  true,
-				"note":       "Original callback already registered; delivery tokens are disclosed only once. Remove this callback and register a new ID if the original token was lost.",
-			}, false), true
-		}
-		return compactValue(map[string]any{
-			"ok":         true,
-			"automation": "callback:" + reg.Ticket.ID,
-			"id":         reg.Ticket.ID,
-			"status":     reg.Ticket.Status,
-			"expiresAt":  reg.Ticket.ExpiresAt.Format(time.RFC3339),
-			"delivery": map[string]any{
-				"method": "POST",
-				"url":    deliveryURL,
-				"headers": map[string]string{
-					"Authorization": "Bearer " + reg.DeliveryToken,
-					"Content-Type":  "application/json",
-				},
-				"maxBytes":     svc.MaxBodyBytes(),
-				"contentTypes": []string{"application/json", "text/plain"},
-				"idempotency":  "One ticket accepts one letter. Retry with the original ticket and exact original body to receive the same receipt; a different body returns 409 Conflict. This ticket cannot read letters or mint/renew tickets.",
-			},
-		}, false), true
 	}
 	return api.ToolResult{}, false
 }
 
-func callbackRegisterError(err error) api.ToolResult {
+// Cached clients may still retry the old request. Decode it privately and
+// reconcile only an exact match. It must never reach any scheduling writer.
+var legacyCallbackSchema = encoded(tc.Request(tc.Branch("callback", tc.Schema{
+	"id":         tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+	"label":      text(160),
+	"context":    text(4096),
+	"ttlSeconds": tc.Integer(30, 604800),
+	"until":      tc.String("Optional RFC3339 expiry with offset (mutually exclusive with ttlSeconds; 30s to 7d)"),
+}, "id")))
+
+func (r *Runtime) lookupLegacyCallback(q map[string]any) api.ToolResult {
+	retired := compactError("retired", errors.New("New event callbacks are retired. No arrangement was created."))
+	svc := r.eventCallbackService()
+	if svc == nil {
+		return retired
+	}
+	ttl, _ := q["ttlSeconds"].(float64)
+	ticket, err := svc.Lookup(r.provider, eventcallback.LegacyRequest{
+		ID: str(q, "id"), Label: str(q, "label"), Context: str(q, "context"),
+		TTLSeconds: int(ttl), Until: str(q, "until"),
+	})
 	switch {
-	case errors.Is(err, eventcallback.ErrInvalidArguments):
-		return compactError("invalid_arguments", err)
+	case errors.Is(err, eventcallback.ErrNotFound):
+		return retired
 	case errors.Is(err, eventcallback.ErrIDConflict):
 		return compactError("callback_id_conflict", err)
-	case errors.Is(err, eventcallback.ErrTicketLimit):
-		return compactError("callback_limit_reached", err)
-	default:
-		return compactError("callback_error", err)
+	case err != nil:
+		return callbackHistoryError()
 	}
+	return compactValue(map[string]any{
+		"ok": true, "automation": "callback:" + ticket.ID, "id": ticket.ID, "status": ticket.Status,
+		"expiresAt": ticket.ExpiresAt.Format(time.RFC3339), "duplicate": true,
+		"note": "Historical status only. Registration is retired.",
+	}, false)
 }
 
 func callbackReadError(err error) api.ToolResult {
@@ -225,7 +188,7 @@ func callbackReadError(err error) api.ToolResult {
 	case errors.Is(err, eventcallback.ErrInvalidArguments):
 		return compactError("invalid_arguments", err)
 	default:
-		return compactError("callback_error", err)
+		return callbackHistoryError()
 	}
 }
 
