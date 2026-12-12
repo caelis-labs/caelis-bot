@@ -40,7 +40,7 @@ for(const [name,key,seconds] of [
       sweep=Math.max(sweep,q.angleTo(first));
     }
     if(name==='idle'){
-      assert.ok(sweep<.005,'idle hair and tail should rest: '+id);
+      assert.ok(sweep>.014&&sweep<.12,'missing or excessive idle follow-through: '+id);
     }else{
       assert.ok(sweep>.03,name+' missing follow-through on '+id);
     }
@@ -96,7 +96,7 @@ for(const [name,key,seconds] of [
 const points=['chest','head','handL','handR','tailfan'].map(id=>model.scene.getObjectByName(id));
 let rest;
 const swings={};
-for(const name of ['idle','working','ask','peek','sway']){
+for(const name of ['idle','working','ask','peek','sway','nap','rice','fluke']){
   const clip=model.animations.find(a=>a.name===name);
   if(name==='working')assert.ok(Math.abs(clip.duration-4)<.01,'one four-second typing gesture');
   const action=mixer.clipAction(clip).reset().setLoop(LoopOnce,1).play();
@@ -115,20 +115,94 @@ for(const name of ['idle','working','ask','peek','sway']){
       if(points[i].name.startsWith('hand'))travel=Math.max(travel,delta);
       if(name==='idle'){
         if(points[i].name==='chest'){
-          if(previousChest)assert.ok(p.distanceTo(previousChest)<.00025,'abrupt breathing step');
+          if(previousChest)assert.ok(p.distanceTo(previousChest)<.0012,'abrupt breathing step');
           previousChest=p;
           rise=Math.max(rise,p.y-rest[i].p.y);
         }
-        assert.ok(delta<.006&&q.angleTo(rest[i].q)<.009,'too much idle motion on '+points[i].name);
+        assert.ok(delta<.058&&q.angleTo(rest[i].q)<.18,'too much idle motion on '+points[i].name);
       }
     }
   }
-  if(name==='idle')assert.ok(rise>.002,'idle should still breathe');
+  if(name==='idle')assert.ok(rise>.015&&rise<.021,'visible breath at desktop size');
   swings[name]=travel;
   action.stop();
 }
 assert.ok(swings.peek>.025&&swings.peek<swings.sway*.7,'a small peek and a broader sway');
 console.log('Whale Girl: paired performances, resting posture, breathing and occasional gestures passed');
+// Inspect the beats in the delivered clips, including a hold between the
+// two standing breaths and another while asleep.
+for(const name of ['idle','nap','fluke']){
+  const sample=mixer.clipAction(model.animations.find(a=>a.name===name)).reset().setLoop(LoopOnce,1).play();
+  sample.clampWhenFinished=true;
+  const eye=faces[0];
+  const beat=frame=>{
+    mixer.setTime((frame-1)/30);
+    const point=id=>model.scene.getObjectByName(id).getWorldPosition(new Vector3());
+    const look=new Vector3(0,0,1).applyQuaternion(model.scene.getObjectByName('head').getWorldQuaternion(new Quaternion()));
+    return {head:point('head'),tail:point('tailfan'),look,blink:eye.morphTargetInfluences[eye.morphTargetDictionary.Blink]};
+  };
+  const start=beat(1);
+  if(name==='idle'){
+    assert.ok(beat(49).head.x>start.head.x+.008&&beat(202).head.x<start.head.x-.008);
+    for(const f of [126,137,148]){
+      const hold=beat(f);
+      assert.ok(hold.head.distanceTo(start.head)<.001&&hold.tail.distanceTo(start.tail)<.001);
+    }
+  }else if(name==='nap'){
+    assert.ok(beat(48).look.y<-.20&&beat(58).look.y>-.13,'catch the first nod');
+    for(let frame=85;frame<=345;frame+=5)assert.ok(beat(frame).blink>.99,'stay asleep');
+    assert.ok(beat(156).head.y>beat(108).head.y+.009&&beat(272).head.y>beat(223).head.y+.009);
+    assert.ok(beat(362).blink<.01&&beat(362).look.y>0&&beat(405).blink<.01,'wake and settle');
+  }else{
+    assert.ok(beat(46).look.x>.55&&beat(61).tail.y-beat(77).tail.y>.15,'look back before the fluke falls');
+  }
+  sample.stop();
+}
+
+// Sample the deformed surfaces, not just the wrist targets. Two additive
+// morphs must never expand the porcelain twice as the bite disappears.
+{
+  const dish=model.scene.getObjectByName('supper');
+  const rice=dish.children.find(o=>o.material.name==='Bowl / White rice');
+  const rim=dish.children.find(o=>o.material.name==='Bowl / indigo');
+  const lip=faces.find(o=>o.material.name==='Warm lip tint');
+  const point=id=>model.scene.getObjectByName(id).getWorldPosition(new Vector3());
+  const bounds=mesh=>new Box3().setFromObject(mesh,true);
+  const sample=mixer.clipAction(model.animations.find(a=>a.name==='rice')).reset().setLoop(LoopOnce,1).play();
+  sample.clampWhenFinished=true;
+  let bottom,contact=false;
+  for(let frame=0;frame<=200;frame++){
+    mixer.setTime(frame/30);
+    model.scene.updateMatrixWorld(true);
+    const bowl=bounds(rim),size=bowl.getSize(new Vector3());
+    if(frame<=30||frame>=168)assert.ok(bounds(dish).getSize(new Vector3()).length()<.001,'stow before release');
+    if(frame<37||frame>161)continue;
+    assert.ok(Math.abs(size.x-.272)<.004&&Math.abs(size.y-.115)<.004,'bowl changed size at '+frame);
+    const center=bowl.getCenter(new Vector3());
+    for(const side of ['L','R']){
+      const palm=point('middle01'+side);
+      assert.ok(Math.abs(Math.abs(palm.x-center.x)-.136)<.012&&
+        Math.abs(palm.z-center.z)<.025&&Math.abs(palm.y-center.y)<.04,'lost grip '+side+' at '+frame);
+    }
+    bottom??=center.y;
+    const key=name=>lip.morphTargetInfluences[lip.morphTargetDictionary[name]];
+    if(frame>=65&&frame<=72&&key('MouthClose')<.3){
+      const mouth=bounds(lip).getCenter(new Vector3());
+      const vertex=new Vector3();
+      for(let i=0;i<rice.geometry.attributes.position.count;i++){
+        rice.getVertexPosition(i,vertex).applyMatrix4(rice.matrixWorld);
+        if(vertex.distanceTo(mouth)<.024&&center.y>bottom+.12)contact=true;
+      }
+    }
+    if(frame===80)assert.ok(rice.morphTargetInfluences[rice.morphTargetDictionary.Bite]>.99);
+    if([93,110].includes(frame))assert.ok(key('MouthClose')<.65,'part lips to chew');
+    if([101,119].includes(frame))assert.ok(key('MouthClose')>.96,'finish chew');
+    if(frame===138)assert.ok(key('Joy')>.95,'satisfied smile');
+  }
+  assert.ok(contact,'rice must actually reach the open mouth');
+  sample.stop();
+}
+
 // Both soles must stay off the floor throughout the held loop.
 const lift=model.animations.find(clip=>clip.name==='lift');
 const dress=model.scene.getObjectByName('maid_dress'),bounds=new Box3();
@@ -157,7 +231,7 @@ for(let i=0;i<24;i++){
 }
 action.stop();
 assert.ok(Math.min(...swing)<-.04&&Math.max(...swing)>.04,'swing both legs through the vertical');
-for(const name of ['peek','sway','ask','listen','dream','greet','lift']){
+for(const name of ['peek','sway','ask','listen','dream','greet','lift','nap','rice','fluke']){
   const clip=model.animations.find(clip=>clip.name===name);
   assert.ok(clip?.tracks.some(track=>track.name.endsWith('.morphTargetInfluences')),name+' missing face');
   for(const joint of ['head','hairback','tailfan',...(name==='lift'?['skirtL','skirtR']:[])]){
@@ -165,7 +239,7 @@ for(const name of ['peek','sway','ask','listen','dream','greet','lift']){
     assert.ok(track?.times.length>2,name+' missing movement on '+joint);
   }
 }
-console.log('Seven additional paired performances and suspended foot motion passed');
+console.log('Additional paired performances and suspended foot motion passed');
 
 if (process.argv.includes('--jaw')) {
   const materialPart = name => faces.find(mesh => mesh.material.name === name);

@@ -102,7 +102,7 @@ export class CharacterMotion {
   }
   player.update(dt,interactionBusy(context)||!!context?.pointer.hovering);
   this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag);
-  if(awake)this.pointer?.update(dt,context,player.oneShot,this.drag);
+  if(awake)this.pointer?.update(dt,context,player.oneShot||player.idleAccent,this.drag);
  }
  private resetMotion(){
   this.greeting.reset();this.drag.reset();this.yaw.reset();this.pointer?.rest();

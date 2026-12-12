@@ -87,8 +87,8 @@ assert.ok(shoulderSpan>.35 && shoulderSpan<.37,'shoulders must fit the maid bodi
 assert.ok(stance>.24 && stance<.26 && shoeSpan/shoulderSpan>1.15 && shoeSpan/shoulderSpan<1.25,
   'keep the ankle spacing and shoes in proportion to the shoulders');
 const skin=bounds('body');
-assert.ok(skin.min.x<dress.min.x && skin.max.x>dress.max.x,
-  'both resting hands should reach just past the skirt');
+assert.ok(skin.min.x>dress.min.x && skin.max.x<dress.max.x,
+  'keep hands inside the width of the hem');
 for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(shoulders[side]>8 && hips[side]>8,'missing shoulder or hip transition '+side);
   for(const digit of ['thumb','index','middle','ring','pinky'])
@@ -104,12 +104,12 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(point('thumb02'+side).z>point('pinky02'+side).z+.025,
     'relaxed thumb must lead the little finger toward the front');
   const flexion=upper.angleTo(fore)*180/Math.PI;
-  assert.ok(flexion>30 && flexion<43,'resting elbow should stay softly extended');
-  assert.ok(sign*(wrist.x-shoulder.x)>.215 && sign*(wrist.x-shoulder.x)<.25 && wrist.z>.05 && wrist.z<.09,
-    'reach diagonally out with the wrists just ahead of the hips');
+  assert.ok(flexion>22 && flexion<40,'resting elbow should stay softly extended');
+  assert.ok(sign*(wrist.x-shoulder.x)>.09 && sign*(wrist.x-shoulder.x)<.14 && wrist.z>.13 && wrist.z<.17,
+    'relax the wrists below the shoulders and ahead of the skirt');
   const across=point('pinky01'+side).sub(point('index01'+side));
   const normal=across.cross(palm.clone().sub(wrist)).normalize().multiplyScalar(sign);
-  assert.ok(sign*normal.x<-.20 && normal.y<-.68 && normal.z<-.40,
+  assert.ok(sign*normal.x<-.68 && normal.y<-.32 && normal.z<-.21,
     'relaxed hands must show the backs, palms facing down and inward');
   const bend=wrist.clone().sub(elbow).angleTo(palm.sub(wrist))*180/Math.PI;
   assert.ok(bend<13,'excessive resting wrist bend '+side);

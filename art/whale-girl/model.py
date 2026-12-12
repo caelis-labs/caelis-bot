@@ -384,6 +384,8 @@ tailor_sleeves(scene,rig)
 clear_curls(scene)
 from atelier import finish
 finish(scene,linear)
+from meal import meal
+meal(scene,rig,surface,fabric)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.

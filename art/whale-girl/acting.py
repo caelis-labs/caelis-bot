@@ -195,10 +195,10 @@ def author_clips(rig, meshes, fit_landmark):
     # In each row: wrist target, elbow pole and relaxed fingertip direction.
     rests={side:((sign*.438,-.087,.710),(sign*.364,.057,.854),(sign*.615,-.27,-.764))
            for side,sign in (("L",1),("R",-1))}
-    frames={"idle":[(1,0),(60,.2),(121,0)],"working":[(1,0),(21,.89),(61,1),(99,.84),(121,0)],
+    frames={"idle":[(1,0),(289,0)],"working":[(1,0),(21,.89),(61,1),(99,.84),(121,0)],
             "nod":[(1,0),(6,.14),(12,1),(16,1),(23,.10),(28,0)],"attention":[(1,0),(14,1),(30,.82),(46,0)],
             "celebrate":[(1,0),(12,.94),(21,1),(29,.93),(36,.98),(49,0)]}
-    closed={"idle":[(1,1),(121,1)],
+    closed={"idle":[(1,1),(289,1)],
             "working":[(1,1),(31,.87),(61,.50),(82,.68),(121,1)],
             "celebrate":[(1,1),(7,.54),(12,.08),(19,0),(27,.25),(34,.06),(42,.48),(49,1)],
             "attention":[(1,1),(8,.49),(14,.88),(26,.94),(37,.68),(46,1)],
@@ -299,7 +299,7 @@ def author_clips(rig, meshes, fit_landmark):
                     jaw.keyframe_insert("value",frame=frame)
             if label=="idle":
                 blink=mesh.data.shape_keys.key_blocks["Blink"]
-                for frame,value in ((77,0),(80,1),(82,1),(86,0)):
+                for frame,value in ((77,0),(80,1),(82,1),(86,0),(208,0),(212,1),(214,1),(219,0)):
                     blink.value=value
                     blink.keyframe_insert("value",frame=frame)
             face_action=anim.action
@@ -353,8 +353,9 @@ def pose_arm(rig,side,label,frame,amount):
                   Vector((sign*nx,ny,nz)),align)
 
     def rest():
-        target(.367+.002*sign,-.046,.778,(.276,.064,.776),
-               (.76,-.41,-.54),(-.53,.68,-.56),.18)
+        breath=amount if label=='idle' else 0
+        target(.273+.003*sign+.008*breath,-.112-.006*breath,.733+.006*breath,
+               (.275,.106,.790),(.24,-.58,-.79),(-.86,.48,-.21),.15)
 
     if label=='working':
         if frame in (1,121):
@@ -378,7 +379,7 @@ def pose_arm(rig,side,label,frame,amount):
             axis=basis.inverted() @ Vector((0,-sign,0))
             joint.rotation_quaternion=Quaternion(axis,angle) @ joint.rotation_quaternion
         return
-    if label in ('idle','ask','peek','sway'):
+    if label in ('idle','ask','peek','sway','nap','fluke'):
         # These occasional gestures begin and end on the resting silhouette.
         rest()
     else:
@@ -405,7 +406,7 @@ def pose_arm(rig,side,label,frame,amount):
         target(.32,-.156,.811,(.307,.064,.74),(.72,-.63,-.14),(-.15,.5,-.82))
     elif label=='peek' and side=='R':
         target(.239,-.178,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
-    elif label=='dream':
+    elif label in ('dream','nap'):
         target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11))
     else:
         return
@@ -419,8 +420,14 @@ def perform(scene,rig):
     from mathutils import Euler
     # Frame, pitch, cant, gaze direction, gesture, hair lag, tail sweep.
     beats={
-        "idle":[(1,0,0,0,0,0,0),(49,-.25,0,0,1,.12,0),(113,0,0,0,0,0,0),
-                (121,0,0,0,0,0,0)],
+        # Two unequal breaths. The fringe settles after the head, then the
+        # flukes coast into a still hold before the next inhale.
+        "idle":[(1,0,0,0,0,0,0),(34,-1.6,1.2,1.8,.84,-1.3,.8),
+                (49,-2.1,1.7,2.1,1,-.4,1.8),(65,-1.7,1.5,1.9,.88,1.6,2.4),
+                (106,.45,-.3,.1,.09,.8,-.7),(126,0,0,0,0,0,0),
+                (148,0,0,0,0,0,0),(183,-1.2,-1.6,-1.8,.72,-1.4,-1.1),
+                (202,-1.6,-2.1,-2.5,.85,.3,-2.2),(221,-.8,-1.6,-2,.59,1.3,-2.5),
+                (254,.4,.25,0,.03,.6,.6),(271,0,0,0,0,0,0),(289,0,0,0,0,0,0)],
         "working":[(1,0,0,0,0,0,0),(21,9,-3,-4,1,1,-1),
                    (39,8,-2,-3,-1,2,2),(61,5,4,4,1,-2,1),
                    (79,8,3,2,-1,2,-2),(99,8,-1,-2,.7,1,-1),
@@ -467,7 +474,7 @@ def perform(scene,rig):
 
             if label=='idle':
                 # The shoulders follow the breath without a separate wrist swing.
-                chest.location=chest.bone.matrix_local.to_quaternion().inverted() @ Vector((0,0,.0035*amount))
+                chest.location=chest.bone.matrix_local.to_quaternion().inverted() @ Vector((.006*cant,0,.018*amount))
                 chest.keyframe_insert('location',frame=frame,group='chest')
             rotate('head',pitch,cant,yaw)
             rotate('tail.base',-.55*tail,.32*tail,tail)

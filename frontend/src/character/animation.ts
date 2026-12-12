@@ -76,6 +76,7 @@ export class CharacterAnimation {
  get clip(){return this.current.getClip().name;}
  get progress(){return this.current.time/this.current.getClip().duration;}
  get oneShot(){return this.feedback!==undefined;}
+ get idleAccent(){return this.activity==='idle'&&this.timers.has(this.current);}
  get animates(){return this.reduced?this.quietIdle&&this.idle[0].getClip().tracks.length>0:this.actions.size>0;}
 
  private delay(action:AnimationAction){

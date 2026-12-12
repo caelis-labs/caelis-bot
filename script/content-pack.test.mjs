@@ -473,3 +473,59 @@ test('rapid work re-entry preserves the pose still fading out',()=>{
   step(player,2);assert.equal(player.clip,'stand');
  }finally{player.dispose();}
 });
+
+test('shipped quiet clips yield the held meal to activity, drag and lifecycle resets',async()=>{
+ const m=await fromShipped(characterSource('builtin:whale-girl/maid',''));
+ const motion=await CharacterMotion.load(m);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const bowl=m.root.getObjectByName('supper').children;
+ const eyes=m.root.getObjectByName('acting_iris').children[0];
+ const weight=(part,name)=>part.morphTargetInfluences[part.morphTargetDictionary[name]];
+ const served=()=>bowl.every(part=>weight(part,'Serve')>.99);
+ const clear=()=>bowl.every(part=>weight(part,'Serve')===0);
+ let activity='idle',time=0;
+ const context={actor:{x:0,y:0,width:180,height:240},pointer:{x:172,y:167,hovering:false},interaction:{dragging:false}};
+ const tick=(frames=1)=>{
+  motion.contextChanged(context);
+  for(let frame=0;frame<frames;frame++){
+   motion.update(.1,time,activity,context);motion.view();time+=100;
+  }
+ };
+ const change=next=>{activity=next;motion.setActivity(next,true);};
+ const reach=name=>{
+  // Advance the real scheduler, including all competing timers and fades.
+  for(let i=0;i<6000;i++){
+   tick();
+   if(m.player.clip===name)return;
+  }
+  assert.fail('quiet clip did not arrive: '+name);
+ };
+ try{
+  assert.ok(bowl.length&&clear());
+  reach('fluke');tick(15);
+  assert.ok(m.player.idleAccent);
+  reach('rice');tick(23);
+  assert.ok(served());
+  // A pointer just outside the silhouette must not pull her off the bowl.
+  for(const gaze of ['LookLeft','LookRight','LookUp','LookDown'])assert.ok(weight(eyes,gaze)<.001);
+  context.interaction.dragging=true;tick(5);
+  assert.ok(clear());assert.equal(m.player.clip,'idle');
+  context.interaction.dragging=false;tick(15);
+  assert.ok(clear());assert.equal(m.player.clip,'idle');
+  reach('nap');tick(45);assert.ok(weight(eyes,'Blink')>.99);
+  reach('idle');tick(6);assert.ok(weight(eyes,'Blink')<.01);
+  reach('rice');tick(18);assert.ok(served());
+  change('working');tick(5);
+  assert.equal(m.player.clip,'working');assert.ok(clear());
+  change('idle');tick(10);assert.equal(m.player.clip,'idle');assert.ok(clear());
+  reach('rice');tick(18);assert.ok(served());
+  reach('idle');assert.ok(clear());
+  for(const quiet of [false,true]){
+   reach('rice');tick(18);assert.ok(served());
+   motion.rest(quiet);assert.ok(clear());assert.equal(m.player.clip,'idle');
+   motion.rest(false);
+  }
+  reach('rice');tick(18);assert.ok(served());
+ }finally{motion.dispose();m.dispose();}
+ assert.ok(clear(),'releasing the model clears the prop');
+});
