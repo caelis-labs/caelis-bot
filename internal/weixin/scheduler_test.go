@@ -882,3 +882,40 @@ func TestA2UILongWeixinTableKeepsHeaders(t *testing.T) {
 		t.Fatalf("sent %d table rows, want 12", total)
 	}
 }
+
+func TestWeixinFileReviewRequiresAllOriginalParts(t *testing.T) {
+	for _, mode := range []string{"complete", "over-window", "unknown-part"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			n := 17473
+			if mode == "over-window" {
+				n = 65536
+			}
+			if mode == "unknown-part" {
+				f.hook = func(body string) string {
+					if strings.Contains(body, "MIDDLE") {
+						return "{"
+					}
+					return `{"ret":0}`
+				}
+			}
+			details := "notes.txt\n" + strings.Repeat("x", 3000) + "MIDDLE" + strings.Repeat("y", n-3009) + "END"
+			a := api.Approval{ID: "worker-edit", Owner: "task", TaskID: "task", Status: "pending", TitleKey: "chat.approveFiles", FileChange: true, Details: details, Choices: []api.Choice{{ID: "accept", LabelKey: "chat.allowOnce"}}}
+			f.snapshot.Approvals = []api.Approval{a}
+			f.poll()
+			body := strings.Join(f.sent(), "")
+			if mode == "complete" {
+				if !strings.Contains(body, details) || !strings.Contains(body, "/approve A1") {
+					t.Fatal("missing complete file preview")
+				}
+			} else if strings.Contains(body, "/approve") || mode == "over-window" && !strings.Contains(body, "桌面") {
+				t.Fatalf("unexpected partial review, parts=%d", len(f.sent()))
+			}
+			f.b.state.Inbox = []inbound{{ID: "weixin:bot:answer", Text: "/approve A1 1", ContextToken: "ctx"}}
+			f.b.dispatch(t.Context(), f.p)
+			if _, claimed := f.b.host.TextControl.Claimed(a.ID); claimed != (mode == "complete") {
+				t.Fatalf("approval claimed=%v", claimed)
+			}
+		})
+	}
+}

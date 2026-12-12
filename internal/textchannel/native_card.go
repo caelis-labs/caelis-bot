@@ -12,9 +12,18 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
+// FileReviewReceipts checks the receiving adapter's multipart delivery ledger.
+// Issuing a short reference alone does not confirm delivery.
+type FileReviewReceipts interface {
+	FileReviewDelivered(approval api.Approval, short string) bool
+}
+
 // Unprojected ACP envelopes and opaque Core subjects stay on the desktop.
 // Never infer an operation, scope or decision from a title, identifier or JSON.
 func ChannelActionable(a api.Approval) bool {
+	if a.FileChange && (strings.TrimSpace(a.Details) == "" || len(a.Choices) == 0) {
+		return false
+	}
 	if a.HistoryOnly || a.DiffOmitted || a.Available != nil && !*a.Available {
 		return false
 	}

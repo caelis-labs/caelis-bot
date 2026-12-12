@@ -259,6 +259,7 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 	}
 	switch event.Method {
 	case "item/started":
+		s.observeWorkerFile(fileTarget{thread, turn, n.Item.ID}, n.Item)
 		s.observeWorkItemLocked(s.taskByThread(thread), turn, n.Item, false)
 	case "item/reasoning/summaryPartAdded":
 		s.observeWorkDeltaLocked(s.taskByThread(thread), turn, n.ItemID, event.Method, "\n\n")
@@ -276,6 +277,7 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 			}
 		}
 	case "item/completed":
+		delete(s.workerFiles, fileTarget{thread, turn, n.Item.ID})
 		s.observeWorkItemLocked(s.taskByThread(thread), turn, n.Item, true)
 		if task := s.taskByThread(thread); task != nil && turn != "" && n.Item.ID != "" && n.Item.Type == "agentMessage" {
 			if task.CompletedMessages == nil {
@@ -305,6 +307,7 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 			s.childRuns[thread] = n.Turn.ID
 		}
 		if terminal(n.Turn.Status) {
+			s.forgetWorkerFiles(thread, n.Turn.ID)
 			if current, known := s.childRuns[thread]; known && (current == "" || current == n.Turn.ID) {
 				delete(s.childRuns, thread)
 			}
@@ -327,6 +330,7 @@ func (s *Session) childEvent(event Notification, thread, turn string) {
 			s.nativeUnloads++
 			go s.observeNativeResources(s.client, s.epoch)
 		}
+		s.forgetWorkerFiles(thread, "")
 		delete(s.childRetired, thread)
 		delete(s.childRuns, thread)
 		delete(s.childSubscribed, thread)

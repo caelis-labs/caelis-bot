@@ -327,6 +327,30 @@ func (b *Bridge) enqueueDeliveryLocked(q queuedDelivery) {
 	b.state.Delivery.Queue = append(b.state.Delivery.Queue, q)
 }
 
+// A card larger than an entire fresh window can never be reviewed here.
+// A temporary shortage still uses the scheduler's normal hold for renewal.
+func (b *Bridge) approvalCard(a api.Approval) (string, string, error) {
+	body, short, err := b.host.TextControl.Card(a)
+	if err == nil && a.FileChange {
+		parts := chunks(body)
+		if len(parts) > windowSendLimit || strings.Join(parts, "") != body {
+			a.DiffOmitted = true
+			a.Details = ""
+			return b.host.TextControl.Card(a)
+		}
+	}
+	return body, short, err
+}
+
+func (b *Bridge) FileReviewDelivered(a api.Approval, short string) bool {
+	key := "approval:" + a.ID + ":" + short
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// The parent is accepted only after all its frozen parts are accepted.
+	receipt := b.state.Outputs[key]
+	return receipt.State == "accepted" && receipt.Reason == "delivery:"+key
+}
+
 func (b *Bridge) observeInteractions(s api.Snapshot) {
 	control := b.host.TextControl
 	if control == nil || s.Connection != "ready" && s.Connection != "connected" {
@@ -349,7 +373,7 @@ func (b *Bridge) observeInteractions(s api.Snapshot) {
 		if _, claimed := control.Claimed(a.ID); claimed {
 			continue
 		}
-		body, short, err := control.Card(a)
+		body, short, err := b.approvalCard(a)
 		if err != nil || body == "" {
 			continue
 		}
@@ -449,7 +473,7 @@ func (b *Bridge) deliveryActionCurrent(q queuedDelivery, s api.Snapshot) bool {
 		}
 		for _, a := range s.Approvals {
 			if a.ID == q.ApprovalID && a.Status == "pending" {
-				body, _, err := b.host.TextControl.Card(a)
+				body, _, err := b.approvalCard(a)
 				return err == nil && body == q.Body
 			}
 		}

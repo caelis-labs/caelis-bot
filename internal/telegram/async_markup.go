@@ -18,15 +18,23 @@ type asyncSend struct {
 }
 type asyncEditKey struct{}
 type asyncEdit struct {
-	bridge     *Bridge
-	pair, key  string
-	chat       int64
-	message    int
-	keyboard   string
-	showAnswer bool
+	bridge    *Bridge
+	pair, key string
+	chat      int64
+	message   int
+	keyboard  string
+	original  []textchannel.AsyncButtonQuestion
 }
 
 func (b *Bridge) sendAsyncQuestion(ctx context.Context, c client, key string, chat int64, questions []textchannel.AsyncButtonQuestion) bool {
+	// A compacted field has no display text. Keep the confirmed body and
+	// let syncAsyncQuestionMarkup retire only the closed buttons.
+	if missingQuestionTitle(questions) {
+		b.mu.Lock()
+		sent := b.state.Messages[key].hasConfirmedMessage()
+		b.mu.Unlock()
+		return sent
+	}
 	text, keys, ok := asyncQuestionButtons(questions)
 	if !ok {
 		return false
@@ -76,8 +84,23 @@ func (e asyncEdit) currentLocked() bool {
 		len(record.IDs) == 1 && record.IDs[0] == e.message
 }
 
+func missingQuestionTitle(questions []textchannel.AsyncButtonQuestion) bool {
+	return slices.ContainsFunc(questions, func(q textchannel.AsyncButtonQuestion) bool { return q.Title == "" })
+}
+
 func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asyncEdit) {
 	questions := b.host.TextControl.ChannelQuestions(strings.TrimPrefix(edit.key, "item:"))
+	// Terminal control records deliberately discard prose. Only borrow a
+	// title from this callback's in-memory copy of the same delivered field.
+	// Options and lifecycle always come from the current control record.
+	for i, q := range questions {
+		if q.Title == "" && i < len(edit.original) {
+			old := edit.original[i]
+			if q.Fingerprint == old.Fingerprint && q.ShortID == old.ShortID {
+				questions[i].Title = old.Title
+			}
+		}
+	}
 	body, keys, rendered := asyncQuestionButtons(questions)
 	if keys != nil && keyboardDigest(keys) == edit.keyboard {
 		return
@@ -116,7 +139,7 @@ func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asy
 	editCtx := context.WithValue(ctx, asyncEditKey{}, edit)
 	trace := withDeliveryTrace(editCtx, b.host.Diagnostics, edit.key, 0)
 	var err error
-	updateText := edit.showAnswer && rendered && len(questions) > 0 && record.AsyncBinding == questions[0].Fingerprint
+	updateText := len(edit.original) > 0 && rendered && !missingQuestionTitle(questions) && record.AsyncBinding == questions[0].Fingerprint
 	if updateText {
 		err = c.Edit(trace, edit.chat, edit.message, plainText(body), markup)
 	} else {

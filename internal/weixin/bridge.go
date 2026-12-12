@@ -1149,6 +1149,7 @@ func (b *Bridge) dispatch(ctx context.Context, transports ...*protocol) {
 				b.host.TextControl.RecoverSecretInput(textchannel.Inbound{Channel: "weixin", Conversation: in.ContextToken, ID: in.ID}, in.PromptID)
 			} else {
 				controlIn.Text = command
+				controlIn.FileReviews = b
 				_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 			}
 			if len(transports) > 0 && transports[0] != nil {

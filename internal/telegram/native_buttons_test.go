@@ -238,3 +238,21 @@ func TestOversizedWorkerDisconnectKeepsButtonMessageAndUncertainty(t *testing.T)
 		t.Fatal("late Worker receipt did not replace the status in place")
 	}
 }
+
+func TestTelegramIncompleteFileCardCannotBeApprovedByNumber(t *testing.T) {
+	calls := 0
+	control, err := textchannel.Open(t.TempDir(), func(context.Context, api.Decision) error { calls++; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := api.Approval{ID: "edit", Owner: "task", TaskID: "worker", TitleKey: "chat.approveFiles", FileChange: true, Status: "pending", Details: "notes.txt\n" + strings.Repeat("+line\n", 3000), Choices: []api.Choice{{ID: "accept", LabelKey: "chat.allowOnce"}}}
+	s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
+	b, c := testBridge(t, Host{Snapshot: func() api.Snapshot { return s }, TextControl: control})
+	paired(b)
+	b.mirror(t.Context(), unconfirmedApprovalPart{c}, s)
+	c.sendErr = nil
+	b.input(t.Context(), c, message(77, 10, 20, "/approve A1 1"))
+	if calls != 0 {
+		t.Fatal("short ID bypassed missing part")
+	}
+}

@@ -115,6 +115,14 @@ func (s *Session) addPrompt(event Notification) {
 			Persist      json.RawMessage `json:"persist"`
 		} `json:"_meta"`
 	}
+	// The pinned FileChangeApprovalDecision is a fixed enum, unlike command
+	// approvals. An explicit offer (including [] or null) replaces it on decode.
+	if event.Method == "item/fileChange/requestApproval" {
+		n.Decisions = []json.RawMessage{
+			json.RawMessage(`"accept"`), json.RawMessage(`"acceptForSession"`),
+			json.RawMessage(`"decline"`), json.RawMessage(`"cancel"`),
+		}
+	}
 	if err := json.Unmarshal(event.Params, &n); err != nil {
 		s.logEvent(event, "server_request_decode_failed", diagnosticlog.DecodeReason(err))
 		s.rejectRequest(event)
@@ -179,25 +187,8 @@ func (s *Session) addPrompt(event Notification) {
 			p.view.NoticeKey = "chat.nativeOptionsUnavailable"
 		}
 	case "item/fileChange/requestApproval":
-		p.view.TitleKey = "chat.approveFiles"
-		item := s.nativeItems[opaque(n.TurnID, n.ItemID)]
-		for _, change := range item.Changes {
-			p.view.Details += change.Path + "\n" + change.Diff + "\n"
-			if change.diffOmitted {
-				p.view.DiffOmitted = true
-				p.view.NoticeKey = "chat.workbenchDiffTruncated"
-			}
-		}
-		if n.GrantRoot != "" {
-			p.view.Sections = append(p.view.Sections, api.ApprovalSection{TitleKey: "chat.grantDirectory", Text: n.GrantRoot})
-		}
-		if p.view.Details != "" || n.GrantRoot != "" {
-			add("accept", "chat.allowOnce", map[string]string{"decision": "accept"})
-			add("acceptForSession", "chat.allowConversation", map[string]string{"decision": "acceptForSession"})
-			p.view.Choices[len(p.view.Choices)-1].Scope = "conversation"
-		}
-		add("decline", "chat.decline", map[string]string{"decision": "decline"})
-		add("cancel", "chat.cancelOperation", map[string]string{"decision": "cancel"})
+		preview := s.approvalPreview(fileTarget{n.ThreadID, n.TurnID, n.ItemID})
+		p.projectFileApproval(preview, n.GrantRoot, n.Decisions)
 	case "item/permissions/requestApproval":
 		p.view.TitleKey = "chat.approvePermissions"
 		p.view.Target = n.Cwd

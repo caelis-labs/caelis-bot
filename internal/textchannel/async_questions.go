@@ -132,6 +132,16 @@ func (s *Store) HandleDesktopQuestion(ctx context.Context, requestID, shortID, b
 	return s.Handle(ctx, Inbound{Channel: origin.Channel, Conversation: origin.Conversation, ID: requestID, Text: "/answer " + shortID + " " + value, expectedQuestionBinding: binding, observed: true}, snapshot)
 }
 
+// The short ID may be recycled between a button click and dispatch.
+func (s *Store) HandleAsyncButton(ctx context.Context, in Inbound, q AsyncButtonQuestion, index int, snapshot api.Snapshot) string {
+	if q.Fingerprint == "" || q.State != "" || index < 0 || index >= len(q.Options) {
+		return "这条问题卡片已失效，请使用最新卡片。"
+	}
+	in.expectedQuestionBinding = q.Fingerprint
+	in.Text = fmt.Sprintf("/answer %s %d", q.ShortID, index+1)
+	return s.Handle(ctx, in, snapshot)
+}
+
 func (s *Store) AsyncButtonItemIDs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
