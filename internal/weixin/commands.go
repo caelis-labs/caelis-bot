@@ -74,9 +74,15 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 	case "/refresh", "/r":
 		var feedback string
 		if b.host.ReplyRoutes != nil {
+			b.mu.Lock()
+			endpoint := b.endpointLocked()
+			b.mu.Unlock()
 			s := b.host.Snapshot()
 			b.mu.Lock()
-			ok := !b.closed && !b.updating && b.state.Window.InputID == in.ID && b.host.ReplyRoutes.Refresh(s, b.endpointLocked(), in.ID)
+			// Dispatch admits paired commands in inbox order. Receive may
+			// already have advanced the send window to a later batch member.
+			ok := !b.closed && !b.updating && b.state.Enabled && b.state.RemovalID == "" &&
+				endpoint == b.endpointLocked() && b.host.ReplyRoutes.Refresh(s, endpoint, in.ID)
 			b.mu.Unlock()
 			feedback = textchannel.RefreshFeedback(s, ok)
 			if !ok {
@@ -86,6 +92,8 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 		}
 		b.mu.Lock()
 		if b.state.Window.InputID != in.ID {
+			// A newer input owns both its own reply and the new window.
+			// Do not spend a second slot or release held continuations here.
 			b.mu.Unlock()
 			return
 		}

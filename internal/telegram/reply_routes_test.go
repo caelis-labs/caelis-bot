@@ -381,3 +381,57 @@ func TestPairedRefreshDuringDesktopTurn(t *testing.T) {
 		t.Fatal(c.texts)
 	}
 }
+
+func TestRefreshTakesOnlyFinalVersionOfLiveDesktopStream(t *testing.T) {
+	root := t.TempDir()
+	routes, err := replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute).UnixMicro()
+	stream := api.Item{ID: api.ChatID("scope", "stream"), Kind: "assistant", TurnKey: "turn", ChatOwner: "scope", Status: "inProgress", SeenAt: old, Text: "partial"}
+	s := api.Snapshot{RuntimeOwner: "scope", CurrentTurn: stream.TurnKey, Phase: "working", Connection: "ready", Items: []api.Item{stream}}
+	for _, id := range []string{"finished", "past", "restored", "other"} {
+		item := stream
+		item.ID, item.Text = id, "not live"
+		switch id {
+		case "finished":
+			item.Status = "completed"
+		case "past":
+			item.TurnKey = "previous"
+		case "restored":
+			item.ChatHistoryOnly = true
+		case "other":
+			item.ChatOwner = "other"
+		}
+		s.Items = append(s.Items, item)
+	}
+	host := Host{Snapshot: func() api.Snapshot { return s }, ReplyRoutes: routes}
+	b, err := Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired(b)
+	c := new(fakeClient)
+	b.input(t.Context(), c, message(7, 10, 20, "/r"))
+	b.mirror(t.Context(), c, s)
+	host.ReplyRoutes, err = replyroute.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CurrentTurn, s.Phase = "", "completed"
+	for i := range s.Items {
+		s.Items[i].Status = "completed"
+	}
+	s.Items[0].Text = "same item final"
+	b.mirror(t.Context(), c, s)
+	b.mirror(t.Context(), c, s)
+	got := strings.Join(c.texts, "|")
+	if strings.Contains(got, "not live") || strings.Contains(got, "partial") || strings.Count(got, "same item final") != 1 {
+		t.Fatal(got)
+	}
+}

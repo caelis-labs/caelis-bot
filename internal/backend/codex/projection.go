@@ -43,10 +43,21 @@ type nativeInput struct {
 	Name         string `json:"name,omitempty"`
 }
 type nativeChange struct {
-	Path string          `json:"path"`
-	Diff string          `json:"diff"`
-	Kind json.RawMessage `json:"kind"`
+	Path        string          `json:"path"`
+	Diff        string          `json:"diff"`
+	Kind        json.RawMessage `json:"kind"`
+	diffOmitted bool
 }
+
+func boundChangeDiffs(changes []nativeChange) {
+	for i := range changes {
+		if len(changes[i].Diff) > 64<<10 {
+			changes[i].Diff = ""
+			changes[i].diffOmitted = true
+		}
+	}
+}
+
 type nativeToolText struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
@@ -224,11 +235,7 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 	// Retain identities and current activity only; raw tool data belongs to Runtime.
 	item.Arguments, item.Result, item.Error, item.Summary = nil, nil, nil, nil
 	item.Output = ""
-	for n := range item.Changes {
-		if len(item.Changes[n].Diff) > 64<<10 {
-			item.Changes[n].Diff = ""
-		}
-	}
+	boundChangeDiffs(item.Changes)
 	s.nativeItems[key] = item
 	view := api.Item{ChatOwner: opaque("codex", thread), TurnKey: opaque(run), ID: key, Status: item.Status, Artifacts: []api.Artifact{}}
 	view.Activity = itemActivity(item)
@@ -706,11 +713,7 @@ func (s *Session) applyEvent(event Notification) {
 				// Retain identities and current activity only; raw tool data belongs to Runtime.
 				item.Arguments, item.Result, item.Error = nil, nil, nil
 				item.Output = ""
-				for n := range item.Changes {
-					if len(item.Changes[n].Diff) > 64<<10 {
-						item.Changes[n].Diff = ""
-					}
-				}
+				boundChangeDiffs(item.Changes)
 				s.nativeItems[key] = item
 			}
 			return

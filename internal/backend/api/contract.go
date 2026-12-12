@@ -330,6 +330,9 @@ type Approval struct {
 	// opaque details. Nil leaves those details on the original desktop card.
 	// It never changes the native catalog or Guardian eligibility.
 	ChannelDisclosure *ApprovalDisclosure `json:"-"`
+	// A bounded native diff preview must not authorize a phone decision
+	// when any of the requested file changes could not be retained.
+	DiffOmitted bool `json:"-"`
 
 	// NativeID preserves the native identity when a host uses a source-scoped
 	// presentation reference. Never accepted from renderer JSON as authority.

@@ -70,3 +70,131 @@ func TestNativeFormUsesBoundButtonsAndOriginalReceipt(t *testing.T) {
 		t.Fatal(decisions, c.texts)
 	}
 }
+
+func TestOversizedNativeApprovalBindsOnlyCompleteDisclosure(t *testing.T) {
+	for _, kind := range []string{"command", "diff"} {
+		t.Run(kind, func(t *testing.T) {
+			var decisions []api.Decision
+			control, err := textchannel.Open(t.TempDir(), func(_ context.Context, d api.Decision) error {
+				decisions = append(decisions, d)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := api.Approval{ID: "native", Owner: "task", TaskID: "worker", Status: "pending", Choices: []api.Choice{{ID: "original", Label: "Reject", Scope: "reject_once"}}}
+			body := strings.Repeat("+A short fixture row for a document.\n", 472) + "+FINALROW"
+			if kind == "command" {
+				body = strings.Repeat("x", 19572) + "END"
+				a.Action = "permission"
+				a.Command = &api.ApprovalCommand{Tool: "run_command", Line: body, Directory: "/fixture"}
+				a.ChannelDisclosure = &api.ApprovalDisclosure{Tool: a.Command.Tool}
+			} else {
+				a.Details = body
+			}
+			s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
+			b, c := testBridge(t, Host{Snapshot: func() api.Snapshot { return s }, TextControl: control})
+			paired(b)
+			b.mirror(t.Context(), c, s)
+			b.mirror(t.Context(), c, s)
+			card := b.state.Messages["approval:native"]
+			last := len(card.IDs) - 1
+			if last < 4 || len(card.ApprovalBody) != 0 || len(c.texts) != last+1 || !strings.Contains(strings.Join(c.texts, ""), body) || c.keyboards[last] == nil {
+				t.Fatal("missing original content, oversized cache or incomplete keyboard")
+			}
+			query := &tg.CallbackQuery{ID: "wrong-part", From: tg.User{ID: 20}, Message: &tg.Message{MessageID: card.IDs[0], Chat: tg.Chat{ID: 10}}, Data: c.keyboards[last].InlineKeyboard[0][0].CallbackData}
+			b.callback(t.Context(), c, query)
+			b.recoveryWait.Wait()
+			if len(decisions) != 0 {
+				t.Fatal("first part authorized the decision")
+			}
+			query.Message = &tg.Message{MessageID: card.IDs[last], Chat: tg.Chat{ID: 10}}
+			for _, id := range []string{"valid", "duplicate"} {
+				query.ID = id
+				b.callback(t.Context(), c, query)
+				b.recoveryWait.Wait()
+			}
+			if len(decisions) != 1 || decisions[0].ID != a.ID || decisions[0].Choice != "original" {
+				t.Fatal("last confirmed button did not deliver one original decision", decisions)
+			}
+		})
+	}
+}
+
+func TestWorkerHistoryUnknownStaysUnconfirmedUntilOriginalResolution(t *testing.T) {
+	root := t.TempDir()
+	calls := 0
+	control, err := textchannel.Open(root, func(context.Context, api.Decision) error {
+		calls++
+		return context.Canceled
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := api.Approval{ID: "native", Owner: "task", TaskID: "worker", TurnKey: "turn", Status: "pending", Title: "Review command", Choices: []api.Choice{{ID: "reject", Label: "Reject", Scope: "reject_once"}}}
+	s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
+	host := Host{Chinese: func() bool { return true }, Snapshot: func() api.Snapshot { return s }, TextControl: control}
+	b, err := Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired(b)
+	c := new(fakeClient)
+	b.mirror(t.Context(), c, s)
+	q := &tg.CallbackQuery{ID: "first", From: tg.User{ID: 20}, Message: &tg.Message{MessageID: 1, Chat: tg.Chat{ID: 10}}, Data: c.keyboards[0].InlineKeyboard[0][0].CallbackData}
+	b.callback(t.Context(), c, q)
+	b.recoveryWait.Wait()
+	if got := c.texts[len(c.texts)-1]; !strings.Contains(got, "未确认") || strings.Contains(got, "已提交") {
+		t.Fatal("uncertain claim shown as submitted", got)
+	}
+	a.Status, a.HistoryOnly = "unknown", true
+	s.Approvals = []api.Approval{a}
+	b.mirror(t.Context(), c, s)
+	b, err = Open(root, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Approvals = nil
+	b.mirror(t.Context(), c, s)
+	q.ID = "repeated"
+	b.callback(t.Context(), c, q)
+	b.recoveryWait.Wait()
+	card := b.state.Messages["approval:native"]
+	if got := c.texts[len(c.texts)-1]; !card.Closed || card.Keyboard != "" || !strings.Contains(got, "未确认") || strings.Contains(got, "已处理") || calls != 1 {
+		t.Fatal(c.texts, calls)
+	}
+	a.Status = "resolved"
+	a.Resolution = &api.ApprovalResolution{ChoiceID: "reject", Outcome: "declined"}
+	s.Approvals = []api.Approval{a}
+	b.mirror(t.Context(), c, s)
+	if !strings.Contains(c.texts[len(c.texts)-1], "已拒绝") || c.sends != 1 || c.editIDs[len(c.editIDs)-1] != 1 || calls != 1 {
+		t.Fatal(c.texts, calls)
+	}
+}
+
+type unconfirmedApprovalPart struct{ *fakeClient }
+
+func (c unconfirmedApprovalPart) Send(ctx context.Context, chat int64, value outgoingText, keys *tg.InlineKeyboardMarkup) (int, error) {
+	if c.sends == 1 {
+		c.sendErr = &transportError{issue: "network"}
+	}
+	return c.fakeClient.Send(ctx, chat, value, keys)
+}
+
+func TestOversizedApprovalCannotBindAfterUnknownMiddlePart(t *testing.T) {
+	control, err := textchannel.Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := api.Approval{ID: "large", Status: "pending", Details: strings.Repeat("+line\n", 3000), Choices: []api.Choice{{ID: "decline", Label: "Reject"}}}
+	s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
+	b, c := testBridge(t, Host{Snapshot: func() api.Snapshot { return s }, TextControl: control})
+	paired(b)
+	b.mirror(t.Context(), unconfirmedApprovalPart{c}, s)
+	c.sendErr = nil
+	b.mirror(t.Context(), c, s)
+	record := b.state.Messages["approval:large"]
+	if c.sends != 2 || len(record.IDs) != 2 || record.IDs[1] != -1 || record.Keyboard != "" || control.ConfirmedCard("telegram", "10", "1", a) {
+		t.Fatal("partial approval bound, continued or replayed after uncertain send", record.IDs)
+	}
+}

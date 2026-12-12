@@ -24,7 +24,8 @@ and Telegram inputs leave this window unchanged. New replies follow the most
 recent prompt or explicit handoff. Private Worker transcripts stay private.
 
 - Suggest `/r` or `/refresh` to receive subsequent output here, including during
-  work started on desktop. On Weixin this also continues eligible unattempted
+  work started on desktop. An in-progress reply arrives when it finishes.
+  On Weixin this also continues eligible unattempted
   reply parts and recent progress. It never repeats work or copies old history.
 - Use `/status` for the main Bot model, active Worker count, available Codex
   subscription windows and local delivery allowance. Use `/help` for commands.

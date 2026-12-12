@@ -662,6 +662,9 @@ func approvalIntro(a api.Approval) []string {
 	if a.Target != "" && a.Target != title {
 		lines = append(lines, "目标："+a.Target)
 	}
+	if a.DiffOmitted {
+		lines = append(lines, "文件差异过长，当前预览不完整。")
+	}
 	// Unstructured details cannot be reliably scrubbed. Suppress them for a
 	// request with a Runtime-marked secret field, keeping operation and target.
 	if !secret {
@@ -781,6 +784,14 @@ func (s *Store) Claimed(id string) (string, bool) {
 	defer s.mu.Unlock()
 	decision, ok := s.state.Claims[id]
 	return decision.Feedback, ok && decision.State != ""
+}
+
+// DecisionState distinguishes submission from an uncertain write, including
+// a crash after the durable pre-write claim. It never infers a native result.
+func (s *Store) DecisionState(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Claims[id].State
 }
 func label(c api.Choice) string {
 	if c.Label != "" {

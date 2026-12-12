@@ -609,7 +609,10 @@ main composer or native capture prompt selects local delivery. Only a paired
 owner's `/r` or `/refresh` can select a new destination without a prompt. The
 host checkpoints that explicit handoff with its own input identity and captures
 the current publication boundary. It preserves earlier request ownership,
-native receipts and work. Reselecting the same binding keeps the generation
+native receipts and work. If a resident assistant item is streaming in the
+current turn, the new generation records its native item and turn IDs. Only
+its completed version can cross the boundary. The transcript keeps its first
+display time. Reselecting the same binding keeps the generation
 and any eligible Weixin continuation. Other commands, decisions, observation,
 drafts, and native Worker and scheduler inputs leave the destination alone.
 An upgraded profile starts with local delivery. A newer uncertain cross-surface
@@ -632,7 +635,10 @@ Authenticated ingress commits before cursor advance; accepted/unknown sends neve
 Callback/control/ordinary input and output loops remain independent. Telegram pairs one
 private chat with desktop confirmation and coalesces edits under rate limits. Weixin is
 a paired-owner private channel with an owner-input window, bounded allowance and expiry;
-Desktop/TG input does not refresh it. The inbox retains bounded iLink image/file
+Desktop/TG input does not refresh it. Weixin admits commands in inbox order
+even when a later input in the same receive batch already owns the window.
+Only the current window can release held parts or spend its allowance.
+The inbox retains bounded iLink image/file
 references until dispatch, downloads only from the Weixin CDN, and uses the same
 private attachment store and native prompt inputs as desktop uploads. Text and
 attachments retain their order in the native prompt. A failed attachment rejects

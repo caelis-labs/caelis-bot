@@ -274,3 +274,78 @@ func TestWeixinRefreshTakesDesktopOutputWithoutRestoringHistory(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRefreshTakesDesktopStreamBeforeFirstWeixinWindow(t *testing.T) {
+	f := newDeliveryFixture(t)
+	routes, err := replyroute.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.b.host.ReplyRoutes = routes
+	f.snapshot.Items = []api.Item{
+		{ID: "completed", Kind: "assistant", ChatOwner: "runtime", TurnKey: "work", Status: "completed", SeenAt: f.now.Add(-time.Minute).UnixMicro(), Text: "old reply"},
+		{ID: "stream", Kind: "assistant", ChatOwner: "runtime", TurnKey: "work", Status: "inProgress", SeenAt: f.now.Add(-time.Minute).UnixMicro(), Text: "partial"},
+	}
+	f.b.state.Inbox = []inbound{{ID: "A", Text: "/r"}}
+	f.b.dispatch(t.Context(), f.p)
+	f.poll()
+	f.snapshot.Items[1].Status, f.snapshot.Items[1].Text = "completed", "same item final"
+	f.snapshot.Phase = "completed"
+	f.poll()
+	// The idle scheduling delay starts at enqueue, not at the last send.
+	queue := f.b.state.Delivery.Queue
+	if len(queue) != 1 || queue[0].Key != "item:stream" || queue[0].Held {
+		t.Fatal("final was not admitted on the first owner window", queue)
+	}
+	f.advance(2 * time.Second)
+	f.poll()
+	f.reopen()
+	f.poll()
+	got := strings.Join(f.sent(), "|")
+	if strings.Contains(got, "old reply") || strings.Contains(got, "partial") || strings.Count(got, "same item final") != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestBatchedRefreshBeforeStatusUsesLatestWeixinWindow(t *testing.T) {
+	f := newDeliveryFixture(t)
+	routes, err := replyroute.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.b.host.ReplyRoutes = routes
+	tg := replyroute.Endpoint{Channel: "telegram", Binding: "tg"}
+	if !routes.Refresh(f.snapshot, tg, "tg-before") {
+		t.Fatal("missing previous destination")
+	}
+	f.window("status")
+	cmd := inbound{ID: "refresh", ContextToken: "old-token", Text: "/r"}
+	f.b.state.Inbox = []inbound{cmd, {ID: "status", Text: "/status", ContextToken: "context-status"}}
+	f.b.dispatch(t.Context(), f.p)
+	f.b.dispatch(t.Context(), f.p)
+	if _, ok := routes.Current("runtime", f.b.endpointLocked()); !ok {
+		t.Fatal("later status prevented earlier takeover", f.sent())
+	}
+	f.advance(ordinaryDelay + time.Second)
+	f.add("new", "after handoff", resultPriority)
+	f.snapshot.Items[0].ChatOwner = "runtime"
+	f.poll()
+	got := strings.Join(f.sent(), "|")
+	if strings.Count(got, "after handoff") != 1 || strings.Contains(got, "暂未确认") || f.b.state.Window.InputID != "status" || f.used() != len(f.sent()) {
+		t.Fatal(f.sent(), f.used())
+	}
+	for _, ctx := range f.contexts {
+		if ctx != "context-status" {
+			t.Fatal("spent old window")
+		}
+	}
+	if !routes.Refresh(f.snapshot, tg, "tg-after") {
+		t.Fatal("later Telegram takeover rejected")
+	}
+	f.reopen()
+	f.b.state.Inbox = []inbound{cmd}
+	f.b.dispatch(t.Context(), f.p)
+	if _, ok := routes.Current("runtime", tg); !ok {
+		t.Fatal("duplicate refresh undid later handoff")
+	}
+}

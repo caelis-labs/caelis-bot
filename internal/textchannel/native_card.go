@@ -15,7 +15,7 @@ import (
 // Unprojected ACP envelopes and opaque Core subjects stay on the desktop.
 // Never infer an operation, scope or decision from a title, identifier or JSON.
 func ChannelActionable(a api.Approval) bool {
-	if a.HistoryOnly || a.Available != nil && !*a.Available {
+	if a.HistoryOnly || a.DiffOmitted || a.Available != nil && !*a.Available {
 		return false
 	}
 	if a.ChannelDisclosure == nil && (a.Action == "permission" && (a.Details != "" || len(a.Sections) != 0) || jsonObject(a.Details)) {

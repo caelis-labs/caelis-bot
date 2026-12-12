@@ -59,10 +59,11 @@ type input struct {
 
 type destination struct {
 	Token
-	Request  string   `json:"request"`
-	Order    uint64   `json:"order"`
-	Before   []string `json:"before,omitempty"`
-	Captured bool     `json:"captured,omitempty"`
+	Request  string            `json:"request"`
+	Order    uint64            `json:"order"`
+	Before   []string          `json:"before,omitempty"`
+	Captured bool              `json:"captured,omitempty"`
+	Streams  map[string]string `json:"streams,omitempty"` // native item ID -> original turn at explicit handoff
 }
 
 type document struct {
@@ -312,8 +313,10 @@ func (s *Store) settle(id, outcome string) bool {
 		current := s.state.Routes[p.Session]
 		if p.Order > current.Order {
 			if p.Endpoint != current.Endpoint {
-				current.Token = Token{Session: p.Session, Endpoint: p.Endpoint, Generation: p.Order, Since: p.At}
-				current.Before, current.Captured = p.Before, p.Captured
+				current = destination{
+					Token:  Token{Session: p.Session, Endpoint: p.Endpoint, Generation: p.Order, Since: p.At},
+					Before: p.Before, Captured: p.Captured,
+				}
 			}
 			current.Request, current.Order = id, p.Order
 			s.state.Routes[p.Session] = current
@@ -372,16 +375,33 @@ func (s *Store) Includes(token Token, id string, seenAt int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	route := s.state.Routes[token.Session]
-	if route.Token != token || seenAt == 0 || seenAt < token.Since {
+	return route.Token == token && route.includes(id, seenAt)
+}
+
+// ItemPublication keeps the original IM cursor intact. A live stream observed
+// at handoff publishes its final version no earlier than that handoff. Its
+// interim deltas cannot become messages on the new destination.
+func (s *Store) ItemPublication(token Token, item api.Item) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	route := s.state.Routes[token.Session]
+	if route.Token != token || item.ChatOwner != token.Session || item.ChatHistoryOnly {
+		return 0, false
+	}
+	if turn, ok := route.Streams[api.NativeChatID(token.Session, item.ID)]; ok {
+		return token.Since, item.Kind == "assistant" && item.TurnKey == turn && item.Status == "completed"
+	}
+	return item.SeenAt, route.includes(item.ID, item.SeenAt)
+}
+
+func (route destination) includes(id string, seenAt int64) bool {
+	if seenAt == 0 || seenAt < route.Since {
 		return false
 	}
-	if !route.Captured {
-		return seenAt > token.Since
+	if !route.Captured || id == "" {
+		return seenAt > route.Since
 	}
-	if id == "" {
-		return seenAt > token.Since
-	}
-	_, before := slices.BinarySearch(route.Before, api.NativeChatID(token.Session, id))
+	_, before := slices.BinarySearch(route.Before, api.NativeChatID(route.Session, id))
 	return !before
 }
 
@@ -425,6 +445,16 @@ func (s *Store) Refresh(v api.Snapshot, endpoint Endpoint, command string) bool 
 		current = destination{
 			Token:  Token{Session: owner, Endpoint: endpoint, Generation: next.Order, Since: next.At},
 			Before: publicationBoundary(v, owner, next.At), Captured: true,
+		}
+		for _, item := range v.Items {
+			if item.ChatOwner != owner || item.ChatHistoryOnly || item.ID == "" || item.TurnKey == "" || item.TurnKey != v.CurrentTurn ||
+				item.Kind != "assistant" || item.Status != "inProgress" {
+				continue
+			}
+			if current.Streams == nil {
+				current.Streams = make(map[string]string)
+			}
+			current.Streams[api.NativeChatID(owner, item.ID)] = item.TurnKey
 		}
 	}
 	current.Order = next.Order

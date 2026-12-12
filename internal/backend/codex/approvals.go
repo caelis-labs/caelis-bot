@@ -183,6 +183,10 @@ func (s *Session) addPrompt(event Notification) {
 		item := s.nativeItems[opaque(n.TurnID, n.ItemID)]
 		for _, change := range item.Changes {
 			p.view.Details += change.Path + "\n" + change.Diff + "\n"
+			if change.diffOmitted {
+				p.view.DiffOmitted = true
+				p.view.NoticeKey = "chat.workbenchDiffTruncated"
+			}
 		}
 		if n.GrantRoot != "" {
 			p.view.Sections = append(p.view.Sections, api.ApprovalSection{TitleKey: "chat.grantDirectory", Text: n.GrantRoot})

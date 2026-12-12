@@ -33,7 +33,8 @@ see [Received media](received-media.md). Replies stream and may span messages.
 A prompt selects its entry point for new replies. If the user wants to follow
 work already underway elsewhere, suggest sending `/r` or `/refresh` from their
 paired private chat. This selects Telegram for subsequent output without a new
-prompt, history replay or a change to the original request. The next prompt or
+prompt, history replay or a change to the original request. A reply that was
+already streaming arrives when it finishes. The next prompt or
 explicit handoff can change the destination again.
 
 Use `/status` to check availability, the main Bot model, active Worker count
@@ -43,6 +44,9 @@ message. Worker settings stay unchanged. Use `/stop` to interrupt current work.
 For decisions and questions, use the buttons on the original card or the exact
 numbered commands in [Interactions](interactions.md). When the full operation
 or scope cannot be shown, direct the user to review it on the desktop.
+For a long approval, review all parts before choosing on the last message.
+If the result is unconfirmed, check the original request. Never repeat the
+decision or infer acceptance from the disappearance of its buttons.
 Keep marked secrets in native fields. Some logins or OS prompts need the desktop.
 Keep Bot running and the host online; closing chat does not stop it, but sleep
 or disconnection delays reception.

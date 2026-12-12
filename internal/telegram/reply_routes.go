@@ -54,7 +54,11 @@ func (b *Bridge) replyCurrentLocked(ctx context.Context) bool {
 
 func (b *Bridge) itemReplyContext(ctx context.Context, item api.Item) (context.Context, bool) {
 	ctx, token, ok := b.replyContext(ctx, item.ChatOwner)
-	return ctx, ok && (token.Generation == 0 || !item.ChatHistoryOnly && b.host.ReplyRoutes.Includes(token, item.ID, item.SeenAt))
+	if !ok || token.Generation == 0 {
+		return ctx, ok
+	}
+	_, ok = b.host.ReplyRoutes.ItemPublication(token, item)
+	return ctx, ok
 }
 
 // The client can send multiple HTTP requests for one display attempt when a

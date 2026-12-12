@@ -181,3 +181,57 @@ func TestRefreshAcrossChannelsOrdersLateReceiptsAndTies(t *testing.T) {
 		t.Fatal("ordinary submission failed to switch destinations")
 	}
 }
+
+func TestRefreshStreamFollowsOnlyTheActiveGeneration(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := api.Item{ID: "item", ChatOwner: "scope", TurnKey: "turn", Kind: "assistant", Status: "inProgress", SeenAt: time.Now().Add(-time.Minute).UnixMicro()}
+	view := api.Snapshot{ChatOwner: item.ChatOwner, Phase: "working", CurrentTurn: item.TurnKey, Items: []api.Item{item}}
+	tg := Endpoint{Channel: "telegram", Binding: "tg"}
+	wx := Endpoint{Channel: "weixin", Binding: "wx"}
+	if !store.Refresh(view, tg, "first") {
+		t.Fatal("missing first route")
+	}
+	first, ok := store.Current("scope", tg)
+	if !ok || !store.Refresh(view, wx, "second") {
+		t.Fatal("missing handoff")
+	}
+	second, ok := store.Current("scope", wx)
+	if !ok {
+		t.Fatal("missing second route")
+	}
+	item.Status = "completed"
+	item.ID = api.ChatID("scope", item.ID)
+	if _, ok := store.ItemPublication(first, item); ok {
+		t.Fatal("old destination retained the stream")
+	}
+	for _, edit := range []func(*api.Item){
+		func(i *api.Item) { i.TurnKey = "different" },
+		func(i *api.Item) { i.ChatHistoryOnly = true },
+		func(i *api.Item) { i.ChatOwner = "different" },
+		func(i *api.Item) { i.Kind = "tool" },
+		func(i *api.Item) { i.Status = "inProgress" },
+	} {
+		other := item
+		edit(&other)
+		if _, ok := store.ItemPublication(second, other); ok {
+			t.Fatal("unrelated or unfinished item followed the handoff")
+		}
+	}
+	if at, ok := store.ItemPublication(second, item); !ok || at != second.Since {
+		t.Fatal("final did not follow handoff")
+	}
+	engine := receiptFixture{view: view, submit: func(in api.Submission) api.Receipt { return api.Receipt{ID: in.ID, Outcome: "accepted"} }}
+	if _, err := store.Submit(WithSource(t.Context(), tg), engine, api.Submission{ID: "prompt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := store.Current("scope", tg)
+	if !ok {
+		t.Fatal("missing prompt route")
+	}
+	if _, ok := store.ItemPublication(current, item); ok {
+		t.Fatal("unrelated prompt inherited a previous stream exception")
+	}
+}

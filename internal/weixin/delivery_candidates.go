@@ -22,20 +22,24 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 	}
 	legacyResults := b.migrateDeliveryLocked(kinds)
 	var candidates []api.Item
-	routes := map[string]replyroute.Token{}
+	type publication struct {
+		token replyroute.Token
+		at    int64
+	}
+	routes := map[string]publication{}
 	if window.InputID != "" && owner != "" {
 		for _, item := range s.Items {
 			if !readyDeliveryItem(item) || item.ChatHistoryOnly && b.host.ReplyRoutes != nil || item.ID == "" || item.Kind != "assistant" && !textchannel.IsCardTool(item) {
 				continue
 			}
 			key := outputKey(item)
-			token, current := b.replyTokenLocked(item.ChatOwner, item.ID, item.SeenAt)
+			token, at, current := b.itemRouteLocked(item)
 			if !current {
 				continue
 			}
-			routes[key] = token
+			routes[key] = publication{token, at}
 			_, observed := b.state.Delivery.Seen[key]
-			fresh := item.SeenAt != 0 && item.SeenAt >= startAt*1000
+			fresh := at != 0 && at >= startAt*1000
 			// Receipt and prompt metadata still reconcile below. Only output
 			// eligible for delivery or recovery needs a new projected body.
 			if (fresh || observed || legacyResults[item.ID]) && (b.canEnqueueDeliveryLocked(key) || b.recoverableDispositionLocked(key)) {
@@ -71,7 +75,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 			continue // wait for a window before consuming a known pending result
 		}
 		key := outputKey(item)
-		token := routes[key]
+		token := routes[key].token
 		if b.host.ReplyRoutes != nil && (token.Generation == 0 || !b.host.ReplyRoutes.Matches(token)) {
 			continue
 		}
@@ -91,6 +95,11 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 			priority = resultPriority
 		}
 		promptAt := max(seen.PromptAt, deliveryPromptAt(item, prompts[item.TurnKey], replyroute.Session(s)))
+		// Prompt provenance uses the original IM cursor. Window freshness and
+		// expiry use the publication of this version on this generation.
+		if token.Generation != 0 {
+			item.SeenAt = routes[key].at
+		}
 		fileEntry := key + ":files"
 		for _, q := range d.Queue {
 			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
@@ -130,8 +139,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 		if !ready || sameContent && !classificationChanged && !promoted {
 			continue
 		}
-		// SeenAt is the shared IM's presentation cursor, used only for delivery
-		// freshness. Restored/paged history with no cursor cannot become new output.
+		// Restored/paged history with no cursor cannot become new output.
 		historical := !observed && (item.SeenAt == 0 || item.SeenAt < d.StartAt*1000)
 		if historical && !legacyResults[item.ID] {
 			if _, exists := b.state.Outputs[key]; !exists {
