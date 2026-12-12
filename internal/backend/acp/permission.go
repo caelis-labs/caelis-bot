@@ -174,7 +174,7 @@ func (s *session) retainPermissionResult(card api.Approval, selected string, wri
 	// Keep receipt readback for previously bridgeable requests without retaining
 	// the command or raw payload. HistoryOnly prevents a second decision.
 	card.Description, card.Action, card.Details, card.URL, card.Target = "", "", "", "", ""
-	card.Command, card.Sections, card.Questions = nil, nil, nil
+	card.Command, card.Sections, card.Questions, card.ChannelDisclosure = nil, nil, nil, nil
 	if !eligible {
 		card.Choices = nil
 	}

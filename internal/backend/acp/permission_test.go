@@ -162,7 +162,7 @@ func TestAntigravityWorkerCommandRequiresMatchingNativeArguments(t *testing.T) {
 
 func TestACPSettledUnknownRemainsHistoryWithOriginalDecisionReceipt(t *testing.T) {
 	task := api.Task{ID: "fixture-worker", Status: "completed"}
-	card := api.Approval{ID: "original-acp-request", SeenAt: 42, Status: "sending", Choices: []api.Choice{{ID: "deny"}}}
+	card := api.Approval{ID: "original-acp-request", ChannelDisclosure: &api.ApprovalDisclosure{CommandLine: "example", Directory: "/fixture"}, SeenAt: 42, Status: "sending", Choices: []api.Choice{{ID: "deny"}}}
 	decision := api.Decision{ID: card.ID, Choice: "deny"}
 	request := api.WorkDecisionRequestID(task.ID, decision)
 	work := api.WorkDecision{TaskID: task.ID, RequestID: request, Decision: decision}
@@ -178,6 +178,9 @@ func TestACPSettledUnknownRemainsHistoryWithOriginalDecisionReceipt(t *testing.T
 		t.Fatalf("retired decision still affected Worker lifecycle: %+v (%v)", view, err)
 	}
 	history := view.Approvals[0]
+	if history.ChannelDisclosure != nil {
+		t.Fatal("settled Worker decision retained channel-only command details")
+	}
 	if history.ID != card.ID || history.SeenAt != card.SeenAt || history.Status != "unknown" || !history.HistoryOnly || len(history.Choices) != 0 {
 		t.Fatalf("unknown outcome was lost or exposed as an active decision: %+v", history)
 	}
