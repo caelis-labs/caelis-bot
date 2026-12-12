@@ -406,6 +406,27 @@ func TestACPWorkerSaveChecksEffortAfterModelSwitch(t *testing.T) {
 	}
 }
 
+func TestTaskProfilesExposeModelSpecificEfforts(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	defer a.Close()
+	path := configureCatalogFixture(t, a, acp.Antigravity, "model-effort-alternate original alternate", nil)
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	tool := a.companion.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"profiles","source":"antigravity"}}`))
+	raw, _ := json.Marshal(tool.StructuredContent)
+	var result struct{ Data []api.ModelProfile }
+	if err := json.Unmarshal(raw, &result); err != nil || tool.IsError || len(result.Data) != 2 || catalogLaunches(t, path) != 1 {
+		t.Fatal(string(raw), err)
+	}
+	for _, p := range result.Data {
+		want := map[string]string{"original": "high", "alternate": "low"}[p.Model.Model]
+		if want == "" || p.Model.Default != (p.Model.Model == "original") || p.Model.DefaultEffort != want || strings.Join(p.Model.Efforts, ",") != want {
+			t.Fatal(p)
+		}
+	}
+}
+
 func TestACPPairingChecksSavedNonDefaultModelCapabilities(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	configureCatalogFixture(t, a, acp.Antigravity, "model-effort-alternate original alternate", nil)

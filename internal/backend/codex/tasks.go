@@ -370,6 +370,9 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	if err != nil {
 		return api.Task{}, err
 	}
+	if err := execution.ApplyTaskEffort(ctx, in.Effort, s.Models); err != nil {
+		return api.Task{Outcome: "rejected"}, err
+	}
 	s.mu.Lock()
 	if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
@@ -381,6 +384,10 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	workspace := in.Workspace
 	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Source: s.binding.DelegationText, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
+	if in.Effort != "" && t.View.Profile == "" {
+		// Pin a resolved default too, so resume checks the original effort.
+		t.View.Profile = api.WorkerProfileID("codex", execution.Model)
+	}
 	if s.binding.Tasks == nil {
 		s.binding.Tasks = map[string]*taskRecord{}
 	}

@@ -289,55 +289,63 @@ func current(config []wire.SessionConfigOption) (v api.WorkExecutionSettings) {
 	return
 }
 
+var errThoughtLevel = errors.New("The ACP agent could not confirm the requested reasoning level.")
+
 func (c *connection) selectExecution(ctx context.Context, want api.WorkExecutionSettings) (api.WorkExecutionSettings, error) {
 	if want.ServiceTier != "" {
 		return api.WorkExecutionSettings{}, errors.New("This ACP agent does not offer a service tier selector.")
 	}
-	for _, entry := range []struct {
-		category wire.SessionConfigOptionCategory
-		value    string
-	}{
-		{wire.SessionConfigOptionCategoryModel, want.Model}, {wire.SessionConfigOptionCategoryThoughtLevel, want.Effort},
-	} {
-		if entry.value == "" {
-			continue
-		}
-		c.configMu.Lock()
-		option := configOption(c.config, entry.category)
-		c.configMu.Unlock()
-		if option == nil {
-			return api.WorkExecutionSettings{}, errors.New("The requested ACP session option is unavailable. Refresh the model profiles.")
-		}
-		found := false
-		for _, v := range optionValues(option) {
-			if string(v.Value) == entry.value {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return api.WorkExecutionSettings{}, errors.New("The requested ACP model or reasoning level is unavailable. Refresh the model profiles.")
-		}
-		if string(option.CurrentValue) == entry.value {
-			continue
-		}
-		config, err := c.setOption(ctx, option.Id, wire.SessionConfigValueId(entry.value))
-		if err != nil {
-			return api.WorkExecutionSettings{}, err
-		}
-		actual := configOption(config, entry.category)
-		if actual == nil || actual.Id != option.Id || string(actual.CurrentValue) != entry.value {
-			return api.WorkExecutionSettings{}, errors.New("The ACP agent did not confirm the requested setting.")
-		}
-		c.configMu.Lock()
-		c.config = config
-		c.configMu.Unlock()
+	if err := c.selectOption(ctx, wire.SessionConfigOptionCategoryModel, want.Model); err != nil {
+		return api.WorkExecutionSettings{}, err
+	}
+	if err := c.selectOption(ctx, wire.SessionConfigOptionCategoryThoughtLevel, want.Effort); err != nil {
+		return api.WorkExecutionSettings{}, errors.Join(errThoughtLevel, err)
 	}
 	actual := c.current()
-	if want.Model != "" && want.Model != actual.Model || want.Effort != "" && want.Effort != actual.Effort {
+	if want.Model != "" && want.Model != actual.Model {
 		return actual, errors.New("The ACP agent changed a previously selected setting.")
 	}
+	if want.Effort != "" && want.Effort != actual.Effort {
+		return actual, errThoughtLevel
+	}
 	return actual, nil
+}
+
+func (c *connection) selectOption(ctx context.Context, category wire.SessionConfigOptionCategory, value string) error {
+	if value == "" {
+		return nil
+	}
+	c.configMu.Lock()
+	option := configOption(c.config, category)
+	c.configMu.Unlock()
+	if option == nil {
+		return errors.New("The requested ACP session option is unavailable. Refresh the model profiles.")
+	}
+	found := false
+	for _, v := range optionValues(option) {
+		if string(v.Value) == value {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.New("The requested ACP model or reasoning level is unavailable. Refresh the model profiles.")
+	}
+	if string(option.CurrentValue) == value {
+		return nil
+	}
+	config, err := c.setOption(ctx, option.Id, wire.SessionConfigValueId(value))
+	if err != nil {
+		return err
+	}
+	actual := configOption(config, category)
+	if actual == nil || actual.Id != option.Id || string(actual.CurrentValue) != value {
+		return errors.New("The ACP agent did not confirm the requested setting.")
+	}
+	c.configMu.Lock()
+	c.config = config
+	c.configMu.Unlock()
+	return nil
 }
 
 func setupIssue(err error) string {
@@ -380,13 +388,43 @@ func Inspect(ctx context.Context, agent Agent, root string) (api.SetupState, err
 	defer cleanup()
 	out.Installation.Version = c.build
 	out.State = "models"
-	for _, m := range c.models() {
+	catalog, err := c.workerCatalog(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, m := range catalog {
 		out.Models = append(out.Models, api.SetupChoice{Value: m.Model, Label: m.Name, Current: m.Default, Parameters: &m})
 	}
 	if len(out.Models) > 0 {
 		out.State = "ready"
 	}
 	return out, nil
+}
+
+// Only call on a disposable discovery session. Keep the initial model list
+// and default marker, then read each model's own thought options after a
+// confirmed switch. Never set thought level or touch the resident session.
+func (c *connection) workerCatalog(ctx context.Context) ([]api.ModelOption, error) {
+	out := c.models()
+	for i, m := range out {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if m.Default || m.Model == "" {
+			continue
+		}
+		if _, err := c.selectExecution(ctx, api.WorkExecutionSettings{Model: m.Model}); err != nil {
+			// Leave an unavailable model's choices empty, never copy another model's.
+			continue
+		}
+		for _, selected := range c.models() {
+			if selected.Default && selected.Model == m.Model {
+				out[i].Efforts, out[i].DefaultEffort = selected.Efforts, selected.DefaultEffort
+				break
+			}
+		}
+	}
+	return out, ctx.Err()
 }
 
 // ValidateExecution checks the exact selection in a disposable session.

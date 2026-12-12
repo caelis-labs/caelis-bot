@@ -21,7 +21,7 @@ needed for the work.
 
 | Request | Purpose |
 | --- | --- |
-| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment` and `profile` are creation-only. |
+| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
 | `bot_delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
 | `bot_tasks` `environments` | Select an available execution environment. |
 | `bot_tasks` `profiles` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
@@ -32,6 +32,14 @@ needed for the work.
 | `bot_tasks` `pin` | Change card visibility without changing execution. |
 | `bot_interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
 
+
+For a requested reasoning level, read the selected environment's profile and pass
+an exact value from `model.efforts` as `effort` on the new task. An empty list
+offers no verified choice. `model.defaultEffort` describes the catalog default.
+Omit `effort` to preserve normal target settings, including saved preferences.
+If a requested level is unavailable, refresh that source and report the limitation.
+Never silently substitute a different level or retry without the requested effort.
+Check the confirmed `execution.effort` on the original receipt when available.
 
 Omit `profile` to use the target's saved Worker choice, including when it follows
 its resident model. For a requested model, find its display name in that target's

@@ -78,9 +78,16 @@ func decodeObservation(v Observation) api.WorkObservation {
 const (
 	ModelProfiles       = "model_profiles"
 	ScopedModelProfiles = "model_profiles_scoped"
-	PrepareProfile      = "prepare_profile"
-	StartProfile        = "start_profile"
+	// Separate actions keep older peers from ignoring an explicit effort.
+	PrepareEffort  = "prepare_effort"
+	StartEffort    = "start_effort"
+	PrepareProfile = "prepare_profile"
+	StartProfile   = "start_profile"
 )
+
+func (r Request) IsStart() bool {
+	return r.Action == "start" || r.Action == StartProfile || r.Action == StartEffort
+}
 
 type Request struct {
 	ProfileQuery      *api.ModelProfileQuery `json:"profileQuery,omitempty"`

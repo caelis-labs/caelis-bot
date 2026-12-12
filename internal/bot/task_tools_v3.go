@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -86,11 +87,15 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	taskID := str(q, "task")
 	if taskID != "" {
-		for _, key := range []string{"title", "workspace", "environment", "profile"} {
+		for _, key := range []string{"title", "workspace", "environment", "profile", "effort"} {
 			if _, supplied := q[key]; supplied {
-				return compactError("invalid_arguments", errors.New("title, workspace, environment and profile are creation-only; this task keeps its original binding"))
+				return compactError("invalid_arguments", errors.New("title, workspace, environment, profile and effort are creation-only; this task keeps its original binding"))
 			}
 		}
+	}
+	effort := str(q, "effort")
+	if _, supplied := q["effort"]; supplied && (strings.TrimSpace(effort) == "" || len(effort) > 64) {
+		return compactError("invalid_arguments", errors.New("Choose an exact effort from the target profile’s model.efforts."))
 	}
 	environment := str(q, "environment")
 	if environment == "" {
@@ -140,7 +145,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	bounded, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	if taskID == "" {
-		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, Profile: str(q, "profile"), Attachments: attachments})
+		task, err = provider.StartTask(bounded, api.TaskStart{RequestID: requestID, Prompt: str(q, "prompt"), Title: str(q, "title"), Workspace: str(q, "workspace"), Machine: machine, Profile: str(q, "profile"), Effort: effort, Attachments: attachments})
 	} else {
 		task, err = provider.SendTask(bounded, api.TaskMessage{ID: taskID, RequestID: requestID, Prompt: str(q, "prompt"), Attachments: attachments})
 	}
@@ -203,7 +208,11 @@ func delegationRejectionGuidance(reason string) string {
 		return "The Worker was not started. Check that the selected environment can create or access the task workspace."
 	case "task_persistence_failed", "task_state_unavailable":
 		return "Worker admission could not save or read the task record. Check write access and available storage for the Bot data directory before trying again."
-	case "worker_configuration_invalid", "worker_effort_unsupported", "worker_tier_unsupported":
+	case "worker_effort_unavailable":
+		return "The remote Worker could not prepare the requested profile and effort. Check the target profile, connection and peer version before submitting again."
+	case "worker_effort_unsupported":
+		return "The target could not confirm that effort for this Worker model. Check model.efforts in bot_tasks profiles on the same environment. Do not silently change or omit a requested effort."
+	case "worker_configuration_invalid", "worker_tier_unsupported":
 		return "The Worker was not started. Check the saved model and parameters in the execution environment's settings."
 	case "worker_target_unavailable", "worker_admission_unavailable", "environment_unavailable":
 		return "The Worker was not started. Check the selected execution environment and restore its connection."

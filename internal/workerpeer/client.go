@@ -69,7 +69,7 @@ func Compatible(c api.WorkCapabilities) bool {
 }
 func Call(ctx context.Context, c Connection, in Request) (Response, error) {
 	in.Contract = api.WorkerContract
-	if in.Action == "start" || in.Action == StartProfile {
+	if in.IsStart() {
 		in.Start.Machine = ""
 		in.Start.ExecutionOverride = nil
 		files, err := readFiles(ctx, in.Start.Files)
@@ -132,7 +132,7 @@ func Call(ctx context.Context, c Connection, in Request) (Response, error) {
 		err = api.ValidateWorkFileMetadata(in.InputMetadata, out.Capabilities)
 	}
 	if err != nil && out.Rejected && out.Contract == api.WorkerContract && (c.Peer == "" || c.Peer == out.Peer) {
-		if (in.Action == "start" || in.Action == StartProfile) || in.Action == "send" {
+		if in.IsStart() || in.Action == "send" {
 			cause := err
 			if out.RejectionDetail != "" {
 				cause = &peerRejectionCause{error: err, detail: out.RejectionDetail}

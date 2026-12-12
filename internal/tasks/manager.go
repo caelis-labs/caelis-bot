@@ -714,6 +714,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if in.Profile != "" {
 		fp = hash(fp, in.Profile)
 	}
+	if in.Effort != "" {
+		fp = hash(fp, "effort", in.Effort)
+	}
 	if len(in.FileDigests) > 0 || len(in.Attachments) > 0 {
 		fp = hash(fp, api.WorkFingerprint(in.FileDigests), api.WorkFingerprint(in.Attachments))
 	}

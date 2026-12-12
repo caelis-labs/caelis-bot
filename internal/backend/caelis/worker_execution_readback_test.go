@@ -157,6 +157,10 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/sessions"):
+					var create wire.CreateSessionRequest
+					if err := json.NewDecoder(r.Body).Decode(&create); err != nil || value(create.Model) != selected || value(create.ReasoningEffort) != "high" {
+						t.Errorf("unexpected create: %+v %v", create, err)
+					}
 					writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "committed", SessionId: pointer("native")})
 				case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/native/state"):
 					writeFixture(w, wire.SessionState{SessionId: "native", Controller: wire.ControllerBinding{Kind: wire.ControllerKindAcp,
@@ -172,9 +176,25 @@ func TestNativeACPWorkerReadsControllerPlacementBeforeFirstPrompt(t *testing.T) 
 					http.NotFound(w, r)
 				}
 			})
-			s.workExecution = work // Inherit the stored Worker selection.
+			s.workExecution = work
+			effort := ""
+			if test.name == "exact" || test.name == "wrong effort" {
+				s.workExecution.Effort = "low"
+				effort = "high"
+				s.settings = setupFixture(t, func(w http.ResponseWriter, r *http.Request) {
+					if runtimeFixtureHandshake(w, r) {
+						return
+					}
+					if !strings.HasSuffix(r.URL.Path, "/completion/slash-arguments") {
+						t.Error(r.URL.Path)
+						http.NotFound(w, r)
+						return
+					}
+					writeFixture(w, []wire.SlashArgCandidate{{Value: selected, ModelSelection: &wire.ModelSelection{Efforts: []string{"high", "low"}, Effort: "low"}}})
+				})
+			}
 			v, err := s.StartWork(authorizedWorkerCall(t.Context(), s), api.WorkStart{ID: "fixture-task", Workspace: canonicalWorkspace(t), TaskStart: api.TaskStart{
-				RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}})
+				Effort: effort, RequestID: "fixture-acp-start", Prompt: "synthetic", Title: "Fixture"}})
 			if test.accepted {
 				if err != nil || prompts.Load() != 1 || v.Outcome != "accepted" || v.Execution == nil || *v.Execution != work {
 					t.Fatalf("selected ACP placement did not reach first prompt: %+v %v", v, err)

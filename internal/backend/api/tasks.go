@@ -100,6 +100,7 @@ type Task struct {
 	StatusCurrent bool `json:"statusCurrent,omitempty"`
 }
 type TaskStart struct {
+	Effort      string              `json:"effort,omitempty"`
 	Profile     string              `json:"profile,omitempty"`
 	Attachments []TaskFileReference `json:"attachments,omitempty"`
 	Machine     string              `json:"machine,omitempty"`

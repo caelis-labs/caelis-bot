@@ -1,12 +1,69 @@
 package codex
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 )
+
+func TestDelegateEffortOnResolvedWorker(t *testing.T) {
+	s, f, d, m := taskPair(t)
+	f.mu.Lock()
+	f.modelPages = map[string]any{"": map[string]any{"data": []any{catalogEntry()}}}
+	f.mu.Unlock()
+	s.mu.Lock()
+	s.opts.WorkExecution = api.WorkExecutionSettings{Model: "test-model", Effort: "low"}
+	s.mu.Unlock()
+	sendSynthetic(t, s, "effort-parent")
+	in := api.TaskStart{RequestID: "bad-effort", Title: "Fixture", Prompt: "Synthetic", Effort: "invalid"}
+	var rejection *api.WorkMessageRejection
+	for range 2 {
+		task, err := m.StartTask(t.Context(), in)
+		if !errors.As(err, &rejection) || rejection.Code != "worker_effort_unsupported" || task.Outcome != "rejected" {
+			t.Fatal(task, err)
+		}
+	}
+	in.RequestID, in.Effort = "valid-effort", "high"
+	task, err := m.StartTask(t.Context(), in)
+	if err != nil {
+		t.Fatal(task, err)
+	}
+	if again, err := m.StartTask(t.Context(), in); err != nil || again.ID != task.ID {
+		t.Fatal(again, err)
+	}
+	in.Effort = ""
+	if _, err := m.StartTask(t.Context(), in); err == nil {
+		t.Fatal("changed intent reused original receipt")
+	}
+	s.mu.Lock()
+	saved := s.opts.WorkExecution
+	s.mu.Unlock()
+	if saved.Effort != "low" {
+		t.Fatal(saved)
+	}
+	f.mu.Lock()
+	starts, sends, thread, turn := d.starts, d.sends, d.threadParams, d.turnParams
+	f.modelPages = nil
+	f.mu.Unlock()
+	if starts != 1 || sends != 1 || thread["model"] != "test-model" || thread["config"].(map[string]any)["model_reasoning_effort"] != "high" || turn["effort"] != "high" {
+		t.Fatal("unexpected launch selection or duplicate submission", starts, sends)
+	}
+	finishTask(s, f, task.ID, "completed")
+	if _, err = m.ReadTask(t.Context(), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.SendTask(t.Context(), api.TaskMessage{ID: task.ID, RequestID: "effort-followup", Prompt: "Continue"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d.starts != 1 || d.sends != 2 || d.resumed["config"].(map[string]any)["model_reasoning_effort"] != "high" || d.turnParams["effort"] != "high" {
+		t.Fatal("continuation lost the original effort")
+	}
+}
 
 func TestWorkModelResolutionAndPinnedContinuation(t *testing.T) {
 	bot := api.ExecutionSettings{Model: "bot-luna", Effort: "low", ServiceTier: "fast", ApprovalMode: "read-only"}

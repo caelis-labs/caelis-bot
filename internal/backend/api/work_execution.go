@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"slices"
 )
 
@@ -10,6 +12,31 @@ func (v WorkExecutionSettings) Execution() ExecutionSettings {
 
 func WorkModel(v ExecutionSettings) WorkExecutionSettings {
 	return WorkExecutionSettings{Model: v.Model, Effort: v.Effort, ServiceTier: v.ServiceTier}
+}
+
+// ApplyTaskEffort validates only a creation-time override against the execution
+// host. Omission must not make ordinary launches depend on discovery.
+func (v *WorkExecutionSettings) ApplyTaskEffort(ctx context.Context, effort string, models func(context.Context) ([]ModelOption, error)) error {
+	if effort == "" {
+		return nil
+	}
+	if v.Model == "" {
+		return &WorkMessageRejection{Code: "worker_model_unavailable", Cause: errors.New("Choose a model profile to verify effort.")}
+	}
+	catalog, err := models(ctx)
+	if err != nil {
+		return &WorkMessageRejection{Code: "worker_catalog_unavailable", Cause: err}
+	}
+	if err := ValidateWorkExecution(WorkExecutionSettings{Model: v.Model, Effort: effort}, catalog); err != nil {
+		code := "worker_effort_unsupported"
+		var blocked *SetupBlockedError
+		if errors.As(err, &blocked) {
+			code = blocked.Code
+		}
+		return &WorkMessageRejection{Code: code, Cause: err}
+	}
+	v.Effort = effort
+	return nil
 }
 
 func ValidateWorkExecution(v WorkExecutionSettings, catalog []ModelOption) error {
