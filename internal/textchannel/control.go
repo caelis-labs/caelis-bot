@@ -39,7 +39,9 @@ type Inbound struct {
 	ControlCommand                  bool       // recognized from the original transport input
 	observed                        bool
 	expectedNativeButton            *NativeButton
-	expectedQuestionBinding         string // immutable desktop card generation; never inferred from prose
+	expectedQuestionBinding         string // immutable question card generation; never inferred from prose
+
+	FileReviews FileReviewReceipts `json:"-"`
 }
 type Outbound struct{ Channel, Conversation, ID, Text string }
 type Notice struct {
@@ -663,7 +665,7 @@ func approvalIntro(a api.Approval) []string {
 		lines = append(lines, "目标："+a.Target)
 	}
 	if a.DiffOmitted {
-		lines = append(lines, "文件差异过长，当前预览不完整。")
+		lines = append(lines, "文件差异缺失或过长，当前预览不完整。")
 	}
 	// Unstructured details cannot be reliably scrubbed. Suppress them for a
 	// request with a Runtime-marked secret field, keeping operation and target.
@@ -1108,6 +1110,12 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 	}
 	if p.Schema == "" || catalogFingerprint(*current) != p.Schema {
 		return s.reply(key, "原请求内容已变化，请使用最新卡片中的命令。")
+	}
+	// Rendering a numbered card issues a reference before any part is sent.
+	// Button callbacks already checked the confirmed original message.
+	if current.FileChange && (in.Channel == "telegram" || in.Channel == "weixin") && in.expectedNativeButton == nil &&
+		(in.FileReviews == nil || !in.FileReviews.FileReviewDelivered(*current, id)) {
+		return s.reply(key, "文件差异尚未完整送达，请在桌面核对完整请求并处理。")
 	}
 	// The native request, all sibling fields and offered choices are frozen by
 	// Schema. Also compare this field's exact ordered option IDs before parsing.

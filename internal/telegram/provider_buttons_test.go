@@ -53,7 +53,7 @@ func TestTelegramAsyncOptionsUseButtonsAndExactSharedAnswer(t *testing.T) {
 	if calls != 1 || !strings.Contains(modelInput, `"answer":"乙"`) || !strings.Contains(modelInput, `"questionItemId":"[\"request_user_input_async\",\"native-call\",0]"`) {
 		t.Fatalf("wrong native question answer: calls=%d input=%q", calls, modelInput)
 	}
-	if got := b.state.Messages[itemKey(card)]; got.Keyboard != "" || client.edits != 1 || !strings.Contains(client.texts[len(client.texts)-1], "回答已提交") {
+	if got := b.state.Messages[itemKey(card)]; got.Keyboard != "" || client.edits != 1 || client.texts[len(client.texts)-1] != "[Q1] 请选择\n回答已提交。" || client.editIDs[0] != record.IDs[0] {
 		t.Fatalf("question button remained active: %#v texts=%#v", got, client.texts)
 	}
 	query.ID = "stale"
@@ -107,5 +107,51 @@ func TestTelegramApprovalButtonsOmitDuplicateChoiceList(t *testing.T) {
 	}
 	if _, short, err := control.Card(a); err != nil || short != "A1" {
 		t.Fatalf("shared command lost: %q %v", short, err)
+	}
+}
+
+func TestTelegramAsyncRetiresOnlyAnsweredButtonsWithoutLosingSiblingTitles(t *testing.T) {
+	control, err := textchannel.Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := api.Item{ID: "two", Kind: "assistant", TurnKey: "turn", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{
+		{Title: "选择颜色", Options: []string{"蓝色", "绿色"}}, {Title: "选择大小", Options: []string{"大", "小"}},
+	}}
+	card, err := control.AsyncCard(item, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := api.Snapshot{Connection: "ready", RuntimeOwner: "owner", Items: []api.Item{card}}
+	calls := 0
+	control.SetAsyncAnswerer(func(context.Context, textchannel.Inbound, string) (api.Receipt, error) {
+		calls++
+		return api.Receipt{Outcome: "accepted"}, nil
+	})
+	b, c := testBridge(t, Host{Snapshot: func() api.Snapshot { return s }, TextControl: control})
+	paired(b)
+	b.mirror(t.Context(), c, s)
+	record := b.state.Messages[itemKey(card)]
+	if len(record.IDs) != 1 || len(record.AsyncButtons) != 4 {
+		t.Fatal("missing original keyboard")
+	}
+	press := func(id string, index int) {
+		b.callback(t.Context(), c, &tg.CallbackQuery{ID: id, From: tg.User{ID: 20}, Message: &tg.Message{MessageID: record.IDs[0], Chat: tg.Chat{ID: 10}}, Data: record.AsyncButtons[index]})
+		b.recoveryWait.Wait()
+		b.mirror(t.Context(), c, s)
+	}
+	press("first", 1)
+	press("duplicate", 0)
+	if calls != 1 || len(b.state.Messages[itemKey(card)].AsyncButtons) != 2 {
+		t.Fatal("sibling keyboard or claim changed", calls)
+	}
+	press("second", 3)
+	if calls != 2 || b.state.Messages[itemKey(card)].Keyboard != "" || c.sends != 1 {
+		t.Fatal("stale buttons or repeated answer", calls)
+	}
+	for _, body := range c.texts {
+		if !strings.Contains(body, "[Q1] 选择颜色") || !strings.Contains(body, "[Q2] 选择大小") {
+			t.Fatal("lost title", body)
+		}
 	}
 }

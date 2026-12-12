@@ -1045,7 +1045,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 	}
 	command := ingressCommandName(m.Text)
-	controlIn := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text, ControlCommand: RecognizedCommand(m.Text)}
+	controlIn := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text, ControlCommand: RecognizedCommand(m.Text), FileReviews: b}
 	if m.ReplyToMessage != nil {
 		controlIn.Reference = &textchannel.Reference{Conversation: fmt.Sprint(chat), MessageID: fmt.Sprint(m.ReplyToMessage.MessageID)}
 	}
@@ -1181,7 +1181,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 	case "/approve", "/answer":
 		if b.host.TextControl != nil {
-			_ = b.host.TextControl.Handle(ctx, textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text}, b.host.Snapshot())
+			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 			b.mirrorNotices(ctx, c)
 		} else {
 			b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
@@ -1195,7 +1195,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 		if textchannel.IsCommand(m.Text) {
 			if b.host.TextControl != nil {
-				_ = b.host.TextControl.Handle(ctx, textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text}, b.host.Snapshot())
+				_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 				b.mirrorNotices(ctx, c)
 			} else {
 				b.sendInputFeedback(ctx, c, chat, request, "未知命令。请复制当前请求中的完整 /approve 或 /answer 命令。")
@@ -1603,14 +1603,19 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 			continue
 		}
 		for _, question := range questions {
+			if question.State != "" {
+				continue
+			}
 			for index := range question.Options {
 				if query.Data != asyncQuestionCallbackID(question, index) {
 					continue
 				}
 				b.mu.Lock()
 				record := b.state.Messages["item:"+itemID]
-				bound := !record.Skip && (record.AsyncPair == "" || record.AsyncPair == b.endpointLocked().Binding) && record.Keyboard != "" && record.Keyboard == keyboardDigest(keys) && len(record.IDs) == 1 && record.IDs[0] == message.MessageID
-				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: "item:" + itemID, chat: chat, message: message.MessageID, keyboard: record.Keyboard, showAnswer: true}
+				bound := !record.Skip && record.AsyncPair == b.endpointLocked().Binding && record.AsyncBinding == question.Fingerprint &&
+					slices.Contains(record.AsyncButtons, query.Data) && record.Keyboard != "" && record.Keyboard == keyboardDigest(keys) &&
+					len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID
+				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: "item:" + itemID, chat: chat, message: message.MessageID, keyboard: record.Keyboard, original: questions}
 				b.mu.Unlock()
 				if !bound {
 					b.answer(ctx, c, query.ID, b.text("This question was handled or changed.", "问题已处理或已变化。"))
@@ -1622,7 +1627,8 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 					defer b.recoveryWait.Done()
 					work, stop := context.WithTimeout(ctx, 16*time.Second)
 					defer stop()
-					b.host.TextControl.Handle(work, textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: "callback:" + query.ID, Text: fmt.Sprintf("/answer %s %d", question.ShortID, index+1)}, b.host.Snapshot())
+					in := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: "callback:" + query.ID}
+					b.host.TextControl.HandleAsyncButton(work, in, question, index, b.host.Snapshot())
 					b.syncOriginalAsyncMarkup(work, c, edit)
 				}()
 				return true

@@ -49,9 +49,11 @@ type nativeChange struct {
 	diffOmitted bool
 }
 
+const fileChangeDiffLimit = 64 << 10
+
 func boundChangeDiffs(changes []nativeChange) {
 	for i := range changes {
-		if len(changes[i].Diff) > 64<<10 {
+		if len(changes[i].Diff) > fileChangeDiffLimit {
 			changes[i].Diff = ""
 			changes[i].diffOmitted = true
 		}

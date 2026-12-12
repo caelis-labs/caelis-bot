@@ -47,6 +47,16 @@ func nativeKeyboard(a api.Approval, buttons []textchannel.NativeButton) (*tg.Inl
 	return keys, compact
 }
 
+// BindCard runs only after every part and the final keyboard are confirmed.
+func (b *Bridge) FileReviewDelivered(a api.Approval, _ string) bool {
+	b.mu.Lock()
+	card := b.state.Messages["approval:"+a.ID]
+	chat := b.state.ChatID
+	bound := !b.closed && !b.updating && !card.Skip && !card.Closed && len(card.IDs) > 0 && card.ApprovalPair == b.endpointLocked().Binding
+	b.mu.Unlock()
+	return bound && b.host.TextControl.ConfirmedCard("telegram", fmt.Sprint(chat), fmt.Sprint(card.IDs[len(card.IDs)-1]), a)
+}
+
 func (b *Bridge) nativeCallback(ctx context.Context, c client, q *tg.CallbackQuery, m *tg.Message, s api.Snapshot) bool {
 	control := b.host.TextControl
 	for _, a := range s.Approvals {
