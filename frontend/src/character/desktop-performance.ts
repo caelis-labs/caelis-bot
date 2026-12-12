@@ -67,7 +67,12 @@ export class DesktopPerformance {
    if(flight.interrupted)this.finish(flight.id);
   }).catch(clear);
  }
- restore(){this.running.restore();this.pose.restore();}
+ restore(){
+  const running=this.running.restore();
+  this.pose.restore();
+  return running;
+ }
+ resumeStride(){this.running.resume();}
  capture(){this.pose.capture();}
  resetPose(){this.running.rest();this.pose.rest();}
  settle(){

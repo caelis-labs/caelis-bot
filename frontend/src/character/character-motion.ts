@@ -48,20 +48,22 @@ export class CharacterMotion {
   if(presentation.turn&&presentation.pointer)this.pointer=PointerPose.bind(root,presentation.pointer,presentation.turn);
  }
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run);}
- private restore(){this.rig?.restore();this.pointer?.restore();}
+ private restore(){this.pointer?.restore();return this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
   this.sleeping=activity==='dreaming';
-  this.restore();
+  const running=this.restore();
   if(this.sleeping)this.resetMotion();
   this.character.player.setActivity(activity,animate&&!this.dragging);this.rig?.capture();
+  if(running&&animate&&!this.sleeping)this.rig?.resumeStride();
   if(activity!=='idle')this.rig?.interrupt();
  }
  react(feedback:Feedback){
   if(this.dragging||this.sleeping||this.quiet)return false;
-  this.restore();
+  const running=this.restore();
   if(feedback==='touch')this.rig?.touch();
   const played=this.character.player.react(feedback);
   this.rig?.capture();this.rig?.interrupt();
+  if(running)this.rig?.resumeStride();
   return played;
  }
  contextChanged(context?:DesktopContext){

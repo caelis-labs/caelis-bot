@@ -3,7 +3,7 @@
 角色、完整服装变体和头像是独立的数据内容，不携带执行代码，不改变 Bot 的长期身份、
 对话、任务、Runtime 或权限。默认角色身份与对话身份分离；切换角色或服装不创建新助手。
 
-当前有两份独立合同：用户导入的 `.caelispack` v1，以及随应用交付的内置成品合同 v1/v2/v3/v4/v5。
+当前有两份独立合同：用户导入的 `.caelispack` v1，以及随应用交付的内置成品合同 v1/v2/v3/v4/v5/v6。
 内置增强表现不等于社区能力；不能把内置 metadata、SVG 或头像图集直接加入社区包。
 
 ## 仓库、授权与成品边界
@@ -119,7 +119,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 二创须保留原授权与署名、说明修改并使用自己的包 ID；不要冒充原作者更新。
 发行时附版本、作者、许可证和预览；创作者 CI 应锁定已验收的应用提交来构建验证工具。
 
-## 内置成品合同 v1 / v2 / v3 / v4 / v5
+## 内置成品合同 v1 / v2 / v3 / v4 / v5 / v6
 
 [resources/character-pack.json](../resources/character-pack.json) 记录成品版本、默认角色/变体、
 逐文件 SHA-256 和许可证。`character.id` 与 `variant.id` 分离，每个变体交付完整 GLB。
@@ -132,24 +132,52 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 | v2 | 在 v1 上增加 `branding.animatedAvatar`，固定路径 `frontend/assets/caelis-avatar-v1.svg` |
 | v3 | 在相同基础上为变体增加可选 `portrait`（`version: 1`），交付 PNG 中性头像及静态 WebP 帧图集 |
 | v4 | 从同一清单列出内置角色与服装，支持带版本、静态 PNG 头像和署名文件的 `basic-3d-v1` 变体 |
-
 | v5 | 变体声明 `presentation` 动作映射，角色可用 `hidden: true` 暂停生产选择 |
+| v6 | 可选的原地跑步、停留问候、局部关节与追视响应参数 |
 
-首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.28，头像会随角色切换。
+首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.29，头像会随角色切换。
 模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
 请求隐藏角色或读取包含该角色的旧选择时，桌宠和头像一起回退默认形象。旧选择文件在启动时
 保留原样。开发时可运行 `make dev`，
 打开 `/character-preview-test.html` 检查内置角色和静态回退模型的实际 WebGL 预览与释放。
 
-`presentation.idle` 由一个或多个待机片段组成，首个片段提供静态预览的起始帧。多个候选在
-循环边界随机切换，并排除当前片段。`activities` 可配置工作、等待和休眠循环。
-`feedback` 可配置触碰、进入等待、注视、点头和庆祝的单次反馈，结束后恢复最新活动。
-内置基础模型可用 `turn` 限制转向弧度。可选的 `pointer` 映射指定头、胸、眼部网格、发束与三段尾骨，
-启用后按原生窗口的左下角坐标和尺寸计算邻近范围，叠加局部注视与拖动惯性。眼部网格需提供
-`LookLeft`、`LookRight`、`LookUp`、`LookDown`、`Blink` 和 `Joy`。鲸鱼娘用这些形态键跟随指针，
-眨眼或闭眼时收回注视。减少动态效果时停用叠加。未提供映射的模型沿用原转向逻辑。
-Caelis 通过 `desktop-pet-v1` 保留现有的手脸、近身动作、视角修正和拖动跑步；纸飞机仍为
-该表现层的独立可选道具。社区包继续使用 v1 片段约定及静态回退。
+### 给内置角色接入动作
+
+在变体的 `presentation` 里填写 GLB 中的实际片段名和节点名。以下示例使用一套自定义骨架。
+它用一段原地跑步动画响应拖动，头和上身会跟随指针。没有眼球、尾巴、发束或手臂骨骼也可以使用。
+
+```json
+{
+  "idle": ["rest", "stretch"],
+  "activities": {"working": "read", "waiting": "listen", "dreaming": "sleep"},
+  "feedback": {"greet": "hello", "waiting": "ask", "touch": "bow"},
+  "run": {"clip": "skip", "yaw": 1.05, "strideHz": [1.1, 2.0]},
+  "turn": 0.35,
+  "pointer": {"head": "cap", "chest": "stem", "origin": [0.5, 0.64], "inertia": 0.6}
+}
+```
+
+1. 至少配置一个 `idle`。首个片段的起始帧供静态预览使用。多段待机只在循环边界随机切换，
+   并排除当前片段。缺少活动循环时使用待机。没有相应反馈时跳过这次动作。
+2. `activities` 持续循环，`feedback` 播放一次。例如进入等待先播 `ask`，再循环 `listen`。
+   `attention`、`nod` 和 `celebrate` 仍可单独映射。空闲且无按压、拖动、菜单和输入时，
+   指针命中角色并停留 0.38 秒触发 `greet`。每次停留最多一次，冷却 24 秒。
+3. `run.clip` 指向独立的原地双步循环。将步态、脚掌滚动、裙摆以及需要的脸部轨道烘焙进同一片段。
+   窗口位移由宿主负责。`yaw` 是最大朝向角，单位为弧度，范围为 (0, π/2]。
+   `strideHz` 为慢速、快速时每秒完整循环数，按升序取 0.5 至 4。两角色共享方向、速度、
+   混合权重和连续相位。反向保留相位，松开或样本过期后回到最新活动。拖动时跳过入场反馈。
+4. `turn` 限制指针转向。可选的 `pointer` 使用同一蒙皮的胸部和下级头部关节，
+   `origin` 是相对窗口左下角的眼位，`inertia` 控制局部拖动惯性，两者各分量范围均为 0 到 1。
+   可独立增加头下的 `hair` 关节列表、由根到梢的三段 `tail` 链和 `eyes` 网格。
+   眼部网格要提供 `LookLeft`、`LookRight`、`LookUp`、`LookDown`、`Blink`、`Joy`，
+   闭眼时收回注视。未绑定这些节点时仍可使用原地跑步。休眠和减少动态效果会清空交互叠加。
+5. 将 GLB、头像及署名文件的 SHA-256 写入清单，执行下方交付验证，再到预览和桌宠窗口确认
+   脚底、视口边缘、正侧面、转向、急停和切换角色。校验会拒绝缺失的片段、重复的节点名、
+   跨蒙皮关节及断开的追视链。
+
+Caelis 由 `desktop-pet-v1` 适配器提供手脸、挥手、视角修正和程序化跑姿。该适配器使用
+`run.yaw` 和 `run.strideHz`，无需额外的跑步片段。纸飞机是独立可选道具。社区包继续使用
+v1 片段约定和静态回退。导入模型的自定义属性不能开启内置适配器或指针能力。
 
 v2 SVG 使用 `layered-2d-v1` 的 128×128 画布：`head` 绕 (64,90) 转动，
 `eye-left` / `eye-right` 绕 (43,83) / (86,83) 闭眼，`look-left` / `look-right` 接收局部视线偏移。

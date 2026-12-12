@@ -263,6 +263,16 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  camera.position.z=5;camera.updateMatrixWorld();
  motion.attach(scene,camera);
  assert.equal(scene.children.length,1);
+ for(let i=0;i<30;i++){
+  const context={sampledAtUptime:i/30,actor:{x:0,y:0,width:180,height:240},pointer:{x:100-14*i,y:140},interaction:{dragging:true}};
+  motion.contextChanged(context);motion.update(1/30,i*33,'idle',context);
+ }
+ const facing=caelis.root.quaternion.clone(),shoe=caelis.root.getObjectByName('footL').quaternion.clone();
+ assert.ok(facing.y<-.4);
+ motion.setActivity('waiting',true);motion.view();
+ assert.equal(caelis.player.oneShot,false);
+ assert.ok(facing.angleTo(caelis.root.quaternion)<.002&&shoe.angleTo(caelis.root.getObjectByName('footL').quaternion)<.002);
+ motion.contextChanged();motion.setActivity('idle',true);motion.rest(false);
  motion.preview('idle','plane_play','idle');
  for(let i=0;i<70;i++)motion.update(1/30,i*33,'idle');
  const [launch]=calls;

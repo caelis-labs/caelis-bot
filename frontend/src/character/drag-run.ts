@@ -56,6 +56,7 @@ export class DragRunPose {
  readonly supported:boolean;
  private bones=new Map<string,Bone>();private nearRun:NearGesturePose;
  private rootPosition=new Vector3();private rootRotation=new Quaternion();private applied=false;
+ private position=new Vector3();
  private q=new Quaternion();private euler=new Euler();private xAxis=new Vector3(1,0,0);
  constructor(private root:Object3D){
   this.nearRun=new NearGesturePose(root);
@@ -65,11 +66,23 @@ export class DragRunPose {
   }
   this.supported=root.userData.desktopPetLocomotion==='drag-run-v1'&&['leg.L','leg.R','knee.L','knee.R','foot.L','foot.R'].every(n=>this.bones.has(n));
  }
- restore(){
-  if(!this.applied)return;
-  for(const b of this.bones.values()){b.node.quaternion.copy(b.before);b.node.position.copy(b.beforePosition);}
-  this.root.position.copy(this.rootPosition);this.root.quaternion.copy(this.rootRotation);this.applied=false;
+ // When an activity change draws between ticks, swap the sampled pose
+ // back without advancing wrist springs or touching the native snapshot.
+ private swap(node:Object3D,rotation:Quaternion,position:Vector3){
+  this.q.copy(node.quaternion);this.position.copy(node.position);
+  node.quaternion.copy(rotation);node.position.copy(position);
+  rotation.copy(this.q);position.copy(this.position);
  }
+ private exchange(){
+  for(const b of this.bones.values())this.swap(b.node,b.before,b.beforePosition);
+  this.swap(this.root,this.rootRotation,this.rootPosition);
+  this.applied=!this.applied;
+ }
+ restore(){
+  if(!this.applied)return false;
+  this.exchange();return true;
+ }
+ resume(){if(!this.applied)this.exchange();}
  private angle(name:string,angle:number,weight:number){
   const b=this.bones.get(name);if(!b)return;
   b.node.quaternion.slerp(this.q.copy(b.bind).multiply(new Quaternion().setFromAxisAngle(this.xAxis,angle)),weight);

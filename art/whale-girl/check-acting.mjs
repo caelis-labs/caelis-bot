@@ -77,6 +77,40 @@ for(const [name,key,seconds] of [
   action.stop();
 }
 console.log('Whale Girl: five paired skeleton and face clips passed');
+// The stride is one in-place cycle. Sample the exported shoes themselves,
+// including the rolling toe and the heel, instead of comparing ankle heights.
+const stride=model.animations.find(clip=>clip.name==='run');
+const shoes=[];
+model.scene.getObjectByName('maid_footwear').traverse(node=>{
+  if(node.isSkinnedMesh)shoes.push(node);
+});
+const position=new Vector3(),contacts=[0,0];
+let flight=0;
+const action=mixer.clipAction(stride).play();
+for(let i=0;i<24;i++){
+  mixer.setTime(stride.duration*i/24);
+  model.scene.updateMatrixWorld(true);
+  const soles=[Infinity,Infinity];
+  for(const shoe of shoes)for(let j=0;j<shoe.geometry.attributes.position.count;j++){
+    shoe.getVertexPosition(j,position).applyMatrix4(shoe.matrixWorld);
+    const side=position.x>0?0:1;
+    soles[side]=Math.min(soles[side],position.y);
+  }
+  assert.ok(soles.every(y=>y>-.002&&y<.08),'shoe penetrates the floor or disappears into the skirt');
+  for(let j=0;j<2;j++)if(soles[j]<.005&&soles[1-j]>.025)contacts[j]++;
+  if(Math.min(...soles)>.04)flight++;
+}
+action.stop();
+assert.ok(contacts.every(frames=>frames>=4)&&flight>=2,'alternate foot contacts and a short flight');
+for(const name of ['peek','sway','ask','listen','dream','greet','run']){
+  const clip=model.animations.find(clip=>clip.name===name);
+  assert.ok(clip?.tracks.some(track=>track.name.endsWith('.morphTargetInfluences')),name+' missing face');
+  for(const joint of ['head','hairback','tailfan',...(name==='run'?['skirtL','skirtR']:[])]){
+    const track=clip.tracks.find(track=>track.name===joint+'.quaternion');
+    assert.ok(track?.times.length>2,name+' missing movement on '+joint);
+  }
+}
+console.log('Seven additional paired performances and alternating shoe contacts passed');
 
 if (process.argv.includes('--jaw')) {
   const materialPart = name => faces.find(mesh => mesh.material.name === name);
