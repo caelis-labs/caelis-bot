@@ -280,9 +280,23 @@ func TestInstalledTaskRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	index := strings.Join(strings.Fields(string(body)), " ")
-	for _, required := range []string{"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text"} {
+	for _, required := range []string{
+		"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text",
+		"native completion notice", "no signal", "reasonable time to recheck", "one timed wake only if",
+		"Never poll, chain timers or promise real-time monitoring",
+		"legacy callbacks as read-only", "confirmed delivery of the final page",
+	} {
 		if !strings.Contains(index, required) {
 			t.Errorf("missing shared guidance %q", required)
+		}
+	}
+	_, description := metadata(string(body))
+	if strings.Contains(description, "callback") || strings.Contains(description, "local events") {
+		t.Error("retired callback capability advertised in discovery")
+	}
+	for _, retired := range []string{"register a local callback", "register a callback", "reliable event", "listen for"} {
+		if strings.Contains(index, retired) {
+			t.Errorf("retired callback route %q in the manual", retired)
 		}
 	}
 	for _, detail := range []string{"eventCallbackAvailable", "read_callback", "createSurface", "Event("} {

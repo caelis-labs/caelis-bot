@@ -1,6 +1,6 @@
 ---
 name: bot-core
-description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, reminders, local events, Notebook memory, media, connections and extensions. Present lists, comparisons, choices and charts with A2UI when useful.
+description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, reminders, Notebook memory, media, connections and extensions. Present lists, comparisons, choices and charts with A2UI when useful.
 ---
 
 # Caelis Bot tool manual
@@ -16,8 +16,8 @@ name and inputs through runtime discovery.
 
 - [Start or steer a Worker](references/tasks.md) with `bot_delegate` and `bot_tasks`. Choose a model, effort or machine, exchange files and inspect results.
 - [Handle a Worker approval or question](references/interactions.md) with `bot_interactions`. Preserve the original target, choices and approval scope.
-- [Choose how to wait](references/follow-ups.md) — prefer the native completion notice, then a reliable event you can listen for, then a single wake near expected completion. Never poll.
-- [Schedule a wake, register a local callback or read its letter](references/events.md) with `bot_schedule_update` and `bot_schedule`. Verify the saved arrangement before promising a wake.
+- [Choose how to wait](references/follow-ups.md). Prefer the native completion notice. With no signal, choose one timed wake only if there is a reasonable time to recheck the original work. Never poll, chain timers or promise real-time monitoring.
+- [Verify timed wakes and reconcile past deliveries](references/events.md). Save timed wakes with `bot_schedule_update` and read them back with `bot_schedule`. Treat legacy callbacks as read-only. Check the original receipt and read every page of each untrusted letter. The host clears it only after confirmed delivery of the final page.
 - [Set or change a reminder](references/reminders.md).
 - [Check whether an action took effect](references/recovery.md). Acceptance alone does not prove completion.
 
