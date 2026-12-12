@@ -121,12 +121,12 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
    motion.update(1/30,i*33,'working',context);
   }
   assert.equal(whale.player.oneShot,false,'native drag preempts feedback');
-  assert.ok(whale.root.rotation.y>.96,'face the direction of movement');
+  assert.equal(whale.root.rotation.y,0,'stay facing the viewer while held');
   const foot=whale.root.getObjectByName('footL');
   const pose=foot.getWorldPosition(new Vector3());
   motion.setActivity('waiting',false);motion.view();
   assert.equal(whale.player.clip,'listen','no entry cue during drag');
-  assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve running phase on synchronous redraw');
+  assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve suspension phase on synchronous redraw');
   assert.equal(motion.react('attention'),false);
   motion.setActivity('working',true);
   motion.rest(true);
@@ -139,8 +139,8 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
 
 test('local gaze leads the head, respects expressions and releases every additive joint',async()=>{
  const source=characterSource('builtin:whale-girl/maid','');
- // Exercise the optional local layer independently of a stride clip.
- const model=await fromShipped({...source,presentation:{...source.presentation,run:undefined}});
+ // Exercise the optional local layer independently of a drag clip.
+ const model=await fromShipped({...source,presentation:{...source.presentation,lift:undefined}});
  const motion=await CharacterMotion.load(model);
  motion.attach(new Scene(),new OrthographicCamera());
  const find=name=>model.root.getObjectByName(name);
@@ -285,7 +285,7 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  assert.deepEqual(calls,[launch,['FinishPlane',launch[1],false]]);
 });
 
-test('named stride follows samples through reversal, silence, dreaming and replacement',async()=>{
+test('lift holds without movement, survives reversal and eases down before sleep',async()=>{
  const source=characterSource('builtin:whale-girl/maid','');
  const m=await fromShipped(source),scene=new Scene(),camera=new OrthographicCamera();
  const motion=await CharacterMotion.load(m);
@@ -302,29 +302,39 @@ test('named stride follows samples through reversal, silence, dreaming and repla
   m.root.updateMatrixWorld(true);
  };
  try{
+  const height=()=>point('root').y;
+  tick();
+  const start=height();
+  sample(0);
+  for(let i=0;i<24;i++)tick();
+  const swing=[];
+  for(let i=0;i<80;i++){
+   tick();
+   assert.ok(height()>start+.07,'still held after velocity expires');
+   swing.push(point('footL').z-point('footR').z);
+  }
+  assert.ok(Math.min(...swing)<-.04&&Math.max(...swing)>.04,'feet keep swinging');
   for(const sign of [1,-1]){
-   const steps=[];
-   for(let i=0;i<48;i++){
+   for(let i=0;i<42;i++){
     if(i%4===0)sample(580*sign);
     tick();
-    if(i>=20){
-     assert.ok(m.root.rotation.y*sign>.90);
-     const stride=point('footL').z-point('footR').z;
-     steps.push(stride);
-     for(const side of ['L','R']){
-      const wrist=point('hand'+side),shoulder=point('upper_arm'+side);
-      assert.ok(wrist.z<shoulder.z-.15&&wrist.y<shoulder.y,'swept arms during a sustained drag');
-     }
+    assert.equal(m.root.rotation.y,0);
+    assert.ok(height()>start+.07);
+    for(const side of ['L','R']){
+     assert.ok(point('hand'+side).y<point('upper_arm'+side).y-.18,'relaxed arms');
     }
    }
-   for(const lead of [1,-1])assert.ok(steps.some(foot=>foot*lead>.23),'alternate the lead foot');
   }
+  sample(0,false);tick();
+  assert.ok(height()>start+.05,'avoid snapping to the floor');
   for(let i=0;i<42;i++)tick();
-  assert.ok(Math.abs(m.root.rotation.y)<.001,'stale drag settles');
-  for(let i=0;i<28;i++){if(i%4===0)sample(640);tick();}
-  assert.ok(m.root.rotation.y>.9);
+  assert.ok(Math.abs(height()-start)<.002,'return to the standing pose');
+  sample(0);
+  for(let i=0;i<24;i++)tick();
+  assert.ok(height()>start+.07);
   motion.setActivity('dreaming',true);motion.view();
   assert.equal(m.player.clip,'dream');assert.equal(m.root.rotation.y,0);
+  assert.ok(Math.abs(height()-start)<.002,'sleep cancels suspension');
   assert.equal(motion.react('nod'),false);
   for(let i=0;i<18;i++){if(i%4===0)sample(450);tick('dreaming');}
   assert.equal(m.root.rotation.y,0);
@@ -374,7 +384,7 @@ test('a different skeleton and renamed actions use a clip stride with no tail or
   for(const clip of gltf.animations)for(const track of clip.tracks)if(track.name.startsWith(name+'.'))track.name=newName+track.name.slice(name.length);
  }
  gltf.animations.find(a=>a.name==='idle').name='rest';
- gltf.animations.find(a=>a.name==='run').name='skip';
+ gltf.animations.find(a=>a.name==='lift').name='skip';
  const model=prepareCharacter(gltf,{presentation,bundled:true,url:'renamed.glb'});
  const motion=await CharacterMotion.load(model);
  motion.attach(new Scene(),new OrthographicCamera());

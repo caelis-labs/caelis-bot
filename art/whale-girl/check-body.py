@@ -58,14 +58,13 @@ shoes = [o for o in scene.objects if o.name.startswith(('Mary Jane upper.', 'Mar
 skirt = scene.objects['Caelis / sage flared skirt']
 assert len(shoes) == 4
 failures = []
-for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','run'):
+for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','lift'):
     anim = rig.animation_data
     anim.action = bpy.data.actions[name]
     anim.action_slot = anim.action.slots[0]
     first,last = map(int,anim.action.frame_range)
-    # Speed drives stride phase continuously. Test between keys as the
-    # heel rolls up under the skirt and the arms sweep past the shoulder.
-    steps = 5 if name == 'run' else 1
+    # Sample between keys as the hanging feet swing below the lace.
+    steps = 2 if name == 'lift' else 1
     samples = (last-first)*steps+1
     for sample in range(samples):
         frame = first+sample/steps
@@ -73,10 +72,31 @@ for name in ('idle','working','attention','nod','celebrate','peek','sway','ask',
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,count))
-        if name == 'run':
+        if name == 'lift':
             hem = surface(skirt)
             for shoe in shoes:
                 if surface(shoe).overlap(hem):
                     failures.append((name,frame,shoe.name))
     print(name,samples,'samples checked',flush=True)
+
+# A clean key pose at either end can still pinch the underarm at a
+# partial rotation, especially when lifting a working or waiting figure.
+def sample_pose(name, frame):
+    anim.action = bpy.data.actions[name]
+    anim.action_slot = anim.action.slots[0]
+    scene.frame_set(frame)
+    return [bone.matrix_basis.copy() for bone in rig.pose.bones]
+
+
+for name, frame, held in [('working',60,1),('working',38,36),('listen',30,1)]:
+    first,second = sample_pose(name,frame),sample_pose('lift',held)
+    anim.action = None
+    for weight in (.15,.25,.35,.45,.55,.65,.75,.85):
+        for bone,start,end in zip(rig.pose.bones,first,second):
+            bone.matrix_basis = start.lerp(end, weight)
+        depsgraph.update()
+        count = intersections(body.evaluated_get(depsgraph).data)
+        if count:
+            failures.append((name,frame,'lift',held,weight,count))
+print('24 suspension blends checked',flush=True)
 assert not failures, failures

@@ -131,14 +131,10 @@ for(const clip of animations){
         const palm=across.cross(point('middle01R').sub(wrist)).normalize().negate();
         assert.ok(palm.y>.60&&wrist.z>.16,'turn one palm up when asking');
       }
-      if(clip.name==='run'){
-        assert.ok(elbow.y<shoulder.y-.012 && wrist.y<elbow.y,'arms must sweep slightly downward');
-        assert.ok(shoulder.z-wrist.z>.18 && Math.abs(wrist.x-shoulder.x)>.12,
-          'sweep both hands behind and clear of the torso');
-        const flexion=elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
-        assert.ok(flexion>.18 && flexion<.56,'soft elbow on the backward sweep');
-        const bend=wrist.clone().sub(elbow).angleTo(point('middle01'+side).sub(wrist));
-        assert.ok(bend<.25,'running wrist should follow the forearm');
+      if(clip.name==='lift'){
+        assert.ok(shoulder.y-elbow.y>.09&&elbow.y-wrist.y>.08,'relax arms during suspension');
+        assert.ok(wrist.z>shoulder.z+.04&&Math.abs(wrist.x)>.23,'keep wrists forward of the skirt');
+        assert.ok(point('middle01'+side).y<wrist.y,'fingertips should hang below the wrist');
       }
       if(['idle','nod','dream'].includes(clip.name)){
         assert.ok(shoulder.y-wrist.y>Math.abs(wrist.x-shoulder.x),'lower resting wrists');

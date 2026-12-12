@@ -77,8 +77,8 @@ def headpiece(scene,linear):
     knot.data.materials[0]=objects["Knotted collar ribbon"].data.materials[0]
     for v in knot.data.vertices:
         v.co.x*=1.22
-        v.co.z=.709+1.22*(v.co.z-.709)
-        v.co.y+=.036
+        v.co.z=.715+1.22*(v.co.z-.709)
+        v.co.y=.213+1.8*(v.co.y-.147)
     knot.data.update()
     for side in ('L','R'):
         knot=objects['Temple bow knot.'+side]

@@ -1,7 +1,7 @@
 // Verify that the delivered face curves survived the Blender action merge.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {AnimationMixer, LoopOnce, Quaternion, Raycaster, Vector3} from 'three';
+import {AnimationMixer, Box3, LoopOnce, Quaternion, Raycaster, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 const data=readFileSync(process.argv[2]);
@@ -77,18 +77,17 @@ for(const [name,key,seconds] of [
   action.stop();
 }
 console.log('Whale Girl: five paired skeleton and face clips passed');
-// The stride is one in-place cycle. Sample the exported shoes themselves,
-// including the rolling toe and the heel, instead of comparing ankle heights.
-const stride=model.animations.find(clip=>clip.name==='run');
+// Both soles must stay off the floor throughout the held loop.
+const lift=model.animations.find(clip=>clip.name==='lift');
+const dress=model.scene.getObjectByName('maid_dress'),bounds=new Box3();
 const shoes=[];
 model.scene.getObjectByName('maid_footwear').traverse(node=>{
   if(node.isSkinnedMesh)shoes.push(node);
 });
-const position=new Vector3(),contacts=[0,0];
-let flight=0;
-const action=mixer.clipAction(stride).play();
+const position=new Vector3(),swing=[];
+const action=mixer.clipAction(lift).play();
 for(let i=0;i<24;i++){
-  mixer.setTime(stride.duration*i/24);
+  mixer.setTime(lift.duration*i/24);
   model.scene.updateMatrixWorld(true);
   const soles=[Infinity,Infinity];
   for(const shoe of shoes)for(let j=0;j<shoe.geometry.attributes.position.count;j++){
@@ -96,21 +95,25 @@ for(let i=0;i<24;i++){
     const side=position.x>0?0:1;
     soles[side]=Math.min(soles[side],position.y);
   }
-  assert.ok(soles.every(y=>y>-.002&&y<.08),'shoe penetrates the floor or disappears into the skirt');
-  for(let j=0;j<2;j++)if(soles[j]<.005&&soles[1-j]>.025)contacts[j]++;
-  if(Math.min(...soles)>.04)flight++;
+  // The hem rises with the root. Check clearance against the actual
+  // deformed skirt, independent of how high the pet has been picked up.
+  const hem=bounds.setFromObject(dress,true).min.y;
+  assert.ok(soles.every(y=>y>.025&&hem-y>.13),'keep shoes off the floor and clear of the raised hem');
+  const left=model.scene.getObjectByName('footL').getWorldPosition(new Vector3());
+  const right=model.scene.getObjectByName('footR').getWorldPosition(new Vector3());
+  swing.push(left.z-right.z);
 }
 action.stop();
-assert.ok(contacts.every(frames=>frames>=4)&&flight>=2,'alternate foot contacts and a short flight');
-for(const name of ['peek','sway','ask','listen','dream','greet','run']){
+assert.ok(Math.min(...swing)<-.04&&Math.max(...swing)>.04,'swing both legs through the vertical');
+for(const name of ['peek','sway','ask','listen','dream','greet','lift']){
   const clip=model.animations.find(clip=>clip.name===name);
   assert.ok(clip?.tracks.some(track=>track.name.endsWith('.morphTargetInfluences')),name+' missing face');
-  for(const joint of ['head','hairback','tailfan',...(name==='run'?['skirtL','skirtR']:[])]){
+  for(const joint of ['head','hairback','tailfan',...(name==='lift'?['skirtL','skirtR']:[])]){
     const track=clip.tracks.find(track=>track.name===joint+'.quaternion');
     assert.ok(track?.times.length>2,name+' missing movement on '+joint);
   }
 }
-console.log('Seven additional paired performances and alternating shoe contacts passed');
+console.log('Seven additional paired performances and suspended foot motion passed');
 
 if (process.argv.includes('--jaw')) {
   const materialPart = name => faces.find(mesh => mesh.material.name === name);

@@ -1,5 +1,5 @@
 """Character-specific acting keys for the five basic desktop clips."""
-from math import atan2, pi, sin, sqrt
+from math import atan2, cos, pi, sin, sqrt
 import bpy
 from mathutils import Quaternion, Vector
 from portrait import lids
@@ -348,12 +348,19 @@ def pose_arm(rig,side,label,frame,amount):
         target(.196+.004*tap,-.198,.845+.012*tap,(.32,-.045,.756),
                (-.63,-.71,-.22+.19*tap),(0,.15,-1),.10)
         return
-    if label=='run':
-        # Let the elbows lead, followed by the wrists and fingertips.
-        beat=sign*sin(amount)
-        lift=.009*beat+.007*sin(2*amount-.42)
-        target(.318,.168,.745+lift,(.294,.178,.725),
-               (.64,.47,-.615+.15*beat),(0,-.45,-1),.13,align=.65)
+    if label=='lift':
+        # Let the hands drop just ahead of the skirt, trailing the elbows.
+        sway=sign*sin(amount-.55)
+        target(.266+.011*sway,-.126+.022*sign*cos(amount-.52),.719+.006*sway,
+               (.255,.106,.778),(.28+.1*sway,-.52,-.85),(-.85,.44,-.23))
+        # Open the underarm fold during the blend out of typing. Counter
+        # most of that turn at the elbow so the fingers still point down.
+        upper,fore,_=bones
+        rest=upper.bone.matrix_local.to_quaternion()
+        elbow=rest @ upper.rotation_quaternion @ rest.inverted() @ fore.bone.matrix_local.to_quaternion()
+        for joint,basis,angle in ((upper,rest,.18),(fore,elbow,-.14)):
+            axis=basis.inverted() @ Vector((0,-sign,0))
+            joint.rotation_quaternion=Quaternion(axis,angle) @ joint.rotation_quaternion
         return
     # The upper arm hangs beside the bodice. Elbow flexion carries the
     # knuckles just ahead of the flared hem, with a small finger drop.

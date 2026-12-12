@@ -7,6 +7,7 @@ export const gestures:readonly Gesture[] = ['attention','nod','celebrate'];
 export type Feedback = Gesture | 'touch' | 'waiting' | 'greet';
 export type ClipMapping = {
  idle:readonly string[];
+ lift?:string;
  run?:{clip?:string;yaw:number;strideHz:[number,number]};
  activities?:Partial<Record<Exclude<Activity,'idle'>,string>>;
  feedback?:Partial<Record<Feedback,string>>;
@@ -15,7 +16,8 @@ export type ClipMapping = {
 /** Native activity selects a loop. Only a feedback request selects LoopOnce. */
 export class CharacterAnimation {
  readonly mixer:AnimationMixer;
- private stride?:AnimationAction;
+ private dragClip?:AnimationAction;
+ readonly liftDuration?:number;
  private amount=0;private phase=0;
  private actions = new Map<string,AnimationAction>();
  private idle:AnimationAction[];
@@ -43,9 +45,14 @@ export class CharacterAnimation {
    if(clip)this.actions.set(name,this.mixer.clipAction(clip));
 
   }
-  const clip=mapping.run?.clip&&available.get(mapping.run.clip);
-  if(clip)this.stride=this.mixer.clipAction(clip);
-  else if(strict&&mapping.run?.clip)throw new Error('Missing stride clip: '+mapping.run.clip);
+  const name=mapping.lift??mapping.run?.clip;
+  if(name){
+   const clip=available.get(name);
+   if(clip){
+    this.dragClip=this.mixer.clipAction(clip);
+    if(mapping.lift)this.liftDuration=clip.duration;
+   }else if(strict)throw new Error('Missing drag clip: '+name);
+  }
   this.idle=mapping.idle.flatMap(name=>this.actions.get(name)??[]);
   if(!this.idle.length)this.idle=[this.mixer.clipAction(new AnimationClip('',1,[]))];
   this.idleAction=this.current=this.idle[0];
@@ -86,17 +93,17 @@ export class CharacterAnimation {
  }
  // Scale the whole activity crossfade as a single layer. Preserve the
  // unscaled weights for synchronous feedback, reversal and the next tick.
- setStride(phase:number,amount:number){
-  if(!this.stride)return;
+ setDrag(phase:number,amount:number){
+  if(!this.dragClip)return;
   this.amount=amount;
   this.phase=phase;
  }
  private sample(seconds:number){
-  const run=this.stride,amount=this.amount;
-  if(!run||amount<.00001){if(run?.isScheduled())run.stop();this.mixer.update(seconds);return;}
-  run.play().paused=true;
-  run.time=this.phase/(Math.PI*2)*run.getClip().duration;
-  run.setEffectiveWeight(amount);
+  const drag=this.dragClip,amount=this.amount;
+  if(!drag||amount<.00001){if(drag?.isScheduled())drag.stop();this.mixer.update(seconds);return;}
+  drag.play().paused=true;
+  drag.time=this.phase/(Math.PI*2)*drag.getClip().duration;
+  drag.setEffectiveWeight(amount);
   for(let i=0;i<this.allActions.length;i++){
    const action=this.allActions[i];
    this.weights[i]=action.weight;action.weight*=1-amount;

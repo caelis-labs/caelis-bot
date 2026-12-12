@@ -26,10 +26,11 @@ function file(root,path){
 function exactKeys(object,keys){assert.deepEqual(Object.keys(object).sort(),keys.sort(),'unsupported manifest fields');}
 function validatePresentation(p,basic,motion){
  const activities=['working','waiting','dreaming'],feedback=['touch','waiting','attention','nod','celebrate',...(motion&&basic?['greet']:[])];
- exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer',...(motion?['run']:[])].filter(key=>key in p)]);
+ exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer',...(motion?['run','lift']:[])].filter(key=>key in p)]);
  assert.ok(Array.isArray(p.idle)&&p.idle.length>=1&&p.idle.length<=32&&new Set(p.idle).size===p.idle.length);
  assert.ok(!('rig' in p)||(!basic&&p.rig==='desktop-pet-v1'),'invalid desktop rig');
  assert.ok(!('turn' in p)||(!p.rig&&Number.isFinite(p.turn)&&p.turn>0&&p.turn<=1),'invalid character turn');
+ if('lift' in p)assert.ok(basic&&!('run' in p)&&id(p.lift)&&!baseClips(p).includes(p.lift),'lift requires a dedicated basic character clip and excludes run');
  if('run' in p){
   exactKeys(p.run,['yaw','strideHz',...(basic?['clip']:[])]);
   const {clip,yaw,strideHz}=p.run;
@@ -55,7 +56,10 @@ function validatePresentation(p,basic,motion){
  }
  assert.ok(presentationClips(p).every(id),'invalid mapped clip name');
 }
-const presentationClips=p=>[...baseClips(p),...(p.run?.clip?[p.run.clip]:[])];
+function presentationClips(p){
+ const drag=p.lift??p.run?.clip;
+ return drag?[...baseClips(p),drag]:baseClips(p);
+}
 const baseClips=p=>[...p.idle,...Object.values(p.activities??{}),...Object.values(p.feedback??{})];
 export function validateManifest(m){
  exactKeys(m,['schemaVersion','packId','version','contractVersion','defaultCharacter','defaultVariant','characters','fallbackModel','props','branding','files']);

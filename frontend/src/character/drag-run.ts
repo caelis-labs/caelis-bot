@@ -8,7 +8,7 @@ const clamp=(x:number,min:number,max:number)=>Math.max(min,Math.min(max,x));
 
 /** Observe existing native snapshots. Never write placement or call the backend. */
 export class DragMotion {
- constructor(private settings={yaw:1.15,strideHz:[1.35,2.5]}){}
+ constructor(private settings={yaw:1.15,strideHz:[1.35,2.5]},private liftDuration?:number){}
  private snapshot:DesktopContext|undefined;
  private previous:{x:number;y:number;time:number}|undefined;
  private clock=0;private age=Infinity;private targetSpeed=0;private targetYaw=0;
@@ -38,6 +38,13 @@ export class DragMotion {
   }
   if(!dragging){this.previous=undefined;this.targetSpeed=0;this.targetYaw=0;}
   if(!dragging||this.age>=.22||this.targetSpeed<=18)this.velocityX=this.velocityY=0;
+  // A held clip uses its own tempo. Stale motion samples release inertia,
+  // while the native drag flag alone keeps the character suspended.
+  if(this.liftDuration){
+   this.amount=this.blend.step(dragging?1:0,dt,dragging?.19:.32);
+   this.phase=(this.phase+dt*Math.PI*2/this.liftDuration*this.amount)%(Math.PI*2);
+   return this;
+  }
   const speed=this.speed.step(dragging&&this.age<.22?this.targetSpeed:0,dt,.18);
   this.pace=clamp(speed/650,0,1);
   this.amount=this.blend.step(dragging?clamp((speed-12)/90,0,1):0,dt,dragging?.16:.30);

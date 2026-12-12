@@ -36,7 +36,7 @@ export class CharacterMotion {
  private dragging=false;
  private sleeping=false;
  private quiet=false;
- private constructor(private character:LoadedCharacter,private plane?:Group){this.drag=new DragMotion(character.presentation.run);}
+ private constructor(private character:LoadedCharacter,private plane?:Group){this.drag=new DragMotion(character.presentation.run,character.player.liftDuration);}
  static async load(character:LoadedCharacter){
   let plane:Group|undefined;
   if(character.presentation.rig){try{plane=(await loadCharacterModel(characterAssets.paperPlane)).scene;}catch{/* Optional prop. */}}
@@ -47,7 +47,7 @@ export class CharacterMotion {
   if(presentation.rig){this.rig=new DesktopPerformance(root,scene,camera,this.plane);this.plane=undefined;}
   if(presentation.turn&&presentation.pointer)this.pointer=PointerPose.bind(root,presentation.pointer,presentation.turn);
  }
- get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run);}
+ get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
  private restore(){this.pointer?.restore();return this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
   this.sleeping=activity==='dreaming';
@@ -82,7 +82,7 @@ export class CharacterMotion {
   if(!this.quiet)this.restore();
   if(awake){
    const drag=this.drag.update(dt,context);
-   player.setStride(drag.phase,drag.amount);
+   player.setDrag(drag.phase,drag.amount);
    const hovering=!!context?.pointer.hovering&&!interactionBusy(context);
    const greets=this.rig||presentation.feedback?.greet;
    if(greets&&this.greeting.update(dt,hovering&&activity==='idle'&&!player.oneShot)){
@@ -106,7 +106,7 @@ export class CharacterMotion {
  }
  private resetMotion(){
   this.greeting.reset();this.drag.reset();this.yaw.reset();this.pointer?.rest();
-  this.character.player.setStride(0,0);
+  this.character.player.setDrag(0,0);
   if(!this.rig)this.character.root.rotation.y=0;
  }
  rest(quiet:boolean){

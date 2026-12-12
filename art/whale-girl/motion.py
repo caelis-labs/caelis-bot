@@ -1,5 +1,5 @@
-"""Local-space performance clips. Host movement is never baked into the stride."""
-from math import acos, atan2, cos, pi, sin, sqrt
+"""Local-space performance clips. The desktop host controls window placement."""
+from math import cos, pi, sin
 
 from acting import pose_arm
 from mathutils import Euler, Matrix, Vector
@@ -56,60 +56,41 @@ def fit_knees(scene):
             refit(o,False)
 
 
-def run(scene, rig):
-    """Two steps per cycle. Solve sagittal flexion against a rolling sole."""
+def lift(scene, rig):
+    """Swing below the head, with a slower return in the skirt, hair and tail."""
     bones=rig.pose.bones
     for b in bones:
         b.matrix_basis=Matrix.Identity(4)
-    shoe=[v.co-bones['foot.L'].bone.head_local for obj in scene.objects
-          if obj.name.startswith(('Mary Jane upper.L','Mary Jane heel.L')) for v in obj.data.vertices]
-    def stride(frame):
-        t=2*pi*(frame-1)/24
-        bounce=cos(2*t)
-        rise=-.002+.02*bounce
+
+    def suspended(frame):
+        t=2*pi*(frame-1)/60
+        sway=sin(t)
         root=bones['root']
-        root.location=root.bone.matrix_local.to_quaternion().inverted() @ Vector((.014*sin(t),0,rise))
+        root.location=root.bone.matrix_local.to_quaternion().inverted() @ Vector((-.033*sway,0,.133+.009*cos(2*t)))
         root.keyframe_insert('location',frame=frame)
-        rotate(bones['chest'],.529+.028*sin(2*t),-.045*sin(t),.031*cos(t))
-        rotate(bones['head'],-.417-.037*sin(2*t-.57),.042*sin(t-.48),-.087*cos(t-.26))
-        rotate(bones['hair.back'],.482+.046*cos(2*t-.55),.11*sin(t-.85))
-        rotate(bones['tail.base'],.044*sin(2*t-.6),-.045*cos(t),.075*sin(t))
-        rotate(bones['tail.flukes'],.084*cos(t-.64),.082*sin(t-.8),-.073*cos(t-.59))
-        rotate(bones['tail.fan'],.18*cos(t-1.10),-.088*cos(t-.99),.065*sin(2*t-.81))
+        rotate(root,0,.024*sway)
+        rotate(bones['chest'],.026+.020*cos(t),.026*sin(t-.34))
+        rotate(bones['head'],.056+.021*cos(t-.65),-.085*sin(t-.25),-.049*cos(t))
+        rotate(bones['hair.back'],.049+.026*cos(t-.52),.052*sin(t-.81))
+        rotate(bones['tail.base'],.029*sin(2*t-.5),-.03*cos(t),.082*sin(t-.65))
+        rotate(bones['tail.flukes'],.078*cos(t-.9),.062*sin(t-.85),-.062*cos(t-.81))
+        rotate(bones['tail.fan'],.12*cos(t-1.44),-.083*cos(t-1.23),.063*sin(2*t-.81))
         for side,sign in [('L',1),('R',-1)]:
             def joint(name):
                 return bones[name+'.'+side]
-            cycle=t if sign==1 else t+pi
-            front=cos(cycle)
-            recovery=max(0,-sin(cycle))
-            # Flatten the landing, then roll onto the ball of the shoe
-            # before toe-off. The recovering heel leads the toes.
-            pitch=.915*max(0,-front)**3-.14*max(0,front)**3+.13*recovery
-            ankle=-min(p.y*sin(pitch)+p.z*cos(pitch) for p in shoe)
-            lift=(.052-.006*max(0,-front))*max(0,abs(front)-.59)/.41+.029*recovery
-            hip=joint('leg').bone
-            shin=joint('knee').bone
-            a,b=abs(hip.head_local.z-hip.tail_local.z),abs(shin.head_local.z-shin.tail_local.z)
-            y=-.154*front+.062*max(0,-front)+.03*recovery
-            z=hip.head_local.z+rise-ankle-lift
-            distance=min(a+b-.0001,sqrt(y*y+z*z))
-            thigh=atan2(y,z)-acos((a*a+distance*distance-b*b)/(2*a*distance))
-            knee=acos((distance*distance-a*a-b*b)/(2*a*b))
-            rotate(joint('leg'),thigh)
-            rotate(joint('knee'),knee)
-            rotate(joint('foot'),pitch-thigh-knee)
-            rotate(joint('skirt'),-.094*cos(cycle-.51)+.103,-.054*sign*bounce,-.085*cos(t-.46))
-            # Lift the hem with the stride, keeping the waist anchored to the pelvis.
-            skirt=joint('skirt')
-            skirt.location=skirt.bone.matrix_local.to_quaternion().inverted() @ Vector((0,.015,.108+.019*bounce))
-            skirt.keyframe_insert('location',frame=frame,group=skirt.name)
-            pose_arm(rig,side,'run',frame,t)
-            rotate(joint('hair'),.613+.046*bounce,.045*sin(t-.62)+sign*.035*sin(2*t-.42))
+            swing=sign*cos(t-.34)
+            rotate(joint('leg'),-.08+.144*swing,.04*sign+.025*sin(t-.27))
+            rotate(joint('knee'),.18+.065*sign*sin(t-.68))
+            rotate(joint('foot'),.165+.14*sign*cos(t-1.13),-.045*sign,.10*sign)
+            rotate(joint('skirt'),-.022*swing,.021*sin(t-.69),.034*cos(t-.62))
+            pose_arm(rig,side,'lift',frame,t)
+            rotate(joint('hair'),.068+.028*cos(2*t-.68),.073*sin(t-.72))
         for bone in bones:
-            if bone.name.split('.')[0] in ('leg','knee','foot','chest','head','hair','upper_arm','forearm','hand','skirt','tail'):
+            if bone.name.split('.')[0] in ('root','leg','knee','foot','chest','head','hair','upper_arm','forearm','hand','skirt','tail'):
                 bone.keyframe_insert('rotation_quaternion',frame=frame,group=bone.name)
-    record(rig,'run',range(1,26),stride)
-    scene.frame_set(1)
+    record(rig,'lift',range(1,62,3),suspended)
+    expression(scene,'lift',61,{1:(0,0,.26,0,.36),23:(0,0,.13,0,.59),30:(0,0,.10,0,.66),
+                                33:(0,0,0,1,.72),37:(0,0,.09,0,.6),61:(0,0,.26,0,.36)})
 
 
 def expression(scene,name,length,keys):
@@ -187,8 +168,6 @@ def gestures(scene,rig):
 
 def add_motion(scene,rig):
     fit_knees(scene)
-    run(scene,rig)
-    expression(scene,'run',25,{1:(.13,0,0,0,.44),7:(.21,0,0,0,.72),13:(.13,0,0,0,.44),
-                               19:(.21,0,0,0,.72),25:(.13,0,0,0,.44)})
+    lift(scene,rig)
     gestures(scene,rig)
     scene.frame_set(1)
