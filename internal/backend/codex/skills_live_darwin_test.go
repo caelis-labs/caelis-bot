@@ -71,7 +71,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	// Instrument only this temporary installed bundle. Assert staged native reads
 	// without coupling the contract to the guide's editorial headings.
 	skillMarkers := map[string]string{}
-	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md"} {
+	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "references/a2ui-chat.md"} {
 		path := filepath.Join(filepath.Dir(skillPath), relative)
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -106,7 +106,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		if n == 2 {
 			var items []any
 			references := filepath.Join(filepath.Dir(skillPath), "references")
-			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), historyRelative} {
+			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), filepath.Join(references, "a2ui-chat.md"), historyRelative} {
 				args, _ := json.Marshal(map[string]any{"cmd": "cat '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'", "max_output_tokens": 8000})
 				item := map[string]any{"id": fmt.Sprintf("%s-%d", id, index), "type": "function_call", "name": "exec_command", "call_id": fmt.Sprintf("%s-%d", id, index), "arguments": string(args)}
 				items = append(items, item)
@@ -221,10 +221,33 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if strings.Count(initial[0], "# Personal Agent") != 1 || strings.Count(initial[0], userRules) != 1 {
 		t.Fatal("Codex did not load the Notebook rules and custom guidance exactly once")
 	}
-	if !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
-		!strings.Contains(initial[0], "Operate Caelis Bot tools for Worker tasks") ||
+	// Codex can show just the name and a root-relative path in model input.
+	// Verify the description at native discovery, independently of prompt layout.
+	var catalog struct {
+		Data []struct {
+			Skills []struct {
+				Name, Path, Description string
+				Enabled                 bool
+			}
+		}
+	}
+	if err := callDecode(ctx, s.client, "skills/list", map[string]any{"cwds": []string{vault.Path()}}, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	discovered := false
+	for _, group := range catalog.Data {
+		for _, skill := range group.Skills {
+			if skill.Enabled && skill.Path == canonicalSkillPath && skill.Name == "bot-core" && strings.Contains(skill.Description, "A2UI") {
+				discovered = true
+			}
+		}
+	}
+	if !discovered {
+		t.Fatal("native catalog missing enabled bot-core metadata for this Notebook")
+	}
+	if !strings.Contains(initial[0], "- bot-core:") || !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
 		strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
-		t.Fatal("native skill metadata absent or body eagerly loaded")
+		t.Fatal("native skill name or path absent, or body eagerly loaded")
 	}
 	if !strings.Contains(initial[1], skillMarkers["SKILL.md"]) || strings.Contains(initial[1], skillMarkers["references/tasks.md"]) || !strings.Contains(initial[2], skillMarkers["references/tasks.md"]) {
 		t.Fatal("native file tools did not progressively load skill")
@@ -232,8 +255,8 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if strings.Contains(initial[1], skillMarkers["references/interactions.md"]) || !strings.Contains(initial[2], skillMarkers["references/interactions.md"]) {
 		t.Fatal("interaction policy reference was not progressively loaded")
 	}
-	for _, marker := range []string{skillMarkers["references/telegram-setup.md"]} {
-		if strings.Contains(initial[1], marker) || !strings.Contains(initial[2], marker) {
+	for _, marker := range []string{skillMarkers["references/telegram-setup.md"], skillMarkers["references/a2ui-chat.md"]} {
+		if strings.Contains(initial[0], marker) || strings.Contains(initial[1], marker) || !strings.Contains(initial[2], marker) {
 			t.Fatal("conditional guide did not load", marker)
 		}
 	}

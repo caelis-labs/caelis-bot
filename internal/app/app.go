@@ -582,7 +582,7 @@ func (a *Application) startRuntime() error {
 		return err
 	}
 	if a.eventCallbacks == nil {
-		if svc, cbErr := eventcallback.Start(a.root, eventcallback.Options{}); cbErr != nil {
+		if svc, cbErr := eventcallback.Start(a.root, eventcallback.Options{Warn: a.host.ReportError}); cbErr != nil {
 			if a.host.ReportError != nil {
 				a.host.ReportError(cbErr)
 			}

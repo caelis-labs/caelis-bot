@@ -45,7 +45,7 @@ func (s *Store) NextCheck(provider string, now time.Time) time.Time {
 	now = now.UTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.readOnly {
 		return time.Time{}
 	}
 
@@ -100,7 +100,7 @@ func (s *Store) Tick(ctx context.Context, provider string, now time.Time, d Wake
 	// Serialize Tick per provider so concurrent ticks cannot race reconciliation
 	// or mistake an actively dispatching Submit for a failed-write remnant.
 	s.mu.Lock()
-	if s.closed || s.ticking[provider] {
+	if s.closed || s.readOnly || s.ticking[provider] {
 		s.mu.Unlock()
 		return nil
 	}

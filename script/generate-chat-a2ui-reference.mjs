@@ -16,9 +16,72 @@ if (signatures.length !== 2 || signatures.some(section => !section.includes('•
  throw Error('Review upstream Express signatures before regenerating');
 }
 
-const local = `# Present results with chat cards
+const local = `# Present results with A2UI
 
-Put the useful conclusion in Markdown and the structured details at the point where they belong. Use Text headings for hierarchy, List for repeated records, Table for comparisons with shared columns, and charts for numeric comparisons, trends or shares.
+Use a card without waiting to be asked when it helps the user scan several
+records, compare trade-offs, see a trend or choose a next step. Use plain text
+for a single fact, a short update or a simple answer. Respect the requested
+format. Lead with the conclusion in prose and put the card where its details
+belong. Avoid repeating the whole card in text.
+
+## Everyday examples
+
+Send the inline block as shown, without the surrounding code fence. Keep the
+tags at column one on separate lines, with blank lines between prose and the
+block. Replace the sample data with verified facts.
+
+### Scan a list
+
+\`\`\`text
+Your last pickup is at 11:30.
+
+<a2ui>
+$/stops = [{place:"Library",time:"10:00"},{place:"Florist",time:"10:45"},{place:"Bakery",time:"11:30"}]
+root = Card(List(_template($/stops,stop)))
+stop = Row([Text($place),Text($time)],justify="spaceBetween")
+</a2ui>
+\`\`\`
+
+### Compare shared fields
+
+\`\`\`text
+The train saves 20 minutes for an extra $5.
+
+<a2ui>
+root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"]])
+</a2ui>
+\`\`\`
+
+### Ask for a preference
+
+\`\`\`text
+How would you like to get to the park? Choose below or reply with “walking” or “cycling”.
+
+<a2ui>
+$/mode = []
+root = Card(Column([mode,clear,send]))
+mode = ChoicePicker(label="Travel mode",variant="mutuallyExclusive",options=[{label:"Walking",value:"walking"},{label:"Cycling",value:"cycling"}],value=$/mode)
+clear = Button(Text("Clear"),action=Event("set",{"/mode":[]}))
+send = Button(Text("Suggest a route"),enabled=present($/mode),action=Event("submit",{mode:$/mode},userMessage="Suggest a {mode} route to the park."))
+</a2ui>
+\`\`\`
+
+## Interaction and fallback
+
+- Keep essential facts and options visible initially. Desktop and Web support
+  local controls. \`set\` changes existing absolute paths together using pre-click
+  values. Reopening history restores initial values and sends nothing.
+- Only an explicit desktop \`submit\` click sends the filled template as ordinary
+  user text to the original Session. Label the action clearly and include only
+  the necessary fields. Keep secrets out. Web cannot submit. Offer a text reply
+  for preferences when controls are unavailable.
+- Keep approvals and pending questions on their original requests with their
+  exact choices. A card cannot grant permission, run tools or prove success.
+  If an outcome is unknown, check the original receipt without repeating the action.
+- Telegram and Weixin show the initial card as static Markdown, including
+  data, fields and button labels. If a card cannot be validated or displayed,
+  give the useful result in text. For an unavailable channel card, point to the
+  original in Caelis Bot chat and retain the original delivery receipt.
 
 ## Compose the card
 
@@ -27,30 +90,35 @@ Put the useful conclusion in Markdown and the structured details at the point wh
 - Use \`width="compact"\` or \`width="reading"\` on the group to center it at a readable width. Use \`width="fill"\` on a card or group that needs the full chat measure. Use \`fill=true\` on Button to align it with a field, plus \`variant="primary"\` for the main action or \`"borderless"\` for a quiet action. Use bound \`selected\` and \`align="start"\` for a list of choices.
 - Use Text variants \`"heading"\`, \`"title"\` and \`"caption"\` for sections, labels and detail. Use the default theme and label each state in text. Text and Icon support the success, warning and danger tones. Icon's optional \`variant="badge"\` and \`tone="accent"\` emphasize a decorative glyph. Icon accepts the v1.0 names or \`{svgPath:"…"}\` in a 24 × 24 view box. Bind the name or path when the icon changes with state. Text supports basic Markdown formatting.
 - Image takes a URL or data binding. Use HTTP(S), a same-origin relative URL, or an inline \`data:image/…\` URL. Describe informative images. In chat, a retained image link or an image attached or generated in the same turn can also be referenced by its authorized handle or matching name. \`asset:caelis-avatar\` continues to work in saved cards.
-- Use grouped BarChart or LineChart series as \`{name, values, tone?}\` with values matching the category labels. Use PieChart slices as \`{label, value, tone?}\` with non-negative values and a positive total, or \`donut=true\` for a ring. Include the unit when relevant. Grid and Cell remain available for equal columns and spans.
+- Compare amounts with BarChart, trends with LineChart and shares with PieChart. Use grouped BarChart or LineChart series as \`{name, values, tone?}\` with values matching the category labels. Use PieChart slices as \`{label, value, tone?}\` with non-negative values and a positive total, or \`donut=true\` for a ring. Include the unit when relevant. Grid and Cell remain available for equal columns and spans.
 
-## Bind and test interactions
+## Bind data and actions
 
-Initialize data with \`$/path = value\`. Bind inputs to initialized paths, label each field and use \`?required("…")\` or \`?numberInRange(0,"…")\` for validation. TextField yields text. Use \`List(_template($/items,item))\` and read each item with relative paths such as \`$name\`. Define one \`root\`, keep strings on one line with double quotes, and pass literal values for arguments marked static. The limit is 40 components, 12 collection entries and five nested function calls per branch.
+Define one \`root\`. Use double-quoted, single-line strings and literal values
+for static arguments. Stay within 40 components, 12 collection entries and
+five nested function calls per branch.
 
-\`\`\`text
-$/ready = false
-root = Card(Column([Text("Sample draft","heading"),preview,open],gap="roomy",width="compact"),width="fill")
-preview = Show($/ready,Text("Your preview is ready."))
-open = Button(Text("Show preview"),variant="primary",fill=true,action=Event("set",{"/ready":true}))
-\`\`\`
+Initialize data with \`$/path = value\`. Bind inputs to initialized paths and
+label each field. TextField yields text. Validate with \`?required("…")\` or
+\`?numberInRange(0,"…")\`. In a List template, use relative paths such as \`$place\`.
+Use \`Show\`, \`enabled\` and \`selected\` to reflect the same state. Give Button a
+Text child or an Icon child with an accessible Button \`label\`. Use \`openUrl(url)\`
+for an HTTP(S) link the user can open on click.
 
-A set event updates existing absolute paths in one local operation using the pre-click values. Use a Text child, or an Icon child with the Button’s accessible \`label\`. Use \`openUrl(url)\` as a Button action to open HTTP(S) on click. Use \`Show\`, \`enabled\` and \`selected\` to reflect the same data. A submit button sends ordinary user text back to the Session that supplied the card. For example, use \`Event("submit",{city:$/city},userMessage="Check the weather in {city}.")\`. Include only the fields needed for that request. Use sample data in demonstrations and keep secrets out of cards. Inputs reset when chat is reopened. Telegram and Weixin read the initial card as Markdown, including the chart data, fields and action labels.
+## Preview and deliver a file
 
-If a channel shows an unavailable card, point the user to the original card in
-Caelis Bot chat. Keep the original result and its delivery receipt when checking
-what happened.
+For a complex card, save just the Express body without tags as a UTF-8 \`.a2ui\`
+file in Notebook. Choose it in the [offline preview](../assets/a2ui-preview.html).
+Try wide and narrow layouts, test controls and fix diagnostics. Preview actions
+stay local. Inline image data works offline. Use **Choose companion images** for
+relative filenames when opening the HTML locally. Remote images need connectivity
+unless cached.
 
-## Preview and deliver
-
-For an inline card, put \`<a2ui>\` and \`</a2ui>\` on their own lines at column one, with blank lines separating the block from prose. For a complex card, save the Express body alone as a UTF-8 \`.a2ui\` file in Notebook. Choose the file in the installed [offline preview](../assets/a2ui-preview.html), try the controls at wide and narrow widths and fix diagnostics. Preview actions stay local. Inline image data works offline. Use Choose companion images for a relative filename when opening the HTML locally. A remote image needs connectivity unless the browser already cached it. Use the catalog below with the existing Express syntax and set and submit events.
-
-With Node.js 24+, \`node "<skill-assets>/a2ui-check.mjs" "card.a2ui"\` returns diagnostics or the exact SHA-256 fragment. Add \`--preview "new-preview.html"\` to embed the draft in an offline HTML preview. In Codex, put a standalone Markdown link with that exact fragment in the reply. In Caelis, publish the checked file with its \`.a2ui\` name using \`PublishArtifact\`. Recheck after edits.
+With Node.js 24+, \`node "<skill-assets>/a2ui-check.mjs" "card.a2ui"\` returns
+diagnostics or the exact SHA-256 fragment. Add \`--preview "new-preview.html"\`
+to embed the draft in an offline preview. In Codex, send a standalone Markdown
+link with that exact fragment. In Caelis, use \`PublishArtifact\` with the checked
+file's \`.a2ui\` name. Recheck after edits.
 
 ## Catalog signatures
 

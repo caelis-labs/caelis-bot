@@ -197,7 +197,6 @@ async page=>{
  await taskRow(running).getByRole('img',{name:'运行中',exact:true}).waitFor();
  await chat.locator('.task-message-action').filter({hasText:legacy.title}).click();
  await pane.locator('.worker-turn-terminal, .worker-run-failed').waitFor();
- await pane.locator('.worker-turn-process > button').click();
  await pane.getByText('旧记录仍可阅读。').waitFor();
  await pane.getByRole('tab',{name:legacy.title,exact:true}).hover();
  check(await tooltip.innerText()===legacy.title,'legacy record invented provider or model');

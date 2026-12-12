@@ -9,141 +9,87 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
+	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	_ "modernc.org/sqlite"
 )
-
-var callbackIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 const maxMergedReadRanges = 64
 
 type Store struct {
-	mu           sync.Mutex
-	db           *sql.DB
-	path         string
-	opts         Options
-	closed       bool
-	notified     map[string]map[string]bool // provider -> set of receiptIDs covered by an accepted wake in this process
-	nextWakerID  uint64
-	wakers       map[string]map[uint64]func() // provider -> id -> non-blocking wake signal
-	ticking      map[string]bool              // provider -> serialized Tick in flight
-	deferredWake map[string]string            // provider -> wakeID confirmed deferred whose DB clear failed
+	mu             sync.Mutex
+	db             *sql.DB
+	readOnly       bool
+	pendingChanged chan struct{}
+	opts           Options
+	closed         bool
+	notified       map[string]map[string]bool // provider -> set of receiptIDs covered by an accepted wake in this process
+	nextWakerID    uint64
+	wakers         map[string]map[uint64]func() // provider -> id -> non-blocking wake signal
+	ticking        map[string]bool              // provider -> serialized Tick in flight
+	deferredWake   map[string]string            // provider -> wakeID confirmed deferred whose DB clear failed
 }
 
-func Open(path string, opts Options) (*Store, error) {
-	if !filepath.IsAbs(path) {
-		return nil, errors.New("callback store requires an absolute path")
+// Open only an existing database. Never repair missing or damaged history
+// by creating a fresh store. A read-only copy cannot accept or settle work.
+func openExisting(path string, opts Options, readOnly bool) (*Store, error) {
+	mode := "rw"
+	if readOnly {
+		mode = "ro"
 	}
-	opts = opts.withDefaults()
-	if err := localstate.EnsurePrivateDirectory(filepath.Dir(path)); err != nil {
-		return nil, err
+	uriPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
 	}
-	if info, err := os.Lstat(path); err == nil && (!info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
-		return nil, errors.New("callback store path must be a regular file")
-	} else if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	protectErr := localstate.ProtectOpenFile(f)
-	closeErr := f.Close()
-	if err := errors.Join(protectErr, closeErr); err != nil {
-		return nil, err
-	}
-
-	db, err := sql.Open("sqlite", path)
+	uri := url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=" + mode}
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := initSchema(db); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("initialize callback store: %w", err)
-	}
-
 	s := &Store{
 		db:           db,
-		path:         path,
-		opts:         opts,
+		opts:         opts.withDefaults(),
+		readOnly:     readOnly,
 		notified:     map[string]map[string]bool{},
 		wakers:       map[string]map[uint64]func(){},
 		ticking:      map[string]bool{},
 		deferredWake: map[string]string{},
 	}
-	if err := s.recoverStartup(); err != nil {
+	if err := s.restore(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func initSchema(db *sql.DB) error {
-	_, err := db.Exec(`
-		PRAGMA synchronous=FULL;
-		PRAGMA busy_timeout=5000;
-		CREATE TABLE IF NOT EXISTS callback_tickets (
-			provider TEXT NOT NULL,
-			callback_id TEXT NOT NULL,
-			ticket_id TEXT NOT NULL UNIQUE,
-			token_hash TEXT NOT NULL,
-			fingerprint TEXT NOT NULL,
-			label TEXT NOT NULL,
-			context TEXT NOT NULL,
-			origin_requests_json TEXT NOT NULL DEFAULT '[]',
-			status TEXT NOT NULL,
-			created_at INTEGER NOT NULL,
-			expires_at INTEGER NOT NULL,
-			settled_at INTEGER NOT NULL DEFAULT 0,
-			receipt_id TEXT NOT NULL DEFAULT '',
-			received_at INTEGER NOT NULL DEFAULT 0,
-			content_type TEXT NOT NULL DEFAULT '',
-			body_bytes INTEGER NOT NULL DEFAULT 0,
-			body_sha256 TEXT NOT NULL DEFAULT '',
-			PRIMARY KEY (provider, callback_id)
-		);
-		CREATE INDEX IF NOT EXISTS idx_callback_tickets_ticket ON callback_tickets(ticket_id);
-		CREATE INDEX IF NOT EXISTS idx_callback_tickets_status ON callback_tickets(provider, status, expires_at);
-		CREATE TABLE IF NOT EXISTS callback_letters (
-			provider TEXT NOT NULL,
-			callback_id TEXT NOT NULL,
-			receipt_id TEXT NOT NULL UNIQUE,
-			received_at INTEGER NOT NULL,
-			expires_at INTEGER NOT NULL,
-			content_type TEXT NOT NULL,
-			body TEXT NOT NULL,
-			body_bytes INTEGER NOT NULL,
-			body_sha256 TEXT NOT NULL,
-			read_ranges_json TEXT NOT NULL DEFAULT '[]',
-			PRIMARY KEY (provider, callback_id)
-		);
-		CREATE INDEX IF NOT EXISTS idx_callback_letters_order ON callback_letters(provider, received_at, callback_id);
-		CREATE TABLE IF NOT EXISTS callback_wakes (
-			provider TEXT PRIMARY KEY,
-			coalesce_until INTEGER NOT NULL DEFAULT 0,
-			last_wake_at INTEGER NOT NULL DEFAULT 0,
-			pending_wake_id TEXT NOT NULL DEFAULT '',
-			pending_wake_count INTEGER NOT NULL DEFAULT 0,
-			pending_wake_status TEXT NOT NULL DEFAULT '',
-			pending_wake_origins_json TEXT NOT NULL DEFAULT '[]',
-			pending_wake_receipts_json TEXT NOT NULL DEFAULT '[]'
-		);
-	`)
-	if err != nil {
+func (s *Store) restore() error {
+	if _, err := s.db.Exec(`PRAGMA busy_timeout=1000; PRAGMA synchronous=FULL;`); err != nil {
 		return err
 	}
-	return ensureCallbackWakeColumns(db)
+	// Validate the shared legacy columns before migrating the wake ledger.
+	for _, query := range []string{
+		`SELECT provider,callback_id,ticket_id,token_hash,fingerprint,label,context,origin_requests_json,status,created_at,expires_at,settled_at,receipt_id,received_at,content_type,body_bytes,body_sha256 FROM callback_tickets LIMIT 0`,
+		`SELECT provider,callback_id,receipt_id,received_at,expires_at,content_type,body,body_bytes,body_sha256,read_ranges_json FROM callback_letters LIMIT 0`,
+		`SELECT provider,coalesce_until,last_wake_at,pending_wake_id,pending_wake_count,pending_wake_status,pending_wake_origins_json FROM callback_wakes LIMIT 0`,
+	} {
+		if _, err := s.db.Exec(query); err != nil {
+			return err
+		}
+	}
+	if s.readOnly {
+		return nil
+	}
+	if err := ensureCallbackWakeColumns(s.db); err != nil {
+		return err
+	}
+	return s.recoverStartup()
 }
 
 func ensureCallbackWakeColumns(db *sql.DB) error {
@@ -192,7 +138,7 @@ func (s *Store) recoverStartup() error {
 	}
 	// Clear stale coalesce_until so surviving unread letters can wake once idle
 	// (still bounded by persisted last_wake_at + MinWakeInterval).
-	if _, err := tx.Exec(`UPDATE callback_wakes SET coalesce_until = 0`); err != nil {
+	if _, err := tx.Exec(`UPDATE callback_wakes SET coalesce_until = 0 WHERE coalesce_until != 0`); err != nil {
 		return err
 	}
 	if err := s.cleanupTx(tx, s.opts.Now()); err != nil {
@@ -265,7 +211,7 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func registrationFingerprint(req RegisterRequest) string {
+func registrationFingerprint(req LegacyRequest) string {
 	b, _ := json.Marshal(struct {
 		ID         string `json:"id"`
 		Label      string `json:"label"`
@@ -274,130 +220,6 @@ func registrationFingerprint(req RegisterRequest) string {
 		Until      string `json:"until"`
 	}{req.ID, req.Label, req.Context, req.TTLSeconds, req.Until})
 	return sha256Hex(b)
-}
-
-func (s *Store) Register(provider string, req RegisterRequest) (Registration, error) {
-	if provider == "" || !callbackIDPattern.MatchString(req.ID) {
-		return Registration{}, fmt.Errorf("%w: id must match ^[A-Za-z0-9_-]{1,64}$", ErrInvalidArguments)
-	}
-	if req.Label == "" {
-		req.Label = req.ID
-	}
-	if strings.TrimSpace(req.Label) == "" || len(req.Label) > 160 || len(req.Context) > 4096 {
-		return Registration{}, fmt.Errorf("%w: label and context must be bounded", ErrInvalidArguments)
-	}
-	if req.TTLSeconds != 0 && req.Until != "" {
-		return Registration{}, fmt.Errorf("%w: specify either ttlSeconds or until, not both", ErrInvalidArguments)
-	}
-
-	var parsedUntil time.Time
-	if req.Until != "" {
-		parsed, err := time.Parse(time.RFC3339, req.Until)
-		if err != nil {
-			return Registration{}, fmt.Errorf("%w: until must be RFC3339 with offset", ErrInvalidArguments)
-		}
-		parsedUntil = parsed.UTC()
-	}
-	if req.TTLSeconds != 0 {
-		ttl := time.Duration(req.TTLSeconds) * time.Second
-		if ttl < MinTicketTTL || ttl > MaxTicketTTL {
-			return Registration{}, fmt.Errorf("%w: ttlSeconds must be between 30 and 604800", ErrInvalidArguments)
-		}
-	}
-
-	fp := registrationFingerprint(req)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return Registration{}, ErrStoreClosed
-	}
-	now := s.opts.Now().UTC()
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return Registration{}, err
-	}
-	defer tx.Rollback()
-
-	if err := s.cleanupTx(tx, now); err != nil {
-		return Registration{}, err
-	}
-
-	if existing, existingFP, ok, err := queryTicketTx(tx, provider, req.ID); err != nil {
-		return Registration{}, err
-	} else if ok {
-		if existingFP != fp {
-			return Registration{}, ErrIDConflict
-		}
-		if err := tx.Commit(); err != nil {
-			return Registration{}, err
-		}
-		return Registration{Ticket: existing, Duplicate: true}, nil
-	}
-
-	// Dynamic relative TTL bounds apply only when minting a new ticket so
-	// idempotent retries of an existing until-based registration still resolve
-	// against its original identity without re-disclosing the token.
-	var expiresAt time.Time
-	switch {
-	case req.Until != "":
-		ttl := parsedUntil.Sub(now)
-		if ttl < MinTicketTTL || ttl > MaxTicketTTL {
-			return Registration{}, fmt.Errorf("%w: until must be between 30s and 7d in the future", ErrInvalidArguments)
-		}
-		expiresAt = parsedUntil
-	case req.TTLSeconds != 0:
-		expiresAt = now.Add(time.Duration(req.TTLSeconds) * time.Second)
-	default:
-		expiresAt = now.Add(s.opts.DefaultTicketTTL)
-	}
-
-	var activeCount int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM callback_tickets WHERE provider = ? AND status = ?`, provider, StatusPending).Scan(&activeCount); err != nil {
-		return Registration{}, err
-	}
-	if activeCount >= s.opts.MaxActiveTickets {
-		return Registration{}, ErrTicketLimit
-	}
-
-	ticketID := "cbtk_" + rand.Text()
-	token := "cbsec_" + rand.Text() + rand.Text()
-	tokenHash := sha256Hex([]byte(token))
-	originsJSON, _ := json.Marshal(slices.Clone(req.OriginRequests))
-	if req.OriginRequests == nil {
-		originsJSON = []byte("[]")
-	}
-
-	_, err = tx.Exec(`
-		INSERT INTO callback_tickets (
-			provider, callback_id, ticket_id, token_hash, fingerprint,
-			label, context, origin_requests_json, status, created_at, expires_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		provider, req.ID, ticketID, tokenHash, fp,
-		req.Label, req.Context, string(originsJSON), StatusPending,
-		now.UnixNano(), expiresAt.UnixNano(),
-	)
-	if err != nil {
-		return Registration{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Registration{}, err
-	}
-
-	return Registration{
-		Ticket: Ticket{
-			Provider:  provider,
-			ID:        req.ID,
-			TicketID:  ticketID,
-			Label:     req.Label,
-			Context:   req.Context,
-			Status:    StatusPending,
-			CreatedAt: now,
-			ExpiresAt: expiresAt,
-		},
-		DeliveryToken: token,
-	}, nil
 }
 
 func (s *Store) Remove(provider, callbackID string) error {
@@ -446,6 +268,7 @@ func (s *Store) Remove(provider, callbackID string) error {
 	if err != nil {
 		return err
 	}
+	s.signalPendingChange()
 	if removedLetter {
 		s.notifyProvider(provider)
 	}
@@ -470,12 +293,12 @@ func (s *Store) AuthorizeDelivery(ticketID, token string) error {
 
 	var (
 		storedHash, status, receiptID string
-		expiresNano                   int64
+		createdNano, expiresNano      int64
 	)
 	err := s.db.QueryRow(`
-		SELECT token_hash, status, expires_at, receipt_id
+		SELECT token_hash, status, created_at,expires_at, receipt_id
 		FROM callback_tickets
-		WHERE ticket_id = ?`, ticketID).Scan(&storedHash, &status, &expiresNano, &receiptID)
+		WHERE ticket_id = ?`, ticketID).Scan(&storedHash, &status, &createdNano, &expiresNano, &receiptID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrInvalidTicket
 	}
@@ -491,16 +314,30 @@ func (s *Store) AuthorizeDelivery(ticketID, token string) error {
 	if receiptID != "" {
 		return nil
 	}
+	return validatePending(status, createdNano, expiresNano, now)
+}
+
+const (
+	minLegacyTTL = 30 * time.Second
+	maxLegacyTTL = 7 * 24 * time.Hour
+)
+
+func validatePending(status string, created, expires int64, now time.Time) error {
 	switch status {
 	case StatusRevoked:
 		return ErrTicketRevoked
 	case StatusExpired:
 		return ErrTicketExpired
+	case StatusPending:
+		if now.UnixNano() >= expires {
+			return ErrTicketExpired
+		}
+		ttl := time.Unix(0, expires).Sub(time.Unix(0, created))
+		if created <= now.UnixNano() && ttl >= minLegacyTTL && ttl <= maxLegacyTTL {
+			return nil
+		}
 	}
-	if !now.Before(time.Unix(0, expiresNano).UTC()) {
-		return ErrTicketExpired
-	}
-	return nil
+	return ErrInvalidTicket
 }
 
 // Deliver validates the single-use ticket and durably records one letter.
@@ -516,7 +353,6 @@ func (s *Store) Deliver(ticketID, token, contentType string, body []byte) (Deliv
 		contentType = "text/plain"
 	}
 
-	now := s.opts.Now().UTC()
 	tokenHash := sha256Hex([]byte(token))
 	bodySHA := sha256Hex(body)
 	bodyLen := len(body)
@@ -536,15 +372,15 @@ func (s *Store) Deliver(ticketID, token, contentType string, body []byte) (Deliv
 
 		var (
 			provider, callbackID, storedHash, status, receiptID, storedCT, storedSHA string
-			expiresNano, receivedNano                                                int64
+			createdNano, expiresNano, receivedNano                                   int64
 			storedBytes                                                              int
 		)
 		err = tx.QueryRow(`
-			SELECT provider, callback_id, token_hash, status, expires_at,
+			SELECT provider, callback_id, token_hash, status, created_at,expires_at,
 			       receipt_id, received_at, content_type, body_bytes, body_sha256
 			FROM callback_tickets
 			WHERE ticket_id = ?`, ticketID).Scan(
-			&provider, &callbackID, &storedHash, &status, &expiresNano,
+			&provider, &callbackID, &storedHash, &status, &createdNano, &expiresNano,
 			&receiptID, &receivedNano, &storedCT, &storedBytes, &storedSHA,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -577,18 +413,9 @@ func (s *Store) Deliver(ticketID, token, contentType string, body []byte) (Deliv
 			return DeliveryReceipt{}, false, "", ErrTicketUsed
 		}
 
-		switch status {
-		case StatusRevoked:
-			return DeliveryReceipt{}, false, "", ErrTicketRevoked
-		case StatusExpired:
-			return DeliveryReceipt{}, false, "", ErrTicketExpired
-		}
-
-		if !now.Before(time.Unix(0, expiresNano).UTC()) {
-			_, _ = tx.Exec(`UPDATE callback_tickets SET status = ?, settled_at = ? WHERE provider = ? AND callback_id = ?`,
-				StatusExpired, now.UnixNano(), provider, callbackID)
-			_ = tx.Commit()
-			return DeliveryReceipt{}, false, "", ErrTicketExpired
+		now := s.opts.Now().UTC()
+		if err := validatePending(status, createdNano, expiresNano, now); err != nil {
+			return DeliveryReceipt{}, false, "", err
 		}
 
 		// Clean expired rows before checking unread inbox quotas.
@@ -657,6 +484,7 @@ func (s *Store) Deliver(ticketID, token, contentType string, body []byte) (Deliv
 		return DeliveryReceipt{}, false, err
 	}
 	if notifyProv != "" {
+		s.signalPendingChange()
 		s.notifyProvider(notifyProv)
 	}
 	return receipt, duplicate, nil
@@ -674,15 +502,20 @@ func (s *Store) ListTickets(provider string) ([]Ticket, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := s.cleanupTx(tx, now); err != nil {
-		return nil, err
-	}
+
 	rows, err := tx.Query(`
 		SELECT callback_id, ticket_id, label, context, status, created_at, expires_at, settled_at,
 		       receipt_id, received_at, content_type, body_bytes, body_sha256
 		FROM callback_tickets
-		WHERE provider = ? AND status IN (?, ?)
-		ORDER BY created_at ASC, callback_id ASC`, provider, StatusPending, StatusDelivered)
+		WHERE provider = ? AND (
+			(status = ? AND expires_at > ?) OR
+			(status = ? AND EXISTS (
+				SELECT 1 FROM callback_letters l
+				WHERE l.provider = callback_tickets.provider
+					AND l.callback_id = callback_tickets.callback_id AND l.expires_at > ?
+			))
+		)
+		ORDER BY created_at ASC, callback_id ASC`, provider, StatusPending, now.UnixNano(), StatusDelivered, now.UnixNano())
 	if err != nil {
 		return nil, err
 	}
@@ -705,28 +538,44 @@ func (s *Store) ListTickets(provider string) ([]Ticket, error) {
 }
 
 func (s *Store) GetTicket(provider, callbackID string) (Ticket, bool, error) {
-	now := s.opts.Now().UTC()
+	ticket, _, ok, err := s.readTicket(provider, callbackID)
+	return ticket, ok, err
+}
+
+// Metadata reads project expiry without performing global retention writes.
+func (s *Store) readTicket(provider, callbackID string) (Ticket, string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return Ticket{}, false, ErrStoreClosed
+		return Ticket{}, "", false, ErrStoreClosed
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return Ticket{}, false, err
+		return Ticket{}, "", false, err
 	}
 	defer tx.Rollback()
-	if err := s.cleanupTx(tx, now); err != nil {
-		return Ticket{}, false, err
+	ticket, fp, ok, err := queryTicketTx(tx, provider, callbackID)
+	if err != nil || !ok {
+		return Ticket{}, "", false, err
 	}
-	t, _, ok, err := queryTicketTx(tx, provider, callbackID)
-	if err != nil {
-		return Ticket{}, false, err
+	now := s.opts.Now()
+	if !ticket.SettledAt.IsZero() && !ticket.SettledAt.Add(s.opts.SettledRetention).After(now) {
+		return Ticket{}, "", false, nil
 	}
-	if err := tx.Commit(); err != nil {
-		return Ticket{}, false, err
+	if ticket.Status == StatusPending && !ticket.ExpiresAt.After(now) {
+		ticket.Status = StatusExpired
 	}
-	return t, ok, nil
+	if ticket.Status == StatusDelivered {
+		var expires int64
+		if err := tx.QueryRow(`SELECT expires_at FROM callback_letters WHERE provider = ? AND callback_id = ?`, provider, callbackID).Scan(&expires); err != nil {
+			return Ticket{}, "", false, err
+		}
+		if expires <= now.UnixNano() {
+			ticket.Status = StatusExpired
+			ticket.Unread = false
+		}
+	}
+	return ticket, fp, true, nil
 }
 
 func (s *Store) UnreadCount(provider string) (int, error) {
@@ -741,11 +590,9 @@ func (s *Store) UnreadCount(provider string) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if err := s.cleanupTx(tx, now); err != nil {
-		return 0, err
-	}
+
 	var count int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM callback_letters WHERE provider = ?`, provider).Scan(&count); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM callback_letters WHERE provider = ? AND expires_at > ?`, provider, now.UnixNano()).Scan(&count); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -766,17 +613,15 @@ func (s *Store) ListInbox(provider string) ([]LetterSummary, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := s.cleanupTx(tx, now); err != nil {
-		return nil, err
-	}
+
 	rows, err := tx.Query(`
 		SELECT l.callback_id, l.receipt_id, COALESCE(t.label, l.callback_id), l.received_at,
 		       l.expires_at, l.content_type, l.body_bytes, l.body_sha256
 		FROM callback_letters l
 		LEFT JOIN callback_tickets t
 		  ON t.provider = l.provider AND t.callback_id = l.callback_id
-		WHERE l.provider = ?
-		ORDER BY l.received_at ASC, l.callback_id ASC`, provider)
+		WHERE l.provider = ? AND l.expires_at > ?
+		ORDER BY l.received_at ASC, l.callback_id ASC`, provider, now.UnixNano())
 	if err != nil {
 		return nil, err
 	}
@@ -852,9 +697,6 @@ func (s *Store) ReadLetterPage(provider, callbackID, cursor string, maxBytes int
 		return LetterPage{}, err
 	}
 	defer tx.Rollback()
-	if err := s.cleanupTx(tx, now); err != nil {
-		return LetterPage{}, err
-	}
 
 	var (
 		receiptID, contentType, body, bodySHA, label, contextText string
@@ -867,7 +709,7 @@ func (s *Store) ReadLetterPage(provider, callbackID, cursor string, maxBytes int
 		FROM callback_letters l
 		LEFT JOIN callback_tickets t
 		  ON t.provider = l.provider AND t.callback_id = l.callback_id
-		WHERE l.provider = ? AND l.callback_id = ?`, provider, callbackID).Scan(
+		WHERE l.provider = ? AND l.callback_id = ? AND l.expires_at > ?`, provider, callbackID, now.UnixNano()).Scan(
 		&receiptID, &receivedNano, &expiresNano, &contentType, &body, &bodyBytes, &bodySHA, &label, &contextText,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1081,16 +923,14 @@ func (s *Store) Cleanup(now time.Time) error {
 	return tx.Commit()
 }
 
+const expirePendingSQL = `UPDATE callback_tickets SET status = ?, settled_at = ?
+ WHERE status = ? AND expires_at <= ?`
+
 func (s *Store) cleanupTx(tx *sql.Tx, now time.Time) error {
 	nowNano := now.UnixNano()
 
 	// 1. Expire unused pending tickets past their deadline.
-	if _, err := tx.Exec(`
-		UPDATE callback_tickets
-		SET status = ?, settled_at = ?
-		WHERE status = ? AND expires_at <= ?`,
-		StatusExpired, nowNano, StatusPending, nowNano,
-	); err != nil {
+	if _, err := tx.Exec(expirePendingSQL, StatusExpired, nowNano, StatusPending, nowNano); err != nil {
 		return err
 	}
 

@@ -65,6 +65,11 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	}
 	args, err := tc.Decode(def.InputSchema, raw)
 	if err != nil {
+		if name == "bot_schedule_update" {
+			if legacy, e := tc.Decode(legacyCallbackSchema, raw); e == nil {
+				return r.lookupLegacyCallback(legacy["request"].(map[string]any))
+			}
+		}
 		return compactError("invalid_arguments", err)
 	}
 	if name == "bot_dream" {
@@ -161,7 +166,7 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 		}
 		return compactError("unavailable", errors.New("original calendar arrangement unavailable"))
 	}
-	if out, handled := r.callbackSchedule(ctx, name, q); handled {
+	if out, handled := r.callbackSchedule(name, q); handled {
 		return out
 	}
 	if out, handled := r.eventSchedule(ctx, name, q); handled {
@@ -171,7 +176,13 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 	if name == "bot_schedule" {
 		switch kind {
 		case "context":
-			return compactValue(map[string]any{"ok": true, "data": r.Clock(), "eventCallbackAvailable": r.eventCallbackAvailable(), "unreadCallbacks": r.unreadCallbackCount()}, false)
+			value := map[string]any{"ok": true, "data": r.Clock(), "eventCallbackAvailable": false}
+			if svc := r.eventCallbackService(); svc != nil {
+				if n, err := svc.UnreadCount(r.provider); err == nil {
+					value["unreadCallbacks"] = n
+				}
+			}
+			return compactValue(value, false)
 		case "list":
 			return r.schedulePage(q)
 		case "read":
@@ -205,6 +216,8 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 			}
 		}
 		out = r.callLegacyTool(ctx, "bot_reminders", encoded(args))
+	default:
+		return compactError("invalid_arguments", errors.New("Unsupported schedule operation"))
 	}
 	res := compact(out, nil)
 	res.StructuredContent["clock"] = r.Clock()
@@ -243,8 +256,16 @@ func (r *Runtime) schedulePage(q map[string]any) api.ToolResult {
 			items = append(items, item)
 		}
 	}
-	if (kind == "" || kind == "callback") && r.eventCallbackService() != nil {
-		if tickets, err := r.eventCallbackService().ListTickets(r.provider); err == nil {
+	svc := r.eventCallbackService()
+	if kind == "callback" && svc == nil {
+		return callbackHistoryError()
+	}
+	if (kind == "" || kind == "callback") && svc != nil {
+		if tickets, err := svc.ListTickets(r.provider); err != nil {
+			if kind == "callback" {
+				return callbackHistoryError()
+			}
+		} else {
 			for _, t := range tickets {
 				if query != "" && !strings.Contains(strings.ToLower(t.ID+" "+t.Label), query) {
 					continue

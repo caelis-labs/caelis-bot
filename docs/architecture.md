@@ -18,7 +18,7 @@ renderer / browser → typed product operations and snapshots
 | `internal/app` | One application, configuration, admission, start/quit and service assembly |
 | `internal/backend/api` | Product DTOs and explicit capability ports; private host tool connections |
 | `internal/backend/{codex,caelis,acp}` | Native protocol projection, execution bindings, policy, receipts and recovery |
-| `internal/bot`, `tasks`, `eventplan`, `eventcallback` | Identity, delegation, follow-ups, clock schedules and local event callbacks |
+| `internal/bot`, `tasks`, `eventplan`, `eventcallback` | Identity, delegation, follow-ups, clock schedules and legacy callback recovery |
 | `internal/notebook`, `botskills` | Editable Markdown and application-scoped skill installation |
 | `internal/machines`, `taskterminal` | Peer routing and owned external task-observation lifecycles |
 | `internal/textchannel`, `telegram`, `weixin` | Shared interaction controls and independent authenticated channel ledgers |
@@ -168,7 +168,7 @@ once. Old in-flight output, permission choices and form requests retain their
 original connection. Bot consumes the handoff after durable acceptance in the
 successor.
 
-Clock and conditional wakes use Bot's existing delivery ledger. Registration
+Clock and legacy callback wakes use Bot's existing delivery ledger. Registration
 references remain provenance. ACP admits wakes while idle and checks
 deadlines and duplicates at the original receipt boundary. Prompt modality
 capabilities select inline images, audio or embedded data. Assistant and tool
@@ -446,7 +446,7 @@ Worker configuration and prompts omit the archive. Original Worker handles,
 reminders and delivery receipts remain in their owner records
 across a resident replacement.
 
-Calendar and event arrangements can be registered from any resident tool turn admitted
+Calendar and clock arrangements can be registered from any resident tool turn admitted
 by the native policy. The Bot owns the saved arrangement, due time and cancellation.
 New Caelis activations enter as native external material with the resident's current
 sandbox and permissions. Historical arrangements with Core grants retain their original
@@ -529,36 +529,37 @@ Original URL receipts remain readable through the frozen binding without replaci
 
 [eventplan](../internal/eventplan/engine.go) owns durable clock schedules and
 occurrences (`after`, `at`, `interval`, with explicit `until` deadlines).
-[eventcallback](../internal/eventcallback/service.go) owns local one-shot event
-callbacks backed by a durable SQLite store (`event-callbacks.sqlite`,
-`synchronous=FULL`) and a loopback-only write-only HTTP listener
-(`127.0.0.1`). The owning resident Runtime reviews registration through its
-existing MCP policy (`bot_schedule_update`) and reads unread letters through
-its approved read tool (`bot_schedule`).
+[eventcallback](../internal/eventcallback/service.go) handles upgrades only.
+The update catalog offers clocks, calendar reminders and exact cancellation.
+The legacy context flag `eventCallbackAvailable` remains false. A cached creation
+request can only look up an existing provider, ID and matching fingerprint.
+It cannot create or renew a ticket, return credentials or schedule a clock.
 
-When the resident registers a one-shot callback (`type:"callback"`), the host
-issues a random `ticketId`, a high-entropy bearer token (returned once and
-stored only as a SHA-256 digest), and a loopback URL
-`POST http://127.0.0.1:<port>/v1/callbacks/<ticketId>`. The listener remembers
-its port across application restarts when available so in-flight background
-watchers can still deliver. The resident runs bounded watchers in its current
-local Runtime's native background shell using ordinary Python, Node, or `curl`
-scripts (with reusable parameterized helpers kept in `Notebook/scripts/`).
-Delivery capability is strictly write-only: non-`POST` methods (`405`), unknown
-paths (`404`), browser cross-origin headers (`403`), non-loopback `Host`/peer
-requests, invalid tokens (`401`), expired/cancelled tickets (`410`), and
-oversized bodies (`413`) are rejected; delivery credentials can never read the
-inbox, inspect letters, or renew tickets. Each ticket accepts at most one
-letter: retrying the exact same bytes on the same ticket returns `200 OK` with
-the original `receiptId` (even after the letter has been read), while retrying
-with different bytes returns `409 Conflict`.
+Fresh installations create no callback database or listener. An existing
+`event-callbacks.sqlite` retains the original provider, deadlines, unread
+letters and wake receipts. Read queries do not run cleanup. Read-only recovery
+allows inspection without dispatch, acknowledgment or ingress. Invalid stores
+are left in place. Clocks, calendar reminders and native Worker messages remain
+independent.
+
+Only unexpired pending tickets require the write-only listener on the saved
+`127.0.0.1` port. A missing or invalid address disables ingress. If the port is
+busy, bounded retries use that same address. History remains accessible.
+The host checks the token digest and original deadline before accepting a
+letter. Browser requests and non-loopback peers are rejected. While ingress
+is live, identical retries return the original receipt, and conflicting bytes
+return HTTP 409. After the last ticket is used, revoked or expires, ingress
+closes even without an active resident. HTTP retry is then unavailable.
+A lost reply requires inspection of the original receipt. Old senders can
+still contact another process occupying the port while the host is offline.
 
 Burst deliveries coalesce inside a fixed window (default 2s) and enforce a
 minimum wake interval (default 15s). The wake reminder is always English and
 reports only the actual unread count, never embedding labels or letter bodies.
 Busy or restarted residents retain unread letters and trigger a fresh wake when
-idle again; uncertain Runtime wake receipts (`unknown`) are reconciled by their
-original delivery ID before resending. Letters are fetched in UTF-8-safe,
+idle again. Interrupted dispatch becomes `unknown`. The original owner must
+reconcile the same delivery ID even if no tickets or letters remain. Release
+the native receipt only after durable settlement. Letters are fetched in UTF-8-safe,
 budget-bounded pages through `bot_schedule` (`inbox` and `read_callback`).
 Auto-deletion of a letter is gated on transport-level tool delivery
 confirmation (`OnDelivery` via `localipc`), so a mid-read disconnect or crash

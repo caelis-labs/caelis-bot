@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 const callbackPathPrefix = "/v1/callbacks/"
@@ -34,43 +32,17 @@ type Server struct {
 	done      chan struct{}
 }
 
-// Listen starts a loopback-only HTTP server. When statePath is non-empty, it
-// tries the previously bound 127.0.0.1:<port> first so in-flight watchers can
-// survive a Bot restart, falling back to an ephemeral loopback port if taken.
-func Listen(store *Store, statePath string) (*Server, error) {
-	if store == nil {
-		return nil, errors.New("callback server requires a store")
-	}
-	savedAddr := readSavedLoopback(statePath)
-	var (
-		ln  net.Listener
-		err error
-	)
-	if savedAddr != "" {
-		ln, err = net.Listen("tcp", savedAddr)
-	}
-	if ln == nil {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return nil, err
-		}
-	}
-	actual := ln.Addr().String()
-	_, port, err := net.SplitHostPort(actual)
+// Never publish a replacement address. Existing senders only know the
+// original endpoint and the host cannot update them.
+func listen(store *Store, addr string) (*Server, error) {
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		_ = ln.Close()
 		return nil, err
 	}
-	if statePath != "" {
-		if err := localstate.Write(statePath, listenerState{Listen: actual}); err != nil {
-			_ = ln.Close()
-			return nil, err
-		}
-	}
-
+	_, port, _ := net.SplitHostPort(addr)
 	s := &Server{
 		store: store,
-		addr:  actual,
+		addr:  addr,
 		port:  port,
 		done:  make(chan struct{}),
 	}
@@ -90,7 +62,7 @@ func Listen(store *Store, statePath string) (*Server, error) {
 }
 
 func readSavedLoopback(path string) string {
-	if path == "" {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
 		return ""
 	}
 	raw, err := os.ReadFile(path)
@@ -101,7 +73,7 @@ func readSavedLoopback(path string) string {
 	if json.Unmarshal(raw, &cfg) != nil {
 		return ""
 	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(cfg.Listen))
+	host, port, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
 		return ""
 	}
@@ -109,19 +81,10 @@ func readSavedLoopback(path string) string {
 	if err != nil || n <= 0 || n > 65535 {
 		return ""
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() || ip.To4() == nil {
+	if host != "127.0.0.1" || strconv.Itoa(n) != port {
 		return ""
 	}
-	return net.JoinHostPort(ip.String(), port)
-}
-
-func (s *Server) Addr() string {
-	return s.addr
-}
-
-func (s *Server) DeliveryURL(ticketID string) string {
-	return "http://" + s.addr + callbackPathPrefix + ticketID
+	return cfg.Listen
 }
 
 func (s *Server) Close() error {

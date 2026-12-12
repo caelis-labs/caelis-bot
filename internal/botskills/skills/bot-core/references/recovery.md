@@ -19,9 +19,9 @@ submission. Do not create a replacement to recover a missing receipt.
 
 Accepted or rejected input stays settled after a later display/read timeout.
 Never resend input or approval to repair a stale surface. Inspect original
-arrangements and external action receipts under the same rule. An interrupted
-`bot_schedule` `read_callback` leaves the unread letter intact; resume with its
-cursor or reread from `bot_schedule` `inbox` without re-issuing the watcher. A stop after
+arrangements and external action receipts under the same rule. For an interrupted
+legacy `read_callback`, resume with the original cursor or check `bot_schedule`
+`inbox` and reread the retained letter. Preserve any unresolved receipt. A stop after
 dispatch may leave effects unknown; it cannot undo completed effects. Native
 approval decisions follow [Interactions](interactions.md).
 
@@ -42,7 +42,7 @@ For confirmed `submission_rejected`, use `error.reason` and safe `error.detail`:
 
 | Reason | Next step |
 | --- | --- |
-| `updater_paused`, legacy peer `capacity_full` | Retry later within authorization, at least after the suggested interval; preserve workspace and intent. Arrange a callback if attention must return later. |
+| `updater_paused`, legacy peer `capacity_full` | Retry later within authorization, at least after the suggested interval; preserve workspace and intent. Use a one-shot timed wake if attention must return later. |
 | `workspace_invalid` | Inspect and correct the selected path. |
 | `workspace_unavailable` | The original workspace is no longer available. Delegate remaining authorized work to a new Worker in a prepared workspace. Keep the old task for history and original receipts; do not recreate its directory or steer it to another cwd to restore the binding. |
 | `source_not_authorized` | Inspect the original invocation binding; waiting or changing directories cannot repair it. |

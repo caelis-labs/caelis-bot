@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/callbackfixture"
 )
 
 func scheduleTick(t *testing.T, r *Runtime) {
@@ -25,7 +27,15 @@ func scheduleTick(t *testing.T, r *Runtime) {
 	}
 }
 
-func callbackFixture(t *testing.T) (*Runtime, *fakeEngine, *time.Time, *eventcallback.Service) {
+func (r *Runtime) unreadCallbackCount() int {
+	n, err := r.eventCallbackService().UnreadCount(r.provider)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+func callbackFixture(t *testing.T) (*Runtime, *fakeEngine, func(time.Duration), map[string]callbackfixture.Ticket) {
 	t.Helper()
 	r, engine, now := fixture(t)
 	t.Cleanup(r.Close)
@@ -36,6 +46,11 @@ func callbackFixture(t *testing.T) (*Runtime, *fakeEngine, *time.Time, *eventcal
 		return *now
 	}
 	r.now = clock
+	requests := []callbackfixture.Request{{ID: "other-pending"}}
+	for i := 1; i <= 4; i++ {
+		requests = append(requests, callbackfixture.Request{ID: fmt.Sprintf("evt-%d", i), Label: fmt.Sprintf("Event %d", i), Context: fmt.Sprintf("Handle event %d", i), TTLSeconds: 600})
+	}
+	tickets := callbackfixture.Seed(t, filepath.Dir(r.path), r.provider, *now, requests...)
 	svc, err := eventcallback.Start(filepath.Dir(r.path), eventcallback.Options{
 		Now:             clock,
 		CoalesceWindow:  2 * time.Second,
@@ -46,7 +61,7 @@ func callbackFixture(t *testing.T) (*Runtime, *fakeEngine, *time.Time, *eventcal
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	r.ConfigureEventCallbacks(svc)
-	return r, engine, now, svc
+	return r, engine, func(d time.Duration) { mu.Lock(); *now = now.Add(d); mu.Unlock() }, tickets
 }
 
 func TestClockOnlyUsesDistinctOccurrences(t *testing.T) {
@@ -109,10 +124,10 @@ func TestRetiredShellAndEventRegistrationsRejected(t *testing.T) {
 }
 
 func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
-	r, engine, now, _ := callbackFixture(t)
+	r, engine, advance, regs := callbackFixture(t)
 
 	ctxOut := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"context"}}`)
-	if ctxOut.StructuredContent["eventCallbackAvailable"] != true || ctxOut.StructuredContent["unreadCallbacks"] != 0 {
+	if ctxOut.StructuredContent["eventCallbackAvailable"] != false || ctxOut.StructuredContent["unreadCallbacks"] != 0 {
 		t.Fatalf("unexpected context: %+v", ctxOut.StructuredContent)
 	}
 
@@ -130,31 +145,33 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	type regInfo struct {
-		url, auth string
+	for _, raw := range []string{
+		`{"request":{"type":"callback","id":"new"}}`,
+		`{"request":{"type":"callback","id":"evt-1","ttlSeconds":601}}`,
+		`{"request":{"type":"callback","id":"evt-1","seconds":3,"context":"not a timer"}}`,
+	} {
+		result := r.CallTool(t.Context(), "bot_schedule_update", []byte(raw))
+		if !result.IsError || result.StructuredContent["delivery"] != nil {
+			t.Fatal("stale request created or renewed a ticket")
+		}
 	}
-	regs := map[string]regInfo{}
+	if _, ok, err := r.eventCallbackService().GetTicket(r.provider, "new"); err != nil || ok || len(r.events.Snapshot().Plans) != 0 {
+		t.Fatal("rejected callback created an arrangement")
+	}
 	for i := 1; i <= 4; i++ {
 		id := fmt.Sprintf("evt-%d", i)
-		out := invokeCompact(t, r, "bot_schedule_update", fmt.Sprintf(
-			`{"request":{"type":"callback","id":%q,"label":"Event %d","context":"Handle event %d","ttlSeconds":600}}`, id, i, i,
-		))
-		delivery := out.StructuredContent["delivery"].(map[string]any)
-		headers := delivery["headers"].(map[string]string)
-		regs[id] = regInfo{url: delivery["url"].(string), auth: headers["Authorization"]}
-
 		// Duplicate registration returns duplicate=true without re-disclosing token.
 		dup := invokeCompact(t, r, "bot_schedule_update", fmt.Sprintf(
 			`{"request":{"type":"callback","id":%q,"label":"Event %d","context":"Handle event %d","ttlSeconds":600}}`, id, i, i,
 		))
-		if dup.StructuredContent["duplicate"] != true || dup.StructuredContent["delivery"] != nil {
+		if dup.StructuredContent["duplicate"] != true || dup.StructuredContent["delivery"] != nil || dup.StructuredContent["expiresAt"] != regs[id].ExpiresAt.Format(time.RFC3339) {
 			t.Fatalf("duplicate registration leaked token: %+v", dup.StructuredContent)
 		}
 	}
 
 	// Revoke evt-4 before delivery -> 410 Gone on HTTP POST.
 	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"remove","automation":"callback:evt-4"}}`)
-	if code := post(regs["evt-4"].url, regs["evt-4"].auth, `{"late":true}`); code != http.StatusGone {
+	if code := post(regs["evt-4"].URL, "Bearer "+regs["evt-4"].DeliveryToken, `{"late":true}`); code != http.StatusGone {
 		t.Fatalf("revoked callback status=%d want=410", code)
 	}
 
@@ -172,17 +189,17 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		id := fmt.Sprintf("evt-%d", i)
 		payload := fmt.Sprintf(`{"index":%d,"secret":"BODY_%d"}`, i, i)
-		if code := post(regs[id].url, regs[id].auth, payload); code != http.StatusOK {
+		if code := post(regs[id].URL, "Bearer "+regs[id].DeliveryToken, payload); code != http.StatusOK {
 			t.Fatalf("deliver %s status=%d", id, code)
 		}
 		// Exact retry returns 200 without duplicating unread count.
-		if code := post(regs[id].url, regs[id].auth, payload); code != http.StatusOK {
+		if code := post(regs[id].URL, "Bearer "+regs[id].DeliveryToken, payload); code != http.StatusOK {
 			t.Fatalf("retry %s status=%d", id, code)
 		}
-		*now = now.Add(300 * time.Millisecond)
+		advance(300 * time.Millisecond)
 	}
 	// After fixed 2s coalesce window while busy, no wake is sent and unread=3 is retained.
-	*now = now.Add(2 * time.Second)
+	advance(2 * time.Second)
 	scheduleTick(t, r)
 	if len(engine.submissions) != 0 {
 		t.Fatalf("woke busy Bot: %+v", engine.submissions)
@@ -282,15 +299,12 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		b.wg.Wait()
 	}
 
+	ticket := callbackfixture.Seed(t, root, "codex", now, callbackfixture.Request{ID: "paged-cb", Label: "Paged", Context: "Collect full body"})["paged-cb"]
 	r1, _, svc1, b1 := openInstance()
-	regOut := invokeCompact(t, r1, "bot_schedule_update", `{"request":{"type":"callback","id":"paged-cb","label":"Paged","context":"Collect full body"}}`)
-	delivery := regOut.StructuredContent["delivery"].(map[string]any)
-	headers := delivery["headers"].(map[string]string)
-
 	// Build a multi-page UTF-8 payload with a unique marker in page 2.
 	payload := strings.Repeat("PAGE1-中文-", 60) + "MARKER_PAGE2_INTERRUPT" + strings.Repeat("-TAIL-🚀", 120)
-	req, _ := http.NewRequest(http.MethodPost, delivery["url"].(string), strings.NewReader(payload))
-	req.Header.Set("Authorization", headers["Authorization"])
+	req, _ := http.NewRequest(http.MethodPost, ticket.URL, strings.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer "+ticket.DeliveryToken)
 	req.Header.Set("Content-Type", "text/plain")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -355,6 +369,9 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 		_ = svc2.Close()
 	}()
 
+	if svc2.Addr() != "" {
+		t.Fatal("unread history reactivated ingress")
+	}
 	if n := r2.unreadCallbackCount(); n != 1 {
 		t.Fatalf("unread callback lost on restart: %d", n)
 	}
@@ -393,6 +410,9 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 	}
 
 	drainBridge(b2)
+	if svc2.Addr() != "" {
+		t.Fatal("unread history reactivated ingress")
+	}
 	if n := r2.unreadCallbackCount(); n != 0 {
 		t.Fatalf("letter was not auto-cleaned after final stdio confirmation: unread=%d", n)
 	}
@@ -400,6 +420,11 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 
 func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 	root := t.TempDir()
+	requests := []callbackfixture.Request{{ID: "wake-a", Label: "A", Context: "ctx-a"}, {ID: "wake-b", Label: "B", Context: "ctx-b"}}
+	for i := range 20 {
+		requests = append(requests, callbackfixture.Request{ID: fmt.Sprintf("race-cb-%d", i)})
+	}
+	tickets := callbackfixture.Seed(t, root, "codex", time.Now(), requests...)
 	svc, err := eventcallback.Start(root, eventcallback.Options{
 		CoalesceWindow:  20 * time.Millisecond,
 		MinWakeInterval: 20 * time.Millisecond,
@@ -430,11 +455,8 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 	case <-rNew.wakeup:
 	default:
 	}
-	regA, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: "wake-a", Label: "A", Context: "ctx-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.Store().Deliver(regA.Ticket.TicketID, regA.DeliveryToken, "text/plain", []byte("a")); err != nil {
+	regA := tickets["wake-a"]
+	if _, _, err := svc.Store().Deliver(regA.TicketID, regA.DeliveryToken, "text/plain", []byte("a")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -451,11 +473,8 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 	case <-rNew.wakeup:
 	default:
 	}
-	regB, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: "wake-b", Label: "B", Context: "ctx-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.Store().Deliver(regB.Ticket.TicketID, regB.DeliveryToken, "text/plain", []byte("b")); err != nil {
+	regB := tickets["wake-b"]
+	if _, _, err := svc.Store().Deliver(regB.TicketID, regB.DeliveryToken, "text/plain", []byte("b")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -494,17 +513,21 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 	// Case D: Concurrent ConfigureEventCallbacks / Stop / Deliver must be race-free and never wake stopped runtimes.
 	rRace, _ := newResident("race")
 	var wg sync.WaitGroup
+	started := make(chan struct{})
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		for range 50 {
+		for i := range 50 {
 			rRace.ConfigureEventCallbacks(svc)
+			if i == 0 {
+				close(started)
+			}
 			rRace.ConfigureEventCallbacks(nil)
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		time.Sleep(time.Millisecond)
+		<-started
 		rRace.Stop()
 		rRace.ConfigureEventCallbacks(svc)
 	}()
@@ -512,10 +535,73 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 		defer wg.Done()
 		for i := range 20 {
 			id := fmt.Sprintf("race-cb-%d", i)
-			if reg, err := svc.Store().Register("codex", eventcallback.RegisterRequest{ID: id, Label: id}); err == nil {
-				_, _, _ = svc.Store().Deliver(reg.Ticket.TicketID, reg.DeliveryToken, "text/plain", []byte("x"))
+			reg := tickets[id]
+			if _, _, err := svc.Store().Deliver(reg.TicketID, reg.DeliveryToken, "text/plain", []byte("x")); err != nil {
+				t.Error(err)
 			}
 		}
 	}()
 	wg.Wait()
+}
+
+func TestCallbackRegistrationRetired(t *testing.T) {
+	found := false
+	for _, def := range scheduleDefinitions() {
+		if def.Name != "bot_schedule_update" {
+			continue
+		}
+		found = true
+		data, err := json.Marshal(def.InputSchema)
+		if err != nil || strings.Contains(string(data), `"callback"`) || strings.Contains(def.Description, "callback") {
+			t.Fatal("schedule update still advertises callback creation")
+		}
+	}
+	if !found {
+		t.Fatal("schedule update missing")
+	}
+}
+
+func TestReadOnlyCallbackHistoryKeepsTimersAndCalendar(t *testing.T) {
+	r, engine, now := fixture(t)
+	defer r.Close()
+	root := filepath.Dir(r.path)
+	ticket := callbackfixture.Seed(t, root, r.provider, *now, callbackfixture.Request{ID: "old"})["old"]
+	initial := *now
+	writable, err := eventcallback.Start(root, eventcallback.Options{Now: func() time.Time { return initial }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := writable.Store().Deliver(ticket.TicketID, ticket.DeliveryToken, "text/plain", []byte("old data")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writable.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "event-callbacks.sqlite")
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(path, 0600)
+	svc, err := eventcallback.Start(root, eventcallback.Options{Now: r.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	r.ConfigureEventCallbacks(svc)
+	page := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"old"}}`)
+	if page.OnDelivery != nil || page.StructuredContent["readOnly"] != true {
+		t.Fatal("promised to acknowledge read-only history")
+	}
+	if !r.CallTool(t.Context(), "bot_schedule_update", []byte(`{"request":{"type":"remove","automation":"callback:old"}}`)).IsError {
+		t.Fatal("read-only removal succeeded")
+	}
+	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","seconds":30,"id":"clock","context":"check"}}`)
+	saveReminder(t, r, "calendar")
+	for _, seconds := range []int{30, 60, 61} {
+		*now = initial.Add(time.Duration(seconds) * time.Second)
+		scheduleTick(t, r)
+	}
+	if len(engine.submissions) != 2 || engine.submissions[0].ID == engine.submissions[1].ID || r.State().Wake == nil || r.State().Wake.Status != "accepted" || r.unreadCallbackCount() != 1 {
+		t.Fatal("read-only history blocked independent wakes or consumed a letter")
+	}
 }

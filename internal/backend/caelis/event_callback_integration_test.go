@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -23,110 +22,12 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/callbackfixture"
 )
 
-const nativeCallbackWatcherPy = `import concurrent.futures
-import json
-import os
-import sys
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-
-url = os.environ["CAELIS_CB_URL"]
-token = os.environ["CAELIS_CB_TOKEN"]
-trigger = os.environ["WATCH_TRIGGER"]
-report_path = os.environ["WATCH_REPORT"]
-payload_path = os.environ["WATCH_PAYLOAD_FILE"]
-
-deadline = time.time() + 20.0
-while time.time() < deadline:
-    if os.path.exists(trigger):
-        break
-    time.sleep(0.05)
-
-if not os.path.exists(trigger):
-    with open(report_path, "w", encoding="utf-8") as fh:
-        json.dump({"error": "trigger_timeout"}, fh)
-    sys.exit(2)
-
-with open(payload_path, "rb") as fh:
-    body = fh.read()
-
-def post_body(data):
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        raw = err.read().decode("utf-8", errors="replace")
-        return err.code, raw
-    except Exception as err:
-        return -1, str(err)
-
-with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-    futs = [pool.submit(post_body, body) for _ in range(6)]
-    results = [f.result() for f in futs]
-
-conflict_status, _ = post_body(b'{"different":"payload"}')
-
-get_req = urllib.request.Request(url, method="GET", headers={"Authorization": f"Bearer {token}"})
-try:
-    with urllib.request.urlopen(get_req, timeout=5) as resp:
-        get_status = resp.status
-except urllib.error.HTTPError as err:
-    get_status = err.code
-except Exception as err:
-    get_status = -1
-
-parsed = urllib.parse.urlparse(url)
-other_url = f"{parsed.scheme}://{parsed.netloc}/v1/callbacks"
-other_req = urllib.request.Request(
-    other_url,
-    data=b"{}",
-    method="POST",
-    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-)
-try:
-    with urllib.request.urlopen(other_req, timeout=5) as resp:
-        other_status = resp.status
-except urllib.error.HTTPError as err:
-    other_status = err.code
-except Exception as err:
-    other_status = -1
-
-statuses = [r[0] for r in results]
-receipts = [r[1].get("receiptId", "") if isinstance(r[1], dict) else "" for r in results]
-report = {
-    "statuses": statuses,
-    "receipts": receipts,
-    "conflictStatus": conflict_status,
-    "getStatus": get_status,
-    "otherPathStatus": other_status,
-    "errors": [r[1] for r in results if r[0] != 200],
-}
-tmp = report_path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as fh:
-    json.dump(report, fh)
-os.replace(tmp, report_path)
-`
-
-// Exercises a real installed Caelis Host binary on an isolated Store with a
-// synthetic local model: Turn 1 registers a local callback via private stdio
-// MCP and launches a detached Python watcher through Caelis RunCommand; after
-// Turn 1 settles, the watcher performs concurrent retries, a conflicting POST,
-// and unauthorized read probes; the real loopback wake triggers Turn 2, which
-// reads the multi-page UTF-8 letter through private stdio MCP until cleared.
-func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
+// Exercise upgrade delivery after an ordinary turn using an isolated native
+// runtime and synthetic provider. The model never receives a ticket.
+func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if bin == "" {
 		t.Skip("set CAELIS_BOT_TEST_BINARY for real Caelis Host event callback verification")
@@ -137,18 +38,9 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	hostFixture := newNativeHostFixture(t, bin)
 	root, settings := hostFixture.Root, hostFixture.settings
 	notebook := filepath.Join(root, "Notebook")
-	scriptsDir := filepath.Join(notebook, "scripts")
-	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
+	if err := os.MkdirAll(notebook, 0700); err != nil {
 		t.Fatal(err)
 	}
-	watcherScript := filepath.Join(scriptsDir, "watch_and_deliver.py")
-	if err := os.WriteFile(watcherScript, []byte(nativeCallbackWatcherPy), 0600); err != nil {
-		t.Fatal(err)
-	}
-	triggerFile := filepath.Join(notebook, "trigger.ready")
-	reportFile := filepath.Join(notebook, "watcher-report.json")
-	payloadFile := filepath.Join(notebook, "payload.json")
-
 	// ~8.5KB UTF-8 JSON body containing multi-byte runes so Turn 2 must page.
 	expectedBodyObj := map[string]any{
 		"sentinel": "CAELIS_CROSS_TURN_SENTINEL",
@@ -162,15 +54,8 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	if len(expectedBodyBytes) < 7000 {
 		t.Fatalf("expected multi-page payload size, got %d bytes", len(expectedBodyBytes))
 	}
-	if err := os.WriteFile(payloadFile, expectedBodyBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	urlRe := regexp.MustCompile(`http://127\.0\.0\.1:\d+/v1/callbacks/[A-Za-z0-9_]+`)
-	authRe := regexp.MustCompile(`Bearer ([A-Za-z0-9_-]{20,})`)
-
 	var mu sync.Mutex
-	turn1Step := 0
+
 	turn2Step := 0
 	var turn2Prompt string
 	var assembled strings.Builder
@@ -200,7 +85,7 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 		_ = json.Unmarshal(raw, &body)
 		modelName, _ := body["model"].(string)
 		if modelName == "codex/gpt-6-luna" {
-			emitChat(w, `{"option_id":"allow_once","rationale":"Allow synthetic local callback watcher fixture."}`, "", nil, "")
+			emitChat(w, `{"option_id":"allow_once","rationale":"Synthetic compatibility fixture."}`, "", nil, "")
 			return
 		}
 		text := string(raw)
@@ -229,7 +114,7 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 			chunk, nextCursor, complete, ok := extractLastReadCallbackOutput(body)
 			mu.Lock()
 			if !ok {
-				parseErr = fmt.Sprintf("turn2 step %d: failed to parse read_callback output from %s", step, text)
+				parseErr = fmt.Sprintf("turn2 step %d: failed to parse read_callback output", step)
 				mu.Unlock()
 				emitChat(w, "PARSE_ERROR", "", nil, "")
 				return
@@ -249,42 +134,6 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 			emitChat(w, "", stepSpec.Name, stepSpec.Args, callID)
 			return
 
-		case strings.Contains(text, "CASE_NATIVE_CALLBACK_TURN1"):
-			turn1Step++
-			step := turn1Step
-			mu.Unlock()
-			switch step {
-			case 1:
-				stepSpec := residentToolStep("bot_schedule_update", map[string]any{"request": map[string]any{
-					"type": "callback", "id": "native-caelis-cb", "label": "Real Caelis watcher",
-					"context": "Inspect cross-turn callback body.", "ttlSeconds": 300,
-				}})
-				emitChat(w, "", stepSpec.Name, stepSpec.Args, callID)
-				return
-			case 2:
-				u := urlRe.FindString(text)
-				m := authRe.FindStringSubmatch(text)
-				if u == "" || len(m) < 2 {
-					mu.Lock()
-					parseErr = fmt.Sprintf("turn1 step 2: missing callback url/token in MCP output: %s", text)
-					mu.Unlock()
-					emitChat(w, "MISSING_TICKET", "", nil, "")
-					return
-				}
-				cmd := fmt.Sprintf(
-					"CAELIS_CB_URL=%s CAELIS_CB_TOKEN=%s WATCH_TRIGGER=%s WATCH_REPORT=%s WATCH_PAYLOAD_FILE=%s python3 -c 'import subprocess, sys; subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.DEVNULL, stdout=open(sys.argv[2], \"w\"), stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)' %s %s",
-					executionQuote(u), executionQuote(m[1]), executionQuote(triggerFile), executionQuote(reportFile), executionQuote(payloadFile), executionQuote(watcherScript), executionQuote(filepath.Join(notebook, "watcher.log")),
-				)
-				emitChat(w, "", "RunCommand", map[string]any{
-					"command":             cmd,
-					"sandbox_permissions": "require_escalated",
-					"justification":       "Launch bounded local loopback callback watcher script",
-				}, callID)
-				return
-			default:
-				emitChat(w, "WATCHER_DISPATCHED", "", nil, "")
-				return
-			}
 		default:
 			mu.Unlock()
 			emitChat(w, "READY", "", nil, "")
@@ -322,6 +171,7 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 	reviewerSelector := fixtureModelSelector(t, ctx, host, "codex/gpt-6-luna")
 	bindFixtureGuardian(t, ctx, host, reviewerSelector, "cb-guardian-binding")
 
+	ticket := callbackfixture.Seed(t, root, "caelis", time.Now(), callbackfixture.Request{ID: "native-caelis-cb", Label: "Real Caelis watcher"}, callbackfixture.Request{ID: "still-pending"})["native-caelis-cb"]
 	callbacks, err := eventcallback.Start(root, eventcallback.Options{
 		CoalesceWindow:  300 * time.Millisecond,
 		MinWakeInterval: 400 * time.Millisecond,
@@ -391,7 +241,7 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 		return false
 	})
 
-	// Turn 1: register callback ticket and spawn detached background Python watcher.
+	// Settle a normal turn before sending the old ticket.
 	beforeTurn1 := s.Snapshot().CurrentTurn
 	if receipt, err := resident.SubmitUser(ctx, api.Submission{ID: "native-cb-turn1", Text: "CASE_NATIVE_CALLBACK_TURN1"}, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatalf("submit turn 1: receipt=%+v err=%v", receipt, err)
@@ -405,48 +255,13 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 		t.Fatal(errText)
 	}
 
-	// Confirm Turn 1 settled cleanly before releasing the cross-turn watcher.
+	// Confirm Turn 1 settled cleanly before sending the legacy delivery.
 	if unread, err := callbacks.UnreadCount("caelis"); err != nil || unread != 0 {
 		t.Fatalf("expected 0 unread before cross-turn trigger, got %d err=%v", unread, err)
 	}
 
 	turn1ID := s.Snapshot().CurrentTurn
-	if err := os.WriteFile(triggerFile, []byte("go\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Wait for background watcher to finish delivering and write its report.
-	waitAcceptance(t, ctx, func() bool {
-		_, err := os.Stat(reportFile)
-		return err == nil
-	})
-	rawReport, err := os.ReadFile(reportFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var report struct {
-		Statuses        []int    `json:"statuses"`
-		Receipts        []string `json:"receipts"`
-		ConflictStatus  int      `json:"conflictStatus"`
-		GetStatus       int      `json:"getStatus"`
-		OtherPathStatus int      `json:"otherPathStatus"`
-		Errors          []any    `json:"errors"`
-		Error           string   `json:"error"`
-	}
-	if err := json.Unmarshal(rawReport, &report); err != nil {
-		t.Fatalf("decode watcher report %q: %v", string(rawReport), err)
-	}
-	if report.Error != "" || len(report.Errors) > 0 || len(report.Statuses) != 6 {
-		t.Fatalf("watcher delivery failed: %s", string(rawReport))
-	}
-	for i, code := range report.Statuses {
-		if code != http.StatusOK || report.Receipts[i] == "" || report.Receipts[i] != report.Receipts[0] {
-			t.Fatalf("concurrent retries must all return 200 with identical receiptId: %s", string(rawReport))
-		}
-	}
-	if report.ConflictStatus != http.StatusConflict || report.GetStatus != http.StatusMethodNotAllowed || report.OtherPathStatus != http.StatusNotFound {
-		t.Fatalf("unexpected protocol isolation statuses: %s", string(rawReport))
-	}
+	callbackfixture.DeliverRetries(t, ticket, expectedBodyBytes)
 
 	// Wait for Turn 2 to wake, page through read_callback, and settle.
 	waitAcceptance(t, ctx, func() bool {
@@ -485,13 +300,12 @@ func TestNativeEventCallbackCrossTurnBackgroundShell(t *testing.T) {
 		unread, err := callbacks.UnreadCount("caelis")
 		return err == nil && unread == 0
 	})
-	t.Logf("real Caelis Host cross-turn callback passed: 6 concurrent retries -> single receipt %s, conflict=409, GET=405, badPath=404, %d UTF-8 pages (%d bytes) read and auto-cleared",
-		report.Receipts[0], gotPages, len(gotBody))
+	t.Logf("native legacy callback confirmed and cleared in %d UTF-8 pages", gotPages)
 }
 
 // Exercises a real installed `caelis acp` process with an isolated Store and
-// synthetic local provider: after a regular Turn 1 settles, a detached local
-// Python process delivers a callback over loopback HTTP, waking the real ACP
+// synthetic local provider: after a regular Turn 1 settles, a synthetic client
+// delivers a callback over loopback HTTP, waking the real ACP
 // resident with an English unread-count notice and settling its ACP receipt.
 func TestNativeCoreACPEventCallbackWake(t *testing.T) {
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
@@ -557,6 +371,7 @@ func TestNativeCoreACPEventCallbackWake(t *testing.T) {
 		t.Fatalf("connect model for Core ACP: %v %+v", err, result)
 	}
 
+	ticket := callbackfixture.Seed(t, root, "fixture-core-acp", time.Now(), callbackfixture.Request{ID: "acp-cb-1", Label: "ACP hidden label"})["acp-cb-1"]
 	callbacks, err := eventcallback.Start(root, eventcallback.Options{
 		CoalesceWindow:  250 * time.Millisecond,
 		MinWakeInterval: 300 * time.Millisecond,
@@ -596,15 +411,8 @@ func TestNativeCoreACPEventCallbackWake(t *testing.T) {
 		return v.CanSend && v.Phase == "completed"
 	})
 
-	// Issue one-shot callback ticket and deliver over loopback HTTP from an external client.
-	reg := resident.CallTool(ctx, "bot_schedule_update", json.RawMessage(`{"request":{"type":"callback","id":"acp-cb-1","label":"ACP hidden label","context":"Inspect ACP callback."}}`))
-	if reg.IsError {
-		t.Fatalf("register callback for ACP: %+v", reg.StructuredContent)
-	}
-	delivery := reg.StructuredContent["delivery"].(map[string]any)
-	headers := delivery["headers"].(map[string]string)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, delivery["url"].(string), strings.NewReader(`{"sentinel":"ACP_HIDDEN_BODY","ok":true}`))
-	req.Header.Set("Authorization", headers["Authorization"])
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ticket.URL, strings.NewReader(`{"sentinel":"ACP_HIDDEN_BODY","ok":true}`))
+	req.Header.Set("Authorization", "Bearer "+ticket.DeliveryToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
