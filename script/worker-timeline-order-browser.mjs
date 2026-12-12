@@ -59,7 +59,10 @@ async page=>{
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const names=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
- await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')});
+ // Reopening the workbench must not destroy in-flight web fixture calls.
+ const runtime=await page.context().newPage();
+ await runtime.addScriptTag({content:source.replace('export const Call=','window.fixtureCall=')});
+ await page.bringToFront();
  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:source.replace(
   'switch(method){',`switch(method){case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':case 'WorkerTaskUpdates':return (${JSON.stringify(fixtures)})[Number(sessionStorage.getItem('timeline-stage')||0)][method==='WorkerTaskHistory'?'WorkerTaskConversation':method];case 'UpdateWorkerTaskWindowTitle':return;`
  )}));
@@ -71,7 +74,7 @@ async page=>{
   const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
   if(Object.hasOwn(fixtures[stage],method))return route.fulfill({json:{value:fixtures[stage][method]}});
   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
-  const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+  const value=await runtime.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
   if(method==='ChatSnapshot'&&value.snapshot){
    value.snapshot.approvals=fixtures[stage].WorkerTaskObservation.approvals;
   }
@@ -196,6 +199,8 @@ async page=>{
  await turnProcess(0).last().click();
  await at('a-cleanup').waitFor({state:'hidden'});
  await verifyTimeline(true);
+ await page.unrouteAll({behavior:'wait'});
+ await runtime.close();
  check(errors.length===0,'uncaught renderer errors: '+errors.join(', '));
  return {desktop:'live, turn collapse, manual preserve, reopen, header approval',web:'live, turn collapse, manual preserve, reopen, 390px narrow',rows:settled.length,errors:errors.length};
 }
