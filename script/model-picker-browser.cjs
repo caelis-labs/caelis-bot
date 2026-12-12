@@ -26,6 +26,7 @@ async page => {
 
  await summary.first().click();
  await dialog.getByRole('button',{name:'Saved Model'}).waitFor();
+ assert(!await dialog.locator('.model-picker-source-actions,.model-picker-refresh,.model-picker-recovery').count(),'healthy model list exposed manual refresh');
  assert((await probes()).every(([,source])=>source==='codex'),'opening the picker loaded other sources');
  assert(await tab('Codex').evaluate(node=>node===document.activeElement),'initial focus did not enter the active provider tab');
  assert(await dialog.getByRole('heading',{name:'Bot 对话'}).count()===1,'accessible dialog title is missing');
@@ -50,7 +51,10 @@ async page => {
  assert(await list.evaluate(node=>node.scrollTop>100),'visible scrollbar did not drag the list');
  await dialog.getByRole('button',{name:'Custom Speed Fixture'}).press('Home');
  assert(await dialog.getByRole('button',{name:'Saved Model'}).evaluate(node=>node===document.activeElement),'model list Home did not focus the first row');
- assert(await list.evaluate(node=>node.scrollTop<4),'keyboard navigation did not scroll the list to the focused row');
+ assert(await list.evaluate(node=>{
+  const bounds=node.getBoundingClientRect(),row=document.activeElement.getBoundingClientRect();
+  return row.top>=bounds.top-0.5&&row.bottom<=bounds.bottom+0.5;
+ }),'keyboard navigation did not fully reveal the focused row');
  const slider=dialog.getByRole('slider'),track=await slider.boundingBox();
  await page.mouse.move(track.x+track.width*.65,track.y+track.height/2);
  await page.mouse.down();
@@ -108,14 +112,15 @@ async page => {
  assert((await saves()).length===2,'close saved the draft');
 
  await page.setViewportSize({width:322,height:640});
+ await page.evaluate(()=>{window.fixtureRuntimeFailure='caelis'});
  await summary.last().click();
  await dialog.getByRole('button',{name:'Built-in Model'}).waitFor();
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).getAttribute('aria-pressed')==='true','closing edited the saved Worker choice');
- await page.evaluate(()=>{window.fixtureRuntimeFailure='caelis'});
- const actions=dialog.getByLabel('Caelis 模型操作');
- await actions.press('Enter');
- await dialog.getByRole('button',{name:'刷新 Caelis 模型'}).click();
- await dialog.locator('.settings-note[role=status]').last().waitFor();
+ const retry=dialog.locator('.model-picker-recovery button');
+ await retry.waitFor();
+ assert(!(await probes()).some(([method])=>method==='RefreshSavedSetup'),'opening or switching sources forced a refresh');
+ await retry.press('Enter');
+ await retry.waitFor();
  assert(await dialog.getByRole('button',{name:'Built-in Model'}).isVisible(),'failed refresh hid a current snapshot');
  const manual=(await probes()).filter(([method])=>method==='RefreshSavedSetup');
  assert(manual.length===1&&manual[0][1]==='caelis','refresh escaped the current source or retried');
@@ -139,14 +144,12 @@ async page => {
 
  await cancel(dialog).click();
  await summary.first().click();
- await tab('Antigravity').click();
- await dialog.getByRole('button',{name:'Gemini Fixture'}).waitFor();
  await page.evaluate(()=>{
   window.fixtureRuntimeFailure='antigravity';
   window.fixtureHoldCatalog='RefreshSavedSetup:antigravity';
  });
- await dialog.getByLabel('Antigravity 模型操作').press('Enter');
- await dialog.getByRole('button',{name:'刷新 Antigravity 模型'}).click();
+ await tab('Antigravity').click();
+ await retry.click();
  await page.waitForFunction(()=>!!window.fixtureReleaseCatalog);
  await tab('Codex').click();
  await dialog.getByRole('button',{name:'Custom Speed Fixture'}).click();
@@ -154,7 +157,6 @@ async page => {
  assert(await confirm(dialog).isEnabled(),'in-flight ACP refresh blocked Codex');
  await tab('Antigravity').click();
  await page.evaluate(()=>window.fixtureReleaseCatalog());
- const retry=dialog.locator('.model-picker-recovery button');
  await retry.waitFor();
  assert(await dialog.getByRole('button',{name:'Gemini Fixture'}).isVisible(),'ACP failure erased its cached models');
  assert(await confirm(dialog).isDisabled(),'another source could save the hidden Codex draft');

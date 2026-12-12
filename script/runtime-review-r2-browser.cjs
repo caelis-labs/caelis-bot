@@ -5,8 +5,7 @@ async page=>{
  const summary=page.locator('.runtime-model-summary').first();
  const picker=page.locator('.runtime-model-picker');
  const confirm=picker.getByRole('button',{name:'确认',exact:true});
- const refresh=picker.locator('.model-picker-refresh');
- const openRefresh=()=>picker.locator('.model-picker-source-actions summary').press('Enter');
+ const retry=picker.locator('.model-picker-recovery button');
  const select=label=>picker.getByRole('button',{name:label,exact:true}).click();
  const tab=label=>picker.getByRole('tab',{name:label,exact:true}).click();
  const open=async()=>{
@@ -48,26 +47,34 @@ async page=>{
  if(!only||only==='unavailable'){
   await open();
   await select('Additional codex');
-  await page.evaluate(()=>{window.fixtureCatalogScript={'RefreshSavedSetup:codex':[{state:'unavailable',models:[]}]}});
-  await openRefresh();
-  await refresh.click();
-  await picker.locator('.settings-note[role=status]').last().waitFor();
+  await tab('Antigravity');
+  await page.evaluate(()=>{window.fixtureCatalogScript={
+   'InspectSavedSetup:codex':[{state:'unavailable',models:[]}],
+   'RefreshSavedSetup:codex':[{state:'unavailable',models:[]}],
+  }});
+  await tab('Codex');
+  await retry.click();
+  await retry.waitFor();
+  check(await page.evaluate(()=>window.fixtureCatalogProbes.filter(([method,source])=>method==='RefreshSavedSetup'&&source==='codex').length===1),'retry did not refresh the unavailable source once');
   check(await picker.getByRole('button',{name:'Additional codex',exact:true}).isVisible(),'failed observation erased the last good model list');
   check(await confirm.isEnabled(),'unavailable catalog erased a valid draft');
  }
  if(!only||only==='background'){
   await open();
+  await page.evaluate(()=>{
+   const parameters={model:'antigravity/new',name:'Observed Model',efforts:['high'],defaultEffort:'high',serviceTiers:[]};
+   window.fixtureCatalogScript={
+    'InspectSavedSetup:antigravity':[{state:'unavailable',models:[]},{models:[{value:parameters.model,parameters}]}],
+    'RefreshSavedSetup:antigravity':[{catalogRefreshing:true}],
+   };
+  });
   await tab('Antigravity');
-  await picker.getByRole('button',{name:'Gemini Fixture',exact:true}).waitFor();
-  await page.evaluate(()=>{window.fixtureCatalogScript={'RefreshSavedSetup:antigravity':[{catalogRefreshing:true}]}});
-  await openRefresh();
-  await refresh.click();
-  await page.waitForFunction(()=>window.fixtureCatalogProbes.some(([method,source])=>method==='RefreshSavedSetup'&&source==='antigravity'));
-  await page.waitForFunction(()=>window.fixtureCatalogProbes.filter(([method,source])=>method==='InspectSavedSetup'&&source==='antigravity').length===2,null,{timeout:3200});
-  await openRefresh();
-  await page.waitForFunction(()=>document.querySelector('.model-picker-refresh')?.disabled===false);
+  await picker.locator('.model-picker-empty button').click();
+  await picker.getByRole('button',{name:'Observed Model',exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.fixtureCatalogProbes);
-  check(calls.filter(([method])=>method==='RefreshSavedSetup').length===1&&calls.every(([,source])=>['codex','antigravity'].includes(source)),'observation started another refresh or loaded an unrelated source');
+  const observations=calls.filter(([,source])=>source==='antigravity').map(([method])=>method);
+  check(observations.join(',')==='InspectSavedSetup,RefreshSavedSetup,InspectSavedSetup','retry must refresh once and then observe the catalog');
+  check(calls.every(([method,source])=>source==='antigravity'||source==='codex'&&method==='InspectSavedSetup'),'observation refreshed or loaded an unrelated source');
  }
  return only||'all four regressions passed';
 }

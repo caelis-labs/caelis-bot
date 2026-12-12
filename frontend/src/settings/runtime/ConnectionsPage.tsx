@@ -11,10 +11,10 @@ import {CaretUpDownIcon,SettingsChevron} from '../../SettingsIcons';
 import {AntigravitySetup} from './AntigravitySetup';
 import {BuiltinRuntimePanel} from './BuiltinRuntimePanel';
 import {CodexRuntimePanel} from './CodexRuntimePanel';
-import {ModelPicker} from './ModelPicker';
+import {ModelPicker, ModelSourceIcon} from './ModelPicker';
 import {SettingsPage} from './SettingsPage';
 import {SettingsDialog} from './SettingsDialog';
-import {modelUseLabel,selectionSummary} from './state';
+import {getEffortName,modelUseLabel,selectionSummary} from './state';
 import {ConnectionWizard} from './ConnectionWizard';
 import {TeamSettings} from './TeamSettings';
 import {createRuntimeSettingsClient,ConfigurationError} from './client';
@@ -186,10 +186,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    else if(['install','update'].includes(act)){setOperationError(textError(e));}else{setOperation('');throw e;}
   }
  });};
- const modelSource=(runtime:string,model:string)=>({
-  label:runtime==='caelis'&&model.startsWith('acp:')?t('settings.acpViaCaelis'):name(runtime),
-  badge:runtime==='caelis'?undefined:name(runtime),
- });
  const models=Object.entries(views).flatMap(([runtime,v])=>(v?.models??[]).filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model})));
  const botModels=pickerModelNames(models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state)));
  const workerModels=workerPickerModels(models);
@@ -225,12 +221,15 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
   const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?bot:worker).model||t(runtime?'runtime.default':'runtime.selectModel');
-  const source=runtime&&runtime!=='conversation'?modelSource(runtime,sourceModel):undefined;
+  const source=runtime&&runtime!=='conversation'?runtime:'';
+  const provider=source==='caelis'&&sourceModel.startsWith('acp:')?t('settings.acpViaCaelis'):source?name(source):'';
   const status=views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?t('runtime.modelUnavailable'):views[runtime as ID]&&!['ready','catalog_pending'].includes(views[runtime as ID]!.state.state)?t('runtime.notConnected'):'';
   const title=runtime||loaded?label:t(failed?'settings.runtimeStatusFailed':'common.loading');
-  const detail=[source?.badge,explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
-  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} disabled={!loaded&&!failed} aria-label={source&&!source.badge?[title,source.label,status].filter(Boolean).join(' · '):undefined} onClick={event=>{openPicker(scope,event.currentTarget)}}>
-   <span><strong>{title}</strong>{detail&&<small>{detail}</small>}</span>
+  const detail=[explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
+  const hint=status||(explicitModel&&getEffortName(value.effort||'',t));
+  const description=[title,provider,detail].filter(Boolean).join(' · ');
+  return <button className="runtime-model-summary" aria-busy={!loaded&&!failed} disabled={!loaded&&!failed} aria-label={description} title={description} onClick={event=>{openPicker(scope,event.currentTarget)}}>
+   <span>{source&&<ModelSourceIcon source={source}/>}<strong>{title}</strong>{hint&&<small>{hint}</small>}</span>
    <CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/>
   </button>;
  };
@@ -294,7 +293,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    initialSource={detailSource||pickerSource(editing)}
    selectedSource={editing==='work'?workerID:botID}
    onSource={source=>{setDetailSource(source as ID);void refreshSource(source as ID)}}
-   onRefresh={source=>void refreshSource(source as ID,true)}
+   onRetry={source=>void refreshSource(source as ID,true)}
    onClose={()=>setEditor(current=>current===editor?null:current)} onSave={value=>saveModel(editing,value)}
   /> }
  </section>

@@ -294,39 +294,32 @@
 
 .settings-window .connections-page .runtime-model-summary > span:first-child {
   display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
 }
 
-.settings-window .connections-page .runtime-model-summary strong {
-  flex: 1;
+.settings-window .connections-page .runtime-model-summary strong,
+.settings-window .connections-page .runtime-model-summary small {
   min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.settings-window .connections-page .runtime-model-summary small:not(.source-badge) {
-  flex: 0 0 100%;
-  text-align: left;
-  white-space: normal;
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--muted);
+.settings-window .connections-page .runtime-model-summary strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
 }
 
-.settings-window .connections-page .runtime-model-summary .source-badge {
+.settings-window .connections-page .runtime-model-summary small {
   flex: none;
-  width: auto;
-  margin: 0;
+  max-width: 45%;
+  margin: 0 0 0 auto;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .settings-selector-icon {
@@ -623,9 +616,9 @@
 }
 
 dialog.runtime-model-compact {
-  width: min(476px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
-  padding: 15px 21px 17px;
+  padding: 14px 16px 16px;
   border-color: var(--picker-line);
   border-radius: var(--radius-lg);
   background: var(--caelis-popover);
@@ -637,7 +630,7 @@ dialog.runtime-model-compact {
 
 dialog.runtime-model-compact .runtime-dialog-heading {
   align-items: center;
-  gap: 5px;
+  gap: 10px;
 }
 
 dialog.runtime-model-compact .runtime-close {
@@ -646,19 +639,9 @@ dialog.runtime-model-compact .runtime-close {
 }
 
 dialog.runtime-model-compact > .runtime-dialog-heading + .model-picker-panel {
-  margin-top: 15px;
+  margin-top: 12px;
 }
 
-.model-picker-toolbar {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
-}
-
-.model-picker-sources,
 .model-speed-segments {
   display: flex;
   align-items: stretch;
@@ -670,7 +653,10 @@ dialog.runtime-model-compact > .runtime-dialog-heading + .model-picker-panel {
 }
 
 .model-picker-sources {
-  flex: 0 1 auto;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
 }
 
 dialog.runtime-model-compact .model-picker-sources button {
@@ -681,11 +667,11 @@ dialog.runtime-model-compact .model-picker-sources button {
   gap: 6px;
   min-width: 0;
   min-height: 34px;
-  padding: 4px 13px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 9px;
   background: transparent;
-  color: var(--ink);
+  color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -715,64 +701,8 @@ dialog.runtime-model-compact .model-picker-sources button:hover {
 }
 
 dialog.runtime-model-compact .model-picker-sources button[aria-selected="true"] {
-  background: var(--picker-segment-selected);
-}
-
-.model-picker-source-actions {
-  position: relative;
-  flex: none;
-}
-
-.model-picker-source-actions > summary {
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 32px;
-  border-radius: 7px;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-}
-
-.model-picker-source-actions > summary::-webkit-details-marker {
-  display: none;
-}
-
-@media (hover: hover) {
-  .model-picker-source-actions:not([open]) > summary:not(:focus-visible) {
-    opacity: 0;
-  }
-
-  .runtime-dialog-heading:hover .model-picker-source-actions > summary {
-    opacity: 1;
-  }
-}
-
-.model-picker-source-actions > summary:hover,
-.model-picker-source-actions[open] > summary {
-  background: var(--caelis-hover);
+  background: var(--picker-selected);
   color: var(--ink);
-}
-
-.model-picker-source-menu {
-  position: absolute;
-  z-index: 1;
-  inset: calc(100% + 4px) 0 auto auto;
-  padding: 3px;
-  border: 1px solid var(--picker-line);
-  border-radius: 10px;
-  background: var(--caelis-popover);
-  box-shadow: var(--shadow-popover);
-  white-space: nowrap;
-}
-
-dialog.runtime-model-compact .model-picker-source-menu button {
-  border: 0;
-  background: transparent;
-}
-
-dialog.runtime-model-compact .model-picker-source-menu button:not(:disabled):hover {
-  background: var(--caelis-hover);
 }
 
 .model-picker-list {
@@ -827,6 +757,27 @@ dialog.runtime-model-compact .model-picker-options > button {
   text-align: start;
 }
 
+dialog.runtime-model-compact .model-picker-rows {
+  max-height: min(188px, 34dvh);
+}
+
+dialog.runtime-model-compact .model-picker-options {
+  padding: 4px;
+}
+
+dialog.runtime-model-compact .model-picker-options > button {
+  min-height: 36px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+dialog.runtime-model-compact .model-picker-options > button[aria-pressed="true"] {
+  font-weight: 600;
+  border-color: transparent;
+  background: var(--picker-selected);
+}
+
 .model-picker-options > button + button::before {
   content: "";
   position: absolute;
@@ -835,6 +786,7 @@ dialog.runtime-model-compact .model-picker-options > button {
   pointer-events: none;
 }
 
+dialog.runtime-model-compact .model-picker-options > button::before,
 .model-picker-options > button[aria-pressed="true"]::before,
 .model-picker-options > button[aria-pressed="true"] + button::before {
   display: none;
@@ -846,8 +798,7 @@ dialog.runtime-model-compact .model-picker-options > button:not(:disabled):hover
   border-color: transparent;
 }
 
-.model-picker-options > button[aria-pressed="true"],
-dialog.runtime-model-compact .model-picker-options > button[aria-pressed="true"] {
+.model-picker-options > button[aria-pressed="true"] {
   background: var(--picker-selected);
   border-color: var(--picker-accent);
 }
@@ -917,9 +868,8 @@ dialog.runtime-model-compact .model-picker-options > button:focus-visible {
 }
 
 .model-picker-panel > .model-parameters {
-  margin-top: 14px;
-  padding-top: 8px;
-  border-top: 1px solid var(--picker-line);
+  margin-top: 10px;
+  row-gap: 6px;
 }
 
 .model-parameters {
@@ -1101,15 +1051,18 @@ dialog.runtime-model-compact label.runtime-parameter-heading {
 }
 
 dialog.runtime-model-compact .model-picker-actions {
-  margin-top: 14px;
-  padding-top: 15px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--picker-line);
   background: transparent;
 }
 
 dialog.runtime-model-compact .model-picker-actions > button {
   min-width: 70px;
-  min-height: 35px;
+  min-height: 36px;
   border-color: transparent;
   background: color-mix(in srgb, var(--muted) 17%, var(--caelis-popover));
 }
@@ -1119,13 +1072,17 @@ dialog.runtime-model-compact .model-picker-actions > button:not(:disabled):hover
 }
 
 dialog.runtime-model-compact .model-picker-actions > .primary {
-  background: #b6a4fc;
-  color: #211634;
+  background: var(--picker-accent);
+  color: white;
   font-weight: 600;
 }
 
 dialog.runtime-model-compact .model-picker-actions > .primary:not(:disabled):hover {
-  background: #c5b8ff;
+  background: color-mix(in srgb, var(--picker-accent) 90%, black);
+}
+
+[data-mode="dark"] dialog.runtime-model-compact .model-picker-actions > .primary:not(:disabled) {
+  color: #211634;
 }
 
 dialog.runtime-model-compact .model-picker-actions > button:disabled {
@@ -1170,18 +1127,10 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
     width: 25px;
   }
 
-  .model-picker-sources {
-    flex: 1;
-  }
-
   dialog.runtime-model-compact .model-picker-sources button {
     gap: 3px;
     padding-inline: 3px;
     font-size: 11px;
-  }
-
-  .model-picker-source-actions > summary {
-    width: 18px;
   }
 }
 

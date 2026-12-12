@@ -30,6 +30,13 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
   const selected=await wait(()=>model('Additional codex'));
   if(!onboarding){
    check(document.activeElement===scope.querySelector('[role=tab][aria-selected=true]'),'initial focus did not enter the active provider tab');
+   const summary=summaries()[0];
+   const title=summary.querySelector('strong').getBoundingClientRect();
+   const detail=summary.querySelector('small').getBoundingClientRect();
+   check(summary.querySelector('.model-picker-source-icon')&&summary.getAttribute('aria-label')?.includes('Codex'),
+    'model source missing from summary or accessible name');
+   check(title.width>0&&detail.width>0&&title.right<=detail.left&&title.top<detail.bottom&&detail.top<title.bottom,
+    'model name and effort do not share one line');
    const rows=scope.querySelector('.model-picker-rows');
    const thumb=await wait(()=>scope.querySelector('.model-picker-thumb'));
    check(rows.scrollHeight>rows.clientHeight&&thumb.getBoundingClientRect().height>0,'overflow thumb missing');
@@ -40,7 +47,8 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
    last.focus();
    last.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
    await settle();
-   check(document.activeElement===model('Saved Model')&&rows.scrollTop<=1,
+   const bounds=rows.getBoundingClientRect(),first=model('Saved Model').getBoundingClientRect();
+   check(document.activeElement===model('Saved Model')&&first.top>=bounds.top-0.5&&first.bottom<=bounds.bottom+0.5,
     'Home focus='+document.activeElement?.textContent+' scrollTop='+rows.scrollTop);
   }
   document.activeElement?.blur();
