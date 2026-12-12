@@ -353,11 +353,9 @@ func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 	// Native automatic-review facts remain in adapter history and diagnostics.
 	// They are not an independent user message or an actionable approval.
 	v.Reviews = nil
-	s.admission.RLock()
-	setupRequired := s.setupRequired
-	s.admission.RUnlock()
-	if setupRequired && v.Connection != "ready" {
+	if SetupRequired(s) {
 		v.ConnectionIssue = "setup_required"
+		v.CanSend, v.CanSteer = false, false
 	}
 	v.Activity = currentActivity(v)
 	s.mu.Lock()
@@ -849,14 +847,8 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			s.admission.RUnlock()
 		}
 	}()
-	if s.restarting {
+	if s.restarting || s.setupRequired {
 		return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
-	}
-	if s.setupRequired {
-		if !fromComposer {
-			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
-		}
-		return api.Receipt{}, errors.New("请先完成运行时设置")
 	}
 
 	target := s.currentEngine()
@@ -900,12 +892,14 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 
 	var files []api.InputFile
-	if fromComposer {
+	if fromComposer && s.files != nil {
 		var err error
 		files, err = s.files(input.FileIDs)
 		if err != nil {
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
+	} else if fromComposer && len(input.FileIDs) != 0 {
+		return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
 	}
 	projected, err := s.resolvePluginReferences(ctx, target, input)
 	if err != nil {
@@ -959,7 +953,8 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	if source != "" && receipt.ID == "" && !errors.Is(err, api.ErrRecoveryPending) {
 		receipt = api.Receipt{ID: input.ID, Outcome: "unknown"}
 	}
-	if errors.Is(err, api.ErrRecoveryPending) || source != "" && receipt.Outcome == "rejected" && receipt.Deferred {
+	refusedBeforeDispatch := errors.Is(err, api.ErrRecoveryPending) && receipt.Outcome != "unknown" && receipt.Outcome != "accepted"
+	if refusedBeforeDispatch || source != "" && receipt.Outcome == "rejected" && receipt.Deferred {
 		s.discardOutgoing(input.ID)
 		if journalsDraft {
 			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "rejected"})
@@ -973,7 +968,13 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		if source != "" {
 			return originalChatRefusal(input.ID), nil
 		}
-		return receipt, err
+		return api.Receipt{ID: input.ID, Outcome: "rejected", Deferred: true}, nil
+	}
+	// The desktop bridge drops the receipt on error. Only an explicit refusal
+	// for this request can settle a diagnostic error as unsent.
+	if fromComposer && err != nil && input.ID != "" && receipt.ID == input.ID && receipt.Outcome == "rejected" {
+		receipt.Message = ""
+		err = nil
 	}
 	s.finishOutgoing(input.ID, receipt)
 	s.recordInput(input, files, receipt)

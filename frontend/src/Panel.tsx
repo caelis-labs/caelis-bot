@@ -148,7 +148,7 @@ function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:
 type MessageProps={ item: Item; turnImages?: MediaImage[]; workerStatus?:WorkerStatusKey; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
 const Message=memo(function Message({ item, turnImages, workerStatus, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
-  const statusLabel = getItemStatusLabel(item.status, t);
+  const statusLabel = item.kind==='user' && item.status==='rejected' ? t('chat.statusNotSent') : getItemStatusLabel(item.status, t);
   const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
   const receiving=item.status==='inProgress'&&!incomplete;
   const asyncCard=item.kind==='assistant'&&/^\[Q[0-9A-Z]+\] /.test(item.text);
@@ -579,7 +579,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   }catch{if(generation===lifetime.current){setSendBlocked(true);setError(t(syncReadFailed||cleanupPending||pending.current?.progress.outcome==='accepted'?'chat.sentDraftSyncFailed':'chat.fileSelectionReadFailed'));}}
  };
  const submit=async()=>{
-  if(working.current||busy||unstagedPaste||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!(quotedRef.current?.localId?!!snapshot:canSubmit(snapshot))||(!draft.current.trim()&&!files.length))return;
+  if(working.current||busy||unstagedPaste||!loaded||!filesLoaded||sendBlocked||(cleanupPending&&files.length>0)||!canSubmit(snapshot,!!quotedRef.current?.localId)||(!draft.current.trim()&&!files.length))return;
   working.current=true;setBusy(true);setError('');setExpanded(false);
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
   const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:draft.current,status:'sending',details:'',activity:null,artifacts:files.map(f=>({id:'',name:f.name})),quoted:request.quoted};
@@ -668,7 +668,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    retainPastedText(null);setUnstagedPaste(null);
   }
  },[files,unstagedPaste]);
- const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!unstagedPaste&&!sendBlocked&&!(cleanupPending&&files.length>0)&&(quoted?.localId?!!snapshot:canSubmit(snapshot))&&!!(hasText||files.length));
+ const enabled=loaded&&!busy&&(primaryAction==='stop'?!stopping:filesLoaded&&!unstagedPaste&&!sendBlocked&&!(cleanupPending&&files.length>0)&&canSubmit(snapshot,!!quoted?.localId)&&!!(hasText||files.length));
  const interrupt=async()=>{
   if(busy||!loaded||!snapshot?.canInterrupt||stopping)return;
   setBusy(true);setError('');

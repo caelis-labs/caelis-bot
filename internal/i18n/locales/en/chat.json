@@ -68,6 +68,7 @@
   "statusInProgress": "In progress",
   "statusIncomplete": "Incomplete",
   "statusDeclined": "Declined",
+  "statusNotSent": "Not sent",
   "reviewInProgress": "Automated review in progress",
   "reviewDenied": "Action not approved by automated review",
   "reviewTimedOut": "Automated review timed out",

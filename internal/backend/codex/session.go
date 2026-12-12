@@ -308,19 +308,36 @@ func (s *Session) ImportHostReportIDs(ids []string) error {
 // HasResidentBinding distinguishes a saved resident conversation from a
 // Worker-only ledger in the same provider namespace.
 func HasResidentBinding(path string) bool {
+	bound, _ := residentBindingState(path)
+	return bound
+}
+
+// HasLegacyRuntimeChoice is used only when no active Runtime file exists.
+// A failed first activation can leave a resumable but unused setup thread.
+func HasLegacyRuntimeChoice(path string) bool {
+	_, chosen := residentBindingState(path)
+	return chosen
+}
+
+func residentBindingState(path string) (bound, chosen bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return !errors.Is(err, os.ErrNotExist) // preserve unreadable evidence
+		preserve := !errors.Is(err, os.ErrNotExist)
+		return preserve, preserve
 	}
 	var saved struct {
-		Version  int
-		ThreadID string
-		Pending  json.RawMessage
+		Version              int
+		ThreadID             string
+		Unsubmitted          bool
+		Pending, LastReceipt *json.RawMessage
+		PastThreads          []string
 	}
 	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 {
-		return true // the selected adapter reports damaged state
+		return true, true // the selected adapter reports damaged state
 	}
-	return saved.ThreadID != "" || len(saved.Pending) > 0 && string(saved.Pending) != "null"
+	bound = saved.ThreadID != "" || saved.Pending != nil
+	chosen = bound && (!saved.Unsubmitted || saved.Pending != nil || saved.LastReceipt != nil || len(saved.PastThreads) != 0)
+	return bound, chosen
 }
 
 func (s *Session) resetProjection() {

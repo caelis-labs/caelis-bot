@@ -86,12 +86,21 @@ func (s *Service) CancelRestart() { s.admission.Lock(); s.restarting = false; s.
 func (s *Service) RequireSetup(v bool) {
 	s.admission.Lock()
 	if s.setupRequired != v {
-		s.setupRequired = v
 		s.mu.Lock()
+		s.setupRequired = v
 		s.presentationRevision++
 		s.mu.Unlock()
 	}
 	s.admission.Unlock()
+}
+
+// SetupRequired reads the live admission gate without taking admission under
+// application lifecycle locks. RequireSetup and CommitRuntime write under both
+// admission and mu.
+func SetupRequired(s *Service) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setupRequired
 }
 
 func (s *Service) SetupInstallProgress() api.SetupInstallProgress {

@@ -75,7 +75,8 @@ func (s *runtimeSetup) CancelOperation() bool {
 }
 
 func (a *Application) configureSetup() {
-	fresh := !a.HasRuntimeChoice()
+	required := !a.hasSavedRuntimeChoice()
+	fresh := required
 	if _, e := os.Stat(filepath.Join(a.root, "setup.json")); !os.IsNotExist(e) {
 		fresh = false
 	}
@@ -88,7 +89,7 @@ func (a *Application) configureSetup() {
 	a.setup.catalogs = store
 	a.setup.codexInstallation.log = a.host.Diagnostics
 	a.Backend.ConfigureSetup(a.setup)
-	a.Backend.RequireSetup(!a.HasRuntimeChoice())
+	a.Backend.RequireSetup(required)
 }
 func (a *Application) NeedsSetup() bool {
 	return !a.HasRuntimeChoice()
@@ -491,10 +492,16 @@ func (s *runtimeSetup) Dismiss() error {
 }
 
 func (a *Application) HasRuntimeChoice() bool {
+	return !backend.SetupRequired(a.Backend)
+}
+
+// Only infer legacy choices at startup. Connect can persist a new thread
+// before model validation or the active Runtime commit has succeeded.
+func (a *Application) hasSavedRuntimeChoice() bool {
 	if _, err := os.Stat(filepath.Join(a.root, "runtime.json")); !os.IsNotExist(err) {
 		return true
 	}
-	if codex.HasResidentBinding(filepath.Join(a.root, "conversation.json")) {
+	if codex.HasLegacyRuntimeChoice(filepath.Join(a.root, "conversation.json")) {
 		return true
 	}
 	// Only pre-Notebook identities imply the historical Codex default. Creating

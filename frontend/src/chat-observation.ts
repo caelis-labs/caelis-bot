@@ -103,10 +103,10 @@ export function retryRead<T>(read:()=>Promise<T>,accept:(value:T)=>void,failed:(
 type ComposerReceipt={id:string;outcome:string;pending?:boolean};
 const sameReceipt=(a?:ComposerReceipt,b?:ComposerReceipt)=>a?.id===b?.id&&a?.outcome===b?.outcome&&!!a?.pending===!!b?.pending;
 
-export function sameComposerSnapshot(a:{connection:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:ComposerReceipt;quotedReceipt?:ComposerReceipt|null;references:unknown[]}|null,b:typeof a):boolean {
+export function sameComposerSnapshot(a:{connection:string;connectionIssue?:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:ComposerReceipt;quotedReceipt?:ComposerReceipt|null;references:unknown[]}|null,b:typeof a):boolean {
  if(a===b)return true;
  if(!a||!b)return false;
- return a.connection===b.connection&&a.phase===b.phase&&a.maintenance===b.maintenance&&
+ return a.connection===b.connection&&a.connectionIssue===b.connectionIssue&&a.phase===b.phase&&a.maintenance===b.maintenance&&
   a.canSend===b.canSend&&a.canSteer===b.canSteer&&a.canInterrupt===b.canInterrupt&&
   sameReceipt(a.lastReceipt,b.lastReceipt)&&sameReceipt(a.quotedReceipt??undefined,b.quotedReceipt??undefined)&&
   JSON.stringify(a.references)===JSON.stringify(b.references);

@@ -72,7 +72,7 @@ func TestConversationStartsWithoutNamingSetup(t *testing.T) {
 			}
 			first := api.Submission{ID: "manual-first", Text: "First manual message"}
 			if tc.legacy == "" {
-				if receipt, err := a.Backend.Submit(t.Context(), first); err == nil || receipt.Outcome == "accepted" {
+				if receipt, err := a.Backend.Submit(t.Context(), first); err != nil || receipt.ID != first.ID || receipt.Outcome != "rejected" {
 					t.Fatal("fresh install submitted before selecting a Runtime", receipt, err)
 				}
 				seedCatalog(t, a.setup, "codex", []api.ModelOption{{Model: "codex-chat"}})

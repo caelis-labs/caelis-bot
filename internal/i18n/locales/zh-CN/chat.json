@@ -68,6 +68,7 @@
   "statusInProgress": "进行中",
   "statusIncomplete": "未完成",
   "statusDeclined": "已拒绝",
+  "statusNotSent": "未发送",
   "reviewInProgress": "正在自动审查",
   "reviewDenied": "操作未通过自动审查",
   "reviewTimedOut": "自动审查超时",

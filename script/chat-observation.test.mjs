@@ -273,6 +273,7 @@ test('history and streaming snapshots preserve Composer props until a control fa
  const before={connection:'ready',phase:'working',maintenance:'',canSend:false,canSteer:true,canInterrupt:true,lastReceipt:{id:'original',outcome:'unknown'},references:[],items:[{id:'one',text:'first'}],revision:3};
  const stream={...before,revision:4,items:[{id:'one',text:'stream chunk'}]};
  assert.equal(sameComposerSnapshot(before,stream),true);
+ assert.equal(sameComposerSnapshot(before,{...stream,connectionIssue:'setup_required'}),false);
  assert.equal(sameComposerSnapshot(before,{...stream,lastReceipt:{id:'original',outcome:'accepted'}}),false);
  assert.equal(sameComposerSnapshot(before,{...stream,canSend:true}),false);
  assert.equal(sameComposerSnapshot(before,{...stream,references:[{id:'reference'}]}),false);
