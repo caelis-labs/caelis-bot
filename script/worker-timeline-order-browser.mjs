@@ -41,10 +41,15 @@ async page=>{
   .filter(i=>i.kind==='user'||i.kind==='assistant').map(i=>({id:i.id,role:i.kind,text:i.text}))});
  const elapsed={'a':63000,'b':2050};
  const before=[...first,...second],settled=[...before.map(i=>i.id===original.id?updated:i),...third.map(i=>i.id===liveTool.id?doneTool:i),final];
- const fixtures=[0,1,2].map(stage=>{
-  const finished=stage===2,current={...task,status:finished?'completed':'running'};
+ const stages=[
+  [second.at(-1),...third.slice(0,2)],
+  [second.at(-1),...third],
+  [...third,{...final,status:'inProgress',text:'正在归档…'},updated],
+  [doneTool,final],
+ ];
+ const fixtures=stages.map((observed,stage)=>{
+  const finished=stage===3,current={...task,status:finished?'completed':'running'};
   const nativeRows=finished?settled:[...before,third[0]];
-  const observed=finished?[doneTool,final]:stage===1?[...third,updated]:[second.at(-1),...third];
   const observation={task:current,items:observed,revision:'fixture-'+stage,activeTurnKey:finished?undefined:'c',canContinue:finished,
    approvals:finished?[]:[approval],questions:[expiredReceipt]};
   return {WorkerTasks:[current],WorkerTaskConversation:conversation(current.status,nativeRows,finished?{...elapsed,c:7100}:elapsed),
@@ -76,11 +81,16 @@ async page=>{
  const at=id=>page.locator(`.worker-chat [data-worker-message="${id}"]`);
  const scroll=page.locator('.worker-chat .worker-chat-scroll');
  const turnProcess=index=>page.locator('.worker-turn').nth(index).locator(':scope > .worker-turn-process > button');
- const openTurn=async index=>{
-  const trigger=turnProcess(index);
-  if(await trigger.count()&&await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+ const checkSegments=async(index,...expected)=>{
+  const states=await turnProcess(index).evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-expanded')==='true'));
+  check(states.join()===expected.join(),`turn ${index} process states: expected ${expected}, got ${states}`);
  };
- const verifyCollapsed=async finished=>{
+ const openTurn=async index=>{
+  for(const trigger of await turnProcess(index).all()){
+   if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+  }
+ };
+ const verifyTimeline=async finished=>{
   await at('a-input').waitFor();
   await at('a-final').waitFor();
   await at('b-input').waitFor();
@@ -88,12 +98,12 @@ async page=>{
   await at('c-input').waitFor();
   if(finished){
    await at('c-final').waitFor();
-   check(await turnProcess(2).textContent()==='已完成，用时 7 秒','completed turn c missing lightweight duration entry');
+   check(await turnProcess(2).filter({hasText:'已完成，用时 7 秒'}).count()===1,'completed turn c duration missing or repeated');
   }else{
    await at('c-steer').waitFor();
    await at('c-progress').waitFor();
   }
-  check(await turnProcess(0).textContent()==='已完成，用时 1 分 3 秒','native elapsed time lost or repeated');
+  check(await turnProcess(0).filter({hasText:'已完成，用时 1 分 3 秒'}).count()===1,'native elapsed time lost or repeated');
   check(await page.locator('.worker-group-count').count()===0,'tool group count leaked into summary');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'workbench overflows horizontally');
  };
@@ -110,23 +120,39 @@ async page=>{
   if(await button.getAttribute('aria-expanded')==='false')await button.click();
  };
  const live=async surface=>{
-  await verifyCollapsed(false);
+  await at('c-input').waitFor();
+  await turnProcess(2).first().waitFor();
+  await checkSegments(0,false,false);
+  await checkSegments(2,true);
+  await turnProcess(2).first().click();
+  await setStage(1);
+  await verifyTimeline(false);
+  await checkSegments(2,false,true);
+  await page.reload();
+  await verifyTimeline(false);
+  await checkSegments(2,true,true);
+  await page.locator('.worker-turn[data-turn-state="running"] .worker-tool-group').waitFor();
+  await page.screenshot({path:out+'/'+surface+'-steer.png'});
   const bell=page.locator('.interaction-trigger');
   const drawer=page.locator('.approval-dock-panel');
   await page.locator('[data-interaction-drawer][data-count="1"]').waitFor();
   check(await bell.count()===1,'Worker approval entry duplicated outside the header');
   await bell.click();
   await drawer.getByRole('button',{name:'拒绝',exact:true}).waitFor();
-  await verifyCollapsed(false);
+  await verifyTimeline(false);
   await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
   await page.keyboard.press('Escape');
   await drawer.waitFor({state:'hidden'});
   await openToolInTurn(0,'a-tool');
   await page.evaluate(()=>window.originalTool=document.querySelector('[data-worker-message="a-tool"]'));
-  await setStage(1);
+  await turnProcess(2).first().click();
+  await setStage(2);
+  await at(final.id).getByText('正在归档…',{exact:true}).waitFor();
+  await checkSegments(2,false,true);
+  await turnProcess(2).first().click();
   await at('a-tool').getByText(updated.text,{exact:true}).waitFor();
   check(await page.evaluate(()=>window.originalTool===document.querySelector('[data-worker-message="a-tool"]')),surface+' recreated the original item on a late update');
-  check(await turnProcess(0).getAttribute('aria-expanded')==='true',surface+' collapsed manually expanded turn on refresh');
+  await checkSegments(0,true,true);
   await at('a-steer').waitFor();
   await at('a-progress-2').waitFor();
   check(await page.locator('.worker-turn').first().locator('[data-worker-message="a-final"]').count()===1,surface+' duplicated final reply');
@@ -135,16 +161,20 @@ async page=>{
   await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
   await at('a-final').evaluate(el=>el.scrollIntoView({block:'center'}));
   await page.screenshot({path:out+'/'+surface+'-expanded.png'});
-  await setStage(2);
-  await at(final.id).waitFor();
-  check(await turnProcess(2).getAttribute('aria-expanded')==='false',surface+' did not auto-collapse finished turn c');
-  check(await turnProcess(0).getAttribute('aria-expanded')==='true',surface+' lost turn a manual expansion when turn c finished');
+  await setStage(3);
+  await page.locator('.worker-turn > [data-worker-message="c-final"]').getByText(final.text,{exact:true}).waitFor();
+  await checkSegments(2,true,false);
+  await checkSegments(0,true,true);
+  check(await at(final.id).count()===1,surface+' duplicated the settled reply');
+  await at(final.id).scrollIntoViewIfNeeded();
+  await page.screenshot({path:out+'/'+surface+'-settled.png'});
   await page.reload();
-  await verifyCollapsed(true);
-  check(await turnProcess(0).getAttribute('aria-expanded')==='false',surface+' did not default turn a to collapsed on reopen');
-  check(await turnProcess(2).getAttribute('aria-expanded')==='false',surface+' did not default turn c to collapsed on reopen');
+  await verifyTimeline(true);
+  await checkSegments(0,false,false);
+  await checkSegments(2,false,false);
   await bell.waitFor({state:'detached'});
-  check(await page.getByText('已完成，用时 7 秒',{exact:true}).count()===1,'reopen lost final elapsed time');
+  check(await at(final.id).count()===1,'reopen lost or duplicated the final reply');
+  await page.screenshot({path:out+'/'+surface+'-reopen.png'});
  };
  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
  await page.setViewportSize({width:1240,height:976});
@@ -158,14 +188,14 @@ async page=>{
  await page.setViewportSize({width:390,height:850});
  await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
  await page.locator('.desktop-worker-pane').waitFor();
- await verifyCollapsed(true);
+ await verifyTimeline(true);
  await openToolInTurn(0,'a-cleanup');
  await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
  await scroll.evaluate(el=>el.scrollTop=0);
  await page.screenshot({path:out+'/web-narrow.png'});
- await turnProcess(0).click();
+ await turnProcess(0).last().click();
  await at('a-cleanup').waitFor({state:'hidden'});
- await verifyCollapsed(true);
+ await verifyTimeline(true);
  check(errors.length===0,'uncaught renderer errors: '+errors.join(', '));
  return {desktop:'live, turn collapse, manual preserve, reopen, header approval',web:'live, turn collapse, manual preserve, reopen, 390px narrow',rows:settled.length,errors:errors.length};
 }

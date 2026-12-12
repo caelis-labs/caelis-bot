@@ -119,6 +119,8 @@ async page=>{
   reply('review-tail','stopped','Partial text from interrupted Codex turn'),
   row('review-unknown','unknown','user','Older history without turn status'),
   reply('review-untyped','unknown','Untyped text with incomplete history metadata'),
+  row('review-partial','partial','user','Check the sample'),
+  reply('review-only','partial','Only available output','commentary'),
   row('review-run','run','user','Original request'),
   reply('review-progress','run','Working','commentary'),
   row('review-steer','run','user',reviewInput),
@@ -140,7 +142,7 @@ async page=>{
    canContinue:finished,
   };
   const history=conversation(current.status,items,elapsed);
-  if(stage===4)history.history.turnStatuses={mix:'completed',stopped:'interrupted'};
+  if(stage===4)history.history.turnStatuses={mix:'completed',stopped:'interrupted',partial:'completed'};
   return {
    WorkerTaskConversation:history,
    WorkerTaskObservation:observation,
@@ -224,14 +226,14 @@ async page=>{
  const turn2El=page.locator('.worker-turn').nth(1);
  const scrollEl=page.locator('.worker-chat-scroll');
 
- // The running turn keeps its process together and collapsed by default.
+ // The active process is visible alongside completed, folded history.
  await turn2El.locator('[data-worker-message="t2-input"]').waitFor();
  await page.mouse.move(0,0);
  await page.screenshot({path:`${out}/00-running-compare-dark.png`});
- check(!await turn2El.locator('[data-worker-message="t2-progress-3"]').isVisible(),
-  'running progress was displayed outside the collapsed process');
+ check(await turn2El.locator('.worker-turn-process-body [data-worker-message="t2-progress-3"]').isVisible(),
+  'running progress was hidden on first open');
  const turn2Process=turn2El.locator(':scope > .worker-turn-process > button');
- check(await turn2Process.getAttribute('aria-expanded')==='false','running process did not start collapsed');
+ check(await turn2Process.getAttribute('aria-expanded')==='true','running process did not start expanded');
  check(await turn2El.locator(':scope > article > .worker-message-actions').count()===0,'running turn reserved a reply copy row');
  const longInput=turn1El.locator('[data-worker-message="t1-input"]');
  const userDisclosure=longInput.locator('.user-message-toggle');
@@ -251,8 +253,7 @@ async page=>{
  await turn1El.locator('.worker-artifact-images img').waitFor();
  check(await turn1El.locator('.artifacts').getByText('release-notes.md').count()===1,'turn 1 final reply lost file attachment');
 
- // Expanding the running process keeps text/tool order and still has no copy rows.
- await turn2Process.click();
+ // The running process keeps text/tool order and still has no copy rows.
  await turn2El.locator('[data-worker-message="t2-progress-3"]').waitFor();
  check(await turn2El.locator('.worker-turn-process-body .worker-message-actions').count()===0,'expanded process reserved copy rows');
  const turn2Order=await turn2El.locator('.worker-turn-process-body').evaluate(el=>[...el.children].map(child=>
@@ -279,11 +280,14 @@ async page=>{
  await turn2El.locator('[data-worker-message="t2-exec-1"]').waitFor();
  await page.screenshot({path:`${out}/02-running-tool-details-dark.png`});
  await turn2El.locator('.worker-tool-group > button').first().click();
+ // Opening nested details pins that segment. Reopen to test the untouched default.
+ await page.reload();
+ await turn2El.locator('[data-worker-message="t2-progress-3"]').waitFor();
 
  // 2. Scroll up to read Turn 1, expand Turn 1 manually, and verify both
  // manual expansion and reading position survive Stage 1 (live update) and Stage 2 (Turn 2 completion & auto-collapse).
  await scrollEl.evaluate(el=>{el.scrollTop=0;});
- await page.waitForTimeout(100);
+ await page.waitForFunction(()=>document.querySelector('.worker-chat-scroll').scrollTop===0);
  await turn1El.locator(':scope > .worker-turn-process > button').click();
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='true','turn 1 did not expand');
  const t1ProcessOrder=await turn1El.locator('.worker-turn-process-body').evaluate(el=>[...el.children].map(child=>
@@ -313,7 +317,7 @@ async page=>{
  await turn2El.locator('.worker-turn-process-body [data-worker-message="t2-final"]').waitFor();
  check(await turn2El.locator(':scope > [data-worker-message="t2-final"]').count()===0,'streaming reply was exposed as final');
  check(await turn2El.locator('.worker-turn-process-body .worker-message-actions').count()===0,'live refresh inserted a process copy row');
- await turn2Process.evaluate(button=>button.click());
+ check(await turn2Process.getAttribute('aria-expanded')==='true','live refresh folded the running process');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='true','refresh collapsed manually expanded turn 1');
  const t1TopAfterStage1=await turn1El.locator('[data-worker-message="t1-input"]').evaluate(el=>el.getBoundingClientRect().top);
  check(Math.abs(t1TopAfterStage1-t1TopBefore)<=2,'live refresh shifted reading position of turn 1: '+(t1TopAfterStage1-t1TopBefore));
@@ -350,6 +354,7 @@ async page=>{
  await page.goto(base+'/?surface=worker-task&task=fixture-386-failed&lang=zh-CN');
  const failTurn=page.locator('.worker-turn').first();
  await failTurn.locator('.worker-turn-terminal[data-state="failed"]').waitFor();
+ check(await failTurn.locator('[data-worker-message="f-progress"]').isVisible(),'failed turn hid its only output');
  check((await failTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='未完成，用时 8 秒','failed turn process trigger mismatch');
  check((await failTurn.locator('.worker-turn-terminal-status').textContent()).trim()==='本轮工作未能完成。','failed turn status text mismatch');
  check((await failTurn.locator('.worker-turn-terminal-reason').textContent()).trim()==='模型请求触发频率限制。','failed turn reason mismatch');
@@ -364,7 +369,6 @@ async page=>{
  check((await cancelTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已停止，用时 5 秒','cancelled turn process trigger mismatch');
  check((await cancelTurn.locator('.worker-turn-terminal-status').textContent()).trim()==='本轮工作已停止。','cancelled turn status text mismatch');
  check(await cancelTurn.locator(':scope > .worker-message.assistant').count()===0,'interrupted progress was promoted to a final reply');
- await cancelTurn.locator(':scope > .worker-turn-process > button').click();
  await cancelTurn.locator('.worker-turn-process-body [data-worker-message="x-progress"]').waitFor();
  check(await cancelTurn.locator('.worker-turn-process-body .worker-message-actions').count()===0,'interrupted process gained a reply copy row');
  await page.mouse.move(0,0);
@@ -571,7 +575,9 @@ async page=>{
  const steeringTurn=reviewRow('review-steer').locator('..');
  check(await steeringTurn.locator(':scope > .worker-turn-process > button').count()===2,'process chronology was lost around steering');
  await checkCopy('review-steer',reviewInput,true);
- await steeringTurn.locator(':scope > .worker-turn-process > button').last().click();
+ check(await steeringTurn.locator(':scope > .worker-turn-process > button[aria-expanded="true"]').count()===2,
+  'steering hid part of the running turn');
+ check(await steeringTurn.locator('[data-worker-message="review-progress"]').isVisible(),'pre-steer progress was hidden');
  const stream=steeringTurn.locator('.worker-turn-process-body [data-worker-message="review-stream"]');
  await stream.waitFor();
  check(await stream.locator('.worker-message-actions').count()===0,'streaming output beside a follow-up got a copy action');
@@ -582,9 +588,11 @@ async page=>{
  check(await unknown.getAttribute('data-turn-state')===null,'unknown past status was presented as terminal');
  const unknownLabel=(await unknown.locator('.worker-turn-process-label').textContent()).trim();
  check(['Activity','执行记录'].includes(unknownLabel),`unknown past status did not have the activity label: ${unknownLabel}`);
- for(const [turn,id] of [[stopped,'review-tail'],[unknown,'review-untyped']]){
-  check(await reviewRow(id).count()===0,'an unconfirmed history tail was promoted after the next input');
-  await turn.locator(':scope > .worker-turn-process > button').click();
+ const partial=reviewRow('review-partial').locator('..');
+ check(await partial.getAttribute('data-turn-state')==='completed','history lost its confirmed turn status');
+ for(const [turn,id] of [[stopped,'review-tail'],[unknown,'review-untyped'],[partial,'review-only']]){
+  check(await reviewRow(id).count()===0,'a process row was promoted to a final reply after the next input');
+  check(await turn.locator(`[data-worker-message="${id}"]`).isVisible(),'a history process without a final reply was hidden');
   check(await turn.locator(`[data-worker-message="${id}"] .worker-message-actions`).count()===0,'a history process tail got a copy row');
  }
  await page.mouse.move(0,0);

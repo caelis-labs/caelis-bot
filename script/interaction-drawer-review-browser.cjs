@@ -23,7 +23,6 @@ async page=>{
    const panel=await page.context().newPage();
    try {
     await panel.goto(worker+'&questionCase=answered');
-    await panel.locator('.worker-turn-process > .worker-disclosure').first().click();
     await panel.locator('.interaction-history').getByText('已请求输入',{exact:true}).waitFor({timeout:6000});
     if(await panel.locator('.interaction-history small').count())throw Error('answered Worker question retained a success label');
     if(await panel.locator('[data-interaction-drawer] button').count())throw Error('answered Worker question remained actionable');
