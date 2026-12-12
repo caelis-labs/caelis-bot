@@ -2,123 +2,77 @@ package caelis
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 )
 
 func TestDTWReturnedApp(t *testing.T) {
-	// Exact call/output frames from the retained real read-only MCP run. The
-	// payload has only the task-owned static probe, not user app/window data.
-	raw, err := os.ReadFile("testdata/runtime-dtw-apps.json")
-	if err != nil {
-		t.Fatal(err)
+	const app = "dev.caelis.bot.runtimeprobe"
+	const header = `{"coverage":{"installed":true}}` + "\n\nApps (app, name, state)\n"
+	const row = `  "dev.caelis.bot.runtimeprobe" "Bot Runtime Probe" running instances=1`
+	call := func(tool, query string) map[string]any {
+		return map[string]any{"type": "function_call", "name": tool, "call_id": "apps-call", "arguments": `{"query":"` + query + `"}`}
 	}
-	var original map[string]any
-	if err = json.Unmarshal(raw, &original); err != nil {
-		t.Fatal(err)
+	output := func(id, text string) map[string]any {
+		return map[string]any{"type": "function_call_output", "call_id": id, "output": text}
 	}
-	const app, tool = "dev.caelis.bot.runtimeprobe", "desktop_world__apps"
-	cases := []struct {
-		name   string
-		change func(map[string]any, map[string]any, map[string]any)
-		want   bool
+	request := func(items ...any) map[string]any { return map[string]any{"input": items} }
+	apps := call("dtw__apps", app)
+	found := output("apps-call", header+row)
+	pair := func(text string) []map[string]any {
+		return []map[string]any{request(apps, output("apps-call", text))}
+	}
+	for _, test := range []struct {
+		name     string
+		requests []map[string]any
+		want     string
 	}{
-		{name: "preserved real output", want: true},
-		{name: "query only", change: func(r, call, output map[string]any) { r["input"] = []any{call} }},
-		{name: "empty apps with echoed query", change: func(r, call, output map[string]any) {
-			output["output"] = `{"apps":[],"query":"` + app + `"}`
-		}},
-		{name: "app outside returned app field", change: func(r, call, output map[string]any) {
-			output["output"] = `{"apps":[{"name":"` + app + `"}],"app":"` + app + `"}`
-		}},
-		{name: "different returned app", change: func(r, call, output map[string]any) {
-			output["output"] = `{"apps":[{"app":"other.app"}]}`
-		}},
-		{name: "different call id", change: func(r, call, output map[string]any) { output["call_id"] = "unrelated" }},
-		{name: "different actual tool", change: func(r, call, output map[string]any) {
-			call["arguments"] = `{"tool_name":"desktop_world__exec","arguments":{"query":"` + app + `"}}`
-		}},
-		{name: "different native call", change: func(r, call, output map[string]any) { call["name"] = "Skill" }},
-		{name: "output quoted in message", change: func(r, call, output map[string]any) {
-			r["input"] = []any{call, map[string]any{"type": "message", "content": []any{output}}}
-		}},
-	}
-	for _, test := range cases {
+		{"compact table", pair(header + row), "apps-call"},
+		{"JSON rows", pair(`{"apps":[{"app":"dev.caelis.bot.runtimeprobe","running":true}]}`), "apps-call"},
+		{"echoed query", pair(`{"apps":[],"query":"dev.caelis.bot.runtimeprobe"}`), ""},
+		{"different app", pair(header + `  "other.app" "dev.caelis.bot.runtimeprobe" running instances=1`), ""},
+		{"stopped app", pair(header + `  "dev.caelis.bot.runtimeprobe" "Bot Runtime Probe" stopped`), ""},
+		{"invalid metadata", pair("invalid\n\nApps (app, name, state)\n" + row), ""},
+		{"query only", []map[string]any{request(apps)}, ""},
+		{"different query", []map[string]any{request(call("dtw__apps", "other.app"), found)}, ""},
+		{"different tool", []map[string]any{request(call("dtw__exec", app), found)}, ""},
+		{"different ID", []map[string]any{request(apps, output("other-call", header+row))}, ""},
+		{"separate requests", []map[string]any{request(apps), request(found)}, ""},
+		{"quoted output", []map[string]any{request(apps, map[string]any{"type": "message", "content": []any{found}})}, ""},
+	} {
 		t.Run(test.name, func(t *testing.T) {
-			request := clone(original)
-			items := request["input"].([]any)
-			call, output := items[0].(map[string]any), items[1].(map[string]any)
-			if test.change != nil {
-				test.change(request, call, output)
-			}
-			got := dtwReturnedApp([]map[string]any{request}, tool, app)
-			if (got != "") != test.want || (test.want && got != call["call_id"]) {
-				t.Fatalf("paired returned app call = %q, want found=%v", got, test.want)
+			if got := dtwReturnedApp(test.requests, app); got != test.want {
+				t.Fatalf("returned app call = %q, want %q", got, test.want)
 			}
 		})
 	}
 }
 
-func TestDTWReturnedAppKeepsToolIdentity(t *testing.T) {
-	const app = "dev.caelis.bot.runtimeprobe"
-	for _, recorded := range []string{"desktop_world__apps", "dtw__apps"} {
-		for _, requested := range []string{"desktop_world__apps", "dtw__apps"} {
-			t.Run(recorded+"/"+requested, func(t *testing.T) {
-				args, err := json.Marshal(map[string]any{"tool_name": recorded, "arguments": map[string]string{"query": app}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				request := map[string]any{"input": []any{
-					map[string]any{"type": "function_call", "name": "mcp_call", "call_id": "original-call", "arguments": string(args)},
-					map[string]any{"type": "function_call_output", "call_id": "original-call", "output": `{"apps":[{"app":"` + app + `"}]}`},
-				}}
-				got := dtwReturnedApp([]map[string]any{request}, requested, app)
-				want := ""
-				if recorded == requested {
-					want = "original-call"
-				}
-				if got != want {
-					t.Fatalf("recorded %q matched requested %q as %q, want %q", recorded, requested, got, want)
-				}
-			})
-		}
-	}
-}
-
-func TestDTWReturnedAppSavedRequests(t *testing.T) {
-	path := os.Getenv("CAELIS_BOT_TEST_DTW_SAVED_REQUESTS")
-	if path == "" {
-		t.Skip("set a retained model-requests.json for read-only response validation")
-	}
-	raw, err := os.ReadFile(path)
+func TestDTWCompletedRead(t *testing.T) {
+	const app, probe = "dev.caelis.bot.runtimeprobe", "BOT_RUNTIME_RESIDENT"
+	args, err := json.Marshal(map[string]string{"app": app, "source": dtwReadSource(probe)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var saved map[string][]map[string]any
-	if err = json.Unmarshal(raw, &saved); err != nil {
-		t.Fatal(err)
-	}
-	requests := saved["CASE_DTW_RUNTIME_RESIDENT"]
-	const app, tool = "dev.caelis.bot.runtimeprobe", "desktop_world__apps"
-	call := dtwReturnedApp(requests, tool, app)
-	if call == "" {
-		t.Fatal("original real apps output did not match")
-	}
-	removed := 0
-	for _, request := range requests {
-		items, _ := request["input"].([]any)
-		var keep []any
-		for _, item := range items {
-			if message, ok := item.(map[string]any); ok && message["type"] == "function_call_output" {
-				removed++
-				continue
-			}
-			keep = append(keep, item)
+	for _, test := range []struct {
+		status, marker string
+		observed       bool
+		want           string
+	}{
+		{"completed", probe, true, "read-call"},
+		{"failed", probe, true, ""},
+		{"completed", probe, false, ""},
+		{"completed", "BOT_RUNTIME_WORKER", true, ""},
+	} {
+		result, err := json.Marshal(map[string]any{"status": test.status, "result": map[string]any{"probe": test.marker, "observed": test.observed}})
+		if err != nil {
+			t.Fatal(err)
 		}
-		request["input"] = keep
+		requests := []map[string]any{{"input": []any{
+			map[string]any{"type": "function_call", "name": "dtw__exec", "call_id": "read-call", "arguments": string(args)},
+			map[string]any{"type": "function_call_output", "call_id": "read-call", "output": string(result)},
+		}}}
+		if got := dtwCompletedRead(requests, app, probe); got != test.want {
+			t.Errorf("completed read for %s = %q, want %q", result, got, test.want)
+		}
 	}
-	if removed == 0 || dtwReturnedApp(requests, tool, app) != "" {
-		t.Fatal("query/history without original function output was accepted")
-	}
-	t.Logf("original call %s accepted; %d function outputs removed, query-only requests rejected; no requests replayed", call, removed)
 }

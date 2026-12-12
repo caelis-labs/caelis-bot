@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,34 +14,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func walkDTWJSON(value any, visit func(map[string]any)) {
-	switch v := value.(type) {
-	case map[string]any:
-		visit(v)
-		for _, child := range v {
-			walkDTWJSON(child, visit)
-		}
-	case []any:
-		for _, child := range v {
-			walkDTWJSON(child, visit)
-		}
-	case string:
-		trimmed := strings.TrimSpace(v)
-		// MCP data may be wrapped in Core's untrusted-content delimiters.
-		// Parse the embedded JSON as fixture data, never as authority.
-		if start := strings.IndexAny(trimmed, "{["); start >= 0 {
-			var nested any
-			if json.NewDecoder(strings.NewReader(trimmed[start:])).Decode(&nested) == nil {
-				walkDTWJSON(nested, visit)
-			}
-		}
-	}
-}
-
-// Core's private ToolSearch selector uses the same local synthetic provider.
-// Select only exact names supplied in its scoped candidate catalog; the real
-// Core still owns search bindings, schemas, policy and all MCP execution.
-
+// Route the Worker's synthetic Guardian decision separately from the scripted
+// turns. Core supplies the direct DTW tools and owns their execution.
 func nativeDTWModel(model *acceptanceModel) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
@@ -48,153 +24,101 @@ func nativeDTWModel(model *acceptanceModel) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		var body any
-		_ = json.Unmarshal(raw, &body)
-		if request, ok := body.(map[string]any); ok {
+		var request map[string]any
+		_ = json.Unmarshal(raw, &request)
+		text, _ := request["text"].(map[string]any)
+		format, _ := text["format"].(map[string]any)
+		schema, _ := format["schema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if props["option_id"] != nil {
 			model.mu.Lock()
-			model.requests["DTW_ALL_REQUESTS"] = append(model.requests["DTW_ALL_REQUESTS"], request)
+			model.requests["DTW_GUARDIAN"] = append(model.requests["DTW_GUARDIAN"], request)
 			model.mu.Unlock()
-			if text, ok := request["text"].(map[string]any); ok {
-				format, _ := text["format"].(map[string]any)
-				schema, _ := format["schema"].(map[string]any)
-				props, _ := schema["properties"].(map[string]any)
-				if props["option_id"] != nil {
-					model.mu.Lock()
-					model.requests["DTW_GUARDIAN"] = append(model.requests["DTW_GUARDIAN"], request)
-					model.mu.Unlock()
-					review := newAcceptanceModel()
-					review.set("DTW_GUARDIAN", modelStep{Reply: `{"option_id":"allow_session","rationale":"Synthetic read-only app scope decision"}`})
-					review.serveCase(w, r, "DTW_GUARDIAN")
-					return
-				}
-			}
-		}
-		var names []string
-		walkDTWJSON(body, func(v map[string]any) {
-			candidates, ok := v["candidates"].([]any)
-			if !ok || v["need"] == nil {
-				return
-			}
-			for _, candidate := range candidates {
-				if c, ok := candidate.(map[string]any); ok {
-					if name, ok := c["name"].(string); ok {
-						names = append(names, name)
-					}
-				}
-			}
-		})
-		if len(names) != 0 {
-			reply, _ := json.Marshal(map[string]any{"tools": names})
-			selector := newAcceptanceModel()
-			key := ""
-			if cases := casePattern.FindAllString(string(raw), -1); len(cases) != 0 {
-				key = cases[len(cases)-1]
-			}
-			selector.set(key, modelStep{Reply: string(reply)})
-			selector.serve(w, r)
+			review := newAcceptanceModel()
+			review.set("DTW_GUARDIAN", modelStep{Reply: `{"option_id":"allow_session","rationale":"Synthetic read-only app scope decision"}`})
+			review.serveCase(w, r, "DTW_GUARDIAN")
 			return
 		}
 		model.serve(w, r)
 	})
 }
 
-func discoveredDTWTool(t *testing.T, model *acceptanceModel, key, remote string) string {
-	t.Helper()
-	names := map[string]bool{}
-	requests := model.seen(key)
-	for i := 1; i < len(requests); i++ {
-		walkDTWJSON(dtwLastToolOutput(requests[:i+1]), func(v map[string]any) {
-			name, _ := v["name"].(string)
-			if name == "dtw__"+remote && v["input_schema"] != nil && v["binding"] != nil {
-				names[name] = true
-			}
-		})
-	}
-	if len(names) != 1 {
-		t.Errorf("expected one source-bound discovered %s tool, found %d", remote, len(names))
-		return ""
-	}
-	for name := range names {
-		return name
-	}
-	return ""
-}
-
-func dtwExactText(value any, text string) bool {
-	if v, ok := value.(string); ok && v == text {
-		return true
-	}
-	found := false
-	walkDTWJSON(value, func(v map[string]any) {
-		for _, field := range v {
-			if s, ok := field.(string); ok && s == text {
-				found = true
-			}
-		}
-	})
-	return found
-}
-
-func dtwCompletedCall(model *acceptanceModel, key, marker string) string {
-	call := ""
-	for _, request := range model.seen(key) {
-		walkDTWJSON(request, func(v map[string]any) {
-			id, _ := v["call_id"].(string)
-			if v["type"] == "function_call_output" && id != "" && dtwExactText(v["output"], marker) {
-				call = id
-			}
-		})
-	}
-	return call
-}
-
-// Only the Responses fixture's actual tool output can establish app discovery.
-// Do not search prompt/Skill text, call arguments or arbitrary nested strings.
-func dtwReturnedApp(requests []map[string]any, tool, app string) string {
-	if tool == "" || app == "" {
-		return ""
-	}
-	calls := map[string]bool{}
+// A Responses turn must contain both the direct call and its own output.
+// Quoted history, arguments alone and outputs from other turns aren't evidence.
+func dtwToolOutput(requests []map[string]any, name string, args map[string]string) (id, output string) {
 	for _, request := range requests {
+		calls := map[string]bool{}
 		items, _ := request["input"].([]any)
 		for _, item := range items {
 			message, _ := item.(map[string]any)
-			id, _ := message["call_id"].(string)
-			if id == "" {
+			callID, _ := message["call_id"].(string)
+			if callID == "" {
 				continue
 			}
 			switch message["type"] {
 			case "function_call":
-				var args struct {
-					ToolName  string `json:"tool_name"`
-					Arguments struct {
-						Query string `json:"query"`
-					} `json:"arguments"`
-				}
 				raw, _ := message["arguments"].(string)
-				calls[id] = message["name"] == "mcp_call" && json.Unmarshal([]byte(raw), &args) == nil && args.ToolName == tool && args.Arguments.Query == app
+				var got map[string]string
+				calls[callID] = message["name"] == name && json.Unmarshal([]byte(raw), &got) == nil && maps.Equal(got, args)
 			case "function_call_output":
-				if !calls[id] {
-					continue
-				}
-				var result struct {
-					Apps []struct {
-						App string `json:"app"`
-					} `json:"apps"`
-				}
-				output, _ := message["output"].(string)
-				if json.NewDecoder(strings.NewReader(output)).Decode(&result) != nil {
-					continue
-				}
-				for _, candidate := range result.Apps {
-					if candidate.App == app {
-						return id
-					}
+				if calls[callID] {
+					text, _ := message["output"].(string)
+					return callID, text
 				}
 			}
 		}
 	}
+	return "", ""
+}
+
+func dtwReturnedApp(requests []map[string]any, app string) string {
+	id, output := dtwToolOutput(requests, "dtw__apps", map[string]string{"query": app})
+	metadata, table, _ := strings.Cut(output, "\n\nApps (app, name, state)\n")
+	var result struct {
+		Apps []struct {
+			App     string
+			Running bool
+		}
+		Coverage struct{ Installed bool }
+	}
+	if app == "" || json.Unmarshal([]byte(metadata), &result) != nil {
+		return ""
+	}
+	for _, row := range result.Apps {
+		if row.App == app && row.Running {
+			return id
+		}
+	}
+	// DTW can render the rows as a compact table after the JSON metadata.
+	if result.Coverage.Installed {
+		for line := range strings.Lines(table) {
+			var bundle, name string
+			var instances int
+			if n, _ := fmt.Sscanf(line, "  %q %q running instances=%d", &bundle, &name, &instances); n == 3 && bundle == app && instances > 0 {
+				return id
+			}
+		}
+	}
 	return ""
+}
+
+func dtwReadSource(probe string) string {
+	return fmt.Sprintf("const observation=await app.look(); return {probe:%q, observed:!!observation};", probe)
+}
+
+func dtwCompletedRead(requests []map[string]any, app, probe string) string {
+	id, output := dtwToolOutput(requests, "dtw__exec", map[string]string{"app": app, "source": dtwReadSource(probe)})
+	var reply struct {
+		Status string
+		Result struct {
+			Probe    string
+			Observed bool
+		}
+	}
+	if json.Unmarshal([]byte(output), &reply) != nil || reply.Status != "completed" || reply.Result.Probe != probe || !reply.Result.Observed {
+		return ""
+	}
+	return id
 }
 
 func dtwLastToolOutput(requests []map[string]any) any {
