@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.33.0](https://github.com/caelis-labs/caelis-bot/compare/v0.32.2...v0.33.0) (2026-12-12)
+
+
+### Features
+
+* **bot:** renew resident sessions at the local day boundary ([#511](https://github.com/caelis-labs/caelis-bot/issues/511)) ([35762a4](https://github.com/caelis-labs/caelis-bot/commit/35762a49eaf109f65cb319a123a5e34321a2a3b2))
+* **channels:** improve Telegram and Weixin controls for the main Bot ([#512](https://github.com/caelis-labs/caelis-bot/issues/512)) ([5d1c26c](https://github.com/caelis-labs/caelis-bot/commit/5d1c26c2ea41ee4319aea7f644e190f3aeff8208))
+* **chat:** add context actions for files, links and images ([#503](https://github.com/caelis-labs/caelis-bot/issues/503)) ([085951f](https://github.com/caelis-labs/caelis-bot/commit/085951f2723bfb005d0404132b524590f07aebca))
+* **pet:** add Whale Girl and character-driven desktop animations ([#500](https://github.com/caelis-labs/caelis-bot/issues/500)) ([c1d35b2](https://github.com/caelis-labs/caelis-bot/commit/c1d35b2a5bbe23ad5fd44f963b5b10925e93479e))
+* **worker:** expose model reasoning levels and support per-task effort ([#501](https://github.com/caelis-labs/caelis-bot/issues/501)) ([5d5ef50](https://github.com/caelis-labs/caelis-bot/commit/5d5ef508e599f9ad430d08d8dc39b50bd8cf5ba6))
+
+
+### Bug Fixes
+
+* bundle Caelis v0.94.0 and refresh native acceptance tests ([#513](https://github.com/caelis-labs/caelis-bot/issues/513)) ([b6a6e83](https://github.com/caelis-labs/caelis-bot/commit/b6a6e83354a33488f0cb472c994b1cae0f177ca2))
+* retire new external event callbacks and drain legacy tickets ([#509](https://github.com/caelis-labs/caelis-bot/issues/509)) ([25929d1](https://github.com/caelis-labs/caelis-bot/commit/25929d1894005789e8ffbbf4843d04c7d40688b1))
+* **settings:** simplify and rebalance the model picker ([#504](https://github.com/caelis-labs/caelis-bot/issues/504)) ([294d35b](https://github.com/caelis-labs/caelis-bot/commit/294d35b84a0ea789fa6e72d297251167fce2ce03))
+* **ui:** align onboarding providers and restore settings after setup ([#505](https://github.com/caelis-labs/caelis-bot/issues/505)) ([0260d63](https://github.com/caelis-labs/caelis-bot/commit/0260d63c6b7252bd78a2fa2b5c2f62a80d304ccf))
+* 展开 Worker 进行中 Turn 的全部过程段并保留最终回复 ([#508](https://github.com/caelis-labs/caelis-bot/issues/508)) ([f8a6fa5](https://github.com/caelis-labs/caelis-bot/commit/f8a6fa54fe7ada5d50f6245a1a52d7bc15119171))
+
 ## [0.32.2](https://github.com/caelis-labs/caelis-bot/compare/v0.32.1...v0.32.2) (2026-12-12)
 
 ### Desktop and runtime
