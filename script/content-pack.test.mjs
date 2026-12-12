@@ -159,6 +159,14 @@ test('local gaze leads the head, respects expressions and releases every additiv
   for(let i=0;i<22;i++)tick(191,158);
   assert.ok(read('LookRight')>.59);
   const right=rotations();
+  const checkRedraw=()=>{
+   // pet.ts draws synchronously after both calls, before the next animation tick.
+   motion.view();
+   assert.ok(read('LookRight')>.59&&compare(right)[0]<.002,'preserve gaze on synchronous redraw');
+  };
+  motion.setActivity('working',true);checkRedraw();
+  motion.react('attention');checkRedraw();
+  motion.setActivity('idle',true);
   motion.rest(false);
   for(let i=0;i<23;i++)tick(500,158);
   assert.ok(compare(right)[0]>.2,'local head follow');

@@ -77,6 +77,13 @@ export class PointerPose {
   follow(this.tail,velocityX,velocityY,dt,.36);
   follow(this.tip,this.tail.x.value,this.tail.y.value,dt,.32);
 
+  follow(this.hair,this.head.x.value,this.head.y.value,dt,.27);
+  this.apply();
+ }
+ // Activity and feedback changes can redraw immediately between two ticks.
+ // Reapply the sampled pose without consuming another snapshot or advancing time.
+ apply(){
+  if(this.applied)return;
   const hx=this.head.x.value,hy=this.head.y.value;
   const cx=this.chest.x.value,cy=this.chest.y.value;
   const tx=this.tail.x.value,ty=this.tail.y.value;
@@ -89,7 +96,6 @@ export class PointerPose {
   this.rotate(base,-.21*ty,.19*tx,-.085*ty+.075*tx);
   this.rotate(bend,.18*fy,-.14*fx,.24*fx-.13*fy);
   this.rotate(fan,-.24*fy,.13*fx,.29*fx+.11*fy);
-  follow(this.hair,hx,hy,dt,.27);
   const sway=this.hair.x.value-hx,drop=this.hair.y.value-hy;
   for(const lock of locks){
    this.rotate(lock,-.08*drop+.045*cy,.10*sway,.08*sway-.073*cx);

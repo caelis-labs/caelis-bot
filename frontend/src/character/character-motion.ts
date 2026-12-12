@@ -78,7 +78,7 @@ export class CharacterMotion {
   this.character.player.rest(quiet);
   this.rig?.settle();
  }
- view(){this.rig?.view();}
+ view(){this.rig?.view();if(!this.quiet)this.pointer?.apply();}
  dispose(){
   this.pointer?.rest();this.turn?.rest();this.rig?.dispose();
   if(this.plane)releaseModel(this.plane);
