@@ -892,15 +892,14 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	}
 
 	var files []api.InputFile
-	if fromComposer && len(input.FileIDs) > 0 {
-		if s.files == nil {
-			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
-		}
+	if fromComposer && s.files != nil {
 		var err error
 		files, err = s.files(input.FileIDs)
 		if err != nil {
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
+	} else if fromComposer && len(input.FileIDs) != 0 {
+		return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
 	}
 	projected, err := s.resolvePluginReferences(ctx, target, input)
 	if err != nil {
