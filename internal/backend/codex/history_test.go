@@ -157,6 +157,12 @@ func TestResidentUpgradeUsesBoundedMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Stop the previous host before the upgrade. Dropping its pipe
+			// alone would leave it free to reconnect and take the fixture's
+			// response channel while the new host awaits the history page.
+			if err := s.Close(testContext(t)); err != nil {
+				t.Fatal(err)
+			}
 			hold := make(chan wireMessage, 1)
 			f.mu.Lock()
 			if mode == "foreground" {
@@ -178,10 +184,7 @@ func TestResidentUpgradeUsesBoundedMetadata(t *testing.T) {
 				}
 				return nil, false
 			}
-			peer := f.peer
 			f.mu.Unlock()
-			peer.Close()
-			awaitState(t, s, func(v api.Snapshot) bool { return v.Connection == "offline" })
 			fresh := NewSession(s.opts)
 			fresh.start = s.start
 			defer fresh.Close(t.Context())
@@ -206,7 +209,10 @@ func TestResidentUpgradeUsesBoundedMetadata(t *testing.T) {
 				if got := sendSynthetic(t, fresh, "first-foreground"); got.Outcome != "accepted" {
 					t.Fatal(got)
 				}
-				awaitState(t, fresh, func(v api.Snapshot) bool { return v.Phase == "completed" })
+				awaitState(t, fresh, func(v api.Snapshot) bool {
+					head := fresh.ConversationState()
+					return v.Phase == "completed" && head.Turn == "run-native" && head.CompletedTurns == 2
+				})
 				f.emit(wireMessage{ID: page.ID, Result: raw(turnPage{Data: []nativeTurn{{ID: "before-549", Status: "completed"}, {ID: "before-548", Status: "completed"}, {ID: "before-548", Status: "completed"}}})})
 				awaitState(t, fresh, func(api.Snapshot) bool { return fresh.ConversationState().CompletedTurns == 3 })
 				if head := fresh.ConversationState(); head.Turn != "run-native" {
