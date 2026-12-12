@@ -1,7 +1,7 @@
 import pack from '../../../resources/character-pack.json';
 import type { ClipMapping } from './animation';
 
-export type PointerBinding={head:string;chest:string;eyes:string;tail:[string,string,string];hair:string[]};
+export type PointerBinding={head:string;chest:string;eyes?:string;tail?:[string,string,string];hair?:string[];origin?:[number,number];inertia?:number};
 export type Presentation = ClipMapping & {rig?:'desktop-pet-v1';turn?:number;pointer?:PointerBinding};
 export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean};
 const publicURL = (path:string) => '/' + path.replace(/^frontend\/public\//, '');

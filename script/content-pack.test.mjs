@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'vite';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {AnimationClip,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
+import {AnimationClip,Vector3,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
 import validator from 'gltf-validator';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
@@ -121,8 +121,14 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
    motion.update(1/30,i*33,'working',context);
   }
   assert.equal(whale.player.oneShot,false,'native drag preempts feedback');
-  assert.equal(whale.root.rotation.y,0,'do not rotate the whole character');
-  assert.ok(whale.root.getObjectByName('chest').rotation.z<-.08);
+  assert.ok(whale.root.rotation.y>.96,'face the direction of movement');
+  const foot=whale.root.getObjectByName('footL');
+  const pose=foot.getWorldPosition(new Vector3());
+  motion.setActivity('waiting',true);motion.view();
+  assert.equal(whale.player.clip,'listen','no entry cue during drag');
+  assert.ok(foot.getWorldPosition(new Vector3()).distanceTo(pose)<.0001,'preserve running phase on synchronous redraw');
+  assert.equal(motion.react('attention'),false);
+  motion.setActivity('working',true);
   motion.rest(true);
   assert.equal(whale.root.rotation.y,0);assert.equal(whale.player.clip,'idle');assert.equal(motion.animates,false);
   motion.rest(false);
@@ -133,7 +139,8 @@ test('both shipped GLBs follow the production mapping; Whale Girl leans and rese
 
 test('local gaze leads the head, respects expressions and releases every additive joint',async()=>{
  const source=characterSource('builtin:whale-girl/maid','');
- const model=await fromShipped(source);
+ // Exercise the optional local layer independently of a stride clip.
+ const model=await fromShipped({...source,presentation:{...source.presentation,run:undefined}});
  const motion=await CharacterMotion.load(model);
  motion.attach(new Scene(),new OrthographicCamera());
  const find=name=>model.root.getObjectByName(name);
@@ -266,4 +273,108 @@ test('disposing the desktop rig removes its prop and cancels a late native launc
  complete(true);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(calls,[launch,['FinishPlane',launch[1],false]]);
+});
+
+test('named stride follows samples through reversal, silence, dreaming and replacement',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ const m=await fromShipped(source),scene=new Scene(),camera=new OrthographicCamera();
+ const motion=await CharacterMotion.load(m);
+ motion.attach(scene,camera);
+ const point=name=>m.root.worldToLocal(m.root.getObjectByName(name).getWorldPosition(new Vector3()));
+ let context,x=240,time=0;
+ const sample=(velocity,dragging=true)=>{
+  context={sampledAtUptime:time,actor:{x:x-90,y:0,width:180,height:240},pointer:{x,y:98,hovering:false},interaction:{dragging}};
+  motion.contextChanged(context);
+  x+=velocity/8;
+ };
+ const tick=(activity='idle')=>{
+  motion.update(1/32,time*1000,activity,context);motion.view();time+=1/32;
+  m.root.updateMatrixWorld(true);
+ };
+ try{
+  for(const sign of [1,-1]){
+   const steps=[];
+   for(let i=0;i<48;i++){
+    if(i%4===0)sample(580*sign);
+    tick();
+    if(i>=20){
+     assert.ok(m.root.rotation.y*sign>.90);
+     const stride=point('footL').z-point('footR').z;
+     const swing=point('handL').z-point('handR').z;
+     steps.push([stride,swing]);
+    }
+   }
+   for(const lead of [1,-1])assert.ok(steps.some(([foot,hand])=>foot*lead>.23&&hand*lead<-.12),'opposite hand and lead foot');
+  }
+  for(let i=0;i<42;i++)tick();
+  assert.ok(Math.abs(m.root.rotation.y)<.001,'stale drag settles');
+  for(let i=0;i<28;i++){if(i%4===0)sample(640);tick();}
+  assert.ok(m.root.rotation.y>.9);
+  motion.setActivity('dreaming',true);motion.view();
+  assert.equal(m.player.clip,'dream');assert.equal(m.root.rotation.y,0);
+  assert.equal(motion.react('nod'),false);
+  for(let i=0;i<18;i++){if(i%4===0)sample(450);tick('dreaming');}
+  assert.equal(m.root.rotation.y,0);
+  const eye=m.root.getObjectByName('acting_iris').children[0];
+  assert.ok(eye.morphTargetInfluences[eye.morphTargetDictionary.Blink]>.99);
+  sample(0,false);motion.setActivity('waiting',true);
+  assert.equal(m.player.clip,'ask');
+  for(let i=0;i<75;i++)tick('waiting');
+  assert.equal(m.player.clip,'listen');assert.equal(m.player.oneShot,false);
+ }finally{motion.dispose();m.dispose();}
+});
+
+test('hover greets once, respects interruptions and cooldown, and an unmapped figure stays quiet',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ for(const mapped of [true,false]){
+  const presentation=structuredClone(source.presentation);
+  if(!mapped)delete presentation.feedback.greet;
+  const model=await fromShipped({...source,presentation});
+  const motion=await CharacterMotion.load(model);
+  motion.attach(new Scene(),new OrthographicCamera());
+  let time=0;
+  const step=(frames,hovering=true,interaction={})=>{
+   const context={actor:{x:0,y:0,width:180,height:240},pointer:{x:98,y:123,hovering},interaction};
+   motion.contextChanged(context);
+   for(let i=0;i<frames;i++)motion.update(.05,time+=50,'idle',context);
+  };
+  try{
+   step(6);assert.equal(model.player.oneShot,false);
+   step(2,false);step(6);assert.equal(model.player.oneShot,false);
+   step(4);assert.equal(model.player.feedback,mapped?'greet':undefined);
+   step(2,true,{menu:true});assert.equal(model.player.oneShot,false);
+   step(20);assert.equal(model.player.oneShot,false);
+   step(480);assert.equal(model.player.oneShot,false,'no replay while lingering');
+   step(2,false);step(10);assert.equal(model.player.oneShot,mapped);
+   motion.setActivity('working',true);assert.equal(model.player.clip,'working');
+   motion.rest(true);step(20);assert.equal(model.player.oneShot,false);
+  }finally{motion.dispose();model.dispose();}
+ }
+});
+
+test('a different skeleton and renamed actions use a clip stride with no tail or eyes',async()=>{
+ const source=characterSource('builtin:whale-girl/maid','');
+ const gltf=await parse('frontend/public'+source.url);
+ const presentation={idle:['rest'],run:{clip:'skip',yaw:.73,strideHz:[1,1.5]},pointer:{head:'cap',chest:'stem'},turn:.3};
+ for(const [name,newName] of [['head','cap'],['chest','stem'],['footL','shoe']]){
+  gltf.scene.getObjectByName(name).name=newName;
+  for(const clip of gltf.animations)for(const track of clip.tracks)if(track.name.startsWith(name+'.'))track.name=newName+track.name.slice(name.length);
+ }
+ gltf.animations.find(a=>a.name==='idle').name='rest';
+ gltf.animations.find(a=>a.name==='run').name='skip';
+ const model=prepareCharacter(gltf,{presentation,bundled:true,url:'renamed.glb'});
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ try{
+  const shoe=model.root.getObjectByName('shoe'),cap=model.root.getObjectByName('cap');
+  const angles=[],head=cap.quaternion.clone();
+  for(let i=0;i<70;i++){
+   const context={sampledAtUptime:i/30,actor:{x:0,y:0,width:180,height:240},pointer:{x:i<20?176:90+16*i,y:158},interaction:{dragging:i>=20}};
+   motion.contextChanged(context);motion.update(1/30,i*33,'idle',context);
+   if(i===18)assert.ok(head.angleTo(cap.quaternion)>.10);
+   if(i>36)angles.push(shoe.quaternion.clone());
+  }
+  assert.ok(angles.some(q=>angles[0].angleTo(q)>.25));
+  assert.ok(Math.abs(model.root.rotation.y-.73)<.001);
+ }finally{motion.dispose();model.dispose();}
 });

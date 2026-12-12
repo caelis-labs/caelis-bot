@@ -1,4 +1,4 @@
-"""Blender authoring check for the continuous figure and its five performances."""
+"""Blender authoring check for the continuous figure and its performances."""
 import bpy
 import bmesh
 from mathutils.bvhtree import BVHTree
@@ -49,7 +49,7 @@ def intersections(mesh):
 assert intersections(body.data) == 0, 'rest mesh intersects itself'
 depsgraph = bpy.context.evaluated_depsgraph_get()
 failures = []
-for name in ('idle','working','attention','nod','celebrate'):
+for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','run'):
     anim = rig.animation_data
     anim.action = bpy.data.actions[name]
     anim.action_slot = anim.action.slots[0]

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packId": "caelis-default",
-  "contractVersion": 5,
+  "contractVersion": 6,
   "defaultCharacter": "caelis",
   "defaultVariant": "sage-dress",
   "characters": [
@@ -20,6 +20,7 @@
           ],
           "presentation": {
             "rig": "desktop-pet-v1",
+            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
             "idle": ["idle"],
             "activities": {"working": "working"},
             "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
@@ -58,18 +59,20 @@
             "basic-3d-v1"
           ],
           "presentation": {
-            "idle": ["idle"],
-            "activities": {"working": "working"},
-            "feedback": {"touch": "nod", "waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"},
+            "idle": ["idle", "peek", "sway"],
+            "run": {"clip": "run", "yaw": 1.04, "strideHz": [1.05, 1.97]},
+            "activities": {"working": "working", "waiting": "listen", "dreaming": "dream"},
+            "feedback": {"touch": "nod", "greet": "greet", "waiting": "ask", "attention": "attention", "nod": "nod", "celebrate": "celebrate"},
             "turn": 0.4,
             "pointer": {
+              "origin": [0.5, 0.66], "inertia": 0.60,
               "head": "head", "chest": "chest", "eyes": "acting_iris",
               "hair": ["hair.L", "hair.R", "hair.back"],
               "tail": ["tail.base", "tail.flukes", "tail.fan"]
             }
           },
           "avatar": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
-          "version": "1.28.0",
+          "version": "1.29.0",
           "notice": "frontend/public/models/whale-girl-SOURCES.md"
         }
       ]
@@ -180,7 +183,7 @@
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "f48df03a7c178cdb4d3cf361c562cf28c26ee92ef43422331513fb85e736473b"
+      "sha256": "c6e82e317bb67bc7574f2d44e917f1515180435c64e04d51c1b9c12ad3c41f35"
     },
     {
       "path": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
@@ -190,7 +193,7 @@
     {
       "path": "frontend/public/models/whale-girl-SOURCES.md",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "efbf63a85909fea146bf3a87b6bc29c9345c1d2fa506c701d9941d43f6b1c1f7"
+      "sha256": "772799e457ab3120ea8bdb04a344795cd6d31213e18c694fcc17dff970f4d936"
     }
   ],
   "version": "0.5.0"

@@ -4,9 +4,10 @@ export type Activity = 'idle' | 'working' | 'waiting' | 'dreaming';
 export const activities:readonly Activity[] = ['idle','working','waiting','dreaming'];
 export type Gesture = 'attention' | 'nod' | 'celebrate';
 export const gestures:readonly Gesture[] = ['attention','nod','celebrate'];
-export type Feedback = Gesture | 'touch' | 'waiting';
+export type Feedback = Gesture | 'touch' | 'waiting' | 'greet';
 export type ClipMapping = {
  idle:readonly string[];
+ run?:{clip?:string;yaw:number;strideHz:[number,number]};
  activities?:Partial<Record<Exclude<Activity,'idle'>,string>>;
  feedback?:Partial<Record<Feedback,string>>;
 };
@@ -14,6 +15,8 @@ export type ClipMapping = {
 /** Native activity selects a loop. Only a feedback request selects LoopOnce. */
 export class CharacterAnimation {
  readonly mixer:AnimationMixer;
+ private stride?:AnimationAction;
+ private amount=0;private phase=0;
  private actions = new Map<string,AnimationAction>();
  private idle:AnimationAction[];
  private idleAction:AnimationAction;
@@ -22,7 +25,7 @@ export class CharacterAnimation {
  private activity:Activity='idle';
  private reduced=false;
  private transition:'idle'|'base'|undefined;
- private fadeElapsed=0;
+ private fadeElapsed=0;private weights:number[]=[];
  private blend:Map<AnimationAction,number>|undefined;
  feedback:Feedback|undefined;
 
@@ -40,6 +43,9 @@ export class CharacterAnimation {
    if(clip)this.actions.set(name,this.mixer.clipAction(clip));
 
   }
+  const clip=mapping.run?.clip&&available.get(mapping.run.clip);
+  if(clip)this.stride=this.mixer.clipAction(clip);
+  else if(strict&&mapping.run?.clip)throw new Error('Missing stride clip: '+mapping.run.clip);
   this.idle=mapping.idle.flatMap(name=>this.actions.get(name)??[]);
   if(!this.idle.length)this.idle=[this.mixer.clipAction(new AnimationClip('',1,[]))];
   this.idleAction=this.current=this.idle[0];
@@ -70,13 +76,33 @@ export class CharacterAnimation {
  }
  private play(next:AnimationAction,feedback?:Feedback,fade=true){
   if(fade&&next===this.current&&feedback===this.feedback&&next.isRunning())return;
-  const weights=new Map(this.allActions.map(action=>[action,action.isScheduled()&&action.enabled?action.getEffectiveWeight():0]));
+  const weights=new Map(this.allActions.map(action=>[action,action.isScheduled()&&action.enabled?action.weight:0]));
   if(!next.isScheduled()||feedback!==undefined||this.feedback!==undefined&&next===this.current)next.reset();
   next.setEffectiveTimeScale(1).setLoop(feedback===undefined?LoopRepeat:LoopOnce,Infinity);
   next.clampWhenFinished=feedback!==undefined;
   if(fade){this.blend=weights;this.fadeElapsed=0;next.setEffectiveWeight(weights.get(next)??0);}
   else {this.mixer.stopAllAction();this.blend=undefined;next.reset().setEffectiveWeight(1);}
-  this.current=next;this.feedback=feedback;next.play();this.mixer.update(0);
+  this.current=next;this.feedback=feedback;next.play();this.sample(0);
+ }
+ // Scale the whole activity crossfade as a single layer. Preserve the
+ // unscaled weights for synchronous feedback, reversal and the next tick.
+ setStride(phase:number,amount:number){
+  if(!this.stride)return;
+  this.amount=amount;
+  this.phase=phase;
+ }
+ private sample(seconds:number){
+  const run=this.stride,amount=this.amount;
+  if(!run||amount<.00001){if(run?.isScheduled())run.stop();this.mixer.update(seconds);return;}
+  run.play().paused=true;
+  run.time=this.phase/(Math.PI*2)*run.getClip().duration;
+  run.setEffectiveWeight(amount);
+  for(let i=0;i<this.allActions.length;i++){
+   const action=this.allActions[i];
+   this.weights[i]=action.weight;action.weight*=1-amount;
+  }
+  this.mixer.update(seconds);
+  for(let i=0;i<this.allActions.length;i++)this.allActions[i].weight=this.weights[i];
  }
  setReducedMotion(value:boolean){
   if(value===this.reduced)return;
@@ -88,7 +114,7 @@ export class CharacterAnimation {
   if(!animate||this.reduced||activity==='dreaming'){this.rest();return;}
   // Completed feedback resolves against the newest activity, even while its
   // previous base is still fading. A waiting cue can start on a quiet entry.
-  if(!this.oneShot){
+  if(!this.oneShot||this.feedback==='greet'){
    if(activity!=='waiting'||!this.react('waiting'))this.play(this.base());
   }
  }
@@ -98,6 +124,7 @@ export class CharacterAnimation {
   this.play(next,feedback);return true;
  }
  rest(reduced=this.reduced){
+  if(reduced)this.amount=0;
   this.reduced=reduced;this.transition=undefined;this.play(this.base(),undefined,false);
   if(this.reduced)this.update(0);
  }
@@ -116,7 +143,7 @@ export class CharacterAnimation {
    for(const [action,from]of this.blend)action.setEffectiveWeight(from+(Number(action===this.current)-from)*weight);
    if(t===1){for(const action of this.allActions)if(action!==this.current)action.stop();this.blend=undefined;}
   }
-  this.mixer.update(seconds);
+  this.sample(seconds);
   const transition=this.transition;this.transition=undefined;
   if(transition==='idle'){
    const candidates=this.idle.filter(action=>action!==this.idleAction);

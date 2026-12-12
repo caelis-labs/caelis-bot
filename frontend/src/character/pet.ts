@@ -10,7 +10,7 @@ import { CharacterMotion } from './character-motion';
 import type { DesktopContext } from './context';
 import { createHitMaskEncoder } from './hit-mask';
 
-// Preserve the native 44-point foot anchor and the entire five-clip envelope.
+// Preserve the native 44-point foot anchor and the entire authored motion envelope.
 const viewHeight=2.8,bottom=-viewHeight*44/height;
 export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});renderer.setClearColor(0,0);
@@ -132,6 +132,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    // Keep drawing the previous model while loading. Replace all layers together.
    motion.attach(scene,camera);
    motion.rest(reduced.matches);
+   motion.contextChanged(context);
    motion.setActivity(activity,visible&&!contextLost&&!document.hidden&&!reduced.matches);
    profile=characterProfile(renderer,scene,character.root,character.referenceLighting);
    stopFrames();releaseCurrent();pendingMask=null;lastSent='';

@@ -388,6 +388,8 @@ open_greeting_thumb(rig)
 
 from acting import perform
 perform(scene,rig)
+from motion import add_motion
+add_motion(scene,rig)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.

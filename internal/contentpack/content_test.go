@@ -448,7 +448,8 @@ func TestWhaleGirlCatalogSelectionAndRestore(t *testing.T) {
 	}
 	manifest["characters"], _ = json.Marshal(pack.Characters)
 	body, _ := json.Marshal(manifest)
-	hidden := find(readBuiltinFigures(string(body)))
+	figures, _ := readBuiltinFigures(string(body))
+	hidden := find(figures)
 	if !hidden.hidden || hidden.figure != current.figure || hidden.choice != current.choice {
 		t.Fatal(hidden)
 	}
@@ -492,5 +493,16 @@ func TestWhaleGirlCatalogSelectionAndRestore(t *testing.T) {
 		if err != nil {
 			t.Fatal(url, err)
 		}
+	}
+}
+
+func TestBuiltinDefaultFollowsManifest(t *testing.T) {
+	figures, key := readBuiltinFigures(`{"defaultCharacter":"fern","defaultVariant":"green",
+		"characters":[{"id":"fern","variants":[{"id":"green","model":"frontend/public/models/garden.glb"}]}]}`)
+	if key != "builtin:fern" || figures[0].choice.ID != key || figures[0].model != "" {
+		t.Fatal(key, figures)
+	}
+	if defaultSelection().Character != "builtin:caelis" {
+		t.Fatal("existing default selection must still load")
 	}
 }

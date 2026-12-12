@@ -80,3 +80,22 @@ test('v5 validates presentation and visibility while v4 manifests retain their o
  }
  assert.equal(validateManifest(legacy),legacy);
 });
+
+test('v6 validates optional motion settings and keeps shipped v5 mappings readable',()=>{
+ const edit=fn=>{
+  const pack=readManifest(),p=pack.characters[1].variants[0].presentation;
+  fn(p);
+  return ()=>validateManifest(pack);
+ };
+ for(const invalid of [
+  p=>p.run.yaw=3,p=>p.run.strideHz=[2,1],p=>p.run.strideHz=[1,NaN],p=>p.run.clip=p.idle[0],
+  p=>p.pointer.origin=[0,1.5],p=>p.pointer.inertia=-1,p=>p.pointer.hair=['h.ead'],p=>p.run.path='foo.glb',
+ ])assert.throws(edit(invalid));
+ assert.doesNotThrow(edit(p=>{p.pointer={head:'crown',chest:'trunk'};}));
+ const old=readManifest();old.contractVersion=5;
+ for(const character of old.characters)for(const {presentation:p} of character.variants){
+  delete p.run;delete p.feedback.greet;
+  if(p.pointer){delete p.pointer.origin;delete p.pointer.inertia;}
+ }
+ assert.equal(validateManifest(old),old);
+});

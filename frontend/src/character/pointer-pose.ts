@@ -2,7 +2,7 @@ import { Euler, Mesh, PropertyBinding, Quaternion, type Object3D } from 'three';
 import type { PointerBinding } from './assets';
 import { Spring } from './behavior';
 import type { DesktopContext } from './context';
-import { DragMotion } from './drag-run';
+import type { DragMotion } from './drag-run';
 
 const clamp=(v:number)=>Math.max(-1,Math.min(1,v));
 const looks=['LookLeft','LookRight','LookUp','LookDown'] as const;
@@ -16,7 +16,6 @@ function follow(pair:ReturnType<typeof axis>,x:number,y:number,dt:number,settle:
 /** A model opts in by mapping its own joints and painted eye mesh. The
  * animation mixer still owns every pose underneath this temporary layer. */
 export class PointerPose {
- private drag=new DragMotion();
  private eyes=axis();private head=axis();private chest=axis();private tail=axis();private tip=axis();private hair=axis();
  private rotation=new Quaternion();private euler=new Euler();
  private applied=false;
@@ -24,13 +23,14 @@ export class PointerPose {
  private irises:{weights:number[];keys:Record<string,number>;before:number[]}[]=[];
 
  static bind(root:Object3D,map:PointerBinding,turn:number){
-  const pose=new PointerPose(turn);
+  const pose=new PointerPose(turn,map);
   const node=(name:string)=>root.getObjectByName(PropertyBinding.sanitizeNodeName(name));
-  for(const name of [map.head,map.chest,...map.tail,...map.hair]){
+  for(const name of [map.head,map.chest,...map.tail??[],...map.hair??[]]){
    const joint=node(name);
    if(!joint)return;
    pose.joints.push({node:joint,before:new Quaternion()});
   }
+  if(!map.eyes)return pose;
   let incomplete=false;
   node(map.eyes)?.traverse(mesh=>{
    if(!(mesh instanceof Mesh))return;
@@ -41,7 +41,7 @@ export class PointerPose {
   });
   return !incomplete&&pose.irises.length?pose:undefined;
  }
- private constructor(private turn:number){}
+ private constructor(private turn:number,private map:PointerBinding){}
 
  restore(){
   if(!this.applied)return;
@@ -50,21 +50,22 @@ export class PointerPose {
   this.applied=false;
  }
  rest(){
-  this.restore();this.drag.reset();
+  this.restore();
   for(const pair of [this.eyes,this.head,this.chest,this.tail,this.tip,this.hair]){pair.x.reset();pair.y.reset();}
  }
  private rotate(joint:Joint,x:number,y:number,z:number){
   joint.before.copy(joint.node.quaternion);
   joint.node.quaternion.premultiply(this.rotation.setFromEuler(this.euler.set(x,y,z,'YXZ')));
  }
- update(dt:number,context:DesktopContext|undefined,feedback:boolean){
-  const {velocityX,velocityY}=this.drag.update(dt,context);
+ update(dt:number,context:DesktopContext|undefined,feedback:boolean,drag:DragMotion){
+  const gain=this.map.inertia??1,velocityX=drag.velocityX*gain,velocityY=drag.velocityY*gain;
   let x=0,y=0;
   if(context&&!feedback&&!context.interaction.dragging&&!context.interaction.menu&&!context.interaction.pressing&&context.actor.width>0&&context.actor.height>0){
    // Native Y points up. Hit testing follows the opaque silhouette, whereas
    // gaze starts just outside the window and fades with distance.
    const {pointer,actor}=context;
-   const dx=(pointer.x-actor.x)/actor.width-.5,dy=(pointer.y-actor.y)/actor.height-.66;
+   const [ox,oy]=this.map.origin??[.5,.66];
+   const dx=(pointer.x-actor.x)/actor.width-ox,dy=(pointer.y-actor.y)/actor.height-oy;
    const proximity=Math.min(1,Math.max(0,(1.12-Math.hypot(dx,dy))/.43));
    x=clamp(dx*2.5)*proximity;y=clamp(dy*3.2)*proximity;
   }
@@ -90,14 +91,17 @@ export class PointerPose {
   // The tail root trails the chest in pelvis space. The flukes continue
   // through a change of course before settling back into the authored swish.
   const fx=this.tip.x.value-cx*.45,fy=this.tip.y.value-cy*.45;
-  const [head,chest,base,bend,fan,...locks]=this.joints;
+  const [head,chest,base,bend,fan]=this.joints;
   this.rotate(head,-.15*hy+.045*cy,this.turn*.62*hx+.085*cx,-.035*hx+.065*cx);
   this.rotate(chest,.115*cy,.028*hx+.13*cx,-.135*cx);
-  this.rotate(base,-.21*ty,.19*tx,-.085*ty+.075*tx);
-  this.rotate(bend,.18*fy,-.14*fx,.24*fx-.13*fy);
-  this.rotate(fan,-.24*fy,.13*fx,.29*fx+.11*fy);
+  if(this.map.tail){
+   this.rotate(base,-.21*ty,.19*tx,-.085*ty+.075*tx);
+   this.rotate(bend,.18*fy,-.14*fx,.24*fx-.13*fy);
+   this.rotate(fan,-.24*fy,.13*fx,.29*fx+.11*fy);
+  }
   const sway=this.hair.x.value-hx,drop=this.hair.y.value-hy;
-  for(const lock of locks){
+  for(let i=this.map.tail?5:2;i<this.joints.length;i++){
+   const lock=this.joints[i];
    this.rotate(lock,-.08*drop+.045*cy,.10*sway,.08*sway-.073*cx);
   }
   // Share a single displacement budget diagonally. The eye leads the head

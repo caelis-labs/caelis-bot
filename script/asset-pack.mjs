@@ -24,18 +24,29 @@ function file(root,path){
  return current;
 }
 function exactKeys(object,keys){assert.deepEqual(Object.keys(object).sort(),keys.sort(),'unsupported manifest fields');}
-function validatePresentation(p,basic){
- const activities=['working','waiting','dreaming'],feedback=['touch','waiting','attention','nod','celebrate'];
- exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer'].filter(key=>key in p)]);
+function validatePresentation(p,basic,motion){
+ const activities=['working','waiting','dreaming'],feedback=['touch','waiting','attention','nod','celebrate',...(motion&&basic?['greet']:[])];
+ exactKeys(p,['idle',...['activities','feedback','rig','turn','pointer',...(motion?['run']:[])].filter(key=>key in p)]);
  assert.ok(Array.isArray(p.idle)&&p.idle.length>=1&&p.idle.length<=32&&new Set(p.idle).size===p.idle.length);
  assert.ok(!('rig' in p)||(!basic&&p.rig==='desktop-pet-v1'),'invalid desktop rig');
  assert.ok(!('turn' in p)||(!p.rig&&Number.isFinite(p.turn)&&p.turn>0&&p.turn<=1),'invalid character turn');
+ if('run' in p){
+  exactKeys(p.run,['yaw','strideHz',...(basic?['clip']:[])]);
+  const {clip,yaw,strideHz}=p.run;
+  assert.ok(basic?id(clip)&&!baseClips(p).includes(clip):p.rig,'run requires a separate stride or a desktop adapter');
+  assert.ok(Number.isFinite(yaw)&&yaw>0&&yaw<=Math.PI/2,'invalid run turn');
+  assert.ok(Array.isArray(strideHz)&&strideHz.length===2&&strideHz.every(n=>Number.isFinite(n)&&n>=.5&&n<=4)&&strideHz[0]<=strideHz[1],'invalid stride range');
+ }
  if('pointer' in p){
   assert.ok(basic&&p.turn&&p.pointer,'pointer pose requires a basic character with turn');
-  exactKeys(p.pointer,['head','chest','eyes','tail','hair']);
-  const {head,chest,eyes,tail,hair}=p.pointer;
-  assert.ok(Array.isArray(tail)&&tail.length===3&&Array.isArray(hair)&&hair.length<=8);
-  const names=[head,chest,eyes,...tail,...hair];
+  const optional=['eyes','tail','hair','origin','inertia'];
+  exactKeys(p.pointer,['head','chest',...optional.filter(k=>motion?k in p.pointer:k!=='origin'&&k!=='inertia')]);
+  const {head,chest,eyes,tail,hair,origin,inertia}=p.pointer;
+  if('tail' in p.pointer)assert.ok(Array.isArray(tail)&&tail.length===3);
+  if('hair' in p.pointer)assert.ok(Array.isArray(hair)&&hair.length<=8);
+  if('origin' in p.pointer)assert.ok(Array.isArray(origin)&&origin.length===2&&origin.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+  if('inertia' in p.pointer)assert.ok(Number.isFinite(inertia)&&inertia>=0&&inertia<=1);
+  const names=[head,chest,...('eyes' in p.pointer?[eyes]:[]),...tail??[],...hair??[]];
   assert.ok(names.every(name=>typeof name==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(name))&&new Set(names.map(name=>name.replaceAll('.',''))).size===names.length,'invalid pointer pose nodes');
  }
  for(const [field,keys]of [['activities',activities],['feedback',feedback]])if(field in p){
@@ -44,10 +55,11 @@ function validatePresentation(p,basic){
  }
  assert.ok(presentationClips(p).every(id),'invalid mapped clip name');
 }
-const presentationClips=p=>[...p.idle,...Object.values(p.activities??{}),...Object.values(p.feedback??{})];
+const presentationClips=p=>[...baseClips(p),...(p.run?.clip?[p.run.clip]:[])];
+const baseClips=p=>[...p.idle,...Object.values(p.activities??{}),...Object.values(p.feedback??{})];
 export function validateManifest(m){
  exactKeys(m,['schemaVersion','packId','version','contractVersion','defaultCharacter','defaultVariant','characters','fallbackModel','props','branding','files']);
- assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5].includes(m.contractVersion),'unsupported runtime contract');
+ assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5,6].includes(m.contractVersion),'unsupported runtime contract');
  assert.ok(id(m.packId)&&/^\d+\.\d+\.\d+$/.test(m.version),'invalid pack version');
  assert.ok(Array.isArray(m.files)&&m.files.length>0&&m.files.length<=64);
  const paths=new Set();
@@ -79,7 +91,7 @@ export function validateManifest(m){
     const license=m.files.find(f=>f.path===v.model).license;
     for(const path of [v.avatar,v.notice]){use(path);assert.equal(m.files.find(f=>f.path===path).license,license);}
    }else assert.deepEqual(v.capabilities,['body-v1','face-v1','hands-v1','view-v1','drag-run-v1'],'new capabilities require a reviewed app contract change');
-   if(m.contractVersion>=5)validatePresentation(v.presentation,basic);
+   if(m.contractVersion>=5)validatePresentation(v.presentation,basic,m.contractVersion>=6);
    if(v.portrait){
     const p=v.portrait;exactKeys(p,['version','sourceSHA256','frameSize','columns','frameCount','fps','poster','clips']);
     assert.equal(p.version,1);assert.equal(p.sourceSHA256,m.files.find(f=>f.path===v.model).sha256,'portrait/model provenance mismatch');
@@ -133,7 +145,7 @@ export async function verifyPack(root='.',{strict=false}={}){
    }
    for(const c of m.characters)for(const v of c.variants){
     if(v.model!==f.path||!v.presentation?.pointer)continue;
-    const {head,chest,eyes,tail,hair}=v.presentation.pointer;
+    const {head,chest,eyes,tail=[],hair=[]}=v.presentation.pointer;
     const index=name=>{
      const matches=doc.nodes.flatMap((node,i)=>node.name?.replaceAll('.','')===name.replaceAll('.','')?[i]:[]);
      assert.ok(matches.length===1&&doc.nodes[matches[0]].name===name,'missing or ambiguous pointer node '+name);
@@ -141,6 +153,20 @@ export async function verifyPack(root='.',{strict=false}={}){
     };
     const joints=[head,chest,...tail,...hair].map(index);
     assert.ok(doc.skins.some(skin=>joints.every(i=>skin.joints.includes(i))),'missing pointer joints');
+    const follows=(child,ancestor)=>{
+     const stack=[ancestor],seen=new Set();
+     while(stack.length){
+      const i=stack.pop();
+      if(seen.has(i))continue;
+      seen.add(i);
+      if(i===child)return true;
+      stack.push(...doc.nodes[i].children??[]);
+     }
+     return false;
+    };
+    if(m.contractVersion>=6)assert.ok(follows(index(head),index(chest))&&hair.every(name=>follows(index(name),index(head))),'disconnected pointer hierarchy');
+    if(m.contractVersion>=6)assert.ok(tail.slice(1).every((name,i)=>follows(index(name),index(tail[i]))),'disconnected tail chain');
+    if(!eyes)continue;
     const mesh=doc.meshes[doc.nodes[index(eyes)].mesh];
     for(const key of ['LookLeft','LookRight','LookUp','LookDown','Blink','Joy']){
      assert.ok(mesh?.extras?.targetNames?.includes(key),'missing gaze morph '+key);

@@ -19,9 +19,9 @@ type builtinFigure struct {
 
 // The embedded manifest is verified at build time. Models and portraits live once
 // in the packaged frontend. The persisted default key predates costume selection.
-var builtinFigures = readBuiltinFigures(resources.CharacterPack)
+var builtinFigures, defaultCharacter = readBuiltinFigures(resources.CharacterPack)
 
-func readBuiltinFigures(manifest string) []builtinFigure {
+func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 	var pack struct {
 		DefaultCharacter, DefaultVariant, FallbackModel string
 		Characters                                      []struct {
@@ -36,6 +36,7 @@ func readBuiltinFigures(manifest string) []builtinFigure {
 		panic(err)
 	}
 	publicURL := func(path string) string { return strings.TrimPrefix(path, "frontend/public") }
+	defaultKey := "builtin:" + pack.DefaultCharacter
 	var figures []builtinFigure
 	for _, character := range pack.Characters {
 		for _, variant := range character.Variants {
@@ -50,14 +51,14 @@ func readBuiltinFigures(manifest string) []builtinFigure {
 			id := "builtin:" + character.ID + "/" + variant.ID
 			model := publicURL(variant.Model)
 			if character.ID == pack.DefaultCharacter && variant.ID == pack.DefaultVariant {
-				id = defaultSelection().Character
+				id = defaultKey
 				model = "" // The renderer resolves the default and its animated portrait from this manifest.
 			}
 			figures = append(figures, builtinFigure{Choice{id, name, "", "内置"}, figure{model, publicURL(variant.Avatar)}, character.Hidden})
 		}
 	}
 	// Recognize the former recovery-model choice on profile upgrade.
-	return append(figures, builtinFigure{Choice{"builtin:stick", "Stick", "", "内置"}, figure{model: publicURL(pack.FallbackModel)}, true})
+	return append(figures, builtinFigure{Choice{"builtin:stick", "Stick", "", "内置"}, figure{model: publicURL(pack.FallbackModel)}, true}), defaultKey
 }
 
 // Resolve retired selections at both admission and startup. Keep the original
