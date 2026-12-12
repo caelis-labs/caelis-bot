@@ -1,5 +1,5 @@
 """Portable cel paint and skinned, backface-culled character outlines."""
-from math import cos, pi, sin
+from math import atan2, cos, exp, pi, sin
 import bpy
 from mathutils import Vector
 from framing import PANEL_COLUMNS, WISP_COLUMNS
@@ -13,6 +13,7 @@ def ramp(lo,hi,value):
 def finish_cels(scene, fabric, linear):
     colors={s:linear(s) for s in ("1e2a56","3c57a1","6bc2ff","9bdfff","647bbd",
                                   "394d94","4d69b3","9a91bd","728bc4","31395f")}
+    root,mid,sky,shade=[linear(code) for code in ("354e9a","597dd1","94ceff","223465")]
     light=Vector((-.48,-.57,.67)).normalized()
     shaders={}
     def painted(mat):
@@ -35,15 +36,21 @@ def finish_cels(scene, fabric, linear):
         if "crown lock" in obj.name:
             return colors["1e2a56"].lerp(crown,.35+.54*ramp(-.2,.2,diffuse))
         if obj.get("caelisLayer")=="back_hair":
-            # Carry soft highlights along the direction of each lock. The
-            # root matches the cap and the edge shade grows towards the tip.
-            a=2*pi*(vert.index%14)/14
-            edge=abs(cos(a))
-            valley=.51*ramp(.53,1,edge)+.22*ramp(-.21,.44,-diffuse)
-            if "Collar wave" in obj.name or "Under curl" in obj.name:
-                c=c.lerp(colors["6bc2ff"],.68*(1-ramp(.92,1.15,z)))
-            c=c.lerp(colors["1e2a56"],valley*(1-ramp(1.18,1.53,z)))
-            return c
+            # Shade along the rails of each curl. Broad light on one
+            # shoulder of the lock keeps each tip blue all the way around.
+            u=2*pi*(vert.index%14)/14
+            fine=obj.name.startswith(("Hair / Under curl","Hair / Collar wave"))
+            t=1-ramp(.962 if fine else .462,1.292 if fine else 1.212,z)
+            edge=ramp(.54,1,abs(cos(u)))
+            tone=root.lerp(mid,ramp(0,.66,t)).lerp(sky,ramp(.39,1,t))
+            tone=tone.lerp(shade,.50*edge+.13*ramp(.05,.7,-vert.normal.z))
+            arc=exp(-((z-1.295+.47*x*x)/.128)**2)
+            tone=tone.lerp(mid,.55*arc*(1-edge))
+            tone=tone.lerp(shade,.13*ramp(.20,.35,y)*ramp(1.12,1.48,z))
+            return tone.lerp(crown,.52*ramp(1.30,1.49,z))
+        if obj.name=="Hair / continuous wrapped scalp":
+            glint=.5+.5*cos(16*atan2(x,y)+.48*z)
+            return crown.lerp(mid,.28*glint*(1-ramp(1.43,1.60,z)))
         if obj.name.startswith(("Hair / Parted fringe","Hair / Center fringe","Hair / Fringe wisp")):
             reflected=(1-ramp(1.245,1.365,z))*(1-.30*ramp(.07,.20,abs(x)))
             c=c.lerp(colors["9a91bd"],.89*reflected)
@@ -64,6 +71,9 @@ def finish_cels(scene, fabric, linear):
             # A broad blue sheen follows the curve of each fringe.
             sheen=sin(pi*u)**.82*(1-ramp(0,.16,abs(z-1.457+.40*x*x)))
             c=c.lerp(colors["647bbd"],.43*sheen)
+            gleam=exp(-((z-1.434+.65*x*x)/.066)**2)*sin(pi*u)**1.6
+            c=c.lerp(mid,.57*gleam)
+            c=c.lerp(shade,.24*(1-ramp(0,.12,edge)))
         return c
 
     for obj in list(scene.objects):

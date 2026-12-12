@@ -230,6 +230,7 @@ def tailor_sleeves(scene,rig):
         def refit(p,row):
             radial=p-centres[row]
             narrowing=(.142-.054*smooth(12,18,row))*smooth(1,6,row)
+            narrowing+=.056*smooth(10,14,row)*(1-smooth(14,18,row))
             cap=smooth(.008,.052,-radial.y)*(1-smooth(3,6,row))*smooth(0,2,row)
             return p-Vector((0,.013*cap,0))-radial*narrowing+high*smooth(2,7,row)+(low-axis*.006)*smooth(7,17,row)
         for prefix in ('','Contour / '):

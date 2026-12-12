@@ -184,13 +184,6 @@ for label,material,rows in (("Pleated pearl headdress",white,6),("Bound headdres
                 k=i*rows+j
                 faces.append((k-rows-1,k-1,k,k-rows))
     cap=surface(label,vertices,faces,material,"head")
-    if rows==6:
-        shadow=fabric("Cool headdress pleat","d1d9e6")
-        cap.data.materials.append(shadow)
-        for poly in cap.data.polygons:
-            angle=pi*(poly.index//(rows-1)+.5)/128
-            if sin(34*angle+.32*sin(5*angle))>.94:
-                poly.material_index=1
     cap.modifiers.new("Fold thickness","SOLIDIFY").thickness=.0035
 
 # Place the apron directly on the front of the flared skirt.
@@ -354,17 +347,12 @@ for side,sign in (("L",1),("R",-1)):
     for poly in list(fin.data.polygons)[:samples*16]:
         if cos(2*pi*(poly.index%16+.5)/16)<-.39:
             poly.material_index=1
-    for d in (-1,1):
-        tube(f"Temple ribbon loop {d}.{side}",
-             [(sign*(.337+d*x),-.115+d*x*.47-y,1.363+z,w,h)
-              for x,y,z,w,h in [(0,0,0,.011,.012),(.024,.009,.003,.019,.011),
-                                 (.054,.012,.005,.043,.020),(.071,.008,.006,.039,.015),
-                                 (.078,.003,.007,.021,.008)]],blue,"head")
-        tube(f"Temple ribbon end {d}.{side}",
-             [(sign*.337,-.112,1.355,.012,.011),(sign*(.337+d*.010),-.109,1.32,.017,.01),
-              (sign*(.337+d*.026),-.098,1.283,.014,.007)],blue,"head")
-    tube("Temple bow knot."+side,[(sign*.337,-.126,1.34,.012,.013),
-         (sign*.337,-.139,1.363,.023,.018),(sign*.337,-.126,1.386,.012,.011)],blue,"head")
+    from atelier import temple_piece
+    for wing in (-1,1):
+        for label,end in (("loop",False),("end",True)):
+            temple_piece(surface,f"Temple ribbon {label} {wing}.{side}",sign,wing,end,blue)
+    tube("Temple bow knot."+side,[(sign*.324,-.101,1.326,.012,.013),
+         (sign*.324,-.114,1.349,.023,.018),(sign*.324,-.101,1.372,.012,.011)],blue,"head")
 
 from wardrobe import complete_fitting_body, dress_bib, organize_wardrobe, paint_fabric
 from dress import fit_sleeves_to_arms
@@ -394,6 +382,8 @@ add_motion(scene,rig)
 # Preserve each gesture’s local joint rotations while extending the bind pose.
 tailor_sleeves(scene,rig)
 clear_curls(scene)
+from atelier import finish
+finish(scene,linear)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.

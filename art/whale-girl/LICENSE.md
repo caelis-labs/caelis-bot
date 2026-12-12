@@ -8,7 +8,7 @@ identifies its license as [CC BY-NC-SA 4.0](https://creativecommons.org/licenses
 
 Caelis Bot contributors adapted the design into 3D with a fitted body and FK
 skeleton, shaped the face and hair, modeled the fins, tail, outfit and footwear,
-painted the materials, and authored twelve animated performances. Version 1.31.0
+painted the materials, and authored twelve animated performances. Version 1.32.0
 uses the supplied character drawings to fit a shorter skeleton and bell skirt,
 resculpt the face, layered curls, fins and tail, restage all five gestures and add four gaze morph targets
 and a separate fluke joint. This revision includes an in-place run, two more idle
@@ -16,7 +16,9 @@ variations, a greeting, separate waiting entry and loop, and a sleeping pose.
 Refitted elbow weights support lowered resting arms, a palm-up question,
 folded hands over the apron and a forward-leaning airplane run. Both arms
 sweep back beneath the flying locks. Longer forearms and narrower gathered
-sleeves leave more of the hands visible.
+sleeves leave more of the hands visible. A gradient follows the blue curls
+down to sky-blue tips. Turned temple ribbons, a gathered headpiece and a
+pleated apron with a whale appliqué complete the dress.
 The contributors
 make their rights in this adaptation, including their contributions to the Caelis
 geometry as incorporated here, available under the same CC BY-NC-SA 4.0 terms.
