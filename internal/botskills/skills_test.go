@@ -255,6 +255,9 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 		// Conditional workflows must resolve from the installed body,
 		// not depend on checkout paths or eager injection into the catalog.
 		if strings.HasSuffix(name, ".md") {
+			if strings.Contains(string(installed), "bot_dream") {
+				t.Errorf("installed guidance mentions a retired tool: %s", name)
+			}
 			for _, link := range regexp.MustCompile(`\]\(([^):]+\.md)\)`).FindAllSubmatch(installed, -1) {
 				if _, err := os.ReadFile(filepath.Join(root, "app-skills", filepath.Dir(strings.TrimPrefix(name, "skills/")), string(link[1]))); err != nil {
 					t.Errorf("broken progressive link in %s: %s: %v", name, link[1], err)

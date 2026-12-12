@@ -426,8 +426,6 @@ type Submission struct {
 	// submission lock immediately before any native dispatch.
 	IngressFence       string `json:"-"`
 	NativeIngressFence string `json:"-"`
-	// Dream is host-only provenance, never an option supplied by the renderer.
-	Dream bool `json:"-"`
 	// ScreenInput is host-only acquisition provenance, not an instruction or
 	// authority grant. Adapters recheck the resident model before dispatch.
 	ScreenInput bool `json:"-"`

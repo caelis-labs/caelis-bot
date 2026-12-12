@@ -12,5 +12,5 @@ const WorkerInstructions = `Complete the assigned task in this dedicated workspa
 // schedule or callback updates use automatic review.
 // It grants neither worker execution nor arbitrary MCP/server-wide approval.
 func ApprovedTools() []string {
-	return []string{"bot_tasks", "bot_interactions", "bot_schedule", "bot_dream"}
+	return []string{"bot_tasks", "bot_interactions", "bot_schedule"}
 }

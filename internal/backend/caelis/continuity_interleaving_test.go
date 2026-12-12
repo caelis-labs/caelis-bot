@@ -9,6 +9,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/handofffixture"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -16,9 +17,12 @@ import (
 	"time"
 )
 
-func continuityResident(t *testing.T, engine api.Engine) (*bot.Runtime, *backend.Service) {
+func continuityResident(t *testing.T, engine api.Engine, call api.ToolInvocation) (*bot.Runtime, *backend.Service) {
 	t.Helper()
 	root := t.TempDir()
+	if call.CallID != "" {
+		handofffixture.Pending(t, root, call, "Task-123 still pending; authorization is read-only. Notebook/review.md lines 30 onward remain unread.")
+	}
 	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +35,7 @@ func continuityResident(t *testing.T, engine api.Engine) (*bot.Runtime, *backend
 	if err = r.ConfigureDream(vault, ""); err != nil {
 		t.Fatal(err)
 	}
-	r.Start(engine)
+	r.BindEngine(engine)
 	t.Cleanup(r.Stop)
 	service := backend.NewService(engine, func([]string) ([]api.InputFile, error) { return nil, nil }, func([]string) error { return nil }, nil, nil)
 	service.SetUserSubmitter(r.SubmitUser)
@@ -82,11 +86,7 @@ func TestHumanIngressAfterLastReadCannotBeOvertakenByNativeAdoption(t *testing.T
 				http.NotFound(w, r)
 			})
 			wrapped := &pausedContinuitySession{Session: s, checked: make(chan struct{}), release: make(chan struct{})}
-			resident, service := continuityResident(t, wrapped)
-			result := resident.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original task and authorization; review note path and unread scope remain pending."}`))
-			if result.IsError || result.CheckTurnComplete == nil {
-				t.Fatal(result)
-			}
+			resident, service := continuityResident(t, wrapped, call)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			renewed := make(chan error, 1)

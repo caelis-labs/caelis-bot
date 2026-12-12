@@ -376,12 +376,7 @@ func TestCodexRenewalKeepsSharedDeliveryWithoutResettingAllowance(t *testing.T) 
 	service.ObserveChat(api.Snapshot{Items: []api.Item{{ID: "task-start:task-original", Kind: "assistant", Status: "completed", TurnKey: original.CurrentTurn, Text: "Fixture task", Task: &api.TaskPresentation{ID: "task-original", Title: "Fixture task"}}}})
 	f.complete(t, "old-wx-request", "Old result")
 	service.ObserveChat(awaitCompletionSnapshot(t, s, func(v api.Snapshot) bool { return v.Phase == "completed" }))
-	if receipt, err := s.SubmitDream(t.Context(), api.Submission{ID: "renewal-dream", Text: "Fixture maintenance"}); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal(receipt, err)
-	}
-	f.complete(t, "renewal-dream", "Fixture maintenance result")
-	awaitCompletionSnapshot(t, s, func(v api.Snapshot) bool { return v.Phase == "completed" })
-	if err := s.RenewConversation(t.Context(), "renewal-dream", s.ConversationState().Session); err != nil {
+	if err := s.RenewIdleConversation(t.Context(), "idle-renewal", s.ConversationState()); err != nil {
 		t.Fatal(err)
 	}
 	if receipt, err := s.SubmitSystem(t.Context(), api.SystemMessage{Source: api.SystemWorkerResult, ID: "completion-report", Text: "PRIVATE internal worker notice"}); err != nil || receipt.Outcome != "accepted" {

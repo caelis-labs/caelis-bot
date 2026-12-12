@@ -14,11 +14,15 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/handofffixture"
 )
 
-func continuityResident(t *testing.T, engine api.Engine) (*bot.Runtime, *backend.Service) {
+func continuityResident(t *testing.T, engine api.Engine, call api.ToolInvocation) (*bot.Runtime, *backend.Service) {
 	t.Helper()
 	root := t.TempDir()
+	if call.CallID != "" {
+		handofffixture.Pending(t, root, call, "Task-123 still pending; authorization is read-only. Notebook/review.md lines 30 onward remain unread.")
+	}
 	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +35,7 @@ func continuityResident(t *testing.T, engine api.Engine) (*bot.Runtime, *backend
 	if err = r.ConfigureDream(vault, ""); err != nil {
 		t.Fatal(err)
 	}
-	r.Start(engine)
+	r.BindEngine(engine)
 	t.Cleanup(r.Stop)
 	service := backend.NewService(engine, func([]string) ([]api.InputFile, error) { return nil, nil }, func([]string) error { return nil }, nil, nil)
 	service.SetUserSubmitter(r.SubmitUser)
@@ -47,7 +51,7 @@ func continuityResident(t *testing.T, engine api.Engine) (*bot.Runtime, *backend
 
 func TestAcceptedHumanSteeringNeverGetsInterruptedByStaleDream(t *testing.T) {
 	for _, captured := range []bool{false, true} {
-		t.Run(map[bool]string{false: "before-capture", true: "after-capture"}[captured], func(t *testing.T) {
+		t.Run(map[bool]string{false: "fresh", true: "pre-upgrade-pending"}[captured], func(t *testing.T) {
 			s, f := sessionPair(t, "block")
 			s.mu.Lock()
 			s.run, s.lastTurn = "run-native", "run-native"
@@ -68,32 +72,19 @@ func TestAcceptedHumanSteeringNeverGetsInterruptedByStaleDream(t *testing.T) {
 				return nil, false
 			}
 			f.mu.Unlock()
-			r, service := continuityResident(t, s)
 			call := api.ToolInvocation{Provider: "codex", CallID: "stale-dream", Session: "thread-native", Turn: "run-native"}
-			dream := func() api.ToolResult {
-				return r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Old goal; original review: Notebook/review.md, lines 30 onward unread."}`))
-			}
-			var result api.ToolResult
+			var pending api.ToolInvocation
 			if captured {
-				result = dream()
-				if result.IsError || !result.TurnComplete {
-					t.Fatal(result)
-				}
+				pending = call
 			}
+			r, service := continuityResident(t, s, pending)
 			input := api.Submission{ID: "human-correction", Text: "Stop that plan. Keep the original records and wait for my review."}
 			if receipt, err := service.Submit(t.Context(), input); err != nil || receipt.Outcome != "accepted" {
 				t.Fatal(receipt, err)
 			}
-			if captured {
-				err := s.CompleteToolTurn(api.WithRenewalGuard(t.Context(), result.CheckTurnComplete), call)
-				if !errors.Is(err, api.ErrConversationRenewalDeferred) {
-					t.Fatal("stale terminal result was not rejected", err)
-				}
-			} else {
-				result = dream()
-				if !result.IsError || result.TurnComplete {
-					t.Fatal("superseded Dream remained terminal", result)
-				}
+			result := r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Old goal."}`))
+			if !result.IsError {
+				t.Fatal("retired tool accepted after correction")
 			}
 			if steering.Load() != 1 || interrupts.Load() != 0 || s.ConversationState().Session != call.Session {
 				t.Fatal("human message replayed or interrupted", steering.Load(), interrupts.Load())
@@ -159,12 +150,8 @@ func TestHumanIngressAfterLastReadCannotBeOvertakenByNativeAdoption(t *testing.T
 			}
 			f.mu.Unlock()
 			wrapped := &pausedContinuitySession{Session: s, checked: make(chan struct{}), release: make(chan struct{})}
-			r, service := continuityResident(t, wrapped)
 			call := api.ToolInvocation{Provider: "codex", CallID: "original-dream", Session: "thread-native", Turn: "terminal"}
-			result := r.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Original task and authorization; review note path and unread scope remain pending."}`))
-			if result.IsError || !result.TurnComplete {
-				t.Fatal(result)
-			}
+			r, service := continuityResident(t, wrapped, call)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			renewed := make(chan error, 1)
@@ -255,7 +242,8 @@ func TestFirstSystemInputAfterNativeUnlockConsumesCompleteHandoffOnce(t *testing
 	}
 	f.mu.Unlock()
 	wrapped := &adoptedContinuitySession{Session: s, adopted: make(chan struct{}), release: make(chan struct{})}
-	resident, _ := continuityResident(t, wrapped)
+	call := api.ToolInvocation{Provider: "codex", CallID: "original-dream", Session: "thread-native", Turn: "terminal"}
+	resident, _ := continuityResident(t, wrapped, call)
 	seeds := make(chan api.ContextSeed, 1)
 	s.opts.BotTools = &api.ToolConnection{PrepareContext: func(context.Context) (api.ContextSeed, error) {
 		seed := resident.PrepareHandoffContext()
@@ -263,11 +251,6 @@ func TestFirstSystemInputAfterNativeUnlockConsumesCompleteHandoffOnce(t *testing
 		seeds <- seed
 		return seed, nil
 	}, ConsumeContext: resident.ConsumeHandoffContext}
-	call := api.ToolInvocation{Provider: "codex", CallID: "original-dream", Session: "thread-native", Turn: "terminal"}
-	out := resident.CallTool(api.WithToolInvocation(t.Context(), call), "bot_dream", json.RawMessage(`{"handoff":"Task-123 still pending; authorization is read-only. Notebook/review.md lines 30 onward remain unread."}`))
-	if out.IsError || !out.TurnComplete {
-		t.Fatal(out)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	renewed := make(chan error, 1)
@@ -292,7 +275,7 @@ func TestFirstSystemInputAfterNativeUnlockConsumesCompleteHandoffOnce(t *testing
 	if resident.PrepareHandoffContext().HandoffDigest != "" {
 		t.Fatal("renewal return resurrected an already consumed handoff")
 	}
-	out = resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`))
+	out := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`))
 	encoded, _ := json.Marshal(out)
 	if strings.Contains(string(encoded), "context_handoff") {
 		t.Fatal("first system input left Bot tools permanently fenced")

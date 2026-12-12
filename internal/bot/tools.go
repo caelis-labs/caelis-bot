@@ -116,7 +116,7 @@ func (r *Runtime) callLegacyTool(ctx context.Context, name string, args json.Raw
 	if stopped {
 		return result(nil, errors.New("Bot 已停止"))
 	}
-	if r.handoffBlocksTool(ctx, name) {
+	if r.handoffBlocksTool(ctx) {
 		return result(nil, errors.New("Bot context handoff is completing"))
 	}
 	available := false
@@ -179,18 +179,11 @@ func Serve(r *Runtime) (*Bridge, error) {
 	if r.provider == "caelis" || acpResident {
 		b.caelisMCPToken = rand.Text()
 		b.caelisCatalog = r.Definitions()
-		if !acpResident {
-			b.caelisCatalog = slices.DeleteFunc(b.caelisCatalog, func(d api.ToolDefinition) bool { return d.Name == "bot_dream" })
-		}
 	} else {
 		b.token = rand.Text()
 		b.services = []api.ToolService{
-			{Name: "caelis_context", Token: rand.Text(), Tools: []string{"bot_dream"}},
 			{Name: "caelis_tasks", Token: rand.Text(), Tools: []string{"bot_tasks", "bot_delegate", "bot_interactions"}},
 			{Name: "caelis_schedule", Token: rand.Text(), Tools: []string{"bot_schedule", "bot_schedule_update"}},
-		}
-		if r.idle != nil {
-			b.services = b.services[1:]
 		}
 	}
 	b.life, b.cancel = context.WithCancel(context.Background())
@@ -220,8 +213,6 @@ func Serve(r *Runtime) (*Bridge, error) {
 				var out api.ToolResult
 				var delivery <-chan bool
 				callCtx := context.Background()
-				var invocation api.ToolInvocation
-				acpCall := false
 				if req.compact() {
 					reportDelivery := req.ReportDelivery && (req.Name == "bot_tasks" || req.Name == "bot_schedule")
 					if reportDelivery || req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.Version == caelisMCPBridgeVersion {
@@ -256,9 +247,8 @@ func Serve(r *Runtime) (*Bridge, error) {
 						}
 						// Standard MCP supplies a transport call ID, with no
 						// native Session, Turn or user channel attribution.
-						invocation = api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), CaelisMCP: true}
+						invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), CaelisMCP: true}
 						if source, ok := engine.(api.ResidentMCPInvocation); ok {
-							acpCall = true
 							var valid bool
 							invocation, valid = source.ResidentMCPInvocation(req.Scope, string(req.ID))
 							if !valid {
@@ -273,31 +263,12 @@ func Serve(r *Runtime) (*Bridge, error) {
 						r.mu.Unlock()
 						if ok {
 							state := runtime.ConversationState()
-							invocation = api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), Session: state.Session,
+							invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), Session: state.Session,
 								Turn: state.Turn, TurnKey: state.TurnKey, ChatOwner: state.ChatOwner}
 							callCtx = api.WithToolInvocation(callCtx, invocation)
 						}
 					}
 					out = r.CallTool(callCtx, req.Name, req.Arguments)
-					if out.TurnComplete {
-						stopCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-						var err error
-						if acpCall {
-							err = r.renewToolHandoff(stopCtx)
-						} else {
-							err = r.completeCodexDream(stopCtx, invocation)
-						}
-						cancel()
-						if err != nil {
-							if errors.Is(err, api.ErrConversationRenewalDeferred) {
-								out = compactError("handoff_superseded", errors.New("User activity superseded this Dream; continue in the current conversation"))
-							} else {
-								out = compactError("handoff_pending", err)
-								out.StructuredContent["outcome"] = "unknown"
-							}
-							out.StructuredContent["callId"] = invocation.CallID
-						}
-					}
 				} else if req.Version == 0 || req.Version == 1 {
 					out = r.callLegacyTool(context.Background(), req.Name, req.Arguments)
 				} else {
@@ -353,9 +324,6 @@ func (b *Bridge) Config(executable string) *api.ToolConnection {
 		"CAELIS_BOT_TOOL_CATALOG": string(raw),
 	}
 	config.ApprovedTools, config.Services = botpolicy.ApprovedTools(), b.services
-	if b.runtime.idle != nil {
-		config.ApprovedTools = slices.DeleteFunc(config.ApprovedTools, func(name string) bool { return name == "bot_dream" })
-	}
 	return config.Clone()
 }
 
@@ -401,6 +369,11 @@ func runStdio(in io.Reader, out io.Writer, env func(string) string) error {
 		}
 		return forward(env("CAELIS_BOT_ENDPOINT"), call)
 	})
+}
+
+// Existing stdio children may receive a catalog saved by an older release.
+func retiredStdioTool(name string) bool {
+	return name == "bot_gesture" || name == "bot_dream"
 }
 
 func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool func(toolRequest) toolResult) error {
@@ -449,7 +422,7 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 						return errors.New("invalid native Bot catalog")
 					}
 					specs = slices.DeleteFunc(defs, func(d api.ToolDefinition) bool {
-						return d.Name == "bot_care" || d.Name == "bot_care_read" || d.Name == "bot_gesture"
+						return d.Name == "bot_care" || d.Name == "bot_care_read" || retiredStdioTool(d.Name)
 					})
 				} else if env("CAELIS_BOT_TOOLS_VERSION") == "2" {
 					defs := toolDefinitions()
@@ -465,7 +438,7 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 					break
 				}
 				// Old resident threads can retain a discovered schema or an older endpoint.
-				if call.Name == "bot_gesture" {
+				if retiredStdioTool(call.Name) {
 					value = compactError("retired", errors.New("This tool is retired. No action was performed."))
 					break
 				}
@@ -544,9 +517,6 @@ func (req toolRequest) compact() bool {
 }
 
 func (req toolRequest) timeout() time.Duration {
-	if req.Name == "bot_dream" {
-		return 45 * time.Second
-	}
 	if req.compact() && req.Name == "bot_interactions" {
 		// An answer may need the original Worker owner to reconnect. Let it
 		// finish or retain its own uncertain receipt within its admission budget.
