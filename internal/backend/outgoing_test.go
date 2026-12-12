@@ -237,6 +237,34 @@ func TestRejectedAttachmentRetainsDraftAndSelection(t *testing.T) {
 	}
 }
 
+func TestComposerKeepsOriginalRefusalDistinctFromUncertainty(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, outcome string
+		cause             error
+		refused           bool
+	}{
+		{"local validation", "original", "rejected", errors.New("fixture diagnostic"), true},
+		{"wrong request", "different", "rejected", errors.New("fixture diagnostic"), false},
+		{"no receipt", "", "", context.DeadlineExceeded, false},
+		{"native uncertainty", "original", "unknown", api.ErrRecoveryPending, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewService(&delayedInput{}, nil, nil, nil, nil)
+			s.SetUserSubmitter(func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error) {
+				return api.Receipt{ID: tc.id, Outcome: tc.outcome, Message: "fixture diagnostic"}, tc.cause
+			})
+			r, err := s.Submit(t.Context(), api.Submission{ID: "original", Text: "message"})
+			if tc.refused {
+				if err != nil || r.ID != "original" || r.Outcome != "rejected" || r.Message != "" {
+					t.Fatal("lost original refusal", r, err)
+				}
+			} else if err == nil || r.ID != tc.id || r.Outcome != tc.outcome {
+				t.Fatal("reclassified an unconfirmed submission", r, err)
+			}
+		})
+	}
+}
+
 func TestPreDispatchRecoveryRefusalReleasesAttachmentClaim(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "draft.json")
 	s := NewService(&delayedInput{}, func([]string) ([]api.InputFile, error) { return []api.InputFile{{Name: "image.png"}}, nil }, func([]string) error { t.Fatal("pre-dispatch refusal consumed file"); return nil }, nil, nil)
@@ -249,8 +277,9 @@ func TestPreDispatchRecoveryRefusalReleasesAttachmentClaim(t *testing.T) {
 	s.SetUserSubmitter(func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error) {
 		return api.Receipt{}, api.ErrRecoveryPending
 	})
-	if _, err := s.Submit(t.Context(), api.Submission{ID: "original", Text: "caption", FileIDs: []string{"image"}}); !errors.Is(err, api.ErrRecoveryPending) {
-		t.Fatalf("pre-dispatch outcome: %v", err)
+	r, err := s.Submit(t.Context(), api.Submission{ID: "original", Text: "caption", FileIDs: []string{"image"}})
+	if err != nil || r.ID != "original" || r.Outcome != "rejected" || !r.Deferred {
+		t.Fatalf("pre-dispatch outcome: %+v, %v", r, err)
 	}
 	if d := s.Draft(); d.Text != "caption" || d.PendingSend || d.CleanupPending || len(s.outbox) != 0 {
 		t.Fatalf("pre-dispatch refusal retained false claim: %+v outbox=%+v", d, s.outbox)

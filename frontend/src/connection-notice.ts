@@ -23,7 +23,7 @@ export function connectionNoticeGrace(state: ConnectionState | null, windows: bo
 }
 
 export function connectionNoticeKey(state: ConnectionState | null): string {
- if (!state || state.connection==='ready') return '';
+ if (!state || (state.connection==='ready' && state.connectionIssue!=='setup_required')) return '';
  if (sharedRecoveryNotice(state)==='checking') return '';
  return JSON.stringify([state.connection,state.connectionIssue,state.message,state.phase==='unknown']);
 }

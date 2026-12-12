@@ -160,6 +160,10 @@ test('chat editor uses native send/steer capability and optimistic inputs merge 
  assert.equal(canSubmit(running),true);
  assert.equal(canSubmit({...running,canSend:false,canSteer:false}),false);
  assert.equal(canSubmit(null),false);
+ assert.equal(canSubmit({...running,canSteer:false},true),true);
+ for(const quoted of [false,true]){
+  assert.equal(canSubmit({...running,canSend:true,connectionIssue:'setup_required'},quoted),false);
+ }
  const first={id:'local-1',requestId:'one',kind:'user',text:'same',status:'sending'};
  const second={...first,id:'local-2',requestId:'two'};
  assert.deepEqual(withOutgoing([], [first]),[first]);

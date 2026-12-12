@@ -23,6 +23,7 @@ test('authentication, setup, explicit failures and uncertain work are immediate'
   {...state,connection:'offline',connectionIssue:'runtime_missing'},
   {...state,connection:'offline',connectionIssue:'runtime_protocol'},
   {...state,connection:'offline',connectionIssue:'setup_required'},
+  {...state,connectionIssue:'setup_required'},
   {...state,connection:'connecting',phase:'unknown'},
  ];
  for(const value of failures) {

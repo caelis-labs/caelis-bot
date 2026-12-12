@@ -86,6 +86,16 @@ func (e *imReceiptEngine) Submit(_ context.Context, in api.Submission, _ []api.I
 	return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 }
 
+func TestComposerRequiresResolverForAttachments(t *testing.T) {
+	engine := &imReceiptEngine{value: api.Snapshot{Connection: "ready", CanSend: true}}
+	s := NewService(engine, nil, nil, nil, nil)
+	input := api.Submission{ID: "attachment-request", Text: "caption", FileIDs: []string{"file"}}
+	r, err := s.Submit(t.Context(), input)
+	if err != nil || r.ID != input.ID || r.Outcome != "rejected" || engine.submitted.ID != "" {
+		t.Fatalf("missing file resolver did not refuse the whole submission: %+v, %v", r, err)
+	}
+}
+
 func TestDesktopQuotedDraftReachesModelWithoutChangingVisibleBody(t *testing.T) {
 	e := &imReceiptEngine{value: api.Snapshot{Connection: "ready", CanSend: true, RuntimeOwner: "card-owner"}}
 	draftPath := filepath.Join(t.TempDir(), "draft.json")

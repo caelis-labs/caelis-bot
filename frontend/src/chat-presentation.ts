@@ -1,7 +1,7 @@
 import type { Item, Snapshot } from './backend/contract';
 
-export function canSubmit(snapshot: Snapshot | null) {
- return !!(snapshot?.canSend || snapshot?.canSteer);
+export function canSubmit(snapshot: Snapshot | null, originalConversation = false) {
+ return !!snapshot && snapshot.connectionIssue!=='setup_required' && (originalConversation || snapshot.canSend || snapshot.canSteer);
 }
 
 export function shouldCloseHistoryOnKey(
