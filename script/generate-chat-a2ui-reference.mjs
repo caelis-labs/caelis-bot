@@ -119,8 +119,10 @@ diagnostics or the exact SHA-256 fragment. Add \`--preview "new-preview.html"\`
 to embed the draft in an offline preview. In Caelis and Codex, put a Markdown
 link to the Notebook file in its own paragraph where the card belongs, such as
 \`[Summary](card.a2ui)\`. Append the checker's exact \`#sha256=…\` fragment to
-pin the checked version. Recheck after edits. For a desktop-only file outside
-Notebook, use its verified absolute local path and keep the file available.
+pin the checked version. Recheck after edits. The pin lets Bot recover a
+card if its original snapshot is missing. For a desktop-only card outside
+Notebook, include the pin on the absolute local path and keep the checked file
+available. An unpinned path outside Notebook opens as an ordinary file.
 
 ## Catalog signatures
 

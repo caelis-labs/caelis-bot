@@ -33,14 +33,16 @@ func copyChatSources(dst, src []api.Item) {
 
 // Apply only to committed resident pages. The original item, its registered
 // references and the feed cursor share one checkpoint, including on replay.
-func (s *Session) projectResidentFiles(sid string, items []api.Item) {
+func (s *Session) projectResidentFiles(sid string, items []api.Item, history bool) {
 	if s.tools == nil || s.tools.NotebookDirectory == "" || s.retainedWorkers || sid == "" {
 		return
 	}
 	for i := range items {
 		item := &items[i]
 		if item.Kind == "assistant" && item.Status == "completed" && item.ChatText == "" && strings.Contains(item.Text, "]") {
-			s.chatFiles(sid).Project(item)
+			files := s.chatFiles(sid)
+			files.History = history
+			files.Project(item)
 		}
 	}
 }

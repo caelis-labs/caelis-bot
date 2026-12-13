@@ -155,7 +155,7 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 		}
 		key := opaque(turn.ID, item.ID)
 		_, alreadyObserved := s.items[key]
-		s.applyItem(thread, turn.ID, item, terminal(turn.Status))
+		s.applyTurnItem(thread, turn.ID, item, terminal(turn.Status), history)
 		if index, ok := s.items[key]; history && !originalReadback && !alreadyObserved && ok {
 			row := &s.state.Items[index]
 			if row.Kind == "assistant" || row.Kind == "tool" {
@@ -222,6 +222,10 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 	}
 }
 func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) {
+	s.applyTurnItem(thread, run, item, complete, false)
+}
+
+func (s *Session) applyTurnItem(thread, run string, item nativeItem, complete, history bool) {
 	if item.ID == "" {
 		return
 	}
@@ -308,7 +312,7 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 			}
 		}
 		if complete {
-			s.projectChatLinks(&view)
+			s.projectChatLinks(&view, history)
 		}
 	case "plan":
 		view.Kind = "activity"

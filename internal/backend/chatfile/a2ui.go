@@ -43,7 +43,9 @@ func (s Projector) chatA2uiLink(messageID, destination, path, digest string) (ap
 		}
 		return link, true
 	}
-	if s.StateFile == "" || messageID == "" {
+	// A replacement, catch-up or older page is not evidence that today's
+	// draft is the one that was shown when the message was sent.
+	if s.StateFile == "" || messageID == "" || s.History && digest == "" {
 		return link, true
 	}
 
@@ -116,17 +118,15 @@ func retainChatA2ui(path string, data []byte) error {
 
 func VerifiedA2UI(path string) (string, error) {
 	unavailable := errors.New("文件已不可用")
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+	parent := filepath.Dir(path)
+	for _, dir := range []string{parent, filepath.Dir(parent)} {
 		info, err := os.Lstat(dir)
-		if err != nil || !info.IsDir() {
+		if err != nil || !info.IsDir() || !localstate.HasPrivateMode(dir, info, 0700) {
 			return "", unavailable
-		}
-		if dir == filepath.Dir(filepath.Dir(path)) {
-			break
 		}
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".a2ui") {
+	if err != nil || !info.Mode().IsRegular() || !localstate.RestrictedAccess(path, info) || !strings.EqualFold(filepath.Ext(path), ".a2ui") {
 		return "", unavailable
 	}
 	f, err := os.Open(path)

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,10 +87,13 @@ func projectLocalChatFiles(item *api.Item, files map[string]localChatFile) {
 		destination, name := markdownfile.LinkTarget(target)
 		key := markdownfile.Decode(destination)
 		index, bound := indices[key]
-		if bound && item.Links[index].File.A2UI {
+		if bound && (item.Links[index].File.A2UI || item.Links[index].Image != nil) {
 			return ast.WalkContinue, nil
 		}
 		name, pin, card := chatfile.CardTarget(name)
+		// A desktop snapshot can include old IM pages. Outside Notebook we
+		// have no retained source, so only an exact pin identifies a form.
+		card = card && pin != ""
 		path := localChatPath(name)
 		if path == "" {
 			return ast.WalkContinue, nil
@@ -183,6 +187,17 @@ func (s *Service) openLocalChatFile(id string) (*os.File, error) {
 		info.Size() != file.info.Size() || !info.ModTime().Equal(file.info.ModTime()) {
 		opened.Close()
 		return nil, errLocalChatFile
+	}
+	if file.pin != "" {
+		data, err := io.ReadAll(io.LimitReader(opened, api.MaxA2UISourceBytes+1))
+		if err != nil || len(data) > api.MaxA2UISourceBytes || chatfile.Digest(data) != file.pin {
+			opened.Close()
+			return nil, errLocalChatFile
+		}
+		if _, err := opened.Seek(0, io.SeekStart); err != nil {
+			opened.Close()
+			return nil, errLocalChatFile
+		}
 	}
 	return opened, nil
 }

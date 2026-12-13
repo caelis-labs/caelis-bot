@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,12 +20,16 @@ import (
 func TestResidentFileCopiesAndReceipts(t *testing.T) {
 	for _, outcome := range []string{"accepted", "unknown"} {
 		t.Run(outcome, func(t *testing.T) {
-			var request wire.PromptRequest
-			calls := 0
+			var calls atomic.Int32
+			received := make(chan wire.PromptRequest, 1)
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
-				calls++
+				var request wire.PromptRequest
 				if !strings.HasSuffix(r.URL.Path, "/main/prompt") || json.NewDecoder(r.Body).Decode(&request) != nil {
 					t.Error("unexpected native operation")
+				}
+				// Publish the decoded request before deliberately losing the response.
+				if calls.Add(1) == 1 {
+					received <- request
 				}
 				if outcome == "unknown" {
 					drop(w)
@@ -42,6 +47,12 @@ func TestResidentFileCopiesAndReceipts(t *testing.T) {
 				files = append(files, api.InputFile{Name: name, Path: path})
 			}
 			r, err := s.Submit(t.Context(), in, files)
+			var request wire.PromptRequest
+			select {
+			case request = <-received:
+			default:
+				t.Fatal("native request was not received", r.Outcome, err)
+			}
 			if err != nil || r.Outcome != outcome || len(request.ContentParts) != 5 || value(request.ContentParts[0].Text) != in.Text {
 				t.Fatal("native submission lost its text or files", r.Outcome, err)
 			}
@@ -74,14 +85,14 @@ func TestResidentFileCopiesAndReceipts(t *testing.T) {
 			}
 			retry := func() {
 				t.Helper()
-				if got, err := restored.Submit(t.Context(), in, files); err != nil || got.Outcome != outcome || calls != 1 {
-					t.Fatal("retried attachment changed the original receipt", got.Outcome, calls, err)
+				if got, err := restored.Submit(t.Context(), in, files); err != nil || got.Outcome != outcome || calls.Load() != 1 {
+					t.Fatal("retried attachment changed the original receipt", got.Outcome, calls.Load(), err)
 				}
 			}
 			retry()
 			changed := append([]api.InputFile(nil), files...)
 			changed[0].Name = "another.pdf"
-			if got, err := restored.Submit(t.Context(), in, changed); err != nil || got.Outcome != "rejected" || calls != 1 {
+			if got, err := restored.Submit(t.Context(), in, changed); err != nil || got.Outcome != "rejected" || calls.Load() != 1 {
 				t.Fatal("reused the original receipt for different files")
 			}
 			storage, err := restored.AttachmentStorage()
@@ -162,6 +173,11 @@ func TestResidentFileLinksRetainCardAcrossReplay(t *testing.T) {
 	}
 	text := "Before\n\n[card](first%20card.a2ui)\n\n[checked](first%20card.a2ui#sha256=" + digest(original) + ")\n\n[report](report.xlsx)"
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("after") == "" {
+			historyFrames(w, wire.SessionFeedDelivery{Kind: "sync", Source: "exact"},
+				wire.SessionFeedDelivery{Kind: "append_page", Source: "exact", NextCursor: pointer("live"), Events: []wire.Envelope{historyMessage("answer", "turn", text)}})
+			return
+		}
 		historyFrames(w, wire.SessionFeedDelivery{Kind: "replace_begin", Source: "replacement", SnapshotId: pointer("snap")}, wire.SessionFeedDelivery{Kind: "replace_page", Source: "replacement", SnapshotId: pointer("snap"), Events: []wire.Envelope{historyMessage("answer", "turn", text)}}, wire.SessionFeedDelivery{Kind: "replace_end", Source: "replacement", SnapshotId: pointer("snap"), Page: pointer(1)}, wire.SessionFeedDelivery{Kind: "sync", Source: "exact", NextCursor: pointer("next")})
 	})
 	var first string
@@ -212,7 +228,7 @@ func TestResidentFileHistoryKeepsImageSourceAndCard(t *testing.T) {
 		}
 	}
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
-		event := historyMessage("older", "turn", "[image](preview.png)\n\n[card](card.a2ui)")
+		event := historyMessage("older", "turn", "[image](preview.png)\n\n[card](card.a2ui#sha256="+digest([]byte(`root = Text("earlier")`))+")")
 		historyFrames(w, wire.SessionFeedDelivery{Kind: "append_page", Source: "exact", Events: []wire.Envelope{event}},
 			wire.SessionFeedDelivery{Kind: "sync", Source: "exact"})
 	})
@@ -257,14 +273,14 @@ func TestResidentFileLinksRejectUnownedAndInvalidSources(t *testing.T) {
 	s.tools = &api.ToolConnection{NotebookDirectory: root}
 	for _, target := range []string{filepath.ToSlash(outside), "escape/outside.a2ui", ".attachments/hidden.a2ui", "missing.a2ui", "invalid.a2ui", "large.a2ui", "card.a2ui#sha256=" + strings.Repeat("a", 64), "card.a2ui#sha256=broken", "file://example.com/file.a2ui", "https://example.com/file.a2ui"} {
 		items := []api.Item{{ID: "one", Kind: "assistant", Status: "completed", Text: "[x](<" + target + ">)"}}
-		s.projectResidentFiles("main", items)
+		s.projectResidentFiles("main", items, false)
 		if len(items[0].Artifacts) != 0 || len(s.state.ChatFiles) != 0 {
 			t.Fatal("unowned or invalid card acquired a handle", target)
 		}
 	}
 	for _, item := range []api.Item{{Kind: "user", Status: "completed"}, {Kind: "assistant", Status: "inProgress"}, {Kind: "tool", Status: "completed"}} {
 		item.ID, item.Text = "id", "[card](card.a2ui)"
-		s.projectResidentFiles("main", []api.Item{item})
+		s.projectResidentFiles("main", []api.Item{item}, false)
 		if len(s.state.ChatFiles) != 0 {
 			t.Fatal("non-final assistant content registered a file")
 		}

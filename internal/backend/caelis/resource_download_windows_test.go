@@ -115,3 +115,32 @@ func TestWindowsHistoricalArtifactDownloadFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowsCardReuseRequiresProtectedFile(t *testing.T) {
+	s, _, _ := historicalDownloadFixture(t)
+	root := t.TempDir()
+	s.tools = &api.ToolConnection{NotebookDirectory: root}
+	data := []byte(`root = Text("original")`)
+	if err := os.WriteFile(filepath.Join(root, "card.a2ui"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	items := []api.Item{{ID: "original", Kind: "assistant", Status: "completed", Text: "[form](card.a2ui)"}}
+	s.projectResidentFiles("current", items, false)
+	id := items[0].Links[0].File.ID
+	path, err := s.Artifact(id)
+	if err != nil || !localstate.IsPrivate(path) {
+		t.Fatal("missing private card", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if localstate.IsPrivate(path) {
+		t.Fatal("expected inherited, unprotected ACL")
+	}
+	if _, err := s.Artifact(id); err == nil {
+		t.Fatal("reused card with unprotected ACL")
+	}
+}

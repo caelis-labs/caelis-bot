@@ -26,6 +26,7 @@ var artifactLink = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\n]+)\)`)
 // results from native activity outside the Notebook.
 type Projector struct {
 	Notebook, StateFile, Namespace string
+	History                        bool
 	Artifacts                      map[string]string
 	Register                       func(id, path string) bool
 	BoundTemp                      func(string) bool
@@ -143,16 +144,20 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 		return link, true
 	}
 	id := s.opaque("artifact", path)
-	if !s.Register(CitationPrefix+id, path) {
-		return link, true
-	}
-	link.File.ID = id
 	switch strings.ToLower(filepath.Ext(file)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
 		if root != "" {
+			// MessageMedia retains the first bytes per handle. Reusing a path
+			// in a later answer must not reuse the earlier answer's preview.
+			id = s.opaque("image\x00"+messageID, path)
 			link.Source = ImageSource(root, file)
 		}
 	}
+	if !s.Register(CitationPrefix+id, path) {
+		link.Source = nil
+		return link, true
+	}
+	link.File.ID = id
 	return link, true
 }
 

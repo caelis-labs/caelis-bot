@@ -110,7 +110,7 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 		}
 	}
 	previousFiles := maps.Clone(s.state.ChatFiles)
-	s.projectResidentFiles(sid, older)
+	s.projectResidentFiles(sid, older, true)
 	original.Items = append(older, original.Items...)
 	original.HistoryBefore = next
 	if len(projection.Reviews) > 0 {

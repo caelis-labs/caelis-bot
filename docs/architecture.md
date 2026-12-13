@@ -223,7 +223,9 @@ keep their native configuration and tools.
 
 With `session-profile-tool-sets-v1`, Bot selects `fs`, `web` and `shell` on
 the workspace-write Caelis resident with private MCP. Local files and Markdown
-links cover delivery without the native `artifacts` group. A Host advertising
+links cover delivery for new Sessions. When reconnecting or updating an existing
+Session that selected `artifacts` or used legacy defaults, preserve that group
+so earlier resource-only inputs still have a reader. A Host advertising
 `session-profile-computer-use-v1` also receives `computer_use`, selecting Core's
 paired Desktop World Skill and tools for the resident Session. Creation,
 reattachment, configuration updates and rotation use the same negotiated
@@ -368,11 +370,18 @@ handles, and preview/open/save revalidate the file. Caelis and Codex resolve
 explicit assistant Markdown file links inside Notebook. Codex also accepts
 already-bound temporary results. A standalone `.a2ui` link retains a bounded
 UTF-8 snapshot under its message handle after checking any SHA-256 pin.
-The original Markdown and labels remain in the message. The host retains
-private copies for linked images and opens websites in the platform browser
-on request. Desktop-only absolute
-links outside this scope use the current local file identity. Their handles
-stay out of shared IM, Web routes and Worker transfers.
+History loads reuse private, digest-verified snapshots. Without a snapshot,
+only a pinned version may be recovered. The original Markdown and labels
+remain in the message. The host retains linked images per message and opens
+websites in the platform browser on request. Desktop-only absolute links
+outside this scope use the current local file identity and need an exact
+pin for interactive cards. Their handles stay out of shared IM, Web routes
+and Worker transfers.
+
+For a published Caelis resource outside the loaded view, the host checks the
+completed tool result in private IM under the original Store, principal and
+resident Session. A matching handle still requires the original resource
+download and byte checks. A path in message text cannot grant access.
 
 Completed Codex ImageGen items contribute a chat tool result when the native
 `savedPath` names a PNG inside the original thread's generated-image directory

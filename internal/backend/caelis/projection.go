@@ -868,7 +868,8 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			finish = s.takeFinishedTurnLocked(sid, v)
 		}
 		if sid == s.state.Session.SessionId && (d.Kind == "replace_end" || d.Kind == "append_page" || d.Kind == "sync") {
-			s.projectResidentFiles(sid, v.Items)
+			live := d.Kind == "append_page" && d.Source == wire.StreamSourceClassExact && v.CommandCaughtUp
+			s.projectResidentFiles(sid, v.Items, !live)
 		}
 		if e := s.publishProjectionLocked(d, time.Now()); e != nil {
 			s.state.FinishedTurn = previous

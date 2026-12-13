@@ -25,8 +25,10 @@ func (s *Session) chatFiles() chatfile.Projector {
 		Artifacts: s.artifacts, Register: s.registerArtifact, BoundTemp: s.boundTempArtifact}
 }
 
-func (s *Session) projectChatLinks(view *api.Item) {
-	s.chatFiles().Project(view)
+func (s *Session) projectChatLinks(view *api.Item, history bool) {
+	files := s.chatFiles()
+	files.History = history
+	files.Project(view)
 }
 
 func (s *Session) projectImageOutput(thread string, view *api.Item, file string) {
@@ -94,7 +96,7 @@ func (s *Session) observeRecentChatMedia(c *Client, epoch uint64, thread string)
 			switch {
 			case item.Type == "agentMessage" && terminal(turn.Status) && len(item.Questions) == 0 && len(repairs) < 100:
 				reply := api.Item{ID: key, TurnKey: opaque(turn.ID), Text: item.Text, ChatOwner: opaque("codex", thread)}
-				s.projectChatLinks(&reply)
+				s.projectChatLinks(&reply, true)
 				if len(reply.Links) > 0 {
 					repairs = append(repairs, reply)
 				}

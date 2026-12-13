@@ -33,14 +33,21 @@ func TestResidentToolSetsNegotiateComputerUse(t *testing.T) {
 				t.Fatalf("resident tool sets = %v, want %v", got, c.want)
 			}
 			legacy := &wire.SessionProfile{ToolSets: []wire.SessionProfileToolSet{"fs", "web", "shell", "artifacts"}}
-			if session.residentToolSetsDiffer(legacy) != (c.want != nil) {
-				t.Fatal("legacy artifact configuration must change only for a negotiated resident")
+			if session.residentToolSetsDiffer(legacy) != slices.Contains(c.want, computerUseToolSet) {
+				t.Fatal("only a negotiated computer-use addition should change this legacy profile")
 			}
 			patch := map[string]any{}
-			session.applyResidentToolSets(patch)
+			session.applyResidentToolSets(patch, nil)
 			sets, present := patch["tool_sets"].([]wire.SessionProfileToolSet)
 			if present != (c.want != nil) || !slices.Equal(sets, c.want) {
 				t.Fatalf("resident configuration patch = %v, want %v", patch, c.want)
+			}
+			for _, existing := range []*wire.SessionProfile{legacy, {}} {
+				session.applyResidentToolSets(patch, existing)
+				got, _ := patch["tool_sets"].([]wire.SessionProfileToolSet)
+				if slices.Contains(got, wire.SessionProfileToolSetArtifacts) != (c.want != nil) {
+					t.Fatal("legacy resource reader lost on rebind")
+				}
 			}
 		})
 	}

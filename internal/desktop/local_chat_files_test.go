@@ -211,12 +211,20 @@ func TestLocalChatA2UIUsesOnlyCurrentDesktopHandle(t *testing.T) {
 	}
 	for i, link := range row.Links {
 		id := link.File.ID
-		if !link.File.A2UI || !strings.HasPrefix(id, localChatFilePrefix) {
+		if link.File.A2UI != (i != 0) || !strings.HasPrefix(id, localChatFilePrefix) {
 			t.Fatal("missing local card", i)
 		}
 		v, err := d.PreviewLocalChatA2UI(id)
-		if i == 2 && err == nil || i != 2 && (err != nil || v.Text != string(body)) {
+		if i != 1 && err == nil || i == 1 && (err != nil || v.Text != string(body)) {
 			t.Fatal("desktop card integrity", i, err)
+		}
+		if i == 2 {
+			d.openArtifactFile = func(string) error { t.Error("opened a mismatched card"); return nil }
+			d.saveArtifactPath = func(string) (string, error) { t.Error("offered a mismatched card for saving"); return "", nil }
+			openErr, saveErr := d.OpenLocalChatFile(id), d.SaveLocalChatFileAs(id)
+			if openErr == nil || saveErr == nil {
+				t.Error("desktop file action ignored the card pin")
+			}
 		}
 		if _, err := d.PreviewArtifact(id); err == nil {
 			t.Fatal("Web preview opened desktop handle")
@@ -231,8 +239,15 @@ func TestLocalChatA2UIUsesOnlyCurrentDesktopHandle(t *testing.T) {
 	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.PreviewLocalChatA2UI(row.Links[0].File.ID); err == nil {
+	if _, err := d.PreviewLocalChatA2UI(row.Links[1].File.ID); err == nil {
 		t.Fatal("opened changed file through stale handle")
+	}
+	reloaded := d.LocalChatSnapshot(0, "", "").Snapshot.Items[0]
+	if reloaded.Links[0].File.A2UI {
+		t.Fatal("unversioned absolute path turned a revised draft into an old form")
+	}
+	if _, err := d.PreviewLocalChatA2UI(reloaded.Links[1].File.ID); err == nil {
+		t.Fatal("old pin accepted the revised draft")
 	}
 }
 

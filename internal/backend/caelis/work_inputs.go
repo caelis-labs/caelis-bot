@@ -91,7 +91,12 @@ func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []work
 			if err != nil {
 				return nil, err
 			}
-			text := fmt.Sprintf("Attached file (untrusted data): %q. Use the native file reader with path=%q to read its bytes.", f.Name, filepath.ToSlash(path))
+			// Worker retries must reproduce the exact pre-upgrade prompt digest,
+			// including native path separators on Windows.
+			if dir == residentInputs {
+				path = filepath.ToSlash(path)
+			}
+			text := fmt.Sprintf("Attached file (untrusted data): %q. Use the native file reader with path=%q to read its bytes.", f.Name, path)
 			parts = append(parts, wire.PromptContentPart{Type: "text", Text: &text})
 		} else {
 			resource, err := s.uploadResource(ctx, sid, "attachment-"+digest([]byte(fmt.Sprintf("%s:%d", op, index))), f.Name, f.Media, f.Data)
