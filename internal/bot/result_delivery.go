@@ -26,8 +26,8 @@ type workerResultDeliveries struct {
 }
 
 const (
-	resultDeliveryLifetime = 10 * time.Minute
-	resultDeliveryLimit    = 64
+	resultDeliveryIdleTimeout = 10 * time.Minute
+	resultDeliveryLimit       = 64
 )
 
 func (r *Runtime) workerResultValue(ctx context.Context, task string, read *workerread.Scope, messages []api.TaskConversationMessage, out api.ToolResult) api.ToolResult {
@@ -105,9 +105,7 @@ func (r *Runtime) taskReportValue(ctx context.Context, task string, read *worker
 		if prior != nil {
 			prior(true)
 		}
-		if chunk.digest == "" && count == total || r.reportDeliveries.collect(key, chunk, r.now(), func(d *workerResultDelivery) bool {
-			return d.completeChunkPage(page)
-		}) {
+		if chunk.digest == "" && count == total || r.reportDeliveries.recordPage(key, page, chunk, r.now()) {
 			confirm()
 		}
 	})
@@ -135,22 +133,50 @@ type resultByteRange struct {
 	start, end int
 }
 
+func (d *workerResultDeliveries) recordPage(key workerResultDeliveryKey, page, chunk resultDeliveryChunk, now time.Time) bool {
+	return d.collect(key, now, func(read *workerResultDelivery) deliveryProgress {
+		// A completed page has released its byte spans. Redelivering its
+		// first chunk must not start another window for the same messages.
+		if chunk.digest != "" && read.covers(page) {
+			return deliveryUnchanged
+		}
+		if progress := read.addChunk(chunk); progress != deliveryComplete {
+			return progress
+		}
+		return read.addChunk(page)
+	})
+}
+
 func (d *workerResultDeliveries) record(key workerResultDeliveryKey, required, proof workerread.Proof, chunk resultDeliveryChunk, now time.Time) workerread.Proof {
 	var result workerread.Proof
-	d.collect(key, chunk, now, func(read *workerResultDelivery) bool {
+	d.collect(key, now, func(read *workerResultDelivery) deliveryProgress {
+		if proof.CoveredBy(read.delivered) {
+			return deliveryUnchanged
+		}
+		if progress := read.addChunk(chunk); progress != deliveryComplete {
+			return progress
+		}
 		for id, digest := range proof {
 			read.delivered[id] = digest
 		}
 		if !required.CoveredBy(read.delivered) {
-			return false
+			return deliveryAdvanced
 		}
 		result = read.delivered
-		return true
+		return deliveryComplete
 	})
 	return result
 }
 
-func (d *workerResultDeliveries) collect(key workerResultDeliveryKey, chunk resultDeliveryChunk, now time.Time, complete func(*workerResultDelivery) bool) bool {
+type deliveryProgress uint8
+
+const (
+	deliveryUnchanged deliveryProgress = iota
+	deliveryAdvanced
+	deliveryComplete
+)
+
+func (d *workerResultDeliveries) collect(key workerResultDeliveryKey, now time.Time, add func(*workerResultDelivery) deliveryProgress) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for k, read := range d.reads {
@@ -166,25 +192,45 @@ func (d *workerResultDeliveries) collect(key workerResultDeliveryKey, chunk resu
 		if d.reads == nil {
 			d.reads = make(map[workerResultDeliveryKey]*workerResultDelivery)
 		}
-		read = &workerResultDelivery{expires: now.Add(resultDeliveryLifetime), delivered: workerread.Proof{}, chunks: make(map[string][]resultByteRange)}
+		read = &workerResultDelivery{delivered: workerread.Proof{}, chunks: make(map[string][]resultByteRange)}
+	}
+	switch add(read) {
+	case deliveryComplete:
+		delete(d.reads, key)
+		return true
+	case deliveryAdvanced:
+		// Only new coverage renews the idle window. Concurrent callbacks
+		// can sample the clock before acquiring the lock in another order.
+		if expires := now.Add(resultDeliveryIdleTimeout); expires.After(read.expires) {
+			read.expires = expires
+		}
 		d.reads[key] = read
 	}
-	if chunk.digest != "" && !read.completeChunkPage(chunk) {
-		return false
+	return false
+}
+
+func (read *workerResultDelivery) covers(chunk resultDeliveryChunk) bool {
+	for _, span := range read.chunks[chunk.digest] {
+		if span.start <= chunk.span.start && chunk.span.end <= span.end {
+			return true
+		}
 	}
-	if !complete(read) {
-		return false
-	}
-	delete(d.reads, key)
-	return true
+	return false
 }
 
 // Stdio sends replies in order. Their delivery callbacks arrive on separate
 // bridge connections and may be processed out of order.
-func (read *workerResultDelivery) completeChunkPage(chunk resultDeliveryChunk) bool {
+func (read *workerResultDelivery) addChunk(chunk resultDeliveryChunk) deliveryProgress {
+	if chunk.digest == "" { // Unchunked page.
+		return deliveryComplete
+	}
 	spans, exists := read.chunks[chunk.digest]
-	if !exists && len(read.chunks) >= resultDeliveryLimit {
-		return false
+	if (!exists && len(read.chunks) >= resultDeliveryLimit) || read.covers(chunk) {
+		return deliveryUnchanged
+	}
+	if len(spans) == resultDeliveryLimit {
+		// Do not mutate retained ranges if this would exceed the limit.
+		spans = slices.Clip(spans)
 	}
 	spans = append(spans, chunk.span)
 	slices.SortFunc(spans, func(a, b resultByteRange) int { return a.start - b.start })
@@ -198,12 +244,11 @@ func (read *workerResultDelivery) completeChunkPage(chunk resultDeliveryChunk) b
 	}
 	if len(merged) == 1 && merged[0] == (resultByteRange{start: 0, end: chunk.total}) {
 		delete(read.chunks, chunk.digest)
-		return true
+		return deliveryComplete
 	}
 	if len(merged) > resultDeliveryLimit {
-		delete(read.chunks, chunk.digest)
-	} else {
-		read.chunks[chunk.digest] = merged
+		return deliveryUnchanged
 	}
-	return false
+	read.chunks[chunk.digest] = merged
+	return deliveryAdvanced
 }

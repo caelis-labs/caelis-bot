@@ -177,6 +177,7 @@ func TestWorkerResultChunkDeliveryCoversEveryByte(t *testing.T) {
 	}
 	// Two bridge goroutines may report the end and the beginning before the middle.
 	for _, span := range []resultByteRange{{8, 12}, {0, 4}, {0, 4}} {
+		now = now.Add(4 * time.Minute)
 		if got := deliveries.record(key, required, second, resultDeliveryChunk{digest: "page", span: span, total: 12}, now); got != nil {
 			t.Fatal("acknowledged a result while its page still had a gap")
 		}
@@ -431,5 +432,149 @@ func TestFullTaskReportNeedsAllChunksOfOneResult(t *testing.T) {
 	deliver("first", 0, true)
 	if confirmed != 1 || native != 3 {
 		t.Fatalf("complete read confirmed=%d native=%d", confirmed, native)
+	}
+}
+
+func TestTaskReportDeliveryProgress(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		chunks  int
+		step    time.Duration
+		pages   int
+		missing int
+		want    int
+	}{
+		{"one page over ten minutes", 69, 9 * time.Second, 1, -1, 1},
+		{"next page at ten minutes", 10, time.Minute, 2, -1, 1},
+		{"missing middle chunk", 69, 9 * time.Second, 1, 34, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Unix(0, 0)
+			r := &Runtime{now: func() time.Time { return now }}
+			confirmed := 0
+			read := &workerread.Scope{ResultFingerprint: "turn-a", ConfirmReport: func() { confirmed++ }}
+			for i := range test.chunks {
+				data := map[string]any{"encoding": "json-chunk", "sha256": "page", "offset": i, "json": "x", "totalBytes": test.chunks}
+				out := api.ToolResult{StructuredContent: map[string]any{"data": data}}
+				reply := r.taskReportValue(t.Context(), "owned", read, 0, 1, test.pages, out)
+				reply.OnDelivery(i != test.missing)
+				if (test.pages > 1 || i+1 < test.chunks) && confirmed != 0 {
+					t.Fatal("confirmed an incomplete result")
+				}
+				now = now.Add(test.step)
+			}
+			if test.pages > 1 {
+				r.taskReportValue(t.Context(), "owned", read, 1, 1, test.pages, api.ToolResult{}).OnDelivery(true)
+			}
+			if confirmed != test.want {
+				t.Fatalf("confirmations=%d, want %d", confirmed, test.want)
+			}
+		})
+	}
+}
+
+func TestTaskReportIdleExpiryNeedsNewCoverage(t *testing.T) {
+	// The first page has two chunks. The remaining pages fit in one reply each.
+	type reply struct {
+		fingerprint string
+		page, part  int
+		delivered   bool
+	}
+	first := reply{"a", 0, 0, true}
+	second := reply{"a", 0, 1, true}
+	next := reply{"a", 1, 0, true}
+	for _, test := range []struct {
+		name          string
+		partial       bool
+		atNineMinutes reply
+		want          int
+	}{
+		{"duplicate chunk", true, first, 0},
+		{"already delivered page", false, first, 0},
+		{"other execution", false, reply{"b", 1, 0, true}, 0},
+		{"failed delivery", false, reply{"a", 1, 0, false}, 0},
+		{"new page", false, next, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			start := time.Unix(0, 0)
+			now := start
+			r := &Runtime{now: func() time.Time { return now }}
+			confirmed := 0
+			deliver := func(v reply) {
+				read := &workerread.Scope{ResultFingerprint: v.fingerprint, ConfirmReport: func() { confirmed++ }}
+				var out api.ToolResult
+				if v.page == 0 {
+					data := map[string]any{"encoding": "json-chunk", "sha256": "first", "offset": v.part, "json": "x", "totalBytes": 2}
+					out.StructuredContent = map[string]any{"data": data}
+				}
+				r.taskReportValue(t.Context(), "owned", read, v.page, 1, 3, out).OnDelivery(v.delivered)
+			}
+			deliver(first)
+			if !test.partial {
+				deliver(second)
+			}
+			now = start.Add(9 * time.Minute)
+			deliver(test.atNineMinutes)
+			now = start.Add(10 * time.Minute)
+			if test.partial {
+				deliver(second)
+			}
+			deliver(next)
+			deliver(reply{"a", 2, 0, true})
+			if confirmed != test.want {
+				t.Fatalf("confirmations=%d, want %d", confirmed, test.want)
+			}
+		})
+	}
+}
+
+func TestResultDeliveryBoundsDoNotRenewRejectedProgress(t *testing.T) {
+	var d workerResultDeliveries
+	start := time.Unix(0, 0)
+	key := workerResultDeliveryKey{"owned", "turn-a"}
+	page := resultDeliveryChunk{"messages", resultByteRange{0, 1}, 2}
+	add := func(k workerResultDeliveryKey, digest string, offset int, now time.Time) {
+		t.Helper()
+		chunk := resultDeliveryChunk{digest, resultByteRange{offset, offset + 1}, 3 * resultDeliveryLimit}
+		if d.recordPage(k, page, chunk, now) {
+			t.Fatal("incomplete page confirmed")
+		}
+	}
+	// Fill the three independent limits with disjoint bytes, pages and reads.
+	for i := range resultDeliveryLimit {
+		add(key, "first", 2*i, start)
+		if i != 0 {
+			add(key, fmt.Sprint(i), 0, start)
+			add(workerResultDeliveryKey{"owned", fmt.Sprint(i)}, "first", 0, start)
+		}
+	}
+	later := start.Add(9 * time.Minute)
+	extra := workerResultDeliveryKey{"owned", "extra"}
+	add(key, "first", 2*resultDeliveryLimit, later)
+	add(key, "extra", 0, later)
+	add(extra, "first", 0, later)
+	read := d.reads[key]
+	if len(d.reads) != resultDeliveryLimit || d.reads[extra] != nil || len(read.chunks) != resultDeliveryLimit || len(read.chunks["first"]) != resultDeliveryLimit {
+		t.Fatal("overflow changed retained coverage")
+	}
+	add(extra, "first", 0, start.Add(10*time.Minute))
+	if len(d.reads) != 1 || d.reads[extra] == nil {
+		t.Fatal("idle records were not reclaimed")
+	}
+}
+
+func TestWorkerResultProofExpiresAfterLastNewMessage(t *testing.T) {
+	var d workerResultDeliveries
+	key := workerResultDeliveryKey{"owned", "turn-a"}
+	required := workerread.Proof{"a": "first", "b": "second", "c": "third"}
+	deliver := func(minute int, id string) workerread.Proof {
+		now := time.Unix(int64(minute)*60, 0)
+		return d.record(key, required, workerread.Proof{id: required[id]}, resultDeliveryChunk{}, now)
+	}
+	if deliver(0, "a") != nil || deliver(9, "b") != nil || deliver(18, "b") != nil || deliver(19, "c") != nil {
+		t.Fatal("a repeated proof renewed the idle window")
+	}
+	if deliver(20, "a") != nil || !required.CoveredBy(deliver(21, "b")) {
+		t.Fatal("fresh coverage did not require every message after expiry")
 	}
 }
