@@ -81,6 +81,23 @@ func (s *Session) WorkAdmission(ctx context.Context) error {
 	_, err := s.workerInvocation(ctx)
 	return err
 }
+
+// Project only the bound Worker's current send. The task ledger checks the
+// whole query (including the original fingerprint) before settling its request.
+// This uses the existing operation journal and never issues a receipt read.
+func (w worker) sendReceipt(j journal) *api.WorkOperation {
+	in := j.Work
+	if in == nil || in.Kind != "send" || in.TaskID != w.Task.ID || in.RequestID == "" || in.Fingerprint == "" ||
+		w.Binding.SessionId == "" || w.operationID("send", in.RequestID) != w.PromptID {
+		return nil
+	}
+	session := "/sessions/" + idPath(w.Binding.SessionId)
+	if j.Path != session+"/prompt" && j.Path != session+"/steer" {
+		return nil
+	}
+	return &api.WorkOperation{WorkOperationQuery: api.WorkOperationQuery(*in), Outcome: workOutcome(in.Kind, j.Outcome)}
+}
+
 func (s *Session) WorkStates() []api.WorkState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -98,7 +115,11 @@ func (s *Session) WorkStates() []api.WorkState {
 		if !s.connected {
 			activity = ""
 		}
-		out = append(out, api.WorkState{Task: v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key, StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey), StartFingerprint: w.Fingerprint})
+		out = append(out, api.WorkState{
+			Task: v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key,
+			StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey),
+			StartFingerprint: w.Fingerprint, InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
+		})
 	}
 	return out
 }
@@ -185,6 +206,11 @@ func (s *Session) workerViewLocked(w worker) api.Task {
 			out.Status, out.Outcome, out.Result = "unknown", "unknown", ""
 			return out
 		}
+	}
+	// A lost response leaves the cached Task unknown even after the journal
+	// settles. Only the matching execution (or steering echo) above can use it.
+	if out.Outcome == "unknown" && succeeded(wire.Outcome(receipt.Outcome)) && w.sendReceipt(receipt) != nil {
+		out.Outcome = "accepted"
 	}
 	if p != nil {
 		status := value(p.State.Run.Status)

@@ -145,6 +145,25 @@ func (s *Store) Save(request, caption string, files []api.InputFile) error {
 	return s.save(key(request), caption, files, os.Open)
 }
 
+// ResultImageID identifies the single image stored for an adapter result.
+func ResultImageID(id string) string {
+	return "result-" + key(id) + "-0"
+}
+
+// RetainedImage reads only the saved presentation, without importing a file.
+func (s *Store) RetainedImage(id string) *api.MediaImage {
+	if s == nil || id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, _, index, err := s.lookup(id)
+	if err != nil {
+		return nil
+	}
+	return &r.Images[index]
+}
+
 // RetainResult reuses the same bounded image storage and thumbnail pipeline.
 // The result namespace is independent of user-supplied request IDs.
 func (s *Store) RetainResult(id string, source *api.ChatImageSource) *api.MediaPresentation {
@@ -162,7 +181,7 @@ func (s *Store) RetainResult(id string, source *api.ChatImageSource) *api.MediaP
 	// Keep the original item visible even if its file disappeared before Bot
 	// could copy it. The unavailable handle has no readable media record.
 	return &api.MediaPresentation{Images: []api.MediaImage{{
-		ID: k + "-0", Name: source.Name, Unavailable: true,
+		ID: ResultImageID(id), Name: source.Name, Unavailable: true,
 	}}}
 }
 

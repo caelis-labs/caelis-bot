@@ -11,12 +11,18 @@ func requestID() tc.Schema {
 }
 func text(max int) tc.Schema { return tc.Schema{"type": "string", "minLength": 1, "maxLength": max} }
 func taskDefinitions() []api.ToolDefinition {
+	resultFingerprint := tc.Schema{"type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Repeat the first full read's resultFingerprint on subsequent full pages and summary observation. A summary requires the matching fingerprint to issue finishToken."}
 	query := tc.Schema{"query": tc.String("Search task title, original assignment or handle"), "status": tc.String("Exact status filter"), "createdAfter": tc.String("Inclusive RFC3339 timestamp with timezone"), "createdBefore": tc.String("Exclusive RFC3339 timestamp with timezone"), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, 50), "order": tc.Enum("asc", "desc")}
 	return []api.ToolDefinition{
 		tc.Definition("bot_tasks", "List all retained Bot-owned tasks by creation time (newest first; follow nextOffset with unchanged filters), list connected execution environments and their Worker model profiles (model.efforts lists exact reasoning choices, model.defaultEffort reports the catalog default, an empty list offers no verified choice), read Worker messages (completed tasks default to full, otherwise preview. Follow nextCursor within a page, then nextOffset without cursor. Use messageId for one exact message), stop an exact task without deleting it, explicitly finish a confirmed idle task after verifying its result to close its remaining temporary questions, or pin an expired card for the user. The file operation returns a checked A-local copy with SHA-256 and cache freshness; read it with native file/image tools. Cached bytes are not proof of remote latest content. Reads never consume messages or continue work. Missing native history is an error. Local is the Runtime hosting this Bot; remote selection requires the user's direction.", tc.Request(
 			tc.Branch("profiles", tc.Schema{"environment": text(256), "source": tc.String("Optional exact runtime source. Reads only this source and can load an undiscovered ACP catalog."), "refresh": tc.Schema{"type": "boolean", "description": "Refresh the specified source only"}, "cursor": tc.String("Opaque nextCursor for the original model profile catalog")}), tc.Branch("environments", tc.Schema{"cursor": tc.String("Opaque nextCursor for original JSON")}), tc.Branch("ssh_hosts", tc.Schema{"cursor": tc.String("Opaque nextCursor for original JSON")}), tc.Branch("list", query),
-			tc.Branch("read", tc.Schema{"task": text(256), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, workerread.MessageLimit), "messageId": text(512), "view": tc.Enum("preview", "full"), "cursor": tc.String("Opaque nextCursor for original message-page JSON; repeat task, view, and offset/limit or messageId")}, "task"),
-			tc.Branch("observe", tc.Schema{"task": text(256), "cursor": tc.String("Opaque nextCursor for original observation JSON")}, "task"),
+			tc.Branch("read", tc.Schema{"task": text(256), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, workerread.MessageLimit), "messageId": text(512), "view": tc.Enum("preview", "full"), "resultFingerprint": resultFingerprint, "cursor": tc.String("Opaque nextCursor for original message-page JSON; repeat task, view, and offset/limit or messageId")}, "task"),
+			tc.Branch("observe", tc.Schema{
+				"task":              text(256),
+				"view":              tc.Schema{"type": "string", "enum": []string{"summary", "full"}, "description": "After verifying all read pages, use summary once for status, pending interactions and finishToken without output. Full (default) includes current output."},
+				"resultFingerprint": resultFingerprint,
+				"cursor":            tc.String("Opaque nextCursor for full observation JSON only"),
+			}, "task"),
 			tc.Branch("reconcile", tc.Schema{"task": text(256), "requestId": requestID()}, "task", "requestId"),
 			tc.Branch("file", tc.Schema{"task": text(256), "file": text(2048)}, "task", "file"),
 			tc.Branch("stop", tc.Schema{"task": text(256)}, "task"),

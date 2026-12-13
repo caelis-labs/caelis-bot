@@ -352,7 +352,9 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 			return receipt, nil
 		}
 	}
-	if retry && source == "user" && s.pastResidentOperationLocked(original.Path) {
+	// Retained upload paths are content-addressed. Reconcile before any file
+	// I/O, including after cleanup or an upgrade from the resource wire shape.
+	if retry && source == "user" && (len(files) != 0 || s.pastResidentOperationLocked(original.Path)) {
 		fingerprint := s.state.ContextRequests[in.ID]
 		owner := s.operationChatOwner(original.Path)
 		s.mu.Unlock()
@@ -408,12 +410,13 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	}
 	inputs, fileErr := readWorkerInputs(files)
 	if fileErr != nil {
-		receipt.Message = fileErr.Error()
+		receipt.Message = "附件不可用，请检查文件后重试"
 		return receipt, nil
 	}
-	req.ContentParts, fileErr = s.encodeWorkerInputs(ctx, sid, in.ID, inputs, false)
+	req.ContentParts, fileErr = s.encodeInputs(ctx, sid, in.ID, inputs, residentInputs)
 	if fileErr != nil {
-		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: fileErr.Error()}, nil
+		receipt.Message = "附件不可用，请检查文件后重试"
+		return receipt, nil
 	}
 	if chunks != nil {
 		var parts []wire.PromptContentPart
@@ -453,6 +456,14 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 			s.state.ContextRequests = map[string]string{}
 		}
 		s.state.ContextRequests[in.ID] = submissionFingerprint(in, files)
+		// A native echo can contain the entire ordered prompt, including
+		// private staging paths. Keep only the user's caption in chat.
+		if len(files) != 0 && !in.ScreenInput {
+			if s.state.AttachmentCaptions == nil {
+				s.state.AttachmentCaptions = make(map[string]string)
+			}
+			s.state.AttachmentCaptions[in.ID] = in.Text
+		}
 		s.mu.Unlock()
 	}
 	if !retry && v.CanSend {

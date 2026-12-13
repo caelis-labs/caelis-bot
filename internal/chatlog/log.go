@@ -353,6 +353,18 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	if item.Kind == "assistant" && item.ChatText == "" && (item.Text == old.Text || item.Text == old.ChatText) {
 		item.ChatText, item.Links = old.ChatText, old.Links
 	}
+	// Native bindings omit host-only image openers. Re-observing an unchanged
+	// message after restart can fill a missing presentation. An explicit
+	// unavailable image must not inherit a stale path-only preview.
+	if item.Kind == "assistant" && item.ChatOwner == old.ChatOwner && item.ChatText != "" && item.ChatText == old.ChatText {
+		for i, link := range item.Links {
+			if link.Image == nil && i < len(old.Links) && old.Links[i].Destination == link.Destination {
+				if image := old.Links[i].Image; image != nil && !image.Unavailable {
+					item.Links[i].Image = image
+				}
+			}
+		}
+	}
 	if item.BeforeItem == "" {
 		item.BeforeItem = old.BeforeItem
 	}

@@ -370,6 +370,16 @@ type Approval struct {
 	URL         string              `json:"url"`
 }
 
+// Terminal reports whether the native owner has settled the approval.
+// In particular sent/sending/dispatching are not native completion receipts.
+func (a Approval) Terminal() bool {
+	switch a.Status {
+	case "resolved", "answered", "expired", "dismissed", "superseded", "cancelled", "canceled", "completed":
+		return true
+	}
+	return false
+}
+
 type ApprovalDisclosure struct {
 	Tool, Effect, Scope    string
 	CommandLine, Directory string

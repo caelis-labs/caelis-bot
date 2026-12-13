@@ -95,12 +95,9 @@ func (m *Manager) projectChatWorkerStatuses(observed map[string]api.WorkState, r
 			seen = true
 		}
 		sameExecution := prior.execution != "" && (prior.execution == r.Execution || seen && prior.execution == v.LegacyExecutionKey)
-		waitingForExecution := r.FollowupBaseExecution != "" &&
-			(r.FollowupBaseExecution == r.Execution || seen && r.FollowupBaseExecution == v.LegacyExecutionKey) &&
-			r.RequestOutcomes[r.UserFollowup] == "accepted"
 		current := seen && v.Task.Status == r.View.Status && v.Activity == r.Activity &&
-			(v.ExecutionKey == "" || v.ExecutionKey == r.Execution) && m.workerStatusCurrent(r, v)
-		if waitingForExecution {
+			(v.ExecutionKey == "" || v.ExecutionKey == r.Execution) && m.workerStatusObserved(r, v)
+		if r.waitingForExecution(v) {
 			// A receipt settles the old badge. A spinner also needs a live
 			// sample of the same owner while the new execution is pending.
 			if fresh && current && v.ExecutionKey != "" {

@@ -124,7 +124,13 @@ func ResolveRemoteArtifactCopy(s *Service, id string) (api.TaskFileCopy, error) 
 		if !ok {
 			continue
 		}
-		path, err := resolver.Artifact(id)
+		var path string
+		var err error
+		if historical, ok := engine.(api.HistoricalArtifactResolver); ok && s.chat != nil {
+			path, err = historical.ArtifactWithHistory(id, s.chat.Find)
+		} else {
+			path, err = resolver.Artifact(id)
+		}
 		if err != nil {
 			continue
 		}

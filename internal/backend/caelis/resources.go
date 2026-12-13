@@ -14,6 +14,8 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func projectPublishedArtifact(v *view, turn string, raw json.RawMessage) {
@@ -77,12 +79,20 @@ func (s *Session) uploadResource(ctx context.Context, sid, op, name, media strin
 	return out, nil
 }
 func (s *Session) ReadResource(ctx context.Context, sid, id string) ([]byte, wire.SessionResource, error) {
+	return s.readResource(ctx, sid, id, "")
+}
+
+func (s *Session) readResource(ctx context.Context, sid, id, owner string) ([]byte, wire.SessionResource, error) {
 	s.mu.Lock()
 	c := s.client
 	owned := sid == s.state.Session.SessionId || slices.Contains(s.state.PastSessions, sid)
-	for _, w := range s.state.Workers {
-		if sid == w.Binding.SessionId {
-			owned = true
+	if owner != "" {
+		owned = owned && owner == s.chatOwner(sid)
+	} else {
+		for _, w := range s.state.Workers {
+			if sid == w.Binding.SessionId {
+				owned = true
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -101,32 +111,61 @@ func (s *Session) ReadResource(ctx context.Context, sid, id string) ([]byte, wir
 	return data, result.Resource, nil
 }
 
-// Artifact resolves only links projected from canonical native tool output.
+// Artifact resolves only registered chat citations and historical native output.
 func (s *Session) Artifact(id string) (string, error) {
+	return s.ArtifactWithHistory(id, nil)
+}
+
+func (s *Session) ArtifactWithHistory(id string, find func(context.Context, string) (api.Item, error)) (string, error) {
 	s.mu.Lock()
-	owned := false
-	for _, v := range s.state.Views {
-		for _, item := range v.Items {
-			for _, a := range item.Artifacts {
-				if a.ID == id {
-					owned = true
-				}
-			}
-		}
+	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
+		path := s.state.ChatFiles[id]
+		s.mu.Unlock()
+		return chatfile.VerifiedA2UI(path)
 	}
-	s.mu.Unlock()
+	if path := s.state.ChatFiles[chatfile.CitationPrefix+id]; path != "" {
+		projector := s.chatFiles(s.state.Session.SessionId)
+		s.mu.Unlock()
+		if file, _, ok := projector.CitationFile(path); ok {
+			return file, nil
+		}
+		return "", errors.New("文件已不可用")
+	}
 	parts := strings.Split(id, ":")
-	if !owned || len(parts) != 3 || parts[0] != "resource" {
+	if len(parts) != 3 || parts[0] != "resource" || parts[1] == "" || parts[2] == "" {
+		s.mu.Unlock()
 		return "", errors.New("未知的文件")
 	}
+	sid := parts[1]
+	hasFile := func(item api.Item) bool {
+		return slices.ContainsFunc(item.Artifacts, func(a api.Artifact) bool { return a.ID == id })
+	}
+	v := s.state.Views[sid]
+	owned := v != nil && slices.ContainsFunc(v.Items, hasFile)
+	owner := ""
+	if !owned && (sid == s.state.Session.SessionId || slices.Contains(s.state.PastSessions, sid)) {
+		owner = s.chatOwner(sid)
+	}
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	data, resource, e := s.ReadResource(ctx, parts[1], parts[2])
+	if !owned {
+		if find == nil || owner == "" {
+			return "", errors.New("未知的文件")
+		}
+		// Only canonical PublishArtifact results use the resource handle as
+		// their native item ID. Neither Markdown nor a known Session suffices.
+		row, err := find(ctx, api.ChatID(owner, id))
+		if err != nil || row.ChatOwner != owner || row.Kind != "tool" || row.Status != "completed" || !hasFile(row) {
+			return "", errors.New("未知的文件")
+		}
+	}
+	data, resource, e := s.readResource(ctx, sid, parts[2], owner)
 	if e != nil {
 		return "", e
 	}
 	dir := filepath.Join(filepath.Dir(s.path), "downloads")
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	if e = localstate.EnsurePrivateDirectory(dir); e != nil {
 		return "", e
 	}
 	if e = privateDir(dir); e != nil {
@@ -138,7 +177,9 @@ func (s *Session) Artifact(id string) (string, error) {
 		return "", e
 	}
 	defer os.Remove(f.Name())
-	_, e = f.Write(data)
+	if e = localstate.ProtectOpenFile(f); e == nil {
+		_, e = f.Write(data)
+	}
 	if e == nil {
 		e = f.Sync()
 	}

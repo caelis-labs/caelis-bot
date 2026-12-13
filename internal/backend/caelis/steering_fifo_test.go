@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -365,6 +366,15 @@ func TestResidentSteerFIFOEndAndRestart(t *testing.T) {
 }
 
 func TestResidentSteerRechecksTargetAfterEncoding(t *testing.T) {
+	testResidentSteerAfterEncoding(t, workerInput{Name: "image.png", Media: "image/png", Data: []byte("abc")})
+}
+
+func TestResidentSteerRechecksTargetAfterLocalStaging(t *testing.T) {
+	testResidentSteerAfterEncoding(t, workerInput{Name: "note.txt", Media: "text/plain", Data: []byte("abc")})
+}
+
+func testResidentSteerAfterEncoding(t *testing.T, file workerInput) {
+	t.Helper()
 	s := activeSteerSession(t, func(_ http.ResponseWriter, r *http.Request) {
 		t.Error("steer migrated after encoding", r.URL.Path)
 	})
@@ -373,9 +383,20 @@ func TestResidentSteerRechecksTargetAfterEncoding(t *testing.T) {
 		t.Fatal(prior)
 	}
 	defer slot.Release()
-	parts, err := s.encodeWorkerInputs(ctx, "main", "old", []workerInput{{Name: "image.png", Media: "image/png", Data: []byte("abc")}}, false)
+	parts, err := s.encodeInputs(ctx, "main", "old", []workerInput{file}, residentInputs)
 	if err != nil || len(parts) != 1 {
-		t.Fatal("image preparation", err)
+		t.Fatal("attachment preparation", err)
+	}
+	if file.Media == "text/plain" {
+		staged := filepath.Join(filepath.Dir(s.path), residentInputs, digest([]byte("main\x00old")), "0-"+file.Name)
+		if !strings.Contains(value(parts[0].Text), `path="`+filepath.ToSlash(staged)+`"`) {
+			t.Fatal("missing resident attachment path")
+		}
+		if data, err := os.ReadFile(staged); err != nil || string(data) != string(file.Data) {
+			t.Fatal("wrong staged bytes", err)
+		}
+	} else if value(parts[0].Data) != base64.StdEncoding.EncodeToString(file.Data) {
+		t.Fatal("wrong image bytes")
 	}
 	// Exercise the last fence independently of the file transport.
 	s.mu.Lock()

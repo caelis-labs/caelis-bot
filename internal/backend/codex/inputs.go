@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 )
 
@@ -161,12 +162,12 @@ func (s *Session) Artifact(id string) (string, error) {
 	s.mu.Lock()
 	path, ok := s.artifacts[id]
 	directory := s.opts.Directory
-	if strings.HasPrefix(id, chatA2uiPrefix) {
+	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
 		s.mu.Unlock()
-		return verifiedChatA2ui(path)
+		return chatfile.VerifiedA2UI(path)
 	}
-	if citation, cited := s.artifacts[citationPrefix+id]; cited {
-		file, _, valid := s.citationFile(citation)
+	if citation, cited := s.artifacts[chatfile.CitationPrefix+id]; cited {
+		file, _, valid := s.chatFiles().CitationFile(citation)
 		s.mu.Unlock()
 		if !valid {
 			return "", errors.New("文件已不可用")
@@ -174,7 +175,7 @@ func (s *Session) Artifact(id string) (string, error) {
 		return file, nil
 	}
 	s.mu.Unlock()
-	if strings.HasPrefix(id, citationPrefix) {
+	if strings.HasPrefix(id, chatfile.CitationPrefix) {
 		return "", errors.New("未知的文件")
 	}
 	if !ok {

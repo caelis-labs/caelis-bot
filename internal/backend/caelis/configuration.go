@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,7 +161,10 @@ func (s *Session) UpdateConfiguration(ctx context.Context, op, revision string, 
 	return s.updateConfiguration(ctx, sid, op, revision, patch)
 }
 func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision string, patch map[string]any) (wire.SessionConfiguration, error) {
-	if sets := s.residentToolSets(); sets != nil {
+	s.mu.Lock()
+	sets := s.residentToolSetsFor(s.state.Configurations[sid].Profile)
+	s.mu.Unlock()
+	if sets != nil {
 		patch = maps.Clone(patch)
 		patch["tool_sets"] = sets
 	}
@@ -185,7 +189,7 @@ func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision str
 	// Operation receipts are immutable historical values. A replay must not roll
 	// the cached desired configuration backward after later committed updates.
 	actual, e := s.configuration(ctx, sid)
-	if e == nil && s.residentToolSetsDiffer(actual.Profile) {
+	if e == nil && sets != nil && !slices.Equal(sets, actual.Profile.ToolSets) {
 		e = errors.New("Caelis resident tool selection was not applied")
 	}
 	return v, e

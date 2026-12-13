@@ -164,7 +164,36 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 // An original owner may still report the prior terminal state while a later
 // input is unconfirmed. A separately observed active turn remains current.
 func (m *Manager) workerStatusCurrent(r *record, v api.WorkState) bool {
-	return workerStatusEvidence(v) && (v.Activity == "active" || !m.inflight[v.Task.ID] && r.unsettledFollowup() == "")
+	return m.workerStatusObserved(r, v) && (v.Activity == "active" || !r.waitingForExecution(v))
+}
+
+func (m *Manager) workerStatusObserved(r *record, v api.WorkState) bool {
+	if !workerStatusEvidence(v) {
+		return false
+	}
+	if v.Activity == "active" {
+		return true
+	}
+	if m.inflight[v.Task.ID] || r.unsettledFollowup() != "" {
+		return false
+	}
+	// UserFollowup tracks only the workbench's last receipt. A delegation
+	// or question answer has its own identity, even across a restart.
+	for request, op := range r.Operations {
+		if op.Kind == "send" && !settledRequestOutcome(r.RequestOutcomes[request]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *record) waitingForExecution(v api.WorkState) bool {
+	for request, base := range r.ContinuationBases {
+		if (base == v.ExecutionKey || base == v.LegacyExecutionKey) && r.RequestOutcomes[request] == "accepted" {
+			return true
+		}
+	}
+	return false
 }
 
 func workerStatusEvidence(v api.WorkState) bool {

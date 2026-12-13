@@ -111,6 +111,34 @@ func readAnswerOutcome(q asyncQuestion, key string) string {
 	return ""
 }
 
+// ReserveWorkerFinish excludes new claims until the finish receipt and card
+// cleanup are complete. A claim writer may already hold mu. Never wait for it
+// under the task operation lock, or hold mu while calling the task manager.
+func (s *Store) ReserveWorkerFinish(work string) func() {
+	if !s.mu.TryLock() {
+		return nil
+	}
+	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
+	if s.finishingWorkers[work] {
+		return nil
+	}
+	for _, q := range s.state.AsyncQuestions {
+		if q.WorkID == work && (q.State == "unknown" || q.State == "dispatching") {
+			return nil
+		}
+	}
+	if s.finishingWorkers == nil {
+		s.finishingWorkers = make(map[string]bool)
+	}
+	s.finishingWorkers[work] = true
+	return func() {
+		s.mu.Lock()
+		delete(s.finishingWorkers, work)
+		s.mu.Unlock()
+	}
+}
+
 type AsyncAnswerReceipt struct{ WorkID, OperationID string }
 
 func (s *Store) AsyncAnswerReceipts() []AsyncAnswerReceipt {
