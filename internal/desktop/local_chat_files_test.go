@@ -18,6 +18,8 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
+	"github.com/caelis-labs/caelis-bot/internal/dirlink"
 )
 
 type localChatTestEngine struct{ api.Engine }
@@ -186,6 +188,87 @@ func TestLocalChatReplacesAnAbsoluteCitationInPlace(t *testing.T) {
 	}
 }
 
+func TestLocalChatDoesNotRebindUnavailableNotebookImage(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "figure.png")
+	writeLocalChatTestPNG(t, path, 36)
+	text := "!" + markdownFile("original", path)
+	item := api.Item{ID: "old", Kind: "assistant", Status: "completed", Text: text}
+	projector := chatfile.Projector{Notebook: root, History: true}
+	projector.Project(&item)
+	item.Text = item.ChatText
+	files := make(map[string]localChatFile)
+	projectLocalChatFiles(&item, files)
+	if item.Text != text || len(item.Links) != 1 || item.Links[0].Image == nil || !item.Links[0].Image.Unavailable ||
+		item.Links[0].File.ID != "" || len(files) != 0 {
+		t.Fatal("desktop recovered an unverified absolute image from the current path")
+	}
+}
+
+func TestLocalChatA2UIUsesOnlyCurrentDesktopHandle(t *testing.T) {
+	body := []byte(`root = Text("local only")`)
+	path := filepath.Join(t.TempDir(), "local card.a2ui")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	text := markdownFile("card", path) + "\n\n" + markdownFile("pinned", path+"#sha256="+chatfile.Digest(body)) + "\n\n" + markdownFile("bad", path+"#sha256="+strings.Repeat("a", 64))
+	item := api.Item{ID: "original", Kind: "assistant", Status: "completed", Text: text}
+	chat := backend.NewService(localChatTestEngine{}, nil, nil, nil, nil)
+	chat.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
+	t.Cleanup(func() { _ = chat.Shutdown() })
+	chat.ObserveChat(api.Snapshot{Items: []api.Item{item}})
+	d := &Service{}
+	d.localChat.snapshot = chat.ChatSnapshot
+	d.resolveArtifact = func(id string) (string, error) { return backend.ResolveRemoteArtifact(chat, id) }
+	row := d.LocalChatSnapshot(0, "", "").Snapshot.Items[0]
+	if row.Text != text || len(row.Links) != 3 || len(row.Artifacts) != 0 {
+		t.Fatal("card links escaped their paragraph", row)
+	}
+	if shared := chat.ChatSnapshot(0, "", "").Snapshot.Items[0]; len(shared.Links) != 0 || len(shared.Artifacts) != 0 {
+		t.Fatal("native handle reached shared chat")
+	}
+	for i, link := range row.Links {
+		id := link.File.ID
+		if link.File.A2UI != (i != 0) || !strings.HasPrefix(id, localChatFilePrefix) {
+			t.Fatal("missing local card", i)
+		}
+		v, err := d.PreviewLocalChatA2UI(id)
+		if i != 1 && err == nil || i == 1 && (err != nil || v.Text != string(body)) {
+			t.Fatal("desktop card integrity", i, err)
+		}
+		if i == 2 {
+			d.openArtifactFile = func(string) error { t.Error("opened a mismatched card"); return nil }
+			d.saveArtifactPath = func(string) (string, error) { t.Error("offered a mismatched card for saving"); return "", nil }
+			openErr, saveErr := d.OpenLocalChatFile(id), d.SaveLocalChatFileAs(id)
+			if openErr == nil || saveErr == nil {
+				t.Error("desktop file action ignored the card pin")
+			}
+		}
+		if _, err := d.PreviewArtifact(id); err == nil {
+			t.Fatal("Web preview opened desktop handle")
+		}
+		if _, err := backend.ResolveRemoteArtifact(chat, id); err == nil {
+			t.Fatal("native card exported")
+		}
+	}
+	if _, err := d.PreviewLocalChatA2UI(path); err == nil {
+		t.Fatal("accepted raw path")
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PreviewLocalChatA2UI(row.Links[1].File.ID); err == nil {
+		t.Fatal("opened changed file through stale handle")
+	}
+	reloaded := d.LocalChatSnapshot(0, "", "").Snapshot.Items[0]
+	if reloaded.Links[0].File.A2UI {
+		t.Fatal("unversioned absolute path turned a revised draft into an old form")
+	}
+	if _, err := d.PreviewLocalChatA2UI(reloaded.Links[1].File.ID); err == nil {
+		t.Fatal("old pin accepted the revised draft")
+	}
+}
+
 func TestLocalChatPreservesVersionedA2uiHandle(t *testing.T) {
 	destination := filepath.ToSlash(filepath.Join(t.TempDir(), "Calculator.a2ui")) + "#sha256=" + strings.Repeat("a", 64)
 	retained := api.ChatLink{Destination: destination, File: api.Artifact{ID: "retained", Name: "Calculator.a2ui", A2UI: true}}
@@ -246,5 +329,108 @@ func verifyLocalChatHistoryRestart(t *testing.T, chat *backend.Service, root, te
 			t.Fatal("persisted IM never loaded")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestLocalChatSavePinnedCardKeepsPreviewDuringPicker(t *testing.T) {
+	for _, mode := range []string{"new-target", "overwrite", "mismatch", "same-target", "alias", "alias-replaced", "hardlink", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "card.a2ui"), filepath.Join(dir, "copy.a2ui")
+			original, edited := []byte(`root = Text("A")`), []byte(`root = Text("B")`)
+			write := func(path string, b []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(src, original)
+			const previous = "existing destination"
+			if mode != "new-target" {
+				write(dst, []byte(previous))
+			}
+			target := dst
+			switch mode {
+			case "same-target":
+				target = src
+			case "alias", "alias-replaced":
+				// Exercise different path spellings even with a canonical TMPDIR.
+				link := filepath.Join(t.TempDir(), "alias")
+				if err := dirlink.Create(dir, link); err != nil {
+					t.Fatal(err)
+				}
+				target = filepath.Join(link, filepath.Base(src))
+			case "hardlink":
+				target = filepath.Join(dir, "second-name.a2ui")
+				if err := os.Link(src, target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "mismatch" {
+				write(src, edited)
+			}
+			item := api.Item{Kind: "assistant", Status: "completed", Text: markdownFile("form", src+"#sha256="+chatfile.Digest(original))}
+			d := &Service{}
+			d.localChat.files = make(map[string]localChatFile)
+			projectLocalChatFiles(&item, d.localChat.files)
+			if len(item.Links) != 1 || !item.Links[0].File.A2UI || item.Links[0].File.ID == "" {
+				t.Fatal("missing pinned card")
+			}
+			id := item.Links[0].File.ID
+			if mode != "mismatch" {
+				if preview, err := d.PreviewLocalChatA2UI(id); err != nil || preview.Text != string(original) {
+					t.Fatal("original preview", err)
+				}
+			}
+			picks := 0
+			d.saveArtifactPath = func(string) (string, error) {
+				picks++
+				if mode == "alias-replaced" {
+					next := filepath.Join(dir, "next.a2ui")
+					write(next, edited)
+					if err := os.Rename(next, src); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					write(src, edited)
+				}
+				if mode == "cancel" {
+					return "", nil
+				}
+				return target, nil
+			}
+			err := d.SaveLocalChatFileAs(id)
+			check := func(path string, want string) {
+				t.Helper()
+				data, readErr := os.ReadFile(path)
+				if readErr != nil || string(data) != want {
+					t.Fatalf("%s changed unexpectedly, read error %v, save error %v", filepath.Base(path), readErr, err)
+				}
+			}
+			check(src, string(edited))
+			if mode == "new-target" || mode == "overwrite" {
+				if err != nil || picks != 1 {
+					t.Fatal("save failed", err, picks)
+				}
+				check(dst, string(original))
+				return
+			}
+			check(dst, previous)
+			switch mode {
+			case "mismatch":
+				if err == nil || picks != 0 {
+					t.Fatal("invalid card offered for saving", err, picks)
+				}
+			case "cancel":
+				if err != nil || picks != 1 {
+					t.Fatal("cancelled save failed", err, picks)
+				}
+			default:
+				check(target, string(edited))
+				if err == nil || picks != 1 {
+					t.Fatal("same file was accepted as the destination", err, picks)
+				}
+			}
+		})
 	}
 }

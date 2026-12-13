@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 	"github.com/yuin/goldmark"
@@ -25,6 +27,7 @@ var errLocalChatFile = errors.New("文件已不可用")
 type localChatFile struct {
 	path string
 	info os.FileInfo
+	pin  string
 }
 
 type localChatFiles struct {
@@ -83,30 +86,41 @@ func projectLocalChatFiles(item *api.Item, files map[string]localChatFile) {
 		destination, name := markdownfile.LinkTarget(target)
 		key := markdownfile.Decode(destination)
 		index, bound := indices[key]
-		if bound && item.Links[index].File.A2UI {
+		if bound && (item.Links[index].File.A2UI || item.Links[index].Image != nil) {
 			return ast.WalkContinue, nil
 		}
+		name, pin, card := chatfile.CardTarget(name)
+		// A desktop snapshot can include old IM pages. Outside Notebook we
+		// have no retained source, so only an exact pin identifies a form.
+		card = card && pin != ""
 		path := localChatPath(name)
 		if path == "" {
 			return ast.WalkContinue, nil
 		}
 		if seen[key] {
-			if link := &item.Links[index]; image && link.Image == nil && link.File.ID != "" {
+			if link := &item.Links[index]; image && !link.File.A2UI && link.Image == nil && link.File.ID != "" {
 				link.Image = &api.MediaImage{ID: link.File.ID, Name: link.File.Name}
 			}
 			return ast.WalkContinue, nil
 		}
-		seen[key] = true
-		link := api.ChatLink{Destination: destination, File: api.Artifact{Name: artifactDisplayName(path)}}
+		link := api.ChatLink{Destination: destination, File: api.Artifact{Name: artifactDisplayName(path), A2UI: card}}
 		if file, ok := resolveLocalChatFile(path); ok {
 			identity := fmt.Sprintf("%s\x00%d\x00%d", file.path, file.info.Size(), file.info.ModTime().UnixNano())
+			if card {
+				if !strings.EqualFold(filepath.Ext(file.path), ".a2ui") {
+					return ast.WalkContinue, nil
+				}
+				file.pin = pin
+				identity += "\x00a2ui\x00" + pin
+			}
 			id := fmt.Sprintf("%s%x", localChatFilePrefix, sha256.Sum256([]byte(identity)))
 			files[id] = file
 			link.File.ID = id
-			if image || localChatImageExt(file.path) {
+			if !card && (image || localChatImageExt(file.path)) {
 				link.Image = &api.MediaImage{ID: id, Name: link.File.Name}
 			}
 		}
+		seen[key] = true
 		if bound {
 			item.Links[index] = link
 		} else {
@@ -152,33 +166,55 @@ func localChatImageExt(path string) bool {
 	}
 }
 
-func (s *Service) openLocalChatFile(id string) (*os.File, error) {
+func (s *Service) openLocalChatFile(id string) (*os.File, []byte, error) {
 	s.localChat.mu.Lock()
 	file, found := s.localChat.files[id]
 	s.localChat.mu.Unlock()
 	if !found {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	real, err := filepath.EvalSymlinks(file.path)
 	if err != nil || real != file.path {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	opened, err := openLocalRegularFile(file.path)
 	if err != nil {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	info, err := opened.Stat()
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, file.info) ||
 		info.Size() != file.info.Size() || !info.ModTime().Equal(file.info.ModTime()) {
 		opened.Close()
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
-	return opened, nil
+	if file.pin == "" {
+		return opened, nil, nil
+	}
+	data, err := chatfile.ReadA2UI(opened)
+	if err != nil || chatfile.Digest(data) != file.pin {
+		opened.Close()
+		return nil, nil, errLocalChatFile
+	}
+	return opened, data, nil
+}
+
+// PreviewLocalChatA2UI is native-only. The Web preview and download routes
+// continue to accept exclusively backend-owned handles.
+func (s *Service) PreviewLocalChatA2UI(id string) (ArtifactPreview, error) {
+	f, data, err := s.openLocalChatFile(id)
+	if err != nil {
+		return ArtifactPreview{}, err
+	}
+	defer f.Close()
+	if data == nil {
+		return ArtifactPreview{}, errLocalChatFile
+	}
+	return ArtifactPreview{Text: string(data)}, nil
 }
 
 // LocalChatImage reads the currently cited file through its desktop handle.
 func (s *Service) LocalChatImage(id string, thumbnail bool) (string, error) {
-	f, err := s.openLocalChatFile(id)
+	f, _, err := s.openLocalChatFile(id)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +223,7 @@ func (s *Service) LocalChatImage(id string, thumbnail bool) (string, error) {
 }
 
 func (s *Service) localChatFilePath(id string) (string, error) {
-	f, err := s.openLocalChatFile(id)
+	f, _, err := s.openLocalChatFile(id)
 	if err != nil {
 		return "", err
 	}
@@ -223,10 +259,39 @@ func (s *Service) CopyLocalChatFilePath(id string) error {
 }
 
 func (s *Service) SaveLocalChatFileAs(id string) error {
-	f, err := s.openLocalChatFile(id)
+	f, verified, err := s.openLocalChatFile(id)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return s.saveFileAs(f.Name(), artifactDisplayName(f.Name()), f)
+	path := f.Name()
+	name := artifactDisplayName(path)
+	if verified == nil {
+		defer f.Close()
+		return s.saveFileAs(path, name, f)
+	}
+	// An open descriptor follows in-place edits during the picker. Only the
+	// bounded bytes that passed the card's digest check can be exported.
+	f.Close()
+	target, err := s.saveTarget(path, name)
+	if err != nil || target == "" {
+		return err
+	}
+	if filepath.Clean(target) == filepath.Clean(path) {
+		return errLocalChatFile
+	}
+	// The picker can return another spelling of the source (a short name,
+	// symlinked directory or hard link). Compare the current files because
+	// an editor may have replaced the source while the picker was open.
+	current, err := os.Stat(path)
+	if err != nil || !current.Mode().IsRegular() {
+		return errLocalChatFile
+	}
+	if dest, err := os.Stat(target); err == nil {
+		if os.SameFile(current, dest) {
+			return errLocalChatFile
+		}
+	} else if !os.IsNotExist(err) {
+		return errLocalChatFile
+	}
+	return writeSavedFile(target, bytes.NewReader(verified))
 }

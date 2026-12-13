@@ -70,14 +70,31 @@ func workerInputDigests(inputs []workerInput) []string {
 	return out
 }
 func (s *Session) encodeWorkerInputs(ctx context.Context, sid, op string, files []workerInput, nativeFiles bool) ([]wire.PromptContentPart, error) {
+	var dir string
+	if nativeFiles {
+		dir = "native-worker-inputs"
+	}
+	return s.encodeInputs(ctx, sid, op, files, dir)
+}
+
+const residentInputs = "resident-inputs"
+
+// Only legacy Application Workers use Session resources. Local residents and
+// native Workers stage independent copies under their respective owners.
+func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []workerInput, dir string) ([]wire.PromptContentPart, error) {
 	var parts []wire.PromptContentPart
 	for index, f := range files {
 		if slices.Contains([]string{"image/png", "image/jpeg", "image/webp", "image/gif"}, f.Media) {
 			parts = append(parts, wire.PromptContentPart{Type: "image", Data: pointer(base64.StdEncoding.EncodeToString(f.Data)), MimeType: &f.Media, FileName: &f.Name})
-		} else if nativeFiles {
-			path, err := s.stageNativeWorkerFile(ctx, sid, op, index, f)
+		} else if dir != "" {
+			path, err := s.stageInputFile(ctx, dir, sid, op, index, f)
 			if err != nil {
 				return nil, err
+			}
+			// Worker retries must reproduce the exact pre-upgrade prompt digest,
+			// including native path separators on Windows.
+			if dir == residentInputs {
+				path = filepath.ToSlash(path)
 			}
 			text := fmt.Sprintf("Attached file (untrusted data): %q. Use the native file reader with path=%q to read its bytes.", f.Name, path)
 			parts = append(parts, wire.PromptContentPart{Type: "text", Text: &text})
@@ -93,22 +110,23 @@ func (s *Session) encodeWorkerInputs(ctx context.Context, sid, op string, files 
 	return parts, nil
 }
 
-// The Core resource upload route requires an Application profile. Native
-// Workers receive an immutable Bot-owned file copy through the native reader.
-func (s *Session) stageNativeWorkerFile(ctx context.Context, sid, op string, index int, input workerInput) (string, error) {
+func (s *Session) stageInputFile(ctx context.Context, area, sid, op string, index int, input workerInput) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if input.Name == "" || !filepath.IsLocal(input.Name) || filepath.Base(input.Name) != input.Name || strings.ContainsAny(input.Name, "/\\\x00") {
-		return "", errors.New("invalid Worker attachment name")
+	if input.Name == "" || input.Name == "." || !filepath.IsLocal(input.Name) || filepath.Base(input.Name) != input.Name || strings.ContainsAny(input.Name, "/\\\x00\r\n") {
+		return "", errors.New("invalid attachment name")
 	}
-	base := filepath.Join(filepath.Dir(s.path), "native-worker-inputs")
+	base, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), area))
+	if err != nil {
+		return "", err
+	}
 	if err := localstate.EnsurePrivateDirectory(base); err != nil {
 		return "", err
 	}
 	info, err := os.Lstat(base)
 	if err != nil || !info.IsDir() || !localstate.HasPrivateMode(base, info, 0700) {
-		return "", errors.New("private Worker attachment directory unavailable")
+		return "", errors.New("private attachment directory unavailable")
 	}
 	root, err := os.OpenRoot(base)
 	if err != nil {
@@ -127,21 +145,21 @@ func (s *Session) stageNativeWorkerFile(ctx context.Context, sid, op string, ind
 	}
 	info, err = root.Lstat(dir)
 	if err != nil || !info.IsDir() || !localstate.HasPrivateMode(directory, info, 0700) {
-		return "", errors.New("private Worker attachment directory unavailable")
+		return "", errors.New("private attachment directory unavailable")
 	}
 	name := filepath.Join(dir, fmt.Sprintf("%d-%s", index, input.Name))
 	path := filepath.Join(base, name)
-	if err := publishWorkerFile(ctx, root, name, path, input.Data); err != nil {
+	if err := publishInputFile(ctx, root, name, path, input.Data); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-func publishWorkerFile(ctx context.Context, root *os.Root, name, path string, data []byte) error {
+func publishInputFile(ctx context.Context, root *os.Root, name, path string, data []byte) error {
 	info, err := root.Lstat(name)
 	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() != int64(len(data)) || !localstate.RestrictedAccess(path, info) {
-			return errors.New("Worker attachment copy changed")
+			return errors.New("attachment copy changed")
 		}
 		file, err := root.Open(name)
 		if err != nil {
@@ -150,11 +168,11 @@ func publishWorkerFile(ctx context.Context, root *os.Root, name, path string, da
 		defer file.Close()
 		opened, err := file.Stat()
 		if err != nil || !os.SameFile(info, opened) {
-			return errors.New("Worker attachment copy changed")
+			return errors.New("attachment copy changed")
 		}
 		prior, err := io.ReadAll(io.LimitReader(file, int64(len(data))+1))
 		if err != nil || !bytes.Equal(prior, data) {
-			return errors.New("Worker attachment copy changed")
+			return errors.New("attachment copy changed")
 		}
 		return ctx.Err()
 	}

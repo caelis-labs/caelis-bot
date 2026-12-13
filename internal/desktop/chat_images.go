@@ -13,7 +13,7 @@ import (
 
 func (s *Service) originalChatImage(id string) (api.InputFile, []byte, error) {
 	if strings.HasPrefix(id, localChatFilePrefix) {
-		f, err := s.openLocalChatFile(id)
+		f, _, err := s.openLocalChatFile(id)
 		if err != nil {
 			return api.InputFile{}, nil, err
 		}

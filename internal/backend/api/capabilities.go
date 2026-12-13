@@ -26,6 +26,12 @@ type Authenticator interface {
 	CancelLogin(context.Context) error
 }
 type ArtifactResolver interface{ Artifact(string) (string, error) }
+
+// HistoricalArtifactResolver can verify a previously published file against
+// its original host-owned transcript row after the native view has rotated.
+type HistoricalArtifactResolver interface {
+	ArtifactWithHistory(string, func(context.Context, string) (Item, error)) (string, error)
+}
 type ApprovalNavigator interface{ ApprovalURL(string) (string, error) }
 
 // These host-only ports describe implemented operations. Snapshot action flags

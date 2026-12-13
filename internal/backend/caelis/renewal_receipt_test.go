@@ -1,8 +1,8 @@
 package caelis
 
 import (
-	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,21 +24,22 @@ func TestRenewalKeepsOriginalReceiptAndAttachment(t *testing.T) {
 		t.Run(channel, func(t *testing.T) {
 			const body = "original file bytes"
 			var uploads, prompts, observed atomic.Int32
+			received := make(chan wire.PromptRequest, 1)
 			s, creates, _ := continuityFixture(t, nil, func(w http.ResponseWriter, req *http.Request) {
 				switch req.Method + " " + req.URL.Path {
 				case "POST /api/control/v1/sessions/main/resources":
 					uploads.Add(1)
-					var file wire.SessionResourceRequest
-					if json.NewDecoder(req.Body).Decode(&file) != nil || file.Data != base64.StdEncoding.EncodeToString([]byte(body)) {
-						t.Error("wrong original upload")
-					}
-					writeFixture(w, wire.CommandResult{OperationId: value(file.OperationId), Outcome: "committed", SessionResource: &wire.SessionResource{Id: "resource", SessionId: "main", Size: len(body), Sha256: file.Sha256}})
+					t.Error("resident attachment was uploaded as a resource")
+					http.NotFound(w, req)
 				case "POST /api/control/v1/sessions/main/prompt":
-					prompts.Add(1)
 					var p wire.PromptRequest
-					if json.NewDecoder(req.Body).Decode(&p) != nil || len(p.ContentParts) != 2 ||
-						!strings.HasPrefix(value(p.ContentParts[0].Text), "keep this file") || !strings.Contains(value(p.ContentParts[1].Text), `resource_id="resource"`) {
-						t.Error("native prompt lost its resource")
+					if err := json.NewDecoder(req.Body).Decode(&p); err != nil {
+						t.Error(err)
+						http.Error(w, "invalid prompt", http.StatusBadRequest)
+						return
+					}
+					if prompts.Add(1) == 1 {
+						received <- p
 					}
 					writeFixture(w, wire.CommandResult{OperationId: value(p.OperationId), Outcome: "accepted", Target: &wire.CommandTarget{TurnId: pointer("turn")}})
 				case "GET /api/control/v1/sessions/main/state":
@@ -82,8 +83,24 @@ func TestRenewalKeepsOriginalReceiptAndAttachment(t *testing.T) {
 				return backend.SubmitRemote(replyroute.WithSource(ctx, endpoint), svc, in, files)
 			}
 			first, err := submit()
-			if err != nil || first.Outcome != "accepted" || first.ChatOwner == "" || first.Replayed {
+			if err != nil || first.ID != in.ID || first.Outcome != "accepted" || first.ChatOwner == "" || first.Replayed {
 				t.Fatal(first, err)
+			}
+			// The resident reads a private copy scoped to the original session
+			// and operation. Verify the path actually passed to the native prompt.
+			staged := filepath.Join(filepath.Dir(s.path), residentInputs, digest([]byte("main\x00"+in.ID)), "0-"+file.Name)
+			select {
+			case p := <-received:
+				if value(p.OperationId) != in.ID || value(p.SessionId) != "main" || len(p.ContentParts) != 2 ||
+					!strings.HasPrefix(value(p.ContentParts[0].Text), in.Text) || p.ContentParts[1].Type != "text" ||
+					!strings.Contains(value(p.ContentParts[1].Text), fmt.Sprintf("path=%q", filepath.ToSlash(staged))) {
+					t.Fatal("native prompt lost its original operation or staged file")
+				}
+			default:
+				t.Fatal("missing native prompt")
+			}
+			if data, err := os.ReadFile(staged); err != nil || string(data) != body {
+				t.Fatal("wrong staged bytes", err)
 			}
 			// Project a historical native echo before starting the daily scheduler.
 			at := time.Now().Add(-96 * time.Hour).Truncate(time.Microsecond)
@@ -113,15 +130,19 @@ func TestRenewalKeepsOriginalReceiptAndAttachment(t *testing.T) {
 			}
 			check := func() {
 				t.Helper()
-				if got, err := submit(); err != nil || got.Outcome != "accepted" || got.ChatOwner != first.ChatOwner || !got.Replayed {
+				if got, err := submit(); err != nil || got.ID != in.ID || got.Outcome != first.Outcome || got.ChatOwner != first.ChatOwner || !got.Replayed {
 					t.Fatal("lost original receipt", got, err)
 				}
 				if got, err := backend.SubmitRemote(replyroute.WithSource(ctx, replyroute.Endpoint{Channel: "telegram", Binding: "different-pair"}), svc, in, files); err != nil || got.Outcome != "rejected" {
 					t.Fatal("wrong pairing accepted", got, err)
 				}
-				if a, err := svc.BotConversationActivity(ctx, "", first.ChatOwner, at); err != nil || !a.LastUser.Equal(at) || a.Recent != 1 ||
-					prompts.Load() != 1 || uploads.Load() != 1 || creates.Load() != 1 || observed.Load() != 1 {
-					t.Fatal("replayed effect or changed original activity", a, err)
+				t.Logf("prompts=%d resources=%d creates=%d observed=%d", prompts.Load(), uploads.Load(), creates.Load(), observed.Load())
+				if prompts.Load() != 1 || uploads.Load() != 0 || creates.Load() != 1 || observed.Load() != 1 {
+					t.Fatal("replay repeated a submission effect")
+				}
+				if a, err := svc.BotConversationActivity(ctx, "", first.ChatOwner, at); err != nil ||
+					!a.First.Equal(at) || !a.LastUser.Equal(at) || a.Recent != 1 || a.Prior != 0 {
+					t.Fatal("replay changed original activity", a, err)
 				}
 			}
 			check()
