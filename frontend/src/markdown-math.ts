@@ -16,11 +16,15 @@ function mathEnd(source: string, start: number, block: boolean): number {
  const dollar = close === '$';
  const body = start + close.length;
  if (dollar && (source[start] !== '$' || /[\s$]/.test(source[body] ?? '') || /[\w$]/.test(source[start - 1] ?? ''))) return -1;
- // A separator in the same path component is common in Windows paths and $HOME paths.
- if (!block && /(?:[a-z]:|[/\\])[\p{L}\p{N}_./\\-]*$/iu.test(source.slice(Math.max(0, start - 128), start))) return -1;
+ // Keep path components literal, but a slash following a closed formula is division.
+ const before = source.slice(Math.max(0, start - 128), start);
+ if (!block && !/(?:\$|\\\))\/$/.test(before) && /(?:[a-z]:|[/\\])[\p{L}\p{N}_./\\-]*$/iu.test(before)) return -1;
+ if (dollar && /^\d[\d,.]*[,;:]\s/.test(source.slice(body, body + 64))) return -1;
  for (let i = body; i < source.length; i++) {
   const ch = source[i];
   if (ch === '`' || source.startsWith('~~~', i) || source.startsWith('<a2ui>', i)) return -1;
+  // An unmatched opener in prose must not capture a dollar inside a link target.
+  if (!block && ch === ']' && (source[i + 1] === '(' || source[i + 1] === '[')) return -1;
   if (ch === '\n' || ch === '\r') {
    if (!block) return -1;
    continue;

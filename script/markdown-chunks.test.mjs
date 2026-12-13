@@ -83,6 +83,19 @@ test('amounts, literal paths, links, code and card payloads do not become formul
  assert.doesNotMatch(html, /<script|bad\(\)/);
 });
 
+test('currency preserves Markdown links and slashes between formulas remain division', () => {
+ for (const live of [true, false]) {
+  for (const prefix of ['Cost $5, see ', 'Cost $5 see ', 'Pay $12.50 for ', 'See $x and ']) {
+   const {html, formulas} = richMarkdown(prefix + '[guide](https://example.org/?item=$) for details.', live);
+   assert.deepEqual(formulas, []);
+   assert.ok(html.includes('<a href="https://example.org/?item=$">guide</a>'), html);
+  }
+  const {html, formulas} = richMarkdown(String.raw`$a$/$b$ and $a/b$ and $5 + 10$ and \(x\)/\(y\), /a/$HOME/$name`, live);
+  assert.deepEqual(formulas, ['$a$', '$b$', '$a/b$', '$5 + 10$', '\\(x\\)', '\\(y\\)']);
+  assert.ok(html.includes('formula/formula') && html.includes('/a/$HOME/$name'));
+ }
+});
+
 test('display blocks survive chunk boundaries, blank lines, streaming and EOF without hiding later cards', () => {
  const prefix = section.repeat(110);
  const card = '<a2ui>\nroot = Text("$card$")\n</a2ui>';
