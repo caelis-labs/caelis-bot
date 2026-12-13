@@ -82,9 +82,9 @@ func (m *Manager) FinishTask(ctx context.Context, id, token string) (api.Task, e
 	}
 	m.mu.Lock()
 	r := m.state.Records[id]
-	if r.Runtime != state.Runtime || r.View.Machine != state.Task.Machine || r.Execution != state.ExecutionKey {
+	if r.Runtime != state.Runtime || r.View.Machine != state.Task.Machine || r.Execution != state.ExecutionKey || !m.workerStatusCurrent(r, state) {
 		m.mu.Unlock()
-		return api.Task{}, errors.New("original task generation changed")
+		return api.Task{}, errors.New("original task is no longer confirmed current")
 	}
 	previous := r.FinishedExecution
 	r.FinishedExecution = state.ExecutionKey

@@ -12,7 +12,12 @@ import (
 )
 
 type Scope struct {
-	// ResultFingerprint binds a full result page to the Manager's owner sample.
+	// Observed supplies the fresh owner sample for a summary-only check.
+	// This check never requests or confirms delivery of another result.
+	Observed *api.WorkState
+	// Preview and single-message requests cannot verify a full result.
+	Partial bool
+	// ResultFingerprint covers the complete ordered history and its execution.
 	ResultFingerprint string
 	// Snapshot is adapter-owned and never serialized.
 	Snapshot any
@@ -22,13 +27,25 @@ type Scope struct {
 	Confirm func(Proof)
 }
 
-// ResultFingerprint lets the caller compare the exact execution, result and
-// question set across reads without handing out a usable finish token.
-func ResultFingerprint(token string) string {
-	if token == "" {
+// ResultFingerprint binds the owner's execution and questions to the exact
+// ordered messages exposed by read. Task.Result alone can be truncated. Encode
+// one message at a time to avoid buffering an entire second transcript.
+func ResultFingerprint(token string, messages []api.TaskConversationMessage) string {
+	if token == "" || len(messages) == 0 {
 		return ""
 	}
-	return api.WorkFingerprint("worker-result:" + token)
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode("worker-result:" + token); err != nil {
+		return ""
+	}
+	for i := range messages {
+		if messages[i].ID == "" || messages[i].Role == "" || enc.Encode(&messages[i]) != nil {
+			return ""
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type scopeKey struct{}

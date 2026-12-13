@@ -389,7 +389,8 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			return compactError("unavailable", errors.New("native Worker message reading unavailable"))
 		}
 		expected := str(q, "resultFingerprint")
-		if expected != "" && (str(q, "view") == "preview" || str(q, "messageId") != "") {
+		partial := str(q, "view") == "preview" || str(q, "messageId") != ""
+		if expected != "" && partial {
 			return compactError("invalid_arguments", errors.New("resultFingerprint requires full message pages"))
 		}
 		if _, detail := q["messageId"]; detail {
@@ -401,7 +402,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			}
 		}
 
-		read := &workerread.Scope{}
+		read := &workerread.Scope{Partial: partial}
 		conversation, err := reader.ReadTaskConversation(workerread.WithScope(bounded, read), str(q, "task"))
 		if err != nil {
 			return compactError("native_history_unreadable", errors.New("original Worker messages could not be read; retry this same task after the Runtime reconnects"))
@@ -474,12 +475,19 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		}
 		if summary {
 			confirmed := r.summarizeObservation(data, v)
-			fingerprint := workerread.ResultFingerprint(token)
-			if fingerprint != "" {
-				value["resultFingerprint"] = fingerprint
-			}
-			if !confirmed || !v.State.Task.StatusCurrent || expected == "" || expected != fingerprint {
-				data["finishToken"] = ""
+			data["finishToken"] = ""
+			// Only a candidate finish needs a fresh history check. Never
+			// deliver these messages or their read receipts to the caller.
+			reader, ok := provider.(api.TaskConversationReader)
+			if ok && confirmed && v.State.Task.StatusCurrent && token != "" && expected != "" {
+				check := &workerread.Scope{Observed: &v.State}
+				_, err := reader.ReadTaskConversation(workerread.WithScope(bounded, check), str(q, "task"))
+				if err == nil && check.ResultFingerprint != "" {
+					value["resultFingerprint"] = check.ResultFingerprint
+					if expected == check.ResultFingerprint {
+						data["finishToken"] = token
+					}
+				}
 			}
 			return compactValue(value, false)
 		}

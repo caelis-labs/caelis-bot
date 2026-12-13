@@ -245,14 +245,20 @@ func (*completedHistory) ReadTaskConversation(context.Context, string) (api.Task
 
 type observedHistory struct {
 	completedHistory
-	observation api.WorkObservation
-	calls       int
+	observation   api.WorkObservation
+	calls, checks int
 }
 
 func (f *observedHistory) ReadTaskConversation(ctx context.Context, id string) (api.TaskConversation, error) {
-	f.reads++
-	workerread.FromContext(ctx).ResultFingerprint = workerread.ResultFingerprint(api.TaskFinishToken(f.observation.State))
-	return f.completedHistory.ReadTaskConversation(ctx, id)
+	c, err := f.completedHistory.ReadTaskConversation(ctx, id)
+	read := workerread.FromContext(ctx)
+	if read.Observed == nil {
+		f.reads++
+	} else {
+		f.checks++
+	}
+	read.ResultFingerprint = workerread.ResultFingerprint(api.TaskFinishToken(f.observation.State), c.Messages)
+	return c, err
 }
 
 type observedInteractions struct {
@@ -316,7 +322,7 @@ func TestObserveSummaryAfterTwoFullPagesAvoidsLargeHistory(t *testing.T) {
 	out := invokeCompact(t, r, "bot_tasks", summaryRequest(fingerprint))
 	data := out.StructuredContent["data"].(map[string]any)
 	token := api.TaskFinishToken(state)
-	if f.reads != 2 || f.calls != 1 || token == "" || data["finishToken"] != token || data["activity"] != "idle" || out.StructuredContent["resultFingerprint"] != fingerprint || out.OnDelivery != nil {
+	if f.reads != 2 || f.calls != 1 || f.checks != 1 || token == "" || data["finishToken"] != token || data["activity"] != "idle" || out.StructuredContent["resultFingerprint"] != fingerprint || out.OnDelivery != nil {
 		t.Fatal("summary did not return the original finish token in one observation")
 	}
 	raw := out.Content[0]["text"]
@@ -336,10 +342,10 @@ func TestObserveSummaryAfterTwoFullPagesAvoidsLargeHistory(t *testing.T) {
 	})
 	want := map[string]any{"task": state.Task, "items": f.observation.Items, "finishToken": token}
 	want["revision"] = interactionFingerprint(want)
-	if full != string(encoded(want)) || f.calls-1 <= 30 {
+	if full != string(encoded(want)) || f.calls-1 <= 30 || f.checks != 1 {
 		t.Fatal("expected lossless legacy observation spanning over 30 calls")
 	}
-	t.Logf("tool text bytes: read %d in %d calls, full observation %d in %d calls (%d reassembled), summary %d in one call", readBytes, f.reads, fullBytes, f.calls-1, len(full), len(raw))
+	t.Logf("tool text bytes: read %d in %d calls, full observation %d in %d calls (%d reassembled), summary %d in one call with %d host history check", readBytes, f.reads, fullBytes, f.calls-1, len(full), len(raw), f.checks)
 
 	// Neither the transport limit nor JSON escaping of omitted items applies.
 	f.observation.Items[0].Details = strings.Repeat("<", taskTransportBudget/6+1)
@@ -380,7 +386,7 @@ func TestObserveSummaryRequiresSameResultAcrossPages(t *testing.T) {
 	if next := page(); next.IsError || next.StructuredContent["resultFingerprint"] != fingerprint || next.StructuredContent["data"].(map[string]any)["sha256"] != chunk["sha256"] {
 		t.Fatal("stable continuation lost its original digest")
 	}
-	if observe("") != "" || observe(fingerprint) != api.TaskFinishToken(v.State) {
+	if observe("") != "" || f.checks != 0 || f.reads != 2 || observe(fingerprint) != api.TaskFinishToken(v.State) || f.checks != 1 {
 		t.Fatal("summary requires the full read fingerprint and ignores the adapter counter")
 	}
 	for _, change := range []string{"execution", "result"} {
@@ -414,7 +420,11 @@ func TestObserveSummaryPreservesInteractionStateAndEligibility(t *testing.T) {
 		Task:           api.Task{ID: "owned", Status: "failed", Failure: failure, StatusCurrent: true},
 		AsyncQuestions: []api.Item{{ID: "item", AsyncCallID: "private call", AsyncQuestions: []api.AsyncQuestion{{Title: "private question"}}}}}
 	v.Approvals = []api.Approval{{Status: "pending", Details: "private details"}, {Status: "resolved", HistoryOnly: true}, {Status: "unknown"}}
-	out := invokeCompact(t, r, "bot_tasks", summaryRequest(workerread.ResultFingerprint(api.TaskFinishToken(v.State))))
+	fingerprint := func() string {
+		out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned","view":"full"}}`)
+		return str(out.StructuredContent, "resultFingerprint")
+	}
+	out := invokeCompact(t, r, "bot_tasks", summaryRequest(fingerprint()))
 	data := out.StructuredContent["data"].(map[string]any)
 	if data["pendingQuestions"] != 1 || data["unconfirmedAnswers"] != 1 || data["asyncQuestionItems"] != 1 ||
 		data["pendingApprovals"] != 1 || data["unconfirmedApprovals"] != 1 || data["finishToken"] != "" {
@@ -424,7 +434,7 @@ func TestObserveSummaryPreservesInteractionStateAndEligibility(t *testing.T) {
 		t.Fatal("summary lost failure metadata or exposed private interaction data")
 	}
 	v.Approvals = nil
-	if got := invokeCompact(t, r, "bot_tasks", summaryRequest(workerread.ResultFingerprint(api.TaskFinishToken(v.State)))); got.StructuredContent["data"].(map[string]any)["finishToken"] != "" {
+	if got := invokeCompact(t, r, "bot_tasks", summaryRequest(fingerprint())); got.StructuredContent["data"].(map[string]any)["finishToken"] != "" {
 		t.Fatal("uncertain answer alone must block summary finish")
 	}
 	r.ConfigureWorkerInteractions(&observedInteractions{})
@@ -440,7 +450,7 @@ func TestObserveSummaryPreservesInteractionStateAndEligibility(t *testing.T) {
 		{"failed", "idle", "execution", false},
 	} {
 		v.State.Task.Status, v.State.Activity, v.State.ExecutionKey, v.State.StopPending = tc.status, tc.activity, tc.key, tc.stopping
-		got := invokeCompact(t, r, "bot_tasks", summaryRequest(workerread.ResultFingerprint(api.TaskFinishToken(v.State)))).StructuredContent["data"].(map[string]any)
+		got := invokeCompact(t, r, "bot_tasks", summaryRequest(fingerprint())).StructuredContent["data"].(map[string]any)
 		if got["finishToken"] != api.TaskFinishToken(v.State) || got["stopPending"] != tc.stopping || got["activity"] != tc.activity {
 			t.Fatalf("changed finish eligibility for %+v", tc)
 		}
