@@ -62,6 +62,10 @@ func (a *Application) reconcileWorkerQuestions(states []api.WorkState) bool {
 	return true
 }
 
+func (a *Application) WorkerQuestionCounts(state api.WorkState) (pending, unconfirmed int, complete bool) {
+	return a.textControl.WorkerQuestionCounts(state)
+}
+
 func (a *Application) WorkerQuestions() []api.WorkerQuestion {
 	titles := map[string]string{}
 	activeItems := map[string]bool{}

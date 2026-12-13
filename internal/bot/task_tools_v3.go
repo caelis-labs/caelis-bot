@@ -388,6 +388,10 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if !ok {
 			return compactError("unavailable", errors.New("native Worker message reading unavailable"))
 		}
+		expected := str(q, "resultFingerprint")
+		if expected != "" && (str(q, "view") == "preview" || str(q, "messageId") != "") {
+			return compactError("invalid_arguments", errors.New("resultFingerprint requires full message pages"))
+		}
 		if _, detail := q["messageId"]; detail {
 			if _, paged := q["offset"]; paged {
 				return compactError("invalid_arguments", errors.New("messageId cannot be combined with offset or limit"))
@@ -424,11 +428,14 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		}
 		view := str(q, "view")
 		full := view == "full" || view == "" && conversation.Status == "completed"
+		if expected != "" && (!full || expected != read.ResultFingerprint) {
+			return compactError("observation_changed", errors.New("Worker result changed or could not be confirmed. Verify the current result from the first page before finishing"))
+		}
 		if full {
-			page, out := fullTaskPage(conversation, messages, offset, q)
+			page, out := fullTaskPage(conversation, messages, offset, q, read.ResultFingerprint)
 			// A pre-upgrade default read may carry a folded cursor. Try
 			// the original preview on the same snapshot and verify its digest.
-			if !out.IsError || view != "" || str(q, "cursor") == "" {
+			if !out.IsError || view != "" || expected != "" || str(q, "cursor") == "" {
 				return r.workerResultValue(bounded, str(q, "task"), read, page, out)
 			}
 		}
@@ -440,6 +447,10 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
 	case "observe":
 		summary := str(q, "view") == "summary"
+		expected := str(q, "resultFingerprint")
+		if !summary && expected != "" {
+			return compactError("invalid_arguments", errors.New("resultFingerprint requires a summary observation"))
+		}
 		if summary && str(q, "cursor") != "" {
 			return compactError("invalid_arguments", errors.New("summary observations do not use a cursor"))
 		}
@@ -455,13 +466,21 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			return compactError("original_owner_unavailable", err)
 		}
 		// Bind both views to the unmodified owner state, including result and questions.
-		data := map[string]any{"finishToken": api.TaskFinishToken(v.State)}
+		token := api.TaskFinishToken(v.State)
+		data := map[string]any{"finishToken": token}
 		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
 		if v.State.Task.Failure != nil {
 			value["failure"] = v.State.Task.Failure
 		}
 		if summary {
-			r.summarizeObservation(data, v)
+			confirmed := r.summarizeObservation(data, v)
+			fingerprint := workerread.ResultFingerprint(token)
+			if fingerprint != "" {
+				value["resultFingerprint"] = fingerprint
+			}
+			if !confirmed || !v.State.Task.StatusCurrent || expected == "" || expected != fingerprint {
+				data["finishToken"] = ""
+			}
 			return compactValue(value, false)
 		}
 		data["task"], data["items"] = v.State.Task, v.Items
@@ -540,12 +559,12 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 }
 
 // Project only status facts. Never encode the timeline, result or native decision payloads.
-func (r *Runtime) summarizeObservation(data map[string]any, v api.WorkObservation) {
+func (r *Runtime) summarizeObservation(data map[string]any, v api.WorkObservation) bool {
 	task := v.State.Task
 	data["view"] = "summary"
 	data["task"] = map[string]any{
 		"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
-		"statusCurrent": task.StatusCurrent, "awaitingInput": task.AwaitingInput, "inputPending": task.InputPending,
+		"statusCurrent": task.StatusCurrent,
 	}
 	data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
 	pending, unconfirmed := 0, 0
@@ -562,22 +581,19 @@ func (r *Runtime) summarizeObservation(data map[string]any, v api.WorkObservatio
 	// answered. Only the interaction controller knows their individual states.
 	data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
 	r.mu.Lock()
-	port := r.interactions
+	port, ok := r.interactions.(interface {
+		WorkerQuestionCounts(api.WorkState) (pending, unconfirmed int, complete bool)
+	})
 	r.mu.Unlock()
-	if port != nil {
-		pending, unconfirmed := 0, 0
-		for _, question := range port.WorkerQuestions() {
-			if question.TaskID != task.ID {
-				continue
-			}
-			if question.State == "" {
-				pending++
-			} else if !interactionTerminal(question.State) {
-				unconfirmed++
-			}
-		}
-		data["pendingQuestions"], data["unconfirmedAnswers"] = pending, unconfirmed
+	if !ok {
+		return false
 	}
+	questions, answers, complete := port.WorkerQuestionCounts(v.State)
+	if !complete {
+		return false
+	}
+	data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
+	return pending == 0 && unconfirmed == 0 && answers == 0
 }
 
 // Keep a short failure accessible even when large original messages are chunked.
@@ -593,7 +609,7 @@ func taskReadPayload(data map[string]any, failure *api.TaskFailure) map[string]a
 
 // Return the exact prefix used for both the cursor and the delivery proof.
 // JSON escaping can push a page of individually readable messages over budget.
-func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, offset int, q map[string]any) ([]api.TaskConversationMessage, api.ToolResult) {
+func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, offset int, q map[string]any, fingerprint string) ([]api.TaskConversationMessage, api.ToolResult) {
 	data := map[string]any{"status": c.Status, "messages": page}
 	if offset+len(page) < len(c.Messages) {
 		data["nextOffset"] = offset + len(page)
@@ -613,11 +629,17 @@ func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, of
 		}
 		data["messages"] = page
 	}
-	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
-		return page, compactValue(value, false)
-	}
 	if size > taskTransportBudget {
 		return page, taskMessageTooLarge()
+	}
+	// Keep the original page boundaries and cursor digest. This metadata is
+	// outside data, including on every chunk of a large page.
+	if fingerprint != "" {
+		value["resultFingerprint"] = fingerprint
+		size += len(`,"resultFingerprint":""`) + len(fingerprint)
+	}
+	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
+		return page, compactValue(value, false)
 	}
 	return page, boundedData(value, q)
 }

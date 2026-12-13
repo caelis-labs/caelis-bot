@@ -932,14 +932,22 @@ func (m *Manager) ObserveStartsWithContext(started func(context.Context, api.Tas
 }
 
 func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error) {
-	if e := m.refresh(); e != nil {
-		callErr = errors.Join(callErr, e)
+	view, _, err := m.captureObserved(id, v, callErr)
+	return view, err
+}
+
+// Return the same accepted observations used for this refresh. A retained
+// record can still name a prior execution when current evidence is missing.
+func (m *Manager) captureObserved(id string, v api.Task, callErr error) (api.Task, []api.WorkState, error) {
+	states, err := m.refreshTasks(nil, nil, true)
+	if err != nil {
+		callErr = errors.Join(callErr, err)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.state.Records[id]
 	if v.ID != "" && v.ID != id {
-		return r.View, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
+		return r.View, nil, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
 	}
 	var rejection *api.WorkMessageRejection
 	if r.View.Status == "unknown" && errors.As(callErr, &rejection) && rejection.Code == "profile_unavailable" {
@@ -954,7 +962,7 @@ func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error
 		out.InputPending = v.InputPending
 		out.Outcome = v.Outcome
 	}
-	return out, callErr
+	return out, states, callErr
 }
 func (m *Manager) owned(id string) error {
 	m.mu.Lock()

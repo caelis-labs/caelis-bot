@@ -72,6 +72,50 @@ func (s *Store) WorkerAsyncQuestions() []WorkerAsyncQuestion {
 	return out
 }
 
+// WorkerQuestionCounts checks the exact native fields without registering or
+// closing anything. The latest owner observation can lead the card ledger.
+func (s *Store) WorkerQuestionCounts(state api.WorkState) (pending, unconfirmed int, complete bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	missing := make(map[string]bool)
+	for _, item := range state.AsyncQuestions {
+		fp := asyncFingerprint(item, state.Runtime, state.Task.ID)
+		if len(item.AsyncQuestions) == 0 || s.state.AsyncActive[item.ID] != fp {
+			return 0, 0, false
+		}
+		for i := range item.AsyncQuestions {
+			missing[asyncKey(asyncQuestion{Fingerprint: fp, Index: i})] = true
+		}
+	}
+	for _, q := range s.state.AsyncQuestions {
+		if q.WorkID != state.Task.ID {
+			continue
+		}
+		key := asyncKey(q)
+		switch {
+		case q.State == "unknown" || q.State == "dispatching":
+			// The receipt outlives the native observation window.
+			unconfirmed++
+		case !missing[key]:
+			continue
+		case q.State == "" && q.Title != "":
+			pending++
+		case q.State != "answered" && !closedAsync(q.State):
+			// A rejected answer can leave a pending field without its
+			// payload until the original question is registered again.
+			return 0, 0, false
+		}
+		delete(missing, key)
+	}
+	for key := range missing {
+		q, ok := s.state.AsyncClosed[key]
+		if !ok || q.State != "answered" && !closedAsync(q.State) {
+			return 0, 0, false
+		}
+	}
+	return pending, unconfirmed, true
+}
+
 // Bot tools enter through the same durable controller without posing as an
 // inbound owner message. The native Worker and original item still gate dispatch.
 func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, value string) api.Receipt {

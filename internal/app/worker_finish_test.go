@@ -1,8 +1,8 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,8 +10,147 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
+
+type summaryOwner struct {
+	*answerReceiptOwner
+	revision string
+}
+
+func (w *summaryOwner) ObserveWork(_ context.Context, id string) (api.WorkObservation, error) {
+	return api.WorkObservation{State: w.states[id], Revision: w.revision}, nil
+}
+
+func (w *summaryOwner) ReadWorkConversation(context.Context, string) ([]api.TaskConversationMessage, error) {
+	return []api.TaskConversationMessage{{ID: "first", Role: "user", Text: "fixture"}, {ID: "last", Role: "assistant", Text: "done"}}, nil
+}
+
+func TestProductSummaryRequiresRegisteredFieldsAndCurrentResult(t *testing.T) {
+	a, root := fixtureApp(t, newTestEngine(), Host{})
+	base := &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}
+	owner := &summaryOwner{answerReceiptOwner: &answerReceiptOwner{workerFixture: base}, revision: "1"}
+	pool := workPool(root, "codex", map[string]*workerFixture{"codex": base})
+	pool.resident = owner
+	wireTestWorkers(t, a, pool)
+	m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", pool, owner, a.Backend.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.tasks = m
+	a.configureInteractionLifecycle(m)
+	resident, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.ConfigureTasks(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	resident.ConfigureWorkerInteractions(a)
+	work, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "summary-start", Prompt: "fixture", Workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(q map[string]any) api.ToolResult {
+		q["task"] = work.ID
+		request, _ := json.Marshal(map[string]any{"request": q})
+		return resident.CallTool(t.Context(), "bot_tasks", request)
+	}
+	read := func() string {
+		t.Helper()
+		out := call(map[string]any{"type": "read", "view": "full"})
+		fp, _ := out.StructuredContent["resultFingerprint"].(string)
+		if out.IsError || fp == "" {
+			t.Fatal("missing full result fingerprint")
+		}
+		return fp
+	}
+	observe := func(fp string) map[string]any {
+		t.Helper()
+		out := call(map[string]any{"type": "observe", "view": "summary", "resultFingerprint": fp})
+		if out.IsError {
+			t.Fatal("summary failed")
+		}
+		data := out.StructuredContent["data"].(map[string]any)
+		view := data["task"].(map[string]any)
+		if view["awaitingInput"] != nil || view["inputPending"] != nil {
+			t.Fatal("summary inferred input state from absent workbench or mutation evidence")
+		}
+		return data
+	}
+	state := base.states[work.ID]
+	state.Runtime, state.Activity, state.Task.Status, state.Task.Result = "codex", "idle", "completed", "done"
+	item := api.Item{ID: "first-question", Kind: "assistant", TurnKey: "turn", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{{Title: "First?", Options: []string{"OK"}}, {Title: "Second?", Options: []string{"OK"}}}}
+	state.AsyncQuestions = []api.Item{item}
+	base.states[work.ID] = state
+	checkUnregistered := func(id string) string {
+		t.Helper()
+		fp := read()
+		data := observe(fp)
+		if data["pendingQuestions"] != nil || data["unconfirmedAnswers"] != nil || data["finishToken"] != "" || len(a.textControl.AsyncButtonQuestions(id)) != 0 || a.workerStates()[0].TaskEnded {
+			t.Fatal("unregistered question treated as settled or modified by observation")
+		}
+		return fp
+	}
+	fp := checkUnregistered(item.ID)
+	if !a.reconcileWorkerQuestions(a.workerStates()) {
+		t.Fatal("question registration failed")
+	}
+	for i, q := range a.textControl.AsyncButtonQuestions(item.ID) {
+		if data := observe(fp); data["pendingQuestions"] != 2-i || data["unconfirmedAnswers"] != 0 || data["task"].(map[string]any)["statusCurrent"] != true {
+			t.Fatal("pending count did not follow individual fields")
+		}
+		receipt, err := a.AnswerWorkerQuestion(t.Context(), q.ShortID+"@"+q.Fingerprint, "1", "fixture-answer-"+q.ShortID)
+		if err != nil || receipt.Outcome != "accepted" {
+			t.Fatal("fixture answer failed", err)
+		}
+	}
+	settled := observe(fp)
+	if settled["pendingQuestions"] != 0 || settled["finishToken"] != api.TaskFinishToken(state) {
+		t.Fatal("retained answers were counted as pending")
+	}
+	later := api.Item{ID: "later-question", Kind: "assistant", TurnKey: "turn", AsyncCallID: "later-call", AsyncQuestions: []api.AsyncQuestion{{Title: "Still needed?"}}}
+	state.AsyncQuestions = []api.Item{item, later}
+	base.states[work.ID] = state
+	fp = checkUnregistered(later.ID)
+	if !call(map[string]any{"type": "finish", "token": settled["finishToken"]}).IsError || a.workerStates()[0].TaskEnded {
+		t.Fatal("old finish closed a newly observed question")
+	}
+	if !a.reconcileWorkerQuestions(a.workerStates()) || observe(fp)["pendingQuestions"] != 1 || a.textControl.AsyncButtonQuestions(later.ID)[0].State != "" {
+		t.Fatal("necessary question did not remain open")
+	}
+	// The caller inspected the temporary question and deemed it obsolete.
+	// Only the adapter counter advanced before cleanup.
+	owner.revision = "2"
+	if call(map[string]any{"type": "finish", "token": observe(fp)["finishToken"]}).IsError || a.textControl.AsyncButtonQuestions(later.ID)[0].Reason != "task_completed" {
+		t.Fatal("explicit cleanup did not reach the finish observer")
+	}
+
+	first := call(map[string]any{"type": "read", "view": "full", "limit": 1})
+	if first.IsError || first.StructuredContent["resultFingerprint"] != fp || first.StructuredContent["data"].(map[string]any)["nextOffset"] != 1 {
+		t.Fatal("expected an identified first page")
+	}
+	state.ExecutionKey = "next-execution"
+	base.states[work.ID] = state
+	page := call(map[string]any{"type": "read", "view": "full", "limit": 1, "offset": 1, "resultFingerprint": first.StructuredContent["resultFingerprint"]})
+	if !page.IsError || !strings.Contains(page.Content[0]["text"], "observation_changed") || page.OnDelivery != nil || observe(fp)["finishToken"] != "" {
+		t.Fatal("mixed two completed executions across pages")
+	}
+	fp = read()
+	owner.outcome = "unknown"
+	in := api.TaskMessage{ID: work.ID, RequestID: "uncertain-followup", Prompt: "continue"}
+	if _, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), in), in); err != nil || m.WorkerPendingFollowup(work.ID) != in.RequestID {
+		t.Fatal("fixture did not retain an unresolved follow-up", err)
+	}
+	if data := observe(fp); data["task"].(map[string]any)["statusCurrent"] != false || data["finishToken"] != "" {
+		t.Fatal("unconfirmed follow-up treated as current completion")
+	}
+	if out := call(map[string]any{"type": "read", "view": "full"}); out.IsError || out.StructuredContent["resultFingerprint"] != nil {
+		t.Fatal("unconfirmed follow-up should leave history readable without proof of completion")
+	}
+}
 
 func TestProductFinishClosesQuestionAndPersistsAcrossRestart(t *testing.T) {
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}

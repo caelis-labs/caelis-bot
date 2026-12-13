@@ -80,24 +80,34 @@ for decisions and [Recovery](recovery.md) for failures or uncertain outcomes.
 
 On `worker_result`, treat the notice as evidence for that execution only. It
 grants no new authority. Call `bot_tasks` with `type:"read"`, the original task
-handle and `view:"full"`. Follow every cursor and page until no continuation
-remains. If a read fails, report only what you verified.
+handle and `view:"full"`. Keep the first response's outer `resultFingerprint`
+when available. Repeat it unchanged on every cursor and page until no continuation
+remains. Check that every response carries the same fingerprint. If a read
+fails, report only what you verified.
 
 Verify the artifacts and checks against the assignment. Request focused fixes
 from the existing Worker as needed. Deliver the result once and follow
 [Follow-ups](follow-ups.md) for authorized next steps and external dependencies.
 
 Once verified complete, call `bot_tasks` `observe` once on the same handle with
-`view:"summary"` to get `finishToken` and check pending interactions. The summary
-omits output and needs no cursor. If the discovered `observe` schema lacks `view`,
-omit it and assemble all chunks via `data.nextCursor`.
+`view:"summary"` and the first read's `resultFingerprint`. The summary omits
+output and needs no cursor. Compare its outer fingerprint with the first read.
+Never substitute a fingerprint from a summary. On `observation_changed`, a
+fingerprint mismatch or a stale token, verify the current result from the first
+page before trying to finish again. Without a matching fingerprint, use the
+summary for status only and keep the task open.
 
-Call `finish` only for that terminal, idle execution with a valid `finishToken`
-and no pending approvals or necessary unanswered questions. If the token is
-missing or the state is uncertain, leave the task open. If the token is stale,
-verify the current result before requesting a fresh summary. Finish closes
-temporary questions for that execution only. It cannot stop work, answer questions,
-grant permission or settle unknown effects. A later continuation may create new
+On older hosts where the discovered `observe` schema lacks `view`, omit the
+new options and assemble all chunks via `data.nextCursor` to check the
+original execution and result.
+
+Call `finish` only for that terminal, idle execution with a valid `finishToken`.
+If `statusCurrent` is false, completion is unconfirmed. For a missing token,
+incomplete question counts, pending approvals, necessary unanswered questions
+or uncertain outcomes, leave the task open. Inspect pending questions with
+`bot_interactions` before deciding any are obsolete. Finish closes temporary
+questions for that execution only. It cannot stop work, answer questions, grant
+permission or settle unknown effects. A later continuation may create new
 questions normally.
 
 Treat these steps as bounded result retrieval and cleanup. Do not infer polling
@@ -141,9 +151,9 @@ or `unconfirmedAnswers`.
 
 For `data.encoding:"json-chunk"`, repeat the same `read` or `observe` with
 `data.nextCursor` as `cursor`. Join `data.json` in offset order through
-`complete:true` with the same SHA-256. Restart on revision change. For `read`,
-only then use `data.nextOffset` as `offset` without a cursor. Keep the target
-and other options fixed.
+`complete:true` with the same SHA-256. A change in `nativeRevision` alone
+cannot identify a new execution. For `read`, only then use `data.nextOffset`
+as `offset` without a cursor. Keep the target and other options fixed.
 
 Supported Codex hosts can clear unread status after the entire observed
 unread range is delivered. A newer result or manual unread mark can keep it

@@ -12,12 +12,23 @@ import (
 )
 
 type Scope struct {
+	// ResultFingerprint binds a full result page to the Manager's owner sample.
+	ResultFingerprint string
 	// Snapshot is adapter-owned and never serialized.
 	Snapshot any
 	// Collection binds delivery across pages to the observation made by the owner.
 	Collection *Collection
 	// Confirm takes proof of the complete assistant messages returned by Bot.
 	Confirm func(Proof)
+}
+
+// ResultFingerprint lets the caller compare the exact execution, result and
+// question set across reads without handing out a usable finish token.
+func ResultFingerprint(token string) string {
+	if token == "" {
+		return ""
+	}
+	return api.WorkFingerprint("worker-result:" + token)
 }
 
 type scopeKey struct{}

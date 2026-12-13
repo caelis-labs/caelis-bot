@@ -117,9 +117,27 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		m.mu.Unlock()
 	} else {
 		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-		view, err = m.capture(id, current, err)
+		var states []api.WorkState
+		view, states, err = m.captureObserved(id, current, err)
 		if err != nil {
 			return api.TaskConversation{}, err
+		}
+		// Fence the page before reading messages. A later observation must
+		// match this execution even if another turn has already gone idle.
+		if read := workerread.FromContext(ctx); read != nil && current.ID == id {
+			for _, state := range states {
+				if state.Task.ID != id || state.Task.Machine != machine || state.Task.Status != current.Status || state.Task.Result != current.Result {
+					continue
+				}
+				m.mu.Lock()
+				r := m.state.Records[id]
+				confirmed := r.Execution == state.ExecutionKey && r.Runtime == state.Runtime && m.workerStatusCurrent(r, state)
+				m.mu.Unlock()
+				if confirmed {
+					read.ResultFingerprint = workerread.ResultFingerprint(api.TaskFinishToken(state))
+				}
+				break
+			}
 		}
 	}
 	messages, err := workerIO(m, machine, func() ([]api.TaskConversationMessage, error) { return reader.ReadWorkConversation(ctx, id) })
