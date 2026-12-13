@@ -1,3 +1,5 @@
+import type {Extension as MarkdownExtension} from 'mdast-util-from-markdown';
+import type {Element} from 'hast';
 import {chatA2uiEnvelope, chatA2uiOpen, partialChatA2uiOpen} from './chat-a2ui-envelope.ts';
 import {displayMathEnd} from './markdown-math.ts';
 
@@ -13,15 +15,28 @@ const listItem = /^ {0,3}(?:[-+*]|\d+[.)])[ \t]+/;
 const heading = /^#{1,6}(?:[ \t]|$)/;
 const fenceMarker = /^ {0,3}(`{3,}|~{3,})/;
 
+// Only CommonMark knows whether a marker closes the current container's fence.
+// At the closing token, the compiler is buffering a fragment inside the code node.
+export function remarkCodeFences(this: {data(): object}) {
+ const data = this.data() as {fromMarkdownExtensions?: MarkdownExtension[]};
+ (data.fromMarkdownExtensions ??= []).push({enter: {
+  codeFencedFence() {
+   if (!this.data.flowCodeInside) return;
+   const code = this.stack.at(-2);
+   if (code?.type === 'code') code.data = {hProperties: {'data-fence-closed': true}};
+  },
+ }});
+}
+
 // Markdown removes the container indentation but adds a synthetic final LF to
 // code. Preserve the real line ending (or unfinished last line) when copying.
-export function fencedCode(source: string, text: string) {
+export function fencedCode(source: string, text: string, node?: Element) {
  const marker = source.match(fenceMarker)?.[1];
  const first = source.search(/[\r\n]/);
  if (!marker || first < 0) return {text, closed: false};
  const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'));
- const closing = source.slice(last + 1).match(/^[ >\t]*(`{3,}|~{3,})[ \t]*$/)?.[1];
- const closed = !!closing?.startsWith(marker);
+ const code = node?.children[0];
+ const closed = code?.type === 'element' && code.properties['data-fence-closed'] === true;
  const body = source.slice(first + (source[first] === '\r' && source[first + 1] === '\n' ? 2 : 1), closed ? last + 1 : undefined);
  const ending = body.match(/(?:\r?\n|\r)$/)?.[0] ?? '';
  return {text: text.replace(/\n$/, '') + ending, closed};

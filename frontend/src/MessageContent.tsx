@@ -7,7 +7,7 @@ import { backend, desktop } from './desktop';
 import { cleanMediaLabel, messageURL } from './message-url';
 import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
-import { fencedCode, messageChunks } from './markdown-chunks';
+import { fencedCode, messageChunks, remarkCodeFences } from './markdown-chunks';
 import { remarkMessageMath } from './markdown-math';
 import { inlineReceiptKeys, remarkChatA2ui } from './chat-a2ui-markdown';
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
@@ -142,7 +142,7 @@ function MarkdownPre({node,children}:React.ComponentProps<'pre'> & ExtraProps) {
  const {report,source} = useContext(MarkdownChunkContext);
  const {anchor,trigger,close}=useChatMenu();
  const raw = node?.position ? source.slice(node.position.start.offset, node.position.end.offset) : '';
- const {text, closed} = fencedCode(raw, plain(children));
+ const {text, closed} = fencedCode(raw, plain(children), node);
  const label=t('chat.copyCode');
  const className = isValidElement<{className?: string}>(children) ? children.props.className : undefined;
  const language = className?.match(/^language-([\w+#.-]+)$/)?.[1].toLowerCase();
@@ -176,7 +176,7 @@ const markdownComponents = {
 };
 
 const MarkdownChunk=memo(function MarkdownChunk({source,start,receiptKey,report,a2ui,blockOffset,links}:MarkdownChunkContextValue & {blockOffset:number}) {
- const plugins: Options['remarkPlugins'] = [remarkGfm, [remarkMessageMath, source]];
+ const plugins: Options['remarkPlugins'] = [remarkGfm, remarkCodeFences, [remarkMessageMath, source]];
  if (a2ui) plugins.push([remarkChatA2ui, {source, receiving: a2ui === 'receiving', blockOffset}]);
  const replyKey = useContext(ChatA2uiReply);
  const scopedLinks = new Map(links?.map((link,index)=>[decodedDestination(link.destination),index] as const));

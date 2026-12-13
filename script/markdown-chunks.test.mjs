@@ -4,7 +4,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {fencedCode, markdownChunks, messageChunks} from '../frontend/src/markdown-chunks.ts';
+import {fencedCode, markdownChunks, messageChunks, remarkCodeFences} from '../frontend/src/markdown-chunks.ts';
 import {remarkMessageMath} from '../frontend/src/markdown-math.ts';
 import {inlineReceiptKeys, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
 import MessageCode from '../frontend/src/message-code.ts';
@@ -166,10 +166,28 @@ test('Form receipts keep the original six slots independently of display ordinal
 });
 
 test('only a matching closed fence is ready for coloring and copy keeps original endings', () => {
- assert.deepEqual(fencedCode('```go\r\nfunc f() {}\r\n```', 'func f() {}\n'), {text:'func f() {}\r\n', closed:true});
- assert.deepEqual(fencedCode('~~~sh\necho hi', 'echo hi\n'), {text:'echo hi', closed:false});
- assert.deepEqual(fencedCode('````go\nx\n```', 'x\n```\n'), {text:'x\n```', closed:false});
- assert.deepEqual(fencedCode('~~~sh\n    echo ok\n~~~~', '    echo ok\n'), {text:'    echo ok\n', closed:true});
+ const read = source => {
+  let result;
+  const components = {pre({node,children}) {
+   const raw = source.slice(node.position.start.offset, node.position.end.offset);
+   result = fencedCode(raw, children.props.children ?? '', node);
+   return null;
+  }};
+  renderToStaticMarkup(React.createElement(Markdown, {components, remarkPlugins:[remarkGfm, remarkCodeFences]}, source));
+  return result;
+ };
+ assert.deepEqual(read('```go\r\nfunc f() {}\r\n```'), {text:'func f() {}\r\n', closed:true});
+ assert.deepEqual(read('~~~sh\necho hi'), {text:'echo hi', closed:false});
+ assert.deepEqual(read('````go\nx\n```'), {text:'x\n```', closed:false});
+ assert.deepEqual(read('~~~sh\n    echo ok\n~~~~'), {text:'    echo ok\n', closed:true});
+ for (const line of ['    ```', '\t```', '> ```', '``` rest', '``']) {
+  const partial = '```go\nx\n' + line;
+  assert.deepEqual(read(partial), {text:'x\n' + line, closed:false});
+  assert.deepEqual(read(partial + '\n```'), {text:'x\n' + line + '\n', closed:true});
+ }
+ assert.deepEqual(read('> ```go\n> x\n> ```  '), {text:'x\n', closed:true});
+ assert.deepEqual(read('- ```go\n  x\n  ```'), {text:'x\n', closed:true});
+ assert.deepEqual(read('```go\nx\n'), {text:'x\n', closed:false});
 });
 
 test('lowlight uses explicit grammars and aliases, preserving code as escaped text', () => {
