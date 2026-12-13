@@ -225,6 +225,8 @@
   "ambientGeneric3": "We can start whenever you’re ready.",
   "steerPlaceholder": "Add instructions…",
   "composerKeyHint": "Enter to send, Shift+Enter for new line",
+  "unsentAttachments": "Unsent attachments. Use + to pick the latest version.",
+  "restoreOriginal": "Restore original",
   "attachmentsLabel": "Attachments and references to send",
   "attachmentUnavailableSuffix": " (unavailable, please remove)",
   "removeAttachment": "Remove {name}",

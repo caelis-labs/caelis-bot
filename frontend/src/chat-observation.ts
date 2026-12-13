@@ -88,10 +88,21 @@ export function finishFileBatch(sending:Map<string,string[]>,id:string,outcome:s
  sending.delete(id);
 }
 
-export function visibleDraftFiles<T extends {id:string}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}, sending: Iterable<string[]> = []): T[] {
+export function visibleDraftFiles<T extends {id:string;reserved?:boolean}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}, sending: Iterable<string[]> = []): T[] {
  const reserved=new Set(draft.cleanupPending?draft.consumedFileIds:[]);
  for(const batch of sending)for(const id of batch)reserved.add(id);
- return files.filter(file=>!reserved.has(file.id));
+ return files.filter(file=>!file.reserved&&!reserved.has(file.id));
+}
+
+// The native selection also holds rejected batches. Only an explicit restore
+// (or an unchanged original editor) may attach one to a new submission.
+export function composerFiles<T extends {id:string;submitted?:boolean}>(selection:readonly T[],restored:readonly string[]) {
+ const files:T[]=[],unsent:T[]=[];
+ for(const file of selection){
+  if(file.submitted&&!restored.includes(file.id))unsent.push(file);
+  else files.push(file);
+ }
+ return {files,unsent};
 }
 
 // Only retry observations. Cancellation fences late results, and success stops

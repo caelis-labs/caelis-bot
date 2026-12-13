@@ -92,6 +92,8 @@ type Service struct {
 	submitUser                  func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 	files                       func([]string) ([]api.InputFile, error)
 	consumeFiles                func([]string) error
+	pinDraftFiles               func(string, []string, []api.InputFile) error
+	draftFileSubmissions        func() []string
 	submissionObserver          func(api.Submission, []api.InputFile, api.Receipt)
 	commandHandler              func(context.Context, api.Submission) (api.Receipt, bool, error)
 	questionDismisser           func(context.Context, string, string, string) string
@@ -924,6 +926,18 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	projected, files, err = s.retainWorkerInputs(ctx, projected, files)
 	if err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "附件暂不可用，消息未发送；请检查文件后重试。"}, nil
+	}
+	// Publish the exact prepared selection before exposing the queued row.
+	// The composer can start another draft as soon as it sees that row.
+	if fromComposer && slot != nil && len(input.FileIDs) != 0 {
+		s.mu.Lock()
+		pin := s.pinDraftFiles
+		s.mu.Unlock()
+		if pin != nil {
+			if err := pin(input.ID, input.FileIDs, files); err != nil {
+				return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
+			}
+		}
 	}
 	if err := s.retainMessageMedia(projected, files); err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "图片预览存储暂不可用，消息未发送"}, nil

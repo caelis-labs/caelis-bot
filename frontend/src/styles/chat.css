@@ -2017,6 +2017,20 @@ button.sent-file:focus-visible {
 }
 
 /* Composer context: quote & attachments */
+.unsent-attachments {
+  padding: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.unsent-attachments .attachments {
+  margin-top: 5px;
+}
+
+.unsent-attachments .text-action {
+  flex: none;
+}
+
 .history-surface .composer-context {
   display: flex;
   flex-direction: column;

@@ -140,7 +140,7 @@ func TestInputsEightAndTwentyMiBBoundsAndEmptyBytes(t *testing.T) {
 
 func TestInputsRejectForgedReferencesCorruptManifestAndChangedCacheBytes(t *testing.T) {
 	s := openInputFixture(t)
-	_, refs, err := s.Retain(t.Context(), "original", "private input text is not persisted", []api.InputFile{selectedInput(t, "data.csv", []byte("original bytes"))})
+	prepared, refs, err := s.Retain(t.Context(), "original", "private input text is not persisted", []api.InputFile{selectedInput(t, "data.csv", []byte("original bytes"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +175,9 @@ func TestInputsRejectForgedReferencesCorruptManifestAndChangedCacheBytes(t *test
 	}
 	if _, err := s.Read(t.Context(), refs[0].ID); err == nil {
 		t.Fatal("changed cache bytes accepted")
+	}
+	if _, _, err := s.Retain(t.Context(), "restore", "new message", prepared); !errors.Is(err, ErrInputUnavailable) {
+		t.Fatal("restored draft accepted different bytes", err)
 	}
 }
 

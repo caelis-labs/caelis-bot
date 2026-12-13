@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
@@ -37,16 +38,68 @@ type DraftFile struct {
 	Type        string `json:"type"`
 	Image       bool   `json:"image"`
 	Unavailable bool   `json:"unavailable"`
+	Submitted   bool   `json:"submitted,omitempty"`
+	Reserved    bool   `json:"reserved,omitempty"`
 }
 type draftFile struct {
 	DraftFile
-	path  string
-	owned bool
+	path       string
+	owned      bool
+	submission string
 }
 
 type PasteResult struct {
 	Handled bool        `json:"handled"`
 	Files   []DraftFile `json:"files"`
+}
+
+func (s *Service) bindDraftBatches(back *backend.Service) {
+	s.reservedDraftFileIDs = func() []string { return backend.ReservedDraftFileIDs(back) }
+	backend.ConfigureDraftFileRetention(back, s.pinDraftFiles, func() []string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var ids []string
+		for _, f := range s.files {
+			if f.submission != "" && !slices.Contains(ids, f.submission) {
+				ids = append(ids, f.submission)
+			}
+		}
+		return ids
+	})
+}
+
+// Keep a rejected batch separate even across a window or process restart.
+// External paths can change between picks. Reuse the immutable worker input
+// for those files. Clipboard and upload bytes already have private ownership.
+func (s *Service) pinDraftFiles(request string, ids []string, prepared []api.InputFile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selectionError != nil {
+		return s.selectionError
+	}
+	if request == "" || len(ids) != len(prepared) || s.selectionFile == "" {
+		return errors.New(s.text("native.selectionNotSaved", nil))
+	}
+	files := slices.Clone(s.files)
+	for i, id := range ids {
+		index := slices.IndexFunc(files, func(f draftFile) bool { return f.ID == id })
+		if index < 0 || files[index].Name != prepared[i].Name {
+			return errors.New(s.text("native.attachmentExpired", nil))
+		}
+		f := &files[index]
+		if !f.owned {
+			if f.submission == "" && f.path == prepared[i].Path {
+				return errors.New(s.text("native.selectionNotSaved", nil))
+			}
+			f.path = prepared[i].Path
+		}
+		f.submission = request
+	}
+	if err := s.persistSelection(files, s.nextFile); err != nil {
+		return err
+	}
+	s.files = files
+	return nil
 }
 
 func (s *Service) DraftFiles() []DraftFile {
@@ -55,9 +108,15 @@ func (s *Service) DraftFiles() []DraftFile {
 	return s.draftFiles()
 }
 func (s *Service) draftFiles() []DraftFile {
+	var reserved []string
+	if s.reservedDraftFileIDs != nil && len(s.files) != 0 {
+		reserved = s.reservedDraftFileIDs()
+	}
 	result := make([]DraftFile, len(s.files))
 	for i, f := range s.files {
 		result[i] = f.DraftFile
+		result[i].Submitted = f.submission != ""
+		result[i].Reserved = slices.Contains(reserved, f.ID)
 		info, err := os.Stat(f.path)
 		result[i].Unavailable = err != nil || !info.Mode().IsRegular() || info.Size() > maxDraftFile
 		if !result[i].Unavailable && f.owned && strings.HasPrefix(f.ID, "paste-") {
@@ -152,7 +211,9 @@ func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned
 	next := s.nextFile
 	for _, path := range paths {
 		path = filepath.Clean(path)
-		if slices.ContainsFunc(files, func(f draftFile) bool { return f.path == path && !slices.Contains(reserved, f.ID) }) {
+		if slices.ContainsFunc(files, func(f draftFile) bool {
+			return f.submission == "" && f.path == path && !slices.Contains(reserved, f.ID)
+		}) {
 			continue
 		}
 		info, err := os.Stat(path)
@@ -272,12 +333,13 @@ type savedSelection struct {
 	Files   []savedFile `json:"files"`
 }
 type savedFile struct {
-	ID    string `json:"id"`
-	Path  string `json:"path"`
-	Size  int64  `json:"size"`
-	Name  string `json:"name,omitempty"`
-	Type  string `json:"type,omitempty"`
-	Owned bool   `json:"owned,omitempty"`
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Name       string `json:"name,omitempty"`
+	Type       string `json:"type,omitempty"`
+	Owned      bool   `json:"owned,omitempty"`
+	Submission string `json:"submission,omitempty"`
 }
 
 func (s *Service) persistSelection(files []draftFile, next uint64) error {
@@ -290,7 +352,7 @@ func (s *Service) persistSelection(files []draftFile, next uint64) error {
 func saveSelection(path string, files []draftFile, next uint64) error {
 	d := savedSelection{Version: 2, Next: next, Files: []savedFile{}}
 	for _, f := range files {
-		d.Files = append(d.Files, savedFile{ID: f.ID, Path: f.path, Size: f.Size, Name: f.Name, Type: f.Type, Owned: f.owned})
+		d.Files = append(d.Files, savedFile{ID: f.ID, Path: f.path, Size: f.Size, Name: f.Name, Type: f.Type, Owned: f.owned, Submission: f.submission})
 	}
 	return localstate.Write(path, d)
 }
@@ -334,7 +396,7 @@ func (s *Service) switchSelection(path string, transfer bool) error {
 		if kind == "" {
 			kind, _ = fileKind(f.Path)
 		}
-		files = append(files, draftFile{DraftFile: DraftFile{ID: f.ID, Name: name, Size: f.Size, Type: kind, Image: strings.HasPrefix(kind, "image/")}, path: f.Path, owned: f.Owned})
+		files = append(files, draftFile{DraftFile: DraftFile{ID: f.ID, Name: name, Size: f.Size, Type: kind, Image: strings.HasPrefix(kind, "image/")}, path: f.Path, owned: f.Owned, submission: f.Submission})
 	}
 	if transfer && len(s.files) > 0 {
 		if len(files) > 0 {

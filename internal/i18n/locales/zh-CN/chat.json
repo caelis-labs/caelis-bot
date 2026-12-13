@@ -225,6 +225,8 @@
   "ambientGeneric3": "随时可以开始。",
   "steerPlaceholder": "补充说明…",
   "composerKeyHint": "Enter 发送，Shift+Enter 换行",
+  "unsentAttachments": "未发送的附件。用「+」可重新选择最新文件。",
+  "restoreOriginal": "恢复原件",
   "attachmentsLabel": "待发送的附件与引用",
   "attachmentUnavailableSuffix": "（已不可用，请移除重选）",
   "removeAttachment": "移除 {name}",

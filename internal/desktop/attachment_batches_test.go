@@ -13,6 +13,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 )
 
 // Hold the first native read and the following queue slot until the user
@@ -21,6 +22,7 @@ type draftBatchRuntime struct {
 	api.Engine
 	dispatching, queued, resume, settled chan struct{}
 	submitted                            []string
+	third, secondDone                    chan struct{}
 }
 
 func (e *draftBatchRuntime) Snapshot() api.Snapshot {
@@ -41,22 +43,33 @@ func (slot draftBatchSlot) TurnKey() string   { return "turn" }
 func (slot draftBatchSlot) ReceivedAt() int64 { return 1 }
 func (slot draftBatchSlot) DeferRecovery()    {}
 func (slot draftBatchSlot) Wait(ctx context.Context) (context.Context, api.Receipt) {
-	if slot.id == "second" {
+	if slot.id == "second" || slot.id == "B" {
 		close(slot.engine.queued)
 		<-slot.engine.settled
+	}
+	if slot.id == "C" {
+		close(slot.engine.third)
+		<-slot.engine.secondDone
 	}
 	return ctx, api.Receipt{}
 }
 func (slot draftBatchSlot) Release() {
-	if slot.id == "first" {
+	if slot.id == "first" || slot.id == "A" {
 		close(slot.engine.settled)
+	}
+	if slot.id == "B" {
+		close(slot.engine.secondDone)
 	}
 }
 
 func (e *draftBatchRuntime) Submit(_ context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
-	if in.ID == "first" {
+	if in.ID == "first" || in.ID == "A" {
 		close(e.dispatching)
 		<-e.resume
+	}
+	if in.ID == "D" && len(files) == 0 {
+		e.submitted = append(e.submitted, "D=")
+		return api.Receipt{ID: in.ID, Outcome: "accepted", ChatOwner: "resident"}, nil
 	}
 	if len(files) != 1 {
 		return api.Receipt{}, fmt.Errorf("expected one file, got %d", len(files))
@@ -66,6 +79,9 @@ func (e *draftBatchRuntime) Submit(_ context.Context, in api.Submission, files [
 		return api.Receipt{}, err
 	}
 	e.submitted = append(e.submitted, in.ID+"="+string(data))
+	if in.ID == "B" {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", ChatOwner: "resident"}, nil
+	}
 	return api.Receipt{ID: in.ID, Outcome: "accepted", ChatOwner: "resident"}, nil
 }
 
@@ -86,7 +102,7 @@ func TestDraftFileReselectionDuringDispatchAndQueue(t *testing.T) {
 	if err := back.ConfigureDraft(filepath.Join(root, "draft.json")); err != nil {
 		t.Fatal(err)
 	}
-	s.reservedDraftFileIDs = func() []string { return backend.ReservedDraftFileIDs(back) }
+	s.bindDraftBatches(back)
 	s.pickFiles = func() ([]string, error) { return []string{path, path}, nil }
 	s.readClipboard = func() ([]string, []byte, error) { return []string{path, path}, nil, nil }
 	var selected []DraftFile
@@ -101,6 +117,9 @@ func TestDraftFileReselectionDuringDispatchAndQueue(t *testing.T) {
 		images = append(images, data)
 		files, err := s.PickFiles()
 		i := len(selected)
+		for j := range selected {
+			selected[j].Submitted, selected[j].Reserved = true, true
+		}
 		if err != nil || len(files) != i+1 || !slices.Equal(files[:i], selected) {
 			t.Fatal("reselection lost or changed an earlier batch", files, err)
 		}
@@ -196,5 +215,111 @@ func TestReservedOwnedFileSurvivesUntilLastSelectionIsRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("last removal did not clean the private file", err)
+	}
+}
+
+// Each new pick is an edit, even when the path and displayed name match.
+// Reopening the saved selection must not turn B into a file for D.
+func TestRejectedSteerAttachmentKeepsOriginalBytesAcrossDraftReload(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "same.png")
+	engine := &draftBatchRuntime{
+		dispatching: make(chan struct{}), queued: make(chan struct{}), third: make(chan struct{}),
+		resume: make(chan struct{}), settled: make(chan struct{}), secondDone: make(chan struct{}),
+	}
+	var s *Service
+	var back *backend.Service
+	reopen := func() {
+		t.Helper()
+		s, _, _ = setup()
+		if err := s.configureSelection(filepath.Join(root, "draft-files.json")); err != nil {
+			t.Fatal(err)
+		}
+		s.pickFiles = func() ([]string, error) { return []string{path}, nil }
+		back = backend.NewService(engine, s.resolveDraftFiles, s.consumeDraftFilesChecked, nil, nil)
+		backend.ConfigureWorkerInputs(back, filepath.Join(root, "inputs"))
+		if err := back.ConfigureDraft(filepath.Join(root, "draft.json")); err != nil {
+			t.Fatal(err)
+		}
+		s.bindDraftBatches(back)
+	}
+	pick := func(width int) (string, []byte) {
+		t.Helper()
+		writeLocalChatTestPNG(t, path, width)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := s.PickFiles()
+		if err != nil || len(files) == 0 || files[len(files)-1].Submitted {
+			t.Fatal("missing editable selection", files, err)
+		}
+		return files[len(files)-1].ID, data
+	}
+	submit := func(id string, ids ...string) {
+		t.Helper()
+		receipt, err := back.Submit(t.Context(), api.Submission{ID: id, Text: id, FileIDs: ids})
+		want := "accepted"
+		if id == "B" {
+			want = "rejected"
+		}
+		if err != nil || receipt.ID != id || receipt.Outcome != want {
+			t.Error(id, receipt, err)
+		}
+	}
+	reopen()
+	var callers sync.WaitGroup
+	resume := sync.OnceFunc(func() { close(engine.resume) })
+	defer callers.Wait()
+	defer resume()
+	send := func(id string, width int, reached <-chan struct{}) (string, []byte) {
+		t.Helper()
+		file, data := pick(width)
+		callers.Go(func() { submit(id, file) })
+		select {
+		case <-reached:
+		case <-time.After(5 * time.Second):
+			t.Fatal("did not reach queue stage", id)
+		}
+		return file, data
+	}
+	_, first := send("A", 16, engine.dispatching)
+	b, original := send("B", 24, engine.queued)
+	_, third := send("C", 32, engine.third)
+	if _, err := back.SaveDraft(api.Draft{Text: "D"}); err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	callers.Wait()
+	reopen()
+	if d := back.Draft(); d.Text != "D" {
+		t.Fatal("lost newer text", d)
+	}
+	_, err := backend.WithWorkerFileStorage(t.Context(), back, filepath.Join(root, "inputs"), false, nil, func(keep workerfiles.Protection, _ backend.WorkerInputStorage) (api.AttachmentStorage, error) {
+		if !slices.Contains(keep.Submissions, "B") {
+			t.Error("unsent copy eligible for cleanup")
+		}
+		return api.AttachmentStorage{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := s.DraftFiles()
+	if len(files) != 1 || files[0].ID != b || !files[0].Submitted || files[0].Reserved || files[0].Unavailable {
+		t.Fatal("lost rejected batch", files)
+	}
+	submit("D")
+	e, latest := pick(40)
+	if e == b {
+		t.Fatal("reselection reused rejected ID")
+	}
+	submit("E", e)
+	if data, _, err := s.readDraftImage(b); err != nil || !bytes.Equal(data, original) {
+		t.Fatal("preview changed", err)
+	}
+	submit("F", b)
+	want := []string{"A=" + string(first), "B=" + string(original), "C=" + string(third), "D=", "E=" + string(latest), "F=" + string(original)}
+	if !slices.Equal(engine.submitted, want) || len(s.DraftFiles()) != 0 {
+		t.Fatalf("wrong attachment bytes or count, %d deliveries", len(engine.submitted))
 	}
 }

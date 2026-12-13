@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreDraft,visibleDraftFiles,finishFileBatch,readDraftAndFiles,retryRead,sameComposerSnapshot,canComposeNextSteer,observeRejection,userDelivery} from '../frontend/src/chat-observation.ts';
+import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreDraft,composerFiles,visibleDraftFiles,finishFileBatch,readDraftAndFiles,retryRead,sameComposerSnapshot,canComposeNextSteer,observeRejection,userDelivery} from '../frontend/src/chat-observation.ts';
 import {canSubmit} from '../frontend/src/chat-presentation.ts';
 import {settingsDestination,settingsSections} from '../frontend/src/settings-navigation.ts';
 
@@ -414,4 +414,21 @@ test('a confirmed refusal cannot be downgraded by a late timeout',()=>{
  assert.equal(progress.observe('unknown'),'rejected');
  assert.equal(progress.observe(''),'rejected');
  assert.throws(()=>progress.synchronize(async()=>{}));
+});
+
+test('a rejected same-path batch stays separate from D on refresh, reselect and explicit restore',()=>{
+ const [a,b,c]=['a','b','c'].map(id=>({id,name:'same.png',submitted:true}));
+ const sending=new Map([['A',['a']],['B',['b']],['C',['c']]]);
+ const read=(selection,restored=[])=>composerFiles(visibleDraftFiles(selection,{},sending.values()),restored);
+ assert.deepEqual(read([a,b,c]),{files:[],unsent:[]});
+ finishFileBatch(sending,'A','accepted',true);
+ finishFileBatch(sending,'B','rejected',true);
+ assert.deepEqual(read([{...b,reserved:true},c]),{files:[],unsent:[]});
+ finishFileBatch(sending,'C','accepted',false);
+ assert.deepEqual(read([b]),{files:[],unsent:[b]});
+ const latest={id:'e',name:'same.png'};
+ assert.deepEqual(read([b,latest]),{files:[latest],unsent:[b]});
+ assert.deepEqual(read([b],['b']),{files:[b],unsent:[]});
+ assert.deepEqual(read([b]),{files:[],unsent:[b]});
+ assert.deepEqual(composerFiles(visibleDraftFiles([b],{cleanupPending:true,consumedFileIds:['b']}),['b']),{files:[],unsent:[]});
 });

@@ -46,7 +46,7 @@ import { ChatActionMenu,type MenuAnchor } from './ChatActionMenu';
 import {isLocalChatFile} from './message-url';
 import { ChatScroll } from './chat-scroll';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
-import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreDraft, visibleDraftFiles, finishFileBatch, readDraftAndFiles, retryRead, sameComposerSnapshot, canComposeNextSteer, observeRejection, userDelivery, type ComposerAttempt } from './chat-observation';
+import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreDraft, composerFiles, visibleDraftFiles, finishFileBatch, readDraftAndFiles, retryRead, sameComposerSnapshot, canComposeNextSteer, observeRejection, userDelivery, type ComposerAttempt } from './chat-observation';
 import { useI18n } from './i18n';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
@@ -292,7 +292,9 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const quotedRef=useRef<QuotedMessage|null>(null);
  const [quoted,setQuoted]=useState<QuotedMessage|null>(null);
  const [unstagedPaste,setUnstagedPaste]=useState(loadPastedText);
- const [hasText,setHasText]=useState(false),[refs,setRefs]=useState<string[]>([]),[files,setFiles]=useState<DraftFile[]>([]);
+ const [hasText,setHasText]=useState(false),[refs,setRefs]=useState<string[]>([]),[selectionFiles,setFiles]=useState<DraftFile[]>([]);
+ const [restored,setRestored]=useState<string[]>([]);
+ const {files,unsent}=composerFiles(selectionFiles,restored);
  const [pluginLabels,setPluginLabels]=useState<Record<string,string>>({});
  const [multiline,setMultiline]=useState(false);
  const [editorEmpty,setEditorEmpty]=useState(false),[editorFocused,setEditorFocused]=useState(false),[editorComposing,setEditorComposing]=useState(false);
@@ -357,17 +359,28 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   window.addEventListener('pagehide',flush);
   return()=>{window.removeEventListener('history-close',flush);window.removeEventListener('blur',flush);window.removeEventListener('pagehide',flush);};
  },[]);
+ const readFiles=()=>{
+  stopFileRead.current();
+  const ticket=fileOrder.current.request();
+  setFilesLoaded(false);
+  stopFileRead.current=retryRead(()=>desktop<DraftFile[]>('DraftFiles'),value=>{
+   if(!fileOrder.current.accept(ticket))return;
+   const visible=presentFiles(value);
+   setFiles(visible);setFilesLoaded(true);
+   setError(previous=>previous===t('chat.fileSelectionReadFailed')?draftFeedback(saved.current):previous);
+   if(!visible.length)setFeedback('');
+  },()=>setError(previous=>previous||t('chat.fileSelectionReadFailed')));
+ };
  useEffect(()=>{
   lifetime.current++;working.current=false;pending.current=null;sendingFiles.current.clear();setBusy(false);
   setLoaded(false);setFilesLoaded(false);setSendBlocked(false);setCleanupPending(false);setSyncReadFailed(false);fileOrder.current.reset();
-  const readFiles=()=>{stopFileRead.current();const ticket=fileOrder.current.request();setFilesLoaded(false);stopFileRead.current=retryRead(()=>desktop<DraftFile[]>('DraftFiles'),value=>{if(!fileOrder.current.accept(ticket))return;const visible=presentFiles(value);setFiles(visible);setFilesLoaded(true);setError(previous=>previous===t('chat.fileSelectionReadFailed')?(draftFeedback(saved.current)):previous);if(!visible.length)setFeedback('');},()=>setError(previous=>previous||t('chat.fileSelectionReadFailed')));};
   const stopDraft=retryRead(async()=>{
    await writes.current.flush();
    return backend<Draft>('Draft');
   },d=>{saved.current=d;conflicted.current=false;unsavedAfterAccepted.current=false;setDraftValue(d.text,false,d.referenceIds??[],d.referencePositions??[]);setRefs(d.referenceIds??[]);quotedRef.current=d.quoted??null;setQuoted(quotedRef.current);setFiles(old=>visibleDraftFiles(old,d));setError(draftFeedback(d));setSendBlocked(!!(d.pendingSend||d.rejectedCleanupPending));setCleanupPending(!!(d.cleanupPending||d.rejectedCleanupPending));setLoaded(true);readFiles();if(visible.current&&canAutoFocus?.()!==false)input.current?.focus({preventScroll:true});},()=>setError(draftLoadFailed()));
   const changed=(event:Event)=>{
    const detail=(event as CustomEvent<string|{error:string;added:number}>).detail;
-   readFiles();setDragging(false);
+   editGeneration.current++;readFiles();setDragging(false);
    const failure=typeof detail==='string'?detail:detail?.error??'';
    setError(previous=>previous===t('chat.sentDraftSyncFailed')?previous:failure||(draftFeedback(saved.current)));setFeedback('');
   };
@@ -445,7 +458,10 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   try{
    const selected=presentFiles(await desktop<DraftFile[]>('PickFiles'));
    if(generation!==lifetime.current)return;
-   if(fileOrder.current.accept(ticket)){setFiles(selected);setFilesLoaded(true);}
+   if(fileOrder.current.accept(ticket)){
+    if(selected.some(f=>!f.submitted&&!files.some(previous=>previous.id===f.id)))editGeneration.current++;
+    setFiles(selected);setFilesLoaded(true);
+   }
    setExpanded(false);
   }catch(e){if(generation===lifetime.current)setError(e instanceof Error?e.message:t('chat.pickFilesFailed'));}
   finally{if(generation===lifetime.current){setBusy(false);input.current?.focus();}}
@@ -460,6 +476,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
     .catch(()=>desktop<DraftFile[]>('DraftFiles'));
    if(generation!==lifetime.current)return;
    if(!value.some(file=>file.id===`paste-${paste.id}`))return;
+   editGeneration.current++;
    if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);}
    retainPastedText(null);setUnstagedPaste(null);
   }catch{/* The original remains available in the composer for readback or retry. */}
@@ -495,7 +512,12 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   try{
    const result=await desktop<PasteResult>('PasteAttachments');
    if(generation!==lifetime.current)return;
-   if(result.handled){const before=files.length;const visible=presentFiles(result.files);if(fileOrder.current.accept(fileTicket)){setFiles(visible);setFilesLoaded(true);setFeedback(visible.length>before?'':'duplicate');}}
+   if(result.handled){
+    if(!fileOrder.current.accept(fileTicket))return;
+    const visible=presentFiles(result.files),added=composerFiles(visible,restored).files.length>files.length;
+    if(added)editGeneration.current++;
+    setFiles(visible);setFilesLoaded(true);setFeedback(added?'':'duplicate');
+   }
    else if(text){setBusy(false);requestAnimationFrame(()=>{if(generation===lifetime.current&&input.current)insertComposerText(input.current,text,range);});}
    else setError(t('chat.clipboardNoFiles'));
   }catch(err){if(generation===lifetime.current)setError(err instanceof Error?err.message:t('chat.pasteFailed'));}
@@ -539,6 +561,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   if(pending.current!==attempt||lifetime.current!==attempt.generation||!canRestoreDraft(attempt.editRevision,editGeneration.current,composing.current))return;
   setDraftValue(attempt.request.text,false,attempt.request.referenceIds,attempt.referencePositions);setRefs(attempt.request.referenceIds);
   quotedRef.current=attempt.request.quoted??null;setQuoted(quotedRef.current);
+  setRestored(attempt.request.fileIds);
   setFiles(current=>[...attempt.files,...current.filter(file=>!attempt.request.fileIds.includes(file.id))]);
  };
  const rejected=(attempt:NonNullable<typeof pending.current>,receipt:Receipt)=>{
@@ -547,6 +570,8 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   const originalUnavailable=!!attempt.request.quoted?.localId&&!!receipt.deferred;
   onOutgoing?.({...attempt.outgoing,status:'rejected'},originalUnavailable,result.timedOut);
   if(!result.updateEditor)return;
+  // An unknown native response can settle via its later snapshot alone.
+  if(attempt.files.length&&!sendingFiles.current.has(receipt.id))readFiles();
   restoreSubmittedDraft(attempt);setSendBlocked(false);
   setError(receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):originalUnavailable?t('chat.originalChatUnavailable'):'');
  };
@@ -600,7 +625,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   // Move the message into chat in the same interaction frame. This is only a
   // view change: queued draft writes and the original submission stay intact.
   stopFileRead.current();fileOrder.current.reset();
-  setDraftValue('',false,[],[]);setRefs([]);quotedRef.current=null;setQuoted(null);setFiles([]);setFeedback('');
+  setDraftValue('',false,[],[]);setRefs([]);quotedRef.current=null;setQuoted(null);setFiles(unsent);setRestored([]);setFeedback('');
   try{
    try{await writes.current.flush();}
    catch{attempt.progress.observe('rejected');onOutgoing?.({...outgoing,status:'rejected'});restoreSubmittedDraft(attempt);return;}
@@ -644,6 +669,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    }
   }finally{
    finishFileBatch(sendingFiles.current,request.id,attempt.progress.outcome,!isWebSurface()&&pending.current!==attempt);
+   if(lifetime.current===attempt.generation&&request.fileIds.length&&attempt.progress.outcome==='rejected')readFiles();
    try{await refresh();}catch{/* A read failure does not change the send receipt. */}
    if(lifetime.current===attempt.generation&&working.current&&(pending.current===attempt||!pending.current)){working.current=false;setBusy(false);}
   }
@@ -651,7 +677,10 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  useEffect(()=>{
   const web=isWebSurface(),attempt=pending.current;
   if(!web)for(const receipt of [snapshot?.lastReceipt,snapshot?.quotedReceipt]){
-   if(receipt?.id&&receipt.id!==attempt?.request.id)finishFileBatch(sendingFiles.current,receipt.id,receipt.outcome,true);
+   if(!receipt?.id||receipt.id===attempt?.request.id)continue;
+   const batch=sendingFiles.current.get(receipt.id);
+   finishFileBatch(sendingFiles.current,receipt.id,receipt.outcome,true);
+   if(batch?.length&&receipt.outcome==='rejected')readFiles();
   }
   // LastReceipt may still describe the head while the host already owns this input.
   if(working.current&&canComposeNextSteer(snapshot,attempt,web)){
@@ -686,6 +715,19 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   timer=setTimeout(()=>void read(),1000);
   return()=>{cancelled=true;clearTimeout(timer);};
  },[active,sendBlocked,cleanupPending,syncReadFailed,loaded,filesLoaded,error]);
+ const attachment=(f:DraftFile,held=false)=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}>
+  {f.id.startsWith('paste-')?<DraftTextAttachment id={f.id} text={f.textPreview} report={setError}/>:<DraftThumbnail file={f} returnFocus={input.current}/>}
+  {held&&<button type="button" className="text-action" disabled={busy||sendBlocked||f.unavailable} onClick={()=>{
+   editGeneration.current++;setRestored(current=>[...current,f.id]);input.current?.focus();
+  }}>{t('chat.restoreOriginal')}</button>}
+  <button type="button" disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{
+   const ticket=fileOrder.current.request();
+   void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{
+    if(!fileOrder.current.accept(ticket))return;
+    editGeneration.current++;setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();
+   }).catch(()=>setError(t('chat.attachmentUpdateFailed')));
+  }}><XIcon size={12} weight="bold" aria-hidden="true"/></button>
+ </li>;
  const primaryAction=composerAction(snapshot,!!(hasText||files.length||refs.length));
  const stopping=snapshot?.phase==='interrupting';
  // Background draft cleanup does not add a second progress row or obscure Stop.
@@ -712,7 +754,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
- return <div className={`compose-area${multiline||files.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
+ return <div className={`compose-area${multiline||selectionFiles.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onMouseDown={e=>{
    const editor=input.current;
    if(e.button!==0||!editor?.isContentEditable||(e.target!==e.currentTarget&&e.target!==editor.parentElement))return;
@@ -724,10 +766,14 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}}
   onDrop={()=>setDragging(false)}>
   <div className="composer-scroll">
+  {!!unsent.length&&<div className="unsent-attachments">
+   <span>{t('chat.unsentAttachments')}</span>
+   <ul className="attachments">{unsent.map(f=>attachment(f,true))}</ul>
+  </div>}
   {(!!quoted||!!files.length||!!unstagedPaste)&&<div className="composer-context">
   {quoted&&<div className="composer-quote">{quoted.imageId&&<QuotedImage id={quoted.imageId} label={t('chat.quotedImage')}/>}<p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
   {(files.length>0||unstagedPaste)&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
-   {files.map(f=><li key={f.id} className={f.unavailable?'attachment-unavailable':''} title={f.name}>{f.id.startsWith('paste-')?<DraftTextAttachment id={f.id} text={f.textPreview} report={setError}/>:<DraftThumbnail file={f} returnFocus={input.current}/>}<button disabled={busy} aria-label={t('chat.removeAttachment',{name:f.name})} onClick={()=>{const ticket=fileOrder.current.request();void desktop<DraftFile[]>('RemoveFile',f.id).then(value=>{if(fileOrder.current.accept(ticket)){setFiles(presentFiles(value));setFilesLoaded(true);setFeedback('');input.current?.focus();}}).catch(()=>setError(t('chat.attachmentUpdateFailed')));}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></li>)}
+   {files.map(f=>attachment(f))}
 
    {unstagedPaste&&<li className="pending-pasted-text">
     <DraftTextAttachment text={unstagedPaste.text} original={unstagedPaste.text} report={setError}/>

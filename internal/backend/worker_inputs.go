@@ -9,6 +9,14 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 )
 
+// ConfigureDraftFileRetention connects the host selection to the private
+// copies prepared for a queued submission. No paths cross the UI boundary.
+func ConfigureDraftFileRetention(s *Service, pin func(string, []string, []api.InputFile) error, retained func() []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pinDraftFiles, s.draftFileSubmissions = pin, retained
+}
+
 // ConfigureWorkerInputs installs A's private selected-upload cache. A cache
 // failure affects attachments only; plain conversation remains available.
 func ConfigureWorkerInputs(s *Service, root string) {
