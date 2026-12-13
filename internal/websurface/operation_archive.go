@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	_ "modernc.org/sqlite"
 )
@@ -113,27 +114,36 @@ func (s *Server) loadOperations() error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	d := json.NewDecoder(f)
-	if err = d.Decode(&s.operations); err != nil {
-		return err
+	if err = d.Decode(&s.operations); err == nil {
+		var extra any
+		if d.Decode(&extra) != io.EOF {
+			err = errors.New("invalid operation journal")
+		}
 	}
-	var extra any
-	if err = d.Decode(&extra); err != io.EOF {
-		return errors.New("invalid operation journal")
+	// Close the reader before compactOperations replaces the file on Windows.
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
 	}
 	if s.operations == nil {
 		s.operations = map[string]operation{}
 	}
-	// The prior host process cannot complete an admitted authorization invocation.
-	// Its grant effect is still unknown; retain the original reference for reads
-	// and a separate explicit authorization rather than replaying the write.
+	// The prior host can no longer complete its HTTP call. Only a recorded
+	// native reference lets a subsequent read reconcile a queued submission.
 	for id, op := range s.operations {
-		if (op.BotConnection != nil || op.Remote) && op.State == "pending" {
-			op.State = "complete"
-			op.Error = "operation_unconfirmed"
-			s.operations[id] = op
+		if op.State != "pending" {
+			continue
 		}
+		switch {
+		case op.BotConnection != nil || op.Remote:
+			op.Error = "operation_unconfirmed"
+		case op.Native != nil && op.Native.Owner != "" && op.Native.ID != "":
+			op.Value, _ = json.Marshal(api.Receipt{ID: op.Native.ID, Outcome: "unknown"})
+		default:
+			continue
+		}
+		op.State = "complete"
+		s.operations[id] = op
 	}
 	return s.compactOperations()
 }

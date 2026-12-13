@@ -50,6 +50,7 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 		return nil, err
 	}
 	back := core.Backend
+	s.bindDraftBatches(back)
 	s.workerTasks = back.WorkerTasks
 	s.workerTerminalAvailable = func(ctx context.Context, id string) bool {
 		_, err := core.WorkTerminal(ctx, id)

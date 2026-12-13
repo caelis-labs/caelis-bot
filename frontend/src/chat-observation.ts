@@ -1,3 +1,5 @@
+import type { Item, Receipt, Snapshot, Submission } from './backend/contract';
+
 // Revisions are ordered only within one service epoch. Outbox and status changes
 // can share a revision; also fence request order and the visible-surface lifetime.
 export class ConversationOrder {
@@ -75,14 +77,32 @@ export function acceptedDraftSettled(request: {text:string;fileIds:string[];refe
  return !sameDraft || next.revision>revision;
 }
 
-export function canRestoreAcceptedDraft(submittedEdit:number,currentEdit:number,composing:boolean):boolean {
+export function canRestoreDraft(submittedEdit:number,currentEdit:number,composing:boolean):boolean {
  return submittedEdit===currentEdit&&!composing;
 }
 
-export function visibleDraftFiles<T extends {id:string}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}): T[] {
- if(!draft.cleanupPending)return [...files];
- const consumed=new Set(draft.consumedFileIds??[]);
- return files.filter(file=>!consumed.has(file.id));
+// A late, inconclusive return must not add an earlier batch to the next draft.
+// This only controls visibility. Native receipt handling owns file consumption.
+export function finishFileBatch(sending:Map<string,string[]>,id:string,outcome:string,keepUnconfirmed:boolean) {
+ if(keepUnconfirmed&&sending.get(id)?.length&&outcome!=='accepted'&&outcome!=='rejected')return;
+ sending.delete(id);
+}
+
+export function visibleDraftFiles<T extends {id:string;reserved?:boolean}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}, sending: Iterable<string[]> = []): T[] {
+ const reserved=new Set(draft.cleanupPending?draft.consumedFileIds:[]);
+ for(const batch of sending)for(const id of batch)reserved.add(id);
+ return files.filter(file=>!file.reserved&&!reserved.has(file.id));
+}
+
+// The native selection also holds rejected batches. Only an explicit restore
+// (or an unchanged original editor) may attach one to a new submission.
+export function composerFiles<T extends {id:string;submitted?:boolean}>(selection:readonly T[],restored:readonly string[]) {
+ const files:T[]=[],unsent:T[]=[];
+ for(const file of selection){
+  if(file.submitted&&!restored.includes(file.id))unsent.push(file);
+  else files.push(file);
+ }
+ return {files,unsent};
 }
 
 // Only retry observations. Cancellation fences late results, and success stops
@@ -97,19 +117,60 @@ export function retryRead<T>(read:()=>Promise<T>,accept:(value:T)=>void,failed:(
  return()=>{active=false;if(timer!==undefined)clearTimeout(timer);};
 }
 
-// Chat rows and streaming text do not change the editor's controls. Compare only
-// the snapshot facts consumed by Composer, so a new history projection cannot
-// schedule an editor render.
-type ComposerReceipt={id:string;outcome:string;pending?:boolean};
-const sameReceipt=(a?:ComposerReceipt,b?:ComposerReceipt)=>a?.id===b?.id&&a?.outcome===b?.outcome&&!!a?.pending===!!b?.pending;
+export type ComposerAttempt = {
+ request:Submission;progress:SubmissionProgress;processEpoch?:string;currentTurn?:string;editRevision:number;
+};
 
-export function sameComposerSnapshot(a:{connection:string;connectionIssue?:string;phase:string;maintenance?:string;canSend:boolean;canSteer:boolean;canInterrupt:boolean;lastReceipt:ComposerReceipt;quotedReceipt?:ComposerReceipt|null;references:unknown[]}|null,b:typeof a):boolean {
+// Only the host snapshot can prove that a queued input has been taken over.
+// Local optimistic rows and ordinary history must never release the editor.
+function sendingSteers(snapshot:Snapshot) {
+ const ids:string[]=[];
+ if(snapshot.canSteer&&snapshot.currentTurn)for(const item of snapshot.items){
+  if(item.kind==='user'&&item.status==='sending'&&item.turnKey===snapshot.currentTurn&&
+   item.requestId&&item.id===`outgoing:${item.requestId}`)ids.push(item.requestId);
+ }
+ return ids;
+}
+
+export function canComposeNextSteer(snapshot:Snapshot|null,attempt:ComposerAttempt|null,web:boolean):boolean {
+ if(web||!snapshot?.canSteer||attempt?.progress.outcome!=='sending'||
+  attempt.processEpoch!==snapshot.processEpoch||attempt.currentTurn!==snapshot.currentTurn)return false;
+ const {id,quoted}=attempt.request;
+ const receipt=snapshot.quotedReceipt?.id===id?snapshot.quotedReceipt:snapshot.lastReceipt;
+ if(receipt.id===id)return receipt.outcome==='unknown'&&!!receipt.pending;
+ // A quote can be bound to another owner. Only its exact receipt can release it.
+ return !quoted?.localId&&!!attempt.processEpoch&&sendingSteers(snapshot).includes(id);
+}
+
+// Each rejection belongs to its own bubble. Only the first terminal observation
+// of the current submission can touch the editor, even if the direct call is late.
+export function observeRejection(attempt:ComposerAttempt,receipt:Receipt,current:ComposerAttempt|null) {
+ if(receipt.id!==attempt.request.id||receipt.outcome!=='rejected')return null;
+ const updateEditor=current===attempt&&attempt.progress.outcome!=='rejected';
+ if(attempt.progress.observe('rejected')!=='rejected')return null;
+ return {updateEditor,timedOut:receipt.rejection==='steer_reconcile_timeout'};
+}
+
+// A direct rejection may beat the snapshot that replaces its sending row.
+export function userDelivery(item:Item,steerTimedOut=false) {
+ if(item.kind!=='user'||item.questionReply)return null;
+ if(steerTimedOut&&['sending','unknown','rejected'].includes(item.status))return {status:'rejected',label:'chat.steerReconcileTimeout'} as const;
+ if(item.status==='rejected')return {status:'rejected',label:'chat.statusNotSent'} as const;
+ if(item.status==='unknown')return {status:'unknown',label:'chat.statusUnknown'} as const;
+ return null;
+}
+
+const sameReceipt=(a?:Receipt,b?:Receipt)=>a?.id===b?.id&&a?.outcome===b?.outcome&&!!a?.pending===!!b?.pending&&a?.rejection===b?.rejection;
+
+// Compare only the editor's control facts. Streaming text still skips a render.
+export function sameComposerSnapshot(a:Snapshot|null,b:Snapshot|null):boolean {
  if(a===b)return true;
  if(!a||!b)return false;
  return a.connection===b.connection&&a.connectionIssue===b.connectionIssue&&a.phase===b.phase&&a.maintenance===b.maintenance&&
   a.canSend===b.canSend&&a.canSteer===b.canSteer&&a.canInterrupt===b.canInterrupt&&
+  a.processEpoch===b.processEpoch&&a.currentTurn===b.currentTurn&&
   sameReceipt(a.lastReceipt,b.lastReceipt)&&sameReceipt(a.quotedReceipt??undefined,b.quotedReceipt??undefined)&&
-  JSON.stringify(a.references)===JSON.stringify(b.references);
+  JSON.stringify(sendingSteers(a))===JSON.stringify(sendingSteers(b))&&JSON.stringify(a.references)===JSON.stringify(b.references);
 }
 
 // Full replacements save after a quiet period or a bounded typing burst. The

@@ -99,6 +99,7 @@ type Service struct {
 	readClipboard           func() ([]string, []byte, error)
 	picking                 bool
 	files                   []draftFile
+	reservedDraftFileIDs    func() []string
 	nextFile                uint64
 	selectionFile           string
 	selectionError          error

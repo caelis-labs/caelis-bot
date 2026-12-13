@@ -25,8 +25,10 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		return r, errors.New("runtime setup required")
 	}
 	submit := s.submit
+	target := s.currentEngine()
 	if in.SystemOwner != "" {
-		target, err := s.originalResident(&in)
+		var err error
+		target, err = s.originalResident(&in)
 		if err != nil {
 			return api.Receipt{}, err
 		}
@@ -45,6 +47,13 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		in.NativeIngressFence = nativeFence
 	}
 	in.FileIDs, in.ReferenceIDs = nil, nil
+	ctx, slot, prior := reserveSteer(ctx, target, in)
+	if prior.ID != "" {
+		return prior, nil
+	}
+	if slot != nil {
+		defer slot.Release()
+	}
 	in, files, inputErr := s.retainWorkerInputs(ctx, in, files)
 	if inputErr != nil {
 		r.Message = "附件暂不可用，消息未发送；请检查文件后重试。"
@@ -54,9 +63,20 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		r.Message = "图片预览存储暂不可用，消息未发送"
 		return r, nil
 	}
-	staged := s.stageOutgoing(in, files)
+	staged := slot != nil
+	if slot != nil {
+		ctx, r = s.waitSteer(ctx, slot, in, files)
+		if r.ID != "" {
+			return r, nil
+		}
+	} else {
+		staged = s.stageOutgoing(in, files)
+	}
 	r, err := submit(ctx, in, files)
-	if errors.Is(err, api.ErrRecoveryPending) {
+	if errors.Is(err, api.ErrRecoveryPending) && r.Outcome != "accepted" && r.Outcome != "unknown" {
+		if slot != nil {
+			slot.DeferRecovery()
+		}
 		if staged {
 			s.discardOutgoing(in.ID)
 		}

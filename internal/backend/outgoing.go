@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +16,51 @@ type outgoingMessage struct {
 	after string
 }
 
+type steerCheckpointKey struct{}
+
+// WithSteerReceipt lets a host entrance journal the adapter's actual owner
+// before waiting, including quotes targeting another resident.
+func WithSteerReceipt(ctx context.Context, checkpoint func(owner, id string) error) context.Context {
+	return context.WithValue(ctx, steerCheckpointKey{}, checkpoint)
+}
+
+func reserveSteer(ctx context.Context, target api.Engine, in api.Submission) (context.Context, api.SteerReservation, api.Receipt) {
+	queue, ok := target.(api.SteerQueue)
+	if !ok {
+		return ctx, nil, api.Receipt{}
+	}
+	ctx, slot, prior := queue.ReserveSteer(ctx, in)
+	if checkpoint, _ := ctx.Value(steerCheckpointKey{}).(func(string, string) error); slot != nil && checkpoint != nil {
+		if slot.ChatOwner() == "" || checkpoint(slot.ChatOwner(), in.ID) != nil {
+			slot.Release()
+			return ctx, nil, api.Receipt{ID: in.ID, Outcome: "rejected"}
+		}
+	}
+	return ctx, slot, prior
+}
+
+// Waiting inputs have their own display and immutable files, but only the
+// head can own the composer's dispatch journal or consume a file selection.
+func (s *Service) waitSteer(ctx context.Context, slot api.SteerReservation, input api.Submission, files []api.InputFile) (context.Context, api.Receipt) {
+	if !s.stageInput(input, files, slot) {
+		if prior := s.chatReceipt(ctx, input.ID); prior.ID != "" {
+			return ctx, prior
+		}
+		return ctx, api.Receipt{ID: input.ID, Outcome: "unknown"}
+	}
+	ctx, stopped := slot.Wait(ctx)
+	if stopped.ID != "" {
+		s.finishOutgoing(input.ID, stopped)
+		s.recordInput(input, files, stopped)
+	}
+	return ctx, stopped
+}
+
 func (s *Service) stageOutgoing(input api.Submission, files []api.InputFile) bool {
+	return s.stageInput(input, files, nil)
+}
+
+func (s *Service) stageInput(input api.Submission, files []api.InputFile, slot api.SteerReservation) bool {
 	v := s.currentEngine().Snapshot()
 	text := input.Text
 	for _, f := range files {
@@ -34,10 +80,23 @@ func (s *Service) stageOutgoing(input api.Submission, files []api.InputFile) boo
 	}
 	item := api.Item{ID: "outgoing:" + input.ID, RequestID: input.ID, Kind: "user", Text: strings.TrimSpace(text), Status: "sending", SeenAt: time.Now().UnixMicro(), Artifacts: []api.Artifact{}}
 	item.Quoted, item.ChatOwner = api.BoundQuote(input.Quoted), input.SystemOwner
+	at := len(s.outbox)
+	if slot != nil {
+		item.TurnKey, item.SeenAt = slot.TurnKey(), slot.ReceivedAt()
+		item.ChatOwner = slot.ChatOwner()
+		// An earlier upload can finish staging after a later one. Insert it
+		// before that row and preserve the original transcript anchor.
+		for i, later := range s.outbox {
+			if later.item.ChatOwner == item.ChatOwner && later.item.TurnKey == item.TurnKey && later.item.SeenAt > item.SeenAt {
+				at, after, s.outbox[i].after = i, later.after, item.ID
+				break
+			}
+		}
+	}
 	if !input.ScreenInput {
 		item.Media = s.messageMedia.Presentation(input.ID)
 	}
-	s.outbox = append(s.outbox, outgoingMessage{item: item, after: after})
+	s.outbox = slices.Insert(s.outbox, at, outgoingMessage{item: item, after: after})
 	s.presentationRevision++
 	return true
 }
@@ -97,7 +156,10 @@ func (s *Service) recordInput(input api.Submission, files []api.InputFile, recei
 	s.mu.Lock()
 	for _, pending := range s.outbox {
 		if pending.item.RequestID == input.ID {
-			item.SeenAt = pending.item.SeenAt
+			item.SeenAt, item.TurnKey = pending.item.SeenAt, pending.item.TurnKey
+			if pending.item.ChatOwner != "" {
+				item.ChatOwner = pending.item.ChatOwner
+			}
 			break
 		}
 	}
@@ -168,6 +230,12 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 		if pending.item.ChatOwner != "" && v.QuotedReceipt != nil && v.QuotedReceipt.ID == pending.item.RequestID {
 			receipt = *v.QuotedReceipt
 		}
+		if receipt.ID != pending.item.RequestID && pending.item.Status == "unknown" {
+			// LastReceipt can already belong to the next steer after recovery.
+			if reader, ok := s.currentEngine().(api.SubmissionReceiptReader); ok {
+				receipt = reader.ReadSubmissionReceipt(pending.item.RequestID)
+			}
+		}
 		if receipt.ID == pending.item.RequestID && receipt.Outcome != "" &&
 			(pending.item.ChatOwner == "" || receipt.ChatOwner == pending.item.ChatOwner) {
 			status := outgoingStatus(receipt)
@@ -175,7 +243,7 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 				pending.item.Status = status
 				s.presentationRevision++
 				_ = s.messageMedia.Mark(pending.item.RequestID, pending.item.Text, status)
-				if s.chat != nil && (status == "unknown" || status == "rejected") {
+				if s.chat != nil && status != "sending" {
 					recorded := pending.item
 					if recorded.ChatOwner == "" {
 						recorded.ChatOwner = receipt.ChatOwner
@@ -191,7 +259,7 @@ func (s *Service) presentOutgoing(v api.Snapshot) api.Snapshot {
 		// receipt arrived after its original anchor left that window.
 		if !awaitingHistory && (pending.item.Status == "accepted" || pending.item.Status == "rejected") {
 			anchored := false
-			for _, item := range v.Items {
+			for _, item := range items {
 				if item.ID == pending.after || item.RequestID != "" && "outgoing:"+item.RequestID == pending.after {
 					anchored = true
 					break

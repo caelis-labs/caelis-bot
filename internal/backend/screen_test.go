@@ -121,7 +121,7 @@ func TestScreenMediaRestoresPresentationWithoutChangingRuntime(t *testing.T) {
 	if url, err := restored.ScreenImage(view.Screen.Images[0].ID, true); err != nil || (!strings.HasPrefix(url, "data:image/png;base64,") && !strings.HasPrefix(url, "data:image/jpeg;base64,")) {
 		t.Fatal(url, err)
 	}
-	if ScreenSnapshot(restored).Items[0].Text != raw || e.input.Text != raw {
+	if e.Snapshot().Items[0].Text != raw || e.input.Text != raw || ScreenReceipt(restored, input.ID).Outcome != "accepted" {
 		t.Fatal("presentation changed model input")
 	}
 }

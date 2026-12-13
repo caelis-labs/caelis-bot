@@ -275,6 +275,11 @@ func (s *Inputs) Retain(ctx context.Context, submission, modelInput string, file
 			return nil, nil, err
 		}
 		digest := inputHash(data)
+		// A restored draft can reference an earlier content-addressed copy.
+		// Never turn a damaged copy into new bytes under another request ID.
+		if filepath.Dir(file.Path) == filepath.Join(s.root, "bytes") && filepath.Base(file.Path) != digest {
+			return nil, nil, ErrInputUnavailable
+		}
 		ref := InputReference{ID: inputReference(key, index, digest), Name: file.Name, SHA256: digest, Size: int64(len(data))}
 		refs = append(refs, ref)
 		contents = append(contents, data)

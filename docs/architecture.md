@@ -363,8 +363,16 @@ Worker may still have an unresolved input outcome. Completed/not-loaded is not a
 Draft restoration never sends. Exact receipts reconcile optimistic messages; rejection/
 uncertainty retains content without overwriting newer edits. An in-flight draft save can
 cross the automatic clear for its named accepted submission when no user edit has
-advanced that revision. Screen submissions have
-independent receipts. Stop records its exact target before dispatch and cannot affect a
+advanced that revision.
+
+Before a queued Caelis input becomes visible, the host binds its file IDs to
+the submitted bytes. A later pick of the same path gets a new ID. Rejection
+keeps the original selection separate from newer edits, including after reload.
+Restore adds the retained version to the editor. Picking again selects the
+current file. Neither action sends a message. A pending receipt keeps its
+selection reserved, and acceptance consumes only the matching IDs.
+
+Screen submissions have independent receipts. Stop records its exact target before dispatch and cannot affect a
 newer execution. Cancellation after dispatch may be unknown, never presumed unexecuted.
 
 Failures degrade only their owning capability. Raw errors, protocol states, retries and

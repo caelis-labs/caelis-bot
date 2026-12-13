@@ -206,6 +206,49 @@ func (s *Service) persistDraft(d api.Draft, send *draftSend) error {
 	}
 	return nil
 }
+
+// ReservedDraftFileIDs separates earlier batches from the editable selection.
+// Include an unresolved dispatch even after its submitting call has returned.
+func ReservedDraftFileIDs(s *Service) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	if send := s.draftSend; send != nil && send.Outcome != "rejected" {
+		ids = slices.Clone(send.FileIDs)
+	}
+	for id := range s.reservedFiles {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (s *Service) reserveFiles(ids []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if s.reservedFiles[id] || s.draftSend != nil && slices.Contains(s.draftSend.FileIDs, id) {
+			return false
+		}
+	}
+	if s.reservedFiles == nil {
+		s.reservedFiles = map[string]bool{}
+	}
+	for _, id := range ids {
+		s.reservedFiles[id] = true
+	}
+	return true
+}
+
+func (s *Service) releaseFiles(ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		delete(s.reservedFiles, id)
+	}
+}
+
 func (s *Service) reserveDraftSend(input api.Submission, revision uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

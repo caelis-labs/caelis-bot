@@ -68,6 +68,7 @@ type Service struct {
 	pendingDraftRevision        uint64
 	quotedDraftReceipt          api.Receipt
 	draftSend                   *draftSend
+	reservedFiles               map[string]bool
 	draftReconcileMu            sync.Mutex
 	outbox                      []outgoingMessage
 	botStatus                   func() string
@@ -91,6 +92,8 @@ type Service struct {
 	submitUser                  func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
 	files                       func([]string) ([]api.InputFile, error)
 	consumeFiles                func([]string) error
+	pinDraftFiles               func(string, []string, []api.InputFile) error
+	draftFileSubmissions        func() []string
 	submissionObserver          func(api.Submission, []api.InputFile, api.Receipt)
 	commandHandler              func(context.Context, api.Submission) (api.Receipt, bool, error)
 	questionDismisser           func(context.Context, string, string, string) string
@@ -853,7 +856,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 
 	target := s.currentEngine()
 	submit := s.submit
-	var quotedFile api.InputFile
+	var quotedItem api.Item
 	if source != "" {
 		if prior := s.chatReceipt(ctx, input.ID); prior.ID != "" {
 			return prior, nil
@@ -867,30 +870,45 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		if err != nil {
 			return originalChatRefusal(input.ID), nil
 		}
-		if input.Quoted != nil && input.Quoted.ImageID != "" {
-			if resolveLocalQuote != nil {
-				quotedFile, err = resolveLocalQuote(item, input.Quoted.ImageID)
-			} else {
-				quotedFile, err = s.quotedMediaFile(item, input.Quoted.ImageID)
-			}
-			if err != nil {
-				return originalChatRefusal(input.ID), nil
-			}
-		}
+		quotedItem = item
 		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 			return s.submitOriginal(ctx, target, in, files)
 		}
 	}
 
+	ctx, slot, prior := reserveSteer(ctx, target, input)
+	if prior.ID != "" {
+		return prior, nil
+	}
+	if slot != nil {
+		defer slot.Release()
+	}
 	s.mu.Lock()
 	_, readsNativeReceipt := target.(api.SubmissionReceiptReader)
 	journalsDraft := fromComposer && (len(input.FileIDs) > 0 || readsNativeReceipt && s.draftFile != "")
 	blocked := s.draftSend != nil && (journalsDraft || s.draftSend.ID == input.ID)
 	s.mu.Unlock()
-	if blocked {
+	if blocked && slot == nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "请先核对上一条消息的发送结果"}, nil
 	}
 
+	if fromComposer && len(input.FileIDs) > 0 && slot != nil {
+		if !s.reserveFiles(input.FileIDs) {
+			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
+		}
+		defer s.releaseFiles(input.FileIDs)
+	}
+	var quotedFile api.InputFile
+	if source != "" && input.Quoted != nil && input.Quoted.ImageID != "" {
+		if resolveLocalQuote == nil {
+			resolveLocalQuote = s.quotedMediaFile
+		}
+		var err error
+		quotedFile, err = resolveLocalQuote(quotedItem, input.Quoted.ImageID)
+		if err != nil {
+			return originalChatRefusal(input.ID), nil
+		}
+	}
 	var files []api.InputFile
 	if fromComposer && s.files != nil {
 		var err error
@@ -909,12 +927,40 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	if err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "附件暂不可用，消息未发送；请检查文件后重试。"}, nil
 	}
+	// Publish the exact prepared selection before exposing the queued row.
+	// The composer can start another draft as soon as it sees that row.
+	if fromComposer && slot != nil && len(input.FileIDs) != 0 {
+		s.mu.Lock()
+		pin := s.pinDraftFiles
+		s.mu.Unlock()
+		if pin != nil {
+			if err := pin(input.ID, input.FileIDs, files); err != nil {
+				return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
+			}
+		}
+	}
 	if err := s.retainMessageMedia(projected, files); err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "图片预览存储暂不可用，消息未发送"}, nil
 	}
+	if slot != nil {
+		var stopped api.Receipt
+		ctx, stopped = s.waitSteer(ctx, slot, input, files)
+		if stopped.ID != "" {
+			return stopped, nil
+		}
+		if journalsDraft {
+			// The preceding call may have returned unknown. Read its exact
+			// receipt again after the queue has reconciled the native operation.
+			s.Draft()
+		}
+	}
 	if journalsDraft {
 		if err := s.reserveDraftSend(input, draftRevision); err != nil {
-			s.messageMedia.Resolve(input.ID)
+			if slot != nil {
+				s.discardOutgoing(input.ID)
+			} else {
+				s.messageMedia.Resolve(input.ID)
+			}
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
 	}
@@ -925,7 +971,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		s.pendingDraftRevision = s.draft.Revision
 	}
 	s.mu.Unlock()
-	staged := s.stageOutgoing(projected, files)
+	staged := slot != nil || s.stageOutgoing(projected, files)
 	if !staged && source != "" {
 		if journalsDraft {
 			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "unknown"})

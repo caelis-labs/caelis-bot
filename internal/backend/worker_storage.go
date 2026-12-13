@@ -43,7 +43,13 @@ func WithWorkerFileStorage(ctx context.Context, s *Service, inputRoot string, cl
 	for _, pending := range s.outbox {
 		keep.Submissions = append(keep.Submissions, pending.item.RequestID)
 	}
+	draftFiles := s.draftFileSubmissions
 	s.mu.Unlock()
+	// An unsent batch may have no permanent chat row yet. Consult the
+	// selection outside mu, just as when consuming an accepted batch.
+	if draftFiles != nil {
+		keep.Submissions = append(keep.Submissions, draftFiles()...)
+	}
 	if chat != nil {
 		refs, err := chat.WorkerFileReferences(ctx)
 		keep.Submissions = append(keep.Submissions, refs.Submissions...)

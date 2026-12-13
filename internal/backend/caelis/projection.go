@@ -245,7 +245,8 @@ func (s *Session) snapshotLocked() api.Snapshot {
 		}
 	}
 	unknown := v != nil && value(v.State.Run.Status) == "unknown"
-	dispatching := false
+	dispatching, blocksSteer := false, false
+	steerPath := "/sessions/" + idPath(s.state.Session.SessionId) + "/steer"
 	if s.pluginConfigurationUnconfirmedLocked() {
 		unknown = true
 	}
@@ -253,6 +254,15 @@ func (s *Session) snapshotLocked() api.Snapshot {
 		if j.Outcome == "unknown" && j.Path != workspaceTrustPath && id != s.sendingScheduled && !s.workerOperationLocked(j) && !j.deferredRenewal(id) && !s.pastResidentOperationLocked(j.Path) {
 			if s.dispatching[id] {
 				dispatching = true
+				// A live resident steer can accept another FIFO reservation.
+				// Other mutations, including decisions, keep their original fence.
+				if j.Path != steerPath || j.Work != nil || j.TurnID != out.CurrentTurn {
+					blocksSteer = true
+				} else {
+					// A live, request-bound observation lets the desktop composer
+					// prepare another input. Never persist Pending across a restart.
+					out.LastReceipt = api.Receipt{ID: id, ChatOwner: out.ChatOwner, Outcome: "unknown", Pending: true}
+				}
 			} else {
 				unknown = true
 			}
@@ -268,7 +278,8 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	}
 	out.CanSend = s.connected && !s.closed && !unknown && !dispatching && v != nil && !value(v.State.Run.Active) && v.State.Approval.Active == nil
 	// Worker approval does not turn the secretary's input into a steer action.
-	out.CanSteer = s.connected && !s.closed && !unknown && !dispatching && v != nil && value(v.State.Run.Active) && value(v.State.Run.TurnId) != "" && value(v.State.Run.HandleId) != "" && value(v.State.Run.RunId) != ""
+	target := s.activeSteerLocked().Target
+	out.CanSteer = s.connected && !s.closed && !unknown && !blocksSteer && target.TurnId != "" && target.HandleId != "" && target.RunId != ""
 	if v != nil {
 		var past []api.Item
 		for _, sid := range s.state.PastSessions {
@@ -1242,7 +1253,7 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	if op.OperationId != receiptID || j.ManualMCP != nil && !j.ManualMCP.matchesReceipt(op) {
+	if op.OperationId != receiptID || !matchesSteerReceipt(j, op) || j.ManualMCP != nil && !j.ManualMCP.matchesReceipt(op) {
 		return errors.New("Caelis 操作恢复回执不匹配")
 	}
 	if j.ManualMCP != nil && op.Outcome == "accepted" {
@@ -1284,7 +1295,7 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 	}
 	j.Outcome = string(op.Outcome)
 	j.PendingInput = nil
-	if op.Target != nil {
+	if op.Target != nil && op.Target.TurnId != nil {
 		j.TurnID = value(op.Target.TurnId)
 	}
 	if !strings.HasSuffix(j.Path, "/steer") {

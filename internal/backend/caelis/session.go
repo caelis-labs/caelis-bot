@@ -42,7 +42,8 @@ type Session struct {
 	retainedWorkers       bool
 	workSourceIdentity    string
 	sendingScheduled      string
-	dispatching           map[string]bool // Live POSTs; durable unknown journals also survive crashes.
+	dispatching           map[string]bool     // Live POSTs; durable unknown journals also survive crashes.
+	steers                []*steerReservation // Resident input only. Approvals and stops never join this queue.
 	scheduledPreviousTurn string
 	diagnostics           *diagnosticlog.Logger
 	mu                    sync.Mutex

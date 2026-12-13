@@ -257,18 +257,34 @@ func (s *Server) register(a action) {
 		// that engine across dispatch so a later binding cannot claim its reply.
 		var beforeOwner string
 		var engine api.Engine
-		if a.NativeReceipt {
+		var native *nativeReceipt
+		var submission api.Submission
+		if a.NativeReceipt && len(in.Args) == 1 && json.Unmarshal(in.Args[0], &submission) == nil {
 			engine = s.services.Backend.CurrentRuntimeBinding().Engine
 			beforeOwner = engine.Snapshot().RuntimeOwner
+			ctx = backend.WithSteerReceipt(ctx, func(chatOwner, id string) error {
+				if chatOwner == "" || id == "" || id != submission.ID {
+					return errors.New("invalid steering receipt target")
+				}
+				ref := &nativeReceipt{Owner: chatOwner, ID: id}
+				if err := s.checkpointSteer(in.ID, owner, fingerprint, ref); err != nil {
+					return err
+				}
+				native = ref
+				return nil
+			})
 		}
 		if authorization != nil {
 			ctx = context.WithValue(ctx, botConnectionCallKey{}, authorization)
 		}
 		value, e := invoke(api.WithSetupAccess(ctx, "web:"+owner), in.Args)
-		var native *nativeReceipt
-		var submission api.Submission
-		if receipt, ok := value.(api.Receipt); ok && a.NativeReceipt && receipt.ID != "" &&
-			len(in.Args) == 1 && json.Unmarshal(in.Args[0], &submission) == nil && receipt.ID == submission.ID {
+		if native != nil {
+			receipt, _ := value.(api.Receipt)
+			if receipt.ID != native.ID || receipt.ChatOwner != "" && receipt.ChatOwner != native.Owner || receipt.Outcome == "" {
+				value = api.Receipt{ID: native.ID, Outcome: "unknown"}
+			}
+		}
+		if receipt, ok := value.(api.Receipt); ok && a.NativeReceipt && receipt.ID != "" && receipt.ID == submission.ID {
 			// A typed terminal submission receipt remains authoritative when the
 			// adapter also returned a diagnostic error.
 			if receipt.Outcome == "rejected" || receipt.Outcome == "accepted" {
@@ -278,7 +294,7 @@ func (s *Server) register(a action) {
 				}
 				e = nil
 			}
-			if receipt.Outcome == "unknown" {
+			if receipt.Outcome == "unknown" && native == nil {
 				owner := receipt.ChatOwner
 				if owner == "" {
 					after := engine.Snapshot()

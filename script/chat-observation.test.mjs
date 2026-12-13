@@ -1,7 +1,117 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreAcceptedDraft,visibleDraftFiles,readDraftAndFiles,retryRead,sameComposerSnapshot} from '../frontend/src/chat-observation.ts';
+import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreDraft,composerFiles,visibleDraftFiles,finishFileBatch,readDraftAndFiles,retryRead,sameComposerSnapshot,canComposeNextSteer,observeRejection,userDelivery} from '../frontend/src/chat-observation.ts';
+import {canSubmit} from '../frontend/src/chat-presentation.ts';
 import {settingsDestination,settingsSections} from '../frontend/src/settings-navigation.ts';
+
+const steerTarget={processEpoch:'host',currentTurn:'turn'};
+const steerAttempt=id=>({...steerTarget,request:{id,text:'same text',fileIds:[`file-${id}`],referenceIds:[]},editRevision:3,progress:new SubmissionProgress()});
+const sendingRow=id=>({id:`outgoing:${id}`,requestId:id,status:'sending',kind:'user',turnKey:'turn',text:'same text'});
+const head={...steerTarget,connection:'ready',phase:'sending',canSteer:true,canSend:false,canInterrupt:true,references:[],
+ lastReceipt:{id:'A',outcome:'unknown',pending:true},items:[sendingRow('A')]};
+
+test('desktop can send C once the host queues B while A is still in flight',()=>{
+ const a=steerAttempt('A'),b=steerAttempt('B'),c=steerAttempt('C');
+ assert.equal(canComposeNextSteer(head,a,false),true);
+ assert.equal(canComposeNextSteer(head,b,false),false,'the head receipt does not own B');
+ const queued={...head,items:[...head.items,sendingRow('B')]};
+ assert.equal(sameComposerSnapshot(head,queued),false,'only the host row changed');
+ assert.equal(canComposeNextSteer(queued,b,false),true);
+ assert.equal(canSubmit(queued),true);
+ assert.equal(b.progress.outcome,'sending','handoff is not acceptance');
+ assert.equal(canComposeNextSteer(queued,c,false),false);
+ assert.equal(sameComposerSnapshot(queued,{...queued,items:[...queued.items,{kind:'assistant',text:'stream'}]}),true);
+ assert.equal(canComposeNextSteer({...queued,lastReceipt:{id:'',outcome:''}},b,false),true);
+ assert.equal(canComposeNextSteer(queued,b,true),false);
+ assert.equal(canComposeNextSteer(head,a,true),false);
+});
+
+test('only a matching desktop steer in the original owner and turn releases the composer',()=>{
+ const b=steerAttempt('B'),row=sendingRow('B'),queued={...head,items:[row]};
+ for(const change of [{turnKey:''},{turnKey:'other'},{kind:'assistant'},{status:'accepted'},{status:'unknown'},
+  {status:'rejected'},{id:'history:B'},{requestId:'A'}]){
+  const other={...head,items:[{...row,...change}]};
+  assert.equal(canComposeNextSteer(other,b,false),false,JSON.stringify(change));
+  assert.equal(sameComposerSnapshot(queued,other),false);
+ }
+ for(const change of [{canSteer:false},{processEpoch:'replacement'},
+  {currentTurn:'next',items:[{...row,turnKey:'next'}]},{lastReceipt:{id:'B',outcome:'unknown'}},
+  {lastReceipt:{id:'B',outcome:'rejected'}}]){
+  const changed={...queued,...change};
+  assert.equal(canComposeNextSteer(changed,b,false),false,JSON.stringify(change));
+  assert.equal(sameComposerSnapshot(queued,changed),false);
+ }
+ b.request.quoted={localId:'other-conversation'};
+ assert.equal(canComposeNextSteer(queued,b,false),false);
+ const exact={...queued,quotedReceipt:{id:'B',outcome:'unknown',pending:true}};
+ assert.equal(canComposeNextSteer(exact,b,false),true);
+ b.progress.observe('rejected');
+ assert.equal(canComposeNextSteer(exact,b,false),false);
+});
+
+test('a steer reconciliation timeout shows not sent and preserves the original draft and file batch',()=>{
+ const b=steerAttempt('B'),receipt={id:'B',outcome:'rejected',rejection:'steer_reconcile_timeout'};
+ const pendingFiles=new Map([['A',['file-A']],['B',b.request.fileIds],['C',['file-C']]]);
+ const files=['file-A','file-B','file-C'].map(id=>({id}));
+ const result=observeRejection(b,receipt,b);
+ assert.equal(result.updateEditor,true);
+ assert.equal(canRestoreDraft(b.editRevision,3,false),true);
+ assert.equal(b.progress.outcome,'rejected');
+ assert.throws(()=>b.progress.synchronize(async()=>{}));
+ finishFileBatch(pendingFiles,receipt.id,b.progress.outcome,true);
+ assert.deepEqual(visibleDraftFiles(files,{},pendingFiles.values()),[files[1]]);
+ for(const status of ['sending','unknown','rejected']){
+  assert.deepEqual(userDelivery({...sendingRow('B'),status},result.timedOut),{status:'rejected',label:'chat.steerReconcileTimeout'});
+ }
+ assert.equal(userDelivery(sendingRow('A')),null);
+ assert.equal(userDelivery({...sendingRow('A'),status:'unknown'}).label,'chat.statusUnknown');
+ assert.equal(userDelivery({...sendingRow('A'),status:'rejected'}).label,'chat.statusNotSent');
+ assert.equal(observeRejection(b,receipt,b).updateEditor,false,'a late duplicate cannot restore twice');
+ assert.equal(b.progress.observe('accepted'),'rejected');
+});
+
+test('a late steer timeout keeps its own feedback without replacing a newer draft or submission',()=>{
+ const receipt={id:'B',outcome:'rejected',rejection:'steer_reconcile_timeout'};
+ const b=steerAttempt('B'),c=steerAttempt('C');
+ assert.equal(observeRejection(c,receipt,c),null);
+ const earlier=observeRejection(b,receipt,c);
+ assert.deepEqual(earlier,{updateEditor:false,timedOut:true});
+ assert.equal(c.progress.outcome,'sending');
+ const edited=steerAttempt('B');
+ assert.equal(observeRejection(edited,receipt,edited).timedOut,true);
+ assert.equal(canRestoreDraft(edited.editRevision,4,false),false);
+ assert.equal(canRestoreDraft(edited.editRevision,3,true),false);
+ const accepted=steerAttempt('B');accepted.progress.observe('accepted');
+ assert.equal(observeRejection(accepted,receipt,accepted),null);
+ const rejected={...head,lastReceipt:{id:'B',outcome:'rejected'}};
+ assert.equal(sameComposerSnapshot(rejected,{...rejected,lastReceipt:receipt}),false);
+});
+
+test('a late unknown desktop steer keeps its files out of newer batches until its own terminal receipt',()=>{
+ const files=['a','b','c'].map(id=>({id}));
+ const sending=new Map([['A',['a']],['B',['b']]]);
+ const visible=()=>visibleDraftFiles(files,{},sending.values());
+ finishFileBatch(sending,'A','pending',true);
+ finishFileBatch(sending,'A','unknown',true);
+ assert.deepEqual(visible(),[files[2]]);
+ finishFileBatch(sending,'B','rejected',true);
+ assert.deepEqual(visible(),[files[1],files[2]]);
+ finishFileBatch(sending,'A','accepted',true);
+ assert.deepEqual(visibleDraftFiles(files,{cleanupPending:true,consumedFileIds:['a']},sending.values()),[files[1],files[2]]);
+ assert.equal(sending.size,0);
+ sending.set('web',['c']);
+ finishFileBatch(sending,'web','unknown',false);
+ assert.deepEqual(visible(),files);
+});
+
+test('a picker refresh excludes every in-flight steer and only its own batch settles',()=>{
+ const files=['a','b','c'].map(id=>({id}));
+ const sending=new Map([['first',['a']],['second',['b']]]);
+ assert.deepEqual(visibleDraftFiles(files,{},sending.values()),[files[2]]);
+ sending.delete('first');
+ assert.deepEqual(visibleDraftFiles(files,{cleanupPending:true,consumedFileIds:['a']},sending.values()),[files[2]]);
+ assert.deepEqual(visibleDraftFiles(files,{},sending.values()),[files[0],files[2]]);
+});
 
 test('a late poll cannot replace a refreshed outbox at the same backend revision',()=>{
  const state=new ConversationOrder();state.reset();
@@ -116,7 +226,7 @@ test('late acceptance does not restore the submitted draft over newer text or at
    return oldFiles.promise;
   });
   savedRevision=draft.revision;
-  if(canRestoreAcceptedDraft(submittedEdit,currentEdit,false))visibleText=draft.text;
+  if(canRestoreDraft(submittedEdit,currentEdit,false))visibleText=draft.text;
   if(fileOrder.accept(fileTicket))visibleFiles=files;
  }));
  await filesStarted.promise;
@@ -130,8 +240,8 @@ test('late acceptance does not restore the submitted draft over newer text or at
  assert.equal(visibleText,'next text');
  assert.deepEqual(visibleFiles,selected);
  assert.deepEqual(saves,[[13,'next text']]);
- assert.equal(canRestoreAcceptedDraft(5,5,true),false);
- assert.equal(canRestoreAcceptedDraft(5,5,false),true);
+ assert.equal(canRestoreDraft(5,5,true),false);
+ assert.equal(canRestoreDraft(5,5,false),true);
 });
 
 test('draft reconciliation reads after an active save and before the next queued replacement',async(t)=>{
@@ -304,4 +414,21 @@ test('a confirmed refusal cannot be downgraded by a late timeout',()=>{
  assert.equal(progress.observe('unknown'),'rejected');
  assert.equal(progress.observe(''),'rejected');
  assert.throws(()=>progress.synchronize(async()=>{}));
+});
+
+test('a rejected same-path batch stays separate from D on refresh, reselect and explicit restore',()=>{
+ const [a,b,c]=['a','b','c'].map(id=>({id,name:'same.png',submitted:true}));
+ const sending=new Map([['A',['a']],['B',['b']],['C',['c']]]);
+ const read=(selection,restored=[])=>composerFiles(visibleDraftFiles(selection,{},sending.values()),restored);
+ assert.deepEqual(read([a,b,c]),{files:[],unsent:[]});
+ finishFileBatch(sending,'A','accepted',true);
+ finishFileBatch(sending,'B','rejected',true);
+ assert.deepEqual(read([{...b,reserved:true},c]),{files:[],unsent:[]});
+ finishFileBatch(sending,'C','accepted',false);
+ assert.deepEqual(read([b]),{files:[],unsent:[b]});
+ const latest={id:'e',name:'same.png'};
+ assert.deepEqual(read([b,latest]),{files:[latest],unsent:[b]});
+ assert.deepEqual(read([b],['b']),{files:[b],unsent:[]});
+ assert.deepEqual(read([b]),{files:[],unsent:[b]});
+ assert.deepEqual(composerFiles(visibleDraftFiles([b],{cleanupPending:true,consumedFileIds:['b']}),['b']),{files:[],unsent:[]});
 });
