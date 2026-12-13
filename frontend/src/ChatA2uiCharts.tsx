@@ -78,6 +78,13 @@ function useChartWidth() {
  return {ref, width: Math.max(200, width)};
 }
 
+function ChartUnavailable({title, weight}: {title?: string; weight?: number}) {
+ const {t} = useI18n();
+ return <div className="chat-a2ui-failure" style={{flex: weight}}>
+  {title && <strong>{title} · </strong>}{t('chat.a2uiChartUnavailable')}
+ </div>;
+}
+
 function CartesianFallbackTable({title, data}: {title?: string; data: NormalizedCartesianData}) {
  const {t} = useI18n();
  return <div className="chat-a2ui-sr-only">
@@ -132,7 +139,7 @@ export function ChatBarChartView(props: {
  const {ref, width} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
  const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
- if (!normalized.data) return null;
+ if (!normalized.data) return <ChartUnavailable title={props.title} weight={props.weight}/>;
  const data = normalized.data;
  const allValues = data.series.flatMap(s => s.values);
  const scale = computeAxisScale(allValues, {includeZero: true, yMin: data.yMin, yMax: data.yMax, tickCount: 5});
@@ -236,7 +243,7 @@ export function ChatLineChartView(props: {
  const {ref, width} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
  const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
- if (!normalized.data) return null;
+ if (!normalized.data) return <ChartUnavailable title={props.title} weight={props.weight}/>;
  const data = normalized.data;
  const allValues = data.series.flatMap(s => s.values);
  const hasNegative = allValues.some(v => v < 0);
@@ -356,7 +363,7 @@ export function ChatPieChartView(props: {
  const titleId = useId();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
  const normalized = normalizePieChart(props);
- if (!normalized.data) return null;
+ if (!normalized.data) return <ChartUnavailable title={props.title} weight={props.weight}/>;
  const data = normalized.data;
  const showPercent = props.showPercent !== false;
 

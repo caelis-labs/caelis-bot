@@ -713,6 +713,79 @@ test('template charts defer relative data but still validate static axis bounds'
  }
 });
 
+test('template charts check literal fields and known lengths independently of row bindings', () => {
+ for (const [chart, property] of [
+  ['BarChart(categories=$labels,values=["bad"])', 'values.0'],
+  ['LineChart(categories=$labels,values=$/missing)', 'values'],
+  ['LineChart(categories=[],values=$points)', 'categories'],
+  ['LineChart(categories=[$label," "],series=$series)', 'categories.1'],
+  ['BarChart(categories=[$label],values=[1,$point])', 'values'],
+  ['BarChart(categories=$labels,series=[{name:"A",values:[]}])', 'series.0.values'],
+  ['LineChart(categories=$labels,series=[{name:$name,values:[1]},{name:"B",values:[1,2]}])', 'series.1.values'],
+  ['LineChart(categories=["A"],series=[{name:" ",values:$points}])', 'series.0.name'],
+  ['BarChart(categories=$labels,series=[{name:"A",values:$points,tone:"neon"}])', 'series.0.tone'],
+  ['BarChart(categories=$labels,series=[$a,$b,$c,$d,$e,$f,$g])', 'series'],
+  ['LineChart(categories=["A","B"],values=[round($point),$/bad])', 'values.1'],
+  ['PieChart(slices=[$slice,{label:$label,value:-1}])', 'slices.1.value'],
+  ['PieChart(slices=[{label:" ",value:$point}])', 'slices.0.label'],
+  ['PieChart(slices=[{label:"A",value:$point,tone:"neon"}])', 'slices.0.tone'],
+  ['PieChart(slices=[{label:$label,value:0}])', 'slices'],
+ ]) {
+  const body = `$/bad = "bad"\n$/rows = []\nroot = List(_template($/rows,chart))\nchart = ${chart}`;
+  const {diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic?.code, 'chart-data', chart);
+  assert.equal(diagnostic.property, property, chart);
+  assert.equal(diagnostic.component, 'chart');
+  assert.equal(diagnostic.line, 4);
+ }
+});
+
+test('template charts render valid rows and localize missing or invalid row data in place', async () => {
+ const {createServer} = await import('vite');
+ const server = await createServer({server:{middlewareMode:true,watch:null,hmr:false}, optimizeDeps:{noDiscovery:true}});
+ try {
+  const views = await server.ssrLoadModule('/src/ChatA2uiCharts.tsx');
+  for (const [kind, args] of [
+   ['BarChart', 'categories=$labels,values=$points'],
+   ['LineChart', 'categories=["A"],series=[{name:$name,values:[calculate("+",round($point),@index())],tone:$tone}]'],
+   ['PieChart', 'slices=[{label:"A",value:$point},{label:$name,value:0}]'],
+  ]) {
+   const body = [
+    '$/rows = [{labels:["A"],points:[7],name:"One",point:7,tone:"success"},{name:"Missing"},{labels:["B"],points:[2,3],name:"Invalid",point:-1,tone:"neon"}]',
+    'root = Column([Text("Before"),List(_template($/rows,chart)),Text("After")])',
+    `chart = ${kind}(title="Report",${args})`,
+   ].join('\n');
+   await withCard(body, async ({find}) => {
+    const view = row => renderToStaticMarkup(createElement(views[`Chat${kind}View`], find('chart', `/rows/${row}`).toJSON()));
+    assert.match(view(0), /<svg.*A.*7/, kind);
+    for (const row of [1, 2]) {
+     const html = view(row);
+     assert.match(html, /Report.*Chart data is missing or invalid\./, kind);
+     assert.doesNotMatch(html, /<svg|@path|neon/);
+    }
+   });
+   for (const [chinese, fallback] of [[false, 'Chart data is missing or invalid.'], [true, '图表数据不完整或有误，无法显示。']]) {
+    const text = projectChannelCard(body, chinese);
+    assert.match(text, /^Before[\s\S]*\| A \| 7 \|[\s\S]*After$/, kind);
+    assert.equal(text.split(`**Report** · ${fallback}`).length, 3, kind);
+    assert.doesNotMatch(text, /@path|neon/);
+   }
+  }
+ } finally { await server.close(); }
+});
+
+test('chart resolution exceptions stay local to the affected row in static channels', t => {
+ const resolve = DataContext.prototype.resolveDynamicValue;
+ t.mock.method(DataContext.prototype, 'resolveDynamicValue', function(value, ...args) {
+  if (value?.['@path'] === 'points' && this.path === '/rows/0') throw Error('private expression failure');
+  return resolve.call(this, value, ...args);
+ });
+ const body = '$/rows = [{points:[1]},{points:[2]}]\nroot = List(_template($/rows,chart))\nchart = BarChart(categories=["A"],values=$points)';
+ const text = projectChannelCard(body, false);
+ assert.match(text, /^- Chart data is missing or invalid\.\n- \| Category[\s\S]*\| A \| 2 \|$/);
+ assert.doesNotMatch(text, /private expression|\| A \| 1 \|/);
+});
+
 test('chart resolution exceptions become field diagnostics at the compiler boundary', t => {
  const resolve = DataContext.prototype.resolveDynamicValue;
  t.mock.method(DataContext.prototype, 'resolveDynamicValue', function(value, ...args) {

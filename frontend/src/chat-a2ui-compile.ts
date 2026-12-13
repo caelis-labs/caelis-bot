@@ -4,7 +4,7 @@ import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/valida
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions.ts';
 import {chatCatalog, formComponents, maxChatInstances, type FlowChart} from './chat-a2ui-catalog.ts';
-import {cartesianBoundsIssue, maxChartCategories, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
+import {deferredChartValue, maxChartCategories, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
@@ -157,12 +157,21 @@ function gridIssue(body: string, components: ChatComponent[]) {
  }
 }
 
-function usesRelativePath(value: unknown): boolean {
+function needsRow(value: unknown): boolean {
  if (!value || typeof value !== 'object') return false;
- if (Array.isArray(value)) return value.some(usesRelativePath);
  const record = value as Record<string, unknown>;
- if (typeof record['@path'] === 'string' && !record['@path'].startsWith('/')) return true;
- return Object.values(record).some(usesRelativePath);
+ if (typeof record['@path'] === 'string') return !record['@path'].startsWith('/');
+ return record['@call'] === '@index' || Object.values(record).some(needsRow);
+}
+
+// Keep object fields and array lengths visible to validation. Only a binding or
+// a call that depends on the current row must wait for the template instance.
+function staticChartValue(value: unknown): unknown {
+ if (!needsRow(value)) return value;
+ if (Array.isArray(value)) return value.map(staticChartValue);
+ const record = value as Record<string, unknown>;
+ if ('@path' in record || '@call' in record) return deferredChartValue;
+ return Object.fromEntries(Object.entries(record).map(([key, child]) => [key, staticChartValue(child)]));
 }
 
 // Strict schema validation has checked the static fields and positive indices.
@@ -187,8 +196,10 @@ function chartIssue(body: string, components: ChatComponent[], surface: SurfaceM
  for (const component of components) {
   let property: string | undefined;
   const resolve = (key: string) => {
+   if (component[key] === undefined) return;
    property = key;
-   return context.resolveDynamicValue<unknown>(component[key]);
+   // A present binding with no value must not look like an omitted property.
+   return context.resolveDynamicValue<unknown>(staticChartValue(component[key])) ?? null;
   };
   try {
    if (component.component === 'FlowChart') {
@@ -198,15 +209,12 @@ function chartIssue(body: string, components: ChatComponent[], surface: SurfaceM
     if ((component.values === undefined) === (component.series === undefined)) {
      return componentIssue(body, component, {code: 'chart-data', property: 'values', reason: 'Provide either values or series, never both.'});
     }
-    // Template data is resolved per row, but axis bounds are always static.
-    const failure = usesRelativePath(component.categories) || usesRelativePath(component.series) || usesRelativePath(component.values)
-     ? cartesianBoundsIssue(component.yMin, component.yMax)
-     : normalizeCartesianChart({
-      title: component.title, categories: resolve('categories'), series: resolve('series'), values: resolve('values'),
-      yMin: component.yMin, yMax: component.yMax, unit: component.unit,
-     }).failure;
+    const {failure} = normalizeCartesianChart({
+     title: component.title, categories: resolve('categories'), series: resolve('series'), values: resolve('values'),
+     yMin: component.yMin, yMax: component.yMax, unit: component.unit,
+    });
     if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
-   } else if (component.component === 'PieChart' && !usesRelativePath(component.slices)) {
+   } else if (component.component === 'PieChart') {
     const {failure} = normalizePieChart({slices: resolve('slices'), unit: component.unit});
     if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
    }

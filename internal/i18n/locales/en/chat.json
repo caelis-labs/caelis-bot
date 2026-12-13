@@ -22,6 +22,7 @@
   "a2uiUnsupported": "This browser cannot display the card.",
   "a2uiFlowLinks": "Check the branch labels and connect each step to a later step or end the path.",
   "a2uiChartData": "Check the chart labels, values and matching counts.",
+  "a2uiChartUnavailable": "Chart data is missing or invalid.",
   "a2uiLine": "Line {line}, column {column}",
   "a2uiFileUnavailable": "The saved card file is unavailable.",
   "a2uiInvalidDefinition": "The card definition could not be read.",

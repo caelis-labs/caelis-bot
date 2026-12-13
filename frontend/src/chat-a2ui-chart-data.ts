@@ -37,7 +37,13 @@ export const maxChartCategories = 60;
 export const maxChartSeries = 6;
 export const maxChartSlices = 12;
 
-export function cartesianBoundsIssue(yMin: unknown, yMax: unknown): ChartValidationFailure | undefined {
+// Compiler-only marker. A missing binding at render time resolves to undefined
+// and must still fail validation. Never return partially normalized chart data.
+export const deferredChartValue = Symbol('chart row value');
+type ChartResult<T> = {data: T; failure?: never} | {data?: never; failure: ChartValidationFailure} |
+ {data?: never; failure?: never; deferred: true};
+
+function cartesianBoundsIssue(yMin: unknown, yMax: unknown): ChartValidationFailure | undefined {
  if (yMin !== undefined && (typeof yMin !== 'number' || !Number.isFinite(yMin))) {
   return {property: 'yMin', reason: 'yMin must be a finite number.'};
  }
@@ -51,8 +57,9 @@ export function cartesianBoundsIssue(yMin: unknown, yMax: unknown): ChartValidat
 
 const validTones = new Set<ChartTone>(['accent', 'success', 'warning', 'danger']);
 
-function parseTone(raw: unknown): {tone?: ChartTone; valid: boolean} {
- if (raw === undefined) return {valid: true};
+function parseTone(record: Record<string, unknown>): {tone?: ChartTone; valid: boolean} {
+ if (!Object.hasOwn(record, 'tone')) return {valid: true};
+ const raw = record.tone;
  if (typeof raw === 'string' && validTones.has(raw as ChartTone)) return {tone: raw as ChartTone, valid: true};
  return {valid: false};
 }
@@ -74,16 +81,18 @@ export function normalizeCartesianChart(input: {
  yMin?: unknown;
  yMax?: unknown;
  unit?: unknown;
-}, valueLabel = 'Value'): {data: NormalizedCartesianData; failure?: never} | {data?: never; failure: ChartValidationFailure} {
- if (!Array.isArray(input.categories) || input.categories.length === 0) {
+}, valueLabel = 'Value'): ChartResult<NormalizedCartesianData> {
+ const labels = input.categories === deferredChartValue ? [] : input.categories;
+ if (!Array.isArray(labels) || (labels.length === 0 && input.categories !== deferredChartValue)) {
   return {failure: {property: 'categories', reason: `Provide 1 to ${maxChartCategories} category labels.`}};
  }
- if (input.categories.length > maxChartCategories) {
+ if (labels.length > maxChartCategories) {
   return {failure: {property: 'categories', reason: `Use at most ${maxChartCategories} categories.`, limit: maxChartCategories}};
  }
  const categories: string[] = [];
- for (let i = 0; i < input.categories.length; i++) {
-  const label = cleanLabel(input.categories[i]);
+ for (let i = 0; i < labels.length; i++) {
+  if (labels[i] === deferredChartValue) continue;
+  const label = cleanLabel(labels[i]);
   if (!label) {
    return {failure: {property: `categories.${i}`, reason: 'Each category label must be a non-empty string.'}};
   }
@@ -94,46 +103,57 @@ export function normalizeCartesianChart(input: {
  if (single && input.series !== undefined) {
   return {failure: {property: 'values', reason: 'Use either values or series.'}};
  }
+ const {yMin, yMax} = input;
+ const failure = cartesianBoundsIssue(yMin, yMax);
+ if (failure) return {failure};
  const source = single ? [{name: cleanLabel(input.title) ?? valueLabel, values: input.values}] : input.series;
+ if (source === deferredChartValue) return {deferred: true};
  if (!Array.isArray(source) || source.length === 0) {
   return {failure: {property: 'series', reason: 'Provide values for one series or 1 to 6 named series.'}};
  }
  if (source.length > maxChartSeries) {
   return {failure: {property: 'series', reason: `Use at most ${maxChartSeries} series per chart.`, limit: maxChartSeries}};
  }
+ // Known series must agree on length even when the categories come from the row.
+ let count = labels.length || undefined;
  const series: NormalizedSeries[] = [];
  for (let i = 0; i < source.length; i++) {
   const item = source[i];
+  if (item === deferredChartValue) continue;
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
    return {failure: {property: `series.${i}`, reason: 'Each series must be an object with name and values.'}};
   }
   const record = item as Record<string, unknown>;
   const name = cleanLabel(record.name);
-  if (!name) {
+  if (!name && record.name !== deferredChartValue) {
    return {failure: {property: `series.${i}.name`, reason: 'Each series requires a non-empty name.'}};
   }
-  const property = single ? 'values' : `series.${i}.values`;
-  if (!Array.isArray(record.values) || record.values.length !== categories.length) {
-   return {failure: {property, reason: `Series '${name}' must provide ${categories.length} numeric values matching categories.`}};
+  const parsedTone = parseTone(record);
+  if (!parsedTone.valid && record.tone !== deferredChartValue) {
+   return {failure: {property: `series.${i}.tone`, reason: 'Series tone must be accent, success, warning, or danger.'}};
   }
+  if (record.values === deferredChartValue) continue;
+  const property = single ? 'values' : `series.${i}.values`;
+  if (!Array.isArray(record.values) || !record.values.length || (count !== undefined && record.values.length !== count)) {
+   return {failure: {property, reason: name && count
+    ? `Series '${name}' must provide ${count} numeric values matching categories.`
+    : 'Each series must provide one numeric value per category.'}};
+  }
+  count ??= record.values.length;
   const values: number[] = [];
   for (let j = 0; j < record.values.length; j++) {
    const value = record.values[j];
+   if (value === deferredChartValue) continue;
    if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return {failure: {property: `${property}.${j}`, reason: `Series '${name}' values must be finite numbers.`}};
+    return {failure: {property: `${property}.${j}`, reason: 'Series values must be finite numbers.'}};
    }
    values.push(value);
   }
-  const parsedTone = parseTone(record.tone);
-  if (!parsedTone.valid) {
-   return {failure: {property: `series.${i}.tone`, reason: 'Series tone must be accent, success, warning, or danger.'}};
+  if (name && parsedTone.valid && values.length === count) {
+   series.push({name, values, ...(parsedTone.tone ? {tone: parsedTone.tone} : {})});
   }
-  series.push({name, values, ...(parsedTone.tone ? {tone: parsedTone.tone} : {})});
  }
-
- const {yMin, yMax} = input;
- const failure = cartesianBoundsIssue(yMin, yMax);
- if (failure) return {failure};
+ if (categories.length !== count || series.length !== source.length) return {deferred: true};
  const unit = typeof input.unit === 'string' && input.unit.trim() ? input.unit.trim() : undefined;
  return {data: {categories, series, yMin: typeof yMin === 'number' ? yMin : undefined,
   yMax: typeof yMax === 'number' ? yMax : undefined, unit}};
@@ -142,7 +162,8 @@ export function normalizeCartesianChart(input: {
 export function normalizePieChart(input: {
  slices?: unknown;
  unit?: unknown;
-}): {data: NormalizedPieData; failure?: never} | {data?: never; failure: ChartValidationFailure} {
+}): ChartResult<NormalizedPieData> {
+ if (input.slices === deferredChartValue) return {deferred: true};
  if (!Array.isArray(input.slices) || input.slices.length === 0) {
   return {failure: {property: 'slices', reason: 'Provide 1 to 12 slices.'}};
  }
@@ -151,30 +172,41 @@ export function normalizePieChart(input: {
  }
  const raw: Array<{label: string; value: number; tone?: ChartTone}> = [];
  let total = 0;
+ let pendingValue = false;
  for (let i = 0; i < input.slices.length; i++) {
   const item = input.slices[i];
+  if (item === deferredChartValue) {
+   pendingValue = true;
+   continue;
+  }
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
    return {failure: {property: `slices.${i}`, reason: 'Each slice must be an object with label and value.'}};
   }
   const record = item as Record<string, unknown>;
   const label = cleanLabel(record.label);
-  if (!label) {
+  if (!label && record.label !== deferredChartValue) {
    return {failure: {property: `slices.${i}.label`, reason: 'Each slice requires a non-empty label.'}};
   }
-  const value = record.value;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-   return {failure: {property: `slices.${i}.value`, reason: `Slice '${label}' value must be a non-negative finite number.`}};
-  }
-  const parsedTone = parseTone(record.tone);
-  if (!parsedTone.valid) {
+  const parsedTone = parseTone(record);
+  if (!parsedTone.valid && record.tone !== deferredChartValue) {
    return {failure: {property: `slices.${i}.tone`, reason: 'Slice tone must be accent, success, warning, or danger.'}};
   }
+  const value = record.value;
+  if (value === deferredChartValue) {
+   pendingValue = true;
+   continue;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+   return {failure: {property: `slices.${i}.value`, reason: 'Slice values must be non-negative finite numbers.'}};
+  }
   total += value;
-  raw.push({label, value, ...(parsedTone.tone ? {tone: parsedTone.tone} : {})});
+  if (label && parsedTone.valid) raw.push({label, value, ...(parsedTone.tone ? {tone: parsedTone.tone} : {})});
  }
+ if (pendingValue) return {deferred: true};
  if (total <= 0) {
   return {failure: {property: 'slices', reason: 'At least one slice must have a positive value.'}};
  }
+ if (raw.length !== input.slices.length) return {deferred: true};
  const slices: NormalizedPieSlice[] = raw.map(slice => ({
   ...slice,
   share: slice.value / total,
