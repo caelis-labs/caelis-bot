@@ -85,6 +85,9 @@ func (w *workerFixture) StartWork(_ context.Context, in api.WorkStart) (api.Task
 	w.states[in.ID] = api.WorkState{Task: v, ExecutionKey: w.runtime + "-native-turn"}
 	return v, nil
 }
+func (w *workerFixture) ObserveWork(_ context.Context, id string) (api.WorkObservation, error) {
+	return api.WorkObservation{State: w.states[id]}, nil
+}
 func (w *workerFixture) ReadWork(_ context.Context, id string) (api.Task, error) {
 	s, ok := w.states[id]
 	if !ok {

@@ -18,6 +18,9 @@ import (
 
 type summaryOwner struct {
 	*answerReceiptOwner
+	resident     *bot.Runtime
+	approvals    []api.Approval
+	receipt      string
 	revision     string
 	messages     []api.TaskConversationMessage
 	messageReads int
@@ -26,7 +29,11 @@ type summaryOwner struct {
 }
 
 func (w *summaryOwner) ObserveWork(_ context.Context, id string) (api.WorkObservation, error) {
-	return api.WorkObservation{State: w.states[id], Revision: w.revision}, nil
+	return api.WorkObservation{State: w.states[id], Revision: w.revision, Approvals: w.approvals}, nil
+}
+
+func (w *summaryOwner) ReadWorkOperation(_ context.Context, q api.WorkOperationQuery) (api.WorkOperation, error) {
+	return api.WorkOperation{WorkOperationQuery: q, Outcome: w.receipt}, nil
 }
 
 func (w *summaryOwner) ReadWorkConversation(context.Context, string) ([]api.TaskConversationMessage, error) {
@@ -61,6 +68,7 @@ func newSummaryWorker(t *testing.T) (*Application, *summaryOwner, string, func(m
 		t.Fatal(err)
 	}
 	resident.ConfigureWorkerInteractions(a)
+	owner.resident = resident
 	work, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "summary-start", Prompt: "fixture", Workspace: root})
 	if err != nil {
 		t.Fatal(err)

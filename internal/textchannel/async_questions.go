@@ -77,6 +77,7 @@ func (s *Store) WorkerAsyncQuestions() []WorkerAsyncQuestion {
 func (s *Store) WorkerQuestionCounts(state api.WorkState) (pending, unconfirmed int, complete bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.resolveAnswerAdmissionLocked()
 	missing := make(map[string]bool)
 	for _, item := range state.AsyncQuestions {
 		fp := asyncFingerprint(item, state.Runtime, state.Task.ID)
@@ -646,6 +647,10 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	if current.State != "" || current.Fingerprint != q.Fingerprint || asyncExpired(current) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
 		s.mu.Unlock()
 		return s.reply(key, "问题已处理或已变化，请查看最新消息。")
+	}
+	if s.finishingWorkers[current.WorkID] {
+		s.mu.Unlock()
+		return s.reply(key, "回答未提交，请查看最新问题。")
 	}
 	beforeClaim := current
 	current.State, current.ReplyID = "dispatching", in.ID

@@ -39,15 +39,6 @@ func interactionToken(fingerprint string, offset int) string {
 }
 func interactionFingerprint(v any) string { return fmt.Sprintf("%x", sha256.Sum256(encoded(v))) }
 
-// Only explicit terminal evidence removes a request from the todo projection.
-// In particular sent/sending/dispatching are not native completion receipts.
-func interactionTerminal(state string) bool {
-	switch state {
-	case "resolved", "answered", "expired", "dismissed", "superseded", "cancelled", "canceled", "completed":
-		return true
-	}
-	return false
-}
 func interactionPage(port api.WorkerInteractionPort, q map[string]any) api.ToolResult {
 	entries := []interactionEntry{}
 	for _, a := range port.WorkerApprovals() {

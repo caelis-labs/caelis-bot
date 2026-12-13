@@ -466,20 +466,26 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("original_owner_unavailable", err)
 		}
-		// Bind both views to the unmodified owner state, including result and questions.
-		token := api.TaskFinishToken(v.State)
-		data := map[string]any{"finishToken": token}
+		data := map[string]any{"finishToken": ""}
 		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
 		if v.State.Task.Failure != nil {
 			value["failure"] = v.State.Task.Failure
 		}
+		// Bind both views to the unmodified owner state, including result and questions.
+		token := api.TaskFinishToken(v.State)
+		if !v.State.Task.StatusCurrent {
+			token = ""
+		}
+		if summary || token != "" {
+			if !r.confirmObservation(data, v, summary) {
+				token = ""
+			}
+		}
 		if summary {
-			confirmed := r.summarizeObservation(data, v)
-			data["finishToken"] = ""
 			// Only a candidate finish needs a fresh history check. Never
 			// deliver these messages or their read receipts to the caller.
 			reader, ok := provider.(api.TaskConversationReader)
-			if ok && confirmed && v.State.Task.StatusCurrent && token != "" && expected != "" {
+			if ok && token != "" && expected != "" {
 				check := &workerread.Scope{Observed: &v.State}
 				_, err := reader.ReadTaskConversation(workerread.WithScope(bounded, check), str(q, "task"))
 				if err == nil && check.ResultFingerprint != "" {
@@ -491,7 +497,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			}
 			return compactValue(value, false)
 		}
-		data["task"], data["items"] = v.State.Task, v.Items
+		data["task"], data["items"], data["finishToken"] = v.State.Task, v.Items, token
 		// Adapter counters may advance on a read with identical native facts.
 		// Page the content revision; keep the observer counter outside chunks.
 		data["revision"] = interactionFingerprint(data)
@@ -566,42 +572,48 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
-// Project only status facts. Never encode the timeline, result or native decision payloads.
-func (r *Runtime) summarizeObservation(data map[string]any, v api.WorkObservation) bool {
-	task := v.State.Task
-	data["view"] = "summary"
-	data["task"] = map[string]any{
-		"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
-		"statusCurrent": task.StatusCurrent,
-	}
-	data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+// Only the summary exposes counts. Legacy full observations retain their
+// timeline and cursor format, but an uncertain effect cannot issue a token.
+func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation, summary bool) bool {
 	pending, unconfirmed := 0, 0
-	for _, a := range v.Approvals {
-		if a.Status == "pending" && !a.HistoryOnly {
+	for _, approval := range v.Approvals {
+		if approval.Status == "pending" && !approval.HistoryOnly {
 			pending++
-		} else if !interactionTerminal(a.Status) {
+		} else if !approval.Terminal() {
 			unconfirmed++
 		}
 	}
-	data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
-
+	if summary {
+		task := v.State.Task
+		data["view"] = "summary"
+		data["task"] = map[string]any{
+			"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
+			"statusCurrent": task.StatusCurrent,
+		}
+		data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+		data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
+		data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
+	}
 	// A retained native question item can contain several fields, some already
 	// answered. Only the interaction controller knows their individual states.
-	data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
 	r.mu.Lock()
 	port, ok := r.interactions.(interface {
 		WorkerQuestionCounts(api.WorkState) (pending, unconfirmed int, complete bool)
 	})
 	r.mu.Unlock()
 	if !ok {
-		return false
+		return !summary && unconfirmed == 0
 	}
 	questions, answers, complete := port.WorkerQuestionCounts(v.State)
 	if !complete {
 		return false
 	}
-	data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
-	return pending == 0 && unconfirmed == 0 && answers == 0
+	if summary {
+		data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
+	}
+	// Full observations historically carry the owner's token even while a
+	// decision is offered. Finish always rechecks that decision at the owner.
+	return (!summary || pending == 0) && unconfirmed == 0 && answers == 0
 }
 
 // Keep a short failure accessible even when large original messages are chunked.

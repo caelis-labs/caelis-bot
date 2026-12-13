@@ -15,6 +15,14 @@ func (m *Manager) SetFinishedObserver(f func(api.WorkState) error) {
 	m.mu.Unlock()
 }
 
+// SetFinishGuard connects the answer store's pre-dispatch claim to the
+// finish commit. A nil release function means the task must stay open.
+func (m *Manager) SetFinishGuard(reserve func(string) func()) {
+	m.mu.Lock()
+	m.reserveFinish = reserve
+	m.mu.Unlock()
+}
+
 // InteractionStates overlays only an explicit, generation-fenced finish receipt.
 // Native turn completion, result prose and report delivery never imply finish.
 func (m *Manager) InteractionStates(states []api.WorkState) []api.WorkState {
@@ -37,7 +45,8 @@ func finishedGeneration(r *record, v api.WorkState) bool {
 }
 
 func (m *Manager) FinishTask(ctx context.Context, id, token string) (api.Task, error) {
-	release, err := m.environmentOperation(ctx, m.taskEnvironment(id))
+	machine := m.taskEnvironment(id)
+	release, err := m.environmentOperation(ctx, machine)
 	if err != nil {
 		return api.Task{}, err
 	}
@@ -51,7 +60,28 @@ func (m *Manager) FinishTask(ctx context.Context, id, token string) (api.Task, e
 		return api.Task{}, err
 	}
 	// Fresh original-owner read. A cached completed card cannot authorize finish.
-	if _, err := workerIO(m, m.taskEnvironment(id), func() (api.Task, error) { return m.work.ReadWork(ctx, id) }); err != nil {
+	if _, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) }); err != nil {
+		return api.Task{}, err
+	}
+	// ReadWork refreshes execution state but does not include approvals.
+	// A peer cache can lag behind the original owner even after that read.
+	if owner, ok := m.work.(api.WorkObserver); ok {
+		observed, err := workerIO(m, machine, func() (api.WorkObservation, error) {
+			return owner.ObserveWork(ctx, id)
+		})
+		if err != nil {
+			return api.Task{}, err
+		}
+		if token == "" || api.TaskFinishToken(observed.State) != token || !workerStatusEvidence(observed.State) {
+			return api.Task{}, errors.New("original task observation changed before finish")
+		}
+		for _, approval := range observed.Approvals {
+			if !approval.Terminal() {
+				return api.Task{}, errors.New("original task still has an unresolved native approval")
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return api.Task{}, err
 	}
 	if m.paused {
@@ -75,10 +105,20 @@ func (m *Manager) FinishTask(ctx context.Context, id, token string) (api.Task, e
 	}); ok {
 		approvals, _ := p.RetainedApprovalState()
 		for _, a := range approvals {
-			if a.TaskID == id && a.Status == "pending" {
-				return api.Task{}, errors.New("original task still has a pending native approval")
+			if a.TaskID == id && !a.Terminal() {
+				return api.Task{}, errors.New("original task still has an unresolved native approval")
 			}
 		}
+	}
+	m.mu.Lock()
+	reserve := m.reserveFinish
+	m.mu.Unlock()
+	if reserve != nil {
+		release := reserve(id)
+		if release == nil {
+			return api.Task{}, errors.New("original task answer unconfirmed")
+		}
+		defer release()
 	}
 	m.mu.Lock()
 	r := m.state.Records[id]

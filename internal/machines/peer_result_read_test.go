@@ -188,8 +188,22 @@ func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
 	if data["pendingQuestions"] != 1 || data["unconfirmedAnswers"] != 0 {
 		t.Fatal("registered remote field missing from summary")
 	}
+	// The previous observation is clean. The only new approval evidence
+	// lives on B, outside the states response and A's retained cache.
+	setApproval := func(status string) {
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		owner.completedApproval = status
+	}
+	setApproval("unknown")
+	finish(data["finishToken"].(string), true)
+	if blocked := observe(fp, 0); blocked["unconfirmedApprovals"] != 1 || blocked["finishToken"] != "" {
+		t.Fatal("unconfirmed remote approval authorized a new finish")
+	}
+	finish(data["finishToken"].(string), true)
+	setApproval("resolved")
 	// The caller can explicitly close a temporary question it has checked.
-	finish(data["finishToken"].(string), false)
+	finish(observe(fp, 0)["finishToken"].(string), false)
 }
 
 func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {

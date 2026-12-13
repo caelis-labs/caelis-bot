@@ -51,6 +51,7 @@ type dualPeerNative struct {
 	receipts             map[string]api.WorkOperation
 	starts, sends, stops int
 	decisions            []api.WorkDecision
+	completedApproval    string
 	closures             []api.QuestionClosure
 	input                map[string][]byte
 	inputBatches         map[string][]dualPeerInputBatch

@@ -22,7 +22,13 @@ type r2ObservedNative struct{ *dualPeerNative }
 func (n *r2ObservedNative) ObserveWork(ctx context.Context, id string) (api.WorkObservation, error) {
 	v, err := n.dualPeerNative.ObserveWork(ctx, id)
 	if v.State.Task.Status == "completed" {
-		v.Approvals = nil
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.completedApproval == "" {
+			v.Approvals = nil
+		} else {
+			v.Approvals[0].Status = n.completedApproval
+		}
 	}
 	return v, err
 }

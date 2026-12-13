@@ -268,3 +268,51 @@ func TestAwaitACPInputDistinguishesIdentityFromReadFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerFinishRestoresContinuationAcrossRestartAndExecutionAlias(t *testing.T) {
+	root := t.TempDir()
+	f := &messageReceiptRuntime{fixtureRuntime: newRuntime()}
+	open := func() *Manager {
+		m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := open()
+	id := start(t, m, "original-start").ID
+	state := f.states[id]
+	state.Task.Status, state.Activity = "completed", "idle"
+	f.states[id] = state
+	in := api.TaskMessage{ID: id, RequestID: "original-delegation", Prompt: "continue"}
+	f.result = api.Task{ID: id, Outcome: "unknown"}
+	if got, err := m.SendTask(t.Context(), in); err != nil || got.Outcome != "unknown" {
+		t.Fatal(got, err)
+	}
+	m = open()
+	blocked := func() {
+		t.Helper()
+		if _, err := m.FinishTask(t.Context(), id, api.TaskFinishToken(state)); err == nil {
+			t.Fatal("unconfirmed execution finished")
+		}
+	}
+	blocked()
+	state.InputReceipt = &api.WorkOperation{WorkOperationQuery: api.WorkOperationQuery{TaskID: id, RequestID: in.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(in)}, Outcome: "accepted"}
+	state.ExecutionKey, state.LegacyExecutionKey = "renamed-turn", state.ExecutionKey
+	f.states[id] = state
+	m = open()
+	blocked()
+	state.InputReceipt = nil
+	state.LegacyExecutionKey = ""
+	f.states[id] = state
+	m = open()
+	blocked()
+	if receipt, err := m.ReconcileTaskRequest(t.Context(), id, in.RequestID); err != nil || receipt.Outcome != "accepted" || f.calls != 1 {
+		t.Fatal(receipt, err, f.calls)
+	}
+	state.ExecutionKey = "next-turn"
+	f.states[id] = state
+	if _, err := m.FinishTask(t.Context(), id, api.TaskFinishToken(state)); err != nil {
+		t.Fatal(err)
+	}
+}
