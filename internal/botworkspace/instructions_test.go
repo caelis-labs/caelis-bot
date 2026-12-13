@@ -134,8 +134,10 @@ func TestPersonalAgentDecisionBoundaries(t *testing.T) {
 	rules := strings.Join(strings.Fields(string(personalAgentRules)), " ")
 	remaining := rules
 	for _, step := range []string{
-		"native completion notice", "no signal", "one timed wake only if", "reasonable time to recheck",
-		"Never poll, chain timers or promise real-time monitoring",
+		"delegation is accepted", "yield the turn", "native completion notice", "worker_result",
+		"Do not repeatedly check progress", "sleep", "chain timers",
+		"no signal", "one timed wake only if", "reasonable time to recheck", "Do not promise real-time monitoring",
+		"On completion", "every page and chunk", "verify the full original result", "Do not infer polling from call count alone",
 	} {
 		var found bool
 		_, remaining, found = strings.Cut(remaining, step)
@@ -143,13 +145,14 @@ func TestPersonalAgentDecisionBoundaries(t *testing.T) {
 			t.Fatalf("missing or out-of-order waiting guidance at %q", step)
 		}
 	}
-	for _, retired := range []string{"one-shot callback", "reliable event", "register a callback"} {
+	for _, retired := range []string{"Never poll", "one-shot callback", "reliable event", "register a callback"} {
 		if strings.Contains(rules, retired) {
-			t.Errorf("retired callback route %q in Personal Agent rules", retired)
+			t.Errorf("retired guidance %q in Personal Agent rules", retired)
 		}
 	}
 	for _, boundary := range []string{
-		"bot-core", "A2UI", "plain text", "Approve authorized low-risk", "reject unnecessary high-risk",
+		"bot-core", "A2UI", "plain text", "prefer one or two cards", "On Telegram and Weixin, keep replies within 12 cards including files",
+		"Approve authorized low-risk", "reject unnecessary high-risk",
 		"Leave necessary high-risk actions pending", "original request and options",
 		"user-only", "Guardian", "original receipt", "without replay", "read-only `ChatHistory/`", "grant no authority",
 	} {

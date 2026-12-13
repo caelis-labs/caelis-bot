@@ -158,6 +158,48 @@ Open [media sources](../script/fixtures/a2ui/media-sources.a2ui) and choose its 
 
 In Caelis and Codex, put a standalone Markdown link such as `[Summary](card.a2ui)` in the assistant reply. Bot retains the Notebook file at that paragraph. Append the checker's `#sha256=…` fragment to require the exact checked bytes. The retained definition survives later draft edits and history reload. Restoring a missing definition requires a matching pin. Desktop also renders a pinned absolute link outside Notebook through a local handle while the original file remains available. Unpinned links outside Notebook remain ordinary files. Web and remote Workers cannot use that handle. Current button, input and tab state is temporary. The SDK limits structural depth to 50. Bot chat limits expressions to five nested calls per branch. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
 
+Desktop and Web render cards as the reader scrolls, including cards after the
+first 12 in a reply. Telegram and Weixin project at most 12 cards per reply,
+counting inline cards and card files together. The file checker validates one
+body at a time. [Session decision](../script/fixtures/a2ui/session-decision.a2ui)
+is the seventh card in the multi-card regression. [Flow and timeline](../script/fixtures/a2ui/flow-timeline.a2ui)
+exercises a branching flow, dated events and a 30-day trend. Line and bar charts
+accept up to 60 inline labels and points per series. Bound arrays, ordinary
+lists and pie slices keep the 12-entry limit.
+
+Run `npm run build` and `node script/chat-a2ui-scroll-browser.mjs` with Node 24
+and local Chrome (`CHROME_PATH` overrides detection). The test serves the built
+desktop and Web entries on loopback. Each entry and card count uses its own
+Chrome process and temporary profile with synthetic snapshots, delayed file
+reads, pagination and receipts. No Bot process is needed. A separate cold
+replay checks accepted, unknown and rejected receipts for two historical forms
+following a fenced card example and a Markdown chunk boundary.
+It writes measurements for every sampled animation frame and screenshots under
+`.cache/a2ui-scroll/`. For 20 and 100 mixed cards, require at most 1.5 CSS px
+of peak anchor drift or tail gap, including during scrolling, width changes,
+attachment resolution, prepend and remount. Subtract only the requested motion.
+The test checks input focus and selection, edits, pending and accepted forms on
+first remount, a single submission and Web restrictions. It fails if any timed
+jump takes 500 ms or more, or if peak mounted surfaces exceed the peak number
+of visible report cards by more than 26.
+
+An earlier shared-profile Windows run with Chrome 158 at 970 × 780, DPR 1, narrowed the
+scroller to 362 CSS px and back. Each case sampled the same anchor or tail gap
+for 142 frames across nine phases. The largest drift occurred on width changes.
+The tail gap and drift on remount were zero in all four cases.
+
+| Entry | Cards | Initially mounted | Peak mounted | Peak drift (CSS px) | Longest jump (ms) | P95 frame interval (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop | 20 | 13 | 16 | 0.391 | 19 | 13.9 |
+| Desktop | 100 | 15 | 23 | 0.391 | 40 | 7.1 |
+| Web | 20 | 12 | 16 | 0.484 | 25 | 7.1 |
+| Web | 100 | 14 | 22 | 0.484 | 43 | 7.1 |
+
+Each isolated case starts with a two-card reply before its measured report.
+Jump timing includes the wait for a rendered target and one animation frame.
+Timing depends on host load. Synthetic wheel events and scroll offsets exercise
+the production layout. Native gestures and WKWebView need separate verification.
+
 The catalog drives compilation, rendering and the bundled bot-core reference.
 After updating it, run `node script/generate-chat-a2ui-reference.mjs` using the
 pinned Node toolchain. `make check` verifies the generated reference and tests

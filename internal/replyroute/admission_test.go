@@ -181,14 +181,26 @@ func TestReplyDestinationSameMicrosecondAndArchivedOriginals(t *testing.T) {
 		originalCalls++
 		return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 	}
-	if got := submit(wx, "oldest"); got.Outcome != "accepted" {
-		t.Fatal(got)
+	e.view = api.Snapshot{ChatOwner: "replacement"}
+	for _, id := range []string{"oldest", fmt.Sprint("accepted-", acceptedLimit+19), "unresolved"} {
+		want := "accepted"
+		if id == "unresolved" {
+			want = "unknown"
+		}
+		if got := submit(wx, id); got.Outcome != want || got.ChatOwner != "original" || !got.Replayed {
+			t.Fatal("lost original receipt after restart and replacement", id, got)
+		}
+		for _, other := range []Endpoint{{Channel: "weixin", Binding: "other-pair"}, {Channel: "telegram", Binding: wx.Binding}, {Channel: "local"}} {
+			if got := submit(other, id); got.Outcome != "rejected" || got.ChatOwner != "" {
+				t.Fatal("foreign endpoint read the original receipt", id, got)
+			}
+		}
+		if got, err := store.Submit(WithSource(t.Context(), wx), e, api.Submission{ID: id, SystemOwner: "replacement"}, nil); err != nil || got.Outcome != "rejected" {
+			t.Fatal("bound input crossed the original owner", got, err)
+		}
 	}
-	if got := submit(Endpoint{Channel: "weixin", Binding: "other-pair"}, "oldest"); got.Outcome != "rejected" {
-		t.Fatal(got)
-	}
-	if got := submit(wx, "unresolved"); got.Outcome != "unknown" {
-		t.Fatal(got)
+	if _, ok := store.Current("replacement", wx); ok {
+		t.Fatal("replayed input claimed the new route")
 	}
 	if originalCalls != 0 {
 		t.Fatal("compacted originals replayed")

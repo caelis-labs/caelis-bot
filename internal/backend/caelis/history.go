@@ -79,6 +79,7 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	reconcileReplayedReplies(projection, nil, wire.RunState{})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.client != c || s.state.InstanceID != instance || s.generation != generation || s.state.Views[sid] != original || original.HistoryBefore != before {

@@ -338,6 +338,13 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	item.ChatHistoryOnly = item.ChatHistoryOnly || old.ChatHistoryOnly
 	if api.IsCaelisChatOwner(item.ChatOwner) {
 		preserveCaelisDisplay(&item, old)
+		// A bounded reconnect or an older page can recover the text without
+		// the successful lifecycle. The IM may be its only surviving witness.
+		if item.Kind == "assistant" && old.Kind == "assistant" && item.ChatOwner == old.ChatOwner &&
+			item.ID == old.ID && item.TurnKey != "" && item.TurnKey == old.TurnKey &&
+			old.Status == "completed" && old.WorkerPhase == "final_answer" {
+			item.WorkerPhase = old.WorkerPhase
+		}
 	}
 	if item.Kind == "assistant" && (old.Status == "completed" || old.Status == "incomplete") && item.Status == "inProgress" {
 		old.ChatOwner = item.ChatOwner
@@ -364,6 +371,15 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	if item.Kind == "user" {
 		if (item.Status == "received" || item.Status == "sending") && settledInput(old.Status) {
 			return old
+		}
+		// A later refusal or lost response cannot undo native acceptance.
+		if (old.Status == "accepted" || old.Status == "completed") && (item.Status == "rejected" || item.Status == "unknown") {
+			return old
+		}
+		// An outgoing receipt may arrive after its native echo. Keep the
+		// original turn association for the reply in the same conversation.
+		if item.TurnKey == "" && item.ChatOwner == old.ChatOwner {
+			item.TurnKey = old.TurnKey
 		}
 		preserveQuestionReply(&item, old)
 		if item.RemoteCommand == nil {

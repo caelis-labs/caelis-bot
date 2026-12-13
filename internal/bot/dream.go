@@ -135,7 +135,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 	}
 	submit := func() (api.Receipt, error) {
 		out, err := r.replyRoutes.Submit(ctx, r.engine, in, files)
-		if r.idle != nil && ordinary && !duplicate && out.ID == in.ID && (out.Outcome == "accepted" || out.Outcome == "unknown") {
+		if r.idle != nil && ordinary && !out.Replayed && !duplicate && out.ID == in.ID && (out.Outcome == "accepted" || out.Outcome == "unknown") {
 			r.recordHuman(true)
 		}
 		return out, err

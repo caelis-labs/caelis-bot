@@ -72,8 +72,8 @@ func TestHistoryArchiveBackfillsOnlySentTextInDisplayOrder(t *testing.T) {
 		t.Fatal("existing rows outside the loaded page were lost or reordered")
 	}
 	checkArchive(t, legacy, "old-format-only")
-	if latest, known, err := log.ConversationActivity(t.Context(), "next", archive.exclude); err != nil || known || !latest.Equal(day.Add(35*time.Minute)) {
-		t.Fatalf("conversation activity changed: %v %v %v", latest, known, err)
+	if activity, err := log.ConversationActivity(t.Context(), "next", "", time.Time{}, archive.exclude); err != nil || activity.Duplicate || !activity.LastUser.Equal(day.Add(35*time.Minute)) {
+		t.Fatalf("conversation activity changed: %v %v", activity, err)
 	}
 }
 

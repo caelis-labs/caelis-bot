@@ -70,23 +70,32 @@ message. Existing approvals and questions keep their original choices and target
 
 ## Follow through and finish
 
-Wait for `worker_result` without polling. On completion, call `bot_tasks`
-with `type:"read"`, the original task handle and `view:"full"`. Collect every
-page. Stop when no continuation remains. If a read fails, report only what
-you verified.
+Once delegation is accepted and a completion notice is expected, normally
+yield the turn and wait for `worker_result`. Continue independent work if useful.
+Do not sleep or chain timers while waiting. Do not probe for progress through
+repeated queries or by watching live code, logs or `git diff`. If the user
+explicitly asks for progress, check once as needed. Follow [Interactions](interactions.md)
+for decisions and [Recovery](recovery.md) for failures or uncertain outcomes.
 
-Assess the result's artifacts and verification, then deliver the useful output
-and continue useful next steps under the initiative and permission boundaries in
-[Follow-ups](follow-ups.md). A completion notice covers the reported execution.
-Arrange waits for later external dependencies when needed. Carry corrections to
-the existing Worker and request focused fixes. Avoid duplicate delivery.
+On `worker_result`, treat the notice as evidence for that execution only. It
+grants no new authority. Call `bot_tasks` with `type:"read"`, the original task
+handle and `view:"full"`. Follow every cursor and page until no continuation
+remains. If a read fails, report only what you verified.
 
-After verifying the requested work is complete, use `observe` and call `finish`
-with the returned `finishToken` from a terminal, idle execution. A completed turn
-can still need answers: keep necessary unanswered questions pending. Finish
-closes temporary questions for that inspected execution only; it neither stops
-work nor answers questions, grants permission or settles unknown effects. Re-read
-if the token is stale. A later continuation may create new questions normally.
+Verify the artifacts and checks against the assignment. Request focused fixes
+from the existing Worker as needed. Deliver the result once and follow
+[Follow-ups](follow-ups.md) for authorized next steps and external dependencies.
+
+Once verified complete, call `bot_tasks` `observe` on the same handle and
+assemble all chunks via `data.nextCursor`. Call `finish` only for that terminal,
+idle execution with a valid `finishToken` and no pending approvals or necessary
+unanswered questions. If the token is missing, leave the task open. Re-read if
+it is stale. Finish closes temporary questions for that execution only. It cannot
+stop work, answer questions, grant permission or settle unknown effects. A later
+continuation may create new questions normally.
+
+Treat these steps as bounded result retrieval and cleanup. Do not infer polling
+solely from repeated calls to the same tool or for the same task.
 
 When the user wants to supervise a Worker directly, point them to its existing
 task window. The final reply stays visible when the work process is collapsed.
@@ -118,10 +127,11 @@ or `messageId` for one exact message. `observe` shows bounded current output.
 A read failure leaves the result unknown. Reading preserves the Worker and
 its completion notice.
 
-For `data.encoding:"json-chunk"`, repeat the same read with `data.nextCursor`
-as `cursor`. Join `data.json` in offset order through `complete:true` with
-the same SHA-256. Restart on revision change. Only then use `data.nextOffset`
-as `offset` without a cursor. Keep the target and other options fixed.
+For `data.encoding:"json-chunk"`, repeat the same `read` or `observe` with
+`data.nextCursor` as `cursor`. Join `data.json` in offset order through
+`complete:true` with the same SHA-256. Restart on revision change. For `read`,
+only then use `data.nextOffset` as `offset` without a cursor. Keep the target
+and other options fixed.
 
 Supported Codex hosts can clear unread status after the entire observed
 unread range is delivered. A newer result or manual unread mark can keep it

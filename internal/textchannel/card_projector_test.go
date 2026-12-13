@@ -169,11 +169,12 @@ var A2uiChannel = {projectChannelCard: source => source + "-" + (++calls)};`)}}
 	files := []api.Artifact{{ID: "link1", Name: "one.a2ui", A2UI: true}, {ID: "link2", Name: "two.a2ui", A2UI: true},
 		{ID: "attached1", Name: "three.a2ui", A2UI: true}, {ID: "attached2", Name: "four.a2ui", A2UI: true}}
 	body := "<a2ui>\ninline-a\n</a2ui>\n\n[One](one.a2ui)\n\n<a2ui>\ninline-b\n</a2ui>\n\n[Two](two.a2ui)\n\n<a2ui>\ninline-c\n</a2ui>\n\nTail"
+	body = strings.Repeat("<a2ui>\nintro\n</a2ui>\n\n", replyCardLimit-6) + body
 	item := api.Item{Kind: "assistant", Status: "completed", Text: body, Artifacts: files,
 		Links: []api.ChatLink{{Destination: "one.a2ui", File: files[0]}, {Destination: "two.a2ui", File: files[1]}}}
 	got := projector.ProjectReply(item, func(string) (string, error) { reads++; return path, nil }, false)
 	if reads != 3 || strings.Count(got, "owned-card") != 3 || !strings.Contains(got, "Tail") {
-		t.Fatalf("the seventh card was read or preceding content was lost: reads=%d body=%q", reads, got)
+		t.Fatalf("an excess card was read or preceding content was lost: reads=%d body=%q", reads, got)
 	}
 }
 func TestCanceledFileProjectionRetainsAuthorizedBytes(t *testing.T) {

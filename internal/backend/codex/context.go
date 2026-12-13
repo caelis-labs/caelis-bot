@@ -58,7 +58,7 @@ func (s *Session) conversationLocked() api.ConversationState {
 	if usageEvidence == "" {
 		usageEvidence = "no_live_usage_event"
 	}
-	view := api.ConversationState{CompletedTurns: s.binding.Completions.Count(s.binding.ThreadID),
+	view := api.ConversationState{
 		RuntimeVersion: s.binding.RuntimeVersion, DesiredRuntimeVersion: desired,
 		Session: s.binding.ThreadID, Turn: s.lastTurn, TurnKey: turnKey, Status: s.runs[s.lastTurn],
 		Observed:      s.bound && !s.loading && s.state.Connection == "ready" && !s.closed && !s.closing,
@@ -330,7 +330,6 @@ func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn st
 		}
 		s.binding.PastThreads = append(append([]string{}, old.PastThreads...), source)
 		s.binding.Context, s.binding.Unsubmitted = contextseed.State{}, true
-		s.binding.CompletionHistoryChecked = true
 		if err := s.save(); err != nil {
 			s.binding = old
 			return err

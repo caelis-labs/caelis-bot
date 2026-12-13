@@ -1,4 +1,8 @@
 import {fromMarkdown, type Extension as MarkdownExtension} from 'mdast-util-from-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import {unified} from 'unified';
+import {legacyReceiptChunks} from './markdown-chunks.ts';
 import type {Construct, Extension, State} from 'micromark-util-types';
 import {chatA2uiEnvelope, chatA2uiOpen, partialChatA2uiOpen} from './chat-a2ui-envelope.ts';
 
@@ -69,7 +73,7 @@ function markdownExtension(source: string, receiving: boolean, blockOffset: numb
     const close = chatA2uiEnvelope(raw, 0).close;
     const body = close === undefined ? '' : raw.slice('<a2ui>'.length, close).trim();
     this.enter({type: 'thematicBreak', data: {hName: 'chat-a2ui-block',
-     hProperties: {source: raw, body, closed: close !== undefined, receiving, permitted: count < 6, ordinal: count++}}}, token);
+     hProperties: {source: raw, body, closed: close !== undefined, receiving, permitted: true, ordinal: count++}}}, token);
    },
   },
   exit: {chatA2ui(token) { this.exit(token); }},
@@ -82,6 +86,35 @@ export function remarkChatA2ui(this: {data(): object}, {source, receiving = fals
  const data = this.data() as ParserData;
  (data.micromarkExtensions ??= []).push(chatA2uiSyntax(source));
  (data.fromMarkdownExtensions ??= []).push(markdownExtension(source, receiving, blockOffset));
+}
+
+// Only the first six legacy slots could submit. Within a chunk the original
+// parser counted real blocks, but across chunks it counted every candidate line,
+// even literal examples. Match by source position, never by display ordinal.
+export function inlineReceiptKeys(reply: string, text: string) {
+ const legacy = new Map<number, number>();
+ let base = 0;
+ for (const {source, start} of legacyReceiptChunks(text)) {
+  const candidates = source.match(/^<a2ui>[ \t]*\r?$/gm);
+  if (!candidates) continue;
+  // Keep the original remark pipeline. A GFM table can end directly at
+  // a card opener that plain CommonMark treats as paragraph text.
+  const tree = unified().use(remarkParse).use(remarkGfm)
+   .use(remarkChatA2ui, {source, blockOffset: base}).parse(source);
+  for (const node of tree.children) {
+   const offset = node.position?.start.offset;
+   const ordinal = node.data?.hProperties?.ordinal;
+   if (node.data?.hName === 'chat-a2ui-block' && offset !== undefined && typeof ordinal === 'number' && ordinal < 6) {
+    legacy.set(start + offset, ordinal);
+   }
+  }
+  base += candidates.length;
+  if (base >= 6) break;
+ }
+ return (offset: number) => {
+  const ordinal = legacy.get(offset);
+  return JSON.stringify(ordinal === undefined ? [reply, 'inline-v2', offset] : [reply, ordinal]);
+ };
 }
 
 // Used by the pet bubble before text reveal, so animation never exposes DSL.

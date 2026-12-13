@@ -4,7 +4,14 @@ Use a card without waiting to be asked when it helps the user scan several
 records, compare trade-offs, see a trend or choose a next step. Use plain text
 for a single fact, a short update or a simple answer. Respect the requested
 format. Lead with the conclusion in prose and put the card where its details
-belong. Avoid repeating the whole card in text.
+belong. Prefer one or two cards. For longer reports, group related results
+under short headings. Desktop and Web display cards as the user scrolls.
+On Telegram and Weixin, keep the whole reply within 12 cards including files.
+Summarize any extra results in text. The file checker validates one card at a time.
+
+Use the [examples](#everyday-examples), [interaction rules](#interaction-and-fallback),
+[layout](#compose-the-card), [bindings](#bind-data-and-actions), [file preview](#preview-and-deliver-a-file)
+and [signatures](#catalog-signatures) as needed.
 
 ## Everyday examples
 
@@ -31,6 +38,66 @@ The train saves 20 minutes for an extra $5.
 
 <a2ui>
 root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"]])
+</a2ui>
+```
+
+### Explain a decision
+
+Use `FlowChart` for a process. Give it up to 12 short node labels in order.
+Omit `edges` for a simple sequence. For branches, list every link (up to 12).
+Number nodes from 1, always point forward and connect every node after the
+first. Give each outgoing branch a distinct label and destination.
+
+```text
+We can still meet at the market if it rains.
+
+<a2ui>
+root = FlowChart(nodes=["Check weather","Cycle","Take the train","Meet at market"],edges=[{from:1,to:2,label:"Dry"},{from:1,to:3,label:"Rain"},{from:2,to:4},{from:3,to:4}])
+</a2ui>
+```
+
+### Show dated milestones
+
+Use `Timeline` for up to 12 events in display order. Supply a date label and
+short title for each event. Use literal text in both Timeline and FlowChart.
+
+```text
+Please confirm by May 1 so we can plan the route.
+
+<a2ui>
+root = Timeline(title="Market trip",events=[{date:"May 1",title:"Confirm riders"},{date:"May 8",title:"Check weather",detail:"Share the route by 8 pm."},{date:"May 9",title:"Meet at the market"}])
+</a2ui>
+```
+
+### Plot numbers
+
+Use LineChart for trends, BarChart for amounts and PieChart for shares.
+Use `values` for a single line or bar series, or `series` for up to six named
+series. Match each numeric array to `categories` in length and order. For
+13–60 points, put the labels and numbers directly in the chart. Keep units
+in `unit`, outside the numbers. Use non-negative pie slices with a positive total.
+
+```text
+Daily rides doubled from Monday to Wednesday.
+
+<a2ui>
+root = LineChart(title="Rides",categories=["Mon","Tue","Wed"],values=[4,6,8])
+</a2ui>
+```
+
+```text
+The morning route is shorter on both days.
+
+<a2ui>
+root = BarChart(categories=["Sat","Sun"],series=[{name:"Morning",values:[4,5]},{name:"Evening",values:[6,8]}],unit="km")
+</a2ui>
+```
+
+```text
+Three of the four riders prefer the lake.
+
+<a2ui>
+root = PieChart(slices=[{label:"Lake",value:3},{label:"Park",value:1}],donut=true)
 </a2ui>
 ```
 
@@ -72,13 +139,17 @@ send = Button(Text("Suggest a route"),enabled=present($/mode),action=Event("subm
 - Use `width="compact"` or `width="reading"` on the group to center it at a readable width. Use `width="fill"` on a card or group that needs the full chat measure. Use `fill=true` on Button to align it with a field, plus `variant="primary"` for the main action or `"borderless"` for a quiet action. Use bound `selected` and `align="start"` for a list of choices.
 - Use Text variants `"heading"`, `"title"` and `"caption"` for sections, labels and detail. Use the default theme and label each state in text. Text and Icon support the success, warning and danger tones. Icon's optional `variant="badge"` and `tone="accent"` emphasize a decorative glyph. Icon accepts the v1.0 names or `{svgPath:"…"}` in a 24 × 24 view box. Bind the name or path when the icon changes with state. Text supports basic Markdown formatting.
 - Image takes a URL or data binding. Use HTTP(S), a same-origin relative URL, or an inline `data:image/…` URL. Describe informative images. In chat, a retained image link or an image attached or generated in the same turn can also be referenced by its authorized handle or matching name. `asset:caelis-avatar` continues to work in saved cards.
-- Compare amounts with BarChart, trends with LineChart and shares with PieChart. Use grouped BarChart or LineChart series as `{name, values, tone?}` with values matching the category labels. Use PieChart slices as `{label, value, tone?}` with non-negative values and a positive total, or `donut=true` for a ring. Include the unit when relevant. Grid and Cell remain available for equal columns and spans.
+- Use grouped bars for related series and `donut=true` for a ring. Grid and Cell support equal columns and spans.
 
 ## Bind data and actions
 
-Define one `root`. Use double-quoted, single-line strings and literal values
-for static arguments. Stay within 40 components, 12 collection entries and
-five nested function calls per branch.
+Define one `root` per card. Use straight double quotes, one-line strings,
+`name=value` for component arguments and `key:value` inside objects. Use only
+listed names. Keep each card within 256 KiB, 40 components including inline
+children and five nested calls per branch. Lists, bound arrays and pie slices
+allow 12 entries. Only inline line and bar labels and point arrays allow more.
+If a card fails, check the indicated field, simplify and recheck. Give the
+result in prose if it still fails. Claim visual verification only after viewing it.
 
 Initialize data with `$/path = value`. Bind inputs to initialized paths and
 label each field. TextField yields text. Validate with `?required("…")` or
@@ -112,7 +183,7 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 
 ### Component signatures
 
-• BarChart(title? (static), categories, series, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static))
+• BarChart(title? (static), categories, series?, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static), values?)
 • Button(child (static), variant? (static), action (static), weight? (static), label?, shape? (static), fill? (static), align? (static), tone? (static), selected?, enabled?, checks? (static))
 • Card(child (static), weight? (static), width? (static), padding? (static))
 • Cell(child (static), span (static))
@@ -120,10 +191,11 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 • ChoicePicker(label?, variant? (static), options (static), value, displayStyle? (static), filterable? (static), weight? (static), checks? (static))
 • Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
 • Divider(axis? (static), weight? (static))
+• FlowChart(nodes (static), edges? (static), title? (static))
 • Grid(children, columns (static), gap? (static), maxWidth? (static), accent? (static))
 • Icon(name, weight? (static), label?, variant? (static), tone? (static))
 • Image(url, description?, fit? (static), variant? (static), weight? (static))
-• LineChart(title? (static), categories, series, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static))
+• LineChart(title? (static), categories, series?, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static), values?)
 • List(children, direction? (static), align? (static), weight? (static), gap? (static))
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
 • Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
@@ -133,6 +205,7 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 • Tabs(tabs (static), weight? (static))
 • Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))
 • TextField(label, value, placeholder?, variant? (static), weight? (static), checks? (static))
+• Timeline(events (static), title? (static))
 
 ### Function signatures
 

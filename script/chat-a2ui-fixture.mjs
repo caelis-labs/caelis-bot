@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {a2uiMediaFixture} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFileFixture} from './chat-a2ui-file-fixture.mjs';
 import {a2uiChartsFixture} from './chat-a2ui-charts-fixture.mjs';
@@ -91,6 +92,14 @@ window.fixtureA2ui = async () => {
   write(finalText, 'completed');
   await wait('completed history replayed', () => row()?.innerHTML === expected);
   checks.push('history replay matched completed rendering');
+  const decision = wrap(${JSON.stringify(readFileSync(new URL('./fixtures/a2ui/session-decision.a2ui', import.meta.url), 'utf8').trim())});
+  const nine = [...Array(6).fill(second), decision, second, second].join('\n\n' + 'Example. '.repeat(50) + '\n\n');
+  write(nine, 'inProgress');
+  const slots = () => row().querySelectorAll('.chat-a2ui-slot');
+  await wait('decision card seventh across chunks', () => slots().length === 9 && slots()[6].textContent.includes('Session 自动换新决策'));
+  write(nine + ('\n\n' + second).repeat(4), 'completed');
+  await wait('thirteenth card rendered', () => slots().length === 13 && slots()[12].textContent.includes('Pending') && !fallbacks().length);
+  checks.push('seventh decision and thirteenth card rendered across chunks');
   const noEvent = wrap('root = Button(Text("Do this"),Event("deliver"))');
   const noUpdate = wrap('root = Text("first")\n\nsurface chat\nroot = Text("second")');
   const badReference = wrap('root = Column([missing])');

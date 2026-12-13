@@ -73,11 +73,31 @@ try {
  await decoded('Selected picture',144,'data:image/svg+xml,');
  await decoded('Green mountain landscape',180,'blob:');
  await page.screenshot({path:join(output,'author-preview-offline-local.png')});
+ await page.getByLabel('Open .a2ui file').setInputFiles(join(fixtures,'flow-timeline.a2ui'));
+ await page.locator('.chat-a2ui-flow').waitFor();
+ assert.equal(await page.locator('.chat-a2ui-node').count(),4);
+ assert.equal(await page.locator('.chat-a2ui-timeline li').count(),3);
+ assert.equal(await page.locator('.chat-a2ui-chart-point').count(),30);
+ for (const [width,colorScheme] of [[360,'dark'],[940,'light']]) {
+  await page.emulateMedia({colorScheme});
+  await page.setViewportSize({width,height:1024});
+  await page.waitForFunction(() => {
+   const svg = document.querySelector('.chat-a2ui-chart-svg');
+   return svg.viewBox.baseVal.width === Math.round(svg.getBoundingClientRect().width);
+  });
+  const ticks = await page.locator('.chat-a2ui-chart-label').allTextContents();
+  assert.equal(ticks[0],'1');
+  assert.equal(ticks.at(-1),'30');
+  assert.ok(ticks.every(tick => /^\d+$/.test(tick)));
+  assert.ok(await page.locator('.chat-a2ui-surface').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.locator('.chat-a2ui-card').screenshot({path:join(output,`flow-timeline-${colorScheme}.png`)});
+ }
  assert.deepEqual(pageErrors,[]);
  console.log(JSON.stringify({ok:true,checks:[
   'hosted preview loaded inline, relative and synthetic HTTPS pixels',
   'offline file preview loaded inline and explicitly selected companion pixels',
   'offline cache miss showed image description and still allowed state changes',
+  'branching flow, dated timeline and 30-day chart fit dark and light layouts',
  ],requests}));
 } finally {
  await browser.close();

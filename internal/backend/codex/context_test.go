@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +12,8 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 )
 
 func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
@@ -354,36 +354,13 @@ func TestTerminalToolUnknownCreateKeepsOriginalAttemptAcrossRestart(t *testing.T
 	}
 }
 
-func TestResidentCompletionCountSurvivesNativeReplayAndRestart(t *testing.T) {
+func TestIdleRenewalUsesResidentChatActivity(t *testing.T) {
 	s, f := sessionPair(t, "early-terminal")
 	if receipt := sendSynthetic(t, s, "first-resident-turn"); receipt.Outcome != "accepted" {
 		t.Fatal("input rejected", receipt)
 	}
 	awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend && v.Phase == "completed" })
 	original := s.ConversationState()
-	if original.CompletedTurns != 1 {
-		t.Fatal("missing completion", original.CompletedTurns)
-	}
-	s.mu.Lock()
-	s.applyTurn(original.Session, nativeTurn{ID: original.Turn, Status: "completed"}, true)
-	s.applyTurn("worker-thread", nativeTurn{ID: "worker", Status: "completed"}, true)
-	if got := s.binding.Completions.Count(original.Session); got != 1 {
-		s.mu.Unlock()
-		t.Fatal("replay or Worker counted", got)
-	}
-	for i := 1; i < api.RenewalTurnThreshold; i++ {
-		s.binding.Completions.Record(original.Session, fmt.Sprint(i))
-	}
-	err := s.save()
-	s.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	reopened := NewSession(s.opts)
-	defer reopened.cancelLife()
-	if got := reopened.ConversationState().CompletedTurns; got != 200 {
-		t.Fatal("lost count", got)
-	}
 	f.mu.Lock()
 	f.handle = func(m wireMessage) (any, bool) {
 		if m.Method == "thread/start" {
@@ -397,13 +374,31 @@ func TestResidentCompletionCountSurvivesNativeReplayAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.BindEngine(s)
-	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
-		return time.Now().Add(-25 * time.Hour), false, nil
+	log := chatlog.Open(filepath.Join(t.TempDir(), "chat.sqlite"))
+	defer log.Close()
+	prior := s.Snapshot()
+	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner {
+		t.Fatal("missing original chat owner")
+	}
+	last := time.Now().Add(-4 * 24 * time.Hour)
+	for i := range prior.Items {
+		prior.Items[i].SeenAt = last.UnixMicro()
+	}
+	log.Observe(prior.Items)
+	if a, err := log.ConversationActivity(t.Context(), "", original.ChatOwner, time.Time{}, nil); err != nil || !a.First.Equal(last.Truncate(time.Microsecond)) {
+		t.Fatal("original native input was not recorded", a, err)
+	}
+	r.ConfigureIdleConversation(func(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error) {
+		return log.ConversationActivity(ctx, request, owner, cutoff, nil)
 	})
 	if err := r.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if next := s.ConversationState(); next.Session != "renewed" || next.CompletedTurns != 0 {
+	if next := s.ConversationState(); next.Session != "renewed" || next.ChatOwner != opaque("codex", "renewed") {
 		t.Fatal("native daily renewal not applied")
+	}
+	log.Observe(s.Snapshot().Items)
+	if a, err := log.ConversationActivity(t.Context(), "", s.ConversationState().ChatOwner, time.Time{}, nil); err != nil || !a.First.IsZero() {
+		t.Fatal("old history counted against new thread", a, err)
 	}
 }

@@ -3,6 +3,7 @@ import {createFunctionImplementation} from '@a2ui/web_core';
 import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
 import {chatFunctions} from './chat-a2ui-functions.ts';
+import {maxChartCategories} from './chat-a2ui-chart-data.ts';
 
 export const maxChatInstances = 160;
 
@@ -101,33 +102,42 @@ export const chatTable = {
  }).strict(),
 };
 
-export const chatLineChart = {
- name: 'LineChart',
+const label = z.string().max(160).trim().min(1);
+const step = z.number().int().positive();
+export const chatFlowChart = {
+ name: 'FlowChart',
  schema: z.object({
-  title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
-  categories: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Ordered array of 1 to 12 category labels on the horizontal axis.'),
-  series: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 6 series objects {name, values, tone?}, where values matches categories length.'),
-  unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as % or ms.').optional(),
-  yMin: z.number().describe('Optional lower bound for the vertical axis.').optional(),
-  yMax: z.number().describe('Optional upper bound for the vertical axis.').optional(),
-  showValues: z.boolean().describe('Show numeric labels near data points when space allows.').optional(),
-  weight: z.number().describe('Relative weight within a Row or Column.').optional(),
+  nodes: z.array(label).min(1).max(12),
+  edges: z.array(z.object({from: step, to: step, label: label.optional()}).strict()).max(12)
+   .describe('Forward links by node number starting at 1. Omit for a linear flow.').optional(),
+  title: label.optional(),
+ }).strict(),
+};
+export const chatTimeline = {
+ name: 'Timeline',
+ schema: z.object({
+  events: z.array(z.object({date: label, title: label, detail: z.string().max(500).trim().min(1).optional()}).strict()).min(1).max(12),
+  title: label.optional(),
  }).strict(),
 };
 
-export const chatBarChart = {
- name: 'BarChart',
- schema: z.object({
-  title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
-  categories: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Ordered array of 1 to 12 category labels on the horizontal axis.'),
-  series: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 6 series objects {name, values, tone?}; multiple series render as grouped bars.'),
-  unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as % or GB.').optional(),
-  yMin: z.number().describe('Optional lower bound for the vertical axis.').optional(),
-  yMax: z.number().describe('Optional upper bound for the vertical axis.').optional(),
-  showValues: z.boolean().describe('Show numeric labels above bars when space allows.').optional(),
-  weight: z.number().describe('Relative weight within a Row or Column.').optional(),
- }).strict(),
-};
+export type FlowChart = z.infer<typeof chatFlowChart.schema>;
+export type Timeline = z.infer<typeof chatTimeline.schema>;
+
+const cartesianSchema = z.object({
+ title: z.string().min(1).max(160).describe('Optional chart title.').optional(),
+ categories: DynamicValueSchema.describe(`REF:#/$defs/DynamicValue|Ordered array of 1 to ${maxChartCategories} inline category labels.`),
+ series: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Array of 1 to 6 series objects {name, values, tone?}.').optional(),
+ unit: z.string().min(1).max(24).describe('Optional value unit suffix, such as % or ms.').optional(),
+ yMin: z.number().describe('Optional lower bound for the vertical axis.').optional(),
+ yMax: z.number().describe('Optional upper bound for the vertical axis.').optional(),
+ showValues: z.boolean().describe('Show numeric labels when space allows.').optional(),
+ weight: z.number().describe('Relative weight within a Row or Column.').optional(),
+ // Append to preserve existing positional calls.
+ values: DynamicValueSchema.describe('REF:#/$defs/DynamicValue|Single series of numbers matching categories. Omit series.').optional(),
+}).strict();
+export const chatLineChart = {name: 'LineChart', schema: cartesianSchema};
+export const chatBarChart = {name: 'BarChart', schema: cartesianSchema};
 
 export const chatPieChart = {
  name: 'PieChart',
@@ -148,6 +158,6 @@ const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefin
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatLineChart, chatBarChart, chatPieChart],
+ components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });

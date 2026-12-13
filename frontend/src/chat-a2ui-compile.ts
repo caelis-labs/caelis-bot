@@ -3,8 +3,8 @@ import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION
 import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
 import type {CreateSurfaceMessage} from '@a2ui/web_core/v1_0';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions.ts';
-import {chatCatalog, formComponents, maxChatInstances} from './chat-a2ui-catalog.ts';
-import {cartesianBoundsIssue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
+import {chatCatalog, formComponents, maxChatInstances, type FlowChart} from './chat-a2ui-catalog.ts';
+import {deferredChartValue, maxChartCategories, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const chatSurfaceId = 'chat';
 const parser = new ExpressParser(chatCatalog, chatSurfaceId, 'v1.0');
@@ -54,15 +54,24 @@ function sourceIssue(body: string): ChatA2uiDiagnostic | undefined {
  }
 }
 
-function dataIssue(value: unknown, property: string): ChatA2uiDiagnostic | undefined {
+// Only literal labels and points get the larger budget. Bindings, templates,
+// function arguments and the series list retain the ordinary collection cap.
+function chartPoints(component: ChatComponent) {
+ if (component.component !== 'LineChart' && component.component !== 'BarChart') return;
+ const series: {values?: unknown}[] = Array.isArray(component.series) ? component.series : [];
+ return new Set([component.categories, component.values, ...series.map(item => item?.values)]);
+}
+
+function dataIssue(value: unknown, property: string, points?: Set<unknown>): ChatA2uiDiagnostic | undefined {
  if (!value || typeof value !== 'object') return;
- const limit = Array.isArray(value) ? maxItems : 40;
+ const pointList = Array.isArray(value) && points?.has(value) && value.every(v => typeof v === 'string' || typeof v === 'number');
+ const limit = pointList ? maxChartCategories : Array.isArray(value) ? maxItems : 40;
  const entries = Object.entries(value);
  if (entries.length > limit) return {code: 'data-width', property, reason: 'This list or object has too many entries.', limit};
  for (const [key, item] of entries) {
   const path = `${property}.${key}`;
   if (forbidden.has(key)) return {code: 'source-key', property: path, reason: 'This key is reserved.'};
-  const issue = dataIssue(item, path);
+  const issue = dataIssue(item, path, points);
   if (issue) return issue;
  }
 }
@@ -148,12 +157,38 @@ function gridIssue(body: string, components: ChatComponent[]) {
  }
 }
 
-function usesRelativePath(value: unknown): boolean {
+function needsRow(value: unknown): boolean {
  if (!value || typeof value !== 'object') return false;
- if (Array.isArray(value)) return value.some(usesRelativePath);
  const record = value as Record<string, unknown>;
- if (typeof record['@path'] === 'string' && !record['@path'].startsWith('/')) return true;
- return Object.values(record).some(usesRelativePath);
+ if (typeof record['@path'] === 'string') return !record['@path'].startsWith('/');
+ return record['@call'] === '@index' || Object.values(record).some(needsRow);
+}
+
+// Keep object fields and array lengths visible to validation. Only a binding or
+// a call that depends on the current row must wait for the template instance.
+function staticChartValue(value: unknown): unknown {
+ if (!needsRow(value)) return value;
+ if (Array.isArray(value)) return value.map(staticChartValue);
+ const record = value as Record<string, unknown>;
+ if ('@path' in record || '@call' in record) return deferredChartValue;
+ return Object.fromEntries(Object.entries(record).map(([key, child]) => [key, staticChartValue(child)]));
+}
+
+// Strict schema validation has checked the static fields and positive indices.
+function flowIssue({nodes, edges}: FlowChart) {
+ if (!edges) return;
+ for (const [index, edge] of edges.entries()) {
+  if (edge.to <= edge.from || edge.to > nodes.length) {
+   return {property: `edges.${index}`, reason: `Connect a node to a later node numbered 1 to ${nodes.length}.`};
+  }
+  const siblings = edges.filter(other => other.from === edge.from && other !== edge);
+  if (siblings.length && (!edge.label || siblings.some(other => other.label?.trim() === edge.label?.trim() || other.to === edge.to))) {
+   return {property: `edges.${index}`, reason: 'Give each branch a distinct label and destination.'};
+  }
+ }
+ // With forward-only edges, every node after the first needs an incoming link.
+ const missing = nodes.findIndex((_, i) => i > 0 && !edges.some(edge => edge.to === i + 1));
+ if (missing !== -1) return {property: `nodes.${missing}`, reason: `Connect node ${missing + 1} to the flow.`};
 }
 
 function chartIssue(body: string, components: ChatComponent[], surface: SurfaceModel): ChatA2uiDiagnostic | undefined {
@@ -161,20 +196,25 @@ function chartIssue(body: string, components: ChatComponent[], surface: SurfaceM
  for (const component of components) {
   let property: string | undefined;
   const resolve = (key: string) => {
+   if (component[key] === undefined) return;
    property = key;
-   return context.resolveDynamicValue<unknown>(component[key]);
+   // A present binding with no value must not look like an omitted property.
+   return context.resolveDynamicValue<unknown>(staticChartValue(component[key])) ?? null;
   };
   try {
-   if (component.component === 'LineChart' || component.component === 'BarChart') {
-    // Template data is resolved per row, but axis bounds are always static.
-    const failure = usesRelativePath(component.categories) || usesRelativePath(component.series)
-     ? cartesianBoundsIssue(component.yMin, component.yMax)
-     : normalizeCartesianChart({
-      categories: resolve('categories'), series: resolve('series'),
-      yMin: component.yMin, yMax: component.yMax, unit: component.unit,
-     }).failure;
+   if (component.component === 'FlowChart') {
+    const failure = flowIssue({nodes: component.nodes, edges: component.edges});
+    if (failure) return componentIssue(body, component, {code: 'flow-links', ...failure});
+   } else if (component.component === 'LineChart' || component.component === 'BarChart') {
+    if ((component.values === undefined) === (component.series === undefined)) {
+     return componentIssue(body, component, {code: 'chart-data', property: 'values', reason: 'Provide either values or series, never both.'});
+    }
+    const {failure} = normalizeCartesianChart({
+     title: component.title, categories: resolve('categories'), series: resolve('series'), values: resolve('values'),
+     yMin: component.yMin, yMax: component.yMax, unit: component.unit,
+    });
     if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
-   } else if (component.component === 'PieChart' && !usesRelativePath(component.slices)) {
+   } else if (component.component === 'PieChart') {
     const {failure} = normalizePieChart({slices: resolve('slices'), unit: component.unit});
     if (failure) return componentIssue(body, component, {code: 'chart-data', ...failure});
    }
@@ -233,13 +273,14 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
  const rootForm = components.some(component => component.id === 'root' && component.component === 'Form');
  const sends = rootForm || components.some(component => chatEvent(component.action) === 'submit');
  for (const component of components) {
+  const points = chartPoints(component);
   for (const [key, value] of Object.entries(component)) {
    const directLink = key === 'action' && component.component === 'Button' && openUrlAction(value);
    if (hasOpenUrl(directLink || value)) {
     return {diagnostic: componentIssue(body, component, {code:'chat-catalog', property:key,
      reason:'Use openUrl as the action of a Button.'})};
    }
-   const issue = dataIssue(value, key) ?? valueIssue(value, key);
+   const issue = dataIssue(value, key, points) ?? valueIssue(value, key);
    if (issue) return {diagnostic: componentIssue(body, component, issue)};
   }
   const issue = component.component === 'Button' && !chatEvent(component.action) && !openUrlAction(component.action)
