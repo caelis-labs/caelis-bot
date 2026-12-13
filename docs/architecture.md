@@ -221,15 +221,14 @@ submission recovery and carry no native Session, Turn, or input channel identity
 Core owns discovery, manual approvals and Guardian auto-review. Worker Sessions
 keep their native configuration and tools.
 
-With `session-profile-tool-sets-v1`, Bot selects `fs`, `web`, `shell` and
-`artifacts` on its resident Caelis profile. This limits its native collaboration
-tool exposure and keeps private MCP and Skills available. A Host advertising
+With `session-profile-tool-sets-v1`, Bot selects `fs`, `web` and `shell` on
+the workspace-write Caelis resident with private MCP. Local files and Markdown
+links cover delivery without the native `artifacts` group. A Host advertising
 `session-profile-computer-use-v1` also receives `computer_use`, selecting Core's
 paired Desktop World Skill and tools for the resident Session. Creation,
 reattachment, configuration updates and rotation use the same negotiated
-selection. The bundled Core v0.90.0 receives the original four groups and keeps
-its existing Desktop World behavior. Hosts without the tool-set selector keep
-their defaults. The generated protocol and packaged binary stay pinned
+selection. Hosts without the tool-set selector keep their defaults. Workers
+keep their own tool selection. The generated protocol and packaged binary stay pinned
 together to the formal Core release.
 
 On upgrade, Bot asks Core to cancel an active resident turn before clearing a
@@ -247,9 +246,14 @@ No resident offers a model tool for replacing its Session. Memory review stays
 in the current Session and is
 independent of native compaction.
 
-Native Worker attachments use typed images or private Bot-owned file copies
-readable through the Worker's native file tool. Application Sessions continue
-to use Core resource uploads.
+Caelis resident and native Worker prompts keep supported images as typed
+visual input. Other attachments use private copies in separate resident and
+Worker directories. The native reader gets an absolute path scoped by Session,
+request and attachment position. Chat keeps the user's caption. A repeated
+submission checks the original receipt before touching files. Explicit cleanup
+can retire resident copies older than 30 days while the resident is idle.
+Legacy Application Workers retain Core resource uploads. Historical resource
+links still verify ownership, size and digest before private atomic download.
 
 Bot coordinates independent Worker requests using the original choices and task context.
 A permission with only a title and options keeps its native user card even when Bot
@@ -360,10 +364,15 @@ as a prior submission when testing idle renewal. Chat pages local IM even offlin
 Runtime owns execution/tool history. Reconnect reads a recent Turn, not full history.
 Optional display sync/Worker reads cannot block admission. Damaged display databases are
 preserved before rebuilding; disk failure retains live cache. Artifacts are host-resolved
-handles, and preview/open/save revalidate the file. Codex resolves explicit Markdown
-file links within the Notebook and already-bound temporary results. The original
-Markdown and link labels remain in the message. Images selected by that projection
-use private image copies; website links use the platform browser on request.
+handles, and preview/open/save revalidate the file. Caelis and Codex resolve
+explicit assistant Markdown file links inside Notebook. Codex also accepts
+already-bound temporary results. A standalone `.a2ui` link retains a bounded
+UTF-8 snapshot under its message handle after checking any SHA-256 pin.
+The original Markdown and labels remain in the message. The host retains
+private copies for linked images and opens websites in the platform browser
+on request. Desktop-only absolute
+links outside this scope use the current local file identity. Their handles
+stay out of shared IM, Web routes and Worker transfers.
 
 Completed Codex ImageGen items contribute a chat tool result when the native
 `savedPath` names a PNG inside the original thread's generated-image directory

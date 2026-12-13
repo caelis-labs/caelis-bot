@@ -98,9 +98,11 @@ unless cached.
 
 With Node.js 24+, `node "<skill-assets>/a2ui-check.mjs" "card.a2ui"` returns
 diagnostics or the exact SHA-256 fragment. Add `--preview "new-preview.html"`
-to embed the draft in an offline preview. In Codex, send a standalone Markdown
-link with that exact fragment. In Caelis, use `PublishArtifact` with the checked
-file's `.a2ui` name. Recheck after edits.
+to embed the draft in an offline preview. In Caelis and Codex, put a Markdown
+link to the Notebook file in its own paragraph where the card belongs, such as
+`[Summary](card.a2ui)`. Append the checker's exact `#sha256=…` fragment to
+pin the checked version. Recheck after edits. For a desktop-only file outside
+Notebook, use its verified absolute local path and keep the file available.
 
 ## Catalog signatures
 

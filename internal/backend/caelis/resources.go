@@ -14,6 +14,8 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func projectPublishedArtifact(v *view, turn string, raw json.RawMessage) {
@@ -101,9 +103,22 @@ func (s *Session) ReadResource(ctx context.Context, sid, id string) ([]byte, wir
 	return data, result.Resource, nil
 }
 
-// Artifact resolves only links projected from canonical native tool output.
+// Artifact resolves only registered chat citations and historical native output.
 func (s *Session) Artifact(id string) (string, error) {
 	s.mu.Lock()
+	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
+		path := s.state.ChatFiles[id]
+		s.mu.Unlock()
+		return chatfile.VerifiedA2UI(path)
+	}
+	if path := s.state.ChatFiles[chatfile.CitationPrefix+id]; path != "" {
+		projector := s.chatFiles(s.state.Session.SessionId)
+		s.mu.Unlock()
+		if file, _, ok := projector.CitationFile(path); ok {
+			return file, nil
+		}
+		return "", errors.New("文件已不可用")
+	}
 	owned := false
 	for _, v := range s.state.Views {
 		for _, item := range v.Items {
@@ -126,7 +141,7 @@ func (s *Session) Artifact(id string) (string, error) {
 		return "", e
 	}
 	dir := filepath.Join(filepath.Dir(s.path), "downloads")
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	if e = localstate.EnsurePrivateDirectory(dir); e != nil {
 		return "", e
 	}
 	if e = privateDir(dir); e != nil {
@@ -138,7 +153,9 @@ func (s *Session) Artifact(id string) (string, error) {
 		return "", e
 	}
 	defer os.Remove(f.Name())
-	_, e = f.Write(data)
+	if e = localstate.ProtectOpenFile(f); e == nil {
+		_, e = f.Write(data)
+	}
 	if e == nil {
 		e = f.Sync()
 	}

@@ -94,19 +94,9 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 
 func TestOrderedCaelisInputReachesNativePrompt(t *testing.T) {
 	var prompt wire.PromptRequest
-	var resource wire.SessionResourceRequest
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/resources") {
-			if err := json.NewDecoder(r.Body).Decode(&resource); err != nil {
-				t.Error(err)
-			}
-			data, err := base64.StdEncoding.DecodeString(resource.Data)
-			if err != nil || string(data) != "csv fixture" {
-				t.Error("wrong uploaded file content", err)
-			}
-			writeFixture(w, wire.CommandResult{OperationId: value(resource.OperationId), Outcome: wire.OutcomeCommitted,
-				SessionResource: &wire.SessionResource{Id: "fixture-resource", SessionId: value(resource.SessionId), Size: len(data), Sha256: resource.Sha256}})
-			return
+		if !strings.HasSuffix(r.URL.Path, "/prompt") {
+			t.Error("unexpected attachment upload", r.URL.Path)
 		}
 		if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
 			t.Error(err)
@@ -131,7 +121,7 @@ func TestOrderedCaelisInputReachesNativePrompt(t *testing.T) {
 	if value(prompt.Input) != "" || len(parts) != 5 ||
 		value(parts[0].Text) != "先看" || parts[1].Type != "image" ||
 		value(parts[1].Data) != base64.StdEncoding.EncodeToString([]byte("image bytes at the adapter boundary")) ||
-		value(parts[2].Text) != "再看" || !strings.Contains(value(parts[3].Text), "fixture-resource") || value(parts[4].Text) != "结尾" {
+		value(parts[2].Text) != "再看" || !strings.Contains(value(parts[3].Text), "/1-data.csv") || value(parts[4].Text) != "结尾" {
 		t.Fatal("unexpected typed order", prompt)
 	}
 }

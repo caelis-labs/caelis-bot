@@ -18,6 +18,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 )
 
 type localChatTestEngine struct{ api.Engine }
@@ -183,6 +184,55 @@ func TestLocalChatReplacesAnAbsoluteCitationInPlace(t *testing.T) {
 		item.Links[1].Image == nil || item.Links[2].Image == nil || item.Links[0].Image.ID != item.Links[1].Image.ID ||
 		item.Links[0].Image.ID != item.Links[2].Image.ID || item.Links[0].Image.ID == "legacy" {
 		t.Fatal("absolute link or URI did not share the original desktop preview")
+	}
+}
+
+func TestLocalChatA2UIUsesOnlyCurrentDesktopHandle(t *testing.T) {
+	body := []byte(`root = Text("local only")`)
+	path := filepath.Join(t.TempDir(), "local card.a2ui")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	text := markdownFile("card", path) + "\n\n" + markdownFile("pinned", path+"#sha256="+chatfile.Digest(body)) + "\n\n" + markdownFile("bad", path+"#sha256="+strings.Repeat("a", 64))
+	item := api.Item{ID: "original", Kind: "assistant", Status: "completed", Text: text}
+	chat := backend.NewService(localChatTestEngine{}, nil, nil, nil, nil)
+	chat.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
+	t.Cleanup(func() { _ = chat.Shutdown() })
+	chat.ObserveChat(api.Snapshot{Items: []api.Item{item}})
+	d := &Service{}
+	d.localChat.snapshot = chat.ChatSnapshot
+	d.resolveArtifact = func(id string) (string, error) { return backend.ResolveRemoteArtifact(chat, id) }
+	row := d.LocalChatSnapshot(0, "", "").Snapshot.Items[0]
+	if row.Text != text || len(row.Links) != 3 || len(row.Artifacts) != 0 {
+		t.Fatal("card links escaped their paragraph", row)
+	}
+	if shared := chat.ChatSnapshot(0, "", "").Snapshot.Items[0]; len(shared.Links) != 0 || len(shared.Artifacts) != 0 {
+		t.Fatal("native handle reached shared chat")
+	}
+	for i, link := range row.Links {
+		id := link.File.ID
+		if !link.File.A2UI || !strings.HasPrefix(id, localChatFilePrefix) {
+			t.Fatal("missing local card", i)
+		}
+		v, err := d.PreviewLocalChatA2UI(id)
+		if i == 2 && err == nil || i != 2 && (err != nil || v.Text != string(body)) {
+			t.Fatal("desktop card integrity", i, err)
+		}
+		if _, err := d.PreviewArtifact(id); err == nil {
+			t.Fatal("Web preview opened desktop handle")
+		}
+		if _, err := backend.ResolveRemoteArtifact(chat, id); err == nil {
+			t.Fatal("native card exported")
+		}
+	}
+	if _, err := d.PreviewLocalChatA2UI(path); err == nil {
+		t.Fatal("accepted raw path")
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PreviewLocalChatA2UI(row.Links[0].File.ID); err == nil {
+		t.Fatal("opened changed file through stale handle")
 	}
 }
 

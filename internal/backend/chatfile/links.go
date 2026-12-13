@@ -1,0 +1,231 @@
+// Package chatfile projects assistant Markdown under an adapter-owned file scope.
+package chatfile
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+)
+
+const CitationPrefix = "chat-citation-"
+
+var artifactLink = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\n]+)\)`)
+
+// The adapter owns the durable handle map. Only Codex also binds temporary
+// results from native activity outside the Notebook.
+type Projector struct {
+	Notebook, StateFile, Namespace string
+	Artifacts                      map[string]string
+	Register                       func(id, path string) bool
+	BoundTemp                      func(string) bool
+}
+
+func (s Projector) boundTemp(path string) bool {
+	return s.BoundTemp != nil && s.BoundTemp(path)
+}
+
+// Preserve the original Codex handle format. Other owners scope the same
+// message and destination to their own conversation.
+func (s Projector) opaque(a, b string) string {
+	sum := sha256.Sum256([]byte(s.Namespace + a + "\x00" + b))
+	return hex.EncodeToString(sum[:16])
+}
+
+// CardTarget separates a checker's optional pin before decoding file URLs.
+// A malformed pin can never fall back to reading the unchecked draft.
+func CardTarget(name string) (string, string, bool) {
+	base, pin, found := strings.Cut(name, "#sha256=")
+	if !strings.EqualFold(filepath.Ext(markdownfile.Path(base)), ".a2ui") {
+		return name, "", false
+	}
+	if found {
+		if _, err := hex.DecodeString(pin); len(pin) != 64 || err != nil || strings.ToLower(pin) != pin {
+			return "", "", false
+		}
+	}
+	return base, pin, true
+}
+
+func (s Projector) Project(view *api.Item) {
+	if s.Notebook == "" || !strings.Contains(view.Text, "]") {
+		return
+	}
+	document := goldmark.DefaultParser().Parse(text.NewReader([]byte(view.Text)))
+	seen := make(map[string]bool)
+	destinations := make(map[string]bool)
+	artifacts := make(map[string]bool)
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		var target []byte
+		switch n := node.(type) {
+		case *ast.Link:
+			target = n.Destination
+		case *ast.Image:
+			target = n.Destination
+		default:
+			return ast.WalkContinue, nil
+		}
+		destination, name := markdownfile.LinkTarget(target)
+		value := markdownfile.Decode(destination)
+		admitted, visited := seen[value]
+		if !visited {
+			link, ok := s.chatLink(view.ID, destination, name)
+			admitted = ok
+			seen[value] = ok
+			if admitted {
+				view.Links = append(view.Links, link)
+				if link.File.ID != "" && !artifacts[link.File.ID] {
+					view.Artifacts = append(view.Artifacts, link.File)
+					artifacts[link.File.ID] = true
+				}
+			}
+		}
+		if admitted {
+			destinations[string(target)] = true
+		}
+		return ast.WalkContinue, nil
+	})
+	if len(view.Links) == 0 {
+		return
+	}
+	view.ChatText = view.Text
+	// Keep the established text-only projection for the channels. Only the
+	// parsed links admitted above participate in this compatibility path.
+	view.Text = artifactLink.ReplaceAllStringFunc(view.Text, func(match string) string {
+		parts := artifactLink.FindStringSubmatch(match)
+		if destinations[strings.Trim(parts[2], "<>")] {
+			return parts[1]
+		}
+		return match
+	})
+}
+
+func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, bool) {
+	name, digest, card := CardTarget(name)
+	path := markdownfile.Path(name)
+	if path == "" || strings.HasPrefix(destination, "#") {
+		return api.ChatLink{}, false
+	}
+	if !filepath.IsAbs(path) {
+		u, err := url.Parse(name)
+		if err != nil || u.Scheme != "" || u.Host != "" || filepath.VolumeName(path) != "" {
+			return api.ChatLink{}, false
+		}
+		path = filepath.Join(s.Notebook, path)
+	}
+	path = filepath.Clean(path)
+	scope := markdownfile.ScopePath(path)
+	// Only Notebook paths (except private uploads) or already-bound temporary
+	// results can become file citations. A missing Notebook path has no handle.
+	if scope == "" || privateChatAttachment(s.Notebook, scope) ||
+		!notebookRelative(s.Notebook, scope) && !s.boundTemp(path) {
+		return api.ChatLink{}, false
+	}
+	if card {
+		return s.chatA2uiLink(messageID, destination, path, digest)
+	}
+	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: filepath.Base(path)}}
+	file, root, ok := s.CitationFile(path)
+	if !ok {
+		return link, true
+	}
+	id := s.opaque("artifact", path)
+	if !s.Register(CitationPrefix+id, path) {
+		return link, true
+	}
+	link.File.ID = id
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		if root != "" {
+			link.Source = ImageSource(root, file)
+		}
+	}
+	return link, true
+}
+
+func notebookRelative(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return false
+	}
+	return !privateChatAttachment(root, path)
+}
+
+func privateChatAttachment(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return strings.EqualFold(first, ".attachments")
+}
+
+func (s Projector) CitationFile(path string) (file, root string, ok bool) {
+	file, ok = markdownfile.RegularFile(path)
+	if !ok || privateChatAttachment(s.Notebook, file) {
+		return "", "", false
+	}
+	if !notebookRelative(s.Notebook, file) {
+		if s.boundTemp(path) {
+			return file, "", true
+		}
+		return "", "", false
+	}
+	root, err := filepath.EvalSymlinks(s.Notebook)
+	real, realErr := filepath.EvalSymlinks(file)
+	if err == nil && realErr == nil && notebookRelative(root, real) {
+		return real, root, true
+	}
+	// The installed bot-core link is a specific, existing file citation.
+	if s.BoundTemp != nil && file == filepath.Join(s.Notebook, ".agents", "skills", "bot-core", "SKILL.md") && realErr == nil {
+		want, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(s.Notebook), "app-skills", "bot-core", "SKILL.md"))
+		if err == nil && real == want {
+			return file, "", true
+		}
+	}
+	return "", "", false
+}
+
+func ImageSource(root, file string) *api.ChatImageSource {
+	rel, err := filepath.Rel(root, file)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	return &api.ChatImageSource{Name: filepath.Base(file), Open: func() (*os.File, error) {
+		if real, err := filepath.EvalSymlinks(root); err != nil || real != root {
+			return nil, errors.New("chat image unavailable")
+		}
+		scope, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		defer scope.Close()
+		info, err := scope.Lstat(rel)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("chat image unavailable")
+		}
+		f, err := scope.Open(rel)
+		if err != nil {
+			return nil, err
+		}
+		current, err := f.Stat()
+		if err != nil || !os.SameFile(info, current) {
+			f.Close()
+			return nil, errors.New("chat image unavailable")
+		}
+		return f, nil
+	}}
+}

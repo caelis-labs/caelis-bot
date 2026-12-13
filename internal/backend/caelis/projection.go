@@ -27,6 +27,7 @@ func (s *Session) Snapshot() api.Snapshot {
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
 		out := clone(*snapshot)
+		copyChatSources(out.Items, snapshot.Items)
 		out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
 		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
@@ -163,6 +164,7 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	out.HasEarlier = history != nil
 	if v != nil {
 		out.Items = clone(v.Items)
+		copyChatSources(out.Items, v.Items)
 		s.correlateSessionInputs(&out, s.state.Session.SessionId)
 		s.appendInputSources(&out, v, s.state.Session.SessionId)
 		out.CurrentTurn = observedTurn(v)
@@ -272,6 +274,7 @@ func (s *Session) snapshotLocked() api.Snapshot {
 		for _, sid := range s.state.PastSessions {
 			if old := s.state.Views[sid]; old != nil {
 				history := api.Snapshot{Items: clone(old.Items)}
+				copyChatSources(history.Items, old.Items)
 				s.correlateSessionInputs(&history, sid)
 				s.appendInputSources(&history, old, sid)
 				out.InputSources = append(out.InputSources, history.InputSources...)
@@ -317,7 +320,9 @@ func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 		item := &out.Items[index]
 		item.ChatOwner = s.chatOwner(sid)
 		if item.Kind == "user" || item.Kind == "hostNotice" {
-			if n := s.state.ContextInputs[item.RequestID]; n > 0 {
+			if caption, ok := s.state.AttachmentCaptions[item.RequestID]; ok {
+				item.Text = caption
+			} else if n := s.state.ContextInputs[item.RequestID]; n > 0 {
 				if len(item.Text) >= n {
 					item.Text = item.Text[n:]
 				} else {
@@ -548,6 +553,10 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		if v.Items[i].ID == id {
 			if v.Items[i].SeenAt == 0 {
 				v.Items[i].SeenAt = seenAt
+			}
+			if item := &v.Items[i]; item.ChatText != "" {
+				item.Text, item.ChatText = item.ChatText, ""
+				item.Links, item.Artifacts = nil, nil
 			}
 			v.Items[i].Text += content.Text
 			v.Items[i].Status = status
@@ -857,6 +866,9 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 		previous := s.state.FinishedTurn
 		if d.Kind == "append_page" && v.CommandCaughtUp && !transientProse(d) {
 			finish = s.takeFinishedTurnLocked(sid, v)
+		}
+		if sid == s.state.Session.SessionId && (d.Kind == "replace_end" || d.Kind == "append_page" || d.Kind == "sync") {
+			s.projectResidentFiles(sid, v.Items)
 		}
 		if e := s.publishProjectionLocked(d, time.Now()); e != nil {
 			s.state.FinishedTurn = previous

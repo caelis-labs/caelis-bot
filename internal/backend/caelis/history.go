@@ -109,6 +109,8 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 			original.InputScopes[item.ID] = scope
 		}
 	}
+	previousFiles := maps.Clone(s.state.ChatFiles)
+	s.projectResidentFiles(sid, older)
 	original.Items = append(older, original.Items...)
 	original.HistoryBefore = next
 	if len(projection.Reviews) > 0 {
@@ -137,6 +139,7 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 	rollback := func() {
 		original.Items, original.HistoryBefore = items, before
 		original.InputScopes = inputScopes
+		s.state.ChatFiles = previousFiles
 		original.Reviews, original.LiveReviews = reviews, liveReviews
 	}
 	// loadBinding refuses files above 64 MiB. Keep an explicit older-page load

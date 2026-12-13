@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentToolSetsNegotiateComputerUse(t *testing.T) {
-	original := []wire.SessionProfileToolSet{"fs", "web", "shell", "artifacts"}
+	original := []wire.SessionProfileToolSet{"fs", "web", "shell"}
 	for _, c := range []struct {
 		name   string
 		caps   []string
@@ -31,6 +31,10 @@ func TestResidentToolSetsNegotiateComputerUse(t *testing.T) {
 			}
 			if got := session.residentToolSets(); !slices.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 				t.Fatalf("resident tool sets = %v, want %v", got, c.want)
+			}
+			legacy := &wire.SessionProfile{ToolSets: []wire.SessionProfileToolSet{"fs", "web", "shell", "artifacts"}}
+			if session.residentToolSetsDiffer(legacy) != (c.want != nil) {
+				t.Fatal("legacy artifact configuration must change only for a negotiated resident")
 			}
 			patch := map[string]any{}
 			session.applyResidentToolSets(patch)

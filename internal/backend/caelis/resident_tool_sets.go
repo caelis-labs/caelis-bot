@@ -24,7 +24,6 @@ func (s *Session) residentToolSets() []wire.SessionProfileToolSet {
 		wire.SessionProfileToolSetFs,
 		wire.SessionProfileToolSetWeb,
 		wire.SessionProfileToolSetShell,
-		wire.SessionProfileToolSetArtifacts,
 	}
 	if slices.Contains(s.info.Capabilities, computerUseToolSetCapability) {
 		sets = append(sets, computerUseToolSet)

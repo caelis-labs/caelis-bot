@@ -1,6 +1,7 @@
-package codex
+package chatfile
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,19 +12,20 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
-const chatA2uiPrefix = "chat-a2ui-"
+const A2UIPrefix = "chat-a2ui-"
 
-func chatA2uiDigest(data []byte) string {
+func Digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-func chatA2uiBytes(f *os.File) ([]byte, error) {
+func ReadA2UI(f *os.File) ([]byte, error) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, api.MaxA2UISourceBytes+1))
-	if err != nil || len(data) > api.MaxA2UISourceBytes || !utf8.Valid(data) {
+	if err != nil || len(data) > api.MaxA2UISourceBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, errors.New("invalid A2UI source")
 	}
 	return data, nil
@@ -31,28 +33,28 @@ func chatA2uiBytes(f *os.File) ([]byte, error) {
 
 // A link from the authoring tool carries the digest of the checked bytes.
 // Reprojection may recover those exact bytes, even after a missed event.
-func (s *Session) chatA2uiLink(messageID, destination, path, digest string) (api.ChatLink, bool) {
+func (s Projector) chatA2uiLink(messageID, destination, path, digest string) (api.ChatLink, bool) {
 	name := filepath.Base(path)
 	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: name, A2UI: true}}
-	id := chatA2uiPrefix + opaque(messageID, destination)
-	if stored := s.artifacts[id]; stored != "" {
-		if _, err := verifiedChatA2ui(stored); err == nil {
+	id := A2UIPrefix + s.opaque(messageID, destination)
+	if stored := s.Artifacts[id]; stored != "" {
+		if _, err := VerifiedA2UI(stored); err == nil {
 			link.File.ID = id
 		}
 		return link, true
 	}
-	if s.opts.StateFile == "" || messageID == "" {
+	if s.StateFile == "" || messageID == "" {
 		return link, true
 	}
 
-	file, root, admitted := s.citationFile(path)
-	if !admitted {
+	file, root, admitted := s.CitationFile(path)
+	if !admitted || !strings.EqualFold(filepath.Ext(file), ".a2ui") {
 		return link, true
 	}
 	if root == "" {
 		root = filepath.Dir(file) // Already-bound temporary artifact.
 	}
-	source := chatImageSource(root, file)
+	source := ImageSource(root, file)
 	if source == nil {
 		return link, true
 	}
@@ -60,24 +62,33 @@ func (s *Session) chatA2uiLink(messageID, destination, path, digest string) (api
 	if err != nil {
 		return link, true
 	}
-	data, err := chatA2uiBytes(opened)
-	if err != nil || chatA2uiDigest(data) != digest {
+	data, err := ReadA2UI(opened)
+	if err != nil || digest != "" && Digest(data) != digest {
 		return link, true
 	}
-	dir := filepath.Join(filepath.Dir(s.opts.StateFile), "chat-a2ui", digest)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	rootDir := filepath.Join(filepath.Dir(s.StateFile), "chat-a2ui")
+	dir := filepath.Join(rootDir, Digest(data))
+	if !privateDirectory(rootDir) || !privateDirectory(dir) {
 		return link, true
 	}
 	retained := filepath.Join(dir, name)
-	if err := retainChatA2ui(retained, data); err != nil || !s.registerArtifact(id, retained) {
+	if err := retainChatA2ui(retained, data); err != nil || !s.Register(id, retained) {
 		return link, true
 	}
 	link.File.ID = id
 	return link, true
 }
 
+func privateDirectory(path string) bool {
+	if err := localstate.EnsurePrivateDirectory(path); err != nil {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && localstate.HasPrivateMode(path, info, 0700)
+}
+
 func retainChatA2ui(path string, data []byte) error {
-	if _, err := verifiedChatA2ui(path); err == nil {
+	if _, err := VerifiedA2UI(path); err == nil {
 		return nil
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".retain-*")
@@ -85,7 +96,10 @@ func retainChatA2ui(path string, data []byte) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(data); err == nil {
+	if err = localstate.ProtectOpenFile(tmp); err == nil {
+		_, err = tmp.Write(data)
+	}
+	if err == nil {
 		err = tmp.Chmod(0400)
 	}
 	if err == nil {
@@ -100,8 +114,17 @@ func retainChatA2ui(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func verifiedChatA2ui(path string) (string, error) {
+func VerifiedA2UI(path string) (string, error) {
 	unavailable := errors.New("文件已不可用")
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return "", unavailable
+		}
+		if dir == filepath.Dir(filepath.Dir(path)) {
+			break
+		}
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".a2ui") {
 		return "", unavailable
@@ -115,8 +138,8 @@ func verifiedChatA2ui(path string) (string, error) {
 		f.Close()
 		return "", unavailable
 	}
-	data, err := chatA2uiBytes(f)
-	if err != nil || chatA2uiDigest(data) != filepath.Base(filepath.Dir(path)) {
+	data, err := ReadA2UI(f)
+	if err != nil || Digest(data) != filepath.Base(filepath.Dir(path)) {
 		return "", unavailable
 	}
 	return path, nil

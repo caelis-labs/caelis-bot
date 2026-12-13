@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 )
 
 func TestChatA2uiSourceFitsRetainedInlineImage(t *testing.T) {
@@ -22,7 +23,7 @@ func TestChatA2uiSourceFitsRetainedInlineImage(t *testing.T) {
 	if _, err := f.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}
-	data, err := chatA2uiBytes(f)
+	data, err := chatfile.ReadA2UI(f)
 	if err != nil || string(data) != source {
 		t.Fatalf("source bytes = %d, err = %v", len(data), err)
 	}
@@ -54,7 +55,7 @@ func TestChatA2uiRetainsTheCheckedVersion(t *testing.T) {
 		}
 		return item.Links[0]
 	}
-	destination := "Calculator.a2ui#sha256=" + chatA2uiDigest(checked)
+	destination := "Calculator.a2ui#sha256=" + chatfile.Digest(checked)
 	original := project(session, "reply-one", destination)
 	if original.File.ID == "" || original.File.Name != "Calculator.a2ui" {
 		t.Fatalf("missing verified file handle: %+v", original)
@@ -68,7 +69,7 @@ func TestChatA2uiRetainsTheCheckedVersion(t *testing.T) {
 	if mismatch := project(reopened, "reply-two", destination); mismatch.File.ID != "" {
 		t.Fatalf("a modified draft acquired the old version: %+v", mismatch)
 	}
-	updated := project(reopened, "reply-two", "Calculator.a2ui#sha256="+chatA2uiDigest(revised))
+	updated := project(reopened, "reply-two", "Calculator.a2ui#sha256="+chatfile.Digest(revised))
 	if updated.File.ID == "" || updated.File.ID == original.File.ID {
 		t.Fatalf("second delivery did not get its own handle: %+v", updated)
 	}
@@ -85,7 +86,7 @@ func TestChatA2uiRetainsTheCheckedVersion(t *testing.T) {
 			t.Fatalf("retained copy = %q, %v", got, err)
 		}
 	}
-	if _, err := reopened.Artifact(chatA2uiPrefix + "forged"); err == nil {
+	if _, err := reopened.Artifact(chatfile.A2UIPrefix + "forged"); err == nil {
 		t.Fatal("unissued reference resolved")
 	}
 }

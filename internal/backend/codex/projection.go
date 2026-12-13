@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -450,8 +449,6 @@ func (s *Session) orderTurnItems(turnID string, items []nativeItem) {
 		s.items[desired[i]] = pos
 	}
 }
-
-var artifactLink = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\n]+)\)`)
 
 // A generated temporary file outside Work can be cited only after a native
 // activity has already registered this exact file as an owned Artifact. A

@@ -4,6 +4,7 @@ import {ArtifactLink} from './ArtifactLink';
 import {A2uiFailure, ChatA2uiBlock, ChatA2uiMount} from './ChatA2uiBlock';
 import {recoverRead} from './read-recovery';
 import {desktop} from './desktop';
+import {isLocalChatFile} from './message-url';
 
 export type ArtifactPreview = {text: string; truncated: boolean};
 
@@ -15,7 +16,8 @@ export function ChatA2uiAttachment({file, replyKey, report}: {
  useEffect(() => {
   if (!visible || !file.id || preview) return;
   let active = true;
-  void recoverRead(() => desktop<ArtifactPreview>('PreviewArtifact', file.id)).then(
+  const method = isLocalChatFile(file.id) ? 'PreviewLocalChatA2UI' : 'PreviewArtifact';
+  void recoverRead(() => desktop<ArtifactPreview>(method, file.id)).then(
    value => { if (active) setPreview(value); },
    () => { if (active) setPreview(null); },
   );
