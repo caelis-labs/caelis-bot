@@ -187,6 +187,23 @@ func TestLocalChatReplacesAnAbsoluteCitationInPlace(t *testing.T) {
 	}
 }
 
+func TestLocalChatDoesNotRebindUnavailableNotebookImage(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "figure.png")
+	writeLocalChatTestPNG(t, path, 36)
+	text := "!" + markdownFile("original", path)
+	item := api.Item{ID: "old", Kind: "assistant", Status: "completed", Text: text}
+	projector := chatfile.Projector{Notebook: root, History: true}
+	projector.Project(&item)
+	item.Text = item.ChatText
+	files := make(map[string]localChatFile)
+	projectLocalChatFiles(&item, files)
+	if item.Text != text || len(item.Links) != 1 || item.Links[0].Image == nil || !item.Links[0].Image.Unavailable ||
+		item.Links[0].File.ID != "" || len(files) != 0 {
+		t.Fatal("desktop recovered an unverified absolute image from the current path")
+	}
+}
+
 func TestLocalChatA2UIUsesOnlyCurrentDesktopHandle(t *testing.T) {
 	body := []byte(`root = Text("local only")`)
 	path := filepath.Join(t.TempDir(), "local card.a2ui")
@@ -311,5 +328,75 @@ func verifyLocalChatHistoryRestart(t *testing.T, chat *backend.Service, root, te
 			t.Fatal("persisted IM never loaded")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestLocalChatSavePinnedCardKeepsPreviewDuringPicker(t *testing.T) {
+	for _, mode := range []string{"overwrite", "mismatch", "same-target", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "card.a2ui"), filepath.Join(dir, "copy.a2ui")
+			original, edited := []byte(`root = Text("A")`), []byte(`root = Text("B")`)
+			write := func(path string, b []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(src, original)
+			write(dst, []byte("existing destination"))
+			if mode == "mismatch" {
+				write(src, edited)
+			}
+			item := api.Item{Kind: "assistant", Status: "completed", Text: markdownFile("form", src+"#sha256="+chatfile.Digest(original))}
+			d := &Service{}
+			d.localChat.files = make(map[string]localChatFile)
+			projectLocalChatFiles(&item, d.localChat.files)
+			if len(item.Links) != 1 || !item.Links[0].File.A2UI || item.Links[0].File.ID == "" {
+				t.Fatal("missing pinned card")
+			}
+			id := item.Links[0].File.ID
+			if mode != "mismatch" {
+				if preview, err := d.PreviewLocalChatA2UI(id); err != nil || preview.Text != string(original) {
+					t.Fatal("original preview", err)
+				}
+			}
+			picks := 0
+			d.saveArtifactPath = func(string) (string, error) {
+				picks++
+				write(src, edited)
+				if mode == "cancel" {
+					return "", nil
+				}
+				if mode == "same-target" {
+					return src, nil
+				}
+				return dst, nil
+			}
+			err := d.SaveLocalChatFileAs(id)
+			got, readErr := os.ReadFile(dst)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			switch mode {
+			case "overwrite":
+				if err != nil || picks != 1 || string(got) != string(original) {
+					t.Fatal("saved a different version from the preview", err)
+				}
+			case "same-target":
+				current, readErr := os.ReadFile(src)
+				if err == nil || picks != 1 || readErr != nil || string(current) != string(edited) {
+					t.Fatal("reported success or damaged changed source", err, readErr)
+				}
+			case "mismatch":
+				if err == nil || picks != 0 || string(got) != "existing destination" {
+					t.Fatal("invalid card opened picker or modified destination")
+				}
+			case "cancel":
+				if err != nil || picks != 1 || string(got) != "existing destination" {
+					t.Fatal("cancelled save modified destination", err)
+				}
+			}
+		})
 	}
 }

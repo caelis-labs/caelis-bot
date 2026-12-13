@@ -22,8 +22,7 @@ func Digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ReadA2UI(f *os.File) ([]byte, error) {
-	defer f.Close()
+func ReadA2UI(f io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, api.MaxA2UISourceBytes+1))
 	if err != nil || len(data) > api.MaxA2UISourceBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, errors.New("invalid A2UI source")
@@ -65,6 +64,7 @@ func (s Projector) chatA2uiLink(messageID, destination, path, digest string) (ap
 		return link, true
 	}
 	data, err := ReadA2UI(opened)
+	opened.Close()
 	if err != nil || digest != "" && Digest(data) != digest {
 		return link, true
 	}
@@ -139,6 +139,7 @@ func VerifiedA2UI(path string) (string, error) {
 		return "", unavailable
 	}
 	data, err := ReadA2UI(f)
+	f.Close()
 	if err != nil || Digest(data) != filepath.Base(filepath.Dir(path)) {
 		return "", unavailable
 	}

@@ -39,7 +39,12 @@ func (s *Session) projectResidentFiles(sid string, items []api.Item, history boo
 	}
 	for i := range items {
 		item := &items[i]
-		if item.Kind == "assistant" && item.Status == "completed" && item.ChatText == "" && strings.Contains(item.Text, "]") {
+		if item.Kind != "assistant" || item.Status != "completed" {
+			continue
+		}
+		if history && item.ChatText != "" {
+			s.chatFiles(sid).RestoreImages(item)
+		} else if item.ChatText == "" && strings.Contains(item.Text, "]") {
 			files := s.chatFiles(sid)
 			files.History = history
 			files.Project(item)

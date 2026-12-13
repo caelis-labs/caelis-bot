@@ -13,6 +13,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
+	"github.com/caelis-labs/caelis-bot/internal/messageimage"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -139,19 +140,22 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 		return s.chatA2uiLink(messageID, destination, path, digest)
 	}
 	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: filepath.Base(path)}}
+	if s.History && notebookRelative(s.Notebook, scope) && markdownfile.IsImageExt(scope) {
+		link.Image = s.historicalImage(messageID, path)
+		return link, true
+	}
 	file, root, ok := s.CitationFile(path)
 	if !ok {
 		return link, true
 	}
 	id := s.opaque("artifact", path)
-	switch strings.ToLower(filepath.Ext(file)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		if root != "" {
-			// MessageMedia retains the first bytes per handle. Reusing a path
-			// in a later answer must not reuse the earlier answer's preview.
-			id = s.opaque("image\x00"+messageID, path)
-			link.Source = ImageSource(root, file)
+	if root != "" && markdownfile.IsImageExt(file) {
+		if s.History { // A symlink or line citation may resolve to an image.
+			link.Image = s.historicalImage(messageID, path)
+			return link, true
 		}
+		id = s.imageID(messageID, path)
+		link.Source = ImageSource(root, file)
 	}
 	if !s.Register(CitationPrefix+id, path) {
 		link.Source = nil
@@ -159,6 +163,37 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 	}
 	link.File.ID = id
 	return link, true
+}
+
+func (s Projector) imageID(messageID, path string) string {
+	return s.opaque("image\x00"+messageID, path)
+}
+
+// RestoreImages reconnects a saved binding (which omits file openers) to
+// the media store. Older path-only citations cannot identify a reply's image.
+func (s Projector) RestoreImages(item *api.Item) {
+	for i := range item.Links {
+		link := &item.Links[i]
+		if link.Source != nil || link.Image != nil || link.File.ID == "" || link.File.A2UI {
+			continue
+		}
+		path := s.Artifacts[CitationPrefix+link.File.ID]
+		if markdownfile.IsImageExt(path) {
+			link.Image = s.historicalImage(item.ID, path)
+		}
+	}
+}
+
+// A replay can look up a message's retained image, never capture today's
+// contents of the path. Keep the placeholder even when no file exists so
+// the native desktop cannot resolve an absolute link a second time.
+func (s Projector) historicalImage(messageID, path string) *api.MediaImage {
+	image := &api.MediaImage{Name: filepath.Base(path), Unavailable: true}
+	id := s.imageID(messageID, path)
+	if messageID != "" && s.Artifacts[CitationPrefix+id] == path {
+		image.ID = messageimage.ResultImageID(id)
+	}
+	return image
 }
 
 func notebookRelative(root, path string) bool {

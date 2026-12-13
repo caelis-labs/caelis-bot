@@ -1,10 +1,10 @@
 package desktop
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +27,6 @@ var errLocalChatFile = errors.New("文件已不可用")
 type localChatFile struct {
 	path string
 	info os.FileInfo
-	card bool
 	pin  string
 }
 
@@ -111,7 +110,7 @@ func projectLocalChatFiles(item *api.Item, files map[string]localChatFile) {
 				if !strings.EqualFold(filepath.Ext(file.path), ".a2ui") {
 					return ast.WalkContinue, nil
 				}
-				file.card, file.pin = true, pin
+				file.pin = pin
 				identity += "\x00a2ui\x00" + pin
 			}
 			id := fmt.Sprintf("%s%x", localChatFilePrefix, sha256.Sum256([]byte(identity)))
@@ -167,56 +166,47 @@ func localChatImageExt(path string) bool {
 	}
 }
 
-func (s *Service) openLocalChatFile(id string) (*os.File, error) {
+func (s *Service) openLocalChatFile(id string) (*os.File, []byte, error) {
 	s.localChat.mu.Lock()
 	file, found := s.localChat.files[id]
 	s.localChat.mu.Unlock()
 	if !found {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	real, err := filepath.EvalSymlinks(file.path)
 	if err != nil || real != file.path {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	opened, err := openLocalRegularFile(file.path)
 	if err != nil {
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
 	info, err := opened.Stat()
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, file.info) ||
 		info.Size() != file.info.Size() || !info.ModTime().Equal(file.info.ModTime()) {
 		opened.Close()
-		return nil, errLocalChatFile
+		return nil, nil, errLocalChatFile
 	}
-	if file.pin != "" {
-		data, err := io.ReadAll(io.LimitReader(opened, api.MaxA2UISourceBytes+1))
-		if err != nil || len(data) > api.MaxA2UISourceBytes || chatfile.Digest(data) != file.pin {
-			opened.Close()
-			return nil, errLocalChatFile
-		}
-		if _, err := opened.Seek(0, io.SeekStart); err != nil {
-			opened.Close()
-			return nil, errLocalChatFile
-		}
+	if file.pin == "" {
+		return opened, nil, nil
 	}
-	return opened, nil
+	data, err := chatfile.ReadA2UI(opened)
+	if err != nil || chatfile.Digest(data) != file.pin {
+		opened.Close()
+		return nil, nil, errLocalChatFile
+	}
+	return opened, data, nil
 }
 
 // PreviewLocalChatA2UI is native-only. The Web preview and download routes
 // continue to accept exclusively backend-owned handles.
 func (s *Service) PreviewLocalChatA2UI(id string) (ArtifactPreview, error) {
-	s.localChat.mu.Lock()
-	file := s.localChat.files[id]
-	s.localChat.mu.Unlock()
-	if !file.card {
-		return ArtifactPreview{}, errLocalChatFile
-	}
-	f, err := s.openLocalChatFile(id)
+	f, data, err := s.openLocalChatFile(id)
 	if err != nil {
 		return ArtifactPreview{}, err
 	}
-	data, err := chatfile.ReadA2UI(f)
-	if err != nil || file.pin != "" && file.pin != chatfile.Digest(data) {
+	defer f.Close()
+	if data == nil {
 		return ArtifactPreview{}, errLocalChatFile
 	}
 	return ArtifactPreview{Text: string(data)}, nil
@@ -224,7 +214,7 @@ func (s *Service) PreviewLocalChatA2UI(id string) (ArtifactPreview, error) {
 
 // LocalChatImage reads the currently cited file through its desktop handle.
 func (s *Service) LocalChatImage(id string, thumbnail bool) (string, error) {
-	f, err := s.openLocalChatFile(id)
+	f, _, err := s.openLocalChatFile(id)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +223,7 @@ func (s *Service) LocalChatImage(id string, thumbnail bool) (string, error) {
 }
 
 func (s *Service) localChatFilePath(id string) (string, error) {
-	f, err := s.openLocalChatFile(id)
+	f, _, err := s.openLocalChatFile(id)
 	if err != nil {
 		return "", err
 	}
@@ -269,10 +259,25 @@ func (s *Service) CopyLocalChatFilePath(id string) error {
 }
 
 func (s *Service) SaveLocalChatFileAs(id string) error {
-	f, err := s.openLocalChatFile(id)
+	f, verified, err := s.openLocalChatFile(id)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return s.saveFileAs(f.Name(), artifactDisplayName(f.Name()), f)
+	path := f.Name()
+	name := artifactDisplayName(path)
+	if verified == nil {
+		defer f.Close()
+		return s.saveFileAs(path, name, f)
+	}
+	// An open descriptor follows in-place edits during the picker. Only the
+	// bounded bytes that passed the card's digest check can be exported.
+	f.Close()
+	target, err := s.saveTarget(path, name)
+	if err != nil || target == "" {
+		return err
+	}
+	if filepath.Clean(target) == filepath.Clean(path) {
+		return errLocalChatFile
+	}
+	return writeSavedFile(target, bytes.NewReader(verified))
 }

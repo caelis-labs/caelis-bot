@@ -129,6 +129,10 @@ func (s *Service) retainChatImages(item api.Item) api.Item {
 					link.Image = &retained.Images[0]
 				}
 				link.Source = nil
+			} else if link.Image != nil && link.Image.Unavailable && link.Image.ID != "" {
+				if original := s.messageMedia.RetainedImage(link.Image.ID); original != nil {
+					link.Image = original
+				}
 			}
 		}
 	}

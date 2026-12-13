@@ -205,6 +205,21 @@ func TestResidentImagesDistinctAcrossOverwriteAndRestart(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	// A replacement page can carry only the original Markdown. With the
+	// source gone, each reply must resolve its own retained result.
+	var replay []api.Item
+	for _, item := range v.Items {
+		replay = append(replay, api.Item{ID: item.ID, Kind: "assistant", Status: "completed", Text: item.ChatText})
+	}
+	s.projectResidentFiles("main", replay, true)
+	for _, item := range replay {
+		if len(item.Links) != 1 || item.Links[0].Source != nil || item.Links[0].File.ID != "" {
+			t.Fatal("replay acquired a mutable file reference")
+		}
+	}
+	v.Items = replay
+	chat.ObserveChat(s.Snapshot())
+	check()
 	if err := chat.Shutdown(); err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +231,8 @@ func TestResidentImagesDistinctAcrossOverwriteAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitResidentRows(t, chat, 2)
+	restored.tools = &api.ToolConnection{NotebookDirectory: root}
+	restored.projectResidentFiles("main", restored.state.Views["main"].Items, true)
 	chat.ObserveChat(restored.Snapshot())
 	check()
 }
@@ -247,5 +264,73 @@ func TestNativeWorkerRetryKeepsOriginalFilePrompt(t *testing.T) {
 	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "caelis", CallID: "fixture", CaelisMCP: true})
 	if task, err := s.SendWork(ctx, in); err != nil || task.Outcome != "accepted" {
 		t.Fatal("original attachment receipt changed", task.Outcome, err)
+	}
+}
+
+// A pre-link binding contains the original Markdown and no version evidence.
+// Replaying it must never turn today's Notebook file into yesterday's picture.
+func TestResidentImageUpgradeDoesNotAdoptCurrentFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "figure.png")
+	var body bytes.Buffer
+	if err := png.Encode(&body, image.NewRGBA(image.Rect(0, 0, 12, 13))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		historyFrames(w, wire.SessionFeedDelivery{Kind: "sync", Source: "exact"})
+	})
+	s.state.StoreID = "store"
+	s.tools = &api.ToolConnection{NotebookDirectory: root}
+	v := s.state.Views["main"]
+	const label = "\n\n![figure](figure.png)"
+	for _, id := range []string{"A", "B"} {
+		v.Items = append(v.Items, api.Item{ID: id, Kind: "assistant", Status: "completed", Text: id + label})
+	}
+	chat := backend.NewService(s, nil, nil, nil, nil)
+	chat.ConfigureChat(filepath.Join(root, "transcript.sqlite"))
+	defer chat.Shutdown()
+	if err := backend.ConfigureMessageMedia(chat, filepath.Join(root, "media")); err != nil {
+		t.Fatal(err)
+	}
+	chat.ObserveChat(s.Snapshot())
+	waitResidentRows(t, chat, 2)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.watch(ctx, s.client, "main", "instance"); err != io.EOF {
+		t.Fatal(err)
+	}
+	chat.ObserveChat(s.Snapshot())
+	check := func() {
+		t.Helper()
+		rows := chat.ChatSnapshot(0, "", "").Snapshot.Items
+		for i, id := range []string{"A", "B"} {
+			if i >= len(rows) || rows[i].Text != id+label || len(rows[i].Links) != 1 {
+				t.Fatal("historical Markdown lost", i)
+			}
+			link := rows[i].Links[0]
+			if link.Image == nil || !link.Image.Unavailable || link.Image.ID != "" || link.File.ID != "" || len(rows[i].Artifacts) != 0 {
+				t.Errorf("unverified history exposed current photo or file authority in row %d", i)
+			}
+		}
+	}
+	check()
+	if len(s.state.ChatFiles) != 0 {
+		t.Error("sync registered the current file for legacy replies")
+	}
+	v = s.state.Views["main"]
+	v.Items = append(v.Items, api.Item{ID: "C", Kind: "assistant", Status: "completed", Text: "C" + label})
+	s.projectResidentFiles("main", v.Items, false)
+	chat.ObserveChat(s.Snapshot())
+	waitResidentRows(t, chat, 3)
+	check()
+	row := chat.ChatSnapshot(0, "", "").Snapshot.Items[2]
+	if len(row.Links) != 1 || row.Links[0].Image == nil || row.Links[0].Image.Unavailable {
+		t.Fatal("lost live image")
+	}
+	if _, got, err := backend.OriginalMediaImage(chat, row.Links[0].Image.ID); err != nil || !bytes.Equal(got, body.Bytes()) {
+		t.Fatal("live image bytes differ", err)
 	}
 }

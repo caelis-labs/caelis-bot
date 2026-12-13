@@ -220,7 +220,7 @@ func TestResidentFileLinksRetainCardAcrossReplay(t *testing.T) {
 	}
 }
 
-func TestResidentFileHistoryKeepsImageSourceAndCard(t *testing.T) {
+func TestResidentFileHistoryKeepsOnlyVerifiedMedia(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{"preview.png": "image bytes", "card.a2ui": `root = Text("earlier")`} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
@@ -238,16 +238,12 @@ func TestResidentFileHistoryKeepsImageSourceAndCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := s.Snapshot().Items
-	if len(items) != 1 || len(items[0].Links) != 2 || items[0].Links[0].Source == nil || !items[0].Links[1].File.A2UI {
-		t.Fatal("earlier reply lost its image source or card")
+	if len(items) != 1 || len(items[0].Links) != 2 || !items[0].Links[1].File.A2UI {
+		t.Fatal("earlier reply lost its links or card")
 	}
-	f, err := items[0].Links[0].Source.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if data, err := io.ReadAll(f); err != nil || string(data) != "image bytes" {
-		t.Fatal("image source changed", err)
+	link := items[0].Links[0]
+	if link.Source != nil || link.File.ID != "" || link.Image == nil || !link.Image.Unavailable || !strings.Contains(items[0].ChatText, "[image](preview.png)") {
+		t.Fatal("earlier reply adopted the current image or lost its Markdown")
 	}
 	restored := New(Options{Directory: filepath.Dir(s.path)})
 	if _, err := restored.Artifact(items[0].Links[1].File.ID); err != nil {
