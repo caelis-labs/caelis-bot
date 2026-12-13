@@ -1,4 +1,5 @@
 import {chatA2uiEnvelope, chatA2uiOpen, partialChatA2uiOpen} from './chat-a2ui-envelope.ts';
+import {displayMathEnd} from './markdown-math.ts';
 
 // Bound the work done when a long reply grows. A completed chunk never changes
 // on an append, so React can keep its parsed Markdown and DOM in place.
@@ -12,6 +13,20 @@ const listItem = /^ {0,3}(?:[-+*]|\d+[.)])[ \t]+/;
 const heading = /^#{1,6}(?:[ \t]|$)/;
 const fenceMarker = /^ {0,3}(`{3,}|~{3,})/;
 
+// Markdown removes the container indentation but adds a synthetic final LF to
+// code. Preserve the real line ending (or unfinished last line) when copying.
+export function fencedCode(source: string, text: string) {
+ const marker = source.match(fenceMarker)?.[1];
+ const first = source.search(/[\r\n]/);
+ if (!marker || first < 0) return {text, closed: false};
+ const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'));
+ const closing = source.slice(last + 1).match(/^[ >\t]*(`{3,}|~{3,})[ \t]*$/)?.[1];
+ const closed = !!closing?.startsWith(marker);
+ const body = source.slice(first + (source[first] === '\r' && source[first + 1] === '\n' ? 2 : 1), closed ? last + 1 : undefined);
+ const ending = body.match(/(?:\r?\n|\r)$/)?.[0] ?? '';
+ return {text: text.replace(/\n$/, '') + ending, closed};
+}
+
 function independent(previous: string, next: string): boolean {
  if (heading.test(next)) return true;
  if (/^[ \t>]/.test(previous) || /^[ \t>]/.test(next)) return false;
@@ -20,8 +35,14 @@ function independent(previous: string, next: string): boolean {
 }
 
 export function markdownChunks(text: string, chatA2ui = false): string[] {
- if (text.length <= targetSize || referenceDefinition.test(text) || !chatA2ui && htmlBlock.test(text)) return [text];
- const chunks: string[] = [];
+ return messageChunks(text, chatA2ui).map(chunk => chunk.source);
+}
+
+export function messageChunks(text: string, chatA2ui = false) {
+ const whole = [{source: text, blockOffset: 0}];
+ if (text.length <= targetSize || referenceDefinition.test(text) || !chatA2ui && htmlBlock.test(text)) return whole;
+ const chunks: typeof whole = [];
+ let blockOffset = 0, blocks = 0;
  let start = 0, lineStart = 0, previous = '', boundary = 0;
  let fence = '', fenceLength = 0;
  while (lineStart < text.length) {
@@ -30,11 +51,15 @@ export function markdownChunks(text: string, chatA2ui = false): string[] {
   const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
   const blank = line.trim() === '';
   if (!fence && !blank && boundary && boundary - start >= targetSize && independent(previous, line)) {
-   chunks.push(text.slice(start, boundary));
+   chunks.push({source: text.slice(start, boundary), blockOffset});
    start = boundary;
+   blockOffset = blocks;
   }
   if (chatA2ui && !fence && (chatA2uiOpen.test(line) || end < 0 && (partialChatA2uiOpen.test(line) || line === '<a'))) {
-   if (lineStart && !boundary) return [text]; // Keep CommonMark's paragraph context.
+   if (lineStart && !boundary) return whole; // Keep CommonMark's paragraph context.
+   // Count the envelopes already recognized by this scan. Literal examples
+   // inside fences never advance the next chunk's reply ordinal.
+   blocks++;
    const envelope = chatA2uiEnvelope(text, lineStart);
    const after = text.indexOf('\n', envelope.end);
    if (envelope.close === undefined) {
@@ -50,10 +75,22 @@ export function markdownChunks(text: string, chatA2ui = false): string[] {
    previous = line;
    continue;
   }
-  if (chatA2ui && !fence && htmlBlock.test(line)) return [text];
+  if (!fence && /^ {0,3}(?:\$\$|\\\[)/.test(line)) {
+   const close = displayMathEnd(text, lineStart + line.search(/\S/));
+   if (close >= 0) {
+    lineStart = close + (text[close] === '\r' ? 2 : 1);
+    previous = line;
+    boundary = 0;
+    continue;
+   }
+   // Do not commit a split inside an unfinished streamed display.
+   if (/^ {0,3}(?:\$\$|\\\[)\s*$/.test(line)) break;
+  }
+  if (chatA2ui && !fence && htmlBlock.test(line)) return whole;
   if (!blank) boundary = 0;
   const marker = line.match(fenceMarker)?.[1];
   if (marker) {
+   if (!fence && marker[0] === '`' && line.slice(line.indexOf(marker) + marker.length).includes('`')) return whole;
    if (!fence) { fence = marker[0]; fenceLength = marker.length; }
    else if (marker[0] === fence && marker.length >= fenceLength && line.slice(line.indexOf(marker) + marker.length).trim() === '') { fence = ''; fenceLength = 0; }
   }
@@ -61,6 +98,6 @@ export function markdownChunks(text: string, chatA2ui = false): string[] {
   if (!blank) previous = line;
   lineStart = lineEnd + 1;
  }
- chunks.push(text.slice(start));
+ chunks.push({source: text.slice(start), blockOffset});
  return chunks;
 }

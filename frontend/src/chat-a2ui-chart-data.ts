@@ -33,7 +33,7 @@ export type ChartValidationFailure = {
  limit?: number;
 };
 
-export const maxChartCategories = 12;
+export const maxChartCategories = 60;
 export const maxChartSeries = 6;
 export const maxChartSlices = 12;
 
@@ -67,14 +67,16 @@ function cleanLabel(raw: unknown): string | undefined {
 }
 
 export function normalizeCartesianChart(input: {
+ title?: unknown;
  categories?: unknown;
  series?: unknown;
+ values?: unknown;
  yMin?: unknown;
  yMax?: unknown;
  unit?: unknown;
-}): {data: NormalizedCartesianData; failure?: never} | {data?: never; failure: ChartValidationFailure} {
+}, valueLabel = 'Value'): {data: NormalizedCartesianData; failure?: never} | {data?: never; failure: ChartValidationFailure} {
  if (!Array.isArray(input.categories) || input.categories.length === 0) {
-  return {failure: {property: 'categories', reason: 'Provide 1 to 12 category labels.'}};
+  return {failure: {property: 'categories', reason: `Provide 1 to ${maxChartCategories} category labels.`}};
  }
  if (input.categories.length > maxChartCategories) {
   return {failure: {property: 'categories', reason: `Use at most ${maxChartCategories} categories.`, limit: maxChartCategories}};
@@ -88,15 +90,20 @@ export function normalizeCartesianChart(input: {
   categories.push(label);
  }
 
- if (!Array.isArray(input.series) || input.series.length === 0) {
-  return {failure: {property: 'series', reason: 'Provide 1 to 6 data series.'}};
+ const single = input.values !== undefined;
+ if (single && input.series !== undefined) {
+  return {failure: {property: 'values', reason: 'Use either values or series.'}};
  }
- if (input.series.length > maxChartSeries) {
+ const source = single ? [{name: cleanLabel(input.title) ?? valueLabel, values: input.values}] : input.series;
+ if (!Array.isArray(source) || source.length === 0) {
+  return {failure: {property: 'series', reason: 'Provide values for one series or 1 to 6 named series.'}};
+ }
+ if (source.length > maxChartSeries) {
   return {failure: {property: 'series', reason: `Use at most ${maxChartSeries} series per chart.`, limit: maxChartSeries}};
  }
  const series: NormalizedSeries[] = [];
- for (let i = 0; i < input.series.length; i++) {
-  const item = input.series[i];
+ for (let i = 0; i < source.length; i++) {
+  const item = source[i];
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
    return {failure: {property: `series.${i}`, reason: 'Each series must be an object with name and values.'}};
   }
@@ -105,14 +112,15 @@ export function normalizeCartesianChart(input: {
   if (!name) {
    return {failure: {property: `series.${i}.name`, reason: 'Each series requires a non-empty name.'}};
   }
+  const property = single ? 'values' : `series.${i}.values`;
   if (!Array.isArray(record.values) || record.values.length !== categories.length) {
-   return {failure: {property: `series.${i}.values`, reason: `Series '${name}' must provide ${categories.length} numeric values matching categories.`}};
+   return {failure: {property, reason: `Series '${name}' must provide ${categories.length} numeric values matching categories.`}};
   }
   const values: number[] = [];
   for (let j = 0; j < record.values.length; j++) {
    const value = record.values[j];
    if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return {failure: {property: `series.${i}.values.${j}`, reason: `Series '${name}' values must be finite numbers.`}};
+    return {failure: {property: `${property}.${j}`, reason: `Series '${name}' values must be finite numbers.`}};
    }
    values.push(value);
   }

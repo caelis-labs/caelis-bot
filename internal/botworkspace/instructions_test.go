@@ -149,7 +149,8 @@ func TestPersonalAgentDecisionBoundaries(t *testing.T) {
 		}
 	}
 	for _, boundary := range []string{
-		"bot-core", "A2UI", "plain text", "Approve authorized low-risk", "reject unnecessary high-risk",
+		"bot-core", "A2UI", "plain text", "prefer one or two cards", "On Telegram and Weixin, keep replies within 12 cards including files",
+		"Approve authorized low-risk", "reject unnecessary high-risk",
 		"Leave necessary high-risk actions pending", "original request and options",
 		"user-only", "Guardian", "original receipt", "without replay", "read-only `ChatHistory/`", "grant no authority",
 	} {

@@ -4,7 +4,10 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {markdownChunks} from '../frontend/src/markdown-chunks.ts';
+import {fencedCode, markdownChunks, messageChunks} from '../frontend/src/markdown-chunks.ts';
+import {remarkMessageMath} from '../frontend/src/markdown-math.ts';
+import {remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
+import MessageCode from '../frontend/src/message-code.ts';
 
 const section='## 合成标题\n\n一段有 **强调** 的合成文本。\n\n| 列 | 值 |\n| --- | --- |\n| A | B |\n\n';
 const render=source=>renderToStaticMarkup(React.createElement(Markdown,{skipHtml:true,remarkPlugins:[remarkGfm]},source));
@@ -33,4 +36,122 @@ test('fences, nested lists and reference definitions stay whole across apparent 
  }
  assert.equal(markdownChunks(cases[2]).length,1);
  assert.equal(markdownChunks(section.repeat(50)+'[ref]:\n https://example.com').length,1);
+});
+
+function richMarkdown(source, receiving = false, blockOffset = 0) {
+ const formulas = [], cards = [], slots = [];
+ const components = {
+  'chat-math': ({node}) => { formulas.push(node.properties.source); return 'formula'; },
+  'chat-a2ui-block': ({node}) => {
+   const {body, ordinal, permitted} = node.properties;
+   cards.push(body);
+   slots.push({body, ordinal, permitted});
+   return 'card';
+  },
+ };
+ const remarkPlugins = [remarkGfm, [remarkMessageMath, source], [remarkChatA2ui, {source, receiving, blockOffset}]];
+ const html = renderToStaticMarkup(React.createElement(Markdown, {skipHtml: true, remarkPlugins, components}, source));
+ return {html, formulas, cards, slots};
+}
+
+test('math reaches the renderer verbatim before escapes, emphasis and GFM processing', () => {
+ const formulas = [String.raw`$x_1*x_2*<y$`, String.raw`\(a_{i}+b^2\)`,
+  String.raw`\[历史密度=\frac{72小时前的消息数量}{历史区域持续天数}\]`,
+  '$$\r\n近期密度=\\frac{最近72小时的消息数量}{3}\r\n$$'];
+ const source = `**比较**${formulas[0]}，再看${formulas[1]}。\n\n${formulas[2]}\n${formulas[3]}`;
+ for (const live of [true, false]) {
+  const view = richMarkdown(source, live);
+  assert.deepEqual(view.formulas, formulas);
+  assert.match(view.html, /<strong>比较<\/strong>/);
+ }
+ assert.deepEqual(richMarkdown('表格\n\n|列|\n|---|\n|$x$|').formulas, ['$x$']);
+});
+
+test('amounts, literal paths, links, code and card payloads do not become formulas', () => {
+ const literal = String.raw`金额 $5 到 $10，$12.99–$20，\$x\$。C:\Data\[x\]\file D:\资料\(foo\) C:\(tmp\) /a/$HOME/$name`;
+ assert.deepEqual(richMarkdown(String.raw`仅 $5，再看$\frac{1}{2}$`).formulas, [String.raw`$\frac{1}{2}$`]);
+ const card = 'root = Text("$inside$")';
+ const input = [literal, '`$x$ and \\(x\\)`', '```go\nvalue := "$x$"\n```',
+  '    $$literal$$', '[report](https://example.com/$key$)', `<a2ui>\n${card}\n</a2ui>`,
+  '<script>bad()</script>', '结果是 $x+1$。'].join('\n\n');
+ const {html, formulas, cards} = richMarkdown(input);
+ assert.deepEqual(formulas, ['$x+1$']);
+ assert.deepEqual(cards, [card]);
+ assert.ok(html.includes(literal.replaceAll('\\$', '$')));
+ assert.match(html, /<code>\$x\$ and /);
+ assert.match(html, /href="https:\/\/example.com\/\$key\$"/);
+ assert.doesNotMatch(html, /<script|bad\(\)/);
+});
+
+test('display blocks survive chunk boundaries, blank lines, streaming and EOF without hiding later cards', () => {
+ const prefix = section.repeat(110);
+ const card = '<a2ui>\nroot = Text("$card$")\n</a2ui>';
+ for (const [open, close] of [['$$', '$$'], ['\\[', '\\]']]) {
+  const partial = open + '\n' + 'a+'.repeat(1600) + '\n\nb';
+  const formula = partial + '\n' + close;
+  const before = markdownChunks(prefix + partial, true);
+  const after = markdownChunks(prefix + formula + '\n\n' + card + '\n\nAfter', true);
+  assert.ok(before.length > 1 && before.at(-1).includes(partial));
+  assert.deepEqual(before.slice(0, -1), after.slice(0, before.length - 1));
+  assert.equal(after.join(''), prefix + formula + '\n\n' + card + '\n\nAfter');
+  assert.deepEqual(after.flatMap(chunk => richMarkdown(chunk).formulas), [formula]);
+  assert.deepEqual(richMarkdown(formula).formulas, [formula]);
+  assert.deepEqual(richMarkdown(partial, true).formulas, []);
+  const mixed = richMarkdown(`${open}\nunfinished\n\n${card}\n\n${formula}`, true);
+  assert.deepEqual(mixed.cards, ['root = Text("$card$")']);
+  assert.deepEqual(mixed.formulas, [formula]);
+ }
+ for (const pending of ['$x +', '\\(x^2', '\\[x', '$$x', '```go\n$x$']) {
+  const view = richMarkdown(pending, true);
+  assert.deepEqual(view.formulas, []);
+  assert.ok(view.html.includes(pending.split('\n').at(-1)));
+ }
+});
+
+test('fenced examples spend no reply slots and actual ordinals survive chunking and replay', () => {
+ const card = i => `<a2ui>\nroot = Text("Card ${i}")\n</a2ui>`;
+ const cards = Array.from({length: 12}, (_, i) => card(i)).join('\n\n');
+ const gap = 'a'.repeat(3600);
+ const expected = richMarkdown(cards).slots;
+ assert.deepEqual(expected.map(s => s.ordinal), Array.from({length: 12}, (_, i) => i));
+ assert.ok(expected.every(s => s.permitted));
+ for (const marker of ['```', '~~~~']) {
+  const example = `${marker}text\n${card('example')}\n${marker}`;
+  const input = [example, gap, cards].join('\n\n');
+  assert.deepEqual(messageChunks(input, true).map(c => c.blockOffset), [0, 0]);
+  for (const receiving of [true, false]) {
+   const renderChunks = text => messageChunks(text, true).flatMap(({source, blockOffset}) => richMarkdown(source, receiving, blockOffset).slots);
+   assert.deepEqual(renderChunks(input), expected);
+   const mixed = [card(-1), gap, example, '$$x^2$$', gap, cards].join('\n\n');
+   const slots = renderChunks(mixed);
+   assert.deepEqual(slots, richMarkdown(mixed, receiving).slots);
+   assert.equal(slots[11].permitted, true);
+   assert.equal(slots[12].permitted, true);
+   assert.equal(slots[12].ordinal, 12);
+   assert.deepEqual(renderChunks(mixed + '\n\n' + gap + '\n\n<a2').slice(0, 13), slots);
+  }
+ }
+});
+
+test('only a matching closed fence is ready for coloring and copy keeps original endings', () => {
+ assert.deepEqual(fencedCode('```go\r\nfunc f() {}\r\n```', 'func f() {}\n'), {text:'func f() {}\r\n', closed:true});
+ assert.deepEqual(fencedCode('~~~sh\necho hi', 'echo hi\n'), {text:'echo hi', closed:false});
+ assert.deepEqual(fencedCode('````go\nx\n```', 'x\n```\n'), {text:'x\n```', closed:false});
+ assert.deepEqual(fencedCode('~~~sh\n    echo ok\n~~~~', '    echo ok\n'), {text:'    echo ok\n', closed:true});
+});
+
+test('lowlight uses explicit grammars and aliases, preserving code as escaped text', () => {
+ const examples = {go:'func f() bool { return true }', golang:'const n = 1', js:'const x = 2', ts:'let x: number',
+  python:'def f(): return True', py:'print(42)', bash:'echo "$HOME"', shell:'echo $SHELL', sh:'echo 1',
+  powershell:'Write-Host $x', pwsh:'Get-Item $path', json:'{"key":1}', sql:'SELECT 1', diff:'-before\n+after'};
+ for (const [language, example] of Object.entries(examples)) {
+  const text = example + '\n';
+  const html = renderToStaticMarkup(React.createElement(MessageCode, {language, text}));
+  assert.match(html, /class="hljs-/, language);
+  assert.equal(html.replace(/<\/?span[^>]*>/g, ''), renderToStaticMarkup(text), language);
+ }
+ for (const language of ['', 'unknown', 'constructor', '__proto__', 'text']) {
+  const text = '<img src="https://example.com"> $x$\n';
+  assert.equal(renderToStaticMarkup(React.createElement(MessageCode, {language, text})), renderToStaticMarkup(text));
+ }
 });

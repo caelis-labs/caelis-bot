@@ -672,8 +672,32 @@ Weixin uses explicit numbered plain-text commands. Both adapters resolve the
 same native choices and original receipts. The host accepts the previous
 Weixin question digest for upgrade reconciliation only.
 
-Inline Express and owned A2UI attachments share a static Markdown projection
-through the pinned desktop compiler and catalog. The packaged projector runs
+Desktop and Web keep the shared History scrollport and Markdown flow. Inline
+Express blocks and owned card files have stable slots. A shared IntersectionObserver
+selects the viewport and up to 12 neighboring slots per side within 2,000 CSS px.
+Visible surfaces take priority over React transitions for the nearby cards.
+ResizeObserver records the measured size for eviction. Reading uses the first
+visible block's scroll coordinate, including when an earlier page arrives during
+a gesture. ChatScroll retains ownership of following the tail. Focus stays on
+mounted controls. Edited bindings live in the slot until it leaves history.
+Hiding the window releases temporary controls and retains mounted root Form
+editors. After viewport eviction, the slot reuses the resolved form key so the
+first render can consult the current submission outcome. History owns requests
+and receipts.
+
+[React Activity](https://react.dev/reference/react/Activity) keeps hidden DOM
+and cleans up effects. CSS content visibility still creates the SDK model.
+[TanStack Virtual](https://tanstack.com/virtual/latest/docs/api/virtualizer),
+[React Virtuoso](https://virtuoso.dev/react-virtuoso/api-reference/virtuoso/)
+and [Virtua](https://github.com/inokawa/virtua) provide MIT-licensed list
+virtualization. One list item can contain a hundred cards. Adopting a list
+virtualizer here would require splitting Markdown into rows and coordinating
+another owner of dynamic measurement and scroll position. The observer approach
+keeps the existing row keys, paragraph order and pagination, with one lightweight
+DOM slot per card. It does not virtualize prose or the Markdown parser.
+
+Telegram and Weixin share a budget of 12 inline and owned file cards per reply.
+Both use a static Markdown projection through the pinned desktop compiler and catalog. The packaged projector runs
 without a browser or OS capabilities and reads only owned card handles. It
 renders initial display data, with no event bindings. Telegram uses the existing
 rich Markdown and HTML fallback. Weixin carries Markdown in an iLink text item.

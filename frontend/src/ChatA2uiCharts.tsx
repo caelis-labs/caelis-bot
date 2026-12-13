@@ -41,9 +41,11 @@ function fitLabel(text: string, maxWidth: number, fontSize = 11.5): string {
 
 function categoryTicks(categories: string[], xOf: (index: number) => number, width: number) {
  const last = categories.length - 1;
- const preferredWidth = Math.max(...categories.map(category => estimateTextWidth(category))) + 6;
- const span = xOf(last) - xOf(0);
- const intervals = Math.max(1, Math.min(last, Math.floor(span / preferredWidth)));
+ // Reserve whole slots at fitLabel's glyph width so adjacent day numbers fit.
+ const preferredWidth = Math.max(...categories.map(category => Array.from(category).length)) * 11.5 + 6;
+ const slot = last ? (xOf(last) - xOf(0)) / last : width;
+ const stride = Math.max(1, Math.ceil(preferredWidth / slot));
+ const intervals = Math.max(1, Math.floor(last / stride));
  const indices = last === 0 ? [0] : Array.from({length: intervals + 1}, (_, index) => Math.round(index * last / intervals));
  return new Map(indices.map((index, i) => {
   const x = xOf(index);
@@ -118,6 +120,7 @@ export function ChatBarChartView(props: {
  title?: string;
  categories?: unknown;
  series?: unknown;
+ values?: unknown;
  unit?: string;
  yMin?: number;
  yMax?: number;
@@ -128,7 +131,7 @@ export function ChatBarChartView(props: {
  const titleId = useId();
  const {ref, width} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
- const normalized = normalizeCartesianChart(props);
+ const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
  if (!normalized.data) return null;
  const data = normalized.data;
  const allValues = data.series.flatMap(s => s.values);
@@ -152,11 +155,10 @@ export function ChatBarChartView(props: {
  const seriesCount = data.series.length;
  const groupSlot = plotWidth / count;
  const xOf = (index: number) => padLeft + (index + 0.5) * groupSlot;
- const groupPad = Math.max(6, Math.min(28, groupSlot * 0.22));
- const groupInner = Math.max(10, groupSlot - groupPad);
- const barGap = seriesCount > 1 ? Math.max(2, Math.min(6, groupInner * 0.1)) : 0;
+ const groupInner = groupSlot - Math.min(28, groupSlot * 0.22);
+ const barGap = seriesCount > 1 ? Math.min(6, groupInner * 0.1, groupInner / (3 * seriesCount)) : 0;
  const maxBarWidth = seriesCount === 1 ? 46 : seriesCount === 2 ? 32 : 22;
- const barWidth = Math.max(4, Math.min(maxBarWidth, (groupInner - barGap * (seriesCount - 1)) / seriesCount));
+ const barWidth = Math.min(maxBarWidth, (groupInner - barGap * (seriesCount - 1)) / seriesCount);
  const groupActualWidth = barWidth * seriesCount + barGap * (seriesCount - 1);
  const barStep = barWidth + barGap;
  const showInlineValues = !!props.showValues && barStep >= 28;
@@ -191,7 +193,7 @@ export function ChatBarChartView(props: {
      const xLabel = xLabels.get(catIndex);
      return <g key={catIndex} className="chat-a2ui-chart-group" data-active={active || undefined}
       onMouseEnter={() => setActiveIndex(catIndex)} onClick={() => setActiveIndex(current => current === catIndex ? null : catIndex)}>
-      <rect x={slotX + 2} y={padTop} width={Math.max(0, groupSlot - 4)} height={plotHeight} rx={4} className="chat-a2ui-chart-hit"/>
+      <rect x={slotX} y={padTop} width={groupSlot} height={plotHeight} rx={4} className="chat-a2ui-chart-hit"/>
       {data.series.map((s, sIndex) => {
        const value = s.values[catIndex];
        const x = groupX + sIndex * (barWidth + barGap);
@@ -221,6 +223,7 @@ export function ChatLineChartView(props: {
  title?: string;
  categories?: unknown;
  series?: unknown;
+ values?: unknown;
  unit?: string;
  yMin?: number;
  yMax?: number;
@@ -232,7 +235,7 @@ export function ChatLineChartView(props: {
  const areaId = useId();
  const {ref, width} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
- const normalized = normalizeCartesianChart(props);
+ const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
  if (!normalized.data) return null;
  const data = normalized.data;
  const allValues = data.series.flatMap(s => s.values);
@@ -304,7 +307,7 @@ export function ChatLineChartView(props: {
        const collidesAbove = showInlineValues && data.series.some((other, oIndex) => oIndex < sIndex && Math.abs(yOf(other.values[pIndex]) - p.y) < 16);
        const valueText = showUnitOnValue ? formatChartValue(p.value, data.unit) : formatChartNumber(p.value);
        return <g key={pIndex}>
-        <circle cx={p.x} cy={p.y} r={isHovered ? 4.8 : 3.5} fill={color} className="chat-a2ui-chart-point"/>
+        <circle cx={p.x} cy={p.y} r={isHovered ? 4.8 : Math.min(3.5, slotWidth * .35)} fill={color} className="chat-a2ui-chart-point"/>
         {showInlineValues && <text x={p.x} y={collidesAbove ? Math.min(padTop + plotHeight - 4, p.y + 15) : Math.max(12, p.y - 8)} textAnchor="middle" className="chat-a2ui-chart-value">{valueText}</text>}
        </g>;
       })}

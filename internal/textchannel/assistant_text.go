@@ -3,6 +3,7 @@ package textchannel
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -189,7 +190,8 @@ func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, 
 	return ReplyProjection{Body: body, Complete: true, HasFallback: cards.progress.HasFallback, Progress: cards.progress}
 }
 
-const replyCardLimit = 6
+// Static channels share one delivery budget across inline and owned file cards.
+const replyCardLimit = 12
 
 type replyCards struct {
 	ctx       context.Context
@@ -222,9 +224,9 @@ func (r *replyCards) appendCard(render func() string) string {
 	}
 	if r.count == replyCardLimit+1 {
 		if r.chinese {
-			return "**卡片** · 其余卡片已省略"
+			return fmt.Sprintf("**卡片** · 每条回复最多显示 %d 张卡片，其余卡片已省略。", replyCardLimit)
 		}
-		return "**Card** · Additional cards omitted"
+		return fmt.Sprintf("**Card** · Only the first %d cards are shown in each reply. Additional cards omitted.", replyCardLimit)
 	}
 	return ""
 }

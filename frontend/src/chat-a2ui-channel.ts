@@ -1,5 +1,6 @@
 import {DataContext} from '@a2ui/web_core';
 import {inspectChatSurface} from './chat-a2ui-compile.ts';
+import type {FlowChart, Timeline} from './chat-a2ui-catalog.ts';
 import {fieldText} from './chat-a2ui-functions.ts';
 import {formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
@@ -63,15 +64,30 @@ export function projectChannelCard(source: string, chinese: boolean): string {
      return join([line(headers), line(headers.map(() => '---')),
       ...(Array.isArray(rows) ? rows.filter(Array.isArray).map(row => line(headers.map((_, index) => literal(row[index])))) : [])], '\n');
     }
+    case 'FlowChart': {
+     const {nodes, edges}: FlowChart = {nodes: node.nodes, edges: node.edges};
+     const steps = nodes.map((name, index) => {
+      const paths = edges?.filter(edge => edge.from === index + 1).map(edge =>
+       join([literal(edge.label), `→ ${edge.to}. ${literal(nodes[edge.to - 1])}`], ' '));
+      return join([`${index + 1}. ${literal(name)}`, ...(paths ?? []).map(path => `   - ${path}`)], '\n');
+     });
+     return join([bold(literal(node.title)), steps.join('\n')]);
+    }
+    case 'Timeline': {
+     const events: Timeline['events'] = node.events;
+     return join([bold(literal(node.title)), events.map(event => '- ' + join([
+      bold(literal(event.date)), literal(event.title), literal(event.detail),
+     ], ' · ')).join('\n')]);
+    }
     case 'LineChart':
     case 'BarChart': {
      const parsed = normalizeCartesianChart({
-      categories: resolve(node.categories),
-      series: resolve(node.series),
+      title: node.title, categories: resolve(node.categories),
+      series: resolve(node.series), values: resolve(node.values),
       yMin: node.yMin,
       yMax: node.yMax,
       unit: node.unit,
-     });
+     }, copy.value);
      if (!parsed.data) return '';
      const {categories, series, unit} = parsed.data;
      const headers = [literal(copy.category), ...series.map(s => literal(s.name))];

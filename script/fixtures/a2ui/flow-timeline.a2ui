@@ -1,0 +1,4 @@
+root = Card(Column([flow,Divider(),dates,Divider(),trend],gap="roomy"),width="reading")
+flow = FlowChart(title="周末骑行 · 如何安排行程",nodes=["出发前查看天气","沿湖骑行","改乘地铁","在市集北门集合"],edges=[{from:1,to:2,label:"天气晴好"},{from:1,to:3,label:"下雨"},{from:2,to:4},{from:3,to:4}])
+dates = Timeline(title="行程安排",events=[{date:"2026-05-01",title:"确认人数",detail:"确定骑行路线，预留雨天的备选行程。"},{date:"2026-05-08",title:"检查天气",detail:"晚上 8 点前告知大家出行方式。"},{date:"2026-05-09",title:"市集见面",detail:"上午 10 点在北门集合。"}])
+trend = LineChart(title="近 30 天骑行里程",categories=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30],values=[3,5,6,4,3,9,12,6,7,5,8,7,14,12,7,5,8,10,9,15,18,8,10,10,13,12,18,21,11,14],unit="km")
