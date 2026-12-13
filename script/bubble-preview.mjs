@@ -7,6 +7,7 @@ import {resolve,extname,sep} from 'node:path';
 import {companionImage, remoteImage} from './chat-a2ui-media-fixture.mjs';
 import {a2uiFixture} from './chat-a2ui-fixture.mjs';
 import {localChatFilesFixture} from './chat-local-files-fixture.mjs';
+import {artifactFeedbackFixture} from './artifact-feedback-fixture.mjs';
 import {ambientPlaceholderFixture} from './ambient-placeholder-native-fixture.mjs';
 
 const runtime=String.raw`
@@ -1000,6 +1001,9 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='CollapseBubble')window.dispatchEvent(new Event('bubble-collapse'));
  window.webkit?.messageHandlers.preview?.postMessage({method,args});
 }};
+if(previewParams.get('fixture')==='artifact-feedback'){
+ ${artifactFeedbackFixture}
+}
 `;
 const root=resolve(process.env.BOT_PREVIEW_ASSETS||'frontend/dist');
 const localFiles=process.env.BOT_PREVIEW_FIXTURE==='chat-local-files'

@@ -539,6 +539,34 @@ body[data-surface="history"] {
   margin-top: 7px;
 }
 
+.artifact-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.artifact-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--muted);
+  user-select: none;
+}
+
+.artifact-inline .artifact-feedback {
+  margin-inline: 4px;
+  vertical-align: middle;
+}
+
+.artifact-feedback .text-action {
+  display: inline-flex;
+  padding: 3px;
+  color: inherit;
+}
+
 .artifact-link {
   display: inline-flex;
   align-items: baseline;
