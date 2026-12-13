@@ -882,12 +882,19 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		}
 	}
 
+	slot, prior := reserveSteer(target, input.ID)
+	if prior.ID != "" {
+		return prior, nil
+	}
+	if slot != nil {
+		defer slot.Release()
+	}
 	s.mu.Lock()
 	_, readsNativeReceipt := target.(api.SubmissionReceiptReader)
 	journalsDraft := fromComposer && (len(input.FileIDs) > 0 || readsNativeReceipt && s.draftFile != "")
 	blocked := s.draftSend != nil && (journalsDraft || s.draftSend.ID == input.ID)
 	s.mu.Unlock()
-	if blocked {
+	if blocked && slot == nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "请先核对上一条消息的发送结果"}, nil
 	}
 
@@ -912,9 +919,25 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 	if err := s.retainMessageMedia(projected, files); err != nil {
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "图片预览存储暂不可用，消息未发送"}, nil
 	}
+	if slot != nil {
+		var stopped api.Receipt
+		ctx, stopped = s.waitSteer(ctx, slot, input, files)
+		if stopped.ID != "" {
+			return stopped, nil
+		}
+		if journalsDraft {
+			// The preceding call may have returned unknown. Read its exact
+			// receipt again after the queue has reconciled the native operation.
+			s.Draft()
+		}
+	}
 	if journalsDraft {
 		if err := s.reserveDraftSend(input, draftRevision); err != nil {
-			s.messageMedia.Resolve(input.ID)
+			if slot != nil {
+				s.discardOutgoing(input.ID)
+			} else {
+				s.messageMedia.Resolve(input.ID)
+			}
 			return api.Receipt{ID: input.ID, Outcome: "rejected", Message: err.Error()}, nil
 		}
 	}
@@ -925,7 +948,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		s.pendingDraftRevision = s.draft.Revision
 	}
 	s.mu.Unlock()
-	if !s.stageOutgoing(projected, files) && source != "" {
+	if slot == nil && !s.stageOutgoing(projected, files) && source != "" {
 		if journalsDraft {
 			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "unknown"})
 		}

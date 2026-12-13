@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import {ConversationOrder,FileObservationOrder,SubmissionProgress,DraftQueue,acceptedDraftSettled,canRestoreAcceptedDraft,visibleDraftFiles,readDraftAndFiles,retryRead,sameComposerSnapshot} from '../frontend/src/chat-observation.ts';
 import {settingsDestination,settingsSections} from '../frontend/src/settings-navigation.ts';
 
+test('a picker refresh excludes every in-flight steer and only its own batch settles',()=>{
+ const files=['a','b','c'].map(id=>({id}));
+ const sending=new Map([['first',['a']],['second',['b']]]);
+ assert.deepEqual(visibleDraftFiles(files,{},sending.values()),[files[2]]);
+ sending.delete('first');
+ assert.deepEqual(visibleDraftFiles(files,{cleanupPending:true,consumedFileIds:['a']},sending.values()),[files[2]]);
+ assert.deepEqual(visibleDraftFiles(files,{},sending.values()),[files[0],files[2]]);
+});
+
 test('a late poll cannot replace a refreshed outbox at the same backend revision',()=>{
  const state=new ConversationOrder();state.reset();
  const poll=state.request(),refresh=state.request();

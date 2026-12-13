@@ -67,6 +67,16 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		s.mu.Unlock()
 		return wire.CommandResult{}, &commandNotDispatchedError{errors.New("Caelis 尚未连接")}
 	}
+	// Recheck under the same lock as the durable intent. The feed can replace
+	// the live head during file encoding, including a resource upload.
+	reserved, _ := ctx.Value(steerKey{}).(*steerReservation)
+	unsent, queued := s.state.UnsentSteers[op]
+	steer, isSteer := req.(wire.SteerRequest)
+	if queued && (!isSteer || reserved == nil || reserved.s != s || reserved.id != op || !reserved.currentLocked() ||
+		reserved.frozen != unsent || unsent.Target != steer.Target || unsent.Session != value(steer.SessionId)) {
+		s.mu.Unlock()
+		return wire.CommandResult{}, &commandNotDispatchedError{errSteerTargetChanged}
+	}
 	source := wire.SessionSource{}
 	var prompt wire.PromptRequest
 	if strings.HasSuffix(path, "/prompt") {
@@ -74,6 +84,11 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		source = wire.SessionSource{Kind: value(prompt.SourceKind), OperationId: op, GrantId: prompt.GrantId}
 	}
 	s.state.Operations[op] = journal{Path: path, Body: b, Digest: hash, Outcome: "unknown", Source: source, Scheduled: len(scheduled) > 0 && scheduled[0].Scheduled}
+	if queued {
+		j := s.state.Operations[op]
+		j.TurnID = unsent.Target.TurnId
+		s.state.Operations[op] = j
+	}
 	if intent, ok := ctx.Value(workIntentKey{}).(*workIntent); ok {
 		j := s.state.Operations[op]
 		copy := *intent
@@ -119,8 +134,12 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 			s.mu.Unlock()
 		}()
 	}
+	delete(s.state.UnsentSteers, op)
 	e = s.saveLocked()
 	if e != nil {
+		if queued {
+			s.state.UnsentSteers[op] = unsent
+		}
 		// Dispatch has not begun. Keep the in-memory journal consistent with
 		// the durable pre-dispatch failure so a prepared Worker can roll back.
 		delete(s.state.Operations, op)
@@ -187,6 +206,11 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		if errors.As(e, &remote) && (remote.Status == 400 || remote.Status == 401 || remote.Status == 403 || remote.Status == 404 || remote.Status == 409 || remote.Status == 413) {
 			s.mu.Lock()
 			j := s.state.Operations[op]
+			if j.Outcome != "unknown" {
+				s.mu.Unlock()
+				return wire.CommandResult{OperationId: op, Outcome: wire.Outcome(j.Outcome)}, nil
+			}
+			prior := j
 			j.Outcome = "rejected"
 			j.PendingInput = nil
 			if !strings.HasSuffix(path, "/steer") {
@@ -195,6 +219,9 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 			s.state.Operations[op] = j
 			s.state.Context.Resolve(op, "rejected")
 			save := s.saveLocked()
+			if save != nil && queued {
+				s.state.Operations[op] = prior
+			}
 			s.bumpLocked()
 			s.mu.Unlock()
 			if save != nil {
@@ -209,6 +236,14 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	}
 	s.mu.Lock()
 	j := s.state.Operations[op]
+	if strings.HasSuffix(path, "/steer") && j.Outcome != "unknown" {
+		s.mu.Unlock()
+		return wire.CommandResult{OperationId: op, Outcome: wire.Outcome(j.Outcome)}, nil
+	}
+	if !matchesSteerReceipt(j, out) {
+		s.mu.Unlock()
+		return wire.CommandResult{OperationId: op, Outcome: "unknown"}, errors.New("Caelis 补充消息回执目标不匹配")
+	}
 	if j.ManualMCP != nil && !j.ManualMCP.matchesReceipt(out) {
 		s.mu.Unlock()
 		return wire.CommandResult{OperationId: op, Outcome: "unknown"}, errors.New("Caelis 原审批回执目标不匹配")
@@ -225,7 +260,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	if j.Outcome != "unknown" {
 		j.PendingInput = nil
 	}
-	if out.Target != nil {
+	if out.Target != nil && out.Target.TurnId != nil {
 		j.TurnID = value(out.Target.TurnId)
 	}
 	if j.Outcome != "unknown" && !strings.HasSuffix(path, "/steer") {
@@ -240,10 +275,13 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	s.state.Operations[op] = j
 	s.state.Context.Resolve(op, productOutcome(wire.Outcome(j.Outcome)))
 	e = s.saveLocked()
-	if e != nil && (j.ManualMCP != nil || j.Work != nil && j.Work.Kind == "stop") {
+	if e != nil && (queued || j.ManualMCP != nil || j.Work != nil && j.Work.Kind == "stop") {
 		// A receipt that could not be recorded cannot grant a new effect or
 		// suppress a Worker's report. Reconcile the durable original operation.
 		s.state.Operations[op] = prior
+		if queued {
+			out.Outcome = "unknown"
+		}
 	}
 	if e == nil {
 		s.cleanupContextLocked()
@@ -253,6 +291,20 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	return out, e
 }
 func (s *Session) Submit(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+	if ctx.Value(steerKey{}) == nil {
+		slot, prior := s.ReserveSteer(in.ID)
+		if prior.ID != "" {
+			return prior, nil
+		}
+		if slot != nil {
+			defer slot.Release()
+			var stopped api.Receipt
+			ctx, stopped = slot.Wait(ctx)
+			if stopped.ID != "" {
+				return stopped, nil
+			}
+		}
+	}
 	return s.submit(ctx, in, files, "user")
 }
 func (s *Session) submit(ctx context.Context, in api.Submission, files []api.InputFile, source string) (api.Receipt, error) {
@@ -278,6 +330,18 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
 	}
 	original, retry := s.state.Operations[in.ID]
+	if !retry {
+		reservation, _ := ctx.Value(steerKey{}).(*steerReservation)
+		if reservation != nil && (reservation.s != s || reservation.id != in.ID || !reservation.currentLocked()) {
+			s.mu.Unlock()
+			return steerEnded(in.ID, v.ChatOwner), nil
+		}
+		if prior, ok := s.state.UnsentSteers[in.ID]; ok && reservation == nil {
+			receipt.ChatOwner = s.chatOwner(prior.Session)
+			s.mu.Unlock()
+			return receipt, nil
+		}
+	}
 	if retry && source == "user" && s.pastResidentOperationLocked(original.Path) {
 		fingerprint := s.state.ContextRequests[in.ID]
 		owner := s.operationChatOwner(original.Path)
@@ -422,6 +486,9 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	} else {
 		out, e = s.command(ctx, in.ID, "/sessions/"+idPath(sid)+"/prompt", req, in)
 	}
+	if errors.Is(e, errSteerTargetChanged) {
+		return steerEnded(in.ID, receipt.ChatOwner), nil
+	}
 	var undispatched *commandNotDispatchedError
 	if errors.As(e, &undispatched) {
 		// No native operation exists. Do not turn a second receipt write to the
@@ -438,6 +505,9 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		receipt.Message = e.Error()
 	}
 	s.mu.Lock()
+	if reserved, ok := ctx.Value(steerKey{}).(*steerReservation); ok && receipt.Outcome == "rejected" && !reserved.currentLocked() {
+		receipt = steerEnded(in.ID, receipt.ChatOwner)
+	}
 	// Original-owner reconciliation may finish before this call returns. Do not
 	// replace its durable terminal receipt with a late transport timeout.
 	if settled, ok := s.state.Operations[in.ID]; ok && receipt.Outcome == "unknown" && settled.Outcome != "unknown" {

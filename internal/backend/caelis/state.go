@@ -142,6 +142,10 @@ type binding struct {
 	Grants             map[string]grantRecord               `json:"grants"`
 	FinishedTurn       string                               `json:"finishedTurn"`
 	LastReceipt        api.Receipt                          `json:"lastReceipt"`
+
+	// A waiting input has no native effect. Only the live caller can promote it
+	// to an operation, atomically with the original dispatch journal.
+	UnsentSteers map[string]steerTarget `json:"unsentSteers,omitempty"`
 }
 
 // privateRead refuses redirected/world-readable metadata and bounds allocations.

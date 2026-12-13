@@ -313,12 +313,13 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  useEffect(()=>{for(const token of input.current?.querySelectorAll<HTMLElement>('[data-reference]')??[]){const label=pluginLabels[token.dataset.reference!];if(label){token.title=label;token.setAttribute('aria-label',label);const name=token.querySelector('.composer-reference-name');if(name&&name.textContent!==label)name.textContent=label;}}sizeEditor();},[pluginLabels]);
  const pending=useRef<{request:Submission;files:DraftFile[];outgoing:Item;progress:SubmissionProgress;generation:number;draftRevision:number;editRevision:number;referencePositions:ReferencePosition[]}|null>(null);
  const lifetime=useRef(0),working=useRef(false);
+ const sendingFiles=useRef(new Map<string,string[]>());
  const fileOrder=useRef(new FileObservationOrder()),editGeneration=useRef(0),unsavedAfterAccepted=useRef(false),stopFileRead=useRef<()=>void>(()=>{});
  const syncReadFailedRef=useRef(false);
  const setSyncReadFailed=(failed:boolean)=>{syncReadFailedRef.current=failed;setSyncReadFailedState(failed);};
  const saved=useRef<Draft>({revision:0,text:'',referenceIds:[],notice:''});
  const presentFiles=(value:DraftFile[])=>{
-  const visible=visibleDraftFiles(value,saved.current),attempt=pending.current;
+  const visible=visibleDraftFiles(value,saved.current,sendingFiles.current.values()),attempt=pending.current;
   const outcome=attempt?.progress.outcome;
   return attempt&&(outcome==='sending'||outcome==='pending'||outcome==='accepted')?visible.filter(file=>!attempt.request.fileIds.includes(file.id)):visible;
  };
@@ -355,7 +356,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   return()=>{window.removeEventListener('history-close',flush);window.removeEventListener('blur',flush);window.removeEventListener('pagehide',flush);};
  },[]);
  useEffect(()=>{
-  lifetime.current++;working.current=false;pending.current=null;setBusy(false);
+  lifetime.current++;working.current=false;pending.current=null;sendingFiles.current.clear();setBusy(false);
   setLoaded(false);setFilesLoaded(false);setSendBlocked(false);setCleanupPending(false);setSyncReadFailed(false);fileOrder.current.reset();
   const readFiles=()=>{stopFileRead.current();const ticket=fileOrder.current.request();setFilesLoaded(false);stopFileRead.current=retryRead(()=>desktop<DraftFile[]>('DraftFiles'),value=>{if(!fileOrder.current.accept(ticket))return;const visible=presentFiles(value);setFiles(visible);setFilesLoaded(true);setError(previous=>previous===t('chat.fileSelectionReadFailed')?(draftFeedback(saved.current)):previous);if(!visible.length)setFeedback('');},()=>setError(previous=>previous||t('chat.fileSelectionReadFailed')));};
   const stopDraft=retryRead(async()=>{
@@ -595,6 +596,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    if(lifetime.current!==attempt.generation)return;
    attempt.draftRevision=saved.current.revision;
    if(conflicted.current){attempt.progress.observe('rejected');onOutgoing?.({...outgoing,status:'rejected'});restoreSubmittedDraft(attempt);return;}
+   sendingFiles.current.set(request.id,request.fileIds);
    let receipt:Receipt;
    try{receipt=await (!isWebSurface()&&request.quoted?.imageId&&isLocalChatFile(request.quoted.imageId)?
     desktop<Receipt>('SubmitLocalImageQuote',request):backend<Receipt>('Submit',request));}
@@ -620,13 +622,19 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    const outcome=attempt.progress.observe(waiting?'pending':receipt.outcome);
    const originalUnavailable=outcome==='rejected'&&!!request.quoted?.localId&&!!receipt.deferred;
    if(outcome!=='pending')onOutgoing?.({...outgoing,status:outcome},originalUnavailable);
+   // Earlier calls still own their bubbles. Only the current attempt can
+   // restore the editor, change its blocked state or synchronize a draft.
+   if(pending.current!==attempt)return;
    if(outcome==='accepted')await accepted(attempt);
    else if(outcome==='pending'){setSendBlocked(true);setError('');}
-   else {restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');setError(outcome==='rejected'?(originalUnavailable?t('chat.originalChatUnavailable'):''):t('chat.sendPending'));}
+   else {
+    restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');
+    setError(outcome!=='rejected'?t('chat.sendPending'):receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):originalUnavailable?t('chat.originalChatUnavailable'):'');
+   }
   }finally{
-   // Keep the disabled state until the authoritative send/stop action is fresh.
+   sendingFiles.current.delete(request.id);
    try{await refresh();}catch{/* A read failure does not change the send receipt. */}
-   if(lifetime.current===attempt.generation){working.current=false;setBusy(false);}
+   if(lifetime.current===attempt.generation&&working.current&&(pending.current===attempt||!pending.current)){working.current=false;setBusy(false);}
   }
  };
  useEffect(()=>{
@@ -634,9 +642,14 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   if(!receipt?.id)return;
   const attempt=pending.current;
   if(attempt&&receipt.id===attempt.request.id){
+   // The desktop can compose another steer once the host owns this input.
+   // Web writes keep their existing editor lease and operation gate.
+   if(!isWebSurface()&&working.current&&snapshot?.canSteer&&receipt.pending&&receipt.outcome==='unknown'&&attempt.progress.outcome==='sending'){
+    working.current=false;setBusy(false);
+   }
    if(receipt.outcome==='accepted')void accepted(attempt);
    else if(receipt.outcome==='rejected'&&attempt.progress.observe('rejected')==='rejected'){
-    restoreSubmittedDraft(attempt);setSendBlocked(false);setError('');onOutgoing?.({...attempt.outgoing,status:'rejected'});
+    restoreSubmittedDraft(attempt);setSendBlocked(false);setError(receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):'');onOutgoing?.({...attempt.outgoing,status:'rejected'});
    }else if(receipt.outcome==='unknown'&&!receipt.pending&&attempt.progress.outcome==='pending'){
     attempt.progress.observe('unknown');
     restoreSubmittedDraft(attempt);setSendBlocked(true);setError(t('chat.sendPending'));onOutgoing?.({...attempt.outgoing,status:'unknown'});

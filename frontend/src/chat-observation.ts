@@ -79,10 +79,10 @@ export function canRestoreAcceptedDraft(submittedEdit:number,currentEdit:number,
  return submittedEdit===currentEdit&&!composing;
 }
 
-export function visibleDraftFiles<T extends {id:string}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}): T[] {
- if(!draft.cleanupPending)return [...files];
- const consumed=new Set(draft.consumedFileIds??[]);
- return files.filter(file=>!consumed.has(file.id));
+export function visibleDraftFiles<T extends {id:string}>(files: readonly T[], draft: {cleanupPending?:boolean;consumedFileIds?:string[]}, sending: Iterable<string[]> = []): T[] {
+ const reserved=new Set(draft.cleanupPending?draft.consumedFileIds:[]);
+ for(const batch of sending)for(const id of batch)reserved.add(id);
+ return files.filter(file=>!reserved.has(file.id));
 }
 
 // Only retry observations. Cancellation fences late results, and success stops

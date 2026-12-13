@@ -64,6 +64,13 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 	if !ok {
 		return r, errors.New("image input capability unavailable")
 	}
+	slot, prior := reserveSteer(s.currentEngine(), input.ID)
+	if prior.ID != "" {
+		return prior, nil
+	}
+	if slot != nil {
+		defer slot.Release()
+	}
 	capability, err := p.ImageInput(ctx)
 	if err != nil || capability.State != "supported" {
 		return r, errors.New("the current Bot model does not confirm image input support")
@@ -78,7 +85,14 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 			return r, err
 		}
 	}
-	s.stageOutgoing(input, files)
+	if slot != nil {
+		ctx, r = s.waitSteer(ctx, slot, input, files)
+		if r.ID != "" {
+			return r, nil
+		}
+	} else {
+		s.stageOutgoing(input, files)
+	}
 	r, err = s.submit(replyroute.FromLocal(ctx), input, files)
 	s.finishOutgoing(input.ID, r)
 	return r, err

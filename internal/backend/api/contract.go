@@ -479,6 +479,20 @@ type Receipt struct {
 	Message   string `json:"message"`
 }
 
+// SteerQueue reserves the live native target before file preparation or waiting
+// for a previous composer draft. A nil reservation uses normal admission.
+// Only the adapter can bind a reservation to its original submission.
+type SteerQueue interface {
+	ReserveSteer(id string) (SteerReservation, Receipt)
+}
+
+type SteerReservation interface {
+	TurnKey() string
+	ReceivedAt() int64
+	Wait(context.Context) (context.Context, Receipt)
+	Release()
+}
+
 // SubmissionReceiptReader reads an existing native submission by its original ID.
 // A result includes its native owner. A missing record returns an empty receipt.
 type SubmissionReceiptReader interface {
