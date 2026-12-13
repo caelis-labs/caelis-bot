@@ -439,6 +439,10 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		out := fullTaskValue(taskReadPayload(data, conversation.Failure), q)
 		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
 	case "observe":
+		summary := str(q, "view") == "summary"
+		if summary && str(q, "cursor") != "" {
+			return compactError("invalid_arguments", errors.New("summary observations do not use a cursor"))
+		}
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
 			return compactError("unavailable", errors.New("Worker observation unavailable"))
@@ -450,14 +454,20 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("original_owner_unavailable", err)
 		}
-		data := map[string]any{"task": v.State.Task, "items": v.Items, "finishToken": api.TaskFinishToken(v.State)}
-		// Adapter counters may advance on a read with identical native facts.
-		// Page the content revision; keep the observer counter outside chunks.
-		data["revision"] = interactionFingerprint(data)
+		// Bind both views to the unmodified owner state, including result and questions.
+		data := map[string]any{"finishToken": api.TaskFinishToken(v.State)}
 		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
 		if v.State.Task.Failure != nil {
 			value["failure"] = v.State.Task.Failure
 		}
+		if summary {
+			r.summarizeObservation(data, v)
+			return compactValue(value, false)
+		}
+		data["task"], data["items"] = v.State.Task, v.Items
+		// Adapter counters may advance on a read with identical native facts.
+		// Page the content revision; keep the observer counter outside chunks.
+		data["revision"] = interactionFingerprint(data)
 		return fullTaskValue(value, q)
 	case "reconcile":
 		p, ok := provider.(api.TaskOperationReader)
@@ -527,6 +537,47 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		return compactValue(map[string]any{"ok": true, "data": map[string]any{"id": item.ID, "status": item.Status, "pinned": item.Pinned}}, false)
 	}
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
+}
+
+// Project only status facts. Never encode the timeline, result or native decision payloads.
+func (r *Runtime) summarizeObservation(data map[string]any, v api.WorkObservation) {
+	task := v.State.Task
+	data["view"] = "summary"
+	data["task"] = map[string]any{
+		"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
+		"statusCurrent": task.StatusCurrent, "awaitingInput": task.AwaitingInput, "inputPending": task.InputPending,
+	}
+	data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+	pending, unconfirmed := 0, 0
+	for _, a := range v.Approvals {
+		if a.Status == "pending" && !a.HistoryOnly {
+			pending++
+		} else if !interactionTerminal(a.Status) {
+			unconfirmed++
+		}
+	}
+	data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
+
+	// A retained native question item can contain several fields, some already
+	// answered. Only the interaction controller knows their individual states.
+	data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
+	r.mu.Lock()
+	port := r.interactions
+	r.mu.Unlock()
+	if port != nil {
+		pending, unconfirmed := 0, 0
+		for _, question := range port.WorkerQuestions() {
+			if question.TaskID != task.ID {
+				continue
+			}
+			if question.State == "" {
+				pending++
+			} else if !interactionTerminal(question.State) {
+				unconfirmed++
+			}
+		}
+		data["pendingQuestions"], data["unconfirmedAnswers"] = pending, unconfirmed
+	}
 }
 
 // Keep a short failure accessible even when large original messages are chunked.

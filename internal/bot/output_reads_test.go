@@ -191,10 +191,12 @@ func TestObservationMovementDoesNotClaimOwnerUnavailableOrIssueFinishToken(t *te
 		if err := r.ConfigureTasks(&movingObservationTasks{err: tc.err}, nil); err != nil {
 			t.Fatal(err)
 		}
-		out := r.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"observe","task":"original"}}`))
-		raw := string(encoded(out.StructuredContent))
-		if !out.IsError || !strings.Contains(raw, `"code":"`+tc.code+`"`) || strings.Contains(raw, "finishToken") {
-			t.Fatal("incorrect read classification", out)
+		for _, request := range []string{`{"request":{"type":"observe","task":"original"}}`, `{"request":{"type":"observe","task":"original","view":"summary"}}`} {
+			out := r.CallTool(t.Context(), "bot_tasks", json.RawMessage(request))
+			raw := string(encoded(out.StructuredContent))
+			if !out.IsError || !strings.Contains(raw, `"code":"`+tc.code+`"`) || strings.Contains(raw, "finishToken") {
+				t.Fatal("incorrect read classification", out)
+			}
 		}
 	}
 }
@@ -238,6 +240,124 @@ func (*completedHistory) ReadTaskConversation(context.Context, string) (api.Task
 		c.Messages = append(c.Messages, api.TaskConversationMessage{ID: fmt.Sprint(i), Role: "assistant", Text: strings.Repeat("原", 600)})
 	}
 	return c, nil
+}
+
+type observedHistory struct {
+	completedHistory
+	observation api.WorkObservation
+	calls       int
+}
+
+func (f *observedHistory) ObserveTask(context.Context, string) (api.WorkObservation, error) {
+	f.calls++
+	return f.observation, nil
+}
+
+const summaryRequest = `{"request":{"type":"observe","task":"owned","view":"summary"}}`
+
+func TestObserveSummaryAfterTwoFullPagesAvoidsLargeHistory(t *testing.T) {
+	r, _, _ := fixture(t)
+	state := api.WorkState{Runtime: "codex", ExecutionKey: "execution", Activity: "idle",
+		Task: api.Task{ID: "owned", Status: "completed", Result: strings.Repeat("result", 2500)}}
+	f := &observedHistory{observation: api.WorkObservation{State: state, Revision: "native",
+		Items: []api.Item{{Text: strings.Repeat("历史", 22000), Details: "tool details"}}}}
+	if err := r.ConfigureTasks(f, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int{0, 12} {
+		out := invokeCompact(t, r, "bot_tasks", fmt.Sprintf(`{"request":{"type":"read","task":"owned","view":"full","offset":%d,"limit":12}}`, offset))
+		data := out.StructuredContent["data"].(map[string]any)
+		messages, _ := data["messages"].([]api.TaskConversationMessage)
+		if len(messages) != min(12, 21-offset) || data["nextCursor"] != nil || (offset == 0 && data["nextOffset"] != 12) || (offset == 12 && data["nextOffset"] != nil) {
+			t.Fatal("expected two complete message pages")
+		}
+		for i, message := range messages {
+			if message.ID != fmt.Sprint(offset+i) || message.Text != strings.Repeat("原", 600) {
+				t.Fatal("lost original message")
+			}
+		}
+	}
+	out := invokeCompact(t, r, "bot_tasks", summaryRequest)
+	data := out.StructuredContent["data"].(map[string]any)
+	token := api.TaskFinishToken(state)
+	if f.calls != 1 || token == "" || data["finishToken"] != token || data["activity"] != "idle" || out.StructuredContent["nativeRevision"] != "native" || out.OnDelivery != nil {
+		t.Fatal("summary did not return the original finish token in one observation")
+	}
+	raw := out.Content[0]["text"]
+	if len(raw) > 1024 || raw != string(encoded(out.StructuredContent)) || data["items"] != nil || data["nextCursor"] != nil || data["encoding"] != nil || strings.Contains(raw, `"result"`) {
+		t.Fatal("summary included history or needed continuation")
+	}
+
+	// A legacy first page can still be continued explicitly in full view.
+	full := collectBoundedJSON(t, func(cursor string) api.ToolResult {
+		req := map[string]any{"type": "observe", "task": "owned"}
+		if cursor != "" {
+			req["view"], req["cursor"] = "full", cursor
+		}
+		return r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": req}))
+	})
+	want := map[string]any{"task": state.Task, "items": f.observation.Items, "finishToken": token}
+	want["revision"] = interactionFingerprint(want)
+	if full != string(encoded(want)) || f.calls-1 <= 30 {
+		t.Fatal("expected lossless legacy observation spanning over 30 calls")
+	}
+	t.Logf("full observation %d bytes in %d calls, summary %d bytes in one call", len(full), f.calls-1, len(raw))
+
+	// Neither the transport limit nor JSON escaping of omitted items applies.
+	f.observation.Items[0].Details = strings.Repeat("<", taskTransportBudget/6+1)
+	if got := invokeCompact(t, r, "bot_tasks", summaryRequest); got.Content[0]["text"] != raw {
+		t.Fatal("oversized item changed the summary")
+	}
+}
+
+func TestObserveSummaryPreservesInteractionStateAndEligibility(t *testing.T) {
+	r, _, _ := fixture(t)
+	f := &observedHistory{}
+	if err := r.ConfigureTasks(f, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.ConfigureWorkerInteractions(&retainedInteractionFixture{questions: []api.WorkerQuestion{
+		{TaskID: "owned", Title: "private question"}, {TaskID: "owned", State: "answered"},
+		{TaskID: "owned", State: "unknown"}, {TaskID: "other"},
+	}})
+	for _, request := range []string{`{"request":{"type":"observe","task":"owned","view":"preview"}}`, `{"request":{"type":"observe","task":"owned","view":"summary","cursor":"full-page"}}`} {
+		if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(request)).IsError || f.calls != 0 {
+			t.Fatal("invalid view or cursor reached the owner")
+		}
+	}
+	failure := api.UnknownTaskFailure("codex", "original-turn")
+	v := &f.observation
+	v.State = api.WorkState{Runtime: "codex", ExecutionKey: "execution", Activity: "idle",
+		Task:           api.Task{ID: "owned", Status: "failed", Failure: failure, AwaitingInput: true},
+		AsyncQuestions: []api.Item{{ID: "item", AsyncCallID: "private call", AsyncQuestions: []api.AsyncQuestion{{Title: "private question"}}}}}
+	v.Approvals = []api.Approval{{Status: "pending", Details: "private details"}, {Status: "resolved", HistoryOnly: true}, {Status: "unknown"}}
+	out := invokeCompact(t, r, "bot_tasks", summaryRequest)
+	data := out.StructuredContent["data"].(map[string]any)
+	if data["pendingQuestions"] != 1 || data["unconfirmedAnswers"] != 1 || data["asyncQuestionItems"] != 1 ||
+		data["pendingApprovals"] != 1 || data["unconfirmedApprovals"] != 1 || data["task"].(map[string]any)["awaitingInput"] != true {
+		t.Fatal("summary lost pending or uncertain interactions")
+	}
+	if out.StructuredContent["failure"] != failure || strings.Contains(out.Content[0]["text"], "private") {
+		t.Fatal("summary lost failure metadata or exposed private interaction data")
+	}
+	for _, tc := range []struct {
+		status, activity, key string
+		stopping              bool
+	}{
+		{"completed", "active", "execution", false},
+		{"working", "idle", "execution", false},
+		{"completed", "", "execution", false},
+		{"completed", "idle", "", false},
+		{"completed", "idle", "execution", true},
+		{"failed", "idle", "execution", false},
+	} {
+		v.Approvals = nil
+		v.State.Task.Status, v.State.Activity, v.State.ExecutionKey, v.State.StopPending = tc.status, tc.activity, tc.key, tc.stopping
+		got := invokeCompact(t, r, "bot_tasks", summaryRequest).StructuredContent["data"].(map[string]any)
+		if got["finishToken"] != api.TaskFinishToken(v.State) || got["stopPending"] != tc.stopping || got["activity"] != tc.activity {
+			t.Fatalf("changed finish eligibility for %+v", tc)
+		}
+	}
 }
 
 func TestCompletedReadContinuesOldPreviewAndNewFullCursors(t *testing.T) {

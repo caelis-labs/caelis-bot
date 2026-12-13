@@ -322,9 +322,11 @@ func TestInstalledTaskRouting(t *testing.T) {
 		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
 		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
 		"On `worker_result`", "grants no new authority", `type:"read"`, "original task handle", `view:"full"`,
-		"every cursor and page", "Verify the artifacts", "`observe`", "all chunks", "`data.nextCursor`",
+		"every cursor and page", "Verify the artifacts", "`observe` once", `view:"summary"`, "needs no cursor",
+		"`observe` schema lacks `view`", "all chunks", "`data.nextCursor`",
 		"`finish`", "terminal, idle", "valid `finishToken`", "leave the task open",
 		"bounded result retrieval", "Do not infer polling solely", "same tool or for the same task",
+		"`pendingApprovals`", "`pendingQuestions`", "`unconfirmedApprovals`", "`unconfirmedAnswers`",
 	} {
 		var found bool
 		_, remaining, found = strings.Cut(remaining, step)

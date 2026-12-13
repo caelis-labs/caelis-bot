@@ -71,6 +71,70 @@ func (o *resultPeerOwner) ReadWorkConversation(ctx context.Context, id string) (
 	return messages, nil
 }
 
+func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
+	target, _ := r2ObservationTarget(t, false)
+	service, manager, _, machine, _ := dualPeerConnect(t, target)
+	defer service.Close()
+	task, err := manager.StartTask(t.Context(), api.TaskStart{Machine: machine, RequestID: "peer-observe-task", Prompt: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resident, err := bot.NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.ConfigureTasks(manager, nil); err != nil {
+		t.Fatal(err)
+	}
+	observe := func(pending int) string {
+		t.Helper()
+		out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"observe","task":"`+task.ID+`","view":"summary"}}`))
+		if out.IsError || out.OnDelivery != nil || len(out.Content[0]["text"]) > 1024 || strings.Contains(out.Content[0]["text"], "native details") {
+			t.Fatal("remote summary failed or included native payloads")
+		}
+		data := out.StructuredContent["data"].(map[string]any)
+		if data["task"].(map[string]any)["machine"] != machine || data["pendingApprovals"] != pending || data["asyncQuestionItems"] != 1 || data["pendingQuestions"] != nil {
+			t.Fatal("remote owner or interaction state lost")
+		}
+		return data["finishToken"].(string)
+	}
+	finish := func(token string, wantError bool) {
+		t.Helper()
+		out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"finish","task":"`+task.ID+`","token":"`+token+`"}}`))
+		if token == "" || out.IsError != wantError || wantError && !strings.Contains(out.Content[0]["text"], "task_finish_unconfirmed") {
+			t.Fatalf("unexpected remote finish outcome, want error %t", wantError)
+		}
+	}
+	if observe(1) != "" {
+		t.Fatal("active remote execution supplied a token")
+	}
+	owner := target.ownerFor(service, "codex")
+	state := owner.WorkStates()[0]
+	publish := func() {
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		owner.states[task.ID] = state
+	}
+	state.Activity, state.Task.Status = "idle", "failed"
+	publish()
+	finish(observe(1), true) // Even an idle terminal cannot bypass a pending approval.
+	state.Task.Status, state.Task.Result = "completed", strings.Repeat("remote result", 12000)
+	publish()
+	for _, change := range []func(){
+		func() { state.Task.Result += "!" },
+		func() {
+			state.AsyncQuestions = []api.Item{{ID: "later", AsyncCallID: "different-call", AsyncQuestions: []api.AsyncQuestion{{Title: "new question"}}}}
+		},
+		func() { state.ExecutionKey = "later-execution" },
+	} {
+		token := observe(0)
+		change()
+		publish()
+		finish(token, true)
+	}
+	finish(observe(0), false)
+}
+
 func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 	for _, mode := range []string{"complete", "chunked", "folded", "pages", "failed-delivery", "unrelated", "lost-history-response", "lost-confirmation", "old-peer"} {
 		t.Run(mode, func(t *testing.T) {
