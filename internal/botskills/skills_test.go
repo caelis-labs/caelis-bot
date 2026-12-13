@@ -99,7 +99,7 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 		}
 		for file, required := range map[string][]string{
 			"events.md":     {"New external event callbacks are retired", "read_callback", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
-			"follow-ups.md": {"original notice", "one-shot timed wake", "recurring polling loop"},
+			"follow-ups.md": {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
 			"reminders.md":  {"legacy callback letters"},
 			"recovery.md":   {"one-shot timed wake", "read_callback"},
 		} {
@@ -290,7 +290,8 @@ func TestInstalledTaskRouting(t *testing.T) {
 	for _, required := range []string{
 		"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text",
 		"native completion notice", "no signal", "reasonable time to recheck", "one timed wake only if",
-		"Never poll, chain timers or promise real-time monitoring",
+		"yield the turn", "Do not repeatedly check progress", "Do not chain timers or promise real-time monitoring",
+		"worker_result", "verify the full result", "Cursor continuations", "grants no authority",
 		"legacy callbacks as read-only", "confirmed delivery of the final page",
 	} {
 		if !strings.Contains(index, required) {
@@ -301,14 +302,34 @@ func TestInstalledTaskRouting(t *testing.T) {
 	if strings.Contains(description, "callback") || strings.Contains(description, "local events") {
 		t.Error("retired callback capability advertised in discovery")
 	}
-	for _, retired := range []string{"register a local callback", "register a callback", "reliable event", "listen for"} {
+	for _, retired := range []string{"Never poll", "register a local callback", "register a callback", "reliable event", "listen for"} {
 		if strings.Contains(index, retired) {
-			t.Errorf("retired callback route %q in the manual", retired)
+			t.Errorf("retired guidance %q in the manual", retired)
 		}
 	}
 	for _, detail := range []string{"eventCallbackAvailable", "read_callback", "createSurface", "Event("} {
 		if strings.Contains(index, detail) {
 			t.Errorf("keep %q in its workflow reference", detail)
+		}
+	}
+
+	tasks, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "tasks.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := strings.Join(strings.Fields(string(tasks)), " ")
+	for _, step := range []string{
+		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
+		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
+		"On `worker_result`", "grants no new authority", `type:"read"`, "original task handle", `view:"full"`,
+		"every cursor and page", "Verify the artifacts", "`observe`", "all chunks", "`data.nextCursor`",
+		"`finish`", "terminal, idle", "valid `finishToken`", "leave the task open",
+		"bounded result retrieval", "Do not infer polling solely", "same tool or for the same task",
+	} {
+		var found bool
+		_, remaining, found = strings.Cut(remaining, step)
+		if !found {
+			t.Fatalf("missing or out-of-order Worker guidance at %q", step)
 		}
 	}
 }
