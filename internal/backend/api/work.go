@@ -86,6 +86,9 @@ const WorkActivityOwnerUnavailable = "owner_unavailable"
 // WorkState projects authoritative execution facts. ExecutionKey is an opaque
 // native generation, never a product-generated inference from assistant prose.
 type WorkState struct {
+	// SteerToken binds a single active execution. This is independent of
+	// session-wide permission to insert prompts while a Worker is busy.
+	SteerToken string `json:",omitempty"`
 	// InputReceipt identifies the original prompt independently of execution status.
 	InputReceipt *WorkOperation `json:",omitempty"`
 	StartReceipt *WorkOperation `json:",omitempty"`
@@ -137,6 +140,16 @@ type WorkState struct {
 	// product coordinator existed. Import it once, so upgrading cannot re-report.
 	PreviousReportID, PreviousReportState string
 	StartFingerprint                      string
+}
+
+// CurrentSteerToken is the common live gate for display and submission.
+// A cached execution identifier by itself never grants busy input.
+func (s WorkState) CurrentSteerToken() string {
+	if s.Activity != "active" || s.ExecutionKey == "" || s.Task.Status != "working" || s.Task.InputPending ||
+		s.StopRequested || s.StopPending || s.StopAcknowledged || s.InputReceipt != nil && s.InputReceipt.Outcome == "unknown" {
+		return ""
+	}
+	return s.SteerToken
 }
 
 // WorkTerminalProvider exposes an owned native target to the host, never a shell

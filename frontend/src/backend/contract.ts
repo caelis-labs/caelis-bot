@@ -751,6 +751,7 @@ export interface WorkerTaskObservation {
   approvals?: Array<Approval>;
   questions?: Array<QuestionCard>;
   canContinue?: boolean;
+  steerToken?: string;
   stopToken?: string;
   pendingFollowup?: string;
   followupReceipt?: Receipt | null;

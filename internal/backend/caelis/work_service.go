@@ -26,8 +26,11 @@ type workIntentKey struct{}
 func withWorkIntent(ctx context.Context, task, request, kind, fingerprint string) context.Context {
 	return context.WithValue(ctx, workIntentKey{}, &workIntent{task, request, kind, fingerprint})
 }
+func workerTurnTarget(state wire.SessionState) wire.TurnTarget {
+	return wire.TurnTarget{HandleId: value(state.Run.HandleId), RunId: value(state.Run.RunId), TurnId: value(state.Run.TurnId)}
+}
 func workStopExecutionKey(state wire.SessionState) string {
-	target := wire.TurnTarget{HandleId: value(state.Run.HandleId), RunId: value(state.Run.RunId), TurnId: value(state.Run.TurnId)}
+	target := workerTurnTarget(state)
 	if target.HandleId == "" || target.RunId == "" || target.TurnId == "" {
 		return ""
 	}
@@ -85,6 +88,7 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 	}
 	out := api.WorkObservation{State: state, Revision: strconv.FormatUint(s.revision, 10), Owner: caps, Items: []api.Item{}, Approvals: []api.Approval{}}
 	if v := s.state.Views[w.Binding.SessionId]; v != nil {
+		out.State.SteerToken = s.workerSteerTokenLocked(w, state.Task)
 		out.State.ExecutionKey = observedTurn(v)
 		out.State.StopExecutionKey = workStopExecutionKey(v.State)
 		out.State.StopAcknowledged = s.workerStopAcknowledged(w, out.State.StopExecutionKey)
@@ -213,7 +217,7 @@ func (s *Session) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Tas
 		out.Outcome = "rejected"
 		return out, errors.Join(errors.New("original Worker execution changed; stop was not dispatched"), s.rejectWorkOperation(op, intent))
 	}
-	target := wire.TurnTarget{HandleId: value(head.Run.HandleId), RunId: value(head.Run.RunId), TurnId: value(head.Run.TurnId)}
+	target := workerTurnTarget(head)
 	if target.HandleId == "" || target.RunId == "" || target.TurnId == "" {
 		return w.Task, errors.New("original native stop target is unconfirmed")
 	}

@@ -524,6 +524,13 @@ receipt. A stop is fenced by the observed execution. Web follow-up, receipt
 checks and stop require the browser's current editor lease. They use the
 Task Manager's receipts directly. Terminal attachment remains native.
 
+When Caelis confirms a running Worker can accept input, the workbench binds
+the submission to the observed owner, Session and exact Turn. The adapter
+rechecks the live target before steering. A target change cannot start an
+idle prompt or redirect a draft. Receipt checks read the original operation.
+This path is separate from ACP's negotiated concurrent prompt support and
+the resident chat queue. Stop requires an empty editor.
+
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;
 native Runtime owns execution, permissions, messages and task state. Submission IDs derive

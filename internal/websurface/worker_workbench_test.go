@@ -58,6 +58,7 @@ func TestWorkbenchActionsRequireCurrentEditor(t *testing.T) {
 		args []string
 	}{
 		{"continue", []string{task, request, prompt}},
+		{"steer", []string{task, request, prompt, "original-steer-token"}},
 		{"receipt", []string{task, request}},
 		{"stop", []string{task, "original-stop-token"}},
 	} {
@@ -91,7 +92,7 @@ func TestWorkbenchActionsRequireCurrentEditor(t *testing.T) {
 		t.Fatalf("worker-receipt lost the original live wait: %+v, %v", receipt.Value, err)
 	}
 	if !worker.humanInput || worker.input.ID != task || worker.input.RequestID != request ||
-		worker.input.Prompt != prompt || worker.checked != [2]string{task, request} ||
+		worker.input.Prompt != prompt || worker.input.SteerToken != "original-steer-token" || worker.checked != [2]string{task, request} ||
 		worker.stopped != [2]string{task, "original-stop-token"} || len(s.operations) != 0 {
 		t.Fatal("Web changed Worker ownership, receipt, or execution fence")
 	}

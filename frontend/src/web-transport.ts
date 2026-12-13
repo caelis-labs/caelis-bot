@@ -86,12 +86,13 @@ export function createWebTransport(bootstrap:WebBootstrap){
   if(signal&&!route.read)throw new Error(unavailable);
   // The Task Manager journals the original request (or stop execution).
   // Do not fork its receipt into the Web operation journal or retry a write.
-  if(key==='backend.ContinueWorkerTask'||key==='backend.WorkerTaskReceipt'||key==='backend.StopWorkerTask'){
+  const workerInput=key==='backend.ContinueWorkerTask'||key==='backend.SteerWorkerTask';
+  if(workerInput||key==='backend.WorkerTaskReceipt'||key==='backend.StopWorkerTask'){
    try{return (await request(route.path,{args},120000)).value as T;}
    catch(error){
     if(error instanceof HTTPFailure&&error.code==='composer_owned_elsewhere'){
      window.dispatchEvent(new Event('web-editor-lost'));
-     if(key==='backend.ContinueWorkerTask')return {id:args[1],outcome:'rejected'} as T;
+     if(workerInput)return {id:args[1],outcome:'rejected'} as T;
      if(key==='backend.StopWorkerTask')return 'rejected' as T;
     }
     throw error;

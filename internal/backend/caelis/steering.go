@@ -18,7 +18,7 @@ var errSteerTargetChanged = errors.New("original steering target ended or change
 // Some receipts omit target fields. Any supplied field must refer to the
 // same native steering operation, including during recovery after restart.
 func matchesSteerReceipt(j journal, result wire.CommandResult) bool {
-	if j.Work != nil || !strings.HasSuffix(j.Path, "/steer") || result.Target == nil && result.SessionId == nil {
+	if !strings.HasSuffix(j.Path, "/steer") || result.Target == nil && result.SessionId == nil {
 		return true
 	}
 	var in struct {

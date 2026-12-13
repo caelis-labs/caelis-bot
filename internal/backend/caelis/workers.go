@@ -117,6 +117,7 @@ func (s *Session) WorkStates() []api.WorkState {
 		}
 		out = append(out, api.WorkState{
 			Task: v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key,
+			SteerToken:       s.workerSteerTokenLocked(w, v),
 			StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey),
 			StartFingerprint: w.Fingerprint, InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
 		})
@@ -743,6 +744,10 @@ func (s *Session) WorkMessageRecorded(in api.TaskMessage) bool {
 func (s *Session) beginWorkerSubmission(w worker, op string, steer bool) (worker, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.beginWorkerSubmissionLocked(w, op, steer)
+}
+
+func (s *Session) beginWorkerSubmissionLocked(w worker, op string, steer bool) (worker, error) {
 	previous := w
 	before := s.workerViewLocked(w)
 	w.Submission = &workerSubmission{OperationID: op, BeforePromptID: w.PromptID, BeforeTurn: observedTurn(s.state.Views[w.Binding.SessionId]), BeforeTask: before, Steering: steer}
@@ -812,6 +817,9 @@ func (s *Session) finishWorkerSubmission(w worker, result wire.CommandResult, ca
 }
 
 func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
+	if in.SteerToken != "" {
+		return s.sendWorkerSteer(ctx, in)
+	}
 	if err := s.WorkAdmission(ctx); err != nil {
 		return api.Task{}, err
 	}
@@ -872,6 +880,9 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 	}
 	if retry {
 		return projected, errors.New("original request receipt already exists; read the exact request before continuing")
+	}
+	if active && api.IsWorkerUserMessage(ctx, in) {
+		return projected, workerSteerRefusal("worker_turn_changed")
 	}
 	if !active {
 		if err := api.ValidateTaskWorkspace(w.Task.Workspace); err != nil {

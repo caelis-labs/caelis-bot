@@ -14,6 +14,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
  "backend.WorkerTaskObservation":{"path":"/api/v1/tasks/worker-observation","read":true},
  "backend.WorkerTaskUpdates":{"path":"/api/v1/tasks/worker-updates","read":true},
  "backend.ContinueWorkerTask":{"path":"/api/v1/tasks/worker-continue","read":false},
+ "backend.SteerWorkerTask":{"path":"/api/v1/tasks/worker-steer","read":false},
  "backend.WorkerTaskReceipt":{"path":"/api/v1/tasks/worker-receipt","read":false},
  "backend.StopWorkerTask":{"path":"/api/v1/tasks/worker-stop","read":false},
  "backend.WorkerFileCopy":{"path":"/api/v1/files/worker-copy","read":true},

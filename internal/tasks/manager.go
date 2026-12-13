@@ -1162,6 +1162,9 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		fingerprint, known := current.RequestFingerprints[in.RequestID]
 		m.mu.Unlock()
 		if known && fingerprint != messageFingerprint(in) {
+			if in.SteerToken != "" {
+				return api.Task{Outcome: "conflicted"}, errors.New(m.text("host.sameRequestIdDifferentTask"))
+			}
 			return prior, errors.New(m.text("host.sameRequestIdDifferentTask"))
 		}
 		if known && settledRequestOutcome(outcome) && (outcome != "rejected" || reason != "" || !hasQuery) {
@@ -1221,6 +1224,18 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		return v, err
 	}
 	isFollowup := api.IsWorkerUserMessage(ctx, in)
+	// Check the observed execution only for a fresh human submission. A
+	// duplicate always reads its original receipt, even after the Turn ends.
+	if in.SteerToken != "" {
+		if !isFollowup || runtime != live.Runtime || retiredExecution(current, live) ||
+			live.CurrentSteerToken() != in.SteerToken || current.unsettledFollowup() != "" {
+			m.mu.Unlock()
+			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{
+				Code: "worker_turn_changed", Cause: errors.New("original Worker is no longer available for steering"),
+			}
+		}
+		allowLiveFollowup = true
+	}
 	if isFollowup && !allowLiveFollowup && (current.unsettledFollowup() != "" || !terminal(status) && status != "idle") {
 		m.mu.Unlock()
 		return m.rejectMessage(in, errors.New("the original Worker is not ready to continue"))
