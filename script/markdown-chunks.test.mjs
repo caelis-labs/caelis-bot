@@ -96,6 +96,32 @@ test('currency preserves Markdown links and slashes between formulas remain divi
  }
 });
 
+test('a price cannot consume a file label, GFM autolink or currency suffix', () => {
+ for (const live of [true, false]) {
+  for (const source of [
+   'Spend $5 on [prices in US$](report.pdf).',
+   'Spend $5 on [prices under 10$](report.pdf).',
+   'Spend $5 in US$ today.',
+   'Budget $5 see https://example.org/?item=$ for details.',
+   'Price is $5 see <https://example.org/?item=$> now.',
+   'Spend $5 (about US$) today.',
+   'Total: $5.00 (USD$).',
+   '总计$5（含税US$）详见[报价单](report.pdf)',
+   'Prices $5-$10, $12.50 and $25.',
+  ]) {
+   const {html, formulas} = richMarkdown(source, live);
+   assert.deepEqual(formulas, [], source);
+   assert.equal(html, render(source), source);
+  }
+  const tex = [String.raw`$\href{https://example.com}{click}$`, '$5 + AB$'];
+  const control = richMarkdown(tex.join(' and '), live);
+  assert.deepEqual(control.formulas, tex);
+  assert.doesNotMatch(control.html, /<a href=/);
+  assert.deepEqual(richMarkdown('价格$5，公式$x^2$。$5 + 10$ and $5(x+1)$', live).formulas,
+   ['$x^2$', '$5 + 10$', '$5(x+1)$']);
+ }
+});
+
 test('display blocks survive chunk boundaries, blank lines, streaming and EOF without hiding later cards', () => {
  const prefix = section.repeat(110);
  const card = '<a2ui>\nroot = Text("$card$")\n</a2ui>';
@@ -162,6 +188,17 @@ test('Form receipts keep the original six slots independently of display ordinal
  // forced one whole-message chunk, even when it appeared after the forms.
  for (const text of [example + '\n\n' + forms[0], [example, 'x'.repeat(3600), forms[0], '[doc]: /report'].join('\n\n')]) {
   assert.equal(inlineReceiptKeys('reply', text)(text.indexOf(forms[0])), '["reply",0]');
+ }
+});
+
+test('GFM tables ending directly at an inline Form preserve both pre-upgrade receipt keys', () => {
+ const table = '| Col1 | Col2 |\n| --- | --- |\n| 1 | 2 |\n';
+ const form = title => `<a2ui>\n$/v = ""\nroot = Form(child=TextField("Q",$/v),title="${title}")\n</a2ui>`;
+ for (const intro of ['', 'Intro text. '.repeat(300) + '\n\n']) {
+  const text = intro + table + form('A') + '\n\n' + form('B');
+  const keys = inlineReceiptKeys('reply', text);
+  const offsets = ['A','B'].map(title => text.indexOf(form(title)));
+  assert.deepEqual(offsets.map(keys), ['["reply",0]', '["reply",1]']);
  }
 });
 

@@ -38,15 +38,17 @@ export function installFixture() {
  };
 }
 
-// Recreate pre-upgrade request IDs independently of the renderer. The literal
-// candidate occupied a slot only because it was in an earlier Markdown chunk.
+// Recreate pre-upgrade request IDs independently of the renderer. A literal
+// candidate in an earlier chunk consumed a slot. A GFM table consumed none.
 export async function exerciseReceipts() {
  const {snapshot} = window.fixture;
  const card = label => `<a2ui>\n$/value = ""\nroot = Form(child=TextField("Value",$/value),title="${label}")\n</a2ui>`;
- const text = ['```text\n' + card('example') + '\n```', 'x'.repeat(3600), card('A'), card('B')].join('\n\n');
- for (const outcome of ['accepted','unknown','rejected']) {
-  const id = 'replay-' + outcome;
-  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([id,1])));
+ const fenced = ['```text\n' + card('example') + '\n```', 'x'.repeat(3600), card('A'), card('B')].join('\n\n');
+ const table = '| Col1 | Col2 |\n| --- | --- |\n| 1 | 2 |\n' + card('A') + '\n\n' + card('B');
+ const cases = [['fenced', fenced, 1], ['table', table, 0], ['long-table', 'Intro text. '.repeat(300)+'\n\n'+table, 0]];
+ for (const [name,text,ordinal] of cases) for (const outcome of ['accepted','unknown','rejected']) {
+  const id = `replay-${name}-${outcome}`;
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([id,ordinal])));
   const requestId = 'a2ui-' + Array.from(new Uint8Array(hash).slice(0,16),n=>n.toString(16).padStart(2,'0')).join('') + '-prior';
   snapshot.items = [
    {kind:'assistant',id,text,status:'completed',turnKey:id,artifacts:[]},
@@ -63,16 +65,16 @@ export async function exerciseReceipts() {
         (outcome==='accepted' && (submit(a) || !a.textContent.includes('答案已发送'))) ||
         (outcome==='unknown' && (!submit(a)?.disabled || !a.querySelector('input').disabled)) ||
         (outcome==='rejected' && (submit(a)?.disabled !== false || !submit(a).textContent.includes('重新提交')))) {
-     throw Error('Incorrect historical form ownership for '+outcome);
+     throw Error('Incorrect historical form ownership for '+id);
     }
     break;
    }
-   if (performance.now()>deadline) throw Error('Historical receipt missing or applied to B for '+outcome);
+   if (performance.now()>deadline) throw Error('Historical receipt missing or applied to B for '+id);
    await new Promise(requestAnimationFrame);
   }
  }
  if (window.fixture.sends) throw Error('Replayed a historical submission');
- return 'accepted, unknown and rejected belong only to A';
+ return 'fenced, table and long-table accepted, unknown and rejected belong only to A';
 }
 
 export async function exercise(count,surface) {
@@ -291,4 +293,62 @@ export async function exercise(count,surface) {
  check(summary.maxJumpMs<500,'slow jump to visible surface');
  check(!app.errors.length,app.errors.join(', '));
  return {summary,samples,travel};
+}
+
+// Leave the tail before the preceding cards have ever been measured. Follow
+// the same visible slot through each wheel step and the resulting mount batch.
+export async function exerciseUpward() {
+ const {snapshot} = window.fixture;
+ const root = document.querySelector('.chat-scroll');
+ const frame = () => new Promise(requestAnimationFrame);
+ const y = el => el.getBoundingClientRect().top - root.getBoundingClientRect().top;
+ const following = () => root.hasAttribute('data-following');
+ const atTail = () => following() && Math.abs(root.scrollHeight-root.clientHeight-root.scrollTop) <= 1;
+ const text = Array.from({length:100}, (_,i) => {
+  const body = i%2 ? `root = Card(Text("第 ${i+1} 项 · 矮卡片"))` :
+   `root = Card(Column([Text("第 ${i+1} 项 · 超高卡片","title"),Text("${'高度远超 160px 占位符的未测量内容。'.repeat(35)}")]))`;
+  return `**段落 ${i+1}**\n\n<a2ui>\n${body}\n</a2ui>`;
+ }).join('\n\n');
+ const emit = () => { snapshot.revision++; window.dispatchEvent(new Event('conversation-reset')); };
+ const scroll = deltaY => {
+  root.dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true}));
+  root.scrollTop += deltaY;
+ };
+ const wait = async (condition, label) => {
+  const end = performance.now()+8000;
+  while (!condition()) {
+   if (performance.now()>end) throw Error('Upward scroll timeout: '+label);
+   await frame();
+  }
+ };
+ snapshot.items = [{kind:'assistant',id:'upward',text,status:'completed',turnKey:'u1',seenAt:1700000000000000,artifacts:[]}];
+ emit();
+ const slots = () => [...root.querySelectorAll('.message > .markdown-body > .chat-a2ui-slot')];
+ await wait(()=>slots().length===100 && slots().at(-1).querySelector('.chat-a2ui-surface') && atTail(),'initial tail');
+ for (let i=0;i<20;i++) await frame();
+ const cards = slots();
+ const unmeasured = cards.filter(el=>!el.style.getPropertyValue('--card-height')).length;
+ if (!unmeasured || !atTail()) throw Error('Expected a partially measured reply at the tail');
+ const steps = [];
+ for (let i=0;i<320 && root.scrollTop>2;i++) {
+  const anchor = cards.find(el=>y(el)+el.offsetHeight>4 && y(el)<root.clientHeight);
+  if (!i && !anchor) throw Error('Initial visible slot missing');
+  const delta = Math.max(-320,-root.scrollTop);
+  const expected = anchor && y(anchor)-delta;
+  scroll(delta);
+  await frame();
+  if (following()) throw Error('Upward input did not pause following');
+  if (anchor) {
+   const error = Math.abs(y(anchor)-expected);
+   steps.push({index:cards.indexOf(anchor),error});
+   if (error>1.5) throw Error(`Upward step ${i}, slot ${cards.indexOf(anchor)} drifted ${error}px`);
+  }
+ }
+ if (!steps.length || root.scrollTop>2) throw Error('Did not reach the first card');
+ scroll(root.scrollHeight);
+ await wait(atTail,'resume following');
+ snapshot.items[0].text += '\n\n后续内容';
+ emit();
+ await wait(()=>root.textContent.includes('后续内容') && atTail(),'follow new content');
+ return {unmeasured,first:steps[0],steps:steps.length,peak:Math.max(...steps.map(s=>s.error)),following:following()};
 }

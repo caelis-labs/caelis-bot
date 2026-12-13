@@ -6,7 +6,7 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {installFixture, exercise, exerciseReceipts} from './chat-a2ui-scroll-fixture.mjs';
+import {installFixture, exercise, exerciseReceipts, exerciseUpward} from './chat-a2ui-scroll-fixture.mjs';
 
 const chrome = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' :
  process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
@@ -94,6 +94,7 @@ try {
 try {
  const results = [];
  for(const surface of ['desktop','web']) {
+  console.log(surface, 'upward:',await runCase(surface,exerciseUpward));
   for(const count of [20,100]) {
    const result = await runCase(surface, exercise, count);
    console.log(JSON.stringify(result.summary));

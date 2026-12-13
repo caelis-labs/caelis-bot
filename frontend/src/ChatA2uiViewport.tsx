@@ -29,6 +29,10 @@ export class CardViewport {
  connect(root: HTMLElement, layout: () => void) {
   const update = () => {
    if (!this.nearby.size && !this.mounted.size) return;
+   // Intersection delivery can precede the scroll event that leaves the
+   // tail. Capture the new reading position before any placeholder changes
+   // size, including on a jump to a completely different set of cards.
+   if (root.hasAttribute('data-following')) layout();
    const bounds = root.getBoundingClientRect();
    const visible = new Set<Slot>();
    const before: [number, Slot][] = [], after: [number, Slot][] = [];

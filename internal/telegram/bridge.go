@@ -63,9 +63,10 @@ type Status struct {
 type delivery struct {
 	IDs               []int    `json:"ids,omitempty"` // -1 unknown create, -2 definitely rejected create.
 	Hashes            []string `json:"hashes,omitempty"`
-	CardFallbackHash  string   `json:"cardFallbackHash,omitempty"` // Exact formatted fallback reply previously accepted.
-	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`    // Confirmed parts contained only prose or placeholders.
-	Rejected          []string `json:"rejected,omitempty"`         // Exact known-rejected edit; retry only if content/markup changes.
+	CurrentCardBudget bool     `json:"currentCardBudget,omitempty"` // Reply started or was updated under the 12-card budget.
+	CardFallbackHash  string   `json:"cardFallbackHash,omitempty"`  // Exact formatted fallback reply previously accepted.
+	TextOnlyReply     bool     `json:"textOnlyReply,omitempty"`     // Confirmed parts contained only prose or placeholders.
+	Rejected          []string `json:"rejected,omitempty"`          // Exact known-rejected edit; retry only if content/markup changes.
 	Keyboard          string   `json:"keyboard,omitempty"`
 	ApprovalPair      string   `json:"approvalPair,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
@@ -1795,6 +1796,7 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 			}
 			if !rendered && reply.Complete && reply.Body != "" {
 				bodyContext := context.WithValue(ctx, assistantProjectionKey{}, assistantProjection{
+					expandedCards:  len(reply.Progress.Cards) > 6,
 					hasFallback:    reply.HasFallback,
 					noRenderedCard: !reply.Progress.HasRenderedCard,
 				})
@@ -2388,7 +2390,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 	}
 	// An unchanged pre-role delivery must stay in place on upgrade/reconnect.
 	// A changed streaming item can still edit its original Telegram message ID.
-	projection, _ := ctx.Value(assistantProjectionKey{}).(assistantProjection)
+	projection, assistant := ctx.Value(assistantProjectionKey{}).(assistantProjection)
 	fallbackHash := ""
 	if projection.hasFallback {
 		var parts strings.Builder
@@ -2420,6 +2422,12 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 		if record.Skip || b.asyncEdits[key] || !b.replyCurrentLocked(ctx) || record.wouldDowngradeCard(fallbackHash) {
 			b.mu.Unlock()
 			return
+		}
+		// Persist the budget with the first attempt, even before cards arrive.
+		// Unknown creates lack a digest and both splits can share a prefix.
+		// Finishing a legacy tail must preserve the original budget.
+		if assistant && (len(record.IDs) == 0 || projection.expandedCards) {
+			record.CurrentCardBudget = true
 		}
 		for len(record.IDs) <= part {
 			record.IDs = append(record.IDs, 0)

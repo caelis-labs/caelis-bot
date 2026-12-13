@@ -1,4 +1,7 @@
 import {fromMarkdown, type Extension as MarkdownExtension} from 'mdast-util-from-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import {unified} from 'unified';
 import {legacyReceiptChunks} from './markdown-chunks.ts';
 import type {Construct, Extension, State} from 'micromark-util-types';
 import {chatA2uiEnvelope, chatA2uiOpen, partialChatA2uiOpen} from './chat-a2ui-envelope.ts';
@@ -94,7 +97,10 @@ export function inlineReceiptKeys(reply: string, text: string) {
  for (const {source, start} of legacyReceiptChunks(text)) {
   const candidates = source.match(/^<a2ui>[ \t]*\r?$/gm);
   if (!candidates) continue;
-  const tree = fromMarkdown(source, {extensions: [chatA2uiSyntax(source)], mdastExtensions: [markdownExtension(source, false, base)]});
+  // Keep the original remark pipeline. A GFM table can end directly at
+  // a card opener that plain CommonMark treats as paragraph text.
+  const tree = unified().use(remarkParse).use(remarkGfm)
+   .use(remarkChatA2ui, {source, blockOffset: base}).parse(source);
   for (const node of tree.children) {
    const offset = node.position?.start.offset;
    const ordinal = node.data?.hProperties?.ordinal;

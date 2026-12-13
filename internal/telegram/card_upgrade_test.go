@@ -171,3 +171,109 @@ func TestTelegramCardBudgetUpgradeAllowsStreamAndFallbackRecovery(t *testing.T) 
 		t.Fatal("recovery or a real stream update lost the original Telegram ID")
 	}
 }
+
+// The seventh card moves the start of the prose from part zero to part one.
+// A cold restart must finish the original split, even with no first-part hash.
+func TestTelegramCardBudgetUpgradeInterruptedSplit(t *testing.T) {
+	projector := upgradeCardProjector()
+	block := func(label string, width int) string {
+		return "<a2ui>\nroot = Text(\"" + label + strings.Repeat("a", width) + "\")\n</a2ui>\n\n"
+	}
+	var prose strings.Builder
+	for i := range 20 {
+		prose.WriteString("PROSE-LINE-" + strings.Repeat("p", 20) + "-" + string(rune('A'+i)) + "\n")
+	}
+	item := api.Item{ID: "split", Kind: "assistant", Status: "completed",
+		Text: strings.Repeat(block("first-", 570), 6) + block("seventh-", 540) + prose.String()}
+	key := itemKey(item)
+	snapshot := api.Snapshot{Items: []api.Item{item}}
+	legacy, omitted := projector.ProjectLegacyReplyContext(t.Context(), item, nil, false, textchannel.ProjectionProgress{})
+	oldParts := assistantOutboundMessages(legacy.Body)
+	newParts := assistantOutboundMessages(projector.ProjectReply(item, nil, false))
+	firstLine := strings.SplitN(prose.String(), "\n", 2)[0]
+	if !omitted || len(oldParts) != 2 || len(newParts) != 2 || !strings.Contains(oldParts[0].Text, firstLine) ||
+		strings.Contains(newParts[0].Text, firstLine) || !strings.Contains(newParts[1].Text, firstLine) {
+		t.Fatal("fixture must move prose between two different multipart projections")
+	}
+	for _, tc := range []struct {
+		name    string
+		id      int
+		parts   []outgoingText
+		sendErr error
+	}{
+		{"legacy unknown", -1, oldParts, nil},
+		{"legacy rejected", -2, oldParts, nil},
+		{"legacy confirmed", 101, oldParts, nil},
+		{"unversioned current confirmed", 101, newParts, nil},
+		{"current unknown", -1, newParts, &transportError{code: 500}},
+		{"current rejected", -2, newParts, &transportError{code: 400}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := Host{Cards: projector}
+			b, client := testBridge(t, host)
+			paired(b)
+			hash := outgoingDigest(tc.parts[0])
+			if tc.id == -1 {
+				hash = ""
+			}
+			if tc.sendErr == nil {
+				b.state.Messages[key] = delivery{IDs: []int{tc.id}, Hashes: []string{hash}}
+				if err := b.saveLocked(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				client.sendErr = tc.sendErr
+				b.mirror(t.Context(), client, snapshot)
+				if client.sends != 1 || client.edits != 0 || !reflect.DeepEqual(client.messages, tc.parts[:1]) {
+					t.Fatal("did not interrupt the new projection on the first send")
+				}
+			}
+			b.Close()
+			tail := &fakeClient{}
+			for range 2 {
+				restored, err := Open(filepath.Dir(b.path), host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				restored.mirror(t.Context(), tail, snapshot)
+				got := restored.state.Messages[key]
+				restored.Close()
+				if tail.sends != 1 || tail.edits != 0 || tail.markupEdits != 0 || !reflect.DeepEqual(tail.messages, tc.parts[1:]) ||
+					!slices.Equal(got.IDs, []int{tc.id, 1}) || !slices.Equal(got.Hashes, []string{hash, outgoingDigest(tc.parts[1])}) {
+					t.Fatalf("sends=%d edits=%d markup=%d ids=%v sent original tail=%t", tail.sends, tail.edits, tail.markupEdits, got.IDs, reflect.DeepEqual(tail.messages, tc.parts[1:]))
+				}
+			}
+		})
+	}
+}
+
+func TestTelegramNewStreamKeepsCurrentBudgetAcrossSharedPrefix(t *testing.T) {
+	host := Host{Cards: upgradeCardProjector()}
+	b, client := testBridge(t, host)
+	paired(b)
+	item := api.Item{ID: "growing", Kind: "assistant", Status: "inProgress", Text: strings.Repeat("p", 3999) + "\n"}
+	b.mirror(t.Context(), client, api.Snapshot{Items: []api.Item{item}})
+	b.Close()
+	if client.sends != 1 || client.edits != 0 {
+		t.Fatal("expected one initial prose part")
+	}
+
+	item.Status = "completed"
+	item.Text += "\n" + strings.Repeat("<a2ui>\nroot = Text(\"card\")\n</a2ui>\n\n", 7)
+	legacy, omitted := host.Cards.ProjectLegacyReplyContext(t.Context(), item, nil, false, textchannel.ProjectionProgress{})
+	oldParts := assistantOutboundMessages(legacy.Body)
+	if !omitted || len(oldParts) != 2 || oldParts[0].Text != client.texts[0] {
+		t.Fatal("fixture needs an unchanged first part and a seventh card in the second")
+	}
+	restored, err := Open(filepath.Dir(b.path), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	for range 2 {
+		restored.mirror(t.Context(), client, api.Snapshot{Items: []api.Item{item}})
+	}
+	if client.sends != 2 || client.edits != 0 || strings.Count(client.texts[1], "\n\ncard") != 7 {
+		t.Fatalf("shared first part hid new cards: sends=%d edits=%d", client.sends, client.edits)
+	}
+}

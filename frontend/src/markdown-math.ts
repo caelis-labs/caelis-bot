@@ -30,10 +30,17 @@ function mathEnd(source: string, start: number, block: boolean): number {
    continue;
   }
   if (source.startsWith(close, i)) {
-   if (!source.slice(body, i).trim()) return -1;
+   const value = source.slice(body, i);
+   if (!value.trim()) return -1;
    // A price can also precede a real formula without a space in Chinese prose.
    if (dollar && (/\s/.test(source[i - 1]) || /[\w$]/.test(source[i + 1] ?? '') ||
-    /^\d[\d,.]*[，。！？、；：]/.test(source.slice(body, i)))) return -1;
+    /^\d[\d,.]*[，。！？、；：]/.test(value))) return -1;
+   // Leave links to Markdown, including a dollar before the label closes.
+   // Require a prose boundary for autolinks so TeX URL arguments stay in TeX.
+   if (dollar && /[\s<](?:https?:\/\/|www\.)/i.test(value)) return -1;
+   if (dollar && /^\d/.test(value) && value.lastIndexOf('[') > value.lastIndexOf(']')) return -1;
+   // Price followed by a currency suffix in prose, e.g. "$5 (about US$)".
+   if (dollar && /^\d[\d,.]*[\s(（][\p{L}\s(（]*[A-Z]{2,3}$/u.test(value)) return -1;
    return i + close.length;
   }
   if (ch === '\\') {
