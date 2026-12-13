@@ -312,10 +312,37 @@ This preserves the signature and checks startup; it does not establish notarizat
 
 ## Native Windows development
 
-Use PowerShell 7 and the repository's Node/Go pins on Windows:
+Use PowerShell 7 on Windows x64 with the exact Node and Go versions in
+`.node-version` and `go.mod`. The full check calls `python` and needs Python
+3.11+ with `tomllib`. In a fresh checkout, install the locked dependencies first.
 
 ```powershell
-./script/check-windows.ps1
+. ./script/windows-env.ps1
+Invoke-BotCommand npm.cmd ci
+```
+
+Run `./script/check-windows.ps1` for the full Windows check. To isolate failures
+in the same shell (`GOWORK=off`), build before testing assets so the bundle
+contains `frontend/dist/ASSET-LICENSE.md`. The frontend runner compiles and
+runs a Go HTTP/SSE fixture on loopback to produce its own temporary `proof.json`.
+
+```powershell
+Invoke-BotCommand npm.cmd run build
+Invoke-BotCommand node script/frontend-tests.mjs
+Invoke-BotCommand go test -p 1 -count=1 -v ./internal/botworkspace
+Invoke-BotCommand go test -p 1 -count=1 -v -run '^TestBotProjectProjectionAndWorkerIsolation$' ./internal/backend/codex
+```
+
+Check that `TestScriptSharesNativeConfigLock` ran. The Windows CI job uses
+`-NativeOnly`, which omits the frontend suite and these portable tests.
+To compare Host and sandbox runs in a checkout and linked worktree, use
+`go test -c` once per package and run the same binaries from the corresponding
+package directories. Keep the commit and temporary directory layout fixed.
+Record the actual backend and first failing operation in each environment.
+
+For native smoke, build and launch, use a separate review profile.
+
+```powershell
 ./script/smoke-windows.ps1 -CodexBinary 'C:/absolute/path/to/codex.exe'
 ./script/build-windows.ps1
 ./script/build_and_run-windows.ps1 -SkipBuild -DataDirectory 'C:/private/bot-review'
