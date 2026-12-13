@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/chatlog"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type idleConversationFixture struct {
@@ -30,7 +32,13 @@ func (e *idleConversationFixture) RenewIdleConversation(ctx context.Context, _ s
 	if e.failure != nil {
 		return e.failure
 	}
-	return api.CommitRenewal(ctx, "fresh", func() error { e.state.Session = "fresh"; e.state.CompletedTurns = 0; return nil })
+	return api.CommitRenewal(ctx, "fresh", func() error { e.state.Session, e.state.ChatOwner = "fresh", "fresh"; return nil })
+}
+
+func agedConversation(last time.Time) activityReader {
+	return func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+		return chatlog.Activity{First: last.Add(-30 * 24 * time.Hour), LastUser: last}, nil
+	}
 }
 
 func TestDailyRenewalBeforePrompt(t *testing.T) {
@@ -53,7 +61,7 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 			r, _, now := fixture(t)
 			engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
 				fakeEngine: fakeEngine{view: api.Snapshot{CanSend: !scenario.busy}, outcome: "accepted"},
-				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, CompletedTurns: 200},
+				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 			}}
 			if scenario.fail {
 				engine.failure = errors.New("fixture native create failed")
@@ -61,7 +69,9 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 			r.engine = engine
 			*now = time.Date(2026, 9, 19, 0, 30, 0, 0, time.UTC)
 			previous := *now
-			r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) { return previous, scenario.duplicate, nil })
+			r.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+				return chatlog.Activity{First: previous.Add(-30 * 24 * time.Hour), LastUser: previous, Duplicate: scenario.duplicate}, nil
+			})
 			*now = now.Add(scenario.age)
 			if !scenario.busy {
 				notice := api.SystemMessage{ID: "worker-completion", Text: "latest worker result", Source: api.SystemWorkerResult}
@@ -87,15 +97,72 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 	}
 }
 
+func TestReplayAcrossDayDoesNotRestartHumanClock(t *testing.T) {
+	for _, outcome := range []string{"accepted", "unknown"} {
+		t.Run(outcome, func(t *testing.T) {
+			r, e, now := dailyFixture(t)
+			first := time.Date(2026, 9, 19, 3, 0, 0, 0, time.UTC)
+			*now = first
+			e.view.ChatOwner, e.fakeEngine.outcome = "old", outcome
+			root := filepath.Dir(r.path)
+			routes, err := replyroute.Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.ConfigureReplyRoutes(routes)
+			ctx := replyroute.WithSource(t.Context(), replyroute.Endpoint{Channel: "telegram", Binding: "paired"})
+			in := api.Submission{ID: "three-am", Text: "hello"}
+			r.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+				return chatlog.Activity{}, nil
+			})
+			if got, err := r.SubmitUser(ctx, in, nil); err != nil || got.Outcome != outcome || got.Replayed {
+				t.Fatal(got, err)
+			}
+			*now = first.Add(61 * time.Minute)
+			reopened, err := New(r.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			routes, err = replyroute.Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened.now = r.now
+			reopened.BindEngine(e)
+			reopened.ConfigureReplyRoutes(routes)
+			reads := 0
+			reopened.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+				reads++
+				return chatlog.Activity{First: first.Add(-31 * 24 * time.Hour), LastUser: first}, nil
+			})
+			if got, err := reopened.SubmitUser(ctx, in, nil); err != nil || got.Outcome != outcome || !got.Replayed || got.ChatOwner != "old" {
+				t.Fatal("lost original receipt", got, err)
+			}
+			day := reopened.daily.record
+			if !day.Human.Equal(first) || !day.Conversation.Equal(first) || reads != 0 || len(e.submissions) != 1 {
+				t.Fatal("replay moved the original clock, scanned history or dispatched", day, reads, len(e.submissions))
+			}
+			*now = first.Add(4 * time.Hour)
+			want := 0
+			if outcome == "accepted" {
+				want = 1
+			}
+			if err := reopened.Tick(ctx); err != nil || e.calls != want {
+				t.Fatal("wrong renewal at the original quiet deadline", e.calls, err)
+			}
+		})
+	}
+}
+
 func TestContinuousUserConversationsNeverAgeOut(t *testing.T) {
 	r, _, now := fixture(t)
 	engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
 		fakeEngine: fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"},
-		state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, CompletedTurns: 200},
+		state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 	}}
 	r.engine = engine
 	previous := *now
-	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) { return previous, false, nil })
+	r.ConfigureIdleConversation(agedConversation(previous))
 	for _, id := range []string{"day-1", "day-2", "day-3", "day-4"} {
 		*now = now.Add(2 * time.Hour)
 		if out, err := r.SubmitUser(t.Context(), api.Submission{ID: id, Text: "daily work"}, nil); err != nil || out.Outcome != "accepted" {
@@ -113,41 +180,41 @@ func TestChannelTransportReceiptDoesNotSuppressIdleRenewal(t *testing.T) {
 			r, _, now := fixture(t)
 			engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
 				fakeEngine: fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"},
-				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, CompletedTurns: 200},
+				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 			}}
 			r.engine = engine
 			previous := *now
-			*now = now.Add(25 * time.Hour)
+			*now = now.Add(14 * 24 * time.Hour)
 			log := chatlog.Open(filepath.Join(t.TempDir(), "chat.sqlite"))
 			defer log.Close()
-			ingress := api.Item{ID: "channel-input:" + request, RequestID: request, Kind: "user", Status: "received", SeenAt: now.UnixMicro()}
-			log.Observe([]api.Item{
-				{ID: "outgoing:previous", RequestID: "previous", Kind: "user", Status: "accepted", SeenAt: previous.UnixMicro()},
-				ingress,
-			})
-			read := func(ctx context.Context, id string) (time.Time, bool, error) {
-				return log.ConversationActivity(ctx, id, nil)
+			for i := range 7 {
+				id := fmt.Sprintf("prior-%d", i)
+				log.Observe([]api.Item{{ID: "outgoing:" + id, TurnKey: id, RequestID: id, Kind: "user", Text: "previous", ChatOwner: "original", Status: "accepted", SeenAt: previous.Add(time.Duration(i) * time.Minute).UnixMicro()}})
+			}
+			ingress := api.Item{ID: "channel-input:" + request, RequestID: request, Kind: "user", Text: "hi", Status: "received", SeenAt: now.UnixMicro()}
+			log.Observe([]api.Item{ingress})
+			read := func(ctx context.Context, id, owner string, cutoff time.Time) (chatlog.Activity, error) {
+				return log.ConversationActivity(ctx, id, owner, cutoff, nil)
 			}
 			// Finish initial schema setup and historical ingestion before timing
 			// the policy read. A received transport row must remain unadmitted.
-			if last, known, err := read(t.Context(), request); err != nil || known || !last.Equal(previous) {
-				t.Fatal("history not ready", last, known, err)
+			if activity, err := read(t.Context(), request, "original", time.Time{}); err != nil || activity.Duplicate || !activity.First.Equal(previous) {
+				t.Fatal("history not ready", activity, err)
 			}
 			r.ConfigureIdleConversation(read)
-			input := api.Submission{ID: request, Text: "first channel message after idle"}
+			input := api.Submission{ID: request, Text: "hi"}
 			if out, err := r.SubmitUser(t.Context(), input, nil); err != nil || out.Outcome != "accepted" ||
 				engine.calls != 1 || engine.state.Session != "fresh" {
 				t.Fatal("channel ingress did not rotate before submission", out, err, engine.calls)
 			}
 			accepted := ingress
-			accepted.ID, accepted.Status = "outgoing:"+request, "accepted"
+			accepted.ID, accepted.Status, accepted.ChatOwner = "outgoing:"+request, "accepted", "fresh"
 			log.Observe([]api.Item{accepted})
-			*now = now.Add(25 * time.Hour)
+			*now = now.Add(4 * 24 * time.Hour)
 			log.Observe([]api.Item{ingress}) // A redelivered transport receipt cannot erase native admission.
-			if _, known, err := read(t.Context(), request); err != nil || !known {
+			if activity, err := read(t.Context(), request, "fresh", time.Time{}); err != nil || !activity.Duplicate {
 				t.Fatal("original admission missing", err)
 			}
-			engine.state.CompletedTurns = api.RenewalTurnThreshold
 			r.ConfigureIdleConversation(read)
 			if out, err := r.SubmitUser(t.Context(), input, nil); err != nil || out.Outcome != "accepted" || engine.calls != 1 {
 				t.Fatal("retry renewed the conversation again", out, err, engine.calls)
@@ -162,18 +229,179 @@ func dailyFixture(t *testing.T) (*Runtime, *idleConversationFixture, *time.Time)
 	e := &idleConversationFixture{}
 	e.view.CanSend = true
 	e.fakeEngine.outcome = "accepted"
-	e.state = api.ConversationState{Session: "old", Turn: "last", Status: "completed", Observed: true, Idle: true, CompletedTurns: 200}
+	e.state = api.ConversationState{Session: "old", Turn: "last", Status: "completed", Observed: true, Idle: true, ChatOwner: "old"}
 	r.BindEngine(e)
 	last := now.Add(-24 * time.Hour)
-	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) { return last, false, nil })
+	r.ConfigureIdleConversation(agedConversation(last))
 	return r, e, now
+}
+
+// Each number is a day's worth of user/reply pairs, starting at the first
+// message. Seed a real IM and reopen it so the visible page cannot set the age.
+func TestResidentRenewalTimelines(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		name  string
+		age   time.Duration
+		turns []int
+		want  bool
+	}{
+		{"hi after fourteen days and seven turns", 14*day + 6*time.Hour, []int{7}, true},
+		{"one microsecond before quiet threshold", 72*time.Hour - time.Microsecond, []int{1}, false},
+		{"exact quiet threshold", 72 * time.Hour, []int{1}, true},
+		{"weekend Friday evening to Monday morning", 64 * time.Hour, []int{5}, false},
+		{"steady high over two hundred turns", 7 * day, []int{35, 35, 35, 35, 35, 35, 35}, false},
+		{"steady low", 7 * day, []int{1, 1, 1, 1, 1, 1, 1}, false},
+		{"work winding down", 8 * day, []int{25, 20, 15, 10, 5, 3, 2, 1}, true},
+		{"recent surge", 7 * day, []int{1, 1, 1, 1, 1, 2, 24}, false},
+		{"before six days", 6*day - time.Microsecond, []int{10, 10, 10, 1, 1, 1}, false},
+		{"six days exact quarter", 6 * day, []int{4, 4, 4, 1, 1, 1}, true},
+		{"above quarter", 6 * day, []int{4, 4, 4, 2, 1, 1}, false},
+		{"fractional prior day", 6*day + 12*time.Hour, []int{4, 4, 4, 0, 1, 2}, false},
+		{"all earlier days contribute", 12 * day, []int{24, 24, 24, 1, 1, 1, 1, 1, 1, 1, 1, 1}, true},
+		{"before thirty days with recent burst", 30*day - time.Microsecond, []int{1, 29: 8}, false},
+		{"exact thirty days with recent burst", 30 * day, []int{1, 29: 8}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.FixedZone("+08", 8*3600))
+			path := filepath.Join(t.TempDir(), "chat.sqlite")
+			log := chatlog.Open(path)
+			var total int
+			for d, turns := range tc.turns {
+				total += turns
+				for i := range turns {
+					at := now.Add(-tc.age + time.Duration(d)*day + time.Duration(i)*time.Minute)
+					id := fmt.Sprintf("%d-%d", d, i)
+					log.Observe([]api.Item{
+						{ChatOwner: "old", TurnKey: id, ID: "user-" + id, RequestID: id, Kind: "user", Text: "work", Status: "completed", SeenAt: at.UnixMicro()},
+						{ChatOwner: "old", TurnKey: id, ID: "answer-" + id, Kind: "assistant", Text: "done", Status: "completed", SeenAt: at.Add(time.Second).UnixMicro()},
+					})
+				}
+			}
+			// Verify the full timeline is committed before stopping the writer.
+			seed, err := log.ConversationActivity(t.Context(), "", "old", now, nil)
+			log.Close()
+			if err != nil || seed.Prior != 2*total {
+				t.Fatal("incomplete timeline", seed, err)
+			}
+			log = chatlog.Open(path)
+			defer log.Close()
+			log.Observe([]api.Item{{ID: "outgoing:hi", RequestID: "hi", Kind: "user", ChatOwner: "old", Text: "hi", Status: "sending", SeenAt: now.UnixMicro()}})
+			idle := idleConversation{activity: func(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error) {
+				return log.ConversationActivity(ctx, request, owner, cutoff, nil)
+			}}
+			a, due, err := idle.renewalActivity(t.Context(), "hi", "old", now, dailyRecord{})
+			if err != nil || a.Duplicate || !a.First.Equal(now.Add(-tc.age)) || !a.LastUser.Equal(seed.LastUser) || due != tc.want {
+				t.Fatal("unexpected timeline decision", a, due, err)
+			}
+			wantCount := 0
+			if tc.age >= 6*day && tc.age < 30*day && now.Sub(seed.LastUser) < 72*time.Hour {
+				wantCount = 2 * total
+			}
+			if a.Prior+a.Recent != wantCount {
+				t.Fatal("unexpected density read or missed history", a, wantCount)
+			}
+		})
+	}
+}
+
+func TestRenewalRequiresCurrentOwnerAcrossRestart(t *testing.T) {
+	r, e, now := dailyFixture(t)
+	log := chatlog.Open(filepath.Join(t.TempDir(), "chat.sqlite"))
+	defer log.Close()
+	log.Observe([]api.Item{{ID: "prior", ChatOwner: "old", Kind: "user", Text: "previous", Status: "completed", SeenAt: now.Add(-14 * 24 * time.Hour).UnixMicro()}})
+	read := func(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error) {
+		return log.ConversationActivity(ctx, request, owner, cutoff, nil)
+	}
+	if a, err := read(t.Context(), "", "old", time.Time{}); err != nil || a.First.IsZero() {
+		t.Fatal("missing prior input", a, err)
+	}
+	r.ConfigureIdleConversation(read)
+	if err := r.Tick(t.Context()); err != nil || e.calls != 1 {
+		t.Fatal(err, e.calls)
+	}
+	*now = now.Add(31 * 24 * time.Hour)
+	reopened, err := New(r.path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.now = r.now
+	reopened.BindEngine(e)
+	reopened.ConfigureIdleConversation(read)
+	if err := reopened.Tick(t.Context()); err != nil || e.calls != 1 {
+		t.Fatal("empty successor rotated", err, e.calls)
+	}
+	if out, err := reopened.SubmitUser(t.Context(), api.Submission{ID: "first", Text: "hello"}, nil); err != nil || out.Outcome != "accepted" || e.calls != 1 {
+		t.Fatal("owner changed before first input", out, err, e.calls)
+	}
+}
+
+func TestRenewalHumanControlResetsAbsenceAndAlarm(t *testing.T) {
+	r, e, now := dailyFixture(t)
+	*now = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	last := now.Add(-24 * time.Hour)
+	reads := 0
+	r.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+		reads++
+		return chatlog.Activity{First: last, LastUser: last}, nil
+	})
+	r.RecordInteraction()
+	deadline := now.Add(72 * time.Hour)
+	*now = deadline.Add(-time.Hour)
+	for range 3 {
+		if err := r.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 1 || e.calls != 0 || !r.nextRenewalCheck().Equal(deadline) {
+		t.Fatal("repeated history read or ignored human activity", reads, e.calls, r.nextRenewalCheck())
+	}
+	*now = deadline
+	if err := r.Tick(t.Context()); err != nil || e.calls != 1 || reads != 2 {
+		t.Fatal("missed the quiet deadline", err, e.calls, reads)
+	}
+}
+
+func TestRenewalDensityRequiresPriorEvidence(t *testing.T) {
+	for _, scenario := range []string{"missing prior", "ambiguous recent reply", "density unavailable", "changed during read", "new human control", "unknown owner", "different owner"} {
+		t.Run(scenario, func(t *testing.T) {
+			r, e, now := dailyFixture(t)
+			a := chatlog.Activity{First: now.Add(-8 * 24 * time.Hour), LastUser: now.Add(-24 * time.Hour), Recent: 1, Prior: 12}
+			if scenario == "unknown owner" {
+				e.state.ChatOwner = ""
+			}
+			if scenario == "different owner" {
+				e.view.ChatOwner = "someone else"
+			}
+			r.ConfigureIdleConversation(func(_ context.Context, _, _ string, cutoff time.Time) (chatlog.Activity, error) {
+				if !cutoff.IsZero() {
+					switch scenario {
+					case "missing prior":
+						a.Prior = 0
+					case "ambiguous recent reply":
+						a.AmbiguousRecent = 1
+					case "density unavailable":
+						return chatlog.Activity{}, errors.New("history unavailable")
+					case "changed during read":
+						a.First = a.First.Add(-time.Hour)
+					case "new human control":
+						r.RecordInteraction()
+					}
+				}
+				return a, nil
+			})
+			if err := r.Tick(t.Context()); err != nil || e.calls != 0 || r.daily.record.Day != "" {
+				t.Fatal("unsafe renewal", err, e.calls)
+			}
+		})
+	}
 }
 
 func TestRenewalBoundaryAndRestart(t *testing.T) {
 	r, e, now := dailyFixture(t)
 	*now = time.Date(2026, 9, 19, 3, 59, 59, 0, time.UTC)
 	last := now.Add(-6 * time.Hour)
-	r.idle.activity = func(context.Context, string) (time.Time, bool, error) { return last, false, nil }
+	r.idle.activity = agedConversation(last)
 	if err := r.Tick(t.Context()); err != nil || e.calls != 0 {
 		t.Fatal(err, e.calls)
 	}
@@ -181,11 +409,11 @@ func TestRenewalBoundaryAndRestart(t *testing.T) {
 		t.Fatal(next)
 	}
 	*now = now.Add(time.Second)
-	e.state.CompletedTurns = 199
+	e.state.Idle = false
 	if err := r.Tick(t.Context()); err != nil || e.calls != 0 {
 		t.Fatal(err, e.calls)
 	}
-	e.state.CompletedTurns++
+	e.state.Idle = true
 	e.view.Approvals = []api.Approval{{Status: "pending"}}
 	if err := r.Tick(t.Context()); err != nil || e.calls != 0 {
 		t.Fatal(err, e.calls)
@@ -207,6 +435,7 @@ func TestRenewalBoundaryAndRestart(t *testing.T) {
 		t.Fatal(err, e.calls)
 	}
 	blocked = false
+	e.failure = api.ErrConversationRenewalRejected // The same resident can try again tomorrow.
 	if err := r.Tick(t.Context()); err != nil || e.calls != 1 || len(e.submissions) != 0 {
 		t.Fatal(err, e.calls)
 	}
@@ -217,12 +446,12 @@ func TestRenewalBoundaryAndRestart(t *testing.T) {
 	other.now = r.now
 	other.BindEngine(e)
 	other.ConfigureIdleConversation(r.idle.activity)
-	e.state.CompletedTurns = 200
 	if err := other.Tick(t.Context()); err != nil || e.calls != 1 {
 		t.Fatal(err, e.calls)
 	}
 	*now = now.AddDate(0, 0, 1)
-	if err := other.Tick(t.Context()); err != nil || e.calls != 2 {
+	e.failure = nil
+	if err := other.Tick(t.Context()); err != nil || e.calls != 2 || e.state.Session != "fresh" {
 		t.Fatal(err, e.calls)
 	}
 }
@@ -288,10 +517,10 @@ func TestRenewalReadTimeoutDoesNotStackOrScanEachMessage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, e, _ := dailyFixture(t)
 		reads := 0
-		r.idle.activity = func(ctx context.Context, _ string) (time.Time, bool, error) {
+		r.idle.activity = func(ctx context.Context, _, _ string, _ time.Time) (chatlog.Activity, error) {
 			reads++
 			<-ctx.Done()
-			return time.Time{}, false, ctx.Err()
+			return chatlog.Activity{}, ctx.Err()
 		}
 		start := time.Now()
 		for _, id := range []string{"a", "b", "c"} {
@@ -331,7 +560,7 @@ func TestRenewalAlarmAndReadyCatchup(t *testing.T) {
 				}
 				r.now = func() time.Time { return wall.Add(time.Since(origin)) }
 				prior := time.Date(2026, 9, 19, 22, 0, 0, 0, time.UTC)
-				r.idle.activity = func(context.Context, string) (time.Time, bool, error) { return prior, false, nil }
+				r.idle.activity = agedConversation(prior)
 				e.state.Observed = mode != "reconnect"
 				var switchedAt time.Time
 				e.onRenew = func(context.Context) { switchedAt = r.now() }

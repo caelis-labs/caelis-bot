@@ -74,15 +74,18 @@ func (s *Store) archivedReceipt(id string, in input) (api.Receipt, error) {
 	if err != nil {
 		return api.Receipt{}, err
 	}
-	want := bindingDigest(in)
-	outcome := "rejected"
-	if slices.Equal(binding, want[:]) {
-		outcome = "accepted"
+	// Accepted inputs retain a route for their original session. Older
+	// archives store only the binding digest, so match that exact digest
+	// against known owners without changing the authenticated endpoint.
+	// This runs only for a hit on the indexed request ID.
+	for owner := range s.state.Routes {
+		in.Session = owner
+		want := bindingDigest(in)
+		if slices.Equal(binding, want[:]) {
+			return api.Receipt{ID: id, Outcome: "accepted", ChatOwner: owner}, nil
+		}
 	}
-	if outcome == "accepted" {
-		return api.Receipt{ID: id, Outcome: outcome, ChatOwner: in.Session}, nil
-	}
-	return api.Receipt{ID: id, Outcome: outcome}, nil
+	return api.Receipt{ID: id, Outcome: "rejected"}, nil
 }
 
 func (s *Store) compactAccepted() error {

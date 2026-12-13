@@ -374,6 +374,29 @@ func TestRebuildOnlyConfirmedCaelisLoss(t *testing.T) {
 	}
 }
 
+func TestResidentBindingIgnoresRetiredCompletionData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "application.json")
+	legacy := json.RawMessage(`{
+		"version":2,"projectionVersion":10,"storeID":"store","principalID":"owner",
+		"session":{"session_id":"main"},"views":{"main":{"turns":{"original":"completed"}}},
+		"operations":{"unresolved":{"path":"/sessions/main/prompt","outcome":"unknown"}},
+		"residentCompletions":{"Session":"main","Turns":{"original":true}}
+	}`)
+	if err := privateWrite(path, legacy); err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadBinding(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := b.Views["main"]; b.Session.SessionId != "main" || v == nil || v.Turns["original"] != "completed" || b.Operations["unresolved"].Outcome != "unknown" {
+		t.Fatal("lost native binding, turn history or unresolved receipt")
+	}
+	if raw, err := json.Marshal(b); err != nil || strings.Contains(string(raw), `"residentCompletions"`) {
+		t.Fatal("retired data survived binding rewrite", err)
+	}
+}
+
 func TestResidentRenewalReadyOnFeedSync(t *testing.T) {
 	state := wire.SessionState{SessionId: "main", ProtocolVersion: 1, ApiVersion: "v1", EnvelopeVersion: "caelis.control.envelope/v1", Run: wire.RunState{TurnId: pointer("last"), Status: pointer("completed"), Active: pointer(false)}}
 	s := fixtureSession(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -383,11 +406,9 @@ func TestResidentRenewalReadyOnFeedSync(t *testing.T) {
 		body, _ = json.Marshal(wire.SessionFeedDelivery{Kind: "sync", Source: "exact", NextCursor: pointer("cursor")})
 		fmt.Fprintf(w, "event: caelis.control.delivery\ndata: %s\n\n", body)
 	})
+	s.state.StoreID = "store"
 	v := s.state.Views["main"]
 	v.State, v.Cursor = state, "cursor"
-	for i := range api.RenewalTurnThreshold {
-		s.state.Completions.Record("main", fmt.Sprint(i))
-	}
 	before := s.Snapshot()
 	if s.ResidentRenewalReady() || !before.CanSend {
 		t.Fatal("bootstrap must not admit renewal")
@@ -396,6 +417,9 @@ func TestResidentRenewalReadyOnFeedSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := s.Snapshot()
+	if head := s.ConversationState(); head.ChatOwner == "" || head.ChatOwner != after.ChatOwner || head.ChatOwner == after.RuntimeOwner {
+		t.Fatal("renewal lookup must use the durable chat owner")
+	}
 	if !s.ResidentRenewalReady() || !after.CanSend || before.CurrentTurn != after.CurrentTurn || before.Phase != after.Phase || before.Connection != after.Connection || after.Revision == before.Revision {
 		t.Fatal("sync must publish readiness even without a new turn")
 	}

@@ -25,15 +25,11 @@ import (
 )
 
 type binding struct {
-	Restore        *toolRenewalRecord      `json:"restore,omitempty"`
-	Completions    api.ResidentCompletions `json:"residentCompletions,omitzero"`
-	Continuity     continuity.State        `json:"continuity,omitempty"`
-	AsyncAdmission asyncAdmission          `json:"asyncAdmission,omitempty"`
-	ToolLayout     int                     `json:"toolLayout,omitempty"`
-	Artifacts      map[string]string       `json:"artifacts,omitempty"`
-	// A bounded upgrade scan runs once per existing binding. New resident
-	// threads already record every observed completion.
-	CompletionHistoryChecked bool `json:"completionHistoryChecked,omitempty"`
+	Restore        *toolRenewalRecord `json:"restore,omitempty"`
+	Continuity     continuity.State   `json:"continuity,omitempty"`
+	AsyncAdmission asyncAdmission     `json:"asyncAdmission,omitempty"`
+	ToolLayout     int                `json:"toolLayout,omitempty"`
+	Artifacts      map[string]string  `json:"artifacts,omitempty"`
 	// Exact native owner used by this binding. An update detaches its observer;
 	// the next process must reconcile here before accepting new work.
 	OwnerEndpoint string                `json:"ownerEndpoint,omitempty"`
@@ -923,7 +919,6 @@ func (s *Session) connect(ctx context.Context) error {
 		s.binding.PastThreads = append(slices.Clone(s.binding.PastThreads), replaced)
 		s.binding.RenewedBy = s.binding.Restore.CallID
 		s.binding.Restore = nil
-		s.binding.CompletionHistoryChecked = true
 		s.binding.Context = contextseed.State{}
 	}
 	s.binding.ThreadID = response.Thread.ID
@@ -1007,12 +1002,7 @@ func (s *Session) connect(ctx context.Context) error {
 	s.opts.Diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "codex", Code: "recovery_ready", Generation: epoch, SessionEpoch: epoch, TransportGeneration: c.rpc.generation, Phase: "receipt_and_worker_reconciliation"})
 	s.queueCapacityStopsLocked()
 	s.update()
-	backfill := threadID != "" && !unused && !s.binding.CompletionHistoryChecked &&
-		s.binding.Completions.Count(threadID) < api.RenewalTurnThreshold
 	s.mu.Unlock()
-	if backfill {
-		go s.observeCompletionHistory(c, epoch, threadID)
-	}
 	go s.observeNativeResources(c, epoch)
 	if threadID != "" {
 		go s.observeRecentChatMedia(c, epoch, threadID)

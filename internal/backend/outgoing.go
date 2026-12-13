@@ -52,6 +52,19 @@ func outgoingStatus(receipt api.Receipt) string {
 	return receipt.Outcome
 }
 
+// A lookup settles only the caller. It cannot replace the original IM row or
+// change an in-flight send when a different channel reuses its request ID.
+func (s *Service) settleOutgoing(input api.Submission, files []api.InputFile, receipt api.Receipt, staged bool) {
+	if receipt.Replayed {
+		if staged {
+			s.discardOutgoing(input.ID)
+		}
+		return
+	}
+	s.finishOutgoing(input.ID, receipt)
+	s.recordInput(input, files, receipt)
+}
+
 func (s *Service) finishOutgoing(id string, receipt api.Receipt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

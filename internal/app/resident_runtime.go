@@ -193,15 +193,14 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				phase: snapshot.Phase, receipt: snapshot.LastReceipt.ID, outcome: snapshot.LastReceipt.Outcome,
 				canSend: snapshot.CanSend,
 			}
-			// Native feed sync and legacy count recovery can complete after
-			// CanSend, without a new turn, phase change or input receipt.
+			// Native feed sync can complete after CanSend without a new turn,
+			// phase change or input receipt.
 			if snapshot.CanSend {
 				switch source := entry.engine.(type) {
 				case interface{ ResidentRenewalReady() bool }:
 					admission.renewalReady = source.ResidentRenewalReady()
 				case api.ConversationStateSource:
-					head := source.ConversationState()
-					admission.renewalReady = head.Observed && head.CompletedTurns >= api.RenewalTurnThreshold
+					admission.renewalReady = source.ConversationState().Observed
 				}
 			}
 			for i, item := range snapshot.Items {
@@ -221,16 +220,17 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				}
 				snapshot.Items[i] = card
 			}
-			// Register pending answers before a ready edge can wake the resident.
-			if admission != priorAdmission {
-				priorAdmission = admission
-				entry.bot.RequestTick()
-			}
 			if a.Weixin != nil {
 				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))
 			}
 			a.replyRoutes.Observe(snapshot)
 			a.Backend.ObserveChat(snapshot)
+			// Register pending answers and the latest IM rows before the ready
+			// edge wakes a resident that can now inspect conversation activity.
+			if admission != priorAdmission {
+				priorAdmission = admission
+				entry.bot.RequestTick()
+			}
 			if snapshot.Connection == "ready" && snapshot.ChatOwner != "" && snapshot.RuntimeOwner != historyRepairOwner {
 				historyRepairOwner = snapshot.RuntimeOwner
 				a.workers.Go(func() { a.Backend.RepairCaelisChatHistory(ctx, entry.engine) })
@@ -278,9 +278,7 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 		}
 	}
 	if _, ok := engine.(api.IdleConversationRenewal); ok {
-		resident.ConfigureIdleConversation(func(ctx context.Context, request string) (time.Time, bool, error) {
-			return a.Backend.BotConversationActivity(ctx, request)
-		})
+		resident.ConfigureIdleConversation(a.Backend.BotConversationActivity)
 	}
 	if vault != nil && skills != "" {
 		if err := resident.ConfigureDream(vault, skills); err != nil {

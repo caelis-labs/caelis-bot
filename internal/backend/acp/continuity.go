@@ -64,7 +64,7 @@ func (e *Engine) ConversationState() api.ConversationState {
 	if s == nil {
 		return api.ConversationState{}
 	}
-	return api.ConversationState{CompletedTurns: s.Completions.Count(s.Session), Session: s.Session, Turn: s.Turn, TurnKey: s.Turn, Status: s.Phase,
+	return api.ConversationState{Session: s.Session, ChatOwner: e.owner(s), Turn: s.Turn, TurnKey: s.Turn, Status: s.Phase,
 		Observed: e.state == "ready" && s.connection != nil, Idle: e.canSend(s)}
 }
 
