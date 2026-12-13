@@ -38,6 +38,29 @@ func (record delivery) confirmsReply(messages []outgoingText) bool {
 	return true
 }
 
+// A formatter change cannot reopen rejected or uncertain attempts. Check the
+// entire old split: a matching prefix alone may belong to a live stream.
+func (record delivery) attemptedCardReply(messages []outgoingText) bool {
+	if len(record.IDs) == 0 || len(record.IDs) != len(messages) {
+		return false
+	}
+	for part, message := range messages {
+		id := record.IDs[part]
+		if id == -1 { // Unknown creates can have no digest, even after restart.
+			continue
+		}
+		hash := outgoingDigest(message)
+		if id != 0 && part < len(record.Hashes) && record.Hashes[part] == hash {
+			continue
+		}
+		if id > 0 && part < len(record.Rejected) && record.Rejected[part] == hash+":" {
+			continue // This text edit was rejected on the confirmed original.
+		}
+		return false
+	}
+	return true
+}
+
 type replyProjection struct {
 	digest   [32]byte
 	progress textchannel.ProjectionProgress
@@ -63,11 +86,12 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.R
 	digest := sha256.Sum256(source)
 	b.mu.Lock()
 	previous := b.cardProjections[key]
+	attempted := len(b.state.Messages[key].IDs) != 0
 	b.mu.Unlock()
 	if previous.digest != digest {
 		previous = replyProjection{digest: digest}
 	}
-	result := b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, previous.progress)
+	result := b.projectReply(ctx, item, chinese, previous.progress, attempted)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if result.Complete {
@@ -90,4 +114,30 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.R
 		b.cardProjections[key] = replyProjection{digest: digest, progress: result.Progress}
 	}
 	return result
+}
+
+func (b *Bridge) projectReply(ctx context.Context, item api.Item, chinese bool, progress textchannel.ProjectionProgress, attempted bool) textchannel.ReplyProjection {
+	if attempted {
+		legacy, omitted := b.host.Cards.ProjectLegacyReplyContext(ctx, item, b.host.Artifact, chinese, progress)
+		if !legacy.Complete || !omitted {
+			return legacy
+		}
+		messages := assistantOutboundMessages(legacy.Body)
+		var task []outgoingText
+		if item.Task != nil && item.Task.ID != "" {
+			task = taskOutboundMessages(legacy.Body, item.Task.Title)
+		}
+		b.mu.Lock()
+		record := b.state.Messages[itemKey(item)]
+		if task == nil {
+			messages = record.retainAssistantParts(legacy.Body, messages)
+		}
+		matched := record.attemptedCardReply(messages) || record.attemptedCardReply(task)
+		b.mu.Unlock()
+		if matched {
+			return legacy
+		}
+		progress = legacy.Progress
+	}
+	return b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, progress)
 }

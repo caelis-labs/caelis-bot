@@ -2294,8 +2294,12 @@ func (b *Bridge) sendTaskText(ctx context.Context, c client, key string, chat in
 func (b *Bridge) sendAssistantText(ctx context.Context, c client, key string, chat int64, body string) {
 	messages := assistantOutboundMessages(body)
 	b.mu.Lock()
-	record := b.state.Messages[key]
+	messages = b.state.Messages[key].retainAssistantParts(body, messages)
 	b.mu.Unlock()
+	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
+}
+
+func (record delivery) retainAssistantParts(body string, messages []outgoingText) []outgoingText {
 	// Reuse every confirmed part when a streamed reply contracts. In particular,
 	// this removes the heading from each part sent by the previous formatter
 	// without leaving a stale trailing Telegram message at the split boundary.
@@ -2317,7 +2321,7 @@ func (b *Bridge) sendAssistantText(ctx context.Context, c client, key string, ch
 			}
 		}
 	}
-	b.sendRenderedText(ctx, c, key, chat, messages, nil, nil)
+	return messages
 }
 
 func splitTextAtLeast(parts []string, minimum int) []string {
