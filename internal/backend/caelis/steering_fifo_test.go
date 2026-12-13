@@ -147,7 +147,7 @@ func TestResidentSteerFIFOImages(t *testing.T) {
 	}
 	unblock()
 	for range ids {
-		if r := <-done; r.Outcome != "accepted" {
+		if r := <-done; r.Outcome != "accepted" || r.Replayed {
 			t.Fatal(r)
 		}
 	}
@@ -158,13 +158,24 @@ func TestResidentSteerFIFOImages(t *testing.T) {
 		t.Fatal("resolved a consumed attachment")
 		return nil, nil
 	}, nil, nil, nil)
+	original := s.ReadSubmissionReceipt("two")
+	if original.ChatOwner == "" || original.Replayed {
+		t.Fatal("missing original owner or unexpected replay", original)
+	}
 	for _, service := range []*backend.Service{svc, afterRestart} {
 		for _, tc := range []struct{ text, file, outcome string }{
 			{"same", "two", "accepted"}, {"different", "two", "rejected"}, {"same", "three", "rejected"},
 		} {
 			r, err := service.Submit(t.Context(), api.Submission{ID: "two", Text: tc.text, FileIDs: []string{tc.file}})
-			if err != nil || r.Outcome != tc.outcome || r.Outcome == "rejected" && r.Rejection != "input_conflict" {
+			if err != nil || r.ID != original.ID || r.Outcome != tc.outcome || r.Pending {
 				t.Fatal("consumed selection retry", r, err)
+			}
+			if tc.outcome == "accepted" {
+				if !r.Replayed || r.ChatOwner != original.ChatOwner {
+					t.Error("selection replay lost original receipt", r)
+				}
+			} else if r.Rejection != "input_conflict" || r.Replayed {
+				t.Error("changed selection treated as replay", r)
 			}
 		}
 	}

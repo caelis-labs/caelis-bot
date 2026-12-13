@@ -419,7 +419,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 			v.State.Run.Active = pointer(true)
 			v.Failure = ""
 		case "completed", "failed", "cancelled", "interrupted", "stopped":
-			finishAssistantStream(v, value(e.TurnId))
+			endAssistantSegment(v, e)
 			v.State.Run.Active = pointer(false)
 			v.ApprovalDirty = true
 			v.ApprovalVersion++
@@ -430,7 +430,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		v.State.Run.Status = &e.Lifecycle.State
 	}
 	if e.Lifecycle != nil && e.Kind == "caelis/lifecycle" && isMain && !head {
-		finishAssistantStream(v, value(e.TurnId))
+		endAssistantSegment(v, e)
 	}
 	if e.TurnId != nil && head {
 		if v.HeadTarget.TurnId != *e.TurnId {
@@ -472,13 +472,13 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		// A new foreground tool is a text-segment boundary. Sparse updates
 		// and child completions can arrive during a reply and must not end it.
 		if update.Kind == "tool_call" {
-			finishAssistantStream(v, value(e.TurnId))
+			endAssistantSegment(v, e)
 		}
 		applyToolActivity(v, e)
 		return
 	}
 	if update.Kind == "agent_thought_chunk" {
-		finishAssistantStream(v, value(e.TurnId))
+		endAssistantSegment(v, e)
 		return
 	}
 	kind := ""
@@ -546,13 +546,23 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		}
 		v.InputScopes[id] = scope
 	}
-	status := "completed"
+	if prev := v.ReplyCandidates[turn]; prev != "" && prev != id {
+		resolveReplyCandidate(v, turn, "commentary")
+	}
+	status, phase := "completed", ""
 	if kind == "assistant" {
-		// ACP chunks carry streaming text; an explicit final frame or the
-		// next foreground segment/lifecycle closes it. Never infer from prose.
+		// Final closes a display bubble, including progress before a tool.
+		// Keep the latest text ID across checkpoints until the turn settles.
 		finishAssistantStream(v, turn)
 		if !value(e.Final) {
 			status = "inProgress"
+		}
+		phase = "commentary"
+		if value(e.TurnId) != "" && (e.SessionId == nil || *e.SessionId == v.State.SessionId) {
+			if v.ReplyCandidates == nil {
+				v.ReplyCandidates = map[string]string{}
+			}
+			v.ReplyCandidates[turn] = id
 		}
 	}
 	for i := len(v.Items) - 1; i >= 0; i-- {
@@ -562,10 +572,11 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 			}
 			v.Items[i].Text += content.Text
 			v.Items[i].Status = status
+			v.Items[i].WorkerPhase = phase
 			return
 		}
 	}
-	v.Items = append(v.Items, api.Item{ID: id, RequestID: requestID, TurnKey: turn, Kind: kind, Text: content.Text, Status: status, SeenAt: seenAt})
+	v.Items = append(v.Items, api.Item{ID: id, RequestID: requestID, TurnKey: turn, Kind: kind, Text: content.Text, Status: status, WorkerPhase: phase, SeenAt: seenAt})
 }
 
 func messageProjectionID(turn, kind, request, message string) string {
@@ -596,6 +607,74 @@ func nativeUserMessageTime(sid string, e wire.Envelope) (string, int64) {
 		return "", 0
 	}
 	return messageProjectionID(value(e.TurnId), "user", value(e.InputOperationId), update.MessageID), e.OccurredAt.UnixMicro()
+}
+
+// A tool or thought rules out the preceding text even if its stream already
+// closed. Only a successful lifecycle for the same turn proves a final reply.
+func endAssistantSegment(v *view, e wire.Envelope) {
+	turn := value(e.TurnId)
+	if turn == "" {
+		turn = value(v.State.Run.TurnId)
+	}
+	finishAssistantStream(v, turn)
+	phase := "commentary"
+	if e.Kind == "caelis/lifecycle" && e.Lifecycle != nil && e.Lifecycle.State == "completed" &&
+		value(e.TurnId) != "" && (e.SessionId == nil || *e.SessionId == v.State.SessionId) {
+		phase = "final_answer"
+	}
+	resolveReplyCandidate(v, turn, phase)
+}
+
+func resolveReplyCandidate(v *view, turn, phase string) {
+	id := v.ReplyCandidates[turn]
+	if id == "" {
+		return
+	}
+	delete(v.ReplyCandidates, turn)
+	for i := len(v.Items) - 1; i >= 0; i-- {
+		item := &v.Items[i]
+		if item.ID == id && item.TurnKey == turn && item.Kind == "assistant" {
+			item.WorkerPhase = phase
+			return
+		}
+	}
+}
+
+// Core persists closed text bubbles but can omit the transient lifecycle on
+// replay. Only the trailing candidate of each turn is uncertain. A tool,
+// thought, steer or terminal event already resolved all other segments.
+func reconcileReplayedReplies(v, prior *view, head wire.RunState) {
+	if len(v.ReplyCandidates) == 0 {
+		return
+	}
+	settled := map[string]string{}
+	if prior != nil && prior.State.SessionId == v.State.SessionId {
+		for _, item := range prior.Items {
+			// Live commentary is provisional until its candidate is resolved.
+			if item.Kind == "assistant" && item.Status == "completed" && v.ReplyCandidates[item.TurnKey] == item.ID &&
+				prior.ReplyCandidates[item.TurnKey] != item.ID {
+				settled[item.TurnKey] = item.WorkerPhase
+			}
+		}
+	}
+	for i := range v.Items {
+		item := &v.Items[i]
+		if item.Kind != "assistant" || item.Status != "completed" || v.ReplyCandidates[item.TurnKey] != item.ID {
+			continue
+		}
+		// An empty phase contributes only an upper bound for recent activity.
+		// Keep that candidate for any later live lifecycle on the same turn.
+		item.WorkerPhase = settled[item.TurnKey]
+		if item.TurnKey == value(head.TurnId) {
+			switch value(head.Status) {
+			case "failed", "cancelled", "interrupted", "stopped":
+				item.WorkerPhase = "commentary"
+			}
+		}
+		if item.WorkerPhase != "" {
+			delete(v.ReplyCandidates, item.TurnKey)
+		}
+	}
 }
 
 func finishAssistantStream(v *view, turn string) {
@@ -829,6 +908,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			staged.HeadTarget = retainHeadTarget(staged.HeadTarget, v.HeadTarget)
 			observeStateHead(staged, bootstrap.Run)
 			staged.State = *bootstrap
+			reconcileReplayedReplies(staged, v, bootstrap.Run)
 			staged.ApprovalDirty = false
 			v = staged
 			s.state.Views[sid] = v
@@ -854,6 +934,8 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			return fmt.Errorf("未知状态投影 %s", d.Kind)
 		}
 		if d.Kind == "sync" {
+			// Exact catch-up can also replay canonical text before sync.
+			reconcileReplayedReplies(v, nil, bootstrap.Run)
 			v.CommandCaughtUp = true
 			if cursor == "" || snapshotID != "" || d.HistoryBefore != nil {
 				v.HistoryBefore = value(d.HistoryBefore)

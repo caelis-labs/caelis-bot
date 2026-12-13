@@ -199,7 +199,8 @@ func testBlockedQuote(t *testing.T, change string) {
 			t.Fatal(r)
 		}
 	}
-	if at, _, err := svc.BotConversationActivity(ctx, "new"); err != nil || !at.IsZero() {
+	if at, err := svc.BotConversationActivity(ctx, "new", owner, time.Now().Add(-24*time.Hour)); err != nil ||
+		!at.LastUser.IsZero() || !at.First.IsZero() || at.Recent != 0 || at.Prior != 0 || at.AmbiguousRecent != 0 {
 		t.Fatal("refusal counted as activity", at, err)
 	}
 	var rows []api.Item

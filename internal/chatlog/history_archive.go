@@ -258,9 +258,7 @@ func (a *historyArchive) readDay(ctx context.Context, db *sql.DB, day int64) ([]
 			return nil, err
 		}
 		var item api.Item
-		if json.Unmarshal(raw, &item) != nil || !conversationItem(item, a.exclude) || item.Task != nil || len(item.QuestionCards) > 0 ||
-			strings.HasPrefix(item.ID, "worker-question:") ||
-			(item.Kind == "assistant" && strings.TrimSpace(item.Text) == api.SilentReminder) {
+		if json.Unmarshal(raw, &item) != nil || !conversationItem(item, a.exclude) {
 			continue
 		}
 		at := time.UnixMicro(item.SeenAt).In(a.location)

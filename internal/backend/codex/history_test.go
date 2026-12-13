@@ -2,7 +2,6 @@ package codex
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -146,112 +145,37 @@ func TestMissingNativeThreadRebuildRequiresExactEvidenceAndNoPendingInput(t *tes
 	}
 }
 
-func TestResidentUpgradeUsesBoundedMetadata(t *testing.T) {
-	for _, mode := range []string{"threshold", "interrupted", "foreground", "bounded"} {
-		t.Run(mode, func(t *testing.T) {
-			s, f := sessionPair(t, "early-terminal")
-			s.mu.Lock()
-			s.binding.Unsubmitted = false
-			err := s.save()
-			s.mu.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Stop the previous host before the upgrade. Dropping its pipe
-			// alone would leave it free to reconnect and take the fixture's
-			// response channel while the new host awaits the history page.
-			if err := s.Close(testContext(t)); err != nil {
-				t.Fatal(err)
-			}
-			hold := make(chan wireMessage, 1)
-			f.mu.Lock()
-			if mode == "foreground" {
-				f.holdMetadata = hold
-			}
-			for i := range 550 {
-				status := "completed"
-				if mode == "interrupted" && i >= 150 && i%2 == 0 || mode == "bounded" && i < 549 {
-					status = "interrupted"
-				}
-				f.history = append(f.history, nativeTurn{ID: fmt.Sprintf("before-%d", i), Status: status})
-			}
-			f.handle = func(m wireMessage) (any, bool) {
-				switch m.Method {
-				case "thread/read":
-					return map[string]any{"thread": nativeThread{ID: "thread-native"}}, true
-				case "thread/start":
-					return map[string]any{"thread": nativeThread{ID: "next-resident"}, "model": "native-default"}, true
-				}
-				return nil, false
-			}
-			f.mu.Unlock()
-			fresh := NewSession(s.opts)
-			fresh.start = s.start
-			defer fresh.Close(t.Context())
-			if err := fresh.Connect(testContext(t)); err != nil {
-				t.Fatal(err)
-			}
-			if mode == "foreground" {
-				var page wireMessage
-				select {
-				case page = <-hold:
-				case <-testContext(t).Done():
-					t.Fatal("no metadata request")
-				}
-				var params struct {
-					ThreadID, ItemsView string
-					Limit               int
-				}
-				if json.Unmarshal(page.Params, &params) != nil || params.ItemsView != "notLoaded" || params.ThreadID != "thread-native" || params.Limit != 100 {
-					t.Fatal("unexpected history read", params)
-				}
-				// The fixture cannot respond until native admission has completed.
-				if got := sendSynthetic(t, fresh, "first-foreground"); got.Outcome != "accepted" {
-					t.Fatal(got)
-				}
-				awaitState(t, fresh, func(v api.Snapshot) bool {
-					head := fresh.ConversationState()
-					return v.Phase == "completed" && head.Turn == "run-native" && head.CompletedTurns == 2
-				})
-				f.emit(wireMessage{ID: page.ID, Result: raw(turnPage{Data: []nativeTurn{{ID: "before-549", Status: "completed"}, {ID: "before-548", Status: "completed"}, {ID: "before-548", Status: "completed"}}})})
-				awaitState(t, fresh, func(api.Snapshot) bool { return fresh.ConversationState().CompletedTurns == 3 })
-				if head := fresh.ConversationState(); head.Turn != "run-native" {
-					t.Fatal("history replaced the live head", head.Turn)
-				}
-				return
-			}
-			if mode == "bounded" {
-				awaitState(t, fresh, func(api.Snapshot) bool {
-					fresh.mu.Lock()
-					defer fresh.mu.Unlock()
-					return fresh.binding.CompletionHistoryChecked
-				})
-				f.mu.Lock()
-				pages := len(f.pageCalls)
-				f.mu.Unlock()
-				if pages != 5 || fresh.ConversationState().CompletedTurns != 1 {
-					t.Fatal("failed turns counted or scan exceeded four metadata pages", pages)
-				}
-				return
-			}
-			awaitState(t, fresh, func(api.Snapshot) bool { return fresh.ConversationState().CompletedTurns == 200 })
-			head := fresh.ConversationState()
-			f.mu.Lock()
-			pages := len(f.pageCalls)
-			f.mu.Unlock()
-			want := 3 // latest display summary and two pages of identities
-			if mode == "interrupted" {
-				want = 5
-			}
-			if pages != want || head.Turn != "before-549" || !head.Idle {
-				t.Fatal(pages, head.Turn, head.Idle)
-			}
-			if err := fresh.RenewIdleConversation(t.Context(), "new-day", head); err != nil {
-				t.Fatal(err)
-			}
-			if next := fresh.ConversationState(); next.Session != "next-resident" || next.CompletedTurns != 0 {
-				t.Fatal(next.Session, next.CompletedTurns)
-			}
-		})
+func TestHistoricalBindingPreservesOwnerAndPendingInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "binding.json")
+	const legacy = `{
+		"version": 1, "threadId": "original",
+		"residentCompletions": {"session": "original", "turns": {"done": true}},
+		"completionHistoryChecked": true, "pending": {"id": "unconfirmed"}
+	}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession(SessionOptions{StateFile: path})
+	defer s.cancelLife()
+	if head := s.ConversationState(); head.ChatOwner != opaque("codex", "original") || head.Observed || head.Idle {
+		t.Fatal("historical binding changed owner or became ready before resume")
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	var pending pendingSubmission
+	if json.Unmarshal(saved["pending"], &pending) != nil || pending.ID != "unconfirmed" {
+		t.Fatal("binding rewrite lost pending input")
+	}
+	if saved["residentCompletions"] != nil || saved["completionHistoryChecked"] != nil {
+		t.Fatal("binding rewrite retained obsolete fields")
 	}
 }

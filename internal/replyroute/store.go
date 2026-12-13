@@ -141,6 +141,11 @@ func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, fi
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "消息来源暂无法保存，请稍后重试"}, err
 	}
 	if original.Outcome != "" {
+		// A bound question or quote cannot be redirected to a different owner.
+		if in.SystemOwner != "" && original.ChatOwner != owner {
+			original = api.Receipt{ID: in.ID, Outcome: "rejected"}
+		}
+		original.Replayed = true
 		return original, nil
 	}
 	receipt := api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}
@@ -218,10 +223,13 @@ func (s *Store) beginInput(id string, next input, active bool) (api.Receipt, err
 		}
 	}
 	if existing, ok := s.state.Inputs[id]; ok {
+		// A retry reads the original admission. A later resident selection
+		// cannot change its outcome, destination or pairing lifetime.
+		if existing.Endpoint != next.Endpoint {
+			return api.Receipt{ID: id, Outcome: "rejected"}, nil
+		}
 		outcome := "unknown"
-		if existing.Endpoint != next.Endpoint || existing.Session != "" && next.Session != "" && existing.Session != next.Session {
-			outcome = "rejected"
-		} else if existing.Accepted {
+		if existing.Accepted {
 			outcome = "accepted"
 		}
 		return api.Receipt{ID: id, Outcome: outcome, ChatOwner: existing.Session}, nil

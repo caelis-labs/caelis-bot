@@ -49,9 +49,9 @@ func TestConversationStartsWithoutNamingSetup(t *testing.T) {
 				log := chatlog.Open(filepath.Join(root, "chat.sqlite"))
 				log.Observe([]api.Item{{ID: "input:" + originalID, RequestID: originalID, Kind: "user",
 					Text: originalText, Status: "completed", SeenAt: time.Now().UnixMicro()}})
-				_, known, err := log.ConversationActivity(t.Context(), originalID, nil)
+				activity, err := log.ConversationActivity(t.Context(), originalID, "", time.Time{}, nil)
 				log.Close()
-				if err != nil || !known {
+				if err != nil || !activity.Duplicate {
 					t.Fatal("could not seed accepted chat history", err)
 				}
 			}

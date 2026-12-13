@@ -109,7 +109,10 @@ func (s *Session) ReserveSteer(ctx context.Context, in api.Submission) (context.
 			if digest != j.SelectionHash {
 				return ctx, nil, conflict
 			}
-			return ctx, nil, s.submissionReceiptLocked(id)
+			// A consumed selection returns before reply-route admission can mark the replay.
+			receipt := s.submissionReceiptLocked(id)
+			receipt.Replayed = true
+			return ctx, nil, receipt
 		}
 		return ctx, nil, api.Receipt{} // Native retries still check the original wire input.
 	}

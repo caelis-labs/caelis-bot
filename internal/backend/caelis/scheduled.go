@@ -49,9 +49,6 @@ func (s *Session) applyScheduledEnvelope(v *view, e wire.Envelope, scope inputSc
 			v.Turns = map[string]string{}
 		}
 		v.Turns[turn] = e.Lifecycle.State
-		if scope.SessionID == s.state.Session.SessionId && (e.SessionId == nil || *e.SessionId == scope.SessionID) && e.ParentTool == nil && e.Lifecycle.State == "completed" {
-			s.state.Completions.Record(scope.SessionID, turn)
-		}
 	}
 }
 

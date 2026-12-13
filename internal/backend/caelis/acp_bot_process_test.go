@@ -9,11 +9,10 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/bot"
 )
 
 func TestCoreACPBotWaitsForRealV2ForegroundSettlement(t *testing.T) {
-	ctx, native, _, model := nativeResidentFixture(t, func(*bot.Runtime) {})
+	ctx, native, _, model := nativeResidentFixture(t, nil)
 	const marker = "CASE_ACP_BOT_FOREGROUND"
 	const request = "acp-core-foreground"
 	entered := make(chan struct{}, 1)
