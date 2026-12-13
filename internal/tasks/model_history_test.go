@@ -165,3 +165,48 @@ func TestLegacyBooleanConfirmationReconcilesRejectedNativeReceipt(t *testing.T) 
 		t.Fatal("restart changed reconciled rejected outcome", got, err, f.reads)
 	}
 }
+
+func TestHistoryStaysOnCommittedStateDuringFailedRefresh(t *testing.T) {
+	owner := newRuntime()
+	m := openFixture(t, t.TempDir(), "fixture", owner)
+	id := start(t, m, "original-request").ID
+	owner.complete(id)
+	save := m.write
+	entered, release := make(chan struct{}), make(chan struct{})
+	fault := errors.New("unpublished checkpoint")
+	m.write = func() error {
+		close(entered)
+		<-release
+		return fault
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.RefreshWatchlist() }()
+	<-entered
+	// The writer owns both manager locks here. Query the same task before
+	// releasing it so that a successful read cannot rely on writer progress.
+	query := func() string {
+		rows, err := m.QueryTaskHistory(api.TaskHistoryQuery{Query: id})
+		if err != nil || len(rows) != 1 {
+			return "missing"
+		}
+		return rows[0].Status
+	}
+	during := make(chan string, 1)
+	go func() { during <- query() }()
+	select {
+	case got := <-during:
+		if got != "working" {
+			t.Error("published before commit", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("history blocked on the writer")
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, fault) || query() != "working" {
+		t.Fatal("failed refresh advanced history", err)
+	}
+	m.write = save
+	if err := m.RefreshWatchlist(); err != nil || query() != "completed" {
+		t.Fatal("next checkpoint did not advance history", err)
+	}
+}

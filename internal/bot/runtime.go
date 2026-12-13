@@ -99,6 +99,7 @@ type Runtime struct {
 	stopped          bool
 	step             sync.Mutex
 	resultDeliveries workerResultDeliveries
+	reportDeliveries workerResultDeliveries
 	toolAdmission    sync.Mutex // serializes resident Bot tool entry through a context handoff
 	handoffRenewal   sync.Mutex // one native renewal attempt per original call
 	paused           bool       // guarded by step; fences update shutdown against wakeups

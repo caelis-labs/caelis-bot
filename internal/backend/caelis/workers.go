@@ -140,6 +140,19 @@ func nativeWorkerInactive(ctx context.Context, c *client, sid string) bool {
 		ctx.Err() == nil && value(status.SessionId) == sid && value(status.ControllerKind) != "" && !value(status.HasActiveTurn)
 }
 
+func retainWorkerLifecycle(next, prior *view) {
+	turn := observedTurn(next)
+	if turn == "" || turn != observedTurn(prior) || retiredRunHead(next, turn) || nativeRunActive(next.State) || value(next.State.Run.Status) != "" || next.Turns[turn] != "" {
+		return
+	}
+	if status := prior.Turns[turn]; terminalDream(status) {
+		if next.Turns == nil {
+			next.Turns = make(map[string]string)
+		}
+		next.Turns[turn] = status
+	}
+}
+
 func (s *Session) workerViewLocked(w worker) api.Task {
 	out := w.Task
 	if out.ModelSelector == "" && out.Execution == nil {

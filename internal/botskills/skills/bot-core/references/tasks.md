@@ -65,6 +65,12 @@ use its reason and guidance to fix a proven refusal. A refusal before dispatch
 can have a request ID without a Worker task. Use [Recovery](recovery.md) for
 uncertain acceptance and keep the original identities.
 
+Use `list` to find a task in the last saved history. A receipt of `accepted`
+confirms input acceptance only. If a full read still shows `pending`, you can
+inspect the available messages. Keep the original request open and never
+resubmit it to resolve uncertainty. After reading the complete current result,
+continue verification directly without waiting for another notice.
+
 If the original Worker supports new input during active work, you can send an
 authorized continuation to that same task. Its agent decides when to insert the
 message. Existing approvals and questions keep their original choices and targets.

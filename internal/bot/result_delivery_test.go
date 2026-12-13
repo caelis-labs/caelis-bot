@@ -408,3 +408,28 @@ func TestReadDeliveryMarker(t *testing.T) {
 		})
 	}
 }
+
+func TestFullTaskReportNeedsAllChunksOfOneResult(t *testing.T) {
+	r, _, _ := fixture(t)
+	confirmed, native := 0, 0
+	deliver := func(fingerprint string, idx int, success bool) {
+		t.Helper()
+		read := &workerread.Scope{ResultFingerprint: fingerprint, ConfirmReport: func() { confirmed++ }}
+		out := api.ToolResult{StructuredContent: map[string]any{"data": map[string]any{
+			"encoding": "json-chunk", "sha256": "page", "offset": idx, "totalBytes": 2, "json": "x",
+		}}, OnDelivery: onceDelivery(func() { native++ })}
+		reply := r.taskReportValue(t.Context(), "owned", read, 0, 1, 1, out)
+		reply.OnDelivery(success)
+		reply.OnDelivery(true)
+	}
+	deliver("first", 1, true)
+	deliver("second", 0, true)
+	deliver("first", 0, false)
+	if confirmed != 0 || native != 2 {
+		t.Fatalf("incomplete read confirmed=%d native=%d", confirmed, native)
+	}
+	deliver("first", 0, true)
+	if confirmed != 1 || native != 3 {
+		t.Fatalf("complete read confirmed=%d native=%d", confirmed, native)
+	}
+}

@@ -6,9 +6,20 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 )
 
-// Failure projects WriteError for deduplicated diagnostics without paths,
+type readWaitError struct {
+	err     error
+	elapsed time.Duration
+}
+
+func (e *readWaitError) Error() string {
+	return fmt.Sprintf("local state read failed (stage=readback_queue elapsed=%s cause=%s)", e.elapsed.Truncate(time.Millisecond), writeErrorKind(e.err))
+}
+func (e *readWaitError) Unwrap() error { return e.err }
+
+// Failure projects persistence errors for deduplicated diagnostics without paths,
 // values, operation IDs or native error prose. It is not another error wrapper.
 type Failure struct {
 	Kind, Stage, Operation string
@@ -26,8 +37,11 @@ func DescribeFailure(err error) Failure {
 	}
 	f := Failure{Kind: "other"}
 	var write *WriteError
+	var read *readWaitError
 	if errors.As(err, &write) {
 		f.Stage, f.ElapsedMS = write.Stage, write.Elapsed.Milliseconds()
+	} else if errors.As(err, &read) {
+		f.Stage, f.ElapsedMS = "readback_queue", read.elapsed.Milliseconds()
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

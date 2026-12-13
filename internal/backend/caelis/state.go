@@ -184,7 +184,9 @@ func loadBinding(path string) (binding, error) {
 	b.Configurations = map[string]wire.SessionConfiguration{}
 	b.Workers = map[string]worker{}
 	b.Grants = map[string]grantRecord{}
-	raw, e := privateRead(path, 64<<20)
+	raw, e := localstate.ReadAfterWritesWith(path, func(path string) ([]byte, error) {
+		return privateRead(path, 64<<20)
+	})
 	if errors.Is(e, os.ErrNotExist) {
 		b.ProjectionVersion = currentProjectionVersion
 		return b, nil

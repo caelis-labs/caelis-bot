@@ -53,15 +53,9 @@ func (r *Runtime) workerResultValue(ctx context.Context, task string, read *work
 	if len(proof) == 0 {
 		return out
 	}
-	var chunk resultDeliveryChunk
-	if chunked {
-		offset, validOffset := data["offset"].(int)
-		total, validTotal := data["totalBytes"].(int)
-		end := offset + len(str(data, "json"))
-		if !validOffset || !validTotal || offset < 0 || end <= offset || end > total || str(data, "sha256") == "" {
-			return out
-		}
-		chunk = resultDeliveryChunk{digest: str(data, "sha256"), span: resultByteRange{start: offset, end: end}, total: total}
+	chunk, ok := deliveryChunk(data)
+	if !ok {
+		return out
 	}
 	if !chunked && collection.Required.CoveredBy(proof) {
 		out.OnDelivery = onceDelivery(func() { read.Confirm(proof) })
@@ -71,6 +65,50 @@ func (r *Runtime) workerResultValue(ctx context.Context, task string, read *work
 	out.OnDelivery = onceDelivery(func() {
 		if delivered := r.resultDeliveries.record(key, collection.Required, proof, chunk, r.now()); delivered != nil {
 			read.Confirm(delivered)
+		}
+	})
+	return out
+}
+
+func deliveryChunk(data map[string]any) (resultDeliveryChunk, bool) {
+	chunked := data["encoding"] == "json-chunk"
+	var chunk resultDeliveryChunk
+	if chunked {
+		offset, validOffset := data["offset"].(int)
+		total, validTotal := data["totalBytes"].(int)
+		end := offset + len(str(data, "json"))
+		if !validOffset || !validTotal || offset < 0 || end <= offset || end > total || str(data, "sha256") == "" {
+			return resultDeliveryChunk{}, false
+		}
+		chunk = resultDeliveryChunk{digest: str(data, "sha256"), span: resultByteRange{start: offset, end: end}, total: total}
+	}
+	return chunk, true
+}
+
+// Native result consumption can require only specific assistant messages.
+// A task report needs the whole ordered result, including failed turns
+// with no assistant message. Track those acknowledgments independently.
+func (r *Runtime) taskReportValue(ctx context.Context, task string, read *workerread.Scope, offset, count, total int, out api.ToolResult) api.ToolResult {
+	if out.IsError || ctx.Err() != nil || read.ConfirmReport == nil || read.ResultFingerprint == "" || count == 0 {
+		return out
+	}
+	data, _ := out.StructuredContent["data"].(map[string]any)
+	chunk, ok := deliveryChunk(data)
+	if !ok {
+		return out
+	}
+	page := resultDeliveryChunk{digest: "messages", span: resultByteRange{offset, offset + count}, total: total}
+	key := workerResultDeliveryKey{task: task, observation: read.ResultFingerprint}
+	confirm := read.ConfirmReport
+	prior := out.OnDelivery
+	out.OnDelivery = onceDelivery(func() {
+		if prior != nil {
+			prior(true)
+		}
+		if chunk.digest == "" && count == total || r.reportDeliveries.collect(key, chunk, r.now(), func(d *workerResultDelivery) bool {
+			return d.completeChunkPage(page)
+		}) {
+			confirm()
 		}
 	})
 	return out
@@ -98,6 +136,21 @@ type resultByteRange struct {
 }
 
 func (d *workerResultDeliveries) record(key workerResultDeliveryKey, required, proof workerread.Proof, chunk resultDeliveryChunk, now time.Time) workerread.Proof {
+	var result workerread.Proof
+	d.collect(key, chunk, now, func(read *workerResultDelivery) bool {
+		for id, digest := range proof {
+			read.delivered[id] = digest
+		}
+		if !required.CoveredBy(read.delivered) {
+			return false
+		}
+		result = read.delivered
+		return true
+	})
+	return result
+}
+
+func (d *workerResultDeliveries) collect(key workerResultDeliveryKey, chunk resultDeliveryChunk, now time.Time, complete func(*workerResultDelivery) bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for k, read := range d.reads {
@@ -108,7 +161,7 @@ func (d *workerResultDeliveries) record(key workerResultDeliveryKey, required, p
 	read := d.reads[key]
 	if read == nil {
 		if len(d.reads) >= resultDeliveryLimit {
-			return nil
+			return false
 		}
 		if d.reads == nil {
 			d.reads = make(map[workerResultDeliveryKey]*workerResultDelivery)
@@ -117,16 +170,13 @@ func (d *workerResultDeliveries) record(key workerResultDeliveryKey, required, p
 		d.reads[key] = read
 	}
 	if chunk.digest != "" && !read.completeChunkPage(chunk) {
-		return nil
+		return false
 	}
-	for id, digest := range proof {
-		read.delivered[id] = digest
-	}
-	if !required.CoveredBy(read.delivered) {
-		return nil
+	if !complete(read) {
+		return false
 	}
 	delete(d.reads, key)
-	return read.delivered
+	return true
 }
 
 // Stdio sends replies in order. Their delivery callbacks arrive on separate

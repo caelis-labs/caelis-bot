@@ -50,7 +50,7 @@ type systemDeliveryState struct {
 
 func openSystemDeliveries(root string) (*systemDeliveryLog, error) {
 	d := &systemDeliveryLog{path: filepath.Join(root, "system-deliveries.json"), state: systemDeliveryState{Version: 1, Records: map[string]systemDeliveryRecord{}}}
-	if b, err := os.ReadFile(d.path); err == nil {
+	if b, err := localstate.ReadAfterWrites(d.path); err == nil {
 		if json.Unmarshal(b, &d.state) != nil || d.state.Version != 1 || d.state.Records == nil {
 			return nil, errors.New("invalid system delivery log")
 		}

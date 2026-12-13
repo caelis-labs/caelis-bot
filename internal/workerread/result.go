@@ -25,6 +25,9 @@ type Scope struct {
 	Collection *Collection
 	// Confirm takes proof of the complete assistant messages returned by Bot.
 	Confirm func(Proof)
+	// ConfirmReport belongs to the task ledger. Only the delivery of all
+	// full pages of this fingerprint can retire an unsent completion notice.
+	ConfirmReport func()
 }
 
 // ResultFingerprint binds the owner's execution and questions to the exact
