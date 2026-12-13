@@ -79,7 +79,10 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 	if err != nil {
 		return api.WorkObservation{}, err
 	}
-	state := api.WorkState{Task: s.workerViewLocked(w), Runtime: "caelis", ExecutionKey: "", StopRequested: w.Stopped, Activity: w.Activity, StartFingerprint: w.Fingerprint}
+	state := api.WorkState{
+		Task: s.workerViewLocked(w), Runtime: "caelis", StopRequested: w.Stopped, Activity: w.Activity, StartFingerprint: w.Fingerprint,
+		InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
+	}
 	out := api.WorkObservation{State: state, Revision: strconv.FormatUint(s.revision, 10), Owner: caps, Items: []api.Item{}, Approvals: []api.Approval{}}
 	if v := s.state.Views[w.Binding.SessionId]; v != nil {
 		out.State.ExecutionKey = observedTurn(v)
@@ -144,10 +147,14 @@ func (s *Session) originalWorkOperationLocked(ctx context.Context, nativeID stri
 		journal = s.state.Operations[nativeID]
 		s.mu.Unlock()
 	}
-	if journal.Outcome == "conflicted" && (intent.Kind == "start" || intent.Kind == "send") {
-		return "conflicted", true, nil
+	return workOutcome(intent.Kind, journal.Outcome), true, nil
+}
+
+func workOutcome(kind, outcome string) string {
+	if outcome == "conflicted" && (kind == "start" || kind == "send") {
+		return "conflicted"
 	}
-	return productOutcome(wire.Outcome(journal.Outcome)), true, nil
+	return productOutcome(wire.Outcome(outcome))
 }
 
 // A native-target validation refusal proves no write occurred. Retain that
