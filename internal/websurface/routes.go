@@ -14,6 +14,7 @@ func (s *Server) registerActions() {
 		// fence for stop. Keep the Web composer lease at admission and use
 		// the original Worker ledger for reconciliation.
 		{Path: "/api/v1/tasks/worker-continue", Function: b.ContinueWorkerTask, Composer: true, Local: true},
+		{Path: "/api/v1/tasks/worker-steer", Function: b.SteerWorkerTask, Composer: true, Local: true},
 		{Path: "/api/v1/tasks/worker-receipt", Function: b.WorkerTaskReceipt, Composer: true, Local: true},
 		{Path: "/api/v1/tasks/worker-stop", Function: b.StopWorkerTask, Composer: true, Local: true},
 		{Path: "/api/v1/files/worker-copy", Function: b.WorkerFileCopy, Read: true},

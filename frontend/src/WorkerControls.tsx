@@ -35,7 +35,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
  const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
- const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
+ const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
  const outstanding=value?.pendingFollowup;
  const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>update(old=>({...old,draft:{text}}));
@@ -65,7 +65,10 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   const settle=(receipt:Receipt)=>applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',
    receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
   try{
-   settle(await (check?backend<Receipt>('WorkerTaskReceipt',id,request):backend<Receipt>('ContinueWorkerTask',id,request,draft.text.trim())));
+   const text=draft.text.trim();
+   if(check)settle(await backend<Receipt>('WorkerTaskReceipt',id,request));
+   else if(value?.steerToken)settle(await backend<Receipt>('SteerWorkerTask',id,request,text,value.steerToken));
+   else settle(await backend<Receipt>('ContinueWorkerTask',id,request,text));
   }catch{
    if(check){applyOutcome(request,'unknown');return;}
    try{settle(await backend<Receipt>('WorkerTaskReceipt',id,request));}
@@ -73,7 +76,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   }finally{busy.current.delete(id);refresh();}
  };
  const interrupt=async()=>{
-  if(!canEdit||busy.current.has(id)||!token||unavailable||stopState&&stopState!=='rejected')return;
+  if(!canEdit||busy.current.has(id)||draft.text||!token||unavailable||stopState&&stopState!=='rejected')return;
   busy.current.add(id);
   const settle=(outcome:string)=>update(old=>({...old,stop:{token,outcome}}));
   settle('sending');
@@ -83,22 +86,32 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  };
  const refusal=rejection==='worker_auth_required'?'chat.workbenchInputSignIn':
    rejection==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
+   rejection==='worker_turn_changed'?'chat.workbenchInputTurnChanged':
    rejection==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
+ // A draft always keeps the send action, even if its target disappears.
+ const action=draft.text||!token?'send':'stop';
+ const showEditor=!!(draft.text||value?.canContinue||token||hasInteractions);
+ const blocked=draft.text.trim()&&!canContinue&&canEdit?
+   unavailable?'chat.workbenchInputOwnerUnavailable':hasInteractions?'chat.workbenchResolveFirst':'chat.workbenchWaitForRun':undefined;
  const status=feedback==='sending'||feedback==='checking'||feedback==='pending'?'chat.statusSending':
-   feedback==='rejected'?refusal:feedback==='unknown'?'chat.workbenchInputUnconfirmed':undefined;
- const action=canContinue&&draft.text.trim()?'send':token?'stop':'send';
+   feedback==='rejected'?refusal:feedback==='unknown'?'chat.workbenchInputUnconfirmed':blocked;
  const recipient=t('chat.splitWorkerRecipient',{title});
  const canSend=!!canContinue&&!!draft.text.trim();
- const canStop=canEdit&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const canStop=canEdit&&!draft.text&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const enabled=action==='stop'?canStop:canSend;
+ // A press belongs to one enabled action, execution and edit. Invalidate it
+ // on every transition, even if the text or target later changes back.
+ const press=useRef<'pointer'|'space'|null>(null);
+ useLayoutEffect(()=>{press.current=null;},[id,action,enabled,draft,token,value?.steerToken,value?.activeTurnKey]);
  return <>
-  {(value?.canContinue||token||status||stopState||hasInteractions||requests)&&<footer key={id} className="worker-controls">
+  {(showEditor||status||stopState||requests)&&<footer key={id} className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
     {stopState?t(stopState==='sending'?'chat.statusInterrupting':stopState==='rejected'?'chat.replyRejected':stopState==='unknown'?'chat.decisionUnconfirmed':'chat.workbenchStopRequested'):status&&t(status)}
     {feedback==='unknown'&&<button type="button" className="worker-receipt-check" disabled={!canEdit} onClick={()=>void send(true)}><ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}</button>}
    </div>}
-   {(value?.canContinue||token||hasInteractions||requests)&&<div className="worker-input-row">
+   {(showEditor||requests)&&<div className="worker-input-row">
     {requests}
-    {(value?.canContinue||token||hasInteractions)&&<div className="compose-area worker-compose" inert={!canEdit}>
+    {showEditor&&<div className="compose-area worker-compose" inert={!canEdit}>
      <div className="composer-scroll">
       <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
        onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
@@ -106,9 +119,22 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
        onCompositionEnd={event=>{composing.current=undefined;updateDraft(event.currentTarget.value);}}
        onKeyDown={event=>{if(composing.current!==id)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
      </div>
-     <div className="capsule composer-actions">
-      <ComposerSubmitButton buttonRef={sendButton} enabled={action==='stop'?canStop:canSend} action={action} busy={pending}
-       label={t(action==='stop'?'chat.workbenchStop':'chat.workbenchContinue')} onPress={()=>void (action==='stop'?interrupt():send(false))}/>
+     <div className="capsule composer-actions"
+      onPointerDown={event=>{press.current=enabled&&event.isPrimary&&event.button===0?'pointer':null;}}
+      onPointerCancel={()=>{press.current=null;}}
+      onKeyDown={event=>{
+       if(event.key!==' '&&event.key!=='Enter')return;
+       if(event.repeat)event.preventDefault();
+       else if(event.key===' ')press.current='space';
+      }}
+      onKeyUp={event=>{if(event.key===' '&&press.current!=='space')event.preventDefault();}}>
+      <ComposerSubmitButton buttonRef={sendButton} enabled={enabled} action={action} busy={pending}
+       label={t(action==='stop'?'chat.workbenchStop':'chat.workbenchContinue')} onPress={event=>{
+        // Keyboard and assistive activation have no pointer click count.
+        const valid=event.detail===0||event.detail===1&&press.current==='pointer';
+        press.current=null;
+        if(valid)void (action==='stop'?interrupt():send(false));
+       }}/>
      </div>
     </div>}
    </div>}

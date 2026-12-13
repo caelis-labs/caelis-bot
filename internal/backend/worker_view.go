@@ -51,7 +51,7 @@ func (s *Service) WorkerTasks() []api.Task {
 	blocked := map[string]bool{}
 	if len(tasks) > 0 && s.workerTaskApprovals != nil {
 		for _, approval := range s.workerTaskApprovals() {
-			if approval.TaskID != "" && !approval.HistoryOnly && (approval.Status == "pending" || approval.Status == "sending") {
+			if approval.TaskID != "" && blocksWorkerSteer(approval) {
 				blocked[approval.TaskID] = true
 			}
 		}
@@ -152,8 +152,12 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	idle := v.State.Activity == "idle" &&
 		!slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
-	out.CanContinue = v.Owner.Observe && !v.State.StopPending && !hasPendingWorkerQuestion(out.Questions) &&
-		(out.Task.CanPromptWhileActive || out.PendingFollowup == "" && idle)
+	ready := v.Owner.Observe && !v.State.StopPending && !hasPendingWorkerQuestion(out.Questions)
+	if ready && v.Owner.Reconcile && out.PendingFollowup == "" && v.State.Task.StatusCurrent &&
+		!slices.ContainsFunc(out.Approvals, blocksWorkerSteer) {
+		out.SteerToken = v.State.CurrentSteerToken()
+	}
+	out.CanContinue = ready && (out.Task.CanPromptWhileActive || out.PendingFollowup == "" && idle || out.SteerToken != "")
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}
@@ -194,12 +198,30 @@ type workerWorkbenchControls interface {
 // ContinueWorkerTask routes an explicit human action through the existing
 // Manager and native receipt. The same request is never replayed by the UI.
 func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text string) api.Receipt {
+	return s.sendWorkerInput(ctx, api.TaskMessage{ID: id, RequestID: request, Prompt: text})
+}
+
+// SteerWorkerTask requires the target the user observed before submitting.
+// A missing target cannot fall back to the ordinary continuation operation.
+func (s *Service) SteerWorkerTask(ctx context.Context, id, request, text, token string) api.Receipt {
+	if token == "" {
+		return api.Receipt{ID: request, Outcome: "rejected", Rejection: "worker_turn_changed"}
+	}
+	return s.sendWorkerInput(ctx, api.TaskMessage{ID: id, RequestID: request, Prompt: text, SteerToken: token})
+}
+
+func (s *Service) sendWorkerInput(ctx context.Context, in api.TaskMessage) api.Receipt {
+	id, request := in.ID, in.RequestID
 	v, ok := s.workerTaskView().(workerWorkbenchControls)
 	if !ok || s.workerQuestions != nil && hasPendingWorkerQuestion(s.workerQuestions(id)) {
 		return api.Receipt{ID: request, Outcome: "rejected"}
 	}
+	if in.SteerToken != "" && s.workerTaskApprovals != nil && slices.ContainsFunc(s.workerTaskApprovals(), func(a api.Approval) bool {
+		return a.TaskID == id && blocksWorkerSteer(a)
+	}) {
+		return api.Receipt{ID: request, Outcome: "rejected", Rejection: "worker_turn_changed"}
+	}
 	defer s.beginInteraction()()
-	in := api.TaskMessage{ID: id, RequestID: request, Prompt: text}
 	task, err := v.SendTask(api.WithWorkerUserMessage(ctx, in), in)
 	outcome := workbenchOutcome(task, err)
 	if outcome == "unknown" && task.InputPending {
@@ -247,6 +269,10 @@ func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, reque
 		return api.Receipt{ID: request, Outcome: "unknown"}
 	}
 	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending, Rejection: op.Rejection}
+}
+
+func blocksWorkerSteer(a api.Approval) bool {
+	return !a.HistoryOnly && (a.Status == "pending" || a.Status == "sending")
 }
 
 func hasPendingWorkerQuestion(cards []api.QuestionCard) bool {

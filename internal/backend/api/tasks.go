@@ -112,6 +112,8 @@ type TaskStart struct {
 	FileDigests []string            `json:"fileDigests,omitempty"`
 }
 type TaskMessage struct {
+	// A targeted follow-up must never become an idle continuation.
+	SteerToken  string              `json:"steerToken,omitempty"`
 	Attachments []TaskFileReference `json:"attachments,omitempty"`
 	ID          string              `json:"id"`
 	RequestID   string              `json:"requestId"`

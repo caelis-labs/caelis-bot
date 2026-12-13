@@ -166,6 +166,9 @@ func writeInputCopy(path string, data []byte) error {
 	return localstate.SyncParent(path)
 }
 func messageFingerprint(in api.TaskMessage) string {
+	if in.SteerToken != "" {
+		return api.WorkFingerprint(in)
+	}
 	if len(in.FileDigests) == 0 && len(in.Attachments) == 0 {
 		return hash(in.Prompt)
 	}
