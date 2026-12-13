@@ -15,6 +15,7 @@ export default defineConfig({
       const output = resolve('frontend/dist');
       mkdirSync(resolve(output, 'models'), { recursive: true });
       cpSync(resolve('frontend/public/icons'), resolve(output, 'icons'), { recursive: true });
+      cpSync('ASSET-LICENSE.md', resolve(output, 'ASSET-LICENSE.md'));
       for (const file of runtimeFiles) {
         mkdirSync(resolve(output,file,'..'),{recursive:true});
         cpSync(resolve('frontend/public', file), resolve(output, file));

@@ -25,6 +25,7 @@ test ! -e "$BOT_UPDATE_OUTPUT"
 mkdir -p "$BOT_UPDATE_OUTPUT/package"
 if [[ "${BOT_UPDATE_REUSE_FRONTEND:-0}" != 1 ]]; then npm run build; fi
 test -f frontend/dist/web.html
+cmp ASSET-LICENSE.md frontend/dist/ASSET-LICENSE.md
 python3 script/caelis-runtime.py stage-headless "$BOT_UPDATE_OUTPUT/package" "linux-$BOT_UPDATE_ARCH"
 BOT_UPDATE_LDFLAGS="-X github.com/caelis-labs/caelis-bot/internal/updates.Version=$BOT_UPDATE_VERSION -X github.com/caelis-labs/caelis-bot/internal/managedupdate.Source=$BOT_UPDATE_SOURCE -X github.com/caelis-labs/caelis-bot/internal/managedupdate.BuildKind=$BOT_UPDATE_KIND"
 CGO_ENABLED=0 GOOS=linux GOARCH="$BOT_UPDATE_ARCH" go build -tags "$BOT_UPDATE_TAGS" -trimpath -ldflags "$BOT_UPDATE_LDFLAGS" -o "$BOT_UPDATE_OUTPUT/package/caelisbot" .
