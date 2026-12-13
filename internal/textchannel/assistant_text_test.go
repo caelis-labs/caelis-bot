@@ -56,6 +56,41 @@ func TestBundledCardProjector(t *testing.T) {
 	}
 }
 
+func TestBundledReplyCardBudget(t *testing.T) {
+	if _, err := os.Stat("../../frontend/dist/a2ui-channel.js"); err != nil {
+		t.Skip("build frontend assets first")
+	}
+	decision, err := os.ReadFile("../../script/fixtures/a2ui/session-decision.a2ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := os.ReadFile("../../script/fixtures/a2ui/flow-timeline.a2ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projector := NewCardProjector(os.DirFS("../../frontend/dist"))
+	const block = "<a2ui>\nroot = Text(\"Example\")\n</a2ui>\n\n"
+	item := api.Item{Kind: "assistant", Status: "completed", Text: strings.Repeat(block, 6) +
+		"<a2ui>\n" + string(decision) + "</a2ui>\n\n" + block + "<a2ui>\n" + string(plan) + "</a2ui>\n\n"}
+	nine := projector.ProjectReplyContext(t.Context(), item, nil, true, ProjectionProgress{})
+	if !nine.Complete || nine.HasFallback || len(nine.Progress.Cards) != 9 || !strings.Contains(nine.Progress.Cards[6], "Session 自动换新决策") {
+		t.Fatalf("nine-card reply lost its seventh card (%d projected)", len(nine.Progress.Cards))
+	}
+	for _, want := range []string{"下雨 → 3. 改乘地铁", "2026-05-09", "| 30 | 14 km |"} {
+		if !strings.Contains(nine.Progress.Cards[8], want) {
+			t.Errorf("missing projected data %q", want)
+		}
+	}
+	item.Text += strings.Repeat(block, 3) + strings.Repeat(strings.ReplaceAll(block, "Example", "EXCESS"), 2) + "After"
+	for _, chinese := range []bool{true, false} {
+		result := projector.ProjectReplyContext(t.Context(), item, nil, chinese, ProjectionProgress{})
+		if !result.Complete || result.HasFallback || len(result.Progress.Cards) != 12 || strings.Count(result.Body, "12 cards")+strings.Count(result.Body, "12 张卡片") != 1 ||
+			strings.Contains(result.Body, "EXCESS") || !strings.HasSuffix(result.Body, "After") {
+			t.Fatalf("reply limit did not preserve prose and a single omission notice (%d projected)", len(result.Progress.Cards))
+		}
+	}
+}
+
 func TestCardLinkProjectionKeepsProseAndFences(t *testing.T) {
 	projector := NewCardProjector(os.DirFS("../../frontend/dist"))
 	fixture := "../../script/fixtures/a2ui/channel-comparison.a2ui"

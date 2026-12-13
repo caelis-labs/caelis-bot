@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Children, createContext, isValidElement, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
 import Markdown, {type ExtraProps, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -7,8 +7,9 @@ import { backend, desktop } from './desktop';
 import { cleanMediaLabel, messageURL } from './message-url';
 import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
-import { markdownChunks } from './markdown-chunks';
-import { remarkChatA2ui } from './chat-a2ui-markdown';
+import { fencedCode, messageChunks, remarkCodeFences } from './markdown-chunks';
+import { remarkMessageMath } from './markdown-math';
+import { inlineReceiptKeys, remarkChatA2ui } from './chat-a2ui-markdown';
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
 import { ChatA2uiBlock } from './ChatA2uiBlock';
 import { ChatA2uiReply } from './chat-a2ui-submit';
@@ -51,10 +52,11 @@ function ExternalLink({url,children,report}:{url?:string;children:ReactNode;repo
 type A2uiState = 'receiving' | 'final';
 
 function A2uiSlot({node}: ExtraProps) {
- const {source, body, closed, receiving, permitted, ordinal} = node?.properties ?? {};
- const reply = useContext(ChatA2uiReply);
+ const {source, body, closed, receiving, permitted} = node?.properties ?? {};
+ const {start, receiptKey} = useContext(MarkdownChunkContext);
+ const offset = node?.position?.start.offset;
  if (typeof source !== 'string' || typeof body !== 'string') return null;
- return <ChatA2uiBlock source={source} body={body} closed={closed === true} receiving={receiving === true} permitted={permitted === true} replyKey={reply && typeof ordinal === 'number' ? JSON.stringify([reply, ordinal]) : undefined}/>;
+ return <ChatA2uiBlock source={source} body={body} closed={closed === true} receiving={receiving === true} permitted={permitted === true} replyKey={offset === undefined ? undefined : receiptKey?.(start + offset)}/>;
 }
 
 function decodedDestination(url: string) {
@@ -76,13 +78,16 @@ function linkTargetOf(href: unknown, links?: ChatLink[]) {
 }
 
 type MarkdownChunkContextValue = {
+ source: string;
+ start: number;
+ receiptKey?: (offset: number) => string;
  a2ui?: A2uiState;
  replyKey?: string;
  report: (error: string) => void;
  links?: ChatLink[];
 };
 
-const MarkdownChunkContext = createContext<MarkdownChunkContextValue>({ report: () => {} });
+const MarkdownChunkContext = createContext<MarkdownChunkContextValue>({ source: '', start: 0, report: () => {} });
 
 function MarkdownLink({href, label, image=false}:{href: string|undefined; label: ReactNode; image?: boolean}) {
  const {t} = useI18n();
@@ -122,15 +127,32 @@ function MarkdownImage({src,alt}:React.ComponentProps<'img'>) {
  return <MarkdownLink href={typeof src==='string'?src:undefined} label={alt||t('chat.imageOpen')} image/>;
 }
 
-function MarkdownPre({children}:React.ComponentProps<'pre'>) {
+const MessageMath = lazy<React.FC<{source: string}>>(() => import('./MessageMath').catch(() => ({default: ({source}) => source})));
+const MessageCode = lazy<React.FC<{language: string; text: string}>>(() => import('./message-code').catch(() => ({default: ({text}) => text})));
+
+function MarkdownMath({node}: ExtraProps) {
+ const source = node?.properties.source;
+ if (typeof source !== 'string') return null;
+ if (source.length > 8192) return source;
+ return <Suspense fallback={source}><MessageMath source={source}/></Suspense>;
+}
+
+function MarkdownPre({node,children}:React.ComponentProps<'pre'> & ExtraProps) {
  const {t} = useI18n();
- const {report} = useContext(MarkdownChunkContext);
+ const {report,source} = useContext(MarkdownChunkContext);
  const {anchor,trigger,close}=useChatMenu();
- const text=plain(children);
+ const raw = node?.position ? source.slice(node.position.start.offset, node.position.end.offset) : '';
+ const {text, closed} = fencedCode(raw, plain(children), node);
  const label=t('chat.copyCode');
+ const className = isValidElement<{className?: string}>(children) ? children.props.className : undefined;
+ const language = className?.match(/^language-([\w+#.-]+)$/)?.[1].toLowerCase();
+ // Keep the copy path independent of token spans. Defer work on a growing fence.
+ const highlight = language && closed && text.length <= 32768;
  return <div className="code-block">
   <CopyText text={text} label={label} report={report}/>
-  <pre tabIndex={0} {...trigger}>{children}</pre>
+  <pre tabIndex={0} {...trigger}>{highlight ? <code className={className}>
+   <Suspense fallback={text}><MessageCode language={language} text={text}/></Suspense>
+  </code> : children}</pre>
   {anchor&&<ChatActionMenu anchor={anchor} label={label} close={close} actions={[
    {label,run:()=>void desktop('CopyText',text).catch(()=>report(t('chat.copyFailed')))},
   ]}/>}
@@ -145,6 +167,7 @@ function MarkdownTable({children}:React.ComponentProps<'table'>) {
 // existing paragraphs in place instead of unmounting them mid-scroll.
 const markdownComponents = {
  'chat-a2ui-block': A2uiSlot,
+ 'chat-math': MarkdownMath,
  p: MarkdownParagraph,
  a: MarkdownAnchor,
  img: MarkdownImage,
@@ -152,8 +175,9 @@ const markdownComponents = {
  table: MarkdownTable,
 };
 
-const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,links}:{source:string;report:(error:string)=>void;a2ui?:A2uiState;blockOffset:number;links?:ChatLink[]}) {
- const plugins: Options['remarkPlugins'] = a2ui ? [remarkGfm, [remarkChatA2ui, {source, receiving: a2ui === 'receiving', blockOffset}]] : [remarkGfm];
+const MarkdownChunk=memo(function MarkdownChunk({source,start,receiptKey,report,a2ui,blockOffset,links}:MarkdownChunkContextValue & {blockOffset:number}) {
+ const plugins: Options['remarkPlugins'] = [remarkGfm, remarkCodeFences, [remarkMessageMath, source]];
+ if (a2ui) plugins.push([remarkChatA2ui, {source, receiving: a2ui === 'receiving', blockOffset}]);
  const replyKey = useContext(ChatA2uiReply);
  const scopedLinks = new Map(links?.map((link,index)=>[decodedDestination(link.destination),index] as const));
  const transformURL:NonNullable<Options['urlTransform']> = (url,attribute) => {
@@ -164,19 +188,18 @@ const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,
    ? (localImageDestination(url,attribute==='src')?unavailableImage:'')
    : `#chat-file-${index}`;
  };
- const chunkContext = useMemo(() => ({a2ui, replyKey, report, links}), [a2ui, replyKey, report, links]);
+ const chunkContext = useMemo(() => ({source, start, receiptKey, a2ui, replyKey, report, links}), [source, start, receiptKey, a2ui, replyKey, report, links]);
  return <MarkdownChunkContext.Provider value={chunkContext}>
   <Markdown skipHtml remarkPlugins={plugins} urlTransform={transformURL} components={markdownComponents}>{source}</Markdown>
  </MarkdownChunkContext.Provider>;
 });
 export const MessageContent=memo(function MessageContent({text,report,animate=false,a2ui,links}:{text:string;report:(error:string)=>void;animate?:boolean;a2ui?:A2uiState;links?:ChatLink[]}) {
  const shown=useStreamingText(text,animate);
- const chunks=useMemo(()=>markdownChunks(shown, !!a2ui),[shown,a2ui]);
- let blockOffset=0;
- return <div className="markdown-body">{chunks.map((source,index)=>{
-  const chunk=<MarkdownChunk key={index} source={source} report={report} a2ui={a2ui} blockOffset={blockOffset} links={links}/>;
-  // Count preceding candidate lines conservatively across independent chunks.
-  if(a2ui)blockOffset+=(source.match(/^<a2ui>[ \t]*\r?$/gm)??[]).length;
-  return chunk;
- })}</div>;
+ const chunks=useMemo(()=>messageChunks(shown, !!a2ui),[shown,a2ui]);
+ const reply = useContext(ChatA2uiReply);
+ const receiptKey = useMemo(() => reply && a2ui === 'final' && text.includes('<a2ui>')
+  ? inlineReceiptKeys(reply, text) : undefined, [reply, a2ui, text]);
+ return <div className="markdown-body">{chunks.map(({source,start,blockOffset},index)=>
+  <MarkdownChunk key={index} source={source} start={start} receiptKey={receiptKey} report={report} a2ui={a2ui} blockOffset={blockOffset} links={links}/>
+ )}</div>;
 });

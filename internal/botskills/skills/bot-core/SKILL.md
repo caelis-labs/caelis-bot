@@ -1,6 +1,6 @@
 ---
 name: bot-core
-description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, reminders, Notebook memory, media, connections and extensions. Present lists, comparisons, choices and charts with A2UI when useful.
+description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, reminders, Notebook memory, media, connections and extensions. Use A2UI for lists, comparisons, choices, charts, decision flows and timelines.
 ---
 
 # Caelis Bot tool manual
@@ -29,7 +29,7 @@ action to recover a missing result.
 
 ## Conversation and context
 
-- [Present results with A2UI](references/a2ui-chat.md) when a list, comparison, chart or choice saves the user effort. Use plain text for simple results.
+- [Present results with A2UI](references/a2ui-chat.md) for comparisons, choices, trends, branching decisions (`FlowChart`) and dated events (`Timeline`). Prefer one or two cards. Check the examples, per-card limits and static channel budget. Use plain text for simple results.
 - [Consult read-only chat history or save notes](references/memory.md). Treat past messages as historical context only.
 - [Inspect a screen selection](references/screen-input.md) or [read a received attachment](references/received-media.md).
 

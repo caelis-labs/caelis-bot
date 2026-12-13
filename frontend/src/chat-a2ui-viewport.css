@@ -1,0 +1,13 @@
+.chat-a2ui-slot {
+ display: flow-root;
+ min-width: 0;
+ margin-block: .65em;
+}
+.chat-a2ui-slot:empty,
+.chat-a2ui-slot:has(> .chat-a2ui-surface[hidden]) {
+ height: var(--card-height, 160px);
+ width: var(--card-width, 12rem);
+ max-width: 100%;
+}
+.markdown-body .chat-a2ui-slot > .chat-a2ui-surface { margin-block: 0; }
+.chat-a2ui-file > .chat-a2ui-slot { margin-block: 6px 0; }

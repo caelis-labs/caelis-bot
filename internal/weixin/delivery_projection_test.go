@@ -19,7 +19,7 @@ func TestDeferredCardDeliverySurvivesQuotaAndColdSnapshot(t *testing.T) {
 	f.b.state.Window.Used = windowSendLimit
 	f.add("deferred-cards", "Original prose.", resultPriority)
 	files := make(map[string]string)
-	for n := 1; n <= 7; n++ {
+	for n := 1; n <= 13; n++ {
 		id := fmt.Sprint(n)
 		path := filepath.Join(t.TempDir(), id+".a2ui")
 		if err := os.WriteFile(path, []byte("original card "+id), 0600); err != nil {
@@ -31,8 +31,8 @@ func TestDeferredCardDeliverySurvivesQuotaAndColdSnapshot(t *testing.T) {
 	reads := 0
 	f.b.host.Artifact = func(id string) (string, error) {
 		reads++
-		if id == "7" {
-			t.Error("opened the seventh card")
+		if id == "13" {
+			t.Error("opened a card past the reply limit")
 		}
 		return files[id], nil
 	}
@@ -44,12 +44,12 @@ func TestDeferredCardDeliverySurvivesQuotaAndColdSnapshot(t *testing.T) {
 	f.snapshot.Items = nil
 	recoverDelivery(f, "deferred-recovery")
 	sent := f.sent()
-	if len(sent) != 1 || f.used() != 1 || reads != 6 || !strings.Contains(sent[0], "Original prose.") ||
-		!strings.Contains(sent[0], "original card 6") || !strings.Contains(sent[0], "其余卡片已省略") {
+	if len(sent) != 1 || f.used() != 1 || reads != 12 || !strings.Contains(sent[0], "Original prose.") ||
+		!strings.Contains(sent[0], "original card 12") || !strings.Contains(sent[0], "其余卡片已省略") {
 		t.Fatalf("cold recovery lost original content or quota: reads=%d, sends=%q, used=%d", reads, sent, f.used())
 	}
 	f.poll()
-	if len(f.sent()) != 1 || f.used() != 1 || reads != 6 {
+	if len(f.sent()) != 1 || f.used() != 1 || reads != 12 {
 		t.Fatal("settled deferred reply was read or charged again")
 	}
 }

@@ -812,7 +812,55 @@ button.sent-file:focus-visible {
   padding: 0;
   border: 0;
   background: none;
+  font-size: inherit;
 }
+
+.code-block {
+  --code-keyword: #833086;
+  --code-title: #174e9b;
+  --code-value: #94410b;
+  --code-type: #006568;
+}
+
+:root[data-mode="dark"] .code-block {
+  --code-keyword: #e2a9ff;
+  --code-title: #97c8ff;
+  --code-value: #ffc28c;
+  --code-type: #7edbd7;
+}
+
+.code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--code-keyword); }
+.code-block :is(.hljs-title, .hljs-attr, .hljs-name, .hljs-property) { color: var(--code-title); }
+.code-block :is(.hljs-number, .hljs-literal, .hljs-variable, .hljs-symbol) { color: var(--code-value); }
+.code-block :is(.hljs-type, .hljs-built_in, .hljs-attribute) { color: var(--code-type); }
+.code-block :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: var(--success); }
+.code-block .hljs-deletion { color: var(--error); }
+.code-block :is(.hljs-comment, .hljs-quote) { color: var(--muted); }
+
+.message-math {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  vertical-align: middle;
+  white-space: pre;
+  overflow-wrap: normal;
+  padding-block: 0.15em;
+}
+
+.message-math.display {
+  display: block;
+  margin: 12px 0;
+  padding-block: 0.4em;
+}
+
+.message-math .katex-display {
+  min-width: max-content;
+  margin: 0;
+}
+
+.message-math .katex { font-size: 1.12em; }
+.message-math .cjk_fallback { font-family: system-ui, sans-serif; }
 
 .message-table {
   min-width: 0;

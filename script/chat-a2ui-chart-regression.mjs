@@ -75,10 +75,11 @@ window.fixtureA2uiChartRegression = async (mode) => {
   await resize(380);
   Object.assign(snapshot, {items, phase: 'completed', currentTurn: '', canSend: true, canSteer: false, canInterrupt: false, activity: null});
   revision++;
-  await wait('delayed chart controls and reference charts mounted', () =>
-   delayedButton('Load chart data') && row('geometry')?.querySelectorAll('figure').length === 4 &&
-   row('pies')?.querySelectorAll('figure').length === 3
-  );
+  await wait('delayed chart slot', () => row('delayed')?.querySelector('.chat-a2ui-slot'));
+  const scroller = document.querySelector('.chat-scroll');
+  scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:-scroller.scrollHeight}));
+  scroller.scrollTop = 0;
+  await wait('delayed chart controls', () => delayedButton('Load chart data'));
   check(!delayedStage(), 'chart stage should be absent before data');
   const surface = row('delayed').querySelector('.chat-a2ui-surface');
   delayedButton('Load chart data').click();
@@ -105,6 +106,7 @@ window.fixtureA2uiChartRegression = async (mode) => {
   await wait('chart unmounted with its observer disconnected', () => !row('delayed') && observed.get(secondStage) === false);
   await resize(380);
 
+  await wait('reference charts mounted', () => row('geometry')?.querySelectorAll('figure').length === 4 && row('pies')?.querySelectorAll('figure').length === 3);
   const [signed, baseline, longBar, longLine] = row('geometry').querySelectorAll('figure');
   const low = signed.querySelector('.chat-a2ui-chart-group');
   const number = low.querySelector('.chat-a2ui-chart-value');

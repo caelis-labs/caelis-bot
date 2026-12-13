@@ -26,9 +26,11 @@
  padding: 12px;
  background: var(--caelis-raised);
 }
-.message.assistant:has(.chat-a2ui-form) { width: 472px; }
+/* In a mixed report a legacy form must not resize all the other charts. */
+.message.assistant:has(.chat-a2ui-form, .chat-a2ui-slot[data-form]):not(:has(.chat-a2ui-slot ~ .chat-a2ui-slot)) { width: 472px; }
 .chat-a2ui-form {
  width: 100%;
+ max-width: 442px;
  box-sizing: border-box;
 }
 .chat-a2ui-row, .chat-a2ui-column {
@@ -504,9 +506,6 @@ button.chat-a2ui-submit:disabled {
  max-width: 100%;
  margin-block: .65em;
 }
-.chat-a2ui-file > .chat-a2ui-surface {
- margin-block: 6px 0;
-}
 .artifacts > .chat-a2ui-file {
  flex: 0 1 auto;
  margin-block: 0;
@@ -514,6 +513,94 @@ button.chat-a2ui-submit:disabled {
 .artifacts > .chat-a2ui-file:has(:is(.message-table, .chat-a2ui-chart, [data-a2ui-width="fill"], .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table, .chat-a2ui-chart))) {
  flex: 1 1 100%;
  width: 100%;
+}
+
+.markdown-body :is(.chat-a2ui-flow, .chat-a2ui-timeline) {
+ min-width: 0;
+ margin: 0;
+ line-height: 1.45;
+ overflow-wrap: anywhere;
+}
+:is(.chat-a2ui-flow, .chat-a2ui-timeline) > figcaption {
+ margin-bottom: .8em;
+ font-weight: 650;
+}
+.chat-a2ui-level {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 4px 12px;
+}
+.chat-a2ui-step {
+ display: flex;
+ flex: 1 1 9em;
+ flex-direction: column;
+ min-width: 0;
+}
+.chat-a2ui-links {
+ display: flex;
+ flex-wrap: wrap;
+ justify-content: center;
+ gap: 4px 12px;
+ padding-block: .45em;
+ font-size: .86em;
+ font-weight: 550;
+ color: var(--a2ui-chart-1);
+}
+.chat-a2ui-node {
+ display: flex;
+ align-items: center;
+ gap: .65em;
+ flex: 1;
+ padding: .6em .75em;
+ border: 1px solid var(--line);
+ border-radius: 9px;
+ background: var(--caelis-raised);
+}
+.chat-a2ui-node > b {
+ flex: none;
+ min-width: 1.85em;
+ border-radius: 50%;
+ background: color-mix(in oklab, var(--a2ui-chart-1) 12%, transparent);
+ color: var(--a2ui-chart-1);
+ text-align: center;
+ font-size: .86em;
+ line-height: 1.85;
+}
+.markdown-body .chat-a2ui-timeline ol {
+ list-style: none;
+ margin: 0;
+ padding: 0;
+}
+.markdown-body .chat-a2ui-timeline li {
+ position: relative;
+ display: flex;
+ flex-wrap: wrap;
+ gap: .1em 1em;
+ margin: 0;
+ padding: 0 0 1em 1.5em;
+}
+.chat-a2ui-timeline li::before {
+ content: '';
+ position: absolute;
+ inset: .45em auto auto .2em;
+ width: .6em;
+ height: .6em;
+ border-radius: 50%;
+ background: var(--a2ui-chart-2);
+}
+.chat-a2ui-timeline li:not(:last-child)::after {
+ content: '';
+ position: absolute;
+ inset: 1.25em auto -.23em .5em;
+ border-left: 1px solid var(--line);
+}
+.markdown-body .chat-a2ui-timeline li:last-child { padding-bottom: 0; }
+.chat-a2ui-timeline li > div { flex: 1 1 12em; min-width: 0; }
+.chat-a2ui-date {
+ flex: 0 1 8em;
+ color: var(--a2ui-chart-2);
+ font-variant-numeric: tabular-nums;
+ font-weight: 550;
 }
 
 .chat-a2ui-chart {
