@@ -19,13 +19,23 @@ async page => {
  await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
  await page.addInitScript(task=>{
   let request='',pending=false,live=false,mode='',steers=[],stops=[],proof,submissions=[],checks=[],failCheck=false,row;
+  let hold,marker,owner='current-owner';
   window.followupFixture={
-   observation:()=>({task,items:row?[row]:[],revision:'fixed-native-revision',canContinue:mode?mode==='steer'&&!pending:live||!pending,
-    steerToken:mode==='steer'&&!pending?'current-owner':undefined,
+   holdReceipt:()=>{hold=Promise.withResolvers();},
+   releaseReceipt:()=>{hold.resolve();hold=undefined;},
+   markTarget:(label,token)=>{
+    mode=token?'steer':'';
+    owner=token;
+    task.status=token?'working':'completed';
+    marker={id:label,kind:'assistant',text:label,turnKey:'original',status:'completed'};
+   },
+   observation:()=>({task,items:marker?[marker]:row?[row]:[],revision:marker?.id??'fixed-native-revision',canContinue:mode?mode==='steer'&&!pending:live||!pending,
+    steerToken:mode==='steer'&&!pending?owner:undefined,
     stopToken:pending||live||mode?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
    running:value=>{mode=value;live=false;task.canPromptWhileActive=false;task.status='working';},
-   steer:(target,id,text,token)=>{
+   steer:async(target,id,text,token)=>{
     request=id;steers.push({target,id,text,token});
+    if(hold){await hold.promise;return {id,outcome:'accepted'};}
     if(steers.length===1)return {id,outcome:'rejected',rejection:'worker_turn_changed'};
     pending=true;proof={id,outcome:'unknown'};return proof;
    },
@@ -70,6 +80,66 @@ async page => {
  const send=page.locator('.worker-compose button').last();
  const status=page.locator('.worker-action-feedback');
  const check=status.locator('.worker-receipt-check');
+ // Drive the actual button across committed observations and a delayed receipt.
+ // locator.click() would wait for the disabled button to become enabled.
+ const heldPresses=async surface=>{
+  const text='Keep this edit';
+  const target=async(label,token)=>{
+   await page.evaluate(([label,token])=>window.followupFixture.markTarget(label,token),[label,token]);
+   await page.getByText(label,{exact:true}).waitFor();
+  };
+  const down=async(disabled=false)=>{
+   if(await send.isDisabled()!==disabled)throw Error(surface+' wrong action availability at press');
+   const rect=await send.boundingBox();
+   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+   await page.mouse.down();
+  };
+  const up=async()=>{
+   await send.evaluate(button=>{
+    window.releasedOnButton=false;
+    button.addEventListener('pointerup',()=>{window.releasedOnButton=true;},{once:true});
+   });
+   await page.mouse.up();
+   if(!await page.evaluate(()=>window.releasedOnButton))throw Error(surface+' missed the button on release');
+  };
+  const unchanged=async label=>{
+   const {steers,stops,submissions}=await page.evaluate(()=>window.followupFixture.actions());
+   if(await send.isDisabled()||await editor.inputValue()!==text||steers.length||stops.length||submissions.length)
+    throw Error(surface+' fired a stale press after '+label);
+  };
+  await target('Running original','original');
+  await editor.fill(text);
+  await down();
+  await target('Finished original',null);
+  await up();
+  await unchanged('completion');
+  await target('Running next','next');
+  await down();
+  await target('Replaced target','replacement');
+  await up();
+  await unchanged('target replacement');
+  await down();
+  await editor.fill('Different nonempty edit');
+  await editor.fill(text);
+  await up();
+  await unchanged('same-text edit');
+  await send.focus();
+  await page.keyboard.down('Space');
+  await target('Running last','last');
+  await page.keyboard.up('Space');
+  await unchanged('keyboard target replacement');
+  await page.evaluate(()=>window.followupFixture.holdReceipt());
+  await editor.press('Enter');
+  await page.waitForFunction(()=>window.followupFixture.actions().steers.length===1);
+  if(await editor.inputValue()!==text||await send.locator('.composer-stop').count())throw Error(surface+' expected pending submission');
+  await down(true);
+  await page.evaluate(()=>window.followupFixture.releaseReceipt());
+  await send.locator('.composer-stop').waitFor();
+  await up();
+  const {steers,stops,submissions}=await page.evaluate(()=>window.followupFixture.actions());
+  if(await send.isDisabled()||await editor.inputValue()||steers.length!==1||steers[0].token!=='last'||steers[0].text!==text||stops.length||submissions.length)
+   throw Error(surface+' converted the original receipt into another action');
+ };
  const run=async surface=>{
   const original='Same text after editing';
   await editor.fill(original);
@@ -88,7 +158,7 @@ async page => {
   await check.waitFor({state:'hidden'});
   await status.waitFor({state:'hidden'});
   if(await editor.inputValue()!==original)throw Error(surface+' cleared a new draft with the same text');
-  await send.click();
+  await send.press('Space');
   await check.waitFor();
   await page.evaluate(()=>window.followupFixture.accept());
   await check.waitFor({state:'hidden'});
@@ -152,11 +222,13 @@ async page => {
   const stopped=await page.evaluate(()=>window.followupFixture.actions().stops);
   if(stopped.length!==1||stopped[0].target!==task.id||stopped[0].token!=='active-turn')throw Error(surface+' changed explicit Stop');
  };
- await page.goto(origin+'/?surface=worker-task&task='+task.id);
- await run('desktop renderer');
- await page.goto(origin+'/web.html#/chat');
- await page.locator('.desktop-split-toggle').click();
- await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
- await run('Web Workbench');
- return {desktop:'passed',web:'passed',sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true,authenticationRefusal:true,blockedDraft:true,originalSteer:true,explicitStop:true};
+ for(const verify of [heldPresses,run]){
+  await page.goto(origin+'/?surface=worker-task&task='+task.id);
+  await verify('desktop renderer');
+  await page.goto(origin+'/web.html#/chat');
+  await page.locator('.desktop-split-toggle').click();
+  await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
+  await verify('Web Workbench');
+ }
+ return {desktop:'passed',web:'passed',heldPresses:true,sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true,authenticationRefusal:true,blockedDraft:true,originalSteer:true,explicitStop:true};
 }

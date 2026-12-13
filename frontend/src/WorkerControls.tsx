@@ -98,6 +98,11 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  const recipient=t('chat.splitWorkerRecipient',{title});
  const canSend=!!canContinue&&!!draft.text.trim();
  const canStop=canEdit&&!draft.text&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const enabled=action==='stop'?canStop:canSend;
+ // A press belongs to one enabled action, execution and edit. Invalidate it
+ // on every transition, even if the text or target later changes back.
+ const press=useRef<'pointer'|'space'|null>(null);
+ useLayoutEffect(()=>{press.current=null;},[id,action,enabled,draft,token,value?.steerToken,value?.activeTurnKey]);
  return <>
   {(showEditor||status||stopState||requests)&&<footer key={id} className="worker-controls">
    {(status||stopState)&&<div className="worker-action-feedback" role="status">
@@ -114,11 +119,21 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
        onCompositionEnd={event=>{composing.current=undefined;updateDraft(event.currentTarget.value);}}
        onKeyDown={event=>{if(composing.current!==id)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>
      </div>
-     <div className="capsule composer-actions">
-      <ComposerSubmitButton buttonRef={sendButton} enabled={action==='stop'?canStop:canSend} action={action} busy={pending}
+     <div className="capsule composer-actions"
+      onPointerDown={event=>{press.current=enabled&&event.isPrimary&&event.button===0?'pointer':null;}}
+      onPointerCancel={()=>{press.current=null;}}
+      onKeyDown={event=>{
+       if(event.key!==' '&&event.key!=='Enter')return;
+       if(event.repeat)event.preventDefault();
+       else if(event.key===' ')press.current='space';
+      }}
+      onKeyUp={event=>{if(event.key===' '&&press.current!=='space')event.preventDefault();}}>
+      <ComposerSubmitButton buttonRef={sendButton} enabled={enabled} action={action} busy={pending}
        label={t(action==='stop'?'chat.workbenchStop':'chat.workbenchContinue')} onPress={event=>{
-        // A fast receipt can turn Send into Stop between the clicks of a double-click.
-        if(event.detail<=1)void (action==='stop'?interrupt():send(false));
+        // Keyboard and assistive activation have no pointer click count.
+        const valid=event.detail===0||event.detail===1&&press.current==='pointer';
+        press.current=null;
+        if(valid)void (action==='stop'?interrupt():send(false));
        }}/>
      </div>
     </div>}
