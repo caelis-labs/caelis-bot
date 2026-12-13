@@ -382,3 +382,57 @@ func TestAnswerSaveFailureRetainsOriginalReceiptAcrossRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerFinishExcludesAnswerClaimUntilWriteSettles(t *testing.T) {
+	s, err := Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := lifecycleQuestion()
+	if _, err := s.AsyncWorkCard(item, "owner", "work"); err != nil {
+		t.Fatal(err)
+	}
+	s.SetAsyncWorkAnswerer(func(context.Context, Inbound, string, string, string, string) (api.Receipt, error) {
+		t.Error("uncommitted answer reached the Worker")
+		return api.Receipt{Outcome: "unknown"}, nil
+	})
+	entered, release := make(chan struct{}), make(chan struct{})
+	completion := make(chan localstate.WriteCompletion, 1)
+	s.writeAdmission = func(string, any) error {
+		close(entered)
+		<-release
+		return &localstate.WriteError{Stage: "rename", Err: context.DeadlineExceeded, MayHavePublished: true, Completion: completion}
+	}
+	done := make(chan string, 1)
+	in := Inbound{Channel: "telegram", Conversation: "fixture", ID: "first", Text: "/answer Q1 1"}
+	go func() { done <- s.Handle(t.Context(), in, api.Snapshot{}) }()
+	<-entered
+	if s.ReserveWorkerFinish("work") != nil {
+		t.Error("claim write allowed finish")
+	}
+	close(release)
+	if <-done != answerUnconfirmed || s.ReserveWorkerFinish("work") != nil {
+		t.Fatal("late replacement outcome was treated as settled")
+	}
+	if releaseOther := s.ReserveWorkerFinish("other"); releaseOther == nil {
+		t.Fatal("different task blocked")
+	} else {
+		releaseOther()
+	}
+	completion <- localstate.WriteCompletion{Err: &localstate.WriteError{Stage: "rename", Err: os.ErrPermission}}
+	finish := s.ReserveWorkerFinish("work")
+	if finish == nil {
+		t.Fatal("proved rejection still blocked finish")
+	}
+	in.ID = "second"
+	s.Handle(t.Context(), in, api.Snapshot{})
+	finish()
+	if q := s.AsyncButtonQuestions(item.ID)[0]; q.State != "" || q.Reason != "" || len(s.AsyncAnswerReceipts()) != 0 {
+		t.Fatal("reservation changed answer or lost rejection")
+	}
+	if retry := s.ReserveWorkerFinish("work"); retry == nil {
+		t.Fatal("finish reservation not released")
+	} else {
+		retry()
+	}
+}

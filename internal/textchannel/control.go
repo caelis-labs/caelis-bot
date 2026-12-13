@@ -96,6 +96,7 @@ type Store struct {
 	write                  func(string, any) error
 	writeAdmission         func(string, any) error
 	pendingAnswerAdmission *pendingAnswerAdmission
+	finishingWorkers       map[string]bool
 	state                  document
 	secretAnswers          map[string]map[string][]string // intentionally memory-only; lost on restart
 	decide                 func(context.Context, api.Decision) error

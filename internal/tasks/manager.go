@@ -65,7 +65,8 @@ type record struct {
 	Activity            string                             `json:"-"`
 	chatObservation     chatWorkerObservation
 	// An idle continuation can be confirmed before the new native run appears.
-	FollowupBaseExecution string `json:"followupBaseExecution,omitempty"`
+	FollowupBaseExecution string            `json:"followupBaseExecution,omitempty"` // legacy workbench receipt
+	ContinuationBases     map[string]string `json:"continuationBases,omitempty"`     // request -> prior idle execution
 }
 type reportReceipt struct {
 	ID    string `json:"id"`
@@ -81,6 +82,7 @@ type state struct {
 type Manager struct {
 	diagnostics          *diagnosticlog.Logger
 	finished             func(api.WorkState) error
+	reserveFinish        func(string) func()
 	operationObserver    func(api.WorkOperation) error
 	environmentMu        sync.Mutex
 	environmentOps       map[string]*environmentOperation // live target locks, no execution state
@@ -162,6 +164,13 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 		}
 		m.quarantined = map[string]*record{}
 		for id, r := range m.state.Records {
+			if r != nil && r.FollowupBaseExecution != "" && r.UserFollowup != "" {
+				if r.ContinuationBases == nil {
+					r.ContinuationBases = map[string]string{}
+				}
+				r.ContinuationBases[r.UserFollowup] = r.FollowupBaseExecution
+				r.FollowupBaseExecution = ""
+			}
 			if r != nil && r.View.Status == "unavailable" {
 				r.View.Status = "unknown"
 			}
@@ -362,12 +371,18 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			// text and delivery receipt, including unknown delivery, unchanged.
 			r.Execution = v.ExecutionKey
 			m.refreshDirty = true
+			for request, base := range r.ContinuationBases {
+				if base == v.LegacyExecutionKey {
+					r.ContinuationBases[request] = v.ExecutionKey
+				}
+			}
 			if r.FinishedExecution == v.LegacyExecutionKey {
 				r.FinishedExecution = v.ExecutionKey
 			}
 		}
 		if r.Execution != "" && v.ExecutionKey != "" && r.Execution != v.ExecutionKey {
 			r.RetiredExecutions = append(r.RetiredExecutions, r.Execution)
+			r.ContinuationBases = nil
 			if r.ReportID != "" {
 				state := r.ReportState
 				if state == "pending" {
@@ -932,14 +947,22 @@ func (m *Manager) ObserveStartsWithContext(started func(context.Context, api.Tas
 }
 
 func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error) {
-	if e := m.refresh(); e != nil {
-		callErr = errors.Join(callErr, e)
+	view, _, err := m.captureObserved(id, v, callErr)
+	return view, err
+}
+
+// Return the same accepted observations used for this refresh. A retained
+// record can still name a prior execution when current evidence is missing.
+func (m *Manager) captureObserved(id string, v api.Task, callErr error) (api.Task, []api.WorkState, error) {
+	states, err := m.refreshTasks(nil, nil, true)
+	if err != nil {
+		callErr = errors.Join(callErr, err)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.state.Records[id]
 	if v.ID != "" && v.ID != id {
-		return r.View, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
+		return r.View, nil, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
 	}
 	var rejection *api.WorkMessageRejection
 	if r.View.Status == "unknown" && errors.As(callErr, &rejection) && rejection.Code == "profile_unavailable" {
@@ -954,7 +977,7 @@ func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error
 		out.InputPending = v.InputPending
 		out.Outcome = v.Outcome
 	}
-	return out, callErr
+	return out, states, callErr
 }
 func (m *Manager) owned(id string) error {
 	m.mu.Lock()
@@ -1208,13 +1231,17 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	}
 	r := m.state.Records[in.ID]
 	if !slices.Contains(r.Requests, in.RequestID) {
-		priorFollowup, priorBase := r.UserFollowup, r.FollowupBaseExecution
+		priorFollowup := r.UserFollowup
 		if isFollowup {
 			r.UserFollowup = in.RequestID
-			r.FollowupBaseExecution = ""
-			if !allowLiveFollowup {
-				r.FollowupBaseExecution = r.Execution
+		}
+		// An idle continuation starts a new execution. Answers and live
+		// steering can settle on the current one. Keep the UI receipt separate.
+		if api.WorkerQuestionAnswer(ctx) == "" && r.Execution != "" && live.Activity != "active" && (terminal(status) || status == "idle") {
+			if r.ContinuationBases == nil {
+				r.ContinuationBases = map[string]string{}
 			}
+			r.ContinuationBases[in.RequestID] = r.Execution
 		}
 		r.Requests = append(r.Requests, in.RequestID)
 		if r.RequestFingerprints == nil {
@@ -1229,7 +1256,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		if e := m.write(); e != nil {
 			m.fileStorageUncertain = true
 			r.UserFollowup = priorFollowup
-			r.FollowupBaseExecution = priorBase
+			delete(r.ContinuationBases, in.RequestID)
 			r.Requests = r.Requests[:len(r.Requests)-1]
 			delete(r.Operations, in.RequestID)
 			delete(r.RequestFingerprints, in.RequestID)

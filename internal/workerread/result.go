@@ -12,12 +12,40 @@ import (
 )
 
 type Scope struct {
+	// Observed supplies the fresh owner sample for a summary-only check.
+	// This check never requests or confirms delivery of another result.
+	Observed *api.WorkState
+	// Preview and single-message requests cannot verify a full result.
+	Partial bool
+	// ResultFingerprint covers the complete ordered history and its execution.
+	ResultFingerprint string
 	// Snapshot is adapter-owned and never serialized.
 	Snapshot any
 	// Collection binds delivery across pages to the observation made by the owner.
 	Collection *Collection
 	// Confirm takes proof of the complete assistant messages returned by Bot.
 	Confirm func(Proof)
+}
+
+// ResultFingerprint binds the owner's execution and questions to the exact
+// ordered messages exposed by read. Task.Result alone can be truncated. Encode
+// one message at a time to avoid buffering an entire second transcript.
+func ResultFingerprint(token string, messages []api.TaskConversationMessage) string {
+	if token == "" || len(messages) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode("worker-result:" + token); err != nil {
+		return ""
+	}
+	for i := range messages {
+		if messages[i].ID == "" || messages[i].Role == "" || enc.Encode(&messages[i]) != nil {
+			return ""
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type scopeKey struct{}

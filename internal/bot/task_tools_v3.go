@@ -388,6 +388,11 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if !ok {
 			return compactError("unavailable", errors.New("native Worker message reading unavailable"))
 		}
+		expected := str(q, "resultFingerprint")
+		partial := str(q, "view") == "preview" || str(q, "messageId") != ""
+		if expected != "" && partial {
+			return compactError("invalid_arguments", errors.New("resultFingerprint requires full message pages"))
+		}
 		if _, detail := q["messageId"]; detail {
 			if _, paged := q["offset"]; paged {
 				return compactError("invalid_arguments", errors.New("messageId cannot be combined with offset or limit"))
@@ -397,7 +402,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			}
 		}
 
-		read := &workerread.Scope{}
+		read := &workerread.Scope{Partial: partial}
 		conversation, err := reader.ReadTaskConversation(workerread.WithScope(bounded, read), str(q, "task"))
 		if err != nil {
 			return compactError("native_history_unreadable", errors.New("original Worker messages could not be read; retry this same task after the Runtime reconnects"))
@@ -424,11 +429,14 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		}
 		view := str(q, "view")
 		full := view == "full" || view == "" && conversation.Status == "completed"
+		if expected != "" && (!full || expected != read.ResultFingerprint) {
+			return compactError("observation_changed", errors.New("Worker result changed or could not be confirmed. Verify the current result from the first page before finishing"))
+		}
 		if full {
-			page, out := fullTaskPage(conversation, messages, offset, q)
+			page, out := fullTaskPage(conversation, messages, offset, q, read.ResultFingerprint)
 			// A pre-upgrade default read may carry a folded cursor. Try
 			// the original preview on the same snapshot and verify its digest.
-			if !out.IsError || view != "" || str(q, "cursor") == "" {
+			if !out.IsError || view != "" || expected != "" || str(q, "cursor") == "" {
 				return r.workerResultValue(bounded, str(q, "task"), read, page, out)
 			}
 		}
@@ -439,6 +447,14 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		out := fullTaskValue(taskReadPayload(data, conversation.Failure), q)
 		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
 	case "observe":
+		summary := str(q, "view") == "summary"
+		expected := str(q, "resultFingerprint")
+		if !summary && expected != "" {
+			return compactError("invalid_arguments", errors.New("resultFingerprint requires a summary observation"))
+		}
+		if summary && str(q, "cursor") != "" {
+			return compactError("invalid_arguments", errors.New("summary observations do not use a cursor"))
+		}
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
 			return compactError("unavailable", errors.New("Worker observation unavailable"))
@@ -450,14 +466,41 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("original_owner_unavailable", err)
 		}
-		data := map[string]any{"task": v.State.Task, "items": v.Items, "finishToken": api.TaskFinishToken(v.State)}
-		// Adapter counters may advance on a read with identical native facts.
-		// Page the content revision; keep the observer counter outside chunks.
-		data["revision"] = interactionFingerprint(data)
+		data := map[string]any{"finishToken": ""}
 		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
 		if v.State.Task.Failure != nil {
 			value["failure"] = v.State.Task.Failure
 		}
+		// Bind both views to the unmodified owner state, including result and questions.
+		token := api.TaskFinishToken(v.State)
+		if !v.State.Task.StatusCurrent {
+			token = ""
+		}
+		if summary || token != "" {
+			if !r.confirmObservation(data, v, summary) {
+				token = ""
+			}
+		}
+		if summary {
+			// Only a candidate finish needs a fresh history check. Never
+			// deliver these messages or their read receipts to the caller.
+			reader, ok := provider.(api.TaskConversationReader)
+			if ok && token != "" && expected != "" {
+				check := &workerread.Scope{Observed: &v.State}
+				_, err := reader.ReadTaskConversation(workerread.WithScope(bounded, check), str(q, "task"))
+				if err == nil && check.ResultFingerprint != "" {
+					value["resultFingerprint"] = check.ResultFingerprint
+					if expected == check.ResultFingerprint {
+						data["finishToken"] = token
+					}
+				}
+			}
+			return compactValue(value, false)
+		}
+		data["task"], data["items"], data["finishToken"] = v.State.Task, v.Items, token
+		// Adapter counters may advance on a read with identical native facts.
+		// Page the content revision; keep the observer counter outside chunks.
+		data["revision"] = interactionFingerprint(data)
 		return fullTaskValue(value, q)
 	case "reconcile":
 		p, ok := provider.(api.TaskOperationReader)
@@ -529,6 +572,50 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
+// Only the summary exposes counts. Legacy full observations retain their
+// timeline and cursor format, but an uncertain effect cannot issue a token.
+func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation, summary bool) bool {
+	pending, unconfirmed := 0, 0
+	for _, approval := range v.Approvals {
+		if approval.Status == "pending" && !approval.HistoryOnly {
+			pending++
+		} else if !approval.Terminal() {
+			unconfirmed++
+		}
+	}
+	if summary {
+		task := v.State.Task
+		data["view"] = "summary"
+		data["task"] = map[string]any{
+			"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
+			"statusCurrent": task.StatusCurrent,
+		}
+		data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+		data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
+		data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
+	}
+	// A retained native question item can contain several fields, some already
+	// answered. Only the interaction controller knows their individual states.
+	r.mu.Lock()
+	port, ok := r.interactions.(interface {
+		WorkerQuestionCounts(api.WorkState) (pending, unconfirmed int, complete bool)
+	})
+	r.mu.Unlock()
+	if !ok {
+		return !summary && unconfirmed == 0
+	}
+	questions, answers, complete := port.WorkerQuestionCounts(v.State)
+	if !complete {
+		return false
+	}
+	if summary {
+		data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
+	}
+	// Full observations historically carry the owner's token even while a
+	// decision is offered. Finish always rechecks that decision at the owner.
+	return (!summary || pending == 0) && unconfirmed == 0 && answers == 0
+}
+
 // Keep a short failure accessible even when large original messages are chunked.
 // The chunked JSON retains the same fact as metadata, never an invented message.
 func taskReadPayload(data map[string]any, failure *api.TaskFailure) map[string]any {
@@ -542,7 +629,7 @@ func taskReadPayload(data map[string]any, failure *api.TaskFailure) map[string]a
 
 // Return the exact prefix used for both the cursor and the delivery proof.
 // JSON escaping can push a page of individually readable messages over budget.
-func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, offset int, q map[string]any) ([]api.TaskConversationMessage, api.ToolResult) {
+func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, offset int, q map[string]any, fingerprint string) ([]api.TaskConversationMessage, api.ToolResult) {
 	data := map[string]any{"status": c.Status, "messages": page}
 	if offset+len(page) < len(c.Messages) {
 		data["nextOffset"] = offset + len(page)
@@ -562,11 +649,17 @@ func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, of
 		}
 		data["messages"] = page
 	}
-	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
-		return page, compactValue(value, false)
-	}
 	if size > taskTransportBudget {
 		return page, taskMessageTooLarge()
+	}
+	// Keep the original page boundaries and cursor digest. This metadata is
+	// outside data, including on every chunk of a large page.
+	if fingerprint != "" {
+		value["resultFingerprint"] = fingerprint
+		size += len(`,"resultFingerprint":""`) + len(fingerprint)
+	}
+	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
+		return page, compactValue(value, false)
 	}
 	return page, boundedData(value, q)
 }

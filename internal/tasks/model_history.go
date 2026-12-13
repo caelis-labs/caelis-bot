@@ -109,17 +109,40 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		return api.TaskConversation{}, errors.New("native task messages are unavailable for this Runtime")
 	}
 	var view api.Task
+	var token string
+	read := workerread.FromContext(ctx)
+	if read != nil {
+		read.ResultFingerprint = ""
+	}
 	if _, paged := workerread.Page(ctx); paged {
 		// The workbench observes current status independently. In particular,
 		// Codex's legacy state read can hydrate all turns before it returns.
 		m.mu.Lock()
 		view = m.state.Records[id].View
 		m.mu.Unlock()
+	} else if read != nil && read.Observed != nil {
+		// Summary already has a fresh observation. Read only the messages,
+		// without starting another owner read or acquiring a delivery receipt.
+		view = read.Observed.Task
+		if view.ID != id || view.Machine != machine || !view.StatusCurrent {
+			return api.TaskConversation{}, api.ErrWorkObservationChanged
+		}
+		token = api.TaskFinishToken(*read.Observed)
 	} else {
 		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-		view, err = m.capture(id, current, err)
+		var states []api.WorkState
+		view, states, err = m.captureObserved(id, current, err)
 		if err != nil {
 			return api.TaskConversation{}, err
+		}
+		if read != nil && !read.Partial && current.ID == id {
+			for _, state := range states {
+				if state.Task.ID != id || state.Task.Machine != machine || state.Task.Status != current.Status || state.Task.Result != current.Result {
+					continue
+				}
+				token = m.currentResultToken(state)
+				break
+			}
 		}
 	}
 	messages, err := workerIO(m, machine, func() ([]api.TaskConversationMessage, error) { return reader.ReadWorkConversation(ctx, id) })
@@ -138,12 +161,46 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		}
 		messages[i].Links = scopeWorkerLinks(id, messages[i].Links)
 	}
+	// The history reader can observe a newer execution than the initial
+	// sample. Keep unverified history readable, but never bind it to that sample.
+	if read != nil && token != "" {
+		fingerprint := workerread.ResultFingerprint(token, messages)
+		if fingerprint != "" && ctx.Err() == nil && m.resultStillCurrent(ctx, id, machine, token) {
+			read.ResultFingerprint = fingerprint
+		}
+	}
 	out := api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}
 	if history := workerread.History(ctx); history != nil && history.Items != nil {
 		history.Items = scopeWorkerItems(id, history.Items)
 		out.History = history
 	}
 	return out, nil
+}
+
+func (m *Manager) currentResultToken(state api.WorkState) string {
+	m.mu.Lock()
+	r := m.state.Records[state.Task.ID]
+	current := m.owns(r) && r.View.Machine == state.Task.Machine && r.Runtime == state.Runtime && r.Execution == state.ExecutionKey && m.workerStatusCurrent(r, state)
+	m.mu.Unlock()
+	if !current {
+		return ""
+	}
+	return api.TaskFinishToken(state)
+}
+
+func (m *Manager) resultStillCurrent(ctx context.Context, id, machine, token string) bool {
+	if machine != "" {
+		// WorkStates is a cache on a peer route. Check the original owner
+		// after messages without fetching the transcript a second time.
+		v, err := workerIO(m, machine, func() (api.WorkObservation, error) { return m.ObserveTask(ctx, id) })
+		return err == nil && v.State.Task.StatusCurrent && api.TaskFinishToken(v.State) == token
+	}
+	for _, state := range m.work.WorkStates() {
+		if state.Task.ID == id {
+			return m.currentResultToken(state) == token
+		}
+	}
+	return false
 }
 
 var _ api.TaskHistoryCatalog = (*Manager)(nil)

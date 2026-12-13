@@ -169,6 +169,58 @@ func TestUnknownAsyncResultRetainsNumberPastNormalExpiry(t *testing.T) {
 	}
 }
 
+func TestWorkerQuestionCountsRequireExactFieldCoverage(t *testing.T) {
+	s, err := Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := api.Item{Kind: "assistant", ID: "item", TurnKey: "turn", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{{Title: "First?"}, {Title: "Second?"}}}
+	state := api.WorkState{Runtime: "codex", Task: api.Task{ID: "work"}, AsyncQuestions: []api.Item{item}}
+	card, err := s.AsyncWorkCard(item, state.Runtime, state.Task.ID)
+	if err != nil || len(card.QuestionCards) != 2 {
+		t.Fatal("field registration failed", err)
+	}
+	for _, change := range []func(*api.WorkState){
+		func(v *api.WorkState) { v.Runtime = "other" },
+		func(v *api.WorkState) { v.Task.ID = "other" },
+		func(v *api.WorkState) { v.AsyncQuestions[0].TurnKey = "later" },
+		func(v *api.WorkState) { v.AsyncQuestions[0].AsyncCallID = "later" },
+		func(v *api.WorkState) {
+			v.AsyncQuestions[0].AsyncQuestions = []api.AsyncQuestion{item.AsyncQuestions[1], item.AsyncQuestions[0]}
+		},
+	} {
+		changed := state
+		changed.AsyncQuestions = []api.Item{item}
+		change(&changed)
+		if _, _, ok := s.WorkerQuestionCounts(changed); ok {
+			t.Fatal("a different native question reused coverage for an older item")
+		}
+	}
+	second := card.QuestionCards[1].ShortID
+	q := s.state.AsyncQuestions[second]
+	delete(s.state.AsyncQuestions, second)
+	if _, _, ok := s.WorkerQuestionCounts(state); ok {
+		t.Fatal("missing field treated as answered")
+	}
+	q.State = "answered"
+	s.state.AsyncClosed[asyncKey(q)] = compactQuestion(q)
+	if pending, uncertain, ok := s.WorkerQuestionCounts(state); !ok || pending != 1 || uncertain != 0 {
+		t.Fatal("closed field lost after short ID reuse")
+	}
+	first := card.QuestionCards[0].ShortID
+	q = compactQuestion(s.state.AsyncQuestions[first])
+	s.state.AsyncQuestions[first] = q
+	if _, _, ok := s.WorkerQuestionCounts(state); ok {
+		t.Fatal("uninspectable pending field treated as covered")
+	}
+	q.State = "unknown"
+	s.state.AsyncQuestions[first] = q
+	state.AsyncQuestions = nil
+	if pending, uncertain, ok := s.WorkerQuestionCounts(state); !ok || pending != 0 || uncertain != 1 {
+		t.Fatal("uncertain answer lost outside the native observation window")
+	}
+}
+
 func TestWorkerAsyncCardAnswersOriginalWorkAndIgnoresBotOwner(t *testing.T) {
 	root := t.TempDir()
 	s, err := Open(root, nil)

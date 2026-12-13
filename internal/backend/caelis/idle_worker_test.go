@@ -14,6 +14,35 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 )
 
+func seedIdleResident(s *Session, call api.ToolInvocation) {
+	s.state.StoreID = "store"
+	s.state.Views[call.Session].Items = []api.Item{{
+		ID: "input", RequestID: "prior", TurnKey: call.Turn, Kind: "user",
+		Text: "hello", Status: "completed", SeenAt: time.Now().Add(-96 * time.Hour).UnixMicro(),
+	}}
+	s.state.Operations["prior"] = journal{Path: "/sessions/main/prompt", Outcome: "accepted", TurnID: call.Turn}
+	s.state.LastReceipt = api.Receipt{ID: "prior", Outcome: "accepted"}
+}
+
+func idleWorkerRuntime(t *testing.T, s *Session, before api.Snapshot) *bot.Runtime {
+	t.Helper()
+	root := t.TempDir()
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+	t.Cleanup(func() { service.Shutdown() })
+	service.ObserveChat(before)
+	if a, err := service.BotConversationActivity(t.Context(), "", before.ChatOwner, time.Time{}); err != nil || a.First.IsZero() {
+		t.Fatal("missing original conversation activity", err)
+	}
+	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "caelis", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ConfigureIdleConversation(service.BotConversationActivity)
+	r.BindEngine(s)
+	return r
+}
+
 func TestIdleRenewalTickPreservesIndependentWorker(t *testing.T) {
 	approval := testApproval()
 	target := *approval.Target
@@ -37,13 +66,7 @@ func TestIdleRenewalTickPreservesIndependentWorker(t *testing.T) {
 			http.NotFound(w, req)
 		}
 	})
-	s.state.StoreID = "store"
-	s.state.Views[call.Session].Items = []api.Item{{
-		ID: "input", RequestID: "prior", TurnKey: call.Turn, Kind: "user",
-		Text: "hello", Status: "completed", SeenAt: time.Now().Add(-96 * time.Hour).UnixMicro(),
-	}}
-	s.state.Operations["prior"] = journal{Path: "/sessions/main/prompt", Outcome: "accepted", TurnID: call.Turn}
-	s.state.LastReceipt = api.Receipt{ID: "prior", Outcome: "accepted"}
+	seedIdleResident(s, call)
 	addServiceWorker(s, "task", state.SessionId, state)
 	task := s.state.Workers["task"]
 	stop := api.WorkStop{ID: task.Task.ID, RequestID: "stop", ExecutionKey: workStopExecutionKey(state)}
@@ -64,20 +87,7 @@ func TestIdleRenewalTickPreservesIndependentWorker(t *testing.T) {
 		t.Fatal("missing pending Worker approval or choices")
 	}
 
-	root := t.TempDir()
-	service := backend.NewService(s, nil, nil, nil, nil)
-	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
-	defer service.Shutdown()
-	service.ObserveChat(before)
-	if a, err := service.BotConversationActivity(t.Context(), "", before.ChatOwner, time.Time{}); err != nil || a.First.IsZero() {
-		t.Fatal("missing original conversation activity", err)
-	}
-	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "caelis", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.ConfigureIdleConversation(service.BotConversationActivity)
-	r.BindEngine(s)
+	r := idleWorkerRuntime(t, s, before)
 	if err := r.Tick(t.Context()); err != nil || creates.Load() != 1 || s.ConversationState().Session != "next" {
 		t.Fatal("independent Worker blocked resident renewal", err, creates.Load())
 	}
