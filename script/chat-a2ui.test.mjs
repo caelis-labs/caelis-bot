@@ -18,7 +18,7 @@ import {computeAxisScale, formatChartPercent, formatChartValue, normalizeCartesi
 import {DataContext, DataModel, isComponentNode, MessageProcessor, NodeResolver} from '@a2ui/web_core';
 import {canRenderChatA2ui} from '../frontend/src/chat-a2ui-capabilities.ts';
 import {applyChatState, fillChatTemplate} from '../frontend/src/chat-a2ui-actions.ts';
-import {markdownChunks} from '../frontend/src/markdown-chunks.ts';
+import {markdownChunks, messageChunks} from '../frontend/src/markdown-chunks.ts';
 import {budget, calculator, charts, collection, comparison, draft, exam, practice, weather} from './a2ui-chat-examples.mjs';
 
 function render(text, receiving = false, enabled = true, blockOffset = 0) {
@@ -101,15 +101,20 @@ test('bot-core examples work inline and retain useful text on static channels', 
   const {message, diagnostic} = inspectChatSurface(body);
   assert.equal(diagnostic, undefined, JSON.stringify(diagnostic));
   assert.equal(message.version, '1.0');
-  const kind = message.createSurface.components.find(c => ['List', 'Table', 'ChoicePicker'].includes(c.component))?.component;
+  const kind = message.createSurface.components.find(c => ['List', 'Table', 'ChoicePicker', 'FlowChart', 'Timeline', 'LineChart', 'BarChart', 'PieChart'].includes(c.component))?.component;
   assert.ok(kind && !cards.has(kind), example);
   cards.set(kind, body);
  }
- assert.deepEqual([...cards.keys()].sort(), ['ChoicePicker', 'List', 'Table']);
+ assert.deepEqual([...cards.keys()].sort(), ['BarChart', 'ChoicePicker', 'FlowChart', 'LineChart', 'List', 'PieChart', 'Table', 'Timeline']);
  for (const chinese of [false, true]) {
   assert.match(projectChannelCard(cards.get('List'), chinese), /Library.*10:00[\s\S]*Florist.*10:45[\s\S]*Bakery.*11:30/);
   assert.match(projectChannelCard(cards.get('Table'), chinese), /Train.*25 min.*\$8[\s\S]*Bus.*45 min.*\$3/);
   assert.match(projectChannelCard(cards.get('ChoicePicker'), chinese), /Walking[\s\S]*Cycling[\s\S]*Suggest a route/);
+  assert.match(projectChannelCard(cards.get('FlowChart'), chinese), /Dry → 2\. Cycle[\s\S]*Rain → 3\. Take the train/);
+  assert.match(projectChannelCard(cards.get('Timeline'), chinese), /May 1.*Confirm riders[\s\S]*May 8.*8 pm/);
+  assert.match(projectChannelCard(cards.get('LineChart'), chinese), /Wed.*8/);
+  assert.match(projectChannelCard(cards.get('BarChart'), chinese), /Sun.*5 km.*8 km/);
+  assert.match(projectChannelCard(cards.get('PieChart'), chinese), /Lake.*75%/);
  }
  await withCard(cards.get('ChoicePicker'), async ({data, press, find, sent}) => {
   assert.equal(find('send').toJSON().enabled, false);
@@ -287,7 +292,7 @@ test('an invalid or truncated region leaves later Markdown and valid surfaces in
  assert.equal(render('<a2ui>\nmalformed\n\n## Inside closed block\n</a2ui>').blocks[0].closed, true);
 });
 
-test('desktop blocks preserve stable Markdown chunks and have a per-reply limit', () => {
+test('desktop blocks preserve stable Markdown chunks', () => {
  const prefix = Array.from({length: 800}, (_, i) => `Plain paragraph with index ${i}.\n\n`).join('');
  const original = markdownChunks(prefix, true);
  const live = markdownChunks(prefix + '<a2', true);
@@ -295,15 +300,34 @@ test('desktop blocks preserve stable Markdown chunks and have a per-reply limit'
  assert.ok(original.length > 5);
  assert.deepEqual(live.slice(0, original.length - 1), original.slice(0, -1));
  assert.deepEqual(finished.slice(0, original.length - 1), original.slice(0, -1));
- const input = Array.from({length: 8}, () => one + '\n\n' + prefix.slice(0, 5000) + '\n\n').join('');
- let offset = 0;
- const blocks = markdownChunks(input, true).flatMap(source => {
-  const result = render(source, false, true, offset).blocks;
-  offset += (source.match(/^<a2ui>$/gm) ?? []).length;
-  return result;
- });
- assert.deepEqual(blocks.map(block => block.permitted), [true, true, true, true, true, true, false, false]);
- assert.match(render(input).html, /surface-8/);
+});
+
+test('the original decision card is admitted seventh in a nine-card reply, even across streaming chunks', () => {
+ const decision = fileSource('session-decision').trim();
+ assert.ok(compileChatSurface(decision));
+ const table = 'root = Table(headers=["Example"],rows=[["A"]])';
+ const bodies = [table, table, table,
+  'root = LineChart(categories=["A"],series=[{name:"Rate",values:[1]}])',
+  'root = PieChart(slices=[{label:"A",value:1}])',
+  'root = BarChart(categories=["A"],series=[{name:"Rate",values:[1]}])',
+  decision, table, 'root = Text("Roadmap")'];
+ const input = bodies.map(body => `<a2ui>\n${body}\n</a2ui>`).join('\n\n' + 'Paragraph. '.repeat(310) + '\n\n');
+ const chunks = messageChunks(input, true);
+ assert.ok(chunks.length > 1);
+ const renderParts = (parts, receiving) => parts.flatMap(({source, blockOffset}) => render(source, receiving, true, blockOffset).blocks);
+ for (const parts of [[{source: input, blockOffset: 0}], chunks]) {
+  for (const receiving of [true, false]) {
+   const blocks = renderParts(parts, receiving);
+   assert.deepEqual(blocks.map(block => block.body), bodies);
+   assert.deepEqual(blocks.map(block => block.permitted), Array(9).fill(true));
+   assert.ok(blocks.every(block => block.closed && compileChatSurface(block.body)));
+  }
+ }
+ const extended = messageChunks([input, ...Array(91).fill(one)].join('\n\n'), true);
+ for (const receiving of [true, false]) {
+  assert.deepEqual(renderParts(extended, receiving).map(b => b.permitted), Array(100).fill(true));
+ }
+ assert.equal(render(one).blocks[0].permitted, true);
 });
 
 test('bubble projection keeps literal examples and never reveals a desktop-only block', () => {
@@ -423,7 +447,7 @@ test('packaged checker accepts and diagnoses the same files', () => {
  assert.doesNotMatch(offline, /process\.env\.NODE_ENV/, 'React browser bundle needs a build-time mode');
 
  const bundle = new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url);
- for (const [file, status] of [['calculator-original', 1], ['calculator-revised', 0]]) {
+ for (const [file, status] of [['calculator-original', 1], ['calculator-revised', 0], ['session-decision', 0], ['flow-timeline', 0]]) {
   const result = spawnSync(process.execPath, [fileURLToPath(bundle), fileURLToPath(calculatorFile(file))], {encoding: 'utf8'});
   assert.ifError(result.error);
   assert.ok(result.stdout.trim(), `Checker returned no JSON for ${file} (exit ${result.status}): ${result.stderr}`);
@@ -612,6 +636,67 @@ test('chart components validate data strictly at compile time and diagnose malfo
  }
 });
 
+test('forward branches, joins and dated events survive inline and static rendering', async () => {
+ const source = fileSource('flow-timeline');
+ const [{body}] = render(`<a2ui>\n${source}</a2ui>`).blocks;
+ assert.ok(compileChatSurface('root = FlowChart(["Start","Finish"])'));
+ await withCard(body, async ({find}) => {
+  assert.equal(find('flow').toJSON().edges[1].to, 3);
+  assert.equal(find('dates').toJSON().events[2].date, '2026-05-09');
+  assert.equal(find('trend').toJSON().values.length, 30);
+ });
+ for (const chinese of [true, false]) {
+  const text = projectChannelCard(body, chinese);
+  assert.match(text, /天气晴好 → 2\. 沿湖骑行[\s\S]*下雨 → 3\. 改乘地铁[\s\S]*→ 4\. 在市集北门集合/);
+  assert.match(text, /2026-05-01.*确认人数[\s\S]*2026-05-09.*市集见面.*上午 10 点/);
+  assert.match(text, /\| 30 \| 14 km \|/);
+  assert.doesNotMatch(text, /FlowChart|Timeline|<a2ui>/);
+ }
+ const escaped = projectChannelCard('root = Timeline(events=[{date:"May",title:"[link](x)",detail:"/Users/private/file"}])', false);
+ assert.ok(escaped.includes('\\[link\\](x)') && !escaped.includes('private'));
+});
+
+test('rejects malformed flows and timelines at the owning property', () => {
+ for (const edges of ['[{from:1,to:4}]', '[{from:2,to:1}]', '[{from:1,to:1}]', '[{from:1,to:3}]',
+  '[{from:1,to:2},{from:1,to:3}]', '[{from:1,to:2,label:"Y"},{from:1,to:3,label:"Y"}]']) {
+  const body = `root = Card(flow)\nflow = FlowChart(nodes=["A","B","C"],edges=${edges})`;
+  const {diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic.code, 'flow-links');
+  assert.equal(diagnostic.line, 2);
+  assert.match(diagnostic.property, /^(edges|nodes)\./);
+  assert.equal(projectChannelCard(body, false), '');
+ }
+ for (const source of ['FlowChart(nodes=["A","B"],edges=[{from:0,to:2}])', 'FlowChart(nodes=[" "])',
+  'Timeline(events=[])', 'Timeline(events=[{title:"Start"}])', 'Timeline(events=[{title:" ",date:"Today"}])',
+  'Timeline(events=[{title:"Start",date:"May",action:"submit"}])']) assert.equal(compileChatSurface('root = '+source), undefined, source);
+});
+
+test('only inline Cartesian labels and points get the larger budget', () => {
+ const list = n => JSON.stringify(Array.from({length:n}, (_,i) => i+1));
+ for (const kind of ['BarChart', 'LineChart']) {
+  for (const n of [30, 31, 60]) {
+   const pts = list(n);
+   const single = `root = ${kind}(title="Days",categories=${pts},values=${pts})`;
+   const named = `root = ${kind}(title="Days",categories=${pts},series=[{name:"Days",values:${pts}}])`;
+   assert.ok(compileChatSurface(single));
+   assert.ok(compileChatSurface(named));
+   assert.equal(projectChannelCard(single, false), projectChannelCard(named, false));
+  }
+  assert.equal(inspectChatSurface(`root = ${kind}(categories=${list(61)},values=${list(61)})`).diagnostic.limit, 60);
+  for (const spec of ['values=[1,2]', 'values=["one"]', 'values=[1],series=[{name:"X",values:[1]}]', 'series=$relative,values=[1]']) {
+   assert.match(inspectChatSurface(`root = ${kind}(categories=["D"],${spec})`).diagnostic.property, /^values/);
+  }
+ }
+ assert.ok(inspectChatSurface(`root = LineChart(title="${' '.repeat(160)}x",categories=[1],values=[1])`).diagnostic);
+ for (const source of [`$/points = ${list(13)}\nroot = LineChart(categories=${list(13)},values=$/points)`,
+  `root = Table(headers=["A"],rows=[${list(13)}])`, `root = PieChart(slices=${list(13)})`,
+  `root = BarChart(categories=[1],series=${list(13)})`, `root = BarChart(categories=[1],values=[${list(13)}])`,
+  `root = BarChart(categories=[1],series=[{name:"X",values:[1],other:${list(13)}}])`,
+  `root = LineChart(categories=${list(13)},values=sum(${list(13)}))`]) {
+  assert.equal(inspectChatSurface(source).diagnostic?.limit, 12, source);
+ }
+});
+
 test('template charts defer relative data but still validate static axis bounds', () => {
  for (const componentType of ['BarChart', 'LineChart']) {
   const template = [
@@ -626,6 +711,79 @@ test('template charts defer relative data but still validate static axis bounds'
    component: 'chart', componentType, line: 3, column: 1,
   });
  }
+});
+
+test('template charts check literal fields and known lengths independently of row bindings', () => {
+ for (const [chart, property] of [
+  ['BarChart(categories=$labels,values=["bad"])', 'values.0'],
+  ['LineChart(categories=$labels,values=$/missing)', 'values'],
+  ['LineChart(categories=[],values=$points)', 'categories'],
+  ['LineChart(categories=[$label," "],series=$series)', 'categories.1'],
+  ['BarChart(categories=[$label],values=[1,$point])', 'values'],
+  ['BarChart(categories=$labels,series=[{name:"A",values:[]}])', 'series.0.values'],
+  ['LineChart(categories=$labels,series=[{name:$name,values:[1]},{name:"B",values:[1,2]}])', 'series.1.values'],
+  ['LineChart(categories=["A"],series=[{name:" ",values:$points}])', 'series.0.name'],
+  ['BarChart(categories=$labels,series=[{name:"A",values:$points,tone:"neon"}])', 'series.0.tone'],
+  ['BarChart(categories=$labels,series=[$a,$b,$c,$d,$e,$f,$g])', 'series'],
+  ['LineChart(categories=["A","B"],values=[round($point),$/bad])', 'values.1'],
+  ['PieChart(slices=[$slice,{label:$label,value:-1}])', 'slices.1.value'],
+  ['PieChart(slices=[{label:" ",value:$point}])', 'slices.0.label'],
+  ['PieChart(slices=[{label:"A",value:$point,tone:"neon"}])', 'slices.0.tone'],
+  ['PieChart(slices=[{label:$label,value:0}])', 'slices'],
+ ]) {
+  const body = `$/bad = "bad"\n$/rows = []\nroot = List(_template($/rows,chart))\nchart = ${chart}`;
+  const {diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic?.code, 'chart-data', chart);
+  assert.equal(diagnostic.property, property, chart);
+  assert.equal(diagnostic.component, 'chart');
+  assert.equal(diagnostic.line, 4);
+ }
+});
+
+test('template charts render valid rows and localize missing or invalid row data in place', async () => {
+ const {createServer} = await import('vite');
+ const server = await createServer({server:{middlewareMode:true,watch:null,hmr:false}, optimizeDeps:{noDiscovery:true}});
+ try {
+  const views = await server.ssrLoadModule('/src/ChatA2uiCharts.tsx');
+  for (const [kind, args] of [
+   ['BarChart', 'categories=$labels,values=$points'],
+   ['LineChart', 'categories=["A"],series=[{name:$name,values:[calculate("+",round($point),@index())],tone:$tone}]'],
+   ['PieChart', 'slices=[{label:"A",value:$point},{label:$name,value:0}]'],
+  ]) {
+   const body = [
+    '$/rows = [{labels:["A"],points:[7],name:"One",point:7,tone:"success"},{name:"Missing"},{labels:["B"],points:[2,3],name:"Invalid",point:-1,tone:"neon"}]',
+    'root = Column([Text("Before"),List(_template($/rows,chart)),Text("After")])',
+    `chart = ${kind}(title="Report",${args})`,
+   ].join('\n');
+   await withCard(body, async ({find}) => {
+    const view = row => renderToStaticMarkup(createElement(views[`Chat${kind}View`], find('chart', `/rows/${row}`).toJSON()));
+    assert.match(view(0), /<svg.*A.*7/, kind);
+    for (const row of [1, 2]) {
+     const html = view(row);
+     assert.match(html, /Report.*Chart data is missing or invalid\./, kind);
+     assert.doesNotMatch(html, /<svg|@path|neon/);
+    }
+   });
+   for (const [chinese, fallback] of [[false, 'Chart data is missing or invalid.'], [true, '图表数据不完整或有误，无法显示。']]) {
+    const text = projectChannelCard(body, chinese);
+    assert.match(text, /^Before[\s\S]*\| A \| 7 \|[\s\S]*After$/, kind);
+    assert.equal(text.split(`**Report** · ${fallback}`).length, 3, kind);
+    assert.doesNotMatch(text, /@path|neon/);
+   }
+  }
+ } finally { await server.close(); }
+});
+
+test('chart resolution exceptions stay local to the affected row in static channels', t => {
+ const resolve = DataContext.prototype.resolveDynamicValue;
+ t.mock.method(DataContext.prototype, 'resolveDynamicValue', function(value, ...args) {
+  if (value?.['@path'] === 'points' && this.path === '/rows/0') throw Error('private expression failure');
+  return resolve.call(this, value, ...args);
+ });
+ const body = '$/rows = [{points:[1]},{points:[2]}]\nroot = List(_template($/rows,chart))\nchart = BarChart(categories=["A"],values=$points)';
+ const text = projectChannelCard(body, false);
+ assert.match(text, /^- Chart data is missing or invalid\.\n- \| Category[\s\S]*\| A \| 2 \|$/);
+ assert.doesNotMatch(text, /private expression|\| A \| 1 \|/);
 });
 
 test('chart resolution exceptions become field diagnostics at the compiler boundary', t => {

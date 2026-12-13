@@ -3,6 +3,7 @@ package textchannel
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -144,14 +145,27 @@ func CardProjectionSource(item api.Item) api.Item {
 // ProjectReplyContext resumes this exact reply's completed cards. Cancellation
 // returns progress and no deliverable body.
 func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, resolve func(string) (string, error), chinese bool, progress ProjectionProgress) ReplyProjection {
+	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, progress: progress, limit: replyCardLimit}
+	return cards.projectReply(item)
+}
+
+// ProjectLegacyReplyContext reconstructs the six-card body for receipt matching.
+// If cards were omitted, ProjectReplyContext can resume from the returned progress.
+func (p *CardProjector) ProjectLegacyReplyContext(ctx context.Context, item api.Item, resolve func(string) (string, error), chinese bool, progress ProjectionProgress) (ReplyProjection, bool) {
+	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, progress: progress, limit: legacyReplyCardLimit}
+	result := cards.projectReply(item)
+	return result, cards.count > cards.limit
+}
+
+func (cards *replyCards) projectReply(item api.Item) ReplyProjection {
+	ctx := cards.ctx
 	if ctx.Err() != nil {
-		return ReplyProjection{Progress: progress, HasFallback: progress.HasFallback}
+		return ReplyProjection{Progress: cards.progress, HasFallback: cards.progress.HasFallback}
 	}
 	if item.Kind != "assistant" && item.Kind != "tool" {
 		return ReplyProjection{Body: item.Text, Complete: true}
 	}
-	progress.Cards = slices.Clone(progress.Cards)
-	cards := replyCards{ctx: ctx, projector: p, resolve: resolve, chinese: chinese, progress: progress}
+	cards.progress.Cards = slices.Clone(cards.progress.Cards)
 	receiving := item.Status == "inProgress"
 	body := ""
 	if item.Kind == "assistant" {
@@ -189,7 +203,11 @@ func (p *CardProjector) ProjectReplyContext(ctx context.Context, item api.Item, 
 	return ReplyProjection{Body: body, Complete: true, HasFallback: cards.progress.HasFallback, Progress: cards.progress}
 }
 
-const replyCardLimit = 6
+// Static channels share one delivery budget across inline and owned file cards.
+const (
+	replyCardLimit       = 12
+	legacyReplyCardLimit = 6
+)
 
 type replyCards struct {
 	ctx       context.Context
@@ -197,6 +215,7 @@ type replyCards struct {
 	projector *CardProjector
 	resolve   func(string) (string, error)
 	chinese   bool
+	limit     int
 	count     int
 	rendered  map[string]bool
 }
@@ -206,7 +225,7 @@ func (r *replyCards) appendCard(render func() string) string {
 		return ""
 	}
 	r.count++
-	if r.count <= replyCardLimit {
+	if r.count <= r.limit {
 		if r.count <= len(r.progress.Cards) {
 			return r.progress.Cards[r.count-1]
 		}
@@ -220,13 +239,19 @@ func (r *replyCards) appendCard(render func() string) string {
 		r.progress.HasRenderedCard = r.progress.HasRenderedCard || value != ""
 		return card
 	}
-	if r.count == replyCardLimit+1 {
+	if r.count != r.limit+1 {
+		return ""
+	}
+	if r.limit == legacyReplyCardLimit {
 		if r.chinese {
 			return "**卡片** · 其余卡片已省略"
 		}
 		return "**Card** · Additional cards omitted"
 	}
-	return ""
+	if r.chinese {
+		return fmt.Sprintf("**卡片** · 每条回复最多显示 %d 张卡片，其余卡片已省略。", r.limit)
+	}
+	return fmt.Sprintf("**Card** · Only the first %d cards are shown in each reply. Additional cards omitted.", r.limit)
 }
 
 func (r *replyCards) file(file api.Artifact) string {
@@ -235,7 +260,7 @@ func (r *replyCards) file(file api.Artifact) string {
 	}
 	// The first replacement still owns this artifact when replaying completed
 	// cards after a bounded observation. Omitted cards never advance ownership.
-	if file.ID != "" && r.count < replyCardLimit {
+	if file.ID != "" && r.count < r.limit {
 		if r.rendered == nil {
 			r.rendered = make(map[string]bool)
 		}

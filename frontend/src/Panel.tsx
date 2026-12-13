@@ -20,6 +20,8 @@ import { noAmbientTask, observeAmbientTask, type AmbientTask } from './ambient-p
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import { MessageContent } from './MessageContent';
 import { ChatA2uiMount } from './ChatA2uiBlock';
+import { CardViewport, ChatCardViewport } from './ChatA2uiViewport';
+import { HistoryAnchor } from './history-anchor';
 import { ChatA2uiReply, ChatA2uiSubmission, useChatA2uiSubmission } from './chat-a2ui-submit';
 import { ChatA2uiMediaScope } from './ChatA2uiMediaScope';
 import { chatTurnImages } from './chat-a2ui-media';
@@ -808,7 +810,9 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const a2uiSubmission=useChatA2uiSubmission(snapshot,refresh,stage);
  useEffect(()=>{const known=new Set(snapshot?.items.map(i=>i.requestId).filter(Boolean));setOutgoing(previous=>previous.filter(i=>!known.has(i.requestId)));},[snapshot]);
  const [earlierBusy,setEarlierBusy]=useState(false);
- const prepend=useRef<{id:string;top:number}|null>(null);
+ const wasLoadingPage=useRef(false);
+ const [reading]=useState(()=>new HistoryAnchor());
+ const [cards]=useState(()=>new CardViewport());
  const scroll=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),position=useRef<ChatScroll|null>(null);
  const thumb=useRef<HTMLDivElement>(null);
  const scrollbar=useAutoHideScrollbar(scroll,{thumb,enabled:active,isProgrammatic:()=>position.current?.autoAdjusting??false,
@@ -831,7 +835,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  },[]);
  useLayoutEffect(()=>{
   if(!active)return;
-  prepend.current=null;position.current!.latest(true);scrollbar.current?.suppress();setUnread(false);
+  position.current!.latest(true);scrollbar.current?.suppress();setUnread(false);
  },[activation]);
  useLayoutEffect(()=>{
   if(!active)return;
@@ -841,14 +845,17 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    // when the platform reserves space for a vertical scrollbar.
    const reserved=`${viewport.offsetWidth-viewport.clientWidth}px`;
    if(surface.style.getPropertyValue('--chat-scrollbar-width')!==reserved)surface.style.setProperty('--chat-scrollbar-width',reserved);
-   position.current?.layout();
+   if(!position.current)return;
+   position.current.layout();
+   reading.layout(viewport,position.current.following);
    scrollbar.current?.sync();
   };
   layout();
   const resize=new ResizeObserver(layout);
   resize.observe(viewport);resize.observe(content.current!);
-  return()=>resize.disconnect();
- },[active]);
+  const disconnect=cards.connect(viewport,layout);
+  return()=>{resize.disconnect();disconnect();};
+ },[active,cards,reading]);
  const messages=useMemo(()=>withOutgoing(snapshot?.items??[],outgoing).filter(i=>i.kind==='user'||i.kind==='controlNotice'||i.kind==='approvalNotice'&&i.text==='question'||i.kind==='tool'&&(!!i.artifacts?.length||!!i.media?.images.length)||visibleAssistant(i)),[snapshot?.items,outgoing]);
  const a2uiImages=useMemo(()=>chatTurnImages(messages),[messages]);
  const timeAnchors=useRef<ReadonlyMap<string,ChatTimeAnchor>>(new Map());
@@ -893,30 +900,39 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   snapshot?.connectionIssue==='connection'?t('chat.offlineConnection'):
   t('chat.offlineConnection');
  useLayoutEffect(()=>{
+  const paging=earlierBusy||wasLoadingPage.current;
+  wasLoadingPage.current=earlierBusy;
   const el=scroll.current;if(!el||!active)return;
-  if(prepend.current){
-   if(earlierBusy)return;
-   const anchor=el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(prepend.current.id)}"]`);
-   if(anchor){el.scrollTop+=anchor.getBoundingClientRect().top-prepend.current.top;scrollbar.current?.suppress();}
-   prepend.current=null;
-  }else{
-   position.current!.layout();
-   setUnread(!position.current!.following);
-  }
+  position.current!.layout();
+  reading.layout(el,position.current!.following);
+  // Loading earlier rows alone does not mean a new reply arrived.
+  if(!paging)setUnread(!position.current!.following);
  },[contentKey,activity,snapshot?.connection,snapshot?.phase,snapshot?.message,snapshot?.hasEarlier,earlierBusy]);
- const earlier=async()=>{if(earlierBusy)return;setEarlierBusy(true);setError('');const el=scroll.current!;position.current!.following=false;const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(item=>item.getBoundingClientRect().bottom>el.getBoundingClientRect().top);if(anchor)prepend.current={id:anchor.dataset.messageId!,top:anchor.getBoundingClientRect().top};try{await backend('LoadEarlier');await refresh();}catch{prepend.current=null;setError(t('chat.loadEarlierFailed'));}finally{setEarlierBusy(false);}};
+ const earlier=async()=>{
+  if(earlierBusy)return;
+  setEarlierBusy(true);setError('');position.current!.following=false;
+  reading.layout(scroll.current!,false);
+  try{await backend('LoadEarlier');await refresh();}
+  catch{setError(t('chat.loadEarlierFailed'));}
+  finally{setEarlierBusy(false);}
+ };
  const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
  const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&interactionVisible}/>;
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
 
-  <div className="chat-scroll" ref={scroll} tabIndex={0} onScroll={()=>{if(active&&position.current?.scrolled())setUnread(false);}}>
+  <div className="chat-scroll" ref={scroll} tabIndex={0} style={{overflowAnchor:'none'}} onScroll={()=>{
+   if(!active||!position.current)return;
+   const following=position.current.scrolled();
+   reading.layout(scroll.current!,following);
+   if(following)setUnread(false);
+  }}>
    <div className="chat-content" ref={content}>
    {!snapshot?<SetupLoading/>:!messages.length&&!connection&&!awaitingRecovery&&!activity&&!queue.length&&<p className="empty-conversation">{t('chat.emptyConversation')}</p>}
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
-   <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
+   <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><ChatCardViewport.Provider value={cards}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
     <Message item={i} steerTimedOut={timedOutSteers.has(i.requestId)} turnImages={a2uiImages.get(i.turnKey)} workerStatus={i.task?.id?knownWorkerTaskStatusKey(snapshot?.workerStatuses?.[i.task.id]):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
-   </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
+   </div>)}</div></ChatCardViewport.Provider></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}
    {connection&&<article className="message-row assistant state-message">

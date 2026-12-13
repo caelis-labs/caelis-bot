@@ -1,5 +1,6 @@
 import {createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {chatReplyHash, ChatA2uiReply, ChatA2uiSubmission} from './chat-a2ui-submit';
+import {ChatCardDraft} from './ChatA2uiViewport';
 import {useI18n} from './i18n';
 
 type Answer = {label: string; value: string; invalid: boolean};
@@ -27,8 +28,12 @@ export function ChatA2uiForm({title, children}: {title: string; children: ReactN
  const {replyKey, receiving} = useContext(ChatA2uiFormOrigin);
  const submission = useContext(ChatA2uiSubmission);
  const key = useChatA2uiOrigin(replyKey);
- const [checked, setChecked] = useState(false);
- const [tooLong, setTooLong] = useState(false);
+ const form = useContext(ChatCardDraft)?.form;
+ const [checked, setChecked] = useState(form?.checked ?? false);
+ const [tooLong, setTooLong] = useState(form?.tooLong ?? false);
+ useLayoutEffect(() => {
+  if (form) { form.checked = checked; form.tooLong = tooLong; }
+ }, [form, checked, tooLong]);
  const [progress, setProgress] = useState({answered: 0, total: 0});
  const root = useRef<HTMLElement>(null);
  const fields = useRef(new Map<HTMLElement, Answer>());
@@ -95,14 +100,20 @@ export function ChatA2uiForm({title, children}: {title: string; children: ReactN
 }
 
 export function useChatA2uiOrigin(replyKey?: string) {
- const [origin, setOrigin] = useState<{replyKey: string; key: string}>();
+ // Reuse the resolved hash to look up the latest receipt on the first render
+ // after eviction. Otherwise pending controls briefly become editable again.
+ const form = useContext(ChatCardDraft)?.form;
+ const [origin, setOrigin] = useState(form?.origin);
  useEffect(() => {
-  if (!replyKey || !crypto.subtle) return;
+  if (!replyKey || replyKey === origin?.replyKey || !crypto.subtle) return;
   let active = true;
   void chatReplyHash(replyKey).then(hash => {
-   if (active) setOrigin({replyKey, key: 'a2ui-' + hash + '-'});
+   if (!active) return;
+   const resolved = {replyKey, key: 'a2ui-' + hash + '-'};
+   if (form) form.origin = resolved;
+   setOrigin(resolved);
   }).catch(() => {});
   return () => { active = false; };
- }, [replyKey]);
+ }, [replyKey, origin?.replyKey, form]);
  return origin?.replyKey === replyKey ? origin?.key : undefined;
 }

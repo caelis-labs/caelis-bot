@@ -1,11 +1,14 @@
 import {DataContext} from '@a2ui/web_core';
 import {inspectChatSurface} from './chat-a2ui-compile.ts';
+import type {FlowChart, Timeline} from './chat-a2ui-catalog.ts';
 import {fieldText} from './chat-a2ui-functions.ts';
 import {formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const labels = {
- en: {button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No', category: 'Category', item: 'Item', share: 'Share'},
- zh: {button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否', category: '项目', item: '项目', share: '占比'},
+ en: {button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No', category: 'Category', item: 'Item', share: 'Share',
+  chartUnavailable: 'Chart data is missing or invalid.'},
+ zh: {button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否', category: '项目', item: '项目', share: '占比',
+  chartUnavailable: '图表数据不完整或有误，无法显示。'},
 };
 
 function literal(value: unknown) {
@@ -17,6 +20,11 @@ function literal(value: unknown) {
 
 const bold = (value: string) => value ? `**${value}**` : '';
 const join = (pieces: string[], separator = '\n\n') => pieces.filter(Boolean).join(separator);
+
+function chartValue(context: DataContext, value: unknown) {
+ try { return context.resolveDynamicValue<unknown>(value); }
+ catch { return undefined; }
+}
 
 export function projectChannelCard(source: string, chinese: boolean): string {
  const copy = labels[chinese ? 'zh' : 'en'];
@@ -63,16 +71,31 @@ export function projectChannelCard(source: string, chinese: boolean): string {
      return join([line(headers), line(headers.map(() => '---')),
       ...(Array.isArray(rows) ? rows.filter(Array.isArray).map(row => line(headers.map((_, index) => literal(row[index])))) : [])], '\n');
     }
+    case 'FlowChart': {
+     const {nodes, edges}: FlowChart = {nodes: node.nodes, edges: node.edges};
+     const steps = nodes.map((name, index) => {
+      const paths = edges?.filter(edge => edge.from === index + 1).map(edge =>
+       join([literal(edge.label), `→ ${edge.to}. ${literal(nodes[edge.to - 1])}`], ' '));
+      return join([`${index + 1}. ${literal(name)}`, ...(paths ?? []).map(path => `   - ${path}`)], '\n');
+     });
+     return join([bold(literal(node.title)), steps.join('\n')]);
+    }
+    case 'Timeline': {
+     const events: Timeline['events'] = node.events;
+     return join([bold(literal(node.title)), events.map(event => '- ' + join([
+      bold(literal(event.date)), literal(event.title), literal(event.detail),
+     ], ' · ')).join('\n')]);
+    }
     case 'LineChart':
     case 'BarChart': {
      const parsed = normalizeCartesianChart({
-      categories: resolve(node.categories),
-      series: resolve(node.series),
+      title: node.title, categories: chartValue(context, node.categories),
+      series: chartValue(context, node.series), values: chartValue(context, node.values),
       yMin: node.yMin,
       yMax: node.yMax,
       unit: node.unit,
-     });
-     if (!parsed.data) return '';
+     }, copy.value);
+     if (!parsed.data) return field(literal(node.title), copy.chartUnavailable);
      const {categories, series, unit} = parsed.data;
      const headers = [literal(copy.category), ...series.map(s => literal(s.name))];
      const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
@@ -85,10 +108,10 @@ export function projectChannelCard(source: string, chinese: boolean): string {
     }
     case 'PieChart': {
      const parsed = normalizePieChart({
-      slices: resolve(node.slices),
+      slices: chartValue(context, node.slices),
       unit: node.unit,
      });
-     if (!parsed.data) return '';
+     if (!parsed.data) return field(literal(node.title), copy.chartUnavailable);
      const {slices, unit} = parsed.data;
      const showPercent = node.showPercent !== false;
      const headers = showPercent ? [literal(copy.item), literal(copy.value), literal(copy.share)] : [literal(copy.item), literal(copy.value)];

@@ -1,10 +1,50 @@
 import {test} from 'node:test';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,symlinkSync,readFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,symlinkSync,readFileSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
-import {readManifest,validateManifest,verifyPack,importPack,manifestPath} from './asset-pack.mjs';
+import {readManifest,validateManifest,verifyPack,importPack,manifestPath,sha256} from './asset-pack.mjs';
+
+test('chat rendering notices match the locked packages and their full license texts', () => {
+ const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trimEnd();
+ const notices = text('ASSET-LICENSE.md');
+ const {packages} = JSON.parse(text('package-lock.json'));
+ for (const [title, file] of [['highlight.js', 'LICENSE'], ['lowlight', 'license'], ['KaTeX', 'LICENSE']]) {
+  const dir = `node_modules/${title.toLowerCase()}`;
+  const {version, license} = JSON.parse(text(`${dir}/package.json`));
+  assert.equal(version, packages[dir].version);
+  assert.equal(license, packages[dir].license);
+  const expected = [`### ${title} ${version} (${license})`, '', '```text', text(`${dir}/${file}`), '```'];
+  assert.ok(notices.includes(expected.join('\n')), title);
+ }
+});
+
+test('KaTeX font notices preserve the embedded copyrights, reserved names and SIL OFL 1.1', () => {
+ const notices = readFileSync('ASSET-LICENSE.md', 'utf8').replaceAll('\r\n', '\n');
+ const fonts = notices.match(/### KaTeX fonts and glyphs \(OFL-1\.1\)\n\n```text\n([\s\S]*?)\n```/)?.[1];
+ assert.ok(fonts, 'missing KaTeX font notice');
+ const [header] = fonts.split('\n\n');
+ const ofl = fonts.slice(fonts.indexOf('This Font Software is licensed'));
+ // https://openfontlicense.org/documents/OFL.txt without the example copyright header or trailing newline.
+ assert.equal(sha256(ofl), 'b78167acd159f58d6c0adb7ee0c0e476e20911356aeab76c91babb227eef8b31');
+ const dir = 'node_modules/katex/dist/fonts';
+ const names = new Set();
+ for (const file of readdirSync(dir).filter(file => file.endsWith('.ttf'))) {
+  const family = file.split('-')[0];
+  names.add(family);
+  // Each TrueType name ID 13 records a single reserved name, encoded as UTF-16BE.
+  const single = header.replace(/with Reserved Font Names [^.]*/, `with Reserved Font Name ${family}`);
+  const metadata = Buffer.from(`${single}\n\n${ofl.split('\n')[0]}`, 'utf16le').swap16();
+  assert.ok(readFileSync(join(dir, file)).includes(metadata), file);
+ }
+ assert.ok(names.size > 0);
+ assert.deepEqual(new Set(header.match(/KaTeX_\w+/g)), names);
+});
+
+test('the embedded frontend carries the same notices as desktop and headless packages', () => {
+ assert.deepEqual(readFileSync('frontend/dist/ASSET-LICENSE.md'), readFileSync('ASSET-LICENSE.md'));
+});
 
 test('every byte-pinned finished asset disables checkout newline conversion',()=>{
  const files=readManifest().files.map(f=>f.path);
