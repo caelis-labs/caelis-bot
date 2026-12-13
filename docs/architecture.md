@@ -214,11 +214,14 @@ at the cutoff is recent. Missing earlier samples cannot establish a decline.
 Count distinct admitted user messages (including steer) and the last completed
 reply to each human turn. Exclude progress, tools, controls, automated turns,
 Worker internals and replay duplicates. Caelis confirms a final answer only
-when the turn succeeds with an eligible trailing text segment. Legacy bubbles
-without phase evidence cannot increase the earlier rate. Allow at most one
-possible recent reply per human turn with no confirmed answer when testing
-for a decline. The existing IM keys and timestamps survive restart and paging.
-Runtime completion counts and native history scans are unnecessary.
+when the turn succeeds with an eligible trailing text segment. A closed
+bubble alone can also be progress. On reconnect and older pages Core can
+omit transient lifecycle events. Retain confirmed replies by durable owner,
+turn and message ID. Unmarked trailing text and legacy bubbles cannot
+increase the earlier rate. Allow at most one possible recent reply per
+human turn with no confirmed answer when testing for a decline. The existing
+IM keys and timestamps survive restart and paging. Runtime completion
+counts and native history scans are unnecessary.
 Unavailable evidence defers renewal without blocking input.
 
 A committed binding routes future input. A failed switch leaves the source

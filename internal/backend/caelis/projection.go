@@ -535,6 +535,9 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		}
 		v.InputScopes[id] = scope
 	}
+	if prev := v.ReplyCandidates[turn]; prev != "" && prev != id {
+		resolveReplyCandidate(v, turn, "commentary")
+	}
 	status, phase := "completed", ""
 	if kind == "assistant" {
 		// Final closes a display bubble, including progress before a tool.
@@ -550,8 +553,6 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 			}
 			v.ReplyCandidates[turn] = id
 		}
-	} else {
-		delete(v.ReplyCandidates, turn)
 	}
 	for i := len(v.Items) - 1; i >= 0; i-- {
 		if v.Items[i].ID == id {
@@ -605,17 +606,62 @@ func endAssistantSegment(v *view, e wire.Envelope) {
 		turn = value(v.State.Run.TurnId)
 	}
 	finishAssistantStream(v, turn)
+	phase := "commentary"
+	if e.Kind == "caelis/lifecycle" && e.Lifecycle != nil && e.Lifecycle.State == "completed" &&
+		value(e.TurnId) != "" && (e.SessionId == nil || *e.SessionId == v.State.SessionId) {
+		phase = "final_answer"
+	}
+	resolveReplyCandidate(v, turn, phase)
+}
+
+func resolveReplyCandidate(v *view, turn, phase string) {
 	id := v.ReplyCandidates[turn]
-	delete(v.ReplyCandidates, turn)
-	if id == "" || e.Kind != "caelis/lifecycle" || e.Lifecycle == nil || e.Lifecycle.State != "completed" ||
-		value(e.TurnId) == "" || e.SessionId != nil && *e.SessionId != v.State.SessionId {
+	if id == "" {
 		return
 	}
+	delete(v.ReplyCandidates, turn)
 	for i := len(v.Items) - 1; i >= 0; i-- {
 		item := &v.Items[i]
 		if item.ID == id && item.TurnKey == turn && item.Kind == "assistant" {
-			item.WorkerPhase = "final_answer"
+			item.WorkerPhase = phase
 			return
+		}
+	}
+}
+
+// Core persists closed text bubbles but can omit the transient lifecycle on
+// replay. Only the trailing candidate of each turn is uncertain. A tool,
+// thought, steer or terminal event already resolved all other segments.
+func reconcileReplayedReplies(v, prior *view, head wire.RunState) {
+	if len(v.ReplyCandidates) == 0 {
+		return
+	}
+	settled := map[string]string{}
+	if prior != nil && prior.State.SessionId == v.State.SessionId {
+		for _, item := range prior.Items {
+			// Live commentary is provisional until its candidate is resolved.
+			if item.Kind == "assistant" && item.Status == "completed" && v.ReplyCandidates[item.TurnKey] == item.ID &&
+				prior.ReplyCandidates[item.TurnKey] != item.ID {
+				settled[item.TurnKey] = item.WorkerPhase
+			}
+		}
+	}
+	for i := range v.Items {
+		item := &v.Items[i]
+		if item.Kind != "assistant" || item.Status != "completed" || v.ReplyCandidates[item.TurnKey] != item.ID {
+			continue
+		}
+		// An empty phase contributes only an upper bound for recent activity.
+		// Keep that candidate for any later live lifecycle on the same turn.
+		item.WorkerPhase = settled[item.TurnKey]
+		if item.TurnKey == value(head.TurnId) {
+			switch value(head.Status) {
+			case "failed", "cancelled", "interrupted", "stopped":
+				item.WorkerPhase = "commentary"
+			}
+		}
+		if item.WorkerPhase != "" {
+			delete(v.ReplyCandidates, item.TurnKey)
 		}
 	}
 }
@@ -851,6 +897,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			staged.HeadTarget = retainHeadTarget(staged.HeadTarget, v.HeadTarget)
 			observeStateHead(staged, bootstrap.Run)
 			staged.State = *bootstrap
+			reconcileReplayedReplies(staged, v, bootstrap.Run)
 			staged.ApprovalDirty = false
 			v = staged
 			s.state.Views[sid] = v
@@ -876,6 +923,8 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			return fmt.Errorf("未知状态投影 %s", d.Kind)
 		}
 		if d.Kind == "sync" {
+			// Exact catch-up can also replay canonical text before sync.
+			reconcileReplayedReplies(v, nil, bootstrap.Run)
 			v.CommandCaughtUp = true
 			if cursor == "" || snapshotID != "" || d.HistoryBefore != nil {
 				v.HistoryBefore = value(d.HistoryBefore)

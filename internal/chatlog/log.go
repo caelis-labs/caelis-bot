@@ -338,6 +338,13 @@ func mergeObservedItem(item, old api.Item) api.Item {
 	item.ChatHistoryOnly = item.ChatHistoryOnly || old.ChatHistoryOnly
 	if api.IsCaelisChatOwner(item.ChatOwner) {
 		preserveCaelisDisplay(&item, old)
+		// A bounded reconnect or an older page can recover the text without
+		// the successful lifecycle. The IM may be its only surviving witness.
+		if item.Kind == "assistant" && old.Kind == "assistant" && item.ChatOwner == old.ChatOwner &&
+			item.ID == old.ID && item.TurnKey != "" && item.TurnKey == old.TurnKey &&
+			old.Status == "completed" && old.WorkerPhase == "final_answer" {
+			item.WorkerPhase = old.WorkerPhase
+		}
 	}
 	if item.Kind == "assistant" && (old.Status == "completed" || old.Status == "incomplete") && item.Status == "inProgress" {
 		old.ChatOwner = item.ChatOwner

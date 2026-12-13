@@ -29,8 +29,8 @@ type Activity struct {
 	LastUser, First, OldestRecent time.Time
 	Duplicate                     bool
 	Prior, Recent                 int
-	// Older Caelis bubbles did not distinguish progress from replies. Only
-	// possible recent replies can make a decline less certain.
+	// Legacy and replayed Caelis bubbles may lack a terminal observation.
+	// Only possible recent replies can make a decline less certain.
 	AmbiguousRecent int
 }
 

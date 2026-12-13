@@ -305,3 +305,107 @@ func exerciseRetainedBackgroundGrant(t *testing.T, ctx context.Context, s *Sessi
 	}
 	t.Log("real legacy grant accepted its original wake once; native revocation read back and further wake rejected")
 }
+
+func TestNativeIdleReplyReplay(t *testing.T) {
+	ctx, fixture, model, selector := nativeResidentHost(t)
+	vault, err := notebook.OpenVault(filepath.Join(fixture.Root, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	open := func() (*Session, *backend.Service) {
+		t.Helper()
+		s := New(Options{Directory: filepath.Join(fixture.Root, "bot"), Settings: fixture.settings,
+			Execution: api.ExecutionSettings{Model: selector, Effort: "low", ApprovalMode: "workspace-write"}})
+		service := backend.NewService(s, nil, nil, nil, nil)
+		service.ConfigureChat(filepath.Join(fixture.Root, "chat.sqlite"))
+		t.Cleanup(func() { _ = service.Shutdown() })
+		if err := s.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: vault.Path(), Instructions: "Fixture Bot."}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitAcceptance(t, ctx, func() bool { return s.ResidentRenewalReady() && s.Snapshot().CanSend })
+		return s, service
+	}
+	restart := func() (*Session, *backend.Service) {
+		t.Helper()
+		fixture.stopForeground(t)
+		fixture.start(t, ctx)
+		return open()
+	}
+	s, service := open()
+	const live, offline = "CASE_LIVE_REPLY", "CASE_OFFLINE_REPLY"
+	model.set(live, modelStep{Reply: "observed answer"})
+	submitAcceptance(t, ctx, s, live)
+	first := s.Snapshot()
+	if len(first.Items) != 2 || first.Items[1].WorkerPhase != "final_answer" {
+		t.Fatal("live lifecycle did not confirm the reply")
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	check := func(recent, ambiguous int) {
+		t.Helper()
+		snap := s.Snapshot()
+		service.ObserveChat(snap)
+		a, err := service.BotConversationActivity(ctx, "", first.ChatOwner, cutoff)
+		if err != nil || snap.ChatOwner != first.ChatOwner || a.Recent != recent || a.AmbiguousRecent != ambiguous {
+			t.Fatal("unexpected native reply evidence", a, err)
+		}
+		t.Logf("recent=%d ambiguous=%d", a.Recent, a.AmbiguousRecent)
+	}
+	check(2, 0)
+	if err := service.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	s, service = restart()
+	replayed := s.Snapshot()
+	if replayed.RuntimeOwner == first.RuntimeOwner || len(replayed.Items) != 2 ||
+		replayed.Items[1].ID != first.Items[1].ID || replayed.Items[1].WorkerPhase != "final_answer" {
+		t.Fatal("replacement lost the confirmed native reply")
+	}
+	check(2, 0)
+
+	// Disconnect the Bot while the model is blocked. Let the original Host
+	// finish without a Bot observer, then discard its transient event spool.
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	model.set(offline, modelStep{Entered: entered, Block: release, Reply: "offline answer"})
+	input := api.Submission{ID: "offline-input", Text: offline}
+	if r, err := s.Submit(ctx, input, nil); err != nil || r.Outcome != "accepted" {
+		t.Fatal("offline input not admitted", r.Outcome, err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitAcceptance(t, ctx, func() bool {
+		snap := s.Snapshot()
+		return len(snap.Items) == 3 && snap.Items[2].RequestID == input.ID && snap.CanInterrupt
+	})
+	check(3, 0)
+	if err := service.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitAcceptance(t, ctx, func() bool {
+		var state wire.SessionState
+		if err := s.client.json(ctx, "GET", "/sessions/"+idPath(s.state.Session.SessionId)+"/state", nil, &state, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		return !nativeRunActive(state)
+	})
+	s, service = restart()
+	latest := s.Snapshot()
+	if !latest.HasEarlier || len(latest.Items) != 2 || latest.Items[1].Text != "offline answer" || latest.Items[1].WorkerPhase != "" {
+		t.Fatal("missing or overclassified offline reply")
+	}
+	check(3, 1)
+	if err := s.LoadEarlier(ctx); err != nil || len(s.Snapshot().Items) != 4 {
+		t.Fatal("original turn not recovered on earlier page", err)
+	}
+	check(3, 1)
+	if len(model.seen(live)) != 1 || len(model.seen(offline)) != 1 {
+		t.Fatal("replayed a native prompt")
+	}
+}

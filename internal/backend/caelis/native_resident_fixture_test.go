@@ -16,7 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
-func nativeResidentFixture(t *testing.T, configureResident func(*bot.Runtime, *Session, string)) (context.Context, *Session, *bot.Runtime, *acceptanceModel) {
+func nativeResidentHost(t *testing.T) (context.Context, *nativeHostFixture, *acceptanceModel, string) {
 	t.Helper()
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if bin == "" {
@@ -50,7 +50,14 @@ func nativeResidentFixture(t *testing.T, configureResident func(*bot.Runtime, *S
 	if err := host.json(ctx, "POST", "/configuration/connect-model", wire.ConnectModelRequest{OperationId: &op, ExpectedRevision: &status.Configuration.Revision, Config: wire.ConnectConfig{Provider: "custom-responses", Model: "gpt-5.4-mini", ReasoningLevels: []string{"low", "medium", "high"}, ImageInput: pointer(true), BaseUrl: pointer(server.URL + "/v1"), ApiKey: pointer("SYNTHETIC_ONLY")}}, &connected, op, string(status.Configuration.Revision)); err != nil || !succeeded(connected.Outcome) {
 		t.Fatal("synthetic model setup", connected, err)
 	}
-	modelSelector := fixtureModelSelector(t, ctx, host, "gpt-5.4-mini")
+	t.Cleanup(host.http.CloseIdleConnections)
+	return ctx, hostFixture, model, fixtureModelSelector(t, ctx, host, "gpt-5.4-mini")
+}
+
+func nativeResidentFixture(t *testing.T, configureResident func(*bot.Runtime, *Session, string)) (context.Context, *Session, *bot.Runtime, *acceptanceModel) {
+	t.Helper()
+	ctx, fixture, model, modelSelector := nativeResidentHost(t)
+	root, settings := fixture.Root, fixture.settings
 	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
 	if err != nil {
 		t.Fatal(err)

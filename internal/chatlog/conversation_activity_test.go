@@ -3,6 +3,7 @@ package chatlog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -118,4 +119,40 @@ func TestActivityDeadlineWhileOriginalWriterOwnsFlush(t *testing.T) {
 			t.Fatal(err, time.Since(start))
 		}
 	})
+}
+
+func TestCaelisReplyEvidenceOutsideLoadedPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.sqlite")
+	owner := api.CaelisChatOwner("store", "principal", "original")
+	other := api.CaelisChatOwner("store", "principal", "other")
+	at := time.Now().Truncate(time.Microsecond)
+	user := api.Item{ID: api.ChatID(owner, "turn/user"), ChatOwner: owner, TurnKey: "turn", Kind: "user", Text: "question", Status: "completed", SeenAt: at.UnixMicro()}
+	answer := api.Item{ID: api.ChatID(owner, "turn/assistant/id"), ChatOwner: owner, TurnKey: "turn", Kind: "assistant", Text: "same", Status: "completed", WorkerPhase: "final_answer", SeenAt: at.Add(time.Second).UnixMicro()}
+	items := []api.Item{user, answer}
+	for i := range pageSize {
+		items = append(items, api.Item{ID: fmt.Sprintf("filler-%d", i), Kind: "assistant", Text: "other", Status: "completed"})
+	}
+	log := Open(path)
+	log.Observe(items)
+	log.Close()
+	log = Open(path)
+	defer log.Close()
+	replay := answer
+	replay.WorkerPhase, replay.SeenAt = "", at.Add(time.Hour).UnixMicro()
+	foreign := replay
+	foreign.ChatOwner, foreign.ID = other, api.ChatID(other, "turn/assistant/id")
+	log.Observe([]api.Item{replay, foreign})
+	a, err := log.ConversationActivity(t.Context(), "", owner, at.Add(time.Minute), nil)
+	if err != nil || a.Prior != 2 || a.Recent != 0 || a.AmbiguousRecent != 0 {
+		t.Fatal("replay reclassified or moved a settled answer", a, err)
+	}
+	if err := log.LoadEarlier(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []api.Item{answer, foreign} {
+		got, err := log.Find(t.Context(), want.ID)
+		if err != nil || got.WorkerPhase != want.WorkerPhase || got.ChatOwner != want.ChatOwner || got.SeenAt != want.SeenAt {
+			t.Fatal("phase or time crossed conversation ownership", got, err)
+		}
+	}
 }
