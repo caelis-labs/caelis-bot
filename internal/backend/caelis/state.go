@@ -84,6 +84,7 @@ type view struct {
 	ApprovalDirty   bool                             `json:"approvalDirty,omitempty"`
 	ApprovalVersion uint64                           `json:"-"`
 	Turns           map[string]string                `json:"turns,omitempty"`
+	ReplyCandidates map[string]string                `json:"replyCandidates,omitempty"`
 	RetiredTurns    map[string]bool                  `json:"retiredTurns,omitempty"`
 	Observed        uint64                           `json:"-"`
 	State           wire.SessionState                `json:"state"`
@@ -113,8 +114,7 @@ func (r callRecord) handoffFrom(id, session, turn string) bool {
 }
 
 type binding struct {
-	Completions     api.ResidentCompletions `json:"residentCompletions,omitzero"`
-	Continuity      continuity.State        `json:"continuity,omitempty"`
+	Continuity      continuity.State `json:"continuity,omitempty"`
 	migrationSource json.RawMessage
 
 	Context            contextseed.State                    `json:"context,omitempty"`
@@ -194,17 +194,6 @@ func loadBinding(path string) (binding, error) {
 	}
 	if json.Unmarshal(upgraded, &b) != nil || b.Version != 2 || b.Operations == nil || b.Views == nil || b.Calls == nil {
 		return b, errors.New("Caelis 连接记录无法识别，请保留文件")
-	}
-	// Migrate only the resident's canonical, already materialized turn IDs.
-	if v := b.Views[b.Session.SessionId]; v != nil && b.Completions.Session == "" {
-		for turn, status := range v.Turns {
-			if status == "completed" {
-				b.Completions.Record(b.Session.SessionId, turn)
-			}
-			if b.Completions.Count(b.Session.SessionId) >= api.RenewalTurnThreshold {
-				break
-			}
-		}
 	}
 	// Older settled records encoded an absent raw body as JSON null. Preserve
 	// their original outcome/digest; null is absence, not an input to reconcile.

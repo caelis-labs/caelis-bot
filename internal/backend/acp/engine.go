@@ -39,8 +39,7 @@ type operation struct {
 }
 
 type savedSession struct {
-	Completions                             api.ResidentCompletions `json:"residentCompletions,omitzero"`
-	LastActivityAt                          int64                   `json:",omitempty"`
+	LastActivityAt                          int64 `json:",omitempty"`
 	Version                                 int
 	RenewedBy                               string
 	Renewals                                map[string]renewal
@@ -204,13 +203,6 @@ func readSession(path string) (*session, error) {
 	}
 	if json.Unmarshal(data, &s.savedSession) != nil || s.Version != 1 || s.Operations == nil || (s.Session != "" && !filepath.IsAbs(s.Workspace)) {
 		return nil, errors.New("invalid saved ACP session binding")
-	}
-	if s.Task.ID == "" && s.Completions.Session == "" {
-		for _, op := range s.Operations {
-			if op.Terminal == "completed" {
-				s.Completions.Record(s.Session, op.Turn)
-			}
-		}
 	}
 	if s.Task.ID != "" && s.LastActivityAt == 0 {
 		for _, item := range s.Items {

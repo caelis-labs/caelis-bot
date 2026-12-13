@@ -351,6 +351,7 @@ func TestInstalledA2uiReference(t *testing.T) {
 	text := strings.Join(strings.Fields(string(body)), " ")
 	for _, required := range []string{
 		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
+		"• FlowChart(", "• Timeline(", "Desktop and Web display cards as the user scrolls", "12 cards including files", "60", "values=", "edges=", "events=",
 		"plain text", "original Session", "Web cannot submit", "static Markdown",
 		"cannot grant permission", "original receipt", "Keep secrets out",
 	} {

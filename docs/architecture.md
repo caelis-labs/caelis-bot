@@ -185,14 +185,44 @@ Explicit peer overrides use their own preparation and start operations. The
 target saves the selection with the original binding before it accepts start.
 Peers without those operations reject the override before execution.
 
-The host applies one daily policy to Codex, Caelis (including Core-managed
-ACP) and direct ACP. The local calendar day starts at 04:00. Renewal requires
-four hours without human input, no ordinary conversation since that boundary
-and 200 distinct completed turns in this resident. The binding retains up to
-200 native IDs across restarts. Actual callbacks count, Worker sessions do not.
-The clock, readiness transitions, wake and the first ordinary prompt share
-one attempt. Pending turns, approvals, answers and bound replies take priority.
-Human controls refresh the quiet period. Automated notices and timers do not.
+[Bot](../internal/bot/idle_conversation.go) applies one daily policy to Codex,
+Caelis (including Core-managed ACP) and direct ACP. The local day starts at
+04:00. Renewal requires four hours without human interaction and no ordinary
+conversation since that boundary. Approvals and answers refresh the human
+clock across providers. Automated notices and timers do not. Startup, clock,
+readiness transitions, wake and the first ordinary prompt share one attempt
+per logical day. Persist the day before dispatch. Pending turns, approvals,
+answers and bound replies take priority. A pending Caelis approval or operation
+can stay with an independently bound Worker through renewal. Unattributed
+requests still block adoption. Adapters retain native readiness, receipt
+reconciliation and atomic adoption of the observed session and turn.
+
+The [SQLite IM](../internal/chatlog/conversation_activity.go) supplies the last
+ordinary user input across providers and the first admitted user input for
+the current durable ChatOwner. Check before admitting the triggering request.
+An ingress receipt alone has no weight. A retry from the same channel and
+pairing keeps its original receipt and owner across renewal and restart.
+It neither dispatches again nor advances the human clock. Empty or
+unattributed sessions stay put. After 72 hours without human interaction,
+renew without reading density. A session aged at least 30 × 24 hours also
+qualifies. From 6 × 24 hours until then, compare the last 72 hours with the
+entire interval from first input up to that window.
+Renew if the recent daily rate is at most one quarter of the earlier rate.
+Use elapsed durations including quiet and fractional days. A message exactly
+at the cutoff is recent. Missing earlier samples cannot establish a decline.
+
+Count distinct admitted user messages (including steer) and the last completed
+reply to each human turn. Exclude progress, tools, controls, automated turns,
+Worker internals and replay duplicates. Caelis confirms a final answer only
+when the turn succeeds with an eligible trailing text segment. A closed
+bubble alone can also be progress. On reconnect and older pages Core can
+omit transient lifecycle events. Retain confirmed replies by durable owner,
+turn and message ID. Unmarked trailing text and legacy bubbles cannot
+increase the earlier rate. Allow at most one possible recent reply per
+human turn with no confirmed answer when testing for a decline. The existing
+IM keys and timestamps survive restart and paging. Runtime completion
+counts and native history scans are unnecessary.
+Unavailable evidence defers renewal without blocking input.
 
 A committed binding routes future input. A failed switch leaves the source
 available and an uncertain creation keeps its original native receipt.
@@ -672,8 +702,35 @@ Weixin uses explicit numbered plain-text commands. Both adapters resolve the
 same native choices and original receipts. The host accepts the previous
 Weixin question digest for upgrade reconciliation only.
 
-Inline Express and owned A2UI attachments share a static Markdown projection
-through the pinned desktop compiler and catalog. The packaged projector runs
+Desktop and Web keep the shared History scrollport and Markdown flow. Inline
+Express blocks and owned card files have stable slots. A shared IntersectionObserver
+selects the viewport and up to 12 neighboring slots per side within 2,000 CSS px.
+Visible surfaces take priority over React transitions for the nearby cards.
+ResizeObserver records the measured size for eviction. Reading uses the first
+visible block's scroll coordinate, including when an earlier page arrives during
+a gesture. ChatScroll retains ownership of following the tail. Focus stays on
+mounted controls. Edited bindings live in the slot until it leaves history.
+Hiding the window releases temporary controls and retains mounted root Form
+editors. After viewport eviction, the slot reuses the resolved form key so the
+first render can consult the current submission outcome. History owns requests
+and receipts. An inline Form's display ordinal never selects a receipt. Source
+positions that could submit under the original six-slot parser keep their original
+reply and slot hash. Other positions use a versioned reply and source offset.
+A Form looks up exactly one identity. File-backed Forms retain their file keys.
+
+[React Activity](https://react.dev/reference/react/Activity) keeps hidden DOM
+and cleans up effects. CSS content visibility still creates the SDK model.
+[TanStack Virtual](https://tanstack.com/virtual/latest/docs/api/virtualizer),
+[React Virtuoso](https://virtuoso.dev/react-virtuoso/api-reference/virtuoso/)
+and [Virtua](https://github.com/inokawa/virtua) provide MIT-licensed list
+virtualization. One list item can contain a hundred cards. Adopting a list
+virtualizer here would require splitting Markdown into rows and coordinating
+another owner of dynamic measurement and scroll position. The observer approach
+keeps the existing row keys, paragraph order and pagination, with one lightweight
+DOM slot per card. It does not virtualize prose or the Markdown parser.
+
+Telegram and Weixin share a budget of 12 inline and owned file cards per reply.
+Both use a static Markdown projection through the pinned desktop compiler and catalog. The packaged projector runs
 without a browser or OS capabilities and reads only owned card handles. It
 renders initial display data, with no event bindings. Telegram uses the existing
 rich Markdown and HTML fallback. Weixin carries Markdown in an iLink text item.

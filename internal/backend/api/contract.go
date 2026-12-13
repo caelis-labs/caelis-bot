@@ -478,6 +478,7 @@ type Submission struct {
 }
 type Receipt struct {
 	ChatOwner string `json:"-"` // native conversation that owns this receipt
+	Replayed  bool   `json:"-"` // admission read a prior request without a new dispatch
 	// Deferred means admission refused before creating any native operation.
 	// Only meaningful with rejected; the same ID may safely wait and try again.
 	Deferred bool   `json:"deferred,omitempty"`

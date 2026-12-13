@@ -15,6 +15,7 @@ export default defineConfig({
       const output = resolve('frontend/dist');
       mkdirSync(resolve(output, 'models'), { recursive: true });
       cpSync(resolve('frontend/public/icons'), resolve(output, 'icons'), { recursive: true });
+      cpSync('ASSET-LICENSE.md', resolve(output, 'ASSET-LICENSE.md'));
       for (const file of runtimeFiles) {
         mkdirSync(resolve(output,file,'..'),{recursive:true});
         cpSync(resolve('frontend/public', file), resolve(output, file));
@@ -24,5 +25,10 @@ export default defineConfig({
   base: './',
   server: { host: '127.0.0.1', port: 9246, strictPort: true },
   preview: { host: '127.0.0.1', port: 9246, strictPort: true },
-  build: { outDir: 'dist', emptyOutDir: true, copyPublicDir: false, rollupOptions: {input: {desktop:resolve('frontend/index.html'),web:resolve('frontend/web.html')}} },
+  build: {
+    // Even the smallest KaTeX font must satisfy the Web surface's font-src 'self'.
+    assetsInlineLimit: file => file.includes('KaTeX_') ? false : undefined,
+    outDir: 'dist', emptyOutDir: true, copyPublicDir: false,
+    rollupOptions: {input: {desktop:resolve('frontend/index.html'),web:resolve('frontend/web.html')}},
+  },
 });

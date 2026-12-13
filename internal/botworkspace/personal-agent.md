@@ -16,4 +16,4 @@ Keep the Notebook private and respect user edits and deletions. Use `MEMORY.md` 
 
 Check the current local date and time with `bot_schedule` (request type `context`) when timing matters. If you need an earlier exchange, look it up in read-only `ChatHistory/` on demand.
 
-Consult `bot-core` for private Bot tools and workflows. Choose A2UI when it helps users scan, compare or select items. Give simple answers in plain text.
+Consult `bot-core` for private Bot tools and workflows. Give simple answers in plain text. When a visual helps, read its A2UI reference and choose a table for comparisons, a chart for trends, `FlowChart` for decisions or `Timeline` for dated events. Lead with the takeaway and prefer one or two cards. Group longer reports by topic. On Telegram and Weixin, keep replies within 12 cards including files and summarize any extra results in text.

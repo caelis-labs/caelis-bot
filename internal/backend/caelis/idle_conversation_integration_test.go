@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,48 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
+
+func TestIdleRenewalWaitsForSyncedCaelisOwner(t *testing.T) {
+	s, creates, call := continuityFixture(t, nil, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "GET" || req.URL.Path != "/api/control/v1/sessions/main/state" {
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			http.NotFound(w, req)
+			return
+		}
+		writeFixture(w, wire.SessionState{SessionId: "main", Run: wire.RunState{TurnId: pointer("turn"), Status: pointer("completed")}})
+	})
+	s.state.StoreID = "store"
+	v := s.state.Views[call.Session]
+	v.CommandCaughtUp = false
+	v.Items = []api.Item{{ID: "input", RequestID: "prior", TurnKey: call.Turn, Kind: "user", Text: "hello", Status: "completed", SeenAt: time.Now().Add(-14 * 24 * time.Hour).UnixMicro()}}
+	root := t.TempDir()
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+	defer service.Shutdown()
+	prior := s.Snapshot()
+	service.ObserveChat(prior)
+	if a, err := service.BotConversationActivity(t.Context(), "", prior.ChatOwner, time.Time{}); err != nil || a.First.IsZero() {
+		t.Fatal("no recorded original input", a, err)
+	}
+	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "caelis", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ConfigureIdleConversation(service.BotConversationActivity)
+	r.BindEngine(s)
+	if err := r.Tick(t.Context()); err != nil || creates.Load() != 0 {
+		t.Fatal("renewal overtook command feed sync", err)
+	}
+	v.CommandCaughtUp = true
+	if err := r.Tick(t.Context()); err != nil || creates.Load() != 1 || s.ConversationState().Session != "next" {
+		t.Fatal("synced resident did not renew", err, creates.Load())
+	}
+	if a, err := service.BotConversationActivity(t.Context(), "", s.Snapshot().ChatOwner, time.Time{}); err != nil || !a.First.IsZero() {
+		t.Fatal("replacement inherited conversation activity", a, err)
+	}
+}
 
 func TestNativeIdleResidentRenewal(t *testing.T) {
 	if os.Getenv("CAELIS_BOT_TEST_BINARY") == "" {
@@ -28,34 +71,77 @@ func TestNativeIdleResidentRenewal(t *testing.T) {
 
 func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	t.Helper()
-	now := time.Now()
 	var service *backend.Service
-	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime) {
-		r.ConfigureIdleConversation(func(ctx context.Context, id string) (time.Time, bool, error) {
-			return service.BotConversationActivity(ctx, id)
-		})
+	var routes *replyroute.Store
+	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime, s *Session, root string) {
+		var err error
+		routes, err = replyroute.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ConfigureReplyRoutes(routes)
+		service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
+		service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+		t.Cleanup(func() { _ = service.Shutdown() })
+		service.SetReplyRoutes(routes)
+		service.SetUserSubmitter(r.SubmitUser)
+		r.ConfigureIdleConversation(service.BotConversationActivity)
 	})
 	root := filepath.Dir(s.tools.NotebookDirectory)
-	history := filepath.Join(s.tools.NotebookDirectory, notebook.HistoryDirectory, filepath.FromSlash(now.Format("2006/01/02")+".log"))
-	service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
-	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
-	defer service.Shutdown()
-	service.SetUserSubmitter(resident.SubmitUser)
 	requestID := channel + ":synthetic:1"
-	service.ObserveChat(api.Snapshot{Items: []api.Item{
-		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-25 * time.Hour).UnixMicro()},
-		{ID: "test-history", Kind: "assistant", Text: "CORE_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()},
-	}})
+	if err := os.WriteFile(filepath.Join(s.tools.NotebookDirectory, "MEMORY.md"), []byte("CORE_NATIVE_SHARED_MEMORY"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model.set("CASE_IDLE_OLD", modelStep{Reply: "CORE_NATIVE_HISTORY_FOUND"})
+	ctx = replyroute.FromLocal(ctx)
+	if channel == "telegram" {
+		ctx = replyroute.WithSource(ctx, replyroute.Endpoint{Channel: channel, Binding: "synthetic-pair"})
+	}
+	// Seed the original admission without starting the scheduler's human clock.
+	old := api.Submission{ID: "case_idle_old", Text: "CASE_IDLE_OLD"}
+	previous := s.Snapshot().CurrentTurn
+	firstReceipt, err := routes.Submit(ctx, s, old, nil)
+	if err != nil || firstReceipt.Outcome != "accepted" {
+		if firstReceipt.Outcome == "unknown" {
+			// Inspect only the recorded operation. Never repeat the prompt or
+			// use diagnostics to turn an uncertain admission into a test pass.
+			s.mu.Lock()
+			c, j := s.client, s.state.Operations[old.ID]
+			s.mu.Unlock()
+			id := j.ReceiptID
+			if id == "" {
+				id = old.ID
+			}
+			var op wire.CommandResult
+			if c != nil && j.Path != "" && c.jsonTimeout(ctx, "GET", "/operations/"+idPath(id), nil, &op, "", "", 3*time.Second) == nil && op.OperationId == id {
+				t.Logf("original operation outcome=%s code=%s", op.Outcome, op.ErrorCode)
+			}
+		}
+		t.Fatalf("initial native prompt outcome=%s model calls=%d", firstReceipt.Outcome, len(model.seen(old.Text)))
+	}
+	waitTurn(t, ctx, s, previous)
+	original := s.ConversationState()
+	prior := s.Snapshot()
+	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner || original.ChatOwner != firstReceipt.ChatOwner {
+		t.Fatal("missing durable owner for native chat history")
+	}
+	// Keep the native input and its original owner, aging only the human activity.
+	now := time.Now()
+	prior.Items = slices.Clone(prior.Items)
+	for i := range prior.Items {
+		if prior.Items[i].Kind == "user" {
+			prior.Items[i].SeenAt = now.AddDate(0, 0, -4).UnixMicro()
+		} else {
+			prior.Items[i].SeenAt = now.UnixMicro()
+		}
+	}
+	service.ObserveChat(prior)
+	history := filepath.Join(s.tools.NotebookDirectory, notebook.HistoryDirectory, filepath.FromSlash(now.Format("2006/01/02")+".log"))
 	service.StartBotHistoryArchive(root)
 	waitAcceptance(t, ctx, func() bool {
 		body, _ := os.ReadFile(history)
 		return strings.Contains(string(body), "CORE_NATIVE_HISTORY_FOUND")
 	})
-	if err := os.WriteFile(filepath.Join(s.tools.NotebookDirectory, "MEMORY.md"), []byte("CORE_NATIVE_SHARED_MEMORY"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	submitAcceptance(t, ctx, s, "CASE_IDLE_OLD")
-	original := s.ConversationState()
 	wake := api.SystemMessage{ID: "idle-history-synthetic-wake", Source: api.SystemWorkerResult, Text: "CASE_IDLE_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, wake); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("native system input did not reach the original resident", receipt, err)
@@ -64,15 +150,6 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if s.ConversationState().Session != original.Session {
 		t.Fatal("background input replaced the resident")
 	}
-	// Both the user turn and the actual background callback must count.
-	if count := s.ConversationState().CompletedTurns; count != 2 {
-		t.Fatalf("resident completions = %d", count)
-	}
-	s.mu.Lock()
-	for i := 0; i < api.RenewalTurnThreshold-2; i++ {
-		s.state.Completions.Record(original.Session, fmt.Sprintf("earlier-%d", i))
-	}
-	s.mu.Unlock()
 	// The App ingress regression exercises the handler that writes this receipt.
 	service.ObserveChat(api.Snapshot{Items: []api.Item{
 		{ID: "control-input:desktop-status", RequestID: "desktop-status", Kind: "user", Text: "/status", Status: "accepted"},
@@ -101,11 +178,15 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	oldPath := s.state.Operations[wake.ID].Path
 	newPath := s.state.Operations[requestID].Path
 	s.mu.Unlock()
-	if next.Session == original.Session || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
+	if next.Session == original.Session || next.ChatOwner == "" || next.ChatOwner == original.ChatOwner ||
+		newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
 		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" {
-		t.Fatal("native receipts did not preserve distinct owners after the daily threshold", oldPath, newPath)
+		t.Fatal("native receipts did not preserve distinct owners after renewal", oldPath, newPath)
 	}
 	calls := model.seen("CASE_IDLE_NEW")
+	if len(calls) == 0 {
+		t.Fatal("replacement did not reach the synthetic model")
+	}
 	first, _ := json.Marshal(calls[0])
 	result := fmt.Sprint(dtwLastToolOutput(calls))
 	if !strings.Contains(string(first), "CORE_NATIVE_SHARED_MEMORY") {
@@ -120,6 +201,11 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if receipt, err := submit(ctx, input); err != nil || receipt.Outcome != "accepted" ||
 		s.ConversationState().Session != next.Session || len(model.seen("CASE_IDLE_NEW")) != len(calls) {
 		t.Fatal("retry did not retain the original native result", receipt, err)
+	}
+	oldCalls := len(model.seen(old.Text))
+	if receipt, err := submit(ctx, old); err != nil || !receipt.Replayed || receipt.Outcome != "accepted" || receipt.ChatOwner != original.ChatOwner ||
+		s.ConversationState().Session != next.Session || len(model.seen(old.Text)) != oldCalls {
+		t.Fatal("old request lost its original admission after renewal", receipt, err)
 	}
 	fresh := api.SystemMessage{ID: "idle-history-after-rotation", Source: api.SystemWorkerResult, Text: "CASE_IDLE_FRESH_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, fresh); err != nil || receipt.Outcome != "accepted" {
@@ -136,11 +222,11 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if retainedPath != oldPath || freshPath != newPath || len(model.seen(wake.Text)) != 1 || len(model.seen(fresh.Text)) != 1 {
 		t.Fatal("Worker notices replayed or crossed resident ownership", retainedPath, freshPath)
 	}
-	t.Logf("%s ingress after the daily threshold and a desktop control receipt used the next native Session once; original and later Worker notices retained distinct Session receipts; native Read retrieved projected history", channel)
+	t.Logf("%s ingress after four days of inactivity and a desktop control receipt used the next native Session once. Worker notices retained their original receipts and native Read retrieved projected history.", channel)
 }
 
 func TestNativeRetainedBackgroundGrant(t *testing.T) {
-	ctx, s, _, model := nativeResidentFixture(t, func(*bot.Runtime) {})
+	ctx, s, _, model := nativeResidentFixture(t, nil)
 	const authorization = "CASE_GRANT_AUTHORIZATION"
 	model.set(authorization, modelStep{Reply: "Synthetic original authorization"})
 	submitAcceptance(t, ctx, s, authorization)
@@ -218,4 +304,108 @@ func exerciseRetainedBackgroundGrant(t *testing.T, ctx context.Context, s *Sessi
 		t.Fatal("revoked grant activated")
 	}
 	t.Log("real legacy grant accepted its original wake once; native revocation read back and further wake rejected")
+}
+
+func TestNativeIdleReplyReplay(t *testing.T) {
+	ctx, fixture, model, selector := nativeResidentHost(t)
+	vault, err := notebook.OpenVault(filepath.Join(fixture.Root, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	open := func() (*Session, *backend.Service) {
+		t.Helper()
+		s := New(Options{Directory: filepath.Join(fixture.Root, "bot"), Settings: fixture.settings,
+			Execution: api.ExecutionSettings{Model: selector, Effort: "low", ApprovalMode: "workspace-write"}})
+		service := backend.NewService(s, nil, nil, nil, nil)
+		service.ConfigureChat(filepath.Join(fixture.Root, "chat.sqlite"))
+		t.Cleanup(func() { _ = service.Shutdown() })
+		if err := s.ConfigureBotTools(&api.ToolConnection{NotebookDirectory: vault.Path(), Instructions: "Fixture Bot."}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitAcceptance(t, ctx, func() bool { return s.ResidentRenewalReady() && s.Snapshot().CanSend })
+		return s, service
+	}
+	restart := func() (*Session, *backend.Service) {
+		t.Helper()
+		fixture.stopForeground(t)
+		fixture.start(t, ctx)
+		return open()
+	}
+	s, service := open()
+	const live, offline = "CASE_LIVE_REPLY", "CASE_OFFLINE_REPLY"
+	model.set(live, modelStep{Reply: "observed answer"})
+	submitAcceptance(t, ctx, s, live)
+	first := s.Snapshot()
+	if len(first.Items) != 2 || first.Items[1].WorkerPhase != "final_answer" {
+		t.Fatal("live lifecycle did not confirm the reply")
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	check := func(recent, ambiguous int) {
+		t.Helper()
+		snap := s.Snapshot()
+		service.ObserveChat(snap)
+		a, err := service.BotConversationActivity(ctx, "", first.ChatOwner, cutoff)
+		if err != nil || snap.ChatOwner != first.ChatOwner || a.Recent != recent || a.AmbiguousRecent != ambiguous {
+			t.Fatal("unexpected native reply evidence", a, err)
+		}
+		t.Logf("recent=%d ambiguous=%d", a.Recent, a.AmbiguousRecent)
+	}
+	check(2, 0)
+	if err := service.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	s, service = restart()
+	replayed := s.Snapshot()
+	if replayed.RuntimeOwner == first.RuntimeOwner || len(replayed.Items) != 2 ||
+		replayed.Items[1].ID != first.Items[1].ID || replayed.Items[1].WorkerPhase != "final_answer" {
+		t.Fatal("replacement lost the confirmed native reply")
+	}
+	check(2, 0)
+
+	// Disconnect the Bot while the model is blocked. Let the original Host
+	// finish without a Bot observer, then discard its transient event spool.
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	model.set(offline, modelStep{Entered: entered, Block: release, Reply: "offline answer"})
+	input := api.Submission{ID: "offline-input", Text: offline}
+	if r, err := s.Submit(ctx, input, nil); err != nil || r.Outcome != "accepted" {
+		t.Fatal("offline input not admitted", r.Outcome, err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitAcceptance(t, ctx, func() bool {
+		snap := s.Snapshot()
+		return len(snap.Items) == 3 && snap.Items[2].RequestID == input.ID && snap.CanInterrupt
+	})
+	check(3, 0)
+	if err := service.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitAcceptance(t, ctx, func() bool {
+		var state wire.SessionState
+		if err := s.client.json(ctx, "GET", "/sessions/"+idPath(s.state.Session.SessionId)+"/state", nil, &state, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		return !nativeRunActive(state)
+	})
+	s, service = restart()
+	latest := s.Snapshot()
+	if !latest.HasEarlier || len(latest.Items) != 2 || latest.Items[1].Text != "offline answer" || latest.Items[1].WorkerPhase != "" {
+		t.Fatal("missing or overclassified offline reply")
+	}
+	check(3, 1)
+	if err := s.LoadEarlier(ctx); err != nil || len(s.Snapshot().Items) != 4 {
+		t.Fatal("original turn not recovered on earlier page", err)
+	}
+	check(3, 1)
+	if len(model.seen(live)) != 1 || len(model.seen(offline)) != 1 {
+		t.Fatal("replayed a native prompt")
+	}
 }

@@ -1,9 +1,9 @@
-import {createContext, Fragment, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
+import {createContext, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
 import Markdown from 'react-markdown';
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
-import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText} from './chat-a2ui-catalog';
+import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatFlowChart, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText, chatTimeline} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions';
@@ -13,15 +13,25 @@ import {resolveMediaURL} from './chat-a2ui-media';
 import {ChatA2uiMediaScope} from './ChatA2uiMediaScope';
 import {fieldText} from './chat-a2ui-functions';
 import {ChatA2uiForm, useAnswer} from './ChatA2uiForm';
+import {ChatCardDraft} from './ChatA2uiViewport';
 import {useI18n} from './i18n';
 import {chatImageView, chatIconView} from './ChatA2uiMedia';
+
+// SDK child IDs change on remount. Positions within the same card source and
+// template paths distinguish repeated references across viewport evictions.
+const InstancePath = createContext<readonly string[]>([]);
+function ChildInstance({segment, children}: {segment: string; children: ReactNode}) {
+ const parent = useContext(InstancePath);
+ return <InstancePath.Provider value={[...parent, segment]}>{children}</InstancePath.Provider>;
+}
 
 type BuildChild = (id: string, basePath?: string) => ReactNode;
 function childrenOf(children: (string | ResolvedChildRef)[], buildChild: BuildChild, list = false) {
  return children.map((child, index) => {
   const node = typeof child === 'string' ? buildChild(child) : buildChild(child.id, child.basePath);
   const key = typeof child === 'string' ? `${child}:${index}` : `${child.id}:${child.basePath}:${index}`;
-  return list ? <div key={key} role="listitem">{node}</div> : <Fragment key={key}>{node}</Fragment>;
+  const segment = typeof child === 'string' ? `child:${index}` : `child:${index}:${child.basePath}`;
+  return <ChildInstance key={key} segment={segment}>{list ? <div role="listitem">{node}</div> : node}</ChildInstance>;
  });
 }
 
@@ -110,13 +120,57 @@ const table = createComponentImplementation(chatTable, ({props}) =>
    <tr key={index}>{props.headers.map((_, column) => <td key={column}>{fieldText(row[column])}</td>)}</tr>)}</tbody>
  </table></div>);
 
+const timeline = createComponentImplementation(chatTimeline, ({props}) =>
+ <figure className="chat-a2ui-timeline">
+  {props.title && <figcaption>{props.title}</figcaption>}
+  <ol>{props.events.map((event, i) => <li key={i}>
+   <span className="chat-a2ui-date">{event.date}</span>
+   <div><strong>{event.title}</strong>{event.detail && <div>{event.detail}</div>}</div>
+  </li>)}</ol>
+ </figure>);
+
+const flowChart = createComponentImplementation(chatFlowChart, ({props}) => {
+ const {nodes, edges} = props;
+ // Forward links put parallel paths side by side and joins below their inputs.
+ const levels: number[] = [];
+ const rows: ReactNode[][] = [];
+ nodes.forEach((node, i) => {
+  const number = i + 1;
+  const incoming = edges?.filter(edge => edge.to === number);
+  const level = incoming ? Math.max(0, ...incoming.map(edge => levels[edge.from] + 1)) : i;
+  levels[number] = level;
+  (rows[level] ??= []).push(<div className="chat-a2ui-step" key={number}>
+   {level > 0 && <div className="chat-a2ui-links">
+    {incoming ? incoming.map(edge => <span key={edge.from}>{edge.label && `${edge.label} · `}{edge.from} → {number}</span>) : '↓'}
+   </div>}
+   <div className="chat-a2ui-node"><b>{number}</b><span>{node}</span></div>
+  </div>);
+ });
+ return <figure className="chat-a2ui-flow">
+  {props.title && <figcaption>{props.title}</figcaption>}
+  {rows.map((row, i) => <div className="chat-a2ui-level" key={i}>{row}</div>)}
+ </figure>;
+});
+
 const lineChart = createComponentImplementation(chatLineChart, ({props}) => <ChatLineChartView {...props}/>);
 const barChart = createComponentImplementation(chatBarChart, ({props}) => <ChatBarChartView {...props}/>);
 const pieChart = createComponentImplementation(chatPieChart, ({props}) => <ChatPieChartView {...props}/>);
 
-const tabs = createComponentImplementation(TabsApi, ({props, buildChild}) => {
+// Tabs and the option filter are local presentation state outside the SDK
+// model. The data path isolates repeated instances in a List template.
+function useControlValue<T extends string | number>(context: {componentModel: {id: string}; dataContext: {path: string}}, initial: T) {
+ const draft = useContext(ChatCardDraft);
+ const key = JSON.stringify([useContext(InstancePath), context.componentModel.id, context.dataContext.path]);
+ const [value, setValue] = useState<T>(() => (draft?.controls?.get(key) as T | undefined) ?? initial);
+ return [value, (next: T) => {
+  if (draft) (draft.controls ??= new Map()).set(key, next);
+  setValue(next);
+ }] as const;
+}
+
+const tabs = createComponentImplementation(TabsApi, ({props, buildChild, context}) => {
  const id = useId();
- const [active, setActive] = useState(0);
+ const [active, setActive] = useControlValue<number>(context, 0);
  const selected = Math.min(active, props.tabs.length - 1);
  return <div className="chat-a2ui-tabs" style={{flex: props.weight}}>
   <div role="tablist" onKeyDown={event => {
@@ -135,7 +189,7 @@ const tabs = createComponentImplementation(TabsApi, ({props, buildChild}) => {
   </div>
   {props.tabs.map(({child}, index) => <div key={index} role="tabpanel" id={`${id}-panel-${index}`}
    aria-labelledby={`${id}-tab-${index}`} hidden={selected !== index} tabIndex={selected === index ? 0 : undefined}>
-   {selected === index && buildChild(child)}
+   {selected === index && <ChildInstance segment={`tab:${index}`}>{buildChild(child)}</ChildInstance>}
   </div>)}
  </div>;
 });
@@ -189,9 +243,9 @@ const checkBox = createComponentImplementation(CheckBoxApi, ({props}) => {
  </div>;
 });
 
-const choice = createComponentImplementation(ChoicePickerApi, ({props}) => {
+const choice = createComponentImplementation(ChoicePickerApi, ({props, context}) => {
  const {t} = useI18n();
- const [filter, setFilter] = useState('');
+ const [filter, setFilter] = useControlValue<string>(context, '');
  const values = Array.isArray(props.value) ? props.value : typeof props.value === 'string' ? [props.value] : [];
  const multi = props.variant === 'multipleSelection';
  const selected = multi ? values : values.slice(0, 1);
@@ -239,4 +293,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, lineChart, barChart, pieChart];
+export const chatControls = [chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];

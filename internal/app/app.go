@@ -417,9 +417,7 @@ func (a *Application) preparePersonalLocked() error {
 			return err
 		}
 		if _, ok := a.currentEngine().(api.IdleConversationRenewal); ok {
-			resident.ConfigureIdleConversation(func(ctx context.Context, request string) (time.Time, bool, error) {
-				return a.Backend.BotConversationActivity(ctx, request)
-			})
+			resident.ConfigureIdleConversation(a.Backend.BotConversationActivity)
 		}
 		a.companion = resident
 		resident.ConfigureDiagnostics(a.host.Diagnostics)

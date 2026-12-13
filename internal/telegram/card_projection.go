@@ -13,6 +13,7 @@ import (
 type assistantProjectionKey struct{}
 
 type assistantProjection struct {
+	expandedCards  bool
 	hasFallback    bool
 	noRenderedCard bool
 }
@@ -34,6 +35,28 @@ func (record delivery) confirmsReply(messages []outgoingText) bool {
 		if record.IDs[i] <= 0 || record.Hashes[i] != outgoingDigest(message) {
 			return false
 		}
+	}
+	return true
+}
+
+// The ledger grows one part at a time. Match every recorded attempt, including
+// rejected edits, but keep unsent parts on the same side of the old split.
+func (record delivery) attemptedCardReply(messages []outgoingText) bool {
+	if len(record.IDs) == 0 || len(record.IDs) > len(messages) {
+		return false
+	}
+	for part, id := range record.IDs {
+		if id == -1 { // Unknown creates can have no digest, even after restart.
+			continue
+		}
+		hash := outgoingDigest(messages[part])
+		if id != 0 && part < len(record.Hashes) && record.Hashes[part] == hash {
+			continue
+		}
+		if id > 0 && part < len(record.Rejected) && record.Rejected[part] == hash+":" {
+			continue // This text edit was rejected on the confirmed original.
+		}
+		return false
 	}
 	return true
 }
@@ -63,11 +86,13 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.R
 	digest := sha256.Sum256(source)
 	b.mu.Lock()
 	previous := b.cardProjections[key]
+	record := b.state.Messages[key]
+	checkLegacy := len(record.IDs) != 0 && !record.CurrentCardBudget
 	b.mu.Unlock()
 	if previous.digest != digest {
 		previous = replyProjection{digest: digest}
 	}
-	result := b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, previous.progress)
+	result := b.projectReply(ctx, item, chinese, previous.progress, checkLegacy)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if result.Complete {
@@ -90,4 +115,30 @@ func (b *Bridge) readableReply(ctx context.Context, item api.Item) textchannel.R
 		b.cardProjections[key] = replyProjection{digest: digest, progress: result.Progress}
 	}
 	return result
+}
+
+func (b *Bridge) projectReply(ctx context.Context, item api.Item, chinese bool, progress textchannel.ProjectionProgress, checkLegacy bool) textchannel.ReplyProjection {
+	if checkLegacy {
+		legacy, omitted := b.host.Cards.ProjectLegacyReplyContext(ctx, item, b.host.Artifact, chinese, progress)
+		if !legacy.Complete || !omitted {
+			return legacy
+		}
+		messages := assistantOutboundMessages(legacy.Body)
+		var task []outgoingText
+		if item.Task != nil && item.Task.ID != "" {
+			task = taskOutboundMessages(legacy.Body, item.Task.Title)
+		}
+		b.mu.Lock()
+		record := b.state.Messages[itemKey(item)]
+		if task == nil {
+			messages = record.retainAssistantParts(legacy.Body, messages)
+		}
+		matched := record.attemptedCardReply(messages) || record.attemptedCardReply(task)
+		b.mu.Unlock()
+		if matched {
+			return legacy
+		}
+		progress = legacy.Progress
+	}
+	return b.host.Cards.ProjectReplyContext(ctx, item, b.host.Artifact, chinese, progress)
 }

@@ -25,7 +25,6 @@ type sessionFixture struct {
 	modelPages     map[string]any
 	pages          map[string]turnPage
 	pageCalls      []string
-	holdMetadata   chan wireMessage
 	failPage       bool
 	resumeExcluded bool
 	mu             sync.Mutex
@@ -159,8 +158,7 @@ func (f *sessionFixture) serve(peer net.Conn) {
 				ItemsView     string `json:"itemsView"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
-			if (p.ItemsView == "notLoaded" && p.SortDirection == "desc" && p.Limit > 0 && p.Limit <= 100) ||
-				p.ItemsView == "full" && (p.SortDirection == "asc" && p.Limit == 20 || p.SortDirection == "desc" && p.Limit > 0 && p.Limit <= 8) {
+			if p.ItemsView == "full" && (p.SortDirection == "asc" && p.Limit == 20 || p.SortDirection == "desc" && p.Limit > 0 && p.Limit <= 8) {
 				f.mu.Lock()
 				turns := append([]nativeTurn(nil), f.history...)
 				if worker, exists := f.workers[p.ThreadID]; exists {
@@ -183,21 +181,7 @@ func (f *sessionFixture) serve(peer net.Conn) {
 				if end < len(turns) {
 					next = strconv.Itoa(end)
 				}
-				data := append([]nativeTurn{}, turns[start:end]...)
-				if p.ItemsView == "notLoaded" {
-					for i := range data {
-						data[i].Items = nil
-					}
-					f.mu.Lock()
-					f.pageCalls = append(f.pageCalls, p.Cursor)
-					hold := f.holdMetadata
-					f.mu.Unlock()
-					if hold != nil {
-						hold <- m
-						continue
-					}
-				}
-				result = turnPage{Data: data, NextCursor: next}
+				result = turnPage{Data: append([]nativeTurn{}, turns[start:end]...), NextCursor: next}
 				break
 			}
 			f.mu.Lock()
