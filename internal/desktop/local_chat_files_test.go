@@ -19,6 +19,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
+	"github.com/caelis-labs/caelis-bot/internal/dirlink"
 )
 
 type localChatTestEngine struct{ api.Engine }
@@ -332,7 +333,7 @@ func verifyLocalChatHistoryRestart(t *testing.T, chat *backend.Service, root, te
 }
 
 func TestLocalChatSavePinnedCardKeepsPreviewDuringPicker(t *testing.T) {
-	for _, mode := range []string{"overwrite", "mismatch", "same-target", "cancel"} {
+	for _, mode := range []string{"new-target", "overwrite", "mismatch", "same-target", "alias", "alias-replaced", "hardlink", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			src, dst := filepath.Join(dir, "card.a2ui"), filepath.Join(dir, "copy.a2ui")
@@ -344,7 +345,27 @@ func TestLocalChatSavePinnedCardKeepsPreviewDuringPicker(t *testing.T) {
 				}
 			}
 			write(src, original)
-			write(dst, []byte("existing destination"))
+			const previous = "existing destination"
+			if mode != "new-target" {
+				write(dst, []byte(previous))
+			}
+			target := dst
+			switch mode {
+			case "same-target":
+				target = src
+			case "alias", "alias-replaced":
+				// Exercise different path spellings even with a canonical TMPDIR.
+				link := filepath.Join(t.TempDir(), "alias")
+				if err := dirlink.Create(dir, link); err != nil {
+					t.Fatal(err)
+				}
+				target = filepath.Join(link, filepath.Base(src))
+			case "hardlink":
+				target = filepath.Join(dir, "second-name.a2ui")
+				if err := os.Link(src, target); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "mismatch" {
 				write(src, edited)
 			}
@@ -364,37 +385,50 @@ func TestLocalChatSavePinnedCardKeepsPreviewDuringPicker(t *testing.T) {
 			picks := 0
 			d.saveArtifactPath = func(string) (string, error) {
 				picks++
-				write(src, edited)
+				if mode == "alias-replaced" {
+					next := filepath.Join(dir, "next.a2ui")
+					write(next, edited)
+					if err := os.Rename(next, src); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					write(src, edited)
+				}
 				if mode == "cancel" {
 					return "", nil
 				}
-				if mode == "same-target" {
-					return src, nil
-				}
-				return dst, nil
+				return target, nil
 			}
 			err := d.SaveLocalChatFileAs(id)
-			got, readErr := os.ReadFile(dst)
-			if readErr != nil {
-				t.Fatal(readErr)
+			check := func(path string, want string) {
+				t.Helper()
+				data, readErr := os.ReadFile(path)
+				if readErr != nil || string(data) != want {
+					t.Fatalf("%s changed unexpectedly, read error %v, save error %v", filepath.Base(path), readErr, err)
+				}
 			}
+			check(src, string(edited))
+			if mode == "new-target" || mode == "overwrite" {
+				if err != nil || picks != 1 {
+					t.Fatal("save failed", err, picks)
+				}
+				check(dst, string(original))
+				return
+			}
+			check(dst, previous)
 			switch mode {
-			case "overwrite":
-				if err != nil || picks != 1 || string(got) != string(original) {
-					t.Fatal("saved a different version from the preview", err)
-				}
-			case "same-target":
-				current, readErr := os.ReadFile(src)
-				if err == nil || picks != 1 || readErr != nil || string(current) != string(edited) {
-					t.Fatal("reported success or damaged changed source", err, readErr)
-				}
 			case "mismatch":
-				if err == nil || picks != 0 || string(got) != "existing destination" {
-					t.Fatal("invalid card opened picker or modified destination")
+				if err == nil || picks != 0 {
+					t.Fatal("invalid card offered for saving", err, picks)
 				}
 			case "cancel":
-				if err != nil || picks != 1 || string(got) != "existing destination" {
-					t.Fatal("cancelled save modified destination", err)
+				if err != nil || picks != 1 {
+					t.Fatal("cancelled save failed", err, picks)
+				}
+			default:
+				check(target, string(edited))
+				if err == nil || picks != 1 {
+					t.Fatal("same file was accepted as the destination", err, picks)
 				}
 			}
 		})

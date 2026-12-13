@@ -279,5 +279,19 @@ func (s *Service) SaveLocalChatFileAs(id string) error {
 	if filepath.Clean(target) == filepath.Clean(path) {
 		return errLocalChatFile
 	}
+	// The picker can return another spelling of the source (a short name,
+	// symlinked directory or hard link). Compare the current files because
+	// an editor may have replaced the source while the picker was open.
+	current, err := os.Stat(path)
+	if err != nil || !current.Mode().IsRegular() {
+		return errLocalChatFile
+	}
+	if dest, err := os.Stat(target); err == nil {
+		if os.SameFile(current, dest) {
+			return errLocalChatFile
+		}
+	} else if !os.IsNotExist(err) {
+		return errLocalChatFile
+	}
 	return writeSavedFile(target, bytes.NewReader(verified))
 }
