@@ -14,6 +14,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 )
 
 // The official CLI does the ACP handshake, native creation and prompt delivery.
@@ -116,18 +117,9 @@ func TestLiveAntigravityDailyRenewal(t *testing.T) {
 	}
 	prompt("old")
 	original := e.ConversationState()
-	// Seed only earlier completion IDs. The existing session, last actual
-	// completion, host decision and both subsequent turns are native.
-	if original.CompletedTurns != 1 {
-		t.Fatal("original turn not counted")
-	}
-	e.mu.Lock()
-	for i := 1; i < api.RenewalTurnThreshold; i++ {
-		e.resident.Completions.Record(original.Session, fmt.Sprintf("prior-%d", i))
-	}
-	e.mu.Unlock()
-	r.ConfigureIdleConversation(func(context.Context, string) (time.Time, bool, error) {
-		return time.Now().Add(-25 * time.Hour), false, nil
+	last := time.Now().AddDate(0, 0, -4)
+	r.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+		return chatlog.Activity{LastUser: last, First: last}, nil
 	})
 	before := requests.Load()
 	start = time.Now()
@@ -138,13 +130,14 @@ func TestLiveAntigravityDailyRenewal(t *testing.T) {
 	}
 	t.Log("host switch", time.Since(start))
 	fresh := e.ConversationState()
-	if requests.Load() != before || fresh.Session == "" || fresh.Session == original.Session || fresh.CompletedTurns != 0 {
+	if requests.Load() != before || fresh.Session == "" || fresh.Session == original.Session || fresh.ChatOwner == "" || fresh.ChatOwner == original.ChatOwner {
 		t.Fatal("invalid new session or extra inference")
 	}
 	prompt("first")
 	prompt("reuse")
 	final := e.ConversationState()
-	if final.Session != fresh.Session || final.CompletedTurns != 2 || e.ReadSubmissionReceipt("old").ChatOwner == e.ReadSubmissionReceipt("first").ChatOwner {
+	if final.Session != fresh.Session || e.ReadSubmissionReceipt("old").ChatOwner != original.ChatOwner ||
+		e.ReadSubmissionReceipt("first").ChatOwner != fresh.ChatOwner || e.ReadSubmissionReceipt("reuse").ChatOwner != fresh.ChatOwner {
 		t.Fatal("new session was not reused")
 	}
 }

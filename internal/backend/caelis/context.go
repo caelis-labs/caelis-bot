@@ -26,7 +26,8 @@ func (s *Session) cleanupContextLocked() {
 	}
 }
 func (s *Session) conversationLocked() api.ConversationState {
-	out := api.ConversationState{CompletedTurns: s.state.Completions.Count(s.state.Session.SessionId), Session: s.state.Session.SessionId}
+	id := s.state.Session.SessionId
+	out := api.ConversationState{Session: id, ChatOwner: s.chatOwner(id)}
 	if s.tools != nil {
 		out.DesiredRuntimeVersion = s.tools.RuntimeVersion
 	}
@@ -73,9 +74,8 @@ func (s *Session) conversationLocked() api.ConversationState {
 func (s *Session) ResidentRenewalReady() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id := s.state.Session.SessionId
-	v := s.state.Views[id]
-	return s.connected && !s.closed && v != nil && v.CommandCaughtUp && s.state.Completions.Count(id) >= api.RenewalTurnThreshold
+	v := s.state.Views[s.state.Session.SessionId]
+	return s.connected && !s.closed && v != nil && v.CommandCaughtUp
 }
 
 func (s *Session) ConversationState() api.ConversationState {

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,46 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
+
+func TestIdleRenewalWaitsForSyncedCaelisOwner(t *testing.T) {
+	s, creates, call := continuityFixture(t, nil, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "GET" || req.URL.Path != "/api/control/v1/sessions/main/state" {
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			http.NotFound(w, req)
+			return
+		}
+		writeFixture(w, wire.SessionState{SessionId: "main", Run: wire.RunState{TurnId: pointer("turn"), Status: pointer("completed")}})
+	})
+	s.state.StoreID = "store"
+	v := s.state.Views[call.Session]
+	v.CommandCaughtUp = false
+	v.Items = []api.Item{{ID: "input", RequestID: "prior", TurnKey: call.Turn, Kind: "user", Text: "hello", Status: "completed", SeenAt: time.Now().Add(-14 * 24 * time.Hour).UnixMicro()}}
+	root := t.TempDir()
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+	defer service.Shutdown()
+	prior := s.Snapshot()
+	service.ObserveChat(prior)
+	if a, err := service.BotConversationActivity(t.Context(), "", prior.ChatOwner, time.Time{}); err != nil || a.First.IsZero() {
+		t.Fatal("no recorded original input", a, err)
+	}
+	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), "caelis", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ConfigureIdleConversation(service.BotConversationActivity)
+	r.BindEngine(s)
+	if err := r.Tick(t.Context()); err != nil || creates.Load() != 0 {
+		t.Fatal("renewal overtook command feed sync", err)
+	}
+	v.CommandCaughtUp = true
+	if err := r.Tick(t.Context()); err != nil || creates.Load() != 1 || s.ConversationState().Session != "next" {
+		t.Fatal("synced resident did not renew", err, creates.Load())
+	}
+	if a, err := service.BotConversationActivity(t.Context(), "", s.Snapshot().ChatOwner, time.Time{}); err != nil || !a.First.IsZero() {
+		t.Fatal("replacement inherited conversation activity", a, err)
+	}
+}
 
 func TestNativeIdleResidentRenewal(t *testing.T) {
 	if os.Getenv("CAELIS_BOT_TEST_BINARY") == "" {
@@ -28,34 +70,43 @@ func TestNativeIdleResidentRenewal(t *testing.T) {
 
 func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	t.Helper()
-	now := time.Now()
 	var service *backend.Service
-	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime) {
-		r.ConfigureIdleConversation(func(ctx context.Context, id string) (time.Time, bool, error) {
-			return service.BotConversationActivity(ctx, id)
-		})
+	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime, s *Session, root string) {
+		service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
+		service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
+		t.Cleanup(func() { _ = service.Shutdown() })
+		service.SetUserSubmitter(r.SubmitUser)
+		r.ConfigureIdleConversation(service.BotConversationActivity)
 	})
 	root := filepath.Dir(s.tools.NotebookDirectory)
-	history := filepath.Join(s.tools.NotebookDirectory, notebook.HistoryDirectory, filepath.FromSlash(now.Format("2006/01/02")+".log"))
-	service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
-	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
-	defer service.Shutdown()
-	service.SetUserSubmitter(resident.SubmitUser)
 	requestID := channel + ":synthetic:1"
-	service.ObserveChat(api.Snapshot{Items: []api.Item{
-		{ID: "original-input", RequestID: "case_idle_old", Kind: "user", Text: "Original fixture user message", Status: "accepted", SeenAt: time.Now().Add(-25 * time.Hour).UnixMicro()},
-		{ID: "test-history", Kind: "assistant", Text: "CORE_NATIVE_HISTORY_FOUND", Status: "completed", SeenAt: now.UnixMicro()},
-	}})
+	if err := os.WriteFile(filepath.Join(s.tools.NotebookDirectory, "MEMORY.md"), []byte("CORE_NATIVE_SHARED_MEMORY"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model.set("CASE_IDLE_OLD", modelStep{Reply: "CORE_NATIVE_HISTORY_FOUND"})
+	submitAcceptance(t, ctx, s, "CASE_IDLE_OLD")
+	original := s.ConversationState()
+	prior := s.Snapshot()
+	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner {
+		t.Fatal("missing durable owner for native chat history")
+	}
+	// Keep the native input and its original owner, aging only the human activity.
+	now := time.Now()
+	prior.Items = slices.Clone(prior.Items)
+	for i := range prior.Items {
+		if prior.Items[i].Kind == "user" {
+			prior.Items[i].SeenAt = now.AddDate(0, 0, -4).UnixMicro()
+		} else {
+			prior.Items[i].SeenAt = now.UnixMicro()
+		}
+	}
+	service.ObserveChat(prior)
+	history := filepath.Join(s.tools.NotebookDirectory, notebook.HistoryDirectory, filepath.FromSlash(now.Format("2006/01/02")+".log"))
 	service.StartBotHistoryArchive(root)
 	waitAcceptance(t, ctx, func() bool {
 		body, _ := os.ReadFile(history)
 		return strings.Contains(string(body), "CORE_NATIVE_HISTORY_FOUND")
 	})
-	if err := os.WriteFile(filepath.Join(s.tools.NotebookDirectory, "MEMORY.md"), []byte("CORE_NATIVE_SHARED_MEMORY"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	submitAcceptance(t, ctx, s, "CASE_IDLE_OLD")
-	original := s.ConversationState()
 	wake := api.SystemMessage{ID: "idle-history-synthetic-wake", Source: api.SystemWorkerResult, Text: "CASE_IDLE_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, wake); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("native system input did not reach the original resident", receipt, err)
@@ -64,15 +115,6 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if s.ConversationState().Session != original.Session {
 		t.Fatal("background input replaced the resident")
 	}
-	// Both the user turn and the actual background callback must count.
-	if count := s.ConversationState().CompletedTurns; count != 2 {
-		t.Fatalf("resident completions = %d", count)
-	}
-	s.mu.Lock()
-	for i := 0; i < api.RenewalTurnThreshold-2; i++ {
-		s.state.Completions.Record(original.Session, fmt.Sprintf("earlier-%d", i))
-	}
-	s.mu.Unlock()
 	// The App ingress regression exercises the handler that writes this receipt.
 	service.ObserveChat(api.Snapshot{Items: []api.Item{
 		{ID: "control-input:desktop-status", RequestID: "desktop-status", Kind: "user", Text: "/status", Status: "accepted"},
@@ -101,9 +143,10 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	oldPath := s.state.Operations[wake.ID].Path
 	newPath := s.state.Operations[requestID].Path
 	s.mu.Unlock()
-	if next.Session == original.Session || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
+	if next.Session == original.Session || next.ChatOwner == "" || next.ChatOwner == original.ChatOwner ||
+		newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
 		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" {
-		t.Fatal("native receipts did not preserve distinct owners after the daily threshold", oldPath, newPath)
+		t.Fatal("native receipts did not preserve distinct owners after renewal", oldPath, newPath)
 	}
 	calls := model.seen("CASE_IDLE_NEW")
 	first, _ := json.Marshal(calls[0])
@@ -136,11 +179,11 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if retainedPath != oldPath || freshPath != newPath || len(model.seen(wake.Text)) != 1 || len(model.seen(fresh.Text)) != 1 {
 		t.Fatal("Worker notices replayed or crossed resident ownership", retainedPath, freshPath)
 	}
-	t.Logf("%s ingress after the daily threshold and a desktop control receipt used the next native Session once; original and later Worker notices retained distinct Session receipts; native Read retrieved projected history", channel)
+	t.Logf("%s ingress after four days of inactivity and a desktop control receipt used the next native Session once. Worker notices retained their original receipts and native Read retrieved projected history.", channel)
 }
 
 func TestNativeRetainedBackgroundGrant(t *testing.T) {
-	ctx, s, _, model := nativeResidentFixture(t, func(*bot.Runtime) {})
+	ctx, s, _, model := nativeResidentFixture(t, nil)
 	const authorization = "CASE_GRANT_AUTHORIZATION"
 	model.set(authorization, modelStep{Reply: "Synthetic original authorization"})
 	submitAcceptance(t, ctx, s, authorization)

@@ -9,11 +9,16 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 const (
 	humanQuietPeriod    = 4 * time.Hour
+	longAbsence         = 72 * time.Hour
+	maxConversationAge  = 30 * 24 * time.Hour
+	densityWindow       = 72 * time.Hour
+	minDensityAge       = 6 * 24 * time.Hour
 	activityBudget      = 200 * time.Millisecond
 	backgroundBudget    = 15 * time.Second
 	foregroundBudget    = 3 * time.Second
@@ -40,13 +45,15 @@ type renewalFlight struct {
 	cancel context.CancelFunc
 }
 
+type activityReader func(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error)
+
 type idleConversation struct {
-	activity        func(context.Context, string) (time.Time, bool, error)
+	activity        activityReader
 	active, blocked func() bool
 	retry           time.Time // protected by dailyCycle.mu
 }
 
-func (r *Runtime) ConfigureIdleConversation(activity func(context.Context, string) (time.Time, bool, error)) {
+func (r *Runtime) ConfigureIdleConversation(activity activityReader) {
 	r.step.Lock()
 	defer r.step.Unlock()
 	r.idle = &idleConversation{activity: activity}
@@ -106,11 +113,15 @@ func (r *Runtime) localNow() time.Time {
 
 func (r *Runtime) nextRenewalCheck() time.Time {
 	now := r.localNow()
-	next := localBoundary(now).AddDate(0, 0, 1)
 	c := &r.daily
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, at := range []time.Time{c.record.Human.Add(humanQuietPeriod), r.idle.retry} {
+	return c.record.nextCheck(now, r.idle.retry)
+}
+
+func (d dailyRecord) nextCheck(now time.Time, deadlines ...time.Time) time.Time {
+	next := localBoundary(now).AddDate(0, 0, 1)
+	for _, at := range append(deadlines, d.Human.Add(humanQuietPeriod), d.Human.Add(longAbsence)) {
 		if at.After(now) && at.Before(next) {
 			next = at
 		}
@@ -140,6 +151,42 @@ func (r *Runtime) recordHuman(conversation bool) {
 	if localstate.WriteConfirmed(c.path, c.record) != nil {
 		c.unreadable = true
 	}
+}
+
+func (d *dailyRecord) observeUser(last time.Time) {
+	if last.After(d.Conversation) {
+		d.Conversation = last
+	}
+	if d.Conversation.After(d.Human) {
+		d.Human = d.Conversation
+	}
+}
+
+// Read only the two timestamps for the common cases. The density read shares
+// the original deadline and must describe the same conversation boundaries.
+func (idle *idleConversation) renewalActivity(ctx context.Context, request, owner string, now time.Time, record dailyRecord) (chatlog.Activity, bool, error) {
+	a, err := idle.activity(ctx, request, owner, time.Time{})
+	if err != nil || a.Duplicate || a.First.IsZero() || a.LastUser.Before(a.First) {
+		return a, false, err
+	}
+	record.observeUser(a.LastUser)
+	if !record.Conversation.Before(localBoundary(now)) || now.Sub(record.Human) < humanQuietPeriod {
+		return a, false, nil
+	}
+	age := now.Sub(a.First)
+	if now.Sub(record.Human) >= longAbsence || age >= maxConversationAge {
+		return a, true, nil
+	}
+	if age < minDensityAge {
+		return a, false, nil
+	}
+	counts, err := idle.activity(ctx, request, owner, now.Add(-densityWindow))
+	if err != nil || counts.Duplicate || !counts.First.Equal(a.First) || !counts.LastUser.Equal(a.LastUser) || counts.Prior == 0 {
+		return counts, false, err
+	}
+	// Compare rates over elapsed time, including inactive days and partial days.
+	// The cutoff belongs to the recent window. Equality at 25% qualifies.
+	return counts, 4*float64(counts.Recent)*float64(age-densityWindow) <= float64(counts.Prior)*float64(densityWindow), nil
 }
 
 func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate bool) {
@@ -213,11 +260,11 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 	}()
 
 	head := adapter.ConversationState()
-	if !head.Observed || !head.Idle || head.Session == "" || head.CompletedTurns < api.RenewalTurnThreshold {
+	if !head.Observed || !head.Idle || head.Session == "" || head.ChatOwner == "" {
 		return
 	}
 	view := r.engine.Snapshot()
-	if !view.CanSend || view.CanInterrupt || view.Phase == "unknown" || view.LastReceipt.Outcome == "unknown" {
+	if view.ChatOwner != "" && view.ChatOwner != head.ChatOwner || !view.CanSend || view.CanInterrupt || view.Phase == "unknown" || view.LastReceipt.Outcome == "unknown" {
 		return
 	}
 	for _, a := range view.Approvals {
@@ -229,23 +276,25 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 		return
 	}
 	read, cancel := context.WithTimeout(ctx, activityBudget)
-	last, duplicate, err := idle.activity(read, request)
+	activity, due, err := idle.renewalActivity(read, request, head.ChatOwner, now, record)
 	expired := read.Err() != nil
 	cancel()
-	if err != nil || expired || duplicate || last.IsZero() && record.Conversation.IsZero() {
+	duplicate = activity.Duplicate
+	if err != nil || expired || duplicate || activity.First.IsZero() {
 		c.mu.Lock()
 		idle.retry = now.Add(5 * time.Minute)
 		c.mu.Unlock()
 		return
 	}
 	c.mu.Lock()
-	if last.After(c.record.Conversation) {
-		c.record.Conversation = last
-		if last.After(c.record.Human) {
-			c.record.Human = last
-		}
+	c.record.observeUser(activity.LastUser)
+	if !due {
+		// No change in the rate comparison can favor renewal until a recent
+		// message leaves the window. Foreground admission always rechecks.
+		idle.retry = c.record.nextCheck(now, activity.First.Add(minDensityAge), activity.First.Add(maxConversationAge),
+			activity.OldestRecent.Add(densityWindow+time.Microsecond))
 	}
-	if ctx.Err() != nil || !c.record.Conversation.Before(start) || now.Before(c.record.Human.Add(humanQuietPeriod)) {
+	if !due || ctx.Err() != nil || !c.record.Conversation.Before(start) || now.Before(c.record.Human.Add(humanQuietPeriod)) {
 		c.mu.Unlock()
 		return
 	}

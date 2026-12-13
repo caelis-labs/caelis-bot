@@ -185,14 +185,33 @@ Explicit peer overrides use their own preparation and start operations. The
 target saves the selection with the original binding before it accepts start.
 Peers without those operations reject the override before execution.
 
-The host applies one daily policy to Codex, Caelis (including Core-managed
-ACP) and direct ACP. The local calendar day starts at 04:00. Renewal requires
-four hours without human input, no ordinary conversation since that boundary
-and 200 distinct completed turns in this resident. The binding retains up to
-200 native IDs across restarts. Actual callbacks count, Worker sessions do not.
-The clock, readiness transitions, wake and the first ordinary prompt share
-one attempt. Pending turns, approvals, answers and bound replies take priority.
-Human controls refresh the quiet period. Automated notices and timers do not.
+[Bot](../internal/bot/idle_conversation.go) applies one daily policy to Codex,
+Caelis (including Core-managed ACP) and direct ACP. The local day starts at
+04:00. Renewal requires four hours without human interaction and no ordinary
+conversation since that boundary. Approvals and answers refresh the human
+clock across providers. Automated notices and timers do not. Startup, clock,
+readiness transitions, wake and the first ordinary prompt share one attempt
+per logical day. Persist the day before dispatch. Pending turns, approvals,
+answers and bound replies take priority. Adapters retain native readiness,
+receipt reconciliation and atomic adoption of the observed session and turn.
+
+The [SQLite IM](../internal/chatlog/conversation_activity.go) supplies the last
+ordinary user input across providers and the first admitted user input for
+the current durable ChatOwner. Check before admitting the triggering request.
+An ingress receipt alone has no weight. An already settled request preserves
+its original receipt. Empty or unattributed sessions stay put. After 72 hours
+without human interaction, renew without reading density. A session aged at
+least 30 × 24 hours also qualifies. From 6 × 24 hours until then, compare the
+last 72 hours with the entire interval from first input up to that window.
+Renew if the recent daily rate is at most one quarter of the earlier rate.
+Use elapsed durations including quiet and fractional days. A message exactly
+at the cutoff is recent. Missing earlier samples cannot establish a decline.
+
+Count distinct admitted user messages (including steer) and the last completed
+reply to each human turn. Exclude progress, tools, controls, automated turns,
+Worker internals and replay duplicates. The existing IM keys and timestamps
+survive restart and paging. Runtime completion counts and native history scans
+are unnecessary. Unavailable evidence defers renewal without blocking input.
 
 A committed binding routes future input. A failed switch leaves the source
 available and an uncertain creation keeps its original native receipt.

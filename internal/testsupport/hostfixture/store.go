@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"testing"
@@ -77,6 +78,13 @@ func (s *Store) StartForeground(ctx context.Context) (*Process, error) {
 	// The fixture owns shutdown even when ctx is canceled before readiness.
 	cmd := exec.Command(s.Binary, "serve", "--store-dir", s.Path, "--listen", "127.0.0.1:0")
 	cmd.Dir, cmd.Env = s.Root, s.Env
+	if runtime.GOOS == "windows" {
+		// The MXC workspace must not contain the private Host store.
+		cmd.Dir = filepath.Join(s.Root, "workspace")
+		if err := os.MkdirAll(cmd.Dir, 0700); err != nil {
+			return nil, err
+		}
+	}
 	runtimeenv.BackgroundCommand(cmd)
 	log, err := os.OpenFile(filepath.Join(s.Root, "host.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

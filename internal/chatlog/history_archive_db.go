@@ -32,6 +32,13 @@ func markArchiveChanges(times string) string {
 }
 
 func (a *historyArchive) prepare(ctx context.Context, db *sql.DB) error {
+	// Build these once in the archive worker, outside foreground admission.
+	// The same expressions let renewal seek the latest user and the first
+	// message in one resident without reading unrelated conversations.
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS chat_activity_user ON messages(`+archiveTime("body")+`) WHERE `+activityUser+`;
+		CREATE INDEX IF NOT EXISTS chat_activity_owner ON messages(`+activityOwner+`,`+archiveTime("body")+`);`); err != nil {
+		return err
+	}
 	var ready, notebookReady bool
 	err := db.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_archive_dirty'),

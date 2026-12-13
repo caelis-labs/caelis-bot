@@ -575,11 +575,11 @@ func (s *Service) WaitForBotHistoryArchiveStartup(ctx context.Context) error {
 	return s.chat.WaitForArchiveStartup(ctx)
 }
 
-func (s *Service) BotConversationActivity(ctx context.Context, request string) (time.Time, bool, error) {
+func (s *Service) BotConversationActivity(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error) {
 	if s.chat == nil {
-		return time.Time{}, false, nil
+		return chatlog.Activity{}, nil
 	}
-	return s.chat.ConversationActivity(ctx, request, s.nonConversationItem)
+	return s.chat.ConversationActivity(ctx, request, owner, cutoff, s.nonConversationItem)
 }
 
 func (s *Service) nonConversationItem(item api.Item) bool {

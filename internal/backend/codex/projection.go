@@ -115,9 +115,6 @@ func (s *Session) applyTurn(thread string, turn nativeTurn, history bool) {
 		s.binding.AsyncAdmission.begin(turn.ID)
 		_ = s.save()
 	}
-	if thread == s.binding.ThreadID && turn.Status == "completed" && s.binding.Completions.Record(thread, turn.ID) {
-		_ = s.save()
-	}
 	_, knownTurn := s.runs[turn.ID]
 	s.runs[turn.ID] = turn.Status
 	for id, source := range s.binding.HostReportTurns {
@@ -301,6 +298,9 @@ func (s *Session) applyItem(thread, run string, item nativeItem, complete bool) 
 	case "agentMessage":
 		view.Kind = "assistant"
 		view.Text = item.Text
+		if item.Phase == "commentary" || item.Phase == "final_answer" {
+			view.WorkerPhase = item.Phase
+		}
 		if item.Delivery == "async" && len(item.Questions) > 0 {
 			view.AsyncCallID = item.ID
 			view.AsyncExpiresAt = s.binding.AsyncAdmission.expiry(run)

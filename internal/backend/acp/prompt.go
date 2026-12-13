@@ -516,9 +516,6 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		}
 	}
 	op := s.Operations[t.request]
-	if s == e.resident && s.Phase == "completed" {
-		s.Completions.Record(s.Session, op.Turn)
-	}
 	op.Terminal = s.Phase
 	s.Operations[t.request] = op
 	if saveErr := s.save(); saveErr != nil {

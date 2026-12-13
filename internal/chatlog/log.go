@@ -353,6 +353,11 @@ func mergeObservedItem(item, old api.Item) api.Item {
 		if (item.Status == "received" || item.Status == "sending") && settledInput(old.Status) {
 			return old
 		}
+		// An outgoing receipt may arrive after its native echo. Keep the
+		// original turn association for the reply in the same conversation.
+		if item.TurnKey == "" && item.ChatOwner == old.ChatOwner {
+			item.TurnKey = old.TurnKey
+		}
 		preserveQuestionReply(&item, old)
 		if item.RemoteCommand == nil {
 			item.RemoteCommand = old.RemoteCommand
