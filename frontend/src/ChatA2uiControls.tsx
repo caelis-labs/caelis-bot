@@ -1,4 +1,4 @@
-import {createContext, Fragment, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
+import {createContext, useContext, useId, useState, type CSSProperties, type ReactNode} from 'react';
 import Markdown from 'react-markdown';
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
@@ -17,12 +17,21 @@ import {ChatCardDraft} from './ChatA2uiViewport';
 import {useI18n} from './i18n';
 import {chatImageView, chatIconView} from './ChatA2uiMedia';
 
+// SDK child IDs change on remount. Positions within the same card source and
+// template paths distinguish repeated references across viewport evictions.
+const InstancePath = createContext<readonly string[]>([]);
+function ChildInstance({segment, children}: {segment: string; children: ReactNode}) {
+ const parent = useContext(InstancePath);
+ return <InstancePath.Provider value={[...parent, segment]}>{children}</InstancePath.Provider>;
+}
+
 type BuildChild = (id: string, basePath?: string) => ReactNode;
 function childrenOf(children: (string | ResolvedChildRef)[], buildChild: BuildChild, list = false) {
  return children.map((child, index) => {
   const node = typeof child === 'string' ? buildChild(child) : buildChild(child.id, child.basePath);
   const key = typeof child === 'string' ? `${child}:${index}` : `${child.id}:${child.basePath}:${index}`;
-  return list ? <div key={key} role="listitem">{node}</div> : <Fragment key={key}>{node}</Fragment>;
+  const segment = typeof child === 'string' ? `child:${index}` : `child:${index}:${child.basePath}`;
+  return <ChildInstance key={key} segment={segment}>{list ? <div role="listitem">{node}</div> : node}</ChildInstance>;
  });
 }
 
@@ -151,7 +160,7 @@ const pieChart = createComponentImplementation(chatPieChart, ({props}) => <ChatP
 // model. The data path isolates repeated instances in a List template.
 function useControlValue<T extends string | number>(context: {componentModel: {id: string}; dataContext: {path: string}}, initial: T) {
  const draft = useContext(ChatCardDraft);
- const key = JSON.stringify([context.componentModel.id, context.dataContext.path]);
+ const key = JSON.stringify([useContext(InstancePath), context.componentModel.id, context.dataContext.path]);
  const [value, setValue] = useState<T>(() => (draft?.controls?.get(key) as T | undefined) ?? initial);
  return [value, (next: T) => {
   if (draft) (draft.controls ??= new Map()).set(key, next);
@@ -180,7 +189,7 @@ const tabs = createComponentImplementation(TabsApi, ({props, buildChild, context
   </div>
   {props.tabs.map(({child}, index) => <div key={index} role="tabpanel" id={`${id}-panel-${index}`}
    aria-labelledby={`${id}-tab-${index}`} hidden={selected !== index} tabIndex={selected === index ? 0 : undefined}>
-   {selected === index && buildChild(child)}
+   {selected === index && <ChildInstance segment={`tab:${index}`}>{buildChild(child)}</ChildInstance>}
   </div>)}
  </div>;
 });

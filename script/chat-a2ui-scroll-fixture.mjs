@@ -94,7 +94,7 @@ export async function exercise(count,surface) {
  const message=(id,text,extra={})=>({kind:'assistant',id,text,seenAt:1700000000000000,turnKey:'sample',status:'completed',artifacts:[],...extra});
  const wrap=body=>`<a2ui>\n${body}\n</a2ui>`;
  const form='$/answer = ""\n$/check = false\nroot = Form(child=Column([TextField("建议",$/answer),CheckBox("已核对",$/check)]),title="第 13 项 · 确认行程")';
- const tabs='$/options = []\nroot = Card(Tabs([{title:"介绍",child:intro},{title:"偏好",child:picker}]))\nintro = Text("第 14 项 · 选择路线")\npicker = ChoicePicker(label="路线",variant="mutuallyExclusive",filterable=true,options=[{label:"北门",value:"north"},{label:"东门",value:"east"}],value=$/options)';
+ const tabs='$/options = []\nroot = Card(Column([t,t,picker]))\nt = Tabs([{title:"介绍",child:intro},{title:"偏好",child:picker}])\nintro = Text("第 14 项 · 选择路线")\npicker = ChoicePicker(label="路线",variant="mutuallyExclusive",filterable=true,options=[{label:"北门",value:"north"},{label:"东门",value:"east"}],value=$/options)';
  const report=Array.from({length:count},(_,i)=>{
   const title=`第 ${i+1} 项`;
   const body=i===12 ? form : i===13 ? tabs : i%4===0 ? `root = Card(Column([Text("${title} · 记录","title"),Text("${'沿湖骑行，查看当天的天气与路线。'.repeat(i < 12 ? 80 : 26)}")]))` :
@@ -173,12 +173,17 @@ export async function exercise(count,surface) {
  const travel=[];
  for (const i of [1,count-3,Math.floor(count/2),2,12]) travel.push(await jump(i));
  await wait(()=>!following() && cards[12].querySelector('input[type=text]'),'reading form');
- await wait(()=>cards[13].querySelectorAll('[role=tab]').length===2,'local tabs');
+ const tabsInCard=()=>[...cards[13].querySelectorAll('[role=tab][aria-selected=true]')].map(el=>el.textContent);
+ const filters=()=>[...cards[13].querySelectorAll('input[type=search]')];
+ await wait(()=>tabsInCard().join('/')==='介绍/介绍','repeated tabs');
  cards[13].querySelectorAll('[role=tab]')[1].click();
- await wait(()=>cards[13].querySelector('input[type=search]'),'filter');
- const filter=cards[13].querySelector('input[type=search]');
- Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(filter,'北');
- filter.dispatchEvent(new Event('input',{bubbles:true}));
+ await wait(()=>filters().length===2,'repeated filters');
+ for (const [index,filter] of filters().entries()) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(filter,index ? '东' : '北');
+  filter.dispatchEvent(new Event('input',{bubbles:true}));
+ }
+ const independentControls=()=>tabsInCard().join('/')==='偏好/介绍' && filters().map(el=>el.value).join('/')==='北/东';
+ await wait(independentControls,'independent tab and filter edits');
  cards[13].querySelector('input[type=radio]').click();
  const field=cards[12].querySelector('input[type=text]');
  const checkBox=cards[12].querySelector('input[type=checkbox]');
@@ -195,12 +200,15 @@ export async function exercise(count,surface) {
  root.focus({preventScroll:true});
  check(document.activeElement===root,'failed to move focus to history');
  check(document.hasFocus(),'browser did not send native focus events');
- await wait(()=>!cards[12].firstElementChild,'unmount unfocused form');
+ await wait(()=>!cards[12].firstElementChild && !cards[13].firstElementChild,'unmount unfocused form and repeated controls');
  await jump(12);
  const formSlot=cards[12];
  const restored=()=>formSlot.querySelector('input[type=text]')?.value==='保留选择和草稿' && formSlot.querySelector('input[type=checkbox]')?.checked;
  check(restored() && !field.isConnected,'form draft not restored after eviction');
- await wait(()=>cards[13].querySelector('input[type=search]')?.value==='北' && cards[13].querySelector('input[type=radio]')?.checked,'restore local tab and choice');
+ await wait(()=>cards[13].querySelector('.chat-a2ui-surface'),'remount repeated controls');
+ await frame();
+ check(independentControls(),`repeated control drafts changed: ${tabsInCard()} / ${filters().map(el=>el.value)}`);
+ check(cards[13].querySelector('input[type=radio]')?.checked,'shared choice not restored');
  const anchor=cards[12];
  scroll(root.scrollTop+y(anchor)+3);await frame();await frame();
  const base=y(anchor);
