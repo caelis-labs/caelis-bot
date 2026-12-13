@@ -169,8 +169,11 @@ lists and pie slices keep the 12-entry limit.
 
 Run `npm run build` and `node script/chat-a2ui-scroll-browser.mjs` with Node 24
 and local Chrome (`CHROME_PATH` overrides detection). The test serves the built
-desktop and Web entries on loopback with a temporary Chrome profile, synthetic
-snapshots, delayed file reads, pagination and receipts. No Bot process is needed.
+desktop and Web entries on loopback. Each entry and card count uses its own
+Chrome process and temporary profile with synthetic snapshots, delayed file
+reads, pagination and receipts. No Bot process is needed. A separate cold
+replay checks accepted, unknown and rejected receipts for two historical forms
+following a fenced card example and a Markdown chunk boundary.
 It writes measurements for every sampled animation frame and screenshots under
 `.cache/a2ui-scroll/`. For 20 and 100 mixed cards, require at most 1.5 CSS px
 of peak anchor drift or tail gap, including during scrolling, width changes,
@@ -180,7 +183,7 @@ first remount, a single submission and Web restrictions. It fails if any timed
 jump takes 500 ms or more, or if peak mounted surfaces exceed the peak number
 of visible report cards by more than 26.
 
-One Windows run with headless Chrome 158 at 970 × 780, DPR 1, narrowed the
+An earlier shared-profile Windows run with Chrome 158 at 970 × 780, DPR 1, narrowed the
 scroller to 362 CSS px and back. Each case sampled the same anchor or tail gap
 for 142 frames across nine phases. The largest drift occurred on width changes.
 The tail gap and drift on remount were zero in all four cases.
@@ -192,7 +195,7 @@ The tail gap and drift on remount were zero in all four cases.
 | Web | 20 | 12 | 16 | 0.484 | 25 | 7.1 |
 | Web | 100 | 14 | 22 | 0.484 | 43 | 7.1 |
 
-The fixture warms each entry with a two-card reply and runs 20 before 100.
+Each isolated case starts with a two-card reply before its measured report.
 Jump timing includes the wait for a rendered target and one animation frame.
 Timing depends on host load. Synthetic wheel events and scroll offsets exercise
 the production layout. Native gestures and WKWebView need separate verification.

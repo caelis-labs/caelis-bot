@@ -6,7 +6,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {fencedCode, markdownChunks, messageChunks} from '../frontend/src/markdown-chunks.ts';
 import {remarkMessageMath} from '../frontend/src/markdown-math.ts';
-import {remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
+import {inlineReceiptKeys, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
 import MessageCode from '../frontend/src/message-code.ts';
 
 const section='## 合成标题\n\n一段有 **强调** 的合成文本。\n\n| 列 | 值 |\n| --- | --- |\n| A | B |\n\n';
@@ -130,6 +130,25 @@ test('fenced examples spend no reply slots and actual ordinals survive chunking 
    assert.equal(slots[12].ordinal, 12);
    assert.deepEqual(renderChunks(mixed + '\n\n' + gap + '\n\n<a2').slice(0, 13), slots);
   }
+ }
+});
+
+test('Form receipts keep the original six slots independently of display ordinals', () => {
+ const card = i => `<a2ui>\nroot = Form(child=TextField("${i}",$/value),title="Form ${i}")\n</a2ui>`;
+ const example = '```text\n' + card('example') + '\n```';
+ const forms = Array.from({length: 7}, (_, i) => card(i));
+ for (const eol of ['\n', '\r\n']) {
+  const text = [example, 'x'.repeat(3600), ...forms].join('\n\n').replaceAll('\n', eol);
+  const keys = inlineReceiptKeys('reply', text);
+  const slots = forms.map(form => text.indexOf(form.replaceAll('\n', eol)));
+  assert.deepEqual(slots.map(offset => JSON.parse(keys(offset))), slots.map((offset, i) =>
+   i < 5 ? ['reply', i + 1] : ['reply', 'inline-v2', offset]));
+  assert.equal(new Set(slots.map(keys)).size, 7);
+ }
+ // A literal in the same chunk spent no legacy slot. A reference definition
+ // forced one whole-message chunk, even when it appeared after the forms.
+ for (const text of [example + '\n\n' + forms[0], [example, 'x'.repeat(3600), forms[0], '[doc]: /report'].join('\n\n')]) {
+  assert.equal(inlineReceiptKeys('reply', text)(text.indexOf(forms[0])), '["reply",0]');
  }
 });
 

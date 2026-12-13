@@ -9,7 +9,7 @@ import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
 import { fencedCode, messageChunks } from './markdown-chunks';
 import { remarkMessageMath } from './markdown-math';
-import { remarkChatA2ui } from './chat-a2ui-markdown';
+import { inlineReceiptKeys, remarkChatA2ui } from './chat-a2ui-markdown';
 import { ChatA2uiAttachment } from './ChatA2uiAttachment';
 import { ChatA2uiBlock } from './ChatA2uiBlock';
 import { ChatA2uiReply } from './chat-a2ui-submit';
@@ -52,10 +52,11 @@ function ExternalLink({url,children,report}:{url?:string;children:ReactNode;repo
 type A2uiState = 'receiving' | 'final';
 
 function A2uiSlot({node}: ExtraProps) {
- const {source, body, closed, receiving, permitted, ordinal} = node?.properties ?? {};
- const reply = useContext(ChatA2uiReply);
+ const {source, body, closed, receiving, permitted} = node?.properties ?? {};
+ const {start, receiptKey} = useContext(MarkdownChunkContext);
+ const offset = node?.position?.start.offset;
  if (typeof source !== 'string' || typeof body !== 'string') return null;
- return <ChatA2uiBlock source={source} body={body} closed={closed === true} receiving={receiving === true} permitted={permitted === true} replyKey={reply && typeof ordinal === 'number' ? JSON.stringify([reply, ordinal]) : undefined}/>;
+ return <ChatA2uiBlock source={source} body={body} closed={closed === true} receiving={receiving === true} permitted={permitted === true} replyKey={offset === undefined ? undefined : receiptKey?.(start + offset)}/>;
 }
 
 function decodedDestination(url: string) {
@@ -78,13 +79,15 @@ function linkTargetOf(href: unknown, links?: ChatLink[]) {
 
 type MarkdownChunkContextValue = {
  source: string;
+ start: number;
+ receiptKey?: (offset: number) => string;
  a2ui?: A2uiState;
  replyKey?: string;
  report: (error: string) => void;
  links?: ChatLink[];
 };
 
-const MarkdownChunkContext = createContext<MarkdownChunkContextValue>({ source: '', report: () => {} });
+const MarkdownChunkContext = createContext<MarkdownChunkContextValue>({ source: '', start: 0, report: () => {} });
 
 function MarkdownLink({href, label, image=false}:{href: string|undefined; label: ReactNode; image?: boolean}) {
  const {t} = useI18n();
@@ -172,7 +175,7 @@ const markdownComponents = {
  table: MarkdownTable,
 };
 
-const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,links}:{source:string;report:(error:string)=>void;a2ui?:A2uiState;blockOffset:number;links?:ChatLink[]}) {
+const MarkdownChunk=memo(function MarkdownChunk({source,start,receiptKey,report,a2ui,blockOffset,links}:MarkdownChunkContextValue & {blockOffset:number}) {
  const plugins: Options['remarkPlugins'] = [remarkGfm, [remarkMessageMath, source]];
  if (a2ui) plugins.push([remarkChatA2ui, {source, receiving: a2ui === 'receiving', blockOffset}]);
  const replyKey = useContext(ChatA2uiReply);
@@ -185,7 +188,7 @@ const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,
    ? (localImageDestination(url,attribute==='src')?unavailableImage:'')
    : `#chat-file-${index}`;
  };
- const chunkContext = useMemo(() => ({source, a2ui, replyKey, report, links}), [source, a2ui, replyKey, report, links]);
+ const chunkContext = useMemo(() => ({source, start, receiptKey, a2ui, replyKey, report, links}), [source, start, receiptKey, a2ui, replyKey, report, links]);
  return <MarkdownChunkContext.Provider value={chunkContext}>
   <Markdown skipHtml remarkPlugins={plugins} urlTransform={transformURL} components={markdownComponents}>{source}</Markdown>
  </MarkdownChunkContext.Provider>;
@@ -193,7 +196,10 @@ const MarkdownChunk=memo(function MarkdownChunk({source,report,a2ui,blockOffset,
 export const MessageContent=memo(function MessageContent({text,report,animate=false,a2ui,links}:{text:string;report:(error:string)=>void;animate?:boolean;a2ui?:A2uiState;links?:ChatLink[]}) {
  const shown=useStreamingText(text,animate);
  const chunks=useMemo(()=>messageChunks(shown, !!a2ui),[shown,a2ui]);
- return <div className="markdown-body">{chunks.map(({source,blockOffset},index)=>
-  <MarkdownChunk key={index} source={source} report={report} a2ui={a2ui} blockOffset={blockOffset} links={links}/>
+ const reply = useContext(ChatA2uiReply);
+ const receiptKey = useMemo(() => reply && a2ui === 'final' && text.includes('<a2ui>')
+  ? inlineReceiptKeys(reply, text) : undefined, [reply, a2ui, text]);
+ return <div className="markdown-body">{chunks.map(({source,start,blockOffset},index)=>
+  <MarkdownChunk key={index} source={source} start={start} receiptKey={receiptKey} report={report} a2ui={a2ui} blockOffset={blockOffset} links={links}/>
  )}</div>;
 });

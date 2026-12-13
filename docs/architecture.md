@@ -683,7 +683,10 @@ mounted controls. Edited bindings live in the slot until it leaves history.
 Hiding the window releases temporary controls and retains mounted root Form
 editors. After viewport eviction, the slot reuses the resolved form key so the
 first render can consult the current submission outcome. History owns requests
-and receipts.
+and receipts. An inline Form's display ordinal never selects a receipt. Source
+positions that could submit under the original six-slot parser keep their original
+reply and slot hash. Other positions use a versioned reply and source offset.
+A Form looks up exactly one identity. File-backed Forms retain their file keys.
 
 [React Activity](https://react.dev/reference/react/Activity) keeps hidden DOM
 and cleans up effects. CSS content visibility still creates the SDK model.

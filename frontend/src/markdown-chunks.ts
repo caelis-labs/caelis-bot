@@ -39,7 +39,17 @@ export function markdownChunks(text: string, chatA2ui = false): string[] {
 }
 
 export function messageChunks(text: string, chatA2ui = false) {
- const whole = [{source: text, blockOffset: 0}];
+ return splitChunks(text, chatA2ui, false);
+}
+
+// The pre-math splitter defined the persisted Form request namespace. Keep its
+// boundaries independent of later rendering rules, including malformed fences.
+export function legacyReceiptChunks(text: string) {
+ return splitChunks(text, true, true);
+}
+
+function splitChunks(text: string, chatA2ui: boolean, legacy: boolean) {
+ const whole = [{source: text, start: 0, blockOffset: 0}];
  if (text.length <= targetSize || referenceDefinition.test(text) || !chatA2ui && htmlBlock.test(text)) return whole;
  const chunks: typeof whole = [];
  let blockOffset = 0, blocks = 0;
@@ -51,7 +61,7 @@ export function messageChunks(text: string, chatA2ui = false) {
   const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
   const blank = line.trim() === '';
   if (!fence && !blank && boundary && boundary - start >= targetSize && independent(previous, line)) {
-   chunks.push({source: text.slice(start, boundary), blockOffset});
+   chunks.push({source: text.slice(start, boundary), start, blockOffset});
    start = boundary;
    blockOffset = blocks;
   }
@@ -75,7 +85,7 @@ export function messageChunks(text: string, chatA2ui = false) {
    previous = line;
    continue;
   }
-  if (!fence && /^ {0,3}(?:\$\$|\\\[)/.test(line)) {
+  if (!legacy && !fence && /^ {0,3}(?:\$\$|\\\[)/.test(line)) {
    const close = displayMathEnd(text, lineStart + line.search(/\S/));
    if (close >= 0) {
     lineStart = close + (text[close] === '\r' ? 2 : 1);
@@ -90,7 +100,7 @@ export function messageChunks(text: string, chatA2ui = false) {
   if (!blank) boundary = 0;
   const marker = line.match(fenceMarker)?.[1];
   if (marker) {
-   if (!fence && marker[0] === '`' && line.slice(line.indexOf(marker) + marker.length).includes('`')) return whole;
+   if (!legacy && !fence && marker[0] === '`' && line.slice(line.indexOf(marker) + marker.length).includes('`')) return whole;
    if (!fence) { fence = marker[0]; fenceLength = marker.length; }
    else if (marker[0] === fence && marker.length >= fenceLength && line.slice(line.indexOf(marker) + marker.length).trim() === '') { fence = ''; fenceLength = 0; }
   }
@@ -98,6 +108,6 @@ export function messageChunks(text: string, chatA2ui = false) {
   if (!blank) previous = line;
   lineStart = lineEnd + 1;
  }
- chunks.push({source: text.slice(start), blockOffset});
+ chunks.push({source: text.slice(start), start, blockOffset});
  return chunks;
 }

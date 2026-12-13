@@ -2,11 +2,11 @@
 // Both compiled entry points run against synthetic data in a disposable profile.
 import {preview} from 'vite';
 import {spawn} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {installFixture, exercise} from './chat-a2ui-scroll-fixture.mjs';
+import {installFixture, exercise, exerciseReceipts} from './chat-a2ui-scroll-fixture.mjs';
 
 const chrome = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' :
  process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
@@ -21,6 +21,10 @@ const server = await preview({configFile:false, root:resolve('frontend'), previe
  },
 }]});
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+// Each measurement starts a new process and profile so that history, caches,
+// drafts and outstanding callbacks from a smaller case cannot affect it.
+async function runCase(surface, scenario, count) {
+const path = surface === 'desktop' ? '/?surface=context' : '/web.html#/chat';
 const profile = mkdtempSync(join(tmpdir(),'caelis-scroll-'));
 const browser = spawn(chrome,['--headless=new','--disable-background-networking','--no-first-run','--no-default-browser-check',
  '--disable-component-update','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
@@ -29,9 +33,18 @@ browser.stderr.on('data', bytes => stderr += bytes);
 browser.on('error', error => stderr += error.message);
 try {
  const portFile = join(profile,'DevToolsActivePort');
- for (let i=0; i<100 && !existsSync(portFile) && browser.exitCode === null; i++) await sleep(100);
- if (!existsSync(portFile)) throw Error('Chrome did not start. '+stderr.slice(0,450));
- const port = Number(readFileSync(portFile,'utf8').split('\n')[0]);
+ // On Windows the file is visible before Chrome releases its write handle.
+ let port;
+ for (let i=0; i<100 && browser.exitCode === null; i++) {
+  try {
+   const [number, path] = readFileSync(portFile,'utf8').split('\n');
+   if (Number(number) && path) { port=Number(number); break; }
+  } catch (error) {
+   if (!['ENOENT','EBUSY'].includes(error.code)) throw error;
+  }
+  await sleep(100);
+ }
+ if (!port) throw Error('Chrome did not start. '+stderr.slice(0,450));
  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
  socket = new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
  await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail;});
@@ -59,29 +72,39 @@ try {
  await call('Emulation.setFocusEmulationEnabled',{enabled:true});
  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${installFixture})()`});
  await call('Emulation.setDeviceMetricsOverride',{width:970,height:780,deviceScaleFactor:1,mobile:false});
- const results = [];
- for(const [surface,path] of [['desktop','/?surface=context'],['web','/web.html#/chat']]) {
-  await call('Page.navigate',{url:origin+path});
-  for(let i=0;i<100 && !(await evaluate(`location.href===${JSON.stringify(origin+path)} && !!document.querySelector('.chat-scroll')`));i++)await sleep(100);
-  if(!(await evaluate(`!!document.querySelector('.chat-scroll')`))) throw Error('Missing History on '+surface+' '+errors.join('\n'));
-  for(const count of [20,100]) {
-   const result=await evaluate(`(${exercise})(${count},${JSON.stringify(surface)})`);
-   console.log(JSON.stringify(result.summary));
-   results.push(result);
-   writeFileSync(join(output,'frames.json'),JSON.stringify(results,null,2));
-   const {data}=await call('Page.captureScreenshot',{format:'png'});
-   writeFileSync(join(output,`${surface}-${count}.png`),Buffer.from(data,'base64'));
-  }
- }
+ await call('Page.navigate',{url:origin+path});
+ for(let i=0;i<100 && !(await evaluate(`location.href===${JSON.stringify(origin+path)} && !!document.querySelector('.chat-scroll')`));i++)await sleep(100);
+ if(!(await evaluate(`!!document.querySelector('.chat-scroll')`))) throw Error('Missing History on '+surface+' '+errors.join('\n'));
+ const result=await evaluate(`(${scenario})(${count},${JSON.stringify(surface)})`);
  if(errors.length) throw Error(errors.join('\n'));
- const failures=results.flatMap(({summary})=>summary.failures.map(issue=>`${summary.surface}/${summary.count} ${issue}`));
- if(failures.length) throw Error(failures.join('\n'));
- console.log('PASS',output);
+ if(count) {
+  const {data}=await call('Page.captureScreenshot',{format:'png'});
+  writeFileSync(join(output,`${surface}-${count}.png`),Buffer.from(data,'base64'));
+ }
+ return result;
 } finally {
  if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:0,method:'Browser.close'}));
  socket?.close();
- await server.close();
  for(let i=0;i<60 && browser.exitCode===null;i++)await sleep(100);
  if(browser.exitCode===null)browser.kill();
  rmSync(profile,{force:true,recursive:true,maxRetries:10,retryDelay:250});
+}
+}
+
+try {
+ const results = [];
+ for(const surface of ['desktop','web']) {
+  for(const count of [20,100]) {
+   const result = await runCase(surface, exercise, count);
+   console.log(JSON.stringify(result.summary));
+   results.push(result);
+   writeFileSync(join(output,'frames.json'),JSON.stringify(results,null,2));
+  }
+ }
+ const failures=results.flatMap(({summary})=>summary.failures.map(issue=>`${summary.surface}/${summary.count} ${issue}`));
+ if(failures.length) throw Error(failures.join('\n'));
+ console.log('Form replay:',await runCase('desktop',exerciseReceipts));
+ console.log('PASS',output);
+} finally {
+ await server.close();
 }

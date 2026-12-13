@@ -38,6 +38,43 @@ export function installFixture() {
  };
 }
 
+// Recreate pre-upgrade request IDs independently of the renderer. The literal
+// candidate occupied a slot only because it was in an earlier Markdown chunk.
+export async function exerciseReceipts() {
+ const {snapshot} = window.fixture;
+ const card = label => `<a2ui>\n$/value = ""\nroot = Form(child=TextField("Value",$/value),title="${label}")\n</a2ui>`;
+ const text = ['```text\n' + card('example') + '\n```', 'x'.repeat(3600), card('A'), card('B')].join('\n\n');
+ for (const outcome of ['accepted','unknown','rejected']) {
+  const id = 'replay-' + outcome;
+  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([id,1])));
+  const requestId = 'a2ui-' + Array.from(new Uint8Array(hash).slice(0,16),n=>n.toString(16).padStart(2,'0')).join('') + '-prior';
+  snapshot.items = [
+   {kind:'assistant',id,text,status:'completed',turnKey:id,artifacts:[]},
+   {kind:'user',id:id+'-answer',requestId,text:'A',status:outcome,turnKey:id,artifacts:[]},
+  ];
+  snapshot.revision++;
+  window.dispatchEvent(new Event('conversation-reset'));
+  const deadline = performance.now()+5000;
+  for (;;) {
+   const [a,b] = document.querySelectorAll(`[data-message-id="${id}"] .chat-a2ui-form`);
+   const submit = form => form?.querySelector('.chat-a2ui-submit');
+   if (a?.querySelector('[role=status]') && submit(b)?.disabled === false) {
+    if (a.querySelector('h3').textContent !== 'A' || b.querySelector('h3').textContent !== 'B' || b.querySelector('[role=status]') ||
+        (outcome==='accepted' && (submit(a) || !a.textContent.includes('答案已发送'))) ||
+        (outcome==='unknown' && (!submit(a)?.disabled || !a.querySelector('input').disabled)) ||
+        (outcome==='rejected' && (submit(a)?.disabled !== false || !submit(a).textContent.includes('重新提交')))) {
+     throw Error('Incorrect historical form ownership for '+outcome);
+    }
+    break;
+   }
+   if (performance.now()>deadline) throw Error('Historical receipt missing or applied to B for '+outcome);
+   await new Promise(requestAnimationFrame);
+  }
+ }
+ if (window.fixture.sends) throw Error('Replayed a historical submission');
+ return 'accepted, unknown and rejected belong only to A';
+}
+
 export async function exercise(count,surface) {
  const app=window.fixture, {snapshot}=app;
  const root=document.querySelector('.chat-scroll');
