@@ -192,26 +192,34 @@ conversation since that boundary. Approvals and answers refresh the human
 clock across providers. Automated notices and timers do not. Startup, clock,
 readiness transitions, wake and the first ordinary prompt share one attempt
 per logical day. Persist the day before dispatch. Pending turns, approvals,
-answers and bound replies take priority. Adapters retain native readiness,
-receipt reconciliation and atomic adoption of the observed session and turn.
+answers and bound replies take priority. A pending Caelis approval or operation
+can stay with an independently bound Worker through renewal. Unattributed
+requests still block adoption. Adapters retain native readiness, receipt
+reconciliation and atomic adoption of the observed session and turn.
 
 The [SQLite IM](../internal/chatlog/conversation_activity.go) supplies the last
 ordinary user input across providers and the first admitted user input for
 the current durable ChatOwner. Check before admitting the triggering request.
-An ingress receipt alone has no weight. An already settled request preserves
-its original receipt. Empty or unattributed sessions stay put. After 72 hours
-without human interaction, renew without reading density. A session aged at
-least 30 × 24 hours also qualifies. From 6 × 24 hours until then, compare the
-last 72 hours with the entire interval from first input up to that window.
+An ingress receipt alone has no weight. A retry from the same channel and
+pairing keeps its original receipt and owner across renewal and restart.
+It neither dispatches again nor advances the human clock. Empty or
+unattributed sessions stay put. After 72 hours without human interaction,
+renew without reading density. A session aged at least 30 × 24 hours also
+qualifies. From 6 × 24 hours until then, compare the last 72 hours with the
+entire interval from first input up to that window.
 Renew if the recent daily rate is at most one quarter of the earlier rate.
 Use elapsed durations including quiet and fractional days. A message exactly
 at the cutoff is recent. Missing earlier samples cannot establish a decline.
 
 Count distinct admitted user messages (including steer) and the last completed
 reply to each human turn. Exclude progress, tools, controls, automated turns,
-Worker internals and replay duplicates. The existing IM keys and timestamps
-survive restart and paging. Runtime completion counts and native history scans
-are unnecessary. Unavailable evidence defers renewal without blocking input.
+Worker internals and replay duplicates. Caelis confirms a final answer only
+when the turn succeeds with an eligible trailing text segment. Legacy bubbles
+without phase evidence cannot increase the earlier rate. Allow at most one
+possible recent reply per human turn with no confirmed answer when testing
+for a decline. The existing IM keys and timestamps survive restart and paging.
+Runtime completion counts and native history scans are unnecessary.
+Unavailable evidence defers renewal without blocking input.
 
 A committed binding routes future input. A failed switch leaves the source
 available and an uncertain creation keeps its original native receipt.

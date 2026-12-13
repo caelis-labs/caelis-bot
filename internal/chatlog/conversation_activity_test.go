@@ -25,7 +25,7 @@ func TestActivityUsesOnlyAdmittedOwnerMessages(t *testing.T) {
 		{ID: "progress", TurnKey: "work", Kind: "assistant", Status: "completed", Text: "looking"},
 		{ID: "steer", RequestID: "two", TurnKey: "work", Kind: "user", Status: "completed", Text: "continue"},
 		{ID: "progress2", TurnKey: "work", Kind: "assistant", Status: "completed", Text: "looking again"},
-		{ID: "answer", TurnKey: "work", Kind: "assistant", Status: "completed", Text: "done", SeenAt: cutoff.UnixMicro()},
+		{ID: "answer", TurnKey: "work", Kind: "assistant", WorkerPhase: "final_answer", Status: "completed", Text: "done", SeenAt: cutoff.UnixMicro()},
 		{ID: "comment", TurnKey: "work", Kind: "assistant", WorkerPhase: "commentary", Status: "completed", Text: "progress"},
 		{ID: "task", TurnKey: "work", Kind: "assistant", Task: &api.TaskPresentation{}, Status: "completed", Text: "task"},
 		{ID: "worker-question:task", TurnKey: "work", Kind: "assistant", Status: "completed", Text: "question"},
@@ -60,7 +60,7 @@ func TestActivityUsesOnlyAdmittedOwnerMessages(t *testing.T) {
 	log.Observe([]api.Item{echo, items[6]})
 	activity, err := log.ConversationActivity(ctx, "new", owner, cutoff, nil)
 	if err != nil || activity.Duplicate || !activity.First.Equal(start) || !activity.OldestRecent.Equal(cutoff) ||
-		!activity.LastUser.Equal(cutoff.Add(19*time.Minute)) || activity.Prior != 2 || activity.Recent != 2 {
+		!activity.LastUser.Equal(cutoff.Add(19*time.Minute)) || activity.Prior != 2 || activity.Recent != 2 || activity.AmbiguousRecent != 0 {
 		t.Fatal("unexpected count or clock after replay", activity, err)
 	}
 	other, err := log.ConversationActivity(ctx, "", "other", cutoff, nil)
@@ -85,6 +85,23 @@ func TestActivityKeepsReplyWhenReceiptFollowsEcho(t *testing.T) {
 	activity, err := log.ConversationActivity(t.Context(), "", "old", now.Add(-time.Hour), nil)
 	if err != nil || activity.Recent != 2 {
 		t.Fatal("late receipt detached the reply from its turn", activity, err)
+	}
+}
+
+func TestActivityPreservesAcceptedInputAfterLateRouteRefusal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.sqlite")
+	at := time.Now().Add(-4 * 24 * time.Hour).Truncate(time.Microsecond)
+	log := Open(path)
+	log.Observe([]api.Item{{ID: "outgoing:old", RequestID: "old", ChatOwner: "original", Kind: "user", Text: "accepted", Status: "accepted", SeenAt: at.UnixMicro()}})
+	log.Close()
+	log = Open(path)
+	defer log.Close()
+	for _, status := range []string{"rejected", "unknown"} {
+		log.Observe([]api.Item{{ID: "outgoing:old", RequestID: "old", ChatOwner: "replacement", Kind: "user", Text: "retry", Status: status}})
+		a, err := log.ConversationActivity(t.Context(), "", "original", at, nil)
+		if err != nil || a.Recent != 1 || !a.First.Equal(at) || !a.LastUser.Equal(at) {
+			t.Fatal("late outcome changed the original input", status, a, err)
+		}
 	}
 }
 

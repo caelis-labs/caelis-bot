@@ -353,6 +353,10 @@ func mergeObservedItem(item, old api.Item) api.Item {
 		if (item.Status == "received" || item.Status == "sending") && settledInput(old.Status) {
 			return old
 		}
+		// A later refusal or lost response cannot undo native acceptance.
+		if (old.Status == "accepted" || old.Status == "completed") && (item.Status == "rejected" || item.Status == "unknown") {
+			return old
+		}
 		// An outgoing receipt may arrive after its native echo. Keep the
 		// original turn association for the reply in the same conversation.
 		if item.TurnKey == "" && item.ChatOwner == old.ChatOwner {

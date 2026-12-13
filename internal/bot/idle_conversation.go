@@ -186,7 +186,10 @@ func (idle *idleConversation) renewalActivity(ctx context.Context, request, owne
 	}
 	// Compare rates over elapsed time, including inactive days and partial days.
 	// The cutoff belongs to the recent window. Equality at 25% qualifies.
-	return counts, 4*float64(counts.Recent)*float64(age-densityWindow) <= float64(counts.Prior)*float64(densityWindow), nil
+	// Old Caelis rows without finality evidence can only weaken the case
+	// for renewal. Require a decline even if every possible recent reply counted.
+	recent := counts.Recent + counts.AmbiguousRecent
+	return counts, 4*float64(recent)*float64(age-densityWindow) <= float64(counts.Prior)*float64(densityWindow), nil
 }
 
 func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate bool) {

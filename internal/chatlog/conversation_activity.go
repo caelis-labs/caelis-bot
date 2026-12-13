@@ -29,6 +29,9 @@ type Activity struct {
 	LastUser, First, OldestRecent time.Time
 	Duplicate                     bool
 	Prior, Recent                 int
+	// Older Caelis bubbles did not distinguish progress from replies. Only
+	// possible recent replies can make a decline less certain.
+	AmbiguousRecent int
 }
 
 const activityOwner = `CASE WHEN json_valid(body) THEN json_extract(body,'$.chatSource') END`
@@ -81,18 +84,26 @@ func (l *Log) ConversationActivity(ctx context.Context, request, owner string, c
 	if err != nil || owner == "" {
 		return a, err
 	}
-	// User requests (including steer) already have distinct IM primary keys.
-	// A turn may have multiple completed progress bubbles. Keep just the last
-	// completed reply after a human input, excluding automated turns entirely.
-	replies := make(map[string]int64)
-	count := func(at int64) {
-		if time.UnixMicro(at).Before(cutoff) {
-			a.Prior++
+	// Steers count as distinct inputs. Only the last reply after the last
+	// human input can contribute, and a proven reply supersedes legacy rows.
+	type reply struct{ final, unmarked int64 }
+	replies := make(map[string]reply)
+	caelis := api.IsCaelisChatOwner(owner)
+	count := func(at int64, ambiguous bool) {
+		seen := time.UnixMicro(at)
+		if seen.Before(cutoff) {
+			if !ambiguous {
+				a.Prior++
+			}
+			return
+		}
+		if ambiguous {
+			a.AmbiguousRecent++
 		} else {
 			a.Recent++
-			if seen := time.UnixMicro(at); a.OldestRecent.IsZero() || seen.Before(a.OldestRecent) {
-				a.OldestRecent = seen
-			}
+		}
+		if a.OldestRecent.IsZero() || seen.Before(a.OldestRecent) {
+			a.OldestRecent = seen
 		}
 	}
 	history := `SELECT body FROM messages WHERE ` + activityOwner + `=? ORDER BY ` + archiveTime("body") + `, rowid`
@@ -104,19 +115,26 @@ func (l *Log) ConversationActivity(ctx context.Context, request, owner string, c
 					return false
 				}
 			}
-			count(item.SeenAt)
+			count(item.SeenAt, false)
 			if item.TurnKey != "" {
-				replies[item.TurnKey] = 0
+				replies[item.TurnKey] = reply{}
 			}
-		} else if _, human := replies[item.TurnKey]; human && item.Status == "completed" &&
-			(item.WorkerPhase == "" || item.WorkerPhase == "final_answer") {
-			replies[item.TurnKey] = item.SeenAt
+		} else if r, human := replies[item.TurnKey]; human && item.Status == "completed" {
+			switch {
+			case item.WorkerPhase == "final_answer" || item.WorkerPhase == "" && !caelis:
+				r.final = item.SeenAt
+			case item.WorkerPhase == "":
+				r.unmarked = item.SeenAt
+			}
+			replies[item.TurnKey] = r
 		}
 		return true
 	})
-	for _, at := range replies {
-		if at > 0 {
-			count(at)
+	for _, r := range replies {
+		if r.final > 0 {
+			count(r.final, false)
+		} else if r.unmarked > 0 {
+			count(r.unmarked, true)
 		}
 	}
 	return a, err

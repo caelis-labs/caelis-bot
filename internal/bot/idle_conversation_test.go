@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/chatlog"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type idleConversationFixture struct {
@@ -91,6 +92,63 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 			}
 			if engine.calls != scenario.want || (engine.state.Session == "fresh") != (scenario.want > 0 && !scenario.fail) {
 				t.Fatal("unexpected renewal or binding", engine.calls, engine.state.Session)
+			}
+		})
+	}
+}
+
+func TestReplayAcrossDayDoesNotRestartHumanClock(t *testing.T) {
+	for _, outcome := range []string{"accepted", "unknown"} {
+		t.Run(outcome, func(t *testing.T) {
+			r, e, now := dailyFixture(t)
+			first := time.Date(2026, 9, 19, 3, 0, 0, 0, time.UTC)
+			*now = first
+			e.view.ChatOwner, e.fakeEngine.outcome = "old", outcome
+			root := filepath.Dir(r.path)
+			routes, err := replyroute.Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.ConfigureReplyRoutes(routes)
+			ctx := replyroute.WithSource(t.Context(), replyroute.Endpoint{Channel: "telegram", Binding: "paired"})
+			in := api.Submission{ID: "three-am", Text: "hello"}
+			r.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+				return chatlog.Activity{}, nil
+			})
+			if got, err := r.SubmitUser(ctx, in, nil); err != nil || got.Outcome != outcome || got.Replayed {
+				t.Fatal(got, err)
+			}
+			*now = first.Add(61 * time.Minute)
+			reopened, err := New(r.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			routes, err = replyroute.Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened.now = r.now
+			reopened.BindEngine(e)
+			reopened.ConfigureReplyRoutes(routes)
+			reads := 0
+			reopened.ConfigureIdleConversation(func(context.Context, string, string, time.Time) (chatlog.Activity, error) {
+				reads++
+				return chatlog.Activity{First: first.Add(-31 * 24 * time.Hour), LastUser: first}, nil
+			})
+			if got, err := reopened.SubmitUser(ctx, in, nil); err != nil || got.Outcome != outcome || !got.Replayed || got.ChatOwner != "old" {
+				t.Fatal("lost original receipt", got, err)
+			}
+			day := reopened.daily.record
+			if !day.Human.Equal(first) || !day.Conversation.Equal(first) || reads != 0 || len(e.submissions) != 1 {
+				t.Fatal("replay moved the original clock, scanned history or dispatched", day, reads, len(e.submissions))
+			}
+			*now = first.Add(4 * time.Hour)
+			want := 0
+			if outcome == "accepted" {
+				want = 1
+			}
+			if err := reopened.Tick(ctx); err != nil || e.calls != want {
+				t.Fatal("wrong renewal at the original quiet deadline", e.calls, err)
 			}
 		})
 	}
@@ -305,7 +363,7 @@ func TestRenewalHumanControlResetsAbsenceAndAlarm(t *testing.T) {
 }
 
 func TestRenewalDensityRequiresPriorEvidence(t *testing.T) {
-	for _, scenario := range []string{"missing prior", "density unavailable", "changed during read", "new human control", "unknown owner", "different owner"} {
+	for _, scenario := range []string{"missing prior", "ambiguous recent reply", "density unavailable", "changed during read", "new human control", "unknown owner", "different owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			r, e, now := dailyFixture(t)
 			a := chatlog.Activity{First: now.Add(-8 * 24 * time.Hour), LastUser: now.Add(-24 * time.Hour), Recent: 1, Prior: 12}
@@ -320,6 +378,8 @@ func TestRenewalDensityRequiresPriorEvidence(t *testing.T) {
 					switch scenario {
 					case "missing prior":
 						a.Prior = 0
+					case "ambiguous recent reply":
+						a.AmbiguousRecent = 1
 					case "density unavailable":
 						return chatlog.Activity{}, errors.New("history unavailable")
 					case "changed during read":

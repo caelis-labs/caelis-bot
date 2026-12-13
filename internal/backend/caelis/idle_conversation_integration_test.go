@@ -17,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 func TestIdleRenewalWaitsForSyncedCaelisOwner(t *testing.T) {
@@ -71,10 +72,18 @@ func TestNativeIdleResidentRenewal(t *testing.T) {
 func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	t.Helper()
 	var service *backend.Service
+	var routes *replyroute.Store
 	ctx, s, resident, model := nativeResidentFixture(t, func(r *bot.Runtime, s *Session, root string) {
+		var err error
+		routes, err = replyroute.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ConfigureReplyRoutes(routes)
 		service = backend.NewService(s, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil)
 		service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
 		t.Cleanup(func() { _ = service.Shutdown() })
+		service.SetReplyRoutes(routes)
 		service.SetUserSubmitter(r.SubmitUser)
 		r.ConfigureIdleConversation(service.BotConversationActivity)
 	})
@@ -84,10 +93,36 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 		t.Fatal(err)
 	}
 	model.set("CASE_IDLE_OLD", modelStep{Reply: "CORE_NATIVE_HISTORY_FOUND"})
-	submitAcceptance(t, ctx, s, "CASE_IDLE_OLD")
+	ctx = replyroute.FromLocal(ctx)
+	if channel == "telegram" {
+		ctx = replyroute.WithSource(ctx, replyroute.Endpoint{Channel: channel, Binding: "synthetic-pair"})
+	}
+	// Seed the original admission without starting the scheduler's human clock.
+	old := api.Submission{ID: "case_idle_old", Text: "CASE_IDLE_OLD"}
+	previous := s.Snapshot().CurrentTurn
+	firstReceipt, err := routes.Submit(ctx, s, old, nil)
+	if err != nil || firstReceipt.Outcome != "accepted" {
+		if firstReceipt.Outcome == "unknown" {
+			// Inspect only the recorded operation. Never repeat the prompt or
+			// use diagnostics to turn an uncertain admission into a test pass.
+			s.mu.Lock()
+			c, j := s.client, s.state.Operations[old.ID]
+			s.mu.Unlock()
+			id := j.ReceiptID
+			if id == "" {
+				id = old.ID
+			}
+			var op wire.CommandResult
+			if c != nil && j.Path != "" && c.jsonTimeout(ctx, "GET", "/operations/"+idPath(id), nil, &op, "", "", 3*time.Second) == nil && op.OperationId == id {
+				t.Logf("original operation outcome=%s code=%s", op.Outcome, op.ErrorCode)
+			}
+		}
+		t.Fatalf("initial native prompt outcome=%s model calls=%d", firstReceipt.Outcome, len(model.seen(old.Text)))
+	}
+	waitTurn(t, ctx, s, previous)
 	original := s.ConversationState()
 	prior := s.Snapshot()
-	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner {
+	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner || original.ChatOwner != firstReceipt.ChatOwner {
 		t.Fatal("missing durable owner for native chat history")
 	}
 	// Keep the native input and its original owner, aging only the human activity.
@@ -149,6 +184,9 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 		t.Fatal("native receipts did not preserve distinct owners after renewal", oldPath, newPath)
 	}
 	calls := model.seen("CASE_IDLE_NEW")
+	if len(calls) == 0 {
+		t.Fatal("replacement did not reach the synthetic model")
+	}
 	first, _ := json.Marshal(calls[0])
 	result := fmt.Sprint(dtwLastToolOutput(calls))
 	if !strings.Contains(string(first), "CORE_NATIVE_SHARED_MEMORY") {
@@ -163,6 +201,11 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	if receipt, err := submit(ctx, input); err != nil || receipt.Outcome != "accepted" ||
 		s.ConversationState().Session != next.Session || len(model.seen("CASE_IDLE_NEW")) != len(calls) {
 		t.Fatal("retry did not retain the original native result", receipt, err)
+	}
+	oldCalls := len(model.seen(old.Text))
+	if receipt, err := submit(ctx, old); err != nil || !receipt.Replayed || receipt.Outcome != "accepted" || receipt.ChatOwner != original.ChatOwner ||
+		s.ConversationState().Session != next.Session || len(model.seen(old.Text)) != oldCalls {
+		t.Fatal("old request lost its original admission after renewal", receipt, err)
 	}
 	fresh := api.SystemMessage{ID: "idle-history-after-rotation", Source: api.SystemWorkerResult, Text: "CASE_IDLE_FRESH_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, fresh); err != nil || receipt.Outcome != "accepted" {

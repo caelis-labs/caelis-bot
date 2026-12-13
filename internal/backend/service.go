@@ -925,7 +925,8 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		s.pendingDraftRevision = s.draft.Revision
 	}
 	s.mu.Unlock()
-	if !s.stageOutgoing(projected, files) && source != "" {
+	staged := s.stageOutgoing(projected, files)
+	if !staged && source != "" {
 		if journalsDraft {
 			s.finishDraftDispatch(api.Receipt{ID: input.ID, Outcome: "unknown"})
 		}
@@ -976,8 +977,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		receipt.Message = ""
 		err = nil
 	}
-	s.finishOutgoing(input.ID, receipt)
-	s.recordInput(input, files, receipt)
+	s.settleOutgoing(input, files, receipt, staged)
 	if journalsDraft {
 		original := receipt
 		if receipt.ID != input.ID {
@@ -1091,7 +1091,7 @@ func (s *Service) submitAndObserve(ctx context.Context, submit chatSubmitter, in
 	observer := s.submissionObserver
 	s.mu.Unlock()
 	receipt, err := submit(ctx, in, files)
-	if observer != nil && receipt.Outcome == "accepted" {
+	if observer != nil && receipt.Outcome == "accepted" && !receipt.Replayed {
 		observer(in, files, receipt)
 	}
 	return receipt, err

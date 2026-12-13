@@ -48,14 +48,15 @@ func (s *Session) conversationLocked() api.ConversationState {
 		if out.Status == "" {
 			out.Status = value(v.State.Run.Status)
 		}
-		out.Idle = s.connected && !s.closed && !value(v.State.Run.Active) && value(v.State.Run.Status) != "unknown"
+		out.Idle = s.connected && !s.closed && !nativeRunActive(v.State) && value(v.State.Run.Status) != "unknown"
 		for sid, view := range s.state.Views {
-			if view.State.Approval.Active != nil && !slices.Contains(s.state.PastSessions, sid) {
+			if view.State.Approval.Active != nil && !slices.Contains(s.state.PastSessions, sid) && !s.workerApprovalLocked(sid, view) {
 				out.Idle = false
 			}
 		}
 		for id, operation := range s.state.Operations {
-			if operation.Outcome == "unknown" && operation.Path != workspaceTrustPath && !operation.deferredRenewal(id) && !s.pastResidentOperationLocked(operation.Path) {
+			if operation.Outcome == "unknown" && operation.Path != workspaceTrustPath && !operation.deferredRenewal(id) &&
+				!s.workerOperationLocked(operation) && !s.pastResidentOperationLocked(operation.Path) {
 				out.Idle = false
 			}
 		}
@@ -66,6 +67,20 @@ func (s *Session) conversationLocked() api.ConversationState {
 		}
 	}
 	return out
+}
+
+// Only an independently bound Worker can keep its approval across renewal.
+// A nonresident view alone does not establish ownership.
+func (s *Session) workerApprovalLocked(sid string, v *view) bool {
+	if sid == "" || sid == s.state.Session.SessionId || v.State.SessionId != sid {
+		return false
+	}
+	for _, w := range s.state.Workers {
+		if w.Binding.SessionId == sid {
+			return true
+		}
+	}
+	return false
 }
 
 // ResidentRenewalReady is the feed edge needed by the host observer.
@@ -251,6 +266,11 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		boundTurn = *idleTurn
 	}
 	matchesBoundary := func(current api.ConversationState) bool {
+		// An unbound approval can arrive without advancing the resident turn.
+		// Explicit model changes may still need to recover their own receipt.
+		if idleTurn != nil && modelChange == nil && !current.Idle {
+			return false
+		}
 		return current.Observed && current.Turn == boundTurn && (idleTurn != nil || current.Status == "completed")
 	}
 	if current.Session != source {
