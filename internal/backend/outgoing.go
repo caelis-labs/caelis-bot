@@ -16,11 +16,27 @@ type outgoingMessage struct {
 	after string
 }
 
-func reserveSteer(target api.Engine, id string) (api.SteerReservation, api.Receipt) {
-	if queue, ok := target.(api.SteerQueue); ok {
-		return queue.ReserveSteer(id)
+type steerCheckpointKey struct{}
+
+// WithSteerReceipt lets a host entrance journal the adapter's actual owner
+// before waiting, including quotes targeting another resident.
+func WithSteerReceipt(ctx context.Context, checkpoint func(owner, id string) error) context.Context {
+	return context.WithValue(ctx, steerCheckpointKey{}, checkpoint)
+}
+
+func reserveSteer(ctx context.Context, target api.Engine, in api.Submission) (context.Context, api.SteerReservation, api.Receipt) {
+	queue, ok := target.(api.SteerQueue)
+	if !ok {
+		return ctx, nil, api.Receipt{}
 	}
-	return nil, api.Receipt{}
+	ctx, slot, prior := queue.ReserveSteer(ctx, in)
+	if checkpoint, _ := ctx.Value(steerCheckpointKey{}).(func(string, string) error); slot != nil && checkpoint != nil {
+		if slot.ChatOwner() == "" || checkpoint(slot.ChatOwner(), in.ID) != nil {
+			slot.Release()
+			return ctx, nil, api.Receipt{ID: in.ID, Outcome: "rejected"}
+		}
+	}
+	return ctx, slot, prior
 }
 
 // Waiting inputs have their own display and immutable files, but only the
@@ -67,9 +83,7 @@ func (s *Service) stageInput(input api.Submission, files []api.InputFile, slot a
 	at := len(s.outbox)
 	if slot != nil {
 		item.TurnKey, item.SeenAt = slot.TurnKey(), slot.ReceivedAt()
-		if item.ChatOwner == "" {
-			item.ChatOwner = v.ChatOwner
-		}
+		item.ChatOwner = slot.ChatOwner()
 		// An earlier upload can finish staging after a later one. Insert it
 		// before that row and preserve the original transcript anchor.
 		for i, later := range s.outbox {
@@ -130,6 +144,9 @@ func (s *Service) recordInput(input api.Submission, files []api.InputFile, recei
 	for _, pending := range s.outbox {
 		if pending.item.RequestID == input.ID {
 			item.SeenAt, item.TurnKey = pending.item.SeenAt, pending.item.TurnKey
+			if pending.item.ChatOwner != "" {
+				item.ChatOwner = pending.item.ChatOwner
+			}
 			break
 		}
 	}

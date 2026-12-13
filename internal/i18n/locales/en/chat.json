@@ -16,6 +16,7 @@
   "splitWorkerRecipient": "Reply to {title}",
   "originalChatUnavailable": "The original conversation is unavailable. Your reply was not sent.",
   "steerTargetChanged": "The original work ended or changed. Your follow-up was not sent. You can send it as a new message.",
+  "steerReconcileTimeout": "The previous message couldn’t be confirmed in time. This follow-up wasn’t sent.",
   "a2uiExpressionDepth": "The expression has too many nested calculations.",
   "a2uiGraphCycle": "Components link back to one another.",
   "a2uiCardLimit": "The card exceeds a display limit.",

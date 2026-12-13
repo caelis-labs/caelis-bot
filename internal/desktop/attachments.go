@@ -142,12 +142,17 @@ func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned
 	if !s.started || s.stopped {
 		return nil, errors.New(s.text("native.appNotReadyOrExited", nil))
 	}
-	// Validate the whole selection before changing the draft, including duplicates.
+	// Queued and dispatched inputs retain their own bytes and consume only
+	// their original IDs. Deduplicate paths within the editable selection.
+	var reserved []string
+	if len(paths) > 0 && s.reservedDraftFileIDs != nil {
+		reserved = s.reservedDraftFileIDs()
+	}
 	files := slices.Clone(s.files)
 	next := s.nextFile
 	for _, path := range paths {
 		path = filepath.Clean(path)
-		if slices.ContainsFunc(files, func(f draftFile) bool { return f.path == path }) {
+		if slices.ContainsFunc(files, func(f draftFile) bool { return f.path == path && !slices.Contains(reserved, f.ID) }) {
 			continue
 		}
 		info, err := os.Stat(path)
@@ -165,7 +170,10 @@ func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned
 		if err != nil {
 			return nil, errors.New(s.text("native.selectRegularFile", nil))
 		}
-		files = append(files, draftFile{DraftFile: DraftFile{ID: fmt.Sprintf("local-%d", next), Name: filepath.Base(path), Size: info.Size(), Type: kind, Image: strings.HasPrefix(kind, "image/")}, path: path, owned: owned})
+		files = append(files, draftFile{
+			DraftFile: DraftFile{ID: fmt.Sprintf("local-%d", next), Name: filepath.Base(path), Size: info.Size(), Type: kind, Image: strings.HasPrefix(kind, "image/")},
+			path:      path, owned: owned || ownsDraftPath(files, path),
+		})
 	}
 	var created string
 	if len(imageBytes) > 0 {
@@ -446,9 +454,15 @@ func writeOwnedDraftAt(dir, pattern string, data []byte) (string, error) {
 	return path, nil
 }
 
+// A private file can be selected again while its earlier ID is reserved.
+// Keep its bytes until the last selection of this path is removed.
+func ownsDraftPath(files []draftFile, path string) bool {
+	return slices.ContainsFunc(files, func(f draftFile) bool { return f.owned && f.path == path })
+}
+
 func (s *Service) removeOwnedFiles(old, current []draftFile) {
 	for _, f := range old {
-		if f.owned && !slices.ContainsFunc(current, func(v draftFile) bool { return v.ID == f.ID }) {
+		if f.owned && !ownsDraftPath(current, f.path) {
 			_ = os.Remove(f.path)
 		}
 	}
@@ -475,7 +489,7 @@ func (s *Service) cleanupOrphanOwnedDrafts() {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if !slices.ContainsFunc(s.files, func(f draftFile) bool { return f.owned && f.path == path }) {
+		if !ownsDraftPath(s.files, path) {
 			_ = os.Remove(path)
 		}
 	}

@@ -46,14 +46,14 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		}
 		in.NativeIngressFence = nativeFence
 	}
-	slot, prior := reserveSteer(target, in.ID)
+	in.FileIDs, in.ReferenceIDs = nil, nil
+	ctx, slot, prior := reserveSteer(ctx, target, in)
 	if prior.ID != "" {
 		return prior, nil
 	}
 	if slot != nil {
 		defer slot.Release()
 	}
-	in.FileIDs, in.ReferenceIDs = nil, nil
 	in, files, inputErr := s.retainWorkerInputs(ctx, in, files)
 	if inputErr != nil {
 		r.Message = "附件暂不可用，消息未发送；请检查文件后重试。"
@@ -73,7 +73,10 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 		staged = s.stageOutgoing(in, files)
 	}
 	r, err := submit(ctx, in, files)
-	if errors.Is(err, api.ErrRecoveryPending) {
+	if errors.Is(err, api.ErrRecoveryPending) && r.Outcome != "accepted" && r.Outcome != "unknown" {
+		if slot != nil {
+			slot.DeferRecovery()
+		}
 		if staged {
 			s.discardOutgoing(in.ID)
 		}

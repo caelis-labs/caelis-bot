@@ -43,6 +43,7 @@ type journal struct {
 	TurnID         string             `json:"turnID,omitempty"`
 	Scheduled      bool               `json:"scheduled,omitempty"`
 	WorkspaceRules bool               `json:"workspaceRules,omitempty"`
+	SelectionHash  string             `json:"selectionHash,omitempty"`
 	Digest         string             `json:"digest"`
 	Path           string             `json:"path"`
 	Body           json.RawMessage    `json:"body,omitempty"`
@@ -143,9 +144,9 @@ type binding struct {
 	FinishedTurn       string                               `json:"finishedTurn"`
 	LastReceipt        api.Receipt                          `json:"lastReceipt"`
 
-	// A waiting input has no native effect. Only the live caller can promote it
-	// to an operation, atomically with the original dispatch journal.
-	UnsentSteers map[string]steerTarget `json:"unsentSteers,omitempty"`
+	// Only a live reservation can promote an unsent input to a native journal.
+	// A channel can re-enter after a proven pre-dispatch recovery refusal.
+	UnsentSteers map[string]unsentSteer `json:"unsentSteers,omitempty"`
 }
 
 // privateRead refuses redirected/world-readable metadata and bounds allocations.

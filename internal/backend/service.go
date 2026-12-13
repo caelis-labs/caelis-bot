@@ -68,6 +68,7 @@ type Service struct {
 	pendingDraftRevision        uint64
 	quotedDraftReceipt          api.Receipt
 	draftSend                   *draftSend
+	reservedFiles               map[string]bool
 	draftReconcileMu            sync.Mutex
 	outbox                      []outgoingMessage
 	botStatus                   func() string
@@ -853,7 +854,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 
 	target := s.currentEngine()
 	submit := s.submit
-	var quotedFile api.InputFile
+	var quotedItem api.Item
 	if source != "" {
 		if prior := s.chatReceipt(ctx, input.ID); prior.ID != "" {
 			return prior, nil
@@ -867,22 +868,13 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		if err != nil {
 			return originalChatRefusal(input.ID), nil
 		}
-		if input.Quoted != nil && input.Quoted.ImageID != "" {
-			if resolveLocalQuote != nil {
-				quotedFile, err = resolveLocalQuote(item, input.Quoted.ImageID)
-			} else {
-				quotedFile, err = s.quotedMediaFile(item, input.Quoted.ImageID)
-			}
-			if err != nil {
-				return originalChatRefusal(input.ID), nil
-			}
-		}
+		quotedItem = item
 		submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 			return s.submitOriginal(ctx, target, in, files)
 		}
 	}
 
-	slot, prior := reserveSteer(target, input.ID)
+	ctx, slot, prior := reserveSteer(ctx, target, input)
 	if prior.ID != "" {
 		return prior, nil
 	}
@@ -898,6 +890,23 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		return api.Receipt{ID: input.ID, Outcome: "rejected", Message: "请先核对上一条消息的发送结果"}, nil
 	}
 
+	if fromComposer && len(input.FileIDs) > 0 && slot != nil {
+		if !s.reserveFiles(input.FileIDs) {
+			return api.Receipt{ID: input.ID, Outcome: "rejected"}, nil
+		}
+		defer s.releaseFiles(input.FileIDs)
+	}
+	var quotedFile api.InputFile
+	if source != "" && input.Quoted != nil && input.Quoted.ImageID != "" {
+		if resolveLocalQuote == nil {
+			resolveLocalQuote = s.quotedMediaFile
+		}
+		var err error
+		quotedFile, err = resolveLocalQuote(quotedItem, input.Quoted.ImageID)
+		if err != nil {
+			return originalChatRefusal(input.ID), nil
+		}
+	}
 	var files []api.InputFile
 	if fromComposer && s.files != nil {
 		var err error

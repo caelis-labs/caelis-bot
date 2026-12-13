@@ -479,18 +479,29 @@ type Receipt struct {
 	Message   string `json:"message"`
 }
 
-// SteerQueue reserves the live native target before file preparation or waiting
-// for a previous composer draft. A nil reservation uses normal admission.
-// Only the adapter can bind a reservation to its original submission.
+// SteerQueue binds the admission decision to ctx before file preparation or
+// resident locks. Even a normal prompt carries that decision through Submit.
 type SteerQueue interface {
-	ReserveSteer(id string) (SteerReservation, Receipt)
+	ReserveSteer(context.Context, Submission) (context.Context, SteerReservation, Receipt)
 }
 
 type SteerReservation interface {
+	ChatOwner() string
 	TurnKey() string
 	ReceivedAt() int64
 	Wait(context.Context) (context.Context, Receipt)
+	DeferRecovery()
 	Release()
+}
+
+// AwaitSteer handles callers that bypass the composer. A previously bound
+// context never acquires a second slot, including inside the resident lock.
+func AwaitSteer(ctx context.Context, queue SteerQueue, in Submission) (context.Context, SteerReservation, Receipt) {
+	ctx, slot, prior := queue.ReserveSteer(ctx, in)
+	if slot != nil {
+		ctx, prior = slot.Wait(ctx)
+	}
+	return ctx, slot, prior
 }
 
 // SubmissionReceiptReader reads an existing native submission by its original ID.

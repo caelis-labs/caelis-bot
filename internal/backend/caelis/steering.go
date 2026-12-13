@@ -49,9 +49,17 @@ func (s *Session) activeSteerLocked() steerTarget {
 	return steerTarget{sid, s.state.InstanceID, wire.TurnTarget{HandleId: value(run.HandleId), RunId: value(run.RunId), TurnId: value(run.TurnId)}}
 }
 
+type unsentSteer struct {
+	steerTarget
+	RetryDigest string `json:"retryDigest,omitempty"`
+}
+
 type steerReservation struct {
 	s          *Session
 	id         string
+	owner      string
+	digest     string
+	selection  bool
 	frozen     steerTarget
 	generation uint64
 	receivedAt int64
@@ -62,38 +70,108 @@ type steerKey struct{}
 
 // Reserve before the resident runtime's admission lock and before attachment
 // preparation. Neither the order of mutex acquisition nor upload speed is FIFO.
-func (s *Session) ReserveSteer(id string) (api.SteerReservation, api.Receipt) {
+func (s *Session) ReserveSteer(ctx context.Context, in api.Submission) (context.Context, api.SteerReservation, api.Receipt) {
+	id := in.ID
+	conflict := api.Receipt{ID: id, Outcome: "rejected", Rejection: "input_conflict", Message: "同一标识不能用于不同消息"}
+	if bound, ok := ctx.Value(steerKey{}).(*steerReservation); ok {
+		if bound.s != s || bound.id != id {
+			return ctx, nil, conflict
+		}
+		return ctx, nil, api.Receipt{}
+	}
+	// Fingerprint the original selection before opaque handles are resolved,
+	// consumed or augmented with host-only model metadata.
+	if len(in.FileIDs) == 0 {
+		in.FileIDs = nil
+	}
+	if len(in.ReferenceIDs) == 0 {
+		in.ReferenceIDs = nil
+	}
+	digest := api.WorkFingerprint(struct {
+		Input   api.Submission
+		Owner   string
+		Offsets []int `json:",omitempty"`
+	}{in, in.SystemOwner, in.AttachmentOffsets})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A duplicate must never race the original for its attachment handles,
-	// draft slot or position in the queue.
 	for _, r := range s.steers {
 		if r.id == id {
-			return nil, api.Receipt{ID: id, ChatOwner: s.chatOwner(r.frozen.Session), Outcome: "unknown", Pending: true}
+			if digest != r.digest {
+				return ctx, nil, conflict
+			}
+			return ctx, nil, api.Receipt{ID: id, ChatOwner: r.owner, Outcome: "unknown", Pending: true}
 		}
 	}
-	if original, ok := s.state.UnsentSteers[id]; ok {
-		return nil, api.Receipt{ID: id, ChatOwner: s.chatOwner(original.Session), Outcome: "rejected"}
+	r := &steerReservation{s: s, id: id, digest: digest, selection: len(in.FileIDs) > 0}
+	ctx = context.WithValue(ctx, steerKey{}, r)
+	if j, exists := s.state.Operations[id]; exists {
+		if j.SelectionHash != "" {
+			if digest != j.SelectionHash {
+				return ctx, nil, conflict
+			}
+			return ctx, nil, s.submissionReceiptLocked(id)
+		}
+		return ctx, nil, api.Receipt{} // Native retries still check the original wire input.
 	}
 	frozen := s.activeSteerLocked()
+	original, retry := s.state.UnsentSteers[id]
+	if retry {
+		owner := s.chatOwner(original.Session)
+		if original.RetryDigest == "" {
+			return ctx, nil, api.Receipt{ID: id, ChatOwner: owner, Outcome: "rejected"}
+		}
+		if original.RetryDigest != digest || in.NativeIngressFence == "" {
+			return ctx, nil, conflict
+		}
+		if original.steerTarget != frozen || !s.connected || s.closed {
+			original.RetryDigest = ""
+			s.state.UnsentSteers[id] = original
+			_ = s.saveLocked()
+			return ctx, nil, steerEnded(id, owner)
+		}
+	}
 	if id == "" || len(id) > 128 || frozen.Session == "" || !s.connected || s.closed {
-		return nil, api.Receipt{}
+		return ctx, nil, api.Receipt{}
 	}
-	if _, exists := s.state.Operations[id]; exists {
-		return nil, api.Receipt{} // Existing operations are read by their original identity.
+	r.frozen, r.owner, r.generation = frozen, s.chatOwner(frozen.Session), s.generation
+	r.receivedAt, r.ready = time.Now().UnixMicro(), make(chan struct{})
+	if s.state.UnsentSteers == nil {
+		s.state.UnsentSteers = map[string]unsentSteer{}
 	}
-	r := &steerReservation{s: s, id: id, frozen: frozen, generation: s.generation, receivedAt: time.Now().UnixMicro(), ready: make(chan struct{})}
+	s.state.UnsentSteers[id] = unsentSteer{steerTarget: frozen}
+	if err := s.saveLocked(); err != nil {
+		if retry {
+			s.state.UnsentSteers[id] = original
+		} else {
+			delete(s.state.UnsentSteers, id)
+		}
+		return ctx, nil, api.Receipt{ID: id, ChatOwner: r.owner, Outcome: "rejected"}
+	}
 	if n := len(s.steers); n == 0 {
 		close(r.ready)
 	} else {
 		r.receivedAt = max(r.receivedAt, s.steers[n-1].receivedAt+1)
 	}
 	s.steers = append(s.steers, r)
-	return r, api.Receipt{}
+	return ctx, r, api.Receipt{}
 }
 
+func (r *steerReservation) ChatOwner() string { return r.owner }
 func (r *steerReservation) TurnKey() string   { return r.frozen.Target.TurnId }
 func (r *steerReservation) ReceivedAt() int64 { return r.receivedAt }
+
+// Only a channel's proven pre-dispatch recovery refusal permits re-admission.
+// Retain the target across recovery. A native journal always takes precedence.
+func (r *steerReservation) DeferRecovery() {
+	s := r.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pending, ok := s.state.UnsentSteers[r.id]; ok && pending.steerTarget == r.frozen {
+		pending.RetryDigest = r.digest
+		s.state.UnsentSteers[r.id] = pending
+		_ = s.saveLocked()
+	}
+}
 
 func (r *steerReservation) Release() {
 	s := r.s
@@ -122,19 +200,7 @@ func steerEnded(id, owner string) api.Receipt {
 // the original operation. The existing observer can also settle it while we wait.
 func (r *steerReservation) Wait(ctx context.Context) (context.Context, api.Receipt) {
 	s := r.s
-	s.mu.Lock()
-	owner := s.chatOwner(r.frozen.Session)
-	refused := api.Receipt{ID: r.id, ChatOwner: owner, Outcome: "rejected"}
-	if s.state.UnsentSteers == nil {
-		s.state.UnsentSteers = map[string]steerTarget{}
-	}
-	s.state.UnsentSteers[r.id] = r.frozen
-	if err := s.saveLocked(); err != nil {
-		delete(s.state.UnsentSteers, r.id)
-		s.mu.Unlock()
-		return ctx, refused
-	}
-	s.mu.Unlock()
+	refused := api.Receipt{ID: r.id, ChatOwner: r.owner, Outcome: "rejected"}
 	select {
 	case <-ctx.Done():
 		return ctx, refused
@@ -147,16 +213,20 @@ func (r *steerReservation) Wait(ctx context.Context) (context.Context, api.Recei
 		s.mu.Lock()
 		if !r.currentLocked() {
 			s.mu.Unlock()
-			return ctx, steerEnded(r.id, owner)
+			return ctx, steerEnded(r.id, r.owner)
 		}
 		id := s.unsettledSteerLocked(r.frozen.Session)
 		live, changed := s.dispatching[id], s.changed
 		s.mu.Unlock()
 		if wait.Err() != nil {
+			if ctx.Err() == nil {
+				refused.Rejection = "steer_reconcile_timeout"
+				refused.Message = "上一条消息的发送结果尚未确认，这条补充未发送。"
+			}
 			return ctx, refused
 		}
 		if id == "" {
-			return context.WithValue(ctx, steerKey{}, r), api.Receipt{}
+			return ctx, api.Receipt{}
 		}
 		if !live && checked != id {
 			checked = id
@@ -165,7 +235,6 @@ func (r *steerReservation) Wait(ctx context.Context) (context.Context, api.Recei
 		}
 		select {
 		case <-wait.Done():
-			return ctx, refused
 		case <-changed:
 		}
 	}
@@ -184,6 +253,10 @@ func (s *Session) unsettledSteerLocked(sid string) string {
 func (s *Session) ReadSubmissionReceipt(id string) api.Receipt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.submissionReceiptLocked(id)
+}
+
+func (s *Session) submissionReceiptLocked(id string) api.Receipt {
 	if j, ok := s.state.Operations[id]; ok && !j.Scheduled && !j.hostNotice() && j.Work == nil && !s.workerOperationLocked(j) {
 		if owner := s.operationChatOwner(j.Path); owner != "" {
 			return api.Receipt{ID: id, ChatOwner: owner, Outcome: productOutcome(wire.Outcome(j.Outcome)), Pending: j.Outcome == "unknown" && s.dispatching[id]}
@@ -191,11 +264,11 @@ func (s *Session) ReadSubmissionReceipt(id string) api.Receipt {
 	}
 	for _, r := range s.steers {
 		if r.id == id {
-			return api.Receipt{ID: id, ChatOwner: s.chatOwner(r.frozen.Session), Outcome: "unknown", Pending: true}
+			return api.Receipt{ID: id, ChatOwner: r.owner, Outcome: "unknown", Pending: true}
 		}
 	}
 	if original, ok := s.state.UnsentSteers[id]; ok {
-		return api.Receipt{ID: id, ChatOwner: s.chatOwner(original.Session), Outcome: "rejected"}
+		return api.Receipt{ID: id, ChatOwner: s.chatOwner(original.Session), Outcome: "rejected", Deferred: original.RetryDigest != ""}
 	}
 	return api.Receipt{}
 }

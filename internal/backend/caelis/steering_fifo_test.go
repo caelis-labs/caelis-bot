@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,6 +80,7 @@ func TestResidentSteerFIFOImages(t *testing.T) {
 	if err := svc.ConfigureDraft(filepath.Join(root, "draft.json")); err != nil {
 		t.Fatal(err)
 	}
+	bindResident(t, svc, s)
 	done := make(chan api.Receipt, len(ids))
 	for i, id := range ids {
 		callers.Go(func() {
@@ -147,6 +149,23 @@ func TestResidentSteerFIFOImages(t *testing.T) {
 	for range ids {
 		if r := <-done; r.Outcome != "accepted" {
 			t.Fatal(r)
+		}
+	}
+	// Restore the journal with no selection at all. Both the current and
+	// restarted service must return the same receipt without another read.
+	restored := New(Options{Directory: filepath.Dir(s.path)})
+	afterRestart := backend.NewService(restored, func([]string) ([]api.InputFile, error) {
+		t.Fatal("resolved a consumed attachment")
+		return nil, nil
+	}, nil, nil, nil)
+	for _, service := range []*backend.Service{svc, afterRestart} {
+		for _, tc := range []struct{ text, file, outcome string }{
+			{"same", "two", "accepted"}, {"different", "two", "rejected"}, {"same", "three", "rejected"},
+		} {
+			r, err := service.Submit(t.Context(), api.Submission{ID: "two", Text: tc.text, FileIDs: []string{tc.file}})
+			if err != nil || r.Outcome != tc.outcome || r.Outcome == "rejected" && r.Rejection != "input_conflict" {
+				t.Fatal("consumed selection retry", r, err)
+			}
 		}
 	}
 	for _, id := range ids {
@@ -250,6 +269,10 @@ func TestResidentSteerFIFOEndAndRestart(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	s := activeSteerSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/control/v1/sessions/main/model-capabilities" {
+			writeFixture(w, wire.SessionModelCapabilities{SessionId: "main", Model: "vision", ConfigurationRevision: "1", ImageInput: pointer(true)})
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/api/control/v1/operations/one" {
 			writeFixture(w, wire.CommandResult{OperationId: "one", Outcome: "committed"})
 			return
@@ -262,28 +285,23 @@ func TestResidentSteerFIFOEndAndRestart(t *testing.T) {
 		<-release
 		writeFixture(w, wire.CommandResult{OperationId: "one", Outcome: "committed"})
 	})
+	s.info.Capabilities = append(s.info.Capabilities, modelCapabilities)
+	svc, _ := residentIngress(t, s, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	var callers sync.WaitGroup
 	defer callers.Wait()
 	defer cancel()
 	defer unblock()
-	send := func(id string) <-chan api.Receipt {
-		done := make(chan api.Receipt, 1)
-		callers.Go(func() { r, _ := s.Submit(ctx, api.Submission{ID: id, Text: id}, nil); done <- r })
-		return done
-	}
-	one := send("one")
+	one, two := make(chan api.Receipt, 1), make(chan api.Receipt, 1)
+	callers.Go(func() { r, _ := svc.Submit(ctx, api.Submission{ID: "one", Text: "one"}); one <- r })
 	select {
 	case <-entered:
 	case <-ctx.Done():
 		t.Fatal("first request failed")
 	}
-	two := send("two")
+	callers.Go(func() { r, _ := backend.SubmitScreen(ctx, svc, api.Submission{ID: "two", Text: "two"}, nil); two <- r })
 	for {
-		s.mu.Lock()
-		_, waiting := s.state.UnsentSteers["two"]
-		s.mu.Unlock()
-		if waiting {
+		if v := svc.ChatSnapshot(0, "", "").Snapshot; len(v.Items) == 2 && v.Items[1].RequestID == "two" && v.Items[1].Status == "sending" {
 			break
 		}
 		select {
@@ -317,7 +335,7 @@ func TestResidentSteerFIFOEndAndRestart(t *testing.T) {
 	if r := restored.ReadSubmissionReceipt("one"); r.Outcome != "unknown" || r.Pending {
 		t.Fatal("restart lost uncertainty", r, restored.loadErr)
 	}
-	if r := restored.ReadSubmissionReceipt("two"); r.Outcome != "rejected" || r.Pending {
+	if r := backend.ScreenReceipt(backend.NewService(restored, nil, nil, nil, nil), "two"); r.Outcome != "rejected" || r.Pending {
 		t.Fatal("undispatched input was lost", r)
 	}
 	if err := restored.recoverOperations(ctx); err != nil {
@@ -335,29 +353,28 @@ func TestResidentSteerFIFOEndAndRestart(t *testing.T) {
 	}
 }
 
-func TestResidentSteerFreezesTargetBeforeUpload(t *testing.T) {
-	var s *Session
-	s = activeSteerSession(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/control/v1/sessions/main/resources" {
-			t.Error("steer migrated during upload", r.URL.Path)
-			return
-		}
-		var req wire.SessionResourceRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		s.mu.Lock()
-		s.state.Views["main"].State.Run.RunId = pointer("other-run")
-		s.bumpLocked()
-		s.mu.Unlock()
-		writeFixture(w, wire.CommandResult{OperationId: value(req.OperationId), Outcome: "committed", SessionResource: &wire.SessionResource{Id: "file", SessionId: "main", Size: 3, Sha256: req.Sha256}})
+func TestResidentSteerRechecksTargetAfterEncoding(t *testing.T) {
+	s := activeSteerSession(t, func(_ http.ResponseWriter, r *http.Request) {
+		t.Error("steer migrated after encoding", r.URL.Path)
 	})
-	path := filepath.Join(t.TempDir(), "note.txt")
-	if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
+	ctx, slot, prior := api.AwaitSteer(t.Context(), s, api.Submission{ID: "old", Text: "note"})
+	if slot == nil || prior.ID != "" {
+		t.Fatal(prior)
+	}
+	defer slot.Release()
+	parts, err := s.encodeWorkerInputs(ctx, "main", "old", []workerInput{{Name: "image.png", Media: "image/png", Data: []byte("abc")}}, false)
+	if err != nil || len(parts) != 1 {
+		t.Fatal("image preparation", err)
+	}
+	// Exercise the last fence independently of the file transport.
+	s.mu.Lock()
+	s.state.Views["main"].State.Run.RunId = pointer("other-run")
+	s.bumpLocked()
+	s.mu.Unlock()
+	if _, err := s.submitNativeInput(ctx, "main", "old", "note", parts, true); !errors.Is(err, errSteerTargetChanged) {
 		t.Fatal(err)
 	}
-	r, err := s.Submit(t.Context(), api.Submission{ID: "old", Text: "note"}, []api.InputFile{{Name: "note.txt", Path: path}})
-	if err != nil || r.Outcome != "rejected" || r.Rejection != "steer_target_changed" {
-		t.Fatal(r, err)
-	}
+	slot.Release()
 	if got := s.ReadSubmissionReceipt("old"); got.Outcome != "rejected" || got.Pending {
 		t.Fatal("missing local refusal", got)
 	}
@@ -371,14 +388,14 @@ func TestResidentSteerFIFOCancellationAndMismatchedReceipt(t *testing.T) {
 		}
 		writeFixture(w, wire.CommandResult{OperationId: "first", Outcome: "committed", Target: &wire.CommandTarget{HandleId: pointer("other")}})
 	})
-	first, _ := s.ReserveSteer("first")
+	bound, first, _ := s.ReserveSteer(t.Context(), api.Submission{ID: "first", Text: "same"})
 	defer first.Release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if r, _ := s.Submit(ctx, api.Submission{ID: "cancelled", Text: "same"}, nil); r.Outcome != "rejected" || posts.Load() != 0 {
 		t.Fatal(r)
 	}
-	ctx, stopped := first.Wait(t.Context())
+	ctx, stopped := first.Wait(bound)
 	if stopped.ID != "" {
 		t.Fatal(stopped)
 	}

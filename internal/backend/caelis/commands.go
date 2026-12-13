@@ -72,8 +72,13 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	reserved, _ := ctx.Value(steerKey{}).(*steerReservation)
 	unsent, queued := s.state.UnsentSteers[op]
 	steer, isSteer := req.(wire.SteerRequest)
+	if prompt, ok := req.(wire.PromptRequest); ok && reserved != nil && reserved.id == op &&
+		(reserved.ready != nil || s.activeSteerLocked().Session != "" || value(prompt.SessionId) != s.state.Session.SessionId) {
+		s.mu.Unlock()
+		return wire.CommandResult{}, &commandNotDispatchedError{errSteerTargetChanged}
+	}
 	if queued && (!isSteer || reserved == nil || reserved.s != s || reserved.id != op || !reserved.currentLocked() ||
-		reserved.frozen != unsent || unsent.Target != steer.Target || unsent.Session != value(steer.SessionId)) {
+		reserved.frozen != unsent.steerTarget || unsent.Target != steer.Target || unsent.Session != value(steer.SessionId)) {
 		s.mu.Unlock()
 		return wire.CommandResult{}, &commandNotDispatchedError{errSteerTargetChanged}
 	}
@@ -84,9 +89,14 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		source = wire.SessionSource{Kind: value(prompt.SourceKind), OperationId: op, GrantId: prompt.GrantId}
 	}
 	s.state.Operations[op] = journal{Path: path, Body: b, Digest: hash, Outcome: "unknown", Source: source, Scheduled: len(scheduled) > 0 && scheduled[0].Scheduled}
-	if queued {
+	if reserved != nil && reserved.id == op {
 		j := s.state.Operations[op]
-		j.TurnID = unsent.Target.TurnId
+		if queued {
+			j.TurnID = unsent.Target.TurnId
+		}
+		if reserved.selection {
+			j.SelectionHash = reserved.digest
+		}
 		s.state.Operations[op] = j
 	}
 	if intent, ok := ctx.Value(workIntentKey{}).(*workIntent); ok {
@@ -291,19 +301,12 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	return out, e
 }
 func (s *Session) Submit(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
-	if ctx.Value(steerKey{}) == nil {
-		slot, prior := s.ReserveSteer(in.ID)
-		if prior.ID != "" {
-			return prior, nil
-		}
-		if slot != nil {
-			defer slot.Release()
-			var stopped api.Receipt
-			ctx, stopped = slot.Wait(ctx)
-			if stopped.ID != "" {
-				return stopped, nil
-			}
-		}
+	ctx, slot, prior := api.AwaitSteer(ctx, s, in)
+	if slot != nil {
+		defer slot.Release()
+	}
+	if prior.ID != "" {
+		return prior, nil
 	}
 	return s.submit(ctx, in, files, "user")
 }
@@ -332,11 +335,18 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	original, retry := s.state.Operations[in.ID]
 	if !retry {
 		reservation, _ := ctx.Value(steerKey{}).(*steerReservation)
-		if reservation != nil && (reservation.s != s || reservation.id != in.ID || !reservation.currentLocked()) {
-			s.mu.Unlock()
-			return steerEnded(in.ID, v.ChatOwner), nil
+		if reservation != nil {
+			if reservation.ready == nil && s.activeSteerLocked().Session != "" {
+				// This was an idle prompt. Never join a later queue under step.
+				s.mu.Unlock()
+				return steerEnded(in.ID, v.ChatOwner), nil
+			}
+			if reservation.ready != nil && !reservation.currentLocked() {
+				s.mu.Unlock()
+				return steerEnded(in.ID, reservation.owner), nil
+			}
 		}
-		if prior, ok := s.state.UnsentSteers[in.ID]; ok && reservation == nil {
+		if prior, ok := s.state.UnsentSteers[in.ID]; ok && (reservation == nil || reservation.ready == nil) {
 			receipt.ChatOwner = s.chatOwner(prior.Session)
 			s.mu.Unlock()
 			return receipt, nil
@@ -505,7 +515,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		receipt.Message = e.Error()
 	}
 	s.mu.Lock()
-	if reserved, ok := ctx.Value(steerKey{}).(*steerReservation); ok && receipt.Outcome == "rejected" && !reserved.currentLocked() {
+	if reserved, ok := ctx.Value(steerKey{}).(*steerReservation); ok && reserved.ready != nil && receipt.Outcome == "rejected" && !reserved.currentLocked() {
 		receipt = steerEnded(in.ID, receipt.ChatOwner)
 	}
 	// Original-owner reconciliation may finish before this call returns. Do not

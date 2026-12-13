@@ -16,6 +16,25 @@ type nativeReceipt struct {
 	ID    string `json:"id"`
 }
 
+// Persist the reservation's actual owner before the backend waits. A quote can
+// target a different resident from the one selected in the Web composer.
+func (s *Server) checkpointSteer(id, owner, fingerprint string, ref *nativeReceipt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op := s.operations[id]
+	if op.State != "pending" || op.Owner != owner || op.Digest != fingerprint || op.Native != nil {
+		return errors.New("steering operation changed")
+	}
+	next := op
+	next.Native = ref
+	s.operations[id] = next
+	if err := s.saveOperations(); err != nil {
+		s.operations[id] = op
+		return err
+	}
+	return nil
+}
+
 // reconcileOperation runs under s.mu. It only reads the original owner's
 // authoritative projection; it never dispatches, resumes or retries an effect.
 func (s *Server) reconcileOperation(id string, op operation) (operation, error) {

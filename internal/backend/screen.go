@@ -27,15 +27,34 @@ func ScreenMediaStorage(s *Service, clean bool, trash func(string) error) (api.A
 	return s.screenMedia.Storage(clean, trash)
 }
 
-// ScreenSnapshot exposes only authoritative runtime facts to native capture
-// recovery. The presentation outbox in Service.Snapshot is not delivery evidence.
-func ScreenSnapshot(s *Service) api.Snapshot {
+// ScreenReceipt reconciles only the capture's original ID. A checkpointed
+// refusal may never have appeared in the foreground's LastReceipt.
+func ScreenReceipt(s *Service, id string) api.Receipt {
 	s.admission.RLock()
 	defer s.admission.RUnlock()
-	if s.restarting || s.setupRequired {
-		return api.Snapshot{}
+	if id == "" || s.restarting || s.setupRequired {
+		return api.Receipt{}
 	}
-	return s.currentEngine().Snapshot()
+	var result api.Receipt
+	for _, engine := range s.chatEngines() {
+		var r api.Receipt
+		if reader, ok := engine.(api.SubmissionReceiptReader); ok {
+			r = reader.ReadSubmissionReceipt(id)
+		}
+		if r.ID == "" || r.Outcome == "unknown" {
+			// Native user echoes also prove delivery. Never use Service's outbox.
+			if observed := draftReceipt(engine.Snapshot(), id); observed.ID == id && (r.ID == "" || observed.Outcome == "accepted") {
+				r = observed
+			}
+		}
+		if r.ID == id {
+			if result.ID != "" {
+				return api.Receipt{}
+			}
+			result = r
+		}
+	}
+	return result
 }
 
 func (s *Service) ImageInput(ctx context.Context) (api.ImageInputCapability, error) {
@@ -64,7 +83,9 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 	if !ok {
 		return r, errors.New("image input capability unavailable")
 	}
-	slot, prior := reserveSteer(s.currentEngine(), input.ID)
+	input.ScreenInput = true
+	input.FileIDs, input.ReferenceIDs = nil, nil
+	ctx, slot, prior := reserveSteer(ctx, s.currentEngine(), input)
 	if prior.ID != "" {
 		return prior, nil
 	}
@@ -75,8 +96,6 @@ func SubmitScreen(ctx context.Context, s *Service, input api.Submission, files [
 	if err != nil || capability.State != "supported" {
 		return r, errors.New("the current Bot model does not confirm image input support")
 	}
-	input.ScreenInput = true
-	input.FileIDs, input.ReferenceIDs = nil, nil
 	if s.screenMediaError != nil {
 		return r, errors.New("screen image storage unavailable")
 	}

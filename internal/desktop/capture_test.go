@@ -324,14 +324,12 @@ func TestCaptureUnknownNeverResendsAndReconcilesExactIdentity(t *testing.T) {
 	if _, err := screeninput.Load(s.capture.root, id); err != nil {
 		t.Fatal("uncertainty discarded")
 	}
-	s.capture.snapshot = func() api.Snapshot {
-		return api.Snapshot{LastReceipt: api.Receipt{ID: "unrelated", Outcome: "accepted"}}
-	}
+	s.capture.receipt = func(string) api.Receipt { return api.Receipt{ID: "unrelated", Outcome: "accepted"} }
 	s.refreshCapture()
 	if len(screeninput.Pending(s.capture.root)) != 1 || d.availability != "supported" {
 		t.Fatal("unrelated receipt consumed capture")
 	}
-	s.capture.snapshot = func() api.Snapshot { return api.Snapshot{Items: []api.Item{{Kind: "user", RequestID: request}}} }
+	s.capture.receipt = func(string) api.Receipt { return api.Receipt{ID: request, Outcome: "accepted"} }
 	s.refreshCapture()
 	if _, err := os.Stat(filepath.Join(s.capture.root, id)); !os.IsNotExist(err) {
 		t.Fatal("confirmed capture not cleaned", err)
@@ -418,6 +416,70 @@ func (e *captureRuntime) ImageInput(context.Context) (api.ImageInputCapability, 
 func (e *captureRuntime) Submit(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
 	return e.submit(in), nil
 }
+
+type captureReceiptRuntime struct {
+	captureRuntime
+	receipt api.Receipt
+}
+
+func (e *captureReceiptRuntime) ReadSubmissionReceipt(id string) api.Receipt {
+	if id == e.receipt.ID {
+		return e.receipt
+	}
+	return api.Receipt{}
+}
+
+func TestCaptureRecoveryReadsOriginalReceiptAfterRestart(t *testing.T) {
+	for _, outcome := range []string{"accepted", "rejected"} {
+		t.Run(outcome, func(t *testing.T) {
+			s, _, id := captureFixture(t)
+			var request string
+			s.capture.submit = func(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
+				request = in.ID
+				return api.Receipt{ID: "unrelated", Outcome: outcome}, nil
+			}
+			s.sendCapture(id)
+			engine := &captureReceiptRuntime{}
+			engine.snapshot.LastReceipt = api.Receipt{ID: "later", Outcome: "accepted"}
+			engine.submit = func(api.Submission) api.Receipt {
+				t.Fatal("restoration replayed the capture")
+				return api.Receipt{}
+			}
+			next := newService(&memoryStore{value: defaults()})
+			if err := next.configureCapture(s.capture.root); err != nil {
+				t.Fatal(err)
+			}
+			next.configureCaptureBackend(backend.NewService(engine, nil, nil, nil, nil))
+			d := &captureFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}
+			next.start(d)
+			if len(d.restored) != 1 || d.restored[0].Outcome != "unknown" || d.restored[0].RequestID != request || request == "" {
+				t.Fatal("mismatched submission receipt settled or replaced the original request")
+			}
+			for _, receipt := range []api.Receipt{{}, {ID: request, Outcome: "unknown", Pending: true}, {ID: request, Outcome: outcome, Pending: true}} {
+				engine.receipt = receipt
+				next.refreshCapture()
+				r, err := screeninput.Load(s.capture.root, id)
+				if err != nil || r.Outcome != "unknown" || r.RequestID != request || len(d.receipts) != 0 {
+					t.Fatal("missing or pending evidence changed an uncertain capture", err)
+				}
+			}
+			engine.receipt = api.Receipt{ID: request, ChatOwner: "original", Outcome: outcome}
+			next.refreshCapture()
+			next.refreshCapture()
+			if len(d.receipts) != 1 || d.receipts[0]["outcome"] != outcome {
+				t.Fatal("original receipt did not settle exactly once", d.receipts)
+			}
+			if outcome == "accepted" {
+				if _, err := os.Stat(filepath.Join(s.capture.root, id)); !os.IsNotExist(err) {
+					t.Fatal("confirmed capture still present", err)
+				}
+			} else if pending := screeninput.Pending(s.capture.root); len(pending) != 1 || pending[0].Outcome != "rejected" || pending[0].RequestID != request {
+				t.Fatal("rejected capture lost its original receipt or image")
+			}
+		})
+	}
+}
+
 func TestCaptureReconciliationIgnoresBackendOutbox(t *testing.T) {
 	for _, outcome := range []string{"unknown", "rejected"} {
 		t.Run(outcome, func(t *testing.T) {

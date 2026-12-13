@@ -104,6 +104,19 @@ func (r *Runtime) reconcileLegacyDream() error {
 func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	done, _ := r.BeginUserActivity()
 	defer done()
+	// Direct callers also need admission before step. Service calls already
+	// carry the decision made before resolving the user's attachments.
+	if queue, ok := r.engine.(api.SteerQueue); ok {
+		var slot api.SteerReservation
+		var prior api.Receipt
+		ctx, slot, prior = api.AwaitSteer(ctx, queue, in)
+		if slot != nil {
+			defer slot.Release()
+		}
+		if prior.ID != "" {
+			return prior, nil
+		}
+	}
 	// A user-selected upload can add a model envelope to ordinary input.
 	// Original question replies and quotes carry their native owner.
 	ordinary := !in.HostNotice && !in.Scheduled && in.SystemSource == "" && in.SystemOwner == "" && in.ID != ""

@@ -44,7 +44,7 @@ import { ChatActionMenu,type MenuAnchor } from './ChatActionMenu';
 import {isLocalChatFile} from './message-url';
 import { ChatScroll } from './chat-scroll';
 import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
-import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreAcceptedDraft, visibleDraftFiles, readDraftAndFiles, retryRead, sameComposerSnapshot } from './chat-observation';
+import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreDraft, visibleDraftFiles, finishFileBatch, readDraftAndFiles, retryRead, sameComposerSnapshot, canComposeNextSteer, observeRejection, userDelivery, type ComposerAttempt } from './chat-observation';
 import { useI18n } from './i18n';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
 import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
@@ -145,11 +145,11 @@ function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:
   <span className="task-message-title">{title}</span>{status&&<small className="task-message-status">{status}</small>}<SettingsChevron/>
  </button>;
 }
-type MessageProps={ item: Item; turnImages?: MediaImage[]; workerStatus?:WorkerStatusKey; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
-const Message=memo(function Message({ item, turnImages, workerStatus, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
+type MessageProps={ item: Item; steerTimedOut?:boolean; turnImages?: MediaImage[]; workerStatus?:WorkerStatusKey; report: (message: string) => void; onContextMenu:(item:Item,anchor:MenuAnchor)=>void; onQuoteImage:(item:Item,id:string)=>void; onQuotePreview:(quote:QuotedMessage)=>void; onToggleUserText:()=>void; animate?:boolean; reveal?:boolean; incomplete?:boolean; clip?:PortraitClip };
+const Message=memo(function Message({ item, steerTimedOut, turnImages, workerStatus, report, onContextMenu, onQuoteImage, onQuotePreview, onToggleUserText, animate=false, reveal=false, incomplete=false, clip }: MessageProps) {
   const {t} = useI18n();
-  const statusLabel = item.kind==='user' && item.status==='rejected' ? t('chat.statusNotSent') : getItemStatusLabel(item.status, t);
-  const delivery=!item.questionReply&&item.kind==='user'&&['unknown','rejected'].includes(item.status)?statusLabel:'';
+  const statusLabel=getItemStatusLabel(item.status,t);
+  const delivery=userDelivery(item,steerTimedOut);
   const receiving=item.status==='inProgress'&&!incomplete;
   const asyncCard=item.kind==='assistant'&&/^\[Q[0-9A-Z]+\] /.test(item.text);
   const text=messageText(item);
@@ -180,13 +180,13 @@ const Message=memo(function Message({ item, turnImages, workerStatus, report, on
      ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
      : <ArtifactLink file={file} report={report} key={file.id||index}/>)}</div>):null}
     {incomplete&&<small className="assistant-status" role="status">{t('chat.statusIncomplete')}</small>}
-    {delivery&&<small className="message-delivery pending" data-status={item.status} role="status">{delivery}</small>}
+    {delivery&&<small className="message-delivery pending" data-status={delivery.status} role="status">{t(delivery.label)}</small>}
    </div>
    </ChatImageQuote.Provider>
    </ChatA2uiMediaScope.Provider>
    </ChatA2uiReply.Provider>
   </article>;
-},(before,after)=>before.workerStatus===after.workerStatus&&before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuoteImage===after.onQuoteImage&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
+},(before,after)=>before.steerTimedOut===after.steerTimedOut&&before.workerStatus===after.workerStatus&&before.report===after.report&&before.onContextMenu===after.onContextMenu&&before.onQuoteImage===after.onQuoteImage&&before.onQuotePreview===after.onQuotePreview&&before.onToggleUserText===after.onToggleUserText&&before.animate===after.animate&&before.reveal===after.reveal&&before.incomplete===after.incomplete&&
  (before.animate?before.clip===after.clip:true)&&before.item.id===after.item.id&&before.item.kind===after.item.kind&&
  before.item.text===after.item.text&&before.item.status===after.item.status&&before.item.seenAt===after.item.seenAt&&
  JSON.stringify(before.item.artifacts)===JSON.stringify(after.item.artifacts)&&
@@ -274,7 +274,7 @@ function MessageMenu({item,anchor,onQuote,onClose,report}:{item:Item;anchor:Menu
 
 // The chat window owns the one draft editor. Writes serialize with the backend
 // revision fence, and UI-initiated close waits for pending writes.
-type ComposerProps={snapshot:Snapshot|null;ambientTask:AmbientTask;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean)=>void;quoteRequest?:{item:Item;imageId?:string}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
+type ComposerProps={snapshot:Snapshot|null;ambientTask:AmbientTask;active?:boolean;focusRevision?:number;refresh:()=>Promise<void>;onOutgoing?:(item:Item, remove?:boolean, steerTimedOut?:boolean)=>void;quoteRequest?:{item:Item;imageId?:string}|null;onQuoteConsumed?:()=>void;feedbackTarget:HTMLElement|null;namedRecipient?:boolean;canAutoFocus?:()=>boolean};
 let flushVisibleComposer=async()=>{};
 const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRevision=0,refresh,onOutgoing,quoteRequest,onQuoteConsumed,feedbackTarget,namedRecipient,canAutoFocus}:ComposerProps) {
  const {t,locale} = useI18n();
@@ -311,7 +311,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   return()=>{alive=false;};
  },[refs,locale]);
  useEffect(()=>{for(const token of input.current?.querySelectorAll<HTMLElement>('[data-reference]')??[]){const label=pluginLabels[token.dataset.reference!];if(label){token.title=label;token.setAttribute('aria-label',label);const name=token.querySelector('.composer-reference-name');if(name&&name.textContent!==label)name.textContent=label;}}sizeEditor();},[pluginLabels]);
- const pending=useRef<{request:Submission;files:DraftFile[];outgoing:Item;progress:SubmissionProgress;generation:number;draftRevision:number;editRevision:number;referencePositions:ReferencePosition[]}|null>(null);
+ const pending=useRef<ComposerAttempt & {files:DraftFile[];outgoing:Item;generation:number;draftRevision:number;referencePositions:ReferencePosition[]}|null>(null);
  const lifetime=useRef(0),working=useRef(false);
  const sendingFiles=useRef(new Map<string,string[]>());
  const fileOrder=useRef(new FileObservationOrder()),editGeneration=useRef(0),unsavedAfterAccepted=useRef(false),stopFileRead=useRef<()=>void>(()=>{});
@@ -500,11 +500,11 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   finally{if(generation===lifetime.current){setBusy(false);input.current?.focus();}}
  };
  const accepted=async(attempt:NonNullable<typeof pending.current>)=>{
-  attempt.progress.observe('accepted');
+  if(attempt.progress.observe('accepted')!=='accepted')return;
   setFeedback('');
   onOutgoing?.({...attempt.outgoing,status:'accepted'});
   const isCurrent=()=>lifetime.current===attempt.generation&&pending.current===attempt;
-  const canRestore=()=>canRestoreAcceptedDraft(attempt.editRevision,editGeneration.current,composing.current);
+  const canRestore=()=>canRestoreDraft(attempt.editRevision,editGeneration.current,composing.current);
   await attempt.progress.synchronize(async()=>{
    if(!isCurrent())return;
    stopFileRead.current();
@@ -534,10 +534,19 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const restoreSubmittedDraft=(attempt:NonNullable<typeof pending.current>)=>{
   // The original durable draft is untouched until native acceptance. Restore
   // its local presentation on refusal/uncertainty, never over a newer edit.
-  if(pending.current!==attempt||lifetime.current!==attempt.generation||editGeneration.current!==attempt.editRevision)return;
+  if(pending.current!==attempt||lifetime.current!==attempt.generation||!canRestoreDraft(attempt.editRevision,editGeneration.current,composing.current))return;
   setDraftValue(attempt.request.text,false,attempt.request.referenceIds,attempt.referencePositions);setRefs(attempt.request.referenceIds);
   quotedRef.current=attempt.request.quoted??null;setQuoted(quotedRef.current);
   setFiles(current=>[...attempt.files,...current.filter(file=>!attempt.request.fileIds.includes(file.id))]);
+ };
+ const rejected=(attempt:NonNullable<typeof pending.current>,receipt:Receipt)=>{
+  const result=observeRejection(attempt,receipt,pending.current);
+  if(!result)return;
+  const originalUnavailable=!!attempt.request.quoted?.localId&&!!receipt.deferred;
+  onOutgoing?.({...attempt.outgoing,status:'rejected'},originalUnavailable,result.timedOut);
+  if(!result.updateEditor)return;
+  restoreSubmittedDraft(attempt);setSendBlocked(false);
+  setError(receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):originalUnavailable?t('chat.originalChatUnavailable'):'');
  };
  const retryLocalCleanup=async()=>{
   stopFileRead.current();
@@ -584,7 +593,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   working.current=true;setBusy(true);setError('');setExpanded(false);
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
   const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:draft.current,status:'sending',details:'',activity:null,artifacts:files.map(f=>({id:'',name:f.name})),quoted:request.quoted};
-  const attempt={request,files:[...files],outgoing,progress:new SubmissionProgress(),generation:lifetime.current,draftRevision:saved.current.revision,editRevision:editGeneration.current,referencePositions:input.current?readComposer(input.current).referencePositions:[]};
+  const attempt={request,files:[...files],outgoing,progress:new SubmissionProgress(),processEpoch:snapshot?.processEpoch,currentTurn:snapshot?.currentTurn,generation:lifetime.current,draftRevision:saved.current.revision,editRevision:editGeneration.current,referencePositions:input.current?readComposer(input.current).referencePositions:[]};
   pending.current=attempt;onOutgoing?.(outgoing);
   // Move the message into chat in the same interaction frame. This is only a
   // view change: queued draft writes and the original submission stay intact.
@@ -618,46 +627,50 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    if(lifetime.current!==attempt.generation)return;
    const latest=latestReceipt.current;
    if(receipt.outcome==='unknown'&&latest?.id===request.id)receipt=latest;
+   if(receipt.outcome==='rejected'){rejected(attempt,receipt);return;}
+   if(attempt.progress.outcome==='rejected')return;
    const waiting=receipt.outcome==='unknown'&&!!receipt.pending;
    const outcome=attempt.progress.observe(waiting?'pending':receipt.outcome);
-   const originalUnavailable=outcome==='rejected'&&!!request.quoted?.localId&&!!receipt.deferred;
-   if(outcome!=='pending')onOutgoing?.({...outgoing,status:outcome},originalUnavailable);
+   if(outcome!=='pending')onOutgoing?.({...outgoing,status:outcome});
    // Earlier calls still own their bubbles. Only the current attempt can
    // restore the editor, change its blocked state or synchronize a draft.
    if(pending.current!==attempt)return;
    if(outcome==='accepted')await accepted(attempt);
    else if(outcome==='pending'){setSendBlocked(true);setError('');}
    else {
-    restoreSubmittedDraft(attempt);setSendBlocked(outcome!=='rejected');
-    setError(outcome!=='rejected'?t('chat.sendPending'):receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):originalUnavailable?t('chat.originalChatUnavailable'):'');
+    restoreSubmittedDraft(attempt);setSendBlocked(true);setError(t('chat.sendPending'));
    }
   }finally{
-   sendingFiles.current.delete(request.id);
+   finishFileBatch(sendingFiles.current,request.id,attempt.progress.outcome,!isWebSurface()&&pending.current!==attempt);
    try{await refresh();}catch{/* A read failure does not change the send receipt. */}
    if(lifetime.current===attempt.generation&&working.current&&(pending.current===attempt||!pending.current)){working.current=false;setBusy(false);}
   }
  };
  useEffect(()=>{
+  const web=isWebSurface(),attempt=pending.current;
+  if(!web)for(const receipt of [snapshot?.lastReceipt,snapshot?.quotedReceipt]){
+   if(receipt?.id&&receipt.id!==attempt?.request.id)finishFileBatch(sendingFiles.current,receipt.id,receipt.outcome,true);
+  }
+  // LastReceipt may still describe the head while the host already owns this input.
+  if(working.current&&canComposeNextSteer(snapshot,attempt,web)){
+   working.current=false;setBusy(false);
+  }
+ },[snapshot]);
+ useEffect(()=>{
   const receipt=observedReceipt;
   if(!receipt?.id)return;
   const attempt=pending.current;
   if(attempt&&receipt.id===attempt.request.id){
-   // The desktop can compose another steer once the host owns this input.
-   // Web writes keep their existing editor lease and operation gate.
-   if(!isWebSurface()&&working.current&&snapshot?.canSteer&&receipt.pending&&receipt.outcome==='unknown'&&attempt.progress.outcome==='sending'){
-    working.current=false;setBusy(false);
-   }
    if(receipt.outcome==='accepted')void accepted(attempt);
-   else if(receipt.outcome==='rejected'&&attempt.progress.observe('rejected')==='rejected'){
-    restoreSubmittedDraft(attempt);setSendBlocked(false);setError(receipt.rejection==='steer_target_changed'?t('chat.steerTargetChanged'):'');onOutgoing?.({...attempt.outgoing,status:'rejected'});
-   }else if(receipt.outcome==='unknown'&&!receipt.pending&&attempt.progress.outcome==='pending'){
+   else if(receipt.outcome==='rejected')rejected(attempt,receipt);
+   else if(receipt.outcome==='unknown'&&!receipt.pending&&attempt.progress.outcome==='pending'){
     attempt.progress.observe('unknown');
     restoreSubmittedDraft(attempt);setSendBlocked(true);setError(t('chat.sendPending'));onOutgoing?.({...attempt.outgoing,status:'unknown'});
    }
    return;
   }
   if(!attempt&&loaded&&sendBlocked&&!receipt.pending)void retryLocalCleanup();
- },[loaded,observedReceipt?.id,observedReceipt?.outcome,observedReceipt?.pending]);
+ },[loaded,observedReceipt?.id,observedReceipt?.outcome,observedReceipt?.pending,observedReceipt?.rejection]);
  const showRecovery=!!error;
  useEffect(()=>{
   const awaitingNative=pending.current?.progress.outcome==='pending'||saved.current.receiptPending;
@@ -775,6 +788,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  useEffect(()=>{onWorkerStatuses?.(snapshot?.workerStatuses);},[onWorkerStatuses,snapshot?.workerStatuses]);
  useEffect(()=>{if(active)surfaceReady('chat');},[active,presentation]);
  const [outgoing,setOutgoing]=useState<Item[]>([]);
+ const [timedOutSteers,setTimedOutSteers]=useState<ReadonlySet<string>>(()=>new Set());
  const [menu,setMenu]=useState<{item:Item;anchor:MenuAnchor}|null>(null);
  const [quoteRequest,setQuoteRequest]=useState<{item:Item;imageId?:string}|null>(null);
  const [quotePreview,setQuotePreview]=useState<QuotedMessage|null>(null);
@@ -785,7 +799,12 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  const showQuotePreview=useCallback((quote:QuotedMessage)=>setQuotePreview(quote),[]);
  useEffect(()=>{if(!active){setMenu(null);setQuotePreview(null);}},[active]);
  const holdUserText=useCallback(()=>{if(position.current)position.current.following=false;},[]);
- const stage=useCallback((item:Item,remove=false)=>{if(item.status==='sending'){position.current?.latest();setUnread(false);}setOutgoing(previous=>{const prior=previous.find(p=>p.requestId===item.requestId);const remaining=previous.filter(p=>p.requestId!==item.requestId);return remove?remaining:[...remaining,prior?.status==='accepted'?prior:item];});},[]);
+ const stage=useCallback((item:Item,remove=false,steerTimedOut=false)=>{
+  if(item.status==='sending'){position.current?.latest();setUnread(false);}
+  // The host row replaces the optimistic one without carrying the rejection reason.
+  if(steerTimedOut)setTimedOutSteers(previous=>previous.has(item.requestId)?previous:new Set(previous).add(item.requestId));
+  setOutgoing(previous=>{const prior=previous.find(p=>p.requestId===item.requestId);const remaining=previous.filter(p=>p.requestId!==item.requestId);return remove?remaining:[...remaining,prior?.status==='accepted'?prior:item];});
+ },[]);
  const a2uiSubmission=useChatA2uiSubmission(snapshot,refresh,stage);
  useEffect(()=>{const known=new Set(snapshot?.items.map(i=>i.requestId).filter(Boolean));setOutgoing(previous=>previous.filter(i=>!known.has(i.requestId)));},[snapshot]);
  const [earlierBusy,setEarlierBusy]=useState(false);
@@ -896,7 +915,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
    {snapshot?.hasEarlier&&<div className="history-pagination"><button className="text-action" disabled={earlierBusy} onClick={()=>void earlier()}>{earlierBusy?t('common.loading'):t('chat.loadEarlier')}</button></div>}
    <ChatA2uiSubmission.Provider value={isWebSurface() ? null : a2uiSubmission}><ChatA2uiMount.Provider value={active}><div className="history-messages">{timeline.rows.map(({key,item:i,dividerAt})=><div key={key} className="history-message-group">
     {dividerAt!==undefined&&<div className="history-time-divider"><time dateTime={new Date(dividerAt/1000).toISOString()}>{chatTimeLabel(dividerAt,locale)}</time></div>}
-    <Message item={i} turnImages={a2uiImages.get(i.turnKey)} workerStatus={i.task?.id?knownWorkerTaskStatusKey(snapshot?.workerStatuses?.[i.task.id]):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
+    <Message item={i} steerTimedOut={timedOutSteers.has(i.requestId)} turnImages={a2uiImages.get(i.turnKey)} workerStatus={i.task?.id?knownWorkerTaskStatusKey(snapshot?.workerStatuses?.[i.task.id]):undefined} report={setError} onContextMenu={showMenu} onQuoteImage={quoteMessage} onQuotePreview={showQuotePreview} onToggleUserText={holdUserText} animate={i.id===activeReply} clip={i.id===activeReply?(i.id===avatar.completion?'delight':avatar.clip):'companion'} reveal={active&&liveReplies.has(i.id)} incomplete={incompleteAssistant(i,snapshot)}/>
    </div>)}</div></ChatA2uiMount.Provider></ChatA2uiSubmission.Provider>
    {activity&&<WorkingMessage activity={activity} active={active} tool={snapshot?.activity} clip={activity==='thinking'?'think':avatar.clip}/>}
    {awaitingRecovery&&!connection&&<p className="quiet" role="status">{t('chat.reconnectingUnconfirmed')}</p>}

@@ -34,13 +34,13 @@ type captureState struct {
 	active         map[string]context.CancelFunc // admitted sends; guarded by Service.mu
 	capability     func(context.Context) (api.ImageInputCapability, error)
 	submit         func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error)
-	snapshot       func() api.Snapshot
+	receipt        func(string) api.Receipt
 }
 
 func (s *Service) configureCaptureBackend(back *backend.Service) {
 	s.capture.imageBytes = func(id string) ([]byte, error) { return backend.ScreenImageBytes(back, id) }
 	s.capture.capability = back.ImageInput
-	s.capture.snapshot = func() api.Snapshot { return backend.ScreenSnapshot(back) }
+	s.capture.receipt = func(id string) api.Receipt { return backend.ScreenReceipt(back, id) }
 	s.capture.submit = func(ctx context.Context, input api.Submission, files []api.InputFile) (api.Receipt, error) {
 		return backend.SubmitScreen(ctx, back, input, files)
 	}
@@ -292,29 +292,26 @@ func (s *Service) refreshCapture() {
 		d.captureAvailability(map[string]string{"state": state.State, "message": message})
 	}
 	// Observe existing request identities only. Never dispatch from a timer.
-	if s.capture.snapshot == nil {
+	if s.capture.receipt == nil {
 		return
 	}
-	snapshot := s.capture.snapshot()
 	for _, r := range screeninput.Pending(s.capture.root) {
 		if r.Outcome != "unknown" {
 			continue
 		}
-		outcome := ""
-		if snapshot.LastReceipt.ID == r.RequestID {
-			outcome = snapshot.LastReceipt.Outcome
-		}
-		for _, item := range snapshot.Items {
-			if item.Kind == "user" && item.RequestID == r.RequestID {
-				outcome = "accepted"
-				break
-			}
-		}
-		if outcome == "accepted" || outcome == "rejected" {
+		if outcome := captureOutcome(r.RequestID, s.capture.receipt(r.RequestID)); outcome != "unknown" {
 			s.finishCapture(r, outcome)
 		}
 	}
 }
+
+func captureOutcome(id string, receipt api.Receipt) string {
+	if receipt.ID == id && !receipt.Pending && (receipt.Outcome == "accepted" || receipt.Outcome == "rejected") {
+		return receipt.Outcome
+	}
+	return "unknown"
+}
+
 func (s *Service) sendCapture(id string) {
 	s.capture.mu.Lock()
 	if s.capture.sending[id] {
@@ -375,11 +372,7 @@ func (s *Service) sendCapture(id string) {
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.capture.active, id); s.mu.Unlock(); cancel() }()
 	receipt, _ := s.capture.submit(ctx, api.Submission{ID: r.RequestID, Text: screeninput.Prompt(r.Snapshot), ScreenInput: true}, files)
-	outcome := receipt.Outcome
-	if outcome != "accepted" && outcome != "rejected" {
-		outcome = "unknown"
-	}
-	s.finishCapture(r, outcome)
+	s.finishCapture(r, captureOutcome(r.RequestID, receipt))
 }
 
 func (s *Service) failCapturePreflight(id string) {
