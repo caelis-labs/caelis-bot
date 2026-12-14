@@ -43,7 +43,7 @@ func (s *Session) ChangeExecution(ctx context.Context, v api.ExecutionSettings, 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	for {
-		if err := lockwait.Lock(ctx, &s.step); err != nil {
+		if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 			return err
 		}
 		wait, err := s.changeExecutionLocked(ctx, v, persist)
@@ -144,7 +144,9 @@ func (s *Session) CurrentExecutionSettings(ctx context.Context) (api.ExecutionSe
 	return api.ExecutionSettings{Model: v.Profile.Model, Effort: value(v.Profile.ReasoningEffort), ServiceTier: value(v.Profile.ServiceTier), ApprovalMode: "workspace-write"}, nil
 }
 func (s *Session) ChangeRuntime(ctx context.Context, v api.RuntimeSettings, persist func() error) (api.RuntimeCheck, error) {
-	s.step.Lock()
+	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
+		return api.RuntimeCheck{}, err
+	}
 	defer s.step.Unlock()
 	if v.Runtime != "caelis" {
 		return api.RuntimeCheck{}, errors.New("不能跨运行时复用绑定")

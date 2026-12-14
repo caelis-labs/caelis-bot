@@ -175,8 +175,11 @@ func (s *Session) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Tas
 	if in.ID == "" || in.RequestID == "" || in.ExecutionKey == "" {
 		return api.Task{}, errors.New("exact Worker stop target is required")
 	}
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.ID)
+	if lockErr != nil {
+		return api.Task{}, lockErr
+	}
+	defer unlock()
 	intent := workIntent{in.ID, in.RequestID, "stop", api.WorkFingerprint(in)}
 	s.mu.Lock()
 	w, owned := s.state.Workers[in.ID]
@@ -242,8 +245,11 @@ func (s *Session) DecideWork(ctx context.Context, in api.WorkDecision) error {
 	if in.TaskID == "" || in.RequestID == "" || in.Decision.ID == "" {
 		return &api.DecisionValidationError{Message: "exact Worker decision identity is required"}
 	}
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.TaskID)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	intent := workIntent{in.TaskID, in.RequestID, "decision", api.WorkFingerprint(in)}
 	s.mu.Lock()
 	w, owned := s.state.Workers[in.TaskID]
@@ -282,8 +288,11 @@ func (s *Session) ReadWorkOperation(ctx context.Context, q api.WorkOperationQuer
 	if q.TaskID == "" || q.RequestID == "" || q.Fingerprint == "" || !slices.Contains([]string{"start", "send", "stop", "decision"}, q.Kind) {
 		return out, errors.New("exact original operation and digest are required")
 	}
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+q.TaskID)
+	if lockErr != nil {
+		return out, lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	if s.loadErr != nil {
 		err := s.loadErr

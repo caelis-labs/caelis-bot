@@ -53,6 +53,18 @@ late responses; replayed/history items deduplicate facts without redispatching e
 Historical callback receipts retain their original catalog, configuration, tools version
 and invocation identity.
 
+For a connected Caelis Host the resident and each Worker serialize their own
+native operations. Rebinding takes exclusive access. A foreground message
+can interrupt passive observation reads and return unused retry reservations.
+An interrupted read cannot revoke another Worker's evidence. A journal writer
+may retry a transient failure once when replacement was prevented. If the
+system call is in flight, only its own completion can confirm publication.
+
+Caelis still checkpoints one private binding by atomic replacement. It reuses
+encoded transcript fields only after comparing a detached copy of the items
+and seen identities. Cursors, heads, approvals and operation receipts are
+encoded from current state, including when the transcript is unchanged.
+
 Codex uses the user's installation and standard `initialize` → `initialized` handshake,
 then the consumed native methods and field semantics. CLI versions are not an allowlist;
 the embedded [schema manifest](../internal/backend/codex/schema/manifest.json) is the

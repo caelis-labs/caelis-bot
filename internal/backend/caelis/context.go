@@ -132,8 +132,11 @@ func (s *Session) DreamResult(id string) (api.Receipt, api.ConversationState) {
 	return out, result
 }
 func (s *Session) CancelDream(ctx context.Context, id string) error {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	s.mu.Lock()
@@ -201,7 +204,7 @@ func (s *Session) RenewAfterTool(ctx context.Context, invocation api.ToolInvocat
 func toolRenewalID(id string) string { return "tool-renew-" + digest([]byte(id)) }
 
 func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
-	if err := lockwait.Lock(ctx, &s.step); err != nil {
+	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 		return err
 	}
 	defer s.step.Unlock()

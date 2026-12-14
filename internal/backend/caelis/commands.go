@@ -13,6 +13,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 // Only preparation failures carry this proof. Once native dispatch starts,
@@ -145,7 +146,15 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		}()
 	}
 	delete(s.state.UnsentSteers, op)
-	e = s.saveLocked()
+	humanInput := reserved != nil && reserved.s == s && reserved.id == op && (isSteer || source.Kind == "user")
+	if humanInput {
+		e = s.saveBindingLocked(localstate.SubmissionWriter(ctx))
+		if e != nil {
+			s.componentError("prompt_journal", "", e)
+		}
+	} else {
+		e = s.saveLocked()
+	}
 	if e != nil {
 		if queued {
 			s.state.UnsentSteers[op] = unsent
@@ -166,10 +175,14 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		defer func() {
 			s.mu.Lock()
 			delete(s.dispatching, op)
-			if s.state.Operations[op].Outcome == "unknown" {
-				s.diagnostics.Write(diagnosticlog.Record{Level: "warn", Component: "caelis", Code: "operation_reconciliation_pending"})
+			// Terminal outcomes were already published. Only an unsettled
+			// operation still uses dispatching to compute the admission fence.
+			if j, exists := s.state.Operations[op]; !exists || j.Outcome == "unknown" {
+				if exists {
+					s.diagnostics.Write(diagnosticlog.Record{Level: "warn", Component: "caelis", Code: "operation_reconciliation_pending"})
+				}
+				s.bumpLocked()
 			}
-			s.bumpLocked()
 			s.mu.Unlock()
 		}()
 	}
@@ -284,7 +297,16 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	}
 	s.state.Operations[op] = j
 	s.state.Context.Resolve(op, productOutcome(wire.Outcome(j.Outcome)))
+	// Persist the ordinary user's success receipt with the operation that
+	// proves it. Failed or ambiguous deliveries keep the reconciliation path.
+	previousReceipt := s.state.LastReceipt
+	if humanInput && succeeded(out.Outcome) {
+		s.state.LastReceipt = api.Receipt{ID: op, ChatOwner: s.operationChatOwner(path), Outcome: productOutcome(out.Outcome)}
+	}
 	e = s.saveLocked()
+	if e != nil {
+		s.state.LastReceipt = previousReceipt
+	}
 	if e != nil && (queued || j.ManualMCP != nil || j.Work != nil && j.Work.Kind == "stop") {
 		// A receipt that could not be recorded cannot grant a new effect or
 		// suppress a Worker's report. Reconcile the durable original operation.
@@ -311,8 +333,26 @@ func (s *Session) Submit(ctx context.Context, in api.Submission, files []api.Inp
 	return s.submit(ctx, in, files, "user")
 }
 func (s *Session) submit(ctx context.Context, in api.Submission, files []api.InputFile, source string) (api.Receipt, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	if source == "user" && !in.Scheduled && !in.HostNotice {
+		unlock, err := s.lockPrompt(ctx)
+		if err != nil {
+			// A cancelled waiter cannot disprove an earlier dispatch.
+			s.mu.Lock()
+			_, journaled := s.state.Operations[in.ID]
+			s.mu.Unlock()
+			if journaled {
+				return api.Receipt{ID: in.ID, Outcome: "unknown"}, err
+			}
+			return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
+		}
+		defer unlock()
+	} else {
+		unlock, lockErr := s.lockNativeStep(ctx, "resident")
+		if lockErr != nil {
+			return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, lockErr
+		}
+		defer unlock()
+	}
 	return s.submitGrantLocked(ctx, in, files, source, "")
 }
 
@@ -327,7 +367,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		s.mu.Unlock()
 		return api.Receipt{}, api.ErrRecoveryPending
 	}
-	v := s.snapshotLocked()
+	v := s.submissionStateLocked()
 	if in.SystemOwner != "" && in.SystemOwner != v.RuntimeOwner && in.SystemOwner != v.ChatOwner {
 		s.mu.Unlock()
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
@@ -378,6 +418,9 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 	if !retry && !v.CanSend && !(source == "user" && v.CanSteer) {
 		receipt.Deferred = true
 		receipt.Message = "Caelis 当前不能发送新消息"
+		if source == "user" && !in.Scheduled && !in.HostNotice {
+			s.diagnostics.Write(diagnosticlog.Record{Level: "warning", Component: "caelis", Code: "prompt_admission", Phase: "unavailable"})
+		}
 		return receipt, nil
 	}
 	if in.ScreenInput && !retry {
@@ -535,6 +578,10 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		receipt.Outcome = productOutcome(wire.Outcome(settled.Outcome))
 		receipt.Message = ""
 	}
+	if e == nil && !retry && receipt.Outcome == "accepted" && s.state.LastReceipt == receipt && s.checkpointPath == s.path {
+		s.mu.Unlock()
+		return receipt, nil
+	}
 	s.state.LastReceipt = receipt
 	save := s.saveLocked()
 	s.bumpLocked()
@@ -553,8 +600,11 @@ func submissionFingerprint(in api.Submission, files []api.InputFile) string {
 	}{in, files, in.AttachmentOffsets})
 }
 func (s *Session) Interrupt(ctx context.Context) error {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	sid := s.state.Session.SessionId
 	v := s.state.Views[sid]
@@ -576,8 +626,23 @@ func (s *Session) Interrupt(ctx context.Context) error {
 	return nil
 }
 func (s *Session) Decide(ctx context.Context, d api.Decision) error {
-	s.step.Lock()
-	defer s.step.Unlock()
+	s.mu.Lock()
+	ref, ok := s.approvalLocked(d.ID)
+	key := "resident"
+	if ok {
+		if candidate := s.sessionObservationKeyLocked(ref.sid); strings.HasPrefix(candidate, "worker:") {
+			key = candidate
+		}
+	}
+	s.mu.Unlock()
+	if !ok {
+		return &api.DecisionValidationError{Message: "此审批已失效，请重新核对"}
+	}
+	unlock, err := s.lockNativeStep(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.decideLocked(ctx, d, "", "approval-"+d.ID)
 }
 

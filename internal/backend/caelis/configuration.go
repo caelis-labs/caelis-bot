@@ -23,11 +23,12 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 	s.mu.Lock()
 	old, exists := s.state.Typed[op]
 	c := s.client
-	s.mu.Unlock()
 	if c == nil {
+		s.mu.Unlock()
 		return errors.New("Caelis 尚未连接")
 	}
 	if exists {
+		s.mu.Unlock()
 		hash := old.Digest
 		if hash == "" {
 			hash = digest(old.Body)
@@ -62,8 +63,9 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 		old.Result = result
 		old.Outcome = "committed"
 	} else {
+		// Different native targets share the operation namespace. Publish
+		// the reservation under the same lock as the absence check.
 		old = typedRecord{Path: path, Body: raw, Digest: digest(raw), Outcome: "unknown"}
-		s.mu.Lock()
 		s.state.Typed[op] = old
 		e = s.saveLocked()
 		if e == nil && strings.HasSuffix(path, "/configuration") {
@@ -153,8 +155,11 @@ func (s *Session) Configuration(ctx context.Context) (wire.SessionConfiguration,
 	return s.configuration(ctx, sid)
 }
 func (s *Session) UpdateConfiguration(ctx context.Context, op, revision string, patch map[string]any) (wire.SessionConfiguration, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return wire.SessionConfiguration{}, lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	sid := s.state.Session.SessionId
 	s.mu.Unlock()

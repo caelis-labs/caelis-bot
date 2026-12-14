@@ -33,8 +33,11 @@ func (s *Session) revokeGrant(ctx context.Context, g wire.SessionBackgroundGrant
 	return e
 }
 func (s *Session) RevokeBackground(ctx context.Context, id string) error {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	r, ok := s.state.Grants[id]
 	s.mu.Unlock()
@@ -55,8 +58,11 @@ func (s *Session) submitScheduledSystem(ctx context.Context, in api.Submission, 
 	if len(ids) != 1 {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("后台激活必须对应一个已授权提醒")
 	}
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	g, ok := s.state.Grants[ids[0]]
 	sid := s.state.Session.SessionId

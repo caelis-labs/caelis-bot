@@ -26,8 +26,10 @@ func (s *Session) Snapshot() api.Snapshot {
 		return out
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
-		out := clone(*snapshot)
-		copyChatSources(out.Items, snapshot.Items)
+		meta := *snapshot
+		meta.Items = nil
+		out := clone(meta)
+		out.Items = projectItems(snapshot.Items)
 		out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
 		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
 		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
@@ -147,10 +149,37 @@ func (s *Session) WaitSnapshot(ctx context.Context, rev uint64) (api.Snapshot, e
 		}
 	}
 }
+
+// Text-only turns are by far the most common case. Copy only public
+// scalar fields and keep the wire projection for rich items, whose mutable
+// metadata must be detached. Never propagate host-only fields by accident.
+func projectItems(src []api.Item) []api.Item {
+	if src == nil {
+		return nil
+	}
+	dst := make([]api.Item, len(src))
+	for i := range src {
+		item := &src[i]
+		if item.Activity == nil && item.WorkerTool == nil && item.Screen == nil && item.Media == nil && len(item.Links) == 0 && item.Quoted == nil && item.Task == nil && len(item.QuestionCards) == 0 && item.QuestionReply == nil && item.RemoteCommand == nil {
+			dst[i] = api.Item{
+				HistoryID: item.HistoryID, WorkerPhase: item.WorkerPhase, RequestID: item.RequestID, SeenAt: item.SeenAt,
+				TurnKey: item.TurnKey, ID: item.ID, Kind: item.Kind, Text: item.Text, Status: item.Status, Details: item.Details,
+				Artifacts: slices.Clone(item.Artifacts), ChatText: item.ChatText, InteractionAfter: item.InteractionAfter, BeforeItem: item.BeforeItem,
+			}
+			continue
+		}
+		metadata := *item
+		metadata.Text, metadata.Details, metadata.ChatText = "", "", ""
+		dst[i] = clone(metadata)
+		dst[i].Text, dst[i].Details, dst[i].ChatText = item.Text, item.Details, item.ChatText
+		copyChatSources(dst[i:i+1], src[i:i+1])
+	}
+	return dst
+}
+
 func (s *Session) snapshotLocked() api.Snapshot {
 	out := api.Snapshot{Revision: s.revision, Connection: "offline", ConnectionIssue: "connection_lost", Phase: "disconnected", Message: s.issue, Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}, LastReceipt: s.state.LastReceipt}
-	out.RuntimeOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()
-	out.ChatOwner = s.chatOwner(s.state.Session.SessionId)
+	s.setInputOwnerLocked(&out)
 	if op, ok := s.state.Operations[out.LastReceipt.ID]; ok {
 		out.LastReceipt.ChatOwner = s.operationChatOwner(op.Path)
 	}
@@ -163,8 +192,7 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	_, history := s.earlierViewLocked()
 	out.HasEarlier = history != nil
 	if v != nil {
-		out.Items = clone(v.Items)
-		copyChatSources(out.Items, v.Items)
+		out.Items = projectItems(v.Items)
 		s.correlateSessionInputs(&out, s.state.Session.SessionId)
 		s.appendInputSources(&out, v, s.state.Session.SessionId)
 		out.CurrentTurn = observedTurn(v)
@@ -244,6 +272,40 @@ func (s *Session) snapshotLocked() api.Snapshot {
 			break
 		}
 	}
+	s.applySubmissionStateLocked(&out, v)
+	if v != nil {
+		var past []api.Item
+		for _, sid := range s.state.PastSessions {
+			if old := s.state.Views[sid]; old != nil {
+				history := api.Snapshot{Items: projectItems(old.Items)}
+				s.correlateSessionInputs(&history, sid)
+				s.appendInputSources(&history, old, sid)
+				out.InputSources = append(out.InputSources, history.InputSources...)
+				past = append(past, history.Items...)
+			}
+		}
+		out.Items = append(past, out.Items...)
+		return s.presentScheduled(out, v)
+	}
+	return out
+}
+
+func (s *Session) setInputOwnerLocked(out *api.Snapshot) {
+	out.RuntimeOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()
+	out.ChatOwner = s.chatOwner(s.state.Session.SessionId)
+}
+
+// Admission must use the same fences as presentation, without projecting
+// transcripts, approvals, past residents or Worker reviews before a POST.
+func (s *Session) submissionStateLocked() api.Snapshot {
+	v := s.state.Views[s.state.Session.SessionId]
+	out := api.Snapshot{CurrentTurn: observedTurn(v)}
+	s.setInputOwnerLocked(&out)
+	s.applySubmissionStateLocked(&out, v)
+	return out
+}
+
+func (s *Session) applySubmissionStateLocked(out *api.Snapshot, v *view) {
 	unknown := v != nil && value(v.State.Run.Status) == "unknown"
 	dispatching, blocksSteer := false, false
 	steerPath := "/sessions/" + idPath(s.state.Session.SessionId) + "/steer"
@@ -280,22 +342,6 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	// Worker approval does not turn the secretary's input into a steer action.
 	target := s.activeSteerLocked().Target
 	out.CanSteer = s.connected && !s.closed && !unknown && !blocksSteer && target.TurnId != "" && target.HandleId != "" && target.RunId != ""
-	if v != nil {
-		var past []api.Item
-		for _, sid := range s.state.PastSessions {
-			if old := s.state.Views[sid]; old != nil {
-				history := api.Snapshot{Items: clone(old.Items)}
-				copyChatSources(history.Items, old.Items)
-				s.correlateSessionInputs(&history, sid)
-				s.appendInputSources(&history, old, sid)
-				out.InputSources = append(out.InputSources, history.InputSources...)
-				past = append(past, history.Items...)
-			}
-		}
-		out.Items = append(past, out.Items...)
-		return s.presentScheduled(out, v)
-	}
-	return out
 }
 
 // Initial prompts identify their turn in the command receipt; only steered
@@ -309,28 +355,31 @@ func (s *Session) chatOwner(sid string) string {
 
 func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 	path := "/sessions/" + idPath(sid) + "/prompt"
+	byTurn := make(map[string]string)
+	var pending []map[string]bool
 	for id, j := range s.state.Operations {
-		if j.Path != path || j.TurnID == "" || !succeeded(wire.Outcome(j.Outcome)) {
+		if j.Path != path {
 			continue
 		}
-		for i := range out.Items {
-			item := &out.Items[i]
-			if (item.Kind == "user" || item.Kind == "hostNotice") && item.RequestID == "" && item.TurnKey == j.TurnID {
-				item.RequestID = id
+		if j.TurnID != "" && succeeded(wire.Outcome(j.Outcome)) && byTurn[j.TurnID] == "" {
+			byTurn[j.TurnID] = id
+		}
+		if j.Outcome == "unknown" && j.PendingInput != nil {
+			visible := make(map[string]bool, len(j.PendingInput.VisibleIDs))
+			for _, id := range j.PendingInput.VisibleIDs {
+				visible[id] = true
 			}
+			pending = append(pending, visible)
 		}
 	}
-	for _, j := range s.state.Operations {
-		if j.Path == path && j.Outcome == "unknown" && j.PendingInput != nil {
-			out.Items = slices.DeleteFunc(out.Items, func(item api.Item) bool {
-				return item.Kind == "user" && item.RequestID == "" && !slices.Contains(j.PendingInput.VisibleIDs, item.ID)
-			})
-		}
-	}
+	owner := s.chatOwner(sid)
 	for index := range out.Items {
 		item := &out.Items[index]
-		item.ChatOwner = s.chatOwner(sid)
+		item.ChatOwner = owner
 		if item.Kind == "user" || item.Kind == "hostNotice" {
+			if item.RequestID == "" {
+				item.RequestID = byTurn[item.TurnKey]
+			}
 			if caption, ok := s.state.AttachmentCaptions[item.RequestID]; ok {
 				item.Text = caption
 			} else if n := s.state.ContextInputs[item.RequestID]; n > 0 {
@@ -341,6 +390,11 @@ func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 				}
 			}
 		}
+	}
+	for _, visible := range pending {
+		out.Items = slices.DeleteFunc(out.Items, func(item api.Item) bool {
+			return item.Kind == "user" && item.RequestID == "" && !visible[item.ID]
+		})
 	}
 }
 
@@ -1029,24 +1083,42 @@ func (s *Session) pollLoop(ctx context.Context) {
 		}
 		var e error
 		work, cancel := context.WithTimeout(ctx, 15*time.Second)
-		if e = lockwait.Lock(work, &s.step); e != nil {
+		if e = lockwait.RLock(work, &s.step); e != nil {
 			cancel()
 			continue
 		}
+		release := s.step.RUnlock
 		s.mu.Lock()
-		selected := s.takeObservationsLocked(time.Now())
+		passive := s.connected && s.client != nil
+		s.mu.Unlock()
+		if !passive {
+			release()
+			if e = lockwait.WriteLock(work, &s.step); e != nil {
+				cancel()
+				continue
+			}
+			release = s.step.Unlock
+		}
+		s.mu.Lock()
+		var selected observationPlan
+		if !passive || s.promptWaiters == 0 {
+			selected = s.takeObservationsLocked(time.Now())
+		}
 		s.mu.Unlock()
 		if len(selected) > 0 {
+			if passive {
+				work = context.WithValue(work, pollingKey{}, selected)
+			}
 			e = s.refreshSelected(work, selected)
 		}
-		s.step.Unlock()
+		release()
 		cancel()
 		if e == nil && !s.retainedWorkers {
 			if err := s.reportApprovedCommands(ctx); err != nil {
 				s.componentError("command_followup", "", err)
 			}
 		}
-		if e != nil && ctx.Err() == nil {
+		if e != nil && !errors.Is(e, errObservationYielded) && ctx.Err() == nil {
 			_ = s.fail(e)
 		}
 		select {
@@ -1071,6 +1143,11 @@ func (s *Session) refreshSelected(ctx context.Context, selected observationPlan)
 	sid := s.state.Session.SessionId
 	s.mu.Unlock()
 	if c == nil || !connected {
+		// A feed can invalidate a connection after selection. Only the
+		// next exclusive pass may replace it.
+		if ctx.Value(pollingKey{}) != nil {
+			return errObservationYielded
+		}
 		if e := s.reloadOriginal(); e != nil {
 			return e
 		}
@@ -1085,7 +1162,12 @@ func (s *Session) refreshSelected(ctx context.Context, selected observationPlan)
 		selected = s.takeObservationsLocked(time.Now())
 		s.mu.Unlock()
 	}
-	info, e := initialize(ctx, c)
+	var info wire.ServerInfo
+	e := s.pollRead(ctx, "", func(ctx context.Context) error {
+		var err error
+		info, err = initialize(ctx, c)
+		return err
+	})
 	if e != nil {
 		return e
 	}
@@ -1096,7 +1178,9 @@ func (s *Session) refreshSelected(ctx context.Context, selected observationPlan)
 		return errors.New("Caelis Host 已变化，正在核对绑定")
 	}
 	if !s.retainedWorkers && selected.includes("main") {
-		if err := s.refreshMain(ctx, c, sid); err != nil {
+		if err := s.pollTarget(ctx, "main", "resident", func() error { return s.refreshMain(ctx, c, sid) }); errors.Is(err, errObservationYielded) {
+			return err
+		} else if err != nil {
 			s.componentError("session_state", sid, err)
 		}
 	}
@@ -1110,19 +1194,27 @@ func (s *Session) refreshSelected(ctx context.Context, selected observationPlan)
 	}
 	s.mu.Unlock()
 	for _, past := range pastSessions {
-		if err := s.refreshMain(ctx, c, past); err != nil {
+		if err := s.refreshMain(ctx, c, past); errors.Is(err, errObservationYielded) {
+			return err
+		} else if err != nil {
 			s.componentError("session_state", past, err)
 		}
 	}
-	if err := s.refreshSelectedWorkers(ctx, c, selected); err != nil {
+	if err := s.refreshSelectedWorkers(ctx, c, selected); errors.Is(err, errObservationYielded) {
+		return err
+	} else if err != nil {
 		s.componentError("worker_state", "", err)
 	}
 	if !s.retainedWorkers && selected.includes("configuration") {
-		if err := s.maintainConfigurations(ctx); err != nil {
+		if err := s.pollTarget(ctx, "configuration", "resident", func() error {
+			return s.maintainConfigurations(ctx)
+		}); err != nil {
 			s.componentError("configuration", "", err)
 		}
 	}
-	if err := s.recoverSelectedOperations(ctx, selected); err != nil {
+	if err := s.recoverSelectedOperations(ctx, selected); errors.Is(err, errObservationYielded) {
+		return err
+	} else if err != nil {
 		s.componentError("operation_receipts", "", err)
 	}
 	return nil
@@ -1136,9 +1228,12 @@ func (s *Session) refreshMain(ctx context.Context, c *client, sid string) error 
 		observed = before.Observed
 		approvalVersion = before.ApprovalVersion
 	}
+	key := s.sessionObservationKeyLocked(sid)
 	s.mu.Unlock()
 	var state wire.SessionState
-	if e := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); e != nil {
+	if e := s.pollRead(ctx, key, func(ctx context.Context) error {
+		return c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", "")
+	}); e != nil {
 		return e
 	}
 	if state.SessionId != sid {
@@ -1146,6 +1241,7 @@ func (s *Session) refreshMain(ctx context.Context, c *client, sid string) error 
 	}
 	s.mu.Lock()
 	v := s.state.Views[sid]
+	prior := snapshotHead(v)
 	if v == nil {
 		v = &view{Items: []api.Item{}, Seen: map[string]bool{}}
 		s.state.Views[sid] = v
@@ -1166,7 +1262,11 @@ func (s *Session) refreshMain(ctx context.Context, c *client, sid string) error 
 	s.ensureStreamLocked(sid)
 	previous := s.state.FinishedTurn
 	finish := s.takeFinishedTurnLocked(sid, v)
-	e := s.saveLocked()
+	var e error
+	// Active permissions may also create a command follow-up outside the view.
+	if v.State.Approval.Active != nil || previous != s.state.FinishedTurn || !s.unchangedHeadLocked(prior, v) {
+		e = s.saveLocked()
+	}
 	if e != nil {
 		s.state.FinishedTurn = previous
 	}
@@ -1203,15 +1303,24 @@ func (s *Session) recoverOperations(ctx context.Context) error {
 
 func (s *Session) recoverSelectedOperations(ctx context.Context, selected observationPlan) error {
 	s.mu.Lock()
-	ops := clone(s.state.Operations)
+	type pending struct{ path, target string }
+	ops := map[string]pending{}
+	for id, j := range s.state.Operations {
+		if j.Outcome != "unknown" || !selected.includes("operation:"+id) || s.dispatching[id] {
+			continue
+		}
+		target := s.operationTargetLocked(j)
+		ops[id] = pending{j.Path, target}
+	}
 	s.mu.Unlock()
 	var failures error
 	for id, j := range ops {
-		if j.Outcome != "unknown" || !selected.includes("operation:"+id) {
-			continue
+		err := s.pollTarget(ctx, "operation:"+id, j.target, func() error { return s.recoverOperation(ctx, id) })
+		if errors.Is(err, errObservationYielded) {
+			s.componentError("operation_receipts", "", failures)
+			return err
 		}
-		err := s.recoverOperation(ctx, id)
-		if j.Path == workspaceTrustPath {
+		if j.path == workspaceTrustPath {
 			s.componentError("notebook_trust", "", err)
 			continue
 		}
@@ -1252,7 +1361,9 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 		receiptID = j.ReceiptID
 	}
 	var op wire.CommandResult
-	if err := c.json(ctx, "GET", "/operations/"+idPath(receiptID), nil, &op, "", ""); err != nil {
+	if err := s.pollRead(ctx, "operation:"+id, func(ctx context.Context) error {
+		return c.json(ctx, "GET", "/operations/"+idPath(receiptID), nil, &op, "", "")
+	}); err != nil {
 		if isRemoteStatus(err, 404) {
 			return nil
 		}

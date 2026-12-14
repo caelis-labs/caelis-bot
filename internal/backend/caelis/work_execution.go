@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Session) ChangeWorkExecution(ctx context.Context, v api.WorkExecutionSettings, persist func() error) error {
-	if err := lockwait.Lock(ctx, &s.step); err != nil {
+	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 		return err
 	}
 	defer s.step.Unlock()

@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
-	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 type invocationKey struct{}
@@ -53,12 +51,25 @@ type worker struct {
 }
 
 func (s *Session) workerOperationLocked(operation journal) bool {
-	for _, worker := range s.state.Workers {
-		if sid := worker.Binding.SessionId; sid != "" && sid != s.state.Session.SessionId && strings.HasPrefix(operation.Path, "/sessions/"+idPath(sid)+"/") {
-			return true
+	return s.operationTargetLocked(operation) != "resident"
+}
+
+func (s *Session) operationTargetLocked(operation journal) string {
+	// A Worker can still be waiting for its create receipt and therefore
+	// have no native Session ID. Match its durable host intent, never a
+	// generic collection path or a model-supplied operation name.
+	if operation.Path == "/sessions" && operation.Work != nil && operation.Work.Kind == "start" {
+		w, ok := s.state.Workers[operation.Work.TaskID]
+		if ok && w.HostStart != nil && *w.HostStart == *operation.Work {
+			return "worker:" + operation.Work.TaskID
 		}
 	}
-	return false
+	for id, worker := range s.state.Workers {
+		if sid := worker.Binding.SessionId; sid != "" && sid != s.state.Session.SessionId && strings.HasPrefix(operation.Path, "/sessions/"+idPath(sid)+"/") {
+			return "worker:" + id
+		}
+	}
+	return "resident"
 }
 
 // The private resident MCP endpoint and a trusted host-owned Worker port
@@ -301,8 +312,11 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	in.FileDigests = digests
 	hostIntent := &workIntent{in.ID, in.RequestID, "start", api.WorkFingerprint(in)}
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.ID)
+	if lockErr != nil {
+		return api.Task{}, lockErr
+	}
+	defer unlock()
 	private, e := s.workerInvocation(ctx)
 	if e != nil {
 		return api.Task{}, e
@@ -566,10 +580,11 @@ func (s *Session) saveWorker(w worker) error {
 func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if err := lockwait.Lock(ctx, &s.step); err != nil {
-		return api.Task{}, err
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+id)
+	if lockErr != nil {
+		return api.Task{}, lockErr
 	}
-	defer s.step.Unlock()
+	defer unlock()
 	s.mu.Lock()
 	w, ok := s.state.Workers[id]
 	if !ok {
@@ -702,9 +717,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 			p = &view{Items: []api.Item{}, Seen: map[string]bool{}}
 			s.state.Views[sid] = p
 		}
-		prior := p.State
-		priorHead := p.HeadTarget
-		priorRetired := maps.Clone(p.RetiredTurns)
+		prior := snapshotHead(p)
 		if retiredRunHead(p, value(state.Run.TurnId)) {
 			return projected, errors.New("original worker read referenced an older turn")
 		}
@@ -719,20 +732,17 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		s.state.Workers[id] = current
 		// Activity and Observed are live-only. A fresh GET that changed
 		// neither the state nor its execution fences has nothing to publish.
-		unchanged := !created && s.checkpointPath != "" && s.checkpointPath == s.path &&
-			s.loadErr == nil && len(s.state.migrationSource) == 0 && priorHead == p.HeadTarget &&
-			maps.Equal(priorRetired, p.RetiredTurns) && reflect.DeepEqual(prior, state)
 		var saveErr error
-		if !unchanged {
+		if created || !s.unchangedHeadLocked(prior, p) {
 			saveErr = s.saveLocked()
 		}
 		if saveErr != nil {
 			if created {
 				delete(s.state.Views, sid)
 			} else {
-				p.State = prior
-				p.HeadTarget = priorHead
-				p.RetiredTurns = priorRetired
+				p.State = prior.State
+				p.HeadTarget = prior.HeadTarget
+				p.RetiredTurns = prior.RetiredTurns
 				p.Observed--
 			}
 			s.state.Workers[id] = w
@@ -855,8 +865,11 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 	}
 	in.FileDigests = digests
 	ctx = withWorkIntent(ctx, in.ID, in.RequestID, "send", api.WorkFingerprint(in))
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.ID)
+	if lockErr != nil {
+		return api.Task{}, lockErr
+	}
+	defer unlock()
 	private, e := s.workerInvocation(ctx)
 	if e != nil {
 		return api.Task{}, e
@@ -924,8 +937,11 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 }
 
 func (s *Session) StopWork(ctx context.Context, id string) (api.Task, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+id)
+	if lockErr != nil {
+		return api.Task{}, lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	w, ok := s.state.Workers[id]
 	s.mu.Unlock()
@@ -977,98 +993,117 @@ func (s *Session) refreshWorkers(ctx context.Context, c *client) error {
 
 func (s *Session) refreshSelectedWorkers(ctx context.Context, c *client, selected observationPlan) error {
 	s.mu.Lock()
-	workers := clone(s.state.Workers)
-	generation, instance := s.generation, s.state.InstanceID
-	s.mu.Unlock()
-	var failures error
-	for id, w := range workers {
-		if !selected.includes("worker:" + id) {
-			continue
-		}
-		s.mu.Lock()
-		needed := s.workerNeedsObservationLocked(w)
-		s.mu.Unlock()
-		if !needed {
-			continue
-		}
-
-		if w.Start != nil {
-			// Unknown worker admission must not disconnect an otherwise usable
-			// resident assistant. Its durable state remains visible as unknown.
-			_, _ = s.advanceWorker(ctx, w)
-			s.mu.Lock()
-			w = s.state.Workers[id]
-			s.mu.Unlock()
-		}
-		sid := w.Binding.SessionId
-		if sid == "" {
-			continue
-		}
-		s.mu.Lock()
-		before := s.state.Views[sid]
-		hadIdleProof := s.state.Workers[id].Activity == "idle"
-		var observed, approvalVersion uint64
-		if before != nil {
-			observed = before.Observed
-			approvalVersion = before.ApprovalVersion
-		}
-		s.mu.Unlock()
-		var v wire.SessionState
-		if e := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &v, "", ""); e != nil {
-			s.mu.Lock()
-			if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
-				current.Activity = ""
-				s.state.Workers[id] = current
-			}
-			s.mu.Unlock()
-			failures = errors.Join(failures, e)
-			continue
-		}
-		if v.SessionId != sid {
-			failures = errors.Join(failures, errors.New("工作状态来源不匹配"))
-			continue
-		}
-		// An unloaded Worker can omit the entire run from /state. Recheck the
-		// controller before replacing an idle proof from a successful read.
-		idle := w.Native && hadIdleProof && v.Run.Active == nil &&
-			value(v.Run.Status) == "" && !nativeRunActive(v) && nativeWorkerInactive(ctx, c, sid)
-		s.mu.Lock()
-		if s.client != c || s.generation != generation || s.state.InstanceID != instance || !sameWorkerOwner(w, s.state.Workers[id]) || s.closed {
-			s.mu.Unlock()
-			continue
-		}
-		p := s.state.Views[sid]
-		if p == nil {
-			p = &view{Items: []api.Item{}, Seen: map[string]bool{}}
-			s.state.Views[sid] = p
-		}
-		if p == before && p.Observed == observed || before == nil && p.Observed == 0 {
-			if retiredRunHead(p, value(v.Run.TurnId)) {
-				s.mu.Unlock()
-				failures = errors.Join(failures, errors.New("original worker read referenced an older turn"))
-				continue
-			}
-			retireRunHead(p, value(v.Run.TurnId))
-			approval := p.State.Approval
-			p.State = v
-			s.observeWorkerActivityLocked(sid, v)
-			if idle && ctx.Err() == nil {
-				current := s.state.Workers[id]
-				current.Activity = "idle"
-				s.state.Workers[id] = current
-			}
-			p.State.Approval = approval
-		}
-		reconcileApproval(p, before, approvalVersion, v)
-		s.ensureStreamLocked(sid)
-		s.bumpLocked()
-		e := s.saveLocked()
-		s.mu.Unlock()
-		if e != nil {
-			failures = errors.Join(failures, e)
+	var workers []string
+	for id, w := range s.state.Workers {
+		if selected.includes("worker:"+id) && s.workerNeedsObservationLocked(w) {
+			workers = append(workers, id)
 		}
 	}
+	s.mu.Unlock()
+	var failures error
+	for _, id := range workers {
+		key := "worker:" + id
+		err := s.pollTarget(ctx, key, key, func() error { return s.refreshWorker(ctx, c, id) })
+		if errors.Is(err, errObservationYielded) {
+			s.componentError("worker_state", "", failures)
+			return err
+		}
+		failures = errors.Join(failures, err)
+	}
 	return failures
+}
+
+// Read the Worker after reserving its target. Resuming preparation can
+// issue a native command and must exclude another start or read of this ID.
+func (s *Session) refreshWorker(ctx context.Context, c *client, id string) error {
+	s.mu.Lock()
+	generation, instance := s.generation, s.state.InstanceID
+	current, ok := s.state.Workers[id]
+	if !ok || !s.workerNeedsObservationLocked(current) {
+		s.mu.Unlock()
+		return nil
+	}
+	w := clone(current)
+	s.mu.Unlock()
+	if w.Start != nil {
+		// Unknown worker admission must not disconnect an otherwise usable
+		// resident assistant. Its durable state remains visible as unknown.
+		_, _ = s.advanceWorker(ctx, w)
+		s.mu.Lock()
+		w = s.state.Workers[id]
+		s.mu.Unlock()
+	}
+	sid := w.Binding.SessionId
+	if sid == "" {
+		return nil
+	}
+	s.mu.Lock()
+	before := s.state.Views[sid]
+	hadIdleProof := s.state.Workers[id].Activity == "idle"
+	var observed, approvalVersion uint64
+	if before != nil {
+		observed = before.Observed
+		approvalVersion = before.ApprovalVersion
+	}
+	s.mu.Unlock()
+	var v wire.SessionState
+	if e := s.pollRead(ctx, "worker:"+id, func(ctx context.Context) error {
+		return c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &v, "", "")
+	}); e != nil {
+		if errors.Is(e, errObservationYielded) {
+			return e
+		}
+		s.mu.Lock()
+		if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
+			current.Activity = ""
+			s.state.Workers[id] = current
+		}
+		s.mu.Unlock()
+		return e
+	}
+	if v.SessionId != sid {
+		return errors.New("工作状态来源不匹配")
+	}
+	// An unloaded Worker can omit the entire run from /state. Recheck the
+	// controller before replacing an idle proof from a successful read.
+	idle := w.Native && hadIdleProof && v.Run.Active == nil &&
+		value(v.Run.Status) == "" && !nativeRunActive(v) && nativeWorkerInactive(ctx, c, sid)
+	s.mu.Lock()
+	if s.client != c || s.generation != generation || s.state.InstanceID != instance || !sameWorkerOwner(w, s.state.Workers[id]) || s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	p := s.state.Views[sid]
+	prior := snapshotHead(p)
+	if p == nil {
+		p = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+		s.state.Views[sid] = p
+	}
+	if p == before && p.Observed == observed || before == nil && p.Observed == 0 {
+		if retiredRunHead(p, value(v.Run.TurnId)) {
+			s.mu.Unlock()
+			return errors.New("original worker read referenced an older turn")
+		}
+		retireRunHead(p, value(v.Run.TurnId))
+		approval := p.State.Approval
+		p.State = v
+		s.observeWorkerActivityLocked(sid, v)
+		if idle && ctx.Err() == nil {
+			current := s.state.Workers[id]
+			current.Activity = "idle"
+			s.state.Workers[id] = current
+		}
+		p.State.Approval = approval
+	}
+	reconcileApproval(p, before, approvalVersion, v)
+	s.ensureStreamLocked(sid)
+	s.bumpLocked()
+	var e error
+	if !s.unchangedHeadLocked(prior, p) {
+		e = s.saveLocked()
+	}
+	s.mu.Unlock()
+	return e
 }
 
 // Legacy retired flags are ignored. Preserve identity and effect receipts; an

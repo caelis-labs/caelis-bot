@@ -136,7 +136,7 @@ func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, fi
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, api.ErrRecoveryPending
 	}
 	preexisting := publicationBoundary(before, owner, at)
-	original, err := s.beginInput(in.ID, input{Session: owner, Endpoint: endpoint, At: at, Before: preexisting, Captured: true}, true)
+	original, err := s.beginInput(ctx, in.ID, input{Session: owner, Endpoint: endpoint, At: at, Before: preexisting, Captured: true}, true)
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "消息来源暂无法保存，请稍后重试"}, err
 	}
@@ -213,7 +213,7 @@ func publicationBoundary(v api.Snapshot, owner string, at int64) []string {
 	return slices.Compact(ids)
 }
 
-func (s *Store) beginInput(id string, next input, active bool) (api.Receipt, error) {
+func (s *Store) beginInput(ctx context.Context, id string, next input, active bool) (api.Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loadErr != nil {
@@ -242,7 +242,7 @@ func (s *Store) beginInput(id string, next input, active bool) (api.Receipt, err
 	s.state.Order++
 	next.Order = s.state.Order
 	s.state.Inputs[id] = next
-	if err := s.save(); err != nil {
+	if err := s.saveInput(localstate.SubmissionWriter(ctx)); err != nil {
 		delete(s.state.Inputs, id)
 		s.dirty = true
 		return api.Receipt{}, err
@@ -339,10 +339,12 @@ func (s *Store) settle(id, outcome string) bool {
 	return true
 }
 
-func (s *Store) save() error {
+func (s *Store) save() error { return s.saveInput(localstate.WriteAdmission) }
+
+func (s *Store) saveInput(write func(string, any) error) error {
 	err := s.compactAccepted()
 	if err == nil {
-		err = localstate.WriteAdmission(s.path, s.state)
+		err = write(s.path, s.state)
 	}
 	s.dirty = err != nil
 	return err

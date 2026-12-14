@@ -87,21 +87,17 @@ func workerActivityEnvelope(v *view, e wire.Envelope, sid string) bool {
 func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 	turns := map[string]string{}
 	dreams := map[string]string{}
+	notices := map[string]bool{}
+	path := "/sessions/" + idPath(s.state.Session.SessionId)
 	for id, j := range s.state.Operations {
 		if j.hostNotice() {
-			path := "/sessions/" + idPath(s.state.Session.SessionId)
+			notices[id] = true
 			if out.RuntimeOwner != "" && j.TurnID != "" && succeeded(wire.Outcome(j.Outcome)) && (j.Path == path+"/prompt" || j.Path == path+"/steer") {
 				phase := v.Turns[j.TurnID]
 				if phase == "cancelled" {
 					phase = "interrupted"
 				}
 				out.ReportSources = append(out.ReportSources, api.ReportSource{RuntimeOwner: out.RuntimeOwner, TurnKey: j.TurnID, ReportID: id, Phase: phase})
-			}
-			for index := range out.Items {
-				item := &out.Items[index]
-				if item.Kind == "user" && item.RequestID == id {
-					item.Kind = "hostNotice"
-				}
 			}
 		}
 		if j.Scheduled && j.TurnID != "" {
@@ -126,6 +122,12 @@ func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 			if j.Dream {
 				dreams[j.TurnID] = status
 			}
+		}
+	}
+	for index := range out.Items {
+		item := &out.Items[index]
+		if item.Kind == "user" && notices[item.RequestID] {
+			item.Kind = "hostNotice"
 		}
 	}
 	sort.Slice(out.ReportSources, func(i, j int) bool { return out.ReportSources[i].ReportID < out.ReportSources[j].ReportID })

@@ -59,11 +59,32 @@ func WriteAdmissionContext(ctx context.Context, path string, value any) error {
 // write budget. The caller still owns the value until encoding completes.
 type PrepareWrite func() (any, error)
 
-func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
+// EncodeDocument constructs a complete private JSON document synchronously
+// under the owner's lock. Its segments must be immutable, including after
+// timeout, since the disk writer can outlive the caller. All segments are
+// written to one private staging file with the usual replacement fence.
+type EncodeDocument func() ([][]byte, error)
+
+func encodeDocument(value any) ([][]byte, error) {
+	if encode, ok := value.(EncodeDocument); ok {
+		parts, err := encode()
+		if err != nil {
+			return nil, err
+		}
+		return append(parts, []byte{'\n'}), nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return [][]byte{append(data, '\n')}, nil
+}
+
+func write(path string, value any, timeout time.Duration, guardPublication bool, commit func(string, [][]byte, *writeAttempt) error) error {
 	return writeContext(context.Background(), path, value, timeout, guardPublication, commit)
 }
 
-func writeContext(parent context.Context, path string, value any, timeout time.Duration, guardPublication bool, commit func(string, []byte, *writeAttempt) error) error {
+func writeContext(parent context.Context, path string, value any, timeout time.Duration, guardPublication bool, commit func(string, [][]byte, *writeAttempt) error) error {
 	if path == "" {
 		return parent.Err()
 	}
@@ -74,9 +95,9 @@ func writeContext(parent context.Context, path string, value any, timeout time.D
 		attempt.publication.Store(publicationPending)
 	}
 	prepare, deferred := value.(PrepareWrite)
-	var body []byte
+	var body [][]byte
 	if !deferred {
-		encoded, err := json.Marshal(value)
+		encoded, err := encodeDocument(value)
 		if err != nil {
 			return attempt.failure(err)
 		}
@@ -101,7 +122,7 @@ func writeContext(parent context.Context, path string, value any, timeout time.D
 			<-gate
 			return attempt.failure(err)
 		}
-		body, err = json.Marshal(prepared)
+		body, err = encodeDocument(prepared)
 		if err != nil {
 			<-gate
 			return attempt.failure(err)
@@ -111,7 +132,6 @@ func writeContext(parent context.Context, path string, value any, timeout time.D
 		<-gate
 		return attempt.failure(err)
 	}
-	body = append(body, '\n')
 	attempt.stage.Store(writeDispatch)
 	done := make(chan WriteCompletion, 1)
 	go func() {
@@ -139,11 +159,10 @@ func WriteConfirmed(path string, value any) error {
 		return nil
 	}
 	attempt := &writeAttempt{started: time.Now()}
-	body, err := json.Marshal(value)
+	body, err := encodeDocument(value)
 	if err != nil {
 		return attempt.failure(err)
 	}
-	body = append(body, '\n')
 	gate := writerGate(path)
 	attempt.stage.Store(writeQueue)
 	gate <- struct{}{}
@@ -151,7 +170,7 @@ func WriteConfirmed(path string, value any) error {
 	return writeBytes(path, body, attempt)
 }
 
-func writeBytes(path string, body []byte, attempt *writeAttempt) error {
+func writeBytes(path string, body [][]byte, attempt *writeAttempt) error {
 	if err := attempt.run(writeDirectory, func() error { return EnsurePrivateDirectory(filepath.Dir(path)) }); err != nil {
 		return err
 	}
@@ -163,7 +182,14 @@ func writeBytes(path string, body []byte, attempt *writeAttempt) error {
 	defer os.Remove(f.Name())
 	err = attempt.run(writeProtect, func() error { return ProtectOpenFile(f) })
 	if err == nil {
-		err = attempt.run(writeContent, func() error { _, e := f.Write(body); return e })
+		err = attempt.run(writeContent, func() error {
+			for _, part := range body {
+				if _, err := f.Write(part); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	}
 	if err == nil {
 		err = attempt.run(writeSync, f.Sync)
@@ -173,7 +199,7 @@ func writeBytes(path string, body []byte, attempt *writeAttempt) error {
 		err = closed
 	}
 	if err == nil {
-		err = attempt.replace(func() error { return renameStateFile(f.Name(), path) })
+		err = attempt.replace(func() error { return renameStateFile(attempt.ctx, f.Name(), path) })
 	}
 	if err == nil {
 		err = attempt.run(writeParent, func() error { return SyncParent(path) })

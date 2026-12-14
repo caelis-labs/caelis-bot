@@ -263,7 +263,9 @@ func loadBinding(path string) (binding, error) {
 	}
 	return b, nil
 }
-func (s *Session) saveLocked() error {
+func (s *Session) saveLocked() error { return s.saveBindingLocked(localstate.Write) }
+
+func (s *Session) saveBindingLocked(write func(string, any) error) error {
 	// A failed or late replacement needs a fresh checkpoint even if a
 	// subsequent Worker read sees the same run.
 	s.checkpointPath = ""
@@ -285,7 +287,7 @@ func (s *Session) saveLocked() error {
 			return err
 		}
 	}
-	if e := privateWrite(s.path, s.state); e != nil {
+	if e := writeBinding(write, s.path, localstate.EncodeDocument(s.encodeBindingLocked)); e != nil {
 		s.issue = "Caelis 连接记录暂未保存；原请求已保留，将自动重试"
 		return e
 	}
@@ -335,7 +337,9 @@ func privateDir(path string) error {
 	}
 	return nil
 }
-func privateWrite(path string, v any) error {
+func privateWrite(path string, v any) error { return writeBinding(localstate.Write, path, v) }
+
+func writeBinding(write func(string, any) error, path string, v any) error {
 	dir := filepath.Dir(path)
 	if e := localstate.EnsurePrivateDirectory(dir); e != nil {
 		return e
@@ -343,9 +347,5 @@ func privateWrite(path string, v any) error {
 	if e := privateDir(dir); e != nil {
 		return e
 	}
-	if e := localstate.Write(path, v); e != nil {
-		return e
-	}
-	// localstate.Write includes the parent-directory durability barrier.
-	return nil
+	return write(path, v)
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/testutil"
 )
 
-func fixtureSession(t *testing.T, h http.HandlerFunc) *Session {
+func fixtureSession(t testing.TB, h http.HandlerFunc) *Session {
 	t.Helper()
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)

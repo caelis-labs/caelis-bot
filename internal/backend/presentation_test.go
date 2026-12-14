@@ -2,12 +2,14 @@ package backend
 
 import (
 	"context"
-	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 type draftEngine struct {
@@ -101,7 +103,7 @@ func TestDraftWriteCrossesOnlyItsSubmissionClear(t *testing.T) {
 				t.Fatal(err)
 			}
 			original := api.Submission{ID: "original", Text: first.Text}
-			if err := s.reserveDraftSend(original, first.Revision); err != nil {
+			if err := s.reserveDraftSend(t.Context(), original, first.Revision); err != nil {
 				t.Fatal(err)
 			}
 			saveOtherEdit := func(revision uint64) {
@@ -226,5 +228,46 @@ func TestDraftReferencePositionsPersistWithoutChangingSubmission(t *testing.T) {
 	}
 	if _, err = s.SaveDraft(api.Draft{Revision: next.Revision, Text: "text", ReferenceIDs: []string{"stable-reference"}, ReferencePositions: []api.DraftReferencePosition{{ID: "not-selected", Offset: 1}}}); err == nil {
 		t.Fatal("accepted unbound reference position")
+	}
+}
+
+func TestDraftSendSurvivesOlderWriterAndFencesCancellation(t *testing.T) {
+	s := NewService(draftEngine{outcome: "accepted"}, nil, nil, nil, nil)
+	path := filepath.Join(t.TempDir(), "draft.json")
+	if err := s.ConfigureDraft(path); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.SaveDraft(api.Draft{Text: "retain until acknowledged"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := api.Submission{ID: "original", Text: d.Text}
+	cancelled, stop := context.WithCancel(t.Context())
+	stop()
+	if err := s.reserveDraftSend(cancelled, input, d.Revision); err == nil || s.draftSend != nil {
+		t.Fatal("cancelled admission published an intent")
+	}
+	ready, release := make(chan struct{}), make(chan struct{})
+	complete := make(chan error, 1)
+	aborted := errors.New("previous save stopped")
+	go func() {
+		complete <- localstate.Write(path, localstate.PrepareWrite(func() (any, error) {
+			close(ready)
+			<-release
+			return nil, aborted
+		}))
+	}()
+	<-ready
+	time.AfterFunc(2200*time.Millisecond, func() { close(release) })
+	err = s.reserveDraftSend(t.Context(), input, d.Revision)
+	if e := <-complete; !errors.Is(e, aborted) {
+		t.Fatal(e)
+	}
+	if err != nil || s.draftSend == nil || s.draftSend.ID != input.ID {
+		t.Fatalf("intent not durable: %v", err)
+	}
+	reopened := NewService(draftEngine{}, nil, nil, nil, nil)
+	if err := reopened.ConfigureDraft(path); err != nil || reopened.draftSend == nil || reopened.draftSend.ID != input.ID || reopened.draft.Text != input.Text {
+		t.Fatalf("draft or intent changed: %v", err)
 	}
 }

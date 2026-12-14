@@ -20,3 +20,12 @@ func (b *ObservationBudget) Take(now time.Time) bool {
 }
 
 func (b *ObservationBudget) Reset() { *b = ObservationBudget{} }
+
+// Yield returns a reservation that expired before use or was interrupted by
+// foreground input. Prior failures still count against the retry limit.
+func (b *ObservationBudget) Yield() {
+	if b.attempts > 0 {
+		b.attempts--
+	}
+	b.next = time.Time{}
+}
