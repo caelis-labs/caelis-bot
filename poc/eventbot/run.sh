@@ -3,7 +3,6 @@ set -euo pipefail
 POC_DIR="$(cd "$(dirname "$0")" && pwd)"
 POC_ROOT="$(cd "$POC_DIR/../.." && pwd)"
 export GOWORK=off
-export GOCACHE="$POC_ROOT/.cache/go-build"
 export GOMODCACHE="$POC_ROOT/.cache/go-mod"
 export GOPROXY=https://proxy.golang.org,direct
 cd "$POC_DIR"

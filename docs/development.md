@@ -16,9 +16,44 @@ publication; [content packs](content-packs.md) covers finished asset delivery.
   uses public contracts and explicitly pinned released binaries and hashes.
 - Public builds consume finished character resources. Modeling sources and
   authoring tools live under `art/` in this checkout. Blender is optional for app builds.
-- `script/env.sh` selects the pinned Node major, local caches, `GOWORK=off` and the
+- `script/env.sh` selects the pinned Node major, `GOWORK=off` and the
   macOS deployment target from `resources/macos/Info.plist` without modifying the
   user's shell. Ordinary builds do not regenerate protocol schemas.
+
+### Go build cache for local tasks and reviews
+
+Builds, tests, review scripts and CI inherit a nonempty `GOCACHE`. Otherwise Go
+selects its usual per-user cache, shared by worktrees. Check the effective path
+with `GOWORK=off go env GOCACHE` (on macOS normally `~/Library/Caches/go-build`).
+If a sandbox cannot write there, pass a writable absolute directory for the
+command. The caller owns that directory, even when using the wrapper below.
+
+```sh
+GOCACHE="/absolute/path/to/shared-cache" make check
+python3 script/with-go-cache.py make build
+python3 script/with-go-cache.py bash -c 'source script/env.sh && go test ./internal/bot'
+python3 script/with-go-cache.py node script/check-portability.mjs
+```
+
+On Windows use `python script/with-go-cache.py pwsh -File script/check-windows.ps1`.
+Use one wrapper per independent task. With no inherited `GOCACHE`, it creates
+a private `caelis-go-*` directory under the system temporary directory. Nested
+wrappers and parallel steps inside that task reuse it. To opt out of an
+inherited directory for one POSIX task, prefix the wrapper with `env -u GOCACHE`.
+Keep logs, review evidence and build outputs outside this disposable directory.
+
+The wrapper runs in its own process, leaves shell traps alone and propagates
+the command's exit status. On macOS and Linux it forwards INT, TERM, HUP and
+QUIT to the task process group. Windows uses console cancellation and a Job.
+It waits for the command and remaining task processes before removing the
+original cache, including after failure or cancellation. Use foreground tasks
+whose children stay in the group. Detached services can outlive supervision.
+SIGKILL, forced Windows termination, power loss or failed supervision can
+leave a directory behind. No startup sweep, global configuration change or
+cache purge runs. Existing checkout caches, module downloads, frontend
+dependencies and review artifacts have separate lifetimes.
+
+Run `python3 script/test_go_cache.py` for the focused cache contracts.
 
 ## Standard commands
 

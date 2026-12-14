@@ -3,6 +3,7 @@ param([switch]$NativeOnly)
 $taskPreviousCGO=$env:CGO_ENABLED
 try {
   $env:CGO_ENABLED='0'
+  Invoke-BotCommand python script/test_go_cache.py
   if (-not $NativeOnly) {
     Invoke-BotCommand go run ./cmd/contract-gen --check
     Invoke-BotCommand node script/check-public-tree.mjs
