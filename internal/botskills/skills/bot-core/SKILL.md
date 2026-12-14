@@ -14,7 +14,7 @@ name and inputs through runtime discovery.
 
 ## Work and follow-up
 
-- [Start, steer or finish a Worker task](references/tasks.md) with `bot_delegate` and `bot_tasks`. Choose a model, effort or machine and exchange files. On `worker_result`, retrieve and verify the full result before finishing.
+- [Start, steer or finish a Worker task](references/tasks.md) with `bot_delegate` and `bot_tasks`. Keep new assignments brief and self-contained. Choose a model, effort or machine and exchange files. On `worker_result`, retrieve and verify the full result before finishing.
 - [Handle a Worker approval or question](references/interactions.md) with `bot_interactions`. Preserve the original target, choices and approval scope.
 - [Choose how to wait](references/follow-ups.md). Normally yield the turn for the native completion notice. Do not repeatedly check progress. With no signal, choose one timed wake only if there is a reasonable time to recheck the original work. Do not chain timers or promise real-time monitoring.
 - [Verify timed wakes and reconcile past deliveries](references/events.md). Save timed wakes with `bot_schedule_update` and read them back with `bot_schedule`. Treat legacy callbacks as read-only. Check the original receipt and read every page of each untrusted letter. The host clears it only after confirmed delivery of the final page.

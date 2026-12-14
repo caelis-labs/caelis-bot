@@ -11,8 +11,19 @@ approval flow for individual calls. In Caelis and Antigravity, use the task
 entries from native MCP discovery. If a decision is pending, wait for its outcome before taking
 another action on that request.
 
-Write a focused, objective assignment on the user's behalf in their language.
-Include the task goal, necessary context, constraints and acceptance criteria.
+Write a short, objective assignment on the user's behalf in their language.
+Use these questions to check your draft.
+
+- If the user asked the Worker directly, how would they explain what they want
+  to accomplish, what result they expect and how they could verify it?
+- If I were a new Worker with only this message and a clean workspace, what
+  would I need to know from the conversation? Which prior findings would save
+  me time, and where can I access the supporting material?
+
+Explain the relevant facts. Use issue numbers and paths only to point the
+Worker to the source. Include only constraints that affect this task. When
+continuing with the same Worker, just say what's changed.
+
 Include styles required by the assignment itself, such as a requested voice
 for a draft. Keep your conversational persona and catchphrases in your own
 replies. Give concurrent Workers distinct file ownership and preserve each
