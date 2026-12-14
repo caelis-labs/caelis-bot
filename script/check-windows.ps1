@@ -26,6 +26,8 @@ try {
     )
     Invoke-BotCommand node --test @taskNodeTests
   }
+  # These fixtures need neither Vite output nor node_modules.
+  Invoke-BotCommand node --test script/asset-pack-link.test.mjs script/web-approval-url.test.mjs
   # Bound package concurrency on hosted Windows runners. The timeout applies to
   # an entire package (hundreds of native-process tests), not a request deadline.
   New-Item -ItemType Directory -Force -Path .cache/windows-state-io | Out-Null
@@ -41,6 +43,7 @@ try {
     if ($NativeOnly) {
       Invoke-BotCommand node script/windows-check-build.mjs
       Invoke-BotCommand node script/check-native-go.mjs
+      & "$PSScriptRoot/windows-workspace.ps1"
     } else {
       # A package timeout includes every test, not one Worker deadline. The Codex
       # receipt stress case took 56s; Bot's 1000-tick no-Dream case took 65s before

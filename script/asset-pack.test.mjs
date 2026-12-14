@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,symlinkSync,readFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {readManifest,validateManifest,verifyPack,importPack,manifestPath,sha256} from './asset-pack.mjs';
@@ -61,7 +61,7 @@ test('untrusted pack cannot overwrite code, select missing resources or change c
  assert.throws(mutate(m=>m.files.push(m.files[0])));
  assert.throws(mutate(m=>m.sourcePath='/private/authoring.blend'));
 });
-test('verified import is exact, rejects extra source files, symlinks and corruption before modifying product',async()=>{
+test('verified import is exact, rejects extra source files and corruption before modifying product',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'caelis-pack-')),source=join(dir,'release'),dest=join(dir,'product');
  try{
   const m=readManifest();mkdirSync(dest,{recursive:true});
@@ -83,10 +83,6 @@ test('verified import is exact, rejects extra source files, symlinks and corrupt
   const original=readFileSync(join(dest,m.files[0].path));
   writeFileSync(join(source,'authoring.blend'),'private');await assert.rejects(importPack(source,dest),/unlisted/);rmSync(join(source,'authoring.blend'));
   const file=join(source,m.files[0].path);rmSync(file);
-  // A directory junction exercises the same reparse rejection without requiring
-  // the Windows symlink privilege. Neither kind may enter a finished pack.
-  symlinkSync(process.platform==='win32'?dest:join(dest,m.files[0].path),file,process.platform==='win32'?'junction':'file');
-  await assert.rejects(importPack(source,dest),/symlink/);rmSync(file,{recursive:process.platform==='win32'});
   writeFileSync(file,'bad');await assert.rejects(importPack(source,dest),/hash mismatch/);
   assert.deepEqual(readFileSync(join(dest,m.files[0].path)),original);
  }finally{rmSync(dir,{recursive:true,force:true});}
