@@ -45,7 +45,7 @@ function mathEnd(source: string, start: number, block: boolean): number {
     /^\d[\d,.]*[，。！？、；：]/.test(value))) return -1;
    // Leave links to Markdown, including a dollar before the label closes.
    // Require a prose boundary for autolinks so TeX URL arguments stay in TeX.
-   if (dollar && /[\s<(（*_~](?:https?:\/\/|www\.)/i.test(value)) return -1;
+   if (dollar && /[\s<(（*_~:：](?:https?:\/\/|www\.)/i.test(value)) return -1;
    if (dollar && /^\d/.test(value) && value.lastIndexOf('[') > value.lastIndexOf(']')) return -1;
    if (dollar && priceWithSuffix(value)) return -1;
    return i + close.length;
