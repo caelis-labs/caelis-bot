@@ -121,7 +121,7 @@ function mcpData(output) {
 async function collectResult(report, latest, output, collections, readState) {
   let collection = collections.at(-1);
   if (!output) {
-    collection = { task: report[1], offset: 0, pages: 0, chunks: 0, texts: [], parts: [] };
+    collection = { task: report[1], offset: 0, pages: 0, chunks: 0, cursorReads: 0, texts: [], parts: [] };
     collections.push(collection);
     // An explicit folded preview must leave the native revision alone.
     collection.stage = collections.length === 1 ? 'preview' : 'full';
@@ -138,11 +138,19 @@ async function collectResult(report, latest, output, collections, readState) {
       collection.stage = 'full';
     } else {
       let page = data;
+      // Parts survive only when the previous read requested the next cursor.
+      const continuing = collection.parts.length > 0;
+      if (continuing) assert.equal(data.encoding, 'json-chunk', 'a cursor must return the next chunk');
       if (data.encoding === 'json-chunk') {
-        collection.chunks++;
+        assert.ok(typeof data.json === 'string' && data.json.length > 0, 'each chunk must advance the read');
         assert.equal(data.offset, Buffer.byteLength(collection.parts.join('')), 'follow the actual cursor without gaps');
         collection.parts.push(data.json);
-        if (data.nextCursor) return collectionRequest(collection, data.nextCursor);
+        collection.chunks++;
+        if (continuing) collection.cursorReads++;
+        if (data.nextCursor) {
+          assert.equal(data.complete, false);
+          return collectionRequest(collection, data.nextCursor);
+        }
         assert.equal(data.complete, true);
         const joined = collection.parts.join('');
         assert.equal(Buffer.byteLength(joined), data.totalBytes);
@@ -437,14 +445,15 @@ async function scenario(mode) {
         assert.equal(iteration.finished, true, 'resident fully collected before reporting');
         assert.equal(iteration.pages, index + 1);
         if (index === 0) assert.equal(iteration.chunks, 0, 'the completed result fits in one response');
-        else assert.ok(iteration.chunks > iteration.pages, 'the resident followed native chunk cursors');
+        else assert.ok(iteration.cursorReads > 0, 'the resident followed native chunk cursors');
         assert.equal(iteration.before.firstUnread.turnId, native.worker.run);
         const after = await until('original owner acknowledged the complete collection', async () => {
           const state = await observer.read(native.worker.thread);
           return state.firstUnread === null && state.revision !== iteration.before.revision && state;
         }, 8000);
         return { report: native.record.reportId, run: native.worker.run, pages: iteration.pages, chunks: iteration.chunks,
-          foldedPreview: iteration.foldedPreview ?? false, before: iteration.before.revision, after: after.revision };
+          cursorReads: iteration.cursorReads, foldedPreview: iteration.foldedPreview ?? false,
+          before: iteration.before.revision, after: after.revision };
       }
       const firstRead = await assertCollection(0, binding);
       const continued = await post('conversation/submit', {
