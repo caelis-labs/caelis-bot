@@ -274,6 +274,14 @@ export async function exercise(count,surface) {
  await sample('return',()=>y(anchor)-returned,undefined,18);
  await wait(()=>cards[10].firstElementChild && restored(),'above remount');
  check(count!==100 || cards[10].firstElementChild!==back,'card never remounted');
+ // Near the end, a transient collapse during eviction can pull the
+ // viewport back by several screens without changing the final height.
+ // Leave room below the landing so following cannot mask the rollback.
+ if(count===100) {
+  await jump(0);
+  await jump(96,40);
+  check(!following() && Math.abs(y(cards[96])-40)<=1.5,'lost near-tail reading position');
+ }
  await jump(0);scroll(0);await frame();await frame();
  query('.history-pagination button').click();
  await jump(2);scroll(root.scrollTop+y(cards[2])+2);await frame();await frame();
