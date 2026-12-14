@@ -342,8 +342,8 @@ func TestObserveSummaryAfterTwoFullPagesAvoidsLargeHistory(t *testing.T) {
 	})
 	want := map[string]any{"task": state.Task, "items": f.observation.Items, "finishToken": token}
 	want["revision"] = interactionFingerprint(want)
-	if full != string(encoded(want)) || f.calls-1 <= 30 || f.checks != 1 {
-		t.Fatal("expected lossless legacy observation spanning over 30 calls")
+	if full != string(encoded(want)) || f.calls-1 != 5 || f.checks != 1 {
+		t.Fatal("expected lossless full observation in five calls")
 	}
 	t.Logf("tool text bytes: read %d in %d calls, full observation %d in %d calls (%d reassembled), summary %d in one call with %d host history check", readBytes, f.reads, fullBytes, f.calls-1, len(full), len(raw), f.checks)
 

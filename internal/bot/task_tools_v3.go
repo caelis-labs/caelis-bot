@@ -290,10 +290,18 @@ func collapsedTaskText(value string) string {
 const taskTransportBudget = 7 << 20
 
 func fullTaskValue(value map[string]any, q map[string]any) api.ToolResult {
-	if len(encoded(value)) > taskTransportBudget {
+	return boundedTaskValue(value, q, "")
+}
+
+func boundedTaskValue(value, q map[string]any, execution string) api.ToolResult {
+	size := len(encoded(value))
+	if size > taskTransportBudget {
 		return taskMessageTooLarge()
 	}
-	return boundedData(value, q)
+	if size <= 12<<10 && str(q, "cursor") == "" {
+		return compactValue(value, false)
+	}
+	return taskChunks(value, q, execution)
 }
 
 func taskMessageTooLarge() api.ToolResult {
@@ -505,7 +513,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		// Adapter counters may advance on a read with identical native facts.
 		// Page the content revision; keep the observer counter outside chunks.
 		data["revision"] = interactionFingerprint(data)
-		return fullTaskValue(value, q)
+		return boundedTaskValue(value, q, v.State.ExecutionKey)
 	case "reconcile":
 		p, ok := provider.(api.TaskOperationReader)
 		if !ok {
@@ -662,8 +670,8 @@ func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, of
 		value["resultFingerprint"] = fingerprint
 		size += len(`,"resultFingerprint":""`) + len(fingerprint)
 	}
-	if c.Status == "completed" && str(q, "cursor") == "" && size <= modelOutputBudget {
+	if str(q, "cursor") == "" && (size <= 12<<10 || c.Status == "completed" && size <= modelOutputBudget) {
 		return page, compactValue(value, false)
 	}
-	return page, boundedData(value, q)
+	return page, taskChunks(value, q, fingerprint)
 }
