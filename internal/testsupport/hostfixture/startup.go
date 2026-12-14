@@ -62,6 +62,11 @@ func startupFailure(root *os.Root) (stage, class string) {
 		return "unknown", "empty"
 	}
 	line := strings.ToLower(tail[strings.LastIndexByte(tail, '\n')+1:])
+	// Core can join an unavailable MXC probe and a restricted-token failure.
+	// Classify the latter on its own so the probe cannot supply its cause.
+	if first, last, ok := strings.Cut(line, "; windows: "); ok && strings.Contains(first, "windows-mxc: ") {
+		line = last
+	}
 	// Keep the wrapping stage separate from an underlying Windows error.
 	stage = startupLabel(line, [][2]string{
 		{"resolve current workspace", "workspace"},
@@ -69,6 +74,9 @@ func startupFailure(root *os.Root) (stage, class string) {
 		{"already owns this store", "ownership"},
 		{"control client cursor", "cursor"},
 		{"builtin desktop-world", "desktop-world"},
+		{"win32: resolve localappdata known folder:", "sandbox-localappdata"},
+		{"resolve host acl receipt authority:", "sandbox-authority"},
+		{`sandbox: required backend "windows-mxc"`, "sandbox-mxc"},
 		{"sandbox: required backend", "sandbox"},
 		{"impl/sandbox/windows:", "sandbox"},
 		{"bearer token", "control-auth"},

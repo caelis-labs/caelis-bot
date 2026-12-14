@@ -49,6 +49,13 @@ func TestPrivateHostReadinessFailureCleanup(t *testing.T) {
 func TestPrivateHostExitBeforeReadiness(t *testing.T) {
 	for _, tc := range []struct{ name, message, want string }{
 		{"wrapped", "controlserver: publish bearer token file: SYNTHETIC_ONLY: Access is denied.", "stage=control-auth class=access-denied"},
+		{
+			"combined",
+			`sandbox: required backend "platform default" is unavailable: windows-mxc: probe MXC ProcessContainer: Access is denied; ` +
+				"windows: impl/sandbox/windows: resolve Host ACL receipt authority: win32: resolve LocalAppData known folder: The system cannot find the path specified.",
+			"stage=sandbox-localappdata class=path-not-found",
+		},
+		{"mxc", `sandbox: required backend "windows-mxc" is unavailable: mkdir SYNTHETIC_ONLY: The system cannot find the path specified.`, "stage=sandbox-mxc class=path-not-found"},
 		{"unknown", "SYNTHETIC_ONLY session=example", "stage=unknown class=unknown"},
 	} {
 		var fixture *nativeHostFixture

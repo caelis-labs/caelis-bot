@@ -54,13 +54,22 @@ func New(t *testing.T, binary, storeName string) *Store {
 func (s *Store) IsolateRecoveryEnvironment(t *testing.T) {
 	t.Helper()
 	home, temp := filepath.Join(s.Root, "home"), filepath.Join(s.Root, "tmp")
-	for _, path := range []string{home, temp} {
+	dirs := []string{home, temp}
+	appData, localAppData := home, home
+	if runtime.GOOS == "windows" {
+		// Core resolves the LocalAppData known folder during sandbox startup.
+		// Prepare the private profile before either Host or reconnect can use it.
+		appData = filepath.Join(home, "AppData", "Roaming")
+		localAppData = filepath.Join(home, "AppData", "Local")
+		dirs = append(dirs, appData, localAppData)
+	}
+	for _, path := range dirs {
 		if err := os.MkdirAll(path, 0700); err != nil {
-			t.Fatal(err)
+			t.Fatal("could not prepare private Host environment")
 		}
 	}
 	for key, value := range map[string]string{
-		"HOME": home, "USERPROFILE": home, "APPDATA": home, "LOCALAPPDATA": home,
+		"HOME": home, "USERPROFILE": home, "APPDATA": appData, "LOCALAPPDATA": localAppData,
 		"XDG_CONFIG_HOME": home, "XDG_CACHE_HOME": home, "XDG_DATA_HOME": home,
 		"TMPDIR": temp, "TEMP": temp, "TMP": temp,
 	} {
@@ -165,7 +174,7 @@ func (s *Store) cleanup(t *testing.T) {
 		t.Errorf("remove private fixture %s: %v", s.Root, err)
 		return
 	}
-	t.Logf("verified exit of private processes %v and removed %s in %s", pids, s.Root, time.Since(started).Round(time.Millisecond))
+	t.Logf("verified exit of private processes %v and removed fixture in %s", pids, time.Since(started).Round(time.Millisecond))
 }
 
 func (s *Store) stop(ctx context.Context) error {
