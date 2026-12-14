@@ -170,7 +170,7 @@ async function collectResult(report, latest, output, collections, readState) {
   if (collection.stage === 'full') {
     // The deterministic model only takes this route if the real native notice
     // supplies the full-read and continuation instructions.
-    assert.match(latest, /bot_tasks read.*data\.nextCursor/s);
+    assert.match(latest, /tasks read.*data\.nextCursor/s);
   }
   return collectionRequest(collection);
 }
@@ -217,17 +217,17 @@ function responses(mode, readState) {
     }[role];
     let item = { id, type: 'message', role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text, annotations: [] }] };
     const output = input.slice(user + 1).findLast(entry => entry.type === 'function_call_output')?.output;
-    const tool = (name, args) => ({ id, type: 'function_call', namespace: 'mcp__caelis_tasks', name, call_id: id, arguments: JSON.stringify(args) });
+    const tool = (name, args) => ({ id, type: 'function_call', namespace: 'mcp__caelis_bot', name, call_id: id, arguments: JSON.stringify(args) });
     if (!output && role === 'delegate') {
-      item = tool('bot_delegate', { title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' });
+      item = tool('delegate', { title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' });
     }
     if (!output && role === 'follow-up') {
-      item = tool('bot_delegate', { task: collections[0].task, prompt: 'WORKER_REPORT_ASSIGNMENT' });
+      item = tool('delegate', { task: collections[0].task, prompt: 'WORKER_REPORT_ASSIGNMENT' });
     }
     if (role === 'report' && mode === 'normal') {
       try {
         const request = await collectResult(report, latest, output, collections, readState);
-        if (request) item = tool('bot_tasks', { request });
+        if (request) item = tool('tasks', { request });
       } catch (error) {
         fixtureError = error;
         res.writeHead(500).end();

@@ -15,6 +15,7 @@ import (
 const fixtureBuild = "worker-peer-native-fixture/0.1.0"
 
 type nativeItem struct {
+	Phase     string `json:"phase,omitempty"`
 	Delivery  string `json:"delivery,omitempty"`
 	Questions []struct {
 		Title   string   `json:"title"`

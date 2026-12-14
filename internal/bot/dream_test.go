@@ -138,7 +138,7 @@ func TestUnreadableRetiredDreamAndPrivateHandoffDoNotDisableBot(t *testing.T) {
 	if receipt, err := r.SubmitUser(t.Context(), api.Submission{ID: "still-usable", Text: "Continue"}, nil); err != nil || receipt.Outcome != "accepted" || len(e.submissions) != 1 {
 		t.Fatal("conversation disabled", receipt, err)
 	}
-	if out := r.CallTool(t.Context(), "bot_schedule", []byte(`{"request":{"type":"context"}}`)); out.IsError {
+	if out := r.CallTool(t.Context(), "schedule", []byte(`{"request":{"type":"context"}}`)); out.IsError {
 		t.Fatal("healthy Bot tool disabled", out)
 	}
 	for _, path := range []string{legacyPath, handoffPath} {

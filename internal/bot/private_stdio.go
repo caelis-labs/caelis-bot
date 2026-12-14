@@ -12,7 +12,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
-const caelisMCPBridgeVersion = 3
+const caelisMCPBridgeVersion = 4
 
 type residentMCPConnection struct {
 	Scope    string               `json:"scope,omitempty"`
@@ -33,15 +33,15 @@ func (b *Bridge) publishScopedMCP(notebook, scope string) (string, error) {
 	if err := localstate.EnsurePrivateDirectory(dir); err != nil {
 		return "", err
 	}
-	name := "resident-mcp.json"
+	name := "resident-mcp-v2.json"
 	if b.runtime.provider != "caelis" {
-		name = b.runtime.provider + "-resident-mcp.json"
+		name = b.runtime.provider + "-resident-mcp-v2.json"
 	}
 	if scope != "" {
 		name = scope + ".json"
 	}
 	path := filepath.Join(dir, name)
-	if err := localstate.Write(path, residentMCPConnection{Scope: scope, Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.caelisCatalog}); err != nil {
+	if err := localstate.Write(path, residentMCPConnection{Scope: scope, Endpoint: b.listener.Endpoint(), Token: b.caelisMCPToken, Catalog: b.catalog}); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -65,7 +65,7 @@ func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	env := map[string]string{"CAELIS_BOT_SERVICE_NAME": "caelis_tasks", "CAELIS_BOT_TOOL_CATALOG": string(catalog)}
+	env := map[string]string{"CAELIS_BOT_SERVICE_NAME": "caelis_bot", "CAELIS_BOT_TOOL_CATALOG": string(catalog)}
 	instance := rand.Text()
 	return serveStdio(in, out, func(key string) string { return env[key] }, func(call toolRequest) toolResult {
 		// Core may retain its stdio child while Bot restarts. Read the

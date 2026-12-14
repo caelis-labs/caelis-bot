@@ -123,7 +123,7 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	toolCtx := api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "caelis", CallID: "native-worker-catalog", CaelisMCP: true})
-	result := a.companion.CallTool(toolCtx, "bot_delegate", json.RawMessage(`{"prompt":"Reply with the fixture marker."}`))
+	result := a.companion.CallTool(toolCtx, "delegate", json.RawMessage(`{"prompt":"Reply with the fixture marker."}`))
 	body, _ := json.Marshal(result.StructuredContent)
 	var reply struct {
 		Data struct {

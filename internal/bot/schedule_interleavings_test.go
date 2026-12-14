@@ -68,7 +68,7 @@ func TestClockDeadlinePropagatesToNativeAdmission(t *testing.T) {
 			r.engine = prepared
 			deadline := now.Add(2 * time.Second)
 			args := fmt.Sprintf(`{"request":{"type":"after","id":"clock","seconds":1,"until":%q}}`, deadline.Format(time.RFC3339))
-			invokeCompact(t, r, "bot_schedule_update", args)
+			invokeCompact(t, r, "schedule_update", args)
 			*now = now.Add(time.Second)
 			var once sync.Once
 			defer once.Do(func() { close(prepared.release) })

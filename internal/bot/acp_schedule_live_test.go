@@ -113,7 +113,7 @@ func TestLiveACPReminderAndLocalCallback(t *testing.T) {
 			t.Fatalf("original callback receipt: %+v", receipt)
 		}
 	}
-	page := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"live-cb"}}`)
+	page := invokeCompact(t, r, "schedule", `{"request":{"type":"read","handle":"letter:live-cb"}}`)
 	if page.OnDelivery != nil {
 		page.OnDelivery(true)
 	}

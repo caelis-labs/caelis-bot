@@ -174,7 +174,7 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		return err
 	}
 	if request.Action == "reconcile" {
-		result, err := c.request("fixture-original-reconcile-"+turn, "tools/call", map[string]any{"name": "bot_tasks", "arguments": map[string]any{"request": map[string]any{"type": "reconcile", "task": request.Task, "requestId": request.Operation}}})
+		result, err := c.request("fixture-original-reconcile-"+turn, "tools/call", map[string]any{"name": "tasks", "arguments": map[string]any{"request": map[string]any{"type": "read", "task": request.Task, "requestId": request.Operation}}})
 		if err != nil {
 			return err
 		}
@@ -192,20 +192,8 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		return nil
 	}
 
-	if request.Action == "finish" {
-		observed, err := s.callBot(ctx, c, thread, turn, "finish-observe", "bot_tasks", map[string]any{"request": map[string]any{"type": "observe", "task": request.Task}})
-		if err != nil {
-			return err
-		}
-		data, _ := observed["data"].(map[string]any)
-		_, err = s.callBot(ctx, c, thread, turn, "finish-original", "bot_tasks", map[string]any{"request": map[string]any{"type": "finish", "task": request.Task, "token": data["finishToken"]}})
-		if err == nil {
-			s.completeTurn(thread, turn, "completed", "Synthetic resident finished the inspected execution.")
-		}
-		return err
-	}
 	if request.Action == "present-question" {
-		listed, err := s.callBot(ctx, c, thread, turn, "questions", "bot_interactions", map[string]any{"request": map[string]any{"type": "list"}})
+		listed, err := s.callBot(ctx, c, thread, turn, "questions", "interactions", map[string]any{"request": map[string]any{"type": "list"}})
 		if err != nil {
 			return err
 		}
@@ -214,7 +202,7 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		for _, row := range rows {
 			q, _ := row.(map[string]any)
 			if q["id"] != "" {
-				_, err = s.callBot(ctx, c, thread, turn, "present-original", "bot_interactions", map[string]any{"request": map[string]any{"type": "present", "question": q["id"]}})
+				_, err = s.callBot(ctx, c, thread, turn, "present-original", "interactions", map[string]any{"request": map[string]any{"type": "answer", "present": true, "question": q["id"]}})
 				if err != nil {
 					return err
 				}
@@ -225,16 +213,16 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 	}
 
 	if request.Action == "stop" {
-		_, err = s.callBot(ctx, c, thread, turn, "stop", "bot_tasks", map[string]any{"request": map[string]any{"type": "stop", "task": request.Task}})
+		_, err = s.callBot(ctx, c, thread, turn, "stop", "tasks", map[string]any{"request": map[string]any{"type": "stop", "task": request.Task}})
 		if err == nil {
-			s.completeTurn(thread, turn, "completed", "Synthetic resident requested the original task's stop through bot_tasks.")
+			s.completeTurn(thread, turn, "completed", "Synthetic resident requested the original task's stop through tasks.")
 		}
 		return err
 	}
 	if request.Action == "delegate" || request.Action == "send" {
 		args := map[string]any{}
 		if request.Action == "delegate" {
-			environments, err := s.callBot(ctx, c, thread, turn, "environments", "bot_tasks", map[string]any{"request": map[string]any{"type": "environments"}})
+			environments, err := s.callBot(ctx, c, thread, turn, "environments", "models", map[string]any{"request": map[string]any{"type": "environments"}})
 			if err != nil {
 				return err
 			}
@@ -255,11 +243,11 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		if len(request.Attachments) > 0 {
 			args["attachments"] = request.Attachments
 		}
-		delegated, err := s.callBot(ctx, c, thread, turn, "delegate", "bot_delegate", args)
+		delegated, err := s.callBot(ctx, c, thread, turn, "delegate", "delegate", args)
 		if err != nil {
 			// An actual native admission may be uncertain while the original
 			// Worker is already asking a question. Model the documented Agent
-			// contract: query that exact receipt, never repeat bot_delegate.
+			// contract: query that exact receipt, never repeat delegate.
 			detail, _ := delegated["error"].(map[string]any)
 			original, _ := delegated["data"].(map[string]any)
 			taskID, _ := original["id"].(string)
@@ -289,23 +277,26 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		return errors.New("synthetic read requires an original task")
 	}
 	for attempt := range 100 {
-		read, err := s.callBot(ctx, c, thread, turn, fmt.Sprintf("observe-%d", attempt), "bot_tasks", map[string]any{"request": map[string]any{"type": "observe", "task": request.Task}})
+		read, err := s.callBot(ctx, c, thread, turn, fmt.Sprintf("observe-%d", attempt), "tasks", map[string]any{"request": map[string]any{"type": "read", "view": "status", "task": request.Task}})
 		if err != nil {
 			return err
 		}
 		data, _ := read["data"].(map[string]any)
 		task, _ := data["task"].(map[string]any)
 		if task["status"] == "completed" {
-			read, err = s.callBot(ctx, c, thread, turn, "completed-history", "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": request.Task, "limit": 10}})
+			read, err = s.callBot(ctx, c, thread, turn, "completed-result", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": request.Task}})
 			if err != nil {
 				return err
 			}
 			data, _ = read["data"].(map[string]any)
+			if data["verified"] != true {
+				return errors.New("missing native result evidence")
+			}
 			file := firstArtifact(data["messages"])
 			if file == "" {
-				return errors.New("original Worker history contained no CSV artifact")
+				return errors.New("verified Worker result contained no CSV artifact")
 			}
-			materialized, err := s.callBot(ctx, c, thread, turn, "file", "bot_tasks", map[string]any{"request": map[string]any{"type": "file", "task": request.Task, "file": file}})
+			materialized, err := s.callBot(ctx, c, thread, turn, "file", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": request.Task, "file": file}})
 			if err != nil {
 				return err
 			}
@@ -331,7 +322,7 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 			s.state.Effects["verified-file:"+request.Task]++
 			_ = s.saveLocked()
 			s.mu.Unlock()
-			s.completeTurn(thread, turn, "completed", fmt.Sprintf("Synthetic resident verified task %s through real bot_tasks read/file and an A-native file read: fixture-result.csv, %d bytes, SHA256 %s, row fixture=42.", request.Task, len(bytes), digest))
+			s.completeTurn(thread, turn, "completed", fmt.Sprintf("Synthetic resident verified task %s through tasks read with a file handle and an A-native file read: fixture-result.csv, %d bytes, SHA256 %s, row fixture=42.", request.Task, len(bytes), digest))
 			return nil
 		}
 		select {
@@ -415,7 +406,7 @@ func (s *nativeServer) verifyNativeFiles(thread, turn string, input []nativeInpu
 // execution/approval state and cannot submit a replacement input.
 func (s *nativeServer) reconcileFixtureAdmission(ctx context.Context, c *botMCP, thread, turn, taskID, operation string) error {
 	for attempt := 0; attempt < 50; attempt++ {
-		checked, readErr := s.callBot(ctx, c, thread, turn, fmt.Sprintf("original-admission-%d", attempt), "bot_tasks", map[string]any{"request": map[string]any{"type": "reconcile", "task": taskID, "requestId": operation}})
+		checked, readErr := s.callBot(ctx, c, thread, turn, fmt.Sprintf("original-admission-%d", attempt), "tasks", map[string]any{"request": map[string]any{"type": "read", "task": taskID, "requestId": operation}})
 		if readErr != nil {
 			return readErr
 		}

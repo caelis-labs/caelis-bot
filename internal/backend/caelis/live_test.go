@@ -195,7 +195,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 	h.call = func(callCtx context.Context, name string, args json.RawMessage) api.ToolResult {
 		callCtx = context.WithValue(callCtx, workOwnerKey{}, s)
 		switch name {
-		case "bot_schedule":
+		case "schedule":
 			clockCalls.Add(1)
 			return resident.CallTool(callCtx, name, args)
 		case "LiveCheckpoint":
@@ -226,7 +226,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 		}
 		return textResult("unexpected tool", fmt.Errorf("unexpected tool %s", name))
 	}
-	config := &api.ToolConnection{ApprovedTools: []string{"LiveCheckpoint", "LiveVersion", "LiveDelegate", "LiveSchedule", "bot_schedule"}, NotebookDirectory: vault.Path(), Instructions: "You are an isolated Caelis Bot acceptance assistant. Complete only the explicit acceptance request. Use native tool search for the synthetic MCP tools and verify their results before claiming an effect. Do not access other directories except your application skill, or the network." + botskills.Instructions(skill), PrepareTurn: func(c context.Context) error { return vault.Refresh(c, time.Now()) }, FinishTurn: func() { _ = vault.Refresh(context.Background(), time.Now()) }}
+	config := &api.ToolConnection{ApprovedTools: []string{"LiveCheckpoint", "LiveVersion", "LiveDelegate", "LiveSchedule", "schedule"}, NotebookDirectory: vault.Path(), Instructions: "You are an isolated Caelis Bot acceptance assistant. Complete only the explicit acceptance request. Use native tool search for the synthetic MCP tools and verify their results before claiming an effect. Do not access other directories except your application skill, or the network." + botskills.Instructions(skill), PrepareTurn: func(c context.Context) error { return vault.Refresh(c, time.Now()) }, FinishTurn: func() { _ = vault.Refresh(context.Background(), time.Now()) }}
 	config = fixtureMCPConfig(t, config, h)
 	open := func() {
 		s = New(Options{RequireApproval: true, Directory: filepath.Join(root, "bot"), Settings: settings, Execution: api.ExecutionSettings{Model: model, ApprovalMode: "workspace-write"}})
@@ -258,7 +258,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 	if !run("B01_B02_B06_notebook", func(t *testing.T) {
 		// Use the complete shipped catalog, including no-argument tools. A
 		// fixture-only schema missed a provider rejection in native onboarding.
-		submit(t, "live-product-catalog", "Call bot_schedule with request.type context exactly once, then reply CLOCK_COMPLETE. No other tools.")
+		submit(t, "live-product-catalog", "Call schedule with request.type context exactly once, then reply CLOCK_COMPLETE. No other tools.")
 		if clockCalls.Load() != 1 {
 			t.Fatal("shipped no-argument tool did not complete through native callback")
 		}

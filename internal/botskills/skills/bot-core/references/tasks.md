@@ -1,12 +1,12 @@
 # Coordinate Worker work
 
-Use `bot_delegate` for substantial independent work. Reuse an existing Worker
+Use `delegate` for substantial independent work. Reuse an existing Worker
 when continuing the same goal. Read the current tool schema and prepare a
 workspace through [Resources](resources.md) when needed. If its original directory
 is unavailable, follow [Recovery](recovery.md) instead of continuing the old binding.
 
 Use the exact tool names and schemas returned by native discovery. Discover
-`bot_delegate` and `bot_tasks` when coordinating work. Follow the Runtime's
+`delegate` and `tasks` when coordinating work. Follow the Runtime's
 approval flow for individual calls. In Caelis and Antigravity, use the task
 entries from native MCP discovery. If a decision is pending, wait for its outcome before taking
 another action on that request.
@@ -32,14 +32,14 @@ needed for the work.
 
 | Request | Purpose |
 | --- | --- |
-| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
-| `bot_delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
-| `bot_models` `environments` | Select an available execution environment. |
-| `bot_models` `list` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
-| `bot_tasks` `list`, `read` | Find retained work and retrieve this execution's deliverable. Use `view` only for a specific inspection. |
-| `bot_tasks` `read` with `requestId` | Check the original submission receipt. |
-| `bot_tasks` `stop` | Stop the owned active execution while retaining history. |
-| `bot_interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
+| `delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
+| `delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
+| `models` `environments` | Select an available execution environment. |
+| `models` `list` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
+| `tasks` `list`, `read` | Find retained work and retrieve this execution's deliverable. Use `view` only for a specific inspection. |
+| `tasks` `read` with `requestId` | Check the original submission receipt. |
+| `tasks` `stop` | Stop the owned active execution while retaining history. |
+| `interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
 
 
 For a requested reasoning level, read the selected environment's profile and pass
@@ -52,7 +52,7 @@ Check the confirmed `execution.effort` on the original receipt when available.
 
 Omit `profile` to use the target's saved Worker choice, including when it follows
 its resident model. For a requested model, find its display name in that target's
-`bot_models` list, then pass the exact returned ID as `profile`. For example,
+`models` list, then pass the exact returned ID as `profile`. For example,
 Gemini 4 Neon (Antigravity) is one profile. The default listing groups profiles
 by source and can show that an ACP source has not loaded. Read that source
 to load it. Refresh a specific source if its saved list is stale.
@@ -62,11 +62,11 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
-Each `bot_delegate` call creates a submission identity; do not supply `requestId`.
+Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
 receipt. A submission with outcome `pending` is still being observed. Describe
 ordinary progress if needed and let the Host reconcile it. When you need the
-outcome, read that task and request with `bot_tasks` `read`. Keep the
+outcome, read that task and request with `tasks` `read`. Keep the
 original submission and wait for the outcome before describing it as accepted
 or asking the user to take action. If the tool returns `submission_rejected`,
 use its reason and guidance to fix a proven refusal. A refusal before dispatch
@@ -98,8 +98,8 @@ keep its read progress and receipts separate, then give one combined update.
 Skip results you already reported. A failed read leaves the other entries
 available for verification.
 
-For each task, call `bot_tasks` with `type:"read"` and the original task handle
-once. The host checks the execution and returns its complete final messages and
+For each task, call `tasks` once with the original task handle in
+`{"request":{"type":"read","task":"<task>"}}`. The host checks the execution and returns its complete final messages and
 artifacts. Only for long results, pass `data.nextCursor` as `cursor` on the same
 read until complete. Join `data.json` in order. Discard partial chunks if the
 cursor becomes invalid and restart the read. Never mix versions.
@@ -124,7 +124,7 @@ An interrupted run does not settle the delivery of a follow-up. Use
 `read` with the original task and `requestId`. Keep unknown delivery
 unconfirmed and do not resend the message.
 
-Chat Stop does not stop independent Workers. Use `bot_tasks` `stop` for obsolete
+Chat Stop does not stop independent Workers. Use `tasks` `stop` for obsolete
 running work and inspect its result before replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish
 resource cleanup or record what must wait using [Resources](resources.md).
@@ -164,7 +164,7 @@ Diagnose repeated failures; do not switch models or bypass a stop, denial or bud
 Default to `local`. New local Workers use the user's Worker Runtime and model
 selection. Continue existing work by its original task handle. If the selected
 Worker is unavailable, report the blocker and preserve the original receipt.
-For requested remote work, list `environments` and use the exact connected key. The workspace belongs to that
+For requested remote work, call `models` with `type:"environments"` and use the exact connected key. The workspace belongs to that
 machine; local files do not transfer automatically. Each machine's user manages
 its Runtime, account and model. A preference change does not move existing tasks.
 
@@ -177,19 +177,19 @@ An unavailable remote task does not prevent independent local work.
 
 ## Exchange artifacts
 
-`bot_delegate.attachments` accepts `{taskId,id}` for an owned Worker artifact or
+`delegate.attachments` accepts `{taskId,id}` for an owned Worker artifact or
 `{id}` for a conversation artifact or user-selected upload. Use original stable
 references, not guessed names or paths. These references also work for continuation;
 only those bytes transfer, not a directory.
 
-Read output with `bot_tasks` `read` with `file` and its original task/file reference. Inspect
+Read output with `tasks` `read` with `file` and its original task/file reference. Inspect
 the returned `localPath`; the response also gives SHA-256, name, size, `cached`
 and `fetchedAt`. Cached files remain readable offline. State when verification
 uses cached bytes that may not be the latest remote version.
 
 To show a local Worker deliverable in desktop chat, link to its confirmed
 absolute local path and preserve the user's label. See [Resources](resources.md).
-For a remote Worker, first obtain a checked local copy via `bot_tasks` `read` with `file`
+For a remote Worker, first obtain a checked local copy via `tasks` `read` with `file`
 and use its `localPath` in the desktop reply. The task-file ID is for Worker
 tools and delegation. Web and messaging channels keep their own file delivery
 rules.

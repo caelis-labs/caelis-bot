@@ -84,7 +84,7 @@ func invokeRejectionCompact(t *testing.T, f *rejectionCompactTasks, continuation
 	if continuation {
 		raw = `{"task":"original","prompt":"Original private intent"}`
 	}
-	return r.CallTool(ctx, "bot_delegate", json.RawMessage(raw)), invocation
+	return r.CallTool(ctx, "delegate", json.RawMessage(raw)), invocation
 }
 
 func TestDelegateRejectionUnknownReceiptRemainsUnconfirmed(t *testing.T) {

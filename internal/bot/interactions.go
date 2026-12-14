@@ -140,7 +140,7 @@ func decisionValidationReason(err error) string {
 }
 
 func approvalRead(id string) map[string]any {
-	return map[string]any{"tool": "bot_interactions", "request": map[string]any{"type": "read", "kind": "approval", "id": id}}
+	return map[string]any{"tool": "interactions", "request": map[string]any{"type": "read", "kind": "approval", "id": id}}
 }
 
 func approvalGuidance(a api.Approval) string {

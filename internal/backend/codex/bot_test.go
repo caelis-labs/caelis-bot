@@ -42,6 +42,9 @@ func checkResidentMCPInjection(t *testing.T, idle bool) {
 				continue
 			}
 			service := raw.(map[string]any)
+			if service["enabled"] == false {
+				continue
+			}
 			catalog := service["env"].(map[string]string)["CAELIS_BOT_TOOL_CATALOG"]
 			for _, name := range []string{"bot_memory", "bot_gesture", "bot_dream"} {
 				if strings.Contains(catalog, name) || service["tools"].(map[string]any)[name] != nil {
@@ -52,35 +55,42 @@ func checkResidentMCPInjection(t *testing.T, idle bool) {
 	}
 }
 
-func TestBuiltinMCPServiceScopesAndLegacyOwner(t *testing.T) {
-	defs := []api.ToolDefinition{
-		{Name: "bot_tasks", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		{Name: "bot_schedule", InputSchema: json.RawMessage(`{"type":"object"}`)},
+func TestBuiltinMCPMigratesBothResidentLayouts(t *testing.T) {
+	r, err := bot.NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(defs)
-	c := &api.ToolConnection{Command: "/bin/false", Args: []string{"--bot-tools"}, Env: map[string]string{"CAELIS_BOT_TOOL_CATALOG": string(raw)}, ApprovedTools: []string{"bot_tasks", "bot_schedule"}, Services: []api.ToolService{{Name: "caelis_tasks", Tools: []string{"bot_tasks"}}, {Name: "caelis_schedule", Tools: []string{"bot_schedule"}}}}
-	s := NewSession(SessionOptions{Directory: t.TempDir(), BotTools: c})
-	config := s.connectionParams()["config"].(map[string]any)
-	if config["mcp_servers.caelis_bot"] != nil || config["mcp_servers.caelis_tasks"] == nil || config["mcp_servers.caelis_schedule"] == nil {
-		t.Fatal("new Bot thread did not use partitioned services")
+	b, err := bot.Serve(r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	tasks := config["mcp_servers.caelis_tasks"].(map[string]any)
-	var catalog []api.ToolDefinition
-	if err := json.Unmarshal([]byte(tasks["env"].(map[string]string)["CAELIS_BOT_TOOL_CATALOG"]), &catalog); err != nil || len(catalog) != 1 || catalog[0].Name != "bot_tasks" {
-		t.Fatal("task service gained another tool", catalog, err)
-	}
-	if approved := tasks["tools"].(map[string]any); len(approved) != 1 || approved["bot_tasks"] == nil {
-		t.Fatal("task approval list broadened", approved)
-	}
-	s.binding.ThreadID = "legacy-thread"
-	config = s.connectionParams()["config"].(map[string]any)
-	if config["mcp_servers.caelis_bot"] == nil || config["mcp_servers.caelis_tasks"] != nil {
-		t.Fatal("legacy thread exposed two owners")
-	}
-	s.binding.ToolLayout = 2
-	config = s.connectionParams()["config"].(map[string]any)
-	if config["mcp_servers.caelis_bot"] != nil || config["mcp_servers.caelis_tasks"] == nil {
-		t.Fatal("partitioned thread lost its owner")
+	defer b.Close()
+	s := NewSession(SessionOptions{Directory: t.TempDir(), BotTools: b.Config("fixture")})
+	for _, layout := range []int{0, 2, 3} {
+		s.binding.ThreadID = "original"
+		s.binding.ToolLayout = layout
+		config := s.connectionParams()["config"].(map[string]any)
+		for _, name := range []string{"caelis_tasks", "caelis_schedule"} {
+			old := config["mcp_servers."+name].(map[string]any)
+			if old["enabled"] != false || old["env"] != nil || old["tools"] != nil {
+				t.Fatal("legacy grant retained", layout)
+			}
+		}
+		service := config["mcp_servers.caelis_bot"].(map[string]any)
+		env := service["env"].(map[string]string)
+		var catalog []api.ToolDefinition
+		if env["CAELIS_BOT_SERVICE_NAME"] != "caelis_bot" || json.Unmarshal([]byte(env["CAELIS_BOT_TOOL_CATALOG"]), &catalog) != nil || len(catalog) != 6 {
+			t.Fatal("incomplete resident catalog")
+		}
+		names := map[string]bool{}
+		for _, tool := range catalog {
+			names[tool.Name] = true
+		}
+		for _, name := range []string{"delegate", "tasks", "models", "interactions", "schedule", "schedule_update"} {
+			if !names[name] {
+				t.Fatal("missing", name)
+			}
+		}
 	}
 }
 

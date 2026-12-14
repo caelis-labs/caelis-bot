@@ -131,7 +131,7 @@ stream_max_retries = 0
 		}
 		arguments, _ := json.Marshal(in)
 		authorized := api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "fixture", CallID: fmt.Sprintf("blocked-catalog-%d", i), Session: "fixture", Turn: "fixture"})
-		result := a.companion.CallTool(authorized, "bot_delegate", arguments)
+		result := a.companion.CallTool(authorized, "delegate", arguments)
 		raw, _ := json.Marshal(result.StructuredContent)
 		var receipt struct {
 			Data struct {

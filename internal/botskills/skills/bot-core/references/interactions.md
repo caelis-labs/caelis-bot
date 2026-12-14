@@ -10,7 +10,7 @@ interactive prompt. A denial is not permission to retry through another route.
 ## Coordinate a Worker decision
 
 On a private Worker interaction notice, read the original task and use
-`bot_interactions` with `type: "read"`, `kind: "approval"`, and its original
+`interactions` with `type: "read"`, `kind: "approval"`, and its original
 `id`. Inspect the action, target, effects, options and the user's authorization.
 For a structured ACP command, check the command, working directory,
 `command.bypassSandbox`, and the choice's scope. A Worker prompt or its account
@@ -60,7 +60,7 @@ For `encoding:"json-chunk"`, assemble every `json` chunk in offset order through
 Never infer permission from a partial chunk or handle.
 
 Answer using the `binding` from the original question read/list. Its `requestId`
-belongs to that decision, not to `bot_delegate`. Do not substitute a continuation
+belongs to that decision, not to `delegate`. Do not substitute a continuation
 for an answer or an uncertain decision. An accepted answer is input admission,
 not proof of consumption or completed work. Inspect the original task's result.
 

@@ -275,7 +275,7 @@ func TestFirstSystemInputAfterNativeUnlockConsumesCompleteHandoffOnce(t *testing
 	if resident.PrepareHandoffContext().HandoffDigest != "" {
 		t.Fatal("renewal return resurrected an already consumed handoff")
 	}
-	out := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`))
+	out := resident.CallTool(ctx, "schedule", json.RawMessage(`{"request":{"type":"context"}}`))
 	encoded, _ := json.Marshal(out)
 	if strings.Contains(string(encoded), "context_handoff") {
 		t.Fatal("first system input left Bot tools permanently fenced")

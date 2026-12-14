@@ -261,11 +261,13 @@ func TestPrivateBridgeRejectsWrongTokenAndRoundTripsRealMCP(t *testing.T) {
 		t.Fatal("unauthenticated command accepted")
 	}
 	t.Setenv("CAELIS_BOT_ENDPOINT", endpoint)
-	t.Setenv("CAELIS_BOT_TOKEN", b.token)
+	for key, v := range b.Config("fixture").Env {
+		t.Setenv(key, v)
+	}
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_reminders","arguments":{"operation":"save","id":"test","label":"Test","prompt":"synthetic","everyMinutes":5}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"schedule","arguments":{"request":{"type":"context"}}}}
 `
 	var out bytes.Buffer
 	if e = RunStdio(strings.NewReader(in), &out); e != nil {
@@ -279,7 +281,7 @@ func TestPrivateBridgeRejectsWrongTokenAndRoundTripsRealMCP(t *testing.T) {
 		}
 		lines = append(lines, v)
 	}
-	if len(lines) != 3 || len(r.State().Schedules) != 1 || lines[2]["result"].(map[string]any)["isError"] != false {
+	if len(lines) != 3 || lines[0]["result"].(map[string]any)["serverInfo"].(map[string]any)["name"] != "caelis_bot" || lines[2]["result"].(map[string]any)["isError"] != false {
 		t.Fatal("MCP invocation did not reach host")
 	}
 	if b.listener.Address().Transport == localipc.UnixSocket {
@@ -302,38 +304,20 @@ func TestPrivateBridgeAuthenticatesServiceAndVersion(t *testing.T) {
 	}
 	defer bridge.Close()
 	config := bridge.Config("fixture")
-	var schedule *api.ToolConnection
-	for _, service := range config.Services {
-		scoped := config.ForService(service)
-		if scoped == nil || scoped.Env["CAELIS_BOT_TOKEN"] == "" || scoped.Env["CAELIS_BOT_TOKEN"] == config.Env["CAELIS_BOT_TOKEN"] {
-			t.Fatal("missing independent bearer", service.Name)
-		}
-		if service.Name == "caelis_schedule" {
-			schedule = scoped
-		}
-	}
-	if schedule == nil {
-		t.Fatal("schedule service missing")
-	}
-	endpoint, token := schedule.Env["CAELIS_BOT_ENDPOINT"], schedule.Env["CAELIS_BOT_TOKEN"]
-	call := toolRequest{Token: token, ID: json.RawMessage(`1`), Version: 2, Name: "bot_schedule", Arguments: json.RawMessage(`{"request":{"type":"context"}}`)}
+	endpoint, token := config.Env["CAELIS_BOT_ENDPOINT"], config.Env["CAELIS_BOT_TOKEN"]
+	call := toolRequest{Token: token, ID: json.RawMessage(`1`), Version: 2, Name: "schedule", Arguments: json.RawMessage(`{"request":{"type":"context"}}`)}
 	if out := forward(endpoint, call); out.IsError {
 		t.Fatal("scoped call failed")
 	}
-	call.Name, call.Arguments = "bot_tasks", json.RawMessage(`{"request":{"type":"environments"}}`)
-	if err := r.ConfigureTasks(&compactTasks{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if out := forward(endpoint, call); !out.IsError {
-		t.Fatal("a valid bearer reached a sibling service")
-	}
-	call.Name, call.Arguments, call.Version = "bot_clock", json.RawMessage(`{}`), 1
-	if out := forward(endpoint, call); !out.IsError {
-		t.Fatal("a scoped bearer authenticated the legacy protocol")
-	}
-	call.Token = config.Env["CAELIS_BOT_TOKEN"]
-	if out := forward(endpoint, call); out.IsError {
-		t.Fatal("the original aggregate protocol no longer works")
+	for _, bad := range []toolRequest{
+		{Token: token, Name: "bot_schedule", Version: 2, ID: call.ID},
+		{Token: token, Name: "bot_clock", Version: 1, ID: call.ID},
+		{Token: token, Name: "schedule", Version: caelisMCPBridgeVersion, ID: call.ID},
+		{Token: "retired-bearer", Name: "schedule", Version: 2, ID: call.ID},
+	} {
+		if bridge.authorizes(bad) {
+			t.Fatal("cross-catalog grant", bad.Name)
+		}
 	}
 }
 
@@ -349,7 +333,7 @@ func TestStaleStdioCannotListOrForwardRetiredTools(t *testing.T) {
 		t.Fatal("forwarded retired tool")
 		return toolResult{}
 	})
-	if err != nil || strings.Contains(out.String(), "bot_gesture") || strings.Contains(out.String(), "bot_dream") || !strings.Contains(out.String(), "bot_tasks") || strings.Count(out.String(), `"isError":true`) != 2 {
+	if err != nil || strings.Contains(out.String(), "bot_gesture") || strings.Contains(out.String(), "bot_dream") || strings.Contains(out.String(), "bot_tasks") || strings.Count(out.String(), `"isError":true`) != 2 {
 		t.Fatal("stale catalog or call accepted", err)
 	}
 }
@@ -378,7 +362,7 @@ func TestCaelisResidentBridgeKeepsHostAccessControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := toolRequest{Token: connection.Token, ID: json.RawMessage(`"stdio:call"`), Version: caelisMCPBridgeVersion,
-		Name: "bot_tasks", Arguments: json.RawMessage(`{"request":{"type":"list"}}`)}
+		Name: "tasks", Arguments: json.RawMessage(`{"request":{"type":"list"}}`)}
 	if out := forward(connection.Endpoint, call); out.IsError {
 		t.Fatal("authorized task listing failed", out)
 	}
@@ -386,10 +370,12 @@ func TestCaelisResidentBridgeKeepsHostAccessControl(t *testing.T) {
 		token, name string
 		version     int
 	}{
-		{"unrelated-service-token", "bot_tasks", caelisMCPBridgeVersion},
+		{"unrelated-service-token", "tasks", caelisMCPBridgeVersion},
 		{connection.Token, "bot_dream", caelisMCPBridgeVersion},
 		{connection.Token, "bot_gesture", caelisMCPBridgeVersion},
-		{connection.Token, "bot_tasks", 2},
+		{connection.Token, "tasks", 2},
+		{connection.Token, "tasks", 3},
+		{connection.Token, "bot_tasks", caelisMCPBridgeVersion},
 	} {
 		invalid := call
 		invalid.Token, invalid.Name, invalid.Version = test.token, test.name, test.version
@@ -430,7 +416,7 @@ func TestBotApprovalIsAnExplicitToolAllowlist(t *testing.T) {
 	for _, name := range c.ApprovedTools {
 		policy[name] = true
 	}
-	for _, name := range []string{"bot_schedule", "bot_tasks", "bot_interactions"} {
+	for _, name := range []string{"schedule", "tasks", "interactions"} {
 		if !policy[name] {
 			t.Fatal("owned tool approval missing", name)
 		}

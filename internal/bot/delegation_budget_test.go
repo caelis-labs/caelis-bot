@@ -49,11 +49,11 @@ func fileBudgetBridge(t *testing.T, f *budgetTasks) (*Runtime, *Bridge) {
 	return r, b
 }
 func fileBudgetRequest(b *Bridge) toolRequest {
-	return toolRequest{Token: b.token, ID: json.RawMessage(`"original-file-call"`), Version: 2, Name: "bot_delegate", Arguments: json.RawMessage(`{"prompt":"read selected input","attachments":[{"id":"owned-upload"}]}`)}
+	return toolRequest{Token: b.token, ID: json.RawMessage(`"original-file-call"`), Version: 2, Name: "delegate", Arguments: json.RawMessage(`{"prompt":"read selected input","attachments":[{"id":"owned-upload"}]}`)}
 }
 func TestFileDelegationBudgetKeepsNestedLimitsConsistent(t *testing.T) {
 	file := json.RawMessage(`{"attachments":[{"id":"owned"}]}`)
-	req := toolRequest{Version: 2, Name: "bot_delegate", Arguments: file}
+	req := toolRequest{Version: 2, Name: "delegate", Arguments: file}
 	if api.WorkerAttachmentTimeout <= 25*time.Second || req.timeout() <= api.WorkerAttachmentTimeout || api.WorkerMCPTimeout <= req.timeout() {
 		t.Fatal("a shorter wrapper still truncates file admission")
 	}
@@ -73,7 +73,7 @@ func TestFileDelegationRespectsOriginalCallerDeadline(t *testing.T) {
 	parent, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	invocation := api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "original", CallID: "cancel-original"}
-	out := r.CallTool(api.WithToolInvocation(parent, invocation), "bot_delegate", json.RawMessage(`{"prompt":"read input","attachments":[{"id":"owned-upload"}]}`))
+	out := r.CallTool(api.WithToolInvocation(parent, invocation), "delegate", json.RawMessage(`{"prompt":"read input","attachments":[{"id":"owned-upload"}]}`))
 	data := out.StructuredContent["data"].(map[string]any)
 	if !out.IsError || data["requestId"] != toolSubmissionID(invocation) || data["id"] != "original-worker" || f.calls.Load() != 1 || out.StructuredContent["outcome"] != "unknown" {
 		t.Fatal("cancellation lost original uncertain receipt", out.StructuredContent)

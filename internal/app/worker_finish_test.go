@@ -85,7 +85,7 @@ func newSummaryWorker(t *testing.T) (*Application, *summaryOwner, string, func(m
 	return a, owner, work.ID, func(q map[string]any) api.ToolResult {
 		q["task"] = work.ID
 		request, _ := json.Marshal(map[string]any{"request": q})
-		return resident.CallTool(t.Context(), "bot_tasks", request)
+		return resident.CallTool(t.Context(), "tasks", request)
 	}
 }
 

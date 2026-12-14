@@ -6,7 +6,7 @@ The destination must already run Bot. Use Settings → Remote machines → Add m
 - SSH: an existing local OpenSSH Host or manual hostname/IP, SSH port (default 22),
   username and user-selected password/key authentication. Bot port is separate.
 
-`bot_tasks` `request.type:"ssh_hosts"` lists literal Host suggestions, not verified
+`tasks` `request.type:"ssh_hosts"` lists literal Host suggestions, not verified
 connections. Existing Hosts retain system SSH configuration, agent and jump-host
 behavior. Use those or manual controls; Bot does not manage SSH files, install
 remote software or configure the destination's Runtime/account/model.

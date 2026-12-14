@@ -146,7 +146,7 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 		if !canNotifyWorkerApproval(approval) {
 			continue
 		}
-		text := fmt.Sprintf("Worker approval %s is pending. Read it with bot_interactions. To request the original card without deciding, use decide with approval and present=true only.", approval.ID)
+		text := fmt.Sprintf("Worker approval %s is pending. Read it with interactions. To request the original card without deciding, use decide with approval and present=true only.", approval.ID)
 		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text, func() bool {
 			return slices.ContainsFunc(a.allApprovalSnapshot().Approvals, func(current api.Approval) bool {
 				return current.ID == approval.ID && current.TaskID == approval.TaskID &&

@@ -2,7 +2,7 @@
 
 Use [Follow-ups](follow-ups.md) to choose a wake source. Keep the original
 Worker completion notice when one exists. For a useful later check without a
-notice, use `bot_schedule_update` with a stable ID. Inspect the saved handle
+notice, use `schedule_update` with a stable ID. Inspect the saved handle
 and timing. Retry the same request only after reconciling uncertain effects.
 
 ```json
@@ -24,10 +24,10 @@ the original source when you need to establish the actual outcome.
 On a callback wake, check the current inbox. The notice contains only a count.
 A restart may remind you again. Match the original receipt before acting.
 
-1. Call `bot_schedule` with `{"request":{"type":"inbox"}}` to list unread
+1. Call `schedule` with `{"request":{"type":"inbox"}}` to list unread
    letter summaries (`id`, `callback`, `receiptId`, `label`, `receivedAt`,
    `expiresAt`, `contentType`, `bytes`, `sha256`). Read `callback:<id>` for saved metadata.
-2. Call `bot_schedule` with `{"request":{"type":"read","handle":"letter:<id>"}}`
+2. Call `schedule` with `{"request":{"type":"read","handle":"letter:<id>"}}`
    to fetch `data.body` and `data.context`. Repeat the same read with `cursor`
    set to `nextCursor` until `complete` is `true`.
 3. The host clears a letter only after confirmed delivery of every page. If
@@ -40,13 +40,13 @@ and existing permission boundaries before taking follow-up actions.
 
 ## Inspect and cancel
 
-- List active arrangements with `bot_schedule` `type:"list"` (optionally filter
+- List active arrangements with `schedule` `type:"list"` (optionally filter
   `kind`: `"registered"`, `"calendar"`, or `"callback"`).
 - Inspect an exact `schedule:`, `callback:`, `calendar:`, or `occurrence:`
-  handle with `bot_schedule` `type:"read"` for metadata. Reading
+  handle with `schedule` `type:"read"` for metadata. Reading
   `callback:<id>` includes status, context and receipt fields. It leaves the
   letter unread and never reveals the bearer token or letter body.
-- Cancel a pending schedule or a callback with `bot_schedule_update`
+- Cancel a pending schedule or a callback with `schedule_update`
   `type:"remove"` and its handle (for example `"automation":"callback:build-ready"`,
   which revokes a pending ticket or discards an unread delivered letter).
 

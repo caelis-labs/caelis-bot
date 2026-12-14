@@ -54,7 +54,7 @@ func TestNativeCodexLegacyEventCallbackCrossTurn(t *testing.T) {
 	expectedObj := map[string]any{
 		"sentinel": "CODEX_CROSS_TURN_SENTINEL",
 		"summary":  "Codex 跨轮次本机事件回调验证 🎯",
-		"detail":   strings.Repeat("Codex回调分片-Ωλ-🎯-", 280),
+		"detail":   strings.Repeat("Codex回调分片-Ωλ-🎯-", 400),
 	}
 	expectedBytes, err := json.Marshal(expectedObj)
 	if err != nil {
@@ -125,19 +125,19 @@ func TestNativeCodexLegacyEventCallbackCrossTurn(t *testing.T) {
 			}
 			mu.Unlock()
 			if step == 1 {
-				emitCall(id, "mcp__caelis_schedule", "bot_schedule", map[string]any{"request": map[string]any{"type": "inbox"}})
+				emitCall(id, "mcp__caelis_bot", "schedule", map[string]any{"request": map[string]any{"type": "inbox"}})
 				return
 			}
 			if step == 2 {
-				emitCall(id, "mcp__caelis_schedule", "bot_schedule", map[string]any{"request": map[string]any{
-					"type": "read_callback", "id": "native-codex-cb", "maxBytes": 2800,
+				emitCall(id, "mcp__caelis_bot", "schedule", map[string]any{"request": map[string]any{
+					"type": "read", "handle": "letter:native-codex-cb",
 				}})
 				return
 			}
 			chunk, nextCursor, complete, ok := extractCodexReadCallbackOutput(reqObj)
 			mu.Lock()
 			if !ok {
-				parseErr = fmt.Sprintf("codex turn2 step %d: failed to parse read_callback output", step)
+				parseErr = fmt.Sprintf("codex turn2 step %d: failed to parse letter read output", step)
 				mu.Unlock()
 				emitMsg(id, "PARSE_ERROR")
 				return
@@ -151,8 +151,8 @@ func TestNativeCodexLegacyEventCallbackCrossTurn(t *testing.T) {
 				return
 			}
 			mu.Unlock()
-			emitCall(id, "mcp__caelis_schedule", "bot_schedule", map[string]any{"request": map[string]any{
-				"type": "read_callback", "id": "native-codex-cb", "cursor": nextCursor, "maxBytes": 2800,
+			emitCall(id, "mcp__caelis_bot", "schedule", map[string]any{"request": map[string]any{
+				"type": "read", "handle": "letter:native-codex-cb", "cursor": nextCursor,
 			}})
 			return
 
@@ -262,7 +262,7 @@ func TestNativeCodexLegacyEventCallbackCrossTurn(t *testing.T) {
 		t.Fatalf("Turn 2 wake prompt leaked callback label or body: %s", gotPrompt)
 	}
 	if gotPages < 3 {
-		t.Fatalf("expected multi-page read_callback (>=3 pages), got %d", gotPages)
+		t.Fatalf("expected multi-page letter read (>=3 pages), got %d", gotPages)
 	}
 	if !bytes.Equal([]byte(gotBody), expectedBytes) {
 		t.Fatalf("assembled multi-page body mismatch: got %d bytes want %d bytes", len(gotBody), len(expectedBytes))
@@ -274,7 +274,7 @@ func TestNativeCodexLegacyEventCallbackCrossTurn(t *testing.T) {
 			break
 		}
 		if time.Now().After(waitDeadline) {
-			t.Fatalf("expected 0 unread after Turn 2 read_callback completion, got %d err=%v", unread, err)
+			t.Fatalf("expected 0 unread after Turn 2 letter read completion, got %d err=%v", unread, err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

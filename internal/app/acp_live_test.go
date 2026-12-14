@@ -78,7 +78,7 @@ func TestLiveAntigravityBotDelegation(t *testing.T) {
 				// The smoke run authorizes only its two synthetic resident
 				// MCP calls, each through the native one-time choice.
 				if os.Getenv("CAELIS_BOT_TEST_AGY_ALLOW_MCP") == "1" && settings.Runtime == agy.Runtime && approval.Action == "permission" &&
-					(approval.Title == "Run mcp_caelis_tasks_bot_tasks" || approval.Title == "Run mcp_caelis_tasks_bot_delegate") {
+					(approval.Title == "Run mcp_caelis_bot_models" || approval.Title == "Run mcp_caelis_bot_tasks" || approval.Title == "Run mcp_caelis_bot_delegate") {
 					for _, choice := range approval.Choices {
 						if choice.Scope == "allow_once" {
 							if err := a.Backend.Decide(ctx, api.Decision{ID: approval.ID, Choice: choice.ID}); err != nil {
@@ -101,10 +101,10 @@ func TestLiveAntigravityBotDelegation(t *testing.T) {
 	wait("resident ready", func() bool { return a.currentEngine().Snapshot().CanSend })
 	t.Log("connected resident", settings.Runtime)
 
-	prompt := fmt.Sprintf(`Isolated integration test with synthetic data. First call bot_models with request {"type":"list"} to find the exact model profile %q. Then use bot_delegate once with profile %q and prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Use no environment or workspace. Keep the original task receipt. Reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, inspect the original task and report the result.`, profile, profile)
+	prompt := fmt.Sprintf(`Isolated integration test with synthetic data. First call models with request {"type":"list"} to find the exact model profile %q. Then use delegate once with profile %q and prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Use no environment or workspace. Keep the original task receipt. Reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, inspect the original task and report the result.`, profile, profile)
 	if settings.Runtime != agy.Runtime {
 		profile = api.WorkerProfileID(agy.Runtime, hydrogen)
-		prompt = `Isolated integration test with synthetic data. Use the native Bot tool bot_delegate once with prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Omit profile, environment and workspace. Use the saved local Worker default. Keep the original task receipt and reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, report the result.`
+		prompt = `Isolated integration test with synthetic data. Use the native Bot tool delegate once with prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Omit profile, environment and workspace. Use the saved local Worker default. Keep the original task receipt and reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, report the result.`
 	}
 
 	receipt, err := a.Backend.Submit(ctx, api.Submission{ID: "acp-live-delegation", Text: prompt})

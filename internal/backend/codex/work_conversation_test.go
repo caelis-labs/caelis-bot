@@ -172,7 +172,7 @@ func TestWorkerConversationRecoversHistoricalProgressWithoutLocalItemReceipts(t 
 		t.Fatal(err)
 	}
 	listArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "view": "history", "task": task.ID, "limit": 20}})
-	list := resident.CallTool(t.Context(), "bot_tasks", listArgs)
+	list := resident.CallTool(t.Context(), "tasks", listArgs)
 	if list.IsError {
 		t.Fatal("Bot list could not read original native history", list)
 	}
@@ -181,7 +181,7 @@ func TestWorkerConversationRecoversHistoricalProgressWithoutLocalItemReceipts(t 
 		t.Fatal("Bot list dropped pre-upgrade progress", listed)
 	}
 	detailArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "view": "history", "task": task.ID, "messageId": before[1].ID}})
-	detail := resident.CallTool(t.Context(), "bot_tasks", detailArgs)
+	detail := resident.CallTool(t.Context(), "tasks", detailArgs)
 	if detail.IsError || detail.StructuredContent["data"].(map[string]any)["message"].(api.TaskConversationMessage).Text != "finished progress" {
 		t.Fatal("Bot messageId detail dropped pre-upgrade progress", detail)
 	}

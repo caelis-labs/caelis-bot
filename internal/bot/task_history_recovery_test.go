@@ -60,7 +60,7 @@ func TestTaskHistoryListWithBlockedWriter(t *testing.T) {
 			}
 			work.states[1].Task.Status = "failed"
 			release := holdTaskWriter(t, filepath.Join(root, blocked))
-			out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"list","query":"task-a"}}`))
+			out := r.CallTool(t.Context(), "tasks", []byte(`{"request":{"type":"list","query":"task-a"}}`))
 			release()
 			if out.IsError {
 				t.Fatalf("list failed: %v", out.StructuredContent)
@@ -79,7 +79,7 @@ func TestTaskHistoryListWithBlockedWriter(t *testing.T) {
 			if err := m.RefreshWatchlist(); err != nil {
 				t.Fatal(err)
 			}
-			updated := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"list","status":"failed"}}`))
+			updated := r.CallTool(t.Context(), "tasks", []byte(`{"request":{"type":"list","status":"failed"}}`))
 			if updated.IsError {
 				t.Fatal(updated.StructuredContent)
 			}
@@ -151,7 +151,7 @@ func TestDelayedWorkerReportAfterTaskRead(t *testing.T) {
 				}
 			}
 			read := func(raw string) api.ToolResult {
-				out := r.CallTool(t.Context(), "bot_tasks", []byte(raw))
+				out := r.CallTool(t.Context(), "tasks", []byte(raw))
 				if out.IsError {
 					t.Fatal(out.StructuredContent)
 				}
@@ -229,7 +229,7 @@ func TestWorkerBatchAfterPartialReads(t *testing.T) {
 	bind()
 	read := func(options string) {
 		t.Helper()
-		out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","view":"history",`+options+`}}`))
+		out := r.CallTool(t.Context(), "tasks", []byte(`{"request":{"type":"read","view":"history",`+options+`}}`))
 		if out.IsError || out.OnDelivery == nil {
 			t.Fatal("missing result delivery", out.StructuredContent)
 		}
@@ -287,7 +287,7 @@ func TestFullReadDoesNotCheckpointAnotherWorker(t *testing.T) {
 	}
 	work.states[1].Task.Status, work.states[1].Activity = "failed", "idle"
 	release := holdTaskWriter(t, path)
-	out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","task":"task-a","view":"history"}}`))
+	out := r.CallTool(t.Context(), "tasks", []byte(`{"request":{"type":"read","task":"task-a","view":"history"}}`))
 	release()
 	if out.IsError || out.OnDelivery == nil || out.StructuredContent["resultFingerprint"] != nil {
 		t.Fatalf("full read unavailable: %v", out.StructuredContent["error"])

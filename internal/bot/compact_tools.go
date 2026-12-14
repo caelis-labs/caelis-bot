@@ -19,11 +19,11 @@ func (r *Runtime) Definitions() []api.ToolDefinition {
 	if p, ok := r.engine.(api.ApplicationCapabilityProvider); ok {
 		caps := p.ApplicationCapabilities()
 		out = slices.DeleteFunc(out, func(d api.ToolDefinition) bool {
-			return !caps.WorkerExecution && (d.Name == "bot_tasks" || d.Name == "bot_models" || d.Name == "bot_delegate" || d.Name == "bot_interactions") || !caps.ScheduledActivation && d.Name == "bot_schedule_update"
+			return !caps.WorkerExecution && (d.Name == "tasks" || d.Name == "models" || d.Name == "delegate" || d.Name == "interactions") || !caps.ScheduledActivation && d.Name == "schedule_update"
 		})
 		if !caps.ScheduledActivation {
 			for i, d := range out {
-				if d.Name == "bot_schedule" {
+				if d.Name == "schedule" {
 					d.InputSchema, _ = json.Marshal(tc.Request(tc.Branch("context", tc.Schema{})))
 					out[i] = d
 				}
@@ -62,30 +62,30 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	}
 	args, err := tc.Decode(def.InputSchema, raw)
 	if err != nil {
-		if provider, ok := r.engine.(api.ApplicationCapabilityProvider); name == "bot_schedule" && (!ok || provider.ApplicationCapabilities().ScheduledActivation) {
+		if provider, ok := r.engine.(api.ApplicationCapabilityProvider); name == "schedule" && (!ok || provider.ApplicationCapabilities().ScheduledActivation) {
 			if legacy, e := tc.Decode(legacyLetterSchema, raw); e == nil {
 				return r.callCompactSchedule(ctx, name, legacy["request"].(map[string]any))
 			}
 		}
-		if name == "bot_schedule_update" {
+		if name == "schedule_update" {
 			if legacy, e := tc.Decode(legacyCallbackSchema, raw); e == nil {
 				return r.lookupLegacyCallback(legacy["request"].(map[string]any))
 			}
 		}
 		return compactError("invalid_arguments", err)
 	}
-	if name == "bot_delegate" {
+	if name == "delegate" {
 		return r.callDelegate(ctx, args)
 	}
 	req := args["request"].(map[string]any)
 	switch name {
-	case "bot_models":
+	case "models":
 		return r.callModels(ctx, req)
-	case "bot_tasks":
+	case "tasks":
 		return r.callTasksV3(ctx, req)
-	case "bot_interactions":
+	case "interactions":
 		return r.callCompactInteractions(ctx, req)
-	case "bot_schedule", "bot_schedule_update":
+	case "schedule", "schedule_update":
 		return r.callCompactSchedule(ctx, name, req)
 	}
 	return compactError("unavailable", errors.New("unsupported native tool"))
@@ -158,7 +158,7 @@ func compact(out api.ToolResult, next map[string]any) api.ToolResult {
 func encoded(v any) json.RawMessage           { b, _ := json.Marshal(v); return b }
 func str(m map[string]any, key string) string { s, _ := m[key].(string); return s }
 func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[string]any) api.ToolResult {
-	if name == "bot_schedule" && str(q, "type") == "read" && strings.HasPrefix(str(q, "handle"), "calendar:") {
+	if name == "schedule" && str(q, "type") == "read" && strings.HasPrefix(str(q, "handle"), "calendar:") {
 		id := strings.TrimPrefix(str(q, "handle"), "calendar:")
 		for _, s := range r.State().Schedules {
 			if s.Runtime == r.provider && s.ID == id {
@@ -174,7 +174,7 @@ func (r *Runtime) callCompactSchedule(ctx context.Context, name string, q map[st
 		return out
 	}
 	kind := str(q, "type")
-	if name == "bot_schedule" {
+	if name == "schedule" {
 		switch kind {
 		case "context":
 			value := map[string]any{"ok": true, "data": r.Clock(), "eventCallbackAvailable": false}

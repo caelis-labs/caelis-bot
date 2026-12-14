@@ -34,7 +34,7 @@ func TestUnconfirmedDelegationReturnsOriginalOperationForReconciliation(t *testi
 	r.ConfigureTasks(f, nil)
 	invocation := api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "lost-create"}
 	ctx := api.WithToolInvocation(t.Context(), invocation)
-	out := r.CallTool(ctx, "bot_delegate", json.RawMessage(`{"title":"Review","prompt":"Check assigned source"}`))
+	out := r.CallTool(ctx, "delegate", json.RawMessage(`{"title":"Review","prompt":"Check assigned source"}`))
 	if !out.IsError {
 		t.Fatal("unknown became success")
 	}
@@ -82,7 +82,7 @@ func TestModelStopCannotFollowContinuation(t *testing.T) {
 	r.ConfigureTasks(f, nil)
 	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "stop-original"})
 	stop := func(task string) api.ToolResult {
-		return r.CallTool(ctx, "bot_tasks", encoded(map[string]any{"request": map[string]string{"type": "stop", "task": task}}))
+		return r.CallTool(ctx, "tasks", encoded(map[string]any{"request": map[string]string{"type": "stop", "task": task}}))
 	}
 	if !stop("other").IsError || stop("owned").IsError {
 		t.Fatal("wrong stop admission")
@@ -121,11 +121,11 @@ func TestDelegateCreationEffort(t *testing.T) {
 	r.ConfigureTasks(f, nil)
 	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "effort-choice"})
 	for _, bad := range []string{`{"prompt":"x","task":"owned","effort":"deep"}`, `{"prompt":"x","effort":""}`, `{"prompt":"x","effort":" "}`, `{"prompt":"x","effort":42}`} {
-		if !r.CallTool(ctx, "bot_delegate", json.RawMessage(bad)).IsError || f.starts+f.sends != 0 {
+		if !r.CallTool(ctx, "delegate", json.RawMessage(bad)).IsError || f.starts+f.sends != 0 {
 			t.Fatal(bad)
 		}
 	}
-	out := r.CallTool(ctx, "bot_delegate", json.RawMessage(`{"prompt":"x","environment":"remote-one","profile":"target","effort":"deep"}`))
+	out := r.CallTool(ctx, "delegate", json.RawMessage(`{"prompt":"x","environment":"remote-one","profile":"target","effort":"deep"}`))
 	if out.IsError || f.start.Profile != "target" || f.start.Machine != "remote-one" || f.start.Effort != "deep" {
 		t.Fatal(out, f.start)
 	}
@@ -137,7 +137,7 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	r.ConfigureTasks(f, nil)
 	call := func(id, raw string) api.ToolResult {
 		ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: id})
-		return r.CallTool(ctx, "bot_delegate", json.RawMessage(raw))
+		return r.CallTool(ctx, "delegate", json.RawMessage(raw))
 	}
 	out := call("start-once", `{"title":"Review","prompt":"Review assigned project"}`)
 	firstID := f.start.RequestID
@@ -150,7 +150,7 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	if different := call("another-call", `{"title":"Review","prompt":"Review assigned project"}`); different.IsError || f.starts != 3 || f.start.RequestID == firstID {
 		t.Fatal("distinct same-text invocation deduplicated", different, f.starts)
 	}
-	out = invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned"}}`)
+	out = invokeCompact(t, r, "tasks", `{"request":{"type":"read","task":"owned"}}`)
 	if out.StructuredContent["data"].(map[string]any)["status"] != "working" {
 		t.Fatal("read confused with completion", out)
 	}
@@ -158,25 +158,25 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	if out.IsError || f.sent.ID != "owned" || f.sent.RequestID == "" || f.start.Machine != "" {
 		t.Fatal("binding overwritten")
 	}
-	out = invokeCompact(t, r, "bot_models", `{"request":{"type":"environments"}}`)
+	out = invokeCompact(t, r, "models", `{"request":{"type":"environments"}}`)
 	if len(out.StructuredContent["data"].([]map[string]string)) != 3 {
 		t.Fatal("environment list", out)
 	}
-	for _, op := range []string{"pin", "finish", "observe", "reconcile", "file"} {
-		if !r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": map[string]string{"type": op, "task": "owned"}})).IsError {
+	for _, op := range []string{"pin", "finish", "observe", "reconcile", "file", "profiles", "environments"} {
+		if !r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": map[string]string{"type": op, "task": "owned"}})).IsError {
 			t.Fatal(op)
 		}
 	}
 	if f.stops != 0 || f.pinned != "" {
 		t.Fatal("pin executed worker")
 	}
-	invokeCompact(t, r, "bot_tasks", `{"request":{"type":"stop","task":"owned"}}`)
+	invokeCompact(t, r, "tasks", `{"request":{"type":"stop","task":"owned"}}`)
 	if f.stops != 1 {
 		t.Fatal("stop missing")
 	}
 	before := f.calls
 	for _, raw := range []string{`{"request":{"type":"list","limit":51}}`, `{"request":{"type":"read","task":"owned","requestId":"start-once"}}`, `{"request":{"type":"watchlist","action":"clear","task":"owned"}}`, `{"request":{"type":"read","task":"owned","view":"history","messageId":"assistant-1","limit":1}}`, `{"request":{"type":"list","runtime":"codex"}}`, `{"request":{"type":"list","type":"stop","task":"owned"}}`} {
-		if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(raw)).IsError {
+		if !r.CallTool(t.Context(), "tasks", json.RawMessage(raw)).IsError {
 			t.Fatal("invalid branch accepted", raw)
 		}
 	}
@@ -205,12 +205,12 @@ func TestTaskReadUsesCompletedMessageIdentityAndUTF8ByteFolding(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &compactTasks{}
 	r.ConfigureTasks(f, nil)
-	out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned","view":"history","messageId":"assistant-1"}}`)
+	out := invokeCompact(t, r, "tasks", `{"request":{"type":"read","task":"owned","view":"history","messageId":"assistant-1"}}`)
 	data := out.StructuredContent["data"].(map[string]any)
 	if data["status"] != "working" || data["message"].(api.TaskConversationMessage).Text != "progress" || data["messages"] != nil {
 		t.Fatal("detail repeated list fields", data)
 	}
-	if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"owned","view":"history","messageId":"missing"}}`)).IsError {
+	if !r.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"read","task":"owned","view":"history","messageId":"missing"}}`)).IsError {
 		t.Fatal("unknown native message ID became empty success")
 	}
 }
@@ -219,32 +219,32 @@ func TestCompactScheduleRegistrationAndNamespaces(t *testing.T) {
 	grant := &scheduleGrantEngine{fakeEngine: base, deny: true}
 	r.engine = grant
 	calendar := `{"request":{"type":"save","id":"same-id","label":"Calendar","prompt":"Reminder","trigger":{"type":"calendar","timeZone":"UTC","schedule":{"type":"interval","everyMinutes":1}}}}`
-	invokeCompact(t, r, "bot_schedule_update", calendar)
+	invokeCompact(t, r, "schedule_update", calendar)
 	if grant.authorized != "" {
 		t.Fatal("calendar registration called the old grant hook")
 	}
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","id":"same-id","seconds":60,"label":"Event","context":"Follow up"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"after","id":"same-id","seconds":60,"label":"Event","context":"Follow up"}}`)
 	if len(r.events.Snapshot().Plans) != 1 || grant.authorized != "" {
 		t.Fatal("native event schedule required a callback grant")
 	}
-	out := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"list","limit":1}}`)
+	out := invokeCompact(t, r, "schedule", `{"request":{"type":"list","limit":1}}`)
 	data := out.StructuredContent["data"].(map[string]any)
 	cursor := data["nextCursor"].(string)
-	invokeCompact(t, r, "bot_schedule", `{"request":{"type":"list","limit":1,"cursor":"`+cursor+`"}}`)
-	if !r.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"list","kind":"calendar","cursor":"`+cursor+`"}}`)).IsError {
+	invokeCompact(t, r, "schedule", `{"request":{"type":"list","limit":1,"cursor":"`+cursor+`"}}`)
+	if !r.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"list","kind":"calendar","cursor":"`+cursor+`"}}`)).IsError {
 		t.Fatal("cursor filters not fenced")
 	}
-	if !r.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"test","when":"true","sample":{}}}`)).IsError {
+	if !r.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"test","when":"true","sample":{}}}`)).IsError {
 		t.Fatal("retired CEL condition test accepted")
 	}
-	if !r.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"dry_run","observe":"echo {}","when":"true"}}`)).IsError {
+	if !r.CallTool(t.Context(), "schedule_update", json.RawMessage(`{"request":{"type":"dry_run","observe":"echo {}","when":"true"}}`)).IsError {
 		t.Fatal("retired dry_run accepted")
 	}
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"remove","automation":"calendar:same-id"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"remove","automation":"calendar:same-id"}}`)
 	if len(r.State().Schedules) != 0 || len(r.events.Snapshot().Plans) != 1 {
 		t.Fatal("namespace collision")
 	}
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"remove","automation":"schedule:same-id"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"remove","automation":"schedule:same-id"}}`)
 	if r.events.Snapshot().Plans[0].Status != "cancelled" {
 		t.Fatal("event remove")
 	}
@@ -254,7 +254,7 @@ func TestCompactScheduleRegistrationAndNamespaces(t *testing.T) {
 		t.Fatal("removed schedule still dispatched")
 	}
 	for _, raw := range []string{`{"request":{"type":"context","prompt":"write"}}`, `{"request":{"type":"test","trigger":{"type":"event","sources":["clock.minute"],"condition":"true","timeZone":"UTC"},"event":{},"policy":{}}}`} {
-		if !r.CallTool(t.Context(), "bot_schedule", json.RawMessage(raw)).IsError {
+		if !r.CallTool(t.Context(), "schedule", json.RawMessage(raw)).IsError {
 			t.Fatal("read gained write")
 		}
 	}
@@ -287,18 +287,18 @@ func TestGestureIsHostOnly(t *testing.T) {
 }
 
 func TestCompactTransportUncertaintyKeepsOriginalRecovery(t *testing.T) {
-	out := forwardFailure(toolRequest{Version: 2, Name: "bot_delegate", Arguments: json.RawMessage(`{"prompt":"Test"}`)}, "Connection interrupted")
+	out := forwardFailure(toolRequest{Version: 2, Name: "delegate", Arguments: json.RawMessage(`{"prompt":"Test"}`)}, "Connection interrupted")
 	if !out.IsError || out.StructuredContent["outcome"] != "unknown" || out.StructuredContent["next"] != nil {
 		t.Fatal("transport uncertainty suggested a new model ID", out)
 	}
-	out = forwardFailure(toolRequest{Version: 2, Name: "bot_interactions", Arguments: json.RawMessage(`{"request":{"type":"decide","approval":"original","choice":"once"}}`)}, "Connection interrupted")
+	out = forwardFailure(toolRequest{Version: 2, Name: "interactions", Arguments: json.RawMessage(`{"request":{"type":"decide","approval":"original","choice":"once"}}`)}, "Connection interrupted")
 	if !out.IsError || out.StructuredContent["outcome"] != "unknown" || string(encoded(out.StructuredContent["next"])) != string(encoded(approvalRead("original"))) {
 		t.Fatal("lost original approval after transport failure")
 	}
 }
 
 func TestCompactBudgetPreservesMutationReceipt(t *testing.T) {
-	out := compactValue(map[string]any{"ok": true, "outcome": "accepted", "data": map[string]any{"id": "original-task", "status": "working", "result": strings.Repeat("x", 40000)}, "next": map[string]any{"tool": "bot_tasks", "request": map[string]any{"type": "read", "task": "original-task"}}}, false)
+	out := compactValue(map[string]any{"ok": true, "outcome": "accepted", "data": map[string]any{"id": "original-task", "status": "working", "result": strings.Repeat("x", 40000)}, "next": map[string]any{"tool": "tasks", "request": map[string]any{"type": "read", "task": "original-task"}}}, false)
 	if !out.IsError || out.StructuredContent["nativeOK"] != true || out.StructuredContent["outcome"] != "accepted" || out.StructuredContent["data"].(map[string]any)["id"] != "original-task" {
 		t.Fatal("budget lost original native receipt")
 	}
@@ -317,12 +317,12 @@ func TestSSHHostsExposeSuggestionsWithoutFileManagement(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &sshConfigTasks{}
 	r.ConfigureTasks(f, nil)
-	out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"ssh_hosts"}}`)
+	out := invokeCompact(t, r, "tasks", `{"request":{"type":"ssh_hosts"}}`)
 	b, _ := json.Marshal(out.StructuredContent)
 	if !strings.Contains(string(b), "fedora") || strings.Contains(string(b), "path") || f.starts != 0 {
 		t.Fatal(string(b))
 	}
-	if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"ssh_config"}}`)).IsError {
+	if !r.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"ssh_config"}}`)).IsError {
 		t.Fatal("retired file management route exposed")
 	}
 }
@@ -348,7 +348,7 @@ func TestDelegateDefiniteCreationRejectionNotUnconfirmed(t *testing.T) {
 		f := &rejectedCreationTasks{err: err}
 		r.ConfigureTasks(f, nil)
 		ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "creation"})
-		out := r.CallTool(ctx, "bot_delegate", json.RawMessage(`{"title":"Review","prompt":"Review project"}`))
+		out := r.CallTool(ctx, "delegate", json.RawMessage(`{"title":"Review","prompt":"Review project"}`))
 		want := "unconfirmed"
 		if definite {
 			want = "submission_rejected"

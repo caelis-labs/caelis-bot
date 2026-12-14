@@ -34,7 +34,7 @@ func TestInteractionReadsRemainBoundedWithoutDiscardingOriginals(t *testing.T) {
 	seen := map[string]bool{}
 	for n := 0; n < 100; n++ {
 		raw, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "list", "limit": 4, "cursor": cursor}})
-		result := r.CallTool(t.Context(), "bot_interactions", raw)
+		result := r.CallTool(t.Context(), "interactions", raw)
 		if result.IsError || len(encoded(result.StructuredContent)) > 31<<10 {
 			t.Fatal("bounded list lost pending requests", result.StructuredContent)
 		}
@@ -64,7 +64,7 @@ func TestInteractionReadsRemainBoundedWithoutDiscardingOriginals(t *testing.T) {
 	var reconstructed strings.Builder
 	for n := 0; n < 100; n++ {
 		raw, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "kind": "approval", "id": "large-original", "cursor": cursor}})
-		result := r.CallTool(t.Context(), "bot_interactions", raw)
+		result := r.CallTool(t.Context(), "interactions", raw)
 		if result.IsError {
 			t.Fatal(result.StructuredContent)
 		}
@@ -86,7 +86,7 @@ func TestInteractionReadsRemainBoundedWithoutDiscardingOriginals(t *testing.T) {
 	if reconstructed.String() != string(encoded(original)) {
 		t.Fatal("approval original was truncated or rewritten")
 	}
-	closed := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"read","kind":"approval","id":"resolved-0"}}`)
+	closed := invokeCompact(t, r, "interactions", `{"request":{"type":"read","kind":"approval","id":"resolved-0"}}`)
 	if closed.StructuredContent["data"].(api.Approval).Description != f.approvals[0].Description {
 		t.Fatal("closed original lost")
 	}

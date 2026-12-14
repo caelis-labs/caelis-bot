@@ -112,7 +112,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			workerInput = strings.Contains(body, "selected.txt")
 		}
 		if role == "worker" || role == "worker-followup" {
-			isolated = isolated && !strings.Contains(body, "caelis_tasks") && !strings.Contains(body, "bot-core") && !strings.Contains(body, archive)
+			isolated = isolated && !strings.Contains(body, "caelis_bot") && !strings.Contains(body, "bot-core") && !strings.Contains(body, archive)
 		}
 		counts[role]++
 		n := counts[role]
@@ -133,17 +133,17 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			"content": []any{map[string]any{"type": "output_text", "text": reply, "annotations": []any{}}}}
 		if n == 1 {
 			name := ""
-			namespace := "mcp__caelis_tasks"
+			namespace := "mcp__caelis_bot"
 			var args any
 			switch role {
 			case "delegate":
-				name, args = "bot_delegate", map[string]any{"prompt": "FIXTURE_WORKER_INPUT", "attachments": []api.TaskFileReference{{ID: "selected-upload"}}}
+				name, args = "delegate", map[string]any{"prompt": "FIXTURE_WORKER_INPUT", "attachments": []api.TaskFileReference{{ID: "selected-upload"}}}
 			case "report":
-				name, args = "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}
+				name, args = "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}
 			case "followup":
-				name, args = "bot_delegate", map[string]any{"prompt": "FIXTURE_WORKER_FOLLOWUP", "task": task}
+				name, args = "delegate", map[string]any{"prompt": "FIXTURE_WORKER_FOLLOWUP", "task": task}
 			case "save-reminder", "save-revocable":
-				name, namespace = "bot_schedule_update", "mcp__caelis_schedule"
+				name, namespace = "schedule_update", "mcp__caelis_bot"
 				wait := 4 * time.Second
 				if role == "save-revocable" {
 					wait = 8 * time.Second
@@ -153,7 +153,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 					"trigger": map[string]any{"type": "calendar", "timeZone": "UTC", "schedule": map[string]any{"type": "at", "at": time.Now().Add(wait).UTC().Format(time.RFC3339)}},
 				}}
 			case "revoke":
-				name, namespace = "bot_schedule_update", "mcp__caelis_schedule"
+				name, namespace = "schedule_update", "mcp__caelis_bot"
 				args = map[string]any{"request": map[string]any{"type": "remove", "automation": "calendar:save-revocable"}}
 			case "idle-history":
 				name, namespace = "exec_command", ""
@@ -312,7 +312,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		if err != nil || len(messages.Messages) != 2 || messages.Messages[1].Text != "FIXTURE_FIRST_RESULT" {
 			t.Fatal("original result is not readable after the update", err)
 		}
-		t.Log("isolated Codex Worker firstUnread changed from its original completed turn to null after the real stdio bot_tasks read. The revision changed and the original history remained readable.")
+		t.Log("isolated Codex Worker firstUnread changed from its original completed turn to null after the real stdio tasks read. The revision changed and the original history remained readable.")
 		if desktopObserver != nil {
 			desktopRead := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread)
 			if desktopRead.Revision != afterRead.Revision || desktopRead.FirstUnread != nil {
@@ -347,7 +347,7 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 		if err != nil || manual.ReadState.FirstUnread == nil || manual.ReadState.FirstUnread.Type != "threadStart" {
 			t.Fatal("separate App server did not set explicit unread on the synthetic Worker", err)
 		}
-		out := resident.CallTool(ctx, "bot_tasks", raw(map[string]any{"request": map[string]any{
+		out := resident.CallTool(ctx, "tasks", raw(map[string]any{"request": map[string]any{
 			"type": "read", "task": first.ID, "view": "full",
 		}}))
 		if out.IsError || out.OnDelivery != nil {

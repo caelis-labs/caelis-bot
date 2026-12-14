@@ -144,7 +144,7 @@ func TestIdleRenewalRestoresDelegatedWorkerReceipt(t *testing.T) {
 				t.Helper()
 				q["task"] = id
 				args, _ := json.Marshal(map[string]any{"request": q})
-				out := runtime.CallTool(ctx, "bot_tasks", args)
+				out := runtime.CallTool(ctx, "tasks", args)
 				if out.IsError {
 					t.Fatalf("%s failed: %v", q["type"], out.Content)
 				}
@@ -165,7 +165,7 @@ func TestIdleRenewalRestoresDelegatedWorkerReceipt(t *testing.T) {
 				t.Fatal("missing prior result")
 			}
 			args, _ := json.Marshal(map[string]string{"task": id, "prompt": "continue"})
-			out := runtime.CallTool(api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "caelis", CaelisMCP: true, CallID: "continue-worker"}), "bot_delegate", args)
+			out := runtime.CallTool(api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "caelis", CaelisMCP: true, CallID: "continue-worker"}), "delegate", args)
 			lost := out.IsError && out.StructuredContent["outcome"] == "unknown"
 			if f.posts.Load() != 1 || f.direct && out.IsError || !f.direct && !lost {
 				t.Fatal("missing original dispatch", out.Content)

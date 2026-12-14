@@ -45,7 +45,7 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 	expectedBodyObj := map[string]any{
 		"sentinel": "CAELIS_CROSS_TURN_SENTINEL",
 		"summary":  "跨轮次本地事件回调验证 🚀",
-		"detail":   strings.Repeat("本地回调数据块-Alphaβγ-🚀-", 280),
+		"detail":   strings.Repeat("本地回调数据块-Alphaβγ-🚀-", 400),
 	}
 	expectedBodyBytes, err := json.Marshal(expectedBodyObj)
 	if err != nil {
@@ -101,20 +101,20 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 			}
 			mu.Unlock()
 			if step == 1 {
-				stepSpec := residentToolStep("bot_schedule", map[string]any{"request": map[string]any{"type": "inbox"}})
+				stepSpec := residentToolStep("schedule", map[string]any{"request": map[string]any{"type": "inbox"}})
 				emitChat(w, "", stepSpec.Name, stepSpec.Args, callID)
 				return
 			}
 			if step == 2 {
-				stepSpec := residentToolStep("bot_schedule", map[string]any{"request": map[string]any{"type": "read_callback", "id": "native-caelis-cb", "maxBytes": 2800}})
+				stepSpec := residentToolStep("schedule", map[string]any{"request": map[string]any{"type": "read", "handle": "letter:native-caelis-cb"}})
 				emitChat(w, "", stepSpec.Name, stepSpec.Args, callID)
 				return
 			}
-			// Extract the last read_callback structured output from the tool message.
+			// Extract the last letter read structured output from the tool message.
 			chunk, nextCursor, complete, ok := extractLastReadCallbackOutput(body)
 			mu.Lock()
 			if !ok {
-				parseErr = fmt.Sprintf("turn2 step %d: failed to parse read_callback output", step)
+				parseErr = fmt.Sprintf("turn2 step %d: failed to parse letter read output", step)
 				mu.Unlock()
 				emitChat(w, "PARSE_ERROR", "", nil, "")
 				return
@@ -128,8 +128,8 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 				return
 			}
 			mu.Unlock()
-			stepSpec := residentToolStep("bot_schedule", map[string]any{"request": map[string]any{
-				"type": "read_callback", "id": "native-caelis-cb", "cursor": nextCursor, "maxBytes": 2800,
+			stepSpec := residentToolStep("schedule", map[string]any{"request": map[string]any{
+				"type": "read", "handle": "letter:native-caelis-cb", "cursor": nextCursor,
 			}})
 			emitChat(w, "", stepSpec.Name, stepSpec.Args, callID)
 			return
@@ -234,7 +234,7 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 			return false
 		}
 		for _, srv := range status.Servers {
-			if srv.Name == privateTasksService && value(srv.Ready) {
+			if srv.Name == privateBotService && value(srv.Ready) {
 				return true
 			}
 		}
@@ -263,7 +263,7 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 	turn1ID := s.Snapshot().CurrentTurn
 	callbackfixture.DeliverRetries(t, ticket, expectedBodyBytes)
 
-	// Wait for Turn 2 to wake, page through read_callback, and settle.
+	// Wait for Turn 2 to wake, page through letter read, and settle.
 	waitAcceptance(t, ctx, func() bool {
 		mu.Lock()
 		done := readComplete
@@ -291,7 +291,7 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 		t.Fatalf("Turn 2 wake prompt leaked callback label or body: %s", gotPrompt)
 	}
 	if gotPages < 3 {
-		t.Fatalf("expected multi-page read_callback (>=3 pages), got %d", gotPages)
+		t.Fatalf("expected multi-page letter read (>=3 pages), got %d", gotPages)
 	}
 	if !bytes.Equal([]byte(gotBody), expectedBodyBytes) {
 		t.Fatalf("assembled multi-page body mismatch: got %d bytes want %d bytes", len(gotBody), len(expectedBodyBytes))
@@ -438,13 +438,13 @@ func TestNativeCoreACPEventCallbackWake(t *testing.T) {
 	}
 
 	// Read letter through resident private tool and confirm auto-cleanup on delivery.
-	page := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"read_callback","id":"acp-cb-1"}}`))
+	page := resident.CallTool(ctx, "schedule", json.RawMessage(`{"request":{"type":"read","handle":"letter:acp-cb-1"}}`))
 	if page.IsError || page.OnDelivery == nil {
-		t.Fatalf("ACP read_callback failed: %+v", page)
+		t.Fatalf("ACP letter read failed: %+v", page)
 	}
 	page.OnDelivery(true)
 	if unread, err := callbacks.UnreadCount("fixture-core-acp"); err != nil || unread != 0 {
-		t.Fatalf("expected 0 unread after ACP read_callback delivery confirmation, got %d err=%v", unread, err)
+		t.Fatalf("expected 0 unread after ACP letter read delivery confirmation, got %d err=%v", unread, err)
 	}
 	t.Log("real Core ACP (`caelis acp`) cross-turn callback wake and read-after-delivery cleanup passed")
 }

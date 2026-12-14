@@ -104,7 +104,7 @@ func TestBotTasksRemoteStatusPreservesOriginalInteractions(t *testing.T) {
 		t.Helper()
 		q := map[string]string{"type": "read", "task": task.ID, "view": "status"}
 		request, _ := json.Marshal(map[string]any{"request": q})
-		out := resident.CallTool(t.Context(), "bot_tasks", request)
+		out := resident.CallTool(t.Context(), "tasks", request)
 		if out.IsError || out.OnDelivery != nil || len(out.Content[0]["text"]) > 1024 || strings.Contains(out.Content[0]["text"], "native details") {
 			t.Fatal("remote summary failed or included native payloads")
 		}
@@ -130,7 +130,7 @@ func TestBotTasksRemoteStatusPreservesOriginalInteractions(t *testing.T) {
 	observe(1)
 	state.Task.Status = "completed"
 	publish()
-	out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`"}}`))
+	out := resident.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`"}}`))
 	if out.IsError || out.StructuredContent["data"].(map[string]any)["verified"] != false || out.OnDelivery != nil {
 		t.Fatal("old peer lacks final-message evidence", out)
 	}
@@ -257,7 +257,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					args["cursor"] = cursor
 				}
 				raw, _ := json.Marshal(map[string]any{"request": args})
-				out := resident.CallTool(t.Context(), "bot_tasks", raw)
+				out := resident.CallTool(t.Context(), "tasks", raw)
 				if out.OnDelivery != nil {
 					out.OnDelivery(mode != "failed-delivery")
 				}
@@ -278,7 +278,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					t.Fatalf("unexpected retrieval response: %+v", out)
 				}
 				if mode == "pages" {
-					prior := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","view":"history","messageId":"prior-output"}}`))
+					prior := resident.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","view":"history","messageId":"prior-output"}}`))
 					if prior.IsError || prior.OnDelivery == nil {
 						t.Fatal("prior result not available")
 					}

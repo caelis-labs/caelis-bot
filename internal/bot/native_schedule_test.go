@@ -72,7 +72,7 @@ func TestReminderRecoveryPrecedesCallback(t *testing.T) {
 				base.view.LastReceipt = api.Receipt{ID: "later-user-message", Outcome: "accepted"}
 			}
 			base.outcome = "accepted"
-			invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","id":"demo","seconds":1,"context":"Offer a timely break"}}`)
+			invokeCompact(t, r, "schedule_update", `{"request":{"type":"after","id":"demo","seconds":1,"context":"Offer a timely break"}}`)
 			*now = now.Add(time.Second)
 			if err := r.Tick(t.Context()); err != nil {
 				t.Fatal(err)
@@ -119,7 +119,7 @@ func TestReminderRecoveryRequiresExactDurableAcceptance(t *testing.T) {
 			f := &retainedReminderEngine{fakeEngine: base, receipt: api.Receipt{ID: id, Outcome: outcome}}
 			r.engine = f
 			base.view.LastReceipt = api.Receipt{ID: id, Outcome: "accepted"} // Exact provider evidence takes priority.
-			invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","id":"demo","seconds":1,"context":"Offer a timely break"}}`)
+			invokeCompact(t, r, "schedule_update", `{"request":{"type":"after","id":"demo","seconds":1,"context":"Offer a timely break"}}`)
 			*now = now.Add(time.Second)
 			switch outcome {
 			case "wrong-id":

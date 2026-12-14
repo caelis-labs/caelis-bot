@@ -65,7 +65,7 @@ func FromContext(ctx context.Context) *Scope {
 // Proof identifies full delivered message text without sending it back.
 type Proof map[string]string
 
-// MessageLimit is the largest result page returned by bot_tasks read.
+// MessageLimit is the largest result page returned by tasks read.
 const MessageLimit = 20
 
 // ResultLimit bounds proof retained across pages and sent to Worker peers.

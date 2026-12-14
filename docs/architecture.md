@@ -70,7 +70,7 @@ Native Team settings select reviewer models; existing work keeps its execution s
 Caelis-managed ACP models appear in the Bot conversation picker when the Host
 supports Session MCP declarations on external ACP. Native and ACP selections
 apply to the same public Session profile and use Core's model, effort and
-approval owners. The Agent receives `caelis_tasks` as a standard MCP declaration
+approval owners. The Agent receives `caelis_bot` as a standard MCP declaration
 scoped to the Notebook. The resident excludes Thread tools on both drivers.
 Workers retain their own Session, workspace, model selection and tool assembly.
 Bot-owned skill files live in the Notebook's standard project skill directory,
@@ -186,6 +186,8 @@ capabilities select inline images, audio or embedded data. Assistant and tool
 attachments come from typed payload bytes and use the existing chat media,
 history and Worker file handles. Markdown and resource URIs carry display data.
 
+Use `models` with `environments` for connected targets or `list` for the
+selected environment's delegatable profiles and model-specific effort values.
 Worker profiles name one runtime and model. The catalog returns a Bot profile
 handle that carries the exact native selector so the target can validate it
 without discovery. The native Caelis selector is passed through unchanged,
@@ -249,14 +251,26 @@ Native deferred tool discovery, external MCP services and ordinary sessions reta
 policies. Tool annotations, prose and character state are never permission grants.
 Review failure, rejection or timeout cannot turn into a manual Allow bypass.
 
-Codex's resident stdio services use distinct launch bearers. The Bot bridge
-checks each bearer against its tool catalog. Existing aggregate threads retain
-their original service identity.
+The resident advertises one private stdio MCP server, `caelis_bot`. Its enabled
+catalog is a subset of `delegate`, `tasks`, `models`, `interactions`, `schedule`
+and `schedule_update`. Caelis resolves names such as `caelis_bot__tasks`.
+Codex uses the `mcp__caelis_bot` namespace. ACP uses the Agent's discovery
+format. Only Codex projects direct grants for `tasks`, `interactions` and
+`schedule`. The model directory stays under review. Caelis Core and ACP
+keep their native review policies. Core integration of a scoped allowlist
+requires a separate, negotiated contract.
 
-Caelis declares a standard stdio MCP server for all enabled Bot tools on
-the resident profile alongside its selected Skills. The server keeps the
-existing `caelis_tasks` name and uses the Bot-owned Notebook as its working
-directory. A restricted connection file gives the process its local endpoint
+Codex starts and resumes with a fresh bearer for this catalog and disables
+both historical split services. The host rejects legacy tool names and
+protocols. It never translates a prior approval or retries an old invocation.
+Earlier history, request IDs and uncertain receipts remain readable.
+
+Caelis replaces its old `caelis_tasks` declaration in the existing Session
+configuration. Only a private stdio launch in the same Notebook can migrate.
+A conflicting server blocks the update. The new connection file and bridge
+version isolate retained children of the previous release. Direct ACP binds
+its declaration to the current resident connection. The server uses the
+Bot-owned Notebook as its working directory. A restricted connection file gives the process its local endpoint
 and tool catalog. Notebook MCP calls use their stdio request identity for
 submission recovery and carry no native Session, Turn, or input channel identity.
 Core owns discovery, manual approvals and Guardian auto-review. Worker Sessions
@@ -299,6 +313,11 @@ Legacy Application Workers retain Core resource uploads. Historical resource
 links still verify ownership, size and digest before private atomic download.
 
 Bot coordinates independent Worker requests using the original choices and task context.
+The `decide` and `answer` branches accept `present:true` with just the original
+approval or question ID. This shows the existing card and keeps it pending.
+The approval notification preference binds to the exact request fingerprint.
+Presentation never submits input or changes who may respond. A later answer
+uses the original binding and the same claim as the user-facing channels.
 A permission with only a title and options keeps its native user card even when Bot
 receives the notice, so either can resolve the same request. Marked-secret, URL and
 opaque payloads retain the direct user path. Uncertain private reports
@@ -652,7 +671,7 @@ Busy or restarted residents retain unread letters and trigger a fresh wake when
 idle again. Interrupted dispatch becomes `unknown`. The original owner must
 reconcile the same delivery ID even if no tickets or letters remain. Release
 the native receipt only after durable settlement. Letters are fetched in UTF-8-safe,
-budget-bounded pages through `bot_schedule` (`inbox` and `read` with a `letter:<id>` handle).
+budget-bounded pages through `schedule` (`inbox` and `read` with a `letter:<id>` handle).
 Auto-deletion of a letter is gated on transport-level tool delivery
 confirmation (`OnDelivery` via `localipc`), so a mid-read disconnect or crash
 preserves the unread letter for cursor resume or reread. Active tickets, unread

@@ -132,7 +132,7 @@ func (s *nativeServer) request(peer *nativePeer, m nativeMessage) (any, func(), 
 		}
 		if m.Method != "thread/read" {
 			peer.threads[thread.ID] = true
-			if spec, ok := p.Config["mcp_servers.caelis_tasks"]; ok {
+			if spec, ok := p.Config["mcp_servers.caelis_bot"]; ok {
 				var config mcpConfig
 				if json.Unmarshal(spec, &config) == nil && (config.Enabled == nil || *config.Enabled) && config.Command != "" {
 					thread.Resident = true
@@ -248,7 +248,7 @@ func (s *nativeServer) item(thread, turn string, item nativeItem, completed bool
 }
 func (s *nativeServer) completeTurn(thread, turn, status, text string) {
 	if text != "" {
-		s.item(thread, turn, nativeItem{ID: "answer-" + turn, Type: "agentMessage", Text: text, Status: "completed"}, true)
+		s.item(thread, turn, nativeItem{ID: "answer-" + turn, Type: "agentMessage", Text: text, Phase: "final_answer", Status: "completed"}, true)
 	}
 	s.mu.Lock()
 	if !s.activeLocked(thread, turn) {

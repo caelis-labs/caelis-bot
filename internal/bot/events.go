@@ -35,8 +35,8 @@ func (r *Runtime) eventError() error {
 
 func (r *Runtime) eventSchedule(ctx context.Context, name string, q map[string]any) (api.ToolResult, bool) {
 	kind, handle := str(q, "type"), str(q, "automation")
-	managed := name == "bot_schedule" && kind == "read" && (strings.HasPrefix(str(q, "handle"), "schedule:") || strings.HasPrefix(str(q, "handle"), "occurrence:") || strings.HasPrefix(str(q, "handle"), "event:")) ||
-		name == "bot_schedule_update" && (kind == "after" || kind == "at" || kind == "interval" ||
+	managed := name == "schedule" && kind == "read" && (strings.HasPrefix(str(q, "handle"), "schedule:") || strings.HasPrefix(str(q, "handle"), "occurrence:") || strings.HasPrefix(str(q, "handle"), "event:")) ||
+		name == "schedule_update" && (kind == "after" || kind == "at" || kind == "interval" ||
 			kind == "remove" && strings.HasPrefix(handle, "schedule:"))
 	if !managed {
 		return api.ToolResult{}, false
@@ -45,7 +45,7 @@ func (r *Runtime) eventSchedule(ctx context.Context, name string, q map[string]a
 	if err := r.eventError(); err != nil {
 		return fail(err)
 	}
-	if name == "bot_schedule" {
+	if name == "schedule" {
 		s := r.events.Snapshot()
 		h := str(q, "handle")
 		for _, v := range s.Events {

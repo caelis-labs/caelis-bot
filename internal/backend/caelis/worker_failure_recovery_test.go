@@ -228,7 +228,7 @@ func openRecoveryTasks(t *testing.T, root string, s *Session) (*tasks.Manager, *
 
 func readRecoveryTask(t *testing.T, ctx context.Context, r *bot.Runtime, s *Session, id, turn, status string) (api.WorkState, func(bool)) {
 	t.Helper()
-	result := r.CallTool(ctx, "bot_tasks", []byte(fmt.Sprintf(`{"request":{"type":"read","task":%q,"view":"history"}}`, id)))
+	result := r.CallTool(ctx, "tasks", []byte(fmt.Sprintf(`{"request":{"type":"read","task":%q,"view":"history"}}`, id)))
 	data, _ := result.StructuredContent["data"].(map[string]any)
 	messages, _ := data["messages"].([]api.TaskConversationMessage)
 	states := s.WorkStates()

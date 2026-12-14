@@ -46,7 +46,7 @@ func TestACPWorkerInputReceiptThroughBot(t *testing.T) {
 			call := func() api.ToolResult {
 				ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: "original-start"})
 				args, _ := json.Marshal(map[string]string{"prompt": "fixture-input-receipt:start", "workspace": workspace})
-				return r.CallTool(ctx, "bot_delegate", args)
+				return r.CallTool(ctx, "delegate", args)
 			}
 			result := make(chan api.ToolResult, 1)
 			start := time.Now()
@@ -163,7 +163,7 @@ func TestACPBotDelegateReplayReadsOriginalCancelledStart(t *testing.T) {
 	call := func(id string, args map[string]string) api.ToolResult {
 		invocation := api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: id}
 		data, _ := json.Marshal(args)
-		return r.CallTool(api.WithToolInvocation(t.Context(), invocation), "bot_delegate", data)
+		return r.CallTool(api.WithToolInvocation(t.Context(), invocation), "delegate", data)
 	}
 	args := map[string]string{"prompt": "fixture-input-receipt:first", "workspace": workspace}
 	result := make(chan api.ToolResult, 1)
@@ -459,11 +459,11 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			send := func(ctx context.Context, call string) api.ToolResult {
 				ctx = api.WithToolInvocation(ctx, api.ToolInvocation{Provider: Antigravity, Session: "fixture-resident", Turn: "fixture-turn", CallID: call})
 				args, _ := json.Marshal(map[string]string{"task": first.ID, "prompt": prompt})
-				return b.CallTool(ctx, "bot_delegate", args)
+				return b.CallTool(ctx, "delegate", args)
 			}
 			reconcile := func(request string) api.WorkOperation {
 				args, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "read", "task": first.ID, "requestId": request}})
-				out := b.CallTool(t.Context(), "bot_tasks", args)
+				out := b.CallTool(t.Context(), "tasks", args)
 				if out.IsError {
 					t.Fatalf("Bot reconcile: %v", out.StructuredContent)
 				}
@@ -560,7 +560,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 					listed.CreatedAt != before.Tasks[0].CreatedAt || listed.LastActivityAt == "" {
 					t.Fatalf("original active turn and unresolved input must coexist in the workbench: %+v", listed)
 				}
-				out := b.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"list","limit":1}}`))
+				out := b.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"list","limit":1}}`))
 				if out.IsError {
 					t.Fatalf("Bot list: %v", out.StructuredContent)
 				}

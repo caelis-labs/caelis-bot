@@ -66,13 +66,6 @@ func TestPrivateMemoryPreservedButUnavailableToModel(t *testing.T) {
 			t.Fatal("memory still preapproved")
 		}
 	}
-	for _, service := range config.Services {
-		for _, name := range service.Tools {
-			if name == "bot_memory" {
-				t.Fatal("memory still belongs to MCP service")
-			}
-		}
-	}
 	if strings.Contains(config.Env["CAELIS_BOT_TOOL_CATALOG"], "bot_memory") {
 		t.Fatal("bridge still injects memory definition")
 	}

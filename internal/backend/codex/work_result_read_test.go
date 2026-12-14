@@ -137,7 +137,7 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				if _, ok := args["task"]; !ok && kind != "list" {
 					args["task"] = task.ID
 				}
-				out := resident.CallTool(t.Context(), "bot_tasks", raw(map[string]any{"request": args}))
+				out := resident.CallTool(t.Context(), "tasks", raw(map[string]any{"request": args}))
 				if out.OnDelivery != nil {
 					out.OnDelivery(mode != "failed-delivery")
 				}

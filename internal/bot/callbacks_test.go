@@ -68,8 +68,8 @@ func TestClockOnlyUsesDistinctOccurrences(t *testing.T) {
 	r, engine, now := fixture(t)
 	t.Cleanup(r.Close)
 	start := *now
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","id":"one","seconds":30,"context":"Once"}}`)
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"interval","id":"periodic","seconds":60,"context":"Periodic"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"after","id":"one","seconds":30,"context":"Once"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"interval","id":"periodic","seconds":60,"context":"Periodic"}}`)
 	*now = start.Add(29 * time.Second)
 	scheduleTick(t, r)
 	if len(engine.submissions) != 0 || len(r.events.Snapshot().Occurrences) != 0 {
@@ -92,15 +92,15 @@ func TestClockOnlyUsesDistinctOccurrences(t *testing.T) {
 func TestRetiredShellAndEventRegistrationsRejected(t *testing.T) {
 	r, _, _ := fixture(t)
 	t.Cleanup(r.Close)
-	ctxOut := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"context"}}`)
+	ctxOut := invokeCompact(t, r, "schedule", `{"request":{"type":"context"}}`)
 	body := string(encoded(ctxOut.StructuredContent))
 	if strings.Contains(body, "shellObservationAvailable") || !strings.Contains(body, `"eventCallbackAvailable":false`) {
 		t.Fatalf("unexpected context payload: %s", body)
 	}
 	for name, raw := range map[string]string{
-		"bot_schedule":        `{"request":{"type":"test","when":"true","sample":{}}}`,
-		"bot_schedule_update": `{"request":{"type":"dry_run","observe":"echo {}","when":"true"}}`,
-		"bot_event":           `{"request":{"type":"script","id":"old","label":"Old","interpreter":"/bin/sh","script":"echo {}","outputSchema":{"type":"object"}}}`,
+		"schedule":        `{"request":{"type":"test","when":"true","sample":{}}}`,
+		"schedule_update": `{"request":{"type":"dry_run","observe":"echo {}","when":"true"}}`,
+		"bot_event":       `{"request":{"type":"script","id":"old","label":"Old","interpreter":"/bin/sh","script":"echo {}","outputSchema":{"type":"object"}}}`,
 	} {
 		if !r.CallTool(t.Context(), name, []byte(raw)).IsError {
 			t.Fatalf("retired tool request was accepted: %s %s", name, raw)
@@ -111,11 +111,11 @@ func TestRetiredShellAndEventRegistrationsRejected(t *testing.T) {
 		`{"request":{"type":"interval","id":"no-retain","seconds":60,"retain":true}}`,
 		`{"request":{"type":"save","id":"old","label":"Old","prompt":"Wake","trigger":{"type":"event","sources":["clock.minute"],"condition":"true","timeZone":"UTC"}}}`,
 	} {
-		if !r.CallTool(t.Context(), "bot_schedule_update", []byte(raw)).IsError {
+		if !r.CallTool(t.Context(), "schedule_update", []byte(raw)).IsError {
 			t.Fatalf("retired schedule registration was accepted: %s", raw)
 		}
 	}
-	if !r.CallTool(t.Context(), "bot_schedule", []byte(`{"request":{"type":"events"}}`)).IsError {
+	if !r.CallTool(t.Context(), "schedule", []byte(`{"request":{"type":"events"}}`)).IsError {
 		t.Fatal("retired events list was accepted")
 	}
 	if len(r.events.Snapshot().Plans) != 0 || len(r.events.Snapshot().Events) != 0 {
@@ -126,7 +126,7 @@ func TestRetiredShellAndEventRegistrationsRejected(t *testing.T) {
 func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	r, engine, advance, regs := callbackFixture(t)
 
-	ctxOut := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"context"}}`)
+	ctxOut := invokeCompact(t, r, "schedule", `{"request":{"type":"context"}}`)
 	if ctxOut.StructuredContent["eventCallbackAvailable"] != false || ctxOut.StructuredContent["unreadCallbacks"] != 0 {
 		t.Fatalf("unexpected context: %+v", ctxOut.StructuredContent)
 	}
@@ -150,7 +150,7 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 		`{"request":{"type":"callback","id":"evt-1","ttlSeconds":601}}`,
 		`{"request":{"type":"callback","id":"evt-1","seconds":3,"context":"not a timer"}}`,
 	} {
-		result := r.CallTool(t.Context(), "bot_schedule_update", []byte(raw))
+		result := r.CallTool(t.Context(), "schedule_update", []byte(raw))
 		if !result.IsError || result.StructuredContent["delivery"] != nil {
 			t.Fatal("stale request created or renewed a ticket")
 		}
@@ -161,7 +161,7 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		id := fmt.Sprintf("evt-%d", i)
 		// Duplicate registration returns duplicate=true without re-disclosing token.
-		dup := invokeCompact(t, r, "bot_schedule_update", fmt.Sprintf(
+		dup := invokeCompact(t, r, "schedule_update", fmt.Sprintf(
 			`{"request":{"type":"callback","id":%q,"label":"Event %d","context":"Handle event %d","ttlSeconds":600}}`, id, i, i,
 		))
 		if dup.StructuredContent["duplicate"] != true || dup.StructuredContent["delivery"] != nil || dup.StructuredContent["expiresAt"] != regs[id].ExpiresAt.Format(time.RFC3339) {
@@ -170,14 +170,14 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	}
 
 	// Revoke evt-4 before delivery -> 410 Gone on HTTP POST.
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"remove","automation":"callback:evt-4"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"remove","automation":"callback:evt-4"}}`)
 	if code := post(regs["evt-4"].URL, "Bearer "+regs["evt-4"].DeliveryToken, `{"late":true}`); code != http.StatusGone {
 		t.Fatalf("revoked callback status=%d want=410", code)
 	}
 
 	// List and read metadata must never expose bearer tokens.
-	listOut := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"list","kind":"callback"}}`)
-	readMeta := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read","handle":"callback:evt-1"}}`)
+	listOut := invokeCompact(t, r, "schedule", `{"request":{"type":"list","kind":"callback"}}`)
+	readMeta := invokeCompact(t, r, "schedule", `{"request":{"type":"read","handle":"callback:evt-1"}}`)
 	for _, raw := range []string{string(encoded(listOut.StructuredContent)), string(encoded(readMeta.StructuredContent))} {
 		if strings.Contains(raw, "cbsec_") {
 			t.Fatalf("delivery token leaked into read/list output: %s", raw)
@@ -219,14 +219,14 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	}
 
 	// Inbox lists 3 items without consuming them.
-	inboxOut := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"inbox"}}`)
+	inboxOut := invokeCompact(t, r, "schedule", `{"request":{"type":"inbox"}}`)
 	inboxData := inboxOut.StructuredContent["data"].(map[string]any)
 	if inboxData["total"] != 3 {
 		t.Fatalf("unexpected inbox total: %+v", inboxData)
 	}
 
 	// Read evt-1 with failed transport delivery -> stays unread; retry with OnDelivery(true) -> auto-cleaned!
-	failedRead := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"evt-1"}}`)
+	failedRead := invokeCompact(t, r, "schedule", `{"request":{"type":"read_callback","id":"evt-1"}}`)
 	if failedRead.OnDelivery == nil {
 		t.Fatal("read_callback did not attach OnDelivery hook")
 	}
@@ -239,13 +239,13 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 			t.Fatal("retired callback action advertised")
 		}
 	}
-	okRead := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read","handle":"letter:evt-1"}}`)
+	okRead := invokeCompact(t, r, "schedule", `{"request":{"type":"read","handle":"letter:evt-1"}}`)
 	okRead.OnDelivery(true)
 	if r.unreadCallbackCount() != 2 {
 		t.Fatalf("confirmed read did not auto-clean letter: unread=%d", r.unreadCallbackCount())
 	}
 	// Reading already-cleaned evt-1 returns callback_not_unread.
-	if again := r.CallTool(t.Context(), "bot_schedule", []byte(`{"request":{"type":"read_callback","id":"evt-1"}}`)); !again.IsError {
+	if again := r.CallTool(t.Context(), "schedule", []byte(`{"request":{"type":"read_callback","id":"evt-1"}}`)); !again.IsError {
 		t.Fatal("already-read callback returned success")
 	}
 }
@@ -320,7 +320,7 @@ func TestPrivateBridgeCallbackPaginationInterruptAndRestartRecovery(t *testing.T
 	callMCP := func(env map[string]string, argsJSON string, writer io.Writer) (map[string]any, error) {
 		frames := `{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
-			fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_schedule","arguments":%s}}`, argsJSON) + "\n"
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"schedule","arguments":%s}}`, argsJSON) + "\n"
 		err := runStdio(strings.NewReader(frames), writer, func(key string) string { return env[key] })
 		if err != nil {
 			return nil, err
@@ -489,27 +489,27 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 	}
 
 	// Case C: Verify actual list/inbox/read/read_callback schema & output contract matches events.md.
-	if badKind := rNew.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"list","kind":"schedule"}}`)); !badKind.IsError {
+	if badKind := rNew.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"list","kind":"schedule"}}`)); !badKind.IsError {
 		t.Fatalf("unexpectedly accepted invalid list kind 'schedule': %+v", badKind)
 	}
 	for _, validKind := range []string{"registered", "calendar", "callback"} {
-		res := rNew.CallTool(t.Context(), "bot_schedule", json.RawMessage(fmt.Sprintf(`{"request":{"type":"list","kind":%q}}`, validKind)))
+		res := rNew.CallTool(t.Context(), "schedule", json.RawMessage(fmt.Sprintf(`{"request":{"type":"list","kind":%q}}`, validKind)))
 		if res.IsError {
 			t.Fatalf("list kind %q rejected: %+v", validKind, res)
 		}
 	}
-	inbox := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"inbox"}}`)
+	inbox := invokeCompact(t, rNew, "schedule", `{"request":{"type":"inbox"}}`)
 	inboxItems := inbox.StructuredContent["data"].(map[string]any)["items"].([]eventcallback.LetterSummary)
 	rawInbox, _ := json.Marshal(inboxItems)
 	if strings.Contains(string(rawInbox), `"context"`) {
 		t.Fatalf("inbox summary unexpectedly contained context: %s", string(rawInbox))
 	}
-	meta := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"read","handle":"callback:wake-a"}}`)
+	meta := invokeCompact(t, rNew, "schedule", `{"request":{"type":"read","handle":"callback:wake-a"}}`)
 	rawMeta, _ := json.Marshal(meta.StructuredContent)
 	if !strings.Contains(string(rawMeta), `"context":"ctx-a"`) || strings.Contains(string(rawMeta), regA.DeliveryToken) {
 		t.Fatalf("read callback metadata mismatch or leaked token: %s", string(rawMeta))
 	}
-	page := invokeCompact(t, rNew, "bot_schedule", `{"request":{"type":"read_callback","id":"wake-a"}}`)
+	page := invokeCompact(t, rNew, "schedule", `{"request":{"type":"read_callback","id":"wake-a"}}`)
 	rawPage, _ := json.Marshal(page.StructuredContent)
 	if !strings.Contains(string(rawPage), `"context":"ctx-a"`) || !strings.Contains(string(rawPage), `"body":"a"`) {
 		t.Fatalf("read_callback output mismatch: %s", string(rawPage))
@@ -552,7 +552,7 @@ func TestEventCallbackWakeNotifierLifecycleSchemaAndConcurrency(t *testing.T) {
 func TestCallbackRegistrationRetired(t *testing.T) {
 	found := false
 	for _, def := range scheduleDefinitions() {
-		if def.Name != "bot_schedule_update" {
+		if def.Name != "schedule_update" {
 			continue
 		}
 		found = true
@@ -593,14 +593,14 @@ func TestReadOnlyCallbackHistoryKeepsTimersAndCalendar(t *testing.T) {
 	}
 	defer svc.Close()
 	r.ConfigureEventCallbacks(svc)
-	page := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"old"}}`)
+	page := invokeCompact(t, r, "schedule", `{"request":{"type":"read_callback","id":"old"}}`)
 	if page.OnDelivery != nil || page.StructuredContent["readOnly"] != true {
 		t.Fatal("promised to acknowledge read-only history")
 	}
-	if !r.CallTool(t.Context(), "bot_schedule_update", []byte(`{"request":{"type":"remove","automation":"callback:old"}}`)).IsError {
+	if !r.CallTool(t.Context(), "schedule_update", []byte(`{"request":{"type":"remove","automation":"callback:old"}}`)).IsError {
 		t.Fatal("read-only removal succeeded")
 	}
-	invokeCompact(t, r, "bot_schedule_update", `{"request":{"type":"after","seconds":30,"id":"clock","context":"check"}}`)
+	invokeCompact(t, r, "schedule_update", `{"request":{"type":"after","seconds":30,"id":"clock","context":"check"}}`)
 	saveReminder(t, r, "calendar")
 	for _, seconds := range []int{30, 60, 61} {
 		*now = initial.Add(time.Duration(seconds) * time.Second)

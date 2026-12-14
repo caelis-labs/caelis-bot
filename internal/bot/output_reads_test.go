@@ -64,12 +64,12 @@ func TestLargeReadHasLosslessExecutableContinuation(t *testing.T) {
 	r.state.Schedules[0].Prompt = strings.Repeat("<&>", 4000)
 	saved := r.state.Schedules[0]
 	r.mu.Unlock()
-	list := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"list","kind":"calendar"}}`)
+	list := invokeCompact(t, r, "schedule", `{"request":{"type":"list","kind":"calendar"}}`)
 	if len(encoded(list.StructuredContent)) > 12<<10 {
 		t.Fatal("calendar list repeated full prompt")
 	}
 	got = collectBoundedJSON(t, func(cursor string) api.ToolResult {
-		return r.CallTool(t.Context(), "bot_schedule", encoded(map[string]any{"request": map[string]any{"type": "read", "handle": "calendar:large", "cursor": cursor}}))
+		return r.CallTool(t.Context(), "schedule", encoded(map[string]any{"request": map[string]any{"type": "read", "handle": "calendar:large", "cursor": cursor}}))
 	})
 	if got != string(encoded(saved)) {
 		t.Fatal("calendar read lost saved context")
@@ -114,7 +114,7 @@ func TestMutationOutputOverflowKeepsTypedOriginalReceipt(t *testing.T) {
 func TestRegisteredEventAndWorkerMessageReadsUseBoundedOriginalJSON(t *testing.T) {
 	r, _, _ := fixture(t)
 	value := strings.Repeat("×<&>", 780)
-	invokeCompact(t, r, "bot_schedule_update", string(encoded(map[string]any{"request": map[string]any{
+	invokeCompact(t, r, "schedule_update", string(encoded(map[string]any{"request": map[string]any{
 		"type": "after", "id": "large-original", "seconds": 1, "context": value,
 	}})))
 	original := r.events.Snapshot().Events[0]
@@ -123,7 +123,7 @@ func TestRegisteredEventAndWorkerMessageReadsUseBoundedOriginalJSON(t *testing.T
 		if cursor != "" {
 			request["cursor"] = cursor
 		}
-		return r.CallTool(t.Context(), "bot_schedule", encoded(map[string]any{"request": request}))
+		return r.CallTool(t.Context(), "schedule", encoded(map[string]any{"request": request}))
 	})
 	if got != string(encoded(original)) {
 		t.Fatal("event read changed source")
@@ -131,7 +131,7 @@ func TestRegisteredEventAndWorkerMessageReadsUseBoundedOriginalJSON(t *testing.T
 	f := &largeMessageTasks{message: strings.Repeat("原文<&>", 10000)}
 	r.ConfigureTasks(f, nil)
 	got = collectBoundedJSON(t, func(cursor string) api.ToolResult {
-		return r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": "history", "messageId": "original", "cursor": cursor}}))
+		return r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": "history", "messageId": "original", "cursor": cursor}}))
 	})
 	expected := map[string]any{"status": "completed", "message": api.TaskConversationMessage{ID: "original", Role: "assistant", Text: f.message}}
 	if got != string(encoded(expected)) {
@@ -164,7 +164,7 @@ func TestWorkerFailureVisibleBesideChunkedMessagesAndObservation(t *testing.T) {
 	f := &failureReadTasks{largeMessageTasks: largeMessageTasks{message: strings.Repeat("prior progress ", 10000)}}
 	r.ConfigureTasks(f, nil)
 	for _, request := range []map[string]any{{"type": "read", "task": "owned", "view": "history", "messageId": "original"}, {"type": "read", "task": "owned"}, {"type": "read", "view": "output", "task": "owned"}} {
-		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": request}))
+		out := r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": request}))
 		if out.IsError || out.StructuredContent["failure"] == nil {
 			t.Fatal("bounded output hid failure", out)
 		}
@@ -193,7 +193,7 @@ func TestObservationMovementDoesNotClaimOwnerUnavailableOrIssueFinishToken(t *te
 			t.Fatal(err)
 		}
 		for _, request := range []string{`{"request":{"type":"read","task":"original","view":"output"}}`, `{"request":{"type":"read","task":"original","view":"status"}}`} {
-			out := r.CallTool(t.Context(), "bot_tasks", json.RawMessage(request))
+			out := r.CallTool(t.Context(), "tasks", json.RawMessage(request))
 			raw := string(encoded(out.StructuredContent))
 			if !out.IsError || !strings.Contains(raw, `"code":"`+tc.code+`"`) || strings.Contains(raw, "finishToken") {
 				t.Fatal("incorrect read classification", out)
@@ -211,7 +211,7 @@ func TestCompletedReadReturnsOneLosslessPageWhenItFits(t *testing.T) {
 		if view != "" {
 			req["view"] = view
 		}
-		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": req}))
+		out := r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": req}))
 		data := out.StructuredContent["data"].(map[string]any)
 		messages, _ := data["messages"].([]api.TaskConversationMessage)
 		if out.IsError || len(messages) != 1 || (messages[0].Text == f.message) != (view != "preview") || data["nextCursor"] != nil || data["nextOffset"] != nil {
@@ -223,12 +223,12 @@ func TestCompletedReadReturnsOneLosslessPageWhenItFits(t *testing.T) {
 	first := boundedData(map[string]any{"ok": true, "data": data}, nil)
 	chunk := first.StructuredContent["data"].(map[string]any)
 	request := encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": "history", "cursor": chunk["nextCursor"]}})
-	next := r.CallTool(t.Context(), "bot_tasks", request)
+	next := r.CallTool(t.Context(), "tasks", request)
 	if next.IsError || next.StructuredContent["data"].(map[string]any)["offset"] != len(str(chunk, "json")) {
 		t.Fatal("upgrade restarted a partial full page")
 	}
 	f.message = "changed"
-	if !r.CallTool(t.Context(), "bot_tasks", request).IsError {
+	if !r.CallTool(t.Context(), "tasks", request).IsError {
 		t.Fatal("stale continuation switched revisions")
 	}
 }
@@ -277,7 +277,7 @@ func TestTaskStatusAndOutputAreIndependentOfResultDelivery(t *testing.T) {
 	r.ConfigureTasks(f, nil)
 	r.ConfigureWorkerInteractions(&observedInteractions{pending: 1, uncertain: 2})
 	for _, view := range []string{"status", "output"} {
-		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": view}}))
+		out := r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": map[string]any{"type": "read", "task": "owned", "view": view}}))
 		data, _ := out.StructuredContent["data"].(map[string]any)
 		if out.IsError || out.OnDelivery != nil || f.reads != 0 || data["finishToken"] != nil || out.StructuredContent["resultFingerprint"] != nil {
 			t.Fatal(out)
@@ -291,7 +291,7 @@ func TestTaskStatusAndOutputAreIndependentOfResultDelivery(t *testing.T) {
 func TestResultMissingEvidenceNeverUsesLastMessage(t *testing.T) {
 	r, _, _ := fixture(t)
 	r.ConfigureTasks(&largeMessageTasks{message: "unattributed"}, nil)
-	out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned"}}`)
+	out := invokeCompact(t, r, "tasks", `{"request":{"type":"read","task":"owned"}}`)
 	if out.OnDelivery != nil || strings.Contains(out.Content[0]["text"], "unattributed") || !strings.Contains(out.Content[0]["text"], "history") || out.StructuredContent["data"].(map[string]any)["verified"] != false {
 		t.Fatal(out)
 	}

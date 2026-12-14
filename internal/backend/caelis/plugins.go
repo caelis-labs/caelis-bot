@@ -152,7 +152,10 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	}
 	s.mu.Unlock()
 	servers, roots, _ := corePlugins(selection, binary, builtins)
-	servers = withResidentMCP(servers, residentServers)
+	servers, err := withResidentMCP(servers, residentServers)
+	if err != nil {
+		return err
+	}
 	skillDirs, err := notebookSkillDirs(workspace)
 	if err != nil {
 		return err
@@ -163,6 +166,9 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	if connected && sid != "" {
 		current, err := s.configuration(ctx, sid)
 		if err != nil {
+			return err
+		}
+		if err := checkResidentMCP(current.Profile.McpServers, residentServers); err != nil {
 			return err
 		}
 		// A new user action gets a fresh journaled ID. Unknown actions are

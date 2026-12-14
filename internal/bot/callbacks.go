@@ -77,8 +77,8 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 		kind = "read_callback"
 		q = map[string]any{"id": strings.TrimPrefix(handle, "letter:"), "cursor": str(q, "cursor")}
 	}
-	managed := name == "bot_schedule" && (kind == "inbox" || kind == "read_callback" || (kind == "read" && strings.HasPrefix(handle, "callback:"))) ||
-		name == "bot_schedule_update" && kind == "remove" && strings.HasPrefix(automation, "callback:")
+	managed := name == "schedule" && (kind == "inbox" || kind == "read_callback" || (kind == "read" && strings.HasPrefix(handle, "callback:"))) ||
+		name == "schedule_update" && kind == "remove" && strings.HasPrefix(automation, "callback:")
 	if !managed {
 		return api.ToolResult{}, false
 	}
@@ -88,7 +88,7 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 		return compactError("callback_unavailable", errors.New("local event callback service is unavailable")), true
 	}
 
-	if name == "bot_schedule" {
+	if name == "schedule" {
 		switch kind {
 		case "inbox":
 			items, err := svc.ListInbox(r.provider)
@@ -131,7 +131,7 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 		}
 	}
 
-	if name == "bot_schedule_update" {
+	if name == "schedule_update" {
 		if svc.ReadOnly() {
 			return compactError("callback_read_only", errors.New("Callback history is read-only")), true
 		}

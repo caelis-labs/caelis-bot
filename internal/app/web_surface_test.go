@@ -69,7 +69,7 @@ func TestBotAndWebReadSameOriginalTaskConversation(t *testing.T) {
 		t.Helper()
 		query["type"], query["task"] = "read", "original-task"
 		raw, _ := json.Marshal(map[string]any{"request": query})
-		return r.CallTool(t.Context(), "bot_tasks", raw)
+		return r.CallTool(t.Context(), "tasks", raw)
 	}
 	page := call(map[string]any{"offset": 1, "limit": 1})
 	if page.IsError || !reflect.DeepEqual(page.StructuredContent["data"].(map[string]any)["messages"], web.Messages[1:]) {

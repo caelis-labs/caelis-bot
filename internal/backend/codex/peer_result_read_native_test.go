@@ -123,7 +123,7 @@ func checkNativePeerResultRead(t *testing.T, ctx context.Context, root, binary s
 	if before.Revision == "" || before.Revision != preRead.Revision || before.FirstUnread == nil || before.FirstUnread.Type != "turn" || before.FirstUnread.TurnID != run {
 		t.Fatal("ordinary peer history read changed the original Worker read state")
 	}
-	out := resident.CallTool(ctx, "bot_tasks", raw(map[string]any{"request": map[string]any{"type": "read", "task": task.ID}}))
+	out := resident.CallTool(ctx, "tasks", raw(map[string]any{"request": map[string]any{"type": "read", "task": task.ID}}))
 	if out.IsError {
 		t.Fatal("source Bot could not retrieve the peer Worker result", out)
 	}
@@ -140,5 +140,5 @@ func checkNativePeerResultRead(t *testing.T, ctx context.Context, root, binary s
 	if err != nil || len(history.Messages) != 2 || history.Messages[1].Text != "FIXTURE_PEER_RESULT" {
 		t.Fatal("peer history became unreadable after the update", err)
 	}
-	t.Log("authenticated Bot peer retrieval reached the original Codex execution host. Ordinary history left firstUnread at the completed turn, bot_tasks read cleared it, and the original messages stayed readable.")
+	t.Log("authenticated Bot peer retrieval reached the original Codex execution host. Ordinary history left firstUnread at the completed turn, tasks read cleared it, and the original messages stayed readable.")
 }

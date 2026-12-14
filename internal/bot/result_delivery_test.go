@@ -62,7 +62,7 @@ func TestCompletedReadShrinksOnlyOversizedPages(t *testing.T) {
 		t.Helper()
 		q["type"], q["task"], q["view"] = "read", "owned", "history"
 		before := f.calls.Load()
-		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
+		out := r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": q}))
 		if f.calls.Load() != before+1 || len(encoded(out.StructuredContent)) > modelOutputBudget {
 			t.Fatal("owner reread or unbounded page")
 		}
@@ -120,7 +120,7 @@ func (w rejectToolResponse) Write(p []byte) (int, error) {
 func TestPrivateBridgeConfirmsWorkerResultAfterStdioWrite(t *testing.T) {
 	const request = `{"jsonrpc":"2.0","id":1,"method":"initialize"}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_tasks","arguments":{"request":{"type":"read","task":"owned"}}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tasks","arguments":{"request":{"type":"read","task":"owned"}}}}
 `
 	for _, delivered := range []bool{true, false} {
 		t.Run(fmt.Sprintf("delivered=%t", delivered), func(t *testing.T) {
@@ -194,7 +194,7 @@ func sizedBotTasksRequest(t *testing.T, token string, targetJSONBytes int) (tool
 	req := toolRequest{
 		Token:          token,
 		ID:             json.RawMessage(`""`),
-		Name:           "bot_tasks",
+		Name:           "tasks",
 		Arguments:      args,
 		Version:        2,
 		ReportDelivery: true,
@@ -241,7 +241,7 @@ func TestPrivateBridgeConfirmsWorkerResultAtJSONDecoderBoundary(t *testing.T) {
 				request := fmt.Sprintf(
 					"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n"+
 						"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"+
-						"{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"tools/call\",\"params\":{\"name\":\"bot_tasks\",\"arguments\":{\"request\":{\"type\":\"read\",\"task\":\"owned\"}}}}\n",
+						"{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"tools/call\",\"params\":{\"name\":\"tasks\",\"arguments\":{\"request\":{\"type\":\"read\",\"task\":\"owned\"}}}}\n",
 					string(idRaw),
 				)
 				var out bytes.Buffer
@@ -305,11 +305,11 @@ func TestPrivateBridgeCancelsWorkerReadOnCallerLossAtJSONDecoderBoundary(t *test
 	select {
 	case <-tasks.entered:
 	case <-time.After(time.Second):
-		t.Fatal("bot_tasks read never entered")
+		t.Fatal("tasks read never entered")
 	}
 	select {
 	case <-tasks.canceled:
-		t.Fatal("trailing newline at JSON decoder boundary canceled an active bot_tasks request")
+		t.Fatal("trailing newline at JSON decoder boundary canceled an active tasks request")
 	case <-time.After(100 * time.Millisecond):
 	}
 	if err := conn.Close(); err != nil {
@@ -318,7 +318,7 @@ func TestPrivateBridgeCancelsWorkerReadOnCallerLossAtJSONDecoderBoundary(t *test
 	select {
 	case <-tasks.canceled:
 	case <-time.After(time.Second):
-		t.Fatal("caller disconnect did not cancel the active bot_tasks request")
+		t.Fatal("caller disconnect did not cancel the active tasks request")
 	}
 	if len(tasks.confirmed) != 0 {
 		t.Fatal("canceled request was acknowledged")

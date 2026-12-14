@@ -194,11 +194,11 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 	startNoticeResident(t, a)
 	a.companion.ConfigureWorkerInteractions(a)
 	a.observeWorkerApprovalNotice(t.Context(), a.allApprovalSnapshot())
-	bad := a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"authorized-read","choice":"not-offered"}}`))
+	bad := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"authorized-read","choice":"not-offered"}}`))
 	if !bad.IsError || bad.StructuredContent["outcome"] != "rejected" || !strings.Contains(bad.Content[0]["text"], "not offered") || len(e.decisions) != 0 {
 		t.Errorf("unoffered choice was dispatched or reported as uncertain: %v", bad.StructuredContent["error"])
 	}
-	hidden := a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"user-only","choice":"host-allow"}}`))
+	hidden := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"user-only","choice":"host-allow"}}`))
 	if !hidden.IsError || hidden.StructuredContent["outcome"] != "rejected" || strings.Contains(hidden.Content[0]["text"], "example.test") || len(e.decisions) != 0 {
 		t.Error("user-only decision crossed its boundary or lost its rejection")
 	}
@@ -211,7 +211,7 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := a.companion.CallTool(t.Context(), "bot_interactions", input)
+		result := a.companion.CallTool(t.Context(), "interactions", input)
 		if result.IsError || result.StructuredContent["outcome"] != "sent" {
 			t.Fatalf("native decision delivery failed: %+v", result)
 		}
@@ -391,7 +391,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 		t.Fatalf("direct cards missing: %+v", cards)
 	}
 	call := func(request string) api.ToolResult {
-		return a.companion.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":`+request+`}`))
+		return a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":`+request+`}`))
 	}
 	result := call(`{"type":"list"}`)
 	entries := result.StructuredContent["data"].(map[string]any)["approvals"].([]api.Approval)

@@ -90,7 +90,7 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 	}
 	firstAddr := a1.eventCallbacks.Addr()
 
-	if stale := a1.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"callback","id":"new-cb"}}`)); !stale.IsError {
+	if stale := a1.companion.CallTool(t.Context(), "schedule_update", json.RawMessage(`{"request":{"type":"callback","id":"new-cb"}}`)); !stale.IsError {
 		t.Fatal("upgrade still issues new tickets")
 	}
 	d1, d2 := tickets["app-cb-1"], tickets["app-cb-2"]
@@ -142,18 +142,18 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 	}
 
 	// Inbox contains both surviving letters.
-	inbox := a2.companion.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"inbox"}}`))
+	inbox := a2.companion.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"inbox"}}`))
 	if inbox.IsError || inbox.StructuredContent["data"].(map[string]any)["total"] != 2 {
 		t.Fatalf("expected 2 unread callbacks across restart, got %+v", inbox.StructuredContent)
 	}
 	for _, id := range []string{"app-cb-1", "app-cb-2"} {
-		page := a2.companion.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"read_callback","id":"`+id+`"}}`))
+		page := a2.companion.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"read_callback","id":"`+id+`"}}`))
 		if page.IsError || page.OnDelivery == nil {
 			t.Fatalf("read_callback %s failed: %+v", id, page)
 		}
 		page.OnDelivery(true)
 	}
-	ctxAfter := a2.companion.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`))
+	ctxAfter := a2.companion.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"context"}}`))
 	if ctxAfter.IsError || ctxAfter.StructuredContent["unreadCallbacks"] != 0 {
 		t.Fatalf("expected 0 unread after reading both letters, got %+v", ctxAfter.StructuredContent)
 	}
@@ -231,16 +231,16 @@ func TestApplicationCallbackStorageFailureKeepsScheduler(t *testing.T) {
 	if a.eventCallbacks != nil {
 		t.Fatal("opened damaged ledger")
 	}
-	contextResult := a.companion.CallTool(t.Context(), "bot_schedule", []byte(`{"request":{"type":"context"}}`))
+	contextResult := a.companion.CallTool(t.Context(), "schedule", []byte(`{"request":{"type":"context"}}`))
 	if contextResult.IsError || contextResult.StructuredContent["unreadCallbacks"] != nil || contextResult.StructuredContent["eventCallbackAvailable"] != false {
 		t.Fatal("lost clock or claimed an empty inbox")
 	}
 	for _, q := range []string{`{"request":{"type":"inbox"}}`, `{"request":{"type":"list","kind":"callback"}}`} {
-		if !a.companion.CallTool(t.Context(), "bot_schedule", []byte(q)).IsError {
+		if !a.companion.CallTool(t.Context(), "schedule", []byte(q)).IsError {
 			t.Fatal("damaged history reported as empty")
 		}
 	}
-	if result := a.companion.CallTool(t.Context(), "bot_schedule_update", []byte(`{"request":{"type":"after","seconds":300,"id":"later","context":"check"}}`)); result.IsError {
+	if result := a.companion.CallTool(t.Context(), "schedule_update", []byte(`{"request":{"type":"after","seconds":300,"id":"later","context":"check"}}`)); result.IsError {
 		t.Fatal("damaged history blocked timer")
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "damaged fixture" {

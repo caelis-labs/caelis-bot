@@ -4,9 +4,9 @@ Use this page for calendar times and recurring reminders. Use
 [Follow-ups](follow-ups.md) to choose the wake source and handle continuation;
 [Events](events.md) covers delayed work and reading legacy callback letters.
 
-Read fresh local time and timezone with `bot_schedule`
+Read fresh local time and timezone with `schedule`
 `request:{"type":"context"}`; list saved reminders with
-`request:{"type":"list","kind":"calendar"}`. Save with `bot_schedule_update`:
+`request:{"type":"list","kind":"calendar"}`. Save with `schedule_update`:
 
 ```json
 {"request":{"type":"save","id":"work-break","label":"Work break","prompt":"Offer the break reminder we agreed.","trigger":{"type":"calendar","timeZone":"Asia/Shanghai","schedule":{"type":"interval","everyMinutes":60}}}}

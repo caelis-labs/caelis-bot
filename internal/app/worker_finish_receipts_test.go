@@ -137,7 +137,7 @@ func TestWorkerFinishAfterContinuation(t *testing.T) {
 				}
 				ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "delegate"})
 				args, _ := json.Marshal(map[string]string{"task": f.id, "prompt": "continue"})
-				out := f.owner.resident.CallTool(ctx, "bot_delegate", args)
+				out := f.owner.resident.CallTool(ctx, "delegate", args)
 				request := out.StructuredContent["data"].(map[string]any)["requestId"].(string)
 				if out.IsError != unknown || len(f.owner.requestIDs) != 1 || request != f.owner.requestIDs[0] || f.tasks.WorkerPendingFollowup(f.id) != "" {
 					t.Fatal("wrong delegation receipt or user follow-up identity")

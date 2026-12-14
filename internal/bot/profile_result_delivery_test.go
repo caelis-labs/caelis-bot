@@ -58,7 +58,7 @@ func TestPrivateBridgeExposesWorkerProfilesToTextClients(t *testing.T) {
 
 	const request = `{"jsonrpc":"2.0","id":1,"method":"initialize"}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_models","arguments":{"request":{"type":"list","environment":"local"}}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"models","arguments":{"request":{"type":"list","environment":"local"}}}}
 `
 	env := b.Config("fixture").Env
 	var out bytes.Buffer
