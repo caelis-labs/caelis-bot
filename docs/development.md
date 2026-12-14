@@ -383,6 +383,25 @@ Notebook, Codex projection, Worker isolation and Python lock cases in
 `script/windows-workspace.ps1`. It also runs the asset junction and portable Web
 tests without npm installation. Native Windows explicitly skips only the Web
 case that needs the Unix service. The built license check needs the full build.
+
+In GitHub Actions the native check also stages and verifies the pinned Windows
+Core release with `script/caelis-runtime.py`. For a manual run use a disposable
+Windows profile. The restricted-token backend can keep sandbox receipts in
+the Windows LocalAppData known folder even when the fixture sets `LOCALAPPDATA`.
+
+```powershell
+. ./script/windows-env.ps1
+$env:CGO_ENABLED = '0'
+./script/windows-workspace.ps1 -PinnedHost
+```
+
+`TestNativeIdleResidentRenewal` requires separate desktop and synthetic Telegram
+passes. Each starts a private foreground Host with a fresh Store, sibling
+workspace and Notebook, and a loopback model. The first prompt must be accepted
+before aging activity. The replacement must read the projected history and
+retries must retain both owners and receipts without extra model requests.
+Omit `-PinnedHost` for just the seven workspace cases.
+
 To compare Host and sandbox runs in a checkout and linked worktree, use
 `go test -c` once per package and run the same binaries from the corresponding
 package directories. Keep the commit and temporary directory layout fixed.
