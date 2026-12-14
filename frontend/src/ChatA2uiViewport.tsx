@@ -12,14 +12,26 @@ export class CardViewport {
  private intersections?: IntersectionObserver;
  private measurements?: ResizeObserver;
 
- observe(node: HTMLElement, show: Slot['show']) {
-  const slot = {node, show};
+ observe(node: HTMLElement, setMounted: Slot['show']) {
+  const slot = {node, show(mounted: boolean) {
+   // A newly mounted neighbor may leave before its first resize delivery.
+   if (!mounted && node.firstElementChild && !node.style.getPropertyValue('--card-height')) {
+    const height = node.getBoundingClientRect().height;
+    if (height) node.style.setProperty('--card-height', `${height}px`);
+   }
+   // WebKit can clamp scrollTop while React swaps a placeholder and its
+   // surface, before :empty and the new contents agree. Reserve the last
+   // measured height until the commit, or clear it if the swap is canceled.
+   node.style.minHeight = !!node.firstElementChild === mounted ? '' : 'var(--card-height, 160px)';
+   setMounted(mounted);
+  }};
   this.slots.set(node, slot);
   this.intersections?.observe(node);
   this.measurements?.observe(node);
   return () => {
    this.intersections?.unobserve(node);
    this.measurements?.unobserve(node);
+   node.style.minHeight = '';
    this.slots.delete(node);
    this.nearby.delete(slot);
    this.mounted.delete(slot);
@@ -78,23 +90,28 @@ export class CardViewport {
   // Reconcile the whole React batch once. Keep the message's intrinsic width
   // stable when the last wide chart or fixed-width form leaves the window.
   const commits = new MutationObserver(records => {
-   let changed = false;
+   const changed = new Set<HTMLElement>();
    for (const record of records) {
     const slot = this.slots.get(record.target as Element);
     if (!slot) continue;
-    changed = true;
     const {node} = slot;
+    changed.add(node);
     if (node.querySelector('.chat-a2ui-form')) node.dataset.form = '';
     if (node.querySelector('.chat-a2ui-chart, [data-a2ui-width="fill"], .chat-a2ui-row :is(.chat-a2ui-column, .chat-a2ui-card, .chat-a2ui-field, .chat-a2ui-table)')) node.dataset.a2uiWidth = 'fill';
    }
-   if (changed) layout();
+   if (!changed.size) return;
+   // Resolve the batch with the space reserved, then reconcile the actual
+   // heights before paint, even when the new content is shorter.
+   void root.scrollHeight;
+   for (const node of changed) node.style.minHeight = '';
+   layout();
   });
   commits.observe(root, {childList:true, subtree:true});
   this.measurements = new ResizeObserver(entries => {
    for (const {target, contentRect} of entries) {
     const slot = this.slots.get(target);
     if (!slot || !target.firstElementChild || !contentRect.height) continue;
-    // These dimensions apply only while empty, including a lazy module load.
+    // Reuse these dimensions for placeholders and pending surface swaps.
     slot.node.style.setProperty('--card-height', `${contentRect.height}px`);
     slot.node.style.setProperty('--card-width', `${contentRect.width}px`);
    }
