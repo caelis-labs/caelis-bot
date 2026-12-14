@@ -12,6 +12,51 @@ export function approvalText(locale: Locale, key: string | undefined, fallback: 
 export function approvalTitle(value: Approval, locale: Locale) {
  return approvalText(locale, value.titleKey, value.title, {name: value.title});
 }
+
+// Preserve the relative prefix and the containing directory. Never resolve
+// a Worker's path against the desktop's filesystem.
+function filePreview(path: string) {
+ if(path.length<=64)return path;
+ const separator=path.includes('/')?'/':'\\';
+ const parts=path.split(separator);
+ const first=parts.findIndex(part=>part!==''&&part!=='.'&&part!=='..');
+ if(first<0||first>=parts.length-3)return path;
+ return [...parts.slice(0,first+1),'…',...parts.slice(-2)].join(separator);
+}
+
+// Drawer-only presentation. Native titles are display text, never evidence of
+// read/write access, sandbox confinement or the identity of a decision.
+export function approvalOperation(value: Approval, locale: Locale) {
+ const command=value.command;
+ if(command)return {
+  title:formatMessage(locale,command.bypassSandbox?'chat.approvalOutsideSandboxTitle':'chat.approvalCommandTitle'),
+  text:command.line,
+  preview:command.line,
+ };
+ const read=value.titleKey==='chat.approveAgentRead';
+ const nativeTitle=!value.titleKey&&(value.action==='permission'||
+  (value.action===value.title&&value.choices?.some(choice=>choice.scope==='allow_once'||choice.scope==='reject_once')));
+ if(!read&&!nativeTitle)return null;
+ const text=value.title;
+ const file=read?text:/^File ([^\r\n]+)$/.exec(text)?.[1];
+ // An unprojected request can include conflicting fields. Flag a positive
+ // marker for review without parsing the payload into a trusted command.
+ const bypass=/"BypassSandbox"\s*:\s*true\b/;
+ return {
+  title:formatMessage(locale,read?'chat.approvalReadTitle':file?'chat.approvalFileTitle':'chat.approvalOperationTitle'),
+  text,
+  preview:file?filePreview(file):text,
+  checkSandbox:bypass.test(value.details)||value.sections?.some(section=>bypass.test(section.text)),
+ };
+}
+
+export function onceChoices(choices: readonly Choice[]) {
+ if(choices?.length!==2||choices.some(choice=>choice.details))return null;
+ const allow=choices.find(choice=>choice.scope==='allow_once');
+ const reject=choices.find(choice=>choice.scope==='reject_once');
+ return allow&&reject?[reject,allow]:null;
+}
+
 export function approvalChoice(value: Choice, locale: Locale) {
  return approvalText(locale, value.labelKey, value.label);
 }

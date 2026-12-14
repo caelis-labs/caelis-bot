@@ -1529,7 +1529,8 @@ button.sent-file:focus-visible {
 }
 
 .approval-dock-panel .approval .approval-source {
-  color: var(--muted);
+  color: var(--ink);
+  font-weight: 500;
   margin-block: 0 6px;
 }
 
@@ -1555,7 +1556,21 @@ button.sent-file:focus-visible {
   border-radius: 7px;
 }
 
-/* The panel scrolls the original command and details together. */
+.approval:has(.approval-command-footer) .approval-action code {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.approval:has(.approval-command-footer > details[open]) .approval-action {
+  display: none;
+}
+
+.approval-dock-panel .approval .approval-command-footer pre {
+  max-block-size: 8lh;
+}
+
 .approval-dock-panel .approval pre {
   max-block-size: none;
   margin: 6px 0;
