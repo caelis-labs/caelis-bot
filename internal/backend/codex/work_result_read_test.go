@@ -15,7 +15,7 @@ import (
 
 func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 	for _, mode := range []string{
-		"success", "whole-page", "chunks", "full-pages", "revision-between-pages", "skipped-chunk", "failed-delivery", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected",
+		"success", "whole-page", "single-chunk", "chunks", "full-pages", "revision-between-pages", "skipped-chunk", "failed-delivery", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected",
 		"old-protocol", "malformed-revision", "already-read", "explicit-unread", "older-result", "folded-result",
 		"newer-unread-result", "interrupted-turn", "missing-message", "invalid-cursor", "history-failure", "unrelated",
 	} {
@@ -31,8 +31,13 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			const revision = "observed-opaque-revision"
 			var revised atomic.Bool
 			resultText := "Original Worker result"
-			if mode == "whole-page" || mode == "chunks" || mode == "folded-result" || mode == "skipped-chunk" {
+			if mode == "whole-page" || mode == "single-chunk" || mode == "folded-result" {
 				resultText = strings.Repeat("完整结果", 2000)
+			}
+			if mode == "chunks" || mode == "skipped-chunk" {
+				// Keep a gap between the initial chunk and the last byte even
+				// when a reply uses the full 31 KiB tool budget.
+				resultText = strings.Repeat("完整结果", 6000)
 			}
 			if mode == "full-pages" {
 				resultText = strings.Repeat("Full result. ", 150)
@@ -193,6 +198,9 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			}
 			if mode == "skipped-chunk" {
 				data := out.StructuredContent["data"].(map[string]any)
+				if data["complete"] != false || len(data["json"].(string)) >= data["totalBytes"].(int)-1 {
+					t.Fatal("fixture has no missing bytes")
+				}
 				skipped := map[string]any{"Fingerprint": data["sha256"], "Offset": data["totalBytes"].(int) - 1}
 				args["cursor"] = base64.RawURLEncoding.EncodeToString(raw(skipped))
 				last := call("read", args)
@@ -216,12 +224,18 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				}
 			}
 			switch mode {
-			case "success", "whole-page", "chunks", "full-pages", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected":
+			case "success", "whole-page", "single-chunk", "chunks", "full-pages", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected":
 				switch mode {
 				case "whole-page":
 					messages := out.StructuredContent["data"].(map[string]any)["messages"].([]api.TaskConversationMessage)
 					if len(messages) != 3 || messages[0].Text != "Earlier result" || messages[2].Text != resultText {
 						t.Fatal("original page was replaced")
+					}
+				case "single-chunk":
+					data := out.StructuredContent["data"].(map[string]any)
+					var payload struct{ Message api.TaskConversationMessage }
+					if data["complete"] != true || data["nextCursor"] != nil || json.Unmarshal([]byte(data["json"].(string)), &payload) != nil || payload.Message.Text != resultText {
+						t.Fatal("single chunk did not deliver the full original message")
 					}
 				case "chunks":
 				case "full-pages":
