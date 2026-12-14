@@ -1,6 +1,7 @@
 package workerread
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -32,6 +33,9 @@ func Deliverable(state api.WorkState, history *api.WorkerHistory, messages []api
 		}
 		final := item.Kind == "assistant" && item.WorkerPhase == "final_answer" && item.AsyncCallID == ""
 		m := byID[item.HistoryID]
+		if item.HistoryID != "" && item.AsyncCallID == "" && len(item.Artifacts) > 0 && (final || item.Text == "" && item.Kind == "assistant") && (m == nil || !slices.Equal(m.Artifacts, item.Artifacts)) {
+			return nil
+		}
 		if !final && (m == nil || len(m.Artifacts) == 0 || m.Text != "" || item.AsyncCallID != "") {
 			continue
 		}

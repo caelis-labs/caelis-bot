@@ -252,13 +252,7 @@ func (e *Engine) applyDraftWorkerState(s *session, state v2.StateUpdate, resumed
 		}
 	}
 	if s.Phase == "completed" {
-		for i := len(s.Items) - 1; i >= 0; i-- {
-			item := &s.Items[i]
-			if item.TurnKey == s.Turn && item.Kind == "assistant" && (item.Text != "" || len(item.Artifacts) != 0) {
-				item.WorkerPhase = "final_answer"
-				break
-			}
-		}
+		markWorkerAnswer(s.Items, s.Turn)
 	}
 	if t != nil {
 		if t.stopRequest != "" {

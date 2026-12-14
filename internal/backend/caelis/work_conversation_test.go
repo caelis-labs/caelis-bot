@@ -299,3 +299,28 @@ func TestWorkerHistoryPageUsesCaelisNativeCursorAndRetainsText(t *testing.T) {
 		t.Fatal("history read traversed unrequested pages", reads)
 	}
 }
+
+func TestWorkerConversationFinalSegmentNeedsCompletedLifecycle(t *testing.T) {
+	transcript := newWorkerTranscript("s")
+	tool := json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call"}`)
+	for _, event := range []wire.Envelope{
+		workerHistoryMessage("p", "t", "agent_message_chunk", "progress", true),
+		{Kind: "session/update", TurnId: pointer("t"), Update: &tool},
+		workerHistoryMessage("a", "t", "agent_message_chunk", "part one", true),
+		workerHistoryMessage("b", "t", "agent_message_chunk", "part two", true),
+	} {
+		if err := transcript.apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(transcript.Final) != 0 {
+		t.Fatal("closed bubbles became a result")
+	}
+	if err := transcript.apply(wire.Envelope{Kind: "caelis/lifecycle", TurnId: pointer("t"), Lifecycle: &wire.LifecycleEvent{State: "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	items := transcript.current()
+	if len(items) != 3 || items[0].WorkerPhase != "" || items[1].WorkerPhase != "final_answer" || items[2].WorkerPhase != "final_answer" {
+		t.Fatal(items)
+	}
+}
