@@ -3,7 +3,6 @@ package caelis
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,7 +32,7 @@ func (h *nativeHostFixture) start(t *testing.T, ctx context.Context) {
 	defer cancel()
 	pid, err := h.startReady(ready)
 	if err != nil {
-		t.Fatalf("private Host readiness (PID %d): %v", pid, err)
+		t.Fatalf("private Host readiness: %v", err)
 	}
 	t.Logf("private foreground Host PID %d ready in %s", pid, time.Since(started).Round(time.Millisecond))
 }
@@ -67,8 +66,7 @@ func (h *nativeHostFixture) waitReady(ctx context.Context, p *hostfixture.Proces
 		last = err
 		select {
 		case <-p.Done():
-			err := p.Wait(ctx)
-			return fmt.Errorf("foreground Host exited before readiness (exit error: %v)", err)
+			return h.StartupExitError(p)
 		case <-ctx.Done():
 			return errors.Join(ctx.Err(), last)
 		case <-tick.C:

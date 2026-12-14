@@ -25,6 +25,7 @@ type Store struct {
 	Binary     string
 	Env        []string
 	foreground *Process
+	earlyExit  bool
 	observed   map[int]processIdentity
 	forced     []int
 }
@@ -124,6 +125,17 @@ func (s *Store) cleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	err := s.stop(ctx)
+	if s.earlyExit {
+		// Never export an early-exit Store, even with failure retention enabled.
+		if err != nil {
+			t.Error("private Host cleanup could not confirm shutdown")
+		} else if os.RemoveAll(s.Root) != nil {
+			t.Error("private Host cleanup could not remove fixture")
+		} else {
+			t.Log("private Host cleanup verified exit and removed fixture")
+		}
+		return
+	}
 	if len(s.forced) > 0 {
 		t.Logf("forced exit requested for private processes %v", s.forced)
 	}

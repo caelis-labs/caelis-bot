@@ -546,6 +546,9 @@ original Session on a new managed Host. The readiness case uses a subprocess
 that stays alive without publishing discovery.
 
 Set `CAELIS_BOT_TEST_EVIDENCE_DIR` to a private directory on the same filesystem
-to retain a failed fixture after verified process exit. Default cleanup removes
+to retain a failed fixture after verified process exit. An exit before foreground
+readiness in the native Host fixture always bypasses retention. The test reports
+the exit code, furthest observed Store marker and allowlisted stage and error
+class from the last log line. These are diagnostic hints. Default cleanup removes
 the fixture. If teardown cannot confirm exit, the test reports the cleanup
 error and leaves the original path available for diagnosis.
