@@ -57,6 +57,19 @@ type Record struct {
 	RetryAfterMS        int64     `json:"retryAfterMs,omitempty"`
 }
 
+// SetLocalStateFailure classifies a checkpoint or readback wait without
+// attaching the owner's identifiers. A timeout does not settle the writer.
+func (r *Record) SetLocalStateFailure(err error) bool {
+	failure := localstate.DescribeFailure(err)
+	if failure.Stage == "" {
+		return false
+	}
+	r.Phase = failure.Stage
+	r.ProcessingMS = failure.ElapsedMS
+	r.Reason = failure.Reason()
+	return true
+}
+
 type Logger struct {
 	queue     chan Record
 	dropped   atomic.Uint64
