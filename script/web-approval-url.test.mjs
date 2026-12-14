@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync} from 'node:fs';
-import {withWebEpochProof} from './frontend-tests.mjs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {readWebEpochProof,webEpochProof} from './frontend-tests.mjs';
 import {stripTypeScriptTypes} from 'node:module';
 import {ConversationOrder} from '../frontend/src/chat-observation.ts';
 
@@ -101,12 +103,28 @@ test('URL page submission has only the original adapter receipt and never persis
  assert.equal(sessionStorage.getItem('caelisbot.pending-operations'),null,'form values/duplicate Web receipt must not persist');
 });
 
-// Inputs come from actual Go Service/HTTP/SSE handlers. Only browser delivery
-// timing is controlled; no sends, approvals or effect receipts are replayed.
-test('reset then HTTP B then cached A cannot retire the current Runtime',async t=>{
- const readProof=file=>JSON.parse(readFileSync(file,'utf8'));
- const prepared=process.env.CAELIS_BOT_TEST_EPOCH_PREPARED;
- const proof=prepared?readProof(prepared):withWebEpochProof(readProof),order=new ConversationOrder();
+test('Web epoch proof requires a named Go pass and fresh output', t=>{
+ const dir=mkdtempSync(join(tmpdir(),'bot-proof-test-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'proof.json');
+ const pass={status:0,stdout:'--- PASS: TestChatResetCacheEpochSequence (0.01s)\nPASS\n',stderr:''};
+ assert.throws(()=>readWebEpochProof(pass,file),{code:'ENOENT'});
+ writeFileSync(file,'{}');
+ assert.throws(()=>readWebEpochProof(pass,file),/lacks the SSE reset/);
+ writeFileSync(file,'{"reset_observed":true}');
+ for(const stdout of ['--- SKIP: TestChatResetCacheEpochSequence (0.00s)\nPASS\n','--- PASS: TestOther (0.00s)\nPASS\n']){
+  assert.throws(()=>readWebEpochProof({...pass,stdout},file),/requires a passing TestChatResetCacheEpochSequence/);
+ }
+ assert.throws(()=>readWebEpochProof({...pass,status:1},file),/execution failed/);
+});
+
+// Match internal/websurface.testServerConfig. Only this case needs the Unix
+// service. The browser delivery order is controlled and no effects are replayed.
+const serviceAvailable=process.platform==='linux'||process.platform==='darwin';
+test('reset then HTTP B then cached A cannot retire the current Runtime',{
+ skip:serviceAvailable?false:'Web service requires Linux or macOS (use WSL on Windows)',
+},async t=>{
+ const proof=webEpochProof(),order=new ConversationOrder();
  let httpReads=0;
  const f=browser(t,(path,body)=>{
   if(httpReads++===0)return {body:{value:proof.http_current}};

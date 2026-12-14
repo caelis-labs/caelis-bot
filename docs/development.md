@@ -358,8 +358,9 @@ Invoke-BotCommand npm.cmd ci
 
 Run `./script/check-windows.ps1` for the full Windows check. To isolate failures
 in the same shell (`GOWORK=off`), build before testing assets so the bundle
-contains `frontend/dist/ASSET-LICENSE.md`. The frontend runner compiles and
-runs a Go HTTP/SSE fixture on loopback to produce its own temporary `proof.json`.
+contains `frontend/dist/ASSET-LICENSE.md`. Only Linux and macOS support the Web service
+fixture. There the frontend runner requires the named Go HTTP/SSE test to pass
+and produce a fresh `proof.json` on loopback.
 
 ```powershell
 Invoke-BotCommand npm.cmd run build
@@ -370,8 +371,9 @@ Invoke-BotCommand go test -p 1 -count=1 -v -run '^TestBotProjectProjectionAndWor
 
 Windows CI uses `-NativeOnly`. It requires explicit passes for the selected
 Notebook, Codex projection, Worker isolation and Python lock cases in
-`script/windows-workspace.ps1`. It also runs the asset junction and Web HTTP/SSE
-tests without npm installation. The built license check still needs the full build.
+`script/windows-workspace.ps1`. It also runs the asset junction and portable Web
+tests without npm installation. Native Windows explicitly skips only the Web
+case that needs the Unix service. The built license check needs the full build.
 To compare Host and sandbox runs in a checkout and linked worktree, use
 `go test -c` once per package and run the same binaries from the corresponding
 package directories. Keep the commit and temporary directory layout fixed.
