@@ -271,7 +271,13 @@ func (s *Session) maintainConfigurations(ctx context.Context) error {
 	if !due {
 		return nil
 	}
-	err := s.recoverConfigurations(ctx)
+	// Maintenance only reads already journaled receipts and current
+	// configuration. Keep a confirmed receipt if its readback yields.
+	// A user interrupt does not consume a configuration retry.
+	err := s.pollRead(ctx, "configuration", s.recoverConfigurations)
+	if errors.Is(err, errObservationYielded) {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.configurationRecoveryPendingLocked() {

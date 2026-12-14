@@ -1208,7 +1208,9 @@ func (s *Session) refreshSelected(ctx context.Context, selected observationPlan)
 	if !s.retainedWorkers && selected.includes("configuration") {
 		if err := s.pollTarget(ctx, "configuration", "resident", func() error {
 			return s.maintainConfigurations(ctx)
-		}); err != nil {
+		}); errors.Is(err, errObservationYielded) {
+			return err
+		} else if err != nil {
 			s.componentError("configuration", "", err)
 		}
 	}

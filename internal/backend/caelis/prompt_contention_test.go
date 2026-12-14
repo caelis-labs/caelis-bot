@@ -21,7 +21,7 @@ import (
 // A passive GET can stall for the whole observation budget. Human input
 // should reach its only POST while that server is still withholding the GET.
 func TestPromptBypassesBlockedObservation(t *testing.T) {
-	for _, path := range []string{"/initialize", "/sessions/main/state", "/sessions/worker/state"} {
+	for _, path := range []string{"/initialize", "/sessions/main/state", "/sessions/worker/state", "/operations/original-receipt", "/sessions/main/configuration"} {
 		t.Run(path, func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -44,6 +44,15 @@ func TestPromptBypassesBlockedObservation(t *testing.T) {
 				}
 			})
 			s.state.StoreID = "store"
+			if path == "/operations/original-receipt" || path == "/sessions/main/configuration" {
+				s.streams["main"] = true
+				record := typedRecord{ReceiptID: "original-receipt", Path: "/sessions/main/configuration", Outcome: "unknown", Body: json.RawMessage("{}")}
+				if path == "/sessions/main/configuration" {
+					record.Outcome = "committed"
+					delete(s.state.Configurations, "main")
+				}
+				s.state.Typed["prior"] = record
+			}
 			if path == "/sessions/worker/state" {
 				s.streams["main"] = true
 				s.state.Workers["working"] = worker{Binding: wire.SessionBinding{SessionId: "worker"}}
@@ -71,6 +80,14 @@ func TestPromptBypassesBlockedObservation(t *testing.T) {
 				cancel()
 				<-done
 				t.Fatal("prompt still waiting for passive GET")
+			}
+			if path == "/operations/original-receipt" || path == "/sessions/main/configuration" {
+				s.mu.Lock()
+				retryable := s.configurationRecoveryPendingLocked() && s.configurationRetryAt.IsZero() && s.state.Typed["prior"].ReceiptID == "original-receipt"
+				s.mu.Unlock()
+				if !retryable {
+					t.Fatal("yield consumed the configuration receipt or charged a failure")
+				}
 			}
 		})
 	}

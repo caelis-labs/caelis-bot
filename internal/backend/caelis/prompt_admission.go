@@ -100,8 +100,9 @@ func (s *Session) yieldObservationsLocked(selected observationPlan) {
 	clear(selected)
 }
 
-// A yielded read cannot publish state, spend a failure retry, clear an idle
-// proof or disconnect the Host.
+// Yield passive reads only. An interrupted GET cannot supply evidence,
+// spend a retry, clear an idle proof or disconnect the Host. Completed
+// requests in the same pass keep their own receipts.
 func (s *Session) pollRead(ctx context.Context, key string, read func(context.Context) error) error {
 	selected, _ := ctx.Value(pollingKey{}).(observationPlan)
 	if selected == nil || key != "" && !selected[key] {
