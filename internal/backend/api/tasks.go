@@ -178,11 +178,12 @@ type TaskHistoryQuery struct {
 	Offset, Limit                                     int
 }
 type TaskHistoryEntry struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"createdAt,omitempty"`
-	Environment string `json:"environment"`
+	PendingUserApprovals int    `json:"pendingUserApprovals,omitempty"`
+	ID                   string `json:"id"`
+	Title                string `json:"title"`
+	Status               string `json:"status"`
+	CreatedAt            string `json:"createdAt,omitempty"`
+	Environment          string `json:"environment"`
 }
 
 // TaskFinishToken binds inspection to the original owner/task/native generation.

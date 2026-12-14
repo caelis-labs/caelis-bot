@@ -221,3 +221,38 @@ func TestDraftCommandDisclosurePreservesUnknownSandboxAndOriginalScope(t *testin
 		}
 	}
 }
+
+func TestStoppingWorkerRefusesOutstandingChoice(t *testing.T) {
+	e, m, _ := receiptFixture(t)
+	task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "start-approval", Prompt: "fixture-command-permission"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := waitFor(t, e, func(s api.Snapshot) bool { return len(s.Approvals) == 1 }).Approvals[0]
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.workers[task.ID]
+	// Reproduce the interval between stop admission and the permission handler exiting.
+	s.active.stopSent = true
+	defer func() { s.active.stopSent = false }()
+	if visible := publicApprovals(s); len(visible) > 0 && visible[0].Available != nil && *visible[0].Available {
+		t.Error("stop still offers a live approval")
+	}
+	if _, err := pendingDecision(s, api.Decision{ID: card.ID, Choice: card.Choices[0].ID}); err == nil {
+		t.Error("stop still admits the original choice")
+	}
+}
+
+func TestWorkerRowsUseOnlyMatchingInputReceipt(t *testing.T) {
+	row := api.Item{ID: "message", RequestID: "message", Kind: "user", TurnKey: "run", Status: "unknown"}
+	for _, tc := range []struct{ kind, turn, outcome, want string }{
+		{"send", "run", "accepted", "completed"}, {"send", "run", "unknown", "unknown"},
+		{"send", "other", "accepted", "unknown"}, {"stop", "run", "accepted", "unknown"},
+	} {
+		s := &session{savedSession: savedSession{Operations: map[string]operation{"message": {Kind: tc.kind, Turn: tc.turn, Outcome: tc.outcome, Terminal: "interrupted"}}}}
+		got := projectWorkerSessionItems(s, []api.Item{row}, false)
+		if got[0].Status != tc.want {
+			t.Errorf("%+v: %q", tc, got[0].Status)
+		}
+	}
+}

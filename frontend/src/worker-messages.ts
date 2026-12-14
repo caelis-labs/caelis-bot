@@ -6,6 +6,7 @@ export type WorkerMessage = {
  id:string;
  role:'user'|'assistant'|'tool'|'summary';
  turnKey?:string;
+ requestId?:string;
  phase?:string;
  tool?:Item;
  interactionNotice?:Item;
@@ -75,7 +76,7 @@ function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  if(item.kind==='reasoningSummary'&&item.text.trim())return {...base,role:'summary',text:item.text};
  if(item.kind==='user'||item.kind==='assistant'){
   const text=stored&&historyCoversObservation(stored.text,item.text)?stored.text:item.text;
-  if(text||artifacts.length)return {...base,role:item.kind,text};
+  if(text||artifacts.length)return {...base,role:item.kind,text,...(exactWorkerInput(item)?{requestId:item.requestId}:{})};
  }
  if(artifacts.length)return {...base,role:'assistant',text:''};
 }
@@ -142,7 +143,9 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
   const row=projectItem(item,stored);
   if(!row)continue;
   // Bounded observations can arrive after a newer persisted completion.
-  if(conversation?.history&&stored?.status&&!workerItemActive(stored.status)&&workerItemActive(row.status)){
+  const settledInput=stored?.requestId&&stored.requestId===row.requestId&&stored.turnKey===row.turnKey&&
+   (stored.status==='completed'||stored.status==='rejected')&&row.status==='unknown';
+  if(settledInput||conversation?.history&&stored?.status&&!workerItemActive(stored.status)&&workerItemActive(row.status)){
    const links=mergeWorkerLinks(stored.links,row.links);
    observed.set(id,{...stored,artifacts:row.artifacts,...(links?.length?{links}:{})});
   }else{

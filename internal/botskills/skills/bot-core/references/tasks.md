@@ -129,6 +129,10 @@ window offers that action. After a user action, read the original task or reques
 receipt before attempting a continuation yourself. Closing the window leaves
 the Worker running.
 
+An interrupted run does not settle the delivery of a follow-up. Use
+`reconcile` with the original task and request ID. Keep unknown delivery
+unconfirmed and do not resend the message.
+
 Chat Stop does not stop independent Workers. Use `bot_tasks` `stop` for obsolete
 running work and inspect its result before replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish
@@ -140,6 +144,11 @@ resource cleanup or record what must wait using [Resources](resources.md).
 `createdAfter` (inclusive), `createdBefore` (exclusive), `offset`, `limit` (max 50)
 and `order` (`desc` by default, or `asc`). Dates use RFC3339 with a timezone.
 Undated old records stay undated. Refresh offset pages if tasks arrived meanwhile.
+
+When `list` or `observe` reports `pendingUserApprovals`, the Worker is waiting
+for the user even if its status is running and `bot_interactions` is empty.
+Point the user to the original approval card for that task. Do not guess or
+request hidden details, decide on the user's behalf, or retry the operation.
 
 `read` returns completed User and Assistant messages in order, ten by default
 (`offset`/`limit`). A page can be shorter than `limit`. Follow `nextOffset`

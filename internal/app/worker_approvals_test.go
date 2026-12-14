@@ -86,6 +86,12 @@ func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) 
 	if got := whenLost.Snapshot.Approvals; !whenLost.Changed || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || *got[0].Available {
 		t.Fatal("original owner loss was not projected through the live read", got)
 	}
+	if cards := a.WorkerApprovals(); len(cards) != 0 {
+		t.Fatal("unavailable approval remained actionable for resident")
+	}
+	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); err == nil || len(old.decisions) != 0 {
+		t.Fatal("unavailable approval dispatched a decision")
+	}
 	old.snapshot.Connection = "ready"
 	reconnected := a.Backend.ChatSnapshot(whenLost.Snapshot.Revision, whenLost.Snapshot.BotStatus, whenLost.Snapshot.ProcessEpoch)
 	if got := reconnected.Snapshot.Approvals; !reconnected.Changed || len(got) != 1 || got[0].Available == nil || !*got[0].Available {

@@ -105,20 +105,27 @@ type interaction struct {
 	recordCard   bool
 }
 
+// Stop admission and permission replies share the engine lock. A callback
+// can still be waiting for the cancel write after this turn has been fenced.
+func (s *session) canDecide(i *interaction) bool {
+	if i == nil || i.answer == nil || s.active == nil || s.active != i.turn ||
+		s.active.stopSent || s.active.stopRequest != "" || s.connection == nil || s.connection.rpc == nil {
+		return false
+	}
+	select {
+	case <-s.connection.rpc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
 func publicApprovals(s *session) []api.Approval {
 	out := slices.Clone(s.approvalHistory)
-	connected := s.connection != nil && s.connection.rpc != nil
-	if connected {
-		select {
-		case <-s.connection.rpc.Done():
-			connected = false
-		default:
-		}
-	}
 	for _, p := range s.approvals {
 		if p.answer != nil || p.recordCard {
 			card := p.card
-			card.Available = new(connected && s.active == p.turn)
+			card.Available = new(s.canDecide(p))
 			out = append(out, card)
 		}
 	}
@@ -165,7 +172,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 			e.mu.Lock()
 		}
 	}
-	if s.connection != c || s.active == nil || s.active.stopSent || c.worker && s.unknownDraftWorkerState() {
+	if s.connection != c || s.active == nil || s.active.stopSent || s.active.stopRequest != "" || c.worker && s.unknownDraftWorkerState() {
 		e.mu.Unlock()
 		return api.Decision{}, false
 	}
@@ -472,7 +479,7 @@ func (s *session) recordDecision(in api.WorkDecision, validation error) (existin
 
 func pendingDecision(s *session, d api.Decision) (*interaction, error) {
 	i := s.approvals[d.ID]
-	if i == nil || i.answer == nil || s.active != i.turn || s.connection == nil {
+	if !s.canDecide(i) {
 		return nil, api.DecisionValidationError{Message: "The original ACP request is no longer pending."}
 	}
 	if !slices.ContainsFunc(i.card.Choices, func(choice api.Choice) bool { return choice.ID == d.Choice }) {

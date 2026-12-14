@@ -89,6 +89,8 @@ type WorkState struct {
 	// SteerToken binds a single active execution. This is independent of
 	// session-wide permission to insert prompts while a Worker is busy.
 	SteerToken string `json:",omitempty"`
+	// Only a count crosses the task query boundary for user-only approvals.
+	PendingUserApprovals int `json:",omitempty"`
 	// InputReceipt identifies the original prompt independently of execution status.
 	InputReceipt *WorkOperation `json:",omitempty"`
 	StartReceipt *WorkOperation `json:",omitempty"`

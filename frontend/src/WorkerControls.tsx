@@ -1,4 +1,4 @@
-import {type ReactNode,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {createContext,useContext,type ReactNode,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
@@ -15,6 +15,37 @@ type ControlState={
  stop?:{token:string;outcome:string};
 };
 const emptyControls:ControlState={draft:{text:''},requestID:''};
+
+export const WorkerDelivery=createContext<{
+ id:string;canEdit:boolean;refresh:()=>void;outstanding?:string;receipt?:Receipt|null;
+}|null>(null);
+
+// The composer owns the receipt for its own draft. A message sent by the
+// resident has no local draft, including when the user reopens the task.
+export function UnconfirmedWorkerInput({request}:{request:string}){
+ const {t}=useI18n();
+ const delivery=useContext(WorkerDelivery)!;
+ const {id,receipt,outstanding,refresh,canEdit}=delivery;
+ const [checking,setChecking]=useState(false);
+ const [checked,setChecked]=useState<{task:string;receipt:Receipt}>();
+ const proof=checked?.task===id&&checked.receipt.id===request?checked.receipt:receipt?.id===request?receipt:undefined;
+ if(proof?.outcome==='accepted')return null;
+ if(proof?.outcome==='rejected')return <p className="worker-input-status" data-state="rejected">{t('chat.workbenchInputRejected')}</p>;
+ const check=async()=>{
+  setChecking(true);
+  try{
+   const result=await backend<Receipt>('WorkerTaskReceipt',id,request);
+   if(result.id===request&&(result.outcome==='accepted'||result.outcome==='rejected'))setChecked({task:id,receipt:result});
+  }catch{/* Keep the original delivery unconfirmed. */}
+  finally{setChecking(false);refresh();}
+ };
+ return <p className="worker-input-status" data-state="unknown" role="status">
+  {t('chat.workbenchInputUnconfirmed')}{' '}
+  {outstanding!==request&&<button type="button" className="worker-receipt-check" disabled={!canEdit||checking} onClick={check}>
+   <ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}
+  </button>}
+ </p>;
+}
 
 export function WorkerControls({id,title,value,unavailable,canEdit,refresh,requests}:{id:string;title:string;value?:WorkerTaskObservation;unavailable:boolean;canEdit:boolean;refresh:()=>void;requests?:ReactNode}){
  const {t}=useI18n();

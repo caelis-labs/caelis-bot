@@ -520,7 +520,7 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 	s.Operations[t.request] = op
 	if saveErr := s.save(); saveErr != nil {
 		s.LastReceipt.Outcome = priorOutcome
-		op.Outcome, op.Rejection = priorOutcome, ""
+		op.Outcome, op.Rejection, op.Terminal = priorOutcome, "", ""
 		s.Operations[t.request] = op
 		s.Phase = "unknown"
 		s.lost = true

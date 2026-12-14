@@ -188,7 +188,8 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
    (!options.activeTurn || !turn.turnKey || options.activeTurn === turn.turnKey)
   ? classifyWorkerTerminalStatus(options.taskStatus)
   : undefined;
- const terminalState = classifyWorkerTerminalStatus(options.turnStatus) ?? taskTerminal;
+ const turnTerminal = classifyWorkerTerminalStatus(options.turnStatus);
+ const terminalState = turnTerminal ?? taskTerminal;
  const latestActive = !!options.isLatestTurn && activeTaskStatuses.has(options.taskStatus ?? '');
  const running = !options.historic && !terminalState && (options.activeTurn
   ? turn.turnKey === options.activeTurn || (!turn.turnKey && latestActive)
@@ -198,7 +199,9 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
   return {input, process: body, running: true};
  }
 
- if (input && (input.status === 'rejected' || input.status === 'unknown') && body.length === 0) {
+ // A stopped execution can have no attributed output and no insertion
+ // receipt. Only the original turn can settle this row's execution status.
+ if (body.length === 0 && (input?.status === 'rejected' || (input?.status === 'unknown' && turnTerminal !== 'cancelled'))) {
   return {input, process: [], running: false};
  }
 

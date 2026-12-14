@@ -14,9 +14,11 @@ import (
 
 type historyRow struct {
 	entry             api.TaskHistoryEntry
-	prompt            string
+	prompt, execution string
 	created, sequence int64
 }
+
+type approvalWait struct{ task, execution string }
 
 // Publish only committed, owned history. Listing must not wait behind an
 // adapter's state lock or turn an unrelated observation into a ledger write.
@@ -34,7 +36,7 @@ func (m *Manager) publishHistory() {
 		if r.CreatedAt != 0 {
 			entry.CreatedAt = time.UnixMilli(r.CreatedAt).UTC().Format(time.RFC3339Nano)
 		}
-		rows = append(rows, historyRow{entry: entry, prompt: r.OriginalPrompt, created: r.CreatedAt, sequence: r.Sequence})
+		rows = append(rows, historyRow{entry: entry, prompt: r.OriginalPrompt, execution: r.Execution, created: r.CreatedAt, sequence: r.Sequence})
 	}
 	m.history.Store(&rows)
 }
@@ -97,7 +99,13 @@ func (m *Manager) QueryTaskHistory(q api.TaskHistoryQuery) ([]api.TaskHistoryEnt
 	}
 	end := min(len(matches), q.Offset+q.Limit)
 	out := make([]api.TaskHistoryEntry, 0, end-q.Offset)
+	// Only project the current wait onto the same committed execution.
+	// Never acquire the adapter lock or persist transient approval state.
+	waits := m.approvalWaits.Load()
 	for _, item := range matches[q.Offset:end] {
+		if waits != nil && !terminal(item.entry.Status) {
+			item.entry.PendingUserApprovals = (*waits)[approvalWait{item.entry.ID, item.execution}]
+		}
 		out = append(out, item.entry)
 	}
 	return out, nil

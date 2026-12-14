@@ -304,6 +304,13 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	}
 	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.workerStopKey(), Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
 	v.Task.CanPromptWhileActive = canPromptWhileActive
+	for _, p := range s.approvals {
+		card := p.card
+		if s.canDecide(p) && card.TaskID == s.Task.ID && card.TurnKey == s.Turn &&
+			card.Status == "pending" && !card.HistoryOnly && !card.GuardianEligible() {
+			v.PendingUserApprovals++
+		}
+	}
 	if s.recovering && v.Task.Status == "unknown" || s.active == nil && len(s.draftPrompts) > 0 {
 		v.Task.Status = "sending"
 	}
@@ -368,6 +375,19 @@ func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.Tas
 			items = items[start:end]
 		}
 		history.Items = projectWorkerSessionItems(s, items, false)
+		for _, item := range history.Items {
+			op, ok := s.workerInputOperation(item)
+			if !ok || op.Outcome == "rejected" || op.Outcome != "accepted" && op.Terminal != "interrupted" {
+				continue
+			}
+			switch op.Terminal {
+			case "completed", "failed", "interrupted":
+				if history.TurnStatuses == nil {
+					history.TurnStatuses = make(map[string]string)
+				}
+				history.TurnStatuses[item.TurnKey] = op.Terminal
+			}
+		}
 		if paged {
 			return []api.TaskConversationMessage{}, nil
 		}
@@ -432,11 +452,30 @@ func (e *Engine) ObserveWork(_ context.Context, id string) (api.WorkObservation,
 	return api.WorkObservation{Revision: strconv.FormatUint(e.revision, 10), State: e.workerState(s), Approvals: publicApprovals(s), Items: items, Owner: e.workCapabilities(s)}, nil
 }
 
+// A prompt's final execution state and insertion outcome are independent.
+// Session activity and stop receipts cannot prove insertion.
+func (s *session) workerInputOperation(item api.Item) (operation, bool) {
+	if item.Kind != "user" || item.RequestID == "" || item.ID != item.RequestID || item.TurnKey == "" {
+		return operation{}, false
+	}
+	op := s.Operations[item.RequestID]
+	return op, (op.Kind == "start" || op.Kind == "send") && op.Turn == item.TurnKey
+}
+
 func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []api.Item {
 	items := projectWorkerItems(source, bounded)
 	for i := range items {
-		if item := &items[i]; item.Kind == "user" && (item.Status == "pending" || item.Status == "unknown") && s.receiptPendingLocked(item.RequestID) {
-			item.Status = "pending"
+		item := &items[i]
+		if item.Status == "pending" || item.Status == "unknown" {
+			op, ok := s.workerInputOperation(*item)
+			switch {
+			case ok && op.Outcome == "accepted":
+				item.Status = "completed"
+			case ok && op.Outcome == "rejected":
+				item.Status = "rejected"
+			case item.Kind == "user" && s.receiptPendingLocked(item.RequestID):
+				item.Status = "pending"
+			}
 		}
 		items[i] = projectWorkerItemMedia(s, items[i])
 	}
