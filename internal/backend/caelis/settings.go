@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -118,8 +119,31 @@ func configuredResidentModel(config wire.SessionConfiguration, model api.WorkExe
 }
 
 func (s *Session) updateResidentModel(ctx context.Context, current wire.SessionConfiguration, model api.WorkExecutionSettings) error {
-	_, err := s.updateConfiguration(ctx, current.SessionId, "settings-"+rand.Text(), string(current.Revision),
-		map[string]any{"model": model.Model, "reasoning_effort": model.Effort, "service_tier": model.ServiceTier})
+	patch := map[string]any{"model": model.Model, "reasoning_effort": model.Effort, "service_tier": model.ServiceTier}
+	// ACP profiles reject native source consent. Clear only Bot's own rules
+	// in the same revision-fenced model switch.
+	if isACPSelector(model.Model) && !isACPSelector(current.Profile.Model) && len(current.Profile.McpServers) != 0 &&
+		slices.Contains(s.info.Capabilities, mcpConsentCapability) {
+		cfg, servers, err := consentConfiguration(ctx, s.client, current.SessionId)
+		if err != nil {
+			return err
+		}
+		if cfg.Revision != current.Revision {
+			return api.ErrConversationRenewalDeferred
+		}
+		for i := range servers {
+			if servers[i].Name == privateBotService && len(servers[i].Rules) > 0 {
+				if !slices.ContainsFunc(s.profile.McpServers, func(local wire.SessionMCPServer) bool {
+					return sameMCPServer(local, servers[i].SessionMCPServer)
+				}) {
+					return api.ErrConversationRenewalDeferred
+				}
+				servers[i].Rules = nil
+				patch["mcp_servers"] = servers
+			}
+		}
+	}
+	_, err := s.updateConfiguration(ctx, current.SessionId, "settings-"+rand.Text(), string(current.Revision), patch)
 	return err
 }
 

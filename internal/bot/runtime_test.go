@@ -361,6 +361,21 @@ func TestCaelisResidentBridgeKeepsHostAccessControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	launch := strings.Repeat("1", 64)
+	for _, invalid := range []toolRequest{
+		{Token: "other", Scope: launch},
+		{Token: connection.Token, Scope: "incomplete"},
+		{Token: connection.Token, Scope: launch, Name: "tasks"},
+		{Token: connection.Token, Scope: launch, ID: json.RawMessage(`1`)},
+	} {
+		invalid.Version = residentLaunchVersion
+		if !forward(connection.Endpoint, invalid).IsError {
+			t.Fatal("invalid private launch admitted")
+		}
+	}
+	if digest, _ := config.CaelisMCPSource(path); digest != "" {
+		t.Fatal("unverified launch reached the consent adapter")
+	}
 	call := toolRequest{Token: connection.Token, ID: json.RawMessage(`"stdio:call"`), Version: caelisMCPBridgeVersion,
 		Name: "tasks", Arguments: json.RawMessage(`{"request":{"type":"list"}}`)}
 	if out := forward(connection.Endpoint, call); out.IsError {

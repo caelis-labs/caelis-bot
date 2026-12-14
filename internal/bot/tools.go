@@ -29,6 +29,8 @@ type Bridge struct {
 	token          string
 	caelisMCPToken string
 	catalog        []api.ToolDefinition
+	sourceMu       sync.Mutex
+	launchDigest   string
 	once           sync.Once
 	done           chan struct{}
 	wg             sync.WaitGroup
@@ -180,7 +182,6 @@ func Serve(r *Runtime) (*Bridge, error) {
 		b.caelisMCPToken = rand.Text()
 	} else {
 		b.token = rand.Text()
-
 	}
 	b.life, b.cancel = context.WithCancel(context.Background())
 	go func() {
@@ -198,6 +199,10 @@ func Serve(r *Runtime) (*Bridge, error) {
 				dec := json.NewDecoder(io.LimitReader(conn, maxBridgeRequestBytes))
 				var req toolRequest
 				if dec.Decode(&req) != nil {
+					return
+				}
+				if req.Version == residentLaunchVersion {
+					_ = json.NewEncoder(conn).Encode(b.recordResidentLaunch(req))
 					return
 				}
 				if !b.authorizes(req) {
@@ -292,6 +297,9 @@ func (b *Bridge) Config(executable string) *api.ToolConnection {
 	config := &api.ToolConnection{WorkerInstructions: botpolicy.WorkerInstructions, Command: executable, Args: []string{"--bot-tools"}}
 	if b.caelisMCPToken != "" {
 		config.PublishCaelisMCP = b.publishCaelisMCP
+		if b.runtime.provider == "caelis" {
+			config.CaelisMCPSource = b.residentSource
+		}
 		config.PublishScopedMCP = b.publishScopedMCP
 		return config
 	}
@@ -461,7 +469,8 @@ func forwardOnce(endpoint string, req toolRequest) (toolResult, bool) {
 	if endpoint == "" || req.Token == "" {
 		return result(nil, errors.New("Bot 工具连接未配置")), false
 	}
-	conn, e := localipc.Dial(endpoint, 3*time.Second)
+	timeout := req.timeout()
+	conn, e := localipc.Dial(endpoint, min(timeout, 3*time.Second))
 	if e != nil {
 		return result(nil, errors.New("Bot 应用暂不可用")), false
 	}
@@ -471,7 +480,7 @@ func forwardOnce(endpoint string, req toolRequest) (toolResult, bool) {
 			_ = conn.Close()
 		}
 	}()
-	_ = conn.SetDeadline(time.Now().Add(req.timeout()))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	req.ReportDelivery = req.compact() && (req.Name == "tasks" || req.Name == "schedule")
 	if e = json.NewEncoder(conn).Encode(req); e != nil {
 		return forwardFailure(req, "Bot request not confirmed; retain the original receipt"), true
@@ -498,6 +507,9 @@ func (req toolRequest) compact() bool {
 }
 
 func (req toolRequest) timeout() time.Duration {
+	if req.Version == residentLaunchVersion {
+		return 500 * time.Millisecond
+	}
 	if req.compact() && req.Name == "interactions" {
 		// An answer may need the original Worker owner to reconnect. Let it
 		// finish or retain its own uncertain receipt within its admission budget.

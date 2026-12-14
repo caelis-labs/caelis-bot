@@ -144,6 +144,9 @@ type ToolConnection struct {
 	ApprovedTools  []string
 	// PublishCaelisMCP writes the local bridge connection in the resident Notebook.
 	PublishCaelisMCP func(string) (string, error)
+	// CaelisMCPSource reports the owned stdio launch digest and the exact
+	// enabled catalog. Empty evidence leaves native source review in place.
+	CaelisMCPSource func(path string) (string, []ToolDefinition)
 	// PublishScopedMCP binds a private stdio child to its original ACP connection.
 	PublishScopedMCP  func(notebook, scope string) (string, error)
 	Plugins           plugins.Selection
