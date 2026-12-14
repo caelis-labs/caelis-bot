@@ -110,6 +110,57 @@ print(path)
             for row in rows[:2]:
                 self.assertTrue(row.startswith(expected + '|off|'))
 
+    @unittest.skipUnless(POSIX, 'Linux CI shell fixture')
+    def test_linux_qa_owns_only_its_private_directory(self):
+        checkout = self.root / 'clean checkout'
+        (checkout / 'script').mkdir(parents=True)
+        for name in ['.node-version', 'script/env.sh', 'script/ci-linux-headless.sh']:
+            (checkout / name).write_bytes((ROOT / name).read_bytes())
+
+        # Stop at the first Node call, before signing or building either package.
+        # Simulate another owner winning between the existence check and mkdir.
+        setup = self.root / 'fixture.sh'
+        setup.write_text("""
+umask 022
+uname() { echo Linux; }
+go() { [[ -f "$GOCACHE/evidence" && "$GOWORK" == off ]]; }
+node() {
+    echo fixture > "$3/qa.key"
+    echo evidence > "$3/qa.pub"
+    return 73
+}
+mkdir() {
+    local target="${!#}"
+    if [[ "$collision" == yes && "$target" == "$PWD/.cache/ci-linux-managed" ]]; then
+        command mkdir "$target"
+        echo other > "$target/qa.key"
+    fi
+    command mkdir "$@"
+}
+""")
+
+        def run(collision='no'):
+            env = dict(self.env, GOCACHE=str(self.root),
+                       BASH_ENV=str(setup), collision=collision)
+            return subprocess.run(['bash', 'script/ci-linux-headless.sh'], cwd=checkout,
+                                  env=env, capture_output=True, text=True, timeout=10)
+
+        base = checkout / '.cache/ci-linux-managed'
+        self.assertFalse(base.parent.exists())
+        result = run()
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertEqual(base.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((base / 'qa.key').exists())
+        self.assertEqual((base / 'qa.pub').read_text(), 'evidence\n')
+
+        (base / 'qa.key').write_text('existing')
+        self.assertEqual(run().returncode, 1)
+        self.assertEqual((base / 'qa.key').read_text(), 'existing')
+        base.rename(base.with_name('previous'))
+        self.assertEqual(run('yes').returncode, 1)
+        self.assertEqual((base / 'qa.key').read_text(), 'other\n')
+        self.assertEqual((base.parent / 'previous/qa.key').read_text(), 'existing')
+
     def event(self, task):
         self.assertTrue(select.select([task.stdout], [], [], 15)[0], 'missing worker event')
         line = task.stdout.readline()

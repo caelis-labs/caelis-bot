@@ -6,6 +6,7 @@ source "$(dirname "$0")/env.sh"
 (umask 077; go test ./internal/managedupdate -count=1)
 export BOT_UPDATE_REUSE_FRONTEND=1 BOT_UPDATE_KIND=qa
 base="$BOT_ROOT/.cache/ci-linux-managed"
+mkdir -p "$BOT_ROOT/.cache"
 test ! -e "$base"
 mkdir -m 700 "$base"
 # Ephemeral CI fixture trust only. Removed even on failure, never compiled into
