@@ -8,6 +8,14 @@ declare module 'micromark-util-types' {
  }
 }
 
+function priceWithSuffix(value: string): boolean {
+ // A coefficient and uppercase variables (2 AB) look like a bare price.
+ // Require a familiar dollar marker when there is no other prose or parenthesis.
+ const bare = /^\d[\d,.]*\s+([A-Z]+)$/.exec(value);
+ if (bare) return /^(?:US|CA|AU|NZ|HK|SG|TW|NT)D?$/.test(bare[1]);
+ return /^\d[\d,.]*[\s(（][\p{L}\s(（]*[A-Z]{2,3}$/u.test(value);
+}
+
 // Match against the original input, before CommonMark consumes backslash escapes.
 // Only display blocks may cross blank lines. Never look through a code or card boundary.
 function mathEnd(source: string, start: number, block: boolean): number {
@@ -37,10 +45,9 @@ function mathEnd(source: string, start: number, block: boolean): number {
     /^\d[\d,.]*[，。！？、；：]/.test(value))) return -1;
    // Leave links to Markdown, including a dollar before the label closes.
    // Require a prose boundary for autolinks so TeX URL arguments stay in TeX.
-   if (dollar && /[\s<](?:https?:\/\/|www\.)/i.test(value)) return -1;
+   if (dollar && /[\s<(（*_~](?:https?:\/\/|www\.)/i.test(value)) return -1;
    if (dollar && /^\d/.test(value) && value.lastIndexOf('[') > value.lastIndexOf(']')) return -1;
-   // Price followed by a currency suffix in prose, e.g. "$5 (about US$)".
-   if (dollar && /^\d[\d,.]*[\s(（][\p{L}\s(（]*[A-Z]{2,3}$/u.test(value)) return -1;
+   if (dollar && priceWithSuffix(value)) return -1;
    return i + close.length;
   }
   if (ch === '\\') {

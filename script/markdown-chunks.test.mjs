@@ -102,6 +102,10 @@ test('a price cannot consume a file label, GFM autolink or currency suffix', () 
    'Spend $5 on [prices in US$](report.pdf).',
    'Spend $5 on [prices under 10$](report.pdf).',
    'Spend $5 in US$ today.',
+   'Total $5 US$ or $8 CAD$.',
+   'Pay $5.00 HK$ or $8 USD$.',
+   'Budget $5 **https://example.org/?item=$**.',
+   '预算 $5 （https://example.org/?item=$）',
    'Budget $5 see https://example.org/?item=$ for details.',
    'Price is $5 see <https://example.org/?item=$> now.',
    'Spend $5 (about US$) today.',
@@ -119,6 +123,41 @@ test('a price cannot consume a file label, GFM autolink or currency suffix', () 
   assert.doesNotMatch(control.html, /<a href=/);
   assert.deepEqual(richMarkdown('价格$5，公式$x^2$。$5 + 10$ and $5(x+1)$', live).formulas,
    ['$x^2$', '$5 + 10$', '$5(x+1)$']);
+ }
+});
+
+test('a coefficient followed by capital variables is inline math', () => {
+ assert.deepEqual(richMarkdown('$2 AB', true).formulas, []);
+ for (const live of [true, false]) {
+  const formulas = ['$2 AB$', '$2.5 XYZ$', '$3 CD$'];
+  assert.deepEqual(richMarkdown(formulas.join(' and '), live).formulas, formulas);
+  assert.deepEqual(richMarkdown('Cost $5 and $2 AB$/$3 CD$', live).formulas, ['$2 AB$', '$3 CD$']);
+ }
+});
+
+test('a price before a parenthesized autolink keeps the entire GFM destination', () => {
+ for (const live of [true, false]) {
+  for (const url of ['https://example.org/?item=$', 'www.example.org/?item=$']) {
+   const source = `Budget $5 (${url})`;
+   const {html, formulas} = richMarkdown(source, live);
+   assert.deepEqual(formulas, []);
+   assert.equal(html, render(source));
+   assert.ok(html.includes(`href="${url.startsWith('www.') ? 'http://' : ''}${url}"`));
+  }
+ }
+});
+
+test('long price and formula text stays intact across a streaming chunk boundary', () => {
+ const prefix = 'plain text '.repeat(6000) + '\n\n';
+ const price = 'Budget $5 (https://example.org/?item=$)';
+ const source = prefix + price + ' and $2 AB$';
+ const chunks = markdownChunks(source, true);
+ assert.deepEqual(chunks, [prefix, source.slice(prefix.length)]);
+ assert.equal(chunks.join(''), source);
+ for (const live of [true, false]) {
+  const views = chunks.map(chunk => richMarkdown(chunk, live));
+  assert.deepEqual(views.flatMap(view => view.formulas), ['$2 AB$']);
+  assert.ok(views[1].html.includes('href="https://example.org/?item=$"'));
  }
 });
 
@@ -215,6 +254,15 @@ test('only a matching closed fence is ready for coloring and copy keeps original
  };
  assert.deepEqual(read('```go\r\nfunc f() {}\r\n```'), {text:'func f() {}\r\n', closed:true});
  assert.deepEqual(read('~~~sh\necho hi'), {text:'echo hi', closed:false});
+ const example = '$2 AB$\r\nBudget $5 (https://example.org/?item=$)';
+ for (const marker of ['```', '~~~']) {
+  const partial = marker + 'text\r\n' + example;
+  const complete = partial + '\r\n' + marker;
+  assert.deepEqual(richMarkdown(partial, true).formulas, []);
+  assert.deepEqual(richMarkdown(complete).formulas, []);
+  assert.deepEqual(read(partial), {text:example, closed:false});
+  assert.deepEqual(read(complete), {text:example+'\r\n', closed:true});
+ }
  assert.deepEqual(read('````go\nx\n```'), {text:'x\n```', closed:false});
  assert.deepEqual(read('~~~sh\n    echo ok\n~~~~'), {text:'    echo ok\n', closed:true});
  for (const line of ['    ```', '\t```', '> ```', '``` rest', '``']) {
