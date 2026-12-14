@@ -208,7 +208,13 @@ func (s *Session) recoveryLocked() api.RecoveryState {
 func (s *Session) fail(e error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "caelis", Code: "connection_unconfirmed", Thread: s.state.Session.SessionId, Reason: diagnosticlog.Reason(e.Error()), Fingerprint: diagnosticlog.Fingerprint([]byte(e.Error()))})
+	record := diagnosticlog.Record{Level: "error", Component: "caelis", Code: "connection_unconfirmed"}
+	if !record.SetLocalStateFailure(e) {
+		record.Thread = s.state.Session.SessionId
+		record.Reason = diagnosticlog.Reason(e.Error())
+		record.Fingerprint = diagnosticlog.Fingerprint([]byte(e.Error()))
+	}
+	s.diagnostics.Write(record)
 	if !s.connected && s.issue == e.Error() {
 		return e
 	}

@@ -3,11 +3,13 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -442,4 +444,45 @@ func TestSystemDeliveryTerminalReconciliationWinsLateUnknown(t *testing.T) {
 	if err != nil || restored.SystemReceipt(message.ID).Outcome != "accepted" || len(f.inputs) != 1 {
 		t.Fatal("terminal proof was not durable", err)
 	}
+}
+
+func TestDeliveryReadbackDeadlineRetainsOriginalReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, resident := systemFixture(t)
+		msg := api.SystemMessage{ID: "PRIVATE_NOTICE", Source: api.SystemWorkerResult, Text: "PRIVATE_BODY"}
+		send := func(r *Runtime, deferred bool) {
+			t.Helper()
+			r.engine = resident
+			got, err := r.SubmitSystem(t.Context(), msg)
+			if err != nil || got.ID != msg.ID || got.Deferred != deferred ||
+				(deferred && got.Outcome != "rejected") || (!deferred && got.Outcome != "accepted") || len(resident.inputs) != 1 {
+				t.Fatal("lost original receipt or replayed notice", err, len(resident.inputs))
+			}
+		}
+		send(r, false)
+		root := filepath.Dir(r.path)
+		release := holdTaskWriter(t, filepath.Join(root, "system-deliveries.json"))
+		blocked, err := New(r.path, nil)
+		release()
+		if err != nil || !errors.Is(blocked.deliveryErr, context.DeadlineExceeded) {
+			t.Fatal("expected isolated delivery readback timeout", err)
+		}
+		dir := filepath.Join(root, "Logs")
+		log := diagnosticlog.New(dir)
+		blocked.ConfigureDiagnostics(log)
+		blocked.ConfigureDiagnostics(log)
+		send(blocked, true)
+		restored, err := New(r.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(restored, false)
+		raw, err := os.ReadFile(filepath.Join(dir, "error.jsonl"))
+		var rec diagnosticlog.Record
+		if err != nil || json.Unmarshal(raw, &rec) != nil || rec.Code != "storage_unavailable" ||
+			rec.Phase != "readback_queue" || rec.ProcessingMS != 2000 || !strings.Contains(rec.Reason, "kind=deadline") ||
+			strings.Contains(string(raw), "PRIVATE_") || strings.Contains(string(raw), root) {
+			t.Fatalf("missing, repeated or unsafe readback diagnostic: phase=%q processing_ms=%d", rec.Phase, rec.ProcessingMS)
+		}
+	})
 }

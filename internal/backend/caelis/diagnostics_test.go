@@ -1,7 +1,10 @@
 package caelis
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,9 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func TestNonblockingRuntimeErrorsAreLoggedWithoutChatNotices(t *testing.T) {
@@ -40,4 +46,49 @@ func TestNonblockingRuntimeErrorsAreLoggedWithoutChatNotices(t *testing.T) {
 	if err != nil || strings.Contains(string(b), "PRIVATE_SENTINEL") || !strings.Contains(string(b), "error-id") || !strings.Contains(string(b), "executable or file not found") {
 		t.Fatal("missing or unsafe runtime diagnostics")
 	}
+}
+
+func TestObservationCheckpointDiagnostics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		opts := Options{Directory: filepath.Join(dir, "PRIVATE_BINDING"), Diagnostics: diagnosticlog.New(dir)}
+		s := New(opts)
+		s.state.Session.SessionId = "PRIVATE_SESSION"
+		if err := s.saveLocked(); err != nil {
+			t.Fatal(err)
+		}
+		entered, release := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- localstate.Write(s.path, localstate.PrepareWrite(func() (any, error) {
+				close(entered)
+				<-release
+				return nil, context.Canceled
+			}))
+		}()
+		<-entered
+		err := s.publishProjectionLocked(wire.SessionFeedDelivery{Kind: "sync"}, time.Now())
+		reopened := New(opts)
+		close(release)
+		if !errors.Is(<-done, context.Canceled) || !errors.Is(err, context.DeadlineExceeded) ||
+			!errors.Is(reopened.loadErr, context.DeadlineExceeded) || !s.projectionPublishedAt.IsZero() {
+			t.Fatal("expected independent publication and readback waits", err, reopened.loadErr)
+		}
+		s.componentError("session_observation", s.state.Session.SessionId, err)
+		reopened.fail(reopened.loadErr)
+		if err := reopened.reloadOriginal(); err != nil || reopened.state.Session.SessionId != s.state.Session.SessionId {
+			t.Fatal("original binding lost", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "error.jsonl"))
+		if err != nil || strings.Contains(string(raw), "PRIVATE_") || strings.Contains(string(raw), dir) {
+			t.Error("missing or unsafe storage diagnostic")
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		for _, want := range []struct{ code, phase string }{{"component_recovering", "queue"}, {"connection_unconfirmed", "readback_queue"}} {
+			var rec diagnosticlog.Record
+			if dec.Decode(&rec) != nil || rec.Code != want.code || rec.Phase != want.phase || rec.ProcessingMS != 2000 || !strings.Contains(rec.Reason, "kind=deadline") {
+				t.Errorf("%s lost storage stage: phase=%q processing_ms=%d", want.code, rec.Phase, rec.ProcessingMS)
+			}
+		}
+	})
 }
