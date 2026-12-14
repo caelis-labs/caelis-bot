@@ -89,18 +89,16 @@ func (m *Manager) stopWork(ctx context.Context, id, expected string) (api.Task, 
 		}
 		return m.work.StopWork(ctx, id)
 	}
-	key := ""
+	var target api.WorkState
 	for _, state := range m.work.WorkStates() {
 		if state.Task.ID == id {
-			key = state.StopExecutionKey
-			if key == "" {
-				key = state.ExecutionKey
-			}
+			target = state
 			break
 		}
 	}
-	if expected != "" && expected != api.WorkerStopTokenFor(id, key, "") {
-		return api.Task{ID: id, Outcome: "rejected"}, errors.New("original_worker_execution_changed")
+	key := target.StopExecutionKey
+	if key == "" {
+		key = target.ExecutionKey
 	}
 	// Stable for this execution, including a lost response. A subsequent turn has
 	// a different native key; a late old request cannot stop the later turn.
@@ -108,6 +106,10 @@ func (m *Manager) stopWork(ctx context.Context, id, expected string) (api.Task, 
 	in := api.WorkStop{ID: id, RequestID: op, ExecutionKey: key}
 	m.mu.Lock()
 	r := m.state.Records[id]
+	if expected != "" && (!m.ownsExecution(r, target) || api.WorkerStopToken(target) != expected) {
+		m.mu.Unlock()
+		return api.Task{ID: id, Outcome: "rejected"}, errors.New("original_worker_execution_changed")
+	}
 	if r.Operations == nil {
 		r.Operations = map[string]api.WorkOperationQuery{}
 	}
@@ -132,6 +134,13 @@ func (m *Manager) MaterializeTaskFile(ctx context.Context, id, ref string, refre
 	m.fileCopiesOnce.Do(func() { m.fileCopies = workerfiles.OpenOutputs(filepath.Join(m.root, ".files")) })
 	return m.fileCopies.Materialize(ctx, id, ref, refresh, func(ctx context.Context) (api.WorkFileContent, error) { return m.ReadTaskFile(ctx, id, ref) })
 }
+
+// Caller holds m.mu. Observation and guarded stop use the same owner fence.
+func (m *Manager) ownsExecution(r *record, state api.WorkState) bool {
+	return m.owns(r) && r.View.Machine == state.Task.Machine &&
+		(r.Runtime == "" || r.Runtime == state.Runtime) && !retiredExecution(r, state)
+}
+
 func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservation, error) {
 	if err := m.owned(id); err != nil {
 		return api.WorkObservation{}, err
@@ -145,7 +154,7 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 	if err == nil && v.State.Task.ID == id {
 		m.mu.Lock()
 		r := m.state.Records[id]
-		if m.owns(r) && r.View.Machine == v.State.Task.Machine && (r.Runtime == "" || r.Runtime == v.State.Runtime) && !retiredExecution(r, v.State) {
+		if m.ownsExecution(r, v.State) {
 			if op := v.State.InputReceipt; op != nil && op.TaskID == id {
 				if rollback := r.applyInputReceipt(*op); rollback != nil {
 					if err := m.write(); err != nil {

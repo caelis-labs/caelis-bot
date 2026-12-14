@@ -61,7 +61,10 @@ func (w *localWorkers) StopWorkRequest(ctx context.Context, in api.WorkStop) (ap
 	if p, ok := owner.(api.WorkStopper); ok {
 		return p.StopWorkRequest(ctx, in)
 	}
-	return owner.StopWork(ctx, in.ID) // only pre-contract local/fixture owners
+	if in.ExecutionKey != "" {
+		return api.Task{}, errors.New("worker_guarded_stop_unsupported")
+	}
+	return owner.StopWork(ctx, in.ID) // legacy requests without a target key
 }
 func (w *localWorkers) DecideWork(ctx context.Context, in api.WorkDecision) error {
 	owner, err := w.target(ctx, in.TaskID)
