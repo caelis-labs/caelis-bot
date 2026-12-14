@@ -6,10 +6,6 @@ import (
 	"slices"
 )
 
-// Limit the aggregate encoded history. Additional views still participate
-// in every checkpoint, but their temporary bytes can be collected afterwards.
-const encodedHistoryBudget = plainBindingLimit
-
 // Cache only expensive transcript fields. A view can change in place between
 // checkpoints. Keep detached comparison data so a partially refreshed view,
 // an older page or an updated item with the same ID cannot hit stale bytes.
@@ -31,7 +27,7 @@ func (s *Session) encodeBindingLocked() ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	packed := s.state.packed || size > plainBindingLimit
+	packed := s.state.packed || size > packBindingAfter
 	if !s.state.packed && packed {
 		parts, size, expanded, err = s.bindingParts(true)
 		if err != nil {
@@ -68,7 +64,6 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 	// JSON object only at its final brace, never by searching its values.
 	head := []byte(`,"views":{`)
 	next := make(map[string]*encodedHistory)
-	remaining := encodedHistoryBudget
 	for i, id := range slices.Sorted(maps.Keys(s.state.Views)) {
 		if i > 0 {
 			head = append(head, ',')
@@ -81,7 +76,7 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 		if v == nil {
 			return nil, 0, 0, errBindingHistory
 		}
-		if !packed && (len(v.Items)+len(v.Seen) < 64 || remaining == 0) {
+		if !packed && len(v.Items)+len(v.Seen) < 64 {
 			small, err := json.Marshal(v)
 			if err != nil {
 				return nil, 0, 0, err
@@ -102,43 +97,21 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		if saved := h.retain(remaining); saved != nil {
-			next[id] = saved
-			remaining -= saved.cost()
-		}
+		next[id] = h
 		expanded += h.expanded
 		head = append(head, header[:len(header)-1]...)
 		parts = h.appendTo(parts, head)
 		head = nil
 	}
-	s.historyCache = next
 	parts = append(parts, append(head, '}', '}'))
 	size := 1 // localstate appends one newline after the JSON document.
 	for _, part := range parts {
 		size += len(part)
 	}
+	// Retain only segments from a bounded document. Each encoded block
+	// points at the bytes sent to the writer, never a second copy of them.
+	if size <= bindingFileLimit && size+expanded <= bindingMemoryLimit {
+		s.historyCache = next
+	}
 	return parts, size, expanded, nil
-}
-
-// Retain compressed pages in preference to their JSON representation.
-// The publication may outlive this checkpoint. Never mutate its segments.
-func (h *encodedHistory) retain(limit int) *encodedHistory {
-	cost := h.cost()
-	if cost <= limit {
-		return h
-	}
-	if !h.packed || cost-len(h.body) > limit {
-		return nil
-	}
-	saved := *h
-	saved.body = nil
-	return &saved
-}
-
-func (h *encodedHistory) cost() int {
-	size := len(h.body) + len(h.scopeField)
-	for _, block := range h.blocks {
-		size += len(block.data)
-	}
-	return size
 }

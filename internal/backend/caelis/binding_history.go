@@ -16,25 +16,24 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/statemigration"
 )
 
-// V2 readers cannot open a file over 64 MiB, although V2 writers could
-// produce one. Keep the plain format until that boundary. A single V3 file
-// holds the same journals, cursors and views with paged transcript fields.
-// Bound both the private file and total expansion, including the file itself.
+// Pack the transcript before repeated full-file publications dominate
+// foreground input. This is a write threshold, independent of the older
+// reader's limit. V2 writers could exceed even their own 64 MiB limit.
 const (
-	plainBindingLimit  = 64 << 20
+	packBindingAfter   = 4 << 20
+	legacyV1Limit      = 64 << 20
 	bindingFileLimit   = 128 << 20
 	bindingMemoryLimit = 256 << 20
 	historyPageItems   = 256
+	historyPageText    = 1 << 20
 )
 
 var errBindingSize = errors.New("Caelis 连接记录超过本地保存限制")
 var errBindingHistory = errors.New("Caelis 消息记录不完整，请保留原文件")
 
-type historyPage struct {
-	Items []api.Item      `json:"items"`
-	Seen  map[string]bool `json:"seen"`
-}
-
+// Page zero owns the deduplication set. The remaining pages contain
+// transcript items in order. A new event cannot invalidate older items
+// just because its delivery ID is new.
 type packedHistory struct {
 	Digest string   `json:"digest"`
 	Pages  [][]byte `json:"pages"`
@@ -45,6 +44,7 @@ type historyBlock struct {
 	items    []api.Item
 	data     []byte
 	size     int
+	sum      [sha256.Size]byte
 }
 
 // Reuse compression buffers only within a checkpoint. A disk writer may
@@ -54,7 +54,7 @@ type historyEncoder struct {
 	writer *gzip.Writer
 }
 
-func (e *historyEncoder) packPage(p historyPage) (historyBlock, error) {
+func (e *historyEncoder) packPage(p any) (historyBlock, error) {
 	plain, err := json.Marshal(p)
 	if err != nil {
 		return historyBlock{}, err
@@ -74,58 +74,68 @@ func (e *historyEncoder) packPage(p historyPage) (historyBlock, error) {
 	if err = e.writer.Close(); err != nil {
 		return historyBlock{}, err
 	}
-	return historyBlock{data: bytes.Clone(e.buffer.Bytes()), size: len(plain)}, nil
+	// Store the final JSON bytes once. Like a V2 item array, a one-element
+	// array can be joined to its neighbors without re-encoding their data.
+	payload := e.buffer.Bytes()
+	data, err := json.Marshal([1][]byte{payload})
+	if err != nil {
+		return historyBlock{}, err
+	}
+	return historyBlock{data: data, size: len(plain), sum: sha256.Sum256(payload)}, nil
 }
 
-func (p *packedHistory) digest() string {
+// Bind the content and order of all pages using fixed-length digests.
+// A save can reuse unchanged segments without hashing the entire transcript.
+func historyDigest(n int, page func(int) [sha256.Size]byte) string {
 	sum := sha256.New()
-	for _, data := range p.Pages {
-		sum.Write(data)
+	for i := range n {
+		digest := page(i)
+		sum.Write(digest[:])
 	}
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// V2 still contains one JSON item array. Reuse its encoded pages as
-// immutable segments, with a comma in place of each subsequent opening
-// bracket. Only the last segment contributes its closing bracket.
+func (p *packedHistory) digest() string {
+	return historyDigest(len(p.Pages), func(i int) [sha256.Size]byte { return sha256.Sum256(p.Pages[i]) })
+}
+
+// V2 joins arrays of items, V3 joins arrays of compressed pages. Only
+// the last segment contributes its closing bracket. Separators belong to
+// the immutable segment that follows them.
 func (h *encodedHistory) appendTo(parts [][]byte, head []byte) [][]byte {
-	if h.packed {
-		parts = append(parts, head)
-	} else {
-		parts = append(parts, append(head, `,"items":`...))
-		for i, b := range h.blocks {
-			data := b.data
-			if i < len(h.blocks)-1 {
-				data = data[:len(data)-1]
-			}
-			parts = append(parts, data)
-		}
-	}
 	if len(h.scopeField) > 0 {
-		parts = append(parts, h.scopeField)
+		parts = append(parts, head, h.scopeField)
+		head = nil
+	}
+	if h.packed {
+		head = append(head, `,"packed":{"pages":`...)
+	} else {
+		head = append(head, `,"items":`...)
+	}
+	parts = append(parts, head)
+	for i, b := range h.blocks {
+		data := b.data
+		if i < len(h.blocks)-1 {
+			data = data[:len(data)-1]
+		}
+		parts = append(parts, data)
 	}
 	return append(parts, h.body)
 }
 
-// The seen set lives in the first packed page and outside the V2 array.
-// No other page depends on it.
-func (e *historyEncoder) block(items []api.Item, seen map[string]bool, index int, packed bool) (historyBlock, error) {
+func (e *historyEncoder) block(items []api.Item, index int, packed bool) (historyBlock, error) {
 	var b historyBlock
 	var err error
 	if packed {
-		page := historyPage{Items: items}
-		if index == 0 {
-			page.Seen = seen
-		}
-		b, err = e.packPage(page)
+		b, err = e.packPage(items)
 	} else {
 		b.data, err = json.Marshal(items)
-		if err == nil && index > 0 {
-			b.data[0] = ','
-		}
 	}
 	if err != nil {
 		return historyBlock{}, err
+	}
+	if index > 0 {
+		b.data[0] = ','
 	}
 	b.items = projectItems(items)
 	if !reflect.DeepEqual(b.items, items) {
@@ -162,6 +172,21 @@ func samePageItems(a, b []api.Item) bool {
 	return true
 }
 
+// A small append must not compress megabytes of earlier file or tool
+// output. Seal a page after roughly one MiB of text, without cutting an
+// item in two. Entries with little text still have a fixed item bound.
+func packedPageLength(items []api.Item) (int, bool) {
+	size := 0
+	for i := range items {
+		item := &items[i]
+		size += len(item.Text) + len(item.ChatText) + len(item.Details)
+		if size >= historyPageText || i+1 == historyPageItems {
+			return i + 1, true
+		}
+	}
+	return len(items), false
+}
+
 // Compare each page with its detached copy just once. An append never
 // copies the settled prefix. A mutation to an older item rebuilds its page.
 func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*encodedHistory, error) {
@@ -170,27 +195,47 @@ func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*en
 	}
 	sameSeen := prev != nil && (prev.seen == nil) == (v.Seen == nil) && maps.Equal(prev.seen, v.Seen)
 	sameScopes := prev != nil && maps.Equal(prev.scopes, v.InputScopes)
-	same := sameSeen && prev.body != nil
-	n := max(1, (len(v.Items)+historyPageItems-1)/historyPageItems)
-	h := &encodedHistory{packed: packed, blocks: make([]historyBlock, n)}
-	for i := range h.blocks {
-		start := i * historyPageItems
-		items := v.Items[start:min(start+historyPageItems, len(v.Items))]
-		reusable := prev != nil && i < len(prev.blocks) && (!packed || i != 0 || sameSeen)
-		if reusable && !prev.blocks[i].volatile && samePageItems(prev.blocks[i].items, items) {
-			h.blocks[i] = prev.blocks[i]
+	count := max(1, (len(v.Items)+historyPageItems-1)/historyPageItems)
+	same := sameSeen
+	h := &encodedHistory{packed: packed, blocks: make([]historyBlock, 0, count+1)}
+	if packed {
+		if sameSeen {
+			h.blocks = append(h.blocks, prev.blocks[0])
 		} else {
-			same = false
-			block, err := e.block(items, v.Seen, i, packed)
+			seen, err := e.packPage(v.Seen)
 			if err != nil {
 				return nil, err
 			}
-			h.blocks[i] = block
+			h.blocks = append(h.blocks, seen)
+		}
+		h.expanded = h.blocks[0].size
+	}
+	for start := 0; ; {
+		end := min(start+historyPageItems, len(v.Items))
+		if packed {
+			length, _ := packedPageLength(v.Items[start:end])
+			end = start + length
+		}
+		items := v.Items[start:end]
+		i := len(h.blocks)
+		if prev != nil && i < len(prev.blocks) && !prev.blocks[i].volatile && samePageItems(prev.blocks[i].items, items) {
+			h.blocks = append(h.blocks, prev.blocks[i])
+		} else {
+			same = false
+			block, err := e.block(items, i, packed)
+			if err != nil {
+				return nil, err
+			}
+			h.blocks = append(h.blocks, block)
 		}
 		h.expanded += h.blocks[i].size
 		if h.expanded > bindingMemoryLimit {
 			return nil, errBindingSize
 		}
+		if end == len(v.Items) {
+			break
+		}
+		start = end
 	}
 	same = same && len(prev.blocks) == len(h.blocks)
 	if same && sameScopes {
@@ -210,7 +255,7 @@ func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*en
 			return nil, err
 		}
 	}
-	if same || (!packed && sameSeen && prev.body != nil) {
+	if same || (!packed && sameSeen) {
 		h.body = prev.body
 		return h, nil
 	}
@@ -233,14 +278,11 @@ func (h *encodedHistory) encodeScopes(scopes map[string]inputScope) error {
 func (h *encodedHistory) encodeBody() error {
 	var err error
 	if h.packed {
-		var archive packedHistory
-		for _, b := range h.blocks {
-			archive.Pages = append(archive.Pages, b.data)
-		}
-		archive.Digest = archive.digest()
+		digest := historyDigest(len(h.blocks), func(i int) [sha256.Size]byte { return h.blocks[i].sum })
 		h.body, err = json.Marshal(struct {
-			Packed packedHistory `json:"packed"`
-		}{archive})
+			Digest string `json:"digest"`
+		}{digest})
+		h.body = append(h.body, '}')
 	} else {
 		h.body, err = json.Marshal(struct {
 			Seen map[string]bool `json:"seen"`
@@ -254,7 +296,7 @@ func (h *encodedHistory) encodeBody() error {
 }
 
 func (p *packedHistory) restore(v *view, budget *int) error {
-	if p == nil || len(p.Pages) == 0 || p.Digest != p.digest() || v.Items != nil || v.Seen != nil {
+	if p == nil || len(p.Pages) < 2 || p.Digest != p.digest() || v.Items != nil || v.Seen != nil {
 		return errBindingHistory
 	}
 	for i, data := range p.Pages {
@@ -271,17 +313,29 @@ func (p *packedHistory) restore(v *view, budget *int) error {
 		if err != nil || closeErr != nil {
 			return errBindingHistory
 		}
-		var page historyPage
-		if json.Unmarshal(raw, &page) != nil || len(page.Items) > historyPageItems ||
-			(i < len(p.Pages)-1 && len(page.Items) != historyPageItems) ||
-			(i > 0 && (page.Seen != nil || len(page.Items) == 0)) {
+		if i == 0 {
+			if json.Unmarshal(raw, &v.Seen) != nil {
+				return errBindingHistory
+			}
+			continue
+		}
+		var items []api.Item
+		if json.Unmarshal(raw, &items) != nil || len(items) > historyPageItems ||
+			len(p.Pages) > 2 && len(items) == 0 {
 			return errBindingHistory
 		}
-		if i == 0 {
-			v.Items = page.Items
-			v.Seen = page.Seen
+		// JSON can expand invalid UTF-8 into replacement characters.
+		// The byte count guides packing, not the exact position of a cut
+		// after decoding. Interior pages still need a complete group.
+		if i < len(p.Pages)-1 {
+			if _, full := packedPageLength(items); !full {
+				return errBindingHistory
+			}
+		}
+		if i == 1 {
+			v.Items = items
 		} else {
-			v.Items = append(v.Items, page.Items...)
+			v.Items = append(v.Items, items...)
 		}
 	}
 	return nil
@@ -296,7 +350,7 @@ func decodeBinding(raw []byte, b *binding) error {
 	}
 	switch header.Version {
 	case 1:
-		if len(raw) > plainBindingLimit {
+		if len(raw) > legacyV1Limit {
 			return errBindingSize
 		}
 		upgraded, _, err := statemigration.Upgrade(raw)
@@ -306,9 +360,9 @@ func decodeBinding(raw []byte, b *binding) error {
 		b.migrationSource = json.RawMessage(raw)
 		raw = upgraded
 	case 2:
-		// Reopen a previously unreadable V2 checkpoint and avoid encoding
-		// the oversized plain document again on its first mutation.
-		b.packed = len(raw) > plainBindingLimit
+		// Loading does not write. On the next checkpoint avoid encoding
+		// the large plain document a second time before packing it.
+		b.packed = len(raw) > packBindingAfter
 	case 3:
 		type diskView struct {
 			view

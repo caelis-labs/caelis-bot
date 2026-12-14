@@ -64,18 +64,20 @@ owner reconciles the result against the current draft, reply destination
 or Caelis journal. A late intent cannot authorize a new POST.
 
 Caelis checkpoints one private binding by atomic replacement. It reuses
-encoded groups of 256 items after checking detached copies. An append or
-edit rebuilds only the affected groups. A page with a local image opener
-is never reused. Input scopes are checked independently of seen identities
-so a new output event can preserve the original input attribution.
+encoded pages after checking detached copies. Pages hold up to 256 items.
+Compressed pages also close after roughly 1 MiB of text, keeping each
+individual item intact. An append or edit rebuilds only affected pages.
+Pages with local image openers are never reused. The adapter checks input
+scopes separately from seen identities so a new output event can preserve
+the original input attribution.
 The adapter can also reuse a bounded group of settled receipts. It checks
 each operation identity and value on every save. An edited or removed
 receipt invalidates the group. It always encodes pending operations and
 mutable records, including approval and Worker evidence, from current state.
-Each checkpoint includes the latest heads, cursors and receipts. During foreground dispatch the
-adapter can show the sending status over the published chat while checking
-the recipient and admission state. Native events and terminal receipts
-publish a full projection.
+Each checkpoint includes the latest heads, cursors and receipts. During
+foreground dispatch the adapter can show the sending status over the
+published chat while checking the recipient and admission state. Native
+events and terminal receipts publish a full projection.
 
 Outbox placement and reply routing inspect the published chat without
 holding the adapter lock. If a text update is waiting for the next refresh,
@@ -83,15 +85,17 @@ the reader includes it when the adapter is free. The composer reads only
 interaction state and pending approval statuses. Native submission still
 checks the current binding, run and approvals.
 
-The Caelis adapter keeps plain V2 JSON up to the old 64 MiB reader limit.
-Older writers could cross that limit. The adapter can reopen such private
-files up to 128 MiB. On the next save, or when a growing V2 file first
-exceeds 64 MiB, it writes V3 in the same file. Each view groups its items
-in ordered gzip pages, with the seen set in the first page. The reader
-verifies the digest and page structure before exposing the view. Both paths
-enforce a 128 MiB file limit and a 256 MiB limit on the file plus expanded
-pages. A failed encode leaves the previous checkpoint intact. Older builds
-cannot read V3. These files already exceeded the V2 reader limit.
+The Caelis adapter opens existing V2 files without rewriting them, including
+files beyond the old reader's 64 MiB limit. Once the plain checkpoint exceeds
+4 MiB, the next normal save packs it as V3 in the same atomic replacement.
+The adapter keeps using V3 even when compression takes it below the threshold.
+No separate migration or replay is needed. Each view starts with a gzip
+page of seen identities, followed by ordered pages of items. The writer
+keeps immutable encoded segments and their checksums. The reader verifies
+the ordered digest and page structure before exposing the view.
+Both paths enforce a 128 MiB file limit and a 256 MiB limit on the file plus
+expanded pages. A failed encode leaves the previous checkpoint intact.
+Older builds cannot read V3.
 
 Codex uses the user's installation and standard `initialize` → `initialized` handshake,
 then the consumed native methods and field semantics. CLI versions are not an allowlist;

@@ -114,7 +114,7 @@ func (r callRecord) handoffFrom(id, session, turn string) bool {
 }
 
 type binding struct {
-	packed          bool             // use packed transcript fields after crossing the V2 read limit
+	packed          bool             // keep using compressed pages after the first large checkpoint
 	Continuity      continuity.State `json:"continuity,omitempty"`
 	migrationSource json.RawMessage
 
