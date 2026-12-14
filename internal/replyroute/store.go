@@ -130,12 +130,15 @@ func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, fi
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 	}
 	at := s.now().UnixMicro()
-	before := target.Snapshot()
-	owner := Session(before)
-	if in.SystemOwner != "" && in.SystemOwner != owner && in.SystemOwner != before.RuntimeOwner {
+	var owner, runtimeOwner string
+	var preexisting []string
+	api.InspectInput(target, func(before api.Snapshot) {
+		owner, runtimeOwner = Session(before), before.RuntimeOwner
+		preexisting = publicationBoundary(before, owner, at)
+	})
+	if in.SystemOwner != "" && in.SystemOwner != owner && in.SystemOwner != runtimeOwner {
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, api.ErrRecoveryPending
 	}
-	preexisting := publicationBoundary(before, owner, at)
 	original, err := s.beginInput(ctx, in.ID, input{Session: owner, Endpoint: endpoint, At: at, Before: preexisting, Captured: true}, true)
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "消息来源暂无法保存，请稍后重试"}, err
@@ -153,43 +156,49 @@ func (s *Store) Submit(ctx context.Context, target engine, in api.Submission, fi
 	if submitErr == nil {
 		receipt, submitErr = target.Submit(ctx, in, files)
 	}
-	after := target.Snapshot()
+	api.InspectInput(target, func(after api.Snapshot) {
+		receipt = s.finishInput(after, in.ID, owner, receipt, submitErr)
+	})
+	return receipt, submitErr
+}
+
+func (s *Store) finishInput(after api.Snapshot, id, owner string, receipt api.Receipt, submitErr error) api.Receipt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.active, in.ID)
+	delete(s.active, id)
 	// A definite refusal settles this invocation even if the active session
 	// changed. Empty/mismatched identity is otherwise never evidence of dispatch.
 	refused := errors.Is(submitErr, api.ErrRecoveryPending) && receipt.Outcome != "unknown" && receipt.Outcome != "accepted" ||
-		receipt.Outcome == "rejected" && (receipt.ID == in.ID || receipt.ID == "")
+		receipt.Outcome == "rejected" && (receipt.ID == id || receipt.ID == "")
 	if refused {
-		s.settle(in.ID, "rejected")
-		receipt.ID, receipt.Outcome = in.ID, "rejected"
-	} else if receipt.ID == in.ID {
+		s.settle(id, "rejected")
+		receipt.ID, receipt.Outcome = id, "rejected"
+	} else if receipt.ID == id {
 		receiptOwner := receipt.ChatOwner
 		if receiptOwner == "" && owner != "" && Session(after) == owner {
 			receiptOwner = owner // stable binding for adapters without an explicit receipt owner
 		}
-		if receiptOwner != "" && s.bind(in.ID, receiptOwner) {
-			s.settle(in.ID, receipt.Outcome)
+		if receiptOwner != "" && s.bind(id, receiptOwner) {
+			s.settle(id, receipt.Outcome)
 		}
 	}
 	if !refused {
 		s.observeLocked(after)
-		if p, ok := s.state.Inputs[in.ID]; ok && p.Accepted {
-			receipt.ID, receipt.Outcome, receipt.ChatOwner = in.ID, "accepted", p.Session
+		if p, ok := s.state.Inputs[id]; ok && p.Accepted {
+			receipt.ID, receipt.Outcome, receipt.ChatOwner = id, "accepted", p.Session
 			receipt.Pending = false
-		} else if p, ok := s.pending[in.ID]; ok {
-			pending := after.LastReceipt.ID == in.ID && after.LastReceipt.Outcome == "unknown" && after.LastReceipt.Pending && Session(after) == p.Session
-			receipt = api.Receipt{ID: in.ID, Outcome: "unknown", ChatOwner: p.Session, Pending: pending}
+		} else if p, ok := s.pending[id]; ok {
+			pending := after.LastReceipt.ID == id && after.LastReceipt.Outcome == "unknown" && after.LastReceipt.Pending && Session(after) == p.Session
+			receipt = api.Receipt{ID: id, Outcome: "unknown", ChatOwner: p.Session, Pending: pending}
 		} else {
-			receipt.ID, receipt.Outcome = in.ID, "rejected"
+			receipt.ID, receipt.Outcome = id, "rejected"
 			receipt.Pending = false
 		}
 	}
 	if s.dirty {
 		_ = s.save()
 	}
-	return receipt, submitErr
+	return receipt
 }
 
 // The native snapshot captures already visible outputs whose timestamp alone
@@ -280,6 +289,9 @@ func (s *Store) observeLocked(v api.Snapshot) {
 		s.settle(receipt.ID, receipt.Outcome)
 	}
 	for _, source := range v.InputSources {
+		if len(s.pending) == 0 {
+			return
+		}
 		owner := source.ChatOwner
 		if owner == "" && source.RuntimeOwner != "" && source.RuntimeOwner == v.RuntimeOwner {
 			if p := s.pending[source.RequestID]; p.Session == Session(v) {

@@ -302,9 +302,14 @@ func (s *Session) saveBindingLocked(write func(string, any) error) error {
 	return nil
 }
 func (s *Session) bumpLocked() {
+	s.publishLocked(s.snapshotLocked())
+}
+
+func (s *Session) publishLocked(out api.Snapshot) {
 	s.revision++
-	out := s.snapshotLocked()
+	out.Revision = s.revision
 	s.cached.Store(&out)
+	s.projectionPending = false
 	recovery := s.recoveryLocked()
 	s.cachedRecovery.Store(&recovery)
 	close(s.changed)

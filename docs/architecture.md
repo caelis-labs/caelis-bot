@@ -60,10 +60,19 @@ An interrupted read cannot revoke another Worker's evidence. A journal writer
 may retry a transient failure once when replacement was prevented. If the
 system call is in flight, only its own completion can confirm publication.
 
-Caelis still checkpoints one private binding by atomic replacement. It reuses
-encoded transcript fields only after comparing a detached copy of the items
-and seen identities. Cursors, heads, approvals and operation receipts are
-encoded from current state, including when the transcript is unchanged.
+Caelis checkpoints one private binding by atomic replacement. It reuses
+encoded transcript fields only after comparing a detached copy of the items,
+seen identities and input scopes. Each checkpoint includes the latest heads,
+cursors, approvals and operation receipts. During foreground dispatch the
+adapter can show the sending status over the published chat while checking
+the recipient and admission state. Native events and terminal receipts
+publish a full projection.
+
+Outbox placement and reply routing inspect the published chat without
+holding the adapter lock. If a text update is waiting for the next refresh,
+the reader includes it when the adapter is free. The composer reads only
+interaction state and pending approval statuses. Native submission still
+checks the current binding, run and approvals.
 
 The Caelis adapter keeps plain V2 JSON up to the old 64 MiB reader limit.
 Older writers could cross that limit. The adapter can reopen such private

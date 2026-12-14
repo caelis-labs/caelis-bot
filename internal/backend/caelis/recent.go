@@ -12,15 +12,52 @@ func (s *Session) RecentSnapshot() api.Snapshot {
 		v = s.Snapshot()
 	}
 	v.Items = api.RecentItems(v.Items, v.CurrentTurn)
-	out := clone(v)
-	out.RuntimeOwner, out.ChatOwner = v.RuntimeOwner, v.ChatOwner
-	out.LastReceipt.ChatOwner = v.LastReceipt.ChatOwner
-	out.InputSources = append([]api.InputSource(nil), v.InputSources...)
-	out.ScheduledSources = append([]api.ScheduledSource(nil), v.ScheduledSources...)
-	out.ReportSources = append([]api.ReportSource(nil), v.ReportSources...)
-	for i := range out.Approvals {
-		out.Approvals[i].TaskID = v.Approvals[i].TaskID
-		out.Approvals[i].NativeID = v.Approvals[i].NativeID
+	return copyProjection(v)
+}
+
+func (s *Session) refreshProjectionLocked() *api.Snapshot {
+	fresh := s.snapshotLocked()
+	s.cached.Store(&fresh)
+	s.projectionPending = false
+	return &fresh
+}
+
+// InspectInput borrows the immutable published view for the duration of
+// read. As with Snapshot, concurrent disk I/O cannot stall observation.
+func (s *Session) InspectInput(read func(api.Snapshot)) {
+	var v *api.Snapshot
+	if s.mu.TryLock() {
+		v = s.cached.Load()
+		if v == nil || s.projectionPending || v.Revision != s.revision || v.ChatOwner != s.chatOwner(s.state.Session.SessionId) {
+			v = s.refreshProjectionLocked()
+		}
+		s.mu.Unlock()
+	} else {
+		v = s.cached.Load()
 	}
-	return out
+	if v == nil {
+		read(s.Snapshot())
+		return
+	}
+	read(*v)
+}
+
+// ComposerSnapshot exposes interaction state without message bodies,
+// private receipt sources or the native approval catalog.
+func (s *Session) ComposerSnapshot() api.Snapshot {
+	v := api.Snapshot{Connection: "connecting", Phase: "idle"}
+	if cached := s.cached.Load(); cached != nil {
+		v = *cached
+	}
+	v.Items = []api.Item{}
+	v.Reviews = []api.Review{}
+	v.InputSources, v.ScheduledSources, v.ReportSources = nil, nil, nil
+	pending := []api.Approval{}
+	for _, a := range v.Approvals {
+		if a.Status != "resolved" {
+			pending = append(pending, api.Approval{Status: a.Status})
+		}
+	}
+	v.Approvals = pending
+	return clone(v)
 }

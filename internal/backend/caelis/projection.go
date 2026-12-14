@@ -20,35 +20,52 @@ import (
 
 func (s *Session) Snapshot() api.Snapshot {
 	if s.mu.TryLock() {
-		out := s.snapshotLocked()
-		s.cached.Store(&out)
+		fresh := s.refreshProjectionLocked()
 		s.mu.Unlock()
-		return out
+		return copyProjection(*fresh)
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
-		meta := *snapshot
-		meta.Items = nil
-		out := clone(meta)
-		out.Items = projectItems(snapshot.Items)
-		out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
-		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
-		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
-		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
-		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
-		for i := range out.Items {
-			out.Items[i].ChatOwner = snapshot.Items[i].ChatOwner
-			out.Items[i].AsyncCallID = snapshot.Items[i].AsyncCallID
-			out.Items[i].AsyncExpiresAt = snapshot.Items[i].AsyncExpiresAt
-			out.Items[i].AsyncQuestions = snapshot.Items[i].AsyncQuestions
-		}
-		for i := range out.Approvals {
-			out.Approvals[i].TaskID = snapshot.Approvals[i].TaskID
-			out.Approvals[i].NativeID = snapshot.Approvals[i].NativeID
-		}
-		return out
+		return copyProjection(*snapshot)
 	}
 	return api.Snapshot{Connection: "connecting", Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}}
 }
+
+// Both recent and full readers own their copies. Keep private routing and
+// approval evidence when detaching the published snapshot. A caller can
+// never mutate the history reused by a sending notification.
+func copyProjection(snapshot api.Snapshot) api.Snapshot {
+	meta := snapshot
+	meta.Items, meta.Reviews = nil, nil
+	out := clone(meta)
+	out.Items = projectItems(snapshot.Items)
+	out.Reviews = slices.Clone(snapshot.Reviews)
+	out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
+	out.LastReceipt = snapshot.LastReceipt
+	out.InputSources = slices.Clone(snapshot.InputSources)
+	out.ScheduledSources = slices.Clone(snapshot.ScheduledSources)
+	out.ReportSources = slices.Clone(snapshot.ReportSources)
+	for i := range out.Items {
+		original := &snapshot.Items[i]
+		out.Items[i].ChatOwner = original.ChatOwner
+		out.Items[i].AsyncCallID = original.AsyncCallID
+		out.Items[i].AsyncExpiresAt = original.AsyncExpiresAt
+		if original.AsyncQuestions != nil {
+			out.Items[i].AsyncQuestions = clone(original.AsyncQuestions)
+		}
+	}
+	for i := range out.Approvals {
+		a := &snapshot.Approvals[i]
+		out.Approvals[i].TaskID = a.TaskID
+		out.Approvals[i].NativeID = a.NativeID
+		out.Approvals[i].FileChange = a.FileChange
+		out.Approvals[i].DiffOmitted = a.DiffOmitted
+		if a.ChannelDisclosure != nil {
+			out.Approvals[i].ChannelDisclosure = clone(a.ChannelDisclosure)
+		}
+	}
+	return out
+}
+
 func (s *Session) Revision() uint64 {
 	if v := s.cached.Load(); v != nil {
 		return v.Revision
@@ -284,7 +301,9 @@ func (s *Session) snapshotLocked() api.Snapshot {
 				past = append(past, history.Items...)
 			}
 		}
-		out.Items = append(past, out.Items...)
+		if len(past) > 0 {
+			out.Items = append(past, out.Items...)
+		}
 		return s.presentScheduled(out, v)
 	}
 	return out
@@ -303,6 +322,32 @@ func (s *Session) submissionStateLocked() api.Snapshot {
 	s.setInputOwnerLocked(&out)
 	s.applySubmissionStateLocked(&out, v)
 	return out
+}
+
+// A journaled user dispatch changes admission and possibly the pending
+// receipt. Its first POST precedes any native echo. Reuse the last published
+// transcript for this notification only. The feed and terminal receipts
+// continue to publish the full canonical projection.
+func (s *Session) publishSendingLocked() {
+	before := s.cached.Load()
+	v := s.state.Views[s.state.Session.SessionId]
+	if s.projectionPending || before == nil || before.Revision != s.revision || before.Connection != "ready" || before.Message != "" || s.issue != "" ||
+		before.Scheduled || before.Phase == "waiting_approval" ||
+		(!before.CanSend && !before.CanSteer) || s.sendingScheduled != "" || v == nil || v.State.Approval.Active != nil {
+		s.bumpLocked()
+		return
+	}
+	state := s.submissionStateLocked()
+	if state.Phase != "sending" || state.RuntimeOwner != before.RuntimeOwner || state.ChatOwner != before.ChatOwner || state.CurrentTurn != before.CurrentTurn {
+		s.bumpLocked()
+		return
+	}
+	out := *before
+	out.Phase, out.CanSend, out.CanSteer = state.Phase, state.CanSend, state.CanSteer
+	if state.LastReceipt.Pending {
+		out.LastReceipt = state.LastReceipt
+	}
+	s.publishLocked(out)
 }
 
 func (s *Session) applySubmissionStateLocked(out *api.Snapshot, v *view) {
@@ -355,7 +400,7 @@ func (s *Session) chatOwner(sid string) string {
 
 func (s *Session) correlateSessionInputs(out *api.Snapshot, sid string) {
 	path := "/sessions/" + idPath(sid) + "/prompt"
-	byTurn := make(map[string]string)
+	byTurn := make(map[string]string, min(len(s.state.Operations), len(out.Items)/2))
 	var pending []map[string]bool
 	for id, j := range s.state.Operations {
 		if j.Path != path {
@@ -1040,6 +1085,8 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 // retain their immediate durable writes. The saved cursor and its projection
 // are always written together; a crash replays from that last checkpoint.
 func (s *Session) publishProjectionLocked(d wire.SessionFeedDelivery, now time.Time) error {
+	// Even throttled prose can add a new output to the routing boundary.
+	s.projectionPending = true
 	soft := transientProse(d)
 	if !soft || now.Sub(s.projectionSavedAt) >= time.Second {
 		if err := s.saveLocked(); err != nil {

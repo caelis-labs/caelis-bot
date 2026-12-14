@@ -86,6 +86,7 @@ type Session struct {
 	streams               map[string]bool
 	projectionSavedAt     time.Time
 	projectionPublishedAt time.Time
+	projectionPending     bool
 
 	configurationRetryAt    time.Time
 	configurationRetryDelay time.Duration

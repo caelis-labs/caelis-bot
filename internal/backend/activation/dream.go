@@ -9,6 +9,12 @@ import (
 // approval or connection failure, and never interprets ordinary user prose.
 func Dream(v api.Snapshot, turns map[string]string, pending bool) api.Snapshot {
 	v.Maintenance = ""
+	if len(turns) == 0 && !pending {
+		if v.Items == nil {
+			v.Items = []api.Item{}
+		}
+		return v
+	}
 	last := map[string]string{}
 	for _, item := range v.Items {
 		if item.Kind == "assistant" && strings.TrimSpace(item.Text) != "" {

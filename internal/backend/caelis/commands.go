@@ -124,6 +124,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	if path == "/sessions/"+idPath(s.state.Session.SessionId)+"/prompt" && (source.Kind == "user" || s.state.Operations[op].hostNotice()) && !s.state.Operations[op].Scheduled {
 		pending := &pendingInput{VisibleIDs: []string{}}
 		if v := s.state.Views[s.state.Session.SessionId]; v != nil {
+			pending.VisibleIDs = make([]string, 0, min(len(v.InputScopes), len(v.Items)))
 			for _, item := range v.Items {
 				if item.Kind == "user" {
 					pending.VisibleIDs = append(pending.VisibleIDs, item.ID)
@@ -186,7 +187,11 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 			s.mu.Unlock()
 		}()
 	}
-	s.bumpLocked()
+	if humanInput && e == nil {
+		s.publishSendingLocked()
+	} else {
+		s.bumpLocked()
+	}
 	c := s.client
 	s.mu.Unlock()
 	if e != nil {

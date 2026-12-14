@@ -21,3 +21,15 @@ func RecentItems(items []Item, currentTurn string) []Item {
 	}
 	return items[start:]
 }
+
+// InspectInput reads the published conversation for reply routing and
+// outbox placement only. The adapter calls read exactly once, synchronously
+// and without its locks. Never retain or modify the borrowed slices. Native
+// admission and decisions always revalidate against the live target.
+func InspectInput(source interface{ Snapshot() Snapshot }, read func(Snapshot)) {
+	if pub, ok := source.(interface{ InspectInput(func(Snapshot)) }); ok {
+		pub.InspectInput(read)
+		return
+	}
+	read(source.Snapshot())
+}

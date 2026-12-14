@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 // A passive GET can stall for the whole observation budget. Human input
@@ -207,7 +209,17 @@ func TestPromptAfterSlowBindingWriter(t *testing.T) {
 // Exercise the entire native adapter, including local journal replacement,
 // the published snapshot and receipt correlation, without a remote model.
 func BenchmarkResidentPrompt(b *testing.B) {
-	for _, sample := range []struct{ turns, workers int }{{16, 0}, {256, 0}, {1024, 0}, {16, 8}, {16, 24}, {16, 64}} {
+	benchmarkResidentPrompt(b, false)
+}
+
+// Include the reply destination journal, the published output boundary and
+// post-dispatch input correlation used for desktop and remote submissions.
+func BenchmarkRoutedResidentPrompt(b *testing.B) {
+	benchmarkResidentPrompt(b, true)
+}
+
+func benchmarkResidentPrompt(b *testing.B, routed bool) {
+	for _, sample := range []struct{ turns, workers int }{{16, 0}, {256, 0}, {1024, 0}, {4096, 0}, {8192, 0}, {16384, 0}, {16, 8}, {16, 24}, {16, 64}, {16, 128}} {
 		n := sample.turns
 		name := fmt.Sprintf("turns=%d", n)
 		if sample.workers != 0 {
@@ -251,13 +263,23 @@ func BenchmarkResidentPrompt(b *testing.B) {
 			if err := s.saveLocked(); err != nil {
 				b.Fatal(err)
 			}
+			submit := s.Submit
+			if routed {
+				routes, err := replyroute.Open(b.TempDir())
+				if err != nil {
+					b.Fatal(err)
+				}
+				submit = func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+					return routes.Submit(replyroute.FromLocal(ctx), s, in, files)
+				}
+			}
 			var admission int64
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := time.Now()
 				id := fmt.Sprintf("new-%d", i)
-				receipt, err := s.Submit(b.Context(), api.Submission{ID: id, Text: "next message"}, nil)
+				receipt, err := submit(b.Context(), api.Submission{ID: id, Text: "next message"}, nil)
 				if err != nil || receipt.Outcome != "accepted" || posts.Load() != int64(i+1) {
 					b.Fatalf("receipt=%+v posts=%d error=%v", receipt, posts.Load(), err)
 				}
@@ -265,6 +287,19 @@ func BenchmarkResidentPrompt(b *testing.B) {
 			}
 			b.StopTimer()
 			b.ReportMetric(float64(admission)/float64(b.N)/1e6, "ms/post")
+			info, err := os.Stat(s.path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportMetric(float64(info.Size())/(1<<20), "MiB")
+			reopened, err := loadBinding(s.path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			last := reopened.Operations[fmt.Sprintf("new-%d", b.N-1)]
+			if len(reopened.Views) != 1+sample.workers || len(reopened.Views["main"].Items) != 2*n || last.Outcome != "committed" {
+				b.Fatal("reopened binding lost a view or receipt")
+			}
 			snapshot := s.Snapshot()
 			if len(snapshot.InputSources) != n || len(snapshot.Items) != 2*n || snapshot.Items[0].RequestID != "original-0" {
 				b.Fatal("lost resident history")
@@ -444,5 +479,108 @@ func TestExhaustedPollKeepsOtherWorkerEvidenceAndRetry(t *testing.T) {
 	next := s.takeObservationsLocked(now)
 	if got := s.state.Workers["other"].Activity; got != "idle" || !next["worker:other"] || next["main"] {
 		t.Fatalf("one stalled session affected its peer: activity=%q next=%v", got, next)
+	}
+}
+
+func TestSendingNotificationMatchesCanonicalState(t *testing.T) {
+	for _, action := range []string{"prompt", "steer"} {
+		t.Run(action, func(t *testing.T) {
+			s := fixtureSession(t, nil)
+			s.state.StoreID = "original"
+			v := s.state.Views["main"]
+			v.Items = []api.Item{{ID: "one", TurnKey: "prior", Kind: "user", Text: "first"}, {ID: "two", TurnKey: "prior", Kind: "assistant", Text: "answer"}}
+			v.InputScopes = map[string]inputScope{"one": {InstanceID: s.state.InstanceID, SessionID: "main", TurnID: "prior"}}
+			s.state.Operations["first"] = journal{Path: "/sessions/main/prompt", TurnID: "prior", Outcome: "committed"}
+			if action == "steer" {
+				v.State.Run = wire.RunState{Active: pointer(true), Status: pointer("running"), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("active")}
+			}
+			s.bumpLocked()
+			external := s.Snapshot()
+			prior := s.cached.Load()
+			external.Items[0].Text = "must not enter the cached projection"
+			j := journal{Path: "/sessions/main/" + action, Outcome: "unknown"}
+			if action == "prompt" {
+				j.PendingInput = &pendingInput{VisibleIDs: []string{"one"}}
+			} else {
+				j.TurnID = "active"
+			}
+			s.state.Operations["next"] = j
+			s.dispatching = map[string]bool{"next": true}
+			s.publishSendingLocked()
+			got := s.cached.Load()
+			if !reflect.DeepEqual(*got, s.snapshotLocked()) || got.Phase != "sending" || got.Revision != prior.Revision+1 || &got.Items[0] != &prior.Items[0] {
+				t.Fatal("in-flight projection differed from fresh admission or rebuilt the transcript")
+			}
+			v.State.Run.TurnId = pointer("advanced")
+			v.Items = append(v.Items, api.Item{ID: "updated", TurnKey: "advanced", Kind: "assistant", Text: "changed"})
+			s.publishSendingLocked()
+			if !reflect.DeepEqual(*s.cached.Load(), s.snapshotLocked()) {
+				t.Fatal("reused a superseded view")
+			}
+		})
+	}
+}
+
+func TestSendingDuringDreamRecomputesPresentation(t *testing.T) {
+	s := fixtureSession(t, nil)
+	v := s.state.Views["main"]
+	v.State.Run = wire.RunState{Active: pointer(true), Status: pointer("running"), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("active")}
+	s.state.Operations["dream"] = journal{Path: "/sessions/main/prompt", Outcome: "committed", Scheduled: true, Dream: true, TurnID: "active"}
+	s.bumpLocked()
+	if cached := s.cached.Load(); cached.Maintenance != "dreaming" || !cached.CanSteer {
+		t.Fatal("missing active scheduled fixture")
+	}
+	s.state.Operations["human"] = journal{Path: "/sessions/main/steer", Outcome: "unknown", TurnID: "active"}
+	s.dispatching = map[string]bool{"human": true}
+	s.publishSendingLocked()
+	got := s.cached.Load()
+	if want := s.snapshotLocked(); !reflect.DeepEqual(*got, want) || got.Maintenance != "" || got.Phase != "sending" || !got.LastReceipt.Pending {
+		t.Fatalf("got phase %q maintenance %q, want phase %q maintenance %q", got.Phase, got.Maintenance, want.Phase, want.Maintenance)
+	}
+}
+
+func TestInputBoundaryIncludesUnpublishedProseAndUsesOnePOST(t *testing.T) {
+	var posts atomic.Int32
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/control/v1/sessions/main/prompt" {
+			http.NotFound(w, r)
+			return
+		}
+		posts.Add(1)
+		writeFixture(w, wire.CommandResult{OperationId: "new", Outcome: "committed", Target: &wire.CommandTarget{TurnId: pointer("new-turn")}})
+	})
+	s.state.StoreID = "store"
+	v := s.state.Views["main"]
+	v.Items = []api.Item{{Kind: "assistant", ID: "first", Text: "previous"}}
+	s.bumpLocked()
+	prior := s.cached.Load()
+	api.InspectInput(s, func(got api.Snapshot) {
+		if !s.mu.TryLock() {
+			t.Fatal("input view held the binding mutex")
+		}
+		s.mu.Unlock()
+		if len(got.Items) != 1 || &got.Items[0] != &prior.Items[0] {
+			t.Fatal("unchanged transcript was rebuilt")
+		}
+	})
+	at := time.Now()
+	s.projectionPublishedAt, s.projectionSavedAt = at, at
+	v.Items = append(v.Items, api.Item{Kind: "assistant", ID: api.ChatID(prior.ChatOwner, "scoped"), Text: "new fragment"})
+	if err := s.publishProjectionLocked(proseDelivery(2), at); err != nil || s.cached.Load() != prior {
+		t.Fatal("expected throttled prose", err)
+	}
+	routes, err := replyroute.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		receipt, err := routes.Submit(replyroute.FromLocal(t.Context()), s, api.Submission{ID: "new", Text: "next"}, nil)
+		if err != nil || receipt.Outcome != "accepted" || receipt.ChatOwner != prior.ChatOwner || posts.Load() != 1 {
+			t.Fatal(receipt, err, posts.Load())
+		}
+	}
+	token, ok := routes.Current(prior.ChatOwner, replyroute.Endpoint{Channel: "local"})
+	if !ok || routes.Includes(token, "first", token.Since+1) || routes.Includes(token, "scoped", token.Since+1) || !routes.Includes(token, "later", token.Since+1) {
+		t.Fatal("routing changed the original publication boundary")
 	}
 }
