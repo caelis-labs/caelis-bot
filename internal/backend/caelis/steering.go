@@ -150,6 +150,7 @@ func (s *Session) ReserveSteer(ctx context.Context, in api.Submission) (context.
 		} else {
 			delete(s.state.UnsentSteers, id)
 		}
+		s.reconcileUnsentLocked(err)
 		return ctx, nil, api.Receipt{ID: id, ChatOwner: r.owner, Outcome: "rejected"}
 	}
 	if n := len(s.steers); n == 0 {

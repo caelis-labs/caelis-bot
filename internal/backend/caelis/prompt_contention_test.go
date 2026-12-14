@@ -618,3 +618,57 @@ func TestInputBoundaryIncludesUnpublishedProseAndUsesOnePOST(t *testing.T) {
 		t.Fatal("routing changed the original publication boundary")
 	}
 }
+
+func TestPromptReopenAfterLateUndispatchedJournal(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
+			var posts atomic.Int32
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.URL.Path != "/api/control/v1/sessions/main/prompt" {
+					t.Errorf("unexpected request: %v", r.URL)
+					return
+				}
+				posts.Add(1)
+				writeFixture(w, wire.CommandResult{OperationId: "retry", Outcome: "committed"})
+			})
+			s.state.Operations["retry"] = journal{Path: "/sessions/main/prompt", Outcome: "unknown"}
+			if err := s.saveLocked(); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			s.checkpointPath = ""
+			delete(s.state.Operations, "retry")
+			done := make(chan localstate.WriteCompletion, 1)
+			failure := &localstate.WriteError{Err: context.Canceled, MayHavePublished: true, Completion: done}
+			s.reconcileUnsentLocked(failure)
+			s.state.Operations["later"] = journal{Path: "/sessions/main/prompt", Outcome: "committed"}
+			s.mu.Unlock()
+			if newer {
+				if err := s.saveLocked(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done <- localstate.WriteCompletion{}
+			select {
+			case <-failure.Completion:
+			case <-time.After(5 * time.Second):
+				t.Fatal("missing checkpoint repair")
+			}
+			reopened, err := loadBinding(s.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := reopened.Operations["retry"]; found || reopened.Operations["later"].Outcome != "committed" || posts.Load() != 0 {
+				t.Fatal("unexpected dispatch or stale checkpoint")
+			}
+			s.state = reopened
+			s.bumpLocked()
+			for range 2 {
+				r, err := s.Submit(t.Context(), api.Submission{ID: "retry", Text: "send once"}, nil)
+				if err != nil || r.Outcome != "accepted" || posts.Load() != 1 {
+					t.Fatalf("receipt=%s posts=%d err=%v", r.Outcome, posts.Load(), err)
+				}
+			}
+		})
+	}
+}

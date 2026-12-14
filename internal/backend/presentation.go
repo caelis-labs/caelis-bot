@@ -199,15 +199,17 @@ func (s *draftSend) matches(d api.Draft) bool {
 	return d.Revision == s.Revision && d.Text == s.Text && slices.Equal(d.ReferenceIDs, s.ReferenceIDs) && sameDraftQuote(d.Quoted, s.Quoted)
 }
 
+var errDraftWrite = errors.New("草稿暂未保存，请保留当前内容后重试")
+
 func (s *Service) persistDraft(d api.Draft, send *draftSend) error {
-	return s.writeDraft(localstate.Write, d, send)
+	if err := s.writeDraft(localstate.Write, d, send); err != nil {
+		return errDraftWrite
+	}
+	return nil
 }
 func (s *Service) writeDraft(write func(string, any) error, d api.Draft, send *draftSend) error {
 	d.Notice, d.CleanupPending, d.RejectedCleanupPending, d.PendingSend, d.ReceiptPending, d.ConsumedFileIDs = "", false, false, false, false, nil
-	if err := write(s.draftFile, draftDocument{Version: 2, Draft: d, Send: send}); err != nil {
-		return errors.New("草稿暂未保存，请保留当前内容后重试")
-	}
-	return nil
+	return write(s.draftFile, draftDocument{Version: 2, Draft: d, Send: send})
 }
 
 // ReservedDraftFileIDs separates earlier batches from the editable selection.
@@ -269,7 +271,15 @@ func (s *Service) reserveDraftSend(ctx context.Context, input api.Submission, re
 	}
 	send := &draftSend{ID: input.ID, Owner: input.SystemOwner, FileIDs: slices.Clone(input.FileIDs), Text: input.Text, ReferenceIDs: slices.Clone(input.ReferenceIDs), Quoted: api.BoundQuote(input.Quoted), Revision: revision, dispatching: true}
 	if err := s.writeDraft(localstate.SubmissionWriter(ctx), s.draft, send); err != nil {
-		return err
+		path := s.draftFile
+		localstate.ReconcileUnsent(err, &s.mu, func() {
+			if s.draftFile == path && s.draftSend == nil && s.draftLoadError == nil {
+				if err := s.persistDraft(s.draft, nil); err != nil {
+					s.draftNotice = err.Error()
+				}
+			}
+		})
+		return errDraftWrite
 	}
 	s.draftSend = send
 	s.quotedDraftReceipt = api.Receipt{}

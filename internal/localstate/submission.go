@@ -3,6 +3,7 @@ package localstate
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -12,8 +13,38 @@ import (
 // The caller keeps ownership of value and must serialize all newer writes.
 func SubmissionWriter(ctx context.Context) func(string, any) error {
 	return func(path string, value any) error {
-		return writeSubmission(ctx, func() error { return WriteAdmissionContext(ctx, path, value) })
+		err := writeSubmission(ctx, func() error { return WriteAdmissionContext(ctx, path, value) })
+		if err == nil && ctx.Err() != nil {
+			// Completion and cancellation may both be ready. The intent
+			// was made durable, but no dispatch was authorized.
+			return &WriteError{Stage: writeStages[writeRename], Err: ctx.Err(), MayHavePublished: true}
+		}
+		return err
 	}
+}
+
+// ReconcileUnsent repairs an intent that could reach disk after its caller
+// abandoned admission without dispatching. Call with owner held, after
+// undoing the reservation in memory. Restore must publish the current state
+// under that same lock, never a saved copy or another network request.
+func ReconcileUnsent(err error, owner sync.Locker, restore func()) {
+	var failure *WriteError
+	if !errors.As(err, &failure) || !failure.MayHavePublished {
+		return
+	}
+	if failure.Completion == nil {
+		restore()
+		return
+	}
+	failure.ReconcileWriteCompletion(func(result WriteCompletion) {
+		var final *WriteError
+		if errors.As(result.Err, &final) && !final.MayHavePublished {
+			return
+		}
+		owner.Lock()
+		defer owner.Unlock()
+		restore()
+	})
 }
 
 func writeSubmission(ctx context.Context, write func() error) error {

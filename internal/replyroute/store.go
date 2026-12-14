@@ -254,6 +254,11 @@ func (s *Store) beginInput(ctx context.Context, id string, next input, active bo
 	if err := s.saveInput(localstate.SubmissionWriter(ctx)); err != nil {
 		delete(s.state.Inputs, id)
 		s.dirty = true
+		localstate.ReconcileUnsent(err, &s.mu, func() {
+			if s.dirty && s.loadErr == nil {
+				_ = s.save()
+			}
+		})
 		return api.Receipt{}, err
 	}
 	s.pending[id] = next

@@ -134,7 +134,8 @@ func TestWriteAdmissionDeadlineDuringReplacementPreservesUncertainty(t *testing.
 			}
 			return a.replace(func() error {
 				<-release
-				return renameStateFile(a.ctx, staged, path)
+				// The native call already started before the timeout.
+				return renameStateFile(nil, staged, path)
 			})
 		})
 		close(release)

@@ -25,11 +25,15 @@ func renameStateFile(ctx context.Context, from, to string) error {
 	// access. Their short-lived handles must not turn a receipt poll into a lost
 	// durable update. Retry only native sharing/access conflicts, with a budget
 	// below Write's timeout. Never remove the original or fall back to truncation.
+	var cancelled <-chan struct{}
+	if ctx != nil {
+		cancelled = ctx.Done()
+	}
 	deadline := time.Now().Add(time.Second)
 	for {
-		// replace guards entry to the first native call. A reader may
-		// keep rejecting it, so check again before each subsequent call.
-		if err != nil && ctx != nil && ctx.Err() != nil {
+		// The check in replace precedes path conversion. Fence every call,
+		// including the first one. Windows cannot revoke an in-flight move.
+		if ctx != nil && ctx.Err() != nil {
 			return errors.Join(errRenameBusy, ctx.Err())
 		}
 		err = windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
@@ -39,7 +43,11 @@ func renameStateFile(ctx context.Context, from, to string) error {
 		if time.Now().After(deadline) {
 			return errors.Join(errRenameBusy, err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-cancelled:
+			return errors.Join(errRenameBusy, ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }
 

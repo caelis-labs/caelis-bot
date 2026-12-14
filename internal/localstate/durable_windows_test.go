@@ -2,8 +2,10 @@ package localstate
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -45,15 +47,13 @@ func TestAtomicWriteSurvivesBriefReceiptReader(t *testing.T) {
 }
 
 // A delayed Windows reader can outlast one MoveFileEx retry window.
-// Input admission must not publish after caller cancellation, or discard
-// the input just because a reader briefly owned the previous document.
+// Cancellation stops further attempts. Releasing the reader at once can
+// let an already issued move succeed. Also test a definitive refusal.
 func TestWindowsSubmissionDuringReceiptReader(t *testing.T) {
-	for _, cancelled := range []bool{false, true} {
-		name := "released"
-		if cancelled {
-			name = "cancelled"
-		}
+	for _, name := range []string{"released", "cancelled", "overlap"} {
 		t.Run(name, func(t *testing.T) {
+			cancelled := name != "released"
+			overlap := name == "overlap"
 			path := filepath.Join(t.TempDir(), "journal.json")
 			if err := WriteConfirmed(path, "prior"); err != nil {
 				t.Fatal(err)
@@ -79,13 +79,46 @@ func TestWindowsSubmissionDuringReceiptReader(t *testing.T) {
 			want := "\"incoming\"\n"
 			if cancelled {
 				stop()
-				if err := <-done; err == nil {
-					t.Fatal("cancelled write reported success")
+				err := <-done
+				var failure *WriteError
+				if !errors.As(err, &failure) || !errors.Is(err, context.Canceled) {
+					t.Fatalf("cancelled write: %v", err)
+				}
+				if overlap {
+					if err := f.Close(); err != nil {
+						t.Fatal(err)
+					}
+					var owner sync.Mutex
+					owner.Lock()
+					ReconcileUnsent(err, &owner, func() {
+						if err := WriteConfirmed(path, "prior"); err != nil {
+							t.Error(err)
+						}
+					})
+					owner.Unlock()
+				}
+				if failure.Completion != nil {
+					select {
+					case final := <-failure.Completion:
+						var result *WriteError
+						if final.Err == nil && overlap {
+							break
+						}
+						if !errors.As(final.Err, &result) || result.MayHavePublished || !errors.Is(result, context.Canceled) {
+							t.Fatalf("cancelled retry: %v", final.Err)
+						}
+					case <-time.After(time.Second):
+						t.Fatal("writer kept retrying after cancellation")
+					}
+				} else if !overlap && failure.MayHavePublished {
+					t.Fatal("uncertain replacement without completion")
 				}
 				want = "\"prior\"\n"
 			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
+			if !overlap {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if !cancelled {
 				if err := <-done; err != nil {

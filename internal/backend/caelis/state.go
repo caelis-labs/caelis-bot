@@ -268,6 +268,17 @@ func loadBinding(path string) (binding, error) {
 }
 func (s *Session) saveLocked() error { return s.saveBindingLocked(localstate.Write) }
 
+// A newer successful save has already superseded the late intent. The file
+// writer serializes replacements, even after a caller returned early.
+func (s *Session) reconcileUnsentLocked(err error) {
+	path := s.path
+	localstate.ReconcileUnsent(err, &s.mu, func() {
+		if !s.closed && s.path == path && s.checkpointPath == "" {
+			_ = s.saveLocked()
+		}
+	})
+}
+
 func (s *Session) saveBindingLocked(write func(string, any) error) error {
 	// A failed or late replacement needs a fresh checkpoint even if a
 	// subsequent Worker read sees the same run.

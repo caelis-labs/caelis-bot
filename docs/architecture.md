@@ -59,6 +59,9 @@ can interrupt passive observation reads and return unused retry reservations.
 An interrupted read cannot revoke another Worker's evidence. A journal writer
 may retry a transient failure once when replacement was prevented. If the
 system call is in flight, only its own completion can confirm publication.
+If admission ends before dispatch and replacement can still succeed, the
+owner reconciles the result against the current draft, reply destination
+or Caelis journal. A late intent cannot authorize a new POST.
 
 Caelis checkpoints one private binding by atomic replacement. It reuses
 encoded groups of 256 items after checking detached copies. An append or

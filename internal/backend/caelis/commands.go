@@ -163,6 +163,9 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		// Dispatch has not begun. Keep the in-memory journal consistent with
 		// the durable pre-dispatch failure so a prepared Worker can roll back.
 		delete(s.state.Operations, op)
+		if humanInput {
+			s.reconcileUnsentLocked(e)
+		}
 	}
 	if e == nil {
 		if s.dispatching == nil {
