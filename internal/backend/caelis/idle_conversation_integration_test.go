@@ -99,27 +99,22 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	}
 	// Seed the original admission without starting the scheduler's human clock.
 	old := api.Submission{ID: "case_idle_old", Text: "CASE_IDLE_OLD"}
-	previous := s.Snapshot().CurrentTurn
-	firstReceipt, err := routes.Submit(ctx, s, old, nil)
+	initial := s.Snapshot()
+	probe := &idlePromptProbe{Session: s}
+	firstReceipt, err := routes.Submit(ctx, probe, old, nil)
 	if err != nil || firstReceipt.Outcome != "accepted" {
-		if firstReceipt.Outcome == "unknown" {
-			// Inspect only the recorded operation. Never repeat the prompt or
-			// use diagnostics to turn an uncertain admission into a test pass.
-			s.mu.Lock()
-			c, j := s.client, s.state.Operations[old.ID]
-			s.mu.Unlock()
-			id := j.ReceiptID
-			if id == "" {
-				id = old.ID
-			}
-			var op wire.CommandResult
-			if c != nil && j.Path != "" && c.jsonTimeout(ctx, "GET", "/operations/"+idPath(id), nil, &op, "", "", 3*time.Second) == nil && op.OperationId == id {
-				t.Logf("original operation outcome=%s code=%s", op.Outcome, op.ErrorCode)
-			}
-		}
-		t.Fatalf("initial native prompt outcome=%s model calls=%d", firstReceipt.Outcome, len(model.seen(old.Text)))
+		evidence := probe.evidence(ctx, old.ID)
+		model.mu.Lock()
+		requests := model.sequence
+		model.mu.Unlock()
+		t.Fatalf("initial prompt can_send=%t route=%s %s model_requests=%d case_calls=%d",
+			initial.CanSend, productOutcome(wire.Outcome(firstReceipt.Outcome)), evidence, requests, len(model.seen(old.Text)))
 	}
-	waitTurn(t, ctx, s, previous)
+	waitTurn(t, ctx, s, initial.CurrentTurn)
+	if calls := len(model.seen(old.Text)); calls != 1 {
+		t.Fatalf("initial prompt model calls=%d, want 1", calls)
+	}
+	t.Logf("initial prompt can_send=%t route=accepted case_calls=1", initial.CanSend)
 	original := s.ConversationState()
 	prior := s.Snapshot()
 	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner || original.ChatOwner != firstReceipt.ChatOwner {
