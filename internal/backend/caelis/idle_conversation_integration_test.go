@@ -99,31 +99,27 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	}
 	// Seed the original admission without starting the scheduler's human clock.
 	old := api.Submission{ID: "case_idle_old", Text: "CASE_IDLE_OLD"}
-	previous := s.Snapshot().CurrentTurn
-	firstReceipt, err := routes.Submit(ctx, s, old, nil)
+	initial := s.Snapshot()
+	probe := &idlePromptProbe{Session: s}
+	firstReceipt, err := routes.Submit(ctx, probe, old, nil)
 	if err != nil || firstReceipt.Outcome != "accepted" {
-		if firstReceipt.Outcome == "unknown" {
-			// Inspect only the recorded operation. Never repeat the prompt or
-			// use diagnostics to turn an uncertain admission into a test pass.
-			s.mu.Lock()
-			c, j := s.client, s.state.Operations[old.ID]
-			s.mu.Unlock()
-			id := j.ReceiptID
-			if id == "" {
-				id = old.ID
-			}
-			var op wire.CommandResult
-			if c != nil && j.Path != "" && c.jsonTimeout(ctx, "GET", "/operations/"+idPath(id), nil, &op, "", "", 3*time.Second) == nil && op.OperationId == id {
-				t.Logf("original operation outcome=%s code=%s", op.Outcome, op.ErrorCode)
-			}
-		}
-		t.Fatalf("initial native prompt outcome=%s model calls=%d", firstReceipt.Outcome, len(model.seen(old.Text)))
+		evidence := probe.evidence(ctx, old.ID)
+		model.mu.Lock()
+		requests := model.sequence
+		model.mu.Unlock()
+		t.Fatalf("initial prompt can_send=%t route=%s %s model_requests=%d case_calls=%d",
+			initial.CanSend, productOutcome(wire.Outcome(firstReceipt.Outcome)), evidence, requests, len(model.seen(old.Text)))
 	}
-	waitTurn(t, ctx, s, previous)
+	waitTurn(t, ctx, s, initial.CurrentTurn)
+	if calls := len(model.seen(old.Text)); calls != 1 {
+		t.Fatalf("initial prompt model calls=%d, want 1", calls)
+	}
+	t.Logf("initial prompt can_send=%t route=accepted case_calls=1", initial.CanSend)
 	original := s.ConversationState()
 	prior := s.Snapshot()
-	if original.ChatOwner == "" || original.ChatOwner != prior.ChatOwner || original.ChatOwner != firstReceipt.ChatOwner {
-		t.Fatal("missing durable owner for native chat history")
+	if firstReceipt.ID != old.ID || firstReceipt.Replayed || original.ChatOwner == "" ||
+		original.ChatOwner != prior.ChatOwner || original.ChatOwner != firstReceipt.ChatOwner {
+		t.Fatal("initial native receipt lost its request identity or durable owner")
 	}
 	// Keep the native input and its original owner, aging only the human activity.
 	now := time.Now()
@@ -144,7 +140,7 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	})
 	wake := api.SystemMessage{ID: "idle-history-synthetic-wake", Source: api.SystemWorkerResult, Text: "CASE_IDLE_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, wake); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("native system input did not reach the original resident", receipt, err)
+		t.Fatal("native system input did not reach the original resident")
 	}
 	waitTurn(t, ctx, s, original.Turn)
 	if s.ConversationState().Session != original.Session {
@@ -169,19 +165,30 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	}})
 	before := s.Snapshot().CurrentTurn
 	input := api.Submission{ID: requestID, Text: "CASE_IDLE_NEW"}
-	if receipt, err := submit(ctx, input); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("native foreground input did not reach the replacement resident", receipt, err)
+	// The original seed bypassed Service. Only the replacement input should
+	// reach its admission observer, even though Read needs another model call.
+	admissions := 0
+	backend.ObserveSubmissions(service, func(in api.Submission, _ []api.InputFile, receipt api.Receipt) {
+		if in.ID != requestID || receipt.ID != requestID {
+			t.Error("unexpected foreground admission")
+		}
+		admissions++
+	})
+	replacement, err := submit(ctx, input)
+	if err != nil || replacement.ID != requestID || replacement.Replayed || replacement.Outcome != "accepted" {
+		t.Fatal("native foreground input did not reach the replacement resident")
 	}
 	waitTurn(t, ctx, s, before)
 	next := s.ConversationState()
 	s.mu.Lock()
-	oldPath := s.state.Operations[wake.ID].Path
+	oldPath := s.state.Operations[old.ID].Path
+	wakePath := s.state.Operations[wake.ID].Path
 	newPath := s.state.Operations[requestID].Path
 	s.mu.Unlock()
 	if next.Session == original.Session || next.ChatOwner == "" || next.ChatOwner == original.ChatOwner ||
-		newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
-		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" {
-		t.Fatal("native receipts did not preserve distinct owners after renewal", oldPath, newPath)
+		replacement.ChatOwner != next.ChatOwner || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
+		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" || wakePath != oldPath {
+		t.Fatal("native receipts did not preserve distinct owners after renewal")
 	}
 	calls := model.seen("CASE_IDLE_NEW")
 	if len(calls) == 0 {
@@ -196,31 +203,34 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 		t.Fatal("replacement received old chat in its initial model input")
 	}
 	if !strings.Contains(result, "CORE_NATIVE_HISTORY_FOUND") {
-		t.Fatal("native Read did not retrieve the SQLite projection", result)
+		t.Fatal("native Read did not retrieve the SQLite projection")
 	}
-	if receipt, err := submit(ctx, input); err != nil || receipt.Outcome != "accepted" ||
-		s.ConversationState().Session != next.Session || len(model.seen("CASE_IDLE_NEW")) != len(calls) {
-		t.Fatal("retry did not retain the original native result", receipt, err)
+	if receipt, err := submit(ctx, input); err != nil || !receipt.Replayed || receipt.ID != replacement.ID ||
+		receipt.Outcome != "accepted" || receipt.ChatOwner != next.ChatOwner || s.ConversationState().Session != next.Session {
+		t.Fatal("retry did not retain the replacement receipt")
 	}
-	oldCalls := len(model.seen(old.Text))
-	if receipt, err := submit(ctx, old); err != nil || !receipt.Replayed || receipt.Outcome != "accepted" || receipt.ChatOwner != original.ChatOwner ||
-		s.ConversationState().Session != next.Session || len(model.seen(old.Text)) != oldCalls {
-		t.Fatal("old request lost its original admission after renewal", receipt, err)
+	if receipt, err := submit(ctx, old); err != nil || !receipt.Replayed || receipt.ID != firstReceipt.ID ||
+		receipt.Outcome != "accepted" || receipt.ChatOwner != original.ChatOwner || s.ConversationState().Session != next.Session {
+		t.Fatal("old request lost its original admission after renewal")
 	}
+	if admissions != 1 || len(model.seen(old.Text)) != 1 || len(model.seen(input.Text)) != len(calls) {
+		t.Fatal("a foreground retry repeated an admission or model request")
+	}
+	t.Logf("original and replacement receipts matched on retry, service admissions=%d replacement model calls including Read=%d", admissions, len(calls))
 	fresh := api.SystemMessage{ID: "idle-history-after-rotation", Source: api.SystemWorkerResult, Text: "CASE_IDLE_FRESH_BACKGROUND"}
 	if receipt, err := resident.SubmitSystem(ctx, fresh); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("post-rotation Worker result did not reach the resident", receipt, err)
+		t.Fatal("post-rotation Worker result did not reach the resident")
 	}
 	waitTurn(t, ctx, s, next.Turn)
 	if receipt, err := resident.SubmitSystem(ctx, wake); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("pre-rotation Worker notice lost its receipt", receipt, err)
+		t.Fatal("pre-rotation Worker notice lost its receipt")
 	}
 	s.mu.Lock()
 	retainedPath := s.state.Operations[wake.ID].Path
 	freshPath := s.state.Operations[fresh.ID].Path
 	s.mu.Unlock()
 	if retainedPath != oldPath || freshPath != newPath || len(model.seen(wake.Text)) != 1 || len(model.seen(fresh.Text)) != 1 {
-		t.Fatal("Worker notices replayed or crossed resident ownership", retainedPath, freshPath)
+		t.Fatal("Worker notices replayed or crossed resident ownership")
 	}
 	t.Logf("%s ingress after four days of inactivity and a desktop control receipt used the next native Session once. Worker notices retained their original receipts and native Read retrieved projected history.", channel)
 }
