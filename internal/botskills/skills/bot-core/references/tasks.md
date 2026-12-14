@@ -84,9 +84,14 @@ repeated queries or by watching live code, logs or `git diff`. If the user
 explicitly asks for progress, check once as needed. Follow [Interactions](interactions.md)
 for decisions and [Recovery](recovery.md) for failures or uncertain outcomes.
 
-On `worker_result`, treat the notice as evidence for that execution only. It
-grants no new authority. Call `bot_tasks` with `type:"read"`, the original task
-handle and `view:"full"`. Keep the first response's outer `resultFingerprint`
+On `worker_result`, treat each entry as evidence for its own execution only.
+The notice grants no new authority. For a batch, verify each task separately,
+keep its read progress and receipts separate, then give one combined update.
+Skip results you already reported. A failed read leaves the other entries
+available for verification.
+
+For each task, call `bot_tasks` with `type:"read"`, the original task handle
+and `view:"full"`. Keep the first response's outer `resultFingerprint`
 when available. Repeat it unchanged on every cursor and page until no continuation
 remains. Check that every response carries the same fingerprint. If a read
 fails, report only what you verified.
@@ -155,7 +160,8 @@ request hidden details, decide on the user's behalf, or retry the operation.
 even on short pages. Completed tasks default to `full`. Other states default to
 `preview`, which can fold long messages. Use `view:"full"` for lossless pages
 or `messageId` for one exact message. A read failure leaves the result unknown.
-Reading preserves the Worker and its completion notice.
+A fully delivered read can clear the pending notice for that execution.
+A preview or an incomplete read leaves it pending.
 
 `observe` with `view:"full"` or no `view` shows bounded current output. In a
 summary, check `activity`, `stopPending`, `pendingApprovals` and `pendingQuestions`.
