@@ -3,12 +3,15 @@ package tasks
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
@@ -151,20 +154,15 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		token = api.TaskFinishToken(*read.Observed)
 	} else {
 		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
-		var states []api.WorkState
-		view, states, err = m.captureObserved(id, current, err)
 		if err != nil {
 			return api.TaskConversation{}, err
 		}
-		if read != nil && !read.Partial && current.ID == id {
-			for _, state := range states {
-				if state.Task.ID != id || state.Task.Machine != machine || state.Task.Status != current.Status || state.Task.Result != current.Result {
-					continue
-				}
-				observed = state
-				token = m.currentResultToken(state)
-				break
-			}
+		view, observed, err = m.conversationState(id, current)
+		if err != nil {
+			return api.TaskConversation{}, err
+		}
+		if read != nil && !read.Partial && observed.Task.ID == id {
+			token = m.currentResultToken(observed)
 		}
 	}
 	messages, err := workerIO(m, machine, func() ([]api.TaskConversationMessage, error) { return reader.ReadWorkConversation(ctx, id) })
@@ -200,6 +198,66 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		out.History = history
 	}
 	return out, nil
+}
+
+// An unchanged conversation needs no ledger checkpoint. Leave unrelated
+// transitions to the watchlist. A changed target still needs the usual
+// execution and receipt fences before its result can be acknowledged.
+func (m *Manager) conversationState(id string, current api.Task) (api.Task, api.WorkState, error) {
+	if current.ID != "" && current.ID != id {
+		return api.Task{}, api.WorkState{}, errors.New(m.text("host.runtimeReturnedDifferentTask"))
+	}
+	m.observe.Lock()
+	defer m.observe.Unlock()
+	states := m.work.WorkStates()
+	m.mu.Lock()
+	r := m.state.Records[id]
+	for _, v := range states {
+		if v.Task.ID != id {
+			continue
+		}
+		if !m.refreshDirty && m.owns(r) && r.matchesConversation(current, v) {
+			m.mu.Unlock()
+			return v.Task, v, nil
+		}
+		break
+	}
+	m.mu.Unlock()
+
+	accepted, err := m.applyObservations(states, nil, nil, false)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	view := r.View
+	if err != nil {
+		var failure *localstate.WriteError
+		if !errors.As(err, &failure) {
+			return api.Task{}, api.WorkState{}, err
+		}
+		// The owner can still supply messages. Do not mint a fingerprint
+		// or acknowledge a report from an uncommitted observation.
+		m.diagnostics.Write(diagnosticlog.Record{Component: "tasks", Code: "history_checkpoint_unsaved", Reason: localstate.DescribeFailure(err).Reason()})
+		return view, api.WorkState{}, nil
+	}
+	for _, v := range accepted {
+		if v.Task.ID == id && current.ID == id && v.Task.Machine == view.Machine && v.Task.Status == current.Status && v.Task.Result == current.Result {
+			return view, v, nil
+		}
+	}
+	return view, api.WorkState{}, nil
+}
+
+func (r *record) matchesConversation(current api.Task, v api.WorkState) bool {
+	if r.StartRejection != "" || v.Runtime != r.Runtime || v.ExecutionKey != r.Execution ||
+		retiredExecution(r, v) || r.chatObservation.rejects(v) || !reflect.DeepEqual(r.View, v.Task) {
+		return false
+	}
+	// Leave new or conflicting receipts to the normal reconciliation path.
+	for _, op := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
+		if op != nil && (r.RequestOutcomes[op.RequestID] != op.Outcome || r.RequestRejections[op.RequestID] != op.Rejection) {
+			return false
+		}
+	}
+	return current.ID == v.Task.ID && current.Status == v.Task.Status && current.Result == v.Task.Result
 }
 
 func (m *Manager) currentResultToken(state api.WorkState) string {

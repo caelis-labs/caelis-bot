@@ -2,12 +2,15 @@ package tasks
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"testing"
 	"testing/synctest"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
 func TestReadTaskRetriesFailedObservationWriteBeforeRestart(t *testing.T) {
@@ -131,4 +134,35 @@ func TestReopenWaitsForOriginalTaskLedger(t *testing.T) {
 			t.Fatalf("reopened before replacement=%v starts=%d delayed notices=%d", early, owner.starts, owner.reports)
 		}
 	})
+}
+
+func TestChangedConversationReadableWithoutCheckpointProof(t *testing.T) {
+	root := t.TempDir()
+	owner := &sharedOutputFixture{fixtureRuntime: newRuntime(), messages: []api.TaskConversationMessage{{ID: "original", Role: "assistant", Text: "fixture"}}}
+	m, err := Open(root+"/tasks.json", root+"/Tasks", "fixture", owner, owner, owner.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := start(t, m, "original-request").ID
+	owner.complete(id)
+	v := owner.states[id]
+	v.Activity = "idle"
+	owner.states[id] = v
+	save := m.write
+	writes := 0
+	m.write = func() error { writes++; return &localstate.WriteError{Stage: "queue", Err: context.DeadlineExceeded} }
+	read := &workerread.Scope{}
+	c, err := m.ReadTaskConversation(workerread.WithScope(t.Context(), read), id)
+	if err != nil || writes != 1 || len(c.Messages) != 1 || c.Status != "completed" || read.ResultFingerprint != "" || read.ConfirmReport != nil {
+		t.Fatal("read failed or uncommitted observation became authoritative", err, writes, c.Status)
+	}
+	rows, err := m.QueryTaskHistory(api.TaskHistoryQuery{Query: id})
+	if err != nil || len(rows) != 1 || rows[0].Status != "working" {
+		t.Fatal("uncommitted status published")
+	}
+	m.write = save
+	_, err = m.ReadTaskConversation(workerread.WithScope(t.Context(), read), id)
+	if err != nil || read.ResultFingerprint == "" || read.ConfirmReport == nil || owner.starts != 1 {
+		t.Fatal("recovery lost result or replayed work", err)
+	}
 }
