@@ -12,18 +12,30 @@ async page=>{
  const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
   createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',
   modelName:i===2?undefined:i===1?'gpt-fixture-b':'gpt-fixture-a',modelProvider:i===1?'fixture-provider-b':undefined}));
- const [a,b,c]=tasks;
+ const [a,b,c,d]=tasks;
  const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:web?'确认 B 的原始请求':'Confirm the original request for B',
   status:'pending',sections:[],questions:[],choices:[{id:'allow',label:web?'本次允许':'Allow once'}]};
  const history=id=>({status:'completed',messages:Array.from({length:36},(_,i)=>({id:id+'-message-'+i,role:i%2?'assistant':'user',
   text:id+' · '+(i+1)+'\n\n'+(web?'保留原来的阅读位置，并核对任务切换后的独立草稿。':'Keep the original reading position while switching between task drafts.')}))});
  const calls=[],errors=[];
  let heldRead,heldSend,readDelivered=false,readAborted=false;
- let decide=false,stop=false,receipt;
+ let decide=false,stop=false,receipt,continuation;
+ const deliveryChecks=[];
+ const previous={id:'reply',historyId:'reply',turnKey:'first',kind:'assistant',text:'First result',status:'completed'};
+ const transcript=()=>({items:[previous,continuation],paged:true,
+  turnStatuses:{first:'completed',...(d.status==='interrupted'?{second:'interrupted'}:{})}});
  let holdRead,holdCloseGuard,releaseCloseGuard;
  const handle=async(method,args)=>{
   const [id,token]=args,task=tasks.find(task=>task.id===id);
   calls.push({method,args});
+  if(continuation&&id===d.id){
+   if(method==='WorkerTaskReceipt')return deliveryChecks.shift();
+   if(method==='WorkerTaskHistory')return {status:c.status,messages:[],history:transcript()};
+   if(method==='WorkerTaskUpdates'){
+    const {items}=transcript(),revision=continuation.status;
+    return {observation:{task,items,revision},rows:items.map(({id})=>({id,revision}))};
+   }
+  }
   switch(method){
    case 'OpenWorkerTask':return; // Wails presentation is delivered in the renderer below.
    case 'WorkerTasks':return tasks;
@@ -442,6 +454,40 @@ async page=>{
  await row(a).waitFor();
  check(await tabs.count()===1,'reopening after a blank tab close restored retired tabs');
  await page.screenshot({path:prefix+'-default-list-reopened.png'});
+ // This continuation originated outside the workbench. There is no
+ // composer draft to reconcile on tab return, reopen or renderer restart.
+ const original='original-followup';
+ continuation={id:original,requestId:original,historyId:original,turnKey:'second',kind:'user',text:'Follow-up',status:'pending'};
+ d.status='running';
+ await row(d).click();
+ await scroll.locator('.worker-input-status[data-state=pending]').waitFor();
+ await add();
+ d.status='interrupted';
+ d.statusCurrent=false;
+ continuation.status='unknown';
+ const terminal=scroll.locator('.worker-turn[data-turn-state=cancelled]');
+ const checkDelivery=terminal.locator('.worker-receipt-check');
+ const checks=methodCalls('WorkerTaskReceipt').length;
+ await tab(d).click();
+ await checkDelivery.waitFor();
+ await pane.locator('.worker-tab[data-active] .worker-tab-close').click();
+ await row(d).click();
+ await checkDelivery.waitFor();
+ await page.reload();
+ await toggle.waitFor();
+ if(!await pane.isVisible())await toggle.click();
+ if(!await tab(d).count())await row(d).click();
+ await checkDelivery.waitFor();
+ await scroll.getByText(previous.text,{exact:true}).waitFor();
+ check(methodCalls('WorkerTaskReceipt').length===checks,'tab lifecycle issued a new receipt request');
+ deliveryChecks.push({id:original,outcome:'unknown'},{id:'different-input',outcome:'accepted'},{id:original,outcome:'accepted'});
+ await checkDelivery.click();
+ await checkDelivery.click();
+ await checkDelivery.click();
+ await checkDelivery.waitFor({state:'hidden'});
+ await terminal.locator('.worker-turn-terminal-status').waitFor();
+ const checked=methodCalls('WorkerTaskReceipt').slice(checks);
+ check(checked.length===3&&checked.every(({args})=>args[0]===d.id&&args[1]===original),'changed original receipt identity');
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
  check(!errors.length,errors.join('\n'));
  check(alignment.every(({centers,hitAreas})=>hitAreas.every(area=>area.every(size=>size>=28))&&
@@ -450,5 +496,5 @@ async page=>{
  return {surface:web?'Web':'desktop renderer',locale,alignment,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
   approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,
-  lastCloseRetry:web,backgroundStatusWithdrawn:true,tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};
+  interruptedFollowup:true,lastCloseRetry:web,backgroundStatusWithdrawn:true,tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};
 }

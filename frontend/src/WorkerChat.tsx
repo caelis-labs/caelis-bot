@@ -12,7 +12,7 @@ import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools} from './WorkerTools';
-import {WorkerControls} from './WorkerControls';
+import {WorkerControls,WorkerDelivery,UnconfirmedWorkerInput} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerHistoryPageKey} from './worker-history-pages';
@@ -129,6 +129,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   scroll.current.following=false;remember(scroll.current,viewport.current);
  },[remember]);
 
+ const delivery=useMemo(()=>({id,canEdit:canEdit&&active,refresh:output.refresh,
+  outstanding:output.observation?.pendingFollowup,receipt:output.observation?.followupReceipt}),
+  [id,canEdit,active,output.refresh,output.observation?.pendingFollowup,output.observation?.followupReceipt]);
  const earlierPages=useMemo(()=>output.earlier?.map(page=>
   <EarlierWorkerPage key={workerHistoryPageKey(page)} page={page} report={setError} onInteract={holdTimeline}
    expandedTurns={expandedTurns} onToggleTurn={toggleTurn}/>),[output.earlier,holdTimeline,expandedTurns,toggleTurn]);
@@ -167,12 +170,14 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
-    {earlierPages}
-    <div data-worker-page="latest">
-     <WorkerTimeline messages={messages} history={history} activeTurn={output.observation?.activeTurnKey}
-      taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
-      live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
-    </div>
+    <WorkerDelivery.Provider value={delivery}>
+     {earlierPages}
+     <div data-worker-page="latest">
+      <WorkerTimeline messages={messages} history={history} activeTurn={output.observation?.activeTurnKey}
+       taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
+       live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
+     </div>
+    </WorkerDelivery.Provider>
     {!hasMessages&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':historyLoadFailed?'chat.taskHistoryLoadFailed':'chat.taskLoading')}</p>}
    </div>
   </div>
@@ -212,13 +217,14 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
  const {t}=useI18n();
  const turns=useMemo(()=>workerTurns(messages),[messages]);
  const inputStatus=(message:WorkerMessage)=>{
-  if(message.role!=='user')return;
-  if(message.status==='pending')return t('chat.statusSending');
-  if(message.status==='unknown')return t('chat.workbenchInputUnconfirmed');
-  if(message.status==='rejected')return t('chat.workbenchInputRejected');
+  if(message.status==='unknown'&&message.requestId&&message.turnKey){
+   return <UnconfirmedWorkerInput key={message.turnKey} request={message.requestId}/>;
+  }
+  const key=message.status==='pending'?'chat.statusSending':message.status==='unknown'?'chat.workbenchInputUnconfirmed':
+   message.status==='rejected'?'chat.workbenchInputRejected':undefined;
+  return key?<p className="worker-input-status" data-state={message.status}>{t(key)}</p>:null;
  };
  const renderMessage=(message:WorkerMessage,finalReply=false)=>{
-  const status=inputStatus(message);
   const inlineIDs=new Set(message.links?.map(link=>link.file.id).filter(Boolean));
   const extraArtifacts=message.artifacts.filter(file=>!inlineIDs.has(file.id));
   const user=message.role==='user';
@@ -230,7 +236,7 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
     {message.text&&<UserMessageText className="worker-user-text" text={message.text} onToggle={onInteract}>
      <MessageContent text={message.text} links={message.links} report={report}/>
     </UserMessageText>}
-    {status&&<p className="worker-input-status" data-state={message.status}>{status}</p>}
+    {inputStatus(message)}
     {extraArtifacts.length>0&&<SentAttachments files={extraArtifacts} report={report}/>}
    </WorkerUserBubble>:<>
     {message.interactionNotice&&<InteractionHistory item={message.interactionNotice}/>}

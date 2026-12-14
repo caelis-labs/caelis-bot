@@ -112,6 +112,7 @@ type Manager struct {
 	chatWorkerStates     map[string]chatWorkerState // guarded by mu
 	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
 	history              atomic.Pointer[[]historyRow]
+	approvalWaits        atomic.Pointer[map[approvalWait]int]
 	snapshot             func() api.Snapshot
 	localeMu             sync.RWMutex
 	locale               func() i18n.Locale
@@ -340,6 +341,7 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			}
 		}
 	}
+	var waits map[approvalWait]int
 	currentStates := states[:0]
 	for _, v := range states {
 		if v.Task.ID == "" {
@@ -370,6 +372,12 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			continue // Late activity cannot change the execution or close current questions.
 		}
 		currentStates = append(currentStates, v)
+		if v.PendingUserApprovals > 0 && v.Activity == "active" && !v.StopPending && v.ExecutionKey != "" {
+			if waits == nil {
+				waits = make(map[approvalWait]int)
+			}
+			waits[approvalWait{v.Task.ID, v.ExecutionKey}] = v.PendingUserApprovals
+		}
 		if currentStatuses != nil {
 			currentStatuses[v.Task.ID] = v
 		}
@@ -460,6 +468,11 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			}
 			return currentStates, err
 		}
+	}
+	if waits == nil {
+		m.approvalWaits.Store(nil)
+	} else {
+		m.approvalWaits.Store(&waits)
 	}
 	if chatInputs != nil {
 		m.projectChatWorkerStatuses(currentStatuses, rejected, *chatInputs)

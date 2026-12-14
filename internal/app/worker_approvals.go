@@ -14,7 +14,8 @@ import (
 func (a *Application) WorkerApprovals() []api.Approval {
 	out := []api.Approval{}
 	for _, native := range a.allApprovalSnapshot().Approvals {
-		if !native.GuardianEligible() || native.ID == "" {
+		if native.ID == "" || !native.GuardianEligible() ||
+			native.Status == "pending" && native.Available != nil && !*native.Available {
 			continue
 		}
 		v := native
@@ -63,6 +64,9 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 				return v, nil
 			}
 		}
+		return api.Approval{}, api.DecisionValidationError{Message: "original Worker approval is unavailable"}
+	}
+	if !canNotifyWorkerApproval(*current) {
 		return api.Approval{}, api.DecisionValidationError{Message: "original Worker approval is unavailable"}
 	}
 	if current.URL != "" {
@@ -130,7 +134,8 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 		text := fmt.Sprintf("Worker approval %s is pending. Read the original request with bot_interactions.", approval.ID)
 		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text, func() bool {
 			return slices.ContainsFunc(a.allApprovalSnapshot().Approvals, func(current api.Approval) bool {
-				return current.ID == approval.ID && canNotifyWorkerApproval(current)
+				return current.ID == approval.ID && current.TaskID == approval.TaskID &&
+					current.TurnKey == approval.TurnKey && canNotifyWorkerApproval(current)
 			})
 		})
 	}

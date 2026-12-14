@@ -57,6 +57,8 @@ function reconcileWorkerWindow(previous:Item[],current:Item[]):Item[] {
    if(!positionedWorkerInput(item)||prior.kind!=='user')continue;
    relocated.add(item.id);
   }
+  if(prior&&exactWorkerInput(prior)&&exactWorkerInput(item)&&prior.turnKey===item.turnKey&&
+   (prior.status==='completed'||prior.status==='rejected')&&item.status==='unknown')continue;
   if(prior?.status&&!workerItemActive(prior.status)&&workerItemActive(item.status))continue;
   items.set(item.id,item);
  }

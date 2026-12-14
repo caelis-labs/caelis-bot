@@ -120,7 +120,18 @@ acceptance is missing. The Web and draft stores retain the original request
 through reload, and only its terminal receipt can resolve the draft.
 The Worker timeline shows native input waits as ordinary sending. In v1, a
 native rejection or an unresolved connection loss keeps the outgoing input and
-discards provisional activity without exact turn evidence. In v2, Worker
+discards provisional activity without exact turn evidence. A stopped prompt
+can still have unknown insertion. History joins each input to the original
+request and execution to display its terminal state independently. The
+Workbench checks the same receipt on demand without sending another prompt.
+For live ACP requests outside Guardian scope, Worker list and observation
+expose only a pending user approval count. The list joins the latest host
+observation to committed history by task and execution without reopening
+the owner or saving the transient wait. The native card retains the
+request. Stop admission fences further choices and pending notices for that
+execution before the cancellation write completes.
+
+In v2, Worker
 prompts can be submitted on the same active Session during running and blocked
 foreground work. Each prompt uses its original request ID as its native
 idempotency key. Its response settles insertion and its matching native message

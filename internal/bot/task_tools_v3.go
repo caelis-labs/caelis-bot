@@ -468,6 +468,9 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			return compactError("original_owner_unavailable", err)
 		}
 		data := map[string]any{"finishToken": ""}
+		if v.State.Task.StatusCurrent && v.State.PendingUserApprovals > 0 {
+			data["pendingUserApprovals"] = v.State.PendingUserApprovals
+		}
 		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
 		if v.State.Task.Failure != nil {
 			value["failure"] = v.State.Task.Failure
@@ -573,8 +576,8 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
-// Only the summary exposes counts. Legacy full observations retain their
-// timeline and cursor format, but an uncertain effect cannot issue a token.
+// Both views expose a user-only wait. The summary adds aggregate
+// interaction counts. An uncertain effect cannot issue a finish token.
 func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation, summary bool) bool {
 	pending, unconfirmed := 0, 0
 	for _, approval := range v.Approvals {

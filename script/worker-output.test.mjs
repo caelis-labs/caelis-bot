@@ -924,3 +924,28 @@ test('WorkerChat opens every active process segment and only folds completed tur
  assert.deepEqual(render(false),[...history,'input','before-steer','steer','after-steer','reply','later-input']);
  assert.deepEqual(render(true),[...history,'input','steer','reply','later-input']);
 });
+
+test('an interrupted ACP continuation keeps delivery separate on return and reopen',async()=>{
+ const {workerTurns}=await import('../frontend/src/worker-messages.ts');
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const old={id:'reply',historyId:'reply',turnKey:'first',kind:'assistant',text:'First result',status:'completed'};
+ const input={...continuationInput,requestId:continuationInput.id,status:'unknown'};
+ const history=continuationPage([old,input]);
+ history.history.turnStatuses={first:'completed',continuation:'interrupted'};
+ for(const items of [[],[{...input,status:'pending'},continuationTool]]){
+  const turns=workerTurns(workerMessages(history,items));
+  const part=turn=>partitionWorkerTurn(turn,{historic:true,turnStatus:history.history.turnStatuses[turn.turnKey]});
+  assert.equal(part(turns[0]).finalReply?.text,old.text);
+  assert.equal(part(turns[1]).input.status,'unknown');
+  assert.equal(part(turns[1]).terminalState,'cancelled');
+  assert.equal(partitionWorkerTurn(turns[1],{isLatestTurn:true,taskStatus:'interrupted'}).terminalState,undefined);
+ }
+});
+
+test('stale unknown input cannot replace an exact accepted receipt',()=>{
+ const input={...continuationInput,requestId:continuationInput.id,status:'completed'};
+ const unknown={...input,status:'unknown'};
+ assert.equal(workerMessages(continuationPage([input]),[unknown])[0].status,'completed');
+ assert.equal(retainWorkerOutput([input],[unknown],undefined,true)[0].status,'completed');
+ assert.equal(workerMessages(continuationPage([unknown]),[{...input,id:'other',requestId:'other',historyId:'other'}])[0].status,'unknown');
+});

@@ -14,6 +14,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
 // A stdio ACP v1 peer that emits sanitized agy-shaped permission requests.
@@ -26,7 +27,9 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 			ID     json.RawMessage
 			Method string
 			Params json.RawMessage
-			Result struct{ Outcome struct{ OptionID string } }
+			Result struct {
+				Outcome struct{ OptionID, Outcome string }
+			}
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
 			return err
@@ -41,6 +44,10 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 		case "session/new":
 			result = map[string]any{"sessionId": "fixture"}
 		case "session/prompt":
+			if strings.Contains(string(request.Params), "previous-turn") {
+				result = map[string]any{"stopReason": "end_turn"}
+				break
+			}
 			pending = request.ID
 			choices := []map[string]string{
 				{"optionId": "native-allow-once", "kind": "allow_once", "name": "Allow once"},
@@ -50,25 +57,43 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 				choices = append(choices, map[string]string{"optionId": "native-allow-always", "kind": "allow_always", "name": "Always allow"})
 			}
 			command := map[string]any{"CommandLine": "git push --dry-run fixture HEAD", "BypassSandbox": true, "WaitMsBeforeAsync": 10000, "toolSummary": "Check the fixture push"}
+			tool := map[string]any{
+				"kind": "execute", "name": "run_command", "status": "pending", "toolCallId": "fixture-shell",
+				"rawInput": command, "args": command, "sessionUpdate": "tool_call",
+			}
+			switch {
+			case strings.Contains(string(request.Params), "long-command"):
+				command["CommandLine"] = "printf " + strings.Repeat("fixture", 100)
+			case strings.Contains(string(request.Params), "opaque-edit"):
+				tool = map[string]any{"kind": "edit", "toolCallId": "fixture-edit", "status": "pending",
+					"title": "File ../../opaque-fixture.go", "rawInput": map[string]any{"diff": "opaque-fixture-diff"}}
+			}
+			if strings.Contains(string(request.Params), "long-command") || strings.Contains(string(request.Params), "opaque-edit") {
+				update := map[string]any{"sessionUpdate": "tool_call", "toolCallId": tool["toolCallId"], "kind": tool["kind"], "title": "Review task", "status": "pending"}
+				if err := writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "fixture", "update": update}}); err != nil {
+					return err
+				}
+			}
 			if err := writer.Encode(map[string]any{
 				"jsonrpc": "2.0", "id": "fixture-native-reverse-id", "method": "session/request_permission",
-				"params": map[string]any{
-					"sessionId": "fixture", "options": choices,
-					"toolCall": map[string]any{
-						"kind": "execute", "name": "run_command", "status": "pending", "toolCallId": "fixture-shell",
-						"rawInput": command, "args": command, "sessionUpdate": "tool_call",
-					},
-				},
+				"params": map[string]any{"sessionId": "fixture", "options": choices, "toolCall": tool},
 			}); err != nil {
 				return err
 			}
 			continue
 		case "":
-			if string(request.ID) != `"fixture-native-reverse-id"` || request.Result.Outcome.OptionID != "native-reject-once" {
+			if string(request.ID) != `"fixture-native-reverse-id"` || pending == nil {
 				return io.ErrUnexpectedEOF
 			}
 			request.ID, pending = pending, nil
-			result = map[string]any{"stopReason": "end_turn"}
+			switch {
+			case request.Result.Outcome.Outcome == "cancelled":
+				result = map[string]any{"stopReason": "cancelled"}
+			case request.Result.Outcome.OptionID == "native-reject-once":
+				result = map[string]any{"stopReason": "end_turn"}
+			default:
+				return io.ErrUnexpectedEOF
+			}
 		default:
 			if err := writer.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32601, "message": "Fixture method not found"}}); err != nil {
 				return err
@@ -90,21 +115,7 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	startNoticeResident(t, a)
 	a.companion.ConfigureWorkerInteractions(a)
 
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := acp.New(acp.Options{
-		Agent:     acp.Agent{ID: acp.Antigravity, Name: "Isolated agy permission peer", Command: executable, Args: []string{"--worker-permission-fixture"}},
-		Directory: filepath.Join(root, "acp"), WorkRoot: root,
-	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.localWork.mu.Lock()
-	a.localWork.owners[acp.Antigravity] = owner
-	a.localWork.mu.Unlock()
-
+	owner := permissionOwner(t, a, root)
 	start := func(id, prompt string) api.Approval {
 		t.Helper()
 		workspace := filepath.Join(root, id)
@@ -220,4 +231,188 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Fatal("a terminal operation was redirected or reported again")
 	}
 	t.Log("ACP v1: original command fields and option scopes preserved; one accepted notice after idle; original owner acknowledged all three decisions")
+}
+
+func permissionOwner(t *testing.T, a *Application, root string) *acp.Engine {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := acp.New(acp.Options{
+		Agent:     acp.Agent{ID: acp.Antigravity, Name: "Isolated agy permission peer", Command: executable, Args: []string{"--worker-permission-fixture"}},
+		Directory: filepath.Join(root, "acp"), WorkRoot: root,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.localWork.mu.Lock()
+	a.localWork.owners[acp.Antigravity] = owner
+	a.localWork.mu.Unlock()
+	return owner
+}
+
+func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready"}}
+	a, root := fixtureApp(t, resident, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+	owner := permissionOwner(t, a, root)
+	open := func() *tasks.Manager {
+		t.Helper()
+		m, err := tasks.Open(filepath.Join(root, "worker-ledger.json"), filepath.Join(root, "Tasks"), acp.Antigravity, owner, a.companion, a.allApprovalSnapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Backend.ConfigureWorkerTaskView(m)
+		return m
+	}
+	m := open()
+	if err := a.companion.ConfigureTasks(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	type pending struct {
+		card   api.Approval
+		result chan api.Receipt
+	}
+	start := func(name string) pending {
+		t.Helper()
+		task, err := m.StartTask(ctx, api.TaskStart{RequestID: "start-" + name, Title: name, Prompt: "previous-turn"})
+		if err != nil || task.Outcome != "accepted" {
+			t.Fatal(task, err)
+		}
+		result := make(chan api.Receipt, 1)
+		go func() { result <- a.Backend.ContinueWorkerTask(ctx, task.ID, "send-"+name, name) }()
+		for view := owner.Snapshot(); ; {
+			for _, card := range view.Approvals {
+				if card.TaskID == task.ID && card.Status == "pending" {
+					return pending{card, result}
+				}
+			}
+			view, err = owner.WaitSnapshot(ctx, view.Revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	command, edit := start("long-command"), start("opaque-edit")
+	if !command.card.GuardianEligible() || command.card.Command == nil || len(command.card.Command.Line) < 700 || edit.card.GuardianEligible() || edit.card.Details == "" {
+		t.Fatal("permission projection changed")
+	}
+	call := func(tool, req string) string {
+		t.Helper()
+		result := a.companion.CallTool(ctx, tool, json.RawMessage(`{"request":`+req+`}`))
+		if result.IsError {
+			t.Fatal(result.StructuredContent)
+		}
+		text := result.Content[0]["text"]
+		if strings.Contains(text, "opaque-fixture") || strings.Contains(text, edit.card.ID) {
+			t.Fatal("user-only request leaked")
+		}
+		return text
+	}
+	checkWait := func(want bool) {
+		t.Helper()
+		// Use the host's aggregate observation. History listing cannot
+		// open an owner or force an unrelated ledger write.
+		m.ObserveChatWorkers(a.allApprovalSnapshot().Approvals, nil)
+		var page struct {
+			Data struct{ Tasks []api.TaskHistoryEntry }
+		}
+		if err := json.Unmarshal([]byte(call("bot_tasks", `{"type":"list"}`)), &page); err != nil || len(page.Data.Tasks) != 2 {
+			t.Fatalf("missing original workers: %v", err)
+		}
+		for _, entry := range page.Data.Tasks {
+			if (entry.PendingUserApprovals == 1) != (want && entry.ID == edit.card.TaskID) {
+				t.Errorf("wrong user-only wait for %q: %d", entry.Title, entry.PendingUserApprovals)
+			}
+		}
+		for _, req := range []string{`{"type":"observe","task":"` + edit.card.TaskID + `"}`, `{"type":"observe","view":"summary","task":"` + edit.card.TaskID + `"}`} {
+			got := call("bot_tasks", req)
+			if strings.Contains(got, `"pendingUserApprovals":1`) != want {
+				t.Errorf("waiting for user=%t missing or stale for %s", want, req)
+			}
+		}
+	}
+	checkWait(true)
+	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
+	if len(resident.reports) != 0 {
+		t.Fatal("busy Bot received notice")
+	}
+	resident.snapshot.CanSend = true
+	stale := a.allApprovalSnapshot()
+	a.observeWorkerApprovalNotice(ctx, stale)
+	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
+	notice := api.WorkerInteractionMessageID("approval", command.card.ID)
+	if len(resident.reports) != 1 || resident.reports[0].ID != notice ||
+		a.companion.SystemReceipt(notice).Outcome != "accepted" || strings.Contains(resident.reports[0].Text, "opaque-fixture") {
+		t.Fatal("expected one original eligible notice")
+	}
+	if !strings.Contains(call("bot_interactions", `{"type":"list"}`), command.card.ID) ||
+		!strings.Contains(call("bot_interactions", `{"type":"read","kind":"approval","id":"`+command.card.ID+`"}`), command.card.TaskID) {
+		t.Fatal("missing original command")
+	}
+	stop := func(p pending) {
+		t.Helper()
+		id := p.card.TaskID
+		view, err := a.Backend.WorkerTaskObservation(ctx, id)
+		if err != nil || view.ActiveTurnKey != p.card.TurnKey || view.StopToken == "" {
+			t.Fatal("missing original stop target", err)
+		}
+		if got := a.Backend.StopWorkerTask(ctx, id, view.StopToken); got == "rejected" {
+			t.Fatal("stop rejected")
+		}
+		select {
+		case r := <-p.result:
+			if r.Outcome != "unknown" || r.Pending {
+				t.Fatal("stop settled input", r)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if err := a.Backend.Decide(ctx, api.Decision{ID: p.card.ID, Choice: "native-reject-once"}); err == nil {
+			t.Fatal("stopped approval still actionable")
+		}
+	}
+	stop(edit)
+	checkWait(false)
+	if cards := a.WorkerApprovals(); len(cards) != 1 || cards[0].ID != command.card.ID || cards[0].Status != "pending" {
+		t.Fatal("stop affected other Worker")
+	}
+	stop(command)
+	a.observeWorkerApprovalNotice(ctx, stale)
+	if len(resident.reports) != 1 {
+		t.Fatal("stale approval replayed")
+	}
+	verify := func(p pending) {
+		t.Helper()
+		id, request := p.card.TaskID, "send-"+p.card.TaskTitle
+		view, err := a.Backend.WorkerTaskObservation(ctx, id)
+		if err != nil || view.Task.Status != "interrupted" || view.StopToken != "" || slices.ContainsFunc(view.Approvals, func(c api.Approval) bool { return c.Status == "pending" }) {
+			t.Fatal("stop did not retire original execution", err)
+		}
+		if got := a.Backend.WorkerTaskReceipt(ctx, id, request); got.ID != request || got.Outcome != "unknown" || got.Pending {
+			t.Fatal("incorrect original receipt", got)
+		}
+		page, err := a.Backend.WorkerTaskHistory(ctx, id, "")
+		if err != nil || page.History == nil || len(page.History.Items) != 2 {
+			t.Fatal("missing original history", err)
+		}
+		old, row := page.History.Items[0], page.History.Items[1]
+		if old.Status != "completed" || row.RequestID != request || row.Status != "unknown" || row.TurnKey != p.card.TurnKey ||
+			page.History.TurnStatuses[row.TurnKey] != "interrupted" || page.History.TurnStatuses[old.TurnKey] != "completed" {
+			t.Errorf("turns and input outcomes diverged: %q %q %v", old.Status, row.Status, page.History.TurnStatuses)
+		}
+	}
+	verify(edit)
+	verify(command)
+	if err := owner.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner = permissionOwner(t, a, root)
+	open()
+	verify(edit)
+	verify(command)
 }
