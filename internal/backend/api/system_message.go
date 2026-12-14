@@ -36,8 +36,10 @@ const (
 	SystemCommandResult    SystemSource = "command_result"
 )
 
+const MaxSystemMessageTextBytes = 250 << 10
+
 func (m SystemMessage) Valid() bool {
-	if m.ID == "" || len(m.ID) > 128 || m.Text == "" || len(m.Text) > 250<<10 {
+	if m.ID == "" || len(m.ID) > 128 || m.Text == "" || len(m.Text) > MaxSystemMessageTextBytes {
 		return false
 	}
 	switch m.Source {

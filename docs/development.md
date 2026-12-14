@@ -104,6 +104,15 @@ or external model endpoint.
 
 ### Worker completion delivery
 
+For the Caelis path, set `CAELIS_BOT_TEST_BINARY` to the verified pinned
+release and run the following test. A loopback model holds one resident Turn
+while three native Workers finish. The test counts actual system submissions,
+resident Turns and model calls, then checks every task's saved receipt.
+
+```sh
+GOWORK=off go test -race -count=1 -v -run '^TestNativeWorkerCompletionBatch$' ./internal/backend/caelis
+```
+
 The opt-in product acceptance uses the actual Bot `serve` entry and an installed
 Codex App Server with disposable stores and local synthetic model responses.
 It observes the original Worker terminal turn, task execution key, report ID,
@@ -358,8 +367,9 @@ Invoke-BotCommand npm.cmd ci
 
 Run `./script/check-windows.ps1` for the full Windows check. To isolate failures
 in the same shell (`GOWORK=off`), build before testing assets so the bundle
-contains `frontend/dist/ASSET-LICENSE.md`. The frontend runner compiles and
-runs a Go HTTP/SSE fixture on loopback to produce its own temporary `proof.json`.
+contains `frontend/dist/ASSET-LICENSE.md`. Only Linux and macOS support the Web service
+fixture. There the frontend runner requires the named Go HTTP/SSE test to pass
+and produce a fresh `proof.json` on loopback.
 
 ```powershell
 Invoke-BotCommand npm.cmd run build
@@ -368,8 +378,11 @@ Invoke-BotCommand go test -p 1 -count=1 -v ./internal/botworkspace
 Invoke-BotCommand go test -p 1 -count=1 -v -run '^TestBotProjectProjectionAndWorkerIsolation$' ./internal/backend/codex
 ```
 
-Check that `TestScriptSharesNativeConfigLock` ran. The Windows CI job uses
-`-NativeOnly`, which omits the frontend suite and these portable tests.
+Windows CI uses `-NativeOnly`. It requires explicit passes for the selected
+Notebook, Codex projection, Worker isolation and Python lock cases in
+`script/windows-workspace.ps1`. It also runs the asset junction and portable Web
+tests without npm installation. Native Windows explicitly skips only the Web
+case that needs the Unix service. The built license check needs the full build.
 To compare Host and sandbox runs in a checkout and linked worktree, use
 `go test -c` once per package and run the same binaries from the corresponding
 package directories. Keep the commit and temporary directory layout fixed.

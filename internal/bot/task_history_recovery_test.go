@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -103,8 +104,13 @@ type failureHistory struct {
 	*delegateAdmissionRuntime
 }
 
-func (f *failureHistory) ReadWork(context.Context, string) (api.Task, error) {
-	return f.states[0].Task, nil
+func (f *failureHistory) ReadWork(_ context.Context, id string) (api.Task, error) {
+	for _, v := range f.states {
+		if v.Task.ID == id {
+			return v.Task, nil
+		}
+	}
+	return api.Task{}, errors.New("unknown fixture task")
 }
 func (f *failureHistory) ReadWorkConversation(context.Context, string) ([]api.TaskConversationMessage, error) {
 	return []api.TaskConversationMessage{{ID: "original", Role: "user", Text: "fixture input"}, {ID: "result", Role: "assistant", Text: "fixture result"}}, nil
@@ -199,6 +205,68 @@ func TestDelayedWorkerReportAfterTaskRead(t *testing.T) {
 				t.Fatalf("after reopen: extra starts=%d resident inputs=%d report IDs=%d, want %d notices", work.starts, len(resident.inputs), len(m.HostReportIDs()), test.want)
 			}
 		})
+	}
+}
+
+func TestWorkerBatchAfterPartialReads(t *testing.T) {
+	r, resident := systemFixture(t)
+	root := filepath.Dir(r.path)
+	work := &failureHistory{&delegateAdmissionRuntime{}}
+	for _, id := range []string{"read", "partial", "untouched"} {
+		work.states = append(work.states, api.WorkState{ExecutionKey: "turn-" + id, Activity: "idle", Task: api.Task{ID: id, Status: "failed", Outcome: "accepted"}})
+	}
+	bind := func() *tasks.Manager {
+		t.Helper()
+		m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", work, r, resident.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ConfigureTasks(m, m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	bind()
+	read := func(options string) {
+		t.Helper()
+		out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","view":"full",`+options+`}}`))
+		if out.IsError || out.OnDelivery == nil {
+			t.Fatal("missing result delivery", out.StructuredContent)
+		}
+		out.OnDelivery(true)
+	}
+	read(`"task":"read"`)
+	read(`"task":"partial","limit":1`)
+	reopen := func() *tasks.Manager {
+		t.Helper()
+		var err error
+		r, err = New(r.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.BindEngine(resident)
+		return bind()
+	}
+	reopen()
+	resident.outcome = "unknown"
+	if err := r.Tick(t.Context()); err != nil || len(resident.inputs) != 1 {
+		t.Fatal(err, len(resident.inputs))
+	}
+	msg := resident.inputs[0]
+	if strings.Contains(msg.Text, "Task read ") || !strings.Contains(msg.Text, "Task partial ") || !strings.Contains(msg.Text, "Task untouched ") {
+		t.Fatal("wrong pending results", msg)
+	}
+	read(`"task":"partial"`)
+	m := reopen()
+	if err := r.Tick(t.Context()); err != nil || len(resident.inputs) != 1 || r.SystemReceipt(msg.ID).Outcome != "unknown" {
+		t.Fatal("read settled or repeated an uncertain batch", err)
+	}
+	resident.receipts[msg.ID] = api.Receipt{ID: msg.ID, Outcome: "accepted"}
+	if err := r.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := m.ReportWork(); pending || len(resident.inputs) != 1 || len(m.HostReportIDs()) != 1 || work.starts != 0 {
+		t.Fatal("original receipt did not settle the batch")
 	}
 }
 
