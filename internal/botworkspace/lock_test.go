@@ -11,12 +11,16 @@ import (
 )
 
 func TestScriptSharesNativeConfigLock(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		python, err = exec.LookPath("python")
+	var python string
+	for _, name := range []string{"python3", "python"} {
+		probe := exec.Command(name, "-c", "import sys, tomllib; sys.exit(sys.version_info < (3, 11))")
+		if probe.Run() == nil {
+			python = probe.Path
+			break
+		}
 	}
-	if err != nil || exec.Command(python, "-c", "import tomllib").Run() != nil {
-		t.Skip("requires Python 3.11 or newer")
+	if python == "" {
+		t.Skip("requires python3 or python with Python 3.11+ and tomllib")
 	}
 	base := t.TempDir()
 	skill, err := botskills.Install(base)
