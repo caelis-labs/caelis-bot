@@ -674,3 +674,25 @@ func requireContinuationRows(t *testing.T, rows []api.Item, request, turn, statu
 		t.Fatalf("expected one original input and tools=%t, got inputs=%d", tools, count)
 	}
 }
+
+func TestACPWorkerDeliverableUsesOriginalPhaseAndTurn(t *testing.T) {
+	s := &session{}
+	s.Items = []api.Item{
+		{ID: "a", TurnKey: "old", Kind: "assistant", Status: "completed", WorkerPhase: "final_answer", Text: "old result"},
+		{ID: "b", TurnKey: "turn", Kind: "assistant", Status: "completed", Text: "progress"},
+		{ID: "c", TurnKey: "turn", Kind: "assistant", Status: "completed", WorkerPhase: "final_answer", Text: "verified"},
+	}
+	e := &Engine{workers: map[string]*session{"task": s}}
+	state := api.WorkState{ExecutionKey: "turn", TurnKey: "turn", Task: api.Task{Status: "completed"}}
+	for _, confirmed := range []bool{true, false} {
+		if !confirmed {
+			s.Items[2].WorkerPhase = ""
+		}
+		ctx := workerread.WithHistory(t.Context())
+		messages, err := e.ReadWorkConversation(ctx, "task")
+		got := workerread.Deliverable(state, workerread.History(ctx), messages)
+		if err != nil || len(messages) != 3 || confirmed && (len(got) != 1 || got[0].Text != "verified") || !confirmed && len(got) != 0 {
+			t.Fatal(got, err)
+		}
+	}
+}

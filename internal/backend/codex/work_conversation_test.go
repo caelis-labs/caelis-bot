@@ -251,3 +251,31 @@ func TestWorkerHistoryPageRetainsOriginalCodexText(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDeliverableUsesAllFinalBlocksOnlyFromOriginalTurn(t *testing.T) {
+	s, f, _, manager := taskPair(t)
+	sendSynthetic(t, s, "result-parent")
+	task := newTask(t, manager, "result-input")
+	s.mu.Lock()
+	thread, turn := s.binding.Tasks[task.ID].Thread, s.binding.Tasks[task.ID].Run
+	s.mu.Unlock()
+	f.mu.Lock()
+	w := f.workers[thread]
+	w.Status.Type = "idle"
+	w.Turns = []nativeTurn{
+		{ID: "old", Status: "completed", Items: []nativeItem{{ID: "old", Type: "agentMessage", Phase: "final_answer", Text: "old result"}}},
+		{ID: turn, Status: "completed", Items: []nativeItem{
+			{ID: "part1", Type: "agentMessage", Phase: "final_answer", Text: "one"},
+			{ID: "progress", Type: "agentMessage", Phase: "commentary", Text: "progress"},
+			{ID: "part2", Type: "agentMessage", Phase: "final_answer", Text: "two"},
+			{ID: "question", Type: "agentMessage", Phase: "final_answer", Delivery: "async", Text: "pending"},
+		}},
+	}
+	f.workers[thread] = w
+	f.mu.Unlock()
+	read := &workerread.Scope{ResultOnly: true}
+	got, err := manager.ReadTaskConversation(workerread.WithScope(t.Context(), read), task.ID)
+	if err != nil || len(got.Messages) != 2 || got.Messages[0].Text != "one" || got.Messages[1].Text != "two" || got.History != nil || read.ResultFingerprint == "" {
+		t.Fatal(got, err)
+	}
+}

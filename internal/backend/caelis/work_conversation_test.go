@@ -154,6 +154,11 @@ func TestTerminalWorkerConversationReadPath(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(first, second) || states != 2 || histories != 4 || s.state.Workers["task"].PromptID != "original-prompt" || len(s.state.Workers) != 1 {
 				t.Fatal("read/reconnect changed original identities", err, states, histories)
 			}
+			read := &workerread.Scope{ResultOnly: true}
+			result, err := m.ReadTaskConversation(workerread.WithScope(t.Context(), read), "task")
+			if err != nil || read.ResultFingerprint == "" || !reflect.DeepEqual(result.Messages, first.Messages[1:]) || result.History != nil {
+				t.Fatal("reopened Worker did not verify the original terminal turn", result, err)
+			}
 		})
 	}
 }

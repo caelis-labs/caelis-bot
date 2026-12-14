@@ -155,6 +155,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				hydrate := read == nil && !paged && ended
 				if item.ID != "" && (history != nil || hydrate) {
 					row := projectWorkerHistoryItem(t, turn.ID, item, ended || done || item.Type == "userMessage", history != nil)
+					if row.WorkerPhase == "final_answer" && (turn.Status != "completed" || item.Delivery == "async") {
+						row.WorkerPhase = ""
+					}
 					if row.ID != "" {
 						if item.Type == "imageView" {
 							row.Artifacts = s.registeredWorkerImage(t, item.Path)
