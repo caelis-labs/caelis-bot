@@ -101,7 +101,7 @@ func TestLiveAntigravityBotDelegation(t *testing.T) {
 	wait("resident ready", func() bool { return a.currentEngine().Snapshot().CanSend })
 	t.Log("connected resident", settings.Runtime)
 
-	prompt := fmt.Sprintf(`Isolated integration test with synthetic data. First call bot_tasks with request {"type":"profiles"} to find the exact model profile %q. Then use bot_delegate once with profile %q and prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Use no environment or workspace. Keep the original task receipt. Reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, inspect the original task and report the result.`, profile, profile)
+	prompt := fmt.Sprintf(`Isolated integration test with synthetic data. First call bot_models with request {"type":"list"} to find the exact model profile %q. Then use bot_delegate once with profile %q and prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Use no environment or workspace. Keep the original task receipt. Reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, inspect the original task and report the result.`, profile, profile)
 	if settings.Runtime != agy.Runtime {
 		profile = api.WorkerProfileID(agy.Runtime, hydrogen)
 		prompt = `Isolated integration test with synthetic data. Use the native Bot tool bot_delegate once with prompt "Reply with ACP_WORKER_OK only. Do not call any tools." Omit profile, environment and workspace. Use the saved local Worker default. Keep the original task receipt and reply ACP_DELEGATED once you have a task ID. Do not attempt a second delegation. On the completion event, report the result.`

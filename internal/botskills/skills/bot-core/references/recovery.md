@@ -20,7 +20,7 @@ submission. Do not create a replacement to recover a missing receipt.
 Accepted or rejected input stays settled after a later display/read timeout.
 Never resend input or approval to repair a stale surface. Inspect original
 arrangements and external action receipts under the same rule. For an interrupted
-legacy `read_callback`, resume with the original cursor or check `bot_schedule`
+legacy letter read (`letter:<id>`), resume with the original cursor or check `bot_schedule`
 `inbox` and reread the retained letter. Preserve any unresolved receipt. A stop after
 dispatch may leave effects unknown; it cannot undo completed effects. Native
 approval decisions follow [Interactions](interactions.md).

@@ -190,6 +190,17 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID {
 		t.Fatalf("resident could not read original approval: %+v", read)
 	}
+	present := func(id string) api.ToolResult {
+		return a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+id+`","present":true}}`))
+	}
+	for range 2 {
+		if out := present(bridgeable.ID); out.IsError || out.StructuredContent["outcome"] != "presented" {
+			t.Fatal(out)
+		}
+	}
+	if !slices.ContainsFunc(a.approvalsForNotifications(a.allApprovalSnapshot()).Approvals, func(card api.Approval) bool { return card.ID == bridgeable.ID && card.Status == "pending" }) || !present(userOnly.ID).IsError {
+		t.Fatal("presentation lost the pending card or changed its authority")
+	}
 	restricted := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+userOnly.ID+`"}}`))
 	if !restricted.IsError {
 		t.Fatal("resident could read the user-only approval")

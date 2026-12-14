@@ -26,13 +26,10 @@ A restart may remind you again. Match the original receipt before acting.
 
 1. Call `bot_schedule` with `{"request":{"type":"inbox"}}` to list unread
    letter summaries (`id`, `callback`, `receiptId`, `label`, `receivedAt`,
-   `expiresAt`, `contentType`, `bytes`, `sha256`). Use `read` for metadata including saved
-   `context`, or `read_callback` for both `context` and body.
-2. Call `bot_schedule` with `{"request":{"type":"read_callback","id":"<id>"}}`
-   (accepts `<id>` or `callback:<id>`, with optional `maxBytes` from `256` to
-   `8192`) to fetch `data.body` and `data.context`. If `complete` is `false`,
-   keep calling `read_callback` with the returned `nextCursor` until `complete`
-   is `true`.
+   `expiresAt`, `contentType`, `bytes`, `sha256`). Read `callback:<id>` for saved metadata.
+2. Call `bot_schedule` with `{"request":{"type":"read","handle":"letter:<id>"}}`
+   to fetch `data.body` and `data.context`. Repeat the same read with `cursor`
+   set to `nextCursor` until `complete` is `true`.
 3. The host clears a letter only after confirmed delivery of every page. If
    a read fails or the Bot restarts, resume with `cursor` or reread from the
    start while the letter is retained.

@@ -211,13 +211,13 @@ func delegationRejectionGuidance(reason string) string {
 	case "worker_effort_unavailable":
 		return "The remote Worker could not prepare the requested profile and effort. Check the target profile, connection and peer version before submitting again."
 	case "worker_effort_unsupported":
-		return "The target could not confirm that effort for this Worker model. Check model.efforts in bot_tasks profiles on the same environment. Do not silently change or omit a requested effort."
+		return "The target could not confirm that effort for this Worker model. Check model.efforts in bot_models list on the same environment. Do not silently change or omit a requested effort."
 	case "worker_configuration_invalid", "worker_tier_unsupported":
 		return "The Worker was not started. Check the saved model and parameters in the execution environment's settings."
 	case "worker_target_unavailable", "worker_admission_unavailable", "environment_unavailable":
 		return "The Worker was not started. Check the selected execution environment and restore its connection."
 	case "worker_model_unavailable", "profile_unavailable":
-		return "That model profile is unavailable on the chosen environment. Use bot_tasks profiles to read its catalog, then select an available profile or restore the agent on that environment."
+		return "That model profile is unavailable on the chosen environment. Use bot_models list to read its catalog, then select an available profile or restore the agent on that environment."
 	case "updater_paused":
 		return "Worker admission is temporarily paused for an update. Retry later, after at least 30 seconds; retain the original request and task."
 	case "capacity_full":
@@ -308,26 +308,17 @@ func taskMessageTooLarge() api.ToolResult {
 	return compactError("message_too_large", errors.New("original native message exceeds the bounded tool transport; open the task in its native client"))
 }
 
-func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolResult {
+func (r *Runtime) callModels(ctx context.Context, q map[string]any) api.ToolResult {
 	provider, err := r.taskPort()
 	if err != nil {
 		return compactError("runtime_unavailable", err)
 	}
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	op := str(q, "type")
-	if op == "read" {
-		switch {
-		case str(q, "requestId") != "":
-			op = "receipt"
-		case str(q, "file") != "":
-			op = "file"
-		case str(q, "view") == "status" || str(q, "view") == "output":
-			op = "observation"
-		}
-	}
-	switch op {
-	case "profiles":
+	switch str(q, "type") {
+	case "environments":
+		return boundedData(map[string]any{"ok": true, "data": taskEnvironments(provider, r.engine.Snapshot().Connection)}, q)
+	case "list":
 		machine := str(q, "environment")
 		if machine == "local" {
 			machine = ""
@@ -358,6 +349,29 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			result["sources"] = listing.Sources
 		}
 		return boundedData(result, q)
+	}
+	return compactError("invalid_arguments", errors.New("Unknown model query"))
+}
+
+func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolResult {
+	provider, err := r.taskPort()
+	if err != nil {
+		return compactError("runtime_unavailable", err)
+	}
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	op := str(q, "type")
+	if op == "read" {
+		switch {
+		case str(q, "requestId") != "":
+			op = "receipt"
+		case str(q, "file") != "":
+			op = "file"
+		case str(q, "view") == "status" || str(q, "view") == "output":
+			op = "observation"
+		}
+	}
+	switch op {
 	case "ssh_hosts":
 		p, ok := provider.(interface{ SSHHosts() (api.SSHHosts, error) })
 		if !ok {
@@ -368,8 +382,6 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			return compactError("unavailable", e)
 		}
 		return boundedData(map[string]any{"ok": true, "data": v}, q)
-	case "environments":
-		return boundedData(map[string]any{"ok": true, "data": taskEnvironments(provider, r.engine.Snapshot().Connection)}, q)
 	case "list":
 		catalog, ok := provider.(api.TaskHistoryCatalog)
 		if !ok {

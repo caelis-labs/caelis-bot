@@ -652,7 +652,7 @@ Busy or restarted residents retain unread letters and trigger a fresh wake when
 idle again. Interrupted dispatch becomes `unknown`. The original owner must
 reconcile the same delivery ID even if no tickets or letters remain. Release
 the native receipt only after durable settlement. Letters are fetched in UTF-8-safe,
-budget-bounded pages through `bot_schedule` (`inbox` and `read_callback`).
+budget-bounded pages through `bot_schedule` (`inbox` and `read` with a `letter:<id>` handle).
 Auto-deletion of a letter is gated on transport-level tool delivery
 confirmation (`OnDelivery` via `localipc`), so a mid-read disconnect or crash
 preserves the unread letter for cursor resume or reread. Active tickets, unread

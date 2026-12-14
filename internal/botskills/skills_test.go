@@ -98,10 +98,10 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 		for file, required := range map[string][]string{
-			"events.md":     {"New external event callbacks are retired", "read_callback", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
+			"events.md":     {"New external event callbacks are retired", "letter:<id>", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
 			"follow-ups.md": {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
 			"reminders.md":  {"legacy callback letters"},
-			"recovery.md":   {"one-shot timed wake", "read_callback"},
+			"recovery.md":   {"one-shot timed wake", "letter:<id>"},
 		} {
 			body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", file))
 			if err != nil {

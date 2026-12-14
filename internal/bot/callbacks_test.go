@@ -234,7 +234,12 @@ func TestLocalEventCallbackEndToEndToolsCoalescingBusyAndCleanup(t *testing.T) {
 	if r.unreadCallbackCount() != 3 {
 		t.Fatalf("failed delivery consumed letter: unread=%d", r.unreadCallbackCount())
 	}
-	okRead := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read_callback","id":"evt-1"}}`)
+	for _, d := range r.Definitions() {
+		if strings.Contains(string(d.InputSchema), "read_callback") {
+			t.Fatal("retired callback action advertised")
+		}
+	}
+	okRead := invokeCompact(t, r, "bot_schedule", `{"request":{"type":"read","handle":"letter:evt-1"}}`)
 	okRead.OnDelivery(true)
 	if r.unreadCallbackCount() != 2 {
 		t.Fatalf("confirmed read did not auto-clean letter: unread=%d", r.unreadCallbackCount())

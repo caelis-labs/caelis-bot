@@ -34,8 +34,8 @@ needed for the work.
 | --- | --- |
 | `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
 | `bot_delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
-| `bot_tasks` `environments` | Select an available execution environment. |
-| `bot_tasks` `profiles` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
+| `bot_models` `environments` | Select an available execution environment. |
+| `bot_models` `list` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
 | `bot_tasks` `list`, `read` | Find retained work and retrieve this execution's deliverable. Use `view` only for a specific inspection. |
 | `bot_tasks` `read` with `requestId` | Check the original submission receipt. |
 | `bot_tasks` `stop` | Stop the owned active execution while retaining history. |
@@ -52,7 +52,7 @@ Check the confirmed `execution.effort` on the original receipt when available.
 
 Omit `profile` to use the target's saved Worker choice, including when it follows
 its resident model. For a requested model, find its display name in that target's
-`profiles` catalog, then pass the exact returned ID as `profile`. For example,
+`bot_models` list, then pass the exact returned ID as `profile`. For example,
 Gemini 4 Neon (Antigravity) is one profile. The default listing groups profiles
 by source and can show that an ACP source has not loaded. Read that source
 to load it. Refresh a specific source if its saved list is stale.

@@ -273,8 +273,8 @@ func TestScopedCatalogQueriesShareProtocolPolicy(t *testing.T) {
 	if catalogLaunches(t, other) != 1 || catalogLaunches(t, first) != 1 {
 		t.Fatal("cold reads did not coalesce or crossed sources")
 	}
-	arguments := json.RawMessage(`{"request":{"type":"profiles","source":"virtual-acp"}}`)
-	tool := a.companion.CallTool(ctx, "bot_tasks", arguments)
+	arguments := json.RawMessage(`{"request":{"type":"list","source":"virtual-acp"}}`)
+	tool := a.companion.CallTool(ctx, "bot_models", arguments)
 	data, _ := json.Marshal(tool.StructuredContent)
 	var returned struct {
 		Data    []api.ModelProfile
@@ -282,11 +282,11 @@ func TestScopedCatalogQueriesShareProtocolPolicy(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &returned); err != nil || tool.IsError || len(returned.Data) != 1 || len(returned.Sources) != 1 ||
 		returned.Data[0].Harness != "virtual-acp" || returned.Sources[0].Count != 1 || returned.Sources[0].UpdatedAt == "" {
-		t.Fatalf("bot_tasks profiles lost the legacy data list or the source metadata: %s (%v)", data, err)
+		t.Fatalf("bot_models list lost the legacy data list or the source metadata: %s (%v)", data, err)
 	}
-	blocked := a.companion.CallTool(ctx, "bot_tasks", json.RawMessage(`{"request":{"type":"profiles","refresh":true}}`))
+	blocked := a.companion.CallTool(ctx, "bot_models", json.RawMessage(`{"request":{"type":"list","refresh":true}}`))
 	if !blocked.IsError {
-		t.Fatal("bot_tasks profiles accepted global refresh")
+		t.Fatal("bot_models list accepted global refresh")
 	}
 	v, err := a.tasks.QueryWorkerModelProfiles(ctx, "", q)
 	before := v.Sources[0].UpdatedAt
@@ -413,7 +413,7 @@ func TestTaskProfilesExposeModelSpecificEfforts(t *testing.T) {
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
-	tool := a.companion.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"profiles","source":"antigravity"}}`))
+	tool := a.companion.CallTool(t.Context(), "bot_models", json.RawMessage(`{"request":{"type":"list","source":"antigravity"}}`))
 	raw, _ := json.Marshal(tool.StructuredContent)
 	var result struct{ Data []api.ModelProfile }
 	if err := json.Unmarshal(raw, &result); err != nil || tool.IsError || len(result.Data) != 2 || catalogLaunches(t, path) != 1 {

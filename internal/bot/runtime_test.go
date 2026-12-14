@@ -512,7 +512,7 @@ func TestQueuedWakeRetainsRuntimeAcrossRestart(t *testing.T) {
 func TestApplicationToolHandlerHonorsCancellationAndShutdown(t *testing.T) {
 	r, _, _ := fixture(t)
 	defs := r.Definitions()
-	if len(defs) != 5 {
+	if len(defs) != 6 {
 		t.Fatal("incomplete application catalog")
 	}
 	defs[0].Name = "foreign"

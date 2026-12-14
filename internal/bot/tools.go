@@ -182,7 +182,7 @@ func Serve(r *Runtime) (*Bridge, error) {
 	} else {
 		b.token = rand.Text()
 		b.services = []api.ToolService{
-			{Name: "caelis_tasks", Token: rand.Text(), Tools: []string{"bot_tasks", "bot_delegate", "bot_interactions"}},
+			{Name: "caelis_tasks", Token: rand.Text(), Tools: []string{"bot_tasks", "bot_models", "bot_delegate", "bot_interactions"}},
 			{Name: "caelis_schedule", Token: rand.Text(), Tools: []string{"bot_schedule", "bot_schedule_update"}},
 		}
 	}

@@ -158,7 +158,7 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	if out.IsError || f.sent.ID != "owned" || f.sent.RequestID == "" || f.start.Machine != "" {
 		t.Fatal("binding overwritten")
 	}
-	out = invokeCompact(t, r, "bot_tasks", `{"request":{"type":"environments"}}`)
+	out = invokeCompact(t, r, "bot_models", `{"request":{"type":"environments"}}`)
 	if len(out.StructuredContent["data"].([]map[string]string)) != 3 {
 		t.Fatal("environment list", out)
 	}

@@ -19,7 +19,7 @@ func (r *Runtime) Definitions() []api.ToolDefinition {
 	if p, ok := r.engine.(api.ApplicationCapabilityProvider); ok {
 		caps := p.ApplicationCapabilities()
 		out = slices.DeleteFunc(out, func(d api.ToolDefinition) bool {
-			return !caps.WorkerExecution && (d.Name == "bot_tasks" || d.Name == "bot_delegate" || d.Name == "bot_interactions") || !caps.ScheduledActivation && d.Name == "bot_schedule_update"
+			return !caps.WorkerExecution && (d.Name == "bot_tasks" || d.Name == "bot_models" || d.Name == "bot_delegate" || d.Name == "bot_interactions") || !caps.ScheduledActivation && d.Name == "bot_schedule_update"
 		})
 		if !caps.ScheduledActivation {
 			for i, d := range out {
@@ -62,6 +62,11 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	}
 	args, err := tc.Decode(def.InputSchema, raw)
 	if err != nil {
+		if provider, ok := r.engine.(api.ApplicationCapabilityProvider); name == "bot_schedule" && (!ok || provider.ApplicationCapabilities().ScheduledActivation) {
+			if legacy, e := tc.Decode(legacyLetterSchema, raw); e == nil {
+				return r.callCompactSchedule(ctx, name, legacy["request"].(map[string]any))
+			}
+		}
 		if name == "bot_schedule_update" {
 			if legacy, e := tc.Decode(legacyCallbackSchema, raw); e == nil {
 				return r.lookupLegacyCallback(legacy["request"].(map[string]any))
@@ -74,6 +79,8 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	}
 	req := args["request"].(map[string]any)
 	switch name {
+	case "bot_models":
+		return r.callModels(ctx, req)
 	case "bot_tasks":
 		return r.callTasksV3(ctx, req)
 	case "bot_interactions":

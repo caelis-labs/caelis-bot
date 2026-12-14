@@ -36,7 +36,7 @@ func (a *Application) observeWorkerQuestions(ctx context.Context) {
 		for _, item := range state.AsyncQuestions {
 			for _, q := range a.textControl.AsyncButtonQuestions(item.ID) {
 				if q.State == "" {
-					text := fmt.Sprintf("Worker question %s is pending. Read the original question with bot_interactions.", q.ShortID)
+					text := fmt.Sprintf("Worker question %s is pending. Read it with bot_interactions. To request the original card without answering, use answer with question and present=true only.", q.ShortID)
 					a.deliverWorkerInteraction(ctx, "question", item.ID+":"+q.Fingerprint, text, nil)
 					break
 				}

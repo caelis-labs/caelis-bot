@@ -58,7 +58,7 @@ func TestBotWorkerInteractionToolPreservesNativeFields(t *testing.T) {
 }
 
 func (f *workerInteractionFixture) PresentWorkerQuestion(_ context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
-	if id != "Q7" || presentation == nil || presentation.Title != "Which demo connection?" {
+	if id != "Q7" || presentation != nil {
 		return api.Receipt{Outcome: "rejected"}, nil
 	}
 	return api.Receipt{ID: id, Outcome: "accepted"}, nil
@@ -67,9 +67,25 @@ func TestPresentOriginalWorkerQuestionDoesNotAnswerOrDecide(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &workerInteractionFixture{}
 	r.ConfigureWorkerInteractions(f)
-	result := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"present","question":"Q7","presentation":{"title":"Which demo connection?","context":"For the isolated demo only.","options":["Manual login","Existing connection"]}}}`)
-	if result.StructuredContent["outcome"] != "accepted" || f.answer != "" || f.decision.ID != "" {
+	for _, body := range []string{
+		`{"type":"present","question":"Q7"}`,
+		`{"type":"answer","question":"Q7","present":false}`,
+		`{"type":"answer","question":"Q7","present":true,"presentation":{}}`,
+		`{"type":"answer","question":"Q7","present":true,"binding":"b","value":"1","requestId":"other"}`,
+		`{"type":"decide","approval":"native-worker","present":true,"choice":"once"}`,
+		`{"type":"decide","approval":"native-worker","present":true,"answers":{}}`,
+	} {
+		if out := r.CallTool(t.Context(), "bot_interactions", json.RawMessage(`{"request":`+body+`}`)); !out.IsError {
+			t.Fatal("conflicting presentation accepted", body)
+		}
+	}
+	result := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"answer","question":"Q7","present":true}}`)
+	if result.StructuredContent["outcome"] != "presented" || f.answer != "" || f.decision.ID != "" {
 		t.Fatal(result, f)
+	}
+	invokeCompact(t, r, "bot_interactions", `{"request":{"type":"answer","question":"Q7","binding":"original-binding","value":"2","requestId":"stable-worker-answer"}}`)
+	if f.answer != "2" {
+		t.Fatal("lost answer after presentation")
 	}
 }
 
