@@ -300,7 +300,11 @@ func (m *Manager) refresh() error {
 func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInputs *chatWorkerInputs, requireWrite bool) ([]api.WorkState, error) {
 	m.observe.Lock()
 	defer m.observe.Unlock()
-	states := m.work.WorkStates()
+	return m.applyObservations(m.work.WorkStates(), currentStatuses, chatInputs, requireWrite)
+}
+
+// Caller holds observe from the owner sample through publication.
+func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[string]api.WorkState, chatInputs *chatWorkerInputs, requireWrite bool) ([]api.WorkState, error) {
 	for i := range states {
 		if states[i].Task.Status == "unavailable" {
 			states[i].Task.Status = "unknown"
@@ -969,14 +973,7 @@ func (m *Manager) ObserveStartsWithContext(started func(context.Context, api.Tas
 }
 
 func (m *Manager) capture(id string, v api.Task, callErr error) (api.Task, error) {
-	view, _, err := m.captureObserved(id, v, callErr)
-	return view, err
-}
-
-// Return the same accepted observations used for this refresh. A retained
-// record can still name a prior execution when current evidence is missing.
-func (m *Manager) captureObserved(id string, v api.Task, callErr error) (api.Task, []api.WorkState, error) {
-	states, err := m.refreshTasks(nil, nil, true)
+	err := m.refresh()
 	if err != nil {
 		callErr = errors.Join(callErr, err)
 	}
@@ -984,7 +981,7 @@ func (m *Manager) captureObserved(id string, v api.Task, callErr error) (api.Tas
 	defer m.mu.Unlock()
 	r := m.state.Records[id]
 	if v.ID != "" && v.ID != id {
-		return r.View, nil, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
+		return r.View, errors.Join(callErr, errors.New(m.text("host.runtimeReturnedDifferentTask")))
 	}
 	var rejection *api.WorkMessageRejection
 	if r.View.Status == "unknown" && errors.As(callErr, &rejection) && rejection.Code == "profile_unavailable" {
@@ -999,7 +996,7 @@ func (m *Manager) captureObserved(id string, v api.Task, callErr error) (api.Tas
 		out.InputPending = v.InputPending
 		out.Outcome = v.Outcome
 	}
-	return out, states, callErr
+	return out, callErr
 }
 func (m *Manager) owned(id string) error {
 	m.mu.Lock()

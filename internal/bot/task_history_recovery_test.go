@@ -201,3 +201,43 @@ func TestDelayedWorkerReportAfterTaskRead(t *testing.T) {
 		})
 	}
 }
+
+func TestFullReadDoesNotCheckpointAnotherWorker(t *testing.T) {
+	r, resident := systemFixture(t)
+	root := filepath.Dir(r.path)
+	path := filepath.Join(root, "tasks.json")
+	work := &failureHistory{&delegateAdmissionRuntime{states: []api.WorkState{
+		{ExecutionKey: "turn-a", Activity: "idle", Task: api.Task{ID: "task-a", Status: "failed", Outcome: "accepted"}},
+		{ExecutionKey: "turn-b", Activity: "active", Task: api.Task{ID: "task-b", Status: "working", Outcome: "accepted"}},
+	}}}
+	m, err := tasks.Open(path, filepath.Join(root, "Tasks"), "codex", work, r, resident.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ConfigureTasks(m, m); err != nil {
+		t.Fatal(err)
+	}
+	work.states[1].Task.Status, work.states[1].Activity = "failed", "idle"
+	release := holdTaskWriter(t, path)
+	out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","task":"task-a","view":"full"}}`))
+	release()
+	if out.IsError || out.OnDelivery == nil || str(out.StructuredContent, "resultFingerprint") == "" {
+		t.Fatalf("full read unavailable: %v", out.StructuredContent["error"])
+	}
+	data := out.StructuredContent["data"].(map[string]any)
+	if data["status"] != "failed" || len(data["messages"].([]api.TaskConversationMessage)) != 2 {
+		t.Fatal("lost original failure or messages")
+	}
+	out.OnDelivery(true)
+	rows, err := m.QueryTaskHistory(api.TaskHistoryQuery{Query: "task-b"})
+	if err != nil || len(rows) != 1 || rows[0].Status != "working" {
+		t.Fatal("unrelated change checkpointed", rows, err)
+	}
+	if err := m.RefreshWatchlist(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = m.QueryTaskHistory(api.TaskHistoryQuery{Status: "failed"})
+	if err != nil || len(rows) != 2 || work.starts != 0 || len(resident.inputs) != 0 {
+		t.Fatal("lost transition or dispatched work", rows, err)
+	}
+}
