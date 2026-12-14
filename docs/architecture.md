@@ -61,8 +61,11 @@ may retry a transient failure once when replacement was prevented. If the
 system call is in flight, only its own completion can confirm publication.
 
 Caelis checkpoints one private binding by atomic replacement. It reuses
-encoded transcript fields only after comparing a detached copy of the items,
-seen identities and input scopes. Each checkpoint includes the latest heads,
+encoded groups of 256 items after checking detached copies. An append or
+edit rebuilds only the affected groups. A page with a local image opener
+is never reused. Input scopes are checked independently of seen identities
+so a new output event can preserve the original input attribution.
+Each checkpoint includes the latest heads,
 cursors, approvals and operation receipts. During foreground dispatch the
 adapter can show the sending status over the published chat while checking
 the recipient and admission state. Native events and terminal receipts

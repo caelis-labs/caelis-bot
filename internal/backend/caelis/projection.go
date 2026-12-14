@@ -167,6 +167,12 @@ func (s *Session) WaitSnapshot(ctx context.Context, rev uint64) (api.Snapshot, e
 	}
 }
 
+func plainItem(item *api.Item) bool {
+	return item.Activity == nil && item.WorkerTool == nil && item.Screen == nil && item.Media == nil &&
+		len(item.Links) == 0 && item.Quoted == nil && item.Task == nil && len(item.QuestionCards) == 0 &&
+		item.QuestionReply == nil && item.RemoteCommand == nil
+}
+
 // Text-only turns are by far the most common case. Copy only public
 // scalar fields and keep the wire projection for rich items, whose mutable
 // metadata must be detached. Never propagate host-only fields by accident.
@@ -177,7 +183,7 @@ func projectItems(src []api.Item) []api.Item {
 	dst := make([]api.Item, len(src))
 	for i := range src {
 		item := &src[i]
-		if item.Activity == nil && item.WorkerTool == nil && item.Screen == nil && item.Media == nil && len(item.Links) == 0 && item.Quoted == nil && item.Task == nil && len(item.QuestionCards) == 0 && item.QuestionReply == nil && item.RemoteCommand == nil {
+		if plainItem(item) {
 			dst[i] = api.Item{
 				HistoryID: item.HistoryID, WorkerPhase: item.WorkerPhase, RequestID: item.RequestID, SeenAt: item.SeenAt,
 				TurnKey: item.TurnKey, ID: item.ID, Kind: item.Kind, Text: item.Text, Status: item.Status, Details: item.Details,

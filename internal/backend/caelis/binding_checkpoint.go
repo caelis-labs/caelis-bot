@@ -3,10 +3,7 @@ package caelis
 import (
 	"encoding/json"
 	"maps"
-	"reflect"
 	"slices"
-
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 // Limit the aggregate encoded history. Additional views still participate
@@ -17,16 +14,13 @@ const encodedHistoryBudget = plainBindingLimit
 // checkpoints. Keep detached comparison data so a partially refreshed view,
 // an older page or an updated item with the same ID cannot hit stale bytes.
 type encodedHistory struct {
-	items    []api.Item
-	seen     map[string]bool
-	scopes   map[string]inputScope
-	body     []byte
-	blocks   []historyBlock
-	expanded int
-}
-
-func (c *encodedHistory) matches(v *view) bool {
-	return c != nil && (c.seen == nil) == (v.Seen == nil) && maps.Equal(c.seen, v.Seen) && maps.Equal(c.scopes, v.InputScopes) && reflect.DeepEqual(c.items, v.Items)
+	seen       map[string]bool
+	scopes     map[string]inputScope
+	scopeField []byte
+	body       []byte
+	blocks     []historyBlock
+	expanded   int
+	packed     bool
 }
 
 // Encode application.json in a single atomic publication. Runtime
@@ -100,28 +94,17 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		h := s.historyCache[id]
-		if h == nil || h.body == nil || (len(h.blocks) > 0) != packed || !h.matches(v) {
-			h, err = encoder.encode(v, h, packed)
-			if err != nil {
-				return nil, 0, 0, err
-			}
-			if saved := h.retain(remaining); saved != nil {
-				items := projectItems(v.Items)
-				if reflect.DeepEqual(items, v.Items) {
-					saved.items, saved.seen, saved.scopes = items, maps.Clone(v.Seen), maps.Clone(v.InputScopes)
-					next[id] = saved
-				}
-			}
-		} else if saved := h.retain(remaining); saved != nil {
-			next[id] = saved
+		h, err := encoder.encode(v, s.historyCache[id], packed)
+		if err != nil {
+			return nil, 0, 0, err
 		}
-		if next[id] != nil {
-			remaining -= next[id].cost()
+		if saved := h.retain(remaining); saved != nil {
+			next[id] = saved
+			remaining -= saved.cost()
 		}
 		expanded += h.expanded
 		head = append(head, header[:len(header)-1]...)
-		parts = append(parts, append(head, ','), h.body[1:])
+		parts = h.appendTo(parts, head)
 		head = nil
 	}
 	s.historyCache = next
@@ -140,7 +123,7 @@ func (h *encodedHistory) retain(limit int) *encodedHistory {
 	if cost <= limit {
 		return h
 	}
-	if len(h.blocks) == 0 || cost-len(h.body) > limit {
+	if !h.packed || cost-len(h.body) > limit {
 		return nil
 	}
 	saved := *h
@@ -149,7 +132,7 @@ func (h *encodedHistory) retain(limit int) *encodedHistory {
 }
 
 func (h *encodedHistory) cost() int {
-	size := len(h.body)
+	size := len(h.body) + len(h.scopeField)
 	for _, block := range h.blocks {
 		size += len(block.data)
 	}

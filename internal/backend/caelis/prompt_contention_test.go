@@ -218,6 +218,46 @@ func BenchmarkRoutedResidentPrompt(b *testing.B) {
 	benchmarkResidentPrompt(b, true)
 }
 
+func seedResidentTurns(s *Session, n int) {
+	v := s.state.Views["main"]
+	v.InputScopes = map[string]inputScope{}
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("original-%d", i)
+		s.state.Operations[id] = journal{Path: "/sessions/main/prompt", Outcome: "committed", TurnID: id}
+		v.InputScopes[id] = inputScope{InstanceID: "instance", SessionID: "main", TurnID: id}
+		v.Items = append(v.Items, api.Item{Kind: "user", ID: id, TurnKey: id, Text: "message", Status: "completed"}, api.Item{Kind: "assistant", ID: "reply-" + id, TurnKey: id, Text: strings.Repeat("测试", 640), Status: "completed"})
+	}
+}
+
+// Include the seen set, cursor and one new event per sample. The submit
+// benchmarks separately cover the disk publication and first HTTP request.
+func BenchmarkResidentEventCheckpoint(b *testing.B) {
+	for _, n := range []int{16, 1024, 4096, 8192, 16384} {
+		b.Run(fmt.Sprintf("turns=%d", n), func(b *testing.B) {
+			s := fixtureSession(b, nil)
+			seedResidentTurns(s, n)
+			v := s.state.Views["main"]
+			for id := range v.InputScopes {
+				v.Seen[id] = true
+			}
+			if _, err := s.encodeBindingLocked(); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				id := fmt.Sprintf("extra-%d", i)
+				v.Items = append(v.Items, api.Item{Kind: "assistant", ID: id, Text: "synthetic", TurnKey: id, Status: "completed"})
+				v.Seen[id] = true
+				v.Cursor = id
+				if _, err := s.encodeBindingLocked(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func benchmarkResidentPrompt(b *testing.B, routed bool) {
 	for _, sample := range []struct{ turns, workers int }{{16, 0}, {256, 0}, {1024, 0}, {4096, 0}, {8192, 0}, {16384, 0}, {16, 8}, {16, 24}, {16, 64}, {16, 128}} {
 		n := sample.turns
@@ -251,14 +291,7 @@ func benchmarkResidentPrompt(b *testing.B, routed bool) {
 				}
 				s.state.Views[sid] = w
 			}
-			v := s.state.Views["main"]
-			v.InputScopes = map[string]inputScope{}
-			for i := 0; i < n; i++ {
-				id := fmt.Sprintf("original-%d", i)
-				s.state.Operations[id] = journal{Path: "/sessions/main/prompt", Outcome: "committed", TurnID: id}
-				v.InputScopes[id] = inputScope{InstanceID: "instance", SessionID: "main", TurnID: id}
-				v.Items = append(v.Items, api.Item{Kind: "user", ID: id, TurnKey: id, Text: "message", Status: "completed"}, api.Item{Kind: "assistant", ID: "reply-" + id, TurnKey: id, Text: strings.Repeat("测试", 640), Status: "completed"})
-			}
+			seedResidentTurns(s, n)
 			s.bumpLocked()
 			if err := s.saveLocked(); err != nil {
 				b.Fatal(err)
@@ -412,14 +445,15 @@ func TestProjectionPreservesWireBoundaryAndOwnership(t *testing.T) {
 	want := clone(original)
 	copyChatSources(want, original)
 	got := projectItems(original)
-	if !reflect.DeepEqual(got, want) || got[1].Links[0].Source != opener {
+	if !reflect.DeepEqual(got, want) || got[1].Links[0].Source == opener {
 		t.Fatal("projected host fields changed")
 	}
 	got[0].Artifacts[0].ID = "new"
 	got[1].Artifacts[0].ID = "updated"
 	got[1].Links[0].Image.ID = "updated"
+	got[1].Links[0].Source.Name = "changed"
 	*got[1].RemoteCommand = true
-	if original[0].Artifacts[0].ID != "first" || original[1].Artifacts[0].ID != "file" || original[1].Links[0].Image.ID != "picture" || *original[1].RemoteCommand {
+	if opener.Name != "local" || original[0].Artifacts[0].ID != "first" || original[1].Artifacts[0].ID != "file" || original[1].Links[0].Image.ID != "picture" || *original[1].RemoteCommand {
 		t.Fatal("projected values alias the live view")
 	}
 }

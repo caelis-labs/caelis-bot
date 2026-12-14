@@ -90,6 +90,161 @@ func TestBindingCheckpointMatchesFreshDocument(t *testing.T) {
 	}
 }
 
+// Keep the text fast path and its comparator in sync with api.Item. A
+// future field has to survive projection and invalidate the encoded page.
+func TestBindingPageTracksEveryWireField(t *testing.T) {
+	empty := []api.Item{{}}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[api.Item]()) {
+		if !field.IsExported() || field.Tag.Get("json") == "-" {
+			continue
+		}
+		t.Run(field.Name, func(t *testing.T) {
+			changed := []api.Item{{}}
+			v := reflect.ValueOf(&changed[0]).Elem().FieldByIndex(field.Index)
+			switch v.Kind() {
+			case reflect.Pointer:
+				v.Set(reflect.New(v.Type().Elem()))
+			case reflect.Slice:
+				v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+			case reflect.String:
+				v.SetString("changed")
+			case reflect.Int64:
+				v.SetInt(1)
+			default:
+				t.Fatalf("add coverage for %v", v.Type())
+			}
+			if samePageItems(empty, changed) || samePageItems(changed, empty) {
+				t.Fatal("changed field kept stale bytes")
+			}
+			want, err := json.Marshal(changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(projectItems(changed))
+			if err != nil || !bytes.Equal(want, got) {
+				t.Fatal("projected field differs from wire data", err)
+			}
+		})
+	}
+	if samePageItems(empty, []api.Item{{Artifacts: []api.Artifact{}}}) {
+		t.Fatal("required artifacts field lost empty versus null")
+	}
+}
+
+func TestBindingPlainPagesFollowEditsAndTruncation(t *testing.T) {
+	s := fixtureSession(t, nil)
+	v := s.state.Views["main"]
+	// Exercise the segmented path even for an empty and a nil item slice.
+	for i := range 64 {
+		v.Seen[strconv.Itoa(i)] = true
+	}
+	v.InputScopes = map[string]inputScope{"x": {InstanceID: "instance", SessionID: "main", TurnID: "turn"}}
+	check := func() *encodedHistory {
+		t.Helper()
+		if err := s.saveLocked(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := loadBinding(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantView, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotView, err := json.Marshal(got.Views["main"])
+		if err != nil || !bytes.Equal(wantView, gotView) || got.packed {
+			t.Fatal("reopened V2 view differs from the live view", err)
+		}
+		h := s.historyCache["main"]
+		if h == nil || len(h.blocks) != max(1, (len(v.Items)+historyPageItems-1)/historyPageItems) {
+			t.Fatal("incorrect page count")
+		}
+		return h
+	}
+	check()
+	v.Items = nil
+	check()
+	v.Items = make([]api.Item, historyPageItems)
+	for i := range v.Items {
+		v.Items[i] = api.Item{ID: strconv.Itoa(i), Text: "中文>\n{\"items\":["}
+	}
+	v.Items[0].Artifacts = []api.Artifact{{ID: "first"}}
+	full := check()
+	before, err := os.ReadFile(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.encodeBindingLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Items = append(v.Items, api.Item{ID: "new page"})
+	v.Seen["another"] = true
+	next := check()
+	if &next.blocks[0].data[0] != &full.blocks[0].data[0] || &next.scopeField[0] != &full.scopeField[0] {
+		t.Fatal("tail append re-encoded settled items or scopes")
+	}
+	v.Items = append(v.Items, make([]api.Item, historyPageItems)...)
+	third := check()
+	v.Items[0].Artifacts[0].ID = "updated"
+	v.Items[2*historyPageItems].Text = "rewritten"
+	edited := check()
+	if &edited.blocks[1].data[0] != &third.blocks[1].data[0] {
+		t.Fatal("edits invalidated intervening page")
+	}
+	v.InputScopes = nil
+	check()
+	v.Items = v.Items[:historyPageItems-1]
+	check()
+	v.Items = []api.Item{}
+	check()
+	if !bytes.Equal(bytes.Join(held, nil), bytes.TrimSuffix(before, []byte("\n"))) {
+		t.Fatal("page change corrupted an in-flight checkpoint")
+	}
+}
+
+func TestBindingImageOpenerStaysLocalToOnePage(t *testing.T) {
+	s := fixtureSession(t, nil)
+	v := s.state.Views["main"]
+	calls := 0
+	source := &api.ChatImageSource{Name: "original", Open: func() (*os.File, error) { calls++; return nil, os.ErrNotExist }}
+	v.Items = make([]api.Item, historyPageItems+1)
+	v.Items[0].Links = []api.ChatLink{{Destination: "test", Source: source}}
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	before := s.historyCache["main"]
+	if before == nil || !before.blocks[0].volatile || before.blocks[0].items != nil || calls != 0 {
+		t.Fatal("checkpoint retained or opened a local source")
+	}
+	published := projectItems(v.Items)[0].Links[0].Source
+	if published == nil || published == source || published.Open == nil {
+		t.Fatal("missing detached opener")
+	}
+	published.Name = "new name"
+	_, _ = published.Open()
+	if calls != 1 || source.Name != "original" {
+		t.Fatal("published link changed its live source")
+	}
+	v.Items[0].Links[0].Destination = "new"
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	after := s.historyCache["main"]
+	if after == nil || &after.blocks[1].data[0] != &before.blocks[1].data[0] {
+		t.Fatal("opener prevented reuse of adjacent page")
+	}
+	got, err := loadBinding(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := got.Views["main"].Items[0].Links[0]
+	if link.Source != nil || link.Destination != "new" || calls != 1 {
+		t.Fatal("local opener persisted or changed link was lost")
+	}
+}
+
 func TestBindingCheckpointRefusesEncodingFailure(t *testing.T) {
 	s := fixtureSession(t, nil)
 	if err := s.saveLocked(); err != nil {

@@ -26,7 +26,9 @@ func (s *Session) chatFiles(sid string) chatfile.Projector {
 func copyChatSources(dst, src []api.Item) {
 	for i := range dst {
 		for j := range dst[i].Links {
-			dst[i].Links[j].Source = src[i].Links[j].Source
+			if source := src[i].Links[j].Source; source != nil {
+				dst[i].Links[j].Source = pointer(*source)
+			}
 		}
 	}
 }

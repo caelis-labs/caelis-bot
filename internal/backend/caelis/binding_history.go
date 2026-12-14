@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/statemigration"
@@ -40,8 +41,10 @@ type packedHistory struct {
 }
 
 type historyBlock struct {
-	data []byte
-	size int
+	volatile bool
+	items    []api.Item
+	data     []byte
+	size     int
 }
 
 // Reuse compression buffers only within a checkpoint. A disk writer may
@@ -82,55 +85,172 @@ func (p *packedHistory) digest() string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// Both formats keep authenticated input scopes beside the items. Never
-// synthesize a missing scope when reading an older projection.
-type historyFields struct {
-	*historyPage
-	Packed      *packedHistory        `json:"packed,omitempty"`
-	InputScopes map[string]inputScope `json:"inputScopes,omitempty"`
+// V2 still contains one JSON item array. Reuse its encoded pages as
+// immutable segments, with a comma in place of each subsequent opening
+// bracket. Only the last segment contributes its closing bracket.
+func (h *encodedHistory) appendTo(parts [][]byte, head []byte) [][]byte {
+	if h.packed {
+		parts = append(parts, head)
+	} else {
+		parts = append(parts, append(head, `,"items":`...))
+		for i, b := range h.blocks {
+			data := b.data
+			if i < len(h.blocks)-1 {
+				data = data[:len(data)-1]
+			}
+			parts = append(parts, data)
+		}
+	}
+	if len(h.scopeField) > 0 {
+		parts = append(parts, h.scopeField)
+	}
+	return append(parts, h.body)
 }
 
-// Each block has a detached comparison slice. Appending to a long
-// conversation only reencodes the changed tail and the first block if
-// the delivery deduplication set changed.
-func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*encodedHistory, error) {
-	h := &encodedHistory{}
-	if !packed {
-		body, err := json.Marshal(historyFields{historyPage: &historyPage{Items: v.Items, Seen: v.Seen}, InputScopes: v.InputScopes})
-		h.body = body
-		return h, err
-	}
-	var archive packedHistory
-	for i := 0; i == 0 || i*historyPageItems < len(v.Items); i++ {
-		start := i * historyPageItems
-		end := min(start+historyPageItems, len(v.Items))
-		page := historyPage{Items: v.Items[start:end]}
-		if i == 0 {
-			page.Seen = v.Seen
+// The seen set lives in the first packed page and outside the V2 array.
+// No other page depends on it.
+func (e *historyEncoder) block(items []api.Item, seen map[string]bool, index int, packed bool) (historyBlock, error) {
+	var b historyBlock
+	var err error
+	if packed {
+		page := historyPage{Items: items}
+		if index == 0 {
+			page.Seen = seen
 		}
-		var block historyBlock
-		if prev != nil && i < len(prev.blocks) && len(prev.items) >= end &&
-			(i != 0 || ((prev.seen == nil) == (v.Seen == nil) && maps.Equal(prev.seen, v.Seen))) &&
-			min(start+historyPageItems, len(prev.items)) == end && reflect.DeepEqual(prev.items[start:end], page.Items) {
-			block = prev.blocks[i]
+		b, err = e.packPage(page)
+	} else {
+		b.data, err = json.Marshal(items)
+		if err == nil && index > 0 {
+			b.data[0] = ','
+		}
+	}
+	if err != nil {
+		return historyBlock{}, err
+	}
+	b.items = projectItems(items)
+	if !reflect.DeepEqual(b.items, items) {
+		// A host-only opener cannot be compared as a value. Skip this
+		// page on the next pass without retaining its closure.
+		b.volatile = true
+		b.items = nil
+	}
+	return b, nil
+}
+
+// Keep the common text comparison allocation free. Omitted host fields
+// never contribute to the document. Rich items use detached deep equality.
+func samePageItems(a, b []api.Item) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	for i := range a {
+		x, y := &a[i], &b[i]
+		if !plainItem(x) || !plainItem(y) {
+			if !reflect.DeepEqual(x, y) {
+				return false
+			}
+			continue
+		}
+		if x.ID != y.ID || x.Text != y.Text || x.Kind != y.Kind || x.Status != y.Status ||
+			x.Details != y.Details || x.ChatText != y.ChatText || x.HistoryID != y.HistoryID ||
+			x.WorkerPhase != y.WorkerPhase || x.RequestID != y.RequestID || x.SeenAt != y.SeenAt ||
+			x.TurnKey != y.TurnKey || x.InteractionAfter != y.InteractionAfter || x.BeforeItem != y.BeforeItem ||
+			(x.Artifacts == nil) != (y.Artifacts == nil) || !slices.Equal(x.Artifacts, y.Artifacts) {
+			return false
+		}
+	}
+	return true
+}
+
+// Compare each page with its detached copy just once. An append never
+// copies the settled prefix. A mutation to an older item rebuilds its page.
+func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*encodedHistory, error) {
+	if prev != nil && prev.packed != packed {
+		prev = nil
+	}
+	sameSeen := prev != nil && (prev.seen == nil) == (v.Seen == nil) && maps.Equal(prev.seen, v.Seen)
+	sameScopes := prev != nil && maps.Equal(prev.scopes, v.InputScopes)
+	same := sameSeen && prev.body != nil
+	n := max(1, (len(v.Items)+historyPageItems-1)/historyPageItems)
+	h := &encodedHistory{packed: packed, blocks: make([]historyBlock, n)}
+	for i := range h.blocks {
+		start := i * historyPageItems
+		items := v.Items[start:min(start+historyPageItems, len(v.Items))]
+		reusable := prev != nil && i < len(prev.blocks) && (!packed || i != 0 || sameSeen)
+		if reusable && !prev.blocks[i].volatile && samePageItems(prev.blocks[i].items, items) {
+			h.blocks[i] = prev.blocks[i]
 		} else {
-			var err error
-			block, err = e.packPage(page)
+			same = false
+			block, err := e.block(items, v.Seen, i, packed)
 			if err != nil {
 				return nil, err
 			}
+			h.blocks[i] = block
 		}
-		h.expanded += block.size
+		h.expanded += h.blocks[i].size
 		if h.expanded > bindingMemoryLimit {
 			return nil, errBindingSize
 		}
-		h.blocks = append(h.blocks, block)
-		archive.Pages = append(archive.Pages, block.data)
 	}
-	archive.Digest = archive.digest()
+	same = same && len(prev.blocks) == len(h.blocks)
+	if same && sameScopes {
+		return prev, nil
+	}
+	if sameSeen {
+		h.seen = prev.seen
+	} else {
+		h.seen = maps.Clone(v.Seen)
+	}
+	// Seen identities change on almost every event. Preserve the separately
+	// validated input evidence when only the output or deduplication set grew.
+	if sameScopes {
+		h.scopes, h.scopeField = prev.scopes, prev.scopeField
+	} else if len(v.InputScopes) != 0 {
+		if err := h.encodeScopes(v.InputScopes); err != nil {
+			return nil, err
+		}
+	}
+	if same || (!packed && sameSeen && prev.body != nil) {
+		h.body = prev.body
+		return h, nil
+	}
+	return h, h.encodeBody()
+}
+
+func (h *encodedHistory) encodeScopes(scopes map[string]inputScope) error {
+	field, err := json.Marshal(struct {
+		InputScopes map[string]inputScope `json:"inputScopes"`
+	}{scopes})
+	if err != nil {
+		return err
+	}
+	h.scopes = maps.Clone(scopes)
+	field[0] = ','
+	h.scopeField = field[:len(field)-1]
+	return nil
+}
+
+func (h *encodedHistory) encodeBody() error {
 	var err error
-	h.body, err = json.Marshal(historyFields{Packed: &archive, InputScopes: v.InputScopes})
-	return h, err
+	if h.packed {
+		var archive packedHistory
+		for _, b := range h.blocks {
+			archive.Pages = append(archive.Pages, b.data)
+		}
+		archive.Digest = archive.digest()
+		h.body, err = json.Marshal(struct {
+			Packed packedHistory `json:"packed"`
+		}{archive})
+	} else {
+		h.body, err = json.Marshal(struct {
+			Seen map[string]bool `json:"seen"`
+		}{h.seen})
+	}
+	if err != nil {
+		return err
+	}
+	h.body[0] = ','
+	return nil
 }
 
 func (p *packedHistory) restore(v *view, budget *int) error {
