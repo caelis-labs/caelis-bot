@@ -16,6 +16,29 @@ function priceWithSuffix(value: string): boolean {
  return /^\d[\d,.]*[\s(（][\p{L}\s(（]*[A-Z]{2,3}$/u.test(value);
 }
 
+function hasAutolink(value: string): boolean {
+ if (!/(?:https?:\/\/|www\.)/i.test(value)) return false;
+ // Ignore URLs inside TeX arguments, including nested groups and escaped braces.
+ let depth = 0;
+ const tokens = /\\[{}\\]|\\[a-z]+\s*\{|\}\s*\{|[{}]|https?:\/\/|www\./gi;
+ for (const match of value.matchAll(tokens)) {
+  const token = match[0];
+  if (token.startsWith('\\')) {
+   if (/^\\[a-z]/i.test(token)) depth++;
+  } else if (token === '{') {
+   if (depth) depth++;
+  } else if (token.startsWith('}')) {
+   if (depth && token === '}') depth--;
+  } else if (!depth && match.index) {
+   // Micromark blocks HTTP(S) only after ASCII letters. The GFM text
+   // transform recognizes www after whitespace, punctuation or symbols.
+   const before = value[match.index - 1];
+   if (/^www/i.test(token) ? /[\s\p{P}\p{S}]/u.test(before) : !/[a-z]/i.test(before)) return true;
+  }
+ }
+ return false;
+}
+
 // Match against the original input, before CommonMark consumes backslash escapes.
 // Only display blocks may cross blank lines. Never look through a code or card boundary.
 function mathEnd(source: string, start: number, block: boolean): number {
@@ -44,8 +67,7 @@ function mathEnd(source: string, start: number, block: boolean): number {
    if (dollar && (/\s/.test(source[i - 1]) || /[\w$]/.test(source[i + 1] ?? '') ||
     /^\d[\d,.]*[，。！？、；：]/.test(value))) return -1;
    // Leave links to Markdown, including a dollar before the label closes.
-   // Require a prose boundary for autolinks so TeX URL arguments stay in TeX.
-   if (dollar && /[\s<(（*_~](?:https?:\/\/|www\.)/i.test(value)) return -1;
+   if (dollar && hasAutolink(value)) return -1;
    if (dollar && /^\d/.test(value) && value.lastIndexOf('[') > value.lastIndexOf(']')) return -1;
    if (dollar && priceWithSuffix(value)) return -1;
    return i + close.length;

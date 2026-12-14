@@ -106,6 +106,9 @@ test('a price cannot consume a file label, GFM autolink or currency suffix', () 
    'Pay $5.00 HK$ or $8 USD$.',
    'Budget $5 **https://example.org/?item=$**.',
    '预算 $5 （https://example.org/?item=$）',
+   '预算 $5 见：https://example.org/?item=$',
+   '价格 $5（见：https://example.org/?item=$）',
+   'Total $5 see:https://example.org/?item=$',
    'Budget $5 see https://example.org/?item=$ for details.',
    'Price is $5 see <https://example.org/?item=$> now.',
    'Spend $5 (about US$) today.',
@@ -124,6 +127,44 @@ test('a price cannot consume a file label, GFM autolink or currency suffix', () 
   assert.deepEqual(richMarkdown('价格$5，公式$x^2$。$5 + 10$ and $5(x+1)$', live).formulas,
    ['$x^2$', '$5 + 10$', '$5(x+1)$']);
  }
+});
+
+for (const source of [
+ '票价 $5 起，https://example.org/?currency=$',
+ 'Tickets $5,https://example.org/?currency=$',
+]) {
+ test(`price and autolink match pure GFM: ${source}`, () => {
+  const expected = render(source);
+  assert.ok(expected.includes('href="https://example.org/?currency=$"'));
+  for (const live of [true, false]) {
+   const {html, formulas} = richMarkdown(source, live);
+   assert.deepEqual(formulas, []);
+   assert.equal(html, expected);
+  }
+ });
+}
+
+test('GFM controls punctuation and URL extent after a price', () => {
+ for (const prefix of ['票价 $5 起、', '价格 $5 见。', '价格 $5 见；', '票价 $5 见「', 'Tickets $5;', 'Tickets $5.', 'Tickets $5—', 'Tickets $5+']) {
+  for (const url of ['HTTP://example.org', 'www.example.org']) {
+   const source = prefix + url + '/?currency=$&lang=zh' + (prefix.endsWith('「') ? '」' : '');
+   const expected = render(source);
+   assert.match(expected, /<a href=/, source);
+   for (const live of [true, false]) assert.equal(richMarkdown(source, live).html, expected, source);
+  }
+ }
+ const linked = '票价 $5 起，https://example.org/?currency=$';
+ const mixed = richMarkdown(linked + ' 另见 $x^2$');
+ assert.deepEqual(mixed.formulas, ['$x^2$']);
+ assert.equal(mixed.html, render(linked + ' 另见 formula'));
+});
+
+test('TeX URL arguments stay inside math even with punctuation or a www host', () => {
+ const formulas = [String.raw`$\href{https://www.example.org}{click}$`, String.raw`$\url{www.example.org}$`,
+  String.raw`$\text{见：https://example.org}$`, String.raw`$\href{https://example.org}{www.example.org}$`];
+ const {html, formulas: actual} = richMarkdown(formulas.join(' and '));
+ assert.deepEqual(actual, formulas);
+ assert.doesNotMatch(html, /<a href=/);
 });
 
 test('a coefficient followed by capital variables is inline math', () => {
