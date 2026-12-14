@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = join(root, '.cache', 'portability');
 mkdirSync(output, { recursive: true });
-const env = { ...process.env, GOWORK: 'off', CGO_ENABLED: '0', GOCACHE: join(root, '.cache', 'go-build') };
+const env = { ...process.env, GOWORK: 'off', CGO_ENABLED: '0' };
 delete env.GOOS;
 delete env.GOARCH;
 function go(args, target = {}, capture = false) {

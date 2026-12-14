@@ -3,8 +3,8 @@ import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {readManifest} from './asset-pack.mjs';
 const paths=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{encoding:'utf8'}).split('\0').filter(p=>p&&existsSync(p));
-// These Python files package/verify the product; character authoring lives under art/.
-const packagingPython=new Set(['script/caelis-runtime.py','script/test_caelis_runtime.py','script/dmg-settings.py','script/verify-dmg-layout.py','script/test-managed-update-linux.py','script/test_linux_installer.py']);
+// These Python files build/package/verify the product; character authoring lives under art/.
+const packagingPython=new Set(['script/with-go-cache.py','script/test_go_cache.py','script/caelis-runtime.py','script/test_caelis_runtime.py','script/dmg-settings.py','script/verify-dmg-layout.py','script/test-managed-update-linux.py','script/test_linux_installer.py']);
 // Product interaction fixtures are public; authoring previews live under art/.
 const runtimePreviews=new Set(['frontend/runtime-preview.html','frontend/settings-extras-preview.html','frontend/desktop-settings-preview.html','frontend/i18n-preview.html']);
 function forbidden(path) {

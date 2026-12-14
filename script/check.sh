@@ -6,6 +6,7 @@ case "$mode" in all|portable|portable-shared|frontend) ;; *) exit 2;; esac
 if [[ "$mode" != frontend ]]; then
   go run ./cmd/contract-gen --check
   if [[ "$mode" == all ]]; then node script/check-public-tree.mjs; fi
+  python3 script/test_go_cache.py
   python3 script/test_caelis_runtime.py
   python3 internal/botskills/test_extensions.py
   python3 script/test_linux_installer.py

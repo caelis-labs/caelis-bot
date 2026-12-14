@@ -86,7 +86,6 @@ jobs:
     timeout-minutes: 30
     env:
       GOWORK: "off"
-      GOCACHE: ${{ github.workspace }}/.cache/go-build
     outputs:
       sha: ${{ steps.source.outputs.sha }}
     steps:

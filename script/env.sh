@@ -9,7 +9,6 @@ for BOT_NODE_DIR in "/opt/homebrew/opt/node@$BOT_NODE_MAJOR/bin" "/usr/local/opt
   fi
 done
 export GOWORK=off
-export GOCACHE="$BOT_ROOT/.cache/go-build"
 if [[ "$(uname -s)" == Darwin ]]; then
   # Keep cgo objects, the linker and Info.plist on the same deployment target.
   MACOSX_DEPLOYMENT_TARGET=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$BOT_ROOT/resources/macos/Info.plist")
