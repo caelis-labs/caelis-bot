@@ -46,6 +46,45 @@ func TestPrivateHostReadinessFailureCleanup(t *testing.T) {
 	requirePrivateFixtureGone(t, fixture)
 }
 
+func TestPrivateHostExitBeforeReadiness(t *testing.T) {
+	for _, tc := range []struct{ name, message, want string }{
+		{"wrapped", "controlserver: publish bearer token file: SYNTHETIC_ONLY: Access is denied.", "stage=control-auth class=access-denied"},
+		{
+			"combined",
+			`sandbox: required backend "platform default" is unavailable: windows-mxc: probe MXC ProcessContainer: Access is denied; ` +
+				"windows: impl/sandbox/windows: resolve Host ACL receipt authority: win32: resolve LocalAppData known folder: The system cannot find the path specified.",
+			"stage=sandbox-localappdata class=path-not-found",
+		},
+		{"mxc", `sandbox: required backend "windows-mxc" is unavailable: mkdir SYNTHETIC_ONLY: The system cannot find the path specified.`, "stage=sandbox-mxc class=path-not-found"},
+		{"unknown", "SYNTHETIC_ONLY session=example", "stage=unknown class=unknown"},
+	} {
+		var fixture *nativeHostFixture
+		t.Run(tc.name, func(t *testing.T) {
+			script := filepath.Join(t.TempDir(), "host")
+			body := `#!/bin/sh
+set -eu
+mkdir -p "$3/control"
+touch "$3/control/control.sqlite"
+printf 'listen tcp %s %09000d\n' "$3" 0
+printf '%s\r\n' '` + tc.message + `' >&2
+exit 1
+`
+			if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+				t.Fatal(err)
+			}
+			fixture = newNativeHostFixture(t, script)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			_, err := fixture.startReady(ctx)
+			want := "foreground Host exited before readiness (exit=1 marker=control-db " + tc.want + ")"
+			if err == nil || err.Error() != want {
+				t.Fatal("unexpected or unredacted early-exit diagnostic")
+			}
+		})
+		requirePrivateFixtureGone(t, fixture)
+	}
+}
+
 func TestNativePrivateHostLifecycle(t *testing.T) {
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if bin == "" {

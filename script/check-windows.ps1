@@ -43,7 +43,7 @@ try {
     if ($NativeOnly) {
       Invoke-BotCommand node script/windows-check-build.mjs
       Invoke-BotCommand node script/check-native-go.mjs
-      & "$PSScriptRoot/windows-workspace.ps1"
+      & "$PSScriptRoot/windows-workspace.ps1" -PinnedHost:($env:GITHUB_ACTIONS -eq 'true')
     } else {
       # A package timeout includes every test, not one Worker deadline. The Codex
       # receipt stress case took 56s; Bot's 1000-tick no-Dream case took 65s before
