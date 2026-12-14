@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 const (
@@ -143,15 +144,9 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 		s.state.ChatFiles = previousFiles
 		original.Reviews, original.LiveReviews = reviews, liveReviews
 	}
-	// loadBinding refuses files above 64 MiB. Keep an explicit older-page load
-	// from persisting a document that would make the next normal start fail.
-	encoded, err := json.Marshal(s.state)
-	if err != nil || len(encoded) >= 64<<20 {
-		rollback()
-		return errors.New("历史页面超过本地保存限制")
-	}
-	// Display-only history must not run saveLocked's background-completion hooks.
-	if err := privateWrite(s.path, s.state); err != nil {
+	// A historical page must pass the same publication and reopen limits
+	// as a live observation, without running background-completion hooks.
+	if err := writeBinding(localstate.Write, s.path, localstate.EncodeDocument(s.encodeBindingLocked)); err != nil {
 		rollback()
 		return err
 	}

@@ -65,6 +65,16 @@ encoded transcript fields only after comparing a detached copy of the items
 and seen identities. Cursors, heads, approvals and operation receipts are
 encoded from current state, including when the transcript is unchanged.
 
+The Caelis adapter keeps plain V2 JSON up to the old 64 MiB reader limit.
+Older writers could cross that limit. The adapter can reopen such private
+files up to 128 MiB. On the next save, or when a growing V2 file first
+exceeds 64 MiB, it writes V3 in the same file. Each view groups its items
+in ordered gzip pages, with the seen set in the first page. The reader
+verifies the digest and page structure before exposing the view. Both paths
+enforce a 128 MiB file limit and a 256 MiB limit on the file plus expanded
+pages. A failed encode leaves the previous checkpoint intact. Older builds
+cannot read V3. These files already exceeded the V2 reader limit.
+
 Codex uses the user's installation and standard `initialize` → `initialized` handshake,
 then the consumed native methods and field semantics. CLI versions are not an allowlist;
 the embedded [schema manifest](../internal/backend/codex/schema/manifest.json) is the

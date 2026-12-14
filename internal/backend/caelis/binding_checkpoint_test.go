@@ -67,6 +67,10 @@ func TestBindingCheckpointMatchesFreshDocument(t *testing.T) {
 	if s.historyCache[id] == initial {
 		t.Fatal("rich mutation hit stale cache")
 	}
+	v.InputScopes = map[string]inputScope{"id": {InstanceID: "first", SessionID: id, TurnID: "turn"}}
+	check()
+	v.InputScopes["id"] = inputScope{InstanceID: "next", SessionID: id, TurnID: "turn"}
+	check()
 	v.Items[0].Text = "rewritten"
 	check()
 	delete(v.Seen, "1")

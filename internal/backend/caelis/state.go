@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/statemigration"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/backend/contextseed"
 	"github.com/caelis-labs/caelis-bot/internal/backend/continuity"
@@ -115,6 +114,7 @@ func (r callRecord) handoffFrom(id, session, turn string) bool {
 }
 
 type binding struct {
+	packed          bool             // use packed transcript fields after crossing the V2 read limit
 	Continuity      continuity.State `json:"continuity,omitempty"`
 	migrationSource json.RawMessage
 
@@ -185,7 +185,7 @@ func loadBinding(path string) (binding, error) {
 	b.Workers = map[string]worker{}
 	b.Grants = map[string]grantRecord{}
 	raw, e := localstate.ReadAfterWritesWith(path, func(path string) ([]byte, error) {
-		return privateRead(path, 64<<20)
+		return privateRead(path, bindingFileLimit)
 	})
 	if errors.Is(e, os.ErrNotExist) {
 		b.ProjectionVersion = currentProjectionVersion
@@ -194,15 +194,18 @@ func loadBinding(path string) (binding, error) {
 	if e != nil {
 		return b, e
 	}
-	upgraded, migrated, e := statemigration.Upgrade(raw)
-	if e != nil {
-		return b, e
+	if err := decodeBinding(raw, &b); err != nil {
+		// New publishes a disconnected projection even when recovery is
+		// blocked. Never project partial receipts or a damaged view.
+		return binding{}, err
 	}
-	if migrated {
-		b.migrationSource = append(json.RawMessage(nil), raw...)
+	for _, v := range b.Views {
+		if v == nil {
+			return binding{}, errBindingHistory
+		}
 	}
-	if json.Unmarshal(upgraded, &b) != nil || b.Version != 2 || b.Operations == nil || b.Views == nil || b.Calls == nil {
-		return b, errors.New("Caelis 连接记录无法识别，请保留文件")
+	if b.Version != 2 || b.Operations == nil || b.Views == nil || b.Calls == nil {
+		return binding{}, errors.New("Caelis 连接记录无法识别，请保留文件")
 	}
 	// Older settled records encoded an absent raw body as JSON null. Preserve
 	// their original outcome/digest; null is absence, not an input to reconcile.
@@ -213,7 +216,7 @@ func loadBinding(path string) (binding, error) {
 		}
 	}
 	if b.ProjectionVersion > currentProjectionVersion || b.ProjectionVersion < 0 {
-		return b, errors.New("Caelis 消息投影版本无法识别，请保留文件")
+		return binding{}, errors.New("Caelis 消息投影版本无法识别，请保留文件")
 	}
 	// Legacy Workers may already retain the native timestamp of a user input.
 	// Preserve it even when an older transcript projection is rebuilt.
