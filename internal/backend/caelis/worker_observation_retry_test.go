@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"sync/atomic"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func TestWorkerObservationRetriesOnlySameOwnerProjection(t *testing.T) {
@@ -190,4 +192,66 @@ func TestEmptyWorkerRefreshRechecksOriginalIdleProof(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnchangedWorkerReadSkipsBindingWriter(t *testing.T) {
+	var gets atomic.Int32
+	head := nativeWorkHead("turn")
+	head.Run.Active, head.Run.Status = pointer(false), pointer("failed")
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/api/control/v1/sessions/work/state" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		gets.Add(1)
+		writeFixture(w, head)
+	})
+	addServiceWorker(s, "task", "work", head)
+	if _, err := s.ReadWork(t.Context(), "task"); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	stop := errors.New("stop synthetic write")
+	go func() {
+		done <- localstate.Write(s.path, localstate.PrepareWrite(func() (any, error) {
+			close(entered)
+			<-release
+			return nil, stop
+		}))
+	}()
+	<-entered
+	got, err := s.ObserveWork(t.Context(), "task")
+	close(release)
+	if writerErr := <-done; !errors.Is(writerErr, stop) {
+		t.Fatal(writerErr)
+	}
+	if err != nil || gets.Load() != 2 || got.State.Activity != "idle" || got.State.Task.Status != "failed" || got.State.ExecutionKey != "turn" {
+		t.Fatalf("unchanged read: GETs=%d status=%s err=%v", gets.Load(), got.State.Task.Status, err)
+	}
+	// A failed checkpoint must disable the shortcut, including after
+	// the owner rolls its projected state back to the previous bytes.
+	if err := os.Rename(s.path, s.path+".previous"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveLocked(); err == nil {
+		t.Fatal("expected failed replacement")
+	}
+	if _, err := s.ReadWork(t.Context(), "task"); err == nil || s.WorkStates()[0].Activity != "" {
+		t.Fatal("failed replacement incorrectly trusted")
+	}
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadWork(t.Context(), "task"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.path); err != nil {
+		t.Fatal("binding was not re-published", err)
+	}
+
 }

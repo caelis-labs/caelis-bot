@@ -59,6 +59,7 @@ type Session struct {
 	profile               wire.SessionProfile
 	state                 binding
 	loadErr               error
+	checkpointPath        string // set only after a successful binding save, guarded by mu
 	client                *client
 	info                  wire.ServerInfo
 	connected, closed     bool

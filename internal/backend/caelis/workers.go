@@ -717,7 +717,16 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 			current.Activity = "active"
 		}
 		s.state.Workers[id] = current
-		if err := s.saveLocked(); err != nil {
+		// Activity and Observed are live-only. A fresh GET that changed
+		// neither the state nor its execution fences has nothing to publish.
+		unchanged := !created && s.checkpointPath != "" && s.checkpointPath == s.path &&
+			s.loadErr == nil && len(s.state.migrationSource) == 0 && priorHead == p.HeadTarget &&
+			maps.Equal(priorRetired, p.RetiredTurns) && reflect.DeepEqual(prior, state)
+		var saveErr error
+		if !unchanged {
+			saveErr = s.saveLocked()
+		}
+		if saveErr != nil {
 			if created {
 				delete(s.state.Views, sid)
 			} else {
@@ -727,7 +736,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 				p.Observed--
 			}
 			s.state.Workers[id] = w
-			return projected, err
+			return projected, saveErr
 		}
 		s.bumpLocked()
 		s.requestRefreshLocked("worker:" + id)
