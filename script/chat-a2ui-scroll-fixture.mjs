@@ -125,14 +125,43 @@ export async function exercise(count,surface) {
   root.dispatchEvent(new WheelEvent('wheel',{deltaY:target-root.scrollTop,bubbles:true}));
   root.scrollTop=target;
  };
+ const jumps=[];
+ let recordJump;
  const jump=async (i,offset=0)=>{
-  const el=slots()[i];
+  const el=cards[i], before=cards[i-1];
   const start=performance.now();
+  const events=[];
+  const record=event=>events.push({event,scroll:root.scrollTop,top:y(el)});
+  let scrolled;
+  const onScroll=()=>{scrolled=root.scrollTop;record('scroll');};
+  root.addEventListener('scroll',onScroll);
+  record('input');
   scroll(root.scrollTop+y(el)-offset);
+  // Keep the first landing, including the browser's clamp at the tail.
+  // Never re-aim the jump or discard a frame while neighbors are mounting.
+  const landing=y(el), tail=Math.abs(gap())<=1;
+  const values=[];
+  recordJump=()=>values.push(tail ? gap() : y(el)-landing);
+  record('landing');
   await frame();
   await wait(()=>el.querySelector('.chat-a2ui-surface'),`mount ${i+1}`);
   await frame();
-  check(y(el)<root.clientHeight && y(el)+el.offsetHeight>0,`jump missed card ${i+1}`);
+  const visible=()=>y(el)<root.clientHeight && y(el)+el.offsetHeight>0;
+  check(visible(),`jump missed card ${i+1}`);
+  // Visible cards commit before the transition that mounts their neighbors.
+  // The preceding slot witnesses that batch. Its measured height and the
+  // scroll event at the compensated position must precede the next input.
+  const measured=node=>node.firstElementChild &&
+   node.style.getPropertyValue('--card-height')===`${node.getBoundingClientRect().height}px`;
+  await wait(()=>scrolled===root.scrollTop && measured(el) && (!before || measured(before)),
+   `layout after jump to ${i+1}`);
+  record('layout');
+  root.removeEventListener('scroll',onScroll);
+  recordJump=undefined;
+  const peak=Math.max(...values.map(Math.abs));
+  jumps.push({card:i+1,tail,events,values});
+  check(peak<=1.5,`jump to card ${i+1} drift ${peak}px`);
+  check(visible(),`lost card ${i+1} after layout`);
   return performance.now()-start;
  };
  const reads=app.reads, sends=app.sends;
@@ -165,6 +194,7 @@ export async function exercise(count,surface) {
  const intervals=[];
  let prior=performance.now();
  function measure(time){
+  recordJump?.();
   intervals.push(time-prior);prior=time;
   const visible=cards.filter(el=>y(el)<root.clientHeight && y(el)+el.offsetHeight>0);
   summary.peakVisible=Math.max(summary.peakVisible,visible.length);
@@ -292,7 +322,7 @@ export async function exercise(count,surface) {
  check(summary.peakMounted<=summary.peakVisible+26,'unbounded mounts');
  check(summary.maxJumpMs<500,'slow jump to visible surface');
  check(!app.errors.length,app.errors.join(', '));
- return {summary,samples,travel};
+ return {summary,samples,travel,jumps};
 }
 
 // Leave the tail before the preceding cards have ever been measured. Follow
