@@ -3,12 +3,12 @@
 package tasks
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -58,19 +58,24 @@ type record struct {
 	Execution           string                             `json:"execution,omitempty"`
 	ReportText          string                             `json:"reportText,omitempty"`
 	ReportID            string                             `json:"reportId,omitempty"`
+	ReportBatchID       string                             `json:"reportBatchId,omitempty"`
 	ReportState         string                             `json:"reportState,omitempty"`
 	StopResolution      string                             `json:"stopResolution,omitempty"`
 	UnknownSince        int64                              `json:"unknownSince,omitempty"`
 	UnknownNotice       string                             `json:"unknownNotice,omitempty"`
 	Activity            string                             `json:"-"`
 	chatObservation     chatWorkerObservation
+	readDuringDispatch  bool
 	// An idle continuation can be confirmed before the new native run appears.
 	FollowupBaseExecution string            `json:"followupBaseExecution,omitempty"` // legacy workbench receipt
 	ContinuationBases     map[string]string `json:"continuationBases,omitempty"`     // request -> prior idle execution
 }
 type reportReceipt struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
+	BatchID   string `json:"batchId,omitempty"`
+	Execution string `json:"execution,omitempty"`
+	Status    string `json:"status,omitempty"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
 }
 type state struct {
 	WatchOrder map[string][]string `json:"watchOrder,omitempty"`
@@ -405,7 +410,10 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 				if state == "pending" {
 					state = "observed" // superseded before dispatch
 				}
-				r.PreviousReports = append(r.PreviousReports, reportReceipt{ID: r.ReportID, State: state})
+				r.PreviousReports = append(r.PreviousReports, reportReceipt{
+					ID: r.ReportID, State: state, BatchID: r.ReportBatchID,
+					Execution: r.Execution, Status: r.View.Status,
+				})
 			}
 		}
 		if (r.Execution != "" && v.ExecutionKey != "" && r.Execution != v.ExecutionKey) || (terminal(r.View.Status) && !terminal(v.Task.Status)) {
@@ -435,7 +443,8 @@ func (m *Manager) refreshTasks(currentStatuses map[string]api.WorkState, chatInp
 			}
 			r.Execution = v.ExecutionKey
 			r.ReportID = "task-report-" + hash(r.Provider, v.Task.ID, v.ExecutionKey)
-			r.ReportText = ""
+			r.ReportText, r.ReportBatchID = "", ""
+			r.readDuringDispatch = false
 			r.ReportState = "pending"
 			m.refreshDirty = true
 		}
@@ -512,23 +521,25 @@ func (m *Manager) LegacySystemReceipts() []api.Receipt {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []api.Receipt
+	seen := make(map[string]bool)
 	add := func(id, state string) {
-		if id == "" || (state != "delivered" && state != "dispatching") {
+		if id == "" || seen[id] || (state != "delivered" && state != "dispatching") {
 			return
 		}
 		outcome := "unknown"
 		if state == "delivered" {
 			outcome = "accepted"
 		}
+		seen[id] = true
 		out = append(out, api.Receipt{ID: id, Outcome: outcome})
 	}
 	for _, r := range m.state.Records {
 		if r == nil {
 			continue
 		}
-		add(r.ReportID, r.ReportState)
+		add(cmp.Or(r.ReportBatchID, r.ReportID), r.ReportState)
 		for _, previous := range r.PreviousReports {
-			add(previous.ID, previous.State)
+			add(cmp.Or(previous.BatchID, previous.ID), previous.State)
 		}
 	}
 	return out
@@ -538,26 +549,16 @@ func (m *Manager) LegacySystemReceipts() []api.Receipt {
 // have submitted these exact IDs before the conversation binding tracked their
 // origin. The resident adapter imports them before historical projection.
 func (m *Manager) HostReportIDs() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ids := []string{}
-	for _, r := range m.state.Records {
-		if r != nil && r.ReportID != "" && (r.ReportState == "delivered" || r.ReportState == "dispatching") {
-			ids = append(ids, r.ReportID)
-		}
-		if r != nil {
-			for _, report := range r.PreviousReports {
-				if report.ID != "" && (report.State == "delivered" || report.State == "dispatching") {
-					ids = append(ids, report.ID)
-				}
-			}
-		}
+	receipts := m.LegacySystemReceipts()
+	ids := make([]string, 0, len(receipts))
+	for _, receipt := range receipts {
+		ids = append(ids, receipt.ID)
 	}
 	sort.Strings(ids)
 	return ids
 }
 
-// TaskForReportID resolves only a recorded native task report receipt.
+// TaskForReportID resolves an individual report, never a shared batch ID.
 // It does not parse report prose or infer ownership from a current task.
 func (m *Manager) TaskForReportID(reportID string) string {
 	if reportID == "" {
@@ -1024,8 +1025,7 @@ func (m *Manager) ReadTask(ctx context.Context, id string) (api.Task, error) {
 		r := m.state.Records[id]
 		v := r.View
 		var err error
-		if terminal(v.Status) && r.ReportState == "pending" {
-			r.ReportState = "observed"
+		if terminal(v.Status) && r.observeReport() {
 			err = m.write()
 		}
 		m.mu.Unlock()
@@ -1054,9 +1054,7 @@ func (m *Manager) ReadTask(ctx context.Context, id string) (api.Task, error) {
 	v, e = m.capture(id, v, e)
 	if e == nil && terminal(v.Status) {
 		m.mu.Lock()
-		if m.state.Records[id].ReportState == "pending" {
-			m.state.Records[id].ReportState = "observed"
-		}
+		m.state.Records[id].observeReport()
 		e = m.write()
 		m.mu.Unlock()
 	}
@@ -1356,142 +1354,18 @@ func (m *Manager) confirmReportRead(v api.WorkState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.state.Records[v.Task.ID]
-	if !m.owns(r) || r.ReportState != "pending" || r.Runtime != v.Runtime || r.View.Machine != v.Task.Machine ||
+	if !m.owns(r) || r.Runtime != v.Runtime || r.View.Machine != v.Task.Machine ||
 		r.Execution != v.ExecutionKey || r.View.Status != v.Task.Status || r.View.Outcome != v.Task.Outcome || r.View.Result != v.Task.Result || !m.workerStatusCurrent(r, v) {
 		return
 	}
-	r.ReportState = "observed"
+	if !r.observeReport() {
+		return
+	}
 	if err := m.write(); err != nil {
 		// Retain the actual read in memory for the next checkpoint, just
 		// like ReadTask. Never synthesize an accepted delivery receipt.
 		m.diagnostics.Write(diagnosticlog.Record{Component: "tasks", Code: "report_observation_unsaved", Reason: localstate.DescribeFailure(err).Reason()})
 	}
-}
-
-// DeliverTaskReport is finite: native generation -> one durable dispatch.
-// Uncertain delivery is only reconciled, never automatically resubmitted.
-func (m *Manager) DeliverTaskReport(ctx context.Context) error {
-	taskID, message, err := m.prepareTaskReport()
-	if err != nil || message.ID == "" {
-		return err
-	}
-	// Never hold the task operation gate while waiting for resident admission.
-	// A human continuation may advance the execution; settle only the original ID.
-	receipt, e := m.reports.SubmitSystem(ctx, message)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	selected := m.state.Records[taskID]
-	if selected == nil {
-		return e
-	}
-	id := message.ID
-	if selected.ReportID == id {
-		m.settleReportLocked(id, &selected.ReportState, receipt)
-	} else {
-		for i := range selected.PreviousReports {
-			if selected.PreviousReports[i].ID == id {
-				m.settleReportLocked(id, &selected.PreviousReports[i].State, receipt)
-				if selected.PreviousReports[i].State == "pending" {
-					selected.PreviousReports[i].State = "observed" // superseded before dispatch
-				}
-			}
-		}
-	}
-	return errors.Join(e, m.write())
-}
-
-func (m *Manager) settleReportLocked(id string, state *string, receipt api.Receipt) {
-	if receipt.ID != id {
-		return
-	}
-	switch receipt.Outcome {
-	case "accepted":
-		*state = "delivered"
-	case "rejected":
-		if receipt.Deferred {
-			*state = "pending"
-			return
-		}
-		if *state != "rejected" {
-			m.diagnostics.Write(diagnosticlog.Record{Component: "tasks", Code: "report_rejected", Item: id})
-		}
-		*state = "rejected"
-	}
-}
-
-func (m *Manager) prepareTaskReport() (string, api.SystemMessage, error) {
-	m.op.Lock()
-	defer m.op.Unlock()
-	if m.paused {
-		return "", api.SystemMessage{}, nil
-	}
-	if e := m.refresh(); e != nil {
-		return "", api.SystemMessage{}, e
-	}
-	current := m.snapshot().CanSend
-	ready := func(string) bool { return current }
-	if source, ok := m.reports.(interface{ ReportReady(string) bool }); ok {
-		ready = source.ReportReady
-	}
-	m.mu.Lock()
-	changed := false
-	var selected *record
-	for _, r := range m.state.Records {
-		if !m.owns(r) {
-			continue
-		}
-		if r.ReportState == "dispatching" {
-			m.settleReportLocked(r.ReportID, &r.ReportState, m.reports.SystemReceipt(r.ReportID))
-			changed = changed || r.ReportState != "dispatching"
-		}
-		for i := range r.PreviousReports {
-			previous := &r.PreviousReports[i]
-			if previous.State == "dispatching" {
-				m.settleReportLocked(previous.ID, &previous.State, m.reports.SystemReceipt(previous.ID))
-				if previous.State == "pending" {
-					previous.State = "observed"
-				}
-				changed = changed || previous.State != "dispatching"
-			}
-		}
-		if terminal(r.View.Status) && r.ReportState == "pending" && r.ReportID != "" &&
-			(selected == nil || r.View.ID < selected.View.ID) && ready(r.Provider) {
-			selected = r
-		}
-	}
-	if changed {
-		if e := m.write(); e != nil {
-			m.mu.Unlock()
-			return "", api.SystemMessage{}, e
-		}
-	}
-	if selected == nil {
-		m.mu.Unlock()
-		return "", api.SystemMessage{}, nil
-	}
-	id := selected.ReportID
-	text := fmt.Sprintf("Task %s is %s.", selected.View.ID, selected.View.Status)
-	if selected.StopResolution == "interrupted" {
-		text = fmt.Sprintf("Task %s: the original native turn ended interrupted after a stop request. Earlier tool effects remain subject to their native receipts.", selected.View.ID)
-	} else if selected.StopResolution != "" {
-		text = fmt.Sprintf("Task %s: stop was requested, but its original native turn ended %s without confirmed timely interruption. The native result may have taken effect.", selected.View.ID, selected.StopResolution)
-	}
-	if selected.View.Failure != nil && selected.View.Status == "failed" {
-		failure, _ := json.Marshal(selected.View.Failure)
-		text += " Failure: " + string(failure)
-	}
-	if selected.ReportText == "" {
-		selected.ReportText = text
-	}
-	text = selected.ReportText
-	selected.ReportState = "dispatching"
-	if e := m.write(); e != nil {
-		selected.ReportState = "pending"
-		m.mu.Unlock()
-		return "", api.SystemMessage{}, e
-	}
-	m.mu.Unlock()
-	return selected.View.ID, api.SystemMessage{ID: id, Text: text, Source: api.SystemWorkerResult, ReportRuntime: selected.Provider}, nil
 }
 
 var _ api.TaskProvider = (*Manager)(nil)

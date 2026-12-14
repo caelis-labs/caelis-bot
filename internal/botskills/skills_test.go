@@ -321,7 +321,8 @@ func TestInstalledTaskRouting(t *testing.T) {
 	for _, step := range []string{
 		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
 		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
-		"On `worker_result`", "grants no new authority", `type:"read"`, "original task handle", `view:"full"`,
+		"On `worker_result`", "grants no new authority", "verify each task separately", "one combined update",
+		`type:"read"`, "original task handle", `view:"full"`,
 		"outer `resultFingerprint`", "Repeat it unchanged on every cursor and page", "same fingerprint",
 		"Verify the artifacts", "`observe` once", `view:"summary"`, "first read's `resultFingerprint`", "needs no cursor",
 		"Never substitute a fingerprint", "`observation_changed`", "from the first page", "keep the task open",

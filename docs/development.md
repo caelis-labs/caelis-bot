@@ -104,6 +104,15 @@ or external model endpoint.
 
 ### Worker completion delivery
 
+For the Caelis path, set `CAELIS_BOT_TEST_BINARY` to the verified pinned
+release and run the following test. A loopback model holds one resident Turn
+while three native Workers finish. The test counts actual system submissions,
+resident Turns and model calls, then checks every task's saved receipt.
+
+```sh
+GOWORK=off go test -race -count=1 -v -run '^TestNativeWorkerCompletionBatch$' ./internal/backend/caelis
+```
+
 The opt-in product acceptance uses the actual Bot `serve` entry and an installed
 Codex App Server with disposable stores and local synthetic model responses.
 It observes the original Worker terminal turn, task execution key, report ID,

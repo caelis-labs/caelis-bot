@@ -555,6 +555,15 @@ and question closure remain distinct and execution-fenced. Host reports use dura
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 
+At each delivery opportunity the task manager groups ready completions for
+one resident provider, Worker runtime and machine. It packs whole entries
+within the system message budget without delaying a single result. Each
+execution keeps its report ID. A batch adds one shared dispatch ID to those
+records before submission. The original receipt settles those exact members
+even after continuation or restart. Only a proven deferral returns unread,
+current entries to the queue. Full reads can suppress individual pending
+notices and cannot settle an uncertain dispatch.
+
 Desktop task pills form a column in the retained task order and overlap when
 the work area limits its height. Fixed row centers drive hover independently
 of the paint order. Clicking the visible pill recalls the shared chat with

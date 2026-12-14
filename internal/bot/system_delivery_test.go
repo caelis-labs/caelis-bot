@@ -151,7 +151,8 @@ func TestRejectedTaskReportDoesNotStarveNextWorker(t *testing.T) {
 			f.outcome = first
 			work := &delegateAdmissionRuntime{states: []api.WorkState{
 				{Runtime: "codex", ExecutionKey: "turn-a", Task: api.Task{ID: "a", Status: "completed"}},
-				{Runtime: "codex", ExecutionKey: "turn-b", Task: api.Task{ID: "b", Status: "failed"}},
+				{Runtime: "codex", ExecutionKey: "turn-b", Task: api.Task{ID: "b", Status: "working"}},
+				{Runtime: "codex", ExecutionKey: "turn-c", Task: api.Task{ID: "c", Status: "failed"}},
 			}}
 			root := t.TempDir()
 			path := filepath.Join(root, "tasks.json")
@@ -163,12 +164,11 @@ func TestRejectedTaskReportDoesNotStarveNextWorker(t *testing.T) {
 				t.Fatal(err, f.inputs)
 			}
 			original := f.inputs[0].ID
+			work.states[1].Task.Status = "failed" // Arrives after A was submitted.
 			f.receipts[original] = api.Receipt{ID: original, Outcome: "rejected"}
 			f.outcome = "accepted"
-			for range 3 {
-				if err := m.DeliverTaskReport(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+			if err := m.DeliverTaskReport(t.Context()); err != nil {
+				t.Fatal(err)
 			}
 			if len(f.inputs) != 2 || f.inputs[1].ID == original {
 				t.Fatal("rejected A starved B or was replayed", f.inputs)
@@ -180,7 +180,7 @@ func TestRejectedTaskReportDoesNotStarveNextWorker(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &saved) != nil {
 				t.Fatal("cannot read task acknowledgments", err)
 			}
-			if saved.Records["a"].ReportState != "rejected" || saved.Records["b"].ReportState != "delivered" {
+			if saved.Records["a"].ReportState != "rejected" || saved.Records["c"].ReportState != "rejected" || saved.Records["b"].ReportState != "delivered" {
 				t.Fatalf("wrong durable acknowledgments: %+v", saved)
 			}
 			if receipt := r.SystemReceipt(original); receipt.Outcome != "rejected" {
