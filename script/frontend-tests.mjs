@@ -27,6 +27,7 @@ export const frontendTests = [
   'script/codex-runtime-panel.test.mjs',
   'script/content-pack.test.mjs',
   'script/asset-pack.test.mjs',
+  'script/asset-pack-link.test.mjs',
   'script/question-presentation.test.mjs',
   'script/chat-presentation.test.mjs',
   'script/chat-observation.test.mjs',

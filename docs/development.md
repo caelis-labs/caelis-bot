@@ -368,8 +368,10 @@ Invoke-BotCommand go test -p 1 -count=1 -v ./internal/botworkspace
 Invoke-BotCommand go test -p 1 -count=1 -v -run '^TestBotProjectProjectionAndWorkerIsolation$' ./internal/backend/codex
 ```
 
-Check that `TestScriptSharesNativeConfigLock` ran. The Windows CI job uses
-`-NativeOnly`, which omits the frontend suite and these portable tests.
+Windows CI uses `-NativeOnly`. It requires explicit passes for the selected
+Notebook, Codex projection, Worker isolation and Python lock cases in
+`script/windows-workspace.ps1`. It also runs the asset junction and Web HTTP/SSE
+tests without npm installation. The built license check still needs the full build.
 To compare Host and sandbox runs in a checkout and linked worktree, use
 `go test -c` once per package and run the same binaries from the corresponding
 package directories. Keep the commit and temporary directory layout fixed.
