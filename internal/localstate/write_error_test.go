@@ -221,39 +221,39 @@ func TestWriteAdmissionDeadlineRacingRenameRejection(t *testing.T) {
 
 func TestReadAfterWritesSeesLateAtomicReplacement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	if err := Write(path, 1); err != nil {
-		t.Fatal(err)
-	}
-	release := make(chan struct{})
-	err := write(path, 2, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
-		<-release
-		return writeBytes(path, body, a)
+	synctest.Test(t, func(t *testing.T) {
+		if err := Write(path, 1); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		err := write(path, 2, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
+			<-release
+			return writeBytes(path, body, a)
+		})
+		var timeout *WriteError
+		if !errors.As(err, &timeout) || timeout.Completion == nil {
+			close(release)
+			t.Fatalf("expected a writer that survived the deadline: %v", err)
+		}
+		type readResult struct {
+			body []byte
+			err  error
+		}
+		reader := make(chan readResult, 1)
+		go func() {
+			body, err := ReadAfterWrites(path)
+			reader <- readResult{body, err}
+		}()
+		synctest.Wait()
+		if len(reader) != 0 {
+			t.Error("read overtook original writer")
+		}
+		close(release)
+		result := <-reader
+		if result.err != nil || string(result.body) != "2\n" {
+			t.Fatalf("did not read original writer's replacement: %+v", result)
+		}
 	})
-	var timeout *WriteError
-	if !errors.As(err, &timeout) || timeout.Completion == nil {
-		close(release)
-		t.Fatalf("expected a writer that survived the deadline: %v", err)
-	}
-	type readResult struct {
-		body []byte
-		err  error
-	}
-	reader := make(chan readResult, 1)
-	go func() {
-		body, err := ReadAfterWrites(path)
-		reader <- readResult{body, err}
-	}()
-	select {
-	case result := <-reader:
-		close(release)
-		t.Fatalf("read overtook the original writer: %+v", result)
-	case <-time.After(25 * time.Millisecond):
-	}
-	close(release)
-	result := <-reader
-	if result.err != nil || string(result.body) != "2\n" {
-		t.Fatalf("did not read original writer's replacement: %+v", result)
-	}
 }
 
 func TestWriteAdmissionParentCancellationBeforeReplacement(t *testing.T) {
@@ -290,4 +290,54 @@ func TestWriteAdmissionParentCancellationBeforeReplacement(t *testing.T) {
 	if rename.Load() {
 		t.Fatal("the canceled write entered native replacement")
 	}
+}
+
+func TestLateWriterOwnsOnlyItsDocumentUntilCompletion(t *testing.T) {
+	root := t.TempDir()
+	path, other := filepath.Join(root, "task.json"), filepath.Join(root, "notice.json")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		err := write(path, 1, 2*time.Second, false, func(path string, body []byte, a *writeAttempt) error {
+			a.stage.Store(writeSync)
+			<-release
+			return writeBytes(path, body, a)
+		})
+		var first *WriteError
+		if !errors.As(err, &first) || first.Stage != "sync" || first.Completion == nil {
+			close(release)
+			t.Fatal("lost late writer", err)
+		}
+		if err := Write(other, 42); err != nil {
+			t.Error(err)
+		}
+		if b, err := ReadAfterWrites(other); err != nil || string(b) != "42\n" {
+			t.Errorf("independent document %q %v", b, err)
+		}
+		if err := Write(path, 0); !errors.Is(err, context.DeadlineExceeded) || DescribeFailure(err).Stage != "queue" {
+			t.Error("same path admission", err)
+		}
+		if _, err := ReadAfterWrites(path); !errors.Is(err, context.DeadlineExceeded) || DescribeFailure(err).Stage != "readback_queue" {
+			t.Error("same path recovery", err)
+		}
+		second := make(chan error, 1)
+		go func() {
+			second <- Write(path, PrepareWrite(func() (any, error) {
+				if b, err := os.ReadFile(path); err != nil || string(b) != "1\n" {
+					return nil, errors.New("second writer overtook first")
+				}
+				return 2, nil
+			}))
+		}()
+		synctest.Wait()
+		close(release)
+		if res := <-first.Completion; res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		if err := <-second; err != nil {
+			t.Fatal(err)
+		}
+		if b, err := ReadAfterWrites(path); err != nil || string(b) != "2\n" {
+			t.Fatalf("final checkpoint %q %v", b, err)
+		}
+	})
 }

@@ -20,15 +20,22 @@ func writerGate(path string) chan struct{} {
 // ReadAfterWrites reads a checkpoint after any writer that outlived its caller.
 // A reopening owner must not rebuild state from a file about to be replaced.
 func ReadAfterWrites(path string) ([]byte, error) {
+	return ReadAfterWritesWith(path, os.ReadFile)
+}
+
+// ReadAfterWritesWith keeps owner-specific validation and size limits inside
+// the same document gate. The deadline bounds queueing, not the read itself.
+func ReadAfterWritesWith(path string, read func(string) ([]byte, error)) ([]byte, error) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	gate := writerGate(path)
 	select {
 	case gate <- struct{}{}:
 		defer func() { <-gate }()
-		return os.ReadFile(path)
+		return read(path)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, &readWaitError{err: ctx.Err(), elapsed: time.Since(started)}
 	}
 }
 

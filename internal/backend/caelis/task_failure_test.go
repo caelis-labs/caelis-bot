@@ -251,3 +251,24 @@ func TestWorkerIdleSnapshotUsesLifecycleOfOriginalPrompt(t *testing.T) {
 		t.Fatal("a different turn settled this worker", got.Status)
 	}
 }
+
+func TestReplacementRetainsOnlyExactWorkerLifecycle(t *testing.T) {
+	prior := &view{HeadTarget: wire.TurnTarget{TurnId: "one"}, Turns: map[string]string{"one": "failed", "older": "failed"}}
+	for _, tt := range []struct{ turn, status, lifecycle, want string }{
+		{"one", "", "", "failed"},
+		{"one", "running", "", ""},
+		{"one", "unknown", "", ""},
+		{"one", "", "interrupted", "interrupted"},
+		{"two", "", "", ""},
+		{"older", "", "", ""},
+	} {
+		next := &view{HeadTarget: wire.TurnTarget{TurnId: tt.turn}, State: wire.SessionState{Run: wire.RunState{Status: pointer(tt.status)}}}
+		if tt.lifecycle != "" {
+			next.Turns = map[string]string{tt.turn: tt.lifecycle}
+		}
+		retainWorkerLifecycle(next, prior)
+		if got := next.Turns[tt.turn]; got != tt.want {
+			t.Errorf("replacement %+v got %q", tt, got)
+		}
+	}
+}

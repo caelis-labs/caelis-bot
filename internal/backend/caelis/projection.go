@@ -917,6 +917,11 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			staged.HeadTarget = retainHeadTarget(staged.HeadTarget, v.HeadTarget)
 			observeStateHead(staged, bootstrap.Run)
 			staged.State = *bootstrap
+			// A restarted Host can replay just the user input and omit the
+			// terminal lifecycle. Preserve only the same Worker's exact head.
+			if v.WorkerOutput != nil && v.WorkerOutput.Session == sid {
+				retainWorkerLifecycle(staged, v)
+			}
 			reconcileReplayedReplies(staged, v, bootstrap.Run)
 			staged.ApprovalDirty = false
 			v = staged

@@ -12,6 +12,33 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
+type historyRow struct {
+	entry             api.TaskHistoryEntry
+	prompt            string
+	created, sequence int64
+}
+
+// Publish only committed, owned history. Listing must not wait behind an
+// adapter's state lock or turn an unrelated observation into a ledger write.
+func (m *Manager) publishHistory() {
+	rows := make([]historyRow, 0, len(m.state.Records))
+	for _, r := range m.state.Records {
+		if !m.owns(r) {
+			continue
+		}
+		environment := r.View.Machine
+		if environment == "" {
+			environment = "local"
+		}
+		entry := api.TaskHistoryEntry{ID: r.View.ID, Title: r.View.Title, Status: r.View.Status, Environment: environment}
+		if r.CreatedAt != 0 {
+			entry.CreatedAt = time.UnixMilli(r.CreatedAt).UTC().Format(time.RFC3339Nano)
+		}
+		rows = append(rows, historyRow{entry: entry, prompt: r.OriginalPrompt, created: r.CreatedAt, sequence: r.Sequence})
+	}
+	m.history.Store(&rows)
+}
+
 // QueryTaskHistory searches the durable ownership ledger, including tasks
 // whose desktop cards have expired. A missing legacy creation time stays
 // unknown; such entries sort after dated entries by durable sequence and ID.
@@ -40,33 +67,17 @@ func (m *Manager) QueryTaskHistory(q api.TaskHistoryQuery) ([]api.TaskHistoryEnt
 	if !after.IsZero() && !before.IsZero() && !after.Before(before) {
 		return nil, errors.New("createdAfter must precede createdBefore")
 	}
-	if err := m.refresh(); err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	query := strings.ToLower(strings.TrimSpace(q.Query))
-	type match struct {
-		entry             api.TaskHistoryEntry
-		created, sequence int64
-	}
-	var matches []match
-	for _, r := range m.state.Records {
-		if !m.owns(r) || q.Status != "" && r.View.Status != q.Status || query != "" && !strings.Contains(strings.ToLower(r.View.ID+"\n"+r.View.Title+"\n"+r.OriginalPrompt), query) {
+	var matches []historyRow
+	for _, row := range *m.history.Load() {
+		entry := row.entry
+		if q.Status != "" && entry.Status != q.Status || query != "" && !strings.Contains(strings.ToLower(entry.ID+"\n"+entry.Title+"\n"+row.prompt), query) {
 			continue
 		}
-		if !after.IsZero() && (r.CreatedAt == 0 || time.UnixMilli(r.CreatedAt).Before(after)) || !before.IsZero() && (r.CreatedAt == 0 || !time.UnixMilli(r.CreatedAt).Before(before)) {
+		if !after.IsZero() && (row.created == 0 || time.UnixMilli(row.created).Before(after)) || !before.IsZero() && (row.created == 0 || !time.UnixMilli(row.created).Before(before)) {
 			continue
 		}
-		environment := "local"
-		if r.View.Machine != "" {
-			environment = r.View.Machine
-		}
-		entry := api.TaskHistoryEntry{ID: r.View.ID, Title: r.View.Title, Status: r.View.Status, Environment: environment}
-		if r.CreatedAt != 0 {
-			entry.CreatedAt = time.UnixMilli(r.CreatedAt).UTC().Format(time.RFC3339Nano)
-		}
-		matches = append(matches, match{entry: entry, created: r.CreatedAt, sequence: r.Sequence})
+		matches = append(matches, row)
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		a, b := matches[i], matches[j]
@@ -110,9 +121,11 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 	}
 	var view api.Task
 	var token string
+	var observed api.WorkState
 	read := workerread.FromContext(ctx)
 	if read != nil {
 		read.ResultFingerprint = ""
+		read.ConfirmReport = nil
 	}
 	if _, paged := workerread.Page(ctx); paged {
 		// The workbench observes current status independently. In particular,
@@ -140,6 +153,7 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 				if state.Task.ID != id || state.Task.Machine != machine || state.Task.Status != current.Status || state.Task.Result != current.Result {
 					continue
 				}
+				observed = state
 				token = m.currentResultToken(state)
 				break
 			}
@@ -167,6 +181,9 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		fingerprint := workerread.ResultFingerprint(token, messages)
 		if fingerprint != "" && ctx.Err() == nil && m.resultStillCurrent(ctx, id, machine, token) {
 			read.ResultFingerprint = fingerprint
+			if observed.ExecutionKey != "" {
+				read.ConfirmReport = func() { m.confirmReportRead(observed) }
+			}
 		}
 	}
 	out := api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}

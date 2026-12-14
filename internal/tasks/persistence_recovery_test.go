@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"testing/synctest"
 
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
@@ -78,4 +79,56 @@ func TestReadTaskRetriesFailedObservationWriteBeforeRestart(t *testing.T) {
 	if record.ReportID != reportID || state != "observed" || owner.reports != 0 || writes != 1 {
 		t.Fatalf("after restart: report=%q state=%q submitted=%d refresh writes=%d", record.ReportID, state, owner.reports, writes)
 	}
+}
+
+// A replacement can finish after the previous owner has given up waiting.
+// Reopening must wait for that path or fail closed, even if its old bytes
+// describe an otherwise valid pending report.
+func TestReopenWaitsForOriginalTaskLedger(t *testing.T) {
+	root := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		owner := newRuntime()
+		m := openFixture(t, root, "fixture", owner)
+		task := start(t, m, "original-start")
+		owner.complete(task.ID)
+		if err := m.RefreshWatchlist(); err != nil {
+			t.Fatal(err)
+		}
+		m.state.Records[task.ID].ReportState = "observed"
+		entered, release := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- localstate.Write(m.path, localstate.PrepareWrite(func() (any, error) {
+				close(entered)
+				<-release
+				return m.state, nil
+			}))
+		}()
+		<-entered
+		type result struct {
+			m   *Manager
+			err error
+		}
+		reopened := make(chan result, 1)
+		go func() {
+			next, err := Open(m.path, m.root, "fixture", owner, owner, owner.Snapshot)
+			reopened <- result{next, err}
+		}()
+		synctest.Wait()
+		early := len(reopened) != 0
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := <-reopened
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		if err := got.m.DeliverTaskReport(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if early || owner.reports != 0 || owner.starts != 1 {
+			t.Fatalf("reopened before replacement=%v starts=%d delayed notices=%d", early, owner.starts, owner.reports)
+		}
+	})
 }

@@ -437,7 +437,8 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			// A pre-upgrade default read may carry a folded cursor. Try
 			// the original preview on the same snapshot and verify its digest.
 			if !out.IsError || view != "" || expected != "" || str(q, "cursor") == "" {
-				return r.workerResultValue(bounded, str(q, "task"), read, page, out)
+				out = r.workerResultValue(bounded, str(q, "task"), read, page, out)
+				return r.taskReportValue(bounded, str(q, "task"), read, offset, len(page), len(conversation.Messages), out)
 			}
 		}
 		for i := range messages {

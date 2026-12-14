@@ -111,6 +111,7 @@ type Manager struct {
 	refreshReportChanged bool                       // wake retained until the refresh write succeeds, guarded by mu
 	chatWorkerStates     map[string]chatWorkerState // guarded by mu
 	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
+	history              atomic.Pointer[[]historyRow]
 	snapshot             func() api.Snapshot
 	localeMu             sync.RWMutex
 	locale               func() i18n.Locale
@@ -158,7 +159,7 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 		return nil, errors.New(i18n.Text(i18n.DefaultLocale, "host.taskHostConfigIncomplete", nil))
 	}
 	m := &Manager{now: time.Now, path: path, root: root, provider: provider, work: work, reports: reports, snapshot: snapshot, state: state{Version: 1, Records: map[string]*record{}}}
-	if b, e := os.ReadFile(path); e == nil {
+	if b, e := localstate.ReadAfterWrites(path); e == nil {
 		if json.Unmarshal(b, &m.state) != nil || m.state.Version != 1 || m.state.Records == nil {
 			return nil, errors.New(m.text("host.taskLedgerUnreadable"))
 		}
@@ -240,12 +241,20 @@ func (m *Manager) save() (err error) {
 		return err
 	}
 	if string(b) == m.persisted {
+		if m.history.Load() == nil {
+			m.publishHistory()
+		}
 		return nil
 	}
-	if err = localstate.Write(m.path, state); err == nil {
-		m.persisted = string(b)
+	if err = localstate.Write(m.path, state); err != nil {
+		// A late replacement or a failed parent sync invalidates the
+		// equality shortcut, including when the caller rolls back.
+		m.persisted = ""
+		return err
 	}
-	return err
+	m.persisted = string(b)
+	m.publishHistory()
+	return nil
 }
 
 func (m *Manager) SetReportWake(wake func()) {
@@ -1326,6 +1335,24 @@ func (m *Manager) stopTask(ctx context.Context, id, token string) (api.Task, err
 	}
 	v, e := workerIO(m, m.taskEnvironment(id), func() (api.Task, error) { return m.stopWork(ctx, id, token) })
 	return m.capture(id, v, e)
+}
+
+// Delivery can arrive after a continuation or report dispatch. A read
+// acknowledges only its own pending report, never a native delivery attempt.
+func (m *Manager) confirmReportRead(v api.WorkState) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.state.Records[v.Task.ID]
+	if !m.owns(r) || r.ReportState != "pending" || r.Runtime != v.Runtime || r.View.Machine != v.Task.Machine ||
+		r.Execution != v.ExecutionKey || r.View.Status != v.Task.Status || r.View.Outcome != v.Task.Outcome || r.View.Result != v.Task.Result || !m.workerStatusCurrent(r, v) {
+		return
+	}
+	r.ReportState = "observed"
+	if err := m.write(); err != nil {
+		// Retain the actual read in memory for the next checkpoint, just
+		// like ReadTask. Never synthesize an accepted delivery receipt.
+		m.diagnostics.Write(diagnosticlog.Record{Component: "tasks", Code: "report_observation_unsaved", Reason: localstate.DescribeFailure(err).Reason()})
+	}
 }
 
 // DeliverTaskReport is finite: native generation -> one durable dispatch.
