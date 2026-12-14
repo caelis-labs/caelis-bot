@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.35.0](https://github.com/caelis-labs/caelis-bot/compare/v0.34.0...v0.35.0) (2026-12-14)
+
+
+### Features
+
+* **chat:** render A2UI cards on demand and support Markdown math and code highlighting ([#520](https://github.com/caelis-labs/caelis-bot/issues/520)) ([b1f43fb](https://github.com/caelis-labs/caelis-bot/commit/b1f43fbdbd63de436589e3864a850d8856994800))
+
+
+### Bug Fixes
+
+* **bot:** fetch Worker finish tokens in a single summary observation ([#529](https://github.com/caelis-labs/caelis-bot/issues/529)) ([e87c00b](https://github.com/caelis-labs/caelis-bot/commit/e87c00bc58ce7d2390051148c3b522f1db090a82))
+* **bot:** renew idle sessions using conversation activity ([#530](https://github.com/caelis-labs/caelis-bot/issues/530)) ([efe5402](https://github.com/caelis-labs/caelis-bot/commit/efe54027e0996508ce40ae4d9eefe1fa74ac488e))
+* **bot:** 按实际输出预算分块并校验 Worker 续读版本 ([#549](https://github.com/caelis-labs/caelis-bot/issues/549)) ([339cd8e](https://github.com/caelis-labs/caelis-bot/commit/339cd8ef99c0741202de7879ba0151b9888a6227))
+* bundle Caelis v0.94.1 and verify offline Worker failures ([#557](https://github.com/caelis-labs/caelis-bot/issues/557)) ([a2a47dc](https://github.com/caelis-labs/caelis-bot/commit/a2a47dcbe8a01f2c8cbc11466778d21b1f785c27))
+* **caelis:** queue follow-ups on the original active turn ([#533](https://github.com/caelis-labs/caelis-bot/issues/533)) ([1b342e0](https://github.com/caelis-labs/caelis-bot/commit/1b342e0e61e1a1f0fb72313920f62943371e4c42))
+* **caelis:** 原执行观察未变时避免重复写入绑定文件 ([#548](https://github.com/caelis-labs/caelis-bot/issues/548)) ([3b9f6ab](https://github.com/caelis-labs/caelis-bot/commit/3b9f6ab2fc1c19e715ac47e7652da0596e7ff0bb))
+* **chat:** show file action failures beside the original link ([#531](https://github.com/caelis-labs/caelis-bot/issues/531)) ([60477da](https://github.com/caelis-labs/caelis-bot/commit/60477da6dc32b7e2937f2de6c7dab95ab8e8819a))
+* **chat:** 保持 WebKit 百卡跨屏跳转落点和缩放阅读位置 ([#555](https://github.com/caelis-labs/caelis-bot/issues/555)) ([3d864af](https://github.com/caelis-labs/caelis-bot/commit/3d864afff855702396bff89563b5dac60faf3a99))
+* clarify Worker waiting and result verification ([#519](https://github.com/caelis-labs/caelis-bot/issues/519)) ([0eb14eb](https://github.com/caelis-labs/caelis-bot/commit/0eb14eb58586bfa26e3da53e609db9d116cee7a0))
+* distinguish inline math from dollar amounts before autolinks ([#539](https://github.com/caelis-labs/caelis-bot/issues/539)) ([b074e00](https://github.com/caelis-labs/caelis-bot/commit/b074e00f316c21f060f3452be564d5b856140f4d))
+* isolate task history reads and recover Worker results by execution ([#537](https://github.com/caelis-labs/caelis-bot/issues/537)) ([e80fe87](https://github.com/caelis-labs/caelis-bot/commit/e80fe87d7bdf5f3cc6a88a3a9460269de714c184))
+* stage local attachments and render linked A2UI cards (Refs [#523](https://github.com/caelis-labs/caelis-bot/issues/523)) ([#532](https://github.com/caelis-labs/caelis-bot/issues/532)) ([e07c95a](https://github.com/caelis-labs/caelis-bot/commit/e07c95a3a17843a64dcb3765445eafef5e859b38))
+* steer the running Caelis Worker turn from desktop and Web ([#536](https://github.com/caelis-labs/caelis-bot/issues/536)) ([623127a](https://github.com/caelis-labs/caelis-bot/commit/623127ae49edc3fe3f89974ee32d715a947c2816))
+* surface ACP user approval waits and reconcile interrupted Worker turns ([#543](https://github.com/caelis-labs/caelis-bot/issues/543)) ([5e5dcc8](https://github.com/caelis-labs/caelis-bot/commit/5e5dcc87f3f7b7360f8ca18cb0ebdb592a654504))
+* **tasks:** 合并同一接收方的 Worker 完成通知并逐项对账 ([#550](https://github.com/caelis-labs/caelis-bot/issues/550)) ([c263445](https://github.com/caelis-labs/caelis-bot/commit/c2634453181b75b5953533d18d80738fe80fa580))
+* **tasks:** 避免完整读取因其他 Worker 的账本写入而失败 ([#547](https://github.com/caelis-labs/caelis-bot/issues/547)) ([13516b9](https://github.com/caelis-labs/caelis-bot/commit/13516b9ca643dec51fecdb1b5c9ee7f74b6a0c81))
+* 保留 Caelis 观察与系统通知账本的脱敏超时诊断 ([#554](https://github.com/caelis-labs/caelis-bot/issues/554)) ([4382206](https://github.com/caelis-labs/caelis-bot/commit/4382206e602296d6e765845c17a4e54c1d412a07))
+* 保留金额后中英文冒号紧接的 GFM 链接 ([#546](https://github.com/caelis-labs/caelis-bot/issues/546)) ([837aab0](https://github.com/caelis-labs/caelis-bot/commit/837aab0735d1939c95067ff17421eec2f04a4e20))
+* 精简桌面 ACP 审批卡并区分任务来源与授权范围 ([#542](https://github.com/caelis-labs/caelis-bot/issues/542)) ([69d838b](https://github.com/caelis-labs/caelis-bot/commit/69d838bd948655f938928a8a226790878ea7499a))
+
 ## [0.34.0](https://github.com/caelis-labs/caelis-bot/compare/v0.33.0...v0.34.0) (2026-12-12)
 
 
