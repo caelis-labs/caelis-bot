@@ -52,13 +52,17 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 	}
 	root, err := json.Marshal(struct {
 		binding
-		Views any `json:"views,omitempty"`
+		Views      any `json:"views,omitempty"`
+		Operations any `json:"operations,omitempty"`
 	}{binding: header})
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	var encoder historyEncoder
-	parts := [][]byte{root[:len(root)-1]}
+	parts, err := s.receiptCache.appendTo([][]byte{append(root[:len(root)-1], `,"operations":`...)}, header.Operations)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	expanded := 0
 	// The binding and view headers have required fields. Reopen each
 	// JSON object only at its final brace, never by searching its values.

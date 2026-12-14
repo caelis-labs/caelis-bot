@@ -65,8 +65,11 @@ encoded groups of 256 items after checking detached copies. An append or
 edit rebuilds only the affected groups. A page with a local image opener
 is never reused. Input scopes are checked independently of seen identities
 so a new output event can preserve the original input attribution.
-Each checkpoint includes the latest heads,
-cursors, approvals and operation receipts. During foreground dispatch the
+The adapter can also reuse a bounded group of settled receipts. It checks
+each operation identity and value on every save. An edited or removed
+receipt invalidates the group. It always encodes pending operations and
+mutable records, including approval and Worker evidence, from current state.
+Each checkpoint includes the latest heads, cursors and receipts. During foreground dispatch the
 adapter can show the sending status over the published chat while checking
 the recipient and admission state. Native events and terminal receipts
 publish a full projection.

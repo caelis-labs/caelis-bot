@@ -66,6 +66,7 @@ type Session struct {
 	state                 binding
 	loadErr               error
 	historyCache          map[string]*encodedHistory
+	receiptCache          encodedReceipts
 	checkpointPath        string // set only after a successful binding save, guarded by mu
 	client                *client
 	info                  wire.ServerInfo
