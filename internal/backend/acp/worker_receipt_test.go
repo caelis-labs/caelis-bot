@@ -462,7 +462,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				return b.CallTool(ctx, "bot_delegate", args)
 			}
 			reconcile := func(request string) api.WorkOperation {
-				args, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "reconcile", "task": first.ID, "requestId": request}})
+				args, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "read", "task": first.ID, "requestId": request}})
 				out := b.CallTool(t.Context(), "bot_tasks", args)
 				if out.IsError {
 					t.Fatalf("Bot reconcile: %v", out.StructuredContent)

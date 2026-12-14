@@ -329,7 +329,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 				t.Errorf("wrong user-only wait for %q: %d", entry.Title, entry.PendingUserApprovals)
 			}
 		}
-		for _, req := range []string{`{"type":"observe","task":"` + edit.card.TaskID + `"}`, `{"type":"observe","view":"summary","task":"` + edit.card.TaskID + `"}`} {
+		for _, req := range []string{`{"type":"read","view":"output","task":"` + edit.card.TaskID + `"}`, `{"type":"read","view":"status","task":"` + edit.card.TaskID + `"}`} {
 			got := call("bot_tasks", req)
 			if strings.Contains(got, `"pendingUserApprovals":1`) != want {
 				t.Errorf("waiting for user=%t missing or stale for %s", want, req)

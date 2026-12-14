@@ -157,16 +157,16 @@ func TestDelayedWorkerReportAfterTaskRead(t *testing.T) {
 				}
 				return out
 			}
-			raw := `{"request":{"type":"read","task":"task-a","view":"full","limit":1}}`
+			raw := `{"request":{"type":"read","task":"task-a","view":"history","limit":1}}`
 			if test.name == "preview" {
 				raw = `{"request":{"type":"read","task":"task-a","view":"preview"}}`
 			}
 			page := read(raw)
 			if test.name != "preview" && test.name != "partial" {
-				if page.StructuredContent["resultFingerprint"] == nil {
-					t.Fatal("missing execution fingerprint")
+				if page.StructuredContent["resultFingerprint"] != nil {
+					t.Fatal("exposed internal fingerprint")
 				}
-				last := read(`{"request":{"type":"read","task":"task-a","view":"full","offset":1}}`)
+				last := read(`{"request":{"type":"read","task":"task-a","view":"history","offset":1}}`)
 				if last.OnDelivery != nil {
 					last.OnDelivery(true)
 				}
@@ -229,7 +229,7 @@ func TestWorkerBatchAfterPartialReads(t *testing.T) {
 	bind()
 	read := func(options string) {
 		t.Helper()
-		out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","view":"full",`+options+`}}`))
+		out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","view":"history",`+options+`}}`))
 		if out.IsError || out.OnDelivery == nil {
 			t.Fatal("missing result delivery", out.StructuredContent)
 		}
@@ -287,9 +287,9 @@ func TestFullReadDoesNotCheckpointAnotherWorker(t *testing.T) {
 	}
 	work.states[1].Task.Status, work.states[1].Activity = "failed", "idle"
 	release := holdTaskWriter(t, path)
-	out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","task":"task-a","view":"full"}}`))
+	out := r.CallTool(t.Context(), "bot_tasks", []byte(`{"request":{"type":"read","task":"task-a","view":"history"}}`))
 	release()
-	if out.IsError || out.OnDelivery == nil || str(out.StructuredContent, "resultFingerprint") == "" {
+	if out.IsError || out.OnDelivery == nil || out.StructuredContent["resultFingerprint"] != nil {
 		t.Fatalf("full read unavailable: %v", out.StructuredContent["error"])
 	}
 	data := out.StructuredContent["data"].(map[string]any)

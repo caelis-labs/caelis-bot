@@ -331,7 +331,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if got := cardStatus(); got != "sending" {
 		t.Fatalf("main Bot did not show the pending card: %q", got)
 	}
-	reconcile := callTool(t.Context(), "bot_tasks", "check-slow-start", map[string]string{"type": "reconcile", "task": id, "requestId": original})
+	reconcile := callTool(t.Context(), "bot_tasks", "check-slow-start", map[string]string{"type": "read", "task": id, "requestId": original})
 	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "pending" {
 		t.Fatalf("reconciling a live submission surfaced uncertainty: %v", reconcile.StructuredContent)
 	}
@@ -351,7 +351,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		t.Fatalf("rechecking a refusal sent its prompt again: %v", err)
 	}
 	_, refusedRequest := bridgeMarker(t, workspace, "reject")
-	reconcile = callTool(t.Context(), "bot_tasks", "check-rejection", map[string]string{"type": "reconcile", "task": id, "requestId": refusedRequest})
+	reconcile = callTool(t.Context(), "bot_tasks", "check-rejection", map[string]string{"type": "read", "task": id, "requestId": refusedRequest})
 	guidance, _ := reconcile.StructuredContent["guidance"].(string)
 	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "rejected" || !strings.Contains(guidance, "Sign in") {
 		t.Fatalf("reconciling a refusal did not preserve its guidance: %v", reconcile.StructuredContent)

@@ -154,7 +154,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	if task.Outcome == "unknown" && task.InputPending {
 		data["outcome"] = "pending"
 		return compactValue(map[string]any{"ok": true, "outcome": "pending", "data": data,
-			"guidance": "The Host is observing the original submission. Describe ordinary progress if needed. Use bot_tasks reconcile with this task and request only when you need the outcome."}, false)
+			"guidance": "The Host is observing the original submission. Describe ordinary progress if needed. Use bot_tasks read with this task and original requestId only when you need the outcome. Never redispatch it."}, false)
 	}
 	if err != nil || task.Status == "unknown" && task.Outcome != "accepted" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
 		code, message := "unconfirmed", "The original Worker submission is not confirmed. The Host retained its original receipt and will not replay it with a new ID."
@@ -315,7 +315,18 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	}
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	switch str(q, "type") {
+	op := str(q, "type")
+	if op == "read" {
+		switch {
+		case str(q, "requestId") != "":
+			op = "receipt"
+		case str(q, "file") != "":
+			op = "file"
+		case str(q, "view") == "status" || str(q, "view") == "output":
+			op = "observation"
+		}
+	}
+	switch op {
 	case "profiles":
 		machine := str(q, "environment")
 		if machine == "local" {
@@ -396,11 +407,11 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if !ok {
 			return compactError("unavailable", errors.New("native Worker message reading unavailable"))
 		}
-		expected := str(q, "resultFingerprint")
-		partial := str(q, "view") == "preview" || str(q, "messageId") != ""
-		if expected != "" && partial {
-			return compactError("invalid_arguments", errors.New("resultFingerprint requires full message pages"))
+		view := str(q, "view")
+		if view == "" || view == "result" {
+			return r.readResult(bounded, reader, q)
 		}
+		partial := view == "preview" || str(q, "messageId") != ""
 		if _, detail := q["messageId"]; detail {
 			if _, paged := q["offset"]; paged {
 				return compactError("invalid_arguments", errors.New("messageId cannot be combined with offset or limit"))
@@ -435,19 +446,10 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if offset < len(conversation.Messages) {
 			messages = append(messages, conversation.Messages[offset:min(len(conversation.Messages), offset+limit)]...)
 		}
-		view := str(q, "view")
-		full := view == "full" || view == "" && conversation.Status == "completed"
-		if expected != "" && (!full || expected != read.ResultFingerprint) {
-			return compactError("observation_changed", errors.New("Worker result changed or could not be confirmed. Verify the current result from the first page before finishing"))
-		}
-		if full {
+		if view == "history" {
 			page, out := fullTaskPage(conversation, messages, offset, q, read.ResultFingerprint)
-			// A pre-upgrade default read may carry a folded cursor. Try
-			// the original preview on the same snapshot and verify its digest.
-			if !out.IsError || view != "" || expected != "" || str(q, "cursor") == "" {
-				out = r.workerResultValue(bounded, str(q, "task"), read, page, out)
-				return r.taskReportValue(bounded, str(q, "task"), read, offset, len(page), len(conversation.Messages), out)
-			}
+			out = r.workerResultValue(bounded, str(q, "task"), read, page, out)
+			return r.taskReportValue(bounded, str(q, "task"), read, offset, len(page), len(conversation.Messages), out)
 		}
 		for i := range messages {
 			messages[i].Text = collapsedTaskText(messages[i].Text)
@@ -455,66 +457,32 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		data := map[string]any{"status": conversation.Status, "messages": messages}
 		out := fullTaskValue(taskReadPayload(data, conversation.Failure), q)
 		return r.workerResultValue(bounded, str(q, "task"), read, messages, out)
-	case "observe":
-		summary := str(q, "view") == "summary"
-		expected := str(q, "resultFingerprint")
-		if !summary && expected != "" {
-			return compactError("invalid_arguments", errors.New("resultFingerprint requires a summary observation"))
-		}
-		if summary && str(q, "cursor") != "" {
-			return compactError("invalid_arguments", errors.New("summary observations do not use a cursor"))
-		}
+	case "observation":
 		p, ok := provider.(api.TaskObserver)
 		if !ok {
 			return compactError("unavailable", errors.New("Worker observation unavailable"))
 		}
 		v, err := p.ObserveTask(bounded, str(q, "task"))
 		if errors.Is(err, api.ErrWorkObservationChanged) {
-			return compactError("observation_changed", errors.New("Worker state advanced during observation. Read the same task again; no finish token was issued"))
+			return compactError("observation_changed", errors.New("Worker state advanced during observation. Read the same task again"))
 		}
 		if err != nil {
 			return compactError("original_owner_unavailable", err)
 		}
-		data := map[string]any{"finishToken": ""}
+		data := map[string]any{}
 		if v.State.Task.StatusCurrent && v.State.PendingUserApprovals > 0 {
 			data["pendingUserApprovals"] = v.State.PendingUserApprovals
 		}
-		value := map[string]any{"ok": true, "data": data, "nativeRevision": v.Revision}
-		if v.State.Task.Failure != nil {
-			value["failure"] = v.State.Task.Failure
-		}
-		// Bind both views to the unmodified owner state, including result and questions.
-		token := api.TaskFinishToken(v.State)
-		if !v.State.Task.StatusCurrent {
-			token = ""
-		}
-		if summary || token != "" {
-			if !r.confirmObservation(data, v, summary) {
-				token = ""
-			}
-		}
-		if summary {
-			// Only a candidate finish needs a fresh history check. Never
-			// deliver these messages or their read receipts to the caller.
-			reader, ok := provider.(api.TaskConversationReader)
-			if ok && token != "" && expected != "" {
-				check := &workerread.Scope{Observed: &v.State}
-				_, err := reader.ReadTaskConversation(workerread.WithScope(bounded, check), str(q, "task"))
-				if err == nil && check.ResultFingerprint != "" {
-					value["resultFingerprint"] = check.ResultFingerprint
-					if expected == check.ResultFingerprint {
-						data["finishToken"] = token
-					}
-				}
-			}
+		value := taskReadPayload(data, v.State.Task.Failure)
+		if str(q, "view") == "status" {
+			r.taskStatus(data, v)
 			return compactValue(value, false)
 		}
-		data["task"], data["items"], data["finishToken"] = v.State.Task, v.Items, token
-		// Adapter counters may advance on a read with identical native facts.
-		// Page the content revision; keep the observer counter outside chunks.
+		value["nativeRevision"] = v.Revision
+		data["task"], data["items"] = v.State.Task, v.Items
 		data["revision"] = interactionFingerprint(data)
 		return boundedTaskValue(value, q, v.State.ExecutionKey)
-	case "reconcile":
+	case "receipt":
 		p, ok := provider.(api.TaskOperationReader)
 		if !ok {
 			return compactError("unavailable", api.ErrWorkOperationUnsupported)
@@ -553,40 +521,65 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			ref = native.ID
 		}
 		return compactValue(map[string]any{"ok": true, "data": map[string]any{"artifact": api.Artifact{ID: api.TaskArtifactID(id, ref), Name: v.Name}, "bytes": len(v.Data)}}, false)
-	case "finish":
-		p, ok := provider.(api.TaskFinisher)
-		if !ok {
-			return compactError("unavailable", errors.New("task finish unavailable"))
-		}
-		task, err := p.FinishTask(bounded, str(q, "task"), str(q, "token"))
-		if err != nil {
-			return compactError("task_finish_unconfirmed", err)
-		}
-		return compactValue(map[string]any{"ok": true, "data": taskReceipt(task)}, false)
 	case "stop":
-		task, err := provider.StopTask(bounded, str(q, "task"))
+		owner, ok := provider.(interface {
+			api.TaskObserver
+			StopTaskAt(context.Context, string, string) (api.Task, error)
+		})
+		if !ok {
+			return compactError("unavailable", errors.New("Guarded Worker stop unavailable"))
+		}
+		id := str(q, "task")
+		v, err := owner.ObserveTask(bounded, id)
+		token := api.WorkerStopToken(v.State)
+		if err != nil || v.State.Task.ID != id || !v.State.Task.StatusCurrent || token == "" {
+			return compactError("original_execution_unavailable", errors.New("No confirmed active execution for this task"))
+		}
+		if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
+			// A transport retry of this call must never stop a later turn.
+			if err := r.reserveDelegation(toolSubmissionID(invocation), map[string]any{"task": id, "stop": token}); err != nil {
+				return compactError("original_execution_unavailable", errors.New("The original stop target could not be confirmed"))
+			}
+		}
+		task, err := owner.StopTaskAt(bounded, id, token)
 		if err != nil {
 			return compactError("native_stop_unconfirmed", errors.New("original task stop is not confirmed; read the task before another action"))
 		}
 		return compactValue(map[string]any{"ok": true, "data": taskReceipt(task)}, false)
-	case "pin":
-		catalog, ok := provider.(api.TaskCatalog)
-		if !ok {
-			return compactError("unavailable", errors.New("task card pinning unavailable"))
-		}
-		pinned, _ := q["pinned"].(bool)
-		item, err := catalog.PinTask(str(q, "task"), pinned)
-		if err != nil {
-			return compactError("pin_failed", err)
-		}
-		return compactValue(map[string]any{"ok": true, "data": map[string]any{"id": item.ID, "status": item.Status, "pinned": item.Pinned}}, false)
+
 	}
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
-// Both views expose a user-only wait. The summary adds aggregate
-// interaction counts. An uncertain effect cannot issue a finish token.
-func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation, summary bool) bool {
+func (r *Runtime) readResult(ctx context.Context, reader api.TaskConversationReader, q map[string]any) api.ToolResult {
+	task := str(q, "task")
+	read := &workerread.Scope{ResultOnly: true}
+	c, err := reader.ReadTaskConversation(workerread.WithScope(ctx, read), task)
+	if err != nil {
+		return compactError("native_history_unreadable", errors.New("The original result is unavailable. Check the same task's history after reconnecting. Do not resubmit."))
+	}
+	data := map[string]any{"status": c.Status, "view": "result"}
+	value := taskReadPayload(data, c.Failure)
+	if c.Status != "completed" || read.ResultFingerprint == "" || len(c.Messages) == 0 {
+		if str(q, "cursor") != "" {
+			return compactError("cursor_invalid", errors.New("This result is no longer confirmed. Restart the original read."))
+		}
+		data["verified"] = false
+		data["guidance"] = "No verified deliverable for this execution. Use view history for original messages or status for pending work."
+		return compactValue(value, false)
+	}
+	data["verified"], data["messages"] = true, c.Messages
+	var out api.ToolResult
+	if str(q, "cursor") == "" && len(encoded(value)) <= modelOutputBudget {
+		out = compactValue(value, false)
+	} else {
+		out = taskChunks(value, q, read.ResultFingerprint)
+	}
+	out = r.workerResultValue(ctx, task, read, c.Messages, out)
+	return r.taskReportValue(ctx, task, read, 0, len(c.Messages), len(c.Messages), out)
+}
+
+func (r *Runtime) taskStatus(data map[string]any, v api.WorkObservation) {
 	pending, unconfirmed := 0, 0
 	for _, approval := range v.Approvals {
 		if approval.Status == "pending" && !approval.HistoryOnly {
@@ -595,17 +588,15 @@ func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation,
 			unconfirmed++
 		}
 	}
-	if summary {
-		task := v.State.Task
-		data["view"] = "summary"
-		data["task"] = map[string]any{
-			"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
-			"statusCurrent": task.StatusCurrent,
-		}
-		data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
-		data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
-		data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
+	task := v.State.Task
+	data["view"] = "status"
+	data["task"] = map[string]any{
+		"id": task.ID, "machine": task.Machine, "status": task.Status, "outcome": task.Outcome,
+		"statusCurrent": task.StatusCurrent,
 	}
+	data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+	data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
+	data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
 	// A retained native question item can contain several fields, some already
 	// answered. Only the interaction controller knows their individual states.
 	r.mu.Lock()
@@ -613,19 +604,11 @@ func (r *Runtime) confirmObservation(data map[string]any, v api.WorkObservation,
 		WorkerQuestionCounts(api.WorkState) (pending, unconfirmed int, complete bool)
 	})
 	r.mu.Unlock()
-	if !ok {
-		return !summary && unconfirmed == 0
+	if ok {
+		if questions, answers, complete := port.WorkerQuestionCounts(v.State); complete {
+			data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
+		}
 	}
-	questions, answers, complete := port.WorkerQuestionCounts(v.State)
-	if !complete {
-		return false
-	}
-	if summary {
-		data["pendingQuestions"], data["unconfirmedAnswers"] = questions, answers
-	}
-	// Full observations historically carry the owner's token even while a
-	// decision is offered. Finish always rechecks that decision at the owner.
-	return (!summary || pending == 0) && unconfirmed == 0 && answers == 0
 }
 
 // Keep a short failure accessible even when large original messages are chunked.
@@ -663,12 +646,6 @@ func fullTaskPage(c api.TaskConversation, page []api.TaskConversationMessage, of
 	}
 	if size > taskTransportBudget {
 		return page, taskMessageTooLarge()
-	}
-	// Keep the original page boundaries and cursor digest. This metadata is
-	// outside data, including on every chunk of a large page.
-	if fingerprint != "" {
-		value["resultFingerprint"] = fingerprint
-		size += len(`,"resultFingerprint":""`) + len(fingerprint)
 	}
 	if str(q, "cursor") == "" && (size <= 12<<10 || c.Status == "completed" && size <= modelOutputBudget) {
 		return page, compactValue(value, false)

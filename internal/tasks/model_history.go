@@ -144,14 +144,6 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		m.mu.Lock()
 		view = m.state.Records[id].View
 		m.mu.Unlock()
-	} else if read != nil && read.Observed != nil {
-		// Summary already has a fresh observation. Read only the messages,
-		// without starting another owner read or acquiring a delivery receipt.
-		view = read.Observed.Task
-		if view.ID != id || view.Machine != machine || !view.StatusCurrent {
-			return api.TaskConversation{}, api.ErrWorkObservationChanged
-		}
-		token = api.TaskFinishToken(*read.Observed)
 	} else {
 		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
 		if err != nil {

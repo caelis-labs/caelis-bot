@@ -29,7 +29,7 @@ func TestTaskFileToolProvidesActualReadableALocalCopy(t *testing.T) {
 	if err := r.ConfigureTasks(f, nil); err != nil {
 		t.Fatal(err)
 	}
-	out := r.callTasksV3(t.Context(), map[string]any{"type": "file", "task": "owned-task", "file": "native-file"})
+	out := r.callTasksV3(t.Context(), map[string]any{"type": "read", "task": "owned-task", "file": "native-file"})
 	if out.IsError || f.task != "owned-task" || f.ref != "native-file" {
 		t.Fatal(out)
 	}

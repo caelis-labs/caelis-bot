@@ -44,7 +44,7 @@ func TestBotObservationChunksSurviveReadOnlyNativeRevisionChanges(t *testing.T) 
 	cursor, digest, firstRevision := "", "", ""
 	var original strings.Builder
 	for range 300 {
-		args, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "observe", "task": "task", "cursor": cursor}})
+		args, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "view": "output", "task": "task", "cursor": cursor}})
 		out := runtime.CallTool(t.Context(), "bot_tasks", args)
 		if out.IsError {
 			t.Fatal("stable observation cannot finish original chunks", out.StructuredContent)

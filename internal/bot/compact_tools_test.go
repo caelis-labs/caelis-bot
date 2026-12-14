@@ -17,6 +17,7 @@ type compactTasks struct {
 	start         api.TaskStart
 	sent          api.TaskMessage
 	reads, stops  int
+	execution     string
 	starts, sends int
 }
 
@@ -62,6 +63,34 @@ func (f *compactTasks) ReadTaskRequest(ctx context.Context, id string) (api.Task
 		return api.Task{}, context.Canceled
 	}
 	return f.ReadTask(ctx, "owned")
+}
+func (f *compactTasks) ObserveTask(context.Context, string) (api.WorkObservation, error) {
+	if f.execution == "" {
+		f.execution = "turn"
+	}
+	return api.WorkObservation{State: api.WorkState{Activity: "active", ExecutionKey: f.execution, Task: api.Task{ID: "owned", Status: "working", StatusCurrent: true}}}, nil
+}
+func (f *compactTasks) StopTaskAt(ctx context.Context, id, token string) (api.Task, error) {
+	if token != api.WorkerStopTokenFor("owned", f.execution, "") {
+		return api.Task{}, errors.New("execution changed")
+	}
+	return f.StopTask(ctx, id)
+}
+func TestModelStopCannotFollowContinuation(t *testing.T) {
+	r, _, _ := fixture(t)
+	f := &compactTasks{}
+	r.ConfigureTasks(f, nil)
+	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "stop-original"})
+	stop := func(task string) api.ToolResult {
+		return r.CallTool(ctx, "bot_tasks", encoded(map[string]any{"request": map[string]string{"type": "stop", "task": task}}))
+	}
+	if !stop("other").IsError || stop("owned").IsError {
+		t.Fatal("wrong stop admission")
+	}
+	f.execution = "next"
+	if !stop("owned").IsError || f.stops != 1 {
+		t.Fatal("replayed stop hit a later turn")
+	}
 }
 func (f *compactTasks) StopTask(context.Context, string) (api.Task, error) {
 	f.stops++
@@ -133,8 +162,12 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 	if len(out.StructuredContent["data"].([]map[string]string)) != 3 {
 		t.Fatal("environment list", out)
 	}
-	invokeCompact(t, r, "bot_tasks", `{"request":{"type":"pin","task":"owned","pinned":true}}`)
-	if f.stops != 0 || f.pinned != "owned" {
+	for _, op := range []string{"pin", "finish", "observe", "reconcile", "file"} {
+		if !r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": map[string]string{"type": op, "task": "owned"}})).IsError {
+			t.Fatal(op)
+		}
+	}
+	if f.stops != 0 || f.pinned != "" {
 		t.Fatal("pin executed worker")
 	}
 	invokeCompact(t, r, "bot_tasks", `{"request":{"type":"stop","task":"owned"}}`)
@@ -142,7 +175,7 @@ func TestCompactTaskFlowsAndInvalidBranches(t *testing.T) {
 		t.Fatal("stop missing")
 	}
 	before := f.calls
-	for _, raw := range []string{`{"request":{"type":"list","limit":51}}`, `{"request":{"type":"read","task":"owned","requestId":"start-once"}}`, `{"request":{"type":"watchlist","action":"clear","task":"owned"}}`, `{"request":{"type":"read","task":"owned","messageId":"assistant-1","limit":1}}`, `{"request":{"type":"list","runtime":"codex"}}`, `{"request":{"type":"list","type":"stop","task":"owned"}}`} {
+	for _, raw := range []string{`{"request":{"type":"list","limit":51}}`, `{"request":{"type":"read","task":"owned","requestId":"start-once"}}`, `{"request":{"type":"watchlist","action":"clear","task":"owned"}}`, `{"request":{"type":"read","task":"owned","view":"history","messageId":"assistant-1","limit":1}}`, `{"request":{"type":"list","runtime":"codex"}}`, `{"request":{"type":"list","type":"stop","task":"owned"}}`} {
 		if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(raw)).IsError {
 			t.Fatal("invalid branch accepted", raw)
 		}
@@ -172,12 +205,12 @@ func TestTaskReadUsesCompletedMessageIdentityAndUTF8ByteFolding(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &compactTasks{}
 	r.ConfigureTasks(f, nil)
-	out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned","messageId":"assistant-1"}}`)
+	out := invokeCompact(t, r, "bot_tasks", `{"request":{"type":"read","task":"owned","view":"history","messageId":"assistant-1"}}`)
 	data := out.StructuredContent["data"].(map[string]any)
 	if data["status"] != "working" || data["message"].(api.TaskConversationMessage).Text != "progress" || data["messages"] != nil {
 		t.Fatal("detail repeated list fields", data)
 	}
-	if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"owned","messageId":"missing"}}`)).IsError {
+	if !r.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"owned","view":"history","messageId":"missing"}}`)).IsError {
 		t.Fatal("unknown native message ID became empty success")
 	}
 }

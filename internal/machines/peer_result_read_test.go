@@ -60,6 +60,9 @@ func (o *resultPeerOwner) ReadWorkConversation(ctx context.Context, id string) (
 	if o.prior != nil {
 		messages = append([]api.TaskConversationMessage{*o.prior}, messages...)
 	}
+	if h := workerread.History(ctx); h != nil {
+		h.Items = []api.Item{{HistoryID: o.message.ID, Kind: "assistant", Status: "completed", TurnKey: "turn-one", Text: o.message.Text, WorkerPhase: "final_answer"}}
+	}
 	if read := workerread.FromContext(ctx); read != nil && read.Snapshot == id {
 		required := workerread.Delivered(messages)
 		read.Collection = &workerread.Collection{Key: "original-binding-and-revision", Required: required}
@@ -77,7 +80,7 @@ type peerSummaryInteractions struct {
 	*textchannel.Store
 }
 
-func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
+func TestBotTasksRemoteStatusPreservesOriginalInteractions(t *testing.T) {
 	target, _ := r2ObservationTarget(t, false)
 	service, manager, _, machine, _ := dualPeerConnect(t, target)
 	defer service.Close()
@@ -97,21 +100,9 @@ func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	resident.ConfigureWorkerInteractions(&peerSummaryInteractions{Store: controller})
-	read := func() string {
+	observe := func(pending int) map[string]any {
 		t.Helper()
-		out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","view":"full"}}`))
-		fp, _ := out.StructuredContent["resultFingerprint"].(string)
-		if out.IsError || fp == "" || !strings.Contains(out.Content[0]["text"], "native history") {
-			t.Fatal("remote full read lost history or execution evidence")
-		}
-		return fp
-	}
-	observe := func(fp string, pending int) map[string]any {
-		t.Helper()
-		q := map[string]string{"type": "observe", "task": task.ID, "view": "summary"}
-		if fp != "" {
-			q["resultFingerprint"] = fp
-		}
+		q := map[string]string{"type": "read", "task": task.ID, "view": "status"}
 		request, _ := json.Marshal(map[string]any{"request": q})
 		out := resident.CallTool(t.Context(), "bot_tasks", request)
 		if out.IsError || out.OnDelivery != nil || len(out.Content[0]["text"]) > 1024 || strings.Contains(out.Content[0]["text"], "native details") {
@@ -124,15 +115,8 @@ func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
 		}
 		return data
 	}
-	finish := func(token string, wantError bool) {
-		t.Helper()
-		out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"finish","task":"`+task.ID+`","token":"`+token+`"}}`))
-		if token == "" || out.IsError != wantError || wantError && !strings.Contains(out.Content[0]["text"], "task_finish_unconfirmed") {
-			t.Fatalf("unexpected remote finish outcome, want error %t", wantError)
-		}
-	}
-	if observe("", 1)["finishToken"] != "" {
-		t.Fatal("active remote execution supplied a token")
+	if observe(1)["finishToken"] != nil {
+		t.Fatal("model finish leaked")
 	}
 	owner := target.ownerFor(service, "codex")
 	state := owner.WorkStates()[0]
@@ -143,48 +127,30 @@ func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
 	}
 	state.Activity, state.Task.Status, state.AsyncQuestions = "idle", "failed", nil
 	publish()
-	if observe(read(), 1)["finishToken"] != "" {
-		t.Fatal("pending approval allowed summary finish")
-	}
-	legacy := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"observe","task":"`+task.ID+`"}}`))
-	finish(legacy.StructuredContent["data"].(map[string]any)["finishToken"].(string), true)
-	state.Task.Status, state.Task.Result = "completed", strings.Repeat("remote result", 12000)
+	observe(1)
+	state.Task.Status = "completed"
 	publish()
-	for _, change := range []func(){
-		func() { state.Task.Result += "!" },
-		func() { state.ExecutionKey = "later-execution" },
-	} {
-		fp := read()
-		token := observe(fp, 0)["finishToken"].(string)
-		change()
-		publish()
-		if observe(fp, 0)["finishToken"] != "" {
-			t.Fatal("remote result changed before summary but still issued a token")
-		}
-		finish(token, true)
+	out := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`"}}`))
+	if out.IsError || out.StructuredContent["data"].(map[string]any)["verified"] != false || out.OnDelivery != nil {
+		t.Fatal("old peer lacks final-message evidence", out)
 	}
-	fp := read()
-	token := observe(fp, 0)["finishToken"].(string)
 	state.AsyncQuestions = []api.Item{{ID: "later", Kind: "assistant", TurnKey: "later-turn", AsyncCallID: "different-call", AsyncQuestions: []api.AsyncQuestion{{Title: "new question"}}}}
 	publish()
-	checkMissing := func(fp string) {
+	checkMissing := func() {
 		t.Helper()
-		data := observe(fp, 0)
-		if data["asyncQuestionItems"] != 1 || data["pendingQuestions"] != nil || data["unconfirmedAnswers"] != nil || data["finishToken"] != "" {
+		data := observe(0)
+		if data["asyncQuestionItems"] != 1 || data["pendingQuestions"] != nil || data["unconfirmedAnswers"] != nil || data["finishToken"] != nil {
 			t.Fatal("unregistered peer question appeared settled")
 		}
 	}
-	checkMissing(fp)
+	checkMissing()
 	if cached := service.WorkStates(); len(cached) != 1 || len(cached[0].AsyncQuestions) != 0 {
 		t.Fatal("fixture did not exercise an observation ahead of the cache")
 	}
-	finish(token, true)
-	fp = read()
-	checkMissing(fp)
 	if _, err := controller.AsyncWorkCard(scopeState(state).AsyncQuestions[0], state.Runtime, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	data := observe(fp, 0)
+	data := observe(0)
 	if data["pendingQuestions"] != 1 || data["unconfirmedAnswers"] != 0 {
 		t.Fatal("registered remote field missing from summary")
 	}
@@ -196,18 +162,17 @@ func TestBotTasksObserveSummaryRemoteFinish(t *testing.T) {
 		owner.completedApproval = status
 	}
 	setApproval("unknown")
-	finish(data["finishToken"].(string), true)
-	if blocked := observe(fp, 0); blocked["unconfirmedApprovals"] != 1 || blocked["finishToken"] != "" {
+	if blocked := observe(0); blocked["unconfirmedApprovals"] != 1 || blocked["finishToken"] != nil {
 		t.Fatal("unconfirmed remote approval authorized a new finish")
 	}
-	finish(data["finishToken"].(string), true)
 	setApproval("resolved")
-	// The caller can explicitly close a temporary question it has checked.
-	finish(observe(fp, 0)["finishToken"].(string), false)
+	if observe(0)["pendingQuestions"] != 1 {
+		t.Fatal("native terminal closed a pending question")
+	}
 }
 
 func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
-	for _, mode := range []string{"complete", "chunked", "folded", "pages", "failed-delivery", "unrelated", "lost-history-response", "lost-confirmation", "old-peer"} {
+	for _, mode := range []string{"verified", "complete", "chunked", "folded", "pages", "failed-delivery", "unrelated", "lost-history-response", "lost-confirmation", "old-peer"} {
 		t.Run(mode, func(t *testing.T) {
 			message := api.TaskConversationMessage{ID: "original-output", Role: "assistant", Text: "fixture result"}
 			if mode == "chunked" || mode == "folded" {
@@ -268,6 +233,13 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 			if err := resident.ConfigureTasks(manager, nil); err != nil {
 				t.Fatal(err)
 			}
+			if mode == "verified" {
+				owner.mu.Lock()
+				v := owner.states[task.ID]
+				v.Task.Status, v.Activity = "completed", "idle"
+				owner.states[task.ID] = v
+				owner.mu.Unlock()
+			}
 			call := func(action, cursor string) api.ToolResult {
 				args := map[string]string{"type": action}
 				if action != "list" {
@@ -275,7 +247,10 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				}
 				if action == "read" && mode == "folded" {
 					args["view"] = "preview"
-				} else if action == "read" {
+				} else if action == "status" {
+					args["type"], args["view"] = "read", "status"
+				} else if action == "read" && mode != "verified" {
+					args["view"] = "history"
 					args["messageId"] = message.ID
 				}
 				if cursor != "" {
@@ -292,7 +267,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				if _, err := manager.ReadTaskConversation(t.Context(), task.ID); err != nil {
 					t.Fatal(err)
 				}
-				for _, action := range []string{"list", "observe"} {
+				for _, action := range []string{"list", "status"} {
 					if out := call(action, ""); out.IsError {
 						t.Fatalf("unrelated %s failed: %+v", action, out)
 					}
@@ -303,7 +278,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					t.Fatalf("unexpected retrieval response: %+v", out)
 				}
 				if mode == "pages" {
-					prior := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","messageId":"prior-output"}}`))
+					prior := resident.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"read","task":"`+task.ID+`","view":"history","messageId":"prior-output"}}`))
 					if prior.IsError || prior.OnDelivery == nil {
 						t.Fatal("prior result not available")
 					}
@@ -326,7 +301,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 				}
 			}
 
-			if mode == "complete" || mode == "chunked" || mode == "lost-confirmation" || mode == "pages" {
+			if mode == "verified" || mode == "complete" || mode == "chunked" || mode == "lost-confirmation" || mode == "pages" {
 				wantCount := 1
 				if mode == "pages" {
 					wantCount = 2
@@ -345,7 +320,7 @@ func TestBotTasksReadRemoteResultConfirmsOnlyDeliveredOutput(t *testing.T) {
 					t.Fatal("delivery confirmation did not return")
 				}
 			}
-			wantMark := mode == "complete" || mode == "chunked" || mode == "pages"
+			wantMark := mode == "verified" || mode == "complete" || mode == "chunked" || mode == "pages"
 			select {
 			case id := <-owner.marked:
 				if !wantMark || id != task.ID {

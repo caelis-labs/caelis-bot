@@ -550,8 +550,12 @@ Creation-only title/workspace/environment cannot rebind a retained task.
 
 Machine, Runtime, owner and operation persist before execution; unknown results never
 select a fallback environment. Observations/history use canonical message IDs; unreadable
-history retains cached content, never empty success. Completion, explicit task finish
-and question closure remain distinct and execution-fenced. Host reports use durable
+history retains cached content, never empty success. Native completion does not close pending questions. Legacy finish receipts
+retain their original execution and closure scope. The default task read joins
+completed final answers and file publications to full messages by native turn
+and history ID. The host rechecks the owner and execution after reading and
+binds continuation cursors and delivery coverage to the resulting content.
+Missing evidence retains the history path and cannot suppress a notice. Host reports use durable
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 

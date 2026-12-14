@@ -13,7 +13,7 @@ or authorization. Do not reload full histories to repair recent display context.
 ## Reconcile the original action
 
 For `bot_delegate`, use the returned task and original `requestId` with `bot_tasks`
-`reconcile`. If no handle was returned, search retained tasks and keep the call
+`read`. If no handle was returned, search retained tasks and keep the call
 unresolved until identified. A new call, even with identical text, is another
 submission. Do not create a replacement to recover a missing receipt.
 
@@ -58,7 +58,7 @@ request. Do not resend conflicting input. A completion report neither grants new
 authority nor revokes existing user authorization; continue authorized work using
 the normal task tools without relabeling the report as user input.
 
-For `bot_tasks observe` returning `observation_changed`, read the same task again
-when needed; no finish token was issued because its state kept advancing. Do not
+For `bot_tasks read` returning `observation_changed`, read the same task again
+when needed. Its state advanced during observation. Do not
 replace the Worker. A failed native turn may still have an accepted submission;
 inspect its safe failure metadata through [Tasks](tasks.md).

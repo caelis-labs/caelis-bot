@@ -44,6 +44,7 @@ func (p *workerResultDeliveryTasks) ReadTaskConversation(ctx context.Context, _ 
 		messages = []api.TaskConversationMessage{{ID: "worker-final", Role: "assistant", Text: "Fixture final answer"}}
 	}
 	read := workerread.FromContext(ctx)
+	read.ResultFingerprint = workerread.ResultFingerprint("turn", messages)
 	required := workerread.Delivered(messages)
 	read.Collection = &workerread.Collection{Key: "fixture-owned-revision", Required: required}
 	read.Confirm = func(proof workerread.Proof) { p.confirmed <- proof }
@@ -59,7 +60,7 @@ func TestCompletedReadShrinksOnlyOversizedPages(t *testing.T) {
 	r.ConfigureTasks(f, nil)
 	read := func(q map[string]any) api.ToolResult {
 		t.Helper()
-		q["type"], q["task"] = "read", "owned"
+		q["type"], q["task"], q["view"] = "read", "owned", "history"
 		before := f.calls.Load()
 		out := r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
 		if f.calls.Load() != before+1 || len(encoded(out.StructuredContent)) > modelOutputBudget {

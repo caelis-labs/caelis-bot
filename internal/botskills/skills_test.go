@@ -322,14 +322,8 @@ func TestInstalledTaskRouting(t *testing.T) {
 		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
 		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
 		"On `worker_result`", "grants no new authority", "verify each task separately", "one combined update",
-		`type:"read"`, "original task handle", `view:"full"`,
-		"outer `resultFingerprint`", "Repeat it unchanged on every cursor and page", "same fingerprint",
-		"Verify the artifacts", "`observe` once", `view:"summary"`, "first read's `resultFingerprint`", "needs no cursor",
-		"Never substitute a fingerprint", "`observation_changed`", "from the first page", "keep the task open",
-		"`observe` schema lacks `view`", "all chunks", "`data.nextCursor`",
-		"`finish`", "terminal, idle", "valid `finishToken`", "`statusCurrent` is false", "incomplete question counts",
-		"leave the task open", "`bot_interactions`",
-		"bounded result retrieval", "Do not infer polling solely", "same tool or for the same task",
+		`type:"read"`, "original task handle", "`data.nextCursor`", "`verified` is false", `view:"history"`,
+		"Verify the artifacts", "Native terminal state", "Pending questions and approvals", `view:"status"`,
 		"`pendingApprovals`", "`pendingQuestions`", "`unconfirmedApprovals`", "`unconfirmedAnswers`",
 	} {
 		var found bool

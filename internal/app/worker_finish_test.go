@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"github.com/caelis-labs/caelis-bot/internal/workerread"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,8 +36,13 @@ func (w *summaryOwner) ReadWorkOperation(_ context.Context, q api.WorkOperationQ
 	return api.WorkOperation{WorkOperationQuery: q, Outcome: w.receipt}, nil
 }
 
-func (w *summaryOwner) ReadWorkConversation(context.Context, string) ([]api.TaskConversationMessage, error) {
+func (w *summaryOwner) ReadWorkConversation(ctx context.Context, id string) ([]api.TaskConversationMessage, error) {
 	w.messageReads++
+	if h := workerread.History(ctx); h != nil {
+		for _, m := range w.messages {
+			h.Items = append(h.Items, api.Item{Kind: m.Role, Status: "completed", HistoryID: m.ID, TurnKey: w.states[id].TurnKey, WorkerPhase: "final_answer", Text: m.Text})
+		}
+	}
 	if w.duringRead != nil {
 		w.duringRead()
 		w.duringRead = nil
@@ -75,6 +80,7 @@ func newSummaryWorker(t *testing.T) (*Application, *summaryOwner, string, func(m
 	}
 	state := base.states[work.ID]
 	state.Runtime, state.Activity, state.Task.Status, state.Task.Result = "codex", "idle", "completed", "done"
+	state.TurnKey = state.ExecutionKey
 	base.states[work.ID] = state
 	return a, owner, work.ID, func(q map[string]any) api.ToolResult {
 		q["task"] = work.ID
@@ -83,174 +89,38 @@ func newSummaryWorker(t *testing.T) (*Application, *summaryOwner, string, func(m
 	}
 }
 
-func TestProductSummaryBindsOrderedHistoryAcrossPages(t *testing.T) {
-	for _, change := range []string{"backfill", "same-prefix-tail", "message-id", "execution-during-read", "tail-after-last-page", "execution-during-summary", "history-unavailable"} {
+func TestProductReadOneTurnAndRejectChangedResult(t *testing.T) {
+	for _, change := range []string{"result", "execution", "during-read", "unreadable"} {
 		t.Run(change, func(t *testing.T) {
 			a, owner, id, call := newSummaryWorker(t)
-			state := owner.states[id]
-			state.Task.Result = strings.Repeat("x", 6000)
-			owner.states[id] = state
-			owner.messages[1].Text = state.Task.Result + " original tail"
-			first := call(map[string]any{"type": "read", "view": "full", "limit": 1})
-			fp, _ := first.StructuredContent["resultFingerprint"].(string)
-			if first.IsError || fp == "" || first.StructuredContent["data"].(map[string]any)["nextOffset"] != 1 {
-				t.Fatal("missing identified first page")
+			read := func(cursor string) api.ToolResult { return call(map[string]any{"type": "read", "cursor": cursor}) }
+			one := read("")
+			if one.IsError || owner.messageReads != 1 || one.StructuredContent["data"].(map[string]any)["verified"] != true || one.OnDelivery == nil {
+				t.Fatal(one)
 			}
-			page := func() api.ToolResult {
-				return call(map[string]any{"type": "read", "view": "full", "limit": 1, "offset": 1, "resultFingerprint": fp})
-			}
-			switchExecution := func() {
-				state.ExecutionKey = "turn-b"
+			owner.messages[1].Text = strings.Repeat("long result", 5000)
+			first := read("")
+			cursor := first.StructuredContent["data"].(map[string]any)["nextCursor"].(string)
+			advance := func() {
+				state := owner.states[id]
+				state.ExecutionKey = "later"
+				state.TurnKey = "later"
 				owner.states[id] = state
 			}
 			switch change {
-			case "backfill":
-				owner.messages = append([]api.TaskConversationMessage{{ID: "late", Role: "assistant", Text: "earlier"}}, owner.messages...)
-			case "same-prefix-tail":
-				owner.messages[1].Text = state.Task.Result + " changed tail"
-			case "message-id":
-				owner.messages[0].ID = "new-identity"
-			case "execution-during-read":
-				owner.duringRead = switchExecution // Even byte-identical results cannot cross executions.
+			case "result":
+				owner.messages[1].Text += "!"
+			case "execution":
+				advance()
+			case "during-read":
+				owner.duringRead = advance
+			case "unreadable":
+				owner.readErr = context.Canceled
 			}
-			second := page()
-			switch change {
-			case "tail-after-last-page", "execution-during-summary", "history-unavailable":
-				if second.IsError || second.StructuredContent["resultFingerprint"] != fp {
-					t.Fatal("stable second page lost its binding")
-				}
-				switch change {
-				case "tail-after-last-page":
-					owner.messages[1].Text = state.Task.Result + " revised after verification"
-				case "execution-during-summary":
-					owner.duringRead = switchExecution
-				case "history-unavailable":
-					owner.readErr = errors.New("fixture history unavailable")
-				}
-			default:
-				if !second.IsError || !strings.Contains(second.Content[0]["text"], "observation_changed") || second.OnDelivery != nil {
-					t.Fatal("mixed histories on a bound continuation")
-				}
-			}
-			if owner.messageReads != 2 {
-				t.Fatal("extra history read per page")
-			}
-			out := call(map[string]any{"type": "observe", "view": "summary", "resultFingerprint": fp})
-			if out.IsError || out.StructuredContent["data"].(map[string]any)["finishToken"] != "" || out.OnDelivery != nil || a.workerStates()[0].TaskEnded || owner.messageReads != 3 {
-				t.Fatal("unverified result allowed finish or summary repeated history reads")
+			if next := read(cursor); !next.IsError || next.OnDelivery != nil || a.workerStates()[0].TaskEnded {
+				t.Fatal("mixed revisions or closed task")
 			}
 		})
-	}
-}
-
-func TestProductSummaryRequiresRegisteredFieldsAndCurrentResult(t *testing.T) {
-	a, owner, id, call := newSummaryWorker(t)
-	m := a.tasks
-	read := func() string {
-		t.Helper()
-		out := call(map[string]any{"type": "read", "view": "full"})
-		fp, _ := out.StructuredContent["resultFingerprint"].(string)
-		if out.IsError || fp == "" {
-			t.Fatal("missing full result fingerprint")
-		}
-		return fp
-	}
-	observe := func(fp string) map[string]any {
-		t.Helper()
-		out := call(map[string]any{"type": "observe", "view": "summary", "resultFingerprint": fp})
-		if out.IsError {
-			t.Fatal("summary failed")
-		}
-		data := out.StructuredContent["data"].(map[string]any)
-		view := data["task"].(map[string]any)
-		if view["awaitingInput"] != nil || view["inputPending"] != nil {
-			t.Fatal("summary inferred input state from absent workbench or mutation evidence")
-		}
-		return data
-	}
-	state := owner.states[id]
-	item := api.Item{ID: "first-question", Kind: "assistant", TurnKey: "turn", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{{Title: "First?", Options: []string{"OK"}}, {Title: "Second?", Options: []string{"OK"}}}}
-	state.AsyncQuestions = []api.Item{item}
-	owner.states[id] = state
-	checkUnregistered := func(id string) string {
-		t.Helper()
-		fp := read()
-		data := observe(fp)
-		if data["pendingQuestions"] != nil || data["unconfirmedAnswers"] != nil || data["finishToken"] != "" || len(a.textControl.AsyncButtonQuestions(id)) != 0 || a.workerStates()[0].TaskEnded {
-			t.Fatal("unregistered question treated as settled or modified by observation")
-		}
-		return fp
-	}
-	fp := checkUnregistered(item.ID)
-	if !a.reconcileWorkerQuestions(a.workerStates()) {
-		t.Fatal("question registration failed")
-	}
-	for i, q := range a.textControl.AsyncButtonQuestions(item.ID) {
-		if data := observe(fp); data["pendingQuestions"] != 2-i || data["unconfirmedAnswers"] != 0 || data["task"].(map[string]any)["statusCurrent"] != true {
-			t.Fatal("pending count did not follow individual fields")
-		}
-		receipt, err := a.AnswerWorkerQuestion(t.Context(), q.ShortID+"@"+q.Fingerprint, "1", "fixture-answer-"+q.ShortID)
-		if err != nil || receipt.Outcome != "accepted" {
-			t.Fatal("fixture answer failed", err)
-		}
-	}
-	settled := observe(fp)
-	if settled["pendingQuestions"] != 0 || settled["finishToken"] != api.TaskFinishToken(state) {
-		t.Fatal("retained answers were counted as pending")
-	}
-	later := api.Item{ID: "later-question", Kind: "assistant", TurnKey: "turn", AsyncCallID: "later-call", AsyncQuestions: []api.AsyncQuestion{{Title: "Still needed?"}}}
-	state.AsyncQuestions = []api.Item{item, later}
-	owner.states[id] = state
-	fp = checkUnregistered(later.ID)
-	if !call(map[string]any{"type": "finish", "token": settled["finishToken"]}).IsError || a.workerStates()[0].TaskEnded {
-		t.Fatal("old finish closed a newly observed question")
-	}
-	if !a.reconcileWorkerQuestions(a.workerStates()) || observe(fp)["pendingQuestions"] != 1 || a.textControl.AsyncButtonQuestions(later.ID)[0].State != "" {
-		t.Fatal("necessary question did not remain open")
-	}
-	// The caller inspected the temporary question and deemed it obsolete.
-	// Only the adapter counter advanced before cleanup.
-	owner.revision = "2"
-	if call(map[string]any{"type": "finish", "token": observe(fp)["finishToken"]}).IsError || a.textControl.AsyncButtonQuestions(later.ID)[0].Reason != "task_completed" {
-		t.Fatal("explicit cleanup did not reach the finish observer")
-	}
-
-	first := call(map[string]any{"type": "read", "view": "full", "limit": 1})
-	if first.IsError || first.StructuredContent["resultFingerprint"] != fp || first.StructuredContent["data"].(map[string]any)["nextOffset"] != 1 {
-		t.Fatal("expected an identified first page")
-	}
-	state.ExecutionKey = "next-execution"
-	owner.states[id] = state
-	page := call(map[string]any{"type": "read", "view": "full", "limit": 1, "offset": 1, "resultFingerprint": first.StructuredContent["resultFingerprint"]})
-	if !page.IsError || !strings.Contains(page.Content[0]["text"], "observation_changed") || page.OnDelivery != nil || observe(fp)["finishToken"] != "" {
-		t.Fatal("mixed two completed executions across pages")
-	}
-	later.ID, later.TurnKey, later.AsyncCallID = "still-open", "next-turn", "next-call"
-	state.AsyncQuestions = []api.Item{later}
-	owner.states[id] = state
-	if !a.reconcileWorkerQuestions(a.workerStates()) {
-		t.Fatal("failed to register the continuation question")
-	}
-	fp = read()
-	prior := observe(fp)
-	if prior["finishToken"] != api.TaskFinishToken(state) || prior["pendingQuestions"] != 1 {
-		t.Fatal("expected a valid token before the follow-up")
-	}
-	owner.outcome = "unknown"
-	in := api.TaskMessage{ID: id, RequestID: "uncertain-followup", Prompt: "continue"}
-	if _, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), in), in); err != nil || m.WorkerPendingFollowup(id) != in.RequestID {
-		t.Fatal("fixture did not retain an unresolved follow-up", err)
-	}
-	if data := observe(fp); data["task"].(map[string]any)["statusCurrent"] != false || data["finishToken"] != "" {
-		t.Fatal("unconfirmed follow-up treated as current completion")
-	}
-	finish := call(map[string]any{"type": "finish", "token": prior["finishToken"]})
-	cards := a.textControl.AsyncButtonQuestions(later.ID)
-	if !finish.IsError || !strings.Contains(finish.Content[0]["text"], "task_finish_unconfirmed") || a.workerStates()[0].TaskEnded || len(cards) != 1 || cards[0].State != "" || cards[0].Reason != "" || m.WorkerPendingFollowup(id) != in.RequestID {
-		t.Fatal("a prior token closed the task or changed the pending question or follow-up receipt")
-	}
-	if out := call(map[string]any{"type": "read", "view": "full"}); out.IsError || out.StructuredContent["resultFingerprint"] != nil {
-		t.Fatal("unconfirmed follow-up should leave history readable without proof of completion")
 	}
 }
 

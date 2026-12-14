@@ -251,7 +251,7 @@ func TestWorkerServiceFilesUseNativeInputsAndTaskProvenOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := resident.CallTool(testContext(t), "bot_tasks", raw(map[string]any{
-		"request": map[string]any{"type": "read", "task": task.ID},
+		"request": map[string]any{"type": "read", "view": "history", "task": task.ID},
 	}))
 	if report.IsError {
 		t.Fatal("Worker tool did not read original report")
