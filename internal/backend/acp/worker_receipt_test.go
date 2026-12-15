@@ -149,6 +149,75 @@ func TestACPV1LateSessionUpdateCannotConfirmContinuation(t *testing.T) {
 	}
 }
 
+func TestInterruptedACPFollowupAgesWithoutDeliveryProof(t *testing.T) {
+	options := fixtureOptions(t, "receipt")
+	root := options.Directory
+	open := func() (*Engine, *tasks.Manager) {
+		e := fixtureEngine(t, options, true)
+		m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), Antigravity, e, e, e.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, m
+	}
+	e, m := open()
+	first, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "first-prompt", Prompt: "Complete the first turn."})
+	if err != nil || first.Outcome != "accepted" {
+		t.Fatal(first, err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		task, _ := e.ReadWork(t.Context(), first.ID)
+		return task.Status == "completed"
+	})
+	const request = "resident-followup"
+	done := make(chan api.Task, 1)
+	go func() {
+		result, _ := m.SendTask(t.Context(), api.TaskMessage{ID: first.ID, RequestID: request, Prompt: "fixture-input-receipt:next"})
+		done <- result
+	}()
+	waitReceiptMarker(t, filepath.Join(first.Workspace, "next.entered"))
+	releaseReceipt(t, first.Workspace, "next", "cancel")
+	if got := waitReceiptResult(t, done); got.Outcome != "unknown" {
+		t.Fatal(got)
+	}
+	// Age only the synthetic owner's activity, then restart both components.
+	e.mu.Lock()
+	worker := e.workers[first.ID]
+	worker.LastActivityAt = time.Now().Add(-2 * tasks.CompletedRetention).UnixMilli()
+	err = worker.save()
+	e.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e, m = open()
+	service := backend.NewService(e, nil, nil, nil, nil)
+	service.ConfigureWorkerTaskView(m)
+	for range 2 {
+		state := e.WorkStates()[0]
+		if state.Activity != "idle" || state.StopPending || state.InputReceipt == nil || state.InputReceipt.Pending || state.InputReceipt.RequestID != request {
+			t.Fatal("unexpected owner state", state)
+		}
+		list := service.WorkerTasks()
+		if len(m.TaskPreviews()) != 0 || len(list) != 1 || list[0].Status != "interrupted" || list[0].Outcome != "unknown" || list[0].StatusCurrent || list[0].AwaitingInput {
+			t.Fatal("stopped task still active or history changed", list, m.TaskPreviews())
+		}
+		if receipt := service.WorkerTaskReceipt(t.Context(), first.ID, request); receipt != (api.Receipt{ID: request, Outcome: "unknown"}) {
+			t.Fatal(receipt)
+		}
+		history, err := service.WorkerTaskHistory(t.Context(), first.ID, "")
+		if err != nil || history.History == nil || history.History.TurnStatuses[state.TurnKey] != "interrupted" {
+			t.Fatal("missing stopped turn", err)
+		}
+		requireContinuationRows(t, history.History.Items, request, state.TurnKey, "unknown", false)
+	}
+	if _, err := os.Stat(filepath.Join(first.Workspace, "next.replayed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("follow-up dispatched again", err)
+	}
+}
+
 func TestACPBotDelegateReplayReadsOriginalCancelledStart(t *testing.T) {
 	e, m, root := receiptFixture(t)
 	r, err := bot.NewForRuntime(filepath.Join(root, "bot.json"), Antigravity, nil)

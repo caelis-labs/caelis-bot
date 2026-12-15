@@ -50,6 +50,7 @@ type record struct {
 	LastActivityAt      int64                              `json:"lastActivityAt,omitempty"`
 	ActiveAt            int64                              `json:"activeAt,omitempty"`
 	Pinned              *bool                              `json:"pinned,omitempty"`
+	StoppedExpired      bool                               `json:"stoppedExpired,omitempty"`
 	ExplicitPin         bool                               `json:"explicitPin,omitempty"`
 	OriginalPrompt      string                             `json:"originalPrompt,omitempty"`
 	View                api.Task                           `json:"view"`
@@ -114,6 +115,7 @@ type Manager struct {
 	reportWake           func()                     // guarded by mu; non-blocking notification only
 	refreshDirty         bool                       // ledger may differ from the last successful save, guarded by mu
 	refreshReportChanged bool                       // wake retained until the refresh write succeeds, guarded by mu
+	dockInteractions     map[string]bool            // guarded by mu
 	chatWorkerStates     map[string]chatWorkerState // guarded by mu
 	chatWorkerSnapshot   atomic.Pointer[chatWorkerSnapshot]
 	history              atomic.Pointer[[]historyRow]
@@ -423,6 +425,7 @@ func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[
 		if (r.Execution != "" && v.ExecutionKey != "" && r.Execution != v.ExecutionKey) || (terminal(r.View.Status) && !terminal(v.Task.Status)) {
 			pin := true
 			r.Pinned = &pin
+			r.StoppedExpired = false
 			r.CompletedAt = 0
 			r.ActiveAt = m.now().UnixMilli()
 			m.promoteWatchLocked(v.Task.ID)
@@ -471,7 +474,7 @@ func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[
 			m.refreshDirty = true
 		}
 	}
-	m.refreshDirty = m.metadataLocked() || m.refreshDirty
+	m.refreshDirty = m.metadataLocked(currentStates, chatInputs) || m.refreshDirty
 	// Mutation admission keeps its persistence checkpoint. Passive refreshes
 	// only encode the ledger when they have a durable change to commit.
 	if requireWrite || m.refreshDirty || len(receiptRollbacks) != 0 {
@@ -608,10 +611,14 @@ func (m *Manager) ListTasks() []api.Task {
 				v.Runtime = r.Runtime
 			}
 			v.Result = ""
-			// A settled turn can still require a receipt check on the original
-			// follow-up. Keep it reachable without opening or reconciling it.
+			// An aged stopped turn retains its original follow-up in history.
+			// Only live work or a decision belongs in the attention shortlist.
 			v.AwaitingInput = v.Status != "working" && v.Status != "running" &&
 				!m.inflight[v.ID] && r.unsettledFollowup() != ""
+			if stoppedStatus(v.Status) {
+				expired := r.StoppedExpired || r.CompletedAt > 0 && r.CompletedAt <= m.now().Add(-CompletedRetention).UnixMilli()
+				v.AwaitingInput = v.AwaitingInput && !expired || m.stoppedNeedsAttention(r, &current)
+			}
 			// Old CompletedAt/ActiveAt describe dock aging and promotion.
 			// Only native activity and recorded creation can date this list.
 			activity := max(r.LastActivityAt, r.CreatedAt)

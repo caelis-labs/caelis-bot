@@ -13,6 +13,7 @@ import (
 // persistence failures use their original errors so the caller can retry.
 type originalOperationReadError string
 
+func (originalOperationReadError) Unwrap() error   { return api.ErrWorkOperationIdentity }
 func (e originalOperationReadError) Error() string { return string(e) }
 
 func (r *record) unsettledFollowup() string {
@@ -320,7 +321,7 @@ func (m *Manager) reconcileTaskRequest(ctx context.Context, id, request string, 
 	prior, priorRejection := r.RequestOutcomes[request], r.RequestRejections[request]
 	observer := m.operationObserver
 	m.mu.Unlock()
-	if !ok {
+	if !ok || request == "" || q.TaskID != id || q.RequestID != request || q.Fingerprint == "" {
 		return api.WorkOperation{}, originalOperationReadError("original_operation_digest_unavailable")
 	}
 	if refusedStart {

@@ -562,6 +562,7 @@ async page=>{
  await add();
  d.status='interrupted';
  d.awaitingInput=true;
+ d.outcome='unknown';
  d.statusCurrent=false;
  continuation.status='unknown';
  const terminal=scroll.locator('.worker-turn[data-turn-state=cancelled]');
@@ -580,14 +581,30 @@ async page=>{
  await checkDelivery.waitFor();
  await scroll.getByText(previous.text,{exact:true}).waitFor();
  check(methodCalls('WorkerTaskReceipt').length===checks,'tab lifecycle issued a new receipt request');
- deliveryChecks.push({id:original,outcome:'unknown'},{id:'different-input',outcome:'accepted'},{id:original,outcome:'accepted'});
+ const held=Promise.withResolvers();
+ deliveryChecks.push(held.promise,{id:'different-input',outcome:'accepted'},
+  {id:original,outcome:'unknown',checkIssue:'failed'},{id:original,outcome:'unknown',checkIssue:'unavailable'},
+  {id:original,outcome:'accepted'});
+ const feedback=terminal.locator('.worker-input-status');
  await checkDelivery.click();
+ await until(()=>checkDelivery.isDisabled(),'receipt check did not disable the button');
+ check(/正在核对|Checking delivery/.test(await feedback.innerText()),'no visible progress during the receipt read');
+ await checkDelivery.evaluate(button=>button.click());
+ held.resolve({id:original,outcome:'unknown'});
+ await feedback.getByText(/仍无法确认|still unconfirmed/).waitFor();
+ await pane.screenshot({path:prefix+'-delivery-unknown.png'});
  await checkDelivery.click();
+ await feedback.getByText(/暂时无法核对|unavailable/).waitFor();
  await checkDelivery.click();
+ await feedback.getByText(/核对失败|check failed/).waitFor();
+ await checkDelivery.click();
+ await feedback.getByText(/暂时无法核对|unavailable/).waitFor();
+ await checkDelivery.click();
+ await feedback.getByText(/已确认送达|Delivery confirmed/).waitFor();
  await checkDelivery.waitFor({state:'hidden'});
  await terminal.locator('.worker-turn-terminal-status').waitFor();
  const checked=methodCalls('WorkerTaskReceipt').slice(checks);
- check(checked.length===3&&checked.every(({args})=>args[0]===d.id&&args[1]===original),'changed original receipt identity');
+ check(checked.length===5&&checked.every(({args})=>args[0]===d.id&&args[1]===original),'changed original receipt identity');
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
 
  // Batch edits must keep surviving IDs and never mutate the Worker.

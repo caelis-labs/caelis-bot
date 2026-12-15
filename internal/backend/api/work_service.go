@@ -19,6 +19,7 @@ const WorkerContract = 1
 // its projection advanced across both bounded read attempts. No idle proof exists.
 var ErrWorkObservationChanged = errors.New("worker_observation_changed")
 
+var ErrWorkOperationIdentity = errors.New("worker_operation_identity_unavailable")
 var ErrWorkOperationUnsupported = errors.New("worker_reconcile_unsupported")
 
 // WorkCapabilities describes the actual native owner, including retained owners.
