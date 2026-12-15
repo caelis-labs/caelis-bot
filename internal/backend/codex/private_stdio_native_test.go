@@ -348,10 +348,14 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			t.Fatal("separate App server did not set explicit unread on the synthetic Worker", err)
 		}
 		out := resident.CallTool(ctx, "tasks", raw(map[string]any{"request": map[string]any{
-			"type": "read", "task": first.ID, "view": "full",
+			"type": "read", "task": first.ID, "view": "history",
 		}}))
-		if out.IsError || out.OnDelivery != nil {
-			t.Fatal("full retrieval failed or tried to confirm a manual unread mark")
+		if out.IsError || !strings.Contains(out.Content[0]["text"], "FIXTURE_SECOND_RESULT") {
+			t.Fatal("full history did not return the continued result")
+		}
+		// History delivery can acknowledge the task report independently of Codex.
+		if out.OnDelivery != nil {
+			out.OnDelivery(true)
 		}
 		if state := readFixtureWorkerListReceipt(t, ctx, desktopObserver, originalThread); state.Revision != manual.ReadState.Revision {
 			t.Fatal("retrieval changed the manually marked revision")

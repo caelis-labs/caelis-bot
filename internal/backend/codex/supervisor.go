@@ -56,6 +56,7 @@ func (s *Session) supervise() {
 			}
 			if err == nil && s.client == c && s.epoch == epoch {
 				if s.state.Revision == revision {
+					s.markResidentReadLocked(native.ID, native.readState)
 					for _, turn := range native.Turns {
 						s.applyTurn(native.ID, turn, true)
 					}
