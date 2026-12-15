@@ -64,8 +64,8 @@ func (s *Service) WorkerTasks() []api.Task {
 		}
 		// An async question can outlive its native turn. A native approval can
 		// block a Worker whose adapter still reports that turn as running.
-		yielded := task.Status == "completed" || task.Status == "idle"
-		task.AwaitingInput = blocked[task.ID] || yielded && pending[task.ID]
+		running := task.Status == "running" || task.Status == "working"
+		task.AwaitingInput = task.AwaitingInput || blocked[task.ID] || !running && pending[task.ID]
 	}
 	return tasks
 }

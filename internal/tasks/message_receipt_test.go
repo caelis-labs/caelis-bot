@@ -172,6 +172,9 @@ func TestWorkerFollowupReopensOriginalReceiptWithoutSendingAgain(t *testing.T) {
 	if got := m.WorkerPendingFollowup(task.ID); got != in.RequestID {
 		t.Fatalf("reopened pending receipt = %q, want %q", got, in.RequestID)
 	}
+	if list := m.ListTasks(); len(list) != 1 || !list[0].AwaitingInput || f.calls != 1 {
+		t.Fatal("reopened receipt must stay visible without a replay")
+	}
 	inAgain := api.TaskMessage{ID: task.ID, RequestID: "other-followup", Prompt: in.Prompt}
 	if got, _ := m.SendTask(api.WithWorkerUserMessage(t.Context(), inAgain), inAgain); got.Outcome != "rejected" || f.calls != 1 {
 		t.Fatalf("another submission was allowed during receipt uncertainty: %+v, calls %d", got, f.calls)
@@ -179,6 +182,9 @@ func TestWorkerFollowupReopensOriginalReceiptWithoutSendingAgain(t *testing.T) {
 	out, err := m.ReconcileTaskRequest(t.Context(), task.ID, in.RequestID)
 	if err != nil || out.Outcome != "conflicted" || m.WorkerPendingFollowup(task.ID) != "" || f.calls != 1 {
 		t.Fatalf("receipt did not settle without another send: %+v, %v, calls %d", out, err, f.calls)
+	}
+	if list := m.ListTasks(); len(list) != 1 || list[0].AwaitingInput || f.calls != 1 {
+		t.Fatal("settled receipt still needs attention")
 	}
 }
 

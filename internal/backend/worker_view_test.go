@@ -172,6 +172,7 @@ func TestWorkerTasksProjectsPendingInputWithoutRewritingTerminalState(t *testing
 		t.Fatalf("unexpected pending task projection: %+v", got[0])
 	}
 	for i, want := range tasks[1:] {
+		want.AwaitingInput = want.ID == "failed"
 		if got[i+1] != want {
 			t.Fatalf("other task changed: got %+v, want %+v", got[i+1], want)
 		}

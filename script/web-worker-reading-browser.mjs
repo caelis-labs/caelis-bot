@@ -45,8 +45,17 @@ async page=>{
  await select(task.title);
  await body.waitFor();
  check((await body.innerText()).includes('段落 60'),'initial observation replayed history');
- await scroll.evaluate(node=>{node.scrollTop=180;window.readingNode=node;window.replyNode=document.querySelector('[data-worker-message="reply"]')});
- await page.waitForTimeout(100);const before=await scroll.evaluate(n=>n.scrollTop);
+ await page.waitForFunction(()=>document.querySelector('.worker-chat-scroll').hasAttribute('data-following'));
+ await scroll.hover({position:{x:50,y:130}});
+ await page.mouse.wheel(0,-620);
+ await page.waitForFunction(()=>{
+  const n=document.querySelector('.worker-chat-scroll');
+  return !n.hasAttribute('data-following')&&n.scrollHeight-n.clientHeight-n.scrollTop>100;
+ });
+ const before=await scroll.evaluate(node=>{
+  window.replyNode=document.querySelector('[data-worker-message="reply"]');
+  return node.scrollTop;
+ });
  const sample=async duration=>page.evaluate(duration=>new Promise(resolve=>{
   const start=performance.now(),values=[];function frame(now){const node=document.querySelector('.worker-chat-scroll'),body=document.querySelector('[data-worker-message="reply"] .markdown-body');values.push({ms:Math.round(now-start),length:body.textContent.length,top:node.scrollTop,gap:node.scrollHeight-node.clientHeight-node.scrollTop});if(now-start<duration)requestAnimationFrame(frame);else resolve(values)}requestAnimationFrame(frame);
  }),duration);
@@ -57,7 +66,7 @@ async page=>{
  check(await page.evaluate(()=>replyNode===document.querySelector('[data-worker-message="reply"]')),'message identity was replaced');
  // Switching to retained history and back restores this task's reading intent
  // and displays its cached prefix directly, rather than replaying its history.
- await newTab.click();await select('历史记录 17');
+ await newTab.click();await pane.locator('.worker-history-toggle').click();await select('历史记录 17');
  await pane.locator('[data-worker-message="past-reply"]').waitFor();
  await newTab.click();await select(task.title);await body.waitFor();
  check(Math.abs(await scroll.evaluate(n=>n.scrollTop)-before)<=1,'switching tasks lost the original reading position');

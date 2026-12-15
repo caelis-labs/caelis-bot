@@ -3,20 +3,24 @@
 async page=>{
  const base=new URL(page.url()).origin;
  const web=new URL(page.url()).searchParams.get('renderer')!=='desktop';
- const locale=web?'zh-CN':'en';
+ const zh=web||new URL(page.url()).searchParams.get('locale')==='zh-CN';
+ const locale=zh?'zh-CN':'en';
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
  const routes=await page.evaluate(async()=>(await import('/src/web-routes.ts')).webRoutes);
  const routeNames=Object.fromEntries(Object.entries(routes).map(([name,route])=>[route.path,name.split('.').at(-1)]));
- const names=web?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出并核对跨时区场景的完整回归记录、原始验收结果和历史兼容性','归档验收记录','比对公开资料','汇总回归结果']:
+ const names=zh?['核对跨时区报告与 UTC 格式','整理发布说明与变更记录','检查测试输出并核对跨时区场景的完整回归记录、原始验收结果和历史兼容性','归档验收记录','比对公开资料','汇总回归结果']:
   ['Verify timestamps across time zones','Review release notes and changes','Compare test output with the original regression and acceptance evidence','Archive acceptance records','Compare public references','Summarize regression results'];
  const tasks=names.map((title,i)=>({id:'sample-'+i,title,status:i===1?'running':'completed',workspace:'',
   createdAt:new Date().toISOString(),statusCurrent:true,runtime:'codex',
   modelName:i===2?undefined:i===1?'gpt-fixture-b':'gpt-fixture-a',modelProvider:i===1?'fixture-provider-b':undefined}));
  const [a,b,c,d]=tasks;
- const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:web?'确认 B 的原始请求':'Confirm the original request for B',
-  status:'pending',sections:[],questions:[],choices:[{id:'allow',label:web?'本次允许':'Allow once'}]};
+ Object.assign(a,{modelProvider:'openai',modelName:'codex/gpt-6.3-astra',execution:{model:'codex/gpt-6.3-astra',effort:'xhigh',profile:'private-profile'},machine:'peer-id',machineName:'Studio'});
+ Object.assign(c,{modelSelector:'acp:private:abcd',execution:{model:'provider@secret/model',profile:'private-profile'}});
+ Object.assign(tasks.at(-1),{createdAt:undefined,status:'working'});
+ const approval={id:'original-approval-b',turnKey:'run-b',owner:b.id,taskTitle:b.title,title:zh?'确认 B 的原始请求':'Confirm the original request for B',
+  status:'pending',sections:[],questions:[],choices:[{id:'allow',label:zh?'本次允许':'Allow once'}]};
  const history=id=>({status:'completed',messages:Array.from({length:36},(_,i)=>({id:id+'-message-'+i,role:i%2?'assistant':'user',
-  text:id+' · '+(i+1)+'\n\n'+(web?'保留原来的阅读位置，并核对任务切换后的独立草稿。':'Keep the original reading position while switching between task drafts.')}))});
+  text:id+' · '+(i+1)+'\n\n'+(zh?'保留原来的阅读位置，并核对任务切换后的独立草稿。':'Keep the original reading position while switching between task drafts.')}))});
  const calls=[],errors=[];
  let heldRead,heldSend,readDelivered=false,readAborted=false;
  let decide=false,stop=false,receipt,continuation;
@@ -108,7 +112,7 @@ async page=>{
  }else{
   await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
  }
- const prefix='output/playwright/worker-tabs/'+(web?'web-zh':'desktop-en');
+ const prefix='output/playwright/worker-tabs/'+(web?'web-zh':zh?'desktop-zh':'desktop-en');
  await page.setViewportSize({width:1440,height:860});
  await page.goto(base+(web?'/web.html#/chat':'/index.html?surface=context'));
  const pane=page.locator('.desktop-worker-pane'),tabs=pane.getByRole('tab'),plus=pane.locator('.worker-tab-add');
@@ -161,6 +165,14 @@ async page=>{
  const initial=await active.getAttribute('id');
  await measureAlignment('empty tab');
  await page.screenshot({path:prefix+'-new-tab.png'});
+ await row(a).hover();
+ const outer=pane.getByRole('tooltip');
+ await outer.getByRole('img',{name:/openai/i}).waitFor();
+ const fullDetails=await outer.textContent();
+ check(!/GMT[+-]\d{3,4}:/.test(fullDetails),'time zone ran into the hour');
+ const execution=await outer.locator('.worker-execution').textContent();
+ check(execution.includes(zh?'极高':'xhigh')&&execution.includes('gpt-6.3-astra')&&!/codex\/|openai|private-profile/i.test(execution),'outer model label');
+ await pane.screenshot({path:prefix+'-list-tip.png'});
  await row(a).click();
  await expectActive(a);
  await measureAlignment('ordinary task');
@@ -189,7 +201,9 @@ async page=>{
  await tab(a).hover();
  const tooltip=pane.getByRole('tooltip');
  await tooltip.getByText(a.title,{exact:true}).waitFor();
- check((await tooltip.innerText()).includes('gpt-fixture-a')&&!(await tooltip.innerText()).includes('Provider'),'tooltip invented A provider');
+ await tooltip.getByRole('img',{name:/openai/i}).waitFor();
+ check(await tooltip.textContent()===fullDetails,'list and tab execution details differ');
+ await pane.screenshot({path:prefix+'-tab-tip.png'});
  await tab(b).hover();
  await tooltip.getByText(b.title,{exact:true}).waitFor();
  check((await tooltip.innerText()).includes('fixture-provider-b')&&(await tooltip.innerText()).includes('gpt-fixture-b'),'B tooltip lost its own model identity');
@@ -277,7 +291,7 @@ async page=>{
  await expectFocused(c);
  await tooltip.getByText(c.title,{exact:true}).waitFor();
  check(await tab(c).getAttribute('aria-describedby')===await tooltip.getAttribute('id'),'focused Worker tab was not associated with its tooltip');
- check(await tooltip.textContent()===c.title,'missing model fields added placeholder text');
+ check(await tooltip.locator('.worker-execution b, .worker-execution small').count()===0,'missing model fields added placeholder text');
  check(await tab(c).locator('.worker-tab-title').evaluate(node=>node.scrollWidth>node.clientWidth),'long title was not ellipsized');
  await page.keyboard.press('Escape');
  await tooltip.waitFor({state:'hidden'});
@@ -399,7 +413,7 @@ async page=>{
  await until(()=>methodCalls('StopWorkerTask').length===1,'stop was not sent');
  check(JSON.stringify(methodCalls('StopWorkerTask')[0].args)===JSON.stringify([b.id,'original-stop-b']),'stop used a different execution');
  await pane.locator('.interaction-trigger').click();
- await pane.getByRole('button',{name:web?'本次允许':'Allow once',exact:true}).click();
+ await pane.getByRole('button',{name:zh?'本次允许':'Allow once',exact:true}).click();
  await until(()=>methodCalls('Decide').length===1,'approval was not sent');
  check(methodCalls('Decide')[0].args[0].id===approval.id,'approval used a different request');
  const writes=methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length;
@@ -443,7 +457,7 @@ async page=>{
  await toggle.click();
  await pane.locator('.desktop-worker-list').waitFor();
  await row(a).waitFor();
- check(await tabs.count()===1&&await active.getAttribute('aria-label')===(web?'新标签页':'New tab'),'reopen failed to show one default list');
+ check(await tabs.count()===1&&await active.getAttribute('aria-label')===(zh?'新标签页':'New tab'),'reopen failed to show one default list');
  await pane.locator('.worker-tab-close').click();
  await pane.waitFor({state:'hidden'});
  check(await toggle.getAttribute('aria-expanded')==='false','closing the only new-tab page left an open split');
@@ -463,6 +477,7 @@ async page=>{
  await scroll.locator('.worker-input-status[data-state=pending]').waitFor();
  await add();
  d.status='interrupted';
+ d.awaitingInput=true;
  d.statusCurrent=false;
  continuation.status='unknown';
  const terminal=scroll.locator('.worker-turn[data-turn-state=cancelled]');
@@ -473,10 +488,11 @@ async page=>{
  await pane.locator('.worker-tab[data-active] .worker-tab-close').click();
  await row(d).click();
  await checkDelivery.waitFor();
+ // Desktop restores only after WorkerTasks validates the saved selection.
+ // Waiting for the toggle alone races that read and can click a vanished row.
+ if(!web)await page.waitForFunction(id=>JSON.parse(localStorage.getItem('caelis.chat.split'))?.task===id,d.id);
  await page.reload();
- await toggle.waitFor();
- if(!await pane.isVisible())await toggle.click();
- if(!await tab(d).count())await row(d).click();
+ await tab(d).waitFor();
  await checkDelivery.waitFor();
  await scroll.getByText(previous.text,{exact:true}).waitFor();
  check(methodCalls('WorkerTaskReceipt').length===checks,'tab lifecycle issued a new receipt request');

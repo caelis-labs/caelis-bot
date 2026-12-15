@@ -40,6 +40,7 @@ export default async function workerTabRestore(page) {
  };
  await open(missingTask);
  releaseList([visibleTask]);
+ await pane.locator('.worker-history-toggle').click();
  await row.waitFor();
  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('caelis.chat.split')).task==='');
  if(detailReads.includes(missingTask))throw Error('The renderer requested an unavailable task');
@@ -58,6 +59,7 @@ export default async function workerTabRestore(page) {
  await open(visibleTask.id);
  await pane.getByRole('button',{name:'New tab',exact:true}).click();
  releaseList([visibleTask]);
+ await pane.locator('.worker-history-toggle').click();
  await row.waitFor();
  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('caelis.chat.split')).task==='');
  if(detailReads.length)throw Error('A delayed saved-task restore overrode an explicit new tab');
