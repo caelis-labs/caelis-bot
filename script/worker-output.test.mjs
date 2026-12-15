@@ -698,6 +698,50 @@ test('empty native presentation pages advance to the next original cursor',async
  await assert.rejects(readWorkerHistoryPage('same',async()=>empty('same')),/worker_history_boundary_changed/);
 });
 
+test('native Worker tool labels require both Caelis runtime and known projected semantics',async()=>{
+ const {workerToolActionKind}=await import('../frontend/src/worker-turn-presentation.ts');
+ const row=action=>({tool:{activity:{kind:'tool',target:'js_exec'},workerTool:{title:'Task wait',caelis:action?{action}:undefined}}});
+ for(const runtime of ['codex','acp','antigravity','',undefined]){
+  for(const action of ['script','wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),runtime),'other');
+ }
+ for(const action of ['wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),'caelis'),'task');
+ assert.equal(workerToolActionKind(row('script'),'caelis'),'script');
+ for(const action of ['unknown',undefined,'toString'])assert.equal(workerToolActionKind(row(action),'caelis'),'other');
+});
+
+test('command summaries unwrap a single shell word and skip only inert leading assignments',async()=>{
+ const {commandSummary}=await import('../frontend/src/worker-command.ts');
+ const prefix='export GOWORK=off; C=/demo/project; D="/demo/run 1"; E="$D/evidence"; ';
+ const wrapped=body=>"/bin/zsh -lc '"+body.replaceAll("'","'\\''")+"'";
+ for(const text of [
+  "rg -n 'a|b' src | head -20", "sed -n '1,40p' src/index.ts", 'cd "$C" && npm run check',
+  'echo "a b" | grep -F "it\'s fine"', 'VAR=dev ./test', 'X=$(touch example); cat result',
+  'echo ok; D=/later; echo "$D"', 'A=1 && echo ready', 'export -p; echo ok',
+ ]){
+  assert.equal(commandSummary(wrapped(prefix+text)),text);
+  assert.equal(commandSummary(text),text);
+ }
+ assert.equal(commandSummary('/usr/bin/bash -c "echo \\"hello\\" | wc -l"'),'echo "hello" | wc -l');
+ assert.equal(commandSummary(wrapped("python3 - <<'PY'\nprint(42)\nPY")),"python3 - <<'PY' ↵ print(42) ↵ PY");
+ assert.equal(commandSummary("sh -c 'echo '\"'\"'test'"),"echo 'test");
+ for(const raw of [
+  'C=/tmp; D=here', 'zsh -lc "echo $(whoami)"', "bash -c 'cat a' extra", "bash -c 'unclosed", "sh -c 'a' | b",
+  "zsh -lc 'echo test' && cat other", 'C=/tmp; D=here;', "fish -c 'echo ok'", "sh -c '$1' arg",
+ ])assert.equal(commandSummary(raw),raw);
+});
+
+test('command presentation retains real status and does not infer success from absent evidence',async()=>{
+ const {commandState}=await import('../frontend/src/worker-command.ts');
+ assert.equal(commandState('inProgress').label,'chat.workbenchCommandRunning');
+ assert.equal(commandState('pending').label,'chat.workbenchCommandPending');
+ assert.equal(commandState('completed',0).result,'chat.workbenchCommandSuccess');
+ assert.equal(commandState('failed',0).failed,true);
+ assert.equal(commandState('completed',1).failed,true);
+ assert.equal(commandState('interrupted',130).result,'chat.statusInterrupted');
+ assert.equal(commandState('declined').result,'chat.workbenchCommandDeclined');
+ assert.equal(commandState(undefined).label,'chat.statusUnknown');
+});
+
 test('Worker tool action summaries deduplicate action kinds and omit tool names, commands, paths and counts',async()=>{
  const {translator}=await import('../frontend/src/i18n/core.ts');
  const {groupWorkerTimeline,workerMessages}=await import('../frontend/src/worker-messages.ts');
@@ -952,48 +996,4 @@ test('stale unknown input cannot replace an exact accepted receipt',()=>{
  assert.equal(workerMessages(continuationPage([input]),[unknown])[0].status,'completed');
  assert.equal(retainWorkerOutput([input],[unknown],undefined,true)[0].status,'completed');
  assert.equal(workerMessages(continuationPage([unknown]),[{...input,id:'other',requestId:'other',historyId:'other'}])[0].status,'unknown');
-});
-
-test('native Worker tool labels require both Caelis runtime and known projected semantics',async()=>{
- const {workerToolActionKind}=await import('../frontend/src/worker-turn-presentation.ts');
- const row=action=>({tool:{activity:{kind:'tool',target:'js_exec'},workerTool:{title:'Task wait',caelis:action?{action}:undefined}}});
- for(const runtime of ['codex','acp','antigravity','',undefined]){
-  for(const action of ['script','wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),runtime),'other');
- }
- for(const action of ['wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),'caelis'),'task');
- assert.equal(workerToolActionKind(row('script'),'caelis'),'script');
- for(const action of ['unknown',undefined,'toString'])assert.equal(workerToolActionKind(row(action),'caelis'),'other');
-});
-
-test('command summaries unwrap a single shell word and skip only inert leading assignments',async()=>{
- const {commandSummary}=await import('../frontend/src/worker-command.ts');
- const prefix='export GOWORK=off; C=/demo/project; D="/demo/run 1"; E="$D/evidence"; ';
- const wrapped=body=>"/bin/zsh -lc '"+body.replaceAll("'","'\\''")+"'";
- for(const text of [
-  "rg -n 'a|b' src | head -20", "sed -n '1,40p' src/index.ts", 'cd "$C" && npm run check',
-  'echo "a b" | grep -F "it\'s fine"', 'VAR=dev ./test', 'X=$(touch example); cat result',
-  'echo ok; D=/later; echo "$D"', 'A=1 && echo ready', 'export -p; echo ok',
- ]){
-  assert.equal(commandSummary(wrapped(prefix+text)),text);
-  assert.equal(commandSummary(text),text);
- }
- assert.equal(commandSummary('/usr/bin/bash -c "echo \\"hello\\" | wc -l"'),'echo "hello" | wc -l');
- assert.equal(commandSummary(wrapped("python3 - <<'PY'\nprint(42)\nPY")),"python3 - <<'PY' ↵ print(42) ↵ PY");
- assert.equal(commandSummary("sh -c 'echo '\"'\"'test'"),"echo 'test");
- for(const raw of [
-  'C=/tmp; D=here', 'zsh -lc "echo $(whoami)"', "bash -c 'cat a' extra", "bash -c 'unclosed", "sh -c 'a' | b",
-  "zsh -lc 'echo test' && cat other", 'C=/tmp; D=here;', "fish -c 'echo ok'", "sh -c '$1' arg",
- ])assert.equal(commandSummary(raw),raw);
-});
-
-test('command presentation retains real status and does not infer success from absent evidence',async()=>{
- const {commandState}=await import('../frontend/src/worker-command.ts');
- assert.equal(commandState('inProgress').label,'chat.workbenchCommandRunning');
- assert.equal(commandState('pending').label,'chat.workbenchCommandPending');
- assert.equal(commandState('completed',0).result,'chat.workbenchCommandSuccess');
- assert.equal(commandState('failed',0).failed,true);
- assert.equal(commandState('completed',1).failed,true);
- assert.equal(commandState('interrupted',130).result,'chat.statusInterrupted');
- assert.equal(commandState('declined').result,'chat.workbenchCommandDeclined');
- assert.equal(commandState(undefined).label,'chat.statusUnknown');
 });
