@@ -707,7 +707,10 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("resident reconnect replaced the original Session")
 	}
 	assertResidentToolSets(s, sid)
-	run("CASE_STDIO_NATIVE_RESUMED", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	// The default result view contains final messages. These checks
+	// also need the original Worker inputs across reconnect and renewal.
+	history := map[string]any{"request": map[string]any{"type": "read", "task": task, "view": "history"}}
+	run("CASE_STDIO_NATIVE_RESUMED", "tasks", history, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_RESUMED"))), "Continue the same Worker") {
 		t.Fatal("original Worker history lost on resident reconnect")
 	}
@@ -789,7 +792,7 @@ return 'RESIDENT_SCOPE_OK';
 		"value": "Fixture option A", "requestId": "answer-original-stdio-fixture",
 	}}, nil)
 	finish()
-	run("CASE_STDIO_NATIVE_ANSWER_RESULT", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	run("CASE_STDIO_NATIVE_ANSWER_RESULT", "tasks", history, nil)
 	answered := fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_ANSWER_RESULT")))
 	s.mu.Lock()
 	answeredWorker := s.state.Workers[task]
@@ -801,7 +804,7 @@ return 'RESIDENT_SCOPE_OK';
 	}
 	t.Log("fixture question ID/binding crossed real reviewed stdio; native Core committed the original Worker continuation and returned its result")
 	runNativeReminderAcceptance(t, ctx, s, resident, model, review)
-	run("CASE_STDIO_NATIVE_AFTER_IDLE", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	run("CASE_STDIO_NATIVE_AFTER_IDLE", "tasks", history, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_AFTER_IDLE"))), "Continue the same Worker") {
 		t.Fatal("idle resident rotation lost the original native Worker")
 	}

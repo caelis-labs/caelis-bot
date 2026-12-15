@@ -206,7 +206,19 @@ func waitTurn(t *testing.T, ctx context.Context, s *Session, previous string) {
 			t.Fatalf("turn ended %s: %s", v.Phase, v.Message)
 		case "idle":
 			observed := s.ConversationState()
-			return observed.Turn == v.CurrentTurn && observed.Status == "completed"
+			if observed.Turn != v.CurrentTurn {
+				return false
+			}
+			if observed.Status != "" {
+				return observed.Status == "completed"
+			}
+			// After a Host restart, replacement history can include the
+			// completed reply without the live run lifecycle. Require sync
+			// and the fixture's final reply on this exact new turn.
+			return observed.Observed && observed.Idle && slices.ContainsFunc(v.Items, func(item api.Item) bool {
+				return item.TurnKey == v.CurrentTurn && item.Kind == "assistant" &&
+					item.Status == "completed" && item.Text == "ACCEPTANCE_COMPLETE"
+			})
 		}
 		return false
 	})
@@ -600,11 +612,15 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The markers are at EOF. Ask for each complete guide, including
+		// references that have grown beyond the default Read page.
+		lines := make(map[string]int)
 		for relative := range skillMarkers {
 			b, err := os.ReadFile(filepath.Join(filepath.Dir(skillPath), relative))
 			if err != nil {
 				t.Fatal(err)
 			}
+			lines[relative] = bytes.Count(b, []byte("\n")) + 1
 			if err := os.WriteFile(filepath.Join(filepath.Dir(projectSkillPath), relative), b, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -623,10 +639,13 @@ Use this fixture only when asked about private Notebook skill discovery.
 			return resident
 		}
 		s := openResident()
-		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}, {Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", "tasks.md")}}}
-		refs := []string{"interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
+		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}}
+		refs := []string{"tasks.md", "interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
 		for _, ref := range refs {
-			steps = append(steps, modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", ref)}})
+			steps = append(steps, modelStep{Name: "Read", Args: map[string]any{
+				"path":  filepath.Join(filepath.Dir(projectSkillPath), "references", ref),
+				"limit": lines["references/"+ref],
+			}})
 		}
 		model.set("CASE_SKILL", steps...)
 		submitAcceptance(t, ctx, s, "CASE_SKILL")
@@ -645,20 +664,19 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		first, _ := json.Marshal(requests[0])
 		second, _ := json.Marshal(requests[1])
-		third, _ := json.Marshal(requests[2])
 		if strings.Count(string(first), "# Personal Agent") != 1 || strings.Count(string(first), "UNINHERITED_CONTEXT_SENTINEL") != 1 {
 			t.Fatal("Caelis did not receive exactly one Notebook rule block and user rule")
 		}
 		if !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
 			t.Fatal("skill metadata absent or body eagerly injected")
 		}
-		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) || strings.Contains(string(second), skillMarkers["references/tasks.md"]) || !strings.Contains(string(third), skillMarkers["references/tasks.md"]) {
-			t.Fatal("progressive native reads did not expose skill and reference")
+		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) {
+			t.Fatal("native Skill did not expose the guide body")
 		}
 		for i, ref := range refs {
 			marker := skillMarkers["references/"+ref]
-			before, _ := json.Marshal(requests[i+2])
-			after, _ := json.Marshal(requests[i+3])
+			before, _ := json.Marshal(requests[i+1])
+			after, _ := json.Marshal(requests[i+2])
 			if strings.Contains(string(before), marker) || !strings.Contains(string(after), marker) {
 				t.Fatal("conditional guide did not load", marker)
 			}
@@ -738,10 +756,19 @@ Use this fixture only when asked about private Notebook skill discovery.
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+		// The provider can receive the request before the Bot observes the
+		// live target. Hold the model until both inputs reach that same turn.
+		s.mu.Lock()
+		turn := s.state.Operations["steer-prompt"].TurnID
+		s.mu.Unlock()
+		if turn == "" || turn == before {
+			t.Fatal("running prompt has no new turn receipt")
+		}
 		for _, id := range []string{"steer-one", "steer-two"} {
-			if !s.Snapshot().CanSteer {
-				t.Fatal("running prompt cannot receive input")
-			}
+			waitAcceptance(t, ctx, func() bool {
+				v := s.Snapshot()
+				return v.CurrentTurn == turn && v.CanSteer
+			})
 			r, err = s.Submit(ctx, api.Submission{ID: id, Text: "additional context"}, nil)
 			if err != nil || r.Outcome != "accepted" {
 				t.Fatal(r, err)

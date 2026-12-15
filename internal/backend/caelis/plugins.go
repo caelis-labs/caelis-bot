@@ -70,6 +70,11 @@ func (s *Session) pluginConfigurationUnconfirmedLocked() bool {
 }
 
 func sameMCPServer(a, b wire.SessionMCPServer) bool {
+	// Consent is verified separately for the resident on idle admission.
+	// A rule update does not change the private service launch or plugin selection.
+	if a.Name == privateBotService && b.Name == privateBotService {
+		a.SourceConsents, b.SourceConsents = nil, nil
+	}
 	left, _ := json.Marshal(a)
 	right, _ := json.Marshal(b)
 	return string(left) == string(right)

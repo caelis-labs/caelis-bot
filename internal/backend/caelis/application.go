@@ -70,6 +70,12 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 }
 
 func (s *Session) createResident(ctx context.Context, operation string, profile wire.SessionProfile) (wire.CommandResult, error) {
+	// Renewals can start from a previous Session's public profile. Keep its
+	// server declarations, but never carry consent across Session identities.
+	profile.McpServers = slices.Clone(profile.McpServers)
+	for i := range profile.McpServers {
+		profile.McpServers[i].SourceConsents = nil
+	}
 	return s.command(ctx, operation, "/sessions", wire.CreateSessionRequest{OperationId: &operation, Profile: &profile})
 }
 

@@ -132,13 +132,13 @@ func (s *Session) updateResidentModel(ctx context.Context, current wire.SessionC
 			return api.ErrConversationRenewalDeferred
 		}
 		for i := range servers {
-			if servers[i].Name == privateBotService && len(servers[i].Rules) > 0 {
+			if servers[i].Name == privateBotService && len(servers[i].SourceConsents) > 0 {
 				if !slices.ContainsFunc(s.profile.McpServers, func(local wire.SessionMCPServer) bool {
-					return sameMCPServer(local, servers[i].SessionMCPServer)
+					return sameMCPServer(local, servers[i])
 				}) {
 					return api.ErrConversationRenewalDeferred
 				}
-				servers[i].Rules = nil
+				servers[i].SourceConsents = nil
 				patch["mcp_servers"] = servers
 			}
 		}

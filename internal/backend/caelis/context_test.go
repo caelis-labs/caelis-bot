@@ -74,13 +74,23 @@ func TestDreamRenewalKeepsHistoryAndRebindsExistingGrant(t *testing.T) {
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 				switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
 				case "/sessions/main/configuration":
-					writeFixture(w, wire.SessionConfiguration{SessionId: "main", Revision: "1", Profile: &wire.SessionProfile{Model: "retained-model", Execution: "workspace-write", Permissions: &wire.SessionPermissions{Mode: pointer("read-only"), ApprovalMode: pointer("manual")}, McpServers: []wire.SessionMCPServer{{Name: "notes", Transport: "stdio", Command: pointer("/fixture/mcp")}}}})
+					writeFixture(w, wire.SessionConfiguration{SessionId: "main", Revision: "1", Profile: &wire.SessionProfile{
+						Model: "retained-model", Execution: "workspace-write",
+						Permissions: &wire.SessionPermissions{Mode: pointer("read-only"), ApprovalMode: pointer("manual")},
+						McpServers: []wire.SessionMCPServer{{
+							Name: "notes", Transport: "stdio", Command: pointer("/fixture/mcp"),
+							SourceConsents: []wire.SessionMCPSourceConsent{{Tool: "notes", Scope: "tool", SourceFingerprint: strings.Repeat("a", 64)}},
+						}},
+					}})
 				case "/sessions":
 					creates.Add(1)
 					var in wire.CreateSessionRequest
 					json.NewDecoder(r.Body).Decode(&in)
 					if in.Profile.Version != version || in.Profile.ExecutionConfig == nil || !value(in.Profile.ExecutionConfig.Environment.Inherit) || in.Profile.Model != "retained-model" || in.Profile.Reviewer != nil || value(in.Profile.Permissions.Mode) != "read-only" || value(in.Profile.Permissions.ApprovalMode) != "auto-review" || len(in.Profile.McpServers) != 1 || in.Profile.McpServers[0].Name != "notes" {
 						t.Error("handoff lost model, sandbox or Guardian assembly")
+					}
+					if len(in.Profile.McpServers) == 1 && len(in.Profile.McpServers[0].SourceConsents) != 0 {
+						t.Error("new session inherited source consent from its predecessor")
 					}
 					created = *in.Profile
 					writeFixture(w, wire.CommandResult{OperationId: value(in.OperationId), Outcome: "committed", SessionId: pointer("next")})

@@ -35,9 +35,9 @@ func TestResidentSourceConsentRemovedOnACPSwitch(t *testing.T) {
 			root := t.TempDir()
 			own := wire.SessionMCPServer{Name: privateBotService, Transport: "stdio", Command: pointer(filepath.Join(root, "bot")), WorkDir: &root,
 				Args: []string{"--bot-tools", filepath.Join(root, ".bot-runtime", "resident-mcp-v2.json")}}
-			server := consentServer{SessionMCPServer: own}
+			server := own
 			if mode != "old-core" {
-				server.Rules = []sourceConsent{{Tool: "tasks", Fingerprint: strings.Repeat("1", 64), Scope: "operations", Path: "request.type", Operations: []string{"read"}}}
+				server.SourceConsents = []wire.SessionMCPSourceConsent{{Tool: "tasks", SourceFingerprint: strings.Repeat("1", 64), Scope: "operations", OperationPath: new("request.type"), Operations: []string{"read"}}}
 			}
 			if mode == "different-source" {
 				server.Command = pointer(filepath.Join(root, "another"))
@@ -57,7 +57,7 @@ func TestResidentSourceConsentRemovedOnACPSwitch(t *testing.T) {
 						if mode == "changed-revision" {
 							cfg["revision"] = "13"
 						}
-						cfg["profile"] = map[string]any{"model": "native", "mcp_servers": []consentServer{server}}
+						cfg["profile"] = map[string]any{"model": "native", "mcp_servers": []wire.SessionMCPServer{server}}
 					}
 					writeFixture(w, cfg)
 					return
@@ -66,15 +66,15 @@ func TestResidentSourceConsentRemovedOnACPSwitch(t *testing.T) {
 				var body struct {
 					Revision string `json:"expected_configuration_revision"`
 					Patch    struct {
-						Model   string          `json:"model"`
-						Servers []consentServer `json:"mcp_servers"`
+						Model   string                  `json:"model"`
+						Servers []wire.SessionMCPServer `json:"mcp_servers"`
 					} `json:"patch"`
 				}
 				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Revision != "11" || body.Patch.Model != residentACPFixture {
 					t.Error("lost original model switch CAS")
 				}
 				if mode == "owned" {
-					if !reflect.DeepEqual(body.Patch.Servers, []consentServer{{SessionMCPServer: own}}) {
+					if !reflect.DeepEqual(body.Patch.Servers, []wire.SessionMCPServer{own}) {
 						t.Error("ACP inherited consent or lost the owned service")
 					}
 				} else if body.Patch.Servers != nil || reads.Load() != 0 {
@@ -84,7 +84,7 @@ func TestResidentSourceConsentRemovedOnACPSwitch(t *testing.T) {
 			})
 			s.info.Capabilities = []string{mcpConsentCapability}
 			s.profile.McpServers = []wire.SessionMCPServer{own}
-			current := wire.SessionConfiguration{SessionId: "main", Revision: "11", Profile: &wire.SessionProfile{Model: "native", McpServers: []wire.SessionMCPServer{server.SessionMCPServer}}}
+			current := wire.SessionConfiguration{SessionId: "main", Revision: "11", Profile: &wire.SessionProfile{Model: "native", McpServers: []wire.SessionMCPServer{server}}}
 			if mode == "old-core" {
 				s.info.Capabilities = nil
 			}
@@ -170,11 +170,11 @@ func TestResidentSourceConsent(t *testing.T) {
 			case "legacy":
 				active.Name = "caelis_tasks"
 			}
-			unrelated := consentServer{SessionMCPServer: other}
+			unrelated := other
 			if mode == "valid" {
-				unrelated.Rules = []sourceConsent{{Tool: "external", Scope: "tool", Fingerprint: strings.Repeat("a", 64)}}
+				unrelated.SourceConsents = []wire.SessionMCPSourceConsent{{Tool: "external", Scope: "tool", SourceFingerprint: strings.Repeat("a", 64)}}
 			}
-			cols := []consentServer{unrelated, {SessionMCPServer: active}}
+			cols := []wire.SessionMCPServer{unrelated, active}
 			revision := "11"
 			model := "fixture"
 			if mode == "acp" {
@@ -263,14 +263,14 @@ func TestResidentSourceConsent(t *testing.T) {
 						writeFixture(w, map[string]any{"operation_id": operation, "outcome": "conflicted"})
 						return
 					}
-					var applied []consentServer
-					if json.Unmarshal(in.Patch["mcp_servers"], &applied) != nil || len(applied) != 2 || !reflect.DeepEqual(applied[0], unrelated) || !sameMCPServer(applied[1].SessionMCPServer, owned) {
+					var applied []wire.SessionMCPServer
+					if json.Unmarshal(in.Patch["mcp_servers"], &applied) != nil || len(applied) != 2 || !reflect.DeepEqual(applied[0], unrelated) || !sameMCPServer(applied[1], owned) {
 						t.Error("changed server selection")
 						return
 					}
 					want := map[string][]string{"tasks": {"list", "read", "stop"}, "models": {"list", "environments"}, "interactions": {"list", "read"}, "schedule": {"context", "list", "read", "inbox"}}
-					for _, rule := range applied[1].Rules {
-						if rule.Scope != "operations" || rule.Path != "request.type" || !reflect.DeepEqual(want[rule.Tool], rule.Operations) || rule.Fingerprint != pins[rule.Tool] {
+					for _, rule := range applied[1].SourceConsents {
+						if rule.Scope != "operations" || value(rule.OperationPath) != "request.type" || !reflect.DeepEqual(want[rule.Tool], rule.Operations) || rule.SourceFingerprint != pins[rule.Tool] {
 							t.Error("unexpected source consent", rule.Tool)
 						}
 						delete(want, rule.Tool)
@@ -342,5 +342,26 @@ func TestResidentSourceConsent(t *testing.T) {
 				t.Fatal("incorrect verified binding")
 			}
 		})
+	}
+}
+
+func TestResidentSourceConsentKeepsConfirmedPluginSelection(t *testing.T) {
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected HTTP", r.URL.Path) })
+	server := wire.SessionMCPServer{Name: privateBotService, Transport: "stdio", Command: new("/bot")}
+	s.profile.McpServers = []wire.SessionMCPServer{server}
+	s.state.Typed["plugin-original"] = typedRecord{Path: "/sessions/main/configuration", Outcome: "committed"}
+	server.SourceConsents = []wire.SessionMCPSourceConsent{{
+		Tool: "tasks", Scope: "operations", OperationPath: new("request.type"),
+		Operations: []string{"read"}, SourceFingerprint: strings.Repeat("a", 64),
+	}}
+	actual := s.profile
+	actual.McpServers = []wire.SessionMCPServer{server}
+	s.state.Configurations["main"] = wire.SessionConfiguration{SessionId: "main", Revision: "2", Profile: &actual}
+	if !s.Snapshot().CanSend {
+		t.Error("a consent-only update blocked the next prompt after plugin selection")
+	}
+	actual.McpServers[0].Command = new("/other")
+	if s.Snapshot().CanSend {
+		t.Error("a different executable bypassed plugin confirmation")
 	}
 }
