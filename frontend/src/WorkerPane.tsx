@@ -1,6 +1,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
+import {WorkerTaskList} from './WorkerTaskList';
 import {WorkerTerminalButton} from './WorkerTerminalButton';
 import type {Task} from './backend/contract';
 import {backendRead,desktop} from './desktop';
@@ -8,8 +8,7 @@ import {useI18n} from './i18n';
 import {WorkerChat} from './WorkerChat';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {knownWorkerTaskStatusKey,workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
-import {WorkerSpinner} from './WorkerTools';
-import {displayedWorkerTask,workerTitleIdentity} from './worker-title';
+import {displayedWorkerTask} from './worker-title';
 import {workerReadFailure} from './worker-output-read';
 import {WorkerTabStrip} from './WorkerTabStrip';
 import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
@@ -70,12 +69,10 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
  const detailsFor=(id:string)=>{
   const listed=tasks?.find(task=>task.id===id);
   const observed=output.observations[id]?.task;
-  const provider=observed?.modelProvider?.trim()||listed?.modelProvider?.trim();
-  const model=workerTitleIdentity(observed).model||workerTitleIdentity(listed).model;
   const status=workerStatuses?knownWorkerTaskStatusKey(workerStatuses[id]):id===taskID&&output.currentObservation
    ?workerObservationStatusKey(output.currentObservation):undefined;
   return {
-   title:observed?.title||listed?.title||t('chat.taskTitle'),provider,model,
+   title:observed?.title||listed?.title||t('chat.taskTitle'),task:listed??observed,
    running:status==='native.taskRunning'||status==='chat.statusSending',
   };
  };
@@ -89,23 +86,6 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
   void desktop<boolean>('WorkerTerminalAvailable',taskID).then(capable=>{if(live&&capable)setTerminalTask(taskID);}).catch(()=>{});
   return()=>{live=false;};
  },[native,taskID,currentID,reading,remote,status,output.observationUnavailable]);
- const row=(task:Task)=>{
-  const title=task.title||t('chat.taskTitle');
-  const machine=task.machine?task.machineName||t('chat.splitRemote'):'';
-  const state=task.awaitingInput?'chat.statusAttention':knownWorkerTaskStatusKey(task.status)??'chat.statusUnknown';
-  return <button type="button" className="desktop-worker-row" key={task.id} data-open={tabs.tabs.some(tab=>tab.task===task.id)||undefined} onClick={()=>selectTask(task.id)}>
-   <span className="desktop-worker-row-title">
-    <strong title={title}>{title}</strong>
-    {machine&&<span className="source-badge desktop-worker-machine" title={machine}>{machine}</span>}
-   </span>
-   <span className="desktop-worker-row-end">
-    <span className="desktop-worker-row-state">
-     {state==='native.taskRunning'||state==='chat.statusSending'?<WorkerSpinner label={t(state)}/>:t(state)}
-    </span>
-    <CaretRightIcon size={15} aria-hidden="true"/>
-   </span>
-  </button>;
- };
  return <>
   <WorkerTabStrip state={tabs} baseID={baseID} visible={visible} focusRequest={focusRequest}
    detailsFor={detailsFor} select={selectTab} close={closeTab} add={addTab}/>
@@ -115,7 +95,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
    <div className="desktop-worker-list" hidden={!list}>
     <h2 className="desktop-worker-list-heading">{t('chat.splitTasks')}</h2>
     <div className="desktop-worker-list-scroll" ref={listScroll}>
-     {list&&tasks?.map(row)}
+     {list&&tasks&&<WorkerTaskList tasks={tasks} open={id=>tabs.tabs.some(tab=>tab.task===id)} select={selectTask}/>}
      {failed?<p role="status">{t('chat.taskListUnavailable')} <button type="button" className="text-action" onClick={retry}>{t('chat.taskRetryRead')}</button></p>:
       !tasks?.length&&<p role="status">{t(tasks?'chat.splitEmpty':'common.loading')}</p>}
     </div>

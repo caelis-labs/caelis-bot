@@ -608,6 +608,10 @@ func (m *Manager) ListTasks() []api.Task {
 				v.Runtime = r.Runtime
 			}
 			v.Result = ""
+			// A settled turn can still require a receipt check on the original
+			// follow-up. Keep it reachable without opening or reconciling it.
+			v.AwaitingInput = v.Status != "working" && v.Status != "running" &&
+				!m.inflight[v.ID] && r.unsettledFollowup() != ""
 			// Old CompletedAt/ActiveAt describe dock aging and promotion.
 			// Only native activity and recorded creation can date this list.
 			activity := max(r.LastActivityAt, r.CreatedAt)

@@ -2,9 +2,7 @@ import {useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties}
 import {Recovery} from '../../SurfaceBoundary';
 import {CaretUpDownIcon, LightningIcon} from '../../SettingsIcons';
 import {GaugeIcon} from '@phosphor-icons/react/dist/csr/Gauge';
-import caelisIcon from './provider-icons/caelis.svg';
-import codexIcon from './provider-icons/codex.png';
-import antigravityIcon from './provider-icons/antigravity.svg';
+import {ModelSourceIcon} from './ModelSourceIcon';
 import {ModelRows, moveChoiceFocus} from './ModelRows';
 import type {ModelOption} from '../../backend/contract';
 import {useI18n} from '../../i18n';
@@ -24,14 +22,6 @@ export function ModelSummary({value, models, disabled, onClick, label, unbound =
  const {t} = useI18n();
  const summary = unbound && !value.model ? {name:t('runtime.unbound'), detail:''} : selectionSummary(value, models, t, runtimeDefault);
  return <button className="runtime-model-summary" aria-label={t('runtime.configureModel', {label})} disabled={disabled} onClick={event=>onClick(event.currentTarget)}><span><strong>{summary.name}</strong>{showDetail&&summary.detail&&<small>{summary.detail}</small>}</span><CaretUpDownIcon aria-hidden="true" size={14} className="settings-selector-icon"/></button>;
-}
-
-const providerIcons:Partial<Record<string,string>>={caelis:caelisIcon,codex:codexIcon,antigravity:antigravityIcon};
-
-export function ModelSourceIcon({source}:{source:string}) {
- const icon=providerIcons[source];
- if(source==='caelis')return <span className="model-picker-source-icon" aria-hidden="true" style={{maskImage:`url("${caelisIcon}")`}}/>;
- return icon?<img className="model-picker-source-icon" src={icon} alt=""/>:null;
 }
 
 export function ModelPicker({title, description, value, models, inherited = false, onSave, onClose, onReset, onReload, anchor, runtimeDefault, sources, modelSources, initialSource, selectedSource, onSource, onRetry, emptyMessage}: {

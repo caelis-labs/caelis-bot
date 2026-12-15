@@ -3,10 +3,12 @@ import {ListBulletsIcon} from '@phosphor-icons/react/dist/csr/ListBullets';
 import {PlusIcon} from '@phosphor-icons/react/dist/csr/Plus';
 import {XIcon} from '@phosphor-icons/react/dist/csr/X';
 import {useI18n} from './i18n';
+import {WorkerDetails} from './WorkerDetails';
+import type {Task} from './backend/contract';
 import {WorkerSpinner} from './WorkerTools';
 import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
 
-type TabDetails={title:string;provider?:string;model?:string;running?:boolean};
+type TabDetails={title:string;task?:Task;running?:boolean};
 type TooltipAnchor={id:number;button:HTMLButtonElement};
 
 export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,select,close,add}:{
@@ -118,9 +120,7 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
    onClick={add}><PlusIcon size={17} aria-hidden="true"/></button>
   {tip&&<div ref={tooltip} className="worker-tab-tooltip" id={tipID} role="tooltip"
    style={{left,visibility:inView?undefined:'hidden'}} onMouseLeave={()=>setHovered(null)}>
-   <strong>{tip.title}</strong>
-   {tip.provider&&<div>{t('chat.workerTabProvider',{provider:tip.provider})}</div>}
-   {tip.model&&<div>{t('chat.workerTabModel',{model:tip.model})}</div>}
+   <WorkerDetails task={tip.task} title={tip.title}/>
   </div>}
  </div>;
 }

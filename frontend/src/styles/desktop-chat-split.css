@@ -286,6 +286,7 @@
   flex: none;
 }
 
+.worker-row-tip,
 .worker-tab-tooltip {
   position: absolute;
   top: 100%;
@@ -305,6 +306,7 @@
   overflow-wrap: anywhere;
 }
 
+.worker-row-tip strong,
 .worker-tab-tooltip strong {
   display: block;
   color: var(--ink);
@@ -348,7 +350,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  min-height: 56px;
+  min-height: 48px;
   margin: 0;
   padding-inline: var(--worker-split-gutter);
   font-size: 14px;
@@ -373,13 +375,13 @@
 }
 
 .desktop-worker-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 94px 44px 14px;
   align-items: center;
-  justify-content: space-between;
   width: 100%;
-  min-height: 40px;
-  gap: 12px;
-  padding: 10px 12px;
+  min-height: 36px;
+  gap: 8px;
+  padding: 6px 10px;
   border: 0;
   border-radius: 8px;
   text-align: start;
@@ -395,7 +397,11 @@
   gap: 8px;
   min-width: 0;
 }
-.desktop-worker-row-end,
+.desktop-worker-row time,
+.desktop-worker-row-state { justify-content: end; text-align: end; }
+.desktop-worker-row time { font-variant-numeric: tabular-nums; }
+:lang(zh) .desktop-worker-row { grid-template-columns: minmax(0, 1fr) 68px 44px 14px; }
+.desktop-worker-row time,
 .desktop-worker-row-state {
   display: inline-flex;
   flex: none;
@@ -413,7 +419,31 @@
   overflow: hidden;
 }
 .desktop-worker-row strong { font-size: 13px; }
-.desktop-worker-machine { max-width: min(96px, 35%); }
+.desktop-worker-machine { flex: none; max-width: min(96px, 48%); }
+.worker-history-toggle {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 12px;
+}
+.worker-history-toggle:hover { background: var(--wash); }
+.worker-row-tip { top: auto; right: 8px; pointer-events: none; }
+.worker-execution {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.worker-execution b { color: var(--ink); font-weight: 500; }
+.worker-execution small { font-size: 11px; }
+.worker-execution .model-picker-source-icon { width: 16px; height: 16px; }
+
 
 .desktop-worker-detail .worker-chat {
   --worker-gutter: var(--worker-split-gutter);
