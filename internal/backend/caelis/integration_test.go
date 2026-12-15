@@ -206,7 +206,19 @@ func waitTurn(t *testing.T, ctx context.Context, s *Session, previous string) {
 			t.Fatalf("turn ended %s: %s", v.Phase, v.Message)
 		case "idle":
 			observed := s.ConversationState()
-			return observed.Turn == v.CurrentTurn && observed.Status == "completed"
+			if observed.Turn != v.CurrentTurn {
+				return false
+			}
+			if observed.Status != "" {
+				return observed.Status == "completed"
+			}
+			// After a Host restart, replacement history can include the
+			// completed reply without the live run lifecycle. Require sync
+			// and the fixture's final reply on this exact new turn.
+			return observed.Observed && observed.Idle && slices.ContainsFunc(v.Items, func(item api.Item) bool {
+				return item.TurnKey == v.CurrentTurn && item.Kind == "assistant" &&
+					item.Status == "completed" && item.Text == "ACCEPTANCE_COMPLETE"
+			})
 		}
 		return false
 	})
@@ -744,10 +756,19 @@ Use this fixture only when asked about private Notebook skill discovery.
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+		// The provider can receive the request before the Bot observes the
+		// live target. Hold the model until both inputs reach that same turn.
+		s.mu.Lock()
+		turn := s.state.Operations["steer-prompt"].TurnID
+		s.mu.Unlock()
+		if turn == "" || turn == before {
+			t.Fatal("running prompt has no new turn receipt")
+		}
 		for _, id := range []string{"steer-one", "steer-two"} {
-			if !s.Snapshot().CanSteer {
-				t.Fatal("running prompt cannot receive input")
-			}
+			waitAcceptance(t, ctx, func() bool {
+				v := s.Snapshot()
+				return v.CurrentTurn == turn && v.CanSteer
+			})
 			r, err = s.Submit(ctx, api.Submission{ID: id, Text: "additional context"}, nil)
 			if err != nil || r.Outcome != "accepted" {
 				t.Fatal(r, err)
