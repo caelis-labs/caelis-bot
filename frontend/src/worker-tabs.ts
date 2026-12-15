@@ -31,9 +31,42 @@ export function selectWorkerList(state:WorkerTabs):WorkerTabs{
  return existing?selectWorkerTab(state,existing.id):addWorkerTab(state);
 }
 
-export function closeWorkerTab(state:WorkerTabs,id:number):WorkerTabs{
+export type CloseScope='one'|'others'|'right';
+export function closeWorkerTab(state:WorkerTabs,id:number,scope:CloseScope='one'):WorkerTabs{
  const index=state.tabs.findIndex(tab=>tab.id===id);
  if(index<0)return state;
+ if(scope!=='one'){
+  const target=state.tabs[index];
+  const tabs=scope==='others'?[target]:state.tabs.slice(0,index+1);
+  if(tabs.length===state.tabs.length)return state;
+  const active=state.active&&tabs.includes(state.active)?state.active:target;
+  return {...state,tabs,active};
+ }
  const tabs=state.tabs.filter(tab=>tab.id!==id);
  return {...state,tabs,active:id===state.active?.id?(tabs[index]??tabs[index-1]):state.active};
+}
+
+export function moveWorkerTab(state:WorkerTabs,id:number,to:number):WorkerTabs{
+ const from=state.tabs.findIndex(tab=>tab.id===id);
+ if(from<0||from===to||!state.tabs[to])return state;
+ const tabs=state.tabs.slice();
+ tabs.splice(to,0,...tabs.splice(from,1));
+ return {...state,tabs};
+}
+
+// Empty strings are distinct list tabs. Only restore tasks from a successful
+// read of the current profile, never from local storage alone.
+export type SavedWorkerTabs={order:string[];index:number};
+export function restoreWorkerTabs(saved:SavedWorkerTabs,tasks:readonly {id:string}[],nextID:number):WorkerTabs{
+ const available=new Set(tasks.map(task=>task.id));
+ const tabs:WorkerTab[]=[];
+ let active:WorkerTab|undefined;
+ saved.order.forEach((task,index)=>{
+  if(task&&!available.delete(task))return;
+  const tab={id:nextID++,task:task||undefined};
+  tabs.push(tab);
+  if(index===saved.index)active=tab;
+ });
+ const state={tabs,active,nextID};
+ return active?state:selectWorkerList(state);
 }

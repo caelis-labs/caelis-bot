@@ -129,11 +129,13 @@ async page=>{
    const select=tab.querySelector('[role="tab"]');
    const close=tab.querySelector('.worker-tab-close'),add=bar.querySelector('.worker-tab-add');
    const list=select.querySelector(':scope > svg');
+   const showClose=tab.getBoundingClientRect().width>=96;
+   if(showClose!==!!close.offsetWidth)throw Error('Unexpected close button visibility');
    return {barHeight:bar.getBoundingClientRect().height,centers:{
-    tab:center(tab),select:center(select),title:center(select.querySelector('.worker-tab-title')),
-    close:center(close),closeIcon:center(close.querySelector('svg')),add:center(add),addIcon:center(add.querySelector('svg')),
+    tab:center(tab),select:center(select),...(select.querySelector('.worker-tab-title').offsetWidth?{title:center(select.querySelector('.worker-tab-title'))}:{}),
+    ...(showClose?{close:center(close),closeIcon:center(close.querySelector('svg'))}:{}),add:center(add),addIcon:center(add.querySelector('svg')),
     ...(list?{listIcon:center(list)}:{}),
-   },hitAreas:[close,add].map(button=>{const {width,height}=button.getBoundingClientRect();return [width,height];}),
+   },hitAreas:(showClose?[close,add]:[add]).map(button=>{const {width,height}=button.getBoundingClientRect();return [width,height];}),
     overflow:track.scrollWidth-track.clientWidth};
   });
   alignment.push({scenario,...geometry});
@@ -218,6 +220,7 @@ async page=>{
  await expectActive(b);
  await stillHidden('Reopening the split');
  if(web){
+  check(await tab(b).evaluate(button=>button===document.activeElement),'Web reopen lost the selected tab focus');
   const settings=method=>page.evaluate(async method=>{await (await import('/src/desktop.ts')).desktop(method);},method);
   const overlay=page.locator('.web-settings-panel');
   await page.keyboard.press('Tab');
@@ -306,10 +309,6 @@ async page=>{
   await page.setViewportSize({width,height:860});
   const anchor=tab(task);
   await page.mouse.move(5,95);
-  await anchor.evaluate(button=>{
-   const strip=button.closest('.worker-tab-strip');
-   strip.scrollLeft+=button.parentElement.getBoundingClientRect().right-strip.getBoundingClientRect().right;
-  });
   await anchor.hover();
   await tooltip.getByText(task.title,{exact:true}).waitFor();
   const position=await anchor.evaluate(button=>{
@@ -325,7 +324,87 @@ async page=>{
  await page.setViewportSize({width:900,height:860});
  await page.locator('.desktop-chat-divider').waitFor();
  const splitAlignment=await measureAlignment('multiple tabs in a narrow split');
- check(splitAlignment.overflow>0,'the narrow split did not overflow the tab track');
+ check(splitAlignment.overflow<=1,'narrow strip overflowed');
+ const fit=async()=>{
+  const result=await pane.locator('.worker-tab-strip').evaluate(strip=>{
+   const bounds=strip.getBoundingClientRect();
+   const buttons=[...strip.querySelectorAll('[role=tab]')];
+   return {count:buttons.length,overflow:strip.scrollWidth-strip.clientWidth,visible:buttons.every(button=>{
+    const tab=button.parentElement.getBoundingClientRect(),rect=button.getBoundingClientRect();
+    return tab.left>=bounds.left-1&&tab.right<=bounds.right+1&&rect.width>0&&
+     button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+   })};
+  });
+  check(result.visible&&result.overflow<=1,'hidden or scrolling tabs: '+JSON.stringify(result));
+  return result;
+ };
+ const order=()=>tabs.evaluateAll(nodes=>nodes.map(node=>node.id));
+ const drag=async(from,to,cancel=false,overClose=false)=>{
+  const before=await order(),selected=await active.getAttribute('id'),url=page.url();
+  const start=await tabs.nth(from).boundingBox();
+  const end=await (overClose?pane.locator('.worker-tab-close').nth(to):tabs.nth(to)).boundingBox();
+  check(await tabs.nth(from).evaluate(node=>{
+   const style=getComputedStyle(node);
+   return style.getPropertyValue('--wails-draggable').trim()==='no-drag'&&
+    (style.userSelect==='none'||style.webkitUserSelect==='none');
+  }),'tab is draggable as a native window or selectable text');
+  await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+  await page.mouse.down();
+  await page.mouse.move(end.x+end.width/2,end.y+end.height/2,{steps:8});
+  await pane.locator('.worker-tab[data-dragging]').waitFor();
+  if(cancel)await page.keyboard.press('Escape');
+  await page.mouse.up();
+  if(!cancel)before.splice(to,0,...before.splice(from,1));
+  await until(async()=>JSON.stringify(await order())===JSON.stringify(before),'drag changed the wrong tabs');
+  check(await active.getAttribute('id')===selected&&page.url()===url,'drag changed selection or route');
+  check(await page.evaluate(()=>getSelection().isCollapsed),'drag selected text');
+ };
+ const menu=page.getByRole('menu'),items=menu.getByRole('menuitem');
+ const context=async button=>{
+  const selected=await active.getAttribute('id');
+  await button.click({button:'right'});
+  await menu.waitFor();
+  check(await active.getAttribute('id')===selected&&!await tooltip.count(),'context menu selected its target or kept a tooltip');
+  check(JSON.stringify(await items.allTextContents())===JSON.stringify(zh?
+   ['关闭','关闭其他标签页','关闭右侧标签页']:['Close','Close other tabs','Close tabs to the right']),'incorrect tab actions');
+ };
+ const originalOrder=await order();
+ const splitFit=await fit();
+ await drag(0,4);
+ await drag(4,0);
+ await drag(2,5,true);
+ await page.setViewportSize({width:1600,height:860});
+ const lastTask=tasks.at(-1);
+ for(let i=0;i<7;i++)await add();
+ const dense=await fit();
+ check(dense.count===14,'missing blank tabs');
+ await page.mouse.move(5,95);
+ await pane.screenshot({path:prefix+'-dense.png'});
+ await context(tab(b));
+ await pane.screenshot({path:prefix+'-context.png',animations:'disabled'});
+ await page.keyboard.press('Escape');
+ await menu.waitFor({state:'hidden'});
+ await page.setViewportSize({width:390,height:810});
+ await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
+ const compactFit=await fit();
+ await pane.screenshot({path:prefix+'-compact.png',animations:'disabled'});
+ await tab(b).hover();
+ await tooltip.getByText(b.title,{exact:true}).waitFor();
+ await context(tabs.last());
+ check(await items.last().isDisabled(),'rightmost tab allowed a right close');
+ await pane.screenshot({path:prefix+'-disabled.png',animations:'disabled'});
+ await page.keyboard.press('End');
+ check(await items.nth(1).evaluate(item=>item===document.activeElement),'keyboard landed on disabled action');
+ await page.keyboard.press('Escape');
+ await context(tab(lastTask));
+ await items.last().click();
+ await expectActive(lastTask);
+ check(JSON.stringify(await order())===JSON.stringify(originalOrder),'close right missed blank tabs');
+ await active.press('Shift+F10');
+ await menu.waitFor();
+ await page.keyboard.press('Escape');
+ await expectFocused(lastTask);
+
  const shortTooltip=await tooltipPosition(tasks.at(-1),1440,'short-right-wide');
  const shortTooltipCompact=await tooltipPosition(tasks.at(-1),600,'short-right-compact');
  await measureAlignment('multiple tabs in a narrow panel');
@@ -334,8 +413,10 @@ async page=>{
  await tab(c).click();
  await expectActive(c);
  const longTooltipWide=await tooltipPosition(c,1440,'long-wide');
+ await drag(3,6);
  const longTooltipCompact=await tooltipPosition(c,600,'long-right-compact');
  check(Math.abs(longTooltipCompact.gutter-8)<=1,'long fixture does not reach the right gutter');
+ await drag(6,3);
  const longTooltip=await tooltipPosition(c,390,'long-narrow');
  await page.setViewportSize({width:1440,height:860});
  await page.mouse.move(6,95);
@@ -423,16 +504,19 @@ async page=>{
  const left=await tabs.nth(await tabs.count()-2).getAttribute('aria-label');
  await active.press('Delete');
  await until(async()=>await active.getAttribute('aria-label')===left,'closing the last-in-order tab did not select its left neighbor');
- // Close a background tab, then every remaining tab, using its own close button.
- const background=pane.locator('.worker-tab:not([data-active]) .worker-tab-close').last();
- const selected=await active.getAttribute('id');
- await background.click();
- check(await active.getAttribute('id')===selected,'background close changed the foreground task');
- while(await tabs.count()>1){
+ // Compact tabs keep Delete. At two tabs, the narrow pane also has
+ // room for the full close controls, including the background one.
+ while(await tabs.count()>2){
   const previous=await active.getAttribute('id');
   await active.press('Delete');
   await until(async()=>await active.getAttribute('id')!==previous,'close did not change selection');
  }
+ check(await tabs.count()===2,'expected two remaining tabs');
+ const background=pane.locator('.worker-tab:not([data-active]) .worker-tab-close').last();
+ const selected=await active.getAttribute('id');
+ await background.click();
+ check(await active.getAttribute('id')===selected,'background close changed the foreground task');
+ check(await tabs.count()===1,'background close failed');
  holdCloseGuard=web;
  await active.press('Delete');
  await pane.waitFor({state:'hidden'});
@@ -505,11 +589,60 @@ async page=>{
  const checked=methodCalls('WorkerTaskReceipt').slice(checks);
  check(checked.length===3&&checked.every(({args})=>args[0]===d.id&&args[1]===original),'changed original receipt identity');
  check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
+
+ // Batch edits must keep surviving IDs and never mutate the Worker.
+ const beforeBatch=calls.length;
+ await page.setViewportSize({width:1440,height:860});
+ await add();
+ await row(b).click();
+ await expectActive(b);
+ await editor.fill('Batch draft B');
+ await add();
+ await add();
+ await drag(3,1,false,true);
+ await drag(2,0);
+ const labels=()=>tabs.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')));
+ const afterMove=await labels();
+ if(!web){
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('caelis.chat.split')).tabs?.index===2);
+  await page.reload();
+  await until(async()=>JSON.stringify(await labels())===JSON.stringify(afterMove),'desktop order did not survive reload');
+  check(await active.getAttribute('id')===await tabs.nth(2).getAttribute('id'),'restored the wrong blank tab');
+  await tab(b).click();
+  await expectActive(b);
+  await editor.fill('Batch draft B');
+ }else{
+  await tab(b).click();
+  await expectActive(b);
+  await page.goBack();
+  await pane.locator('.desktop-worker-list').waitFor();
+  await page.goForward();
+  await expectActive(b);
+  check(JSON.stringify(await labels())===JSON.stringify(afterMove),'Web traversal changed reordered tabs');
+ }
+ await context(tabs.nth(2));
+ await items.last().click();
+ check(await tabs.count()===3&&await editor.inputValue()==='Batch draft B','close right changed a surviving selection');
+ await context(tabs.nth(1));
+ await items.first().click();
+ check(await tabs.count()===2&&await active.getAttribute('aria-label')===b.title,'background close changed the active tab');
+ await context(tabs.last());
+ await items.nth(1).click();
+ await pane.locator('.desktop-worker-list').waitFor();
+ check(await tabs.count()===1,'close others did not keep only its blank target');
+ await context(active);
+ check(await items.nth(1).isDisabled()&&await items.last().isDisabled(),'single tab enabled a batch command');
+ await page.keyboard.press('Escape');
+ await row(b).click();
+ await expectActive(b);
+ check(await editor.inputValue()==='Batch draft B','closing other tabs discarded the draft');
+ check(!calls.slice(beforeBatch).some(({method})=>['ContinueWorkerTask','StopWorkerTask','Decide','WorkerTaskReceipt'].includes(method)),
+  'batch edits issued a Worker mutation or receipt check');
  check(!errors.length,errors.join('\n'));
  check(alignment.every(({centers,hitAreas})=>hitAreas.every(area=>area.every(size=>size>=28))&&
   Object.values(centers).every(center=>Math.abs(center-centers.tab)<=0.5)),
  'Worker tab controls did not share a center line or lost hit area: '+JSON.stringify(alignment));
- return {surface:web?'Web':'desktop renderer',locale,alignment,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
+ return {surface:web?'Web':'desktop renderer',locale,alignment,splitFit,dense,compactFit,tasks:tasks.length,originalReadingTop:readingTop,backgroundTaskReads:0,
   releasedLateObservation:readDelivered,webAbortedOldRead:web?readAborted:undefined,continueTarget:a.id,stopTarget:b.id,
   approvalTarget:approval.id,draftIsolation:true,freshStatusAndActionGuard:true,singleSubmission:true,keyboardNavigation:true,narrowWidth:390,lastCloseCollapsed:true,finalList:true,
   interruptedFollowup:true,lastCloseRetry:web,backgroundStatusWithdrawn:true,tooltipLifecycle:true,settingsFocusRestored:web,shortTooltip,shortTooltipCompact,longTooltipWide,longTooltipCompact,longTooltip,errors};

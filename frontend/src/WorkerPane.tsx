@@ -11,7 +11,7 @@ import {knownWorkerTaskStatusKey,workerObservationStatusKey,type useWorkerOutput
 import {displayedWorkerTask} from './worker-title';
 import {workerReadFailure} from './worker-output-read';
 import {WorkerTabStrip} from './WorkerTabStrip';
-import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
+import type {CloseScope,WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
 
 export function useWorkerTasks(visible:boolean,list:boolean){
  const [tasks,setTasks]=useState<Task[]>(),[failed,setFailed]=useState(false);
@@ -49,9 +49,9 @@ export function useWorkerTasks(visible:boolean,list:boolean){
  return {tasks,failed,retry:()=>retryList.current?.()};
 }
 
-export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost,workerStatuses}:{
+export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,moveTab,addTab,visible,showRequests,native,canEdit,output,taskList,terminalHost,workerStatuses}:{
  tabs:WorkerTabs;focusRequest?:WorkerTabFocusRequest;selectTask:(task:string)=>void;selectTab:(id:number,keyboard?:boolean)=>void;
- closeTab:(id:number,restoreFocus:boolean)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
+ closeTab:(id:number,restoreFocus:boolean,scope?:CloseScope)=>void;moveTab:(id:number,to:number)=>void;addTab:()=>void;visible:boolean;showRequests:boolean;native:boolean;canEdit:boolean;
  output:ReturnType<typeof useWorkerOutput>;taskList:ReturnType<typeof useWorkerTasks>;terminalHost:HTMLElement|null;
  workerStatuses?:Readonly<Record<string,string>>;
 }){
@@ -88,7 +88,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,addT
  },[native,taskID,currentID,reading,remote,status,output.observationUnavailable]);
  return <>
   <WorkerTabStrip state={tabs} baseID={baseID} visible={visible} focusRequest={focusRequest}
-   detailsFor={detailsFor} select={selectTab} close={closeTab} add={addTab}/>
+   detailsFor={detailsFor} select={selectTab} close={closeTab} move={moveTab} add={addTab}/>
   {terminalHost&&reading&&native&&!remote&&terminalTask===taskID&&
    createPortal(<WorkerTerminalButton key={taskID} taskID={taskID} onError={failed=>setTerminalError(failed?taskID:'')}/>,terminalHost)}
   <div className="desktop-worker-content" id={baseID+'-panel'} role="tabpanel" aria-labelledby={tabs.active?baseID+'-tab-'+tabs.active.id:undefined}>

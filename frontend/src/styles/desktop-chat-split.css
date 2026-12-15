@@ -158,7 +158,7 @@
 }
 
 .desktop-worker-pane {
-  --worker-split-gutter: 18px;
+  --worker-split-gutter: 16px;
   --worker-content: var(--caelis-content);
   display: grid;
   grid-template-rows: var(--chat-toolbar-height) minmax(0, 1fr);
@@ -166,6 +166,7 @@
 }
 
 .desktop-chat-panels[data-split] .desktop-worker-pane {
+  --worker-split-gutter: 18px;
   --caelis-chat: var(--worker-pane-background);
   --worker-pane-bottom-inset: 6px;
   --window-tools-space: 110px;
@@ -194,23 +195,42 @@
 
 .worker-tab-strip {
   display: flex;
-  gap: 3px;
   min-width: 0;
   padding-inline: 10px;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: none;
+  overflow: clip;
+  --wails-draggable: no-drag;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
 }
 
 .worker-tab {
   position: relative;
   display: flex;
   align-items: center;
-  flex: none;
+  container-type: inline-size;
+  flex: 0 1 auto;
+  min-width: 0;
   width: clamp(122px, 16vw, 188px);
   height: var(--worker-tab-height);
   border-radius: 14px 14px 0 0;
   color: var(--muted);
+}
+
+.worker-tab[data-dragging] {
+  z-index: 2;
+  background: var(--caelis-popover);
+  box-shadow: var(--shadow-sm);
+}
+
+.worker-tab[data-dragging] button { cursor: grabbing; }
+
+.worker-tab:not([data-active]) + .worker-tab:not([data-active])::before {
+  content: "";
+  position: absolute;
+  height: 40%;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
 }
 
 .worker-tab[data-active] {
@@ -264,6 +284,7 @@
   gap: 6px;
   min-width: 0;
   padding: 0 3px 0 9px;
+  overflow: hidden;
   text-align: start;
   font-size: 12px;
   font-weight: 550;
@@ -323,6 +344,26 @@
 }
 
 .worker-tab-close { margin-inline-end: 2px; }
+
+/* Preserve a useful selection target before sacrificing the status icon.
+   Delete and the context menu still close compact tabs. */
+@container (width < 96px) {
+  .worker-tab-bar .worker-tab-close { display: none; }
+  .worker-tab [role="tab"] { padding-inline: 5px; gap: 4px; }
+}
+
+@container (width < 54px) {
+  .worker-tab [role="tab"] { justify-content: center; padding: 0; gap: 3px; }
+  .worker-tab-title { max-width: 1em; text-overflow: clip; }
+}
+
+@container (width < 36px) {
+  .worker-tab-title:not(:first-child) { display: none; }
+}
+
+@container (width < 20px) {
+  .worker-tab [role="tab"] > :is(svg, .worker-tab-progress) { zoom: .65; }
+}
 
 .worker-tab-bar :is(.worker-tab-close, .worker-tab-add):hover {
   background: var(--caelis-hover);
@@ -456,9 +497,13 @@
 .desktop-worker-detail > .worker-chat-notice { margin: 0; }
 .desktop-chat-panels[data-split] .history-surface { --chat-gutter: 18px; }
 
-@media (width < 760px) {
-  .desktop-worker-pane { --worker-split-gutter: 16px; }
-}
+/* Keep the covered pane stable while WebKit updates viewport media queries
+   during the switch between the split and compact Worker layouts. */
+.desktop-chat-panels[data-split] .chat-scroll { padding-block-end: 28px; }
+.desktop-chat-panels[data-split] .history-surface footer { padding-block-end: 16px; }
+.desktop-chat-pane[data-inactive] .history-surface { --chat-gutter: 14px; }
+.desktop-chat-pane[data-inactive] .chat-scroll { padding-block-end: 20px; }
+.desktop-chat-pane[data-inactive] .history-surface footer { padding-block-end: 12px; }
 
 .worker-terminal-action {
  position: relative;
