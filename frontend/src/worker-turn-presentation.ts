@@ -17,6 +17,8 @@ export type WorkerToolActionKind =
  | 'delegate'
  | 'image'
  | 'plan'
+ | 'script'
+ | 'task'
  | 'compact'
  | 'other';
 
@@ -41,6 +43,8 @@ const actionLabelKeys: Record<WorkerToolActionKind, MessageKey> = {
  delegate: 'chat.workbenchActionDelegate',
  image: 'chat.workbenchActionImage',
  plan: 'chat.workbenchActionPlan',
+ script: 'chat.workbenchActionScript',
+ task: 'chat.workbenchActionTask',
  compact: 'chat.workbenchActionCompact',
  other: 'chat.workbenchActionTool',
 };
@@ -88,7 +92,13 @@ export function normalizeWorkerToolKind(raw?: string): WorkerToolActionKind {
  }
 }
 
-export function workerToolActionKind(row: Pick<WorkerMessage, 'tool'>): WorkerToolActionKind {
+export function workerToolActionKind(row: Pick<WorkerMessage, 'tool'>, runtime?: string): WorkerToolActionKind {
+ if(runtime==='caelis'){
+  switch(row.tool?.workerTool?.caelis?.action){
+   case 'script': return 'script';
+   case 'wait': case 'read': case 'write': case 'cancel': return 'task';
+  }
+ }
  const item = row.tool;
  const toolKind = normalizeWorkerToolKind(item?.workerTool?.kind);
  const activityKind = normalizeWorkerToolKind(item?.activity?.kind);
@@ -97,11 +107,11 @@ export function workerToolActionKind(row: Pick<WorkerMessage, 'tool'>): WorkerTo
  return activityKind;
 }
 
-export function workerToolGroupActionKinds(rows: readonly Pick<WorkerMessage, 'tool'>[]): WorkerToolActionKind[] {
+export function workerToolGroupActionKinds(rows: readonly Pick<WorkerMessage, 'tool'>[], runtime?: string): WorkerToolActionKind[] {
  const seen = new Set<WorkerToolActionKind>();
  const ordered: WorkerToolActionKind[] = [];
  for (const row of rows) {
-  const kind = workerToolActionKind(row);
+  const kind = workerToolActionKind(row,runtime);
   if (!seen.has(kind)) {
    seen.add(kind);
    ordered.push(kind);
@@ -114,8 +124,8 @@ function capitalizeLeading(text: string): string {
  return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
-export function workerToolGroupSummary(rows: readonly Pick<WorkerMessage, 'tool'>[], t: WorkerTranslator): string {
- const actions = workerToolGroupActionKinds(rows).map(kind => t(actionLabelKeys[kind]));
+export function workerToolGroupSummary(rows: readonly Pick<WorkerMessage, 'tool'>[], t: WorkerTranslator, runtime?: string): string {
+ const actions = workerToolGroupActionKinds(rows,runtime).map(kind => t(actionLabelKeys[kind]));
  if (actions.length === 0) {
   return capitalizeLeading(t('chat.workbenchActionSummaryOne', {action: t('chat.workbenchActionTool')}));
  }

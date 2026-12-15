@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {workerActivityTime} from '../frontend/src/worker-title.ts';
 import assert from 'node:assert/strict';
 import {addWorkerTab,closeWorkerTab,initialWorkerTabs,moveWorkerTab,restoreWorkerTabs,selectWorkerTab} from '../frontend/src/worker-tabs.ts';
 
@@ -32,4 +33,29 @@ test('desktop restore validates every saved task and preserves the selected list
  const missing=restoreWorkerTabs({order:['missing','b'],index:0},tasks,0);
  assert.equal(missing.active.task,undefined);
  assert.deepEqual(missing.tabs.map(tab=>tab.task),['b',undefined]);
+});
+
+test('Worker cards use local calendar boundaries, including yesterday across New Year',()=>{
+ const now=new Date(2026,0,1,0,3);
+ const label=(at,locale='zh-CN')=>workerActivityTime(at.getTime(),locale,now);
+ const last=new Date(2025,11,31,15,44,7);
+ assert.equal(label(now).short,'00:03');
+ assert.equal(label(last).short,'昨天 15:44');
+ assert.equal(label(last,'en').short,'Yesterday 15:44');
+ assert.equal(label(new Date(2025,11,15,15,44)).short,'2025/12/15');
+ assert.equal(label(new Date(2025,11,15,15,44),'en').short,'2025/12/15');
+ assert.match(label(last).full,/2025.*12.*31.*15:44:07.*GMT/);
+ assert.match(label(last,'en').full,/Dec 31, 2025.*15:44:07.*GMT/);
+ assert.equal(workerActivityTime(NaN,'en'),undefined);
+});
+
+test('Worker cards omit seconds from compact time and retain local month and day',()=>{
+ const now=new Date(2026,11,17,15,44,59);
+ const day=new Date(2026,11,15,15,44,59);
+ for(const locale of ['en','zh-CN']){
+  assert.equal(workerActivityTime(now.getTime(),locale,now).short,'15:44');
+  assert.equal(workerActivityTime(day.getTime(),locale,now).short,locale==='en'?'Dec 15 15:44':'12月15日 15:44');
+  const night=new Date(2026,2,8,0,1);
+  assert.equal(workerActivityTime(night.getTime(),locale,new Date(2026,2,9,23,59)).short,locale==='en'?'Yesterday 00:01':'昨天 00:01');
+ }
 });

@@ -484,7 +484,11 @@ func projectWorkerHistoryItem(t *taskRecord, run string, item nativeItem, comple
 	}
 	switch item.Type {
 	case "commandExecution":
-		view.WorkerTool = &api.WorkerTool{Kind: "execute", Title: api.BoundWorkerText(item.Command, 512), ExitCode: item.ExitCode}
+		// Preserve the App Server display command separately from the short
+		// legacy title. Never reconstruct it from approvals or command actions.
+		command := api.BoundWorkerText(item.Command, 64<<10)
+		view.WorkerTool = &api.WorkerTool{Kind: "execute", Title: api.BoundWorkerText(item.Command, 512), ExitCode: item.ExitCode,
+			Command: command, CommandTruncated: command != item.Command}
 	case "mcpToolCall", "dynamicToolCall":
 		var result struct {
 			Content []nativeToolText `json:"content"`
@@ -556,6 +560,8 @@ func (s *Session) upsertWorkItemLocked(task string, view api.Item, complete bool
 			if view.WorkerTool != nil && view.WorkerTool.Kind == "execute" && old.WorkerTool != nil {
 				if view.WorkerTool.Title == "" {
 					view.WorkerTool.Title = old.WorkerTool.Title
+					view.WorkerTool.Command = old.WorkerTool.Command
+					view.WorkerTool.CommandTruncated = old.WorkerTool.CommandTruncated
 				}
 				if view.Text == "" || old.Status == "completed" && strings.HasPrefix(old.Text, view.Text) {
 					view.Text = old.Text

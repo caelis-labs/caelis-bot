@@ -68,6 +68,11 @@ export interface BotConnectionInput {
   name: string;
   address: string;
 }
+export interface CaelisToolDisplay {
+  action: string;
+  file?: string;
+  code?: string;
+}
 export interface ChatLink {
   destination: string;
   file: Artifact;
@@ -761,6 +766,9 @@ export interface WorkerTaskRow {
   revision: string;
 }
 export interface WorkerTool {
+  command?: string;
+  commandTruncated?: boolean;
+  caelis?: CaelisToolDisplay | null;
   kind?: string;
   title?: string;
   output?: string;

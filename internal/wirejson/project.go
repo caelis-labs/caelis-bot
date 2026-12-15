@@ -209,6 +209,11 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				}
 				if toolUpdate && (name == "rawInput" || name == "rawOutput") {
 					// Selected fields below retain command/resource evidence, not bytes.
+				} else if p.options.workerFeed && len(p.path) >= 2 && p.path[len(p.path)-2] == "update" &&
+					(p.path[len(p.path)-1] == "rawInput" && (name == "code" || name == "file") ||
+						p.path[len(p.path)-1] == "rawOutput" && name == "action") {
+					// Retain only the bounded display fields used by native script and Task rows.
+					bounded = 32 << 10
 				} else if toolUpdate && len(p.path) > 0 && p.path[len(p.path)-1] == "rawInput" && name != "action" {
 					retain = false
 				} else if toolUpdate && len(p.path) > 0 && p.path[len(p.path)-1] == "rawOutput" && !slices.Contains([]string{"handle", "state", "tasks", "resource", "result"}, name) {

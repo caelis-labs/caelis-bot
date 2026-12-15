@@ -26,6 +26,12 @@ func applyToolActivity(v *view, e wire.Envelope) {
 			item := &v.Items[i]
 			if item.Kind == "activity" && strings.HasSuffix(item.ID, "/activity/"+call.ToolCallId) && item.Status == "inProgress" {
 				item.Status = "completed"
+				if v.WorkerOutput != nil {
+					projectWorkerTool(item, call, v.State.Controller.Kind)
+					if value(call.Status) == "failed" {
+						item.Status = "failed"
+					}
+				}
 				return
 			}
 		}
@@ -88,7 +94,7 @@ func applyToolActivity(v *view, e wire.Envelope) {
 		item.Activity = a
 	}
 	if v.WorkerOutput != nil {
-		projectWorkerTool(item, call)
+		projectWorkerTool(item, call, v.State.Controller.Kind)
 	}
 	if final && !settled {
 		item.Status = "completed"
@@ -98,11 +104,12 @@ func applyToolActivity(v *view, e wire.Envelope) {
 	}
 }
 
-func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate) {
+func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate, controller wire.ControllerKind) {
 	tool := api.WorkerTool{}
 	if item.WorkerTool != nil {
 		tool = *item.WorkerTool
 	}
+	tool.Caelis = workerToolDisplay(controller, call, tool.Caelis)
 	if call.Kind != nil {
 		tool.Kind = *call.Kind
 	}
@@ -113,7 +120,7 @@ func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate) {
 		tool.Output, tool.Diffs = "", nil
 		for _, block := range call.Content {
 			switch block.Type {
-			case "content":
+			case "content", "terminal":
 				encoded, err := json.Marshal(block.Content)
 				var content struct{ Type, Text string }
 				if err == nil && json.Unmarshal(encoded, &content) == nil && content.Type == "text" && len(tool.Output) < 16<<10 {
