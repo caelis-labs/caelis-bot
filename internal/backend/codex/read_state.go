@@ -22,11 +22,12 @@ func unreadTurnState(raw json.RawMessage) (nativeThreadReadState, bool) {
 	return state, ok
 }
 
-func (state nativeThreadReadState) markRead(ctx context.Context, c *Client, thread string) {
+func (state nativeThreadReadState) markRead(ctx context.Context, c *Client, thread string) error {
 	// Never retry a conflict with a newer revision. It may belong to a user mark.
-	_, _ = c.rpc.call(ctx, "thread/readState/update", map[string]any{
+	_, err := c.rpc.call(ctx, "thread/readState/update", map[string]any{
 		"threadId": thread, "expectedRevision": state.Revision, "operation": map[string]string{"type": "read"},
 	})
+	return err
 }
 
 // Codex publishes a new revision when a turn becomes unread. Notifications

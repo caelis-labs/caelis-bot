@@ -16,7 +16,7 @@ import (
 func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 	for _, mode := range []string{
 		"success", "whole-page", "single-chunk", "chunks", "full-pages", "revision-between-pages", "skipped-chunk", "failed-delivery", "conflict-with-new-result", "conflict-with-user-mark", "unsupported", "disconnected",
-		"old-protocol", "malformed-revision", "already-read", "explicit-unread", "older-result", "folded-result",
+		"old-protocol", "malformed-revision", "already-read", "explicit-unread", "older-result", "folded-result", "last-block-only", "two-final-blocks",
 		"newer-unread-result", "interrupted-turn", "missing-message", "invalid-cursor", "history-failure", "unrelated",
 	} {
 		t.Run(mode, func(t *testing.T) {
@@ -52,6 +52,12 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 				{ID: "input", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "Original prompt"}}},
 				{ID: "result", Type: "agentMessage", Phase: "final_answer", Text: resultText},
 			}}
+			if mode == "last-block-only" {
+				final.Items = append([]nativeItem{{ID: "first-block", Type: "agentMessage", Phase: "final_answer", Text: "First part"}}, final.Items...)
+			}
+			if mode == "two-final-blocks" {
+				final.Items = []nativeItem{final.Items[0], {ID: "first-block", Type: "agentMessage", Phase: "final_answer", Text: "First part"}, final.Items[1]}
+			}
 			updates := make(chan wireMessage, 4)
 			release := make(chan struct{})
 			defer close(release)

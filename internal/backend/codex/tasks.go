@@ -1085,6 +1085,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		return s.taskView(t), err
 	}
 	if s.childRevision[threadID] != revision {
+		// A live completion supersedes the summary, not the independent
+		// read-state revision. Delivery still checks the full transcript.
+		if err == nil && thread.ID == threadID && t.Run == run && t.Pending == pending {
+			s.captureWorkerReadState(ctx, id, t, c, epoch, thread.readState)
+		}
 		return s.taskView(t), nil
 	} // The newer live projection wins.
 	if t.Pending != pending || t.Run != run {

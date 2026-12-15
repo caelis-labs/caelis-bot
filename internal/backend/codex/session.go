@@ -199,6 +199,7 @@ type Session struct {
 	nativeUnloads          uint64
 	nativeResources        nativeResourceSnapshot
 	childRevision          map[string]uint64
+	workerReads            map[string]*workerReadDelivery
 	loginID                string
 	trustApprovalID        string
 	trustBlockedReason     string
@@ -847,6 +848,7 @@ func (s *Session) connect(ctx context.Context) error {
 			return s.connectionError("恢复期间连接再次断开", ErrClosed)
 		}
 		s.state.Connection = "ready"
+		s.recoverWorkerReadsLocked()
 		s.opts.Diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "codex", Code: "recovery_ready", Generation: epoch, SessionEpoch: epoch, TransportGeneration: c.rpc.generation, Phase: "worker_reconciliation"})
 		s.queueCapacityStopsLocked()
 		s.update()
@@ -1000,6 +1002,7 @@ func (s *Session) connect(ctx context.Context) error {
 		return s.connectionError("恢复期间连接再次断开", ErrClosed)
 	}
 	s.state.Connection = "ready"
+	s.recoverWorkerReadsLocked()
 	s.opts.Diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "codex", Code: "recovery_ready", Generation: epoch, SessionEpoch: epoch, TransportGeneration: c.rpc.generation, Phase: "receipt_and_worker_reconciliation"})
 	s.queueCapacityStopsLocked()
 	s.markResidentReadLocked(threadID, response.Thread.readState)

@@ -573,6 +573,7 @@ func (s *Session) applyEvent(event Notification) {
 		}
 		if s.decodeEvent(event, &n, false) {
 			s.markResidentReadLocked(n.ThreadID, n.ReadState)
+			s.workerReadChangedLocked(n.ThreadID, n.ReadState)
 		}
 		return
 	case "thread/status/changed":
