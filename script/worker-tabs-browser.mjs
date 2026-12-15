@@ -168,6 +168,8 @@ async page=>{
  await row(a).hover();
  const outer=pane.getByRole('tooltip');
  await outer.getByRole('img',{name:/openai/i}).waitFor();
+ const fullDetails=await outer.textContent();
+ check(!/GMT[+-]\d{3,4}:/.test(fullDetails),'time zone ran into the hour');
  const execution=await outer.locator('.worker-execution').textContent();
  check(execution.includes(zh?'极高':'xhigh')&&execution.includes('gpt-6.3-astra')&&!/codex\/|openai|private-profile/i.test(execution),'outer model label');
  await pane.screenshot({path:prefix+'-list-tip.png'});
@@ -200,7 +202,7 @@ async page=>{
  const tooltip=pane.getByRole('tooltip');
  await tooltip.getByText(a.title,{exact:true}).waitFor();
  await tooltip.getByRole('img',{name:/openai/i}).waitFor();
- check(await tooltip.locator('.worker-execution').textContent()===execution,'list and tab model mismatch');
+ check(await tooltip.textContent()===fullDetails,'list and tab execution details differ');
  await pane.screenshot({path:prefix+'-tab-tip.png'});
  await tab(b).hover();
  await tooltip.getByText(b.title,{exact:true}).waitFor();

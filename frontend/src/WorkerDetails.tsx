@@ -8,6 +8,12 @@ export function activity(task:Task){
  return Number.isFinite(last)?last:Date.parse(task.createdAt??'');
 }
 
+function fullTime(at:number,locale:string){
+ // Some WebKit locales place the time zone immediately before the hour.
+ return new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'long'}).formatToParts(at)
+  .map(part=>part.type==='timeZoneName'?' '+part.value+' ':part.value).join('').trim();
+}
+
 // Accept display labels, never endpoint-qualified routes, URLs or profile IDs.
 function label(value?:string){
  const text=value?.trim();
@@ -44,7 +50,7 @@ export function WorkerDetails({task,title}:{task?:Task;title:string}){
  return <>
   {heading}
   <div>{t('chat.taskMachine',{name:machine})}
-   {Number.isFinite(at)&&<> · {new Date(at).toLocaleString(locale,{dateStyle:'medium',timeStyle:'long'})}</>}
+   {Number.isFinite(at)&&<> · {fullTime(at,locale)}</>}
   </div>
   {(provider||model||level)&&<div className="worker-execution">
    {provider&&(source?<span role="img" aria-label={t('chat.workerTabProvider',{provider})}><ModelSourceIcon source={source}/></span>:<span>{provider}</span>)}
