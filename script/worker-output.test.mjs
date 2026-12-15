@@ -953,3 +953,13 @@ test('stale unknown input cannot replace an exact accepted receipt',()=>{
  assert.equal(retainWorkerOutput([input],[unknown],undefined,true)[0].status,'completed');
  assert.equal(workerMessages(continuationPage([unknown]),[{...input,id:'other',requestId:'other',historyId:'other'}])[0].status,'unknown');
 });
+
+test('live input follows a new steer target even with an unchanged timeline and stop target',async()=>{
+ let token='first';
+ const f=reader({stableReads:true,readObservation:async()=>({...observation([]),activeTurnKey:'turn',stopToken:'stop',canContinue:true,steerToken:token})});
+ await f.poll.read();
+ token='replacement';
+ await f.poll.read();
+ await f.poll.read();
+ assert.deepEqual(f.observations.map(value=>value.steerToken),['first','replacement']);
+});

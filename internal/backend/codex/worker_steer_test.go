@@ -1,0 +1,132 @@
+package codex
+
+import (
+	"sync/atomic"
+	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+)
+
+func TestWorkbenchSteerTargetsOriginalCodexTurn(t *testing.T) {
+	s, f, d, m := taskPair(t)
+	sendSynthetic(t, s, "synthetic-parent")
+	task := newTask(t, m, "synthetic-worker")
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureWorkerTaskView(m)
+	view, err := service.WorkerTaskObservation(t.Context(), task.ID)
+	if err != nil || !view.CanContinue || view.SteerToken == "" || view.SteerToken != s.WorkStates()[0].CurrentSteerToken() || view.Task.CanPromptWhileActive || view.StopToken == "" {
+		t.Fatalf("status=%s current=%t active=%t stop=%t steer=%t concurrent=%t canContinue=%t err=%v", view.Task.Status, view.Task.StatusCurrent, view.ActiveTurnKey != "", view.StopToken != "", view.SteerToken != "", view.Task.CanPromptWhileActive, view.CanContinue, err)
+	}
+	const request = "synthetic-followup"
+	send := func() api.Receipt {
+		return service.SteerWorkerTask(t.Context(), task.ID, request, "Append this note", view.SteerToken)
+	}
+	if got := service.ContinueWorkerTask(t.Context(), task.ID, "untargeted-input", "Append this note"); got.Outcome != "rejected" {
+		t.Fatal("untargeted busy prompt", got)
+	}
+	if got := send(); got.ID != request || got.Outcome != "accepted" || send() != got || service.WorkerTaskReceipt(t.Context(), task.ID, request) != got {
+		t.Fatal("original receipt", got)
+	}
+	finishTask(s, f, task.ID, "completed")
+	if _, err := m.ReadTask(t.Context(), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(); got.Outcome != "accepted" {
+		t.Fatal("lost original receipt", got)
+	}
+	stale := api.TaskMessage{ID: task.ID, RequestID: "late-append", Prompt: "Keep this draft", SteerToken: view.SteerToken}
+	if got, err := s.WorkerExecutionOwner().SendWork(api.WithWorkerUserMessage(t.Context(), stale), stale); err == nil || got.Outcome == "accepted" {
+		t.Fatal("stale steer started another turn")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d.starts != 1 || d.sends != 2 || d.resumed != nil || d.turnParams["threadId"] != "owned-worker-1" || d.turnParams["expectedTurnId"] != "owned-run-1" || d.turnParams["clientUserMessageId"] != request {
+		t.Fatal("expected exactly one targeted steer, no resume or new turn", d.starts, d.sends, d.turnParams)
+	}
+}
+
+func TestWorkbenchCodexSteerRechecksBeforeDispatch(t *testing.T) {
+	for _, name := range []string{"other-turn", "owner", "missing-run", "pending", "unknown", "stop-pending", "stop-accepted", "stop-unknown", "offline"} {
+		t.Run(name, func(t *testing.T) {
+			s, f, d, m := taskPair(t)
+			sendSynthetic(t, s, "synthetic-parent")
+			task := newTask(t, m, "synthetic-worker")
+			token := s.WorkStates()[0].CurrentSteerToken()
+			if token == "" {
+				t.Fatal("missing original steer target")
+			}
+			s.mu.Lock()
+			w := s.binding.Tasks[task.ID]
+			switch name {
+			case "other-turn":
+				w.Run = "later"
+				s.childRuns[w.Thread] = w.Run
+			case "owner":
+				w.Owner = "other-owner"
+			case "missing-run":
+				delete(s.childRuns, w.Thread)
+			case "pending":
+				w.Pending = "pending-send"
+			case "unknown":
+				w.Requests["unconfirmed"] = taskReceipt{Kind: "send", Outcome: "unknown"}
+			case "stop-pending":
+				w.StopPendingRequest = "interruption"
+			case "stop-accepted", "stop-unknown":
+				w.Requests["stop"] = taskReceipt{Kind: "stop", ExecutionKey: s.workExecutionKeyLocked(w), Outcome: name[len("stop-"):]}
+			case "offline":
+				s.state.Connection = "reconnecting"
+			}
+			s.mu.Unlock()
+			current := s.WorkStates()[0].CurrentSteerToken()
+			if current == token || current != "" && name != "other-turn" {
+				t.Fatal("unsafe steer target exposed")
+			}
+			in := api.TaskMessage{ID: task.ID, RequestID: "synthetic-draft", Prompt: "Keep this draft", SteerToken: token}
+			// Simulate invalidation between the manager check and the native write.
+			if _, err := s.WorkerExecutionOwner().SendWork(api.WithWorkerUserMessage(t.Context(), in), in); err == nil || s.WorkMessageRecorded(in) {
+				t.Fatal("stale steer admitted")
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if d.starts != 1 || d.sends != 1 || d.resumed != nil {
+				t.Fatal("issued an extra native operation")
+			}
+		})
+	}
+}
+
+func TestWorkbenchCodexSteerUnknownReceiptIsNeverReplayed(t *testing.T) {
+	s, f, _, m := taskPair(t)
+	sendSynthetic(t, s, "synthetic-parent")
+	task := newTask(t, m, "synthetic-worker")
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureWorkerTaskView(m)
+	token := s.WorkStates()[0].CurrentSteerToken()
+	var writes atomic.Int32
+	f.mu.Lock()
+	original := f.handle
+	f.handle = func(msg wireMessage) (any, bool) {
+		switch msg.Method {
+		case "turn/steer", "turn/start":
+			writes.Add(1)
+			return map[string]any{}, true // No native Turn or echo confirming this request.
+		}
+		return original(msg)
+	}
+	f.mu.Unlock()
+	const request = "unconfirmed-steer"
+	for range 2 {
+		got := service.SteerWorkerTask(t.Context(), task.ID, request, "Keep this draft", token)
+		if got.ID != request || got.Outcome != "unknown" {
+			t.Fatal("lost uncertain steer", got)
+		}
+	}
+	v, err := service.WorkerTaskObservation(t.Context(), task.ID)
+	if err != nil || v.CanContinue || v.SteerToken != "" || v.PendingFollowup != request || v.FollowupReceipt == nil || v.FollowupReceipt.ID != request || v.FollowupReceipt.Outcome != "unknown" {
+		t.Fatal("unconfirmed steer was not held for reconciliation", err, v.PendingFollowup, v.FollowupReceipt)
+	}
+	if got := service.SteerWorkerTask(t.Context(), task.ID, "another-request", "Keep this draft", token); got.Outcome != "rejected" || writes.Load() != 1 {
+		t.Fatal("unexpected native send", writes.Load(), got)
+	}
+}
