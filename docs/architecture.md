@@ -664,6 +664,16 @@ Missing evidence retains the history path and cannot suppress a notice. Host rep
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
 
+Codex Worker read state is independent of report delivery and resident
+auto-read. Only successful tool delivery of the complete unread results
+authorizes a revision-checked update. The adapter retains up to 64 recent
+delivery proofs in memory for ten minutes. If publication lags delivery,
+a matching notification or reconnect can trigger a fresh check of the
+original Worker and completed turn. A continuation can count earlier
+deliveries only when their message IDs and content hashes still match.
+Manual unread marks, conflicting revisions and incomplete results stay
+untouched. Reconciliation never resumes a thread or submits work.
+
 At each delivery opportunity the task manager groups ready completions for
 one resident provider, Worker runtime and machine. It packs whole entries
 within the system message budget without delaying a single result. Each
