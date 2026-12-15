@@ -82,7 +82,7 @@ func TestDelegateAdmissionSourcesAndDiagnostic(t *testing.T) {
 			invocation := api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: reason}
 			ctx := api.WithToolInvocation(t.Context(), invocation)
 			args, _ := json.Marshal(map[string]string{"title": "Review", "prompt": "private assignment text", "workspace": workspace})
-			out := r.CallTool(ctx, "bot_delegate", args)
+			out := r.CallTool(ctx, "delegate", args)
 			if !out.IsError {
 				t.Fatal("refusal became success", out)
 			}

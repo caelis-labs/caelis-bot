@@ -1,12 +1,12 @@
 # Coordinate Worker work
 
-Use `bot_delegate` for substantial independent work. Reuse an existing Worker
+Use `delegate` for substantial independent work. Reuse an existing Worker
 when continuing the same goal. Read the current tool schema and prepare a
 workspace through [Resources](resources.md) when needed. If its original directory
 is unavailable, follow [Recovery](recovery.md) instead of continuing the old binding.
 
 Use the exact tool names and schemas returned by native discovery. Discover
-`bot_delegate` and `bot_tasks` when coordinating work. Follow the Runtime's
+`delegate` and `tasks` when coordinating work. Follow the Runtime's
 approval flow for individual calls. In Caelis and Antigravity, use the task
 entries from native MCP discovery. If a decision is pending, wait for its outcome before taking
 another action on that request.
@@ -32,17 +32,14 @@ needed for the work.
 
 | Request | Purpose |
 | --- | --- |
-| `bot_delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
-| `bot_delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
-| `bot_tasks` `environments` | Select an available execution environment. |
-| `bot_tasks` `profiles` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
-| `bot_tasks` `list`, `read` | Find retained work and read completed messages. |
-| `bot_tasks` `observe` | After verifying the full result, use `view:"summary"` once for status and `finishToken`. Use `view:"full"` for current output. |
-| `bot_tasks` `reconcile` | Check a delegation's returned original `requestId`. |
-| `bot_tasks` `stop` | Stop the exact task's active work while retaining history. |
-| `bot_tasks` `finish` | Close verified work with the current `finishToken`. |
-| `bot_tasks` `pin` | Change card visibility without changing execution. |
-| `bot_interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
+| `delegate` with `prompt` | Start work; optional `title`, `workspace`, `environment`, `profile` and `effort` are creation-only. |
+| `delegate` with `prompt` and `task` | Continue or steer the original Worker; omit creation-only fields. |
+| `models` `environments` | Select an available execution environment. |
+| `models` `list` | List model profiles on the selected environment. Omit environment for local. Set `source` for one runtime and `refresh` to update that source. |
+| `tasks` `list`, `read` | Find retained work and retrieve this execution's deliverable. Use `view` only for a specific inspection. |
+| `tasks` `read` with `requestId` | Check the original submission receipt. |
+| `tasks` `stop` | Stop the owned active execution while retaining history. |
+| `interactions` | Handle original Worker decisions; see [Interactions](interactions.md). |
 
 
 For a requested reasoning level, read the selected environment's profile and pass
@@ -55,7 +52,7 @@ Check the confirmed `execution.effort` on the original receipt when available.
 
 Omit `profile` to use the target's saved Worker choice, including when it follows
 its resident model. For a requested model, find its display name in that target's
-`profiles` catalog, then pass the exact returned ID as `profile`. For example,
+`models` list, then pass the exact returned ID as `profile`. For example,
 Gemini 4 Neon (Antigravity) is one profile. The default listing groups profiles
 by source and can show that an ACP source has not loaded. Read that source
 to load it. Refresh a specific source if its saved list is stale.
@@ -65,11 +62,11 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
-Each `bot_delegate` call creates a submission identity; do not supply `requestId`.
+Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
 receipt. A submission with outcome `pending` is still being observed. Describe
 ordinary progress if needed and let the Host reconcile it. When you need the
-outcome, read that task and request with `bot_tasks` `reconcile`. Keep the
+outcome, read that task and request with `tasks` `read`. Keep the
 original submission and wait for the outcome before describing it as accepted
 or asking the user to take action. If the tool returns `submission_rejected`,
 use its reason and guidance to fix a proven refusal. A refusal before dispatch
@@ -86,7 +83,7 @@ If the original Worker supports new input during active work, you can send an
 authorized continuation to that same task. Its agent decides when to insert the
 message. Existing approvals and questions keep their original choices and targets.
 
-## Follow through and finish
+## Verify and report
 
 Once delegation is accepted and a completion notice is expected, normally
 yield the turn and wait for `worker_result`. Continue independent work if useful.
@@ -101,39 +98,17 @@ keep its read progress and receipts separate, then give one combined update.
 Skip results you already reported. A failed read leaves the other entries
 available for verification.
 
-For each task, call `bot_tasks` with `type:"read"`, the original task handle
-and `view:"full"`. Keep the first response's outer `resultFingerprint`
-when available. Repeat it unchanged on every cursor and page until no continuation
-remains. Check that every response carries the same fingerprint. If a read
-fails, report only what you verified.
+For each task, call `tasks` once with the original task handle in
+`{"request":{"type":"read","task":"<task>"}}`. The host checks the execution and returns its complete final messages and
+artifacts. Only for long results, pass `data.nextCursor` as `cursor` on the same
+read until complete. Join `data.json` in order. Discard partial chunks if the
+cursor becomes invalid and restart the read. Never mix versions.
 
-Verify the artifacts and checks against the assignment. Request focused fixes
-from the existing Worker as needed. Deliver the result once and follow
-[Follow-ups](follow-ups.md) for authorized next steps and external dependencies.
-
-Once verified complete, call `bot_tasks` `observe` once on the same handle with
-`view:"summary"` and the first read's `resultFingerprint`. The summary omits
-output and needs no cursor. Compare its outer fingerprint with the first read.
-Never substitute a fingerprint from a summary. On `observation_changed`, a
-fingerprint mismatch or a stale token, verify the current result from the first
-page before trying to finish again. Without a matching fingerprint, use the
-summary for status only and keep the task open.
-
-On older hosts where the discovered `observe` schema lacks `view`, omit the
-new options and assemble all chunks via `data.nextCursor` to check the
-original execution and result.
-
-Call `finish` only for that terminal, idle execution with a valid `finishToken`.
-If `statusCurrent` is false, completion is unconfirmed. For a missing token,
-incomplete question counts, pending approvals, necessary unanswered questions
-or uncertain outcomes, leave the task open. Inspect pending questions with
-`bot_interactions` before deciding any are obsolete. Finish closes temporary
-questions for that execution only. It cannot stop work, answer questions, grant
-permission or settle unknown effects. A later continuation may create new
-questions normally.
-
-Treat these steps as bounded result retrieval and cleanup. Do not infer polling
-solely from repeated calls to the same tool or for the same task.
+If `verified` is false, keep the result unconfirmed. Inspect `view:"history"`
+when useful. A preview, progress line or last message cannot prove the result.
+Verify the artifacts and checks against the assignment. Report once or send a
+focused correction to the same Worker. Native terminal state needs no cleanup
+call. Pending questions and approvals keep their original lifetimes.
 
 When the user wants to supervise a Worker directly, point them to its existing
 task window. The final reply stays visible when the work process is collapsed.
@@ -146,10 +121,10 @@ receipt before attempting a continuation yourself. Closing the window leaves
 the Worker running.
 
 An interrupted run does not settle the delivery of a follow-up. Use
-`reconcile` with the original task and request ID. Keep unknown delivery
+`read` with the original task and `requestId`. Keep unknown delivery
 unconfirmed and do not resend the message.
 
-Chat Stop does not stop independent Workers. Use `bot_tasks` `stop` for obsolete
+Chat Stop does not stop independent Workers. Use `tasks` `stop` for obsolete
 running work and inspect its result before replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish
 resource cleanup or record what must wait using [Resources](resources.md).
@@ -161,31 +136,14 @@ resource cleanup or record what must wait using [Resources](resources.md).
 and `order` (`desc` by default, or `asc`). Dates use RFC3339 with a timezone.
 Undated old records stay undated. Refresh offset pages if tasks arrived meanwhile.
 
-When `list` or `observe` reports `pendingUserApprovals`, the Worker is waiting
-for the user even if its status is running and `bot_interactions` is empty.
-Point the user to the original approval card for that task. Do not guess or
-request hidden details, decide on the user's behalf, or retry the operation.
-
-`read` returns completed User and Assistant messages in order, ten by default
-(`offset`/`limit`). A page can be shorter than `limit`. Follow `nextOffset`
-even on short pages. Completed tasks default to `full`. Other states default to
-`preview`, which can fold long messages. Use `view:"full"` for lossless pages
-or `messageId` for one exact message. A read failure leaves the result unknown.
-A fully delivered read can clear the pending notice for that execution.
-A preview or an incomplete read leaves it pending.
-
-`observe` with `view:"full"` or no `view` shows bounded current output. In a
-summary, check `activity`, `stopPending`, `pendingApprovals` and `pendingQuestions`.
-`asyncQuestionItems` counts retained requests, including ones already answered.
-Missing question counts do not establish that all questions are settled. Check
-[Interactions](interactions.md) for pending decisions, `unconfirmedApprovals`
-or `unconfirmedAnswers`.
-
-For `data.encoding:"json-chunk"`, repeat the same `read` or `observe` with
-`data.nextCursor` as `cursor`. Join `data.json` in offset order through
-`complete:true` with the same SHA-256. A change in `nativeRevision` alone
-cannot identify a new execution. For `read`, only then use `data.nextOffset`
-as `offset` without a cursor. Keep the target and other options fixed.
+Use `read` with `view:"status"` for activity, `pendingApprovals`, `pendingQuestions`,
+`unconfirmedApprovals` and `unconfirmedAnswers`. Missing counts do not prove
+settlement. When `pendingUserApprovals` is positive, direct the user to the
+original card even if the interactions list is empty. Use `view:"output"` for
+current activity and `view:"history"` for completed messages. Read one history
+message by `messageId` or use `offset` and `limit`. Follow `data.nextCursor`
+within a page before using `nextOffset` without a cursor. `view:"preview"`
+may fold long messages. Never treat a folded page as a full delivery.
 
 Supported Codex hosts can clear unread status after the entire observed
 unread range is delivered. A newer result or manual unread mark can keep it
@@ -206,7 +164,7 @@ Diagnose repeated failures; do not switch models or bypass a stop, denial or bud
 Default to `local`. New local Workers use the user's Worker Runtime and model
 selection. Continue existing work by its original task handle. If the selected
 Worker is unavailable, report the blocker and preserve the original receipt.
-For requested remote work, list `environments` and use the exact connected key. The workspace belongs to that
+For requested remote work, call `models` with `type:"environments"` and use the exact connected key. The workspace belongs to that
 machine; local files do not transfer automatically. Each machine's user manages
 its Runtime, account and model. A preference change does not move existing tasks.
 
@@ -219,19 +177,19 @@ An unavailable remote task does not prevent independent local work.
 
 ## Exchange artifacts
 
-`bot_delegate.attachments` accepts `{taskId,id}` for an owned Worker artifact or
+`delegate.attachments` accepts `{taskId,id}` for an owned Worker artifact or
 `{id}` for a conversation artifact or user-selected upload. Use original stable
 references, not guessed names or paths. These references also work for continuation;
 only those bytes transfer, not a directory.
 
-Read output with `bot_tasks` `file` and its original task/file reference. Inspect
+Read output with `tasks` `read` with `file` and its original task/file reference. Inspect
 the returned `localPath`; the response also gives SHA-256, name, size, `cached`
 and `fetchedAt`. Cached files remain readable offline. State when verification
 uses cached bytes that may not be the latest remote version.
 
 To show a local Worker deliverable in desktop chat, link to its confirmed
 absolute local path and preserve the user's label. See [Resources](resources.md).
-For a remote Worker, first obtain a checked local copy via `bot_tasks` `file`
+For a remote Worker, first obtain a checked local copy via `tasks` `read` with `file`
 and use its `localPath` in the desktop reply. The task-file ID is for Worker
 tools and delegation. Web and messaging channels keep their own file delivery
 rules.
@@ -242,8 +200,7 @@ other Bot. See [Interactions](interactions.md).
 
 ## Manage observation surfaces
 
-Use `pin` with the original task and `pinned:true` to restore a card, or `false`
-to hide it. Desktop cards open the original Worker's workbench alongside Bot chat.
+Desktop cards open the original Worker's workbench alongside Bot chat.
 Web task cards also open the original task in the chat workbench. The workbench
 shows local and remote Workers and exposes their available controls. Closing the pane leaves the task running. Never create a task merely to
 view retained work.

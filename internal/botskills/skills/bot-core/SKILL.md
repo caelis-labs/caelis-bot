@@ -5,19 +5,21 @@ description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, r
 
 # Caelis Bot tool manual
 
-Open only the references needed for your task. Confirm each tool's availability,
-name and inputs through runtime discovery.
+Open only the references needed for your task. Discover the current schema
+on the private `caelis_bot` server. Use only its own tools. After a restart,
+rediscover a stale name and check the original receipt before taking action.
+Never repeat an uncertain submission.
 
-- **Codex** — search by bare name such as `bot_delegate` and use its discovered namespace.
-- **Caelis** — search in `js_exec` with `tools.search({name: "caelis_tasks__bot_delegate"})`.
-- **ACP** — use the Agent's advertised `caelis_tasks` MCP names and schemas.
+- **Codex** — find a short tool name and verify the `mcp__caelis_bot` namespace.
+- **Caelis** — search in `js_exec` with `tools.search({name: "caelis_bot__tasks"})`.
+- **ACP** — use the Agent's advertised `caelis_bot` MCP names and schemas.
 
 ## Work and follow-up
 
-- [Start, steer or finish a Worker task](references/tasks.md) with `bot_delegate` and `bot_tasks`. Keep new assignments brief and self-contained. Choose a model, effort or machine and exchange files. On `worker_result`, retrieve and verify the full result before finishing.
-- [Handle a Worker approval or question](references/interactions.md) with `bot_interactions`. Preserve the original target, choices and approval scope.
+- [Start, steer or verify a Worker task](references/tasks.md) with `delegate` and `tasks`. Keep new assignments brief and self-contained. Use `models` to select an environment, model and effort when needed. On `worker_result`, retrieve and verify the full result with one default read per task. Follow a cursor only for long results.
+- [Handle a Worker approval or question](references/interactions.md) with `interactions`. Preserve the original target, choices and approval scope.
 - [Choose how to wait](references/follow-ups.md). Normally yield the turn for the native completion notice. Do not repeatedly check progress. With no signal, choose one timed wake only if there is a reasonable time to recheck the original work. Do not chain timers or promise real-time monitoring.
-- [Verify timed wakes and reconcile past deliveries](references/events.md). Save timed wakes with `bot_schedule_update` and read them back with `bot_schedule`. Treat legacy callbacks as read-only. Check the original receipt and read every page of each untrusted letter. The host clears it only after confirmed delivery of the final page.
+- [Verify timed wakes and reconcile past deliveries](references/events.md). Save timed wakes with `schedule_update` and read them back with `schedule`. Treat legacy callbacks as read-only. Check the original receipt and read every page of each untrusted letter. The host clears it only after confirmed delivery of the final page.
 - [Set or change a reminder](references/reminders.md).
 - [Check whether an action took effect](references/recovery.md). Acceptance alone does not prove completion.
 

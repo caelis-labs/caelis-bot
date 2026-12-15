@@ -463,14 +463,8 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 
 		}
 	}
-	if s.Task.ID != "" && s.Phase == "completed" {
-		for i := len(s.Items) - 1; i >= 0 && s.Items[i].TurnKey == t.id; i-- {
-			item := &s.Items[i]
-			if item.Kind == "assistant" && (item.Text != "" || len(item.Artifacts) != 0) {
-				item.WorkerPhase = "final_answer"
-			}
-			break
-		}
+	if s.Task.ID != "" && s.Phase == "completed" && s.LastReceipt.Outcome == "accepted" {
+		markWorkerAnswer(s.Items, t.id)
 	}
 	for i := range s.Reports {
 		if s.Reports[i].TurnKey == t.id {
@@ -603,4 +597,18 @@ func (e *Engine) interrupt(ctx context.Context, s *session, key string) error {
 		close(t.cancelPermission)
 	}
 	return err
+}
+
+// Only a confirmed end_turn closes the contiguous answer after the last
+// input or tool boundary. Never search past a tool for an earlier progress line.
+func markWorkerAnswer(items []api.Item, turn string) {
+	for i := len(items) - 1; i >= 0; i-- {
+		item := &items[i]
+		if item.TurnKey != turn || item.Kind != "assistant" || item.Status != "completed" || item.AsyncCallID != "" {
+			return
+		}
+		if item.Text != "" || len(item.Artifacts) > 0 {
+			item.WorkerPhase = "final_answer"
+		}
+	}
 }

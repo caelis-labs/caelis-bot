@@ -88,7 +88,7 @@ func TestExistingWorkerConversationReadPath(t *testing.T) {
 	}
 	last := first.Messages[len(first.Messages)-1]
 	args, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "task": id, "messageId": last.ID}})
-	out := r.CallTool(t.Context(), "bot_tasks", args)
+	out := r.CallTool(t.Context(), "tasks", args)
 	if out.IsError {
 		t.Fatal("Bot could not read original final message; no transcript logged")
 	}

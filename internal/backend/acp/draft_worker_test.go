@@ -189,7 +189,7 @@ func draftWorkerHarness(t *testing.T) (*Engine, *tasks.Manager, *backend.Service
 	return e, m, service, func(ctx context.Context, tool, call string, args map[string]string) api.ToolResult {
 		invocation := api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: call}
 		var input any = args
-		if tool == "bot_tasks" {
+		if tool == "tasks" {
 			input = map[string]any{"request": args}
 		}
 		data, _ := json.Marshal(input)
@@ -208,7 +208,7 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 				if mode == "held" {
 					start, wantStatus = "start-blocked", "awaiting_approval"
 				}
-				first := callTool(t.Context(), "bot_delegate", "first", map[string]string{"prompt": "worker-bridge:" + start, "workspace": workspace})
+				first := callTool(t.Context(), "delegate", "first", map[string]string{"prompt": "worker-bridge:" + start, "workspace": workspace})
 				if first.IsError {
 					t.Fatalf("start rejected: %v", first.StructuredContent)
 				}
@@ -227,7 +227,7 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 						result <- service.ContinueWorkerTask(t.Context(), id, "workbench-followup", text)
 						return
 					}
-					out := callTool(t.Context(), "bot_delegate", "second", map[string]string{"task": id, "prompt": text})
+					out := callTool(t.Context(), "delegate", "second", map[string]string{"task": id, "prompt": text})
 					data, _ := out.StructuredContent["data"].(map[string]any)
 					request, _ := data["requestId"].(string)
 					outcome, _ := data["outcome"].(string)
@@ -307,7 +307,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		started <- task
 	})
 	go func() {
-		result <- callTool(ctx, "bot_delegate", "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
+		result <- callTool(ctx, "delegate", "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
 	}()
 	session, original := bridgeMarker(t, workspace, "slow-start")
 	cancel() // End the request's UI wait while the Agent is still connected.
@@ -331,7 +331,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if got := cardStatus(); got != "sending" {
 		t.Fatalf("main Bot did not show the pending card: %q", got)
 	}
-	reconcile := callTool(t.Context(), "bot_tasks", "check-slow-start", map[string]string{"type": "reconcile", "task": id, "requestId": original})
+	reconcile := callTool(t.Context(), "tasks", "check-slow-start", map[string]string{"type": "read", "task": id, "requestId": original})
 	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "pending" {
 		t.Fatalf("reconciling a live submission surfaced uncertainty: %v", reconcile.StructuredContent)
 	}
@@ -342,7 +342,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	})
 	rejectArgs := map[string]string{"task": id, "prompt": "worker-bridge:reject"}
 	for range 2 {
-		refused := callTool(t.Context(), "bot_delegate", "reject", rejectArgs)
+		refused := callTool(t.Context(), "delegate", "reject", rejectArgs)
 		if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
 			t.Fatalf("missing actual authentication refusal on original or repeated call: %v", refused.StructuredContent)
 		}
@@ -351,7 +351,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		t.Fatalf("rechecking a refusal sent its prompt again: %v", err)
 	}
 	_, refusedRequest := bridgeMarker(t, workspace, "reject")
-	reconcile = callTool(t.Context(), "bot_tasks", "check-rejection", map[string]string{"type": "reconcile", "task": id, "requestId": refusedRequest})
+	reconcile = callTool(t.Context(), "tasks", "check-rejection", map[string]string{"type": "read", "task": id, "requestId": refusedRequest})
 	guidance, _ := reconcile.StructuredContent["guidance"].(string)
 	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "rejected" || !strings.Contains(guidance, "Sign in") {
 		t.Fatalf("reconciling a refusal did not preserve its guidance: %v", reconcile.StructuredContent)
@@ -397,7 +397,7 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if _, err := os.Stat(filepath.Join(workspace, "disconnect.replayed")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovery sent the original prompt again: %v", err)
 	}
-	fresh := callTool(t.Context(), "bot_delegate", "fresh-after-resume", map[string]string{"task": id, "prompt": "worker-bridge:immediate"})
+	fresh := callTool(t.Context(), "delegate", "fresh-after-resume", map[string]string{"task": id, "prompt": "worker-bridge:immediate"})
 	if fresh.IsError {
 		t.Fatalf("the now-known active Session could not receive a fresh input: %v", fresh.StructuredContent)
 	}
@@ -413,7 +413,7 @@ func TestACPV2WorkerRecoversAfterReceiptBeforeFirstState(t *testing.T) {
 	e, _, service, callTool := draftWorkerHarness(t)
 	workspace := t.TempDir()
 	const prompt = "accepted-before-state"
-	start := callTool(t.Context(), "bot_delegate", "start", map[string]string{"prompt": "worker-bridge:" + prompt, "workspace": workspace})
+	start := callTool(t.Context(), "delegate", "start", map[string]string{"prompt": "worker-bridge:" + prompt, "workspace": workspace})
 	if start.IsError {
 		t.Fatalf("start rejected: %v", start.StructuredContent)
 	}

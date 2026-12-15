@@ -135,9 +135,10 @@ func TestPersonalAgentDecisionBoundaries(t *testing.T) {
 	remaining := rules
 	for _, step := range []string{
 		"delegation is accepted", "yield the turn", "native completion notice", "worker_result",
+		"On completion", "read each task once", "every page and chunk", "verify the full original result",
 		"Do not repeatedly check progress", "sleep", "chain timers",
 		"no signal", "one timed wake only if", "reasonable time to recheck", "Do not promise real-time monitoring",
-		"On completion", "every page and chunk", "verify the full original result", "Do not infer polling from call count alone",
+		"Do not infer polling from call count alone",
 	} {
 		var found bool
 		_, remaining, found = strings.Cut(remaining, step)

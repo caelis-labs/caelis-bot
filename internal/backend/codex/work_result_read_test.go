@@ -128,10 +128,16 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			}
 			call := func(kind string, args map[string]any) api.ToolResult {
 				args["type"] = kind
+				if kind == "read" && args["view"] == nil {
+					args["view"] = "history"
+				}
+				if kind == "status" {
+					args["type"], args["view"] = "read", "status"
+				}
 				if _, ok := args["task"]; !ok && kind != "list" {
 					args["task"] = task.ID
 				}
-				out := resident.CallTool(t.Context(), "bot_tasks", raw(map[string]any{"request": args}))
+				out := resident.CallTool(t.Context(), "tasks", raw(map[string]any{"request": args}))
 				if out.OnDelivery != nil {
 					out.OnDelivery(mode != "failed-delivery")
 				}
@@ -159,7 +165,7 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 			case "invalid-cursor":
 				args["cursor"] = "invalid"
 			case "unrelated":
-				for _, kind := range []string{"list", "observe"} {
+				for _, kind := range []string{"list", "status"} {
 					if result := call(kind, map[string]any{}); result.IsError {
 						t.Fatalf("%s failed: %+v", kind, result)
 					}
@@ -190,7 +196,7 @@ func TestBotTasksReadWorkerResultUpdatesOriginalReadState(t *testing.T) {
 					}
 					checkNoUpdate()
 				}
-				args = map[string]any{"offset": 2, "limit": 1, "view": "full"}
+				args = map[string]any{"offset": 2, "limit": 1, "view": "history"}
 			}
 			out := call("read", args)
 			if wantFailure := mode == "history-failure" || mode == "missing-message" || mode == "invalid-cursor"; out.IsError != wantFailure {

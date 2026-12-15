@@ -101,6 +101,21 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 	return api.Approval{ID: d.ID, Owner: "task", Status: "unknown"}, err
 }
 
+func (a *Application) PresentWorkerApproval(ctx context.Context, id string) (api.Receipt, error) {
+	if err := ctx.Err(); err != nil {
+		return api.Receipt{}, err
+	}
+	for _, card := range a.allApprovalSnapshot().Approvals {
+		if card.ID == id && canNotifyWorkerApproval(card) {
+			if err := a.textControl.PresentWorkerApproval(card); err != nil {
+				return api.Receipt{}, err
+			}
+			return api.Receipt{ID: id, Outcome: "accepted"}, nil
+		}
+	}
+	return api.Receipt{ID: id, Outcome: "rejected"}, nil
+}
+
 func (a *Application) channelSnapshot() api.Snapshot {
 	return a.approvalsForNotifications(a.Backend.Snapshot())
 }
@@ -116,7 +131,7 @@ func (a *Application) approvalsForNotifications(snapshot api.Snapshot) api.Snaps
 	}
 	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), func(card api.Approval) bool {
 		return card.GuardianEligible() && !(card.Action == "permission" && card.Target == "") &&
-			resident.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome == "accepted"
+			resident.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome == "accepted" && !a.textControl.PresentedApproval(card)
 	})
 	return snapshot
 }
@@ -131,7 +146,7 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 		if !canNotifyWorkerApproval(approval) {
 			continue
 		}
-		text := fmt.Sprintf("Worker approval %s is pending. Read the original request with bot_interactions.", approval.ID)
+		text := fmt.Sprintf("Worker approval %s is pending. Read it with interactions. To request the original card without deciding, use decide with approval and present=true only.", approval.ID)
 		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text, func() bool {
 			return slices.ContainsFunc(a.allApprovalSnapshot().Approvals, func(current api.Approval) bool {
 				return current.ID == approval.ID && current.TaskID == approval.TaskID &&

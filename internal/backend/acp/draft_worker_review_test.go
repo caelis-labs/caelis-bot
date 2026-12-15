@@ -135,13 +135,13 @@ func TestACPV2WorkerUnknownForegroundBlocksNewInput(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			e, _, service, callTool := draftWorkerHarness(t)
 			workspace := t.TempDir()
-			first := callTool(t.Context(), "bot_delegate", "start", map[string]string{"prompt": "worker-bridge:start-running", "workspace": workspace})
+			first := callTool(t.Context(), "delegate", "start", map[string]string{"prompt": "worker-bridge:start-running", "workspace": workspace})
 			if first.IsError {
 				t.Fatal(first.StructuredContent)
 			}
 			id := first.StructuredContent["data"].(map[string]any)["id"].(string)
 			if scenario == "explicit-unknown" {
-				set := callTool(t.Context(), "bot_delegate", "simulate-unknown", map[string]string{"task": id, "prompt": "worker-bridge:set-unknown"})
+				set := callTool(t.Context(), "delegate", "simulate-unknown", map[string]string{"task": id, "prompt": "worker-bridge:set-unknown"})
 				if set.IsError {
 					t.Fatal(set.StructuredContent)
 				}
@@ -168,7 +168,7 @@ func TestACPV2WorkerUnknownForegroundBlocksNewInput(t *testing.T) {
 				t.Fatalf("unknown foreground shown as actionable: %+v %v", view, err)
 			}
 			workbench := service.ContinueWorkerTask(t.Context(), id, "workbench-blocked", "worker-bridge:unexpected-workbench")
-			delegate := callTool(t.Context(), "bot_delegate", "blocked", map[string]string{"task": id, "prompt": "worker-bridge:unexpected-delegate"})
+			delegate := callTool(t.Context(), "delegate", "blocked", map[string]string{"task": id, "prompt": "worker-bridge:unexpected-delegate"})
 			native, _ := e.SendWork(t.Context(), api.TaskMessage{ID: id, RequestID: "adapter-blocked", Prompt: "worker-bridge:unexpected-adapter"})
 			if workbench.Outcome != "rejected" || !delegate.IsError || native.Outcome != "rejected" {
 				t.Fatalf("an entry point admitted an unknown foreground: %+v %v %+v", workbench, delegate.StructuredContent, native)
@@ -229,7 +229,7 @@ func TestACPV2WorkerSettledWaiterBeforeDisconnectStillRecovers(t *testing.T) {
 func TestACPV2WorkerRetainsPermissionSentBeforeResumeState(t *testing.T) {
 	e, _, service, callTool := draftWorkerHarness(t)
 	workspace := t.TempDir()
-	first := callTool(t.Context(), "bot_delegate", "start", map[string]string{"prompt": "worker-bridge:start-running", "workspace": workspace})
+	first := callTool(t.Context(), "delegate", "start", map[string]string{"prompt": "worker-bridge:start-running", "workspace": workspace})
 	if first.IsError {
 		t.Fatal(first.StructuredContent)
 	}

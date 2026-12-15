@@ -57,7 +57,7 @@ func TestFixtureAdmissionQueriesOnlyOriginalReceipt(t *testing.T) {
 				}
 				count++
 				q := v.Params.Arguments.Request
-				if v.Params.Name != "bot_tasks" || q["type"] != "reconcile" || q["task"] != "original-task" || q["requestId"] != "original-operation" {
+				if v.Params.Name != "tasks" || q["type"] != "read" || q["task"] != "original-task" || q["requestId"] != "original-operation" {
 					t.Fatal("original unknown replayed or rerouted", v)
 				}
 			}
@@ -75,7 +75,7 @@ func TestFixtureFailedDelegateRetainsOriginalIdentity(t *testing.T) {
 	reply := `{"id":"fixture-call-turn-delegate","result":{"isError":true,"structuredContent":{"ok":false,"error":{"code":"unconfirmed"},"data":{"id":"original-task","requestId":"original-operation"}}}}`
 	var calls bytes.Buffer
 	c := &botMCP{encode: json.NewEncoder(&calls), output: json.NewDecoder(strings.NewReader(reply))}
-	result, err := s.callBot(t.Context(), c, "thread", "turn", "delegate", "bot_delegate", map[string]any{"prompt": "controlled"})
+	result, err := s.callBot(t.Context(), c, "thread", "turn", "delegate", "delegate", map[string]any{"prompt": "controlled"})
 	if err == nil || result["data"].(map[string]any)["requestId"] != "original-operation" {
 		t.Fatal("original uncertain receipt discarded", result, err)
 	}

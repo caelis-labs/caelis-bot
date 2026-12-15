@@ -924,9 +924,9 @@ func (s *Session) connect(ctx context.Context) error {
 	s.binding.ThreadID = response.Thread.ID
 	if method == "thread/start" && s.opts.BotTools != nil {
 		s.binding.RuntimeVersion = s.opts.BotTools.RuntimeVersion
-		if len(s.opts.BotTools.Services) > 0 {
-			s.binding.ToolLayout = 2
-		}
+	}
+	if s.opts.BotTools != nil {
+		s.binding.ToolLayout = 3
 	}
 	s.historyThread = response.Thread.ID
 	s.binding.Unsubmitted = (method == "thread/start" || unused) && len(response.Thread.Turns) == 0

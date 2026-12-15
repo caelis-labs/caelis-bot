@@ -171,8 +171,8 @@ func TestWorkerConversationRecoversHistoricalProgressWithoutLocalItemReceipts(t 
 	if err := resident.ConfigureTasks(manager, nil); err != nil {
 		t.Fatal(err)
 	}
-	listArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "task": task.ID, "limit": 20}})
-	list := resident.CallTool(t.Context(), "bot_tasks", listArgs)
+	listArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "view": "history", "task": task.ID, "limit": 20}})
+	list := resident.CallTool(t.Context(), "tasks", listArgs)
 	if list.IsError {
 		t.Fatal("Bot list could not read original native history", list)
 	}
@@ -180,8 +180,8 @@ func TestWorkerConversationRecoversHistoricalProgressWithoutLocalItemReceipts(t 
 	if len(listed) != len(before) || listed[1].ID != before[1].ID || listed[1].Text != "finished progress" {
 		t.Fatal("Bot list dropped pre-upgrade progress", listed)
 	}
-	detailArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "task": task.ID, "messageId": before[1].ID}})
-	detail := resident.CallTool(t.Context(), "bot_tasks", detailArgs)
+	detailArgs, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "read", "view": "history", "task": task.ID, "messageId": before[1].ID}})
+	detail := resident.CallTool(t.Context(), "tasks", detailArgs)
 	if detail.IsError || detail.StructuredContent["data"].(map[string]any)["message"].(api.TaskConversationMessage).Text != "finished progress" {
 		t.Fatal("Bot messageId detail dropped pre-upgrade progress", detail)
 	}
@@ -249,5 +249,33 @@ func TestWorkerHistoryPageRetainsOriginalCodexText(t *testing.T) {
 				t.Fatal("Codex history clipped or reordered an authored message", i)
 			}
 		}
+	}
+}
+
+func TestCodexDeliverableUsesAllFinalBlocksOnlyFromOriginalTurn(t *testing.T) {
+	s, f, _, manager := taskPair(t)
+	sendSynthetic(t, s, "result-parent")
+	task := newTask(t, manager, "result-input")
+	s.mu.Lock()
+	thread, turn := s.binding.Tasks[task.ID].Thread, s.binding.Tasks[task.ID].Run
+	s.mu.Unlock()
+	f.mu.Lock()
+	w := f.workers[thread]
+	w.Status.Type = "idle"
+	w.Turns = []nativeTurn{
+		{ID: "old", Status: "completed", Items: []nativeItem{{ID: "old", Type: "agentMessage", Phase: "final_answer", Text: "old result"}}},
+		{ID: turn, Status: "completed", Items: []nativeItem{
+			{ID: "part1", Type: "agentMessage", Phase: "final_answer", Text: "one"},
+			{ID: "progress", Type: "agentMessage", Phase: "commentary", Text: "progress"},
+			{ID: "part2", Type: "agentMessage", Phase: "final_answer", Text: "two"},
+			{ID: "question", Type: "agentMessage", Phase: "final_answer", Delivery: "async", Text: "pending"},
+		}},
+	}
+	f.workers[thread] = w
+	f.mu.Unlock()
+	read := &workerread.Scope{ResultOnly: true}
+	got, err := manager.ReadTaskConversation(workerread.WithScope(t.Context(), read), task.ID)
+	if err != nil || len(got.Messages) != 2 || got.Messages[0].Text != "one" || got.Messages[1].Text != "two" || got.History != nil || read.ResultFingerprint == "" {
+		t.Fatal(got, err)
 	}
 }

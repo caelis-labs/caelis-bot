@@ -16,8 +16,8 @@ func TestWorkerChunkBudgetAndLegacyCursor(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := func(cursor string) api.ToolResult {
-			q := map[string]any{"type": "read", "view": "full", "task": "owned", "cursor": cursor}
-			return r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
+			q := map[string]any{"type": "read", "view": "history", "task": "owned", "cursor": cursor}
+			return r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": q}))
 		}
 		var calls, wire, maxCursor, largest int
 		raw := collectBoundedJSON(t, func(cursor string) api.ToolResult {
@@ -58,8 +58,8 @@ func TestWorkerChunkCursorFencesIdenticalPageAcrossExecutions(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(cursor string) api.ToolResult {
-		q := map[string]any{"type": "read", "view": "full", "task": "owned", "cursor": cursor, "limit": 20}
-		return r.CallTool(t.Context(), "bot_tasks", encoded(map[string]any{"request": q}))
+		q := map[string]any{"type": "read", "task": "owned", "cursor": cursor}
+		return r.CallTool(t.Context(), "tasks", encoded(map[string]any{"request": q}))
 	}
 	first := read("")
 	cursor := str(first.StructuredContent["data"].(map[string]any), "nextCursor")

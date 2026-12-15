@@ -349,12 +349,12 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 	taskMCPReady := func(status wire.SessionMCPStatus) bool {
 		t.Helper()
 		for _, server := range status.Servers {
-			if server.Name == privateTasksService {
+			if server.Name == privateBotService {
 				if server.Status == "failed" || value(server.RefreshFailed) {
 					t.Fatal("Core failed to initialize resident stdio", value(server.Warning))
 				}
 				return value(server.Ready) && slices.Equal(sortedTools(server.Tools),
-					[]string{"bot_delegate", "bot_interactions", "bot_schedule", "bot_schedule_update", "bot_tasks"})
+					[]string{"delegate", "interactions", "models", "schedule", "schedule_update", "tasks"})
 			}
 		}
 		return false
@@ -396,13 +396,13 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 			}
 		}
 		for _, name := range names {
-			if strings.HasPrefix(name, privateTasksPrefix) || strings.HasPrefix(name, "bot_") {
+			if strings.HasPrefix(name, privateBotPrefix) || strings.HasPrefix(name, "bot_") {
 				t.Fatal("private MCP tool was sent inline instead of deferred", name)
 			}
 		}
 		const scopeCase = "CASE_RESIDENT_COLLABORATION_SCOPE"
 		model.set(scopeCase, modelStep{Name: "js_exec", Args: map[string]any{"code": `
-const found = await tools.search({names: ['StartThread', 'ListThreads', 'ReadResource', 'PublishArtifact', 'caelis_tasks__bot_delegate']});
+const found = await tools.search({names: ['StartThread', 'ListThreads', 'ReadResource', 'PublishArtifact', 'caelis_bot__delegate']});
 if (typeof tools.native.StartThread !== 'undefined' ||
     found.tools.slice(0, 4).some(tool => tool.error_code !== 'not_found') ||
     !found.tools[4].entry) throw new Error('unexpected resident Code Mode tool scope');
@@ -487,7 +487,7 @@ return 'RESIDENT_SCOPE_OK';
 			return map[string]any{"code": "throw new Error('worker attachment absent');"}
 		}
 		arg, _ := json.Marshal(map[string]string{"path": paths[0]})
-		return map[string]any{"code": "const listing = await tools.search({names:['caelis_tasks__bot_delegate','caelis_tasks__bot_gesture','caelis_tasks__bot_interactions','caelis_tasks__bot_schedule','caelis_tasks__bot_schedule_update','caelis_tasks__bot_tasks','Read']}); " +
+		return map[string]any{"code": "const listing = await tools.search({names:['caelis_bot__delegate','caelis_bot__models','caelis_bot__interactions','caelis_bot__schedule','caelis_bot__schedule_update','caelis_bot__tasks','Read']}); " +
 			"if (listing.tools.slice(0,6).some(item => item.error_code !== 'not_found') || !listing.tools[6].entry) throw new Error('unexpected Worker catalog'); " +
 			"const file = await tools.call('Read'," + string(arg) + "); return {taskEntries: listing.tools.slice(0,6), file: file.data ?? file.text};"}
 	}})
@@ -496,7 +496,7 @@ return 'RESIDENT_SCOPE_OK';
 		for _, ref := range uploads.References(firstID) {
 			attachments = append(attachments, map[string]any{"id": ref.ID})
 		}
-		return residentToolStep("bot_delegate", map[string]any{"title": "Synthetic assignment", "prompt": assignment, "attachments": attachments}).Args
+		return residentToolStep("delegate", map[string]any{"title": "Synthetic assignment", "prompt": assignment, "attachments": attachments}).Args
 	}})
 	before := s.Snapshot().CurrentTurn
 	if receipt, err := service.Submit(ctx, api.Submission{ID: firstID, Text: first, FileIDs: []string{"selected"}}); err != nil || receipt.Outcome != "accepted" {
@@ -567,9 +567,9 @@ return 'RESIDENT_SCOPE_OK';
 	if !strings.Contains(workerOutput, strings.TrimSpace(payload)) || strings.Count(workerOutput, "not_found") != 6 {
 		t.Fatal("original Worker catalog or native attachment Read differs", workerOutput)
 	}
-	t.Log("native Worker tool search returned not_found for the five resident tools and retired gesture and found Read; Read returned the selected attachment bytes")
+	t.Log("native Worker tool search returned not_found for the six resident tools and found Read; Read returned the selected attachment bytes")
 	for _, server := range readStatus(s, original.Binding.SessionId).Servers {
-		if server.Name == privateTasksService {
+		if server.Name == privateBotService {
 			t.Fatal("Worker inherited private services")
 		}
 	}
@@ -580,7 +580,7 @@ return 'RESIDENT_SCOPE_OK';
 	}
 	report := "CASE_STDIO_NATIVE_INITIAL"
 	model.mu.Lock()
-	model.plans[report] = append(make([]modelStep, model.counts[report]), residentToolStep("bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}))
+	model.plans[report] = append(make([]modelStep, model.counts[report]), residentToolStep("tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}))
 	model.mu.Unlock()
 	before = s.Snapshot().CurrentTurn
 	if err := manager.DeliverTaskReport(ctx); err != nil {
@@ -593,7 +593,7 @@ return 'RESIDENT_SCOPE_OK';
 	if !strings.Contains(read, "ACCEPTANCE_COMPLETE") || !strings.Contains(read, `"status":"completed"`) {
 		t.Fatal("completion report did not read the original Worker result", read)
 	}
-	run("CASE_STDIO_NATIVE_FOLLOWUP", "bot_delegate", map[string]any{"task": task, "prompt": "Continue the same Worker with a second result."}, nil)
+	run("CASE_STDIO_NATIVE_FOLLOWUP", "delegate", map[string]any{"task": task, "prompt": "Continue the same Worker with a second result."}, nil)
 	finish()
 	s.mu.Lock()
 	next := s.state.Workers[task]
@@ -603,7 +603,7 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("private follow-up changed Worker owner or lacked the native prompt")
 	}
 	for _, saved := range state.Calls {
-		if strings.HasPrefix(saved.Call.Name, "bot_") || strings.HasPrefix(saved.Call.Name, privateTasksPrefix) {
+		if strings.HasPrefix(saved.Call.Name, "bot_") || strings.HasPrefix(saved.Call.Name, privateBotPrefix) {
 			t.Fatal("native MCP delegation used an Application callback", saved.Call.ToolsVersion)
 		}
 	}
@@ -707,7 +707,7 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("resident reconnect replaced the original Session")
 	}
 	assertResidentToolSets(s, sid)
-	run("CASE_STDIO_NATIVE_RESUMED", "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	run("CASE_STDIO_NATIVE_RESUMED", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_RESUMED"))), "Continue the same Worker") {
 		t.Fatal("original Worker history lost on resident reconnect")
 	}
@@ -741,38 +741,38 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("remove one managed service", err)
 	}
 	assertServers(selection)
-	run("CASE_STDIO_NATIVE_AFTER_REFRESH", "bot_tasks", map[string]any{"request": map[string]any{"type": "list"}}, nil)
+	run("CASE_STDIO_NATIVE_AFTER_REFRESH", "tasks", map[string]any{"request": map[string]any{"type": "list"}}, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_AFTER_REFRESH"))), task) {
 		t.Fatal("refreshed resident lost the private task service")
 	}
 	t.Log("real Session added two managed MCP servers and removed one while retaining the native task service")
 
 	review(`{"option_id":"cancel","rationale":"This synthetic assignment is not allowed."}`, nil)
-	run("CASE_STDIO_NATIVE_DENIED", "bot_delegate", map[string]any{"prompt": "A denied synthetic delegation."}, nil)
+	run("CASE_STDIO_NATIVE_DENIED", "delegate", map[string]any{"prompt": "A denied synthetic delegation."}, nil)
 	if len(manager.ListTasks()) != 1 {
 		t.Fatal("denied review created a Worker")
 	}
 	waitAcceptance(t, ctx, func() bool {
 		return slices.ContainsFunc(s.Snapshot().Reviews, func(review api.Review) bool {
 			return review.Status == "denied" && (strings.Contains(review.Action, "A denied synthetic delegation") ||
-				strings.Contains(review.Action, privateTasksPrefix+"bot_delegate"))
+				strings.Contains(review.Action, privateBotPrefix+"delegate"))
 		})
 	})
 	review(`{"option_id":"allow_once"}`, nil)
-	run("CASE_STDIO_NATIVE_SCHEDULE_CONTEXT", "bot_schedule", map[string]any{"request": map[string]any{"type": "context"}}, nil)
+	run("CASE_STDIO_NATIVE_SCHEDULE_CONTEXT", "schedule", map[string]any{"request": map[string]any{"type": "context"}}, nil)
 	schedule := map[string]any{"type": "after", "id": "native-reviewed-schedule", "seconds": 3600, "context": "Read the original fixture result."}
 	scheduleArgs := map[string]any{"request": schedule}
 	review(`{"option_id":"cancel","rationale":"Reject the synthetic registration."}`, nil)
-	run("CASE_STDIO_NATIVE_SCHEDULE_DENIED", "bot_schedule_update", scheduleArgs, nil)
-	if out := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"read","handle":"schedule:native-reviewed-schedule"}}`)); !out.IsError {
+	run("CASE_STDIO_NATIVE_SCHEDULE_DENIED", "schedule_update", scheduleArgs, nil)
+	if out := resident.CallTool(ctx, "schedule", json.RawMessage(`{"request":{"type":"read","handle":"schedule:native-reviewed-schedule"}}`)); !out.IsError {
 		t.Fatal("denied review persisted a schedule")
 	}
 	review(`{"option_id":"allow_once"}`, nil)
-	run("CASE_STDIO_NATIVE_SCHEDULE_ALLOWED", "bot_schedule_update", scheduleArgs, nil)
-	if out := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"read","handle":"schedule:native-reviewed-schedule"}}`)); out.IsError {
+	run("CASE_STDIO_NATIVE_SCHEDULE_ALLOWED", "schedule_update", scheduleArgs, nil)
+	if out := resident.CallTool(ctx, "schedule", json.RawMessage(`{"request":{"type":"read","handle":"schedule:native-reviewed-schedule"}}`)); out.IsError {
 		t.Fatal("approved native MCP registration did not persist the schedule", out.StructuredContent)
 	}
-	run("CASE_STDIO_NATIVE_SCHEDULE_REMOVE", "bot_schedule_update", map[string]any{"request": map[string]any{
+	run("CASE_STDIO_NATIVE_SCHEDULE_REMOVE", "schedule_update", map[string]any{"request": map[string]any{
 		"type": "remove", "automation": "schedule:native-reviewed-schedule",
 	}}, nil)
 	questions := &residentQuestionFixture{manager: manager, question: api.WorkerQuestion{
@@ -780,16 +780,16 @@ return 'RESIDENT_SCOPE_OK';
 		Title: "Which fixture option?", Options: []string{"Fixture option A"},
 	}}
 	resident.ConfigureWorkerInteractions(questions)
-	run("CASE_STDIO_NATIVE_QUESTION", "bot_interactions", map[string]any{"request": map[string]any{"type": "list"}}, nil)
+	run("CASE_STDIO_NATIVE_QUESTION", "interactions", map[string]any{"request": map[string]any{"type": "list"}}, nil)
 	if out := fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_QUESTION"))); !strings.Contains(out, questions.question.ID) {
 		t.Fatal("MCP result did not include the original fixture question")
 	}
-	run("CASE_STDIO_NATIVE_ANSWER", "bot_interactions", map[string]any{"request": map[string]any{
+	run("CASE_STDIO_NATIVE_ANSWER", "interactions", map[string]any{"request": map[string]any{
 		"type": "answer", "question": questions.question.ID, "binding": questions.question.Binding,
 		"value": "Fixture option A", "requestId": "answer-original-stdio-fixture",
 	}}, nil)
 	finish()
-	run("CASE_STDIO_NATIVE_ANSWER_RESULT", "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	run("CASE_STDIO_NATIVE_ANSWER_RESULT", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
 	answered := fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_ANSWER_RESULT")))
 	s.mu.Lock()
 	answeredWorker := s.state.Workers[task]
@@ -801,7 +801,7 @@ return 'RESIDENT_SCOPE_OK';
 	}
 	t.Log("fixture question ID/binding crossed real reviewed stdio; native Core committed the original Worker continuation and returned its result")
 	runNativeReminderAcceptance(t, ctx, s, resident, model, review)
-	run("CASE_STDIO_NATIVE_AFTER_IDLE", "bot_tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
+	run("CASE_STDIO_NATIVE_AFTER_IDLE", "tasks", map[string]any{"request": map[string]any{"type": "read", "task": task}}, nil)
 	if !strings.Contains(fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_AFTER_IDLE"))), "Continue the same Worker") {
 		t.Fatal("idle resident rotation lost the original native Worker")
 	}
@@ -864,7 +864,7 @@ return 'RESIDENT_SCOPE_OK';
 	t.Log("manual resident MCP discovered")
 	for _, test := range []struct{ key, decision string }{{"CASE_NATIVE_MANUAL_ALLOW", "allow_once"}, {"CASE_NATIVE_MANUAL_DENY", "cancel"}} {
 		waitAcceptance(t, ctx, func() bool { return resumedManual.Snapshot().CanSend })
-		model.set(test.key, residentToolStep("bot_delegate", map[string]any{"prompt": "Return a synthetic manual-decision Worker result."}))
+		model.set(test.key, residentToolStep("delegate", map[string]any{"prompt": "Return a synthetic manual-decision Worker result."}))
 		before := resumedManual.Snapshot().CurrentTurn
 		if out, err := resumedManual.Submit(ctx, api.Submission{ID: strings.ToLower(test.key), Text: test.key}, nil); err != nil || out.Outcome != "accepted" {
 			t.Fatal(out, err)
@@ -900,7 +900,7 @@ return 'RESIDENT_SCOPE_OK';
 		t.Logf("retained manual Session used native approval %s", test.decision)
 	}
 	const cancelled = "CASE_NATIVE_MANUAL_CANCEL"
-	model.set(cancelled, residentToolStep("bot_delegate", map[string]any{"prompt": "Return a synthetic interrupted Worker result."}))
+	model.set(cancelled, residentToolStep("delegate", map[string]any{"prompt": "Return a synthetic interrupted Worker result."}))
 	if out, err := resumedManual.Submit(ctx, api.Submission{ID: strings.ToLower(cancelled), Text: cancelled}, nil); err != nil || out.Outcome != "accepted" {
 		t.Fatal(out, err)
 	}
@@ -930,7 +930,7 @@ return 'RESIDENT_SCOPE_OK';
 	// That decision belongs to the original Core client, outside Bot routing.
 	const restored = "CASE_NATIVE_MANUAL_RESTORED"
 	ready := make(chan struct{})
-	step := residentToolStep("bot_delegate", map[string]any{"prompt": "Synthetic historical approval."})
+	step := residentToolStep("delegate", map[string]any{"prompt": "Synthetic historical approval."})
 	step.Block = ready
 	model.set(restored, step)
 	retiredID, op := retired.Session, "explicit-core-history-prompt"
@@ -972,7 +972,7 @@ func runNativeReminderAcceptance(t *testing.T, ctx context.Context, s *Session, 
 	review(`{"option_id":"allow_once","rationale":"Allow this bounded synthetic reminder."}`, nil)
 	fireAt, revokeAt := time.Now().Add(7*time.Second).Truncate(time.Second), time.Now().Add(11*time.Second).Truncate(time.Second)
 	schedule := func(id, prompt string, at time.Time) modelStep {
-		return residentToolStep("bot_schedule_update", map[string]any{"request": map[string]any{
+		return residentToolStep("schedule_update", map[string]any{"request": map[string]any{
 			"type": "save", "id": id, "label": id, "prompt": prompt,
 			"trigger": map[string]any{"type": "calendar", "timeZone": "UTC", "schedule": map[string]any{"type": "at", "at": at.UTC().Format(time.RFC3339)}},
 		}})
@@ -993,7 +993,7 @@ func runNativeReminderAcceptance(t *testing.T, ctx context.Context, s *Session, 
 	if !slices.ContainsFunc(resident.State().Schedules, func(item bot.Schedule) bool { return item.ID == "native-revoke" && item.Enabled }) {
 		t.Fatal("native MCP did not register the revocable reminder")
 	}
-	run("CASE_NATIVE_REMINDER_REVOKE", residentToolStep("bot_schedule_update", map[string]any{
+	run("CASE_NATIVE_REMINDER_REVOKE", residentToolStep("schedule_update", map[string]any{
 		"request": map[string]any{"type": "remove", "automation": "calendar:native-revoke"},
 	}))
 	if slices.ContainsFunc(resident.State().Schedules, func(item bot.Schedule) bool { return item.ID == "native-revoke" }) {
@@ -1079,7 +1079,7 @@ func providerToolNames(request map[string]any) []string {
 }
 
 func residentToolStep(tool string, args map[string]any) modelStep {
-	return nativeMCPStep(privateTasksPrefix+tool, args)
+	return nativeMCPStep(privateBotPrefix+tool, args)
 }
 
 func nativeMCPStep(tool string, args any) modelStep {
@@ -1089,7 +1089,7 @@ func nativeMCPStep(tool string, args any) modelStep {
 }
 
 func hasNativeTaskMCP(profile *wire.SessionProfile) bool {
-	return profile != nil && len(profile.Tools) == 0 && hasNativeMCPServer(profile.McpServers, privateTasksService)
+	return profile != nil && len(profile.Tools) == 0 && hasNativeMCPServer(profile.McpServers, privateBotService)
 }
 
 // Called with the Session lock held. The fixture checks the original native

@@ -154,6 +154,11 @@ func TestTerminalWorkerConversationReadPath(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(first, second) || states != 2 || histories != 4 || s.state.Workers["task"].PromptID != "original-prompt" || len(s.state.Workers) != 1 {
 				t.Fatal("read/reconnect changed original identities", err, states, histories)
 			}
+			read := &workerread.Scope{ResultOnly: true}
+			result, err := m.ReadTaskConversation(workerread.WithScope(t.Context(), read), "task")
+			if err != nil || read.ResultFingerprint == "" || !reflect.DeepEqual(result.Messages, first.Messages[1:]) || result.History != nil {
+				t.Fatal("reopened Worker did not verify the original terminal turn", result, err)
+			}
 		})
 	}
 }
@@ -292,5 +297,30 @@ func TestWorkerHistoryPageUsesCaelisNativeCursorAndRetainsText(t *testing.T) {
 	}
 	if reads != 2 {
 		t.Fatal("history read traversed unrequested pages", reads)
+	}
+}
+
+func TestWorkerConversationFinalSegmentNeedsCompletedLifecycle(t *testing.T) {
+	transcript := newWorkerTranscript("s")
+	tool := json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call"}`)
+	for _, event := range []wire.Envelope{
+		workerHistoryMessage("p", "t", "agent_message_chunk", "progress", true),
+		{Kind: "session/update", TurnId: pointer("t"), Update: &tool},
+		workerHistoryMessage("a", "t", "agent_message_chunk", "part one", true),
+		workerHistoryMessage("b", "t", "agent_message_chunk", "part two", true),
+	} {
+		if err := transcript.apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(transcript.Final) != 0 {
+		t.Fatal("closed bubbles became a result")
+	}
+	if err := transcript.apply(wire.Envelope{Kind: "caelis/lifecycle", TurnId: pointer("t"), Lifecycle: &wire.LifecycleEvent{State: "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	items := transcript.current()
+	if len(items) != 3 || items[0].WorkerPhase != "" || items[1].WorkerPhase != "final_answer" || items[2].WorkerPhase != "final_answer" {
+		t.Fatal(items)
 	}
 }

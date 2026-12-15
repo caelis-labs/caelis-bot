@@ -121,7 +121,7 @@ function mcpData(output) {
 async function collectResult(report, latest, output, collections, readState) {
   let collection = collections.at(-1);
   if (!output) {
-    collection = { task: report[1], offset: 0, pages: 0, chunks: 0, cursorReads: 0, texts: [], parts: [] };
+    collection = { task: report[1], pages: 0, chunks: 0, cursorReads: 0, texts: [], parts: [] };
     collections.push(collection);
     // An explicit folded preview must leave the native revision alone.
     collection.stage = collections.length === 1 ? 'preview' : 'full';
@@ -160,27 +160,24 @@ async function collectResult(report, latest, output, collections, readState) {
       }
       collection.pages++;
       collection.texts.push(...page.messages.filter(message => message.role === 'assistant').map(message => message.text));
-      if (page.nextOffset === undefined) {
-        assert.deepEqual(collection.texts, Array.from({ length: collections.length }, (_, index) => longResult(index + 1)));
-        collection.finished = true;
-        return;
-      }
-      assert.ok(page.nextOffset > collection.offset);
-      collection.offset = page.nextOffset;
+      assert.equal(page.verified, true);
+      assert.equal(page.nextOffset, undefined);
+      assert.deepEqual(collection.texts, [longResult(collections.length)]);
+      collection.finished = true;
+      return;
     }
   }
   if (collection.stage === 'full') {
     // The deterministic model only takes this route if the real native notice
     // supplies the full-read and continuation instructions.
-    assert.match(latest, /bot_tasks read.*view:"full".*data\.nextCursor.*data\.nextOffset/s);
+    assert.match(latest, /tasks read.*data\.nextCursor/s);
   }
   return collectionRequest(collection);
 }
 
 function collectionRequest(collection, cursor) {
   return {
-    type: 'read', task: collection.task, limit: 2, offset: collection.offset,
-    view: collection.stage, ...(cursor && { cursor }),
+    type: 'read', task: collection.task, ...(collection.stage === 'preview' && { view: 'preview' }), ...(cursor && { cursor }),
   };
 }
 
@@ -220,17 +217,17 @@ function responses(mode, readState) {
     }[role];
     let item = { id, type: 'message', role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text, annotations: [] }] };
     const output = input.slice(user + 1).findLast(entry => entry.type === 'function_call_output')?.output;
-    const tool = (name, args) => ({ id, type: 'function_call', namespace: 'mcp__caelis_tasks', name, call_id: id, arguments: JSON.stringify(args) });
+    const tool = (name, args) => ({ id, type: 'function_call', namespace: 'mcp__caelis_bot', name, call_id: id, arguments: JSON.stringify(args) });
     if (!output && role === 'delegate') {
-      item = tool('bot_delegate', { title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' });
+      item = tool('delegate', { title: 'Worker report acceptance', prompt: 'WORKER_REPORT_ASSIGNMENT' });
     }
     if (!output && role === 'follow-up') {
-      item = tool('bot_delegate', { task: collections[0].task, prompt: 'WORKER_REPORT_ASSIGNMENT' });
+      item = tool('delegate', { task: collections[0].task, prompt: 'WORKER_REPORT_ASSIGNMENT' });
     }
     if (role === 'report' && mode === 'normal') {
       try {
         const request = await collectResult(report, latest, output, collections, readState);
-        if (request) item = tool('bot_tasks', { request });
+        if (request) item = tool('tasks', { request });
       } catch (error) {
         fixtureError = error;
         res.writeHead(500).end();
@@ -443,7 +440,7 @@ async function scenario(mode) {
       async function assertCollection(index, native) {
         const iteration = collections[index];
         assert.equal(iteration.finished, true, 'resident fully collected before reporting');
-        assert.equal(iteration.pages, index + 1);
+        assert.equal(iteration.pages, 1);
         if (index === 0) assert.equal(iteration.chunks, 0, 'the completed result fits in one response');
         else assert.ok(iteration.cursorReads > 0, 'the resident followed native chunk cursors');
         assert.equal(iteration.before.firstUnread.turnId, native.worker.run);

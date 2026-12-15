@@ -33,7 +33,7 @@ work and use file reads or `rg` for content search. List files for notes not yet
 indexed. Do not edit the generated index.
 
 Save decisions, milestones and useful results in `YYYY/MM/DD/<topic>.md` using the
-local date; `bot_schedule` `context` supplies fresh time when needed. For open work,
+local date; `schedule` `context` supplies fresh time when needed. For open work,
 retain its goal, latest constraints, original task handles, artifacts, verified
 progress, unanswered questions, authorization limits and next action. Record a
 cancellation or changed decision where the old plan would otherwise mislead you.

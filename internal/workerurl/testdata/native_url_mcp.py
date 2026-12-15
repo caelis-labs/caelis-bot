@@ -102,8 +102,8 @@ def serve():
                 key=(owner,case);step=model_steps.get(key,0)+1;model_steps[key]=step
                 model_evidence.append({'owner':owner,'case':case,'step':step,'toolOutputs':[str(v.get('output',''))[:2000] for v in inp if v.get('type')=='function_call_output']})
                 if case!='IDLE' and step==1:
-                    namespace='mcp__caelis_tasks' if owner=='A' else 'mcp__isolated_url_mock'
-                    name='bot_delegate' if owner=='A' else 'challenge'
+                    namespace='mcp__caelis_bot' if owner=='A' else 'mcp__isolated_url_mock'
+                    name='delegate' if owner=='A' else 'challenge'
                     args={'prompt':'URL_CASE='+case,'title':'Real URL '+case,'environment':environment} if owner=='A' else {'case':case}
                     item={'type':'function_call','id':'mock-tool-'+owner+'-'+case,'namespace':namespace,'name':name,'arguments':json.dumps(args),'call_id':'mock-call-'+owner+'-'+case}
                 else:

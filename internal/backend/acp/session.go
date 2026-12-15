@@ -142,7 +142,7 @@ func (e *Engine) launchSession(ctx context.Context, s *session, cwd, id string, 
 		if err != nil {
 			return nil, err
 		}
-		servers = append(servers, wire.McpServer{Stdio: &wire.McpServerStdio{Name: "caelis_tasks", Command: tools.Command, Args: append(append([]string{}, tools.Args...), path), Env: []wire.EnvVariable{}}})
+		servers = append(servers, wire.McpServer{Stdio: &wire.McpServerStdio{Name: "caelis_bot", Command: tools.Command, Args: append(append([]string{}, tools.Args...), path), Env: []wire.EnvVariable{}}})
 		selected, _ := client.pluginServers()
 		servers = append(servers, selected...)
 		nativeDiscovery := e.options.Agent.nativeWorkspaceDiscovery

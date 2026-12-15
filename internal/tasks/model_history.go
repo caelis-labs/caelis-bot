@@ -144,14 +144,6 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		m.mu.Lock()
 		view = m.state.Records[id].View
 		m.mu.Unlock()
-	} else if read != nil && read.Observed != nil {
-		// Summary already has a fresh observation. Read only the messages,
-		// without starting another owner read or acquiring a delivery receipt.
-		view = read.Observed.Task
-		if view.ID != id || view.Machine != machine || !view.StatusCurrent {
-			return api.TaskConversation{}, api.ErrWorkObservationChanged
-		}
-		token = api.TaskFinishToken(*read.Observed)
 	} else {
 		current, err := workerIO(m, machine, func() (api.Task, error) { return m.work.ReadWork(ctx, id) })
 		if err != nil {
@@ -165,9 +157,21 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 			token = m.currentResultToken(observed)
 		}
 	}
+	resultOnly := read != nil && read.ResultOnly
+	if resultOnly {
+		if token == "" || view.Status != "completed" {
+			return api.TaskConversation{Status: view.Status, Failure: view.Failure}, nil
+		}
+		// Ask for the existing owner projection in the same transcript read.
+		// A peer without matching turn evidence can still serve history.
+		ctx = workerread.WithHistory(ctx)
+	}
 	messages, err := workerIO(m, machine, func() ([]api.TaskConversationMessage, error) { return reader.ReadWorkConversation(ctx, id) })
 	if err != nil {
 		return api.TaskConversation{}, err
+	}
+	if resultOnly {
+		messages = workerread.Deliverable(observed, workerread.History(ctx), messages)
 	}
 	if messages == nil {
 		messages = []api.TaskConversationMessage{}
@@ -193,6 +197,12 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 		}
 	}
 	out := api.TaskConversation{Status: view.Status, Failure: view.Failure, Messages: messages}
+	if resultOnly {
+		if read.ResultFingerprint == "" {
+			out.Messages = nil
+		}
+		return out, nil
+	}
 	if history := workerread.History(ctx); history != nil && history.Items != nil {
 		history.Items = scopeWorkerItems(id, history.Items)
 		out.History = history

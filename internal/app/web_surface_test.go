@@ -69,13 +69,19 @@ func TestBotAndWebReadSameOriginalTaskConversation(t *testing.T) {
 		t.Helper()
 		query["type"], query["task"] = "read", "original-task"
 		raw, _ := json.Marshal(map[string]any{"request": query})
-		return r.CallTool(t.Context(), "bot_tasks", raw)
+		return r.CallTool(t.Context(), "tasks", raw)
 	}
-	page := call(map[string]any{"offset": 1, "limit": 1})
+	// This legacy owner has history but no native execution or final-answer evidence.
+	result := call(map[string]any{})
+	data, ok := result.StructuredContent["data"].(map[string]any)
+	if result.IsError || !ok || data["verified"] != false || data["messages"] != nil {
+		t.Fatal("default read presented an unverified history message as a result")
+	}
+	page := call(map[string]any{"view": "history", "offset": 1, "limit": 1})
 	if page.IsError || !reflect.DeepEqual(page.StructuredContent["data"].(map[string]any)["messages"], web.Messages[1:]) {
 		t.Fatal("Bot page lost the Web final message")
 	}
-	detail := call(map[string]any{"messageId": web.Messages[1].ID})
+	detail := call(map[string]any{"view": "history", "messageId": web.Messages[1].ID})
 	if detail.IsError || !reflect.DeepEqual(detail.StructuredContent["data"].(map[string]any)["message"], web.Messages[1]) {
 		t.Fatal("Bot detail changed original message identity")
 	}
@@ -83,7 +89,7 @@ func TestBotAndWebReadSameOriginalTaskConversation(t *testing.T) {
 	if failed, err := a.SurfaceTaskConversation(t.Context(), "original-task"); err == nil || failed.Messages != nil {
 		t.Fatal("Web converted a native read failure to empty success")
 	}
-	failed := call(map[string]any{})
+	failed := call(map[string]any{"view": "history"})
 	if !failed.IsError || failed.StructuredContent["error"].(map[string]string)["code"] != "native_history_unreadable" {
 		t.Fatal("Bot hid a real native read failure")
 	}

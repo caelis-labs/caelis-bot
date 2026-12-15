@@ -18,7 +18,7 @@ func (f *sourceAdmissionFixture) WorkAdmission(ctx context.Context) error {
 	return f.Session.WorkAdmission(ctx)
 }
 
-// Exercise the native source predicate through Manager and bot_delegate. Native
+// Exercise the native source predicate through Manager and delegate. Native
 // work creation is a counted fixture; no real model or remote Worker is invoked.
 func TestDelegateContinuesAuthorizedWorkFromReportContext(t *testing.T) {
 	s := fixtureSession(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected native request") })
@@ -38,7 +38,7 @@ func TestDelegateContinuesAuthorizedWorkFromReportContext(t *testing.T) {
 	invoke := func(kind, id string) api.ToolResult {
 		ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "caelis", CallID: kind + ":" + id, CaelisMCP: true})
 		args, _ := json.Marshal(map[string]string{"prompt": "synthetic assignment", "workspace": root})
-		return r.CallTool(ctx, "bot_delegate", args)
+		return r.CallTool(ctx, "delegate", args)
 	}
 	for _, id := range []string{"first", "second"} {
 		if out := invoke("user", id); out.IsError {

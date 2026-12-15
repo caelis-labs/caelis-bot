@@ -52,7 +52,7 @@ func TestNativeRefusalReachesDelegateWithoutLeakingPrivateTail(t *testing.T) {
 			}
 			ctx := api.WithToolInvocation(testContext(t), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "original-refusal"})
 			raw, _ := json.Marshal(args)
-			out := r.CallTool(ctx, "bot_delegate", raw)
+			out := r.CallTool(ctx, "delegate", raw)
 			failure, ok := out.StructuredContent["error"].(map[string]string)
 			if !ok || !out.IsError || failure["reason"] != "native_rejected" || failure["detail"] != "native policy refused; [private details omitted]" || calls.Load() != 1 {
 				t.Fatalf("lost original refusal: %#v (calls %d)", out.StructuredContent, calls.Load())
@@ -62,7 +62,7 @@ func TestNativeRefusalReachesDelegateWithoutLeakingPrivateTail(t *testing.T) {
 				t.Fatal("private cause leaked")
 			}
 			// Repeating the exact invocation reads its receipt instead of dispatching.
-			r.CallTool(ctx, "bot_delegate", raw)
+			r.CallTool(ctx, "delegate", raw)
 			if calls.Load() != 1 {
 				t.Fatal("original refusal replayed")
 			}

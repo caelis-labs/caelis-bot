@@ -2,7 +2,6 @@ package bot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -14,6 +13,28 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 	r.mu.Unlock()
 	if port == nil {
 		return compactError("unavailable", errors.New("Worker interactions unavailable"))
+	}
+	if q["present"] == true {
+		var receipt api.Receipt
+		var err error
+		switch str(q, "type") {
+		case "answer":
+			presenter, ok := port.(api.WorkerQuestionPresenter)
+			if !ok {
+				return compactError("unavailable", errors.New("original Worker question presentation unavailable"))
+			}
+			receipt, err = presenter.PresentWorkerQuestion(ctx, str(q, "question"), nil)
+		case "decide":
+			presenter, ok := port.(api.WorkerApprovalPresenter)
+			if !ok {
+				return compactError("unavailable", errors.New("original Worker approval presentation unavailable"))
+			}
+			receipt, err = presenter.PresentWorkerApproval(ctx, str(q, "approval"))
+		}
+		if err != nil || receipt.Outcome != "accepted" {
+			return compactError("presentation_unavailable", errors.New("Read the original request to check its current state."))
+		}
+		return compactValue(map[string]any{"ok": true, "outcome": "presented", "data": receipt, "guidance": "Original card requested. No answer or decision was sent. Check that it remains pending before responding within the original authority."}, false)
 	}
 	switch str(q, "type") {
 	case "list":
@@ -44,27 +65,6 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 		}
 		approval, err := port.DecideWorkerApproval(ctx, decision)
 		return decisionResult(decision.ID, approval, err)
-	case "present":
-		presenter, ok := port.(api.WorkerQuestionPresenter)
-		if !ok {
-			return compactError("unavailable", errors.New("original Worker question presentation unavailable"))
-		}
-		var presentation *api.QuestionPresentation
-		if raw, ok := q["presentation"]; ok {
-			encoded, err := json.Marshal(raw)
-			if err != nil {
-				return compactError("invalid_arguments", err)
-			}
-			presentation = &api.QuestionPresentation{}
-			if err := json.Unmarshal(encoded, presentation); err != nil {
-				return compactError("invalid_arguments", err)
-			}
-		}
-		receipt, err := presenter.PresentWorkerQuestion(ctx, str(q, "question"), presentation)
-		if err != nil {
-			return compactError("question_presentation", err)
-		}
-		return compactValue(map[string]any{"ok": receipt.Outcome == "accepted", "outcome": receipt.Outcome, "data": receipt}, receipt.Outcome != "accepted")
 	case "answer":
 		receipt, err := port.AnswerWorkerQuestion(ctx, str(q, "question")+"@"+str(q, "binding"), str(q, "value"), str(q, "requestId"))
 		if err != nil {
@@ -140,7 +140,7 @@ func decisionValidationReason(err error) string {
 }
 
 func approvalRead(id string) map[string]any {
-	return map[string]any{"tool": "bot_interactions", "request": map[string]any{"type": "read", "kind": "approval", "id": id}}
+	return map[string]any{"tool": "interactions", "request": map[string]any{"type": "read", "kind": "approval", "id": id}}
 }
 
 func approvalGuidance(a api.Approval) string {

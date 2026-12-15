@@ -98,10 +98,12 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 		for file, required := range map[string][]string{
-			"events.md":     {"New external event callbacks are retired", "read_callback", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
-			"follow-ups.md": {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
-			"reminders.md":  {"legacy callback letters"},
-			"recovery.md":   {"one-shot timed wake", "read_callback"},
+			"tasks.md":        {"`models` `environments`", "`models` `list`", "`model.efforts`", "`verified`", "`data.nextCursor`"},
+			"interactions.md": {`"present":true`, `"type":"decide"`, `"type":"answer"`, "user-only"},
+			"events.md":       {"New external event callbacks are retired", "letter:<id>", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
+			"follow-ups.md":   {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
+			"reminders.md":    {"legacy callback letters"},
+			"recovery.md":     {"one-shot timed wake", "letter:<id>"},
 		} {
 			body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", file))
 			if err != nil {
@@ -322,14 +324,8 @@ func TestInstalledTaskRouting(t *testing.T) {
 		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
 		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
 		"On `worker_result`", "grants no new authority", "verify each task separately", "one combined update",
-		`type:"read"`, "original task handle", `view:"full"`,
-		"outer `resultFingerprint`", "Repeat it unchanged on every cursor and page", "same fingerprint",
-		"Verify the artifacts", "`observe` once", `view:"summary"`, "first read's `resultFingerprint`", "needs no cursor",
-		"Never substitute a fingerprint", "`observation_changed`", "from the first page", "keep the task open",
-		"`observe` schema lacks `view`", "all chunks", "`data.nextCursor`",
-		"`finish`", "terminal, idle", "valid `finishToken`", "`statusCurrent` is false", "incomplete question counts",
-		"leave the task open", "`bot_interactions`",
-		"bounded result retrieval", "Do not infer polling solely", "same tool or for the same task",
+		"original task handle", `{"request":{"type":"read","task":"<task>"}}`, "`data.nextCursor`", "`verified` is false", `view:"history"`,
+		"Verify the artifacts", "Native terminal state", "Pending questions and approvals", `view:"status"`,
 		"`pendingApprovals`", "`pendingQuestions`", "`unconfirmedApprovals`", "`unconfirmedAnswers`",
 	} {
 		var found bool

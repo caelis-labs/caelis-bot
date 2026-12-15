@@ -81,13 +81,15 @@ func TestWindowsCaelisApplicationUpdatePreservesActiveWork(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		emit := func(v any) { data, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", data) }
 		if marker == "CASE_APP_RESIDENT_HOLD" && delegated.CompareAndSwap(false, true) {
-			args := `{"title":"Application update worker","prompt":"CASE_APP_WORKER_HOLD"}`
+			code := `await tools.search({name:"caelis_bot__delegate"}); return await tools.call("caelis_bot__delegate",{"title":"Application update worker","prompt":"CASE_APP_WORKER_HOLD"});`
+			payload, _ := json.Marshal(map[string]string{"code": code})
+			args := string(payload)
 			if _, responses := body["input"]; responses {
-				emit(map[string]any{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"id": id, "type": "function_call", "call_id": id, "name": "bot_delegate"}})
+				emit(map[string]any{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"id": id, "type": "function_call", "call_id": id, "name": "js_exec"}})
 				emit(map[string]any{"type": "response.function_call_arguments.delta", "item_id": id, "output_index": 0, "delta": args})
-				emit(map[string]any{"type": "response.completed", "response": map[string]any{"model": body["model"], "status": "completed", "output": []any{map[string]any{"id": id, "type": "function_call", "call_id": id, "name": "bot_delegate", "arguments": args}}}})
+				emit(map[string]any{"type": "response.completed", "response": map[string]any{"model": body["model"], "status": "completed", "output": []any{map[string]any{"id": id, "type": "function_call", "call_id": id, "name": "js_exec", "arguments": args}}}})
 			} else {
-				emit(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function", "function": map[string]any{"name": "bot_delegate", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+				emit(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function", "function": map[string]any{"name": "js_exec", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
 			}
 			fmt.Fprint(w, "data: [DONE]\n\n")
 			return

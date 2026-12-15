@@ -64,7 +64,7 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		return nil
 	}
 	turn := value(e.TurnId)
-	if e.Kind == "caelis/lifecycle" && e.Lifecycle != nil {
+	if e.Kind == "caelis/lifecycle" && e.Lifecycle != nil && e.ParentTool == nil {
 		switch e.Lifecycle.State {
 		case "completed", "failed", "cancelled", "interrupted", "stopped":
 			p.finish(turn)
@@ -199,10 +199,12 @@ func (p *workerTranscript) markFinal(turn string) {
 			continue
 		}
 		message := p.Items[p.index[native]]
-		if message.Role == "assistant" && message.Text != "" {
+		if message.Role != "assistant" {
+			return
+		}
+		if message.Text != "" {
 			p.Final[native] = true
 		}
-		return
 	}
 }
 

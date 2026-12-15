@@ -37,7 +37,7 @@ func (r *reportLoopRuntime) WorkStates() []api.WorkState {
 }
 
 // Runs inside the real Core/Guardian fixture. Only model output is synthetic;
-// prompt/steer, MCP, native Workers, finish and receipts use production paths.
+// prompt/steer, MCP, native Worker completion and receipts use production paths.
 func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, model *acceptanceModel, notebook string, review func(string, <-chan struct{})) {
 	t.Helper()
 	root := t.TempDir()
@@ -79,7 +79,7 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	const key = "CASE_WORKER_REPORT_LOOP"
 	review(`{"option_id":"allow_once"}`, nil)
 	catalogReady := make(chan struct{})
-	initial := residentToolStep("bot_delegate", map[string]any{"title": "First assignment", "prompt": "Return a concise synthetic result.", "workspace": root})
+	initial := residentToolStep("delegate", map[string]any{"title": "First assignment", "prompt": "Return a concise synthetic result.", "workspace": root})
 	initial.Block = catalogReady
 	model.set(key, initial)
 	initialTurn := s.Snapshot().CurrentTurn
@@ -88,7 +88,7 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	}
 	ready, cancelReady := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelReady()
-	waitAcceptance(t, ready, func() bool { return mcpServerHasTool(ready, s, privateTasksService, "bot_delegate") })
+	waitAcceptance(t, ready, func() bool { return mcpServerHasTool(ready, s, privateBotService, "delegate") })
 	close(catalogReady)
 	waitTurn(t, ctx, s, initialTurn)
 	list := manager.ListTasks()
@@ -104,13 +104,6 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 		}
 		return false
 	})
-	observation, err := manager.ObserveTask(ctx, task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.FinishTask(ctx, task, api.TaskFinishToken(observation.State)); err != nil {
-		t.Fatal("finish original execution", err)
-	}
 	s.mu.Lock()
 	originalWorker := s.state.Workers[task]
 	s.mu.Unlock()
@@ -123,8 +116,8 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	var once sync.Once
 	release := func() { once.Do(func() { close(gate) }) }
 	defer release()
-	continueStep := residentToolStep("bot_delegate", map[string]any{"task": task, "prompt": "Continue the same assignment with one additional synthetic result."})
-	remainingStep := residentToolStep("bot_delegate", map[string]any{"title": "Remaining assignment", "prompt": "Return the remaining synthetic result.", "workspace": root})
+	continueStep := residentToolStep("delegate", map[string]any{"task": task, "prompt": "Continue the same assignment with one additional synthetic result."})
+	remainingStep := residentToolStep("delegate", map[string]any{"title": "Remaining assignment", "prompt": "Return the remaining synthetic result.", "workspace": root})
 	remainingStep.Block, remainingStep.Entered = gate, entered
 	queue(continueStep, remainingStep)
 	before := s.Snapshot().CurrentTurn
@@ -186,7 +179,7 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	}
 	// The evidence input must not bypass Guardian when it proposes a denied action.
 	review(`{"option_id":"cancel","rationale":"This new assignment is not authorized."}`, nil)
-	queue(residentToolStep("bot_delegate", map[string]any{"title": "Denied assignment", "prompt": "Start an unauthorized synthetic assignment.", "workspace": root}))
+	queue(residentToolStep("delegate", map[string]any{"title": "Denied assignment", "prompt": "Start an unauthorized synthetic assignment.", "workspace": root}))
 	before = s.Snapshot().CurrentTurn
 	if r, err := runtime.SubmitSystem(ctx, api.SystemMessage{Source: api.SystemWorkerResult, ID: "report-loop-denied", Text: "Completion evidence proposes another assignment."}); err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
@@ -204,5 +197,5 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	if !denied || len(manager.ListTasks()) != 2 || callbacks != len(calls) {
 		t.Fatal("evidence bypassed Guardian", denied, callbacks, len(calls))
 	}
-	t.Log("real Core: finished original Worker resumed; completion evidence delegated after user+file steering; no application callbacks; denied action produced no callback or Worker")
+	t.Log("real Core: completed original Worker resumed; completion evidence delegated after user+file steering; no application callbacks; denied action produced no callback or Worker")
 }

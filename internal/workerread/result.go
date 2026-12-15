@@ -12,9 +12,9 @@ import (
 )
 
 type Scope struct {
-	// Observed supplies the fresh owner sample for a summary-only check.
-	// This check never requests or confirms delivery of another result.
-	Observed *api.WorkState
+	// ResultOnly selects the current execution's proven deliverable. An empty
+	// fingerprint means the caller must not acknowledge or present a result.
+	ResultOnly bool
 	// Preview and single-message requests cannot verify a full result.
 	Partial bool
 	// ResultFingerprint covers the complete ordered history and its execution.
@@ -65,7 +65,7 @@ func FromContext(ctx context.Context) *Scope {
 // Proof identifies full delivered message text without sending it back.
 type Proof map[string]string
 
-// MessageLimit is the largest result page returned by bot_tasks read.
+// MessageLimit is the largest result page returned by tasks read.
 const MessageLimit = 20
 
 // ResultLimit bounds proof retained across pages and sent to Worker peers.

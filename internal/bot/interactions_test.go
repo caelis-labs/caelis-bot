@@ -35,22 +35,22 @@ func TestBotWorkerInteractionToolPreservesNativeFields(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &workerInteractionFixture{}
 	r.ConfigureWorkerInteractions(f)
-	listed := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"list"}}`)
+	listed := invokeCompact(t, r, "interactions", `{"request":{"type":"list"}}`)
 	data := listed.StructuredContent["data"].(map[string]any)
 	if len(data["approvals"].([]api.Approval)) != 1 || len(data["questions"].([]api.WorkerQuestion)) != 1 {
 		t.Fatal("Worker interactions not offered to Bot", data)
 	}
-	invokeCompact(t, r, "bot_interactions", `{"request":{"type":"decide","approval":"native-worker","choice":"once","answers":{"reason":["read only"]}}}`)
+	invokeCompact(t, r, "interactions", `{"request":{"type":"decide","approval":"native-worker","choice":"once","answers":{"reason":["read only"]}}}`)
 	if f.decision.ID != "native-worker" || f.decision.Choice != "once" || f.decision.Answers["reason"][0] != "read only" {
 		t.Fatalf("native Worker decision altered: %+v", f.decision)
 	}
-	invokeCompact(t, r, "bot_interactions", `{"request":{"type":"answer","question":"Q7","binding":"original-binding","value":"2","requestId":"stable-worker-answer"}}`)
+	invokeCompact(t, r, "interactions", `{"request":{"type":"answer","question":"Q7","binding":"original-binding","value":"2","requestId":"stable-worker-answer"}}`)
 	if f.answer != "2" {
 		t.Fatal("Worker answer missing", f.answer)
 	}
 	approved := false
 	for _, name := range botpolicy.ApprovedTools() {
-		approved = approved || name == "bot_interactions"
+		approved = approved || name == "interactions"
 	}
 	if !approved {
 		t.Fatal("Guardian tool would itself wait for an unrelated Bot tool approval")
@@ -58,7 +58,7 @@ func TestBotWorkerInteractionToolPreservesNativeFields(t *testing.T) {
 }
 
 func (f *workerInteractionFixture) PresentWorkerQuestion(_ context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
-	if id != "Q7" || presentation == nil || presentation.Title != "Which demo connection?" {
+	if id != "Q7" || presentation != nil {
 		return api.Receipt{Outcome: "rejected"}, nil
 	}
 	return api.Receipt{ID: id, Outcome: "accepted"}, nil
@@ -67,9 +67,25 @@ func TestPresentOriginalWorkerQuestionDoesNotAnswerOrDecide(t *testing.T) {
 	r, _, _ := fixture(t)
 	f := &workerInteractionFixture{}
 	r.ConfigureWorkerInteractions(f)
-	result := invokeCompact(t, r, "bot_interactions", `{"request":{"type":"present","question":"Q7","presentation":{"title":"Which demo connection?","context":"For the isolated demo only.","options":["Manual login","Existing connection"]}}}`)
-	if result.StructuredContent["outcome"] != "accepted" || f.answer != "" || f.decision.ID != "" {
+	for _, body := range []string{
+		`{"type":"present","question":"Q7"}`,
+		`{"type":"answer","question":"Q7","present":false}`,
+		`{"type":"answer","question":"Q7","present":true,"presentation":{}}`,
+		`{"type":"answer","question":"Q7","present":true,"binding":"b","value":"1","requestId":"other"}`,
+		`{"type":"decide","approval":"native-worker","present":true,"choice":"once"}`,
+		`{"type":"decide","approval":"native-worker","present":true,"answers":{}}`,
+	} {
+		if out := r.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":`+body+`}`)); !out.IsError {
+			t.Fatal("conflicting presentation accepted", body)
+		}
+	}
+	result := invokeCompact(t, r, "interactions", `{"request":{"type":"answer","question":"Q7","present":true}}`)
+	if result.StructuredContent["outcome"] != "presented" || f.answer != "" || f.decision.ID != "" {
 		t.Fatal(result, f)
+	}
+	invokeCompact(t, r, "interactions", `{"request":{"type":"answer","question":"Q7","binding":"original-binding","value":"2","requestId":"stable-worker-answer"}}`)
+	if f.answer != "2" {
+		t.Fatal("lost answer after presentation")
 	}
 }
 
@@ -92,7 +108,7 @@ func TestDecisionReceiptsSeparateDeliveryFromExecution(t *testing.T) {
 			f.err = context.DeadlineExceeded
 		}
 		r.ConfigureWorkerInteractions(f)
-		out := r.CallTool(t.Context(), "bot_interactions", encoded(map[string]any{"request": map[string]string{"type": "decide", "approval": "native-worker", "choice": "once"}}))
+		out := r.CallTool(t.Context(), "interactions", encoded(map[string]any{"request": map[string]string{"type": "decide", "approval": "native-worker", "choice": "once"}}))
 		v := out.StructuredContent
 		if f.decision.Choice != "once" || f.decision.ID != "native-worker" || str(v, "guidance") == "" {
 			t.Errorf("missing receipt guidance for %q", status)
@@ -105,7 +121,7 @@ func TestDecisionReceiptsSeparateDeliveryFromExecution(t *testing.T) {
 		}
 		next, _ := v["next"].(map[string]any)
 		request, _ := next["request"].(map[string]any)
-		if !out.IsError || v["ok"] != false || next["tool"] != "bot_interactions" || request["type"] != "read" || request["kind"] != "approval" || request["id"] != "native-worker" {
+		if !out.IsError || v["ok"] != false || next["tool"] != "interactions" || request["type"] != "read" || request["kind"] != "approval" || request["id"] != "native-worker" {
 			t.Errorf("no exact reconciliation for %q", status)
 		}
 		if (status == "" || status == "unknown") && v["outcome"] != "unknown" {

@@ -334,3 +334,29 @@ func TestResidentImageUpgradeDoesNotAdoptCurrentFile(t *testing.T) {
 		t.Fatal("live image bytes differ", err)
 	}
 }
+
+func TestResidentMCPMigrationKeepsOneOwnerAndRejectsCollisions(t *testing.T) {
+	dir := t.TempDir()
+	launch := func(name, file string) wire.SessionMCPServer {
+		return wire.SessionMCPServer{Name: name, Transport: "stdio", WorkDir: &dir, Command: pointer("bot"), Args: []string{"--bot-tools", filepath.Join(dir, ".bot-runtime", file)}}
+	}
+	old := launch("caelis_tasks", "resident-mcp.json")
+	current := launch("caelis_bot", "resident-mcp-v2.json")
+	other := wire.SessionMCPServer{Name: "external", Transport: "stdio", Command: pointer("helper")}
+	resident := []wire.SessionMCPServer{current}
+	servers := []wire.SessionMCPServer{old, other, current}
+	for range 2 {
+		next, err := withResidentMCP(servers, resident)
+		if err != nil || !slices.EqualFunc(next, []wire.SessionMCPServer{other, current}, sameMCPServer) {
+			t.Fatal("migration lost original scope", err)
+		}
+		servers = next
+	}
+	for _, name := range []string{"caelis_tasks", "caelis_bot"} {
+		foreign := other
+		foreign.Name = name
+		if _, err := withResidentMCP([]wire.SessionMCPServer{foreign}, resident); err == nil {
+			t.Fatal("replaced external server", name)
+		}
+	}
+}

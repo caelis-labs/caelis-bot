@@ -28,8 +28,7 @@ type Bridge struct {
 	listener       *localipc.Listener
 	token          string
 	caelisMCPToken string
-	caelisCatalog  []api.ToolDefinition
-	services       []api.ToolService
+	catalog        []api.ToolDefinition
 	once           sync.Once
 	done           chan struct{}
 	wg             sync.WaitGroup
@@ -175,16 +174,13 @@ func Serve(r *Runtime) (*Bridge, error) {
 		return nil, e
 	}
 	b := &Bridge{runtime: r, listener: listener, done: make(chan struct{})}
+	b.catalog = r.Definitions()
 	_, acpResident := r.engine.(api.ResidentMCPInvocation)
 	if r.provider == "caelis" || acpResident {
 		b.caelisMCPToken = rand.Text()
-		b.caelisCatalog = r.Definitions()
 	} else {
 		b.token = rand.Text()
-		b.services = []api.ToolService{
-			{Name: "caelis_tasks", Token: rand.Text(), Tools: []string{"bot_tasks", "bot_delegate", "bot_interactions"}},
-			{Name: "caelis_schedule", Token: rand.Text(), Tools: []string{"bot_schedule", "bot_schedule_update"}},
-		}
+
 	}
 	b.life, b.cancel = context.WithCancel(context.Background())
 	go func() {
@@ -213,67 +209,61 @@ func Serve(r *Runtime) (*Bridge, error) {
 				var out api.ToolResult
 				var delivery <-chan bool
 				callCtx := context.Background()
-				if req.compact() {
-					reportDelivery := req.ReportDelivery && (req.Name == "bot_tasks" || req.Name == "bot_schedule")
-					if reportDelivery || req.Name == "bot_delegate" || req.Name == "bot_interactions" || req.Version == caelisMCPBridgeVersion {
-						ctx, cancel := context.WithTimeout(b.life, timeout)
-						defer cancel()
-						callCtx = ctx
-						// One request per connection. Caller loss cancels preparation
-						// and transport; it never settles an already dispatched effect.
-						if reportDelivery {
-							acknowledged := make(chan bool, 1)
-							delivery = acknowledged
-							rest := io.MultiReader(dec.Buffered(), conn)
-							go func() {
-								ok := readDeliveryMarker(rest)
-								if !ok {
-									cancel()
-								}
-								acknowledged <- ok
-							}()
-						} else {
-							go func() { _, _ = io.Copy(io.Discard, conn); cancel() }()
-						}
+				reportDelivery := req.ReportDelivery && (req.Name == "tasks" || req.Name == "schedule")
+				if reportDelivery || req.Name == "delegate" || req.Name == "interactions" || req.Version == caelisMCPBridgeVersion {
+					ctx, cancel := context.WithTimeout(b.life, timeout)
+					defer cancel()
+					callCtx = ctx
+					// One request per connection. Caller loss cancels preparation
+					// and transport; it never settles an already dispatched effect.
+					if reportDelivery {
+						acknowledged := make(chan bool, 1)
+						delivery = acknowledged
+						rest := io.MultiReader(dec.Buffered(), conn)
+						go func() {
+							ok := readDeliveryMarker(rest)
+							if !ok {
+								cancel()
+							}
+							acknowledged <- ok
+						}()
+					} else {
+						go func() { _, _ = io.Copy(io.Discard, conn); cancel() }()
 					}
-					if req.Version == caelisMCPBridgeVersion {
-						r.mu.Lock()
-						engine := r.engine
-						started := engine != nil
-						r.mu.Unlock()
-						if !started {
-							_ = json.NewEncoder(conn).Encode(compactError("runtime_unavailable", errors.New("Bot resident Runtime is unavailable.")))
+				}
+				if req.Version == caelisMCPBridgeVersion {
+					r.mu.Lock()
+					engine := r.engine
+					started := engine != nil
+					r.mu.Unlock()
+					if !started {
+						_ = json.NewEncoder(conn).Encode(compactError("runtime_unavailable", errors.New("Bot resident Runtime is unavailable.")))
+						return
+					}
+					// Standard MCP supplies a transport call ID, with no
+					// native Session, Turn or user channel attribution.
+					invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), CaelisMCP: true}
+					if source, ok := engine.(api.ResidentMCPInvocation); ok {
+						var valid bool
+						invocation, valid = source.ResidentMCPInvocation(req.Scope, string(req.ID))
+						if !valid {
+							_ = json.NewEncoder(conn).Encode(compactError("invocation_unavailable", errors.New("The original resident turn is unavailable.")))
 							return
 						}
-						// Standard MCP supplies a transport call ID, with no
-						// native Session, Turn or user channel attribution.
-						invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), CaelisMCP: true}
-						if source, ok := engine.(api.ResidentMCPInvocation); ok {
-							var valid bool
-							invocation, valid = source.ResidentMCPInvocation(req.Scope, string(req.ID))
-							if !valid {
-								_ = json.NewEncoder(conn).Encode(compactError("invocation_unavailable", errors.New("The original resident turn is unavailable.")))
-								return
-							}
-						}
-						callCtx = api.WithToolInvocation(callCtx, invocation)
-					} else if r.provider == "codex" {
-						r.mu.Lock()
-						runtime, ok := r.engine.(api.ConversationRuntime)
-						r.mu.Unlock()
-						if ok {
-							state := runtime.ConversationState()
-							invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), Session: state.Session,
-								Turn: state.Turn, TurnKey: state.TurnKey, ChatOwner: state.ChatOwner}
-							callCtx = api.WithToolInvocation(callCtx, invocation)
-						}
 					}
-					out = r.CallTool(callCtx, req.Name, req.Arguments)
-				} else if req.Version == 0 || req.Version == 1 {
-					out = r.callLegacyTool(context.Background(), req.Name, req.Arguments)
-				} else {
-					out = result(nil, errors.New("unsupported Bot tool version"))
+					callCtx = api.WithToolInvocation(callCtx, invocation)
+				} else if r.provider == "codex" {
+					r.mu.Lock()
+					runtime, ok := r.engine.(api.ConversationRuntime)
+					r.mu.Unlock()
+					if ok {
+						state := runtime.ConversationState()
+						invocation := api.ToolInvocation{Provider: r.provider, CallID: string(req.ID), Session: state.Session,
+							Turn: state.Turn, TurnKey: state.TurnKey, ChatOwner: state.ChatOwner}
+						callCtx = api.WithToolInvocation(callCtx, invocation)
+					}
 				}
+				out = r.CallTool(callCtx, req.Name, req.Arguments)
 				reply := bridgeToolResult{toolResult: out, AwaitDelivery: delivery != nil && out.OnDelivery != nil}
 				if err := json.NewEncoder(conn).Encode(reply); err == nil && reply.AwaitDelivery {
 					select {
@@ -289,26 +279,13 @@ func Serve(r *Runtime) (*Bridge, error) {
 }
 
 func (b *Bridge) authorizes(req toolRequest) bool {
-	if req.Version == caelisMCPBridgeVersion {
-		return b.caelisMCPToken != "" && b.life.Err() == nil && len(req.ID) != 0 &&
-			slices.ContainsFunc(b.caelisCatalog, func(tool api.ToolDefinition) bool { return tool.Name == req.Name }) &&
-			subtle.ConstantTimeCompare([]byte(req.Token), []byte(b.caelisMCPToken)) == 1
-	}
+	token, version := b.token, 2
 	if b.caelisMCPToken != "" {
-		return false
+		token, version = b.caelisMCPToken, caelisMCPBridgeVersion
 	}
-	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(b.token)) == 1 {
-		return true
-	}
-	if req.Version != 2 {
-		return false
-	}
-	for _, service := range b.services {
-		if subtle.ConstantTimeCompare([]byte(req.Token), []byte(service.Token)) == 1 {
-			return slices.Contains(service.Tools, req.Name)
-		}
-	}
-	return false
+	return token != "" && b.life.Err() == nil && req.Version == version && len(req.ID) != 0 &&
+		subtle.ConstantTimeCompare([]byte(req.Token), []byte(token)) == 1 &&
+		slices.ContainsFunc(b.catalog, func(tool api.ToolDefinition) bool { return tool.Name == req.Name })
 }
 
 func (b *Bridge) Config(executable string) *api.ToolConnection {
@@ -318,12 +295,16 @@ func (b *Bridge) Config(executable string) *api.ToolConnection {
 		config.PublishScopedMCP = b.publishScopedMCP
 		return config
 	}
-	raw, _ := json.Marshal(b.runtime.Definitions())
+	raw, _ := json.Marshal(b.catalog)
 	config.Env = map[string]string{
 		"CAELIS_BOT_ENDPOINT": b.listener.Endpoint(), "CAELIS_BOT_TOKEN": b.token, "CAELIS_BOT_TOOLS_VERSION": "2",
-		"CAELIS_BOT_TOOL_CATALOG": string(raw),
+		"CAELIS_BOT_TOOL_CATALOG": string(raw), "CAELIS_BOT_SERVICE_NAME": "caelis_bot",
 	}
-	config.ApprovedTools, config.Services = botpolicy.ApprovedTools(), b.services
+	for _, name := range botpolicy.ApprovedTools() {
+		if slices.ContainsFunc(b.catalog, func(tool api.ToolDefinition) bool { return tool.Name == name }) {
+			config.ApprovedTools = append(config.ApprovedTools, name)
+		}
+	}
 	return config.Clone()
 }
 
@@ -373,7 +354,7 @@ func runStdio(in io.Reader, out io.Writer, env func(string) string) error {
 
 // Existing stdio children may receive a catalog saved by an older release.
 func retiredStdioTool(name string) bool {
-	return name == "bot_gesture" || name == "bot_dream"
+	return strings.HasPrefix(name, "bot_")
 }
 
 func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool func(toolRequest) toolResult) error {
@@ -403,7 +384,7 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 		case "initialize":
 			name := env("CAELIS_BOT_SERVICE_NAME")
 			if name == "" {
-				name = "caelis-bot"
+				name = "caelis_bot"
 			}
 			value = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": name, "version": "0.1.0"}}
 		case "ping":
@@ -422,13 +403,13 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 						return errors.New("invalid native Bot catalog")
 					}
 					specs = slices.DeleteFunc(defs, func(d api.ToolDefinition) bool {
-						return d.Name == "bot_care" || d.Name == "bot_care_read" || retiredStdioTool(d.Name)
+						return retiredStdioTool(d.Name)
 					})
 				} else if env("CAELIS_BOT_TOOLS_VERSION") == "2" {
 					defs := toolDefinitions()
 					specs = defs
 				} else {
-					specs = toolSpecs()
+					specs = []api.ToolDefinition{}
 				}
 				value = map[string]any{"tools": specs}
 			case "tools/call":
@@ -466,7 +447,7 @@ func serveStdio(in io.Reader, out io.Writer, env func(string) string, callTool f
 }
 func forward(endpoint string, req toolRequest) toolResult {
 	out, uncertain := forwardOnce(endpoint, req)
-	if uncertain && req.compact() && req.Name == "bot_delegate" && len(req.ID) != 0 {
+	if uncertain && req.compact() && req.Name == "delegate" && len(req.ID) != 0 {
 		// Reuse the original MCP call identity exactly once. The Host and native
 		// Worker journals own reconciliation; a different ID could repeat work.
 		if retry, retryUncertain := forwardOnce(endpoint, req); !retryUncertain && (!retry.IsError || len(retry.StructuredContent) != 0) {
@@ -491,7 +472,7 @@ func forwardOnce(endpoint string, req toolRequest) (toolResult, bool) {
 		}
 	}()
 	_ = conn.SetDeadline(time.Now().Add(req.timeout()))
-	req.ReportDelivery = req.compact() && (req.Name == "bot_tasks" || req.Name == "bot_schedule")
+	req.ReportDelivery = req.compact() && (req.Name == "tasks" || req.Name == "schedule")
 	if e = json.NewEncoder(conn).Encode(req); e != nil {
 		return forwardFailure(req, "Bot request not confirmed; retain the original receipt"), true
 	}
@@ -517,12 +498,12 @@ func (req toolRequest) compact() bool {
 }
 
 func (req toolRequest) timeout() time.Duration {
-	if req.compact() && req.Name == "bot_interactions" {
+	if req.compact() && req.Name == "interactions" {
 		// An answer may need the original Worker owner to reconnect. Let it
 		// finish or retain its own uncertain receipt within its admission budget.
 		return api.WorkerAdmissionTimeout + 5*time.Second
 	}
-	if req.Name != "bot_delegate" || !req.compact() {
+	if req.Name != "delegate" || !req.compact() {
 		return 10 * time.Second
 	}
 	var input struct {
@@ -541,10 +522,10 @@ func forwardFailure(req toolRequest, message string) toolResult {
 	out := compactError("unconfirmed", errors.New(message))
 	out.StructuredContent["outcome"] = "unknown"
 	var next map[string]any
-	if req.Name == "bot_schedule_update" {
-		next = map[string]any{"tool": "bot_schedule", "request": map[string]any{"type": "list"}}
+	if req.Name == "schedule_update" {
+		next = map[string]any{"tool": "schedule", "request": map[string]any{"type": "list"}}
 	}
-	if req.Name == "bot_interactions" {
+	if req.Name == "interactions" {
 		var in struct {
 			Request struct{ Type, Approval string }
 		}

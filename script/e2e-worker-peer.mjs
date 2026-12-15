@@ -193,7 +193,7 @@ try{
  const ledger=JSON.parse(await readFile(join(A.data,'tasks.json'),'utf8'));
  const task=Object.values(ledger.records).find(v=>v.view.title==='Synthetic original CSV');assert.ok(task);const taskID=task.view.id;
  if(process.env.WORKER_PEER_FIRST_ADMISSION_LOSS==='1'){const originalOp=task.requests[0];await until('first original response lost',()=>relay.effects.some(v=>v.kind==='drop'&&v.task===taskID&&v.requestId===originalOp&&v.responseLost));assert.ok((await nativeStates(B.data)).some(v=>v.clientInputCounts[originalOp]===1));evidence.firstAdmissionLoss={task:taskID,operation:originalOp,responseLost:true,nativeInputs:1};}
- evidence.task=taskID;evidence.steps.push('Native approval reply confirmed; B executed once; A Agent used real bot_tasks read/file and native file read');
+ evidence.task=taskID;evidence.steps.push('Native approval reply confirmed; B executed once; A Agent used tasks read with a file handle and native file read');
  await a.goto(A.url+'/#task/'+taskID);
  const artifact=a.locator('.desktop-worker-pane .artifact-link').filter({hasText:'fixture-result.csv'}).first();await artifact.waitFor();await artifact.click();
  await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor();

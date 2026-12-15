@@ -82,3 +82,12 @@ func TestWorkTimelineStableChunksKeepToolBoundariesOnReopen(t *testing.T) {
 	tool("one", []wire.ToolCallContent{{Content: &wire.ToolCallContentContent{Type: "content", Content: wire.TextBlock("late results")}}})
 	check(fixtureEngine(t, options, true), "final_answer")
 }
+
+func TestWorkerAnswerStopsAtToolBoundary(t *testing.T) {
+	items := []api.Item{{Kind: "assistant", TurnKey: "t", Status: "completed", Text: "working"}, {Kind: "tool", TurnKey: "t", Status: "completed"}, {Kind: "assistant", TurnKey: "t", Status: "completed", Text: "one"}, {Kind: "assistant", TurnKey: "t", Status: "completed", Text: "two"}}
+	markWorkerAnswer(items[:2], "t")
+	markWorkerAnswer(items, "t")
+	if items[0].WorkerPhase != "" || items[2].WorkerPhase != "final_answer" || items[3].WorkerPhase != "final_answer" {
+		t.Fatal(items)
+	}
+}

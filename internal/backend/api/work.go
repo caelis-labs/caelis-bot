@@ -226,6 +226,10 @@ type QuestionClosure struct {
 type QuestionClosureReceiver interface {
 	ReceiveQuestionClosure(context.Context, QuestionClosure) error
 }
+type WorkerApprovalPresenter interface {
+	PresentWorkerApproval(context.Context, string) (Receipt, error)
+}
+
 type WorkerQuestionPresenter interface {
 	PresentWorkerQuestion(context.Context, string, *QuestionPresentation) (Receipt, error)
 }

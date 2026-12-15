@@ -85,7 +85,8 @@ type document struct {
 	AsyncReceipts              map[string]asyncQuestion `json:"asyncReceipts,omitempty"` // minimal uncertain input evidence, never actionable
 	AsyncClosed                map[string]asyncQuestion `json:"asyncClosed,omitempty"`   // retained generations, independent of recycled numbers and display identity
 	AsyncRetired               map[string]bool          `json:"asyncRetired,omitempty"`  // display retirement is independent of unknown answer receipts
-	AsyncActive                map[string]string        `json:"asyncActive,omitempty"`   // item ID -> exact question fingerprint
+	PresentedApprovals         map[string]string        `json:"presentedApprovals,omitempty"`
+	AsyncActive                map[string]string        `json:"asyncActive,omitempty"` // item ID -> exact question fingerprint
 }
 type Store struct {
 	lastSaveError          error // transient diagnostic; never a business-state receipt
@@ -713,6 +714,34 @@ func approvalIntro(a api.Approval) []string {
 		}
 	}
 	return lines
+}
+
+// Presenting a native card changes notification visibility only. Bind it to
+// the exact request so a recycled ID cannot inherit a prior presentation.
+func (s *Store) PresentWorkerApproval(a api.Approval) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fingerprint := catalogFingerprint(a)
+	if s.state.PresentedApprovals[a.ID] == fingerprint {
+		return nil
+	}
+	previous := s.state.PresentedApprovals
+	s.state.PresentedApprovals = maps.Clone(previous)
+	if previous == nil {
+		s.state.PresentedApprovals = make(map[string]string)
+	}
+	s.state.PresentedApprovals[a.ID] = fingerprint
+	if err := s.save(); err != nil {
+		s.state.PresentedApprovals = previous
+		return err
+	}
+	return nil
+}
+
+func (s *Store) PresentedApproval(a api.Approval) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.PresentedApprovals[a.ID] == catalogFingerprint(a)
 }
 
 func catalogFingerprint(a api.Approval) string {

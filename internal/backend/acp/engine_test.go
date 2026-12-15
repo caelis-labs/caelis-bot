@@ -100,7 +100,7 @@ func (a *fixtureAgent) NewSession(_ context.Context, in wire.NewSessionRequest) 
 	if a.mode == "auth-required" {
 		return wire.NewSessionResponse{}, wire.NewAuthRequired(nil)
 	}
-	if filepath.Base(in.Cwd) == "Notebook" && a.mode == "bridge" && (len(in.McpServers) != 1 || in.McpServers[0].Stdio == nil || in.McpServers[0].Stdio.Name != "caelis_tasks") {
+	if filepath.Base(in.Cwd) == "Notebook" && a.mode == "bridge" && (len(in.McpServers) != 1 || in.McpServers[0].Stdio == nil || in.McpServers[0].Stdio.Name != "caelis_bot") {
 		return wire.NewSessionResponse{}, wire.NewInvalidParams(nil)
 	}
 	if filepath.Base(in.Cwd) != "Notebook" && len(in.McpServers) != 0 {

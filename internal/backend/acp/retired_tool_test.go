@@ -68,7 +68,7 @@ func TestACPResidentRejectsRetiredDreamWithoutRotating(t *testing.T) {
 	in := `{"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":1,"method":"tools/list"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bot_dream","arguments":{"handoff":"Do not replace this turn."}}}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_schedule","arguments":{"request":{"type":"context"}}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"schedule","arguments":{"request":{"type":"context"}}}}
 `
 	var out bytes.Buffer
 	if err := bot.RunStdioArgs([]string{path}, strings.NewReader(in), &out); err != nil {
@@ -84,7 +84,7 @@ func TestACPResidentRejectsRetiredDreamWithoutRotating(t *testing.T) {
 			t.Fatalf("missing MCP reply %d: %v", id, err)
 		}
 		if id == 1 {
-			if bytes.Contains(reply.Result, []byte("bot_dream")) || !bytes.Contains(reply.Result, []byte("bot_schedule")) {
+			if bytes.Contains(reply.Result, []byte("bot_dream")) || !bytes.Contains(reply.Result, []byte("schedule")) {
 				t.Error("unexpected resident catalog")
 			}
 			continue

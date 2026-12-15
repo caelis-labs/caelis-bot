@@ -12,10 +12,10 @@ import (
 
 type finishFixture struct {
 	*Application
-	owner     *summaryOwner
-	id        string
-	call      func(map[string]any) api.ToolResult
-	fp, token string
+	owner *summaryOwner
+	id    string
+	call  func(map[string]any) api.ToolResult
+	token string
 }
 
 func newFinishFixture(t *testing.T, questions bool) *finishFixture {
@@ -32,50 +32,38 @@ func newFinishFixture(t *testing.T, questions bool) *finishFixture {
 			t.Fatal("question registration failed")
 		}
 	}
-	f.fp, f.token = f.verified(t)
+	f.token = api.TaskFinishToken(owner.states[id])
 	return f
 }
 
-func (f *finishFixture) summary(fp string) map[string]any {
-	return f.call(map[string]any{"type": "observe", "view": "summary", "resultFingerprint": fp}).StructuredContent["data"].(map[string]any)
-}
-
-func (f *finishFixture) verified(t *testing.T) (string, string) {
-	t.Helper()
-	out := f.call(map[string]any{"type": "read", "view": "full"})
-	fp, _ := out.StructuredContent["resultFingerprint"].(string)
-	token, _ := f.summary(fp)["finishToken"].(string)
-	legacy := f.call(map[string]any{"type": "observe"})
-	if out.IsError || fp == "" || token == "" || legacy.StructuredContent["data"].(map[string]any)["finishToken"] != token {
-		t.Fatal("expected matching summary and full tokens")
-	}
-	return fp, token
+func (f *finishFixture) summary() map[string]any {
+	return f.call(map[string]any{"type": "read", "view": "status"}).StructuredContent["data"].(map[string]any)
 }
 
 func (f *finishFixture) assertBlocked(t *testing.T, staleResult bool) {
 	t.Helper()
-	data := f.summary(f.fp)
-	if data["finishToken"] != "" || staleResult && data["task"].(map[string]any)["statusCurrent"] != false {
-		t.Error("unconfirmed operation authorized summary completion")
+	data := f.summary()
+	if data["finishToken"] != nil || staleResult && data["task"].(map[string]any)["statusCurrent"] != false {
+		t.Fatal("unconfirmed operation certified")
 	}
-	full := f.call(map[string]any{"type": "observe", "view": "full"})
-	if full.IsError || full.StructuredContent["data"].(map[string]any)["finishToken"] != "" {
-		t.Error("full observation unavailable or issued a new token")
+	read := f.call(map[string]any{"type": "read", "view": "history"})
+	if read.IsError || len(read.StructuredContent["data"].(map[string]any)["messages"].([]api.TaskConversationMessage)) != 2 {
+		t.Fatal("lost original messages")
 	}
-	read := f.call(map[string]any{"type": "read", "view": "full"})
-	if read.IsError || len(read.StructuredContent["data"].(map[string]any)["messages"].([]api.TaskConversationMessage)) != 2 || staleResult && read.StructuredContent["resultFingerprint"] != nil {
-		t.Error("lost original messages or certified stale execution")
-	}
-	if !f.call(map[string]any{"type": "finish", "token": f.token}).IsError || f.workerStates()[0].TaskEnded {
-		t.Fatal("old token ended task while original operation was unconfirmed")
+	if _, err := f.tasks.FinishTask(t.Context(), f.id, f.token); err == nil || f.workerStates()[0].TaskEnded {
+		t.Fatal("legacy finish bypassed pending operation")
 	}
 }
 
 func (f *finishFixture) finishCurrent(t *testing.T) {
 	t.Helper()
-	_, token := f.verified(t)
-	if f.call(map[string]any{"type": "finish", "token": token}).IsError || !f.workerStates()[0].TaskEnded {
-		t.Fatal("confirmed idle task could not finish")
+	// Only the retained host boundary handles legacy finish. Ordinary reads
+	// must leave the native question lifecycle untouched.
+	if f.call(map[string]any{"type": "read"}).IsError || f.workerStates()[0].TaskEnded {
+		t.Fatal("reading closed the task")
+	}
+	if _, err := f.tasks.FinishTask(t.Context(), f.id, api.TaskFinishToken(f.owner.states[f.id])); err != nil || !f.workerStates()[0].TaskEnded {
+		t.Fatal("legacy finish lost", err)
 	}
 }
 
@@ -88,7 +76,7 @@ func TestWorkerFinishWaitsForOriginalAnswer(t *testing.T) {
 	request := textchannel.WorkerAnswerRequestID(in, f.id, "question")
 	f.assertBlocked(t, true)
 	cards := f.textControl.AsyncButtonQuestions("question")
-	if cards[0].State != "unknown" || cards[0].Reason != "" || cards[1].State != "" || f.summary(f.fp)["unconfirmedAnswers"] != 1 {
+	if cards[0].State != "unknown" || cards[0].Reason != "" || cards[1].State != "" || f.summary()["unconfirmedAnswers"] != 1 {
 		t.Fatal("answer receipt or sibling question changed")
 	}
 	f.owner.receipt = "rejected"
@@ -96,7 +84,7 @@ func TestWorkerFinishWaitsForOriginalAnswer(t *testing.T) {
 	if err != nil || receipt.RequestID != request || receipt.Outcome != "rejected" || !f.reconcileWorkerQuestions(f.workerStates()) {
 		t.Fatal("original receipt not settled", err)
 	}
-	if f.textControl.ReadQuestionReceipt(q.ShortID, q.Fingerprint, "") != "rejected" || f.summary(f.fp)["pendingQuestions"] != 2 || len(f.owner.requestIDs) != 1 || f.owner.requestIDs[0] != request {
+	if f.textControl.ReadQuestionReceipt(q.ShortID, q.Fingerprint, "") != "rejected" || f.summary()["pendingQuestions"] != 2 || len(f.owner.requestIDs) != 1 || f.owner.requestIDs[0] != request {
 		t.Fatal("rejection lost original attempt, failed to reopen, or replayed native input")
 	}
 	f.finishCurrent(t)
@@ -120,7 +108,7 @@ func TestWorkerFinishDuringAnswerDispatch(t *testing.T) {
 		defer func() { close(release); <-done }()
 		f.assertBlocked(t, false)
 	}()
-	if f.summary(f.fp)["pendingQuestions"] != 2 || len(f.owner.requestIDs) != 0 {
+	if f.summary()["pendingQuestions"] != 2 || len(f.owner.requestIDs) != 0 {
 		t.Fatal("rejected claim was not restored")
 	}
 	f.finishCurrent(t)
@@ -149,7 +137,7 @@ func TestWorkerFinishAfterContinuation(t *testing.T) {
 				}
 				ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "delegate"})
 				args, _ := json.Marshal(map[string]string{"task": f.id, "prompt": "continue"})
-				out := f.owner.resident.CallTool(ctx, "bot_delegate", args)
+				out := f.owner.resident.CallTool(ctx, "delegate", args)
 				request := out.StructuredContent["data"].(map[string]any)["requestId"].(string)
 				if out.IsError != unknown || len(f.owner.requestIDs) != 1 || request != f.owner.requestIDs[0] || f.tasks.WorkerPendingFollowup(f.id) != "" {
 					t.Fatal("wrong delegation receipt or user follow-up identity")
@@ -174,7 +162,7 @@ func TestWorkerFinishAfterContinuation(t *testing.T) {
 			state := f.owner.states[f.id]
 			state.ExecutionKey = "new-execution"
 			f.owner.states[f.id] = state
-			if !f.call(map[string]any{"type": "finish", "token": f.token}).IsError {
+			if _, err := f.tasks.FinishTask(t.Context(), f.id, f.token); err == nil {
 				t.Fatal("prior token crossed executions")
 			}
 			f.finishCurrent(t)

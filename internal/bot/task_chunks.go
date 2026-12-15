@@ -35,6 +35,7 @@ func taskCursorOffset(q map[string]any, digest string, binding [sha256.Size]byte
 		return 0, nil
 	}
 	var offset int
+	strict := str(q, "type") == "read" && (str(q, "view") == "" || str(q, "view") == "result")
 	if len(token) == base64.RawURLEncoding.EncodedLen(taskCursorSize) {
 		raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 		if err != nil || len(raw) != taskCursorSize || raw[0] != 1 {
@@ -44,11 +45,13 @@ func taskCursorOffset(q map[string]any, digest string, binding [sha256.Size]byte
 			// A read begun without an owner fingerprint can gain one.
 			// Only accept the exact page originally read without that proof.
 			unbound := taskBinding(q, "", digest)
-			if !bytes.Equal(raw[1:1+sha256.Size], unbound[:]) {
+			if strict || !bytes.Equal(raw[1:1+sha256.Size], unbound[:]) {
 				return 0, errors.New("Worker result changed; restart the original read")
 			}
 		}
 		offset = int(binary.BigEndian.Uint32(raw[1+sha256.Size:]))
+	} else if strict {
+		return 0, errors.New("Invalid result cursor. Restart the original read.")
 	} else {
 		// Older hosts bound only the exact page bytes.
 		var err error

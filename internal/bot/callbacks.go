@@ -73,8 +73,12 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 	handle := str(q, "handle")
 	automation := str(q, "automation")
 
-	managed := name == "bot_schedule" && (kind == "inbox" || kind == "read_callback" || (kind == "read" && strings.HasPrefix(handle, "callback:"))) ||
-		name == "bot_schedule_update" && kind == "remove" && strings.HasPrefix(automation, "callback:")
+	if kind == "read" && strings.HasPrefix(handle, "letter:") {
+		kind = "read_callback"
+		q = map[string]any{"id": strings.TrimPrefix(handle, "letter:"), "cursor": str(q, "cursor")}
+	}
+	managed := name == "schedule" && (kind == "inbox" || kind == "read_callback" || (kind == "read" && strings.HasPrefix(handle, "callback:"))) ||
+		name == "schedule_update" && kind == "remove" && strings.HasPrefix(automation, "callback:")
 	if !managed {
 		return api.ToolResult{}, false
 	}
@@ -84,7 +88,7 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 		return compactError("callback_unavailable", errors.New("local event callback service is unavailable")), true
 	}
 
-	if name == "bot_schedule" {
+	if name == "schedule" {
 		switch kind {
 		case "inbox":
 			items, err := svc.ListInbox(r.provider)
@@ -127,7 +131,7 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 		}
 	}
 
-	if name == "bot_schedule_update" {
+	if name == "schedule_update" {
 		if svc.ReadOnly() {
 			return compactError("callback_read_only", errors.New("Callback history is read-only")), true
 		}
@@ -145,6 +149,8 @@ func (r *Runtime) callbackSchedule(name string, q map[string]any) (api.ToolResul
 
 // Cached clients may still retry the old request. Decode it privately and
 // reconcile only an exact match. It must never reach any scheduling writer.
+var legacyLetterSchema = encoded(tc.Request(tc.Branch("read_callback", tc.Schema{"id": text(128), "cursor": tc.String("Next letter page"), "maxBytes": tc.Integer(256, 8192)}, "id")))
+
 var legacyCallbackSchema = encoded(tc.Request(tc.Branch("callback", tc.Schema{
 	"id":         tc.Schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
 	"label":      text(160),

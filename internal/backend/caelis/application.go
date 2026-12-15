@@ -53,7 +53,7 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 			return err
 		}
 		profile.McpServers = append(profile.McpServers, wire.SessionMCPServer{
-			Name: privateTasksService, Transport: "stdio", Command: pointer(c.Command),
+			Name: privateBotService, Transport: "stdio", Command: pointer(c.Command),
 			Args: append(slices.Clone(c.Args), path), WorkDir: pointer(c.NotebookDirectory),
 		})
 	}
@@ -248,6 +248,9 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 		}
 		pendingPlugin = false
 	}
+	if err := checkResidentMCP(desired.Profile.McpServers, s.profile.McpServers); err != nil {
+		return err
+	}
 	// An already running legacy Turn holds its original callback catalog.
 	// Core owns cancellation and the unknown outcome of any claimed effect.
 	// Retire that exact Turn before clearing the catalog; never claim or replay
@@ -386,7 +389,11 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 		if profile.Model == "" || profile.Execution != s.executionMode || host.checkResidentModel(profile.Model) != nil {
 			return next, api.ErrConversationRenewalRejected
 		}
-		profile.McpServers = withResidentMCP(profile.McpServers, s.profile.McpServers)
+		servers, err := withResidentMCP(profile.McpServers, s.profile.McpServers)
+		if err != nil {
+			return next, err
+		}
+		profile.McpServers = servers
 		profile.Tools, profile.ToolsVersion = nil, s.profile.ToolsVersion
 		profile.ToolSets = s.residentToolSets()
 		s.configureApproval(&profile)

@@ -106,9 +106,9 @@ func (s *nativeServer) callBot(ctx context.Context, c *botMCP, thread, turn, ste
 		return nil, err
 	}
 	id := "fixture-call-" + turn + "-" + step
-	s.item(thread, turn, nativeItem{ID: id, Type: "mcpToolCall", Server: "caelis_tasks", Tool: tool, Arguments: args, Status: "inProgress"}, false)
+	s.item(thread, turn, nativeItem{ID: id, Type: "mcpToolCall", Server: "caelis_bot", Tool: tool, Arguments: args, Status: "inProgress"}, false)
 	result, err := c.request(id, "tools/call", map[string]any{"name": tool, "arguments": args})
-	s.item(thread, turn, nativeItem{ID: id, Type: "mcpToolCall", Server: "caelis_tasks", Tool: tool, Arguments: args, Result: raw(result), Status: "completed"}, true)
+	s.item(thread, turn, nativeItem{ID: id, Type: "mcpToolCall", Server: "caelis_bot", Tool: tool, Arguments: args, Result: raw(result), Status: "completed"}, true)
 	if err != nil {
 		return nil, err
 	}

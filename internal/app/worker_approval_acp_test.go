@@ -186,11 +186,22 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	if !slices.ContainsFunc(visible, func(card api.Approval) bool { return card.ID == bridgeable.ID && card.Status == "pending" }) {
 		t.Fatal("receipt for the notice hid the pending user card")
 	}
-	read := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+bridgeable.ID+`"}}`))
+	read := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+bridgeable.ID+`"}}`))
 	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID {
 		t.Fatalf("resident could not read original approval: %+v", read)
 	}
-	restricted := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+userOnly.ID+`"}}`))
+	present := func(id string) api.ToolResult {
+		return a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+id+`","present":true}}`))
+	}
+	for range 2 {
+		if out := present(bridgeable.ID); out.IsError || out.StructuredContent["outcome"] != "presented" {
+			t.Fatal(out)
+		}
+	}
+	if !slices.ContainsFunc(a.approvalsForNotifications(a.allApprovalSnapshot()).Approvals, func(card api.Approval) bool { return card.ID == bridgeable.ID && card.Status == "pending" }) || !present(userOnly.ID).IsError {
+		t.Fatal("presentation lost the pending card or changed its authority")
+	}
+	restricted := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+userOnly.ID+`"}}`))
 	if !restricted.IsError {
 		t.Fatal("resident could read the user-only approval")
 	}
@@ -207,7 +218,7 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	bad := decision(bridgeable)
 	bad.Answers = map[string][]string{"extra": {"synthetic"}}
 	input, _ := json.Marshal(map[string]any{"request": map[string]any{"type": "decide", "approval": bad.ID, "choice": bad.Choice, "answers": bad.Answers}})
-	out := a.companion.CallTool(ctx, "bot_interactions", input)
+	out := a.companion.CallTool(ctx, "interactions", input)
 	op := api.WorkDecision{TaskID: bridgeable.TaskID, Decision: bad}
 	op.RequestID = api.WorkDecisionRequestID(op.TaskID, bad)
 	receipt, err := owner.ReadWorkOperation(ctx, api.WorkOperationQuery{TaskID: op.TaskID, RequestID: op.RequestID, Kind: "decision", Fingerprint: api.WorkFingerprint(op)})
@@ -218,7 +229,7 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Errorf("resident lost the pre-dispatch reason: %v", out.StructuredContent["error"])
 	}
 	for range 2 {
-		reply := a.companion.CallTool(ctx, "bot_interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+bridgeable.ID+`","choice":"native-reject-once"}}`))
+		reply := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+bridgeable.ID+`","choice":"native-reject-once"}}`))
 		result, ok := reply.StructuredContent["data"].(api.Approval)
 		if reply.IsError || !ok || result.ID != bridgeable.ID || result.Status != "resolved" ||
 			result.Resolution == nil || result.Resolution.ChoiceID != "native-reject-once" {
@@ -321,7 +332,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		var page struct {
 			Data struct{ Tasks []api.TaskHistoryEntry }
 		}
-		if err := json.Unmarshal([]byte(call("bot_tasks", `{"type":"list"}`)), &page); err != nil || len(page.Data.Tasks) != 2 {
+		if err := json.Unmarshal([]byte(call("tasks", `{"type":"list"}`)), &page); err != nil || len(page.Data.Tasks) != 2 {
 			t.Fatalf("missing original workers: %v", err)
 		}
 		for _, entry := range page.Data.Tasks {
@@ -329,8 +340,8 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 				t.Errorf("wrong user-only wait for %q: %d", entry.Title, entry.PendingUserApprovals)
 			}
 		}
-		for _, req := range []string{`{"type":"observe","task":"` + edit.card.TaskID + `"}`, `{"type":"observe","view":"summary","task":"` + edit.card.TaskID + `"}`} {
-			got := call("bot_tasks", req)
+		for _, req := range []string{`{"type":"read","view":"output","task":"` + edit.card.TaskID + `"}`, `{"type":"read","view":"status","task":"` + edit.card.TaskID + `"}`} {
+			got := call("tasks", req)
 			if strings.Contains(got, `"pendingUserApprovals":1`) != want {
 				t.Errorf("waiting for user=%t missing or stale for %s", want, req)
 			}
@@ -350,8 +361,8 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		a.companion.SystemReceipt(notice).Outcome != "accepted" || strings.Contains(resident.reports[0].Text, "opaque-fixture") {
 		t.Fatal("expected one original eligible notice")
 	}
-	if !strings.Contains(call("bot_interactions", `{"type":"list"}`), command.card.ID) ||
-		!strings.Contains(call("bot_interactions", `{"type":"read","kind":"approval","id":"`+command.card.ID+`"}`), command.card.TaskID) {
+	if !strings.Contains(call("interactions", `{"type":"list"}`), command.card.ID) ||
+		!strings.Contains(call("interactions", `{"type":"read","kind":"approval","id":"`+command.card.ID+`"}`), command.card.TaskID) {
 		t.Fatal("missing original command")
 	}
 	stop := func(p pending) {

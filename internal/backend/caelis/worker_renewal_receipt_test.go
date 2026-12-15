@@ -51,6 +51,11 @@ func (f *renewalWorker) session(t *testing.T, id string) (*Session, *atomic.Int3
 					workerHistoryMessage("u2", "new-turn", "user_message_chunk", "continue", true),
 					workerHistoryMessage("a2", "new-turn", "agent_message_chunk", "new result", true))
 			}
+			for _, turn := range []string{"old-turn", "new-turn"} {
+				if turn == "old-turn" || value(head().Run.TurnId) == turn {
+					events = append(events, wire.Envelope{Kind: "caelis/lifecycle", TurnId: pointer(turn), Lifecycle: &wire.LifecycleEvent{State: "completed"}})
+				}
+			}
 			workerHistoryFrames(w, events, "")
 		case "POST /api/control/v1/sessions/work/prompt":
 			if f.posts.Add(1) != 1 {
@@ -139,43 +144,28 @@ func TestIdleRenewalRestoresDelegatedWorkerReceipt(t *testing.T) {
 				t.Helper()
 				q["task"] = id
 				args, _ := json.Marshal(map[string]any{"request": q})
-				out := runtime.CallTool(ctx, "bot_tasks", args)
-				if out.IsError && q["type"] != "finish" {
+				out := runtime.CallTool(ctx, "tasks", args)
+				if out.IsError {
 					t.Fatalf("%s failed: %v", q["type"], out.Content)
 				}
 				return out
 			}
-			tokens := func() (string, string) {
-				t.Helper()
-				read := invoke(map[string]any{"type": "read", "view": "full"})
-				fp, _ := read.StructuredContent["resultFingerprint"].(string)
-				q := map[string]any{"type": "observe", "view": "summary"}
-				if fp != "" {
-					q["resultFingerprint"] = fp
+			result := func() string {
+				data := invoke(map[string]any{"type": "read"}).StructuredContent["data"].(map[string]any)
+				if data["verified"] != true {
+					return ""
 				}
-				summary := invoke(q)
-				full := invoke(map[string]any{"type": "observe", "view": "full"})
-				token := summary.StructuredContent["data"].(map[string]any)["finishToken"].(string)
-				if full.StructuredContent["data"].(map[string]any)["finishToken"] != token {
-					t.Fatal("observation token mismatch")
+				messages := data["messages"].([]api.TaskConversationMessage)
+				if len(messages) != 1 {
+					t.Fatal("mixed executions")
 				}
-				return fp, token
+				return messages[0].Text
 			}
-			finish := func(token string) bool {
-				t.Helper()
-				out := invoke(map[string]any{"type": "finish", "token": token})
-				success := !out.IsError
-				if m.InteractionStates(owner.WorkStates())[0].TaskEnded != success {
-					t.Fatal("finish and persisted state disagree")
-				}
-				return success
-			}
-			oldFP, oldToken := tokens()
-			if oldFP == "" || oldToken == "" {
+			if result() != "old result" {
 				t.Fatal("missing prior result")
 			}
 			args, _ := json.Marshal(map[string]string{"task": id, "prompt": "continue"})
-			out := runtime.CallTool(api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "caelis", CaelisMCP: true, CallID: "continue-worker"}), "bot_delegate", args)
+			out := runtime.CallTool(api.WithToolInvocation(ctx, api.ToolInvocation{Provider: "caelis", CaelisMCP: true, CallID: "continue-worker"}), "delegate", args)
 			lost := out.IsError && out.StructuredContent["outcome"] == "unknown"
 			if f.posts.Load() != 1 || f.direct && out.IsError || !f.direct && !lost {
 				t.Fatal("missing original dispatch", out.Content)
@@ -191,17 +181,13 @@ func TestIdleRenewalRestoresDelegatedWorkerReceipt(t *testing.T) {
 				s.Snapshot().LastReceipt != before.LastReceipt || s.state.Workers[id].Binding.SessionId != "work" {
 				t.Fatal("renewal lost original binding or receipt", err)
 			}
-			if finish(oldToken) {
-				t.Fatal("prior token closed unresolved task")
-			}
-
 			if tc.finishedBeforeReceipt {
 				f.complete(s, op)
-				if fp, token := tokens(); fp != "" || token != "" || finish(oldToken) {
+				if result() != "" {
 					t.Fatal("new execution alone confirmed a lost receipt")
 				}
 			}
-			// Until finish the renewed resident uses only the task. At most
+			// For result retrieval the renewed resident uses only the task. At most
 			// one original receipt read is needed once its outcome is known.
 			wantReads := f.lookups.Load()
 			if !f.direct {
@@ -211,37 +197,28 @@ func TestIdleRenewalRestoresDelegatedWorkerReceipt(t *testing.T) {
 			if f.outcome == "rejected" {
 				// An observation alone must settle the refusal, even before
 				// a full read can import it through the aggregate work states.
-				observed := invoke(map[string]any{"type": "observe"}).StructuredContent["data"].(map[string]any)
-				if observed["finishToken"] == "" || !observed["task"].(api.Task).StatusCurrent {
+				observed := invoke(map[string]any{"type": "read", "view": "output"}).StructuredContent["data"].(map[string]any)
+				if !observed["task"].(api.Task).StatusCurrent {
 					t.Fatal("observation did not recover the original completed task")
 				}
 			} else if !tc.finishedBeforeReceipt {
-				if fp, token := tokens(); fp != "" || token != "" || finish(oldToken) {
+				if result() != "" {
 					t.Fatal("accepted continuation borrowed the previous result")
 				}
 				f.complete(s, op)
 			}
-			fp, token := tokens()
-			if fp == "" || token == "" {
-				t.Fatal("settled task required the old request ID")
-			}
-			if f.outcome == "accepted" && (fp == oldFP || token == oldToken || finish(oldToken)) {
-				t.Fatal("old result crossed execution boundary")
-			}
-			if !finish(token) {
-				t.Fatal("confirmed result could not finish")
-			}
+			delivered := result()
 			state := owner.WorkStates()[0]
 			wantResult := "old result"
 			if f.outcome == "accepted" {
 				wantResult = "new result"
 			}
-			if state.Task.Outcome != string(f.outcome) || state.Task.Result != wantResult || state.Task.Status != "completed" || state.Activity != "idle" {
+			if delivered != wantResult || state.Task.Outcome != string(f.outcome) || state.Task.Result != wantResult || state.Task.Status != "completed" || state.Activity != "idle" {
 				t.Fatal("recovered the wrong result", state.Task.Status, state.Task.Outcome, state.ExecutionKey)
 			}
 			// Only the assertion reads the original request, after task-only recovery.
-			receipt := invoke(map[string]any{"type": "reconcile", "requestId": request}).StructuredContent["data"].(api.WorkOperation)
-			t.Logf("task-only finish=true outcome=%s turn=%s WorkerPOST=%d operationGET=%d", receipt.Outcome, state.ExecutionKey, f.posts.Load(), f.lookups.Load())
+			receipt := invoke(map[string]any{"type": "read", "requestId": request}).StructuredContent["data"].(api.WorkOperation)
+			t.Logf("task-only result verified outcome=%s turn=%s WorkerPOST=%d operationGET=%d", receipt.Outcome, state.ExecutionKey, f.posts.Load(), f.lookups.Load())
 			if receipt.WorkOperationQuery != wantQuery || receipt.Outcome != string(f.outcome) || f.posts.Load() != 1 || f.lookups.Load() != wantReads {
 				t.Fatalf("receipt=%s POST=%d lookups=%d want=%d", receipt.Outcome, f.posts.Load(), f.lookups.Load(), wantReads)
 			}

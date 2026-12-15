@@ -142,9 +142,6 @@ type ToolConnection struct {
 	Args           []string
 	Env            map[string]string
 	ApprovedTools  []string
-	// Services partitions the compact built-in catalog for the resident only.
-	// Names are protocol identities, never user-facing plugin titles.
-	Services []ToolService
 	// PublishCaelisMCP writes the local bridge connection in the resident Notebook.
 	PublishCaelisMCP func(string) (string, error)
 	// PublishScopedMCP binds a private stdio child to its original ACP connection.
@@ -169,12 +166,6 @@ type PluginInspector interface {
 	BotPluginServer(context.Context, string) (plugins.ServerDetail, error)
 	BotPluginGeneration() uint64
 }
-type ToolService struct {
-	Name  string
-	Tools []string
-	Token string `json:"-"`
-}
-
 type BotToolBinder interface{ ConfigureBotTools(*ToolConnection) error }
 
 func (c *ToolConnection) Clone() *ToolConnection {
@@ -184,11 +175,6 @@ func (c *ToolConnection) Clone() *ToolConnection {
 	v := *c
 	v.Args = append([]string(nil), c.Args...)
 	v.ApprovedTools = append([]string(nil), c.ApprovedTools...)
-	v.Services = make([]ToolService, len(c.Services))
-	for i, service := range c.Services {
-		v.Services[i] = service
-		v.Services[i].Tools = append([]string(nil), service.Tools...)
-	}
 	v.Plugins = c.Plugins.Clone()
 	v.BuiltinSkillRoots = append([]string(nil), c.BuiltinSkillRoots...)
 	v.Env = make(map[string]string, len(c.Env))

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 )
@@ -19,16 +21,11 @@ func (s *Session) connectionParams() map[string]any {
 	config := map[string]any{}
 	if s.opts.BotTools != nil {
 		instructions = s.opts.BotTools.Instructions + s.opts.BotTools.SkillInstructions
-		if len(s.opts.BotTools.Services) > 0 && (s.binding.ToolLayout == 2 || s.binding.ThreadID == "") {
-			for _, service := range s.opts.BotTools.Services {
-				if scoped := serviceToolConfig(s.opts.BotTools, service); scoped != nil {
-					config["mcp_servers."+service.Name] = scoped
-				}
-			}
-		} else {
-			// Schema-1 resident threads keep their one original MCP owner on
-			// resume. Do not expose the same effects through two namespaces.
-			config["mcp_servers.caelis_bot"] = toolConfig(s.opts.BotTools)
+		// Start and resume use one fresh private catalog. Disable the old split
+		// declarations in the same override without inheriting their grants.
+		config["mcp_servers.caelis_bot"] = toolConfig(s.opts.BotTools)
+		for _, name := range []string{"caelis_tasks", "caelis_schedule"} {
+			config["mcp_servers."+name] = map[string]any{"enabled": false, "command": s.opts.BotTools.Command}
 		}
 		config["agents.enabled"] = false // Professional work goes through the owned task contract.
 		// Mutable plugin MCP is loaded from the trusted Bot project config.
@@ -406,21 +403,12 @@ func (s *Session) ConfigureBotTools(config *api.ToolConnection) error {
 // Codex-specific MCP policy is projected here, never assembled by the Bot host.
 func toolConfig(c *api.ToolConnection) map[string]any {
 	approved := map[string]any{}
-	for _, name := range c.ApprovedTools {
+	for _, name := range botpolicy.ApprovedTools() {
+		if !slices.Contains(c.ApprovedTools, name) {
+			continue
+		}
 		approved[name] = map[string]string{"approval_mode": "approve"}
 	}
 	return map[string]any{"command": c.Command, "args": c.Args, "env": c.Env,
-		"tools": approved, "startup_timeout_sec": 10, "tool_timeout_sec": 15}
-}
-
-func serviceToolConfig(c *api.ToolConnection, service api.ToolService) map[string]any {
-	connection := c.ForService(service)
-	if connection == nil {
-		return nil
-	}
-	config := toolConfig(connection)
-	if service.Name == "caelis_tasks" {
-		config["tool_timeout_sec"] = int(api.WorkerMCPTimeout.Seconds())
-	}
-	return config
+		"tools": approved, "startup_timeout_sec": 10, "tool_timeout_sec": int(api.WorkerMCPTimeout.Seconds())}
 }

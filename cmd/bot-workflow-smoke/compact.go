@@ -148,17 +148,14 @@ func runCompact() error {
 	if e != nil || len(recalled.Evidence) != 1 {
 		return errors.New("actual memory receipt missing")
 	}
-	r := resident.CallTool(ctx, "bot_schedule", json.RawMessage(`{"request":{"type":"list","kind":"registered"}}`))
+	r := resident.CallTool(ctx, "schedule", json.RawMessage(`{"request":{"type":"list","kind":"registered"}}`))
 	b, _ := json.Marshal(r.StructuredContent)
 	if r.IsError || !strings.Contains(string(b), "schedule:compact-event") {
 		return fmt.Errorf("actual event registration missing: %s", b)
 	}
 	evidence["memoryCalendarEventPureTest"] = true
 	// Native Caelis workspace keys survive this disposable application binding.
-	// Each acceptance has fresh IDs; each operation retains its ID within the run.
-	workerRequest := "compact-worker-" + filepath.Base(dir)
-	followupRequest := "compact-followup-" + filepath.Base(dir)
-	if e = run("owned-worker", fmt.Sprintf(`Start exactly one independent local Bot worker using requestId %s, title Compact worker, assignment: "Run exactly one shell command that writes COMPACT_WORKER_OK followed by a newline to worker.txt in your current workspace. Create no other files. Report done." The worker may use its native command tool. The resident must not use a shell or native subagents. Use the Bot delegation tool, retain its actual task receipt, briefly report acceptance and finish your turn; do not poll.`, workerRequest)); e != nil {
+	if e = run("owned-worker", `Use caelis_bot delegate to start exactly one independent local Bot worker, title Compact worker, assignment: "Run exactly one shell command that writes COMPACT_WORKER_OK followed by a newline to worker.txt in your current workspace. Create no other files. Report done." The worker may use its native command tool. The resident must not use a shell or native subagents. Use the Bot delegation tool, retain its actual task receipt, briefly report acceptance and finish your turn; do not poll.`); e != nil {
 		return e
 	}
 	owned := manager.ListTasks()
@@ -195,7 +192,7 @@ func runCompact() error {
 	if e = waitTask(); e != nil {
 		return e
 	}
-	if e = run("task-read-continue", fmt.Sprintf(`Read the original Bot task by its requestId %s. Lock and then unlock its watchlist card, unpin and pin it; clear unlocked cards without stopping the task. Continue the same task with requestId %s, asking: "Read worker.txt and report its exact text. Do not write files." Do not start another task or use resident shell/native subagents. Report accepted follow-up and finish; do not poll.`, workerRequest, followupRequest)); e != nil {
+	if e = run("task-read-continue", fmt.Sprintf(`Use tasks read with the original task %s to verify the result. Use delegate once to continue the same task, asking it to read worker.txt and report its exact text. Do not start another task or use resident shell/native subagents. Report accepted follow-up and finish; do not poll.`, owned[0].ID)); e != nil {
 		return e
 	}
 	if e = waitTask(); e != nil {
@@ -204,8 +201,18 @@ func runCompact() error {
 	if len(manager.ListTasks()) != 1 {
 		return errors.New("continuation created duplicate task")
 	}
-	if _, e = manager.ReadTaskRequest(ctx, followupRequest); e != nil {
-		return fmt.Errorf("follow-up original request lookup: %w", e)
+	conversation, err := manager.ReadTaskConversation(ctx, owned[0].ID)
+	if err != nil {
+		return err
+	}
+	userMessages := 0
+	for _, message := range conversation.Messages {
+		if message.Role == "user" {
+			userMessages++
+		}
+	}
+	if userMessages != 2 {
+		return errors.New("expected the original assignment and exactly one continuation")
 	}
 	evidence["ownedWorkerExactBytesAndContinuation"] = true
 	if e = run("compact-cleanup", `Remove exactly the two saved arrangements calendar:compact-calendar and schedule:compact-event. Correct the synthetic COMPACT_ACCEPTANCE memory evidence to "COMPACT_ACCEPTANCE brief", verify it, then forget that evidence. Use stable mutation request IDs. Do not delete Notebook files, unrelated memory or task workspaces. Nod once when done.`); e != nil {

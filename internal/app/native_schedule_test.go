@@ -23,10 +23,10 @@ func TestRetiredStoreFailurePreservesChatAndIndependentSchedules(t *testing.T) {
 	if a.personal == nil || a.notebook == nil || a.skillPath == "" {
 		t.Fatal("migration error broke personal preparation")
 	}
-	if out := a.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"after","id":"independent","seconds":60,"context":"Follow up"}}`)); out.IsError {
+	if out := a.companion.CallTool(t.Context(), "schedule_update", json.RawMessage(`{"request":{"type":"after","id":"independent","seconds":60,"context":"Follow up"}}`)); out.IsError {
 		t.Fatal("legacy error blocked ordinary event schedule", out)
 	}
-	if out := a.companion.CallTool(t.Context(), "bot_schedule_update", json.RawMessage(`{"request":{"type":"save","id":"blocked","label":"Blocked","prompt":"Follow up","trigger":{"type":"event","sources":["clock.minute"],"condition":"true","timeZone":"UTC"}}}`)); !out.IsError {
+	if out := a.companion.CallTool(t.Context(), "schedule_update", json.RawMessage(`{"request":{"type":"save","id":"blocked","label":"Blocked","prompt":"Follow up","trigger":{"type":"event","sources":["clock.minute"],"condition":"true","timeZone":"UTC"}}}`)); !out.IsError {
 		t.Fatal("native registration bypassed unresolved migration")
 	}
 	if err := a.Start(); err != nil {

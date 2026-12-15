@@ -324,7 +324,10 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 			return err
 		}
 		profile := *config.Profile
-		profile.McpServers = withResidentMCP(profile.McpServers, s.profile.McpServers)
+		profile.McpServers, err = withResidentMCP(profile.McpServers, s.profile.McpServers)
+		if err != nil {
+			return err
+		}
 		if profile.Version != s.profile.Version {
 			// New product assembly adopts current host environment defaults; CWD,
 			// selected model and the independent sandbox scope remain preserved.
@@ -402,7 +405,10 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 			return err
 		}
 		profile := s.profile
-		servers := withResidentMCP(config.Profile.McpServers, profile.McpServers)
+		servers, err := withResidentMCP(config.Profile.McpServers, profile.McpServers)
+		if err != nil {
+			return err
+		}
 		if s.residentToolSetsDiffer(config.Profile) || len(config.Profile.Tools) != 0 || !slices.EqualFunc(servers, config.Profile.McpServers, sameMCPServer) {
 			patch := map[string]any{"mcp_servers": servers}
 			clearLegacyCatalog(patch, config.Profile, profile.ToolsVersion)

@@ -170,7 +170,7 @@ func taskReportMessage(pending []*record) (api.SystemMessage, []*record) {
 	first := pending[0]
 	message := api.SystemMessage{ID: first.ReportID, Source: api.SystemWorkerResult, ReportRuntime: first.Provider}
 	var text strings.Builder
-	text.WriteString("Verify each task separately with bot_tasks read and give one combined update. Skip results already reported.")
+	text.WriteString("Verify each task separately with tasks read and give one combined update. Skip results already reported.")
 	var members []*record
 	var ids []string
 	for _, r := range pending {

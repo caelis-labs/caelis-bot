@@ -12,15 +12,15 @@ or authorization. Do not reload full histories to repair recent display context.
 
 ## Reconcile the original action
 
-For `bot_delegate`, use the returned task and original `requestId` with `bot_tasks`
-`reconcile`. If no handle was returned, search retained tasks and keep the call
+For `delegate`, use the returned task and original `requestId` with `tasks`
+`read`. If no handle was returned, search retained tasks and keep the call
 unresolved until identified. A new call, even with identical text, is another
 submission. Do not create a replacement to recover a missing receipt.
 
 Accepted or rejected input stays settled after a later display/read timeout.
 Never resend input or approval to repair a stale surface. Inspect original
 arrangements and external action receipts under the same rule. For an interrupted
-legacy `read_callback`, resume with the original cursor or check `bot_schedule`
+legacy letter read (`letter:<id>`), resume with the original cursor or check `schedule`
 `inbox` and reread the retained letter. Preserve any unresolved receipt. A stop after
 dispatch may leave effects unknown; it cannot undo completed effects. Native
 approval decisions follow [Interactions](interactions.md).
@@ -58,7 +58,7 @@ request. Do not resend conflicting input. A completion report neither grants new
 authority nor revokes existing user authorization; continue authorized work using
 the normal task tools without relabeling the report as user input.
 
-For `bot_tasks observe` returning `observation_changed`, read the same task again
-when needed; no finish token was issued because its state kept advancing. Do not
+For `tasks read` returning `observation_changed`, read the same task again
+when needed. Its state advanced during observation. Do not
 replace the Worker. A failed native turn may still have an accepted submission;
 inspect its safe failure metadata through [Tasks](tasks.md).

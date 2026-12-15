@@ -46,7 +46,7 @@ func TestACPWorkerInputReceiptThroughBot(t *testing.T) {
 			call := func() api.ToolResult {
 				ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: "original-start"})
 				args, _ := json.Marshal(map[string]string{"prompt": "fixture-input-receipt:start", "workspace": workspace})
-				return r.CallTool(ctx, "bot_delegate", args)
+				return r.CallTool(ctx, "delegate", args)
 			}
 			result := make(chan api.ToolResult, 1)
 			start := time.Now()
@@ -163,7 +163,7 @@ func TestACPBotDelegateReplayReadsOriginalCancelledStart(t *testing.T) {
 	call := func(id string, args map[string]string) api.ToolResult {
 		invocation := api.ToolInvocation{Provider: Antigravity, Session: "resident", Turn: "turn", CallID: id}
 		data, _ := json.Marshal(args)
-		return r.CallTool(api.WithToolInvocation(t.Context(), invocation), "bot_delegate", data)
+		return r.CallTool(api.WithToolInvocation(t.Context(), invocation), "delegate", data)
 	}
 	args := map[string]string{"prompt": "fixture-input-receipt:first", "workspace": workspace}
 	result := make(chan api.ToolResult, 1)
@@ -459,11 +459,11 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			send := func(ctx context.Context, call string) api.ToolResult {
 				ctx = api.WithToolInvocation(ctx, api.ToolInvocation{Provider: Antigravity, Session: "fixture-resident", Turn: "fixture-turn", CallID: call})
 				args, _ := json.Marshal(map[string]string{"task": first.ID, "prompt": prompt})
-				return b.CallTool(ctx, "bot_delegate", args)
+				return b.CallTool(ctx, "delegate", args)
 			}
 			reconcile := func(request string) api.WorkOperation {
-				args, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "reconcile", "task": first.ID, "requestId": request}})
-				out := b.CallTool(t.Context(), "bot_tasks", args)
+				args, _ := json.Marshal(map[string]any{"request": map[string]string{"type": "read", "task": first.ID, "requestId": request}})
+				out := b.CallTool(t.Context(), "tasks", args)
 				if out.IsError {
 					t.Fatalf("Bot reconcile: %v", out.StructuredContent)
 				}
@@ -560,7 +560,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 					listed.CreatedAt != before.Tasks[0].CreatedAt || listed.LastActivityAt == "" {
 					t.Fatalf("original active turn and unresolved input must coexist in the workbench: %+v", listed)
 				}
-				out := b.CallTool(t.Context(), "bot_tasks", json.RawMessage(`{"request":{"type":"list","limit":1}}`))
+				out := b.CallTool(t.Context(), "tasks", json.RawMessage(`{"request":{"type":"list","limit":1}}`))
 				if out.IsError {
 					t.Fatalf("Bot list: %v", out.StructuredContent)
 				}
@@ -672,5 +672,27 @@ func requireContinuationRows(t *testing.T, rows []api.Item, request, turn, statu
 	}
 	if count != 1 || tools != slices.ContainsFunc(rows, func(row api.Item) bool { return row.TurnKey == turn && row.WorkerTool != nil }) {
 		t.Fatalf("expected one original input and tools=%t, got inputs=%d", tools, count)
+	}
+}
+
+func TestACPWorkerDeliverableUsesOriginalPhaseAndTurn(t *testing.T) {
+	s := &session{}
+	s.Items = []api.Item{
+		{ID: "a", TurnKey: "old", Kind: "assistant", Status: "completed", WorkerPhase: "final_answer", Text: "old result"},
+		{ID: "b", TurnKey: "turn", Kind: "assistant", Status: "completed", Text: "progress"},
+		{ID: "c", TurnKey: "turn", Kind: "assistant", Status: "completed", WorkerPhase: "final_answer", Text: "verified"},
+	}
+	e := &Engine{workers: map[string]*session{"task": s}}
+	state := api.WorkState{ExecutionKey: "turn", TurnKey: "turn", Task: api.Task{Status: "completed"}}
+	for _, confirmed := range []bool{true, false} {
+		if !confirmed {
+			s.Items[2].WorkerPhase = ""
+		}
+		ctx := workerread.WithHistory(t.Context())
+		messages, err := e.ReadWorkConversation(ctx, "task")
+		got := workerread.Deliverable(state, workerread.History(ctx), messages)
+		if err != nil || len(messages) != 3 || confirmed && (len(got) != 1 || got[0].Text != "verified") || !confirmed && len(got) != 0 {
+			t.Fatal(got, err)
+		}
 	}
 }

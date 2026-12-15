@@ -166,13 +166,13 @@ func TestLegacyHandoffKeepsOriginalCallAndFencesBotEffectsThroughFirstInput(t *t
 		t.Fatal(err)
 	}
 	other := json.RawMessage(`{"request":{"type":"context"}}`)
-	if accepted := r.CallTool(t.Context(), "bot_schedule", other); !accepted.IsError {
+	if accepted := r.CallTool(t.Context(), "schedule", other); !accepted.IsError {
 		t.Fatal("same-batch Bot effect crossed terminal call", accepted)
 	}
 	if err := r.handoff.record(invocation.CallID, "new-session", "committed"); err != nil {
 		t.Fatal(err)
 	}
-	if accepted := r.CallTool(t.Context(), "bot_schedule", other); !accepted.IsError {
+	if accepted := r.CallTool(t.Context(), "schedule", other); !accepted.IsError {
 		t.Fatal("old-session Bot effect crossed native renewal", accepted)
 	}
 	seed := r.PrepareHandoffContextFor("new-session", "")
@@ -182,7 +182,7 @@ func TestLegacyHandoffKeepsOriginalCallAndFencesBotEffectsThroughFirstInput(t *t
 	if err := r.ConsumeHandoffContext(seed); err != nil {
 		t.Fatal(err)
 	}
-	if accepted := r.CallTool(t.Context(), "bot_schedule", other); accepted.IsError {
+	if accepted := r.CallTool(t.Context(), "schedule", other); accepted.IsError {
 		t.Fatal("new-session Bot tool stayed fenced", accepted)
 	}
 	if duplicate := r.CallTool(ctx, "bot_dream", json.RawMessage(`{"handoff":"Identity; task handle task-123; unknown receipt receipt-456; next action."}`)); !duplicate.IsError {
@@ -253,7 +253,7 @@ func TestFailedDreamHandoffPreservesRecoverableSummaryAndOldContext(t *testing.T
 	if got := r.handoff.pending().Receipts[0]; got.CallID != invocation.CallID || got.Source != invocation.Session || got.Turn != invocation.Turn || got.Outcome != "unknown_fallback" || !strings.Contains(got.Text, "receipt-unknown") {
 		t.Fatal("original unknown receipt or private summary lost", got)
 	}
-	if accepted := r.CallTool(t.Context(), "bot_schedule", json.RawMessage(`{"request":{"type":"context"}}`)); accepted.IsError {
+	if accepted := r.CallTool(t.Context(), "schedule", json.RawMessage(`{"request":{"type":"context"}}`)); accepted.IsError {
 		t.Fatal("old context became unusable", accepted)
 	}
 }
