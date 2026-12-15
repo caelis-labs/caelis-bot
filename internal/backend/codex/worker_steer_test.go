@@ -1,15 +1,54 @@
 package codex
 
 import (
+	"context"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
+// Match localWorkers: the router tags both reads and sends admitted human
+// messages through the owner's existing session.
+type workbenchRouter struct{ taggedCodexRouter }
+
+func (r workbenchRouter) WorkStates() []api.WorkState {
+	states := r.Session.WorkStates()
+	for i := range states {
+		states[i].Runtime = "codex"
+	}
+	return states
+}
+
+func (r workbenchRouter) ObserveWork(ctx context.Context, id string) (api.WorkObservation, error) {
+	v, err := r.Session.ObserveWork(ctx, id)
+	v.State.Runtime = "codex"
+	return v, err
+}
+
+func (r workbenchRouter) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
+	if api.IsWorkerUserMessage(ctx, in) {
+		return r.WorkerExecutionOwner().SendWork(ctx, in)
+	}
+	return r.Session.SendWork(ctx, in)
+}
+
+func workbenchPair(t *testing.T) (*Session, *sessionFixture, *taskFixture, *tasks.Manager) {
+	t.Helper()
+	s, f, d, _ := taskPair(t)
+	router := workbenchRouter{taggedCodexRouter{s}}
+	m, err := tasks.Open(filepath.Join(t.TempDir(), "workbench.json"), s.workRoot(), "codex", router, s, s.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, f, d, m
+}
+
 func TestWorkbenchSteerTargetsOriginalCodexTurn(t *testing.T) {
-	s, f, d, m := taskPair(t)
+	s, f, d, m := workbenchPair(t)
 	sendSynthetic(t, s, "synthetic-parent")
 	task := newTask(t, m, "synthetic-worker")
 	service := backend.NewService(s, nil, nil, nil, nil)
@@ -49,7 +88,7 @@ func TestWorkbenchSteerTargetsOriginalCodexTurn(t *testing.T) {
 func TestWorkbenchCodexSteerRechecksBeforeDispatch(t *testing.T) {
 	for _, name := range []string{"other-turn", "owner", "missing-run", "pending", "unknown", "stop-pending", "stop-accepted", "stop-unknown", "offline"} {
 		t.Run(name, func(t *testing.T) {
-			s, f, d, m := taskPair(t)
+			s, f, d, m := workbenchPair(t)
 			sendSynthetic(t, s, "synthetic-parent")
 			task := newTask(t, m, "synthetic-worker")
 			token := s.WorkStates()[0].CurrentSteerToken()
@@ -97,7 +136,7 @@ func TestWorkbenchCodexSteerRechecksBeforeDispatch(t *testing.T) {
 }
 
 func TestWorkbenchCodexSteerUnknownReceiptIsNeverReplayed(t *testing.T) {
-	s, f, _, m := taskPair(t)
+	s, f, _, m := workbenchPair(t)
 	sendSynthetic(t, s, "synthetic-parent")
 	task := newTask(t, m, "synthetic-worker")
 	service := backend.NewService(s, nil, nil, nil, nil)
