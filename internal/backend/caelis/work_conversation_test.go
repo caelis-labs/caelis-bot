@@ -17,12 +17,16 @@ import (
 )
 
 func workerHistoryFrames(w http.ResponseWriter, events []wire.Envelope, before string) {
+	workerHistoryControllerFrames(w, events, before, "")
+}
+
+func workerHistoryControllerFrames(w http.ResponseWriter, events []wire.Envelope, before string, controller wire.ControllerKind) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	write := func(name string, value any) {
 		b, _ := json.Marshal(value)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b)
 	}
-	write("caelis.control.bootstrap", wire.SessionState{SessionId: "work", ProtocolVersion: 1, ApiVersion: "v1", EnvelopeVersion: "caelis.control.envelope/v1"})
+	write("caelis.control.bootstrap", wire.SessionState{Controller: wire.ControllerBinding{Kind: controller}, SessionId: "work", ProtocolVersion: 1, ApiVersion: "v1", EnvelopeVersion: "caelis.control.envelope/v1"})
 	write("caelis.control.delivery", wire.SessionFeedDelivery{Kind: "replace_begin", Source: "replacement", SnapshotId: pointer("history")})
 	write("caelis.control.delivery", wire.SessionFeedDelivery{Kind: "replace_page", Source: "replacement", SnapshotId: pointer("history"), Events: events})
 	write("caelis.control.delivery", wire.SessionFeedDelivery{Kind: "replace_end", Source: "replacement", SnapshotId: pointer("history"), Page: pointer(1)})

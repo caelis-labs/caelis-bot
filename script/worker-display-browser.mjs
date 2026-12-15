@@ -1,0 +1,131 @@
+// Playwright run-code against script/input-menu-preview.mjs. Use ?locale=en
+// or ?locale=zh-CN. All transport data and the local calendar are synthetic.
+async page=>{
+ // WebKit on macOS uses Option+Tab to include buttons in keyboard navigation.
+ const tabKey=page.context().browser()?.browserType().name()==='webkit'?'Alt+Tab':'Tab';
+ const {origin,searchParams}=new URL(page.url());
+ const zh=searchParams.get('locale')==='zh-CN',locale=zh?'zh-CN':'en';
+ const check=(ok,reason)=>{if(!ok)throw Error(reason)};
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ const [now,today,yesterday]=await page.evaluate(()=>[new Date(2026,0,1,16),new Date(2026,0,1,15,44,57),new Date(2025,11,31,15,44,57)].map(date=>date.toISOString()));
+ await page.clock.setFixedTime(new Date(now));
+ const tasks=['caelis','codex','antigravity'].map((runtime,i)=>({
+  id:'fixture-'+i,runtime,status:'running',statusCurrent:true,
+  title:(zh?['核对项目进度与测试结果','整理变更记录','归档报告']:['Review project progress and test results','Review changes','Archive reports'])[i],
+  lastActivityAt:i?today:yesterday,
+  ...(!i?{machine:'peer',machineName:'Studio Mac'}:{}),
+  modelName:'gpt-6.3-astra',execution:{effort:'high'},
+ }));
+ // Replay the same marker through the native harness, foreign backends and
+ // an ACP relay. Only the first task may use native display semantics.
+ tasks.push({...tasks[2],id:'fixture-relay',runtime:'caelis',modelSelector:'acp:antigravity:0123456789abcdef',title:zh?'检查代理结果':'Check relay results'});
+ const content=Array.from({length:35},(_,i)=>'PASS  sample-'+(i+1)).join('\n');
+ const row=(id,workerTool,status='completed')=>({id,turnKey:'turn',kind:'activity',text:'',workerTool,status});
+ const items=[
+  {id:'input',turnKey:'turn',kind:'user',text:zh?'核对最新的测试结果。':'Check the latest test results.',status:'completed'},
+  {...row('compact'),activity:{kind:'compact'}},
+  row('script',{title:'js_exec',kind:'execute',caelis:{action:'script',file:'verify.js',code:'return records.length'},output:content}),
+  row('wait',{title:'Task wait',caelis:{action:'wait'}}),
+  row('read',{title:'Task read',caelis:{action:'read'},output:'Fixture failure'},'failed'),
+  row('other',{title:'Task custom',caelis:{action:'future'},output:'Original details'}),
+ ];
+ const source=await (await page.request.get(origin+'/wails/runtime.js')).text();
+ const runtime=source.replace('switch(method){',`switch(method){
+  case 'LanguagePreferences':return {preference:'${locale}',locale:'${locale}',revision:1};
+  case 'WorkerTasks':return sampleTasks;
+  case 'WorkerTerminalAvailable':return false;
+  case 'WorkerTaskHistory':return {messages:[],status:'running'};
+  case 'WorkerTaskUpdates':return {observation:{task:sampleTasks.find(t=>t.id===args[0]),activeTurnKey:'turn',items:sampleItems,revision:'1'},
+   rows:sampleItems.map(({id})=>({id,revision:'1'}))};
+ `)+`\nconst sampleTasks=${JSON.stringify(tasks)},sampleItems=${JSON.stringify(items)};window.fixtureTaskData(sampleTasks);`;
+ await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
+ await page.setViewportSize({width:1440,height:820});
+ await page.goto(origin+'/index.html?surface=context');
+ await page.locator('.desktop-split-toggle').click();
+ const pane=page.locator('.desktop-worker-pane'),tip=pane.getByRole('tooltip'),full=tip.locator('.worker-full-time');
+ const prefix='output/playwright/worker-display/'+locale+'-'+await page.locator('html').getAttribute('data-mode');
+ const capture=name=>pane.screenshot({path:prefix+'-'+name+'.png',animations:'disabled'});
+ const list=pane.locator('.desktop-worker-row'),tab=pane.getByRole('tab',{selected:true});
+ const metrics=[];
+ const shortTime=()=>tip.locator('time').evaluate(node=>Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join(''));
+ const inspect=async (trigger,name,narrow)=>{
+  await page.mouse.move(1,10);
+  await trigger.hover();
+  await tip.getByText(tasks[0].title,{exact:true}).waitFor();
+  const layout=await tip.evaluate(node=>{
+   const rect=selector=>node.querySelector(selector).getBoundingClientRect();
+   const model=rect('.worker-execution'),device=rect('.worker-location');
+   return {wrapped:device.top>=model.bottom,overflow:node.scrollWidth-node.clientWidth,
+    gap:device.left-model.right};
+  });
+  layout.short=await shortTime();
+  metrics.push({name,...layout});
+  check(layout.wrapped===narrow&&layout.overflow<=1&&(narrow||layout.gap>=16),JSON.stringify(metrics));
+  check(layout.short===(zh?'· 昨天 15:44':'· Yesterday 15:44'),layout.short);
+  check(!await full.isVisible(),'complete time shown without hover');
+  await capture(name);
+  const clock=await tip.locator('time').boundingBox();
+  await page.mouse.move(clock.x+clock.width/2,clock.y+clock.height/2,{steps:28});
+  await full.waitFor();
+  check(/2025.*15:44:57.*GMT/.test(await full.textContent()),'incomplete full time');
+  await capture(name+'-time');
+  await page.mouse.move(1,10);
+  await tip.waitFor({state:'hidden'});
+ };
+ await inspect(list.first(),'list',false);
+ await page.setViewportSize({width:320,height:820});
+ await inspect(list.first(),'narrow-list',true);
+ await page.setViewportSize({width:1440,height:820});
+ await list.first().focus();
+ await page.keyboard.press(tabKey);
+ check(await list.nth(1).evaluate(node=>document.activeElement===node),'Tab moved to '+await page.evaluate(()=>document.activeElement.outerHTML.slice(0,110)));
+ await full.waitFor();
+ check(await shortTime()==='· 15:44','today missing');
+ await capture('local-keyboard');
+ await page.keyboard.press('Shift+'+tabKey);
+ await tip.getByText(tasks[0].title,{exact:true}).waitFor();
+ await full.waitFor();
+ check(await list.first().getAttribute('aria-describedby')===await tip.getAttribute('id'),'keyboard association');
+ await page.keyboard.press('Escape');
+ await tip.waitFor({state:'hidden'});
+ for(const [index,task] of tasks.entries()){
+  if(index)await pane.locator('.worker-tab-add').click();
+  await list.nth(index).click();
+  await pane.locator('[data-worker-message="observed:compact"]').waitFor();
+  const compact=pane.locator('.worker-tool-group.worker-tool-summary');
+  check(!await compact.locator('button,.worker-tool-rows').count(),'expandable compact row');
+  const group=pane.locator('.worker-tool-group > button');
+  await group.click();
+  const script=pane.locator('[data-worker-message="observed:script"]');
+  const labels=await pane.locator('.worker-tool-rows').innerText();
+  check(index?labels.includes('js_exec')&&labels.includes('Task wait'):labels.includes('verify.js')&&labels.includes(zh?'等待后台任务':'Wait for background task'),labels);
+  check(labels.includes('Task custom'),'unknown label lost');
+  await pane.locator('[data-worker-message="observed:read"] button').click();
+  await pane.getByText('Fixture failure',{exact:true}).waitFor();
+  await pane.locator('.worker-tool-state').waitFor();
+  await script.locator('button').click();
+  const pre=script.locator('pre').last();
+  await pre.focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.worker-tool-output')].some(el=>el.scrollTop>0));
+  check(!await pane.locator('.worker-log-hint').count()&&(await pre.textContent())===content,'scrollable output changed');
+  check(await script.locator('pre').count()===(index?1:2),'unexpected source for '+task.id);
+  await capture(task.modelSelector?'relay':task.runtime);
+  await pane.locator('[data-worker-message="observed:other"] button').click();
+  await pane.getByText('Original details',{exact:true}).waitFor();
+  if(index===0){
+   await inspect(tab,'tab',false);
+   await tab.focus();
+   await page.keyboard.press('Home');
+   await full.waitFor();
+   await page.keyboard.press('Escape');
+   await tip.waitFor({state:'hidden'});
+   await page.setViewportSize({width:320,height:820});
+   await inspect(tab,'narrow',true);
+   await page.setViewportSize({width:1440,height:820});
+  }
+ }
+ check(!errors.length,errors.join(','));
+ return {prefix,metrics,backends:tasks.map(t=>t.modelSelector?'acp via caelis':t.runtime),errors};
+}

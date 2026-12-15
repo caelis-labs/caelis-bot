@@ -953,3 +953,14 @@ test('stale unknown input cannot replace an exact accepted receipt',()=>{
  assert.equal(retainWorkerOutput([input],[unknown],undefined,true)[0].status,'completed');
  assert.equal(workerMessages(continuationPage([unknown]),[{...input,id:'other',requestId:'other',historyId:'other'}])[0].status,'unknown');
 });
+
+test('native Worker tool labels require both Caelis runtime and known projected semantics',async()=>{
+ const {workerToolActionKind}=await import('../frontend/src/worker-turn-presentation.ts');
+ const row=action=>({tool:{activity:{kind:'tool',target:'js_exec'},workerTool:{title:'Task wait',caelis:action?{action}:undefined}}});
+ for(const runtime of ['codex','acp','antigravity','',undefined]){
+  for(const action of ['script','wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),runtime),'other');
+ }
+ for(const action of ['wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),'caelis'),'task');
+ assert.equal(workerToolActionKind(row('script'),'caelis'),'script');
+ for(const action of ['unknown',undefined,'toString'])assert.equal(workerToolActionKind(row(action),'caelis'),'other');
+});

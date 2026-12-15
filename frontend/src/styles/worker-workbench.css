@@ -392,13 +392,6 @@
   scrollbar-gutter: stable;
 }
 
-.worker-log-hint {
-  color: var(--muted);
-  font-size: 11px;
-  padding: 6px 10px 0;
-  margin: 0;
-}
-
 .worker-workbench :is(.worker-message-actions, .worker-user-copy) .copy-text:focus-visible,
 .worker-interactions button:focus-visible {
   outline: 2px solid var(--caelis-focus);

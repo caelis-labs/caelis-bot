@@ -313,12 +313,10 @@
   top: 100%;
   z-index: 2;
   width: max-content;
-  max-width: min(320px, calc(100% - 16px));
-  max-height: 45vh;
-  overflow: auto;
-  padding: 8px 11px;
+  max-width: min(680px, calc(100% - 16px));
+  padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   background: var(--caelis-popover);
   box-shadow: var(--shadow-sm);
   color: var(--muted);
@@ -327,9 +325,16 @@
   overflow-wrap: anywhere;
 }
 
+.worker-row-tip:has(time),
+.worker-tab-tooltip:has(time) { min-width: min(440px, calc(100% - 16px)); }
+
 .worker-row-tip strong,
 .worker-tab-tooltip strong {
   display: block;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink);
 }
 
@@ -473,16 +478,55 @@
   font-size: 12px;
 }
 .worker-history-toggle:hover { background: var(--wash); }
-.worker-row-tip { top: auto; right: 8px; pointer-events: none; }
+.worker-row-tip { top: auto; right: 8px; }
+.worker-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.worker-location,
 .worker-execution {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 5px;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
 }
-.worker-execution b { color: var(--ink); font-weight: 500; }
-.worker-execution small { font-size: 11px; }
+.worker-location { margin-inline-start: auto; }
+.worker-location > svg { flex: none; }
+.worker-location > span,
+.worker-execution > span:not([role]),
+.worker-execution b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.worker-execution [role="img"] { display: flex; flex: none; color: var(--accent); }
+.worker-execution b { font-weight: 500; }
+.worker-execution small {
+  font-size: 11px;
+  background: var(--wash);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.worker-location time { font-variant-numeric: tabular-nums; }
+.worker-full-time {
+  display: none;
+  position: absolute;
+  top: calc(100% + 3px);
+  right: 0;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--caelis-popover);
+  font-size: 12px;
+  pointer-events: none;
+}
+.worker-row-tip[data-above] .worker-full-time { top: auto; bottom: calc(100% + 3px); }
+.worker-location time:hover .worker-full-time,
+.worker-full-time[data-keyboard] { display: block; }
 .worker-execution .model-picker-source-icon { width: 16px; height: 16px; }
 
 

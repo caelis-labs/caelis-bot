@@ -128,8 +128,10 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
     {label:t('chat.workerCloseRightTabs'),disabled:targetIndex===state.tabs.length-1,run:()=>close(target.id,true,'right')},
    ]}/>}
   {tip&&<div ref={tooltip} className="worker-tab-tooltip" id={tipID} role="tooltip"
-   style={{left}} onMouseLeave={()=>setHovered(null)}>
-   <WorkerDetails task={tip.task} title={tip.title}/>
+   style={{left}} onMouseLeave={event=>{
+    if(!(event.relatedTarget instanceof Node&&hovered?.button.contains(event.relatedTarget)))setHovered(null);
+   }}>
+   <WorkerDetails task={tip.task} title={tip.title} keyboard={!!focused&&!hovered}/>
   </div>}
  </div>;
 }

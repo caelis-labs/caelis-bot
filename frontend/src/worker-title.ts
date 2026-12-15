@@ -31,3 +31,26 @@ export function displayedWorkerTask(observed?:Task,listed?:Task){
  if(!observed||listed?.id!==observed.id)return observed??listed;
  return {...observed,machine:observed.machine||listed.machine,machineName:observed.machineName||listed.machineName,runtime:observed.runtime||listed.runtime};
 }
+
+export function workerActivityTime(at:number,locale:string,now=new Date()){
+ const date=new Date(at);
+ if(!Number.isFinite(date.getTime()))return;
+ const clock={hour:'2-digit',minute:'2-digit',hourCycle:'h23'} as const;
+ const time=new Intl.DateTimeFormat(locale,clock).format(date);
+ const calendar=new Intl.DateTimeFormat(locale,{year:'numeric',month:'short',day:'numeric'}).format(date);
+ // Keep the numeric GMT offset after the clock, including in Chinese WebKit.
+ const full=calendar+' '+new Intl.DateTimeFormat('en',{...clock,second:'2-digit',timeZoneName:'shortOffset'}).format(date);
+ if(date.toDateString()===now.toDateString())return {short:time,full};
+ // Calendar days can span 23 or 25 hours. Yesterday also takes precedence on Jan 1.
+ const yesterday=new Date(now);
+ yesterday.setDate(now.getDate()-1);
+ if(date.toDateString()===yesterday.toDateString()){
+  const day=new Intl.RelativeTimeFormat(locale,{numeric:'auto'}).format(-1,'day');
+  return {short:day[0].toUpperCase()+day.slice(1)+' '+time,full};
+ }
+ if(date.getFullYear()!==now.getFullYear()){
+  return {short:[date.getFullYear(),date.getMonth()+1,date.getDate()].join('/'),full};
+ }
+ const day=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric'}).format(date);
+ return {short:day+' '+time,full};
+}

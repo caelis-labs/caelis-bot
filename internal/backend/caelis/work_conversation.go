@@ -33,6 +33,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	defer cancel()
 	var ordered []api.TaskConversationMessage
 	history := workerread.History(ctx)
+	// Result delivery also requests turn evidence. Only the workbench needs
+	// display payloads, just as on its live Worker feed.
+	display := history != nil && workerread.FromContext(ctx) == nil
 	var historyPages [][]api.Item
 	elapsed := map[string]int64{}
 	seen := map[string]bool{}
@@ -96,6 +99,9 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				if f.event != "caelis.control.bootstrap" || json.Unmarshal(f.data, &state) != nil || state.SessionId != sid || state.ProtocolVersion != 1 || state.ApiVersion != "v1" || state.EnvelopeVersion != "caelis.control.envelope/v1" {
 					return errors.New("original Worker history bootstrap is invalid")
 				}
+				if display {
+					activity.State.Controller = state.Controller
+				}
 				bootstrap = true
 				return nil
 			}
@@ -147,7 +153,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				return errors.New("original Worker history contains an unexpected delivery")
 			}
 			return nil
-		})
+		}, display)
 		if !errors.Is(err, historyComplete) || !bootstrap || !synced {
 			return nil, errors.New("original native Worker history is unreadable; no empty result was inferred")
 		}
