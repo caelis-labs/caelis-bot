@@ -100,6 +100,20 @@ func (w *workerFixture) SendWork(ctx context.Context, in api.TaskMessage) (api.T
 	w.lastPrompt = in.Prompt
 	return w.ReadWork(ctx, in.ID)
 }
+func TestGuardedStopNeverFallsBackToTaskID(t *testing.T) {
+	owner := &workerFixture{states: map[string]api.WorkState{"owned": {Task: api.Task{ID: "owned"}}}}
+	w := &localWorkers{active: "caelis", routes: map[string]string{"owned": "caelis"}, resident: struct{ api.WorkRuntime }{owner}}
+	if _, err := w.StopWorkRequest(t.Context(), api.WorkStop{ID: "owned", RequestID: "stop", ExecutionKey: "original"}); err == nil || owner.stops != 0 {
+		t.Fatal("lost the execution key at the local route")
+	}
+}
+
+func (w *workerFixture) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task, error) {
+	if in.ExecutionKey == "" || in.ExecutionKey != w.states[in.ID].ExecutionKey {
+		return api.Task{}, errors.New("original execution changed")
+	}
+	return w.StopWork(ctx, in.ID)
+}
 func (w *workerFixture) StopWork(ctx context.Context, id string) (api.Task, error) {
 	w.stops++
 	return w.ReadWork(ctx, id)

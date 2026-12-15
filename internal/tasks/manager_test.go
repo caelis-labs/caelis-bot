@@ -516,6 +516,26 @@ func TestWorkbenchStopRejectsAnEarlierExecutionWithoutDispatch(t *testing.T) {
 	}
 	task := start(t, m, "original-first-task")
 	first := api.WorkerStopToken(base.states[task.ID])
+	original := base.states[task.ID]
+	for _, other := range []string{"unowned", "wrong-machine", "completed"} {
+		state := original
+		switch other {
+		case "unowned":
+			state.Task.ID = "foreign-task"
+		case "wrong-machine":
+			state.Task.Machine = "foreign-peer"
+		case "completed":
+			state.Task.Status = "completed"
+			state.Activity = "idle"
+		}
+		base.states[state.Task.ID] = state
+		token := api.WorkerStopTokenFor(state.Task.ID, state.StopExecutionKey, state.ExecutionKey)
+		if _, err := m.StopTaskAt(t.Context(), state.Task.ID, token); err == nil || len(f.stops) != 0 {
+			t.Fatal("stop crossed authority", other)
+		}
+		delete(base.states, state.Task.ID)
+	}
+	base.states[task.ID] = original
 	base.complete(task.ID)
 	in := api.TaskMessage{ID: task.ID, RequestID: "new-human-continuation", Prompt: "Continue"}
 	if _, err = m.SendTask(api.WithWorkerUserMessage(t.Context(), in), in); err != nil {

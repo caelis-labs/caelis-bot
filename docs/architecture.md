@@ -306,10 +306,45 @@ The resident advertises one private stdio MCP server, `caelis_bot`. Its enabled
 catalog is a subset of `delegate`, `tasks`, `models`, `interactions`, `schedule`
 and `schedule_update`. Caelis resolves names such as `caelis_bot__tasks`.
 Codex uses the `mcp__caelis_bot` namespace. ACP uses the Agent's discovery
-format. Only Codex projects direct grants for `tasks`, `interactions` and
-`schedule`. The model directory stays under review. Caelis Core and ACP
-keep their native review policies. Core integration of a scoped allowlist
-requires a separate, negotiated contract.
+format. Codex projects direct grants for `tasks`, `interactions` and
+`schedule`. Its model directory stays under review. ACP keeps its own policy.
+
+### Caelis resident source consent
+
+The optional [Core #412 contract](https://github.com/caelis-labs/caelis/blob/a83aee414c192b29208325481ad95a469cd9aa05/docs/session-profiles.md#pinned-mcp-source-consent)
+requires `session-mcp-source-consent-v1` and a native auto-review resident.
+The pinned Core v0.94.1 predates it. Older hosts, manual profiles, Workers and
+external ACP drivers receive no new grants. Switching the resident to ACP
+removes Bot's native rules in the model change itself.
+
+For a new idle prompt, verify the current executable, Notebook, restricted
+bridge connection and complete enabled catalog against the explicit stdio
+service. The private child reports only a digest of its effective launch.
+Bot computes each expected fingerprint locally and requires the exact ready,
+fresh directory at the current Session and configuration revision. A cold
+launch or mismatch leaves review in place. The next idle submission can check
+again. Status queries never start a child or wake a model.
+
+Only these literal `request.type` values may satisfy Core's source check.
+
+| Tool | Operations |
+| --- | --- |
+| `tasks` | `list`, `read`, `stop` |
+| `models` | `list`, `environments` |
+| `interactions` | `list`, `read` |
+| `schedule` | `context`, `list`, `read`, `inbox` |
+
+`delegate`, `schedule_update`, SSH host discovery and all decision or answer
+variants retain normal review. Every independent policy and ownership check
+still applies. Stop binds the original invocation to an owned active execution.
+Routes that cannot carry its exact execution key must reject the request.
+
+Bot writes the complete server selection with a revision precondition and
+one journaled operation ID. It verifies the committed configuration by reading
+it back and reconciles missing responses through the original receipt. No rule
+is copied from a historical name or transferred to another Session.
+
+### Resident bridge lifecycle
 
 Codex starts and resumes with a fresh bearer for this catalog and disables
 both historical split services. The host rejects legacy tool names and

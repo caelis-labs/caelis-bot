@@ -61,6 +61,7 @@ type Session struct {
 	workExecution         api.WorkExecutionSettings
 	executionMode         string
 	requireApproval       bool
+	confirmedSource       consentBinding // protected by step, never a persisted grant
 	tools                 *api.ToolConnection
 	profile               wire.SessionProfile
 	state                 binding

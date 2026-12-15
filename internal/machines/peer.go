@@ -287,10 +287,17 @@ func (s *Service) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Tas
 		if p, ok := s.local.(api.WorkStopper); ok {
 			return p.StopWorkRequest(ctx, in)
 		}
+		if in.ExecutionKey != "" {
+			return api.Task{}, errors.New("worker_guarded_stop_unsupported")
+		}
 		return s.local.StopWork(ctx, in.ID)
 	}
 	c, runtime, err := s.connection(in.ID)
-	if err != nil { // Legacy SSH routes deliberately retain their original contract.
+	if err != nil {
+		// A legacy SSH stop cannot carry an original execution key.
+		if in.ExecutionKey != "" {
+			return api.Task{}, err
+		}
 		s.mu.Lock()
 		p := s.state.Profiles[s.state.Routes[in.ID]]
 		s.mu.Unlock()

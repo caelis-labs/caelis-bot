@@ -443,6 +443,9 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 			return receipt, e
 		}
 	}
+	if !retry && v.CanSend {
+		s.syncSourceConsent(ctx, sid)
+	}
 	if !retry && api.SystemDispatchExpired(ctx) {
 		return receipt, api.ErrSystemDispatchExpired
 	}

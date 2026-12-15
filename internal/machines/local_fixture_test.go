@@ -17,6 +17,16 @@ func (inert) ReadWork(context.Context, string) (api.Task, error)          { retu
 func (inert) SendWork(context.Context, api.TaskMessage) (api.Task, error) { return api.Task{}, nil }
 func (inert) StopWork(context.Context, string) (api.Task, error)          { return api.Task{}, nil }
 
+func TestGuardedStopNeverFallsBackToTaskID(t *testing.T) {
+	s, err := Open(t.TempDir(), inert{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StopWorkRequest(t.Context(), api.WorkStop{ID: "owned", RequestID: "stop", ExecutionKey: "original"}); err == nil {
+		t.Fatal("lost the execution key at the machine route")
+	}
+}
+
 type reviewReports struct{}
 
 func (reviewReports) SubmitSystem(context.Context, api.SystemMessage) (api.Receipt, error) {

@@ -77,19 +77,26 @@ func (f *compactTasks) StopTaskAt(ctx context.Context, id, token string) (api.Ta
 	return f.StopTask(ctx, id)
 }
 func TestModelStopCannotFollowContinuation(t *testing.T) {
-	r, _, _ := fixture(t)
-	f := &compactTasks{}
-	r.ConfigureTasks(f, nil)
-	ctx := api.WithToolInvocation(t.Context(), api.ToolInvocation{Provider: "codex", Session: "resident", Turn: "turn", CallID: "stop-original"})
-	stop := func(task string) api.ToolResult {
-		return r.CallTool(ctx, "tasks", encoded(map[string]any{"request": map[string]string{"type": "stop", "task": task}}))
-	}
-	if !stop("other").IsError || stop("owned").IsError {
-		t.Fatal("wrong stop admission")
-	}
-	f.execution = "next"
-	if !stop("owned").IsError || f.stops != 1 {
-		t.Fatal("replayed stop hit a later turn")
+	for _, invocation := range []api.ToolInvocation{
+		{Provider: "codex", Session: "resident", Turn: "turn", CallID: "stop-original"},
+		{Provider: "caelis", CaelisMCP: true, CallID: "stdio:stop-original"},
+	} {
+		t.Run(invocation.Provider, func(t *testing.T) {
+			r, _, _ := fixture(t)
+			f := &compactTasks{}
+			r.ConfigureTasks(f, nil)
+			ctx := api.WithToolInvocation(t.Context(), invocation)
+			stop := func(task string) api.ToolResult {
+				return r.CallTool(ctx, "tasks", encoded(map[string]any{"request": map[string]string{"type": "stop", "task": task}}))
+			}
+			if !stop("other").IsError || stop("owned").IsError {
+				t.Fatal("wrong stop admission")
+			}
+			f.execution = "next"
+			if !stop("owned").IsError || f.stops != 1 {
+				t.Fatal("replayed stop hit a later turn")
+			}
+		})
 	}
 }
 func (f *compactTasks) StopTask(context.Context, string) (api.Task, error) {
