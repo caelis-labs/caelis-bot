@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.35.2](https://github.com/caelis-labs/caelis-bot/compare/v0.35.1...v0.35.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* bundle Caelis v0.95.1 and verify Host prompt receipts ([#575](https://github.com/caelis-labs/caelis-bot/issues/575)) ([78efa92](https://github.com/caelis-labs/caelis-bot/commit/78efa92b330a1edb88f31b4bcd64ce644256685f))
+* **codex:** reconcile delivered Worker results with late unread revisions ([#572](https://github.com/caelis-labs/caelis-bot/issues/572)) ([f696539](https://github.com/caelis-labs/caelis-bot/commit/f696539c9672ceb837ffb6eb4dc33be480d58d0b))
+* retire idle stopped Workers and show delivery check results ([#570](https://github.com/caelis-labs/caelis-bot/issues/570)) ([434a689](https://github.com/caelis-labs/caelis-bot/commit/434a6890ba47837a5148363d4daa55d12a465a2c))
+* **worker:** steer the active Codex turn from the workbench ([#571](https://github.com/caelis-labs/caelis-bot/issues/571)) ([87dd488](https://github.com/caelis-labs/caelis-bot/commit/87dd4883a2f571db3eb676e511beabf5e68db6bd))
+
 ## [0.35.1](https://github.com/caelis-labs/caelis-bot/compare/v0.35.0...v0.35.1) (2026-12-15)
 
 
