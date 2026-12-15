@@ -144,7 +144,7 @@ export function createWorkerOutputReader(io:{
    const next=normalizeWorkerObservation(value,previous);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
    observedRows=next.items;
-   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.task.statusCurrent,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
+   const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.task.statusCurrent,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.steerToken,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    // A continuation can start and finish between observations. In that case
    // the active-turn overlay is absent and the old page still looks complete.
    const latestInput=next.items.filter(item=>item.kind==='user'&&item.historyId).at(-1);
