@@ -488,10 +488,11 @@ async page=>{
  await pane.locator('.worker-tab[data-active] .worker-tab-close').click();
  await row(d).click();
  await checkDelivery.waitFor();
+ // Desktop restores only after WorkerTasks validates the saved selection.
+ // Waiting for the toggle alone races that read and can click a vanished row.
+ if(!web)await page.waitForFunction(id=>JSON.parse(localStorage.getItem('caelis.chat.split'))?.task===id,d.id);
  await page.reload();
- await toggle.waitFor();
- if(!await pane.isVisible())await toggle.click();
- if(!await tab(d).count())await row(d).click();
+ await tab(d).waitFor();
  await checkDelivery.waitFor();
  await scroll.getByText(previous.text,{exact:true}).waitFor();
  check(methodCalls('WorkerTaskReceipt').length===checks,'tab lifecycle issued a new receipt request');
