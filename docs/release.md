@@ -184,6 +184,13 @@ into the existing directory. Quit before manual ZIP replacement and retain user 
 location; changing it needs uninstall/reinstall. Automatic update manifests and Authenticode are separate: a
 signed update manifest does not make Setup/ZIP Authenticode-signed.
 
+Windows Stable Setup v0.34.0 and v0.35.0 can fail before checking signatures when the first
+100 releases exceed 2 MiB ([#558](https://github.com/caelis-labs/caelis-bot/issues/558)).
+Both automatic and manual checks use that same reader. Once a Stable Windows release containing
+the pagination fix is available, affected users need a one-time manual upgrade. Verify the new
+Stable Setup checksum as above, quit Bot and run Setup in the existing directory. Reopening
+Settings or installing v0.35.0 over v0.34.0 does not fix discovery.
+
 ### Publish and recover
 
 Stable release-please calls `windows-preview.yml` with the stable tag, exact source SHA and signed

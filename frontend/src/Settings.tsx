@@ -108,7 +108,7 @@ function General({active,focusVersion}:{active:boolean;focusVersion:number}) {
 }
 
 function Updates(props:{version:string;active:boolean;focusVersion:number}){return isWebSurface()?<ManagedUpdates {...props}/>:<NativeUpdates active={props.active} focusVersion={props.focusVersion}/>;}
-function NativeUpdates({active,focusVersion}:{active:boolean;focusVersion:number}) {
+export function NativeUpdates({active,focusVersion}:{active:boolean;focusVersion:number}) {
  const {t}=useI18n();
  const [result,setResult]=useState<Update|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [preferences,setPreferences]=useState<UpdatePreferences|null>(null);
@@ -141,11 +141,12 @@ function NativeUpdates({active,focusVersion}:{active:boolean;focusVersion:number
  };
  const autoAvailable=!!preferences?.available;
  const openReleasePage=()=>void desktop('OpenReleasePage').catch(()=>setError(t('settings.openReleasePageFailed')));
- const updateStatus=preferences?.state==='failed'?t('chat.surfaceRestartNeeded'):
+ const nativeMessage=preferences?.format&&preferences.message;
+ const updateStatus=preferences?.state==='failed'?(nativeMessage||t('settings.updateCheckFailed')):
   preferences?.state==='preparing'?t('settings.updatePreparing'):
   preferences?.state==='closing'?t('settings.updateClosing'):
   preferences?.state==='restarting'?t('settings.updateRestarting'):
-  preferences?.format&&preferences.message?preferences.message:preferences?.waiting?t('settings.updateWaiting'):busy?t('common.loading'):result?.message||t('settings.checkNewVersion');
+  nativeMessage||(preferences?.waiting?t('settings.updateWaiting'):busy?t('common.loading'):result?.message||t('settings.checkNewVersion'));
  const installReady=preferences?.format&&preferences.state==='ready';
  const downloadReady=!installReady&&result?.state==='available';
  const action=installReady?

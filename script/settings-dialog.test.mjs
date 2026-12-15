@@ -699,6 +699,41 @@ test('UpdateSettingsShell omits duplicate identity header and renders automatic 
  assert.match(disabledToggle, /disabled=""/);
 });
 
+test('NativeUpdates shows the Windows failure and retries without installing', async t => {
+ const { NativeUpdates } = await server.ssrLoadModule('/src/Settings.tsx');
+ const host = doc.createElement('div');
+ doc.body.appendChild(host);
+ const root = createRoot(host);
+ const previousTransport = productTransport();
+ const win = doc.defaultView;
+ Object.assign(win, { setInterval, clearInterval });
+ t.after(() => {
+  React.act(() => root.unmount());
+  installTransport(previousTransport);
+  doc.body.removeChild(host);
+  delete win.setInterval;
+  delete win.clearInterval;
+ });
+ const actions = [];
+ const failed = { available: true, automatic: true, format: 'nsis', state: 'failed', waiting: false, message: 'Could not verify Windows updates. Try again later.' };
+ let preferences = failed;
+ installTransport(async (_service, method) => {
+  if (method === 'UpdatePreferences') return preferences;
+  actions.push(method);
+  preferences = { ...failed, state: 'ready', message: 'Update downloaded.' };
+  return { state: 'native' };
+ });
+ await React.act(async () => root.render(React.createElement(NativeUpdates, { active: true, focusVersion: 0 })));
+ assert.ok(host.textContent.includes(failed.message));
+ const button = text => host.querySelectorAll('button').find(item => item.textContent === text);
+ await React.act(async () => {
+  button('Check for Updates').dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true }));
+ });
+ assert.deepEqual(actions, ['CheckUpdates']);
+ assert.ok(button('Restart and update'));
+ assert.ok(!host.textContent.includes(failed.message));
+});
+
 test('ManagedUpdates keeps cancellation conflict visible until installation is confirmed', async t => {
  const host = doc.createElement('div');
  doc.body.appendChild(host);

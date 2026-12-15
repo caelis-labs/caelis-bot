@@ -29,8 +29,11 @@ import (
 //go:embed public-key.txt
 var publicKey string
 
-const Releases = "https://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=100"
-const maxReleasePages = 10
+// Asset metadata alone can push 100 releases past 2 MiB. Keep the
+// 1,000-release horizon while bounding each decoded page independently.
+const releasesPerPage = 25
+const Releases = "https://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=25"
+const maxReleasePages = 1000 / releasesPerPage
 const maxReleasePageBytes = 2 << 20
 
 // Never report "current" or offer a partial selection after a truncated scan.
@@ -45,7 +48,7 @@ func releasePageURL(raw string) (string, int, error) {
 	// GitHub's Link uses this repository's immutable numeric ID. Canonicalize
 	// both permitted paths to the same named endpoint; never follow another repo.
 	q, err := url.ParseQuery(u.RawQuery)
-	if err != nil || len(q["per_page"]) != 1 || q.Get("per_page") != "100" || len(q) > 2 {
+	if err != nil || len(q["per_page"]) != 1 || q.Get("per_page") != strconv.Itoa(releasesPerPage) || len(q) > 2 {
 		return "", 0, errors.New("invalid release pagination parameters")
 	}
 	page := 1
@@ -67,13 +70,15 @@ func releasePageURL(raw string) (string, int, error) {
 	return normalized, page, nil
 }
 
-func nextReleasePage(header http.Header, current int) (string, error) {
+// A later response without Link cannot erase an earlier promise of more pages.
+type releaseScan struct{ furthest int }
+
+func (scan *releaseScan) nextReleasePage(header http.Header, current int) (string, error) {
 	links := strings.Join(header.Values("Link"), ",")
 	if len(links) > 8192 {
 		return "", errors.New("release pagination header too large")
 	}
 	var next string
-	more := false
 	for _, link := range strings.Split(links, ",") {
 		link = strings.TrimSpace(link)
 		if link == "" {
@@ -91,7 +96,7 @@ func nextReleasePage(header http.Header, current int) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		more = more || page > current
+		scan.furthest = max(scan.furthest, page)
 		for _, rel := range strings.Fields(params["rel"]) {
 			if rel == "next" {
 				if next != "" || page != current+1 {
@@ -101,7 +106,7 @@ func nextReleasePage(header http.Header, current int) (string, error) {
 			}
 		}
 	}
-	if next == "" && more {
+	if next == "" && scan.furthest > current {
 		return "", fmt.Errorf("%w: missing next page", ErrIncompleteFeed)
 	}
 	return next, nil
@@ -210,6 +215,9 @@ func readResponse(ctx context.Context, client *http.Client, u string, limit int6
 		return nil, nil, e
 	}
 	defer r.Body.Close()
+	if r.StatusCode >= 500 && r.StatusCode < 600 {
+		return nil, nil, fmt.Errorf("%w: HTTP %d", errServerUnavailable, r.StatusCode)
+	}
 	if r.StatusCode != 200 {
 		return nil, nil, fmt.Errorf("update HTTP %d", r.StatusCode)
 	}
@@ -222,6 +230,9 @@ func readResponse(ctx context.Context, client *http.Client, u string, limit int6
 	}
 	return b, r.Header, nil
 }
+
+var errServerUnavailable = errors.New("update server unavailable")
+
 func DownloadURL(m Manifest, file string) string {
 	return "https://github.com/caelis-labs/caelis-bot/releases/download/" + m.Tag + "/" + file
 }
@@ -238,11 +249,24 @@ func (c *Client) Check(ctx context.Context, current, channel, format string) (*O
 	feedHTTP := *c.HTTP
 	feedHTTP.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("release feed redirect refused") }
 	var best *Offer
+	var scan releaseScan
+	retried := false
 	for page := 1; ; page++ {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
 		data, header, e := readResponse(ctx, &feedHTTP, next, maxReleasePageBytes)
+		// Spend at most one extra GET per scan, on the same trusted page.
+		// Never retry selection, signature failures or installation effects.
+		if !retried && (errors.Is(e, errServerUnavailable) || errors.Is(e, io.ErrUnexpectedEOF) || errors.Is(e, io.EOF) || os.IsTimeout(e)) {
+			retried = true
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+			}
+			data, header, e = readResponse(ctx, &feedHTTP, next, maxReleasePageBytes)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -255,10 +279,10 @@ func (c *Client) Check(ctx context.Context, current, channel, format string) (*O
 				URL  string `json:"browser_download_url"`
 			} `json:"assets"`
 		}
-		if json.Unmarshal(data, &releases) != nil {
-			return nil, errors.New("invalid release feed")
+		if json.Unmarshal(data, &releases) != nil || releases == nil {
+			return nil, fmt.Errorf("%w: invalid release page", ErrIncompleteFeed)
 		}
-		if len(releases) > 100 {
+		if len(releases) > releasesPerPage {
 			return nil, errors.New("release page has too many entries")
 		}
 		for _, r := range releases {
@@ -308,7 +332,7 @@ func (c *Client) Check(ctx context.Context, current, channel, format string) (*O
 				}
 			}
 		}
-		next, e = nextReleasePage(header, page)
+		next, e = scan.nextReleasePage(header, page)
 		if e != nil {
 			return nil, e
 		}
