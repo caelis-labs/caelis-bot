@@ -220,6 +220,7 @@ async page=>{
  await expectActive(b);
  await stillHidden('Reopening the split');
  if(web){
+  check(await tab(b).evaluate(button=>button===document.activeElement),'Web reopen lost the selected tab focus');
   const settings=method=>page.evaluate(async method=>{await (await import('/src/desktop.ts')).desktop(method);},method);
   const overlay=page.locator('.web-settings-panel');
   await page.keyboard.press('Tab');
@@ -587,7 +588,10 @@ async page=>{
  await terminal.locator('.worker-turn-terminal-status').waitFor();
  const checked=methodCalls('WorkerTaskReceipt').slice(checks);
  check(checked.length===3&&checked.every(({args})=>args[0]===d.id&&args[1]===original),'changed original receipt identity');
+ check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
+
  // Batch edits must keep surviving IDs and never mutate the Worker.
+ const beforeBatch=calls.length;
  await page.setViewportSize({width:1440,height:860});
  await add();
  await row(b).click();
@@ -632,7 +636,8 @@ async page=>{
  await row(b).click();
  await expectActive(b);
  check(await editor.inputValue()==='Batch draft B','closing other tabs discarded the draft');
- check(writes===3&&methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length===3,'closing tabs issued a Worker operation');
+ check(!calls.slice(beforeBatch).some(({method})=>['ContinueWorkerTask','StopWorkerTask','Decide','WorkerTaskReceipt'].includes(method)),
+  'batch edits issued a Worker mutation or receipt check');
  check(!errors.length,errors.join('\n'));
  check(alignment.every(({centers,hitAreas})=>hitAreas.every(area=>area.every(size=>size>=28))&&
   Object.values(centers).every(center=>Math.abs(center-centers.tab)<=0.5)),
