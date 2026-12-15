@@ -499,10 +499,17 @@ return 'RESIDENT_SCOPE_OK';
 		return residentToolStep("delegate", map[string]any{"title": "Synthetic assignment", "prompt": assignment, "attachments": attachments}).Args
 	}})
 	before := s.Snapshot().CurrentTurn
-	if receipt, err := service.Submit(ctx, api.Submission{ID: firstID, Text: first, FileIDs: []string{"selected"}}); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("submit with resident attachment", receipt, err)
+	admission, err := service.Submit(ctx, api.Submission{ID: firstID, Text: first, FileIDs: []string{"selected"}})
+	if err != nil || admission.ID != firstID || admission.Outcome != "accepted" || admission.Replayed {
+		t.Fatal("submit with resident attachment", admission.Outcome, err)
 	}
 	waitTurn(t, ctx, s, before)
+	initial := s.Snapshot()
+	if !slices.ContainsFunc(initial.Items, func(item api.Item) bool {
+		return item.TurnKey == initial.CurrentTurn && item.Kind == "assistant" && item.Status == "completed" && item.Text == "ACCEPTANCE_COMPLETE"
+	}) {
+		t.Fatal("resident did not receive the delegation reply on its original turn")
+	}
 	initialOutput := fmt.Sprint(dtwLastToolOutput(model.seen(first)))
 	if !strings.Contains(initialOutput, `"outcome":"accepted"`) {
 		t.Fatal("private MCP did not accept the original delegation", readStatus(s, sid))
@@ -607,15 +614,34 @@ return 'RESIDENT_SCOPE_OK';
 			t.Fatal("native MCP delegation used an Application callback", saved.Call.ToolsVersion)
 		}
 	}
-	for _, operation := range []string{original.PromptID, next.PromptID} {
-		j := state.Operations[operation]
-		var receipt wire.CommandResult
-		if operation == "" || !succeeded(wire.Outcome(j.Outcome)) ||
-			j.Path != "/sessions/"+idPath(original.Binding.SessionId)+"/prompt" ||
-			s.client.json(ctx, "GET", "/operations/"+idPath(operation), nil, &receipt, "", "") != nil ||
-			receipt.OperationId != operation || !succeeded(receipt.Outcome) {
-			t.Fatal("original native Worker receipt is unavailable or changed", operation, j.Outcome, receipt.Outcome)
+	// Read back the initial prompt after the continuation. A later successful
+	// operation on the same Worker must not stand in for the original turn.
+	workerSID := original.Binding.SessionId
+	if state.Operations[original.PromptID].TurnID == state.Operations[next.PromptID].TurnID {
+		t.Fatal("Worker continuation reused the original turn")
+	}
+	if got := s.ReadSubmissionReceipt(firstID); got.ID != firstID || got.Outcome != "accepted" || got.ChatOwner != admission.ChatOwner ||
+		state.Operations[firstID].TurnID != initial.CurrentTurn {
+		t.Fatal("resident submission lost its original receipt or turn")
+	}
+	for _, want := range []struct{ id, session string }{
+		{firstID, sid},
+		{original.PromptID, workerSID},
+		{next.PromptID, workerSID},
+	} {
+		j := state.Operations[want.id]
+		if want.id == "" || j.TurnID == "" || !succeeded(wire.Outcome(j.Outcome)) || j.Path != "/sessions/"+idPath(want.session)+"/prompt" {
+			t.Fatal("missing native prompt journal", want.id, j.Outcome)
 		}
+		var receipt wire.CommandResult
+		if err := s.client.json(ctx, "GET", "/operations/"+idPath(want.id), nil, &receipt, "", ""); err != nil {
+			t.Fatal("read native prompt receipt", want.id, err)
+		}
+		if receipt.OperationId != want.id || !succeeded(receipt.Outcome) || value(receipt.SessionId) != want.session ||
+			receipt.Target == nil || value(receipt.Target.TurnId) != j.TurnID {
+			t.Fatal("native prompt receipt changed outcome or target", want.id, receipt.Outcome)
+		}
+		t.Logf("native prompt %s session=%s turn=%s outcome=%s", want.id, want.session, j.TurnID, receipt.Outcome)
 	}
 	followup := fmt.Sprint(dtwLastToolOutput(model.seen("CASE_STDIO_NATIVE_FOLLOWUP")))
 	if !strings.Contains(followup, `"outcome":"accepted"`) {
@@ -630,15 +656,7 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("native Worker create receipt or request differs from owned binding", createID, create.Outcome)
 	}
 	t.Logf("native Worker operation %s %s %s", createID, create.Path, create.Outcome)
-	for _, id := range []string{original.PromptID, next.PromptID} {
-		op := state.Operations[id]
-		if op.Path != "/sessions/"+idPath(next.Binding.SessionId)+"/prompt" || !succeeded(wire.Outcome(op.Outcome)) {
-			t.Fatal("native Worker receipt missing", id, op.Path, op.Outcome)
-		}
-		t.Logf("native Worker operation %s %s %s", id, op.Path, op.Outcome)
-	}
 	probe := "native-worker-resource-synthetic"
-	workerSID := original.Binding.SessionId
 	path := "/sessions/" + idPath(workerSID) + "/resources"
 	request := wire.SessionResourceRequest{OperationId: &probe, SessionId: &workerSID, Name: "selected.txt", MediaType: "text/plain",
 		Data: base64.StdEncoding.EncodeToString([]byte(payload)), Sha256: digest([]byte(payload))}
