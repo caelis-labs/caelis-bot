@@ -566,6 +566,15 @@ func (s *Session) applyEvent(event Notification) {
 	case "mcpServer/startupStatus/updated", "mcpServer/oauthLogin/completed", "windowsSandbox/setupCompleted":
 		s.componentEvent(event)
 		return
+	case "thread/readState/changed":
+		var n struct {
+			ThreadID  string          `json:"threadId"`
+			ReadState json.RawMessage `json:"readState"`
+		}
+		if s.decodeEvent(event, &n, false) {
+			s.markResidentReadLocked(n.ThreadID, n.ReadState)
+		}
+		return
 	case "thread/status/changed":
 		// This notification is global to initialized clients. Treat it only
 		// as a wakeup: thread/read must still establish execution and receipt

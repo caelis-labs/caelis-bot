@@ -15,14 +15,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
 
-type nativeThreadReadState struct {
-	Revision    string `json:"revision"`
-	FirstUnread *struct {
-		Type   string `json:"type"`
-		TurnID string `json:"turnId"`
-	} `json:"firstUnread"`
-}
-
 type workerReadObservation struct {
 	task        *taskRecord
 	client      *Client
@@ -286,12 +278,12 @@ func workerTurnElapsed(turn nativeTurn) (int64, bool) {
 // even if it arrives before the last history page is returned.
 func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *taskRecord, client *Client, epoch uint64, raw json.RawMessage) {
 	read := workerread.FromContext(ctx)
-	if read == nil || len(raw) == 0 {
+	if read == nil {
 		return
 	}
-	var state nativeThreadReadState
-	if json.Unmarshal(raw, &state) != nil || state.Revision == "" || state.FirstUnread == nil || state.FirstUnread.Type != "turn" || state.FirstUnread.TurnID == "" {
-		return // Includes explicit user marks at threadStart.
+	state, ok := unreadTurnState(raw)
+	if !ok {
+		return
 	}
 	thread := task.Thread
 	markRead := func() {
@@ -303,9 +295,7 @@ func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *t
 				s.binding.Tasks[id] == task && task.Thread == thread && !s.binding.LostOwnerTasks[id]
 			s.mu.Unlock()
 			if same {
-				_, _ = client.rpc.call(ctx, "thread/readState/update", map[string]any{
-					"threadId": thread, "expectedRevision": state.Revision, "operation": map[string]string{"type": "read"},
-				})
+				state.markRead(ctx, client, thread)
 			}
 		}()
 	}

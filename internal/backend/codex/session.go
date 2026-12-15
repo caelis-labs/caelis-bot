@@ -901,6 +901,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if threadID != "" {
 		var thread nativeThread
 		thread, recentErr = readThreadState(ctx, c, threadID)
+		response.Thread.readState = thread.readState
 		if recentErr == nil && len(thread.Turns) > 0 {
 			response.Thread.Turns = thread.Turns
 		}
@@ -1001,6 +1002,7 @@ func (s *Session) connect(ctx context.Context) error {
 	s.state.Connection = "ready"
 	s.opts.Diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "codex", Code: "recovery_ready", Generation: epoch, SessionEpoch: epoch, TransportGeneration: c.rpc.generation, Phase: "receipt_and_worker_reconciliation"})
 	s.queueCapacityStopsLocked()
+	s.markResidentReadLocked(threadID, response.Thread.readState)
 	s.update()
 	s.mu.Unlock()
 	go s.observeNativeResources(c, epoch)
