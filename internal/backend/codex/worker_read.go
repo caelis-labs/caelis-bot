@@ -184,7 +184,18 @@ func (s *Session) sendWorkerReadLocked(d *workerReadDelivery, state nativeThread
 		var refusal *NativeError
 		switch {
 		case err == nil:
-			delete(s.workerReads, d.thread)
+			if d.first == d.run || !s.ownsWorkerReadLocked(d) {
+				delete(s.workerReads, d.thread)
+				return
+			}
+			// The acknowledged revision started at an earlier turn. The
+			// delivered continuation may not have been published as unread
+			// yet. Keep its original proof and deadline, but never reuse the
+			// earlier revision or let its in-flight checks act on this one.
+			next := &workerReadDelivery{id: d.id, owner: d.owner, thread: d.thread,
+				first: d.run, run: d.run, proof: d.proof, expires: d.expires}
+			s.workerReads[d.thread] = next
+			s.checkWorkerReadLocked(next) // notification may have raced the reply
 		case errors.As(err, &refusal):
 			// A conflict may be the next turn arriving. Only a new, complete
 			// read can establish authority for its revision and unread range.

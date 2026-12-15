@@ -671,6 +671,10 @@ delivery proofs in memory for ten minutes. If publication lags delivery,
 a matching notification or reconnect can trigger a fresh check of the
 original Worker and completed turn. A continuation can count earlier
 deliveries only when their message IDs and content hashes still match.
+When an acknowledged revision starts at an earlier turn, the adapter keeps
+the delivered continuation's proof until its original deadline. A fresh
+read must identify that same completed turn as the first unread turn
+before the adapter can acknowledge its own revision.
 Manual unread marks, conflicting revisions and incomplete results stay
 untouched. Reconciliation never resumes a thread or submits work.
 

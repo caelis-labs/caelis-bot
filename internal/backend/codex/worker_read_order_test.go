@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +15,11 @@ import (
 // Use the actual tasks result tool, wire reader and delivery callback. Neither
 // a completion notice nor a successful transcript read proves delivery.
 func TestWorkerReadOrder(t *testing.T) {
-	for _, mode := range []string{"after-delivery", "before-delivery", "during-summary", "reconnect", "in-flight-disconnect", "continuation", "changed-history", "late-delivery", "failed-delivery", "manual"} {
+	for _, mode := range []string{
+		"after-delivery", "before-delivery", "during-summary", "reconnect", "in-flight-disconnect",
+		"continuation", "changed-history", "late-delivery", "failed-delivery", "manual",
+		"delayed-notice", "delayed-reconnect", "delayed-during-reply", "delayed-manual", "delayed-new-turn", "delayed-undelivered",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			s, f, d, m := taskPair(t)
 			sendSynthetic(t, s, "synthetic-parent-read")
@@ -32,17 +37,24 @@ func TestWorkerReadOrder(t *testing.T) {
 			thread, first := record.Thread, record.Run
 			s.mu.Unlock()
 
-			var unread atomic.Bool
-			position := func(rev string) any {
-				var start any
-				if unread.Load() {
-					start = map[string]string{"type": "turn", "turnId": first}
+			delayed := strings.HasPrefix(mode, "delayed-")
+			var published atomic.Value
+			published.Store("")
+			position := func(latest string) any {
+				turn := published.Load().(string)
+				if turn == "" {
+					return map[string]any{"revision": "pending", "firstUnread": nil}
 				}
-				return map[string]any{"revision": rev, "firstUnread": start}
+				if delayed {
+					latest = turn // B is complete, but the peer still advertises A's revision.
+				}
+				return map[string]any{"revision": "unread-" + latest, "firstUnread": map[string]string{"type": "turn", "turnId": turn}}
 			}
 			updates := make(chan wireMessage, 8)
 			observedClear := make(chan struct{}, 8)
 			var reads atomic.Int32
+			var acknowledged atomic.Bool
+			checkedAfterA := make(chan struct{}, 1)
 			var dropped atomic.Bool
 			var interrupt atomic.Bool
 			interrupt.Store(mode == "during-summary")
@@ -59,7 +71,17 @@ func TestWorkerReadOrder(t *testing.T) {
 						_ = f.peer.Close() // drop the first update before applying it
 						f.mu.Unlock()
 					}
+					firstAck := delayed && !acknowledged.Swap(true)
+					if firstAck {
+						published.Store("")
+					}
 					updates <- msg
+					if firstAck && mode == "delayed-during-reply" {
+						select {
+						case <-release:
+						case <-t.Context().Done():
+						}
+					}
 					return map[string]any{"readState": map[string]any{"revision": "read", "firstUnread": nil}}, true
 				}
 				if p.ThreadID == thread {
@@ -67,10 +89,13 @@ func TestWorkerReadOrder(t *testing.T) {
 						f.mu.Lock()
 						w := f.workers[thread]
 						f.mu.Unlock()
-						state := position("pending")
-						if unread.Load() {
-							state = position("unread-" + w.Turns[len(w.Turns)-1].ID)
-						} else if reads.Add(1) > 1 {
+						state := position(w.Turns[len(w.Turns)-1].ID)
+						if acknowledged.Load() {
+							select {
+							case checkedAfterA <- struct{}{}:
+							default:
+							}
+						} else if published.Load() == "" && reads.Add(1) > 1 {
 							observedClear <- struct{}{}
 						}
 						w.Turns = nil // thread/read requested includeTurns=false
@@ -114,14 +139,37 @@ func TestWorkerReadOrder(t *testing.T) {
 					t.Fatalf("missing verified original result %+v", out)
 				}
 			}
-			changed := func() {
-				unread.Store(true)
-				f.emit(wireMessage{Method: "thread/readState/changed", Params: raw(map[string]any{"threadId": thread, "readState": position("unread-" + first)})})
+			notify := func(state any) {
+				f.emit(wireMessage{Method: "thread/readState/changed", Params: raw(map[string]any{"threadId": thread, "readState": state})})
+			}
+			changed := func(run string) {
+				published.Store(run)
+				notify(position(run))
+			}
+			manual := func() {
+				notify(map[string]any{"revision": "manual", "firstUnread": map[string]string{"type": "threadStart"}})
+			}
+			fence := func() {
+				// A following event on the same transport fences projection.
+				finishRoot(f)
+				awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend })
+			}
+			expectUpdate := func(run string) {
+				t.Helper()
+				select {
+				case msg := <-updates:
+					want := raw(map[string]any{"threadId": thread, "expectedRevision": "unread-" + run, "operation": map[string]string{"type": "read"}})
+					if string(msg.Params) != string(want) {
+						t.Fatalf("wrong read update %s", msg.Params)
+					}
+				case <-testContext(t).Done():
+					t.Fatalf("verified result delivered but no read update for %s", run)
+				}
 			}
 			turn := complete()
 			var out api.ToolResult
 			if mode == "during-summary" {
-				unread.Store(true)
+				published.Store(first)
 				result := make(chan api.ToolResult, 1)
 				go func() { result <- fetch() }()
 				select {
@@ -135,16 +183,19 @@ func TestWorkerReadOrder(t *testing.T) {
 			} else {
 				emit(turn)
 				if mode == "reconnect" || mode == "in-flight-disconnect" {
-					unread.Store(true)
+					published.Store(first)
 				}
 				out = fetch()
 			}
 			check(out, first)
-			switch mode {
+			scenario := mode
+			if delayed {
+				scenario = "continuation"
+			}
+			switch scenario {
 			case "before-delivery":
-				changed()
-				finishRoot(f)
-				awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend })
+				changed(first)
+				fence()
 				out.OnDelivery(true)
 			case "after-delivery":
 				out.OnDelivery(true)
@@ -153,10 +204,17 @@ func TestWorkerReadOrder(t *testing.T) {
 				case <-testContext(t).Done():
 					t.Fatal("no post-delivery check for pending publication")
 				}
-				changed()
+				changed(first)
 			case "continuation", "changed-history", "late-delivery":
 				if mode != "late-delivery" {
 					out.OnDelivery(true)
+				}
+				if delayed {
+					select {
+					case <-observedClear:
+					case <-testContext(t).Done():
+						t.Fatal("first delivery not checked")
+					}
 				}
 				if _, err := m.SendTask(testContext(t), api.TaskMessage{ID: task.ID, RequestID: "synthetic-followup-read", Prompt: "Synthetic follow-up"}); err != nil {
 					t.Fatal(err)
@@ -168,7 +226,7 @@ func TestWorkerReadOrder(t *testing.T) {
 				}
 				turn = complete()
 				emit(turn)
-				unread.Store(true)
+				published.Store(first)
 				if mode == "late-delivery" {
 					out.OnDelivery(true)
 					s.mu.Lock()
@@ -180,7 +238,63 @@ func TestWorkerReadOrder(t *testing.T) {
 				}
 				out = fetch()
 				check(out, turn.ID)
-				out.OnDelivery(true)
+				out.OnDelivery(mode != "delayed-undelivered")
+				if mode == "delayed-undelivered" {
+					changed(turn.ID)
+					fence()
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if pending := s.workerReads[thread]; len(updates) != 0 || (pending != nil && pending.run == turn.ID) {
+						t.Fatal("undelivered continuation acquired read authority")
+					}
+					return
+				}
+				if delayed {
+					expectUpdate(first)
+					if mode != "delayed-during-reply" {
+						// The post-ack check has already sampled an empty unread range.
+						select {
+						case <-checkedAfterA:
+						case <-testContext(t).Done():
+							t.Fatal("no check after acknowledging the earlier revision")
+						}
+					}
+					switch mode {
+					case "delayed-during-reply":
+						changed(turn.ID)
+						fence()
+						close(release)
+					case "delayed-notice":
+						changed(turn.ID)
+					case "delayed-reconnect":
+						f.mu.Lock()
+						_ = f.peer.Close()
+						f.mu.Unlock()
+						awaitState(t, s, func(v api.Snapshot) bool { return v.Connection == "offline" })
+						published.Store(turn.ID)
+						if err := s.Connect(testContext(t)); err != nil {
+							t.Fatal(err)
+						}
+					case "delayed-new-turn", "delayed-manual":
+						if mode == "delayed-new-turn" {
+							if _, err := m.SendTask(testContext(t), api.TaskMessage{ID: task.ID, RequestID: "synthetic-third-read", Prompt: "Third turn"}); err != nil {
+								t.Fatal(err)
+							}
+							emit(complete())
+						} else {
+							manual()
+						}
+						changed(turn.ID)
+						fence()
+						s.mu.Lock()
+						defer s.mu.Unlock()
+						pending := s.workerReads[thread]
+						if len(updates) != 0 || (pending != nil && (mode == "delayed-manual" || s.ownsWorkerReadLocked(pending))) {
+							t.Fatal("stale receipt still authorized a read")
+						}
+						return
+					}
+				}
 				if mode == "changed-history" {
 					s.mu.Lock()
 					defer s.mu.Unlock()
@@ -197,12 +311,10 @@ func TestWorkerReadOrder(t *testing.T) {
 					case <-testContext(t).Done():
 						t.Fatal("missing original state check")
 					}
-					f.emit(wireMessage{Method: "thread/readState/changed", Params: raw(map[string]any{"threadId": thread, "readState": map[string]any{"revision": "manual", "firstUnread": map[string]string{"type": "threadStart"}}})})
+					manual()
 				}
-				changed()
-				// A following event on the same transport fences projection.
-				finishRoot(f)
-				awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend })
+				changed(first)
+				fence()
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if s.workerReads[thread] != nil || len(updates) > 0 {
@@ -211,14 +323,7 @@ func TestWorkerReadOrder(t *testing.T) {
 				return
 			case "in-flight-disconnect":
 				out.OnDelivery(true)
-				select {
-				case msg := <-updates:
-					if string(msg.Params) != string(raw(map[string]any{"threadId": thread, "expectedRevision": "unread-" + first, "operation": map[string]string{"type": "read"}})) {
-						t.Fatal("wrong initial revision")
-					}
-				case <-testContext(t).Done():
-					t.Fatal("missing first attempted write")
-				}
+				expectUpdate(first)
 				awaitState(t, s, func(v api.Snapshot) bool { return v.Connection == "offline" })
 				if err := s.Connect(testContext(t)); err != nil {
 					t.Fatal(err)
@@ -235,15 +340,7 @@ func TestWorkerReadOrder(t *testing.T) {
 			default:
 				out.OnDelivery(true)
 			}
-			select {
-			case msg := <-updates:
-				want := raw(map[string]any{"threadId": thread, "expectedRevision": "unread-" + turn.ID, "operation": map[string]string{"type": "read"}})
-				if string(msg.Params) != string(want) {
-					t.Fatalf("wrong read update %s", msg.Params)
-				}
-			case <-testContext(t).Done():
-				t.Fatal("verified result delivered but no read update")
-			}
+			expectUpdate(turn.ID)
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if d.starts != 1 || d.sends != len(f.workers[thread].Turns) {
