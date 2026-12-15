@@ -311,7 +311,7 @@ format. Codex projects direct grants for `tasks`, `interactions` and
 
 ### Caelis resident source consent
 
-The [Core v0.95.0 contract](https://github.com/caelis-labs/caelis/blob/d0e50007d46b0ed6bbd5409c6de85e8bce4b0aa0/docs/session-profiles.md#pinned-mcp-source-consent)
+The [Core v0.95.1 contract](https://github.com/caelis-labs/caelis/blob/3fa6c14ed303a0497f3a182b0dac805187795e14/docs/session-profiles.md#pinned-mcp-source-consent)
 requires `session-mcp-source-consent-v1` and a native auto-review resident.
 Older hosts, manual profiles, Workers and
 external ACP drivers receive no new grants. Switching the resident to ACP
