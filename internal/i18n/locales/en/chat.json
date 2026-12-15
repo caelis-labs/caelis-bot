@@ -11,6 +11,8 @@
   "workerTabModel": "Model: {model}",
   "workerNewTab": "New tab",
   "workerBlankTab": "New tab",
+  "workerCloseOtherTabs": "Close other tabs",
+  "workerCloseRightTabs": "Close tabs to the right",
   "workerCloseTab": "Close tab: {title}",
   "splitRemote": "Remote",
   "modelCustomEndpoint": "Custom endpoint",

@@ -192,8 +192,9 @@ and stale editor fencing. Evidence is under `output/playwright/worker-peer-*`.
 For Worker tabs, start `script/input-menu-preview.mjs`, open its loopback
 acceptance URL with `?renderer=web` or `?renderer=desktop`, and run
 `playwright-cli run-code --filename script/worker-tabs-browser.mjs`. The fixture
-holds original reads and follow-up receipts while switching tasks, and writes
-screenshots to `output/playwright/worker-tabs`. To check a native macOS window,
+checks compact tab hit targets, reordering, targeted menu actions, Web history
+and desktop restore. It holds original reads and follow-up receipts across
+tab changes and saves synthetic dense-strip and menu screenshots to `output/playwright/worker-tabs`. To check a native macOS window,
 run `BOT_PREVIEW_FIXTURE=worker-tabs BOT_PREVIEW_SURFACE=context BOT_PREVIEW_WIDTH=1150 BOT_PREVIEW_AUTO_CAPTURE=1 bash script/build_and_run.sh --chat-preview`.
 
 For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.

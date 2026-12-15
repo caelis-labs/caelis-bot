@@ -2381,7 +2381,12 @@ button.sent-file:focus-visible {
   transition: background-color var(--duration-fast) ease;
 }
 
-.message-menu button:hover,
+.message-menu button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.message-menu button:enabled:hover,
 .message-menu button:focus-visible {
   background: var(--wash);
 }

@@ -11,6 +11,8 @@
   "workerTabModel": "模型：{model}",
   "workerNewTab": "新建标签页",
   "workerBlankTab": "新标签页",
+  "workerCloseOtherTabs": "关闭其他标签页",
+  "workerCloseRightTabs": "关闭右侧标签页",
   "workerCloseTab": "关闭标签页：{title}",
   "splitRemote": "远端",
   "modelCustomEndpoint": "自定义端点",
