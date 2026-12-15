@@ -174,6 +174,22 @@ function isReplyCandidate(row: WorkerMessage): boolean {
   (!terminal || terminal === 'completed') && (row.text.trim().length > 0 || row.artifacts.length > 0);
 }
 
+// Steering changes which response introduces an input, not the turn identity.
+// Tools, reasoning summaries and interaction notices never consume that slot.
+export function collapsedWorkerProcess({input, process}: WorkerTurnPartition): WorkerMessage[] {
+ let awaitingReply = !!input;
+ return process.filter(row => {
+  if (row.role === 'user') {
+   awaitingReply = true;
+   return true;
+  }
+  if (row.role !== 'assistant' || row.interactionNotice || !(row.text.trim() || row.artifacts.length)) return false;
+  const lead = awaitingReply;
+  awaitingReply = false;
+  return lead || row.phase === 'final_answer' && workerItemActive(row.status);
+ });
+}
+
 export function partitionWorkerTurn(turn: WorkerTurn, options: {
  activeTurn?: string;
  taskStatus?: string;

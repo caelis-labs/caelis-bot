@@ -19,6 +19,29 @@ function selectItems(conversation:TaskConversation,items:Item[]):TaskConversatio
   history:{...conversation.history,items}};
 }
 
+// A native cursor can bisect a turn. Join only the matching boundary rows
+// before applying observations, leaving the reader's pages and cursors intact.
+export function workerDisplayPages(earlier:TaskConversation[]=[],latest?:TaskConversation){
+ const pages:TaskConversation[]=[];
+ for(let page of latest?[...earlier,latest]:earlier){
+  const previous=pages.at(-1),left=previous?.history,right=page.history;
+  const key=right?.items[0]?.turnKey;
+  if(previous&&left&&right&&key&&left.items.at(-1)?.turnKey===key){
+   const start=workerTurnStart(left.items,left.items.length-1);
+   const items=left.items.slice(start);
+   const tail=selectItems(previous,items);
+   pages.pop();
+   if(start)pages.push(selectItems(previous,left.items.slice(0,start)));
+   page={...page,messages:[...tail.messages,...page.messages],history:{...right,
+    items:[...items,...right.items],
+    elapsedMs:{...left.elapsedMs,...right.elapsedMs},
+    turnStatuses:{...left.turnStatuses,...right.turnStatuses}}};
+  }
+  pages.push(page);
+ }
+ return {latest:latest?pages.pop():undefined,earlier:pages};
+}
+
 // An older peer can still return a single transcript. Slice once per read,
 // preserving its original order and turn boundaries.
 function legacyPages(conversation:TaskConversation,shown:number):WorkerHistoryPages{

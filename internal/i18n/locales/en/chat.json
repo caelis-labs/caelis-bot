@@ -419,7 +419,7 @@
   "workbenchDurationMinutesSeconds": "{minutes}m {seconds}s",
   "workbenchTurnActivity": "Activity",
   "workbenchTurnCompleted": "Completed",
-  "workbenchTurnCompletedDuration": "Completed in {duration}",
+  "workbenchTurnCompletedDuration": "Elapsed {duration}",
   "workbenchTurnFailed": "Failed",
   "workbenchTurnFailedDuration": "Failed after {duration}",
   "workbenchTurnCancelled": "Stopped",

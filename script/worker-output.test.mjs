@@ -656,7 +656,7 @@ test('a paged cache replaces the pending turn through its original input ID',asy
 });
 
 test('a bridged page can begin inside a turn without erasing its earlier pages',async()=>{
- const {connectWorkerHistory,prependWorkerHistory,updateWorkerHistory}=await import('../frontend/src/worker-history-pages.ts');
+ const {connectWorkerHistory,prependWorkerHistory,updateWorkerHistory,workerDisplayPages}=await import('../frontend/src/worker-history-pages.ts');
  const input={...continuationInput,status:'completed'};
  const tool=id=>({...continuationTool,id,historyId:id});
  const first=tool('first-tool'),second=tool('second-tool'),overlap=tool('bridge-tool');
@@ -676,6 +676,9 @@ test('a bridged page can begin inside a turn without erasing its earlier pages',
  const ids=()=>[...state.earlier,state.latest].flatMap(page=>workerMessages(page).map(row=>row.id));
  const expected=['original-input','first-tool','second-tool','bridge-tool','added-tool','middle','latest'];
  assert.deepEqual(ids(),expected);
+ const display=workerDisplayPages(state.earlier,state.latest);
+ assert.deepEqual(display.earlier.map(page=>workerMessages(page).map(row=>row.id)),[expected.slice(0,5),['middle']]);
+ assert.equal(display.latest,next);
  assert.equal(state.before,'before-original-input');
  state=updateWorkerHistory(state,next);
  assert.deepEqual(ids(),expected);
@@ -801,11 +804,11 @@ test('Worker turns partition running process and settled replies and preserve fa
  assert.deepEqual(donePart.finalReply?.links,[link]);
  assert.deepEqual(donePart.process.map(r=>r.id),['c1','tool1','steer1','tool2','cleanup1'],'final reply is shown once outside and not duplicated inside process');
 
- assert.equal(workerTurnProcessLabel('completed',63212,zh),'已完成，用时 1 分 3 秒');
- assert.equal(workerTurnProcessLabel('completed',7100,zh),'已完成，用时 7 秒');
+ assert.equal(workerTurnProcessLabel('completed',63212,zh),'用时 1m 3s');
+ assert.equal(workerTurnProcessLabel('completed',7100,zh),'用时 7s');
  assert.equal(workerTurnProcessLabel('completed',undefined,zh),'已完成');
- assert.equal(workerTurnProcessLabel('completed',63212,en),'Completed in 1m 3s');
- assert.equal(workerTurnProcessLabel('completed',7100,en),'Completed in 7s');
+ assert.equal(workerTurnProcessLabel('completed',63212,en),'Elapsed 1m 3s');
+ assert.equal(workerTurnProcessLabel('completed',7100,en),'Elapsed 7s');
 
  // Legacy turn without workerPhase still identifies the trailing assistant message as finalReply.
  const legacyItems=[
@@ -831,7 +834,7 @@ test('Worker turns partition running process and settled replies and preserve fa
  assert.equal(failedPart.terminalState,'failed');
  assert.equal(failedPart.finalReply,undefined);
  assert.deepEqual(failedPart.process.map(r=>r.id),['fc','ft']);
- assert.equal(workerTurnProcessLabel('failed',12400,zh),'未完成，用时 12 秒');
+ assert.equal(workerTurnProcessLabel('failed',12400,zh),'未完成，用时 12s');
  assert.equal(workerFailureReason({source:'codex',execution:'x',code:'rateLimitExceeded',reason:'The native model request reached a rate limit.',retryable:true,willRetry:false,retryExhausted:true},zh),'模型请求触发频率限制。');
  assert.equal(workerFailureReason({source:'codex',execution:'x',code:'rateLimitExceeded',reason:'The native model request reached a rate limit.',retryable:true,willRetry:false,retryExhausted:true},en),'The model request reached a rate limit.');
  assert.equal(workerFailureReason({source:'caelis',execution:'x',code:'unknown',reason:'The native turn failed; no reliable error category is available.',retryable:null,willRetry:null,retryExhausted:null},zh),undefined);
@@ -840,7 +843,7 @@ test('Worker turns partition running process and settled replies and preserve fa
  const cancelledPart=partitionWorkerTurn(failedTurn,{taskStatus:'cancelled',isLatestTurn:true});
  assert.equal(cancelledPart.terminalState,'cancelled');
  assert.equal(cancelledPart.finalReply,undefined);
- assert.equal(workerTurnProcessLabel('cancelled',5200,zh),'已停止，用时 5 秒');
+ assert.equal(workerTurnProcessLabel('cancelled',5200,zh),'已停止，用时 5s');
 });
 
 test('an exact ACP input can move from the sending row into its observed foreground position',()=>{
@@ -897,7 +900,7 @@ test('Worker copy eligibility follows the active turn and a settled final reply'
  assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });
 
-test('WorkerChat opens every active process segment and only folds completed turns with a final reply',async t=>{
+test('WorkerChat keeps each opening response and only folds intermediate activity after settlement',async t=>{
  const {createServer}=await import('vite');
  const {default:React}=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
@@ -910,6 +913,7 @@ test('WorkerChat opens every active process segment and only folds completed tur
   row('partial','partial-input','user'),row('partial','only-output','assistant','commentary'),
   row('live','input','user'),row('live','before-steer','assistant','commentary'),
   row('live','steer','user'),row('live','after-steer','assistant','commentary'),
+  row('live','intermediate','assistant','commentary'),row('live','second-steer','user'),
   row('live','reply','assistant','final_answer'),
   row('later','later-input','user'),
  ];
@@ -920,9 +924,9 @@ test('WorkerChat opens every active process segment and only folds completed tur
   const html=renderToStaticMarkup(React.createElement(WorkerChat,{id:'fixture',output:{conversation,observation}}));
   return Array.from(html.matchAll(/data-worker-message="([^"]+)"/g),match=>match[1]);
  };
- const history=['old-input','old-final','partial-input','only-output'];
- assert.deepEqual(render(false),[...history,'input','before-steer','steer','after-steer','reply','later-input']);
- assert.deepEqual(render(true),[...history,'input','steer','reply','later-input']);
+ const history=['old-input','old-progress','old-final','partial-input','only-output'];
+ assert.deepEqual(render(false),[...history,'input','before-steer','steer','after-steer','intermediate','second-steer','reply','later-input']);
+ assert.deepEqual(render(true),[...history,'input','before-steer','steer','after-steer','second-steer','reply','later-input']);
 });
 
 test('an interrupted ACP continuation keeps delivery separate on return and reopen',async()=>{

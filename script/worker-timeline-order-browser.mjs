@@ -101,12 +101,12 @@ async page=>{
   await at('c-input').waitFor();
   if(finished){
    await at('c-final').waitFor();
-   check(await turnProcess(2).filter({hasText:'已完成，用时 7 秒'}).count()===1,'completed turn c duration missing or repeated');
+   check(await turnProcess(2).filter({hasText:'用时 7s'}).count()===1,'completed turn c duration missing or repeated');
   }else{
    await at('c-steer').waitFor();
    await at('c-progress').waitFor();
   }
-  check(await turnProcess(0).filter({hasText:'已完成，用时 1 分 3 秒'}).count()===1,'native elapsed time lost or repeated');
+  check(await turnProcess(0).filter({hasText:'用时 1m 3s'}).count()===1,'native elapsed time lost or repeated');
   check(await page.locator('.worker-group-count').count()===0,'tool group count leaked into summary');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'workbench overflows horizontally');
  };
@@ -125,15 +125,15 @@ async page=>{
  const live=async surface=>{
   await at('c-input').waitFor();
   await turnProcess(2).first().waitFor();
-  await checkSegments(0,false,false);
+  await checkSegments(0,false);
   await checkSegments(2,true);
   await turnProcess(2).first().click();
   await setStage(1);
   await verifyTimeline(false);
-  await checkSegments(2,false,true);
+  await checkSegments(2,false);
   await page.reload();
   await verifyTimeline(false);
-  await checkSegments(2,true,true);
+  await checkSegments(2,true);
   await page.locator('.worker-turn[data-turn-state="running"] .worker-tool-group').waitFor();
   await page.screenshot({path:out+'/'+surface+'-steer.png'});
   const bell=page.locator('.interaction-trigger');
@@ -141,7 +141,7 @@ async page=>{
   await page.locator('[data-interaction-drawer][data-count="1"]').waitFor();
   check(await bell.count()===1,'Worker approval entry duplicated outside the header');
   await bell.click();
-  await drawer.getByRole('button',{name:'拒绝',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'拒绝 · 一次',exact:true}).waitFor();
   await verifyTimeline(false);
   await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
   await page.keyboard.press('Escape');
@@ -151,11 +151,11 @@ async page=>{
   await turnProcess(2).first().click();
   await setStage(2);
   await at(final.id).getByText('正在归档…',{exact:true}).waitFor();
-  await checkSegments(2,false,true);
+  await checkSegments(2,false);
   await turnProcess(2).first().click();
   await at('a-tool').getByText(updated.text,{exact:true}).waitFor();
   check(await page.evaluate(()=>window.originalTool===document.querySelector('[data-worker-message="a-tool"]')),surface+' recreated the original item on a late update');
-  await checkSegments(0,true,true);
+  await checkSegments(0,true);
   await at('a-steer').waitFor();
   await at('a-progress-2').waitFor();
   check(await page.locator('.worker-turn').first().locator('[data-worker-message="a-final"]').count()===1,surface+' duplicated final reply');
@@ -166,15 +166,15 @@ async page=>{
   await page.screenshot({path:out+'/'+surface+'-expanded.png'});
   await setStage(3);
   await page.locator('.worker-turn > [data-worker-message="c-final"]').getByText(final.text,{exact:true}).waitFor();
-  await checkSegments(2,true,false);
-  await checkSegments(0,true,true);
+  await checkSegments(2,true);
+  await checkSegments(0,true);
   check(await at(final.id).count()===1,surface+' duplicated the settled reply');
   await at(final.id).scrollIntoViewIfNeeded();
   await page.screenshot({path:out+'/'+surface+'-settled.png'});
   await page.reload();
   await verifyTimeline(true);
-  await checkSegments(0,false,false);
-  await checkSegments(2,false,false);
+  await checkSegments(0,false);
+  await checkSegments(2,false);
   await bell.waitFor({state:'detached'});
   check(await at(final.id).count()===1,'reopen lost or duplicated the final reply');
   await page.screenshot({path:out+'/'+surface+'-reopen.png'});
@@ -192,6 +192,8 @@ async page=>{
  await page.locator('.desktop-chat-pane').waitFor({state:'hidden'});
  await page.locator('.desktop-worker-pane').waitFor();
  await verifyTimeline(true);
+ await turnProcess(0).focus();
+ await page.locator('.worker-tab-tooltip').waitFor({state:'hidden'});
  await openToolInTurn(0,'a-cleanup');
  await at('a-cleanup').getByText('先前启动的进程在本轮结束后关闭',{exact:true}).waitFor();
  await scroll.evaluate(el=>el.scrollTop=0);

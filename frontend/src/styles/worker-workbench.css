@@ -79,7 +79,7 @@
   width: auto;
   max-width: 100%;
   min-height: 28px;
-  padding: 4px 6px;
+  padding: 4px 2px;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -92,9 +92,7 @@
 }
 
 .worker-turn-process-body {
-  margin: 4px 0 8px 5px;
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--caelis-border-subtle);
+  margin: 4px 0 8px;
 }
 
 .worker-turn-process-body .worker-message {
@@ -141,6 +139,7 @@
 }
 
 .worker-turn-duration {
+  padding-inline: 2px;
   margin: 0 0 8px;
   color: var(--muted);
   font-size: 12px;
