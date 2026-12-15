@@ -97,20 +97,9 @@ func (s *Service) startWindowsUpdater(root string, core windowsUpdateCore, pause
 			_ = os.Remove(filepath.Join(root, "windows-update-pending.json"))
 		}
 	}
-	s.updatePreferences = func() UpdatePreferences { u.mu.Lock(); defer u.mu.Unlock(); return u.state }
-	s.setAutomaticUpdates = func(enabled bool) error {
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		if e := localstate.Write(filepath.Join(root, "windows-updates.json"), map[string]bool{"automatic": enabled}); e != nil {
-			return e
-		}
-		u.state.Automatic = enabled
-		return nil
-	}
-	s.checkNativeUpdates = func() error { go u.check(true); return nil }
-	s.installNativeUpdate = u.install
 	ctx, cancel := context.WithCancel(context.Background())
 	u.context = ctx
+	u.bind()
 	go func() {
 		timer := time.NewTimer(45 * time.Second)
 		defer timer.Stop()
@@ -125,6 +114,22 @@ func (s *Service) startWindowsUpdater(root string, core windowsUpdateCore, pause
 		}
 	}()
 	return cancel
+}
+
+func (u *windowsUpdater) bind() {
+	s := u.service
+	s.updatePreferences = func() UpdatePreferences { u.mu.Lock(); defer u.mu.Unlock(); return u.state }
+	s.setAutomaticUpdates = func(enabled bool) error {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if e := localstate.Write(filepath.Join(u.root, "windows-updates.json"), map[string]bool{"automatic": enabled}); e != nil {
+			return e
+		}
+		u.state.Automatic = enabled
+		return nil
+	}
+	s.checkNativeUpdates = func() error { go u.check(true); return nil }
+	s.installNativeUpdate = u.install
 }
 func (u *windowsUpdater) check(manual bool) {
 	u.mu.Lock()

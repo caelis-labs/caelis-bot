@@ -23,7 +23,7 @@ func pageURL(page int) string {
 	return Releases + "&page=" + strconv.Itoa(page)
 }
 func nextLink(page int) string {
-	return fmt.Sprintf(`<https://api.github.com/repositories/1376961363/releases?per_page=100&page=%d>; rel="next"`, page)
+	return fmt.Sprintf(`<https://api.github.com/repositories/1376961363/releases?per_page=25&page=%d>; rel="next"`, page)
 }
 func signedRelease(t *testing.T, version string, key ed25519.PrivateKey) (map[string]any, map[string][]byte) {
 	t.Helper()
@@ -133,14 +133,14 @@ func TestReleasePaginationNoCandidateAndCompleteBoundary(t *testing.T) {
 }
 func TestReleasePaginationRejectsUntrustedOrInvalidLinks(t *testing.T) {
 	for _, target := range []string{
-		"http://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=100&page=2",
-		"https://evil.test/repos/caelis-labs/caelis-bot/releases?per_page=100&page=2",
-		"https://api.github.com/repos/another/repo/releases?per_page=100&page=2",
-		"https://api.github.com/repositories/1/releases?per_page=100&page=2",
-		"https://user@api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=100&page=2",
-		"https://api.github.com:443/repos/caelis-labs/caelis-bot/releases?per_page=100&page=2",
-		Releases + "&page=2&token=private", Releases + "&page=2&per_page=100", Releases + "&page=2&page=3", Releases + "&page=0", Releases + "&page=-1", Releases + "&page=02", Releases + "&page=3", Releases + "&page=2#fragment", Releases + "&page=2&unknown=x", Releases + "&page=1", "/repos/caelis-labs/caelis-bot/releases?per_page=100&page=2",
-		strings.ReplaceAll(Releases, "100", "1") + "&page=2",
+		"http://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=25&page=2",
+		"https://evil.test/repos/caelis-labs/caelis-bot/releases?per_page=25&page=2",
+		"https://api.github.com/repos/another/repo/releases?per_page=25&page=2",
+		"https://api.github.com/repositories/1/releases?per_page=25&page=2",
+		"https://user@api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=25&page=2",
+		"https://api.github.com:443/repos/caelis-labs/caelis-bot/releases?per_page=25&page=2",
+		Releases + "&page=2&token=private", Releases + "&page=2&per_page=25", Releases + "&page=2&page=3", Releases + "&page=0", Releases + "&page=-1", Releases + "&page=02", Releases + "&page=3", Releases + "&page=2#fragment", Releases + "&page=2&unknown=x", Releases + "&page=1", "/repos/caelis-labs/caelis-bot/releases?per_page=25&page=2",
+		strings.ReplaceAll(Releases, "25", "100") + "&page=2",
 	} {
 		t.Run(target, func(t *testing.T) {
 			c, requests := paginatedClient(t, map[string]releasePage{Releases: {"[]", "<" + target + `>; rel="next"`}}, nil, nil)
@@ -158,7 +158,7 @@ func TestReleasePaginationRejectsUntrustedOrInvalidLinks(t *testing.T) {
 		}
 	}
 	c, requests := paginatedClient(t, nil, nil, nil)
-	c.Feed = "https://evil.test/releases?per_page=100"
+	c.Feed = "https://evil.test/releases?per_page=25"
 	if _, err := c.Check(context.Background(), "1.0.0", "stable", "zip"); err == nil || len(*requests) != 0 {
 		t.Fatal("untrusted starting feed requested")
 	}
@@ -186,7 +186,7 @@ func TestReleasePaginationCycleAndIncompleteLimitNeverReturnPartialOffer(t *test
 	}
 }
 func TestReleasePaginationBoundsEachResponseAndEntryCount(t *testing.T) {
-	for _, body := range []string{strings.Repeat(" ", maxReleasePageBytes+1), "[" + strings.Repeat("{},", 100) + "{}]"} {
+	for _, body := range []string{strings.Repeat(" ", maxReleasePageBytes+1), "[" + strings.Repeat("{},", releasesPerPage) + "{}]"} {
 		c, requests := paginatedClient(t, map[string]releasePage{Releases: {body, ""}}, nil, nil)
 		if offer, err := c.Check(context.Background(), "1.0.0", "stable", "zip"); err == nil || offer != nil || len(*requests) != 1 {
 			t.Fatal("oversized page accepted", offer, err)
@@ -246,17 +246,37 @@ func TestReleasePaginationKeepsSignatureVerificationOnLaterPage(t *testing.T) {
 }
 
 func TestReleasePaginationAcceptsRealGitHubRelations(t *testing.T) {
+	var scan releaseScan
 	h := make(http.Header)
-	h.Set("Link", nextLink(2)+`, <https://api.github.com/repositories/1376961363/releases?per_page=100&page=36>; rel="last"`)
-	if next, err := nextReleasePage(h, 1); err != nil || next != pageURL(2) {
+	h.Set("Link", nextLink(2)+`, <https://api.github.com/repositories/1376961363/releases?per_page=25&page=36>; rel="last"`)
+	if next, err := scan.nextReleasePage(h, 1); err != nil || next != pageURL(2) {
 		t.Fatal(next, err)
 	}
 	h.Set("Link", `<`+pageURL(1)+`>; rel="first", <`+pageURL(35)+`>; rel="prev"`)
-	if next, err := nextReleasePage(h, 36); err != nil || next != "" {
+	if next, err := scan.nextReleasePage(h, 36); err != nil || next != "" {
 		t.Fatal(next, err)
 	}
 	h.Set("Link", `<`+pageURL(36)+`>; rel="last"`)
-	if _, err := nextReleasePage(h, 1); !errors.Is(err, ErrIncompleteFeed) {
+	if _, err := new(releaseScan).nextReleasePage(h, 1); !errors.Is(err, ErrIncompleteFeed) {
 		t.Fatal("missing next reported complete", err)
+	}
+}
+
+func TestIncompleteReleasePagesDiscardVerifiedOffer(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	release, assets := signedRelease(t, "2.0.0", key)
+	data, _ := json.Marshal([]any{release})
+	for _, body := range []string{"null", `[{"tag_name":`, "[]", strings.Repeat(" ", maxReleasePageBytes+1)} {
+		pages := map[string]releasePage{
+			Releases:   {string(data), nextLink(2) + ", <" + pageURL(3) + `>; rel="last"`},
+			pageURL(2): {body, ""},
+		}
+		if body != "[]" {
+			pages[Releases] = releasePage{string(data), nextLink(2)}
+		}
+		c, requests := paginatedClient(t, pages, assets, pub)
+		if offer, err := c.Check(context.Background(), "1.0.0", "stable", "nsis"); err == nil || offer != nil || len(*requests) != 4 {
+			t.Fatal("incomplete scan returned a result", offer, err, *requests)
+		}
 	}
 }
