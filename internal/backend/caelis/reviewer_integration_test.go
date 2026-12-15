@@ -415,7 +415,7 @@ func TestGuardianHostIntegration(t *testing.T) {
 		// Turn; older decided reviews return only with explicit older-page loading.
 		s.mu.Lock()
 		v := s.state.Views[original]
-		v.Reviews, v.LiveReviews, v.Cursor, v.Seen = nil, nil, "", map[string]bool{}
+		v.Reviews, v.LiveReviews, v.Cursor, v.Seen = nil, nil, "", deliveryIDs{}
 		e = s.saveLocked()
 		s.mu.Unlock()
 		if e != nil {
@@ -494,7 +494,7 @@ func TestGuardianHostIntegration(t *testing.T) {
 			t.Fatal("loaded older page did not restore decided review facts")
 		}
 		s.mu.Lock()
-		preserved := s.state.Views[original].Cursor == cursor && reflect.DeepEqual(s.state.Views[original].Seen, seen) && reflect.DeepEqual(s.state.LastReceipt, receipt)
+		preserved := s.state.Views[original].Cursor == cursor && reflect.DeepEqual(s.state.Views[original].Seen.values, seen.values) && reflect.DeepEqual(s.state.LastReceipt, receipt)
 		s.mu.Unlock()
 		if !preserved || !s.Snapshot().CanSend {
 			t.Fatal("older history changed live admission or receipt")

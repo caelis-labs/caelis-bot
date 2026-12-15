@@ -2,6 +2,7 @@ package caelis
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/activation"
@@ -124,10 +125,14 @@ func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 			}
 		}
 	}
-	for index := range out.Items {
-		item := &out.Items[index]
-		if item.Kind == "user" && notices[item.RequestID] {
-			item.Kind = "hostNotice"
+	if len(notices) != 0 {
+		// A scheduled notice may be rendered over an immutable publication.
+		out.Items = slices.Clone(out.Items)
+		for index := range out.Items {
+			item := &out.Items[index]
+			if item.Kind == "user" && notices[item.RequestID] {
+				item.Kind = "hostNotice"
+			}
 		}
 	}
 	sort.Slice(out.ReportSources, func(i, j int) bool { return out.ReportSources[i].ReportID < out.ReportSources[j].ReportID })

@@ -29,7 +29,7 @@ func TestManagerCaelisContinuationKeepsDefiniteRejection(t *testing.T) {
 				writeFixture(w, wire.CommandResult{OperationId: r.Header.Get("Idempotency-Key"), Outcome: "accepted"})
 			})
 			s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Workspace: canonicalWorkspace(t), Status: "completed", Outcome: "accepted"}, PromptID: "previous-start"}
-			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("old-turn")}}, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("old-turn")}}}
 			if predispatch {
 				s.state.Views["work"].State.Run = wire.RunState{Status: pointer("running"), Active: pointer(true)}
 			}
@@ -90,7 +90,7 @@ func TestManagerCaelisUnknownContinuationCannotBecomeRejectionOnLookupFailure(t 
 		writeFixture(w, map[string]string{"code": "permission_denied"})
 	})
 	s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "working", Outcome: "accepted"}, PromptID: "previous-start"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("running"), Active: pointer(true), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("t")}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("running"), Active: pointer(true), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("t")}}}
 	root := t.TempDir()
 	m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "caelis", s, s, s.Snapshot)
 	if err != nil {

@@ -20,7 +20,7 @@ func TestPastSessionDoesNotAcquireCurrentInputScope(t *testing.T) {
 		http.NotFound(w, r)
 	})
 	s.state.PastSessions = []string{"old-session"}
-	s.state.Views["old-session"] = &view{State: wire.SessionState{SessionId: "old-session"}, Seen: map[string]bool{}, Items: []api.Item{
+	s.state.Views["old-session"] = &view{State: wire.SessionState{SessionId: "old-session"}, Items: []api.Item{
 		{ID: "old-input", Kind: "user", Status: "completed", TurnKey: "old-turn", RequestID: "old-wx-request", Text: "Fixture old request"},
 	}}
 	if err := s.saveLocked(); err != nil {
@@ -79,7 +79,7 @@ func TestNativeInputScopeSurvivesPastSessionCacheAndReload(t *testing.T) {
 	s.state.PastSessions = []string{"main"}
 	s.state.Session.SessionId = "next-session"
 	s.state.InstanceID = "next-instance"
-	s.state.Views["next-session"] = &view{State: wire.SessionState{SessionId: "next-session"}, Seen: map[string]bool{}}
+	s.state.Views["next-session"] = &view{State: wire.SessionState{SessionId: "next-session"}}
 	if err := s.saveLocked(); err != nil {
 		t.Fatal(err)
 	}
@@ -111,13 +111,13 @@ func TestNativeInputScopeSurvivesPastSessionCacheAndReload(t *testing.T) {
 func TestInputScopeRejectsMissingAndMismatchedNativeEvidence(t *testing.T) {
 	user := json.RawMessage(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Fixture"}}`)
 	for _, scope := range []inputScope{{}, {SessionID: "main"}, {InstanceID: "instance", SessionID: "other-session"}} {
-		v := &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+		v := &view{State: wire.SessionState{SessionId: "main"}}
 		applyScopedEnvelope(v, wire.Envelope{EventId: pointer("input"), SessionId: pointer("main"), TurnId: pointer("turn"), InputOperationId: pointer("request"), Update: &user}, scope)
 		if len(v.InputScopes) != 0 {
 			t.Fatal("missing or mismatched native feed gained source")
 		}
 	}
-	v := &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{SessionId: "main"}}
 	applyScopedEnvelope(v, wire.Envelope{EventId: pointer("input"), SessionId: pointer("other-session"), TurnId: pointer("turn"), InputOperationId: pointer("request"), Update: &user}, inputScope{InstanceID: "instance", SessionID: "main"})
 	if len(v.InputScopes) != 0 {
 		t.Fatal("contradictory envelope gained feed scope")
@@ -142,7 +142,7 @@ func TestEarlierInputKeepsRequestedSessionScope(t *testing.T) {
 		send("caelis.control.delivery", wire.SessionFeedDelivery{Kind: "sync", Source: "exact", HistoryBefore: pointer("")})
 	})
 	s.state.PastSessions = []string{"old-session"}
-	s.state.Views["old-session"] = &view{State: wire.SessionState{SessionId: "old-session"}, Seen: map[string]bool{}, HistoryBefore: "older"}
+	s.state.Views["old-session"] = &view{State: wire.SessionState{SessionId: "old-session"}, HistoryBefore: "older"}
 	if err := s.LoadEarlier(t.Context()); err != nil {
 		t.Fatal(err)
 	}

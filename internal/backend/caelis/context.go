@@ -576,7 +576,7 @@ func (s *Session) adoptResidentLocked(source, id string, next wire.SessionBindin
 		}
 	}
 	s.state.PastSessions = append(append([]string{}, old.PastSessions...), source)
-	s.state.Views[sid] = &view{State: state, Items: []api.Item{}, Seen: map[string]bool{}}
+	s.state.Views[sid] = &view{State: state, Items: []api.Item{}}
 	if err := s.saveLocked(); err != nil {
 		delete(s.state.Views, sid)
 		s.state = old

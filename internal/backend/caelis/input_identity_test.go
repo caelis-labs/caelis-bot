@@ -9,7 +9,7 @@ import (
 )
 
 func TestUserInputIdentitySeparatesSteersInSameTurn(t *testing.T) {
-	v := &view{Seen: map[string]bool{}}
+	v := &view{}
 	content := wire.ACPUpdate(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"same"}}`)
 	for _, op := range []string{"first", "second"} {
 		applyEnvelope(v, wire.Envelope{EventId: pointer(op), TurnId: pointer("turn"), InputOperationId: pointer(op), Update: &content})
@@ -25,7 +25,7 @@ func TestPromptInputWaitsForExactReceiptAcrossReload(t *testing.T) {
 			s := &Session{state: binding{Session: wire.SessionBinding{SessionId: "resident"}, Operations: map[string]journal{
 				"new": {Path: "/sessions/resident/prompt", Outcome: "unknown", PendingInput: &pendingInput{VisibleIDs: []string{"old"}}},
 			}}}
-			v := &view{Items: []api.Item{{ID: "old", Kind: "user", Text: "same", TurnKey: "old-turn"}}, Seen: map[string]bool{}}
+			v := &view{Items: []api.Item{{ID: "old", Kind: "user", Text: "same", TurnKey: "old-turn"}}}
 			resolve := func() {
 				j := s.state.Operations["new"]
 				j.Outcome, j.TurnID, j.PendingInput = "accepted", "new-turn", nil

@@ -42,7 +42,7 @@ func TestIndependentAdmissionPreservesUnknownCaelisOwners(t *testing.T) {
 	for i := range 8 {
 		id, sid := "task-old-"+string(rune('a'+i)), "work-"+string(rune('a'+i))
 		s.state.Workers[id] = worker{Binding: wire.SessionBinding{SessionId: sid}, Task: api.Task{ID: id, Status: "pending", Outcome: "accepted"}, PromptID: "original-" + sid}
-		s.state.Views[sid] = &view{State: wire.SessionState{SessionId: sid, Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+		s.state.Views[sid] = &view{State: wire.SessionState{SessionId: sid, Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}}
 	}
 	f := &workerAdmissionFixture{Session: s}
 	root := t.TempDir()
@@ -85,7 +85,7 @@ func TestPersistedPendingProjectedUnknownRetiresOnlyWithOriginalIdle(t *testing.
 	})
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "pending", Outcome: "accepted"}, PromptID: "original-prompt"}
 	s.state.Operations["original-prompt"] = journal{Outcome: "unknown", Path: "/sessions/work/prompt"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}}
 	if got := s.WorkStates(); len(got) != 1 || got[0].Task.Status != "unknown" || got[0].Activity != "" {
 		t.Fatalf("wrong precondition: %+v", got)
 	}
@@ -136,7 +136,7 @@ func TestProjectedUnknownNativeEvidenceMatrix(t *testing.T) {
 					writeFixture(w, state)
 				})
 				s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: persisted, Outcome: "unknown"}, PromptID: "original-prompt"}
-				s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+				s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}}
 				got, err := s.ReadWork(t.Context(), "task")
 				if gets.Load() != 1 {
 					t.Fatal("did not read the exact original owner", gets.Load())
@@ -209,7 +209,7 @@ func TestOriginalWorkerReadRejectsChangedOwnerAndProjection(t *testing.T) {
 				writeFixture(w, wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}})
 			})
 			s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "pending"}, PromptID: "original-prompt"}
-			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}}
 			if v, err := s.ReadWork(t.Context(), "task"); err == nil || v.Status == "unavailable" {
 				t.Fatal("stale original-owner read retired a changed task", v, err)
 			}
@@ -234,7 +234,7 @@ func TestSameOwnerReadAndRetireSerializesContinuation(t *testing.T) {
 		writeFixture(w, wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}})
 	})
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "pending"}, PromptID: "original-prompt"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown"), Active: pointer(false)}}}
 	type outcome struct {
 		task api.Task
 		err  error

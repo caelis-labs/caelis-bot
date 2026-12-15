@@ -70,14 +70,18 @@ individual item intact. An append or edit rebuilds only affected pages.
 Pages with local image openers are never reused. The adapter checks input
 scopes separately from seen identities so a new output event can preserve
 the original input attribution.
-The adapter can also reuse a bounded group of settled receipts. It checks
-each operation identity and value on every save. An edited or removed
-receipt invalidates the group. It always encodes pending operations and
-mutable records, including approval and Worker evidence, from current state.
-Each checkpoint includes the latest heads, cursors and receipts. During
-foreground dispatch the adapter can show the sending status over the
-published chat while checking the recipient and admission state. Native
-events and terminal receipts publish a full projection.
+The adapter seals simple settled receipts in batches of 256 or more.
+Each save checks them against the live operation journal. Editing or
+deleting a sealed receipt invalidates the group. Pending operations and
+mutable records, including approval and Worker evidence, always come
+from current state.
+
+Foreground dispatch can show the sending status over the published chat
+after checking the recipient and admission state. A feed publication can
+reuse the correlated transcript immediately after a successful checkpoint
+when the item pages, input scopes, operation journal, owner, attachment
+captions and input prefixes still match. It always recomputes the live run,
+approval and scheduling state. Uncheckpointed text uses the current view.
 
 Outbox placement and reply routing inspect the published chat without
 holding the adapter lock. If a text update is waiting for the next refresh,
@@ -89,10 +93,13 @@ The Caelis adapter opens existing V2 files without rewriting them, including
 files beyond the old reader's 64 MiB limit. Once the plain checkpoint exceeds
 4 MiB, the next normal save packs it as V3 in the same atomic replacement.
 The adapter keeps using V3 even when compression takes it below the threshold.
-No separate migration or replay is needed. Each view starts with a gzip
-page of seen identities, followed by ordered pages of items. The writer
-keeps immutable encoded segments and their checksums. The reader verifies
-the ordered digest and page structure before exposing the view.
+No separate migration or replay is needed. Each packed view starts with
+delivery identities, followed by input scopes and ordered item pages.
+After the initial save the adapter seals new identities in groups of at
+least 512. A new event only updates the unfinished group. The reader
+verifies page boundaries, the ordered digest and disjoint identity sets.
+It restores compressed receipt batches alongside the live operations,
+checking for missing or overlapping entries before exposing the binding.
 Both paths enforce a 128 MiB file limit and a 256 MiB limit on the file plus
 expanded pages. A failed encode leaves the previous checkpoint intact.
 Older builds cannot read V3.

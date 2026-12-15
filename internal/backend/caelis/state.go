@@ -91,7 +91,7 @@ type view struct {
 	Items           []api.Item                       `json:"items"`
 	Cursor          string                           `json:"cursor"`
 	HistoryBefore   string                           `json:"historyBefore,omitempty"`
-	Seen            map[string]bool                  `json:"seen"`
+	Seen            deliveryIDs                      `json:"seen"`
 	Failure         string                           `json:"failure,omitempty"`
 }
 type typedRecord struct {
@@ -240,7 +240,7 @@ func loadBinding(path string) (binding, error) {
 			v.Items = []api.Item{}
 			v.Cursor = ""
 			v.HistoryBefore = ""
-			v.Seen = map[string]bool{}
+			v.Seen = deliveryIDs{}
 			v.Failure = ""
 			v.Turns = nil
 			v.CommandResults = nil

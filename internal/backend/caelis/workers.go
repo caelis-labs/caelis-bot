@@ -714,7 +714,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		}
 		created := p == nil
 		if p == nil {
-			p = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+			p = &view{Items: []api.Item{}}
 			s.state.Views[sid] = p
 		}
 		prior := snapshotHead(p)
@@ -1076,7 +1076,7 @@ func (s *Session) refreshWorker(ctx context.Context, c *client, id string) error
 	p := s.state.Views[sid]
 	prior := snapshotHead(p)
 	if p == nil {
-		p = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+		p = &view{Items: []api.Item{}}
 		s.state.Views[sid] = p
 	}
 	if p == before && p.Observed == observed || before == nil && p.Observed == 0 {

@@ -201,6 +201,10 @@ func projectItems(src []api.Item) []api.Item {
 }
 
 func (s *Session) snapshotLocked() api.Snapshot {
+	return s.makeSnapshotLocked(nil)
+}
+
+func (s *Session) makeSnapshotLocked(saved *encodedHistory) api.Snapshot {
 	out := api.Snapshot{Revision: s.revision, Connection: "offline", ConnectionIssue: "connection_lost", Phase: "disconnected", Message: s.issue, Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}, LastReceipt: s.state.LastReceipt}
 	s.setInputOwnerLocked(&out)
 	if op, ok := s.state.Operations[out.LastReceipt.ID]; ok {
@@ -215,9 +219,7 @@ func (s *Session) snapshotLocked() api.Snapshot {
 	_, history := s.earlierViewLocked()
 	out.HasEarlier = history != nil
 	if v != nil {
-		out.Items = projectItems(v.Items)
-		s.correlateSessionInputs(&out, s.state.Session.SessionId)
-		s.appendInputSources(&out, v, s.state.Session.SessionId)
+		s.projectResidentLocked(&out, v, saved)
 		out.CurrentTurn = observedTurn(v)
 		if s.connected && !value(v.State.Run.Active) {
 			switch value(v.State.Run.Status) {
@@ -480,7 +482,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 		key = value(e.EventId)
 	}
 	if key != "" {
-		if v.Seen[key] {
+		if v.Seen.has(key) {
 			// Exact recovery may revisit a v9 event whose body was already
 			// projected without its occurrence time. Leave all other facts intact.
 			if id, at := nativeUserMessageTime(v.State.SessionId, e); at != 0 {
@@ -494,7 +496,7 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 			}
 			return
 		}
-		v.Seen[key] = true
+		v.Seen.add(key)
 	}
 	if v.WorkerOutput != nil && v.WorkerOutput.Session == scope.SessionID {
 		if v.WorkerOutput.apply(e) == nil {
@@ -906,7 +908,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			bootstrap = &st
 			v := s.state.Views[sid]
 			if v == nil {
-				v = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+				v = &view{Items: []api.Item{}}
 				s.state.Views[sid] = v
 			}
 			if retiredRunHead(v, value(st.Run.TurnId)) {
@@ -948,7 +950,7 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			v.CommandCaughtUp = false
 			snapshotID = value(d.SnapshotId)
 			page = 0
-			staged = &view{State: *bootstrap, Items: []api.Item{}, Seen: map[string]bool{}}
+			staged = &view{State: *bootstrap, Items: []api.Item{}}
 			// A canonical replacement may replay older Turns before the current
 			// bootstrap Turn. Start its temporary head from history, not B.
 			staged.State.Run = wire.RunState{}
@@ -1093,15 +1095,17 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 func (s *Session) publishProjectionLocked(d wire.SessionFeedDelivery, now time.Time) error {
 	// Even throttled prose can add a new output to the routing boundary.
 	s.projectionPending = true
+	var saved *encodedHistory
 	soft := transientProse(d)
 	if !soft || now.Sub(s.projectionSavedAt) >= time.Second {
 		if err := s.saveLocked(); err != nil {
 			return err
 		}
 		s.projectionSavedAt = now
+		saved = s.historyCache[s.state.Session.SessionId]
 	}
 	if !soft || now.Sub(s.projectionPublishedAt) >= 50*time.Millisecond {
-		s.bumpLocked()
+		s.publishLocked(s.makeSnapshotLocked(saved))
 		s.projectionPublishedAt = now
 	}
 	return nil
@@ -1298,7 +1302,7 @@ func (s *Session) refreshMain(ctx context.Context, c *client, sid string) error 
 	v := s.state.Views[sid]
 	prior := snapshotHead(v)
 	if v == nil {
-		v = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+		v = &view{Items: []api.Item{}}
 		s.state.Views[sid] = v
 	}
 	if v == before && v.Observed == observed || before == nil && v.Observed == 0 {

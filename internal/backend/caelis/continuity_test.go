@@ -14,7 +14,7 @@ func TestContinuitySamplesNativeAccountingAndExcludesReplay(t *testing.T) {
 	s := New(Options{Directory: t.TempDir()})
 	s.tools, s.connected = &api.ToolConnection{}, true
 	s.state.Session.SessionId = "resident"
-	v := &view{State: wire.SessionState{SessionId: "resident"}, Seen: map[string]bool{}, CommandCaughtUp: true}
+	v := &view{State: wire.SessionState{SessionId: "resident"}, CommandCaughtUp: true}
 	s.state.Views["resident"] = v
 	now := time.Now().Round(0)
 	emit := func(e wire.Envelope) { s.observeContinuity(v, e, now); applyEnvelope(v, e) }

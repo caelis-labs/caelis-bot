@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,12 +32,13 @@ const (
 var errBindingSize = errors.New("Caelis 连接记录超过本地保存限制")
 var errBindingHistory = errors.New("Caelis 消息记录不完整，请保留原文件")
 
-// Page zero owns the deduplication set. The remaining pages contain
-// transcript items in order. A new event cannot invalidate older items
-// just because its delivery ID is new.
+// A packed view contains IDPages deduplication pages, one input scope
+// page, then item pages in order. Appending a delivery identity never
+// requires recoding the earlier items or changing input attribution.
 type packedHistory struct {
-	Digest string   `json:"digest"`
-	Pages  [][]byte `json:"pages"`
+	IDPages int      `json:"idPages"`
+	Digest  string   `json:"digest"`
+	Pages   [][]byte `json:"pages"`
 }
 
 type historyBlock struct {
@@ -86,8 +88,9 @@ func (e *historyEncoder) packPage(p any) (historyBlock, error) {
 
 // Bind the content and order of all pages using fixed-length digests.
 // A save can reuse unchanged segments without hashing the entire transcript.
-func historyDigest(n int, page func(int) [sha256.Size]byte) string {
+func historyDigest(ids, n int, page func(int) [sha256.Size]byte) string {
 	sum := sha256.New()
+	sum.Write(binary.BigEndian.AppendUint64(nil, uint64(ids)))
 	for i := range n {
 		digest := page(i)
 		sum.Write(digest[:])
@@ -96,7 +99,7 @@ func historyDigest(n int, page func(int) [sha256.Size]byte) string {
 }
 
 func (p *packedHistory) digest() string {
-	return historyDigest(len(p.Pages), func(i int) [sha256.Size]byte { return sha256.Sum256(p.Pages[i]) })
+	return historyDigest(p.IDPages, len(p.Pages), func(i int) [sha256.Size]byte { return sha256.Sum256(p.Pages[i]) })
 }
 
 // V2 joins arrays of items, V3 joins arrays of compressed pages. Only
@@ -113,14 +116,18 @@ func (h *encodedHistory) appendTo(parts [][]byte, head []byte) [][]byte {
 		head = append(head, `,"items":`...)
 	}
 	parts = append(parts, head)
-	for i, b := range h.blocks {
+	return append(appendBlocks(parts, h.blocks), h.body)
+}
+
+func appendBlocks(parts [][]byte, blocks []historyBlock) [][]byte {
+	for i, b := range blocks {
 		data := b.data
-		if i < len(h.blocks)-1 {
+		if i < len(blocks)-1 {
 			data = data[:len(data)-1]
 		}
 		parts = append(parts, data)
 	}
-	return append(parts, h.body)
+	return parts
 }
 
 func (e *historyEncoder) block(items []api.Item, index int, packed bool) (historyBlock, error) {
@@ -193,73 +200,115 @@ func (e *historyEncoder) encode(v *view, prev *encodedHistory, packed bool) (*en
 	if prev != nil && prev.packed != packed {
 		prev = nil
 	}
-	sameSeen := prev != nil && (prev.seen == nil) == (v.Seen == nil) && maps.Equal(prev.seen, v.Seen)
 	sameScopes := prev != nil && maps.Equal(prev.scopes, v.InputScopes)
 	count := max(1, (len(v.Items)+historyPageItems-1)/historyPageItems)
-	same := sameSeen
-	h := &encodedHistory{packed: packed, blocks: make([]historyBlock, 0, count+1)}
-	if packed {
+	h := &encodedHistory{packed: packed, blocks: make([]historyBlock, 0, count+len(v.Seen.sealed)+2)}
+	sameSeen, err := e.encodeIndexes(h, v, prev, sameScopes)
+	if err != nil {
+		return nil, err
+	}
+	sameItems, err := e.encodeItems(h, v.Items, prev)
+	if err != nil {
+		return nil, err
+	}
+	if sameScopes && sameItems {
 		if sameSeen {
-			h.blocks = append(h.blocks, prev.blocks[0])
-		} else {
-			seen, err := e.packPage(v.Seen)
-			if err != nil {
-				return nil, err
-			}
-			h.blocks = append(h.blocks, seen)
+			return prev, nil
 		}
-		h.expanded = h.blocks[0].size
+		h.projected = prev.projected
 	}
-	for start := 0; ; {
-		end := min(start+historyPageItems, len(v.Items))
-		if packed {
-			length, _ := packedPageLength(v.Items[start:end])
-			end = start + length
-		}
-		items := v.Items[start:end]
-		i := len(h.blocks)
-		if prev != nil && i < len(prev.blocks) && !prev.blocks[i].volatile && samePageItems(prev.blocks[i].items, items) {
-			h.blocks = append(h.blocks, prev.blocks[i])
-		} else {
-			same = false
-			block, err := e.block(items, i, packed)
-			if err != nil {
-				return nil, err
-			}
-			h.blocks = append(h.blocks, block)
-		}
-		h.expanded += h.blocks[i].size
-		if h.expanded > bindingMemoryLimit {
-			return nil, errBindingSize
-		}
-		if end == len(v.Items) {
-			break
-		}
-		start = end
-	}
-	same = same && len(prev.blocks) == len(h.blocks)
-	if same && sameScopes {
-		return prev, nil
+	if packed {
+		return h, h.encodeBody()
 	}
 	if sameSeen {
-		h.seen = prev.seen
-	} else {
-		h.seen = maps.Clone(v.Seen)
-	}
-	// Seen identities change on almost every event. Preserve the separately
-	// validated input evidence when only the output or deduplication set grew.
-	if sameScopes {
-		h.scopes, h.scopeField = prev.scopes, prev.scopeField
-	} else if len(v.InputScopes) != 0 {
-		if err := h.encodeScopes(v.InputScopes); err != nil {
-			return nil, err
-		}
-	}
-	if same || (!packed && sameSeen) {
 		h.body = prev.body
 		return h, nil
 	}
 	return h, h.encodeBody()
+}
+
+// Input scopes and delivery identities change independently. V2 emits
+// them as JSON fields. V3 places them before the transcript pages.
+func (e *historyEncoder) encodeIndexes(h *encodedHistory, v *view, prev *encodedHistory, sameScopes bool) (bool, error) {
+	if !h.packed {
+		sameSeen := prev != nil && (prev.seen == nil) == (v.Seen.values == nil) && maps.Equal(prev.seen, v.Seen.values)
+		if sameSeen {
+			h.seen = prev.seen
+		} else {
+			h.seen = maps.Clone(v.Seen.values)
+		}
+		if sameScopes {
+			h.scopes, h.scopeField = prev.scopes, prev.scopeField
+		} else if len(v.InputScopes) != 0 {
+			if err := h.encodeScopes(v.InputScopes); err != nil {
+				return false, err
+			}
+		}
+		return sameSeen, nil
+	}
+	var err error
+	h.blocks, err = v.Seen.appendPages(h.blocks, e)
+	if err != nil {
+		return false, err
+	}
+	h.idPages = len(h.blocks)
+	if sameScopes {
+		h.blocks = append(h.blocks, prev.blocks[prev.idPages])
+		h.scopes = prev.scopes
+	} else {
+		block, err := e.packPage(v.InputScopes)
+		if err != nil {
+			return false, err
+		}
+		block.data[0] = ','
+		h.blocks = append(h.blocks, block)
+		h.scopes = maps.Clone(v.InputScopes)
+	}
+	for i := range h.blocks {
+		h.expanded += h.blocks[i].size
+	}
+	// Only an append can change an existing set. A replacement
+	// always builds new segments, even at the same cardinality.
+	last := h.idPages - 1
+	return prev != nil && prev.idPages == h.idPages && &prev.blocks[last].data[0] == &h.blocks[last].data[0], nil
+}
+
+// Compare item pages independently of the number of preceding ID pages.
+func (e *historyEncoder) encodeItems(h *encodedHistory, items []api.Item, prev *encodedHistory) (bool, error) {
+	var old []historyBlock
+	if prev != nil {
+		old = prev.blocks
+		if prev.packed {
+			old = old[prev.idPages+1:]
+		}
+	}
+	same := true
+	for page := 0; ; page++ {
+		n := min(historyPageItems, len(items))
+		if h.packed {
+			n, _ = packedPageLength(items[:n])
+		}
+		var block historyBlock
+		if page < len(old) && !old[page].volatile && samePageItems(old[page].items, items[:n]) {
+			block = old[page]
+		} else {
+			same = false
+			var err error
+			block, err = e.block(items[:n], len(h.blocks), h.packed)
+			if err != nil {
+				return false, err
+			}
+		}
+		h.blocks = append(h.blocks, block)
+		h.expanded += block.size
+		if h.expanded > bindingMemoryLimit {
+			return false, errBindingSize
+		}
+		if n == len(items) {
+			return same && page+1 == len(old), nil
+		}
+		items = items[n:]
+	}
 }
 
 func (h *encodedHistory) encodeScopes(scopes map[string]inputScope) error {
@@ -278,10 +327,11 @@ func (h *encodedHistory) encodeScopes(scopes map[string]inputScope) error {
 func (h *encodedHistory) encodeBody() error {
 	var err error
 	if h.packed {
-		digest := historyDigest(len(h.blocks), func(i int) [sha256.Size]byte { return h.blocks[i].sum })
+		digest := historyDigest(h.idPages, len(h.blocks), func(i int) [sha256.Size]byte { return h.blocks[i].sum })
 		h.body, err = json.Marshal(struct {
-			Digest string `json:"digest"`
-		}{digest})
+			Digest  string `json:"digest"`
+			IDPages int    `json:"idPages"`
+		}{digest, h.idPages})
 		h.body = append(h.body, '}')
 	} else {
 		h.body, err = json.Marshal(struct {
@@ -296,32 +346,29 @@ func (h *encodedHistory) encodeBody() error {
 }
 
 func (p *packedHistory) restore(v *view, budget *int) error {
-	if p == nil || len(p.Pages) < 2 || p.Digest != p.digest() || v.Items != nil || v.Seen != nil {
+	if p == nil || p.IDPages < 1 || len(p.Pages)-1 <= p.IDPages || v.InputScopes != nil || p.Digest != p.digest() || v.Items != nil || v.Seen.values != nil {
 		return errBindingHistory
 	}
 	for i, data := range p.Pages {
-		reader, err := gzip.NewReader(bytes.NewReader(data))
+		raw, err := expandPage(data, budget)
 		if err != nil {
-			return errBindingHistory
+			return err
 		}
-		raw, err := io.ReadAll(io.LimitReader(reader, int64(*budget)+1))
-		closeErr := reader.Close()
-		*budget -= len(raw)
-		if *budget < 0 {
-			return errBindingSize
+		if i < p.IDPages {
+			if v.Seen.restorePage(raw, i == 0) != nil {
+				return errBindingHistory
+			}
+			continue
 		}
-		if err != nil || closeErr != nil {
-			return errBindingHistory
-		}
-		if i == 0 {
-			if json.Unmarshal(raw, &v.Seen) != nil {
+		if i == p.IDPages {
+			if json.Unmarshal(raw, &v.InputScopes) != nil {
 				return errBindingHistory
 			}
 			continue
 		}
 		var items []api.Item
 		if json.Unmarshal(raw, &items) != nil || len(items) > historyPageItems ||
-			len(p.Pages) > 2 && len(items) == 0 {
+			len(p.Pages) > p.IDPages+2 && len(items) == 0 {
 			return errBindingHistory
 		}
 		// JSON can expand invalid UTF-8 into replacement characters.
@@ -332,7 +379,7 @@ func (p *packedHistory) restore(v *view, budget *int) error {
 				return errBindingHistory
 			}
 		}
-		if i == 1 {
+		if i == p.IDPages+1 {
 			v.Items = items
 		} else {
 			v.Items = append(v.Items, items...)
@@ -370,13 +417,18 @@ func decodeBinding(raw []byte, b *binding) error {
 		}
 		doc := struct {
 			*binding
-			Views map[string]*diskView `json:"views"`
+			OperationCount *int                 `json:"operationCount"`
+			Settled        [][]byte             `json:"settled"`
+			Views          map[string]*diskView `json:"views"`
 		}{binding: b}
 		if err := json.Unmarshal(raw, &doc); err != nil || doc.Views == nil {
 			return errBindingHistory
 		}
 		b.Views = make(map[string]*view, len(doc.Views))
 		budget := bindingMemoryLimit - len(raw)
+		if err := restoreReceipts(b, doc.OperationCount, doc.Settled, &budget); err != nil {
+			return err
+		}
 		for id, disk := range doc.Views {
 			if disk == nil {
 				return errBindingHistory
@@ -397,4 +449,21 @@ func decodeBinding(raw []byte, b *binding) error {
 		return errBindingHistory
 	}
 	return nil
+}
+
+func expandPage(data []byte, budget *int) ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, errBindingHistory
+	}
+	raw, err := io.ReadAll(io.LimitReader(reader, int64(*budget)+1))
+	closeErr := reader.Close()
+	*budget -= len(raw)
+	if *budget < 0 {
+		return nil, errBindingSize
+	}
+	if err != nil || closeErr != nil {
+		return nil, errBindingHistory
+	}
+	return raw, nil
 }

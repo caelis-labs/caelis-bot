@@ -91,7 +91,7 @@ func TestWaitingWorkerWorkspaceAdmissionKeepsNativeRouting(t *testing.T) {
 			})
 			workspace := t.TempDir()
 			s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Workspace: workspace, Status: "working", Outcome: "accepted"}, PromptID: "original-start"}
-			s.state.Views["work"] = &view{State: head, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: head}
 			if err := os.Remove(workspace); err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +150,7 @@ func TestDeletedWorkspaceBlocksOnlyFreshIdleContinuation(t *testing.T) {
 				status = "working"
 			}
 			s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Workspace: workspace, Status: status, Outcome: "accepted"}, PromptID: "previous-start"}
-			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer(status), Active: pointer(busy), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("original-turn")}}, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer(status), Active: pointer(busy), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("original-turn")}}}
 			root := t.TempDir()
 			m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "caelis", s, s, s.Snapshot)
 			if err != nil {

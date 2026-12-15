@@ -98,7 +98,7 @@ func TestResourceDigestMismatchNeverReturnsBytes(t *testing.T) {
 	}
 }
 func TestNativeArtifactProjectionAcceptsToolContentUnion(t *testing.T) {
-	v := &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{SessionId: "main"}}
 	descriptor := map[string]any{"resource": wire.SessionResource{Id: "artifact", SessionId: "main", Name: "../private/result.txt"}}
 	project := func(name string, output any) {
 		raw, _ := json.Marshal(map[string]any{"sessionUpdate": "tool_call_update", "name": name,

@@ -73,7 +73,7 @@ func (s *Session) LoadEarlier(ctx context.Context) error {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	projection := &view{State: wire.SessionState{SessionId: sid}, Seen: map[string]bool{}, Items: []api.Item{}}
+	projection := &view{State: wire.SessionState{SessionId: sid}, Items: []api.Item{}}
 	next, err := readHistoryPage(ctx, c, sid, before, func(e wire.Envelope) {
 		applyScopedEnvelope(projection, e, inputScope{InstanceID: instance, SessionID: sid}, scheduled[value(e.InputOperationId)], hostNotices[value(e.InputOperationId)] || value(e.InputOperationId) == "" && hostTurns[value(e.TurnId)])
 	})

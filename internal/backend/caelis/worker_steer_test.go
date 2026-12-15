@@ -52,7 +52,7 @@ func runningWorker(t *testing.T, h http.HandlerFunc) (*Session, *backend.Service
 	s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work", PrincipalId: "owner"},
 		Task: api.Task{ID: "task", Workspace: canonicalWorkspace(t), Status: "working", Outcome: "accepted"}, PromptID: "start", Activity: "active"}
 	s.state.Operations["start"] = journal{Path: "/sessions/work/prompt", Outcome: "committed", TurnID: "turn"}
-	s.state.Views["work"] = &view{State: runningWorkerState(), Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: runningWorkerState()}
 	service, m := workerWorkbench(t, s)
 	return s, service, m
 }

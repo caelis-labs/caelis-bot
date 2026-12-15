@@ -8,7 +8,7 @@ import (
 )
 
 func TestToolActivitySparseUpdatesAndObservations(t *testing.T) {
-	v := &view{Seen: map[string]bool{}}
+	v := &view{}
 	apply := func(body string, parent *wire.ParentToolRelation, turn string) {
 		update := json.RawMessage(body)
 		applyEnvelope(v, wire.Envelope{TurnId: pointer(turn), Update: &update, ParentTool: parent})

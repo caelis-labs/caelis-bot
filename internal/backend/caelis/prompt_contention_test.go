@@ -238,7 +238,7 @@ func BenchmarkResidentEventCheckpoint(b *testing.B) {
 			seedResidentTurns(s, n)
 			v := s.state.Views["main"]
 			for id := range v.InputScopes {
-				v.Seen[id] = true
+				v.Seen.add(id)
 			}
 			if _, err := s.encodeBindingLocked(); err != nil {
 				b.Fatal(err)
@@ -248,7 +248,7 @@ func BenchmarkResidentEventCheckpoint(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				id := fmt.Sprintf("extra-%d", i)
 				v.Items = append(v.Items, api.Item{Kind: "assistant", ID: id, Text: "synthetic", TurnKey: id, Status: "completed"})
-				v.Seen[id] = true
+				v.Seen.add(id)
 				v.Cursor = id
 				if _, err := s.encodeBindingLocked(); err != nil {
 					b.Fatal(err)
@@ -282,9 +282,9 @@ func benchmarkResidentPrompt(b *testing.B, routed bool) {
 			for i := 0; i < sample.workers; i++ {
 				sid := fmt.Sprintf("worker-%d", i)
 				s.state.Workers[sid] = worker{Binding: wire.SessionBinding{SessionId: sid}, Activity: "idle", Task: api.Task{ID: sid, Status: "completed"}}
-				w := &view{State: wire.SessionState{SessionId: sid}, Seen: map[string]bool{}}
+				w := &view{State: wire.SessionState{SessionId: sid}}
 				for j := 0; j < 600; j++ {
-					w.Seen[fmt.Sprintf("%s-%s-%d", sid, strings.Repeat("a", 144), j)] = true
+					w.Seen.add(fmt.Sprintf("%s-%s-%d", sid, strings.Repeat("a", 144), j))
 				}
 				for j := 0; j < 150; j++ {
 					w.Items = append(w.Items, api.Item{Kind: "assistant", ID: fmt.Sprintf("%s-%d", sid, j), TurnKey: sid, Text: strings.Repeat("item", 300), Status: "completed"})

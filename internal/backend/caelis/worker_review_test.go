@@ -175,7 +175,7 @@ func TestWorkerApprovalReadCannotReplaceNewerApproval(t *testing.T) {
 	})
 	s.streams["work"] = true
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "working"}}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Approval: wire.ApprovalState{Active: testApproval()}}, ApprovalDirty: true, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Approval: wire.ApprovalState{Active: testApproval()}}, ApprovalDirty: true}
 	if err := s.refreshWorkers(t.Context(), s.client); err != nil {
 		t.Fatal(err)
 	}

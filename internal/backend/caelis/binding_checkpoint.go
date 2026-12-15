@@ -10,7 +10,9 @@ import (
 // checkpoints. Keep detached comparison data so a partially refreshed view,
 // an older page or an updated item with the same ID cannot hit stale bytes.
 type encodedHistory struct {
+	projected  *projectedTranscript
 	seen       map[string]bool
+	idPages    int
 	scopes     map[string]inputScope
 	scopeField []byte
 	body       []byte
@@ -43,23 +45,28 @@ func (s *Session) encodeBindingLocked() ([][]byte, error) {
 
 func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 	header := s.state
+	var encoder historyEncoder
+	var packer *historyEncoder
+	var count *int
 	if packed {
 		header.Version = 3
+		packer = &encoder
+		count = pointer(len(header.Operations))
 	}
 	root, err := json.Marshal(struct {
+		OperationCount *int `json:"operationCount,omitempty"`
 		binding
 		Views      any `json:"views,omitempty"`
 		Operations any `json:"operations,omitempty"`
-	}{binding: header})
+	}{binding: header, OperationCount: count})
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	var encoder historyEncoder
-	parts, err := s.receiptCache.appendTo([][]byte{append(root[:len(root)-1], `,"operations":`...)}, header.Operations)
+	parts, err := s.receiptCache.appendTo([][]byte{append(root[:len(root)-1], `,"operations":`...)}, header.Operations, packer)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	expanded := 0
+	expanded := s.receiptCache.expanded
 	// The binding and view headers have required fields. Reopen each
 	// JSON object only at its final brace, never by searching its values.
 	head := []byte(`,"views":{`)
@@ -76,7 +83,7 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 		if v == nil {
 			return nil, 0, 0, errBindingHistory
 		}
-		if !packed && len(v.Items)+len(v.Seen) < 64 {
+		if !packed && len(v.Items)+len(v.Seen.values) < 64 {
 			small, err := json.Marshal(v)
 			if err != nil {
 				return nil, 0, 0, err
@@ -112,6 +119,8 @@ func (s *Session) bindingParts(packed bool) ([][]byte, int, int, error) {
 	// points at the bytes sent to the writer, never a second copy of them.
 	if size <= bindingFileLimit && size+expanded <= bindingMemoryLimit {
 		s.historyCache = next
+	} else {
+		s.receiptCache = encodedReceipts{}
 	}
 	return parts, size, expanded, nil
 }

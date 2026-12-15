@@ -35,7 +35,7 @@ func TestManagerUnknownContinuationCannotBorrowOldCompletedProjection(t *testing
 	}
 	s.state.Views["work"] = &view{State: wire.SessionState{
 		SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("old-completed-turn")},
-	}, Seen: map[string]bool{}}
+	}}
 	root := t.TempDir()
 	m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "caelis", s, s, s.Snapshot)
 	if err != nil {
@@ -89,7 +89,7 @@ func TestOriginalContinuationReceiptSettlesAcrossRestart(t *testing.T) {
 				}
 			})
 			s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Workspace: canonicalWorkspace(t), Status: "completed", Outcome: "accepted", Result: "old result"}, PromptID: "original-start"}
-			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("old-turn")}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old result"}}, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("old-turn")}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old result"}}}
 			root := t.TempDir()
 			m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "caelis", s, s, s.Snapshot)
 			if err != nil {
@@ -174,7 +174,7 @@ func TestUnknownContinuationRequiresReceiptAndCurrentOwnerIdle(t *testing.T) {
 	before := api.Task{ID: "task", Status: "completed", Result: "old answer"}
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "unknown", Outcome: "unknown"}, PromptID: op, Submission: &workerSubmission{OperationID: op, BeforeTurn: "old-turn", BeforeTask: before}}
 	s.state.Operations[op] = journal{Path: "/sessions/work/prompt", Outcome: "unknown"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old answer"}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old answer"}}}
 	if got, err := s.ReadWork(t.Context(), "task"); err != nil || got.Status != "unknown" || stateReads.Load() != 1 {
 		t.Fatal("missing original receipt used old idle turn to retire", got, err, stateReads.Load())
 	}
@@ -203,7 +203,7 @@ func TestPreparedContinuationWithoutJournalRollsBackAfterRestart(t *testing.T) {
 	})
 	before := api.Task{ID: "task", Status: "completed", Outcome: "accepted", Result: "old answer"}
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "unknown", Outcome: "unknown"}, PromptID: "work-send-prepared", Submission: &workerSubmission{OperationID: "work-send-prepared", BeforePromptID: "original-start", BeforeTurn: "old-turn", BeforeTask: before}}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old answer"}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old answer"}}}
 	if err := s.saveLocked(); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestAcceptedContinuationNeedsItsOwnNativeTurnIdentity(t *testing.T) {
 	op := "work-send-accepted"
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "pending", Outcome: "accepted"}, PromptID: op, Submission: &workerSubmission{OperationID: op, BeforeTurn: "old-turn", BeforeTask: api.Task{ID: "task", Status: "completed", Result: "old"}}}
 	s.state.Operations[op] = journal{Path: "/sessions/work/prompt", Outcome: "accepted"}
-	p := &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Seen: map[string]bool{}}
+	p := &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}}
 	s.state.Views["work"] = p
 	if got := s.WorkStates()[0].Task.Status; got != "pending" {
 		t.Fatal("old terminal turn released accepted new prompt", got)
@@ -257,7 +257,7 @@ func TestAcceptedSteeringNeedsItsOwnNativeInput(t *testing.T) {
 			BeforeTask: api.Task{ID: "task", Status: "completed", Result: "old result"}},
 	}
 	s.state.Operations[op] = journal{Path: "/sessions/work/prompt", Outcome: "accepted", TurnID: "same-turn"}
-	p := &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("same-turn"), Status: pointer("completed"), Active: pointer(false)}}, Seen: map[string]bool{}}
+	p := &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("same-turn"), Status: pointer("completed"), Active: pointer(false)}}}
 	s.state.Views["work"] = p
 	if got := s.WorkStates()[0].Task.Status; got != "pending" {
 		t.Fatal("old terminal of the same turn released accepted steering", got)
@@ -315,7 +315,7 @@ func TestAcceptedSteeringCanRetireOnlyAfterOriginalOwnerIdle(t *testing.T) {
 			BeforeTask: api.Task{ID: "task", Status: "working"}},
 	}
 	s.state.Operations[op] = journal{Path: "/sessions/work/steer", Outcome: "accepted", TurnID: "same-turn"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("same-turn"), Status: pointer("working"), Active: pointer(true)}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("same-turn"), Status: pointer("working"), Active: pointer(true)}}}
 	if got, err := s.ReadWork(t.Context(), "task"); err != nil || got.Status == "unavailable" {
 		t.Fatal("active steering owner retired", got, err)
 	}
@@ -341,7 +341,7 @@ func TestLegacyAcceptedReceiptReadsMatchingOriginalTurn(t *testing.T) {
 	})
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Status: "completed", Outcome: "unknown"}, PromptID: op}
 	s.state.Operations[op] = journal{Path: "/sessions/work/prompt", Outcome: "accepted", TurnID: "new-turn"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{TurnId: pointer("old-turn"), Status: pointer("completed"), Active: pointer(false)}}}
 	if got, err := s.ReadWork(t.Context(), "task"); err != nil || got.Status != "unknown" {
 		t.Fatal("old completed turn settled legacy accepted receipt", got, err)
 	}

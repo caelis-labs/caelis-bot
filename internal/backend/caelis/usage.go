@@ -17,7 +17,7 @@ func applyLiveUsage(v *view, e wire.Envelope, now time.Time) {
 	if key == "" {
 		key = value(e.EventId)
 	}
-	if key == "" || v.Seen[key] || value(e.SessionId) != v.State.SessionId || value(e.TurnId) == "" || e.ParentTool != nil || value(e.ApprovalRequestId) != "" || (value(e.Scope) != "" && value(e.Scope) != "main") {
+	if key == "" || v.Seen.has(key) || value(e.SessionId) != v.State.SessionId || value(e.TurnId) == "" || e.ParentTool != nil || value(e.ApprovalRequestId) != "" || (value(e.Scope) != "" && value(e.Scope) != "main") {
 		return
 	}
 	if e.OccurredAt == nil || e.OccurredAt.After(now) || now.Sub(*e.OccurredAt) > 45*time.Second {

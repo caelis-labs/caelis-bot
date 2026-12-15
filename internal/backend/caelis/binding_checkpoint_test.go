@@ -20,12 +20,12 @@ func TestBindingCheckpointMatchesFreshDocument(t *testing.T) {
 	v := &view{Items: []api.Item{
 		{ID: "text", Kind: "assistant", Text: strings.Repeat("\"}\n{<script>测试", 1000)},
 		{ID: "rich", Kind: "tool", Activity: &api.Activity{Kind: "command", Target: "one"}, Artifacts: []api.Artifact{{ID: "one", Name: "result"}}},
-	}, Seen: map[string]bool{}, State: wire.SessionState{SessionId: id}}
+	}, State: wire.SessionState{SessionId: id}}
 	for i := 0; i < 200; i++ {
-		v.Seen[strconv.Itoa(i)] = true
+		v.Seen.add(strconv.Itoa(i))
 	}
 	s.state.Views[id] = v
-	s.state.Views["past"] = &view{Items: []api.Item{}, Seen: map[string]bool{}}
+	s.state.Views["past"] = &view{Items: []api.Item{}}
 	check := func() []byte {
 		t.Helper()
 		want, err := json.Marshal(s.state)
@@ -73,14 +73,15 @@ func TestBindingCheckpointMatchesFreshDocument(t *testing.T) {
 	check()
 	v.Items[0].Text = "rewritten"
 	check()
-	delete(v.Seen, "1")
-	v.Seen["x"] = true
+	v.Seen = clone(v.Seen)
+	delete(v.Seen.values, "1")
+	v.Seen.add("x")
 	check()
 	if !bytes.Equal(bytes.Join(old, nil), bytes.TrimSuffix(stored, []byte("\n"))) {
 		t.Fatal("older in-flight writer observed later mutation")
 	}
 	reopened, err := loadBinding(s.path)
-	if err != nil || reopened.Views[id].Cursor != "fresh" || !reopened.Views[id].Seen["x"] || reopened.Operations["intent"].Outcome != "unknown" {
+	if err != nil || reopened.Views[id].Cursor != "fresh" || !reopened.Views[id].Seen.has("x") || reopened.Operations["intent"].Outcome != "unknown" {
 		t.Fatal("cannot reopen latest binding", err)
 	}
 	delete(s.state.Views, id)
@@ -136,7 +137,7 @@ func TestBindingPlainPagesFollowEditsAndTruncation(t *testing.T) {
 	v := s.state.Views["main"]
 	// Exercise the segmented path even for an empty and a nil item slice.
 	for i := range 64 {
-		v.Seen[strconv.Itoa(i)] = true
+		v.Seen.add(strconv.Itoa(i))
 	}
 	v.InputScopes = map[string]inputScope{"x": {InstanceID: "instance", SessionID: "main", TurnID: "turn"}}
 	check := func() *encodedHistory {
@@ -180,7 +181,7 @@ func TestBindingPlainPagesFollowEditsAndTruncation(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.Items = append(v.Items, api.Item{ID: "new page"})
-	v.Seen["another"] = true
+	v.Seen.add("another")
 	next := check()
 	if &next.blocks[0].data[0] != &full.blocks[0].data[0] || &next.scopeField[0] != &full.scopeField[0] {
 		t.Fatal("tail append re-encoded settled items or scopes")

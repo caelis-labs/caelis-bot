@@ -10,7 +10,7 @@ import (
 
 func TestLiveUsageSeparatesContextGaugeFromBilling(t *testing.T) {
 	now := time.Now().Round(0)
-	v := &view{State: wire.SessionState{SessionId: "resident"}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{SessionId: "resident"}}
 	update := json.RawMessage(`{"sessionUpdate":"usage_update","used":"80000","size":"100000"}`)
 	e := wire.Envelope{EventId: pointer("gauge"), SessionId: pointer("resident"), TurnId: pointer("turn"), Scope: pointer("main"), OccurredAt: &now, Update: &update, UsageSemantics: wire.UsageSemanticsContextGauge}
 	applyLiveUsage(v, e, now)
@@ -32,8 +32,8 @@ func TestLiveUsageSeparatesContextGaugeFromBilling(t *testing.T) {
 			bad.OccurredAt = &later
 			switch kind {
 			case "duplicate":
-				v.Seen["provider"] = true
-				defer delete(v.Seen, "provider")
+				v.Seen.add("provider")
+				defer func() { v.Seen = deliveryIDs{} }()
 			case "worker":
 				bad.SessionId = pointer("worker")
 			case "child":
@@ -67,7 +67,7 @@ func TestLiveUsageSeparatesContextGaugeFromBilling(t *testing.T) {
 
 func TestLiveCacheCountersPreservePresenceAndTTL(t *testing.T) {
 	now := time.Now().Round(0)
-	v := &view{State: wire.SessionState{SessionId: "resident"}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{SessionId: "resident"}}
 	update := json.RawMessage(`{"sessionUpdate":"usage_update","used":"123","size":"1000","_meta":{"caelis":{"usage":{"prompt_tokens":"100","completion_tokens":"23","cached_input_tokens":"0","cached_input_tokens_reported":true,"cache_write_tokens":"70","cache_write_tokens_reported":true,"cache_write_5m_tokens":"50","cache_write_5m_tokens_reported":true,"cache_write_1h_tokens":"20","cache_write_1h_tokens_reported":true}}}}`)
 	e := wire.Envelope{EventId: pointer("billing"), SessionId: pointer("resident"), TurnId: pointer("turn"), OccurredAt: &now, Update: &update, UsageSemantics: wire.UsageSemanticsProviderUsage}
 	applyLiveUsage(v, e, now)

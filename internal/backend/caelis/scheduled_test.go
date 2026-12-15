@@ -40,7 +40,7 @@ func TestScheduledCanonicalReplayUsesInputOperationIdentity(t *testing.T) {
 		t.Fatal("durable reload leaked", got)
 	}
 	// Replacement replay must classify the same native operation, without dispatch.
-	replacement := &view{State: v.State, Seen: map[string]bool{}}
+	replacement := &view{State: v.State}
 	for _, e := range events {
 		s.applyScheduledEnvelope(replacement, e, inputScope{})
 	}
