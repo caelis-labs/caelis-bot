@@ -16,32 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
-// Optional public contract from Core #412, a83aee414c192b29208325481ad95a469cd9aa05.
-// Keep the shipped runtime and generated wire pinned together until a unified
-// release includes these additive fields.
 const mcpConsentCapability = "session-mcp-source-consent-v1"
-
-type sourceConsent struct {
-	Tool        string   `json:"tool"`
-	Fingerprint string   `json:"source_fingerprint"`
-	Scope       string   `json:"scope"`
-	Path        string   `json:"operation_path,omitempty"`
-	Operations  []string `json:"operations,omitempty"`
-}
-
-type consentServer struct {
-	wire.SessionMCPServer
-	Rules []sourceConsent `json:"source_consents,omitempty"`
-}
-
-type sourceStatus struct {
-	wire.SessionMCPServerStatus
-	Details []struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Fingerprint string `json:"source_fingerprint"`
-	} `json:"tool_details"`
-}
 
 // This is a positive list of exact multiplexed operations. Even a new branch
 // on a trusted tool needs independent review. The task owner fences stop again.
@@ -105,10 +80,10 @@ func sourcePin(server wire.SessionMCPServer, launch string, def api.ToolDefiniti
 	return digest(raw)
 }
 
-func verifiedConsent(server wire.SessionMCPServer, launch string, catalog []api.ToolDefinition, status sourceStatus) []sourceConsent {
+func verifiedConsent(server wire.SessionMCPServer, launch string, catalog []api.ToolDefinition, status wire.SessionMCPServerStatus) []wire.SessionMCPSourceConsent {
 	if status.Name != privateBotService || status.PluginId != nil || status.Status != "running" || !value(status.Ready) ||
 		status.Stale == nil || *status.Stale || value(status.Refreshing) || value(status.RefreshFailed) || value(status.Warning) != "" ||
-		len(status.Tools) != len(catalog) || len(status.Details) != len(catalog) {
+		len(status.Tools) != len(catalog) || len(status.ToolDetails) != len(catalog) {
 		return nil
 	}
 	listed := make(map[string]bool, len(status.Tools))
@@ -122,23 +97,27 @@ func verifiedConsent(server wire.SessionMCPServer, launch string, catalog []api.
 		}
 		expected[d.Name] = d
 	}
-	var rules []sourceConsent
-	for _, detail := range status.Details {
+	var rules []wire.SessionMCPSourceConsent
+	for _, detail := range status.ToolDetails {
 		d, ok := expected[detail.Name]
-		if !ok || detail.Description != d.Description || detail.Fingerprint == "" || detail.Fingerprint != sourcePin(server, launch, d) {
+		fingerprint := value(detail.SourceFingerprint)
+		if !ok || detail.Description != d.Description || fingerprint == "" || fingerprint != sourcePin(server, launch, d) {
 			return nil
 		}
 		delete(expected, d.Name)
 		if ops := consentOperations(d.Name); len(ops) > 0 {
-			rules = append(rules, sourceConsent{Tool: d.Name, Fingerprint: detail.Fingerprint, Scope: "operations", Path: "request.type", Operations: ops})
+			rules = append(rules, wire.SessionMCPSourceConsent{
+				Tool: d.Name, SourceFingerprint: fingerprint, Scope: "operations",
+				OperationPath: new("request.type"), Operations: ops,
+			})
 		}
 	}
 	return rules
 }
 
-// The generated release type deliberately ignores additive fields. Decode the
-// complete server selection separately and refuse to rewrite unknown fields.
-func consentConfiguration(ctx context.Context, c *client, sid string) (wire.SessionConfiguration, []consentServer, error) {
+// A consent patch replaces the entire server list. Refuse to drop unknown
+// server or rule fields, while accepting additive fields elsewhere.
+func consentConfiguration(ctx context.Context, c *client, sid string) (wire.SessionConfiguration, []wire.SessionMCPServer, error) {
 	var cfg wire.SessionConfiguration
 	var body json.RawMessage
 	if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/configuration", nil, &body, "", ""); err != nil {
@@ -152,7 +131,7 @@ func consentConfiguration(ctx context.Context, c *client, sid string) (wire.Sess
 	if json.Unmarshal(body, &cfg) != nil || cfg.SessionId != sid || cfg.Revision == "" || cfg.Profile == nil || json.Unmarshal(body, &extra) != nil {
 		return cfg, nil, errors.New("unverified resident configuration")
 	}
-	var servers []consentServer
+	var servers []wire.SessionMCPServer
 	decoder := json.NewDecoder(bytes.NewReader(extra.Profile.Servers))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&servers); err != nil {
@@ -203,7 +182,7 @@ func (s *Session) syncSourceConsent(parent context.Context, sid string) {
 			return
 		}
 		if v.Name == privateBotService {
-			if index >= 0 || !sameMCPServer(owned, v.SessionMCPServer) {
+			if index >= 0 || !sameMCPServer(owned, v) {
 				return
 			}
 			index = i
@@ -212,16 +191,11 @@ func (s *Session) syncSourceConsent(parent context.Context, sid string) {
 	if index < 0 {
 		return
 	}
-	var status struct {
-		SessionID string             `json:"session_id"`
-		Revision  wire.Uint64Decimal `json:"configuration_revision"`
-		Servers   []sourceStatus     `json:"servers"`
-		Warning   string             `json:"warning"`
-	}
-	if c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/mcp-status", nil, &status, "", "") != nil || status.SessionID != sid || status.Revision != cfg.Revision || status.Warning != "" {
+	var status wire.SessionMCPStatus
+	if c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/mcp-status", nil, &status, "", "") != nil || status.SessionId != sid || status.ConfigurationRevision != cfg.Revision || value(status.Warning) != "" {
 		return
 	}
-	var source *sourceStatus
+	var source *wire.SessionMCPServerStatus
 	for i := range status.Servers {
 		if status.Servers[i].Name == privateBotService {
 			if source != nil {
@@ -237,11 +211,11 @@ func (s *Session) syncSourceConsent(parent context.Context, sid string) {
 	if len(rules) == 0 {
 		return
 	}
-	if reflect.DeepEqual(servers[index].Rules, rules) {
+	if reflect.DeepEqual(servers[index].SourceConsents, rules) {
 		s.confirmedSource = consentBinding{sid, cfg.Revision, launch}
 		return
 	}
-	servers[index].Rules = rules
+	servers[index].SourceConsents = rules
 	patch := map[string]any{"mcp_servers": servers}
 	intent, _ := json.Marshal([]any{sid, cfg.Revision, patch})
 	op := "source-consent-" + digest(intent)
