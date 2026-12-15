@@ -16,7 +16,7 @@ import {workerItemActive,type WorkerMessage} from './worker-messages';
 import {workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
 export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,description,lazy=false,itemId,state}:{
- label:ReactNode;afterCaret?:ReactNode;children:ReactNode;className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
+ label:ReactNode;afterCaret?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
  onInteract:()=>void;name?:string;title?:string;description?:string;lazy?:boolean;itemId?:string;state?:string;
 }){
  const id=useId();
@@ -33,10 +33,10 @@ export function WorkerDisclosure({label,afterCaret,children,className,defaultOpe
    onClick={()=>{onInteract();toggle(!open)}}>
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{afterCaret}
   </button>
-  <div id={id} hidden={!open} onClickCapture={event=>{
+  <div id={id} hidden={!open&&typeof children!=='function'} onClickCapture={event=>{
    // Opening a nested output keeps its ancestors visible when work completes.
    if(event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))toggle(true);
-  }}>{(!lazy||open||opened)&&children}</div>
+  }}>{typeof children==='function'?children(open):(!lazy||open||opened)&&children}</div>
  </div>;
 }
 

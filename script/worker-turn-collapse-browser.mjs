@@ -258,8 +258,9 @@ async page=>{
   return toggle.bottom<=copy.top&&copy.bottom<=bubble.bottom;
  }),'full-message copy must sit below the user disclosure');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 1 should default to collapsed');
- check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已完成，用时 1 分 3 秒','turn 1 collapsed trigger label mismatch');
- check(await turn1El.locator('[data-worker-message="t1-progress-1"]').count()===0,'collapsed turn 1 leaked intermediate progress outside');
+ check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='用时 1m 3s','turn 1 collapsed trigger label mismatch');
+ check(await turn1El.locator('[data-worker-message="t1-progress-1"]').isVisible(),'collapsed turn 1 lost its opening reply');
+ check(await turn1El.locator('[data-worker-message="t1-progress-2"]').count()===0,'collapsed turn 1 leaked intermediate progress outside');
  check(await turn1El.locator('[data-worker-message="t1-final"]').count()===1,'turn 1 final reply missing or duplicated');
  check(await turn1El.locator('button[role="link"][title="https://example.com/release-notes"]').count()===1,'turn 1 final reply lost link');
  await turn1El.locator('.worker-artifact-images img').waitFor();
@@ -336,7 +337,7 @@ async page=>{
  // Stage 2: Turn 2 completes -> Turn 2 auto-collapses, Turn 1 stays expanded & anchored!
  await setStage(2);
  await turn2El.locator('[data-worker-message="t2-final"]').waitFor();
- await turn2El.locator(':scope > .worker-turn-process > button').getByText('已完成，用时 14 秒',{exact:true}).waitFor();
+ await turn2El.locator(':scope > .worker-turn-process > button').getByText('用时 14s',{exact:true}).waitFor();
  check(await turn2El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 2 did not auto-collapse');
  check(await turn2El.locator('[data-worker-message="t2-final"]').count()===1,'completed turn 2 final reply missing or duplicated');
  check(await turn2El.locator('button[role="link"][title="https://example.com/audit"]').count()===1,'completed turn 2 final reply lost link');
@@ -353,7 +354,7 @@ async page=>{
  await turn2El.locator('[data-worker-message="t2-final"]').waitFor();
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','reopened turn 1 did not default to collapsed');
  check(await turn2El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','reopened turn 2 did not default to collapsed');
- check(await page.locator('.worker-chat [data-worker-message]').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage)).then(ids=>JSON.stringify(ids)===JSON.stringify(['t1-input','t1-final','t2-input','t2-final'])),'reopened collapsed view should only show inputs and final replies outside');
+ check(await page.locator('.worker-chat [data-worker-message]').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage)).then(ids=>JSON.stringify(ids)===JSON.stringify(['t1-input','t1-progress-1','t1-final','t2-input','t2-progress-1','t2-final'])),'reopened collapsed view should show inputs, opening and final replies outside');
  await page.screenshot({path:`${out}/04-completed-collapsed-dark.png`});
 
  // Light mode completed collapsed screenshot.
@@ -366,7 +367,7 @@ async page=>{
  const failTurn=page.locator('.worker-turn').first();
  await failTurn.locator('.worker-turn-terminal[data-state="failed"]').waitFor();
  check(await failTurn.locator('[data-worker-message="f-progress"]').isVisible(),'failed turn hid its only output');
- check((await failTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='未完成，用时 8 秒','failed turn process trigger mismatch');
+ check((await failTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='未完成，用时 8s','failed turn process trigger mismatch');
  check((await failTurn.locator('.worker-turn-terminal-status').textContent()).trim()==='本轮工作未能完成。','failed turn status text mismatch');
  check((await failTurn.locator('.worker-turn-terminal-reason').textContent()).trim()==='模型请求触发频率限制。','failed turn reason mismatch');
  check(await page.locator('.worker-run-failed').count()===0,'duplicate footer failure banner should be suppressed when turn already shows inline terminal status');
@@ -377,7 +378,7 @@ async page=>{
  await page.goto(base+'/?surface=worker-task&task=fixture-386-cancelled&lang=zh-CN');
  const cancelTurn=page.locator('.worker-turn').first();
  await cancelTurn.locator('.worker-turn-terminal[data-state="cancelled"]').waitFor();
- check((await cancelTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已停止，用时 5 秒','cancelled turn process trigger mismatch');
+ check((await cancelTurn.locator(':scope > .worker-turn-process > button').textContent()).trim()==='已停止，用时 5s','cancelled turn process trigger mismatch');
  check((await cancelTurn.locator('.worker-turn-terminal-status').textContent()).trim()==='本轮工作已停止。','cancelled turn status text mismatch');
  check(await cancelTurn.locator(':scope > .worker-message.assistant').count()===0,'interrupted progress was promoted to a final reply');
  await cancelTurn.locator('.worker-turn-process-body [data-worker-message="x-progress"]').waitFor();
@@ -484,8 +485,11 @@ async page=>{
    await page.keyboard.press('Tab');
    await copy.focus();
    if(!await copy.evaluate(node=>node.matches(':focus-visible'))){
+    // Re-enter via actual keyboard navigation. WebKit can retain mouse
+    // focus styling when focus() returns directly to the clicked button.
+    await page.keyboard.press('Alt+Shift+Tab');
     await page.keyboard.press('Alt+Tab');
-    await copy.focus();
+    check(await copy.evaluate(node=>node===document.activeElement),'Keyboard navigation missed '+id);
    }
    await waitForCopy(true);
    await page.evaluate(()=>{window.fixtureCopied=undefined});
@@ -582,11 +586,11 @@ async page=>{
  await page.goto(base+'/?surface=worker-task&task=fixture-386&lang=en');
  const reviewRow=id=>page.locator(`.worker-turn > [data-worker-message="${id}"]`);
  await reviewRow('review-run').waitFor();
- check(await reviewRow('review-steer').isVisible(),'accepted same-turn input was folded');
- const steeringTurn=reviewRow('review-steer').locator('..');
- check(await steeringTurn.locator(':scope > .worker-turn-process > button').count()===2,'process chronology was lost around steering');
+ check(await page.locator('[data-worker-message="review-steer"]').isVisible(),'accepted same-turn input was folded');
+ const steeringTurn=reviewRow('review-run').locator('..');
+ check(await steeringTurn.locator(':scope > .worker-turn-process > button').count()===1,'process chronology was lost around steering');
  await checkCopy('review-steer',reviewInput,true);
- check(await steeringTurn.locator(':scope > .worker-turn-process > button[aria-expanded="true"]').count()===2,
+ check(await steeringTurn.locator(':scope > .worker-turn-process > button[aria-expanded="true"]').count()===1,
   'steering hid part of the running turn');
  check(await steeringTurn.locator('[data-worker-message="review-progress"]').isVisible(),'pre-steer progress was hidden');
  const stream=steeringTurn.locator('.worker-turn-process-body [data-worker-message="review-stream"]');

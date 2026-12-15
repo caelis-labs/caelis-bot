@@ -63,7 +63,7 @@ async page=>{
    const prefix='native-turn-'+(i+1);
    check(turn.ids.join()===prefix+'-user,'+prefix+'-final',surface+' reordered turn '+(i+1));
    check(turn.expanded==='false',surface+' did not default completed turn '+(i+1)+' to collapsed');
-   const expected=i===0?'已完成，用时 1 分 3 秒':i===21?'已完成，用时 2 分 5 秒':'已完成';
+   const expected=i===0?'用时 1m 3s':i===21?'用时 2m 5s':'已完成';
    check(turn.process===expected,surface+' displayed an incorrect or unsupported process summary on turn '+(i+1)+': '+turn.process);
   }
   const first=page.locator('.worker-turn').first();
