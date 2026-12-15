@@ -8,7 +8,10 @@ import {backendRead} from './desktop';
 import type {TaskConversation,WorkerTaskObservation} from './backend/contract';
 import {useI18n} from './i18n';
 import type {WebNavigation} from './web-navigation';
-import {addWorkerTab,closeWorkerTab,initialWorkerTabs,openWorkerTab,selectWorkerList,selectWorkerTab,type WorkerTabFocusRequest,type WorkerTabs} from './worker-tabs';
+import {
+ addWorkerTab,closeWorkerTab,initialWorkerTabs,moveWorkerTab,openWorkerTab,restoreWorkerTabs,selectWorkerList,selectWorkerTab,
+ type CloseScope,type SavedWorkerTabs,type WorkerTabFocusRequest,type WorkerTabs,
+} from './worker-tabs';
 
 const readHistory=(id:string,before:string,signal:AbortSignal)=>backendRead<TaskConversation>(signal,'WorkerTaskHistory',id,before);
 const readObservation=(id:string,signal:AbortSignal)=>backendRead<WorkerTaskObservation>(signal,'WorkerTaskObservation',id);
@@ -17,11 +20,13 @@ const desktopLayoutKey='caelis.chat.split';
 const webLayoutKey='caelis.web.chat.split';
 const compactQuery='(width < 760px)';
 const clampRatio=(ratio:number)=>Math.max(.28,Math.min(.72,ratio));
-type Layout={open:boolean;task:string;ratio:number};
+type Layout={open:boolean;task:string;ratio:number;tabs?:SavedWorkerTabs};
 function readLayout(key:string):Layout{
  try{
-  const {open,task,ratio}=JSON.parse(localStorage.getItem(key)??'{}');
-  return {open:open===true,task:typeof task==='string'?task:'',ratio:typeof ratio==='number'&&Number.isFinite(ratio)?clampRatio(ratio):.5};
+  const {open,task,ratio,tabs}=JSON.parse(localStorage.getItem(key)??'{}');
+  const valid=typeof task==='string'&&Array.isArray(tabs?.order)&&tabs.order.every((id:unknown)=>typeof id==='string')&&
+   Number.isInteger(tabs.index)&&tabs.order[tabs.index]===task;
+  return {open:open===true,tabs:valid?tabs:undefined,task:typeof task==='string'?task:'',ratio:typeof ratio==='number'&&Number.isFinite(ratio)?clampRatio(ratio):.5};
  }catch{return {open:false,task:'',ratio:.5};}
 }
 
@@ -38,7 +43,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const routeOpen=web?.open??layout.open;
  const route=web?.route;
  const [tabs,setTabs]=useState(()=>initialWorkerTabs(isWeb?route?.task:undefined,routeOpen));
- const [restoreTask,setRestoreTask]=useState(()=>isWeb?'':layout.task);
+ const [restore,setRestore]=useState(()=>isWeb?undefined:layout.tabs??(layout.task?{order:[layout.task],index:0}:undefined));
  const open=routeOpen&&!!tabs.active;
  const taskID=tabs.active?.task??'';
  const [tabFocus,setTabFocus]=useState<WorkerTabFocusRequest>();
@@ -61,12 +66,22 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    web.navigate(target);
    return;
   }
-  if(!isWeb)setRestoreTask('');
+  if(!isWeb)setRestore(undefined);
   setTabs(next);
   if(focus)setTabFocus(focus);
  };
- const closeTab=(id:number,focused:boolean)=>{
-  const next=closeWorkerTab(tabs,id);
+ const moveTab=(id:number,to:number)=>{
+  // A drag changes no route. Keep an already guarded Web selection in
+  // flight and apply the same move to the tabs it will commit.
+  const pending=pendingTabNavigation.current;
+  if(pending){
+   const index=pending.tabs.tabs.findIndex(tab=>tab.id===tabs.tabs[to].id);
+   pending.tabs=moveWorkerTab(pending.tabs,id,index);
+  }
+  setTabs(moveWorkerTab(tabs,id,to));
+ };
+ const closeTab=(id:number,focused:boolean,scope?:CloseScope)=>{
+  const next=closeWorkerTab(tabs,id,scope);
   if(next===tabs)return;
   if(!next.active){
    toggle.current?.focus({preventScroll:true});
@@ -75,7 +90,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    else setLayout(value=>({...value,open:false,task:''}));
    return;
   }
-  changeTabs(next,focused||id===tabs.active?.id?{keyboard:false}:undefined);
+  changeTabs(next,focused||next.active!==tabs.active?{keyboard:false}:undefined);
  };
  useLayoutEffect(()=>{
   const query=window.matchMedia(compactQuery);
@@ -93,7 +108,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
    const prefix=section?.startsWith('toggle-worker:')?'toggle-worker:':'worker:';
    const task=section?.startsWith(prefix)?section.slice(prefix.length):'';
    if(!task)return;
-   setRestoreTask('');
+   setRestore(undefined);
    if(prefix==='toggle-worker:'&&open&&task===taskID){
     if(worker.current?.contains(document.activeElement))toggle.current?.focus({preventScroll:true});
     setLayout(value=>({...value,open:false}));
@@ -122,9 +137,11 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
   }
  },[route]);
  useEffect(()=>{
-  if(!isWeb&&!restoreTask)setLayout(value=>value.task===taskID?value:{...value,task:taskID});
- },[isWeb,restoreTask,taskID]);
- useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(layout));}catch{}},[key,layout]);
+  const saved=isWeb||restore?layout:{...layout,task:taskID,tabs:tabs.active?{
+   order:tabs.tabs.map(tab=>tab.task??''),index:tabs.tabs.indexOf(tabs.active),
+  }:undefined};
+  try{localStorage.setItem(key,JSON.stringify(saved));}catch{}
+ },[key,isWeb,layout,restore,tabs,taskID]);
  useLayoutEffect(()=>{split.current?.style.setProperty('--chat-share',`${layout.ratio*100}%`);},[layout.ratio]);
  useLayoutEffect(()=>{
   if(!open||compact){drag.current=undefined;setDragging(false);}
@@ -138,11 +155,11 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const output=useWorkerOutput(taskID,readingWorker,readHistory,readObservation,undefined,true,openTasks);
  const taskList=useWorkerTasks(workerVisible,!taskID);
  useEffect(()=>{
-  if(!restoreTask||!workerVisible||!taskList.tasks)return;
-  // Restore only a task that the current profile's successful list confirms.
-  if(taskList.tasks.some(task=>task.id===restoreTask))setTabs(value=>openWorkerTab(value,restoreTask));
-  setRestoreTask('');
- },[restoreTask,taskList.tasks,workerVisible]);
+  const tasks=taskList.tasks;
+  if(!restore||!workerVisible||!tasks)return;
+  setTabs(value=>restoreWorkerTabs(restore,tasks,value.nextID));
+  setRestore(undefined);
+ },[restore,taskList.tasks,workerVisible]);
  useLayoutEffect(()=>{
   if(!isWeb||!compact||document.activeElement!==document.body)return;
   // A hash navigation can make the previous pane inert before it can move focus.
@@ -207,7 +224,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true} terminalHost={terminalHost} workerStatuses={workerStatuses}
       selectTask={task=>changeTabs(openWorkerTab(tabs,task),{keyboard:false})}
       selectTab={(id,keyboard=false)=>changeTabs(selectWorkerTab(tabs,id),{keyboard})}
-      closeTab={closeTab}
+      closeTab={closeTab} moveTab={moveTab}
       addTab={()=>changeTabs(addWorkerTab(tabs),{keyboard:false})}/>
     </aside>
    </div>

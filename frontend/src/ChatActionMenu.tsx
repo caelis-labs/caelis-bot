@@ -2,7 +2,7 @@ import {useCallback,useLayoutEffect,useRef,useState,type KeyboardEvent as ReactK
 import {createPortal} from 'react-dom';
 
 export type MenuAnchor={x:number;y:number;target:HTMLElement};
-type Action={label:string;icon?:ReactNode;run:()=>void};
+type Action={label:string;disabled?:boolean;icon?:ReactNode;run:()=>void};
 
 export function useChatMenu(){
  const [anchor,setAnchor]=useState<MenuAnchor|null>(null);
@@ -35,14 +35,14 @@ export function ChatActionMenu({anchor,label,actions,close,container}:{
   const node=menu.current!;
   node.style.left=`${Math.max(8,Math.min(anchor.x,innerWidth-node.offsetWidth-8))}px`;
   node.style.top=`${Math.max(8,Math.min(anchor.y,innerHeight-node.offsetHeight-8))}px`;
-  node.querySelector('button')?.focus({preventScroll:true});
+  node.querySelector<HTMLButtonElement>('button:enabled')?.focus({preventScroll:true});
   const outside=(event:PointerEvent)=>{if(!node.contains(event.target as Node))close();};
   const keyboard=(event:KeyboardEvent)=>{
    if(event.key==='Tab'){close();anchor.target.focus({preventScroll:true});return;}
    if(!['Escape','ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
    event.preventDefault();event.stopImmediatePropagation();
    if(event.key==='Escape'){close();anchor.target.focus({preventScroll:true});return;}
-   const buttons=Array.from(node.querySelectorAll('button'));
+   const buttons=Array.from(node.querySelectorAll<HTMLButtonElement>('button:enabled'));
    const index=buttons.findIndex(button=>button===document.activeElement);
    const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:
     (index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;
@@ -67,7 +67,7 @@ export function ChatActionMenu({anchor,label,actions,close,container}:{
   };
  },[anchor,close]);
  return createPortal(<div ref={menu} className="message-menu" role="menu" aria-label={label} onContextMenu={event=>{event.preventDefault();event.stopPropagation();}}>
-  {actions.map(action=><button type="button" role="menuitem" tabIndex={-1} key={action.label} onClick={event=>{
+  {actions.map(action=><button type="button" role="menuitem" disabled={action.disabled} tabIndex={-1} key={action.label} onClick={event=>{
    // Portals still bubble through the React tree, including Markdown links around images.
    event.stopPropagation();close();anchor.target.focus({preventScroll:true});action.run();
   }}>{action.icon}<span>{action.label}</span></button>)}

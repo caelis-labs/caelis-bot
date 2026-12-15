@@ -6,22 +6,32 @@ import {useI18n} from './i18n';
 import {WorkerDetails} from './WorkerDetails';
 import type {Task} from './backend/contract';
 import {WorkerSpinner} from './WorkerTools';
-import type {WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
+import {useWorkerTabDrag} from './use-worker-tab-drag';
+import {ChatActionMenu,useChatMenu} from './ChatActionMenu';
+import type {CloseScope,WorkerTabFocusRequest,WorkerTabs} from './worker-tabs';
 
 type TabDetails={title:string;task?:Task;running?:boolean};
 type TooltipAnchor={id:number;button:HTMLButtonElement};
 
-export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,select,close,add}:{
+export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,select,close,move,add}:{
  state:WorkerTabs;baseID:string;visible:boolean;focusRequest?:WorkerTabFocusRequest;detailsFor:(task:string)=>TabDetails;
- select:(id:number,keyboard?:boolean)=>void;close:(id:number,restoreFocus:boolean)=>void;add:()=>void;
+ select:(id:number,keyboard?:boolean)=>void;close:(id:number,restoreFocus:boolean,scope?:CloseScope)=>void;move:(id:number,to:number)=>void;add:()=>void;
 }){
  const {t}=useI18n();
- const strip=useRef<HTMLDivElement>(null),selected=useRef<HTMLButtonElement>(null);
+ const selected=useRef<HTMLButtonElement>(null);
  const bar=useRef<HTMLDivElement>(null),tooltip=useRef<HTMLDivElement>(null);
  const [hovered,setHovered]=useState<TooltipAnchor|null>(null),[focused,setFocused]=useState<TooltipAnchor|null>(null);
- const [left,setLeft]=useState(8),[inView,setInView]=useState(false);
+ const [left,setLeft]=useState(8);
+ const drag=useWorkerTabDrag(state.tabs,visible,move);
+ const {trigger,anchor:menu,close:dismiss}=useChatMenu();
+ const targetIndex=state.tabs.findIndex(tab=>String(tab.id)===menu?.target.parentElement?.dataset.tabId);
+ const target=state.tabs[targetIndex];
+ useLayoutEffect(()=>{
+  if(!visible||!target)dismiss();
+  if(menu||drag.dragging){setHovered(null);setFocused(null);}
+ },[menu,visible,target,dismiss,drag.dragging]);
  const anchor=hovered??focused;
- const tipped=visible&&anchor&&state.tabs.find(tab=>tab.id===anchor.id&&tab.task);
+ const tipped=visible&&!menu&&!drag.dragging&&anchor&&state.tabs.find(tab=>tab.id===anchor.id&&tab.task);
  const tipID=baseID+'-tab-tooltip';
  const lastFocusRequest=useRef(focusRequest);
  useLayoutEffect(()=>{
@@ -29,45 +39,37 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
    lastFocusRequest.current=focusRequest;
    setHovered(null);
    setFocused(null);
-   setInView(false);
    return;
   }
-  if(!strip.current||!selected.current)return;
-  const viewport=strip.current,button=selected.current;
-  const reveal=()=>{
-   const tab=button.parentElement!.getBoundingClientRect(),port=viewport.getBoundingClientRect();
-   if(tab.left<port.left)viewport.scrollLeft+=tab.left-port.left;
-   else if(tab.right>port.right)viewport.scrollLeft+=tab.right-port.right;
-  };
-  reveal();
-  const resize=new ResizeObserver(reveal);
-  resize.observe(viewport);
+  const button=selected.current;
+  if(!button)return;
   if(lastFocusRequest.current!==focusRequest){
    lastFocusRequest.current=focusRequest;
+   // WebKit may retain keyboard modality during a programmatic Web route
+   // restore. Only an explicit keyboard request should reopen details here.
+   if(!focusRequest?.keyboard)button.dataset.restoringFocus='';
    button.focus({preventScroll:true});
+   delete button.dataset.restoringFocus;
    // WebKit can omit :focus-visible after moving focus from a tab key handler.
    if(focusRequest?.keyboard&&state.active?.task&&button===document.activeElement){
     setFocused({id:state.active.id,button});
    }
   }
-  return()=>resize.disconnect();
  },[state.active?.id,state.tabs.length,visible,focusRequest]);
  useLayoutEffect(()=>{
-  if(!tipped||!anchor||!bar.current||!strip.current||!tooltip.current)return;
-  const track=strip.current,container=bar.current,button=anchor.button,popup=tooltip.current;
+  if(!tipped||!anchor||!bar.current||!tooltip.current)return;
+  const container=bar.current,button=anchor.button,popup=tooltip.current;
   const place=()=>{
-   const rect=button.getBoundingClientRect(),bounds=container.getBoundingClientRect(),port=track.getBoundingClientRect();
-   setInView(rect.right>port.left&&rect.left<port.right);
+   const rect=button.getBoundingClientRect(),bounds=container.getBoundingClientRect();
    setLeft(Math.max(8,Math.min(rect.left-bounds.left,bounds.width-popup.getBoundingClientRect().width-8)));
   };
   place();
   const resize=new ResizeObserver(place);
   resize.observe(container);
-  resize.observe(track);
+  resize.observe(button);
   resize.observe(popup);
-  track.addEventListener('scroll',place,{passive:true});
-  return()=>{resize.disconnect();track.removeEventListener('scroll',place);};
- },[anchor,tipped]);
+  return()=>resize.disconnect();
+ },[anchor,tipped,state.tabs]);
  const key=(event:KeyboardEvent<HTMLButtonElement>,index:number)=>{
   if(event.nativeEvent.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
   const {tabs}=state;
@@ -86,18 +88,19 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
  };
  const tip=tipped?detailsFor(tipped.task!):undefined;
  return <div className="worker-tab-bar" ref={bar}>
-  <div className="worker-tab-strip" ref={strip} role="tablist" aria-label={t('chat.workerTabList')}>
+  <div className="worker-tab-strip" role="tablist" {...drag.strip} aria-label={t('chat.workerTabList')}>
    {state.tabs.map((tab,index)=>{
     const active=state.active?.id===tab.id;
     const {title,running}:TabDetails=tab.task?detailsFor(tab.task):{title:t('chat.workerBlankTab')};
-    return <div className="worker-tab" role="presentation" data-active={active||undefined} key={tab.id}>
-     <button ref={active?selected:undefined} type="button" role="tab" id={`${baseID}-tab-${tab.id}`}
+    return <div className="worker-tab" role="presentation" {...drag.slot(index)} data-tab-id={tab.id}
+     data-active={active||undefined} key={tab.id}>
+     <button ref={active?selected:undefined} type="button" role="tab" {...drag.button(index)} {...trigger} id={`${baseID}-tab-${tab.id}`}
       aria-selected={active} aria-controls={`${baseID}-panel`} tabIndex={active?0:-1} aria-label={title}
-      aria-describedby={inView&&tipped&&tipped.id===tab.id?tipID:undefined}
+      aria-describedby={tipped&&tipped.id===tab.id?tipID:undefined}
       aria-description={running?t('native.taskRunning'):undefined}
       onMouseMove={event=>{
        const button=event.currentTarget;
-       if(visible&&tab.task)setHovered(previous=>previous?.button===button?previous:{id:tab.id,button});
+       if(visible&&!menu&&!drag.dragging&&tab.task)setHovered(previous=>previous?.button===button?previous:{id:tab.id,button});
       }}
       onMouseLeave={event=>{if(!(event.relatedTarget instanceof Node&&tooltip.current?.contains(event.relatedTarget)))setHovered(null);}}
       onFocus={event=>{
@@ -105,12 +108,12 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
        if(visible&&tab.task&&button.matches(':focus-visible:not([data-restoring-focus])'))setFocused({id:tab.id,button});
       }}
       onBlur={()=>setFocused(null)}
-      onClick={()=>select(tab.id)} onKeyDown={event=>key(event,index)}>
+      onClick={()=>select(tab.id)} onKeyDown={event=>{trigger.onKeyDown(event);if(!event.defaultPrevented)key(event,index);}}>
       {!tab.task&&<ListBulletsIcon size={15} aria-hidden="true"/>}
       {running&&<span className="worker-tab-progress" aria-hidden="true"><WorkerSpinner/></span>}
       <span className="worker-tab-title">{title}</span>
      </button>
-     <button type="button" className="worker-tab-close" tabIndex={active?0:-1}
+     <button type="button" className="worker-tab-close" {...trigger} tabIndex={active?0:-1}
       aria-label={t('chat.workerCloseTab',{title})} title={t('chat.workerCloseTab',{title})}
       onClick={event=>close(tab.id,event.currentTarget===document.activeElement)}><XIcon size={13} aria-hidden="true"/></button>
     </div>;
@@ -118,9 +121,17 @@ export function WorkerTabStrip({state,baseID,visible,focusRequest,detailsFor,sel
   </div>
   <button type="button" className="worker-tab-add" aria-label={t('chat.workerNewTab')} title={t('chat.workerNewTab')}
    onClick={add}><PlusIcon size={17} aria-hidden="true"/></button>
+  {visible&&menu&&target&&<ChatActionMenu anchor={menu} label={target.task?detailsFor(target.task).title:t('chat.workerBlankTab')}
+   close={dismiss} actions={[
+    {label:t('common.close'),run:()=>close(target.id,true)},
+    {label:t('chat.workerCloseOtherTabs'),disabled:state.tabs.length===1,run:()=>close(target.id,true,'others')},
+    {label:t('chat.workerCloseRightTabs'),disabled:targetIndex===state.tabs.length-1,run:()=>close(target.id,true,'right')},
+   ]}/>}
   {tip&&<div ref={tooltip} className="worker-tab-tooltip" id={tipID} role="tooltip"
-   style={{left,visibility:inView?undefined:'hidden'}} onMouseLeave={()=>setHovered(null)}>
-   <WorkerDetails task={tip.task} title={tip.title}/>
+   style={{left}} onMouseLeave={event=>{
+    if(!(event.relatedTarget instanceof Node&&hovered?.button.contains(event.relatedTarget)))setHovered(null);
+   }}>
+   <WorkerDetails task={tip.task} title={tip.title} keyboard={!!focused&&!hovered}/>
   </div>}
  </div>;
 }

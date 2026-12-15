@@ -103,3 +103,26 @@ func TestWorkerDisplayAdmitsOnlyBoundedOwnedOutput(t *testing.T) {
 		t.Fatalf("resident feed contains tool output %s, %v", got, err)
 	}
 }
+
+func TestWorkerScriptDisplayProjection(t *testing.T) {
+	const sample = `{"update":{"rawInput":{"code":"return 42","file":"fixture.js","input":"private-input","command":"private-command"},"rawOutput":{"action":"wait","stdout":"private-output"}}}`
+	for _, read := range []struct {
+		worker bool
+		fn     func(*bufio.Reader) ([]byte, Header, error)
+	}{{true, ReadWorkerFeed}, {false, Read}} {
+		got, _, err := read.fn(bufio.NewReader(strings.NewReader(sample)))
+		if err != nil || strings.Contains(string(got), "private-") {
+			t.Fatal("unexpected script projection", err)
+		}
+		for _, field := range []string{"return 42", "fixture.js", "wait"} {
+			if strings.Contains(string(got), field) != read.worker {
+				t.Fatal("incorrect display scope", field)
+			}
+		}
+	}
+	huge := strings.Replace(sample, "return 42", strings.Repeat("x", 1<<20), 1)
+	got, _, err := ReadWorkerFeed(bufio.NewReader(strings.NewReader(huge)))
+	if err != nil || len(got) > 256 || !strings.Contains(string(got), "fixture.js") {
+		t.Fatal("oversized source affected the rest of the row")
+	}
+}

@@ -248,5 +248,6 @@ export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
 
 export function isWorkerInvocation(row:WorkerMessage):boolean {
  const kind=row.tool?.workerTool?.kind||row.tool?.activity?.kind;
- return kind!=='plan'&&kind!=='compact';
+ // Each native command already owns its summary and expandable payload.
+ return kind!=='plan'&&kind!=='compact'&&!(kind==='execute'&&row.tool?.workerTool?.command);
 }

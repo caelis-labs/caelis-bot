@@ -2,11 +2,10 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,16 +13,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/workerread"
 )
-
-type workerReadObservation struct {
-	task        *taskRecord
-	client      *Client
-	epoch       uint64
-	thread      string
-	firstUnread string
-	key         string
-	markRead    func()
-}
 
 // ReadWorkConversation pages the original native thread in FIFO order. The
 // resident chat projection and completion notification are not consumed.
@@ -78,11 +67,13 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	var observation workerReadObservation
 	if read != nil && !archived {
 		observation, _ = read.Snapshot.(workerReadObservation)
-		if observation.task != t || observation.client != c || observation.epoch != epoch || observation.thread != thread {
+		if observation.task != t || observation.client != c || observation.epoch != epoch || observation.thread != thread || observation.run != retainedRun {
 			observation = workerReadObservation{}
 		}
 	}
 	var covered []api.TaskConversationMessage
+	var coveredRun string
+	var earlier int
 	inUnreadRange := false
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
 		params := map[string]any{"threadId": thread, "limit": limit, "sortDirection": direction, "itemsView": "full"}
@@ -136,6 +127,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			firstUnread := turn.ID == observation.firstUnread
 			inUnreadRange = inUnreadRange || firstUnread
 			var result api.TaskConversationMessage
+			var finals []api.TaskConversationMessage
 			for index, item := range turn.Items {
 				// Native agentMessage has no status field. A following item
 				// other than steering input proves that the earlier output
@@ -182,6 +174,12 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 					return nil, ErrProtocol
 				}
 				if role == "assistant" && !done {
+					// A steering input can leave an explicit final block
+					// without completion evidence. Omission from history is
+					// not proof that the remaining block is the whole result.
+					if inUnreadRange && item.Phase == "final_answer" && item.Delivery != "async" {
+						observation = workerReadObservation{}
+					}
 					continue
 				}
 				text := item.Text
@@ -203,18 +201,28 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				message := api.TaskConversationMessage{Artifacts: artifacts, Links: links, ID: "msg-" + opaque(thread, turn.ID, item.ID), Role: role, Text: text}
 				messages = append(messages, message)
 				if inUnreadRange && role == "assistant" && (item.Phase == "" || item.Phase == "final_answer") && item.Delivery != "async" {
+					if item.Phase == "final_answer" && strings.TrimSpace(message.Text) != "" {
+						finals = append(finals, message)
+					}
 					result = message
 				}
 			}
 			if inUnreadRange && (turn.Status != "inProgress" || firstUnread) {
-				if turn.Status != "completed" || strings.TrimSpace(result.Text) == "" || len(covered) == workerread.ResultLimit {
+				// Legacy histories may omit phase. Prefer explicit final
+				// blocks and require each of them when present.
+				if len(finals) == 0 && strings.TrimSpace(result.Text) != "" {
+					finals = append(finals, result)
+				}
+				if turn.Status != "completed" || len(finals) == 0 || len(covered)+len(finals) > workerread.ResultLimit {
 					// An unread terminal turn whose result we cannot identify
 					// makes it unsafe to clear the whole unread range.
 					observation = workerReadObservation{}
 					inUnreadRange = false
 					covered = nil
 				} else {
-					covered = append(covered, result)
+					earlier = len(covered)
+					covered = append(covered, finals...)
+					coveredRun = turn.ID
 				}
 			}
 		}
@@ -232,12 +240,21 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			if archived && (paged && cursor == "" && len(historyItems) == 0 || !paged && (len(messages) == 0 || retainedRun != "" && !turns[retainedRun])) {
 				return nil, errors.New("original archived Worker messages are unavailable; retain the task and its receipts")
 			}
-			if observation.markRead != nil && len(covered) > 0 {
-				required := workerread.Delivered(covered)
-				read.Collection = (workerread.Collection{Key: observation.key, Required: required}).BoundTo()
+			if observation.task != nil && len(covered) > 0 && coveredRun == retainedRun {
+				proof := workerread.Delivered(covered)
+				required := maps.Clone(proof)
+				// A continuation returns only its own answer. Reuse complete
+				// earlier deliveries only after matching the current transcript.
+				for _, msg := range covered[:earlier] {
+					if observation.previous[msg.ID] == proof[msg.ID] {
+						delete(required, msg.ID)
+					}
+				}
+				read.Collection = (workerread.Collection{Key: observation.key, Required: proof}).BoundTo()
+				read.Collection.Required = required
 				read.Confirm = func(delivered workerread.Proof) {
 					if required.CoveredBy(delivered) {
-						observation.markRead()
+						s.confirmWorkerRead(observation, proof)
 					}
 				}
 			}
@@ -271,37 +288,6 @@ func workerTurnElapsed(turn nativeTurn) (int64, bool) {
 		return (*turn.CompletedAt - *turn.StartedAt) * 1000, true
 	}
 	return 0, false
-}
-
-// Called with s.mu held after the original state read. Capture the revision
-// before loading the transcript so a later native result or mark conflicts
-// even if it arrives before the last history page is returned.
-func (s *Session) captureWorkerReadState(ctx context.Context, id string, task *taskRecord, client *Client, epoch uint64, raw json.RawMessage) {
-	read := workerread.FromContext(ctx)
-	if read == nil {
-		return
-	}
-	state, ok := unreadTurnState(raw)
-	if !ok {
-		return
-	}
-	thread := task.Thread
-	markRead := func() {
-		go func() {
-			ctx, cancel := s.operation(context.Background(), time.Second)
-			defer cancel()
-			s.mu.Lock()
-			same := s.client == client && s.epoch == epoch && !s.closed && s.state.Connection == "ready" &&
-				s.binding.Tasks[id] == task && task.Thread == thread && !s.binding.LostOwnerTasks[id]
-			s.mu.Unlock()
-			if same {
-				state.markRead(ctx, client, thread)
-			}
-		}()
-	}
-	read.Snapshot = workerReadObservation{task: task, client: client, epoch: epoch, thread: thread,
-		firstUnread: state.FirstUnread.TurnID, markRead: markRead,
-		key: opaque(task.Owner, s.binding.OwnerEndpoint, id, thread, strconv.FormatUint(epoch, 10), state.Revision)}
 }
 
 var _ api.WorkConversationReader = (*Session)(nil)

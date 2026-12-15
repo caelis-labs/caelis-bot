@@ -209,34 +209,63 @@ func (s *Session) WorkStates() []api.WorkState {
 	defer s.mu.Unlock()
 	return s.workStatesLocked()
 }
+
+// Project and recheck the same native target while holding mu. A live
+// thread alone is insufficient: turn/steer needs the exact expectedTurnId.
+func (s *Session) workerStateLocked(t *taskRecord) api.WorkState {
+	id := t.View.ID
+	v := s.taskView(t)
+	activity := t.Activity
+	if s.binding.LostOwnerTasks[id] || s.binding.OwnerUnavailable && s.ownerUnavailableVerified {
+		activity = api.WorkActivityOwnerUnavailable
+	} else if s.state.Connection != "ready" {
+		activity = ""
+	}
+	originalStopCurrent := taskStopCurrent(t)
+	resolution := ""
+	if originalStopCurrent && !s.stopTerminalSavePending["task:"+id] {
+		resolution = t.StopPendingStatus
+	}
+	state := api.WorkState{
+		Task: v, LastActivityAt: t.LastActivityAt, Activity: activity,
+		OriginalPrompt: t.OriginalPrompt, StartFingerprint: t.Fingerprint,
+		StopExecutionKey: s.workExecutionKeyLocked(t), StopRequested: t.SuppressReport || originalStopCurrent,
+		StopAcknowledged: s.workerStopAcknowledged(t), StopPending: originalStopCurrent && resolution == "",
+		StopResolution: resolution,
+	}
+	if t.Run != "" {
+		state.TurnKey = opaque(t.Thread, t.Run)
+		state.ExecutionKey = state.TurnKey
+		// Old catalogs used the completion report as their execution key.
+		// Prove the alias against the current native run, never the last report.
+		if t.ReportID == "task-report-"+state.ExecutionKey {
+			state.LegacyExecutionKey = t.ReportID
+			state.PreviousReportID, state.PreviousReportState = t.ReportID, t.ReportState
+		}
+	}
+
+	if activity != "active" || v.Status != "working" || s.closed || s.closing ||
+		t.Thread == "" || t.Run == "" || s.childRuns[t.Thread] != t.Run ||
+		s.client == nil || s.client.Err() != nil ||
+		s.childTerminals[state.TurnKey] || t.Owner != "" && t.Owner != s.workOwnerLocked() {
+		return state
+	}
+	// A lost interrupt response does not acknowledge a stop, but it still
+	// fences new input on that execution until the original owner settles it.
+	for _, receipt := range t.Requests {
+		if receipt.Kind == "stop" && receipt.ExecutionKey == state.StopExecutionKey && receipt.Outcome == "unknown" {
+			return state
+		}
+	}
+	state.SteerToken = opaque("steer", id, state.StopExecutionKey)
+	state.SteerToken = state.CurrentSteerToken()
+	return state
+}
+
 func (s *Session) workStatesLocked() []api.WorkState {
 	out := []api.WorkState{}
-	for id, t := range s.binding.Tasks {
-		v := s.taskView(t)
-		activity := t.Activity
-		if s.binding.LostOwnerTasks[id] || s.binding.OwnerUnavailable && s.ownerUnavailableVerified {
-			activity = api.WorkActivityOwnerUnavailable
-		} else if s.state.Connection != "ready" {
-			activity = ""
-		}
-		originalStopCurrent := taskStopCurrent(t)
-		resolution := ""
-		if originalStopCurrent {
-			if !s.stopTerminalSavePending["task:"+t.View.ID] {
-				resolution = t.StopPendingStatus
-			}
-		}
-		state := api.WorkState{Task: v, LastActivityAt: t.LastActivityAt, Activity: activity, OriginalPrompt: t.OriginalPrompt, StopExecutionKey: s.workExecutionKeyLocked(t), StopRequested: t.SuppressReport || originalStopCurrent, StopAcknowledged: s.workerStopAcknowledged(t), StopPending: originalStopCurrent && resolution == "", StopResolution: resolution, StartFingerprint: t.Fingerprint}
-		if t.Run != "" {
-			state.TurnKey = opaque(t.Thread, t.Run)
-			state.ExecutionKey = state.TurnKey
-			// Old catalogs used the completion report as their execution key.
-			// Prove the alias against the current native run, never the last report.
-			if t.ReportID == "task-report-"+state.ExecutionKey {
-				state.LegacyExecutionKey = t.ReportID
-				state.PreviousReportID, state.PreviousReportState = t.ReportID, t.ReportState
-			}
-		}
+	for _, t := range s.binding.Tasks {
+		state := s.workerStateLocked(t)
 		for key, question := range t.AsyncQuestions {
 			if len(question.Questions) == 0 || question.ObservedAt > 0 && time.Since(time.Unix(question.ObservedAt, 0)) >= 24*time.Hour {
 				continue
@@ -641,6 +670,13 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 	s.mu.Lock()
 	c := s.client
 	run := s.childRuns[t.Thread]
+	// Check before recording a fresh intent or selecting the idle resume path.
+	// A duplicate has already returned its original receipt in SendWork.
+	if in.SteerToken != "" && (s.binding.Tasks[in.ID] != t || s.workerStateLocked(t).SteerToken != in.SteerToken ||
+		len(in.Files) != 0 || len(in.Attachments) != 0 || len(in.FileDigests) != 0) {
+		s.mu.Unlock()
+		return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "worker_turn_changed", Cause: errors.New("original Codex Worker turn is no longer available")}
+	}
 	wasActive := t.View.Status == "working"
 	if wasActive && run == "" {
 		s.mu.Unlock()
@@ -1049,6 +1085,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		return s.taskView(t), err
 	}
 	if s.childRevision[threadID] != revision {
+		// A live completion supersedes the summary, not the independent
+		// read-state revision. Delivery still checks the full transcript.
+		if err == nil && thread.ID == threadID && t.Run == run && t.Pending == pending {
+			s.captureWorkerReadState(ctx, id, t, c, epoch, thread.readState)
+		}
 		return s.taskView(t), nil
 	} // The newer live projection wins.
 	if t.Pending != pending || t.Run != run {

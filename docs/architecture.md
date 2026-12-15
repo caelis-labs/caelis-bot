@@ -640,12 +640,13 @@ receipt. A stop is fenced by the observed execution. Web follow-up, receipt
 checks and stop require the browser's current editor lease. They use the
 Task Manager's receipts directly. Terminal attachment remains native.
 
-When Caelis confirms a running Worker can accept input, the workbench binds
-the submission to the observed owner, Session and exact Turn. The adapter
-rechecks the live target before steering. A target change cannot start an
-idle prompt or redirect a draft. Receipt checks read the original operation.
-This path is separate from ACP's negotiated concurrent prompt support and
-the resident chat queue. Stop requires an empty editor.
+The workbench binds live Caelis and Codex input to the observed owner and
+Turn. Caelis checks the Session, handle and run before posting to `/steer`.
+Codex checks its live thread and run before issuing `turn/steer` with
+`expectedTurnId`. A changed target cannot start an idle prompt or redirect a
+draft. Direct ACP v2 supports concurrent prompts on the negotiated Session.
+Direct ACP v1 waits for the current prompt to finish. Receipt checks read the
+original operation. Stop requires an empty editor.
 
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;
@@ -663,6 +664,20 @@ binds continuation cursors and delivery coverage to the resulting content.
 Missing evidence retains the history path and cannot suppress a notice. Host reports use durable
 `SubmitSystem`/`SystemReceipt`; native provenance hides them from IM/channels. Prose
 cannot classify human input as a host notice.
+
+Codex Worker read state is independent of report delivery and resident
+auto-read. Only successful tool delivery of the complete unread results
+authorizes a revision-checked update. The adapter retains up to 64 recent
+delivery proofs in memory for ten minutes. If publication lags delivery,
+a matching notification or reconnect can trigger a fresh check of the
+original Worker and completed turn. A continuation can count earlier
+deliveries only when their message IDs and content hashes still match.
+When an acknowledged revision starts at an earlier turn, the adapter keeps
+the delivered continuation's proof until its original deadline. A fresh
+read must identify that same completed turn as the first unread turn
+before the adapter can acknowledge its own revision.
+Manual unread marks, conflicting revisions and incomplete results stay
+untouched. Reconciliation never resumes a thread or submits work.
 
 At each delivery opportunity the task manager groups ready completions for
 one resident provider, Worker runtime and machine. It packs whole entries

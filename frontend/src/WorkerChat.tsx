@@ -11,14 +11,14 @@ import {isPreviewImageName} from './message-url';
 import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
-import {WorkerDisclosure,WorkerTools} from './WorkerTools';
+import {WorkerDisclosure,WorkerTools,WorkerToolRuntime} from './WorkerTools';
 import {WorkerControls,WorkerDelivery,WorkerInputDelivery} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerDisplayPages,workerHistoryPageKey} from './worker-history-pages';
 import {interactionQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
-import {workerTitleDetails,type WorkerTitleTask} from './worker-title';
+import {workerTitleDetails,workerTitleIdentity,type WorkerTitleTask} from './worker-title';
 import {classifyWorkerTerminalStatus,collapsedWorkerProcess,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel} from './worker-turn-presentation';
 import {workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
 
@@ -172,6 +172,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
+    <WorkerToolRuntime.Provider value={workerTitleIdentity(task).relay?undefined:task?.runtime}>
     <WorkerDelivery.Provider key={id} value={delivery}>
      {earlierPages}
      <div data-worker-page="latest">
@@ -180,6 +181,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
        live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
      </div>
     </WorkerDelivery.Provider>
+    </WorkerToolRuntime.Provider>
     {!hasMessages&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':historyLoadFailed?'chat.taskHistoryLoadFailed':'chat.taskLoading')}</p>}
    </div>
   </div>
