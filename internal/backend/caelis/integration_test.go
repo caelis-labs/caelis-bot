@@ -600,11 +600,15 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The markers are at EOF. Ask for each complete guide, including
+		// references that have grown beyond the default Read page.
+		lines := make(map[string]int)
 		for relative := range skillMarkers {
 			b, err := os.ReadFile(filepath.Join(filepath.Dir(skillPath), relative))
 			if err != nil {
 				t.Fatal(err)
 			}
+			lines[relative] = bytes.Count(b, []byte("\n")) + 1
 			if err := os.WriteFile(filepath.Join(filepath.Dir(projectSkillPath), relative), b, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -623,10 +627,13 @@ Use this fixture only when asked about private Notebook skill discovery.
 			return resident
 		}
 		s := openResident()
-		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}, {Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", "tasks.md")}}}
-		refs := []string{"interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
+		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}}
+		refs := []string{"tasks.md", "interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
 		for _, ref := range refs {
-			steps = append(steps, modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(filepath.Dir(projectSkillPath), "references", ref)}})
+			steps = append(steps, modelStep{Name: "Read", Args: map[string]any{
+				"path":  filepath.Join(filepath.Dir(projectSkillPath), "references", ref),
+				"limit": lines["references/"+ref],
+			}})
 		}
 		model.set("CASE_SKILL", steps...)
 		submitAcceptance(t, ctx, s, "CASE_SKILL")
@@ -645,20 +652,19 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		first, _ := json.Marshal(requests[0])
 		second, _ := json.Marshal(requests[1])
-		third, _ := json.Marshal(requests[2])
 		if strings.Count(string(first), "# Personal Agent") != 1 || strings.Count(string(first), "UNINHERITED_CONTEXT_SENTINEL") != 1 {
 			t.Fatal("Caelis did not receive exactly one Notebook rule block and user rule")
 		}
 		if !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
 			t.Fatal("skill metadata absent or body eagerly injected")
 		}
-		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) || strings.Contains(string(second), skillMarkers["references/tasks.md"]) || !strings.Contains(string(third), skillMarkers["references/tasks.md"]) {
-			t.Fatal("progressive native reads did not expose skill and reference")
+		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) {
+			t.Fatal("native Skill did not expose the guide body")
 		}
 		for i, ref := range refs {
 			marker := skillMarkers["references/"+ref]
-			before, _ := json.Marshal(requests[i+2])
-			after, _ := json.Marshal(requests[i+3])
+			before, _ := json.Marshal(requests[i+1])
+			after, _ := json.Marshal(requests[i+2])
 			if strings.Contains(string(before), marker) || !strings.Contains(string(after), marker) {
 				t.Fatal("conditional guide did not load", marker)
 			}
