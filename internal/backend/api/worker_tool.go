@@ -8,13 +8,16 @@ import (
 // WorkerTool carries typed display data without granting access to a path,
 // terminal, tool invocation, or native request.
 type WorkerTool struct {
-	Caelis   *CaelisToolDisplay `json:"caelis,omitempty"`
-	Kind     string             `json:"kind,omitempty"`
-	Title    string             `json:"title,omitempty"`
-	Output   string             `json:"output,omitempty"`
-	ExitCode *int               `json:"exitCode,omitempty"`
-	Diffs    []WorkerDiff       `json:"diffs,omitempty"`
-	Plan     []WorkerPlanEntry  `json:"plan,omitempty"`
+	// Command is the native display string. It must never be used for execution or approval.
+	Command          string             `json:"command,omitempty"`
+	CommandTruncated bool               `json:"commandTruncated,omitempty"`
+	Caelis           *CaelisToolDisplay `json:"caelis,omitempty"`
+	Kind             string             `json:"kind,omitempty"`
+	Title            string             `json:"title,omitempty"`
+	Output           string             `json:"output,omitempty"`
+	ExitCode         *int               `json:"exitCode,omitempty"`
+	Diffs            []WorkerDiff       `json:"diffs,omitempty"`
+	Plan             []WorkerPlanEntry  `json:"plan,omitempty"`
 }
 
 // CaelisToolDisplay is optional, bounded presentation data for native Worker

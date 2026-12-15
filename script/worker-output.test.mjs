@@ -964,3 +964,36 @@ test('native Worker tool labels require both Caelis runtime and known projected 
  assert.equal(workerToolActionKind(row('script'),'caelis'),'script');
  for(const action of ['unknown',undefined,'toString'])assert.equal(workerToolActionKind(row(action),'caelis'),'other');
 });
+
+test('command summaries unwrap a single shell word and skip only inert leading assignments',async()=>{
+ const {commandSummary}=await import('../frontend/src/worker-command.ts');
+ const prefix='export GOWORK=off; C=/demo/project; D="/demo/run 1"; E="$D/evidence"; ';
+ const wrapped=body=>"/bin/zsh -lc '"+body.replaceAll("'","'\\''")+"'";
+ for(const text of [
+  "rg -n 'a|b' src | head -20", "sed -n '1,40p' src/index.ts", 'cd "$C" && npm run check',
+  'echo "a b" | grep -F "it\'s fine"', 'VAR=dev ./test', 'X=$(touch example); cat result',
+  'echo ok; D=/later; echo "$D"', 'A=1 && echo ready', 'export -p; echo ok',
+ ]){
+  assert.equal(commandSummary(wrapped(prefix+text)),text);
+  assert.equal(commandSummary(text),text);
+ }
+ assert.equal(commandSummary('/usr/bin/bash -c "echo \\"hello\\" | wc -l"'),'echo "hello" | wc -l');
+ assert.equal(commandSummary(wrapped("python3 - <<'PY'\nprint(42)\nPY")),"python3 - <<'PY' ↵ print(42) ↵ PY");
+ assert.equal(commandSummary("sh -c 'echo '\"'\"'test'"),"echo 'test");
+ for(const raw of [
+  'C=/tmp; D=here', 'zsh -lc "echo $(whoami)"', "bash -c 'cat a' extra", "bash -c 'unclosed", "sh -c 'a' | b",
+  "zsh -lc 'echo test' && cat other", 'C=/tmp; D=here;', "fish -c 'echo ok'", "sh -c '$1' arg",
+ ])assert.equal(commandSummary(raw),raw);
+});
+
+test('command presentation retains real status and does not infer success from absent evidence',async()=>{
+ const {commandState}=await import('../frontend/src/worker-command.ts');
+ assert.equal(commandState('inProgress').label,'chat.workbenchCommandRunning');
+ assert.equal(commandState('pending').label,'chat.workbenchCommandPending');
+ assert.equal(commandState('completed',0).result,'chat.workbenchCommandSuccess');
+ assert.equal(commandState('failed',0).failed,true);
+ assert.equal(commandState('completed',1).failed,true);
+ assert.equal(commandState('interrupted',130).result,'chat.statusInterrupted');
+ assert.equal(commandState('declined').result,'chat.workbenchCommandDeclined');
+ assert.equal(commandState(undefined).label,'chat.statusUnknown');
+});

@@ -583,3 +583,10 @@
 .worker-terminal-menu button:focus-visible {
  background: var(--caelis-hover);
 }
+
+/* A task with no timestamp should still sit under its tab, even in English. */
+:is(.worker-tab-tooltip,.worker-row-tip):not(:has(time)) {
+  padding-inline: 8px;
+}
+:is(.worker-tab-tooltip,.worker-row-tip):not(:has(time)) strong { font-size: 13px; }
+.worker-metadata:not(:has(time)) { column-gap: 7px; font-size: 12px; }

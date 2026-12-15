@@ -766,6 +766,8 @@ export interface WorkerTaskRow {
   revision: string;
 }
 export interface WorkerTool {
+  command?: string;
+  commandTruncated?: boolean;
   caelis?: CaelisToolDisplay | null;
   kind?: string;
   title?: string;

@@ -12,6 +12,8 @@ import {WrenchIcon} from '@phosphor-icons/react/dist/csr/Wrench';
 import {useI18n} from './i18n';
 import type {WorkerDiff} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
+import {CopyText} from './MessageContent';
+import {commandState,commandSummary,shellWrapper} from './worker-command';
 import {ArtifactLink} from './ArtifactLink';
 import {workerItemActive,type WorkerMessage} from './worker-messages';
 import {workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
@@ -158,10 +160,36 @@ function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&
  </div>;
 }
 
+function CommandRow({row,command,observing,report,onInteract}:{command:string}&ToolRowProps){
+ const {t}=useI18n();
+ const data=row.tool!.workerTool!;
+ const state=commandState(row.status,data.exitCode);
+ const summary=data.commandTruncated?command:commandSummary(command);
+ return <WorkerDisclosure className="worker-tool-details worker-command" itemId={row.id} state={state.failed?'failed':undefined}
+  lazy onInteract={onInteract} label={<>
+   <TerminalWindowIcon size={15} aria-hidden="true"/>
+   <span className="worker-tool-action">{t(state.label)}</span>
+   <span className="worker-tool-title">{summary}</span>
+   {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}
+  </>}>
+  <ToolPayload row={row} observing={observing} isCode report={report}>
+   <div className="worker-command-heading">Shell
+    {!data.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
+   </div>
+   <pre className="worker-command-original" tabIndex={0}>{command}</pre>
+  </ToolPayload>
+  <div className="worker-command-result">{t(state.result)}</div>
+ </WorkerDisclosure>;
+}
+
 function ToolRow({row,observing,report,onInteract}:ToolRowProps){
  const {t}=useI18n();
  const item=row.tool!,data=item.workerTool;
- const kind=workerToolActionKind(row,useContext(WorkerToolRuntime));
+ const runtime=useContext(WorkerToolRuntime);
+ const kind=workerToolActionKind(row,runtime);
+ // Older Codex peers only sent a bounded display title.
+ if(runtime==='codex'&&data?.kind==='execute'&&data.title&&shellWrapper.test(data.title)&&!data.title.endsWith('…'))
+  return <CommandRow row={row} command={data.title} observing={observing} report={report} onInteract={onInteract}/>;
  if(kind==='edit'&&data?.diffs?.length)
   return <EditFiles row={row} observing={observing} diffs={data.diffs} report={report} onInteract={onInteract}/>;
  const script=kind==='script'?data?.caelis:undefined;
@@ -194,6 +222,9 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
  const {t}=useI18n();
  const running=rows.some(row=>workerItemActive(row.status));
  const runtime=useContext(WorkerToolRuntime);
+ const data=rows[0]?.tool?.workerTool;
+ if(rows.length===1&&data?.kind==='execute'&&data.command)
+  return <CommandRow row={rows[0]} command={data.command} observing={observing} report={report} onInteract={onInteract}/>;
  const actionKinds=workerToolGroupActionKinds(rows,runtime);
  const heading=workerToolGroupSummary(rows,t,runtime);
  const GroupIcon=actionKinds.length===1?actionMeta[actionKinds[0]].Icon:WrenchIcon;

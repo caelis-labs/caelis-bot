@@ -1,5 +1,5 @@
 // Playwright run-code against script/input-menu-preview.mjs. Use ?locale=en
-// or ?locale=zh-CN. All transport data and the local calendar are synthetic.
+// or ?locale=zh-CN. Append &commands for the command runs. All data is synthetic.
 async page=>{
  // WebKit on macOS uses Option+Tab to include buttons in keyboard navigation.
  const tabKey=page.context().browser()?.browserType().name()==='webkit'?'Alt+Tab':'Tab';
@@ -30,9 +30,31 @@ async page=>{
   row('read',{title:'Task read',caelis:{action:'read'},output:'Fixture failure'},'failed'),
   row('other',{title:'Task custom',caelis:{action:'future'},output:'Original details'}),
  ];
+ const commands=searchParams.has('commands');
+ const prefixText='export GOWORK=off; C=/demo/project; D=/demo/output; ';
+ const originals=[
+  "rg -n 'state|status' src | head -10",
+  "sed -n '15,42p' src/report.ts | grep -F 'sample'",
+  'cat "$D/results.txt" | sort -u',
+  "python3 - <<'PY'\nprint('example')\nPY",
+  'go test ./internal/reports -run TestSummary',
+  'npm run check -- --noEmit',
+ ];
+ const wrapped=body=>"/bin/zsh -lc '"+(prefixText+body).replaceAll("'","'\\''")+"'";
+ if(commands){
+  items.splice(1);
+  items[0].text=zh?'核对报告中的测试结果。':'Review the test report.';
+  for(const [i,body] of originals.entries()){
+   const status=['completed','completed','completed','completed','failed','inProgress'][i];
+   items.push(row('cmd'+i,{kind:'execute',command:wrapped(body),title:'Short title',
+    output:i===4?'FAIL  TestSummary\nExpected 4 entries, found 3':i===5?'Checking…':content,
+    exitCode:i===4?1:i===5?undefined:0},status));
+  }
+ }
  const source=await (await page.request.get(origin+'/wails/runtime.js')).text();
  const runtime=source.replace('switch(method){',`switch(method){
   case 'LanguagePreferences':return {preference:'${locale}',locale:'${locale}',revision:1};
+  case 'CopyText':window.fixtureCommandCopy=args[0];return;
   case 'WorkerTasks':return sampleTasks;
   case 'WorkerTerminalAvailable':return false;
   case 'WorkerTaskHistory':return {messages:[],status:'running'};
@@ -47,6 +69,45 @@ async page=>{
  const prefix='output/playwright/worker-display/'+locale+'-'+await page.locator('html').getAttribute('data-mode');
  const capture=name=>pane.screenshot({path:prefix+'-'+name+'.png',animations:'disabled'});
  const list=pane.locator('.desktop-worker-row'),tab=pane.getByRole('tab',{selected:true});
+ if(commands){
+  await list.nth(1).click();
+  const all=pane.locator('.worker-command');
+  const button=i=>all.nth(i).locator(':scope > button');
+  await button(5).waitFor();
+  for(const [i,body] of originals.entries()){
+   const summary=await button(i).locator('.worker-tool-title').textContent();
+   check(summary===body.replaceAll('\n',' ↵ '),'wrong summary '+summary);
+   const state=await button(i).locator('.worker-tool-action').textContent();
+   check(state===(zh?['已运行','运行失败','运行中']:['Ran','Failed','Running'])[i===4?1:i===5?2:0],'wrong status '+state);
+  }
+  await capture('commands-folded');
+  await page.setViewportSize({width:320,height:820});
+  const fit=await button(1).locator('.worker-tool-title').evaluate(node=>node.scrollWidth>node.clientWidth&&getComputedStyle(node).textOverflow==='ellipsis'&&node.offsetHeight<32);
+  check(fit,'narrow command is not clipped to one line');
+  await capture('commands-narrow');
+  await page.setViewportSize({width:1440,height:820});
+  await button(1).click();
+  const expanded=all.nth(1);
+  const expected=wrapped(originals[1]);
+  check(await expanded.locator('.worker-command-original').textContent()===expected,'original command changed');
+  await expanded.locator('.copy-text').click();
+  await page.waitForFunction(value=>window.fixtureCommandCopy===value,expected);
+  check(await expanded.locator('.worker-command-result').textContent()===(zh?'成功':'Succeeded'),'completed status missing');
+  const output=expanded.locator('.worker-tool-output');
+  await output.focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.worker-tool-output')].some(node=>node.scrollTop+node.clientHeight>=node.scrollHeight-1));
+  await output.blur();
+  await page.mouse.move(5,20);
+  await capture('commands-expanded');
+  await button(1).click();
+  await button(4).click();
+  await all.nth(4).getByText(/Expected 4 entries/).waitFor();
+  check(await all.nth(4).locator('.worker-command-result').textContent()===(zh?'运行失败':'Failed'),'failed status missing');
+  await capture('commands-failed');
+  check(!errors.length,errors.join(','));
+  return {prefix,commands:originals.length,copy:true,scroll:true,errors};
+ }
  const metrics=[];
  const shortTime=()=>tip.locator('time').evaluate(node=>Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join(''));
  const inspect=async (trigger,name,narrow)=>{
