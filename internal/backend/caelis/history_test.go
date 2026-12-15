@@ -161,7 +161,7 @@ func TestOlderReviewsFollowOnlyRequestedPagesAcrossSeventeenTurns(t *testing.T) 
 		if err := s.LoadEarlier(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if v.Cursor != cursor || !reflect.DeepEqual(v.Seen, seen) || !reflect.DeepEqual(s.state.LastReceipt, receipt) || !s.Snapshot().CanSend {
+		if v.Cursor != cursor || !reflect.DeepEqual(v.Seen.values, seen.values) || !reflect.DeepEqual(s.state.LastReceipt, receipt) || !s.Snapshot().CanSend {
 			t.Fatal("older page changed live cursor, seen watermark, receipt or admission")
 		}
 	}

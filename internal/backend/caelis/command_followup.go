@@ -8,6 +8,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
 // A command can outlive the model turn that yielded while asking for approval.
@@ -96,14 +97,16 @@ func (s *Session) reportApprovedCommands(ctx context.Context) error {
 func (s *Session) prepareCommandNotice(ctx context.Context) (*commandNotice, error) {
 	// Native observation holds the adapter gate. Release it before resident
 	// admission; the message retains its original conversation fence.
-	s.step.Lock()
-	defer s.step.Unlock()
+	if err := lockwait.RLock(ctx, &s.step); err != nil {
+		return nil, err
+	}
+	defer s.step.RUnlock()
 	s.mu.Lock()
 	if !slices.Contains(s.info.Capabilities, commandObservationCapability) {
 		s.mu.Unlock()
 		return nil, nil
 	}
-	ready := s.snapshotLocked().CanSend
+	ready := s.submissionStateLocked().CanSend
 	if v := s.state.Views[s.state.Session.SessionId]; v == nil || !v.CommandCaughtUp {
 		ready = false
 	}
@@ -187,7 +190,7 @@ func (s *Session) prepareCommandNotice(ctx context.Context) (*commandNotice, err
 		// Stream delivery can advance while the read-only task request runs.
 		s.mu.Lock()
 		latest := s.state.Views[sid].CommandResults[callID]
-		readyNow := s.snapshotLocked().CanSend && s.state.Views[sid].CommandCaughtUp
+		readyNow := s.submissionStateLocked().CanSend && s.state.Views[sid].CommandCaughtUp
 		s.mu.Unlock()
 		if latest.Received {
 			return nil, s.finishCommandFollowup(callID)

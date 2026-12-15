@@ -3,6 +3,7 @@
 package activation
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -10,8 +11,19 @@ import (
 
 // Present withholds scheduled prose until a terminal receipt. Only the exact
 // skip response on an owned scheduled turn is silent; user text is never matched.
-// A human steering that turn restores normal live presentation.
+// A human steering that turn restores normal live presentation. Callers
+// supply a detached projection. Ordinary conversations keep its item slice.
 func Present(v api.Snapshot, scheduled map[string]string, pending bool) api.Snapshot {
+	if !pending && len(scheduled) == 0 {
+		v.Quiet, v.Scheduled = false, false
+		if v.Items == nil {
+			v.Items = []api.Item{}
+		}
+		if slices.ContainsFunc(v.Items, hidden) {
+			v.Items = slices.DeleteFunc(slices.Clone(v.Items), hidden)
+		}
+		return v
+	}
 	human := map[string]bool{}
 	last := map[string]string{}
 	artifacts := map[string]bool{}
@@ -35,7 +47,7 @@ func Present(v api.Snapshot, scheduled map[string]string, pending bool) api.Snap
 	out := make([]api.Item, 0, len(v.Items))
 	visible := false
 	for _, i := range v.Items {
-		if i.Kind == "activation" || i.Kind == "hostNotice" {
+		if hidden(i) {
 			continue
 		}
 		status, owned := scheduled[i.TurnKey]
@@ -68,3 +80,5 @@ func Present(v api.Snapshot, scheduled map[string]string, pending bool) api.Snap
 	}
 	return v
 }
+
+func hidden(item api.Item) bool { return item.Kind == "activation" || item.Kind == "hostNotice" }

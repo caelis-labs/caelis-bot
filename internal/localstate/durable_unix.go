@@ -3,11 +3,12 @@
 package localstate
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 )
 
-func renameStateFile(from, to string) error { return os.Rename(from, to) }
+func renameStateFile(_ context.Context, from, to string) error { return os.Rename(from, to) }
 
 // SyncParent makes a successful rename durable on Unix filesystems.
 func SyncParent(path string) error {

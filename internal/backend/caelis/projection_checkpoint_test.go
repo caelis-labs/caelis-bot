@@ -22,7 +22,7 @@ func proseDelivery(id int) wire.SessionFeedDelivery {
 
 func TestTransientProjectionCheckpointReplaysWithoutLostOrDuplicateText(t *testing.T) {
 	s := New(Options{Directory: filepath.Join(t.TempDir(), "private")})
-	v := &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{SessionId: "main"}}
 	s.state.Views["main"] = v
 	start := time.Now()
 	apply := func(d wire.SessionFeedDelivery, at time.Time) {
@@ -111,7 +111,7 @@ func TestProjectionNeverDefersAuthorityOrFinalEvents(t *testing.T) {
 func TestWorkerActivityUsesCanonicalOccurrenceTime(t *testing.T) {
 	s := New(Options{Directory: filepath.Join(t.TempDir(), "private")})
 	sid := "worker"
-	v := &view{State: wire.SessionState{SessionId: sid}, Seen: map[string]bool{}, WorkerOutput: newWorkerTranscript(sid)}
+	v := &view{State: wire.SessionState{SessionId: sid}, WorkerOutput: newWorkerTranscript(sid)}
 	at := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
 	scoped := inputScope{SessionID: sid}
 	progress := proseDelivery(1).Events[0]

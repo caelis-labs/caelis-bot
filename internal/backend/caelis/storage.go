@@ -25,7 +25,10 @@ func (s *Session) AttachmentStorage() (api.AttachmentStorage, error) {
 }
 
 func (s *Session) TrashOldAttachments(ctx context.Context, trash func(string) error) (api.AttachmentStorage, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return api.AttachmentStorage{}, lockErr
+	}
+	defer unlock()
 	return s.attachmentCache().TrashOld(ctx, trash)
 }

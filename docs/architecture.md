@@ -53,6 +53,57 @@ late responses; replayed/history items deduplicate facts without redispatching e
 Historical callback receipts retain their original catalog, configuration, tools version
 and invocation identity.
 
+For a connected Caelis Host the resident and each Worker serialize their own
+native operations. Rebinding takes exclusive access. A foreground message
+can interrupt passive observation reads and return unused retry reservations.
+An interrupted read cannot revoke another Worker's evidence. A journal writer
+may retry a transient failure once when replacement was prevented. If the
+system call is in flight, only its own completion can confirm publication.
+If admission ends before dispatch and replacement can still succeed, the
+owner reconciles the result against the current draft, reply destination
+or Caelis journal. A late intent cannot authorize a new POST.
+
+Caelis checkpoints one private binding by atomic replacement. It reuses
+encoded pages after checking detached copies. Pages hold up to 256 items.
+Compressed pages also close after roughly 1 MiB of text, keeping each
+individual item intact. An append or edit rebuilds only affected pages.
+Pages with local image openers are never reused. The adapter checks input
+scopes separately from seen identities so a new output event can preserve
+the original input attribution.
+The adapter seals simple settled receipts in batches of 256 or more.
+Each save checks them against the live operation journal. Editing or
+deleting a sealed receipt invalidates the group. Pending operations and
+mutable records, including approval and Worker evidence, always come
+from current state.
+
+Foreground dispatch can show the sending status over the published chat
+after checking the recipient and admission state. A feed publication can
+reuse the correlated transcript immediately after a successful checkpoint
+when the item pages, input scopes, operation journal, owner, attachment
+captions and input prefixes still match. It always recomputes the live run,
+approval and scheduling state. Uncheckpointed text uses the current view.
+
+Outbox placement and reply routing inspect the published chat without
+holding the adapter lock. If a text update is waiting for the next refresh,
+the reader includes it when the adapter is free. The composer reads only
+interaction state and pending approval statuses. Native submission still
+checks the current binding, run and approvals.
+
+The Caelis adapter opens existing V2 files without rewriting them, including
+files beyond the old reader's 64 MiB limit. Once the plain checkpoint exceeds
+4 MiB, the next normal save packs it as V3 in the same atomic replacement.
+The adapter keeps using V3 even when compression takes it below the threshold.
+No separate migration or replay is needed. Each packed view starts with
+delivery identities, followed by input scopes and ordered item pages.
+After the initial save the adapter seals new identities in groups of at
+least 512. A new event only updates the unfinished group. The reader
+verifies page boundaries, the ordered digest and disjoint identity sets.
+It restores compressed receipt batches alongside the live operations,
+checking for missing or overlapping entries before exposing the binding.
+Both paths enforce a 128 MiB file limit and a 256 MiB limit on the file plus
+expanded pages. A failed encode leaves the previous checkpoint intact.
+Older builds cannot read V3.
+
 Codex uses the user's installation and standard `initialize` → `initialized` handshake,
 then the consumed native methods and field semantics. CLI versions are not an allowlist;
 the embedded [schema manifest](../internal/backend/codex/schema/manifest.json) is the

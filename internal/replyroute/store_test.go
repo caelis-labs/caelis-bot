@@ -47,7 +47,7 @@ func TestTakeoverOrderAndOriginalReceiptAcrossRestart(t *testing.T) {
 	if !ok {
 		t.Fatal("first input did not take over")
 	}
-	if _, err := store.beginInput("old-unresolved-tg", input{Session: view.ChatOwner, Endpoint: tg}, false); err != nil {
+	if _, err := store.beginInput(t.Context(), "old-unresolved-tg", input{Session: view.ChatOwner, Endpoint: tg}, false); err != nil {
 		t.Fatal(err)
 	}
 	if store.Matches(old) || store.Obsolete(old) {
@@ -139,7 +139,7 @@ func TestRefreshAcrossChannelsOrdersLateReceiptsAndTies(t *testing.T) {
 	wx := Endpoint{Channel: "weixin", Binding: "paired-a"}
 	tg := Endpoint{Channel: "telegram", Binding: "paired-b"}
 	local := Endpoint{Channel: "local"}
-	if _, err := store.beginInput("uncertain-desktop", input{Session: s.ChatOwner, Endpoint: local}, false); err != nil {
+	if _, err := store.beginInput(t.Context(), "uncertain-desktop", input{Session: s.ChatOwner, Endpoint: local}, false); err != nil {
 		t.Fatal(err)
 	}
 	if !store.Refresh(s, tg, "telegram:1") {

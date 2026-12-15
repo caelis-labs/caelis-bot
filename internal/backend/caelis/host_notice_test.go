@@ -116,7 +116,7 @@ func TestHostReportSubmissionIsHiddenThroughReplayAndReload(t *testing.T) {
 	if len(got.ReportSources) != 1 || got.ReportSources[0] != want {
 		t.Fatal("reload lost report association")
 	}
-	replay := &view{State: v.State, Seen: map[string]bool{}}
+	replay := &view{State: v.State}
 	for _, event := range events {
 		s.applyScheduledEnvelope(replay, event, inputScope{})
 	}

@@ -19,7 +19,7 @@ import (
 func addServiceWorker(s *Session, id, sid string, head wire.SessionState) {
 	head.SessionId = sid
 	s.state.Workers[id] = worker{Native: true, Task: api.Task{ID: id, Status: "working", Outcome: "accepted"}, Binding: wire.SessionBinding{SessionId: sid, PrincipalId: "owner"}}
-	s.state.Views[sid] = &view{State: head, Items: []api.Item{}, Seen: map[string]bool{}}
+	s.state.Views[sid] = &view{State: head, Items: []api.Item{}}
 }
 func nativeWorkHead(turn string) wire.SessionState {
 	return wire.SessionState{SessionId: "work", Run: wire.RunState{Active: pointer(true), HandleId: pointer("h"), RunId: pointer("r-" + turn), TurnId: &turn, Status: pointer("working")}}

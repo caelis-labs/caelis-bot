@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 var errSteerTargetChanged = errors.New("original steering target ended or changed")
@@ -142,12 +143,14 @@ func (s *Session) ReserveSteer(ctx context.Context, in api.Submission) (context.
 		s.state.UnsentSteers = map[string]unsentSteer{}
 	}
 	s.state.UnsentSteers[id] = unsentSteer{steerTarget: frozen}
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveBindingLocked(localstate.SubmissionWriter(ctx)); err != nil {
+		s.componentError("steer_reservation", "", err)
 		if retry {
 			s.state.UnsentSteers[id] = original
 		} else {
 			delete(s.state.UnsentSteers, id)
 		}
+		s.reconcileUnsentLocked(err)
 		return ctx, nil, api.Receipt{ID: id, ChatOwner: r.owner, Outcome: "rejected"}
 	}
 	if n := len(s.steers); n == 0 {

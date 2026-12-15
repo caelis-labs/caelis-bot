@@ -86,7 +86,7 @@ func (f *renewalWorker) session(t *testing.T, id string) (*Session, *atomic.Int3
 		Task:     api.Task{ID: id, Workspace: canonicalWorkspace(t), Status: "completed", Outcome: "accepted", Result: "old result"},
 		PromptID: "original-start",
 	}
-	s.state.Views["work"] = &view{State: head(), Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old result"}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: head(), Items: []api.Item{{Kind: "assistant", TurnKey: "old-turn", Text: "old result"}}}
 	return s, creates
 }
 

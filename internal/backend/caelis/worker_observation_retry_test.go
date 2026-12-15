@@ -54,7 +54,7 @@ func TestWorkerObservationRetriesOnlySameOwnerProjection(t *testing.T) {
 				s.client.http.Transport = workerCancelledResponseTransport{next: s.client.http.Transport, cancel: cancel}
 			}
 			s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work", PrincipalId: "owner"}, Task: api.Task{ID: "task", Status: "completed", Outcome: "accepted"}, PromptID: "original", Activity: "idle"}
-			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("turn")}}, Seen: map[string]bool{}}
+			s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("turn")}}}
 			got, err := s.ObserveWork(ctx, "task")
 			wantReads := int32(1)
 			if change == "once" || change == "continuous" {
@@ -136,7 +136,7 @@ func TestCancelledSuccessfulWorkerReadCannotPublishFinishProof(t *testing.T) {
 	})
 	s.client.http.Transport = cancelReadTransport{RoundTripper: s.client.http.Transport, cancel: cancel}
 	s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: "work", PrincipalId: "owner"}, Task: api.Task{ID: "task", Status: "completed", Outcome: "accepted"}, PromptID: "original", Activity: "idle"}
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("turn")}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("completed"), Active: pointer(false), TurnId: pointer("turn")}}}
 	got, err := s.ObserveWork(ctx, "task")
 	if !errors.Is(err, context.Canceled) || api.TaskFinishToken(got.State) != "" || s.state.Workers["task"].Activity != "" || gets.Load() != 1 {
 		t.Fatal("cancelled successful read published idle/finish proof", got, err, gets.Load())

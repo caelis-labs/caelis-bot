@@ -97,7 +97,7 @@ func TestCanonicalReplacementKeepsBootstrapGeneration(t *testing.T) {
 					if owner == "worker" {
 						v.State.Run = wire.RunState{TurnId: pointer("resident"), Status: pointer("running"), Active: pointer(true)}
 						s.state.Workers["task"] = worker{Binding: wire.SessionBinding{SessionId: sid}, Task: api.Task{ID: "task", Status: "unknown"}}
-						v = &view{State: wire.SessionState{SessionId: sid, Run: wire.RunState{TurnId: pointer("A"), Status: pointer("unknown"), Active: pointer(false)}}, Seen: map[string]bool{}}
+						v = &view{State: wire.SessionState{SessionId: sid, Run: wire.RunState{TurnId: pointer("A"), Status: pointer("unknown"), Active: pointer(false)}}}
 						s.state.Views[sid] = v
 					}
 					v.CommandResults = map[string]commandResultEvidence{"original": original}

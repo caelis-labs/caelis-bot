@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/statemigration"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/backend/contextseed"
 	"github.com/caelis-labs/caelis-bot/internal/backend/continuity"
@@ -92,7 +91,7 @@ type view struct {
 	Items           []api.Item                       `json:"items"`
 	Cursor          string                           `json:"cursor"`
 	HistoryBefore   string                           `json:"historyBefore,omitempty"`
-	Seen            map[string]bool                  `json:"seen"`
+	Seen            deliveryIDs                      `json:"seen"`
 	Failure         string                           `json:"failure,omitempty"`
 }
 type typedRecord struct {
@@ -115,6 +114,7 @@ func (r callRecord) handoffFrom(id, session, turn string) bool {
 }
 
 type binding struct {
+	packed          bool             // keep using compressed pages after the first large checkpoint
 	Continuity      continuity.State `json:"continuity,omitempty"`
 	migrationSource json.RawMessage
 
@@ -185,7 +185,7 @@ func loadBinding(path string) (binding, error) {
 	b.Workers = map[string]worker{}
 	b.Grants = map[string]grantRecord{}
 	raw, e := localstate.ReadAfterWritesWith(path, func(path string) ([]byte, error) {
-		return privateRead(path, 64<<20)
+		return privateRead(path, bindingFileLimit)
 	})
 	if errors.Is(e, os.ErrNotExist) {
 		b.ProjectionVersion = currentProjectionVersion
@@ -194,15 +194,18 @@ func loadBinding(path string) (binding, error) {
 	if e != nil {
 		return b, e
 	}
-	upgraded, migrated, e := statemigration.Upgrade(raw)
-	if e != nil {
-		return b, e
+	if err := decodeBinding(raw, &b); err != nil {
+		// New publishes a disconnected projection even when recovery is
+		// blocked. Never project partial receipts or a damaged view.
+		return binding{}, err
 	}
-	if migrated {
-		b.migrationSource = append(json.RawMessage(nil), raw...)
+	for _, v := range b.Views {
+		if v == nil {
+			return binding{}, errBindingHistory
+		}
 	}
-	if json.Unmarshal(upgraded, &b) != nil || b.Version != 2 || b.Operations == nil || b.Views == nil || b.Calls == nil {
-		return b, errors.New("Caelis 连接记录无法识别，请保留文件")
+	if b.Version != 2 || b.Operations == nil || b.Views == nil || b.Calls == nil {
+		return binding{}, errors.New("Caelis 连接记录无法识别，请保留文件")
 	}
 	// Older settled records encoded an absent raw body as JSON null. Preserve
 	// their original outcome/digest; null is absence, not an input to reconcile.
@@ -213,7 +216,7 @@ func loadBinding(path string) (binding, error) {
 		}
 	}
 	if b.ProjectionVersion > currentProjectionVersion || b.ProjectionVersion < 0 {
-		return b, errors.New("Caelis 消息投影版本无法识别，请保留文件")
+		return binding{}, errors.New("Caelis 消息投影版本无法识别，请保留文件")
 	}
 	// Legacy Workers may already retain the native timestamp of a user input.
 	// Preserve it even when an older transcript projection is rebuilt.
@@ -237,7 +240,7 @@ func loadBinding(path string) (binding, error) {
 			v.Items = []api.Item{}
 			v.Cursor = ""
 			v.HistoryBefore = ""
-			v.Seen = map[string]bool{}
+			v.Seen = deliveryIDs{}
 			v.Failure = ""
 			v.Turns = nil
 			v.CommandResults = nil
@@ -263,7 +266,20 @@ func loadBinding(path string) (binding, error) {
 	}
 	return b, nil
 }
-func (s *Session) saveLocked() error {
+func (s *Session) saveLocked() error { return s.saveBindingLocked(localstate.Write) }
+
+// A newer successful save has already superseded the late intent. The file
+// writer serializes replacements, even after a caller returned early.
+func (s *Session) reconcileUnsentLocked(err error) {
+	path := s.path
+	localstate.ReconcileUnsent(err, &s.mu, func() {
+		if !s.closed && s.path == path && s.checkpointPath == "" {
+			_ = s.saveLocked()
+		}
+	})
+}
+
+func (s *Session) saveBindingLocked(write func(string, any) error) error {
 	// A failed or late replacement needs a fresh checkpoint even if a
 	// subsequent Worker read sees the same run.
 	s.checkpointPath = ""
@@ -285,7 +301,7 @@ func (s *Session) saveLocked() error {
 			return err
 		}
 	}
-	if e := privateWrite(s.path, s.state); e != nil {
+	if e := writeBinding(write, s.path, localstate.EncodeDocument(s.encodeBindingLocked)); e != nil {
 		s.issue = "Caelis 连接记录暂未保存；原请求已保留，将自动重试"
 		return e
 	}
@@ -297,9 +313,14 @@ func (s *Session) saveLocked() error {
 	return nil
 }
 func (s *Session) bumpLocked() {
+	s.publishLocked(s.snapshotLocked())
+}
+
+func (s *Session) publishLocked(out api.Snapshot) {
 	s.revision++
-	out := s.snapshotLocked()
+	out.Revision = s.revision
 	s.cached.Store(&out)
+	s.projectionPending = false
 	recovery := s.recoveryLocked()
 	s.cachedRecovery.Store(&recovery)
 	close(s.changed)
@@ -335,7 +356,9 @@ func privateDir(path string) error {
 	}
 	return nil
 }
-func privateWrite(path string, v any) error {
+func privateWrite(path string, v any) error { return writeBinding(localstate.Write, path, v) }
+
+func writeBinding(write func(string, any) error, path string, v any) error {
 	dir := filepath.Dir(path)
 	if e := localstate.EnsurePrivateDirectory(dir); e != nil {
 		return e
@@ -343,9 +366,5 @@ func privateWrite(path string, v any) error {
 	if e := privateDir(dir); e != nil {
 		return e
 	}
-	if e := localstate.Write(path, v); e != nil {
-		return e
-	}
-	// localstate.Write includes the parent-directory durability barrier.
-	return nil
+	return write(path, v)
 }

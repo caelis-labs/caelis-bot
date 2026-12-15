@@ -156,7 +156,7 @@ func TestCaelisExactReplayRepairsSeenUserTime(t *testing.T) {
 	template.state.Operations["original-request"] = journal{Path: "/sessions/main/prompt", TurnID: turn, Outcome: "committed"}
 	v := template.state.Views["main"]
 	v.Cursor = "v9-cursor"
-	v.Seen[eventID] = true
+	v.Seen.add(eventID)
 	v.Items = []api.Item{{ID: id, TurnKey: turn, Kind: "user", Status: "completed", Text: "same synthetic input"}}
 	if err := template.saveLocked(); err != nil {
 		t.Fatal(err)

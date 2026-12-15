@@ -65,7 +65,7 @@ func TestWriteTimeoutRetainsActualCommitResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.json")
 			release := make(chan struct{})
-			err := write(path, map[string]int{"value": 1}, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
+			err := write(path, map[string]int{"value": 1}, 100*time.Millisecond, false, func(path string, body [][]byte, a *writeAttempt) error {
 				a.stage.Store(writeSync)
 				<-release
 				if fail {
@@ -101,7 +101,7 @@ func TestWriteAdmissionDeadlineBeforeReplacementKeepsCheckpoint(t *testing.T) {
 					t.Fatal(err)
 				}
 				release := make(chan struct{})
-				err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
+				err := write(path, "dispatching", 2*time.Second, true, func(path string, body [][]byte, a *writeAttempt) error {
 					a.stage.Store(stage)
 					<-release
 					return writeBytes(path, body, a)
@@ -127,14 +127,15 @@ func TestWriteAdmissionDeadlineDuringReplacementPreservesUncertainty(t *testing.
 	path := filepath.Join(root, "state.json")
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		err := write(path, "dispatching", 2*time.Second, true, func(path string, body []byte, a *writeAttempt) error {
+		err := write(path, "dispatching", 2*time.Second, true, func(path string, body [][]byte, a *writeAttempt) error {
 			staged := filepath.Join(root, "staged.json")
-			if err := os.WriteFile(staged, body, 0600); err != nil {
+			if err := os.WriteFile(staged, body[0], 0600); err != nil {
 				return err
 			}
 			return a.replace(func() error {
 				<-release
-				return renameStateFile(staged, path)
+				// The native call already started before the timeout.
+				return renameStateFile(nil, staged, path)
 			})
 		})
 		close(release)
@@ -164,7 +165,7 @@ func TestWriteAdmissionDistinguishesReplacementFailures(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.json")
-			err := write(path, "claim", 2*time.Second, true, func(_ string, _ []byte, a *writeAttempt) error {
+			err := write(path, "claim", 2*time.Second, true, func(_ string, _ [][]byte, a *writeAttempt) error {
 				if tt.stage == writeParent {
 					if err := a.replace(func() error { return nil }); err != nil {
 						return err
@@ -191,7 +192,7 @@ func TestWriteAdmissionDeadlineRacingRenameRejection(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.json")
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				err := write(path, "claim", 2*time.Second, true, func(_ string, _ []byte, a *writeAttempt) error {
+				err := write(path, "claim", 2*time.Second, true, func(_ string, _ [][]byte, a *writeAttempt) error {
 					err := a.replace(func() error {
 						if !rejectionKnown {
 							<-release
@@ -226,7 +227,7 @@ func TestReadAfterWritesSeesLateAtomicReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		release := make(chan struct{})
-		err := write(path, 2, 100*time.Millisecond, false, func(path string, body []byte, a *writeAttempt) error {
+		err := write(path, 2, 100*time.Millisecond, false, func(path string, body [][]byte, a *writeAttempt) error {
 			<-release
 			return writeBytes(path, body, a)
 		})
@@ -267,7 +268,7 @@ func TestWriteAdmissionParentCancellationBeforeReplacement(t *testing.T) {
 	var rename atomic.Bool
 	result := make(chan error, 1)
 	go func() {
-		result <- writeContext(ctx, path, "new intent", time.Second, true, func(_ string, _ []byte, attempt *writeAttempt) error {
+		result <- writeContext(ctx, path, "new intent", time.Second, true, func(_ string, _ [][]byte, attempt *writeAttempt) error {
 			attempt.stage.Store(writeSync)
 			close(entered)
 			<-release
@@ -297,7 +298,7 @@ func TestLateWriterOwnsOnlyItsDocumentUntilCompletion(t *testing.T) {
 	path, other := filepath.Join(root, "task.json"), filepath.Join(root, "notice.json")
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		err := write(path, 1, 2*time.Second, false, func(path string, body []byte, a *writeAttempt) error {
+		err := write(path, 1, 2*time.Second, false, func(path string, body [][]byte, a *writeAttempt) error {
 			a.stage.Store(writeSync)
 			<-release
 			return writeBytes(path, body, a)

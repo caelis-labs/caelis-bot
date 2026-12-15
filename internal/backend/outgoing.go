@@ -61,7 +61,14 @@ func (s *Service) stageOutgoing(input api.Submission, files []api.InputFile) boo
 }
 
 func (s *Service) stageInput(input api.Submission, files []api.InputFile, slot api.SteerReservation) bool {
-	v := s.currentEngine().Snapshot()
+	var staged bool
+	api.InspectInput(s.currentEngine(), func(v api.Snapshot) {
+		staged = s.stageInputAt(v, input, files, slot)
+	})
+	return staged
+}
+
+func (s *Service) stageInputAt(v api.Snapshot, input api.Submission, files []api.InputFile, slot api.SteerReservation) bool {
 	text := input.Text
 	for _, f := range files {
 		text += "\n" + f.Name

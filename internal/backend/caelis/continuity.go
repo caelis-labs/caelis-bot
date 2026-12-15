@@ -35,7 +35,7 @@ func (s *Session) observeContinuity(v *view, e wire.Envelope, now time.Time) {
 		key = value(e.Cursor)
 	}
 	turn := value(e.TurnId)
-	if s.tools == nil || key == "" || v.Seen[key] || value(e.SessionId) != s.state.Session.SessionId || turn == "" || e.ParentTool != nil || value(e.ApprovalRequestId) != "" || value(e.Scope) != "main" || e.OccurredAt == nil || e.OccurredAt.After(now) || now.Sub(*e.OccurredAt) > time.Minute {
+	if s.tools == nil || key == "" || v.Seen.has(key) || value(e.SessionId) != s.state.Session.SessionId || turn == "" || e.ParentTool != nil || value(e.ApprovalRequestId) != "" || value(e.Scope) != "main" || e.OccurredAt == nil || e.OccurredAt.After(now) || now.Sub(*e.OccurredAt) > time.Minute {
 		return
 	}
 	c := &s.state.Continuity

@@ -162,7 +162,7 @@ func TestReplyDestinationSameMicrosecondAndArchivedOriginals(t *testing.T) {
 		store.Includes(token, "old-history", at.Add(-time.Microsecond).UnixMicro()) {
 		t.Fatal("same-timestamp publication order lost", token)
 	}
-	if _, err := store.beginInput("unresolved", input{Session: "original", Endpoint: wx}, false); err != nil {
+	if _, err := store.beginInput(t.Context(), "unresolved", input{Session: "original", Endpoint: wx}, false); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < acceptedLimit+20; i++ {

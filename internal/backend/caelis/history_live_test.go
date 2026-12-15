@@ -38,7 +38,7 @@ func TestExistingNativeHistoryPages(t *testing.T) {
 	s := New(Options{Directory: filepath.Join(t.TempDir(), "projection")})
 	s.client, s.connected, s.state = c, true, b
 	sid, instance := b.Session.SessionId, b.InstanceID
-	s.state.Views = map[string]*view{sid: {Items: []api.Item{}, Seen: map[string]bool{}}}
+	s.state.Views = map[string]*view{sid: {Items: []api.Item{}}}
 	s.state.PastSessions = nil
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()

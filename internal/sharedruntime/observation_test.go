@@ -25,3 +25,15 @@ func TestObservationBudgetIsFiniteAndExplicitlyReset(t *testing.T) {
 		t.Fatal("backoff ignored")
 	}
 }
+
+func TestObservationYieldReturnsOnlyCurrentAttempt(t *testing.T) {
+	var b ObservationBudget
+	now := time.Unix(0, 0)
+	if !b.Take(now) || !b.Take(now.Add(2*time.Second)) {
+		t.Fatal("previous attempts were not reserved")
+	}
+	b.Yield()
+	if !b.Take(now.Add(2*time.Second)) || !b.Take(now.Add(6*time.Second)) || b.Take(now.Add(time.Hour)) {
+		t.Fatal("yield must preserve the first failure and allow one immediate retry")
+	}
+}

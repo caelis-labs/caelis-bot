@@ -1,6 +1,8 @@
 package caelis
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -106,4 +108,25 @@ func (s *Session) RetryObservations() {
 	}
 	s.observationBudgets = nil
 	s.requestRefreshLocked()
+}
+
+// Only the head and its fences can change in a state observation. Never clone
+// the retained transcript, or compare a response to a stale pre-GET view.
+func snapshotHead(v *view) *view {
+	if v == nil {
+		return nil
+	}
+	prior := *v
+	prior.RetiredTurns = maps.Clone(v.RetiredTurns)
+	return &prior
+}
+
+// The last successful binding checkpoint remains valid across live-only
+// changes (activity, stream health, observation counters).
+func (s *Session) unchangedHeadLocked(prior, current *view) bool {
+	return prior != nil && s.checkpointPath != "" && s.checkpointPath == s.path &&
+		s.loadErr == nil && len(s.state.migrationSource) == 0 &&
+		prior.HeadTarget == current.HeadTarget && prior.ApprovalDirty == current.ApprovalDirty &&
+		prior.ApprovalSeenAt == current.ApprovalSeenAt && maps.Equal(prior.RetiredTurns, current.RetiredTurns) &&
+		reflect.DeepEqual(prior.State, current.State)
 }

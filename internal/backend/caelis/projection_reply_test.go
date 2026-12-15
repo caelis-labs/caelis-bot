@@ -17,7 +17,7 @@ func replyProjectionFixture(t *testing.T) (*Session, *backend.Service) {
 	s := New(Options{Directory: filepath.Join(root, "private")})
 	s.state.StoreID, s.state.PrincipalID, s.state.InstanceID = "store", "owner", "instance"
 	s.state.Session = wire.SessionBinding{PrincipalId: "owner", SessionId: "main"}
-	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}}
 	service := backend.NewService(s, nil, nil, nil, nil)
 	service.ConfigureChat(filepath.Join(root, "chat.sqlite"))
 	t.Cleanup(func() { _ = service.Shutdown() })

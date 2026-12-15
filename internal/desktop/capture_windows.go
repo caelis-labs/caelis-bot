@@ -27,10 +27,8 @@ import (
 )
 
 type WindowsCaptureDocument struct {
-	ID    string `json:"id"`
-	Image string `json:"image"
- _ "image/gif"
- _ "image/jpeg"`
+	ID              string           `json:"id"`
+	Image           string           `json:"image"`
 	Width           int              `json:"width"`
 	Height          int              `json:"height"`
 	Window          screeninput.Rect `json:"window"`

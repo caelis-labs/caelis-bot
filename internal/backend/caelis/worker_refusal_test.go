@@ -96,7 +96,7 @@ func TestNativeWorkerContinuationPreservesRefusalWithoutReplay(t *testing.T) {
 					status = "working"
 				}
 				s.state.Workers["task"] = worker{Native: true, Binding: wire.SessionBinding{SessionId: "work"}, Task: api.Task{ID: "task", Workspace: canonicalWorkspace(t), Status: status, Outcome: "accepted"}, PromptID: "previous-start"}
-				s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer(status), Active: pointer(steer), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("old-turn")}}, Seen: map[string]bool{}}
+				s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer(status), Active: pointer(steer), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("old-turn")}}}
 				in := api.TaskMessage{ID: "task", RequestID: "refused", Prompt: "synthetic continuation"}
 				got, err := s.SendWork(authorizedWorkerCall(t.Context(), s), in)
 				var refusal *api.WorkMessageRejection

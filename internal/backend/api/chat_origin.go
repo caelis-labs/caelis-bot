@@ -22,7 +22,7 @@ func ChatID(owner, id string) string {
 
 // NativeChatID returns the adapter-local ID behind a scoped transcript ID.
 func NativeChatID(owner, id string) string {
-	if owner == "" {
+	if owner == "" || !strings.HasPrefix(id, "chat:") {
 		return id
 	}
 	prefix := strings.TrimSuffix(ChatID(owner, "item"), "item")

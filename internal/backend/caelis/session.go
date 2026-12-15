@@ -48,7 +48,13 @@ type Session struct {
 	diagnostics           *diagnosticlog.Logger
 	mu                    sync.Mutex
 	historyMu             sync.Mutex
-	step                  sync.Mutex
+	// Lifecycle changes need exclusive access. Native calls can share
+	// the binding but serialize by resident or immutable Worker identity.
+	step        sync.RWMutex
+	activeSteps sync.Map // string -> chan struct{}, only while in flight
+	// Only passive poll reads may yield to a user waiting for step.
+	promptWaiters         int
+	yieldRead             context.CancelCauseFunc
 	path                  string
 	settings              api.RuntimeSettings
 	execution             api.ExecutionSettings
@@ -59,6 +65,8 @@ type Session struct {
 	profile               wire.SessionProfile
 	state                 binding
 	loadErr               error
+	historyCache          map[string]*encodedHistory
+	receiptCache          encodedReceipts
 	checkpointPath        string // set only after a successful binding save, guarded by mu
 	client                *client
 	info                  wire.ServerInfo
@@ -79,6 +87,7 @@ type Session struct {
 	streams               map[string]bool
 	projectionSavedAt     time.Time
 	projectionPublishedAt time.Time
+	projectionPending     bool
 
 	configurationRetryAt    time.Time
 	configurationRetryDelay time.Duration
@@ -130,7 +139,7 @@ func (s *Session) ConnectForModelSelection(ctx context.Context, model api.WorkEx
 func (s *Session) connectResident(ctx context.Context, selection ...api.WorkExecutionSettings) error {
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	if err := lockwait.Lock(ctx, &s.step); err != nil {
+	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 		return err
 	}
 	defer s.step.Unlock()
@@ -237,7 +246,7 @@ func readDiscovery(settings api.RuntimeSettings) (discovery, string, error) {
 	if e != nil {
 		return discovery{}, "", e
 	}
-	raw, e := readHostFile(filepath.Join(dir, "runtime/service/discovery.json"), 65536)
+	raw, e := readDiscoveryFile(filepath.Join(dir, "runtime/service/discovery.json"), 65536)
 	if e != nil {
 		return discovery{}, "", errors.New("Caelis 服务尚未就绪，请在连接设置中启动服务")
 	}
@@ -420,7 +429,7 @@ func (s *Session) Close(ctx context.Context) error {
 		return ctx.Err()
 	case <-done:
 	}
-	if err := lockwait.Lock(ctx, &s.step); err != nil {
+	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 		return err
 	}
 	defer s.step.Unlock()

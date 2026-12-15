@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -39,6 +40,40 @@ func readHostFile(path string, limit int64) ([]byte, error) {
 		return nil, errors.New("Caelis Host file cannot be read")
 	}
 	return body, nil
+}
+
+// Core serializes publication and instance-owned removal using byte zero of
+// discovery.json.lock. Join that protocol for the entire read, including
+// closing the file. Windows can deny replacement even with delete sharing.
+func readDiscoveryFile(path string, limit int64) ([]byte, error) {
+	if _, err := os.Lstat(path); err != nil {
+		return nil, err
+	}
+	lock, err := os.Open(path + ".lock")
+	if os.IsNotExist(err) {
+		// The external discovery contract does not require a lock file.
+		// Remain read-only with publishers that provide only the record.
+		return readHostFile(path, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	handle := windows.Handle(lock.Fd())
+	deadline := time.Now().Add(250 * time.Millisecond)
+	var offset windows.Overlapped
+	for {
+		err = windows.LockFileEx(handle, windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) || time.Now().After(deadline) {
+			return nil, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	defer windows.UnlockFileEx(handle, 0, 1, 0, &offset)
+	return readHostFile(path, limit)
 }
 
 func hostFilePrivate(h windows.Handle) bool {

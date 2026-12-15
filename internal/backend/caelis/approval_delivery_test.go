@@ -77,7 +77,7 @@ func TestApprovalEventsWakeAuthoritativeRefresh(t *testing.T) {
 }
 
 func TestNewApprovalFencesStaleHeadRead(t *testing.T) {
-	v := &view{Seen: map[string]bool{}, State: wire.SessionState{Approval: wire.ApprovalState{Active: testApproval()}}}
+	v := &view{State: wire.SessionState{Approval: wire.ApprovalState{Active: testApproval()}}}
 	old := v.ApprovalVersion
 	applyEnvelope(v, wire.Envelope{Kind: "session/request_permission", EventId: pointer("next"), ApprovalRequestId: pointer("next")})
 	reconcileApproval(v, v, old, wire.SessionState{})

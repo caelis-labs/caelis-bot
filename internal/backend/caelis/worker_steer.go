@@ -44,8 +44,11 @@ func workerSteerRefusal(code string) error {
 // A workbench steer is text-only. Freeze its target before preparing the
 // operation so a feed update can never redirect it to a later Turn.
 func (s *Session) sendWorkerSteer(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.ID)
+	if lockErr != nil {
+		return api.Task{}, lockErr
+	}
+	defer unlock()
 	admission := s.WorkAdmission(ctx)
 	s.mu.Lock()
 	w, owned := s.state.Workers[in.ID]

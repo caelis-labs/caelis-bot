@@ -48,3 +48,19 @@ func TestQuietDoesNotHideApprovalFailureOrUnknown(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestOrdinaryConversationKeepsDetachedItemsAndHidesNotices(t *testing.T) {
+	input := api.Snapshot{Scheduled: true, Quiet: true, Maintenance: "dreaming", Items: []api.Item{{Kind: "user", ID: "first"}, {Kind: "assistant", ID: "answer", Text: api.SilentReminder}}}
+	got := Dream(Present(input, nil, false), nil, false)
+	if got.Quiet || got.Scheduled || got.Maintenance != "" || len(got.Items) != 2 || &got.Items[0] != &input.Items[0] || got.Items[1].Text != api.SilentReminder {
+		t.Fatal("ordinary detached history was filtered or rebuilt")
+	}
+	input.Items = append(input.Items, api.Item{Kind: "activation"}, api.Item{ID: "last", Kind: "user"}, api.Item{Kind: "hostNotice"})
+	got = Dream(Present(input, nil, false), nil, false)
+	if len(got.Items) != 3 || got.Items[2].ID != "last" || input.Items[2].Kind != "activation" {
+		t.Fatal("notice exposed or original items modified")
+	}
+	if got := Dream(Present(api.Snapshot{}, nil, false), nil, false); got.Items == nil {
+		t.Fatal("missing empty list")
+	}
+}

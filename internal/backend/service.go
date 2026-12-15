@@ -955,7 +955,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 		}
 	}
 	if journalsDraft {
-		if err := s.reserveDraftSend(input, draftRevision); err != nil {
+		if err := s.reserveDraftSend(ctx, input, draftRevision); err != nil {
 			if slot != nil {
 				s.discardOutgoing(input.ID)
 			} else {

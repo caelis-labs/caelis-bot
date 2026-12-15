@@ -55,8 +55,11 @@ func artifactName(name string) string {
 }
 
 func (s *Session) UploadResource(ctx context.Context, op, name, media string, data []byte) (wire.SessionResource, error) {
-	s.step.Lock()
-	defer s.step.Unlock()
+	unlock, lockErr := s.lockNativeStep(ctx, "resident")
+	if lockErr != nil {
+		return wire.SessionResource{}, lockErr
+	}
+	defer unlock()
 	s.mu.Lock()
 	sid := s.state.Session.SessionId
 	s.mu.Unlock()

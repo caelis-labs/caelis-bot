@@ -16,7 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/testutil"
 )
 
-func fixtureSession(t *testing.T, h http.HandlerFunc) *Session {
+func fixtureSession(t testing.TB, h http.HandlerFunc) *Session {
 	t.Helper()
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
@@ -30,7 +30,7 @@ func fixtureSession(t *testing.T, h http.HandlerFunc) *Session {
 	s.state.Session = wire.SessionBinding{PrincipalId: "owner", SessionId: "main"}
 	s.state.PrincipalID = "owner"
 	s.state.InstanceID = "instance"
-	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}, Items: []api.Item{}}
+	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}, Items: []api.Item{}}
 	return s
 }
 func drop(w http.ResponseWriter) {
@@ -77,7 +77,7 @@ func TestApprovalUsesNativeChoicesAndRejectsChangedTarget(t *testing.T) {
 		}
 		writeFixture(w, wire.CommandResult{OperationId: value(req.OperationId), Outcome: "committed"})
 	})
-	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Approval: wire.ApprovalState{Active: a}}, Seen: map[string]bool{}}
+	s.state.Views["work"] = &view{State: wire.SessionState{SessionId: "work", Approval: wire.ApprovalState{Active: a}}}
 	snap := s.Snapshot()
 	if !snap.CanSend || len(snap.Approvals) != 1 || snap.Approvals[0].Choices[0].ID != "native-allow" || snap.Approvals[0].Details == "null" {
 		t.Fatal("worker approval projection", snap.Approvals)
@@ -238,7 +238,7 @@ func TestReplacementIsAtomicAndCursorIsOpaque(t *testing.T) {
 	}
 }
 func TestApprovalSettlementDoesNotCompleteTurn(t *testing.T) {
-	v := &view{State: wire.SessionState{Run: wire.RunState{Active: pointer(true)}}, Seen: map[string]bool{}}
+	v := &view{State: wire.SessionState{Run: wire.RunState{Active: pointer(true)}}}
 	applyEnvelope(v, wire.Envelope{Kind: "caelis/lifecycle", ApprovalRequestId: pointer("decision"), Lifecycle: &wire.LifecycleEvent{State: "completed"}})
 	if !value(v.State.Run.Active) {
 		t.Fatal("approval settlement ended its turn")
@@ -246,7 +246,7 @@ func TestApprovalSettlementDoesNotCompleteTurn(t *testing.T) {
 }
 
 func TestWorkerScopeDoesNotBecomeMainMessage(t *testing.T) {
-	v := &view{Seen: map[string]bool{}}
+	v := &view{}
 	raw := json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"private worker"}}`)
 	applyEnvelope(v, wire.Envelope{Scope: pointer("participant"), Update: &raw})
 	if len(v.Items) != 0 {
@@ -255,7 +255,7 @@ func TestWorkerScopeDoesNotBecomeMainMessage(t *testing.T) {
 }
 
 func TestReportContextIsNotAHumanMessage(t *testing.T) {
-	v := &view{Seen: map[string]bool{}}
+	v := &view{}
 	raw := json.RawMessage(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"same wording"}}`)
 	source := &wire.ActorIdentity{Kind: pointer("system"), Id: pointer("bot-work-results")}
 	applyEnvelope(v, wire.Envelope{EventId: pointer("context"), TurnId: pointer("report-turn"), AgentCommunicationSource: source, Update: &raw})

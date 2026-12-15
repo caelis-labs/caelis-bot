@@ -96,6 +96,10 @@ const (
 	publicationReplaced
 )
 
+// errRenameBusy means every attempted replacement was explicitly denied.
+// It is never evidence about an in-flight system call.
+var errRenameBusy = errors.New("document replacement busy")
+
 type writeAttempt struct {
 	started     time.Time
 	ctx         context.Context
@@ -126,8 +130,8 @@ func (a *writeAttempt) replace(operation func() error) error {
 		switch {
 		case err == nil:
 			a.publication.Store(publicationReplaced)
-		case errors.Is(err, os.ErrPermission):
-			// A native permission denial at rename leaves the old entry intact.
+		case errors.Is(err, os.ErrPermission), errors.Is(err, errRenameBusy):
+			// A native rejection at rename leaves the old entry intact.
 			// Record it before cleanup or delivery of the write result.
 			a.publication.Store(publicationRejected)
 		}

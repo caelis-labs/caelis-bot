@@ -46,7 +46,7 @@ func subjectSnapshot(t *testing.T, a *wire.ActiveApproval, worker bool) api.Appr
 	s.connected = true
 	s.state.InstanceID = "instance"
 	s.state.Session = wire.SessionBinding{PrincipalId: "owner", SessionId: "main"}
-	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}, Seen: map[string]bool{}}
+	s.state.Views["main"] = &view{State: wire.SessionState{SessionId: "main"}}
 	sid := "main"
 	if worker {
 		sid = "work"

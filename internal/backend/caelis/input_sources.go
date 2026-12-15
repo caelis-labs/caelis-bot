@@ -28,14 +28,26 @@ func (s *Session) appendInputSources(out *api.Snapshot, v *view, sid string) {
 	if sid == "" || v.State.SessionId != sid {
 		return
 	}
-	for _, item := range out.Items {
-		scope, ok := v.InputScopes[item.ID]
-		j := s.state.Operations[item.RequestID]
-		if !ok || item.Kind != "user" || item.RequestID == "" || item.TurnKey == "" || scope.SessionID != sid || scope.TurnID != item.TurnKey || j.Scheduled || j.hostNotice() {
+	chatOwner := s.chatOwner(sid)
+	var instance, owner string
+	for i := range out.Items {
+		item := &out.Items[i]
+		if item.Kind != "user" || item.RequestID == "" || item.TurnKey == "" {
 			continue
 		}
-		if owner := scope.owner(); owner != "" {
-			out.InputSources = append(out.InputSources, api.InputSource{ChatOwner: s.chatOwner(sid), RuntimeOwner: owner, TurnKey: item.TurnKey, RequestID: item.RequestID})
+		scope, ok := v.InputScopes[item.ID]
+		j := s.state.Operations[item.RequestID]
+		if !ok || scope.SessionID != sid || scope.TurnID != item.TurnKey || j.Scheduled || j.hostNotice() {
+			continue
+		}
+		if instance != scope.InstanceID {
+			instance, owner = scope.InstanceID, scope.owner()
+		}
+		if owner != "" {
+			if out.InputSources == nil {
+				out.InputSources = make([]api.InputSource, 0, min(len(v.InputScopes), len(out.Items)))
+			}
+			out.InputSources = append(out.InputSources, api.InputSource{ChatOwner: chatOwner, RuntimeOwner: owner, TurnKey: item.TurnKey, RequestID: item.RequestID})
 		}
 	}
 }

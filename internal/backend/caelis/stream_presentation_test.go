@@ -8,7 +8,7 @@ import (
 )
 
 func TestAssistantStreamBoundaries(t *testing.T) {
-	v := &view{Seen: map[string]bool{}}
+	v := &view{}
 	apply := func(body string) {
 		update := json.RawMessage(body)
 		applyEnvelope(v, wire.Envelope{TurnId: pointer("turn"), Update: &update})
