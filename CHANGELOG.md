@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.35.1](https://github.com/caelis-labs/caelis-bot/compare/v0.35.0...v0.35.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* bundle Caelis v0.95.0 and keep MCP consent scoped to its resident session ([#568](https://github.com/caelis-labs/caelis-bot/issues/568)) ([e965eb0](https://github.com/caelis-labs/caelis-bot/commit/e965eb0bb6243503e83a3939321e559fc5c70cb4))
+* **caelis:** keep resident prompts moving during Windows worker activity ([#561](https://github.com/caelis-labs/caelis-bot/issues/561)) ([629340d](https://github.com/caelis-labs/caelis-bot/commit/629340d43d88c25e0b34d41a3767b9fc3fbd960f))
+* **codex:** keep the bound Bot conversation read across turns and resume ([#564](https://github.com/caelis-labs/caelis-bot/issues/564)) ([d018599](https://github.com/caelis-labs/caelis-bot/commit/d0185996877bc12d1b3115fa9b5e414470f124e7))
+* **windows:** paginate large release feeds and keep update checks retryable ([#566](https://github.com/caelis-labs/caelis-bot/issues/566)) ([7ee6c47](https://github.com/caelis-labs/caelis-bot/commit/7ee6c4709f6523140639458115a60abfc8a35d13)), closes [#558](https://github.com/caelis-labs/caelis-bot/issues/558)
+
 ## [0.35.0](https://github.com/caelis-labs/caelis-bot/compare/v0.34.0...v0.35.0) (2026-12-14)
 
 
