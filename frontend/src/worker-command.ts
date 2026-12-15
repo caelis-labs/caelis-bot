@@ -24,19 +24,21 @@ function shellBody(word:string){
 // references. Keep inline overrides, redirects and conditional operations.
 const assignment=/^(?:export[ \t]+)?[A-Za-z_]\w*=(?:(?:[\w./:@%+,~-]|\$(?=[a-zA-Z_]))+|'[^'\r\n]*'|"(?:[^"$`\\\r\n]|\$(?=[a-zA-Z_]))*")[ \t]*(?:;(?![;&])|\r?\n|$)\s*/;
 
+function withoutSetup(script:string){
+ let rest=script;
+ for(;;){
+  const setup=rest.match(assignment);
+  if(!setup)return rest;
+  rest=rest.slice(setup[0].length);
+  if(!rest||/^[#;&|<>]/.test(rest))return script;
+ }
+}
+
 export function commandSummary(command:string){
  const original=command.trim();
  const wrapper=original.match(shellWrapper);
- let body=wrapper?shellBody(original.slice(wrapper[0].length))?.trim():original;
- if(body){
-  const unstripped=body;
-  for(let setup=body.match(assignment);setup;setup=body.match(assignment)){
-   const rest=body.slice(setup[0].length);
-   if(!rest||/^[#;&|<>]/.test(rest)){body=unstripped;break;}
-   body=rest;
-  }
- }
- return (body||original).replace(/\r\n?|\n/g,' ↵ ');
+ const body=wrapper?shellBody(original.slice(wrapper[0].length))?.trim():original;
+ return (body?withoutSetup(body):original).replace(/\r\n?|\n/g,' ↵ ');
 }
 
 export function commandState(status?:string,exitCode?:number|null):{label:MessageKey;result:MessageKey;failed?:boolean}{
