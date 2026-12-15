@@ -257,16 +257,30 @@ func (s *Service) StopWorkerTask(ctx context.Context, id, token string) string {
 
 func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api.Receipt {
 	v, _ := s.workerTaskView().(workerWorkbenchControls)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	return workerTaskReceipt(ctx, v, id, request)
 }
 
 func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, request string) api.Receipt {
-	if v == nil {
-		return api.Receipt{ID: request, Outcome: "unknown"}
+	unconfirmed := api.Receipt{ID: request, Outcome: "unknown", CheckIssue: "unavailable"}
+	if v == nil || id == "" || request == "" {
+		return unconfirmed
 	}
 	op, err := v.ReconcileTaskRequest(ctx, id, request)
-	if err != nil || op.TaskID != id || op.RequestID != request || op.Kind != "send" {
-		return api.Receipt{ID: request, Outcome: "unknown"}
+	if err != nil {
+		if !errors.Is(err, api.ErrWorkOperationIdentity) && !errors.Is(err, api.ErrWorkOperationUnsupported) {
+			unconfirmed.CheckIssue = "failed"
+		}
+		return unconfirmed
+	}
+	if op.TaskID != id || op.RequestID != request || op.Kind != "send" {
+		return unconfirmed
+	}
+	switch op.Outcome {
+	case "accepted", "rejected", "conflicted", "unknown":
+	default:
+		return unconfirmed
 	}
 	return api.Receipt{ID: request, Outcome: op.Outcome, Pending: op.Outcome == "unknown" && op.Pending, Rejection: op.Rejection}
 }

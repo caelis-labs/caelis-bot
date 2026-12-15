@@ -485,9 +485,10 @@ type Receipt struct {
 	ID       string `json:"id"`
 	Outcome  string `json:"outcome"` // accepted, rejected or unknown; never inferred from prose.
 	// Pending reports an unresolved request under live observation. It is never persisted across restarts.
-	Pending   bool   `json:"pending,omitempty"`
-	Rejection string `json:"rejection,omitempty"` // sanitized classification of a Worker input refusal
-	Message   string `json:"message"`
+	Pending    bool   `json:"pending,omitempty"`
+	CheckIssue string `json:"checkIssue,omitempty"` // failed or unavailable lookup, independent of delivery
+	Rejection  string `json:"rejection,omitempty"`  // sanitized classification of a Worker input refusal
+	Message    string `json:"message"`
 }
 
 // SteerQueue binds the admission decision to ctx before file preparation or

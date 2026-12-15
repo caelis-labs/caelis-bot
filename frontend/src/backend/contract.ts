@@ -258,6 +258,7 @@ export interface Receipt {
   id: string;
   outcome: string;
   pending?: boolean;
+  checkIssue?: string;
   rejection?: string;
   message: string;
 }

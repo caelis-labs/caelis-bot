@@ -12,7 +12,7 @@ import {ChatScroll} from './chat-scroll';
 import {useAutoHideScrollbar} from './use-auto-hide-scrollbar';
 import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools} from './WorkerTools';
-import {WorkerControls,WorkerDelivery,UnconfirmedWorkerInput} from './WorkerControls';
+import {WorkerControls,WorkerDelivery,WorkerInputDelivery} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerDisplayPages,workerHistoryPageKey} from './worker-history-pages';
@@ -172,7 +172,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
-    <WorkerDelivery.Provider value={delivery}>
+    <WorkerDelivery.Provider key={id} value={delivery}>
      {earlierPages}
      <div data-worker-page="latest">
       <WorkerTimeline messages={messages} history={history} activeTurn={output.observation?.activeTurnKey}
@@ -219,10 +219,10 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
  const {t}=useI18n();
  const turns=useMemo(()=>workerTurns(messages),[messages]);
  const inputStatus=(message:WorkerMessage)=>{
-  if(message.status==='unknown'&&message.requestId&&message.turnKey){
-   return <UnconfirmedWorkerInput key={message.turnKey} request={message.requestId}/>;
+  if((message.status==='unknown'||message.status==='completed')&&message.requestId&&message.turnKey){
+   return <WorkerInputDelivery key={message.requestId} request={message.requestId} delivered={message.status==='completed'}/>;
   }
-  const key=message.status==='pending'?'chat.statusSending':message.status==='unknown'?'chat.workbenchInputUnconfirmed':
+  const key=message.status==='pending'?'chat.statusSending':message.status==='unknown'?'chat.workbenchCheckUnavailable':
    message.status==='rejected'?'chat.workbenchInputRejected':undefined;
   return key?<p className="worker-input-status" data-state={message.status}>{t(key)}</p>:null;
  };

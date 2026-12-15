@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -270,5 +271,53 @@ func TestWorkerTaskUpdatesTransmitsChangedRowsInOriginalWindow(t *testing.T) {
 	steady, err := s.WorkerTaskUpdates(t.Context(), "task", known)
 	if err != nil || len(steady.Observation.Items) != 0 || len(steady.Rows) != 2 {
 		t.Fatal("steady poll retransmitted rows", err)
+	}
+}
+
+type workerReadFixture struct {
+	workerReceiptView
+	op  api.WorkOperation
+	err error
+}
+
+func (v workerReadFixture) ReconcileTaskRequest(context.Context, string, string) (api.WorkOperation, error) {
+	return v.op, v.err
+}
+
+func TestWorkerReceiptReadIssuesPreserveUnknownDelivery(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	q := api.WorkOperationQuery{TaskID: "original-task", RequestID: "original-message", Kind: "send", Fingerprint: "original"}
+	check := func(issue string) {
+		t.Helper()
+		got := s.WorkerTaskReceipt(t.Context(), q.TaskID, q.RequestID)
+		if got != (api.Receipt{ID: q.RequestID, Outcome: "unknown", CheckIssue: issue}) {
+			t.Fatal(got)
+		}
+	}
+	check("unavailable")
+	for _, tc := range []struct {
+		err   error
+		issue string
+	}{
+		{api.ErrWorkOperationUnsupported, "unavailable"}, {api.ErrWorkOperationIdentity, "unavailable"},
+		{errors.New("private transport detail"), "failed"}, {context.DeadlineExceeded, "failed"},
+	} {
+		s.ConfigureWorkerTaskView(workerReadFixture{op: api.WorkOperation{WorkOperationQuery: q, Outcome: "accepted"}, err: tc.err})
+		check(tc.issue)
+	}
+	s.ConfigureWorkerTaskView(workerReadFixture{op: api.WorkOperation{WorkOperationQuery: q, Outcome: "unknown"}})
+	check("")
+	for _, field := range []string{"task", "request", "kind"} {
+		wrong := q
+		switch field {
+		case "task":
+			wrong.TaskID = "other"
+		case "request":
+			wrong.RequestID = "other"
+		case "kind":
+			wrong.Kind = "stop"
+		}
+		s.ConfigureWorkerTaskView(workerReadFixture{op: api.WorkOperation{WorkOperationQuery: wrong, Outcome: "accepted"}})
+		check("unavailable")
 	}
 }

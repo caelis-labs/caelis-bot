@@ -148,6 +148,8 @@ async page => {
   await page.evaluate(()=>window.followupFixture.failCheck());
   await check.click();
   await page.waitForFunction(()=>window.followupFixture.checks().length>0);
+  await status.getByText(/正在核对|Checking delivery/).waitFor();
+  await status.getByText(/核对失败|check failed/).waitFor();
   await check.waitFor();
   const attempted=await page.evaluate(()=>({checks:window.followupFixture.checks(),sent:window.followupFixture.submissions()}));
   if(attempted.checks.length!==1||attempted.checks[0]!==attempted.sent[0])throw Error(surface+' repeated or changed a failed receipt check');
