@@ -50,7 +50,7 @@ func TestWorkerCommandActionsPreserveExecution(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, row := range []api.Item{projectWorkerItem(task, "turn", item, true), projectWorkerHistoryItem(task, "turn", item, true, true)} {
-			if row.Activity == nil || row.Activity.Kind != tc.activity || row.Activity.Target != tc.target {
+			if row.WorkerReadLocation != "" || row.Activity == nil || row.Activity.Kind != tc.activity || row.Activity.Target != tc.target {
 				t.Fatalf("%s lost the public activity: %+v", item.ID, row.Activity)
 			}
 			tool := row.WorkerTool

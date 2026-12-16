@@ -79,10 +79,9 @@ async page=>{
  check(complete.order&&complete.full.every(([,equal])=>equal),'first, middle, last or steer text changed: '+JSON.stringify(complete));
  const historic=page.locator('[data-worker-page="earlier"] [data-worker-message="long-01/tool/read"]');
  check(!await historic.locator('.worker-tool-payload,.worker-group-count').count(),'historic output rendered ahead of disclosure');
- const read=historic.locator(':scope > button');
+ const read=historic.locator('.worker-tool-summary');
  check((await read.innerText()).replace(/\s+/g,' ').trim()==='已读取 records/report.txt','historic read lost its action or target');
- await read.click();
- await historic.getByText('原始工具结果 long-01',{exact:true}).waitFor();
+ check(!await historic.locator('button,.worker-caret,[aria-expanded]').count(),'historic title-only row received a file grant or disclosure');
  await page.screenshot({path:out+'/after-earliest-tools.png'});
  const held=await scroll.evaluate(el=>el.scrollTop);
  await page.evaluate(()=>{sessionStorage.setItem('fixture-long-worker-stage','6');});

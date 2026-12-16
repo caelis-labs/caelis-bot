@@ -377,6 +377,13 @@ func (c *connection) projectDraftWorkerTool(s *session, t *turn, content draftCo
 			title = &empty
 		}
 		kind, status := draftToolString(call.Kind, call.KindState(), "other"), draftToolString(call.Status, call.StatusState(), "pending")
+		if call.Locations != nil || call.LocationsState() == v2.NullableFieldNull {
+			path := ""
+			if len(call.Locations) == 1 {
+				path = string(call.Locations[0].Path)
+			}
+			s.workerLocation(t.id+"/tool/"+content.id, path)
+		}
 		c.engine.workerTool(s, t, content.id, title, kind, status, draftWorkerContent(call.Content), content.replace, false)
 	case content.chunk != nil:
 		c.engine.workerTool(s, t, content.id, nil, nil, nil, draftWorkerContent([]v2.ToolCallContent{*content.chunk}), false, true)

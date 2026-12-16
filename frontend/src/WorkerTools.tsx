@@ -15,6 +15,8 @@ import type {WorkerDiff} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
 import {CopyText} from './MessageContent';
 import {commandSummary,workerCommandText} from './worker-command';
+import {desktop} from './desktop';
+import {isWebSurface} from './transport';
 import {ArtifactLink} from './ArtifactLink';
 import {workerInvocationKind,workerItemActive,type WorkerMessage} from './worker-messages';
 import {targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
@@ -173,7 +175,8 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
  const {Icon,label}=actionMeta[kind];
  const action=kind!=='execute'?targetedActions[kind]:undefined;
  const verb=action?(state.tense==='neutral'?label:action[state.tense]):state.label;
- const summary=action?item.activity?.target||data?.title:command
+ const file=kind==='read'&&state.tense==='done'&&!isWebSurface()?data?.readFile:undefined;
+ const summary=action?file?.name||item.activity?.target||data?.title:command
   ?data?.commandTruncated?command:commandSummary(command)
   :data?.title;
  const result=action&&state.failed?'chat.workbenchActionFailed'
@@ -181,9 +184,18 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
  const description=<>
   <Icon size={15} aria-hidden="true"/>
   {summary&&verb&&<span className="worker-tool-action">{t(verb)}</span>}
-  <span className="worker-tool-title">{summary||workerToolGroupSummary([row],t)}</span>
+  {file?<button type="button" className="worker-tool-title worker-read-link" title={file.path}
+   onClick={()=>{onInteract();void desktop('ShowArtifactPreview',file.id).catch(()=>report(t('chat.artifactUnavailable')));}}>
+   {file.name}
+  </button>:<span className="worker-tool-title">{summary||workerToolGroupSummary([row],t)}</span>}
   {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}
  </>;
+ if(action&&kind!=='edit')return <div data-worker-message={row.id} className="worker-read-row">
+  <div className="worker-tool-summary">{description}
+   {!workerItemActive(row.status)&&<ToolStatus status={row.status} observing={observing}/>}
+  </div>
+  {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
+ </div>;
  const title=command?undefined:data?.title||summary;
  const originalTitle=action&&data?.title!==summary?data?.title:undefined;
  if(action&&!originalTitle&&!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&

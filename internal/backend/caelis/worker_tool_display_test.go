@@ -76,7 +76,7 @@ func TestWorkerToolDisplayLiveAndReplay(t *testing.T) {
 						tool := item.WorkerTool
 						if item.Activity == nil || item.Activity.Kind != kind || tool == nil || tool.Kind != kind ||
 							tool.Title == "" || tool.Command != "" || tool.ExitCode != nil || item.Status != "completed" ||
-							kind == "read" && (tool.Output != "{}" || item.Activity.Target != "metrics.json") {
+							kind == "read" && (tool.Output != "{}" || item.Activity.Target != "metrics.json" || item.WorkerReadLocation != "data/metrics.json") {
 							t.Fatalf("%s lost the %s invocation: %+v", path, kind, item)
 						}
 					} else if controller == wire.ControllerKindKernel {

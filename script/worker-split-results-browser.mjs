@@ -43,7 +43,8 @@ async page=>{
   command('pipeline',complex,'366',0,{kind:'execute'}),reply('lookup','Looking for remaining duplicates'),
   {...command('query','rg duplicate data','',undefined,{kind:'search'}),status:'inProgress'},
  ];
- const read=row('native-read','tool','',{workerTool:{kind:'read',title:'metrics.json',output:'{}'}});
+ const readFile={id:'worker-read:fixture',name:'metrics.json',path:'/sample/quarter/data/metrics.json'};
+ const read=row('native-read','tool','',{workerTool:{kind:'read',title:'data/metrics.json',readFile,output:'{}'}});
  const search=row('native-search','tool','',{workerTool:{kind:'search',title:'month',output:'month,count'}});
  const verify=row('verify','tool','',{status:'failed',workerTool:{kind:'execute',
   title:'node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates',output}});
@@ -80,6 +81,7 @@ async page=>{
    const locale=sessionStorage.getItem('fixture-language')||'zh-CN';
    return {preference:locale,locale,revision:1};
   }
+  case 'ShowArtifactPreview':(window.selectedFiles??=[]).push(args);return;
   case 'CopyText':window.copied=args[0];return;
   case 'OpenArtifact':window.openedImage=args[0];return;
   case 'WorkerTerminalAvailable':return false;
@@ -127,6 +129,24 @@ async page=>{
  const noCommand=async item=>{
   check(!await item.locator('.worker-command-line,.worker-command-original,.copy-text,.worker-exit-code').count()&&
    !/Shell|退出码|Exit code/.test(await item.innerText()),'invented a command or exit code in '+await item.innerText());
+ };
+ const passive=async(id,expected,icon,linked=false)=>{
+  const row=at(id);
+  await line(row.locator('.worker-tool-summary'),expected,icon);
+  check(!await row.locator('.worker-caret,.worker-tool-payload,[aria-expanded],.worker-disclosure').count(),'readonly disclosure '+id);
+  check(await row.locator('button,a,[tabindex]').count()===(linked?1:0),'unexpected focus target '+id);
+  if(!linked)return;
+  const link=row.getByRole('button',{name:readFile.name});
+  await link.hover();
+  check(await link.getAttribute('title')===readFile.path&&await link.evaluate(el=>getComputedStyle(el).textDecorationLine)==='underline','missing path or underline');
+  await page.evaluate(()=>window.selectedFiles=[]);
+  await link.click();
+  await link.press('Enter');
+  await link.press('Space');
+  await page.waitForFunction(()=>window.selectedFiles.length===3);
+  check(JSON.stringify(await page.evaluate(()=>window.selectedFiles))===JSON.stringify(Array(3).fill([readFile.id])),'wrong reader target');
+  check(await group.getAttribute('aria-expanded')==='true','selection toggled group');
+  await link.blur();
  };
  const toolDetail=async(id,heading,output)=>{
   const item=at(id);
@@ -235,11 +255,9 @@ async page=>{
   await process.click();
   await line(group,'已读取文件、搜索内容并运行了命令','mixed');
   await group.click();
-  await line(at('native-read').locator('> button'),'已读取 metrics.json','read');
-  await line(at('native-search').locator('> button'),'已搜索 month','search');
+  await passive('native-read','已读取 metrics.json','read',true);
+  await passive('native-search','已搜索 month','search');
   await line(at('verify').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates','execute');
-  await toolDetail('native-read','读取文件','{}');
-  await toolDetail('native-search','搜索内容','month,count');
   await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollTop=0);
   await capture(size+'-tools');
   await toolDetail('verify','命令输出',output);
@@ -268,27 +286,23 @@ async page=>{
   await page.reload();
   await line(group,zh?'已读取文件并编辑文件 · 正在搜索内容':'Read files and edited files · Searching content','mixed');
   await group.click();
-  await line(at('native-read').locator('> button'),zh?'已读取 metrics.json':'Read metrics.json','read');
-  await line(at('native-search').locator('> button'),zh?'正在搜索 month':'Searching month','search');
+  await passive('native-read',zh?'已读取 metrics.json':'Read metrics.json','read',true);
+  await passive('native-search',zh?'正在搜索 month':'Searching month','search');
   await line(at('update').locator('.worker-tool-details > button'),zh?'已编辑 metrics.json':'Edited metrics.json','edit');
   await at('update').locator('.worker-tool-details > button').click();
   const diff=at('update').locator('.worker-diff');
   check(await diff.locator('[data-change=remove]').textContent()==='− 97'&&
    await diff.locator('[data-change=add]').textContent()==='+ 96','lost native edit diff');
   await noCommand(at('update'));
-  await toolDetail('native-read',zh?'读取文件':'File read','{}');
-  await toolDetail('native-search',zh?'搜索内容':'Content search','month,count');
   await capture(zh?'native-zh':'native-en');
  }
  await step(5);
  await page.reload();
  await line(group,'已读取文件、搜索内容并编辑文件','mixed');
  await group.click();
- await line(at('source').locator('> button'),'已读取 metrics.json','read');
+ await passive('source','已读取 metrics.json','read');
  await line(at('save').locator('> button'),'已编辑 report.csv','edit');
- await line(at('grep').locator('> button'),'已搜索 Grep report.csv','search');
- await toolDetail('source','读取文件','{}');
- await toolDetail('grep','搜索内容','month,count');
+ await passive('grep','已搜索 Grep report.csv','search');
  await toolDetail('save','编辑文件','96');
  await capture('caelis');
  check(!errors.length,errors.join(', '));

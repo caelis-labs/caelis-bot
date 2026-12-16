@@ -23,8 +23,12 @@ async page=>{
   const labels=['已运行 git clone fixture worktree','已读取 internal/worker/history.go','已搜索 worker transcript','已编辑 internal/worker/history.go'];
   const headings=['命令输出','读取文件','搜索内容','编辑文件'];
   for(const [i,label] of labels.entries()){
-   const row=rows(clone).nth(i),button=row.locator(':scope > button');
+   const row=rows(clone).nth(i),button=row.locator(i===1||i===2?'.worker-tool-summary':':scope > button');
    check((await button.innerText()).replace(/\s+/g,' ').trim()===label,'wrong ACP row '+i);
+   if(i===1||i===2){
+    check(!await row.locator('button,.worker-caret,.worker-tool-payload').count(),'empty read-only disclosure');
+    continue;
+   }
    await ensureExpanded(button);
    await row.locator('.worker-tool-output').waitFor();
    check(await row.locator('.worker-command-heading > span').first().innerText()===headings[i],'wrong ACP detail '+i);

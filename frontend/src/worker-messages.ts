@@ -69,7 +69,8 @@ function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts,...(links?.length?{links}:{})};
  if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
   const earlier=stored?.tool;
-  const workerTool=item.workerTool&&earlier?.workerTool?{...earlier.workerTool,...item.workerTool}:item.workerTool??earlier?.workerTool;
+  // Only the current projection may grant a local reader selection.
+  const workerTool=earlier?.workerTool?{...earlier.workerTool,...item.workerTool,readFile:item.workerTool?.readFile}:item.workerTool;
   const tool=earlier?{...item,activity:item.activity??earlier.activity,workerTool,text:item.text||earlier.text,details:item.details||earlier.details}:item;
   return {...base,role:'tool',text:'',tool};
  }

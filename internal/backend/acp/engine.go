@@ -39,7 +39,8 @@ type operation struct {
 }
 
 type savedSession struct {
-	LastActivityAt                          int64 `json:",omitempty"`
+	WorkerReadLocations                     map[string]string `json:",omitempty"`
+	LastActivityAt                          int64             `json:",omitempty"`
 	Version                                 int
 	RenewedBy                               string
 	Renewals                                map[string]renewal
