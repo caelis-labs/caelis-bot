@@ -48,6 +48,7 @@ export const frontendTests = [
   'script/reduced-motion.test.mjs',
   'script/streaming-text.test.mjs',
   'script/markdown-chunks.test.mjs',
+  'script/mermaid.test.mjs',
   'script/chat-a2ui.test.mjs',
 ];
 
