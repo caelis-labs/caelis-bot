@@ -57,6 +57,7 @@ type record struct {
 	Provider            string                             `json:"provider"`
 	Fingerprint         string                             `json:"fingerprint,omitempty"`
 	Execution           string                             `json:"execution,omitempty"`
+	ReportPayload       *api.ResultEvent                   `json:"reportPayload,omitempty"`
 	ReportText          string                             `json:"reportText,omitempty"`
 	ReportID            string                             `json:"reportId,omitempty"`
 	ReportBatchID       string                             `json:"reportBatchId,omitempty"`
@@ -450,7 +451,7 @@ func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[
 			}
 			r.Execution = v.ExecutionKey
 			r.ReportID = "task-report-" + hash(r.Provider, v.Task.ID, v.ExecutionKey)
-			r.ReportText, r.ReportBatchID = "", ""
+			r.ReportPayload, r.ReportText, r.ReportBatchID = nil, "", ""
 			r.readDuringDispatch = false
 			r.ReportState = "pending"
 			m.refreshDirty = true

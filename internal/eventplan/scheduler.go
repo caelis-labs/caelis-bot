@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -84,7 +83,7 @@ func (e *Engine) dispatchDue(ctx context.Context, now time.Time, d Delivery) err
 			return e.persistAs(writeObservation)
 		}
 	}
-	outcome, err := d.Submit(ctx, Wake{ID: o.ID, Text: WakeText(v, *p, *o), Plan: p.ID, Grant: p.Authorization(), Deadline: deadline, OriginRequests: slices.Clone(p.OriginRequests)})
+	outcome, err := d.Submit(ctx, Wake{ID: o.ID, Clock: api.ClockEvent{Plan: p.ID, Label: v.Label, Purpose: v.Context, Observed: o.At}, Plan: p.ID, Grant: p.Authorization(), Deadline: deadline, OriginRequests: slices.Clone(p.OriginRequests)})
 	if !deadline.IsZero() && d.Now != nil {
 		now = d.Now()
 	}
@@ -294,8 +293,4 @@ func (e *Engine) grantRetirable(p Plan) bool {
 	return !slices.ContainsFunc(e.state.Plans, func(other Plan) bool {
 		return other.GrantID == p.GrantID && (other.Finished.IsZero() || e.pending(other.ID))
 	})
-}
-
-func WakeText(v Event, p Plan, o Occurrence) string {
-	return fmt.Sprintf("Arrangement %q: The scheduled time has arrived.\nArrangement: schedule:%s. Occurrence: %s. Observed at: %s.\nSaved purpose:\n%s\nIf no useful update is needed, return exactly %s.", v.Label, p.ID, o.ID, o.At.Format(time.RFC3339), v.Context, api.SilentReminder)
 }

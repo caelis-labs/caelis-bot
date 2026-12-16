@@ -41,8 +41,16 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		Source  api.SystemSource
 		Files   []api.InputFile
 	}{in, in.AttachmentOffsets, in.SystemSource, files})
+	if in.HostNotice && in.SystemFingerprint != "" {
+		fp = in.SystemFingerprint
+	}
 	for _, owner := range e.residents() {
 		if old, ok := owner.Operations[in.ID]; ok {
+			// A pre-upgrade operation has only an opaque wire hash. Reconcile by
+			// source and ID without reconstructing its historical prompt.
+			if old.Source != "" && old.Source == in.SystemSource && api.SameSystemIntent(old.Fingerprint, fp) {
+				fp = old.Fingerprint
+			}
 			scope := e.owner(owner)
 			pending := owner.receiptPendingLocked(in.ID)
 			e.mu.Unlock()
@@ -559,7 +567,7 @@ func (s *session) finishUnconfirmedInput(turnID, requestID, outcome string) {
 	}
 }
 func scheduledInput(source api.SystemSource) bool {
-	return source == api.SystemReminder || source == api.SystemCallback
+	return source.Scheduled()
 }
 
 func (e *Engine) SubmitSystem(ctx context.Context, in api.SystemMessage) (api.Receipt, error) {
@@ -572,7 +580,7 @@ func (e *Engine) SystemReceipt(id string) api.Receipt {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, s := range e.residents() {
-		if op, ok := s.Operations[id]; ok {
+		if op, ok := s.Operations[id]; ok && op.Source != "" {
 			return api.Receipt{ID: id, Outcome: op.Outcome}
 		}
 	}

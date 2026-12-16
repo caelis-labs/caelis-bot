@@ -167,7 +167,7 @@ type ByteRange struct {
 
 type Wake struct {
 	ID             string
-	Text           string
+	Receipts       []string
 	UnreadCount    int
 	OriginRequests []string
 }

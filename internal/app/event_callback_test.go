@@ -137,7 +137,7 @@ func TestApplicationStartsLoopbackEventCallbacksAndSurvivesRestart(t *testing.T)
 		t.Fatal("restarted resident did not receive local callback wake")
 	}
 	if woke.Source != api.SystemCallback ||
-		(!strings.Contains(woke.Text, "You have 1 unread local event callback.") && !strings.Contains(woke.Text, "You have 2 unread local event callbacks.")) {
+		(!strings.Contains(woke.Body(), "You have 1 unread local event callback.") && !strings.Contains(woke.Body(), "You have 2 unread local event callbacks.")) {
 		t.Fatalf("unexpected wake message: %+v", woke)
 	}
 
@@ -200,7 +200,7 @@ func TestBindResidentFailurePreservesActiveEventCallbackNotifier(t *testing.T) {
 
 	select {
 	case woke := <-activeEngine.woke:
-		if woke.Source != api.SystemCallback || !strings.Contains(woke.Text, "You have 1 unread local event callback.") {
+		if woke.Source != api.SystemCallback || !strings.Contains(woke.Body(), "You have 1 unread local event callback.") {
 			t.Fatalf("unexpected wake message: %+v", woke)
 		}
 	case <-time.After(6 * time.Second):

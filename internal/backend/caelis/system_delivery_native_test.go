@@ -17,6 +17,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/continuity"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/eventfixture"
 )
 
 type nativeSystemWork struct{ api.WorkRuntime }
@@ -92,8 +93,8 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTurn(t, ctx, s, before)
-	for _, source := range []api.SystemSource{api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemContinuityReview} {
-		message := api.SystemMessage{ID: "native-" + string(source), Source: source, Text: "Original synthetic record: " + string(source)}
+	for _, message := range eventfixture.Notices() {
+		source := message.Source
 		wantSource := "external_material"
 		if source == api.SystemCallback || source == api.SystemReminder {
 			message.Grants = []string{"fixture-grant"}
@@ -122,10 +123,21 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		if receipt, err := resident.SubmitSystem(ctx, message); err != nil || receipt.Outcome != "accepted" {
 			t.Fatal("original receipt lost", receipt, err)
 		}
+		message.Text = "unrelated formatting"
+		if receipt, err := s.SubmitSystem(ctx, message); err != nil || receipt.Outcome != "accepted" {
+			t.Fatal("renderer changed native receipt", receipt, err)
+		}
+		message.OriginRequests = []string{"conflicting-origin"}
+		if receipt, _ := s.SubmitSystem(ctx, message); receipt.Outcome != "rejected" {
+			t.Fatal("native origin conflict missed", receipt)
+		}
+	}
+	if n := len(s.Snapshot().ReportSources); n != 1 {
+		t.Fatal("non-worker event projected as task result", n)
 	}
 	observedBusiness := s.ContinuityObservation()
 	t.Logf("native business turns=%d input_samples=%d latest_input_known=%t", observedBusiness.Turns, observedBusiness.InputCount, observedBusiness.InputKnown)
-	if observedBusiness.Turns != 6 {
+	if observedBusiness.Turns != 7 {
 		facts := map[string]int{}
 		_ = s.client.stream(ctx, "/sessions/"+idPath(sid)+"/reconnect?history_turns=8", "", func(f frame) error {
 			if f.event != "caelis.control.delivery" {
@@ -151,7 +163,7 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		t.Logf("observer since=%t active=%t caughtup=%t", !s.state.Continuity.Since.IsZero(), s.state.Continuity.Active != "", s.state.Views[sid].CommandCaughtUp)
 		s.mu.Unlock()
 		t.Logf("bounded native metadata: %v", facts)
-		t.Fatalf("native business provenance/reviewer exclusion: turns=%d want=6", observedBusiness.Turns)
+		t.Fatalf("native business provenance/reviewer exclusion: turns=%d want=7", observedBusiness.Turns)
 	}
 	// Policy time/activity are synthetic; delivery below uses the actual
 	// resident SubmitSystem port and native Runtime. No Dream is invoked.
@@ -208,14 +220,14 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		t.Fatal("system input leaked or human bytes changed", users, exact)
 	}
 	calls := model.observed()
-	if len(calls) != 9 {
+	if len(calls) != 10 {
 		t.Fatal("duplicate or idle model call", len(calls))
 	}
-	for i, source := range []api.SystemSource{api.SystemWorkerResult, api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemContinuityReview} {
+	for i, source := range []api.SystemSource{api.SystemWorkerResult, api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemCommandResult, api.SystemContinuityReview} {
 		b, _ := json.Marshal(calls[i+1].Body)
 		if !strings.Contains(string(b), "Bot system event: "+string(source)) {
 			t.Fatal("source missing at native provider", source)
 		}
 	}
-	t.Logf("native requests=%d; journal-write failure recovery, failed Worker producer, five system sources, actual source_kind/grant, exact Bot-to-Core human bytes (Core UI trims outer whitespace), hidden system inputs, duplicate receipts passed", len(calls))
+	t.Logf("native requests=%d; journal-write failure recovery, failed Worker producer, all seven system sources, actual source_kind/grant, exact Bot-to-Core human bytes (Core UI trims outer whitespace), hidden system inputs, duplicate receipts passed", len(calls))
 }

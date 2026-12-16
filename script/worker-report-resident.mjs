@@ -168,9 +168,10 @@ async function collectResult(report, latest, output, collections, readState) {
     }
   }
   if (collection.stage === 'full') {
-    // The deterministic model only takes this route if the real native notice
-    // supplies the full-read and continuation instructions.
-    assert.match(latest, /tasks read.*data\.nextCursor/s);
+    // A resident without the Skill still needs the full-read obligation.
+    // Cursor mechanics belong to the installed reference and the real reply.
+    assert.match(latest, /Verify each original result.*tasks read.*all pages/s);
+    assert.doesNotMatch(latest, /data\.nextCursor/);
   }
   return collectionRequest(collection);
 }
@@ -196,7 +197,7 @@ function responses(mode, readState) {
     const user = input.findLastIndex(item => item.role === 'user');
     const latest = (input[user]?.content ?? []).map(item => item.text ?? '').join('\n');
     const report = latest.match(/Bot system event: worker_result.*?Task (task-[a-f0-9]+) is completed\./s);
-    const recovery = latest.match(/Bot system event: callback.*?Occurrence: (occurrence:[A-Z0-9]+)\./s);
+    const recovery = latest.match(/Bot system event: callback.*?(occurrence:[A-Z0-9]+)\b/s);
     const role = raw.includes('risk_level') && raw.includes('user_authorization') ? 'guardian'
       : report ? 'report'
       : recovery ? 'recovery'
@@ -327,7 +328,11 @@ async function scenario(mode) {
     }
     ({ csrf } = await post('bootstrap'));
     await until('resident ready', async () => (await post('conversation/snapshot', { args: [] })).value?.canSend);
-    if (mode === 'normal') observer = await startReadObserver(directory, isolatedEnv(home, profile));
+    if (mode === 'normal') {
+      const tasksGuide = join(directory, 'Notebook', '.agents', 'skills', 'caelis-bot-core', 'references', 'tasks.md');
+      assert.match(await readFile(tasksGuide, 'utf8'), /pass `data\.nextCursor` as `cursor`.*until complete.*Join `data\.json` in order/s);
+      observer = await startReadObserver(directory, isolatedEnv(home, profile));
+    }
     const logs = async () => (await readFile(join(directory, 'Logs', 'error.jsonl'), 'utf8'))
       .trimEnd().split('\n').map(line => JSON.parse(line));
     let fault;

@@ -3,7 +3,6 @@ package caelis
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -157,7 +156,7 @@ func (s *Session) prepareCommandNotice(ctx context.Context) (*commandNotice, err
 			continue
 		} // Absence is not a delivery receipt.
 
-		status := string(task.State)
+		command := &api.CommandEvent{Handle: task.Handle, State: string(task.State)}
 		if task.Running || !slices.Contains([]wire.TaskState{"completed", "failed", "cancelled", "interrupted", "terminated", "unknown_outcome"}, task.State) {
 			if task.State != "running" {
 				continue
@@ -173,7 +172,7 @@ func (s *Session) prepareCommandNotice(ctx context.Context) (*commandNotice, err
 			if output.ExitStatus == nil {
 				continue
 			}
-			status = "waiting for its result after process exit"
+			command.Exited = true
 		}
 		op := "command-result-" + digest([]byte(sid+"\x00"+callID))
 		s.mu.Lock()
@@ -198,9 +197,9 @@ func (s *Session) prepareCommandNotice(ctx context.Context) (*commandNotice, err
 		if !readyNow {
 			return nil, nil
 		}
-		text := fmt.Sprintf("Command %s is %s.", task.Handle, status)
+
 		return &commandNotice{callID: callID, session: sid, message: api.SystemMessage{
-			ID: op, Text: text, Source: api.SystemCommandResult, RuntimeOwner: s.Snapshot().RuntimeOwner,
+			ID: op, Command: command, Source: api.SystemCommandResult, RuntimeOwner: s.Snapshot().RuntimeOwner,
 		}}, nil
 	}
 	return nil, nil

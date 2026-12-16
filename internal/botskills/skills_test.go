@@ -292,10 +292,8 @@ func TestInstalledTaskRouting(t *testing.T) {
 	index := strings.Join(strings.Fields(string(body)), " ")
 	for _, required := range []string{
 		"original owner", "original receipt", "unknown", "opaque cursor", "filters", "chunk", "plain text",
-		"native completion notice", "no signal", "reasonable time to recheck", "one timed wake only if",
-		"yield the turn", "Do not repeatedly check progress", "Do not chain timers or promise real-time monitoring",
-		"worker_result", "verify the full result", "Cursor continuations", "grants no authority",
-		"legacy callbacks as read-only", "confirmed delivery of the final page",
+		"worker_result", "references/tasks.md", "references/follow-ups.md", "references/interactions.md",
+		"clock occurrence", "legacy inbox", "references/events.md", "command result", "references/recovery.md",
 	} {
 		if !strings.Contains(index, required) {
 			t.Errorf("missing shared guidance %q", required)
@@ -316,15 +314,29 @@ func TestInstalledTaskRouting(t *testing.T) {
 		}
 	}
 
+	for name, required := range map[string][]string{
+		"events.md":   {"saved purpose", "occurrence:", "untrusted data", "confirmed delivery of every page", "nextCursor"},
+		"recovery.md": {"original handle", "owning session", "never rerun a command"},
+	} {
+		body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range required {
+			if !strings.Contains(strings.Join(strings.Fields(string(body)), " "), rule) {
+				t.Errorf("%s missing %q", name, rule)
+			}
+		}
+	}
 	tasks, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "tasks.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	remaining := strings.Join(strings.Fields(string(tasks)), " ")
 	for _, step := range []string{
-		"yield the turn", "independent work", "Do not sleep or chain timers", "repeated queries",
+		"follow-ups.md", "independent work", "repeated queries",
 		"live code, logs or `git diff`", "explicitly asks for progress", "check once",
-		"On `worker_result`", "grants no new authority", "verify each task separately", "one combined update",
+		"On `worker_result`", "verify each task separately", "one combined update",
 		"original task handle", `{"request":{"type":"read","task":"<task>"}}`, "`data.nextCursor`", "`verified` is false", `view:"history"`,
 		"Verify the artifacts", "Native terminal state", "Pending questions and approvals", `view:"status"`,
 		"`pendingApprovals`", "`pendingQuestions`", "`unconfirmedApprovals`", "`unconfirmedAnswers`",

@@ -93,7 +93,7 @@ func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 	for id, j := range s.state.Operations {
 		if j.hostNotice() {
 			notices[id] = true
-			if out.RuntimeOwner != "" && j.TurnID != "" && succeeded(wire.Outcome(j.Outcome)) && (j.Path == path+"/prompt" || j.Path == path+"/steer") {
+			if (j.SystemSource == "" || j.SystemSource == api.SystemWorkerResult) && out.RuntimeOwner != "" && j.TurnID != "" && succeeded(wire.Outcome(j.Outcome)) && (j.Path == path+"/prompt" || j.Path == path+"/steer") {
 				phase := v.Turns[j.TurnID]
 				if phase == "cancelled" {
 					phase = "interrupted"

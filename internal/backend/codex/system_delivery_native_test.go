@@ -18,6 +18,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/continuity"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
+	"github.com/caelis-labs/caelis-bot/internal/testsupport/eventfixture"
 )
 
 func TestDreamMCPHelper(t *testing.T) {
@@ -172,8 +173,7 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	if len(s.Snapshot().ReportSources) != 1 {
 		t.Fatal("task producer did not reach native resident")
 	}
-	for _, source := range []api.SystemSource{api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemContinuityReview} {
-		message := api.SystemMessage{ID: "native-" + string(source), Source: source, Text: "Original synthetic record: " + string(source)}
+	for _, message := range eventfixture.Notices() {
 		previous = s.Snapshot().Revision
 		if receipt, err := resident.SubmitSystem(ctx, message); err != nil || receipt.Outcome != "accepted" {
 			t.Fatal(receipt, err)
@@ -182,6 +182,17 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		if receipt, err := resident.SubmitSystem(ctx, message); err != nil || receipt.Outcome != "accepted" {
 			t.Fatal("original receipt lost", receipt, err)
 		}
+		message.Text = "unrelated formatting"
+		if receipt, err := s.SubmitSystem(ctx, message); err != nil || receipt.Outcome != "accepted" {
+			t.Fatal("renderer changed native receipt", receipt, err)
+		}
+		message.OriginRequests = []string{"conflicting-origin"}
+		if receipt, _ := s.SubmitSystem(ctx, message); receipt.Outcome != "rejected" {
+			t.Fatal("native origin conflict missed", receipt)
+		}
+	}
+	if n := len(s.Snapshot().ReportSources); n != 1 {
+		t.Fatal("non-worker event projected as task result", n)
 	}
 	for _, item := range s.Snapshot().Items {
 		if item.Kind == "user" && item.Text != "Complete the synthetic assignment through a Worker." {
@@ -190,8 +201,8 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	}
 	observedBusiness := s.ContinuityObservation()
 	t.Logf("native business turns=%d input_samples=%d latest_input_known=%t", observedBusiness.Turns, observedBusiness.InputCount, observedBusiness.InputKnown)
-	if observedBusiness.Turns != 6 {
-		t.Fatalf("native business provenance/reviewer exclusion: turns=%d want=6", observedBusiness.Turns)
+	if observedBusiness.Turns != 7 {
+		t.Fatalf("native business provenance/reviewer exclusion: turns=%d want=7", observedBusiness.Turns)
 	}
 	// Policy time/activity are synthetic; delivery below uses the actual
 	// resident SubmitSystem port and native Runtime. No Dream is invoked.
@@ -249,13 +260,13 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 10 {
+	if len(requests) != 11 {
 		t.Fatal("duplicate or idle model call", len(requests))
 	}
-	for i, source := range []api.SystemSource{api.SystemWorkerResult, api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemContinuityReview} {
+	for i, source := range []api.SystemSource{api.SystemWorkerResult, api.SystemWorkerApproval, api.SystemWorkerQuestion, api.SystemCallback, api.SystemReminder, api.SystemCommandResult, api.SystemContinuityReview} {
 		if !strings.Contains(requests[i+2], "Bot system event: "+string(source)) {
 			t.Fatal("source missing from native model request", source)
 		}
 	}
-	t.Logf("native requests=%d; real Worker completion and task producer, five system sources, exact human bytes, hidden system inputs, duplicate receipts passed", len(requests))
+	t.Logf("native requests=%d; real Worker completion and task producer, all seven system sources, exact human bytes, hidden system inputs, duplicate receipts passed", len(requests))
 }

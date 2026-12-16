@@ -115,6 +115,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		j.WorkspaceRules, _ = ctx.Value(workspaceRulesKey{}).(bool)
 		j.HostNotice = scheduled[0].HostNotice
 		j.SystemSource = scheduled[0].SystemSource
+		j.SystemFingerprint = scheduled[0].SystemFingerprint
 		if j.Scheduled {
 			j.OriginRequests = slices.Clone(scheduled[0].OriginRequests)
 			j.OriginOwner = (inputScope{InstanceID: s.state.InstanceID, SessionID: s.state.Session.SessionId}).owner()

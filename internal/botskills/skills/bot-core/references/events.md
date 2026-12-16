@@ -14,6 +14,10 @@ a one-shot clock. A clock `interval` in seconds repeats. The Runtime must
 submit a clock wake before its explicit `until` deadline. See
 [Reminders](reminders.md) for recurring local times and permitted weekdays.
 
+On a timed wake, use the saved purpose and the exact `occurrence:` handle.
+Check the original `schedule:` for changes. A newer occurrence cannot explain
+an older delivery. Keep missing or expired evidence unconfirmed.
+
 ## Read legacy callbacks
 
 New external event callbacks are retired. Do not create or renew a listener,
@@ -21,7 +25,7 @@ copy old credentials, or replay an old delivery. An old pending ticket keeps
 its original deadline. A pending status does not guarantee delivery. Inspect
 the original source when you need to establish the actual outcome.
 
-On a callback wake, check the current inbox. The notice contains only a count.
+For an unread-letter notice, check the current inbox. Only the count is supplied.
 A restart may remind you again. Match the original receipt before acting.
 
 1. Call `schedule` with `{"request":{"type":"inbox"}}` to list unread

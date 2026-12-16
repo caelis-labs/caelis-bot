@@ -69,7 +69,7 @@ func TestContinuityInvitationUsesSystemReceiptAndAllowsDeferral(t *testing.T) {
 			if strings.Contains(text, "bot_dream") {
 				t.Fatal("memory review directed a resident to an unavailable tool")
 			}
-			for _, required := range []string{"continuity_review", "unavailable", "Current user instructions", "Keep working", "references/memory.md", "Review memory in the current session", api.SilentReminder} {
+			for _, required := range []string{"continuity_review", "defer", "Current user instructions", "Keep working", "references/memory.md", "Review memory in the current session", api.SilentReminder} {
 				if !strings.Contains(text, required) {
 					t.Fatal("missing invitation boundary", required)
 				}

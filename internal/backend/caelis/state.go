@@ -29,26 +29,27 @@ type pendingInput struct {
 }
 
 type journal struct {
-	ManualMCP      *manualMCPAction   `json:"manualMCP,omitempty"`
-	SystemSource   api.SystemSource   `json:"systemSource,omitempty"`
-	StopTarget     *wire.TurnTarget   `json:"stopTarget,omitempty"`
-	Work           *workIntent        `json:"work,omitempty"`
-	OriginRequests []string           `json:"originRequests,omitempty"`
-	OriginOwner    string             `json:"originOwner,omitempty"`
-	ReceiptID      string             `json:"receiptID,omitempty"`
-	Dream          bool               `json:"dream,omitempty"`
-	HostNotice     bool               `json:"hostNotice,omitempty"`
-	PendingInput   *pendingInput      `json:"pendingInput,omitempty"`
-	TurnID         string             `json:"turnID,omitempty"`
-	Scheduled      bool               `json:"scheduled,omitempty"`
-	WorkspaceRules bool               `json:"workspaceRules,omitempty"`
-	SelectionHash  string             `json:"selectionHash,omitempty"`
-	Digest         string             `json:"digest"`
-	Path           string             `json:"path"`
-	Body           json.RawMessage    `json:"body,omitempty"`
-	Outcome        string             `json:"outcome"`
-	Resource       string             `json:"resource,omitempty"`
-	Source         wire.SessionSource `json:"source"`
+	ManualMCP         *manualMCPAction   `json:"manualMCP,omitempty"`
+	SystemFingerprint string             `json:"systemFingerprint,omitempty"`
+	SystemSource      api.SystemSource   `json:"systemSource,omitempty"`
+	StopTarget        *wire.TurnTarget   `json:"stopTarget,omitempty"`
+	Work              *workIntent        `json:"work,omitempty"`
+	OriginRequests    []string           `json:"originRequests,omitempty"`
+	OriginOwner       string             `json:"originOwner,omitempty"`
+	ReceiptID         string             `json:"receiptID,omitempty"`
+	Dream             bool               `json:"dream,omitempty"`
+	HostNotice        bool               `json:"hostNotice,omitempty"`
+	PendingInput      *pendingInput      `json:"pendingInput,omitempty"`
+	TurnID            string             `json:"turnID,omitempty"`
+	Scheduled         bool               `json:"scheduled,omitempty"`
+	WorkspaceRules    bool               `json:"workspaceRules,omitempty"`
+	SelectionHash     string             `json:"selectionHash,omitempty"`
+	Digest            string             `json:"digest"`
+	Path              string             `json:"path"`
+	Body              json.RawMessage    `json:"body,omitempty"`
+	Outcome           string             `json:"outcome"`
+	Resource          string             `json:"resource,omitempty"`
+	Source            wire.SessionSource `json:"source"`
 
 	RenewalDeferred bool `json:"renewalDeferred,omitempty"`
 }

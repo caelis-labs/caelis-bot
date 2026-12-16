@@ -348,11 +348,16 @@ func (s *Session) SubmitSystem(ctx context.Context, message api.SystemMessage) (
 	original, exists := s.state.Operations[message.ID]
 	prefix := s.state.ContextInputs[message.ID]
 	s.mu.Unlock()
-	if exists && (original.hostNotice() || original.Scheduled) {
+	if exists {
+		if !original.hostNotice() && !original.Scheduled ||
+			original.SystemSource != "" && original.SystemSource != message.Source ||
+			original.SystemFingerprint != "" && original.SystemFingerprint != in.SystemFingerprint {
+			return api.Receipt{ID: message.ID, Outcome: "rejected", Message: "同一标识不能用于不同消息"}, nil
+		}
 		// A retained native intent may predate the shared marker. Inspect its
 		// original bytes without rewriting, relabelling, or re-posting that intent.
 		var prompt wire.PromptRequest
-		if len(original.Body) != 0 {
+		if original.SystemFingerprint == "" && message.LegacyBody() && len(original.Body) != 0 {
 			if json.Unmarshal(original.Body, &prompt) != nil || prompt.Input == nil || prefix < 0 || prefix > len(*prompt.Input) {
 				return api.Receipt{ID: message.ID, Outcome: "unknown"}, errors.New("original system input unavailable")
 			}

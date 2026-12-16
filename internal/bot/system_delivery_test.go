@@ -486,3 +486,50 @@ func TestDeliveryReadbackDeadlineRetainsOriginalReceipt(t *testing.T) {
 		}
 	})
 }
+
+func TestSemanticReceiptAcrossRestart(t *testing.T) {
+	r, f := systemFixture(t)
+	f.outcome = "unknown"
+	message := api.SystemMessage{ID: "original-inbox", Source: api.SystemCallback, Inbox: &api.InboxEvent{Receipts: []string{"receipt1", "receipt2"}}, Grants: []string{"callback-inbox"}, OriginRequests: []string{"original-phone"}}
+	if receipt, err := r.SubmitSystem(t.Context(), message); err != nil || receipt.Outcome != "unknown" {
+		t.Fatal(receipt, err)
+	}
+	restored, err := New(r.path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.engine = f
+	message.Text = "obsolete copy"
+	if receipt, err := restored.SubmitSystem(t.Context(), message); err != nil || receipt.Outcome != "unknown" {
+		t.Fatal(receipt, err)
+	}
+	changed := message
+	changed.Inbox = &api.InboxEvent{Receipts: []string{"receipt1", "replacement"}}
+	if changed.NativeInput().Text != message.NativeInput().Text {
+		t.Fatal("receipt leaked into count-only notice")
+	}
+	if receipt, err := restored.SubmitSystem(t.Context(), changed); err == nil || receipt.Outcome != "rejected" {
+		t.Fatal(receipt, err)
+	}
+	f.receipts[message.ID] = api.Receipt{ID: message.ID, Outcome: "accepted"}
+	if receipt, err := restored.SubmitSystem(t.Context(), message); err != nil || receipt.Outcome != "accepted" || len(f.inputs) != 1 {
+		t.Fatal(receipt, err, len(f.inputs))
+	}
+}
+
+func TestOldDeliveryHashOnlyReconciles(t *testing.T) {
+	r, f := systemFixture(t)
+	original := api.SystemMessage{ID: "legacy-notice", Source: api.SystemWorkerApproval, Text: "old copy"}
+	f.outcome = "unknown"
+	if receipt, err := r.SubmitSystem(t.Context(), original); err != nil || receipt.Outcome != "unknown" {
+		t.Fatal(receipt, err)
+	}
+	next := api.SystemMessage{ID: original.ID, Source: original.Source, Interaction: &api.InteractionEvent{Handle: "A1", NativeID: "A1"}}
+	if receipt, err := r.SubmitSystem(t.Context(), next); err != nil || receipt.Outcome != "unknown" || len(f.inputs) != 1 {
+		t.Fatal(receipt, err)
+	}
+	next.Source = api.SystemWorkerQuestion
+	if receipt, err := r.SubmitSystem(t.Context(), next); err == nil || receipt.Outcome != "rejected" || len(f.inputs) != 1 {
+		t.Fatal(receipt, err)
+	}
+}

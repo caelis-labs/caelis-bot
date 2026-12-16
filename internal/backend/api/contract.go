@@ -463,7 +463,8 @@ type Submission struct {
 	// HostNotice hides host-authored evidence; it is never a permission grant.
 	HostNotice bool `json:"-"`
 	// SystemSource is producer provenance for observation, never authority.
-	SystemSource SystemSource `json:"-"`
+	SystemSource      SystemSource `json:"-"`
+	SystemFingerprint string       `json:"-"`
 	// SystemOwner fences an independently produced native notice before dispatch.
 	SystemOwner string `json:"-"`
 	// OriginRequests is host-captured registration provenance, not a grant.

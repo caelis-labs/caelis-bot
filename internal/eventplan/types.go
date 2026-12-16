@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 const MaxActive = 32
@@ -58,9 +60,10 @@ type State struct {
 }
 
 type Wake struct {
-	ID, Text, Plan, Grant string
-	Deadline              time.Time
-	OriginRequests        []string
+	ID, Plan, Grant string
+	Clock           api.ClockEvent
+	Deadline        time.Time
+	OriginRequests  []string
 }
 
 type Delivery struct {

@@ -12,6 +12,10 @@ or authorization. Do not reload full histories to repair recent display context.
 
 ## Reconcile the original action
 
+For a command notice, inspect the original handle in its owning session.
+Process exit alone cannot establish the result. Leave missing evidence
+unconfirmed and never rerun a command to recover its output.
+
 For `delegate`, use the returned task and original `requestId` with `tasks`
 `read`. If no handle was returned, search retained tasks and keep the call
 unresolved until identified. A new call, even with identical text, is another

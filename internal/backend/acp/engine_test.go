@@ -159,6 +159,9 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			text += block.Text.Text
 		}
 	}
+	if a.mode == "silent-event" {
+		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, api.SilentReminder)
+	}
 	if a.mode == "upload-input" {
 		data, err := json.Marshal(in.Prompt)
 		if err != nil {

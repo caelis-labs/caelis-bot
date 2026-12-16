@@ -44,13 +44,14 @@ type Schedule struct {
 	Enabled        bool      `json:"enabled"`
 }
 type Wake struct {
-	OriginRequests []string `json:"originRequests,omitempty"`
-	Runtime        string   `json:"runtime,omitempty"`
-	ID             string   `json:"id"`
-	Prompt         string   `json:"prompt"`
-	Messages       []string `json:"messages"`
-	ScheduleIDs    []string `json:"scheduleIds"`
-	Status         string   `json:"status"` // pending, dispatching, accepted, unknown
+	OriginRequests []string            `json:"originRequests,omitempty"`
+	Runtime        string              `json:"runtime,omitempty"`
+	ID             string              `json:"id"`
+	Prompt         string              `json:"prompt"`
+	Messages       []string            `json:"messages,omitempty"` // Old pending batches.
+	Reminders      []api.ReminderEvent `json:"reminders,omitempty"`
+	ScheduleIDs    []string            `json:"scheduleIds"`
+	Status         string              `json:"status"` // pending, dispatching, accepted, unknown
 }
 type State struct {
 	Version         int                         `json:"version"`
@@ -310,9 +311,13 @@ func (r *Runtime) Remove(id string) error {
 		next := *w
 		next.ScheduleIDs = nil
 		next.Messages = nil
+		next.Reminders = nil
 		for i, v := range w.ScheduleIDs {
 			if v != id {
 				next.ScheduleIDs = append(next.ScheduleIDs, v)
+				if i < len(w.Reminders) {
+					next.Reminders = append(next.Reminders, w.Reminders[i])
+				}
 				if i < len(w.Messages) {
 					next.Messages = append(next.Messages, w.Messages[i])
 				}
@@ -321,7 +326,7 @@ func (r *Runtime) Remove(id string) error {
 		if len(next.ScheduleIDs) == 0 {
 			r.state.Wake = nil
 		} else {
-			next.Prompt = wakePrompt(next.Messages)
+			next.rebuildLegacyPrompt()
 			r.state.Wake = &next
 		}
 	}
@@ -505,7 +510,8 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 	previous := r.state
 	changed := false
 	if r.state.Wake == nil || r.state.Wake.Status == "accepted" {
-		var ids, texts, origins []string
+		var ids, origins []string
+		var reminders []api.ReminderEvent
 		textBytes := 0
 		for i, s := range r.state.Schedules {
 			if s.Runtime != r.provider || !s.Enabled || s.Next.After(now) {
@@ -536,11 +542,11 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 			}
 			ids = append(ids, s.ID)
 			origins = s.OriginRequests
-			if len(texts) > 0 {
+			if len(reminders) > 0 {
 				textBytes++
 			}
 			message := s.Label + "：" + s.Prompt
-			texts = append(texts, message)
+			reminders = append(reminders, api.ReminderEvent{Label: s.Label, Purpose: s.Prompt})
 			textBytes += len(message)
 			// Caelis grants authorize one schedule per native activation. Leave
 			// other due schedules untouched for the next idle tick.
@@ -549,7 +555,7 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 			}
 		}
 		if len(ids) > 0 {
-			r.state.Wake = &Wake{Runtime: r.provider, ID: "wake-" + rand.Text(), Prompt: wakePrompt(texts), Messages: texts, ScheduleIDs: ids, OriginRequests: slices.Clone(origins), Status: "pending"}
+			r.state.Wake = &Wake{Runtime: r.provider, ID: "wake-" + rand.Text(), Reminders: reminders, ScheduleIDs: ids, OriginRequests: slices.Clone(origins), Status: "pending"}
 			if e := r.saveLocked(); e != nil {
 				r.state = previous
 				r.mu.Unlock()
@@ -598,7 +604,7 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 		return e
 	}
 	r.mu.Unlock()
-	receipt, e := r.submitSystemLocked(ctx, api.SystemMessage{ID: wake.ID, Text: wake.Prompt, Source: api.SystemReminder, OriginRequests: wake.OriginRequests, Grants: wake.ScheduleIDs})
+	receipt, e := r.submitSystemLocked(ctx, api.SystemMessage{ID: wake.ID, Text: wake.Prompt, Reminders: wake.Reminders, Source: api.SystemReminder, OriginRequests: wake.OriginRequests, Grants: wake.ScheduleIDs})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if receipt.ID != wake.ID {
@@ -640,8 +646,10 @@ func (r *Runtime) Clock() map[string]string {
 	return map[string]string{"now": now.Format(time.RFC3339), "timeZone": zone, "timeZoneStatus": status, "utcOffset": now.Format("-07:00"), "scheduling": "应用常驻时触发；睡眠期间合并；退出后暂停"}
 }
 
-func wakePrompt(messages []string) string {
-	return "Due reminders:\n" + strings.Join(messages, "\n") + "\nIf no useful update is needed, return exactly " + api.SilentReminder + "."
+func (w *Wake) rebuildLegacyPrompt() {
+	if len(w.Messages) > 0 {
+		w.Prompt = strings.Join(w.Messages, "\n") + "\nReply exactly " + api.SilentReminder + " if no update."
+	}
 }
 
 func (r *Runtime) Status() string {

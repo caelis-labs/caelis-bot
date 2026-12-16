@@ -3,9 +3,7 @@ package tasks
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -164,52 +162,47 @@ func (m *Manager) prepareTaskReport() (api.SystemMessage, error) {
 	return api.SystemMessage{}, nil
 }
 
-// Keep the established single-report identity and bytes. Freeze each entry
-// before dispatch, and include only whole entries from the same route.
+// Preserve the ordered membership identity, route and whole result records.
+// The final model envelope must fit the receiving adapter too.
 func taskReportMessage(pending []*record) (api.SystemMessage, []*record) {
 	first := pending[0]
 	message := api.SystemMessage{ID: first.ReportID, Source: api.SystemWorkerResult, ReportRuntime: first.Provider}
-	var text strings.Builder
-	text.WriteString("Verify each task separately with tasks read and give one combined update. Skip results already reported.")
+	limit := api.MaxSystemMessageTextBytes
+	if first.Provider == "codex" {
+		limit = api.MaxCodexInputBytes
+	}
+	used := len(message.NativeInput().Text)
 	var members []*record
 	var ids []string
 	for _, r := range pending {
 		if r.Provider != first.Provider || r.Runtime != first.Runtime || r.View.Machine != first.View.Machine {
 			continue
 		}
-		entry := r.reportText()
-		line := fmt.Sprintf("\n%s Execution: %q. Report: %q.", entry, r.Execution, r.ReportID)
-		if text.Len()+len(line) > api.MaxSystemMessageTextBytes {
+		result := api.ResultEvent{Task: r.View.ID, Status: r.View.Status, Execution: r.Execution, Report: r.ReportID, Stop: r.StopResolution, Runtime: r.Runtime, Machine: r.View.Machine}
+		if r.View.Status == "failed" {
+			result.Failure = r.View.Failure
+		}
+		// Freeze facts across deferred admission and restart. An older
+		// pending entry can still supply its original, opaque body.
+		if r.ReportPayload != nil {
+			result = *r.ReportPayload
+		} else if r.ReportText != "" {
+			result.LegacyBody = r.ReportText
+		}
+		used += len(result.Line(true))
+		if len(members) > 0 && used > limit {
 			break
 		}
-		r.ReportText = entry
-		text.WriteString(line)
+		used++ // newline between members
+		if r.ReportPayload == nil && r.ReportText == "" {
+			r.ReportPayload = &result
+		}
+		message.Results = append(message.Results, result)
 		members = append(members, r)
 		ids = append(ids, r.ReportID)
 	}
-	if len(members) < 2 {
-		first.ReportText = first.reportText()
-		message.Text = first.ReportText
-		return message, pending[:1]
+	if len(members) > 1 {
+		message.ID = "task-report-batch-" + hash(ids...)
 	}
-	message.ID = "task-report-batch-" + hash(ids...)
-	message.Text = text.String()
 	return message, members
-}
-
-func (r *record) reportText() string {
-	if r.ReportText != "" {
-		return r.ReportText
-	}
-	text := fmt.Sprintf("Task %s is %s.", r.View.ID, r.View.Status)
-	if r.StopResolution == "interrupted" {
-		text = fmt.Sprintf("Task %s: the original native turn ended interrupted after a stop request. Earlier tool effects remain subject to their native receipts.", r.View.ID)
-	} else if r.StopResolution != "" {
-		text = fmt.Sprintf("Task %s: stop was requested, but its original native turn ended %s without confirmed timely interruption. The native result may have taken effect.", r.View.ID, r.StopResolution)
-	}
-	if r.View.Failure != nil && r.View.Status == "failed" {
-		failure, _ := json.Marshal(r.View.Failure)
-		text += " Failure: " + string(failure)
-	}
-	return text
 }

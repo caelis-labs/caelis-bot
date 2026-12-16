@@ -432,3 +432,20 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 		t.Fatalf("wrong or repeated native decision: %+v", e.decisions)
 	}
 }
+
+func TestWorkerApprovalEventBindsOriginalAction(t *testing.T) {
+	card := api.Approval{ID: "approval-id", TaskID: "task", TurnKey: "turn", Target: "private-target", Action: "permission", Choices: []api.Choice{{ID: "ok", Scope: "once"}}}
+	message := func() api.Submission {
+		event := approvalEvent(card)
+		return (api.SystemMessage{ID: api.WorkerInteractionMessageID("approval", card.ID), Source: api.SystemWorkerApproval, Interaction: &event}).NativeInput()
+	}
+	original := message()
+	card.Title, card.TitleKey, card.SeenAt = "localized", "another", 42
+	if next := message(); original.SystemFingerprint != next.SystemFingerprint || strings.Contains(next.Text, card.Target) {
+		t.Fatal("private card or presentation affected the notice")
+	}
+	card.Choices[0].Scope = "session"
+	if next := message(); next.Text != original.Text || next.SystemFingerprint == original.SystemFingerprint {
+		t.Fatal("missed decision scope change")
+	}
+}
