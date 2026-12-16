@@ -398,8 +398,10 @@ test('budgets count repeated references and templates before resolution', () => 
 });
 
 test('pinned resolver emits a fatal error for a broken expression, not an invalid field value', () => {
- const broken = '$/price = "text"\nroot = Text(formatNumber($/price,2))';
- for (const [source, expected] of [[broken, ['EXPRESSION_ERROR']], [draft, []]]) {
+ // web_core 0.18 accepts string values, but decimals must still be numeric.
+ const broken = '$/digits = "words"\nroot = Text(formatNumber(42,$/digits))';
+ const invalidValue = '$/price = "text"\nroot = Text(formatNumber($/price,2))';
+ for (const [source, expected] of [[broken, ['EXPRESSION_ERROR']], [invalidValue, []], [draft, []]]) {
   const processor = new MessageProcessor([chatCatalog], undefined, {version: 'v1.0', validationConfig: chatValidation});
   try {
    processor.processMessages(compileChatSurface(source));
@@ -407,6 +409,7 @@ test('pinned resolver emits a fatal error for a broken expression, not an invali
    const errors = [];
    surface.onError.subscribe(error => errors.push(error.code));
    const resolver = new NodeResolver(surface);
+   if (source === invalidValue) assert.equal(resolver.rootNode.value.props.value.text.value, '');
    resolver.dispose();
    assert.deepEqual([...new Set(errors)], expected);
   } finally { processor.dispose(); }

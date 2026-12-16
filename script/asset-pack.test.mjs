@@ -17,6 +17,11 @@ test('chat rendering notices match the locked packages and their full license te
   assert.equal(license, packages[dir].license);
   const expected = [`### ${title} ${version} (${license})`, '', '```text', text(`${dir}/${file}`), '```'];
   assert.ok(notices.includes(expected.join('\n')), title);
+  if (title === 'highlight.js') {
+   const core = 'node_modules/lowlight/node_modules/highlight.js';
+   assert.equal(text(`${core}/LICENSE`), text(`${dir}/LICENSE`));
+   assert.ok(notices.includes(`uses highlight.js ${packages[core].version} under the same license`));
+  }
  }
 });
 
