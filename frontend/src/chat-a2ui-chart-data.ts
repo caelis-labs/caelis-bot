@@ -217,11 +217,9 @@ export function normalizePieChart(input: {
 
 export function formatChartNumber(value: number): string {
  if (!Number.isFinite(value)) return '0';
- const abs = Math.abs(value);
- const normalized = abs < 1e-12 ? 0 : value;
- const decimals = abs >= 1000 ? 0 : abs >= 100 ? 1 : 2;
- const fixed = normalized.toFixed(decimals);
- return fixed.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+ // Preserve the shortest round-tripping representation of the input.
+ // Space constraints belong to the plot, never the readout or text channel.
+ return String(value);
 }
 
 export function formatChartValue(value: number, unit?: string): string {
@@ -272,15 +270,22 @@ export function computeAxisScale(
  const safeMax = max <= min ? min + step : max;
 
  const ticks: number[] = [];
+ // Normally remove floating point noise. With a narrow range far from
+ // zero, rounding to 12 significant digits can collapse distinct ticks.
+ const addTick = (value: number) => {
+  const rounded = Number(value.toPrecision(12));
+  const tick = Math.abs(value - rounded) < (safeMax - min) * 1e-6 ? rounded : value;
+  if (tick !== ticks.at(-1)) ticks.push(tick);
+ };
  if (explicitMin !== undefined && explicitMax !== undefined) {
   const exactStep = niceStep(safeMax - min, target);
   const steps = Math.round((safeMax - min) / exactStep);
   if (steps >= 2 && steps <= 7 && Math.abs(min + steps * exactStep - safeMax) < 1e-9) {
-   for (let i = 0; i <= steps; i++) ticks.push(Number((min + i * exactStep).toPrecision(12)));
+   for (let i = 0; i <= steps; i++) addTick(min + i * exactStep);
    return {min, max: safeMax, ticks};
   }
   for (let i = 0; i <= target; i++) {
-   ticks.push(Number((min + ((safeMax - min) * i) / target).toPrecision(12)));
+   addTick(min + ((safeMax - min) * i) / target);
   }
   return {min, max: safeMax, ticks};
  }
@@ -288,7 +293,7 @@ export function computeAxisScale(
  const count = Math.min(8, Math.max(2, Math.round((safeMax - min) / step)));
  const finalStep = (safeMax - min) / count;
  for (let i = 0; i <= count; i++) {
-  ticks.push(Number((min + i * finalStep).toPrecision(12)));
+  addTick(min + i * finalStep);
  }
  return {min, max: safeMax, ticks};
 }

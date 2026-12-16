@@ -28,6 +28,13 @@ const pies = [
  'sharing = PieChart(slices=[{label:"Archive",value:7},{label:"Hot",value:3}],unit="TB",donut=true)',
 ].join('\n');
 
+const readings = [
+ 'root = Column([small,amount,near])',
+ 'small = LineChart(title="每笔处理费",categories=["周一","周二","周三","周四"],values=[0.001,0.003,0.002,0.004],unit="元",showValues=true)',
+ 'amount = BarChart(title="分站年度累计交易额",categories=["上海浦东服务中心","北京朝阳服务中心","深圳南山服务中心","广州越秀服务中心"],series=[{name:"本期交易金额（含税）",values:[127456789,143852907,140151348,165316899]},{name:"上年同期交易金额（含税）",values:[122345611,131071521,148131213,154891923]}],unit="元",showValues=true)',
+ 'near = LineChart(title="各区域月度订单",categories=["一月","二月","三月","四月","五月"],series=[{name:"华北",values:[262,335,358,410,369]},{name:"华东",values:[264,337,360,412,371]},{name:"华南",values:[266,339,362,414,373]}],unit="单",showValues=true)',
+].join('\n');
+
 export const a2uiChartRegression = String.raw`
 window.fixtureA2uiChartRegression = async (mode) => {
  const sources = ${JSON.stringify({delayed, geometry, pies})};
@@ -190,9 +197,46 @@ window.fixtureA2uiChartRegression = async (mode) => {
   await wait('English restored on same charts', () => total() === 'Total' && pieHeaders() === 'Item/Value/Share' && barHeader() === 'Category');
   frames.touchReadouts = ['donut circle', 'pie circle', 'multi-slice path'];
   frames.languages = ['en', 'zh-CN', 'en'];
+  snapshot.items = [{...items[0], id: 'readings', turnKey: 'readings', text: '<a2ui>\n' + ${JSON.stringify(readings)} + '\n</a2ui>'}];
+  revision++;
+  await wait('precision charts', () => row('readings')?.querySelectorAll('figure').length === 3);
+  const checkLabels = figure => {
+   const svg = figure.querySelector('svg');
+   const viewport = svg.getBoundingClientRect();
+   const boxes = [...svg.querySelectorAll('text')].map(el => el.getBoundingClientRect());
+   check(boxes.every(b => b.left >= viewport.left - 1 && b.right <= viewport.right + 1), 'clipped chart text');
+   check(boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+    a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)), 'overlapping chart text');
+  };
+  for (const width of [380, 960]) {
+   await resize(width);
+   const expected = [['0.003 元'], ['143852907 元', '131071521 元'], ['335', '337', '339']];
+   for (const [i, figure] of [...row('readings').querySelectorAll('figure')].entries()) {
+    checkLabels(figure);
+    const exact = () => expected[i].every(value => readout(figure)?.textContent.includes(value));
+    const hit = figure.querySelectorAll('.chat-a2ui-chart-hit-line, .chat-a2ui-chart-hit')[1];
+    hit.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    await wait('precise pointer reading', exact);
+    checkLabels(figure);
+    hit.dispatchEvent(new MouseEvent('mouseout', {bubbles: true}));
+    await wait('clear pointer reading', () => !readout(figure));
+    figure.focus({preventScroll:true});
+    check(document.activeElement === figure, 'chart not keyboard reachable');
+    const press = key => figure.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+    press('Home');
+    await wait('first reading', () => readout(figure)?.textContent.startsWith(['周一', '上海', '一月'][i]));
+    press('ArrowRight');
+    await wait('precise keyboard reading', exact);
+    checkLabels(figure);
+    press('Escape');
+    await wait('clear keyboard reading', () => !readout(figure));
+    figure.blur();
+   }
+  }
+  await resize(380);
   snapshot.items = items.filter(item => item.id === window.fixtureTarget);
   revision++;
-  await wait('capture reply is the only remaining message', () => !row(mode === 'charts-regression-pie' ? 'geometry' : 'pies'));
+  await wait('capture reply is the only remaining message', () => row(window.fixtureTarget)?.querySelector('figure') && !row('readings'));
   await scrollTo(0);
   window.fixtureExpected = {ok: true, mode, viewport: innerWidth, ...frames};
  } catch (error) {
