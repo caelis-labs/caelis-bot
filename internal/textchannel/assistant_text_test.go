@@ -169,7 +169,7 @@ func TestBundledChartCardProjection(t *testing.T) {
 		Status: "completed",
 		Text: "Summary\n\n<a2ui>\n" +
 			"root = Card(Column([line,pie]))\n" +
-			`line = LineChart(title="Latency",categories=["Mon","Tue"],series=[{name:"P95",values:[110,95]}],unit="ms")` + "\n" +
+			`line = LineChart(title="Latency",categories=["Mon","Tue","Wed","Thu"],series=[{name:"P95",values:[110,95,0.003,123456789.01]}],unit="ms")` + "\n" +
 			`pie = PieChart(title="Split",slices=[{label:"Read",value:75},{label:"Write",value:25}],unit="%")` + "\n" +
 			"</a2ui>",
 	}
@@ -179,6 +179,8 @@ func TestBundledChartCardProjection(t *testing.T) {
 		"| Category | P95 |",
 		"| Mon | 110 ms |",
 		"| Tue | 95 ms |",
+		"| Wed | 0.003 ms |",
+		"| Thu | 123456789.01 ms |",
 		"**Split**",
 		"| Item | Value | Share |",
 		"| Read | 75% | 75% |",

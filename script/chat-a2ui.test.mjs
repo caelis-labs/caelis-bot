@@ -827,6 +827,35 @@ test('deliverable resource-utilization.a2ui passes packaged checker and embeds o
  }
 });
 
+test('chart values retain the input precision in both channel languages and accessible tables', async () => {
+ const values = [0.001, 0.003, 0.002, 0.004, 123.456, 123456789.01];
+ assert.equal(formatChartValue(-0.0001, '%'), '-0.0001%');
+ assert.equal(formatChartValue(1e-14), '1e-14');
+ assert.equal(formatChartValue(-0), '0');
+ const axis = computeAxisScale([123456789.0001, 123456789.0005], {includeZero: false});
+ assert.ok(axis.ticks.length >= 2 && axis.ticks.every((t, i) => !i || t > axis.ticks[i - 1]));
+ const {createServer} = await import('vite');
+ const server = await createServer({server:{middlewareMode:true, watch:null, hmr:false}, optimizeDeps:{noDiscovery:true}});
+ try {
+  const views = await server.ssrLoadModule('/src/ChatA2uiCharts.tsx');
+  for (const kind of ['LineChart', 'BarChart', 'PieChart']) {
+   const categories = values.map((_, i) => 'Day ' + i);
+   const args = kind === 'PieChart'
+    ? {slices: values.map((value, i) => ({label: categories[i], value})), donut: true}
+    : {categories, values, showValues: true};
+   const body = 'root = ' + kind + '(unit="元",' + Object.entries(args).map(([k,v]) => k + '=' + JSON.stringify(v)).join(',') + ')';
+   const html = renderToStaticMarkup(createElement(views['Chat' + kind + 'View'], {...args, unit: '元'}));
+   const en = projectChannelCard(body, false);
+   const zh = projectChannelCard(body, true);
+   for (const [i, value] of values.entries()) {
+    const row = '| Day ' + i + ' | ' + value + ' 元 |';
+    assert.ok(en.includes(row) && zh.includes(row), kind + ' ' + row);
+    assert.ok(html.includes('<td>' + value + ' 元</td>'), kind + ' table ' + value);
+   }
+  }
+ } finally { await server.close(); }
+});
+
 test('chart data normalization, axis scaling, and formatting preserve small values and bounds', () => {
  const res = normalizeCartesianChart({
   categories: ['内存', 'CPU', 'Ceph', 'SFS', 'OSS'],
