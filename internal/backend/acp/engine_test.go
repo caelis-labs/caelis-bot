@@ -220,6 +220,13 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 		}
 	}
 	if a.mode == "memory-input" {
+		if strings.HasSuffix(text, "fixture-resident-input memory-refuse") {
+			return wire.PromptResponse{}, wire.NewInvalidParams(nil)
+		}
+		if strings.HasSuffix(text, "fixture-resident-input memory-disconnect") {
+			os.Exit(0)
+		}
+
 		// Echo this request only, even after an accepted turn or session/load.
 		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, text)
 	}

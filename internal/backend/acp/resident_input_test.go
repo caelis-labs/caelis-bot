@@ -25,7 +25,7 @@ func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
 			options.Agent.nativeWorkspaceDiscovery = mode == "native discovery"
 			const seed = "Notebook fixture\n"
 			const rules = "# Personal Agent\nA synthetic user rule.\n"
-			contextAvailable := true
+			contextReads := 0
 			rulesReads := 0
 			tools := &api.ToolConnection{
 				Command:           options.Agent.Command,
@@ -39,11 +39,8 @@ func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
 					return filepath.Join(options.Directory, "fixture-mcp.json"), nil
 				},
 				PrepareContext: func(context.Context) (api.ContextSeed, error) {
-					if contextAvailable {
-						contextAvailable = false
-						return api.ContextSeed{Text: seed}, nil
-					}
-					return api.ContextSeed{}, nil
+					contextReads++
+					return api.ContextSeed{Text: seed}, nil
 				},
 			}
 			open := func() *Engine {
@@ -91,6 +88,9 @@ func TestACPResidentInputAcrossTurnsAndReconnect(t *testing.T) {
 				t.Fatal("reconnect lost the original native session")
 			}
 			submit("after-reconnect", "", false)
+			if contextReads != 1 {
+				t.Fatalf("prepared resident context %d times", contextReads)
+			}
 			if mode == "native discovery" && rulesReads != 0 {
 				t.Fatal("native workspace discovery also received host rule injection")
 			}
