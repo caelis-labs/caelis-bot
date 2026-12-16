@@ -10,7 +10,7 @@ test('chat rendering notices match the locked packages and their full license te
  const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trimEnd();
  const notices = text('ASSET-LICENSE.md');
  const {packages} = JSON.parse(text('package-lock.json'));
- for (const [title, file] of [['highlight.js', 'LICENSE'], ['lowlight', 'license'], ['KaTeX', 'LICENSE']]) {
+ for (const [title, file] of [['highlight.js', 'LICENSE'], ['lowlight', 'license'], ['Pele', 'LICENSE'], ['KaTeX', 'LICENSE']]) {
   const dir = `node_modules/${title.toLowerCase()}`;
   const {version, license} = JSON.parse(text(`${dir}/package.json`));
   assert.equal(version, packages[dir].version);
