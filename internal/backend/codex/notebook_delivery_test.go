@@ -21,7 +21,7 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := time.Date(2026, 2, 20, 23, 59, 0, 0, zone)
-	for _, scenario := range []string{"expire", "card", "undelivered", "busy", "cancelled", "edit", "replacement", "hold", "lease", "companion", "note", "path citation", "lost snapshot", "link", "directory link", "hardlink", "delayed", "unknown receipt", "history only", "no owner", "commentary"} {
+	for _, scenario := range []string{"expire", "card", "undelivered", "busy", "cancelled", "edit", "replacement", "hold", "lease", "companion", "note", "report.py", "files.csv", "extensionless relative", "path citation", "lost snapshot", "link", "directory link", "hardlink", "delayed", "unknown receipt", "history only", "no owner", "commentary"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
@@ -94,6 +94,12 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 				write(filepath.Join(dir, "style.css"), "")
 			case "note":
 				write(filepath.Join(vault.Path(), "MEMORY.md"), "[keep]("+destination+")")
+			case "report.py":
+				write(filepath.Join(vault.Path(), scenario), "source = r'"+path+"'\n")
+			case "files.csv":
+				write(filepath.Join(vault.Path(), scenario), "source,path\nreport,"+path+"\n")
+			case "extensionless relative":
+				write(filepath.Join(vault.Path(), "manifest"), "./"+destination+"\n")
 			case "path citation":
 				other := item
 				other.ID = "path-only"
