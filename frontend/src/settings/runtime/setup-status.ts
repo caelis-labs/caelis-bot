@@ -29,3 +29,13 @@ export function botSessionStatusKey(state:SetupState,session:BotSession,selected
   default:return 'runtime.statusUnknown';
  }
 }
+
+export function modelSourceStatus(state:SetupState|undefined, pendingOrFailed:boolean) {
+ if (!state || pendingOrFailed || state.loginPending || state.catalogStale || state.catalogRefreshing) return 'settings.connectionUnknown';
+ switch (state.state) {
+  case 'ready': return 'runtime.connected';
+  case 'missing':
+  case 'login': return 'runtime.notConnected';
+  default: return 'settings.connectionUnknown';
+ }
+}

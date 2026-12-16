@@ -38,11 +38,70 @@ func (w *localWorkers) WorkerModelProfiles(ctx context.Context, _ string) ([]api
 	return listing.Profiles, err
 }
 
-func (w *localWorkers) QueryWorkerModelProfiles(ctx context.Context, _ string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+func (w *localWorkers) QueryWorkerModelProfiles(ctx context.Context, machine string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
 	if w.queryCatalog == nil {
 		return api.ModelProfileListing{}, errors.New("Worker model profiles are unavailable")
 	}
-	return w.queryCatalog(ctx, q)
+	listing, err := w.queryCatalog(ctx, q)
+	if err == nil && machine == "" {
+		w.markDelegateDefault(ctx, &listing)
+	}
+	return listing, err
+}
+
+// Resolve only the selected source. Never start an inactive execution owner
+// or substitute the catalog recommendation for a workspace-dependent default.
+func (w *localWorkers) markDelegateDefault(ctx context.Context, listing *api.ModelProfileListing) {
+	w.settingsMu.Lock()
+	w.mu.Lock()
+	w.reloadSettingsLocked()
+	runtime := w.defaultRuntime
+	follow := runtime == "conversation"
+	var owner api.WorkRuntime
+	if follow {
+		runtime, owner = w.admissionOwnerLocked(ctx)
+	}
+	w.mu.Unlock()
+	i := slices.IndexFunc(listing.Sources, func(s api.ModelProfileSource) bool { return s.Source == runtime })
+	if i < 0 {
+		w.settingsMu.Unlock()
+		return
+	}
+	source := &listing.Sources[i]
+	work, err := w.defaultWorkModel()
+	w.settingsMu.Unlock()
+	if err != nil {
+		return
+	}
+	d := &api.DelegateDefault{Status: "unavailable"}
+	source.DelegateDefault = d
+	if source.Status != "ready" || source.Stale || source.Refreshing {
+		return
+	}
+	if follow {
+		reader, ok := owner.(conversationExecutionReader)
+		if !ok {
+			return
+		}
+		work, err = reader.ConversationExecution(ctx)
+		if err != nil || work.Model == "" {
+			return
+		}
+	}
+	if work.Model == "" {
+		d.Status = "runtime"
+		return
+	}
+	for _, p := range listing.Profiles {
+		if p.Harness != runtime || p.Model.Model != work.Model {
+			continue
+		}
+		if work.Effort != "" && api.ValidateWorkExecution(work, []api.ModelOption{p.Model}) != nil {
+			return
+		}
+		*d = api.DelegateDefault{Status: "resolved", Profile: p.ID, Model: work.Model, Effort: work.Effort}
+		return
+	}
 }
 
 func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfileQuery) (api.ModelProfileListing, error) {

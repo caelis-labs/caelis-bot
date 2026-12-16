@@ -122,3 +122,73 @@ func TestLocalCodexProfilesUseSettingsCatalogBeforeOpeningExecutionOwner(t *test
 		t.Fatal("catalog attempted to connect to the stale Codex execution owner")
 	}
 }
+
+func TestDelegateDefaultMatchesNewWork(t *testing.T) {
+	ctx := t.Context()
+	const model = "gpt-6.3-astra"
+	worker := &profileFixture{workerFixture: &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}}
+	pool := workPool(t.TempDir(), "codex", nil)
+	pool.resident = worker
+	pool.choices = map[string]api.WorkExecutionSettings{"codex": {Model: model, Effort: "xhigh"}}
+	stale := false
+	pool.queryCatalog = func(_ context.Context, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+		var listing api.ModelProfileListing
+		for _, id := range []string{"caelis", "codex"} {
+			if q.Source != "" && id != q.Source {
+				continue
+			}
+			models := []api.ModelOption{{Model: model, Default: true, DefaultEffort: "medium", Efforts: []string{"medium", "xhigh"}}, {Model: "codex-model"}}
+			listing.Sources = append(listing.Sources, api.ModelProfileSource{Source: id, Status: "ready", Stale: stale, Count: len(models)})
+			listing.Profiles = append(listing.Profiles, profilesFor(id, id, models)...)
+		}
+		return listing, nil
+	}
+	read := func(source string) *api.DelegateDefault {
+		t.Helper()
+		l, err := pool.QueryWorkerModelProfiles(ctx, "", api.ModelProfileQuery{Source: source})
+		if err != nil || l.Profiles[0].Model.DefaultEffort != "medium" || !l.Profiles[0].Model.Default {
+			t.Fatal(l, err)
+		}
+		if len(l.Sources) == 2 && l.Sources[0].DelegateDefault != nil {
+			t.Fatal("wrong source")
+		}
+		return l.Sources[len(l.Sources)-1].DelegateDefault
+	}
+	if read("caelis") != nil {
+		t.Fatal("filtered source received codex preferences")
+	}
+	for _, tc := range []struct{ runtime, model, effort string }{{"codex", model, "xhigh"}, {"conversation", "codex-model", ""}} {
+		pool.defaultRuntime = tc.runtime
+		d := read("")
+		if d == nil || d.Status != "resolved" || d.Profile != api.WorkerProfileID("codex", tc.model) || d.Model != tc.model || d.Effort != tc.effort || *read("codex") != *d {
+			t.Fatal(d)
+		}
+		in := api.WorkStart{ID: tc.runtime, TaskStart: api.TaskStart{RequestID: tc.runtime}}
+		if _, err := pool.BindWork(ctx, in.TaskStart, in.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.StartWork(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		got := worker.startsWith[len(worker.startsWith)-1]
+		if got.Model != d.Model || got.Effort != d.Effort {
+			t.Fatal(got, d)
+		}
+	}
+	pool.defaultRuntime = "codex"
+	stale = true
+	if got := read(""); got == nil || *got != (api.DelegateDefault{Status: "unavailable"}) {
+		t.Fatal(got)
+	}
+	stale = false
+	for _, v := range []api.WorkExecutionSettings{{Model: "retired"}, {Model: model, Effort: "invalid"}, {}} {
+		pool.choices["codex"] = v
+		want := "unavailable"
+		if v.Model == "" {
+			want = "runtime"
+		}
+		if got := read(""); got == nil || *got != (api.DelegateDefault{Status: want}) {
+			t.Fatal(got)
+		}
+	}
+}

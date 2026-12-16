@@ -109,14 +109,24 @@ type ModelProfileQuery struct {
 	Refresh bool   `json:"refresh,omitempty"`
 }
 
+// DelegateDefault describes a new task with both profile and effort omitted.
+// An empty effort is intentionally left to the runtime.
+type DelegateDefault struct {
+	Status  string `json:"status"`
+	Profile string `json:"profile,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+}
+
 type ModelProfileSource struct {
-	Source     string `json:"source"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	UpdatedAt  string `json:"updatedAt,omitempty"`
-	Stale      bool   `json:"stale,omitempty"`
-	Refreshing bool   `json:"refreshing,omitempty"`
-	Count      int    `json:"count"`
+	DelegateDefault *DelegateDefault `json:"delegateDefault,omitempty"`
+	Source          string           `json:"source"`
+	Name            string           `json:"name"`
+	Status          string           `json:"status"`
+	UpdatedAt       string           `json:"updatedAt,omitempty"`
+	Stale           bool             `json:"stale,omitempty"`
+	Refreshing      bool             `json:"refreshing,omitempty"`
+	Count           int              `json:"count"`
 }
 
 type ModelProfileListing struct {
