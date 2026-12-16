@@ -10,6 +10,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {readableChatReply, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
+import {recoverChatText} from '../frontend/src/chat-a2ui-recovery.ts';
 import {chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
 import {chatTurnImages, mediaReference, resolveMediaURL, retainedChatImage, selectedPreviewImage} from '../frontend/src/chat-a2ui-media.ts';
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
@@ -290,6 +291,17 @@ test('an invalid or truncated region leaves later Markdown and valid surfaces in
  }
  assert.equal(render('<a2ui>\nroot = Text("truncated")\n' + two).blocks.length, 2);
  assert.equal(render('<a2ui>\nmalformed\n\n## Inside closed block\n</a2ui>').blocks[0].closed, true);
+});
+
+test('only final unclosed blocks release a plain trailing paragraph without syntax', () => {
+ for (const eol of ['\n','\r\n']) {
+  const prefix = ['Before','','<a2ui>', 'root = Card(broken)', '', ''].join(eol);
+  const source = prefix + '保留后文。';
+  assert.doesNotMatch(render(source,true).html, /保留后文/);
+  assert.match(render(source).html, /Before[\s\S]*surface-1[\s\S]*保留后文。/);
+  assert.doesNotMatch(render(prefix+'secret = Text("private")').html, /secret|private/);
+  assert.doesNotMatch(render(source + eol + '</a2ui>').html, /保留后文/);
+ }
 });
 
 test('desktop blocks preserve stable Markdown chunks', () => {
@@ -740,7 +752,7 @@ test('template charts check literal fields and known lengths independently of ro
  }
 });
 
-test('template charts render valid rows and localize missing or invalid row data in place', async () => {
+test('chat omits invalid chart rows while channels keep their static projection', async () => {
  const {createServer} = await import('vite');
  const server = await createServer({server:{middlewareMode:true,watch:null,hmr:false}, optimizeDeps:{noDiscovery:true}});
  try {
@@ -760,8 +772,7 @@ test('template charts render valid rows and localize missing or invalid row data
     assert.match(view(0), /<svg.*A.*7/, kind);
     for (const row of [1, 2]) {
      const html = view(row);
-     assert.match(html, /Report.*Chart data is missing or invalid\./, kind);
-     assert.doesNotMatch(html, /<svg|@path|neon/);
+     assert.equal(html, '', kind);
     }
    });
    for (const [chinese, fallback] of [[false, 'Chart data is missing or invalid.'], [true, '图表数据不完整或有误，无法显示。']]) {
@@ -899,4 +910,31 @@ test('A2UI file attachments drop fixed 320px width and wire Web surface renderin
  assert.doesNotMatch(panel, /a2ui=\{!isWebSurface\(\)/);
  assert.doesNotMatch(panel, /file\.a2ui && !isWebSurface\(\)/);
  assert.match(panel, /ChatA2uiSubmission\.Provider value=\{isWebSurface\(\) \? null : a2uiSubmission\}/);
+});
+
+test('recovery reads only literal text and complete table rows on unconditional paths', () => {
+ const source = [
+  '$/value = "hidden"',
+  'root = Card(Column([Text("Next pickup"), row, table, missing, action, secret, conditional, Text($/value)]))',
+  'row = Row([Text("Tuesday"), Text("12:30")])',
+  'table = Table(headers=["Route","Minutes"],rows=[["Bus",40],["Train"]])',
+  'action = Button(Text("Send"),action=Event("submit",{value:$/value},userMessage="Send {value}"))',
+  'secret = TextField("Code",$/value,variant="obscured")',
+  'conditional = Show(false,Text("inactive"))',
+  'unrelated = Text("orphan")',
+ ].join('\n');
+ assert.ok(inspectChatSurface(source).diagnostic);
+ assert.equal(recoverChatText(source), 'Next pickup\nTuesday\n12:30\nRoute Bus · Minutes 40');
+ assert.equal(recoverChatText('root = Column([Text("Ready"),root])'), 'Ready');
+});
+
+test('recovery never promotes source, action arguments, unsafe paths or damaged payloads', () => {
+ for (const body of [
+  'root = Text("broken"', 'root = Column([missing])', 'root = Text("a")\nsurface chat\nroot = Text("b")',
+  'root = Button(Text("Click"),action=openUrl("https://example.test"))',
+  'root = Image("data:image/png;base64,AAAA")', 'root = Text("file:///private/tmp/a")',
+  'root = Text("root = Card(foo)")', 'root = Text("https://example.test")', 'root = Text("<a2ui>")',
+  'root = Text("'+ 'x'.repeat(262144) +'")', 'root = Text("'+ 'x'.repeat(1025) +'")',
+  '$/__proto__/unsafe = 1\nroot = Text("x")',
+ ]) assert.equal(recoverChatText(body), '', body.slice(0, 60));
 });

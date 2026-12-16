@@ -1,7 +1,8 @@
 // Run after npm run build. Supply CHROME_PATH for another Chromium installation.
 // Both compiled entry points run against synthetic data in a disposable profile.
 import {preview} from 'vite';
-import {spawn} from 'node:child_process';
+import {exerciseDiagnostics, exerciseRecovery} from './chat-a2ui-recovery-fixture.mjs';
+import {execFileSync, spawn} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -75,11 +76,18 @@ try {
  await call('Page.navigate',{url:origin+path});
  for(let i=0;i<100 && !(await evaluate(`location.href===${JSON.stringify(origin+path)} && !!document.querySelector('.chat-scroll')`));i++)await sleep(100);
  if(!(await evaluate(`!!document.querySelector('.chat-scroll')`))) throw Error('Missing History on '+surface+' '+errors.join('\n'));
- const result=await evaluate(`(${scenario})(${count},${JSON.stringify(surface)})`);
+ const result=await evaluate(`(${scenario})(${JSON.stringify(count)},${JSON.stringify(surface)})`);
  if(errors.length) throw Error(errors.join('\n'));
  if(count) {
   const {data}=await call('Page.captureScreenshot',{format:'png'});
-  writeFileSync(join(output,`${surface}-${count}.png`),Buffer.from(data,'base64'));
+  writeFileSync(join(output,`${surface}-${scenario === exerciseRecovery ? "recovery" : count}.png`),Buffer.from(data,'base64'));
+ }
+ if (scenario === exerciseRecovery && surface === 'desktop') {
+  await call('Page.navigate',{url:origin+'/a2ui-authoring/a2ui-preview.html'});
+  for(let i=0;i<100 && !(await evaluate(`!!document.querySelector('input[accept=".a2ui"]')`));i++)await sleep(50);
+  await evaluate(`(${exerciseDiagnostics})()`);
+  const {data}=await call('Page.captureScreenshot',{format:'png'});
+  writeFileSync(join(output,'author-diagnostic.png'),Buffer.from(data,'base64'));
  }
  return result;
 } finally {
@@ -92,19 +100,26 @@ try {
 }
 
 try {
- const results = [];
- for(const surface of ['desktop','web']) {
-  console.log(surface, 'upward:',await runCase(surface,exerciseUpward));
-  for(const count of [20,100]) {
-   const result = await runCase(surface, exercise, count);
-   console.log(JSON.stringify(result.summary));
-   results.push(result);
-   writeFileSync(join(output,'frames.json'),JSON.stringify(results,null,2));
+ if (process.argv.includes('--recovery')) {
+  const file = 'script/fixtures/a2ui/list-detail.a2ui';
+  const {fragment} = JSON.parse(execFileSync(process.execPath,['frontend/dist/a2ui-authoring/a2ui-check.mjs',file]));
+  const sample = {source:readFileSync(file,'utf8'),fragment};
+  for (const surface of ['desktop','web']) console.log(await runCase(surface,exerciseRecovery,sample));
+ } else {
+  const results = [];
+  for(const surface of ['desktop','web']) {
+   console.log(surface, 'upward:',await runCase(surface,exerciseUpward));
+   for(const count of [20,100]) {
+    const result = await runCase(surface, exercise, count);
+    console.log(JSON.stringify(result.summary));
+    results.push(result);
+    writeFileSync(join(output,'frames.json'),JSON.stringify(results,null,2));
+   }
   }
+  const failures=results.flatMap(({summary})=>summary.failures.map(issue=>`${summary.surface}/${summary.count} ${issue}`));
+  if(failures.length) throw Error(failures.join('\n'));
+  console.log('Form replay:',await runCase('desktop',exerciseReceipts));
  }
- const failures=results.flatMap(({summary})=>summary.failures.map(issue=>`${summary.surface}/${summary.count} ${issue}`));
- if(failures.length) throw Error(failures.join('\n'));
- console.log('Form replay:',await runCase('desktop',exerciseReceipts));
  console.log('PASS',output);
 } finally {
  await server.close();

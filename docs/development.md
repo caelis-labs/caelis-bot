@@ -168,8 +168,10 @@ the original message's Session. An unavailable original shows refusal in its
 own interaction. Local control updates and reading history make no deliveries.
 The composer draft remains independent. The card stays editable after sending, and reopening history renders its initial values
 without sending anything. Saved root `Form` replies continue to work. The pet bubble
-shows the prose. On desktop, unavailable cards offer expandable source and validation
-details. Text channels display a short unavailable-card label.
+shows the prose. Desktop and Web chat replace failed cards with bounded
+literal text or table rows from unconditional layouts. Otherwise they drop the
+slot. Only the authoring preview exposes source and validation diagnostics.
+Text channels display a short unavailable-card label.
 
 The desktop chat fusion browser fixture uses the built React frontend and an
 isolated loopback transport to the Go chat service. Build with
@@ -211,6 +213,11 @@ is the seventh card in the multi-card regression. [Flow and timeline](../script/
 exercises a branching flow, dated events and a 30-day trend. Line and bar charts
 accept up to 60 inline labels and points per series. Bound arrays, ordinary
 lists and pie slices keep the 12-entry limit.
+
+After the frontend build, run `node script/chat-a2ui-scroll-browser.mjs --recovery`
+for synthetic desktop and Web checks of pinned file placement, streaming,
+failed reads, renderer exceptions, static recovery, omission and replay.
+Screenshots are under `.cache/a2ui-scroll/`.
 
 Run `npm run build` and `node script/chat-a2ui-scroll-browser.mjs` with Node 24
 and local Chrome (`CHROME_PATH` overrides detection). The test serves the built

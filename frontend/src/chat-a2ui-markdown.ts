@@ -13,7 +13,7 @@ declare module 'micromark-util-types' {
  }
 }
 
-function chatA2uiSyntax(source: string): Extension {
+function chatA2uiSyntax(source: string, receiving: boolean): Extension {
  const block: Construct = {
   name: 'chatA2ui',
   concrete: true,
@@ -26,6 +26,14 @@ function chatA2uiSyntax(source: string): Extension {
    const open = chatA2uiOpen.test(line);
    if (!open && !(line.length === rest.length && partialChatA2uiOpen.test(line))) return nok;
    const range = open ? chatA2uiEnvelope(source, offset) : {end: source.length, close: undefined};
+   // An interrupted final answer may resume with an ordinary sentence.
+   // Only return a whole plain suffix after a blank line. Never expose a
+   // growing definition or reinterpret any of its syntax as Markdown.
+   if (!receiving && open && range.close === undefined) {
+    const region = source.slice(offset, range.end);
+    const boundary = region.trimEnd().search(/\r?\n[ \t]*\r?\n(?=\p{L}[\p{L}\p{M}\p{N} \t，。！？、：,.!?’'“”]*$)/u);
+    if (boundary >= 0) range.end = offset + region.indexOf('\n', boundary) + 1;
+   }
    const end = range.close === undefined && range.end < source.length
     ? range.end - (source.slice(range.end - 2, range.end) === '\r\n' ? 2 : 1)
     : range.end;
@@ -84,7 +92,7 @@ type ParserData = {micromarkExtensions?: Extension[]; fromMarkdownExtensions?: M
 
 export function remarkChatA2ui(this: {data(): object}, {source, receiving = false, blockOffset = 0}: {source: string; receiving?: boolean; blockOffset?: number}) {
  const data = this.data() as ParserData;
- (data.micromarkExtensions ??= []).push(chatA2uiSyntax(source));
+ (data.micromarkExtensions ??= []).push(chatA2uiSyntax(source, receiving));
  (data.fromMarkdownExtensions ??= []).push(markdownExtension(source, receiving, blockOffset));
 }
 
@@ -121,7 +129,7 @@ export function inlineReceiptKeys(reply: string, text: string) {
 // Slice around the Markdown nodes to preserve literal examples and definitions.
 export function readableChatReply(source: string, receiving: boolean, placeholder: string): string {
  if (!/^<a2/m.test(source)) return source;
- const tree = fromMarkdown(source, {extensions: [chatA2uiSyntax(source)], mdastExtensions: [markdownExtension(source, receiving, 0)]});
+ const tree = fromMarkdown(source, {extensions: [chatA2uiSyntax(source, receiving)], mdastExtensions: [markdownExtension(source, receiving, 0)]});
  let offset = 0, prose = '';
  for (const node of tree.children) {
   if (node.data?.hName !== 'chat-a2ui-block' || !node.position) continue;

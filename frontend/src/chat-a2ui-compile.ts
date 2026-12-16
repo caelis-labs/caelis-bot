@@ -245,9 +245,7 @@ function renderBudget(components: ChatComponent[]) {
  return cost('root') <= maxChatInstances;
 }
 
-// A synchronous consumer can read the validated surface while the processor
-// owns it. It may only retain data derived from that surface.
-export function inspectChatSurface(body: string, visit?: (message: CreateSurfaceMessage, surface: SurfaceModel) => void): Result {
+export function parseChatSurface(body: string): Result {
  const screened = sourceIssue(body);
  if (screened) return {diagnostic: screened};
  let create;
@@ -268,6 +266,17 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
  if (!components?.length || components.length > 40) {
   return {diagnostic: {code: 'component-count', reason: 'Use a root tree with up to 40 components.', limit: 40}};
  }
+ return {message: create};
+}
+
+// A synchronous consumer can read the validated surface while the processor
+// owns it. It may only retain data derived from that surface.
+export function inspectChatSurface(body: string, visit?: (message: CreateSurfaceMessage, surface: SurfaceModel) => void): Result {
+ const parsed = parseChatSurface(body);
+ if (!parsed.message) return parsed;
+ const create = parsed.message;
+ const opening = create.createSurface;
+ const components = opening.components!;
  const initial = dataIssue(opening.dataModel, 'dataModel') ?? valueIssue(opening.dataModel, 'dataModel');
  if (initial) return {diagnostic: initial};
  const rootForm = components.some(component => component.id === 'root' && component.component === 'Form');

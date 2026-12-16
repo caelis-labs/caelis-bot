@@ -71,6 +71,7 @@ function localImageDestination(url: string, image: boolean) {
 }
 
 const unavailableImage='#chat-image-unavailable';
+const unavailableCard='#chat-card-unavailable';
 
 function linkTargetOf(href: unknown, links?: ChatLink[]) {
  const match = typeof href === 'string' && href.match(/^#chat-file-(\d+)$/);
@@ -111,7 +112,10 @@ function MarkdownParagraph({node,children}: React.ComponentProps<'p'> & ExtraPro
  const {a2ui, replyKey, report, links} = useContext(MarkdownChunkContext);
  const child = node?.children.length === 1 ? node.children[0] : undefined;
  const target = child?.type === 'element' && child.tagName === 'a' ? linkTargetOf(child.properties.href, links) : undefined;
- if (a2ui === 'final' && target?.file.a2ui) {
+ if (a2ui && child?.type === 'element' && child.properties.href === unavailableCard) return null;
+ if (a2ui && child?.type === 'text' && /^\[[^\]\n]*\]\([^\n)]*\.a2ui(?:#[^\n)]*)?$/i.test(child.value)) return null;
+ if (a2ui && target?.file.a2ui) {
+  if (a2ui !== 'final') return null;
   return <ChatA2uiAttachment key={target.file.id} file={target.file} replyKey={replyKey} report={report}/>;
  }
  return <p>{children}</p>;
@@ -183,7 +187,10 @@ const MarkdownChunk=memo(function MarkdownChunk({source,start,receiptKey,report,
  const transformURL:NonNullable<Options['urlTransform']> = (url,attribute) => {
   const external=messageURL(url);
   if(external)return external;
-  const index = scopedLinks.get(decodedDestination(url));
+  const destination = decodedDestination(url);
+  const index = scopedLinks.get(destination);
+  // Suppress unbound card paragraphs without granting a path a file handle.
+  if (a2ui && index === undefined && attribute === 'href' && /\.a2ui(?:#.*)?$/i.test(destination)) return unavailableCard;
   return index === undefined
    ? (localImageDestination(url,attribute==='src')?unavailableImage:'')
    : `#chat-file-${index}`;

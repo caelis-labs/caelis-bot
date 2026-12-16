@@ -1,4 +1,5 @@
-import {useCallback, useId, useState, type CSSProperties, type PointerEvent} from 'react';
+import {useCallback, useContext, useId, useState, type CSSProperties, type PointerEvent} from 'react';
+import {ChatA2uiMediaScope} from './ChatA2uiMediaScope';
 import {useI18n} from './i18n';
 import {
  computeAxisScale,
@@ -80,6 +81,7 @@ function useChartWidth() {
 
 function ChartUnavailable({title, weight}: {title?: string; weight?: number}) {
  const {t} = useI18n();
+ if (!useContext(ChatA2uiMediaScope).authoring) return null;
  return <div className="chat-a2ui-failure" style={{flex: weight}}>
   {title && <strong>{title} · </strong>}{t('chat.a2uiChartUnavailable')}
  </div>;

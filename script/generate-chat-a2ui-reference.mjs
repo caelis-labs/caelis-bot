@@ -19,18 +19,40 @@ if (signatures.length !== 2 || signatures.some(section => !section.includes('•
 
 const local = `# Present results with A2UI
 
-Use a card without waiting to be asked when it helps the user scan several
-records, compare trade-offs, see a trend or choose a next step. Use plain text
-for a single fact, a short update or a simple answer. Respect the requested
-format. Lead with the conclusion in prose and put the card where its details
-belong. Prefer one or two cards. For longer reports, group related results
-under short headings. Desktop and Web display cards as the user scrolls.
-On Telegram and Weixin, keep the whole reply within 12 cards including files.
-Summarize any extra results in text. The file checker validates one card at a time.
+Lead with the takeaway. Keep simple comparisons and short updates in plain text.
+Use a card where it saves reading or makes a pattern clear. Prefer \`FlowChart\`
+over Markdown arrows for processes. A frontend prototype can use local controls
+to demonstrate a state change. Check [signatures](#catalog-signatures) and
+[interactions](#interaction-and-fallback) before guessing.
+Desktop and Web display cards as the user scrolls. On Telegram and Weixin,
+stay within 12 cards including files and summarize the rest.
 
-Use the [examples](#everyday-examples), [interaction rules](#interaction-and-fallback),
-[layout](#compose-the-card), [bindings](#bind-data-and-actions), [file preview](#preview-and-deliver-a-file)
-and [signatures](#catalog-signatures) as needed.
+## Check and embed a file
+
+For complex cards, prefer a UTF-8 Notebook \`.a2ui\` file containing only the
+Express body. From Notebook, run \`node "<skill-assets>/a2ui-check.mjs" "trip.a2ui"\`
+with Node.js 24+. Fix diagnostics and recheck after every edit. If the check
+fails, give the useful result in prose.
+
+After it passes, preview when layout or interaction needs checking. Add
+\`--preview "new-preview.html"\` or open the file in the [offline preview](../assets/a2ui-preview.html).
+Try narrow and wide layouts and exercise local controls. Choose companion images
+for relative files. Only claim visual verification after viewing the result.
+
+In Caelis and Codex, append the exact returned \`fragment\` (including \`#sha256=\`)
+to the file path. Put the link in its own paragraph where the card belongs.
+Replace the example pin with the checked digest.
+
+\`\`\`markdown
+The market opens at ten.
+
+[Travel plan](trip.a2ui#sha256=…)
+
+Bring a raincoat.
+\`\`\`
+
+The pin allows recovery of that version if the snapshot is missing. Desktop-only
+absolute paths outside Notebook require a pin and the unchanged file.
 
 ## Everyday examples
 
@@ -53,10 +75,10 @@ stop = Row([Text($place),Text($time)],justify="spaceBetween")
 ### Compare shared fields
 
 \`\`\`text
-The train saves 20 minutes for an extra $5.
+The train is fastest. The bus costs least.
 
 <a2ui>
-root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"]])
+root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"],["Taxi","35 min","$22"],["Ferry","50 min","$6"]])
 </a2ui>
 \`\`\`
 
@@ -147,18 +169,16 @@ send = Button(Text("Suggest a route"),enabled=present($/mode),action=Event("subm
   exact choices. A card cannot grant permission, run tools or prove success.
   If an outcome is unknown, check the original receipt without repeating the action.
 - Telegram and Weixin show the initial card as static Markdown, including
-  data, fields and button labels. If a card cannot be validated or displayed,
-  give the useful result in text. For an unavailable channel card, point to the
-  original in Caelis Bot chat and retain the original delivery receipt.
+  data, fields and button labels. Keep essential results in prose so the reply
+  still makes sense if chat shows only static text or omits a broken card.
 
 ## Compose the card
 
-- Group related elements with Column, place peers with Row, and frame the result with Card. Use \`gap="tight"\` for a label and its detail, \`gap="roomy"\` between sections, and Card's \`padding="roomy"\` for more breathing room. The default is \`normal\`.
-- Use Row or Column's \`justify\` on its main axis and \`align\` on its cross axis. Use \`weight\` on direct children for relative space. For two panes, set \`narrow="stack"\` on Row. For a short icon-and-label group, use \`narrow="wrap"\`.
-- Use \`width="compact"\` or \`width="reading"\` on the group to center it at a readable width. Use \`width="fill"\` on a card or group that needs the full chat measure. Use \`fill=true\` on Button to align it with a field, plus \`variant="primary"\` for the main action or \`"borderless"\` for a quiet action. Use bound \`selected\` and \`align="start"\` for a list of choices.
-- Use Text variants \`"heading"\`, \`"title"\` and \`"caption"\` for sections, labels and detail. Use the default theme and label each state in text. Text and Icon support the success, warning and danger tones. Icon's optional \`variant="badge"\` and \`tone="accent"\` emphasize a decorative glyph. Icon accepts the v1.0 names or \`{svgPath:"…"}\` in a 24 × 24 view box. Bind the name or path when the icon changes with state. Text supports basic Markdown formatting.
-- Image takes a URL or data binding. Use HTTP(S), a same-origin relative URL, or an inline \`data:image/…\` URL. Describe informative images. In chat, a retained image link or an image attached or generated in the same turn can also be referenced by its authorized handle or matching name. \`asset:caelis-avatar\` continues to work in saved cards.
-- Use grouped bars for related series and \`donut=true\` for a ring. Grid and Cell support equal columns and spans.
+- Group sections with Column and Card. Use \`gap="tight"\` within a group and \`gap="roomy"\` between sections. For peers, use Row with \`narrow="stack"\` or \`narrow="wrap"\`. Use Grid and Cell for equal columns and spans.
+- Center groups with \`width="compact"\` or \`"reading"\`. Use \`"fill"\` for wide cards. Set \`weight\` on direct children for relative space. Use \`fill=true\` on a Button aligned with a field.
+- Text supports basic Markdown, \`"heading"\`, \`"title"\` and \`"caption"\`. Label states in words. Icon accepts v1.0 names or \`{svgPath:"…"}\` in a 24 × 24 view box.
+- Describe images. Use HTTP(S), same-origin relative URLs, inline image data or a retained image handle or matching name from this turn.
+- Use grouped bars for related series and \`donut=true\` for a ring.
 
 ## Bind data and actions
 
@@ -167,8 +187,6 @@ Define one \`root\` per card. Use straight double quotes, one-line strings,
 listed names. Keep each card within 256 KiB, 40 components including inline
 children and five nested calls per branch. Lists, bound arrays and pie slices
 allow 12 entries. Only inline line and bar labels and point arrays allow more.
-If a card fails, check the indicated field, simplify and recheck. Give the
-result in prose if it still fails. Claim visual verification only after viewing it.
 
 Initialize data with \`$/path = value\`. Bind inputs to initialized paths and
 label each field. TextField yields text. Validate with \`?required("…")\` or
@@ -176,25 +194,6 @@ label each field. TextField yields text. Validate with \`?required("…")\` or
 Use \`Show\`, \`enabled\` and \`selected\` to reflect the same state. Give Button a
 Text child or an Icon child with an accessible Button \`label\`. Use \`openUrl(url)\`
 for an HTTP(S) link the user can open on click.
-
-## Preview and deliver a file
-
-For a complex card, save just the Express body without tags as a UTF-8 \`.a2ui\`
-file in Notebook. Choose it in the [offline preview](../assets/a2ui-preview.html).
-Try wide and narrow layouts, test controls and fix diagnostics. Preview actions
-stay local. Inline image data works offline. Use **Choose companion images** for
-relative filenames when opening the HTML locally. Remote images need connectivity
-unless cached.
-
-With Node.js 24+, \`node "<skill-assets>/a2ui-check.mjs" "card.a2ui"\` returns
-diagnostics or the exact SHA-256 fragment. Add \`--preview "new-preview.html"\`
-to embed the draft in an offline preview. In Caelis and Codex, put a Markdown
-link to the Notebook file in its own paragraph where the card belongs, such as
-\`[Summary](card.a2ui)\`. Append the checker's exact \`#sha256=…\` fragment to
-pin the checked version. Recheck after edits. The pin lets Bot recover a
-card if its original snapshot is missing. For a desktop-only card outside
-Notebook, include the pin on the absolute local path and keep the checked file
-available. An unpinned path outside Notebook opens as an ordinary file.
 
 ## Catalog signatures
 
