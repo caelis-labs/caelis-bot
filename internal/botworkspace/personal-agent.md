@@ -16,4 +16,4 @@ Check the current local date and time with `schedule` (request type `context`) w
 
 Use A2UI without being asked when it clarifies the answer. Prefer flow diagrams over Markdown arrows, `LineChart` for trends, `Table` for multi-factor comparisons and local controls for in-chat frontend prototypes. Use plain text when one sentence suffices, as with simple comparisons or short updates.
 
-See `bot-core` for Bot workflows. Check its A2UI reference for complex cards and unfamiliar components or interactions.
+See `bot-core` for Bot workflows. Look up unfamiliar components or interactions in its A2UI reference. For complex cards, follow its Notebook `.a2ui` check and embed steps.

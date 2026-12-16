@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readFileSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -88,7 +89,7 @@ test('the examples compile to one v1.0 surface each and are accepted by the pinn
  }
 });
 
-test('bot-core examples work inline and retain useful text on static channels', async () => {
+test('bot-core inline and file examples compile and retain useful text on static channels', async () => {
  const guide = readFileSync(new URL('../internal/botskills/skills/bot-core/references/a2ui-chat.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
  const examples = [...guide.matchAll(/^```text\n([\s\S]*?)\n```$/gm)];
  const cards = new Map();
@@ -106,6 +107,18 @@ test('bot-core examples work inline and retain useful text on static channels', 
   assert.ok(kind && !cards.has(kind), example);
   cards.set(kind, body);
  }
+ const files = [...guide.matchAll(/^```a2ui\n([\s\S]*?)\n```$/gm)].map(match => match[1]);
+ assert.equal(files.length, 2);
+ const flow = files.find(body => body.includes('FlowChart('));
+ const prototype = files.find(body => body.includes('compare('));
+ assert.ok(compileChatSurface(flow));
+ cards.set('FlowChart', flow);
+ await withCard(prototype, async ({data, press, sent}) => {
+  assert.equal(data.get('/selected'), 'train');
+  await press('pick');
+  assert.equal(data.get('/selected'), 'bike');
+  assert.deepEqual(sent, []);
+ });
  assert.deepEqual([...cards.keys()].sort(), ['BarChart', 'ChoicePicker', 'FlowChart', 'LineChart', 'List', 'PieChart', 'Table', 'Timeline']);
  for (const chinese of [false, true]) {
   assert.match(projectChannelCard(cards.get('List'), chinese), /Library.*10:00[\s\S]*Florist.*10:45[\s\S]*Bakery.*11:30/);
@@ -454,6 +467,52 @@ test('the chat expression budget counts nested calls per branch', () => {
  assert.ok(compileChatSurface(`root = Text(display(sum([${sum(3)},${sum(3)}]),"0"))`));
 });
 
+test('strict compare diagnostics follow the catalog operator, not the number of arguments', () => {
+ const show = args => `$/selected = "tickets"\nroot = Show(compare(${args}),Text("详情"))`;
+ for (const args of ['$/selected,"tickets"', 'left=1,right=1', '"unknown",1,2']) {
+  const {diagnostic} = inspectChatSurface(show(args));
+  assert.deepEqual([diagnostic.code, diagnostic.line, diagnostic.component, diagnostic.property],
+   ['strict', 2, 'root', 'when/args/op']);
+  assert.match(diagnostic.reason, /compare\("eq",\$\/selected,"tickets"\)/);
+  assert.equal(recoverChatText(show(args)), '');
+ }
+ for (const args of ['"eq",$/selected,"tickets"', 'left=1,right=1,op="eq"', '"eq"', '"ne",1', '"eq",null,null']) {
+  assert.ok(compileChatSurface(show(args)), args);
+ }
+ const body = '$/selected = "tickets"\nroot = Column([Text("今日待办"),ticket])\n' +
+  'ticket = Button(Text("订车票"),selected=compare($/selected,"tickets"),action=Event("set",{"/selected":"tickets"}))';
+ const {diagnostic} = inspectChatSurface(body);
+ assert.deepEqual([diagnostic.line, diagnostic.component, diagnostic.property], [3, 'ticket', 'selected/args/op']);
+ assert.equal(recoverChatText(body), '今日待办');
+});
+
+test('checker preserves valid label reuse and pins the original bytes even with placement notes', () => {
+ const dir = mkdtempSync(join(tmpdir(), 'bot-a2ui-check-'));
+ const file = join(dir, 'sample.a2ui');
+ const bundle = fileURLToPath(new URL('../frontend/dist/a2ui-authoring/a2ui-check.mjs', import.meta.url));
+ function check(body) {
+  writeFileSync(file, body);
+  const result = spawnSync(process.execPath, [bundle, file], {encoding:'utf8'});
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.ok, true);
+  assert.equal(output.fragment, '#sha256='+createHash('sha256').update(body).digest('hex'));
+  assert.equal(readFileSync(file, 'utf8'), body);
+  return output;
+ }
+ try {
+  const card = children => `$/done = false
+root = Column([${children}])
+toggle = Button(label,action=Event("set",{"/done":not($/done)}))
+label = Text(choose($/done,"恢复为待办","标记为已完成"))`;
+  const {notes} = check(card('toggle,label'));
+  assert.deepEqual(notes.map(n => [n.component, n.property]), [['root', 'children.1']]);
+  assert.match(notes[0].reason, /Text 'label'.*Button 'toggle'/);
+  assert.equal(check(card('toggle')).notes, undefined);
+  assert.equal(check(card('toggle,Text("标记为已完成")')).notes, undefined);
+ } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
 test('packaged checker accepts and diagnoses the same files', () => {
  const offline = readFileSync(new URL('../frontend/dist/a2ui-authoring/a2ui-preview.html', import.meta.url), 'utf8');
  assert.doesNotMatch(offline, /process\.env\.NODE_ENV/, 'React browser bundle needs a build-time mode');
@@ -666,6 +725,20 @@ test('forward branches, joins and dated events survive inline and static renderi
  }
  const escaped = projectChannelCard('root = Timeline(events=[{date:"May",title:"[link](x)",detail:"/Users/private/file"}])', false);
  assert.ok(escaped.includes('\\[link\\](x)') && !escaped.includes('private'));
+});
+
+test('chat identifies the reverse edge without changing the submitted retry path', () => {
+ for (const to of [1, 2]) {
+  const body = `root = FlowChart(nodes=["提交","查票","补票"],edges=[{from:1,to:2},{from:2,to:3},{from:3,to:${to}}])`;
+  const {diagnostic} = inspectChatSurface(body);
+  assert.equal(diagnostic.property, 'edges.2');
+  assert.ok(diagnostic.reason.includes(`edge 3 (3 to ${to})`));
+  assert.match(diagnostic.reason, /from < to.*Correct and resubmit/);
+  assert.equal(recoverChatText(body), '');
+ }
+ assert.ok(compileChatSurface('root = FlowChart(nodes=["提交","补齐后重交"],edges=[{from:1,to:2}])'));
+ const range = inspectChatSurface('root = FlowChart(nodes=["A","B"],edges=[{from:1,to:3}])');
+ assert.match(range.diagnostic.reason, /out of range.*1 to 2/);
 });
 
 test('rejects malformed flows and timelines at the owning property', () => {

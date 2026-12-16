@@ -178,12 +178,16 @@ function staticChartValue(value: unknown): unknown {
 function flowIssue({nodes, edges}: FlowChart) {
  if (!edges) return;
  for (const [index, edge] of edges.entries()) {
-  if (edge.to <= edge.from || edge.to > nodes.length) {
-   return {property: `edges.${index}`, reason: `Connect a node to a later node numbered 1 to ${nodes.length}.`};
+  const link = `Chat FlowChart edge ${index + 1} (${edge.from} to ${edge.to})`;
+  if (edge.from > nodes.length || edge.to > nodes.length) {
+   return {property: `edges.${index}`, reason: `${link} is out of range. Number nodes from 1 to ${nodes.length}.`};
+  }
+  if (edge.to <= edge.from) {
+   return {property: `edges.${index}`, reason: `${link} must go forward (from < to). For a retry, end the branch at a node such as "Correct and resubmit".`};
   }
   const siblings = edges.filter(other => other.from === edge.from && other !== edge);
   if (siblings.length && (!edge.label || siblings.some(other => other.label?.trim() === edge.label?.trim() || other.to === edge.to))) {
-   return {property: `edges.${index}`, reason: 'Give each branch a distinct label and destination.'};
+   return {property: `edges.${index}`, reason: `${link} branches from node ${edge.from}. Give each outgoing branch a distinct label and destination.`};
   }
  }
  // With forward-only edges, every node after the first needs an incoming link.
@@ -310,8 +314,14 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
    const reason = failure.message ?? 'Strict validation failed.';
    const path = /^\/components\/(\d+)(?:\/(.*))?$/.exec(failure.path ?? '');
    const component = path ? components[Number(path[1])] : components.find(({id}) => reason.includes(`'${id}'`));
-   const issue = {code: reason.includes('Circular reference') ? 'graph-cycle' : 'strict', reason,
-    property: path ? path[2] : failure.path};
+   const property = path ? path[2] : failure.path;
+   // Add guidance only after the pinned SDK rejects this catalog argument.
+   // Other functions (including calculate) also have an op field.
+   const invalidCompare = property?.endsWith('/args/op') && reason.startsWith("Validation failed for function 'compare':");
+   const issue = {code: reason.includes('Circular reference') ? 'graph-cycle' : 'strict', property,
+    reason: invalidCompare
+     ? `${reason}. Chat compare takes op first or by name. For equality use compare("eq",$/selected,"tickets").`
+     : reason};
    return {diagnostic: component ? componentIssue(body, component, issue) : issue};
   }
   const grid = gridIssue(body, components);

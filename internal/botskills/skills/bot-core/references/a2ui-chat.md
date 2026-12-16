@@ -8,36 +8,30 @@ stay within 12 cards including files and summarize the rest.
 
 ## Check and embed a file
 
-For complex cards like branching flows, prefer a UTF-8 Notebook `.a2ui` file
-with only the Express body. From Notebook, run `node "<skill-assets>/a2ui-check.mjs" "trip.a2ui"`
-with Node.js 24+. Fix diagnostics and recheck after every edit. If the check
-fails, give the useful result in prose.
+For branching flows and complex interactions, save only the Express body
+in a UTF-8 Notebook `.a2ui` file. Run with Node.js 24+ from Notebook:
 
-After it passes, preview when layout or interaction needs checking. Add
-`--preview "new-preview.html"` or open the file in the [offline preview](../assets/a2ui-preview.html).
-Try narrow and wide layouts and exercise local controls. Choose companion images
-for relative files. Only claim visual verification after viewing the result.
+`node "<skill-assets>/a2ui-check.mjs" "trip.a2ui"`
 
-In Caelis and Codex, append the exact returned `fragment` (including `#sha256=`)
-to the file path. Put the link in its own paragraph where the card belongs.
-Replace the example pin with the checked digest.
+Fix diagnostics and recheck edits. Embed only after `ok: true`.
+Review placement notes. If validation fails, give the result in prose.
 
-```markdown
-The market opens at ten.
+After it passes, preview layout or local controls as needed with
+`--preview "new-preview.html"` or the [offline preview](../assets/a2ui-preview.html).
+Only claim visual verification after viewing it.
 
-[Travel plan](trip.a2ui#sha256=…)
+In Caelis and Codex, put the link in its own paragraph. Replace
+`#sha256=…` with the returned `fragment` exactly.
 
-Bring a raincoat.
-```
+`[Travel plan](trip.a2ui#sha256=…)`
 
 The pin allows recovery of that version if the snapshot is missing. Desktop-only
 absolute paths outside Notebook require a pin and the unchanged file.
 
 ## Everyday examples
 
-Send the inline block as shown, without the surrounding code fence. Keep the
-tags at column one on separate lines, with blank lines between prose and the
-block. Replace the sample data with verified facts.
+For short inline cards, copy the tags at column one without the fence.
+Leave a blank line between prose and the block. Use verified data.
 
 ### Scan a list
 
@@ -57,30 +51,38 @@ stop = Row([Text($place),Text($time)],justify="spaceBetween")
 The train is fastest. The bus costs least.
 
 <a2ui>
-root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"],["Taxi","35 min","$22"],["Ferry","50 min","$6"]])
+root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"],["Taxi","35 min","$22"]])
 </a2ui>
 ```
 
 ### Explain a decision
 
-Use `FlowChart` for a process. Give it up to 12 short node labels in order.
-Omit `edges` for a simple sequence. For branches, list every link (up to 12).
-Number nodes from 1. Every edge needs `from < to`. End a retry path with a
-node like “Correct and resubmit” instead of linking back. Connect every node
-after the first. Give each outgoing branch a distinct label and destination.
+For this chat catalog, number up to 12 nodes from 1. Omit `edges` for a
+sequence. For branches, supply all links (up to 12) with `from < to`.
+Connect every node after the first. Give each branch from the same node
+a distinct label and destination. End retries at “Correct and resubmit”.
 
-```text
-We can still meet at the market if it rains.
+File body for a branching flow:
 
-<a2ui>
-root = FlowChart(nodes=["Check weather","Cycle","Take the train","Meet at market"],edges=[{from:1,to:2,label:"Dry"},{from:1,to:3,label:"Rain"},{from:2,to:4},{from:3,to:4}])
-</a2ui>
+```a2ui
+root = FlowChart(nodes=["Check weather","Cycle","Take the train"],edges=[{from:1,to:2,label:"Dry"},{from:1,to:3,label:"Rain"}])
+```
+
+### Prototype a local control
+
+Chat `compare` takes `op` first or by name (`eq`, `ne`, `lt`, `le`, `gt`, `ge`).
+A Button already displays its Text child. List that child separately only
+to show it again. File body:
+
+```a2ui
+$/selected = "train"
+root = Column([pick,Show(compare("eq",$/selected,"bike"),Text("Bring a helmet"))])
+pick = Button(Text("Cycle"),action=Event("set",{"/selected":"bike"}))
 ```
 
 ### Show dated milestones
 
-Use `Timeline` for up to 12 events in display order. Supply a date label and
-short title for each event. Use literal text in both Timeline and FlowChart.
+Use up to 12 events in display order. Use literal text in Timeline and FlowChart.
 
 ```text
 Please confirm by May 1 so we can plan the route.
@@ -125,7 +127,7 @@ root = PieChart(slices=[{label:"Lake",value:3},{label:"Park",value:1}],donut=tru
 ### Ask for a preference
 
 ```text
-How would you like to get to the park? Choose below or reply with “walking” or “cycling”.
+Choose below or reply with “walking” or “cycling”.
 
 <a2ui>
 $/mode = []
