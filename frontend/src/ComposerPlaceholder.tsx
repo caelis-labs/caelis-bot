@@ -5,11 +5,10 @@ import { useI18n } from './i18n';
 type Selection = { rule: AmbientRule; scope: string };
 type Display = { selection: Selection | null; animate: boolean };
 
-export function ComposerPlaceholder({ active, empty, focused, composing, rotate, fallback, task }: {
+export function ComposerPlaceholder({ active, visible, focused, rotate, fallback, task }: {
  active: boolean;
- empty: boolean;
+ visible: boolean;
  focused: boolean;
- composing: boolean;
  rotate: boolean;
  fallback: string;
  task: AmbientTask;
@@ -32,7 +31,7 @@ export function ComposerPlaceholder({ active, empty, focused, composing, rotate,
     setDisplay(previous => previous.animate ? { ...previous, animate: false } : previous);
     return;
    }
-   if (!rotate || failed || !empty || composing) {
+   if (!visible || !rotate || failed) {
     publish(null);
     return;
    }
@@ -76,9 +75,9 @@ export function ComposerPlaceholder({ active, empty, focused, composing, rotate,
    window.removeEventListener('pageshow', resume);
    window.removeEventListener('pagehide', suspend);
   };
- }, [active, empty, composing, rotate, focused, locale, picker, failed, taskActive, completedUntil]);
+ }, [active, visible, rotate, focused, locale, picker, failed, taskActive, completedUntil]);
 
- if (!empty || composing) return null;
+ if (!visible) return null;
  const key = display.selection?.rule.key;
  return <span className="composer-placeholder" aria-hidden="true">
   <span key={key ?? 'fallback'} className={display.animate ? 'composer-placeholder-enter' : undefined}>{key ? t(key) : fallback}</span>

@@ -43,6 +43,10 @@ async function verify(engine, web) {
  page.on('pageerror', error => errors.push(error.message));
  let draft = { revision:1, text:'', referenceIds:[], referencePositions:[], notice:'' };
  let files = [];
+ const removeFile = id => {
+  files=files.filter(file=>file.id!==id);
+  return files;
+ };
  const submitted = [];
  let state = { revision:1, processEpoch:'fixture',connection:'ready',phase:'idle',currentTurn:'',
   canSend:true,canSteer:false,canInterrupt:false,maintenance:'',items:[],approvals:[],reviews:[],references:[],
@@ -102,6 +106,7 @@ async function verify(engine, web) {
     case '/api/v1/conversation/chat-snapshot': return json(snapshot());
     case '/api/v1/conversation/composer-snapshot': return json(state);
     case '/api/v1/files/draft-files': return json(files);
+    case '/api/v1/files/remove-file': return json(removeFile(args()[0]));
     case '/api/v1/plugins/plugins': return json({items:[]});
     case '/api/v1/tasks/worker-list': return json([]);
     default:return json({});
@@ -120,6 +125,7 @@ async function verify(engine, web) {
     case 'LocalChatSnapshot': return snapshot();
     case 'Snapshot': return state;
     case 'DraftFiles': return files;
+    case 'RemoveFile': return removeFile(args[0]);
     case 'Plugins': return {items:[]};
     case 'NativePlugins': case 'WorkerList': return [];
     default:return null;
@@ -144,7 +150,7 @@ async function verify(engine, web) {
    }
   };
   const noHint=()=>placeholder.waitFor({state:'detached'});
-  const capture=name=>page.screenshot({path:`${directory}/${label}-${name}.png`});
+  const capture=name=>page.screenshot({path:`${directory}/${label}-${name}.png`,animations:'disabled'});
   await blur();
   await textIs('除夕快乐，今天就少忙一点吧。');
   assert.deepEqual(await timers(),[8000]);
@@ -199,11 +205,73 @@ async function verify(engine, web) {
   });
   await placeholder.waitFor();
   await blur(); await waitTimers(1);
-  files=[{id:'docs',name:'Synthetic.txt',size:21,type:'text/plain',image:false,unavailable:false}];
-  await page.evaluate(()=>dispatchEvent(new CustomEvent('files-changed',{detail:{added:1}})));
-  await page.locator('.attachments').waitFor();
-  await waitTimers(0);
-  assert.ok(await caption());
+  // Observe the fixture revision through the visible chat before advancing.
+  const observe=async (id, terms)=>{
+   state={...state,...terms,revision:state.revision+1,
+    items:[{id,kind:'assistant',status:'completed',text:'Synthetic runtime observation',artifacts:[]}]};
+   await page.locator(`[data-message-id="${id}"]`).waitFor();
+  };
+  const attach=async()=>{
+   files=[{id:'docs',name:'Synthetic.txt',size:21,type:'text/plain',image:false,unavailable:false}];
+   await page.evaluate(()=>dispatchEvent(new CustomEvent('files-changed',{detail:{added:1}})));
+   await page.locator('.composer-context .attachments').waitFor();
+  };
+  const removeAttachment=async()=>{
+   await page.getByRole('button',{name:'移除 Synthetic.txt'}).click();
+   await page.locator('.composer-context .attachments').waitFor({state:'detached'});
+  };
+  const quote=async()=>{
+   await page.locator('[data-message-id="source"] .message').click({button:'right'});
+   await page.getByRole('menuitem',{name:'引用'}).click();
+   await page.locator('.composer-quote').waitFor();
+  };
+  const removeQuote=async()=>{
+   await page.getByRole('button',{name:'取消引用'}).click();
+   await page.locator('.composer-quote').waitFor({state:'detached'});
+  };
+  const editorName=web?'发给 Caelis':'写下想法';
+  const checkBlank=async (scenario,canSend)=>{
+   assert.deepEqual(await placeholder.allTextContents(),[],`${label} ${scenario}`);
+   await editor.fill('合成草稿');
+   await editor.fill('');
+   await page.locator('.composer-editor[data-empty="true"]').waitFor();
+   assert.deepEqual(await placeholder.allTextContents(),[],`${label} ${scenario} after clearing`);
+   await blur();
+   await capture(scenario);
+   assert.deepEqual(await placeholder.allTextContents(),[],`${label} ${scenario} after blur`);
+   assert.equal(await page.locator('.compose-area .send').isEnabled(),canSend);
+   assert.equal(await editor.getAttribute('aria-label'),editorName);
+   assert.deepEqual(await timers(),[]);
+  };
+  await page.setViewportSize({width:460,height:520});
+  await page.getByRole('textbox',{name:editorName,exact:true}).waitFor();
+  await observe('source',{});
+  const previousHint=await caption();
+  await attach();
+  await capture('attachment');
+  await checkBlank('attachment-cleared',true);
+  await quote();
+  await checkBlank('attachment-and-quote',true);
+  await removeAttachment();
+  await checkBlank('quote',false);
+  await removeQuote();
+  await textIs(previousHint);
+  await blur(); await waitTimers(1);
+  await quote();
+  await noHint();
+  await attach();
+  await removeQuote();
+  await checkBlank('quote-removed',true);
+  await observe('steering',{phase:'working',canSend:false,canSteer:true});
+  await textIs('补充说明…');
+  await capture('steering');
+  await observe('idle',{phase:'idle',canSend:true,canSteer:false});
+  await noHint();
+  await removeAttachment();
+  await textIs(previousHint);
+  await blur(); await waitTimers(1);
+  await capture('context-removed');
+  await attach();
   await editor.fill('发送测试');
   await editor.press('Enter');
   await page.waitForFunction(()=>!document.querySelector('.attachments') &&
@@ -238,12 +306,6 @@ async function verify(engine, web) {
   assert.equal(clip.documentWidth,clip.viewport); assert.equal(clip.hit,'composer-editor');
   await capture('narrow');
 
-  // Observe the fixture revision through the visible chat before advancing.
-  const observe=async (id, terms)=>{
-   state={...state,...terms,revision:state.revision+1,
-    items:[{id,kind:'assistant',status:'completed',text:'Synthetic runtime observation',artifacts:[]}]};
-   await page.locator(`[data-message-id="${id}"]`).waitFor();
-  };
   await page.evaluate(()=>ambientFixture.clock('2025-01-28T17:01:00Z','America/Los_Angeles',.6));
   await observe('running-worker',{workerStatuses:{one:'running'}});
   await fire();
@@ -261,8 +323,8 @@ async function verify(engine, web) {
    ]);
    ambientFixture.clock('2025-01-28T17:01:00Z','America/Los_Angeles');
    const root=createRoot(document.createElement('div'));
-   root.render(createElement(StrictMode,null,createElement(ComposerPlaceholder,{active:true,empty:true,rotate:true,
-    focused:false,composing:false,fallback:'Synthetic fallback',task:{active:false,completedUntil:0}})));
+   root.render(createElement(StrictMode,null,createElement(ComposerPlaceholder,{active:true,visible:true,rotate:true,
+    focused:false,fallback:'Synthetic fallback',task:{active:false,completedUntil:0}})));
    window.unmountAmbient=()=>root.unmount();
   });
   await waitTimers(1);
