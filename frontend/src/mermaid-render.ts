@@ -1,53 +1,41 @@
-import library from 'mermaid/dist/mermaid.min.js?url';
-import bootstrap from './mermaid-frame.js?url&no-inline';
+import DiagramWorker from './mermaid-worker?worker';
 
-let frame: HTMLIFrameElement | undefined;
-let serial = 0;
-let queue = Promise.resolve();
 const cache = new Map<string,Promise<string>>();
+let queue = Promise.resolve();
+let pending = 0;
 
-function render(source:string, dark:boolean) {
+// A fresh execution context per layout. The deadline belongs to the chat
+// thread so even synchronous parsing or layout can be interrupted.
+function render(source:string, dark:boolean, deadline:number) {
  return new Promise<string>(resolve => {
-  const id = ++serial;
-  function finish(url:string) {
+  const remaining = deadline-performance.now();
+  if (remaining<=0) return resolve('');
+  const worker = new DiagramWorker();
+  function finish(svg = '') {
    clearTimeout(timer);
-   window.removeEventListener('message', receive);
-   resolve(url);
+   worker.terminate();
+   resolve(svg);
   }
-  function receive(event:MessageEvent) {
-   if (event.source !== frame?.contentWindow || event.data?.id !== id) return;
-   const svg = event.data.svg;
-   finish(typeof svg === 'string' && svg.length <= 610000 ? 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg) : '');
-  }
-  const timer = setTimeout(()=>{
-   frame?.remove();
-   frame = undefined;
-   finish('');
-  },6000);
-  window.addEventListener('message', receive);
-  const send = () => frame?.contentWindow?.postMessage({source,dark,id},'*');
-  if (frame) return send();
-  frame = document.createElement('iframe');
-  frame.sandbox.add('allow-scripts');
-  frame.setAttribute('aria-hidden','true');
-  frame.tabIndex = -1;
-  frame.style.cssText='position:fixed;left:-9999px;top:0;width:1024px;height:768px;visibility:hidden;pointer-events:none';
-  const scripts = [library,bootstrap].map(path => new URL(path,document.baseURI).href);
-  frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scripts.join(' ')}">
-   <script src="${scripts[0]}"></script><script src="${scripts[1]}"></script>
-   <body></body>`;
-  frame.addEventListener('load',send,{once:true});
-  document.body.append(frame);
+  const timer = setTimeout(()=>finish(),remaining);
+  worker.onerror = event=>{event.preventDefault();finish();};
+  worker.onmessageerror = ()=>finish();
+  worker.onmessage = ({data})=>finish(typeof data==='string' && data.length<=1800000 && data.startsWith('data:image/svg+xml;charset=utf-8,') ? data : '');
+  worker.postMessage({source,dark});
  });
 }
 
-// One layout at a time. Coalesce duplicate history rows and bound retained output.
+// Serialize layouts, coalesce repeated history rows and bound pending work
+// as well as cached images. Expired rows keep their original code block.
 export function diagramImage(source:string, dark:boolean) {
  const key = Number(dark)+source;
  const hit = cache.get(key);
  if (hit) return hit;
- const result = queue.then(()=>render(source,dark)).catch(()=>'');
+ if (pending>=12) return Promise.resolve('');
+ pending++;
+ const deadline = performance.now()+1500;
+ const result = queue.then(()=>render(source,dark,deadline)).catch(()=>'');
  queue = result.then(url=>{
+  pending--;
   if (!url || url.length>400000) cache.delete(key);
  });
  cache.set(key,result);
