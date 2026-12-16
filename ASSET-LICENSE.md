@@ -145,7 +145,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The following components are distributed under their own licenses.
 
-### highlight.js 11.11.1 (BSD-3-Clause)
+The language modules use highlight.js 11.12.0. The core bundled by lowlight
+uses highlight.js 11.11.2 under the same license reproduced below.
+
+### highlight.js 11.12.0 (BSD-3-Clause)
 
 ```text
 BSD 3-Clause License

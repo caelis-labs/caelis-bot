@@ -81,7 +81,7 @@ export async function exerciseRecovery({source, fragment}, surface) {
  if (query('.chat-a2ui-slot')) throw Error('Explicit file link became a card');
  const report = ['资料已整理好，可以切换条目查看详情。',link,
   '复核进度',wrap('root = Column([Text("三份资料中，一份待复核。"),missing])'),
-  wrap('root = ???'),wrap('$/price = "words"\nroot = Text(formatNumber($/price,2))'),
+  wrap('root = ???'),wrap('$/digits = "words"\nroot = Text(formatNumber(42,$/digits))'),
   '<a2ui>\nroot = Text("unfinished")','## 下一步','先检查发布清单。'].join('\n\n');
  preview = () => ({text:source,truncated:false});
  const prior = reads;

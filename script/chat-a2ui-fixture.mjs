@@ -99,7 +99,7 @@ window.fixtureA2ui = async () => {
   const noEvent = wrap('root = Button(Text("Do this"),Event("deliver"))');
   const noUpdate = wrap('root = Text("first")\n\nsurface chat\nroot = Text("second")');
   const badReference = wrap('root = Column([missing])');
-  const badExpression = wrap('$/price = "words"\nroot = Text(formatNumber($/price,2))');
+  const badExpression = wrap('$/digits = "words"\nroot = Text(formatNumber(42,$/digits))');
   const noRemoteCall = wrap('root = Text(openUrl("https://example.test/no-connection"))');
   const scene = 'The quiet studio is cheaper. Notebooks cost 12.50 and pens cost 8.00. The mock form stays local.';
   const interactive = [scene, ...Object.values(samples), samples.draft, badReference, badExpression, noEvent, noUpdate, noRemoteCall].join('\n\n');

@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/caelis-labs/acp-go-sdk v1.12.0
+	github.com/caelis-labs/acp-go-sdk v1.12.1
 	github.com/caelis-labs/memory v0.6.1
 	github.com/coder/websocket v1.8.16
 	github.com/deploymenttheory/go-bindings-win32 v0.7.0
@@ -16,9 +16,9 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -29,7 +29,7 @@ require (
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 // indirect
 	github.com/molecule-man/go-brrr v1.3.1 // indirect
-	golang.org/x/term v0.48.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
 )
 
 require (
