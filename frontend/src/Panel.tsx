@@ -753,6 +753,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const needsConnection=loaded&&!!(hasText||files.length)&&snapshot?.connection!=='ready'&&!snapshot?.canSteer;
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
+ const hasContext=!!quoted||files.length>0||!!unstagedPaste;
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||selectionFiles.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onMouseDown={e=>{
@@ -770,7 +771,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    <span>{t('chat.unsentAttachments')}</span>
    <ul className="attachments">{unsent.map(f=>attachment(f,true))}</ul>
   </div>}
-  {(!!quoted||!!files.length||!!unstagedPaste)&&<div className="composer-context">
+  {hasContext&&<div className="composer-context">
   {quoted&&<div className="composer-quote">{quoted.imageId&&<QuotedImage id={quoted.imageId} label={t('chat.quotedImage')}/>}<p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
   {(files.length>0||unstagedPaste)&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
    {files.map(f=>attachment(f))}
@@ -786,8 +787,9 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    <button type="button" className="text-action" onClick={()=>void stageText(unstagedPaste)}>{t('chat.retryPastedText')}</button>
   </div>}
   </div>}
-   <ComposerPlaceholder active={active} empty={editorEmpty} focused={editorFocused} composing={editorComposing}
-    rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering&&!files.length&&!quoted&&!unstagedPaste}
+   <ComposerPlaceholder active={active} focused={editorFocused}
+    visible={editorEmpty&&!editorComposing&&(steering||!hasContext)}
+    rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering}
     fallback={placeholder} task={ambientTask}/>
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}

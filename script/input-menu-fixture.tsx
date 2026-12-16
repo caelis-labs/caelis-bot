@@ -44,7 +44,12 @@ w.runCompositionRegression=async()=>{
  const save=()=>w.fixturePayloads?.filter((p:any)=>p.method==='SaveDraft')??[];
  const submit=()=>w.fixturePayloads?.filter((p:any)=>p.method==='Submit')??[];
  const set=(text:string)=>{el.textContent=text;el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));};
- el.focus();set('');await wait(()=>save().at(-1)?.args[0].text==='');check(placeholder(el),'empty placeholder missing');
+ el.focus();set('');await wait(()=>save().at(-1)?.args[0].text==='');
+ await wait(()=>!!document.querySelector('.composer-context .attachments'));
+ check(!placeholder(el),'placeholder visible with the fixture attachment');
+ w.fixtureMenuData(0,0,0);
+ await wait(()=>!document.querySelector('.composer-context'));
+ check(placeholder(el),'empty placeholder missing');
  const saves=save().length;
  compose(el,'compositionstart');check(!placeholder(el),'placeholder visible at compositionstart');
  el.append(document.createTextNode('con'));const marked=el.firstChild!;
