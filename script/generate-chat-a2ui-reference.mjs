@@ -47,6 +47,16 @@ In Caelis and Codex, put the link in its own paragraph. Replace
 The pin allows recovery of that version if the snapshot is missing. Desktop-only
 absolute paths outside Notebook require a pin and the unchanged file.
 
+## Compact prototypes
+
+Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
+with Tabs. Pair Setting("Alerts",toggle,"After 6 pm") with a bound CheckBox.
+Nest Disclosure("Output",CodeBlock("42"),open=true) for literal details.
+Show status with Text("Done","caption",tone="success"). Simulate actions
+locally with set. Keep examples clearly separate from real execution.
+For a plan use a Column of CheckBoxes, for comparisons use Table, and for
+preferences use ChoicePicker plus an explicit submit only when requested.
+
 ## Everyday examples
 
 For short inline cards, copy the tags at column one without the fence.

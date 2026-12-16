@@ -427,6 +427,17 @@ test('the desktop feature gate checks the primitives required by the pinned WebV
 });
 
 const calculatorFile = name => new URL(`./fixtures/a2ui/${name}.a2ui`, import.meta.url);
+
+test('prototype fixtures project details and preserve static code as data', () => {
+ for (const [file, pattern] of [['workbench', /metrics\.json[\s\S]*month,count/], ['settings', /锁屏预览[\s\S]*每日摘要/]]) {
+  const source = readFileSync(calculatorFile(file), 'utf8');
+  assert.ok(compileChatSurface(source));
+  assert.match(projectChannelCard(source, true), pattern);
+ }
+ assert.ok(!compileChatSurface('root = Disclosure("Label",Text("x"),style="position:fixed")'));
+ assert.ok(!compileChatSurface('root = CodeBlock("x",script="run")'));
+});
+
 const fileSource = name => readFileSync(calculatorFile(name), 'utf8');
 
 test('authoring and inline chat diagnose the original digit write and retain strict SDK validation', () => {

@@ -28,6 +28,16 @@ In Caelis and Codex, put the link in its own paragraph. Replace
 The pin allows recovery of that version if the snapshot is missing. Desktop-only
 absolute paths outside Notebook require a pin and the unchanged file.
 
+## Compact prototypes
+
+Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
+with Tabs. Pair Setting("Alerts",toggle,"After 6 pm") with a bound CheckBox.
+Nest Disclosure("Output",CodeBlock("42"),open=true) for literal details.
+Show status with Text("Done","caption",tone="success"). Simulate actions
+locally with set. Keep examples clearly separate from real execution.
+For a plan use a Column of CheckBoxes, for comparisons use Table, and for
+preferences use ChoicePicker plus an explicit submit only when requested.
+
 ## Everyday examples
 
 For short inline cards, copy the tags at column one without the fence.
@@ -189,7 +199,9 @@ for an HTTP(S) link the user can open on click.
 • Cell(child (static), span (static))
 • CheckBox(label, value, weight? (static), checks? (static))
 • ChoicePicker(label?, variant? (static), options (static), value, displayStyle? (static), filterable? (static), weight? (static), checks? (static))
+• CodeBlock(code (static))
 • Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
+• Disclosure(title (static), child (static), open? (static))
 • Divider(axis? (static), weight? (static))
 • FlowChart(nodes (static), edges? (static), title? (static))
 • Grid(children, columns (static), gap? (static), maxWidth? (static), accent? (static))
@@ -199,6 +211,7 @@ for an HTTP(S) link the user can open on click.
 • List(children, direction? (static), align? (static), weight? (static), gap? (static))
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
 • Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
+• Setting(label (static), child (static), description? (static))
 • Show(when, child (static))
 • Slider(label?, min? (static), max (static), value, steps? (static), weight? (static), checks? (static))
 • Table(headers (static), rows)
@@ -206,6 +219,7 @@ for an HTTP(S) link the user can open on click.
 • Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))
 • TextField(label, value, placeholder?, variant? (static), weight? (static), checks? (static))
 • Timeline(events (static), title? (static))
+• Toolbar(title (static), child (static))
 
 ### Function signatures
 
