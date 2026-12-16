@@ -168,9 +168,10 @@ async function collectResult(report, latest, output, collections, readState) {
     }
   }
   if (collection.stage === 'full') {
-    // The deterministic model only takes this route if the real native notice
-    // supplies the full-read and continuation instructions.
-    assert.match(latest, /tasks read.*data\.nextCursor/s);
+    // A resident without the Skill still needs the full-read obligation.
+    // Cursor mechanics belong to the installed reference and the real reply.
+    assert.match(latest, /Verify each original result.*tasks read.*all pages/s);
+    assert.doesNotMatch(latest, /data\.nextCursor/);
   }
   return collectionRequest(collection);
 }
@@ -327,7 +328,11 @@ async function scenario(mode) {
     }
     ({ csrf } = await post('bootstrap'));
     await until('resident ready', async () => (await post('conversation/snapshot', { args: [] })).value?.canSend);
-    if (mode === 'normal') observer = await startReadObserver(directory, isolatedEnv(home, profile));
+    if (mode === 'normal') {
+      const tasksGuide = join(directory, 'Notebook', '.agents', 'skills', 'caelis-bot-core', 'references', 'tasks.md');
+      assert.match(await readFile(tasksGuide, 'utf8'), /pass `data\.nextCursor` as `cursor`.*until complete.*Join `data\.json` in order/s);
+      observer = await startReadObserver(directory, isolatedEnv(home, profile));
+    }
     const logs = async () => (await readFile(join(directory, 'Logs', 'error.jsonl'), 'utf8'))
       .trimEnd().split('\n').map(line => JSON.parse(line));
     let fault;
