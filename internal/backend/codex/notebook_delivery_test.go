@@ -183,3 +183,46 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestNotebookReplayIsBoundToOriginalMessage(t *testing.T) {
+	root := t.TempDir()
+	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	src := filepath.Join(root, "source")
+	if err := os.WriteFile(src, []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := vault.StageWorkerFile("copy", api.TaskFileCopy{ID: "source", Name: "report.csv", Path: src, Bytes: 6, SHA256: chatfile.Digest([]byte("report"))}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := SessionOptions{Directory: vault.Path(), StateFile: filepath.Join(root, "codex", "binding.json")}
+	project := func(message string, history bool) string {
+		t.Helper()
+		view := api.Item{ID: message, Text: "[report](<" + filepath.ToSlash(path) + ">)"}
+		NewSession(opts).projectChatLinks(&view, history)
+		if len(view.Links) != 1 {
+			t.Fatal("missing link")
+		}
+		return view.Links[0].File.ID
+	}
+	id := project("original", false)
+	if !strings.HasPrefix(id, notebook.SnapshotPrefix) {
+		t.Fatal("missing live snapshot")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if project("original", true) != id {
+		t.Error("lost original history link")
+	}
+	if project("original", false) != id {
+		t.Error("lost original live replay")
+	}
+	if other := project("older", true); other != "" {
+		t.Error("older message acquired another message's snapshot")
+	}
+}

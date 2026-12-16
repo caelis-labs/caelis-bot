@@ -98,14 +98,20 @@ func store(path string, create bool) (*os.Root, error) {
 }
 
 func exclusive(dir *os.Root, name string, data []byte) error {
+	_, err := writeNew(dir, name, data)
+	return err
+}
+
+func writeNew(dir *os.Root, name string, data []byte) (os.FileInfo, error) {
 	f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	return errors.Join(err, f.Close())
+	created, statErr := f.Stat()
+	return created, errors.Join(err, statErr, f.Close())
 }
 
 func readRegular(dir *os.Root, name string, limit int64) ([]byte, os.FileInfo, error) {
@@ -175,6 +181,9 @@ func (v *Vault) StageWorkerFile(request string, file api.TaskFileCopy, now time.
 	defer records.Close()
 	d := delivery{ID: id, Day: now.Format(dayLayout), Name: file.Name, Origin: contentDigest([]byte(file.ID)), SHA256: file.SHA256, Size: file.Bytes}
 	if err = records.Mkdir(id, 0700); os.IsExist(err) {
+		if _, e := records.Lstat(filepath.Join(id, "retired")); !os.IsNotExist(e) {
+			return "", errDelivery
+		}
 		old, e := readReceipt(records, id)
 		if e != nil || old.Name != d.Name || old.Origin != d.Origin || old.SHA256 != d.SHA256 {
 			return "", errDelivery
@@ -218,11 +227,12 @@ func (v *Vault) StageWorkerFile(request string, file api.TaskFileCopy, now time.
 		return "", err
 	}
 	defer dir.Close()
-	if err = exclusive(dir, d.Name, data); err != nil {
+	created, err := writeNew(dir, d.Name, data)
+	if err != nil {
 		return "", err
 	}
 	info, err := dir.Lstat(d.Name)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(created, info) {
 		return "", errDelivery
 	}
 	d.Identity = singleFileID(dir, d.Name, info)
@@ -234,9 +244,8 @@ func (v *Vault) StageWorkerFile(request string, file api.TaskFileCopy, now time.
 	return filepath.Join(v.path, d.path()), nil
 }
 
-// RetainSnapshot binds the message to independent, verified bytes. A history
-// read may reuse an existing snapshot but must never capture today's file.
-func RetainSnapshot(path, original string, history bool) (string, bool) {
+// RetainSnapshot captures independent bytes for a live message only.
+func RetainSnapshot(path, original string) (string, bool) {
 	id := filepath.Base(filepath.Dir(original))
 	if !deliveryID.MatchString(id) {
 		return "", false
@@ -251,34 +260,32 @@ func RetainSnapshot(path, original string, history bool) (string, bool) {
 		return "", false
 	}
 	snapshot := filepath.Join(filepath.Dir(path), deliveryStore, id, "copy", d.Name)
-	if !history {
-		app, err := os.OpenRoot(filepath.Dir(path))
-		if err != nil {
-			return "", false
-		}
-		defer app.Close()
-		vault, err := realDir(app, DirectoryName, false)
-		if err != nil {
-			return "", false
-		}
-		defer vault.Close()
-		dir, err := realDir(vault, d.folder(), false)
-		if err != nil {
-			return "", false
-		}
-		defer dir.Close()
-		data, _, err := d.original(dir)
-		if err != nil {
-			return "", false
-		}
-		dst, err := realDir(records, filepath.Join(id, "copy"), true)
-		if err != nil {
-			return "", false
-		}
-		defer dst.Close()
-		if err = exclusive(dst, d.Name, data); err != nil && !os.IsExist(err) {
-			return "", false
-		}
+	app, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	defer app.Close()
+	vault, err := realDir(app, DirectoryName, false)
+	if err != nil {
+		return "", false
+	}
+	defer vault.Close()
+	dir, err := realDir(vault, d.folder(), false)
+	if err != nil {
+		return "", false
+	}
+	defer dir.Close()
+	data, _, err := d.original(dir)
+	if err != nil {
+		return "", false
+	}
+	dst, err := realDir(records, filepath.Join(id, "copy"), true)
+	if err != nil {
+		return "", false
+	}
+	defer dst.Close()
+	if err = exclusive(dst, d.Name, data); err != nil && !os.IsExist(err) {
+		return "", false
 	}
 	_, err = VerifiedSnapshot(snapshot)
 	return snapshot, err == nil

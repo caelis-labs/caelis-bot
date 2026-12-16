@@ -141,9 +141,24 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 		return s.chatA2uiLink(messageID, destination, path, digest)
 	}
 	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: filepath.Base(path)}}
-	if snapshot, ok := notebook.RetainSnapshot(s.Notebook, path, s.History); ok {
+	if messageID != "" && strings.HasPrefix(filepath.Base(filepath.Dir(path)), notebook.DeliveryPrefix) {
 		id := notebook.SnapshotPrefix + s.opaque(messageID, path)
-		if s.Register(id, snapshot) {
+		snapshot := s.Artifacts[id]
+		if snapshot != "" {
+			// Replays keep the original binding even after the staged file
+			// is gone. A broken snapshot cannot fall back to a newer file.
+			if _, err := notebook.VerifiedSnapshot(snapshot); err != nil {
+				return link, true
+			}
+		} else if !s.History {
+			if saved, ok := notebook.RetainSnapshot(s.Notebook, path); ok {
+				if !s.Register(id, saved) {
+					return link, true
+				}
+				snapshot = saved
+			}
+		}
+		if snapshot != "" {
 			link.File.ID = id
 			if markdownfile.IsImageExt(path) {
 				if s.History {
@@ -152,8 +167,8 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 					link.Source = ImageSource(filepath.Dir(snapshot), snapshot)
 				}
 			}
+			return link, true
 		}
-		return link, true
 	}
 	if s.History && notebookRelative(s.Notebook, scope) && markdownfile.IsImageExt(scope) {
 		link.Image = s.historicalImage(messageID, path)

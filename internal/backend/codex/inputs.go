@@ -164,9 +164,8 @@ func (s *Session) Artifact(id string) (string, error) {
 	path, ok := s.artifacts[id]
 	directory := s.opts.Directory
 	if strings.HasPrefix(id, notebook.SnapshotPrefix) {
-		retained := s.artifacts[id]
 		s.mu.Unlock()
-		return notebook.VerifiedSnapshot(retained)
+		return notebook.VerifiedSnapshot(path)
 	}
 	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
 		s.mu.Unlock()
