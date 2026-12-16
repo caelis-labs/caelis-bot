@@ -75,20 +75,24 @@ func TestMemoryPerResidentSession(t *testing.T) {
 					t.Fatal("unchanged session")
 				}
 			}
+			echoPrefix := func(id, body string) string {
+				t.Helper()
+				v := waitFor(t, e, func(v api.Snapshot) bool { return v.LastReceipt.ID == id && v.Phase == "completed" })
+				for _, i := range v.Items {
+					if i.Kind == "assistant" && i.ChatOwner == v.RuntimeOwner && strings.HasSuffix(i.Text, body) {
+						return strings.TrimSuffix(i.Text, body)
+					}
+				}
+				t.Fatalf("missing echo for %s", id)
+				return ""
+			}
 			send := func(id string) string {
 				t.Helper()
 				in := api.Submission{ID: id, Text: "fixture-resident-input " + id}
 				if r, err := e.Submit(t.Context(), in, nil); err != nil || r.Outcome == "rejected" {
 					t.Fatal(r, err)
 				}
-				v := waitFor(t, e, func(v api.Snapshot) bool { return v.LastReceipt.ID == id && v.Phase == "completed" })
-				for _, i := range v.Items {
-					if i.Kind == "assistant" && i.ChatOwner == v.RuntimeOwner && strings.HasSuffix(i.Text, in.Text) {
-						return strings.TrimSuffix(i.Text, in.Text)
-					}
-				}
-				t.Fatalf("missing echo for %s", id)
-				return ""
+				return echoPrefix(id, in.Text)
 			}
 			seed := func() string {
 				t.Helper()
@@ -179,6 +183,53 @@ func TestMemoryPerResidentSession(t *testing.T) {
 			}
 			if send("after-disconnect") != "" || reads != beforeLost+1 || turns != preparedTurns+1 {
 				t.Fatalf("uncertain prompt replayed or reseeded: reads=%d turns=%d", reads, turns)
+			}
+
+			// System and user prompts share the same first-prompt slot, including
+			// across load/resume. Check the actual stdio echo in both orders.
+			sendEvent := func(m api.SystemMessage) string {
+				t.Helper()
+				if r, err := e.SubmitSystem(t.Context(), m); err != nil || r.Outcome == "rejected" {
+					t.Fatal(r, err)
+				}
+				return echoPrefix(m.ID, m.NativeInput().Text)
+			}
+			event := api.SystemMessage{ID: "event-first", Source: api.SystemReminder,
+				Reminders: []api.ReminderEvent{{Label: "check", Purpose: "fixture-resident-input original"}}}
+			rotate("event-first-session")
+			beforeReads, beforeTurns := reads, turns
+			if sendEvent(event) != seed() {
+				t.Fatal("first system prompt missed memory")
+			}
+			reopen()
+			event.Text = "changed display"
+			if r, err := e.SubmitSystem(t.Context(), event); err != nil || r.Outcome != "accepted" {
+				t.Fatal("lost event receipt", r, err)
+			}
+			changed := event
+			changed.Reminders = []api.ReminderEvent{{Label: "check", Purpose: "different purpose"}}
+			if r, err := e.SubmitSystem(t.Context(), changed); err == nil || r.Outcome != "rejected" {
+				t.Fatal("changed purpose reused the event receipt", r, err)
+			}
+			if send("after-event") != "" || reads != beforeReads+1 || turns != beforeTurns+2 {
+				t.Fatal("event replayed or user prompt reseeded after restart")
+			}
+			rotate("user-first-session")
+			if send("before-event") != seed() {
+				t.Fatal("new session missed memory")
+			}
+			legacy := api.SystemMessage{ID: "legacy-reminder", Source: api.SystemReminder, Text: "fixture-resident-input old reminder"}
+			if sendEvent(legacy) != "" {
+				t.Fatal("legacy notice reseeded after user prompt")
+			}
+			reopen()
+			event.ID = legacy.ID
+			if r, err := e.SubmitSystem(t.Context(), event); err != nil || r.Outcome != "accepted" {
+				t.Fatal("lost legacy receipt", r, err)
+			}
+			event.ID = "fresh-reminder"
+			if sendEvent(event) != "" || reads != beforeReads+2 || turns != beforeTurns+5 {
+				t.Fatalf("legacy replay or unexpected memory injection: reads=%d turns=%d", reads-beforeReads, turns-beforeTurns)
 			}
 		})
 	}
