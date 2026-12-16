@@ -1,0 +1,15 @@
+$/settings = false
+$/total = false
+root = Card(Column([header,options,request,elapsed,follow,answer],gap="tight"),width="fill")
+header = Toolbar("核对季度报告与导出数据",Row([Text("已完成","caption",tone="success"),toggle],narrow="wrap"))
+toggle = Button(Icon("settings"),label="显示设置",selected=$/settings,variant="borderless",action=Event("set",{"/settings":not($/settings)}))
+options = Show($/settings,CheckBox("显示季度合计",$/total))
+request = Disclosure("核对季度报告与导出表，检查跨月记录和重复条目",Text("按月份核对新增、留存和导出数量。保留原始记录，按编号去重，单独列出缺少时间戳的行。对照桌面和移动版预览。"),open=true)
+elapsed = Disclosure("用时 38 秒",Column([Text("我会先核对统计口径，再用两张预览图检查结果。"),tools,Text("9 月多出一条重复记录，去重后是 96 条。"),images]),open=true)
+tools = Disclosure("已读取文件、搜索内容并运行了命令",Column([read,search,cmd],gap="tight"),open=true)
+read = Disclosure("已读取 metrics.json",CodeBlock("$ cat metrics.json\n{}"),open=true)
+search = Disclosure("已搜索 month",CodeBlock("$ rg month report.csv\nmonth,count"),open=true)
+cmd = Disclosure("已运行 node scripts/compare.mjs --quarter Q3",Column([Text("成功 · 退出码 0","caption",tone="success"),CodeBlock("9 月 · 导出 97 条 · 去重后 96 条")]))
+images = Row([Icon("photo"),Text("已处理 2 张图片","caption")])
+follow = Button(Text(choose($/total,"收起合计","请把三个月的合计也列出来。")),action=Event("set",{"/total":not($/total)}))
+answer = Show($/total,Text("三个月共 **366 条**。7 月 128 条，8 月 142 条，9 月去重后 96 条。桌面和移动版的数字与导出表一致。"))

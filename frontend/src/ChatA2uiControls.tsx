@@ -3,6 +3,8 @@ import Markdown from 'react-markdown';
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
+import './chat-a2ui-prototype.css';
+import {chatToolbar, chatSetting, chatDisclosure, chatCodeBlock} from './chat-a2ui-catalog';
 import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatFlowChart, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText, chatTimeline} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
@@ -168,6 +170,27 @@ function useControlValue<T extends string | number>(context: {componentModel: {i
  }] as const;
 }
 
+const toolbar = createComponentImplementation(chatToolbar, ({props, buildChild}) =>
+ <div className="a2ui-toolbar"><strong>{props.title}</strong>{buildChild(props.child)}</div>);
+
+const setting = createComponentImplementation(chatSetting, ({props, buildChild}) =>
+ <div className="a2ui-setting">
+  <div>{props.label}{props.description && <small>{props.description}</small>}</div>
+  {buildChild(props.child)}
+ </div>);
+
+const disclosure = createComponentImplementation(chatDisclosure, ({props, context, buildChild}) => {
+ const [open, setOpen] = useControlValue<number>(context, props.open ? 1 : 0);
+ const id = useId();
+ return <div className="a2ui-disclosure">
+  <button type="button" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(open ? 0 : 1)}>{props.title}</button>
+  <div hidden={!open} id={id}>{buildChild(props.child)}</div>
+ </div>;
+});
+
+const codeBlock = createComponentImplementation(chatCodeBlock, ({props}) =>
+ <pre className="a2ui-code"><code>{props.code}</code></pre>);
+
 const tabs = createComponentImplementation(TabsApi, ({props, buildChild, context}) => {
  const id = useId();
  const [active, setActive] = useControlValue<number>(context, 0);
@@ -293,4 +316,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];
+export const chatControls = [toolbar, setting, disclosure, codeBlock, chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];

@@ -1,0 +1,57 @@
+.chat-a2ui-surface :is(.a2ui-toolbar, .a2ui-setting) {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+ gap: 6px 16px;
+ flex-wrap: wrap;
+ min-width: 0;
+ padding: 6px 0;
+}
+.chat-a2ui-surface .a2ui-toolbar {
+ background: var(--wash);
+ padding: 5px 10px;
+ border-radius: 7px;
+ font-size: .9em;
+}
+.a2ui-toolbar .chat-a2ui-button { min-height: 28px; padding: 3px 7px; }
+.a2ui-setting > div:first-child { flex: 1 1 12em; }
+.a2ui-setting small { display: block; margin-top: 3px; color: var(--muted); }
+.a2ui-setting + .a2ui-setting { border-top: 1px solid var(--line); padding-top: 12px; }
+.a2ui-disclosure > button {
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ gap: 8px;
+ padding: 5px 2px;
+ width: 100%;
+ text-align: start;
+ background: transparent;
+ border: none;
+ color: var(--muted);
+ font: inherit;
+ cursor: pointer;
+ overflow-wrap: anywhere;
+}
+.a2ui-disclosure > button:hover { color: var(--ink); }
+.a2ui-disclosure > button::after {
+ content: "";
+ flex: none;
+ width: 6px;
+ height: 6px;
+ margin-right: 5px;
+ border: solid currentColor;
+ border-width: 0 1.5px 1.5px 0;
+ transform: rotate(-45deg);
+}
+.a2ui-disclosure > button[aria-expanded=true]::after { transform: rotate(45deg); }
+.a2ui-disclosure > div { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+.markdown-body .chat-a2ui-surface pre.a2ui-code {
+ margin: 4px 0;
+ padding: 8px 10px;
+ background: var(--wash);
+ color: var(--ink);
+ border-radius: 6px;
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+}
+.markdown-body pre.a2ui-code code { white-space: inherit; background: transparent; padding: 0; }

@@ -32,6 +32,16 @@ Use the [examples](#everyday-examples), [interaction rules](#interaction-and-fal
 [layout](#compose-the-card), [bindings](#bind-data-and-actions), [file preview](#preview-and-deliver-a-file)
 and [signatures](#catalog-signatures) as needed.
 
+## Compact prototypes
+
+Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
+with Tabs. Pair Setting("Alerts",toggle,"After 6 pm") with a bound CheckBox.
+Nest Disclosure("Output",CodeBlock("42"),open=true) for literal details.
+Show status with Text("Done","caption",tone="success"). Simulate actions
+locally with set. Keep examples clearly separate from real execution.
+For a plan use a Column of CheckBoxes, for comparisons use Table, and for
+preferences use ChoicePicker plus an explicit submit only when requested.
+
 ## Everyday examples
 
 Send the inline block as shown, without the surrounding code fence. Keep the

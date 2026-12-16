@@ -13,6 +13,16 @@ Use the [examples](#everyday-examples), [interaction rules](#interaction-and-fal
 [layout](#compose-the-card), [bindings](#bind-data-and-actions), [file preview](#preview-and-deliver-a-file)
 and [signatures](#catalog-signatures) as needed.
 
+## Compact prototypes
+
+Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
+with Tabs. Pair Setting("Alerts",toggle,"After 6 pm") with a bound CheckBox.
+Nest Disclosure("Output",CodeBlock("42"),open=true) for literal details.
+Show status with Text("Done","caption",tone="success"). Simulate actions
+locally with set. Keep examples clearly separate from real execution.
+For a plan use a Column of CheckBoxes, for comparisons use Table, and for
+preferences use ChoicePicker plus an explicit submit only when requested.
+
 ## Everyday examples
 
 Send the inline block as shown, without the surrounding code fence. Keep the
@@ -189,7 +199,9 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 • Cell(child (static), span (static))
 • CheckBox(label, value, weight? (static), checks? (static))
 • ChoicePicker(label?, variant? (static), options (static), value, displayStyle? (static), filterable? (static), weight? (static), checks? (static))
+• CodeBlock(code (static))
 • Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
+• Disclosure(title (static), child (static), open? (static))
 • Divider(axis? (static), weight? (static))
 • FlowChart(nodes (static), edges? (static), title? (static))
 • Grid(children, columns (static), gap? (static), maxWidth? (static), accent? (static))
@@ -199,6 +211,7 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 • List(children, direction? (static), align? (static), weight? (static), gap? (static))
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
 • Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
+• Setting(label (static), child (static), description? (static))
 • Show(when, child (static))
 • Slider(label?, min? (static), max (static), value, steps? (static), weight? (static), checks? (static))
 • Table(headers (static), rows)
@@ -206,6 +219,7 @@ available. An unpinned path outside Notebook opens as an ordinary file.
 • Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))
 • TextField(label, value, placeholder?, variant? (static), weight? (static), checks? (static))
 • Timeline(events (static), title? (static))
+• Toolbar(title (static), child (static))
 
 ### Function signatures
 
