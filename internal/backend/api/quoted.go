@@ -60,6 +60,10 @@ func (s Submission) ModelQuotePrefix() string {
 		// the local transcript keeps the original visible Text.
 		return s.ModelInputOverride
 	}
+	return s.quotePrefix()
+}
+
+func (s Submission) quotePrefix() string {
 	q := BoundQuote(s.Quoted)
 	if q == nil {
 		return ""

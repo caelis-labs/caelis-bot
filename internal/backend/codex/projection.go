@@ -274,6 +274,9 @@ func (s *Session) applyTurnItem(thread, run string, item nativeItem, complete, h
 			}
 		}
 		view.Text = strings.Join(text, "\n")
+		if caption, ok := s.binding.UploadCaptions[item.ClientID]; ok {
+			view.Text = caption
+		}
 		if s.binding.HostReports[item.ClientID] {
 			view.Kind = "hostNotice"
 			s.rememberHostReportTurn(item.ClientID, run, s.runs[run])

@@ -93,6 +93,10 @@ func TestQuotedCaelisInputReachesNativePromptAndProjectsOnlyBody(t *testing.T) {
 }
 
 func TestOrderedCaelisInputReachesNativePrompt(t *testing.T) {
+	t.Run("bare", func(t *testing.T) { checkOrderedCaelisInput(t, false) })
+	t.Run("quoted upload", func(t *testing.T) { checkOrderedCaelisInput(t, true) })
+}
+func checkOrderedCaelisInput(t *testing.T, upload bool) {
 	var prompt wire.PromptRequest
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/prompt") {
@@ -113,15 +117,22 @@ func TestOrderedCaelisInputReachesNativePrompt(t *testing.T) {
 		}
 	}
 	in := api.Submission{ID: "ordered-caelis", Text: "先看再看结尾", AttachmentOffsets: []int{len("先看"), len("先看再看")}}
+	var prefix, suffix string
+	if upload {
+		in.Quoted = &api.QuotedMessage{Text: "先看"}
+		prefix = in.ModelQuotePrefix()
+		suffix = "\n\n<bot_uploaded_files>private</bot_uploaded_files>"
+		in.ModelInputOverride = in.ModelInputText() + suffix
+	}
 	receipt, err := s.Submit(t.Context(), in, files)
 	if err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)
 	}
 	parts := prompt.ContentParts
 	if value(prompt.Input) != "" || len(parts) != 5 ||
-		value(parts[0].Text) != "先看" || parts[1].Type != "image" ||
+		value(parts[0].Text) != prefix+"先看" || parts[1].Type != "image" ||
 		value(parts[1].Data) != base64.StdEncoding.EncodeToString([]byte("image bytes at the adapter boundary")) ||
-		value(parts[2].Text) != "再看" || !strings.Contains(value(parts[3].Text), "/1-data.csv") || value(parts[4].Text) != "结尾" {
+		value(parts[2].Text) != "再看" || !strings.Contains(value(parts[3].Text), "/1-data.csv") || value(parts[4].Text) != "结尾"+suffix {
 		t.Fatal("unexpected typed order", prompt)
 	}
 }

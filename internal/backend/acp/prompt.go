@@ -57,17 +57,12 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, nil
 	}
 	c, tools := s.connection, s.connection.tools
+	prepareContext := tools != nil && tools.PrepareContext != nil && !s.contextAttemptedLocked()
 	e.mu.Unlock()
 	if in.ID == "" || in.Text == "" && len(files) == 0 {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("ACP input requires a request ID and content.")
 	}
-	text := in.Text
-	if in.ModelInputOverride != "" {
-		text = in.ModelInputOverride
-	}
-	if in.Quoted != nil {
-		text = in.ModelQuotePrefix() + text
-	}
+	text := in.ModelInputText()
 	chunks, err := in.AttachmentText(len(files))
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
@@ -81,7 +76,7 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 			}
 		}
-		if tools.PrepareContext != nil {
+		if prepareContext {
 			var err error
 			seed, err = tools.PrepareContext(api.WithContextSession(ctx, s.Session, s.RenewedBy))
 			if err != nil {
@@ -113,6 +108,19 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	receipt.ChatOwner = e.owner(s)
 	e.mu.Unlock()
 	return receipt, err
+}
+
+// The logical session's submit receipts survive load/resume and upgrades.
+// Even an empty seed belongs to the first accepted prompt. An unresolved
+// attempt reserves that slot until its original receipt proves rejection.
+// Rotation starts with a fresh journal. Caller holds engine.mu.
+func (s *session) contextAttemptedLocked() bool {
+	for _, op := range s.Operations {
+		if op.Kind == "submit" && op.Outcome != "rejected" {
+			return true
+		}
+	}
+	return false
 }
 
 // A delivered or uncertain first prompt stays with its original ACP session.

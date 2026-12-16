@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -81,5 +82,31 @@ func TestOriginalChatFenceReachesOneNativeCodexThread(t *testing.T) {
 	_ = json.Unmarshal(fixture.lastParams["input"], &input)
 	if fixture.starts != 1 || thread != "thread-native" || len(input) != 1 || input[0].Text != in.ModelInputText() {
 		t.Fatal("native original route", fixture.starts, thread, input)
+	}
+}
+
+func TestOrderedUploadUsesOriginalCaptionForNativeEcho(t *testing.T) {
+	s, fixture := sessionPair(t, "early-terminal")
+	path := filepath.Join(t.TempDir(), "picture.png")
+	writeValidationPNG(t, path)
+	in := api.Submission{ID: "ordered-upload", Text: "甲乙", Quoted: &api.QuotedMessage{Text: "甲乙"}, AttachmentOffsets: []int{3}}
+	prefix := in.ModelQuotePrefix()
+	const suffix = "\n\n<bot_uploaded_files>private</bot_uploaded_files>"
+	in.ModelInputOverride = in.ModelInputText() + suffix
+	if r, err := s.Submit(t.Context(), in, []api.InputFile{{Name: "picture.png", Path: path}}); err != nil || r.Outcome != "accepted" {
+		t.Fatal(r, err)
+	}
+	fixture.mu.Lock()
+	var parts []nativeInput
+	err := json.Unmarshal(fixture.lastParams["input"], &parts)
+	fixture.mu.Unlock()
+	if err != nil || len(parts) != 3 || parts[0].Text != prefix+"甲" || parts[1].Type != "localImage" || parts[2].Text != "乙"+suffix {
+		t.Fatal(parts, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyItem(s.binding.ThreadID, "echo", nativeItem{ID: "user", ClientID: in.ID, Type: "userMessage", Content: parts}, true)
+	if got := s.state.Items[s.items[opaque("echo", "user")]].Text; got != in.Text {
+		t.Fatal(got)
 	}
 }
