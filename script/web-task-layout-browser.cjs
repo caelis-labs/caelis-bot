@@ -187,12 +187,12 @@ async page=>{
  check(await groups.locator('.worker-tool-state').count()===0,'operation failure marked the tool group');
  check(await pane.locator('.worker-run-failed').count()===0,'operation failure looked like a task failure');
  await groups.last().click();
- const command=pane.getByRole('button',{name:/^npm test -- timezone/});
+ const command=pane.getByRole('button',{name:/已运行.*npm test -- timezone/});
  await command.click();
  await pane.locator('.worker-tool-output').getByText(/12 tests passed/).waitFor();
- await pane.getByRole('button',{name:/^npm test -- missing-suite.*操作失败/}).click();
+ await pane.getByRole('button',{name:/已运行.*npm test -- missing-suite/}).click();
  await pane.locator('.worker-tool-output').getByText('Fixture error: suite not found',{exact:true}).waitFor();
- check((await pane.locator('.worker-exit-code').innerText()).includes('2'),'failed operation lost its exit code');
+ check((await pane.locator('.worker-command-result[data-failed]').innerText()).includes('2'),'failed operation lost its exit code');
  await pane.getByRole('textbox',{name:`回复「${task.title}」`,exact:true}).waitFor();
  check(await composer.inputValue()===''&&await composer.getAttribute('placeholder')===null,'empty Worker editor paints a placeholder');
  await composer.fill('仅发送给报告任务的草稿');

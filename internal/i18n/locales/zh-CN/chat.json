@@ -439,6 +439,8 @@
   "workbenchDiffUnavailable": "暂无可显示的差异",
   "workbenchDiffTruncated": "差异预览已截断",
   "workbenchOutput": "工具输出",
+  "workbenchCommands": "{count} 条命令",
+  "workbenchImages": {"other": "已处理 {count} 张图片"},
   "workbenchCommandRan": "已运行",
   "workbenchCommandRunning": "运行中",
   "workbenchCommandFailed": "运行失败",

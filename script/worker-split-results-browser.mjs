@@ -1,0 +1,156 @@
+// Run against script/input-menu-preview.mjs. Only the task bridge is synthetic.
+async page=>{
+ const origin=new URL(page.url()).origin;
+ const engine=page.context().browser().browserType().name();
+ const out='output/playwright/worker-split-results/'+engine;
+ const check=(ok,reason)=>{if(!ok)throw Error(reason)};
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ const input=[
+  '核对季度报告中图表与导出表格的数据是否一致，重点检查跨月记录和重复条目。',
+  '使用归档目录里的两张预览图和已脱敏的 CSV，按月份核对新增、留存和导出数量。',
+  '先保留原始记录，重复条目按编号去重，并单独记录缺少时间戳的行。',
+  '如果发现差异，标出月份和对应指标，给出修正前后的数字。',
+  '对照桌面和移动版预览，确认修正后两种布局展示相同的统计结果。',
+  '最后汇总检查范围、差异和复核结果，附一份可重复执行的检查清单。',
+ ].join('  \n');
+ const task={id:'sample-reports',title:'核对季度报告与导出数据',runtime:'codex',statusCurrent:true};
+ const row=(id,kind,text,extra={})=>({id,historyId:id,kind,text,status:'completed',turnKey:'report',...extra});
+ const reply=(id,text)=>row(id,'assistant',text,{workerPhase:'commentary'});
+ const picture=target=>row(target,'activity','',{activity:{kind:'image',target}});
+ const command=(id,command,output,exitCode,activity)=>row(id,'activity','',{
+  workerTool:{kind:'execute',command,output,exitCode},activity,status:exitCode?'failed':'completed'});
+ const raw="/bin/zsh -lc 'export LANG=C; node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates'";
+ const output='July     128 / 128\nAugust   142 / 142\nSeptember 96 / 97\nDuplicate row found in September';
+ const rows=[
+  row('request','user',input),reply('plan','我会先核对统计口径，再用两张预览图检查结果。'),
+  command('schema','cat metrics.json','{}',0,{kind:'read',target:'metrics.json'}),
+  command('search','rg month report.csv','month,count',0,{kind:'search',target:'month'}),
+  command('compare',raw,output,1),
+  reply('progress','9 月多出一条重复记录，去重后是 96 条。我会再对照两张预览图。'),
+  {...picture('desktop-report.png'),artifacts:[{id:'report-preview',name:'desktop-report.png'}]},picture('mobile-report.png'),
+  row('steer','user','请把三个月的合计也列出来。'),
+  command('check','node scripts/totals.mjs --quarter Q3','128 + 142 + 96 = 366',0),
+ ];
+ const final=row('answer','assistant','三个月共 **366 条**。7 月 128 条，8 月 142 条，9 月去重后 96 条。桌面和移动版的数字都与导出表一致。',{workerPhase:'final_answer'});
+ const stages=[rows.slice(0,3),[...rows,{...final,status:'inProgress',text:'正在汇总三个月的结果…'}],[...rows,final]].map((items,index)=>{
+  const done=index===2,revision=String(index);
+  const current={...task,status:done?'completed':'running'};
+  const observation={task:current,items,revision,activeTurnKey:done?undefined:'report',canContinue:done};
+  return {
+   WorkerTasks:[current],
+   WorkerTaskUpdates:{observation,rows:items.map(({id})=>({id,revision}))},
+   WorkerTaskObservation:observation,
+   WorkerTaskHistory:{messages:[],status:current.status,history:{items,elapsedMs:done?{report:38500}:{}}},
+  };
+ });
+ const source=await(await page.request.get(origin+'/wails/runtime.js')).text();
+ const runtime=source.replace('switch(method){',`switch(method){
+  case 'LanguagePreferences':return {preference:'zh-CN',locale:'zh-CN',revision:1};
+  case 'CopyText':window.copied=args[0];return;
+  case 'OpenArtifact':window.openedImage=args[0];return;
+  case 'WorkerTerminalAvailable':return false;
+  case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskUpdates':case 'WorkerTaskObservation':
+   return samples[Number(sessionStorage.getItem('step'))][method];
+ `)+`\nconst samples=${JSON.stringify(stages)};window.fixtureTaskData(samples[Number(sessionStorage.getItem('step'))].WorkerTasks);`;
+ await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
+ const step=n=>page.evaluate(n=>sessionStorage.setItem('step',String(n)),n);
+ const pane=page.locator('.desktop-worker-pane');
+ const at=id=>pane.locator(`[data-worker-message="${id}"]`);
+ const process=pane.locator('.worker-turn-process > button');
+ const group=pane.locator('.worker-command-group > button');
+ const capture=async name=>{
+  await page.mouse.move(1,1);
+  await pane.screenshot({path:out+'/'+name+'.png',animations:'disabled'});
+ };
+ const copy=async(button,expected)=>{
+  await page.evaluate(()=>window.copied=null);
+  await button.click();
+  await page.waitForFunction(value=>window.copied===value,expected);
+ };
+ await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+ await page.setViewportSize({width:1640,height:920});
+ await page.evaluate(task=>localStorage.setItem('caelis.chat.split',JSON.stringify({open:true,task,ratio:.4})),task.id);
+ await step(0);
+ await page.goto(origin+'/index.html?surface=context');
+ await at('schema').locator('> button').click();
+ await step(1);
+ await group.waitFor();
+ await at('schema').locator('.worker-command-original').waitFor();
+ check(await group.getAttribute('aria-expanded')==='true','a second command hid inspected output');
+ await step(2);
+ await at('answer').locator('.worker-message-actions').waitFor();
+ check(await process.getAttribute('aria-expanded')==='true','completion closed inspected process');
+ await at('schema').locator('.worker-command-original').waitFor();
+
+ const metrics=[];
+ for(const [width,size] of [[1640,'wide'],[844,'narrow']]){
+  await page.setViewportSize({width,height:920});
+  await step(1);
+  await page.reload();
+  await at('answer').getByText('正在汇总三个月的结果…').waitFor();
+  await page.locator('.desktop-chat-panels[data-split]').waitFor();
+  check(await process.getAttribute('aria-expanded')==='true','live process hidden');
+  check(await group.getAttribute('aria-expanded')==='false'&&await at('schema').count()===0,'command group not folded');
+  check((await group.innerText()).includes('3 条命令')&&(await group.innerText()).includes('搜索'),'structured activity missing');
+  const images=pane.locator('.worker-images');
+  await images.hover();
+  const label=await images.locator('.worker-group-label').innerText(),names=await images.getAttribute('title');
+  check(label==='已处理 2 张图片'&&names==='desktop-report.png\nmobile-report.png'&&
+   !await images.locator('[aria-expanded]').count(),'image names or summary lost '+JSON.stringify({label,names}));
+  const file=images.getByRole('link',{name:'desktop-report.png'});
+  check(await file.evaluate(link=>getComputedStyle(link.closest('.worker-image-files')).opacity==='1'),'hover hid the registered image');
+  await file.click();
+  await page.waitForFunction(()=>window.openedImage==='report-preview');
+  check(await images.getByRole('link').count()===1,'invented a link to an unregistered file');
+  await file.blur();
+  check(await at('check').locator('> button').count()===1,'single command hidden');
+  const preview=at('request').locator('.user-message-toggle');
+  const geometry=await pane.evaluate(node=>{
+   const box=s=>node.querySelector(s).getBoundingClientRect();
+   const body=box('.worker-user-text > div'),bubble=box('.worker-user-bubble'),progress=box('[data-worker-message="progress"]');
+   const range=document.createRange();
+   range.selectNodeContents(node.querySelector('.worker-user-text p'));
+   const lines=new Set([...range.getClientRects()].filter(rect=>rect.width>0&&rect.top<body.bottom&&rect.bottom>body.top).map(rect=>rect.top));
+   return {width:node.clientWidth,unused:node.clientWidth-bubble.width,lines:lines.size,
+    before:progress.top-box('.worker-command-group').bottom,after:box('.worker-images').top-progress.bottom};
+  });
+  metrics.push(geometry);
+  check(geometry.unused<=50&&geometry.lines===5&&geometry.before===geometry.after&&geometry.before<=8,JSON.stringify(geometry));
+  check(!await at('steer').locator('.user-message-toggle').count(),'short steer was clamped');
+  await capture(size+'-live');
+  await step(2);
+  await process.getByText('用时 38s',{exact:true}).waitFor();
+  check(await process.getAttribute('aria-expanded')==='false'&&!await at('plan').count()&&!await at('progress').count(),'completed process leaked');
+  check((await pane.locator('article').evaluateAll(rows=>rows.map(r=>r.dataset.workerMessage))).join()==='request,steer,answer','unexpected folded order');
+  await capture(size+'-result');
+  await at('request').hover();
+  await copy(at('request').locator('.copy-text'),input);
+  await preview.click();
+  check(await preview.getAttribute('aria-expanded')==='true','long input did not expand');
+  await copy(at('request').locator('.copy-text'),input);
+  await preview.click();
+  await process.click();
+  await group.click();
+  check(await at('schema').locator('.worker-tool-title').innerText()==='读取 metrics.json','ignored public activity');
+  const compare=at('compare');
+  check(!(await compare.locator('> button').innerText()).includes('失败'),'command failed in summary');
+  await compare.locator('> button').click();
+  check(await compare.locator('.worker-tool-output').textContent()===output,'changed output');
+  await copy(compare.locator('.copy-text'),raw);
+  check(await compare.evaluate(node=>{
+   const rect=s=>node.querySelector(s).getBoundingClientRect();
+   const button=rect('.copy-text'),cmd=rect('.worker-command-original'),header=rect('.worker-command-heading');
+   const scroll=node.closest('.worker-chat-scroll');
+   return button.left>=cmd.right-1&&Math.abs(button.top-cmd.top)<2&&header.bottom<=button.top+1&&
+    scroll.scrollWidth<=scroll.clientWidth+1&&node.querySelector('.worker-command-heading .worker-command-result').textContent==='运行失败退出码 1'&&
+    !node.querySelector('.worker-exit-code');
+  }),'command layout changed');
+  await compare.locator('.copy-text').blur();
+  await capture(size+'-details');
+  await process.click();
+  check(!await compare.count()&&await at('answer').count()===1,'manual refold failed');
+ }
+ check(!errors.length,errors.join(', '));
+ return {metrics,copy:true,errors};
+}

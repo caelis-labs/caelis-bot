@@ -1,3 +1,4 @@
+import type {WorkerMessage} from './worker-messages';
 import type {MessageKey} from './i18n/catalogs';
 
 export const shellWrapper=/^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh[ \t]+-(?:lc|cl|c)[ \t]+/;
@@ -41,21 +42,30 @@ export function commandSummary(command:string){
  return (body?withoutSetup(body):original).replace(/\r\n?|\n/g,' ↵ ');
 }
 
-export function commandState(status?:string,exitCode?:number|null):{label:MessageKey;result:MessageKey;failed?:boolean}{
+// Generic ACP and Caelis titles describe an operation. They are not argv.
+// Older Codex peers and ACP terminals expose a bounded display command.
+export function workerCommandText(row:WorkerMessage,runtime?:string) {
+ const data=row.tool?.workerTool;
+ if(data?.command)return data.command;
+ if(data?.title&&(data.kind==='terminal'||runtime==='codex'&&data.kind==='execute'&&shellWrapper.test(data.title))&&
+    !data.title.endsWith('…'))return data.title;
+}
+
+export function commandState(status?:string,exitCode?:number|null):{label?:MessageKey;result:MessageKey;failed?:boolean}{
  switch(status){
-  case 'cancelled':case 'canceled':case 'interrupted':
-   return {label:'chat.statusInterrupted',result:'chat.statusInterrupted'};
+  case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':
+   return {label:'chat.workbenchCommandRan',result:'chat.statusInterrupted'};
   case 'declined':case 'rejected':
-   return {label:'chat.workbenchCommandDeclined',result:'chat.workbenchCommandDeclined'};
+   return {result:'chat.workbenchCommandDeclined'};
  }
  if(status==='failed'||exitCode!=null&&exitCode!==0)
-  return {label:'chat.workbenchCommandFailed',result:'chat.workbenchCommandFailed',failed:true};
+  return {label:'chat.workbenchCommandRan',result:'chat.workbenchCommandFailed',failed:true};
  switch(status){
   case 'completed':case 'success':case 'succeeded':
    return {label:'chat.workbenchCommandRan',result:'chat.workbenchCommandSuccess'};
   case 'inProgress':case 'in_progress':case 'running':case 'working':
    return {label:'chat.workbenchCommandRunning',result:'chat.workbenchCommandRunning'};
-  case 'pending':return {label:'chat.workbenchCommandPending',result:'chat.workbenchCommandPending'};
-  default:return {label:'chat.statusUnknown',result:'chat.statusUnknown'};
+  case 'pending':return {result:'chat.workbenchCommandPending'};
+  default:return {result:'chat.statusUnknown'};
  }
 }

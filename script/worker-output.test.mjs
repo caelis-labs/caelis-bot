@@ -733,13 +733,15 @@ test('command summaries unwrap a single shell word and skip only inert leading a
 test('command presentation retains real status and does not infer success from absent evidence',async()=>{
  const {commandState}=await import('../frontend/src/worker-command.ts');
  assert.equal(commandState('inProgress').label,'chat.workbenchCommandRunning');
- assert.equal(commandState('pending').label,'chat.workbenchCommandPending');
+ assert.equal(commandState('pending').result,'chat.workbenchCommandPending');
  assert.equal(commandState('completed',0).result,'chat.workbenchCommandSuccess');
  assert.equal(commandState('failed',0).failed,true);
  assert.equal(commandState('completed',1).failed,true);
  assert.equal(commandState('interrupted',130).result,'chat.statusInterrupted');
  assert.equal(commandState('declined').result,'chat.workbenchCommandDeclined');
- assert.equal(commandState(undefined).label,'chat.statusUnknown');
+ assert.equal(commandState(undefined).result,'chat.statusUnknown');
+ for(const status of ['declined','pending','rejected',undefined])assert.equal(commandState(status).label,undefined);
+ for(const status of ['completed','failed','interrupted'])assert.equal(commandState(status,1).label,'chat.workbenchCommandRan');
 });
 
 test('Worker tool action summaries deduplicate action kinds and omit tool names, commands, paths and counts',async()=>{
@@ -799,7 +801,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  const webRefined=[tool('w1',{kind:'other',title:'WebSearch'},{kind:'web',target:''})];
  assert.equal(workerToolGroupSummary(webRefined,zh),'已搜索网络');
 
- // Consecutive tools including terminal merge until an assistant progress row divides them.
+ // A terminal stays separate from adjacent file reads.
  const rawItems=[
   {id:'t1',historyId:'t1',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'read',title:'a.go'}},
   {id:'t2',historyId:'t2',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'terminal',title:'go test'}},
@@ -807,9 +809,10 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
   {id:'t3',historyId:'t3',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'edit',title:'a.go'}},
  ];
  const groups=groupWorkerTimeline(workerMessages({status:'running',messages:[],history:{items:rawItems}},[]));
- assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['t1','t2'],['p1'],['t3']]);
- assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件并运行命令');
- assert.equal(workerToolGroupSummary(groups[2],zh),'已编辑文件');
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['t1'],['t2'],['p1'],['t3']]);
+ assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件');
+ assert.equal(workerToolGroupSummary(groups[1],zh),'已运行命令');
+ assert.equal(workerToolGroupSummary(groups[3],zh),'已编辑文件');
 });
 
 test('Worker turns partition running process and settled replies and preserve failed or cancelled reasons',async()=>{
@@ -944,7 +947,7 @@ test('Worker copy eligibility follows the active turn and a settled final reply'
  assert.equal(partitionWorkerTurn(settled,{taskStatus:'completed',isLatestTurn:true}).finalReply?.id,'provisional-final');
 });
 
-test('WorkerChat keeps each opening response and only folds intermediate activity after settlement',async t=>{
+test('WorkerChat hides opening plans only with a settled answer, keeping inputs and Steer',async t=>{
  const {createServer}=await import('vite');
  const {default:React}=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
@@ -968,9 +971,9 @@ test('WorkerChat keeps each opening response and only folds intermediate activit
   const html=renderToStaticMarkup(React.createElement(WorkerChat,{id:'fixture',output:{conversation,observation}}));
   return Array.from(html.matchAll(/data-worker-message="([^"]+)"/g),match=>match[1]);
  };
- const history=['old-input','old-progress','old-final','partial-input','only-output'];
+ const history=['old-input','old-final','partial-input','only-output'];
  assert.deepEqual(render(false),[...history,'input','before-steer','steer','after-steer','intermediate','second-steer','reply','later-input']);
- assert.deepEqual(render(true),[...history,'input','before-steer','steer','after-steer','second-steer','reply','later-input']);
+ assert.deepEqual(render(true),[...history,'input','steer','second-steer','reply','later-input']);
 });
 
 test('an interrupted ACP continuation keeps delivery separate on return and reopen',async()=>{
@@ -1006,4 +1009,47 @@ test('live input follows a new steer target even with an unchanged timeline and 
  await f.poll.read();
  await f.poll.read();
  assert.deepEqual(f.observations.map(value=>value.steerToken),['first','replacement']);
+});
+
+test('Worker command runs respect conversation, result, approval and observation boundaries',async()=>{
+ const {groupWorkerTimeline,workerInvocationKind,workerTurns}=await import('../frontend/src/worker-messages.ts');
+ const {collapsedWorkerProcess,partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const row=(id,kind,extra={})=>({id,historyId:id,kind,turnKey:'one',text:id,status:'completed',...extra});
+ const command=(id,extra={})=>row(id,'activity',{workerTool:{kind:'execute',command:'echo '+id},...extra});
+ const image=id=>row(id,'activity',{text:'',activity:{kind:'image',target:id+'.png'}});
+ const items=[
+  row('input','user'),row('opening','assistant',{workerPhase:'commentary'}),
+  command('a'),command('b',{activity:{kind:'read',target:'README.md'}}),
+  row('approval','approvalNotice',{text:'approval',status:'pending'}),
+  command('c'),row('progress','assistant'),command('d'),row('steer','user'),command('e'),
+  image('wide'),image('narrow'),{...image('artifact'),artifacts:[{id:'file',name:'result.png'}]},
+  command('f'),row('final','assistant',{workerPhase:'final_answer'}),command('cleanup'),command('next',{turnKey:'two'}),
+ ];
+ const notices=['pending','unknown','answered'].map(status=>row(status,'approvalNotice',{interactionAfter:'steer',text:'question',status}));
+ const rows=workerMessages({messages:[],history:{items}},notices);
+ const groups=rows=>groupWorkerTimeline(rows).map(group=>group.map(row=>row.id));
+ assert.deepEqual(groups(rows),[['input'],['opening'],['a','b'],['c'],['progress'],['d'],['steer'],['pending'],['unknown'],['answered'],['e'],['wide','narrow'],['artifact'],['f'],['final'],['cleanup'],['next']]);
+ assert.equal(workerInvocationKind(rows.find(r=>r.id==='artifact')),'tool');
+ const turn=workerTurns(rows)[0];
+ const part=partitionWorkerTurn(turn,{turnStatus:'completed'});
+ assert.deepEqual(groups(part.process).slice(-2),[['f'],['cleanup']]);
+ assert.deepEqual(collapsedWorkerProcess(part).map(row=>row.id),['steer','pending','unknown']);
+ const pair=[command('first'),command('second')];
+ assert.deepEqual(groups(workerMessages(undefined,pair,'second')),[['first'],['second']]);
+ const approval=row('decision','approvalNotice',{text:'approval',interactionAfter:'first'});
+ assert.deepEqual(groups(workerMessages(undefined,[...pair,approval])),[['first'],['second']]);
+ assert.deepEqual(groups(workerMessages(undefined,pair)),[['first','second']]);
+});
+
+test('Worker command details use supplied commands, keeping display-only and truncated titles out of copy',async()=>{
+ const {workerCommandText}=await import('../frontend/src/worker-command.ts');
+ const title="/bin/zsh -lc 'echo visible'";
+ const tool=fields=>({tool:{workerTool:{kind:'execute',title,...fields}}});
+ assert.equal(workerCommandText(tool({command:'actual command'}),'codex'),'actual command');
+ assert.equal(workerCommandText(tool({}),'codex'),title);
+ assert.equal(workerCommandText(tool({title:title+'…'}),'codex'),undefined);
+ assert.equal(workerCommandText(tool({}),'caelis'),undefined);
+ assert.equal(workerCommandText(tool({}),'antigravity'),undefined);
+ assert.equal(workerCommandText(tool({kind:'terminal'}),'antigravity'),title);
+ assert.equal(workerCommandText(tool({kind:'terminal',title:title+'…'}),'antigravity'),undefined);
 });

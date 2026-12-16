@@ -439,6 +439,8 @@
   "workbenchDiffUnavailable": "Diff unavailable",
   "workbenchDiffTruncated": "Diff preview is truncated",
   "workbenchOutput": "Tool output",
+  "workbenchCommands": "{count} commands",
+  "workbenchImages": {"one": "Processed {count} image", "other": "Processed {count} images"},
   "workbenchCommandRan": "Ran",
   "workbenchCommandRunning": "Running",
   "workbenchCommandFailed": "Failed",

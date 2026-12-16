@@ -184,16 +184,17 @@ function isReplyCandidate(row: WorkerMessage): boolean {
   (!terminal || terminal === 'completed') && (row.text.trim().length > 0 || row.artifacts.length > 0);
 }
 
-// Steering changes which response introduces an input, not the turn identity.
-// Tools, reasoning summaries and interaction notices never consume that slot.
-export function collapsedWorkerProcess({input, process}: WorkerTurnPartition): WorkerMessage[] {
+// Only a settled answer replaces progress. A live, interrupted or incomplete
+// turn still needs its opening response and any streaming answer when folded.
+export function collapsedWorkerProcess({input, process, finalReply}: WorkerTurnPartition): WorkerMessage[] {
  let awaitingReply = !!input;
  return process.filter(row => {
+  if (row.interactionNotice) return !['accepted','answered','dismissed','expired','superseded','resolved'].includes(row.interactionNotice.status);
   if (row.role === 'user') {
    awaitingReply = true;
    return true;
   }
-  if (row.role !== 'assistant' || row.interactionNotice || !(row.text.trim() || row.artifacts.length)) return false;
+  if (finalReply || row.role !== 'assistant' || !(row.text.trim() || row.artifacts.length)) return false;
   const lead = awaitingReply;
   awaitingReply = false;
   return lead || row.phase === 'final_answer' && workerItemActive(row.status);
@@ -254,6 +255,8 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
  if (finalIndex >= 0) {
   const finalReply = body[finalIndex];
   const process = body.filter((_, i) => i !== finalIndex);
+  // Removing the answer from the process must not join commands across it.
+  if (process[finalIndex]?.tool) process[finalIndex] = {...process[finalIndex], groupStart: true};
   return {input, process, finalReply, running: false, terminalState: 'completed'};
  }
 

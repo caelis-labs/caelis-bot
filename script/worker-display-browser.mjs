@@ -73,12 +73,17 @@ async page=>{
   await list.nth(1).click();
   const all=pane.locator('.worker-command');
   const button=i=>all.nth(i).locator(':scope > button');
+  const group=pane.locator('.worker-command-group > button');
+  await group.waitFor();
+  check((await group.innerText()).includes(zh?'6 条命令':'6 commands')&&await all.count()===0,'command group not lazy');
+  await capture('commands-group');
+  await group.click();
   await button(5).waitFor();
   for(const [i,body] of originals.entries()){
    const summary=await button(i).locator('.worker-tool-title').textContent();
    check(summary===body.replaceAll('\n',' ↵ '),'wrong summary '+summary);
    const state=await button(i).locator('.worker-tool-action').textContent();
-   check(state===(zh?['已运行','运行失败','运行中']:['Ran','Failed','Running'])[i===4?1:i===5?2:0],'wrong status '+state);
+   check(state===(zh?['已运行','运行中']:['Ran','Running'])[i===5?1:0],'wrong status '+state);
   }
   await capture('commands-folded');
   await page.setViewportSize({width:320,height:820});
@@ -92,7 +97,7 @@ async page=>{
   check(await expanded.locator('.worker-command-original').textContent()===expected,'original command changed');
   await expanded.locator('.copy-text').click();
   await page.waitForFunction(value=>window.fixtureCommandCopy===value,expected);
-  check(await expanded.locator('.worker-command-result').textContent()===(zh?'成功':'Succeeded'),'completed status missing');
+  check(await expanded.locator('.worker-command-heading .worker-command-result').textContent()===(zh?'成功退出码 0':'SucceededExit code 0'),'completed status missing');
   const output=expanded.locator('.worker-tool-output');
   await output.focus();
   await page.keyboard.press('End');
@@ -103,7 +108,7 @@ async page=>{
   await button(1).click();
   await button(4).click();
   await all.nth(4).getByText(/Expected 4 entries/).waitFor();
-  check(await all.nth(4).locator('.worker-command-result').textContent()===(zh?'运行失败':'Failed'),'failed status missing');
+  check(await all.nth(4).locator('.worker-command-heading .worker-command-result').textContent()===(zh?'运行失败退出码 1':'FailedExit code 1'),'failed status missing');
   await capture('commands-failed');
   check(!errors.length,errors.join(','));
   return {prefix,commands:originals.length,copy:true,scroll:true,errors};
