@@ -525,46 +525,114 @@ button.chat-a2ui-submit:disabled {
  margin-bottom: .8em;
  font-weight: 650;
 }
-.chat-a2ui-level {
- display: flex;
- flex-wrap: wrap;
- gap: 4px 12px;
+.chat-a2ui-flow {
+ container: flow / inline-size;
+ width: 100%;
+ position: relative;
+ --flow-ink: var(--a2ui-chart-1);
+ --flow-line: color-mix(in oklab, var(--flow-ink) 75%, transparent);
 }
-.chat-a2ui-step {
- display: flex;
- flex: 1 1 9em;
- flex-direction: column;
- min-width: 0;
+.chat-a2ui-diagram {
+ display: var(--diagram, none);
+ direction: ltr;
+ max-width: 42em;
+ margin-inline: auto;
 }
-.chat-a2ui-links {
- display: flex;
- flex-wrap: wrap;
- justify-content: center;
- gap: 4px 12px;
- padding-block: .45em;
+.chat-a2ui-level, .chat-a2ui-links {
+ display: grid;
+ grid-auto-flow: column;
+ grid-auto-columns: minmax(0, 1fr);
+ text-align: center;
+ text-wrap: balance;
+}
+.chat-a2ui-connectors svg {
+ display: block;
+ width: 100%;
+ height: 1.65em;
+ stroke: var(--flow-line);
+ stroke-width: 1.6;
+ fill: none;
+}
+.chat-a2ui-connectors svg.chat-a2ui-crossing { height: 4em; }
+.chat-a2ui-bridge { stroke: var(--caelis-content); stroke-width: 5; }
+.chat-a2ui-links > div, .chat-a2ui-through {
+ display: grid;
+ justify-items: center;
+ background: linear-gradient(var(--flow-line), var(--flow-line)) center / 1.6px 100% no-repeat;
+}
+.chat-a2ui-links span {
+ display: grid;
+ align-items: center;
+ margin-inline: 3px;
+ padding: .18em .55em;
+ border-radius: .65em;
+ background: color-mix(in oklab, var(--flow-ink) 9%, var(--caelis-raised));
  font-size: .86em;
  font-weight: 550;
- color: var(--a2ui-chart-1);
+ color: var(--flow-ink);
 }
 .chat-a2ui-node {
+ position: relative;
+ justify-self: center;
+ box-sizing: border-box;
+ width: min(15em, 100% - .6em);
  display: flex;
+ justify-content: center;
  align-items: center;
- gap: .65em;
- flex: 1;
- padding: .6em .75em;
+ gap: .55em;
+ padding: .55em;
  border: 1px solid var(--line);
- border-radius: 9px;
+ border-radius: 10px;
  background: var(--caelis-raised);
+ box-shadow: 0 2px 4px #00000008;
+}
+.chat-a2ui-connectors + .chat-a2ui-level .chat-a2ui-node::before {
+ content: '';
+ position: absolute;
+ bottom: 100%;
+ left: 50%;
+ transform: translateX(-50%);
+ border: 4px solid transparent;
+ border-top: 6px solid var(--flow-ink);
+ border-bottom: none;
 }
 .chat-a2ui-node > b {
  flex: none;
- min-width: 1.85em;
+ min-width: 1.8em;
  border-radius: 50%;
- background: color-mix(in oklab, var(--a2ui-chart-1) 12%, transparent);
- color: var(--a2ui-chart-1);
- text-align: center;
+ background: color-mix(in oklab, var(--flow-ink) 12%, transparent);
+ color: var(--flow-ink);
  font-size: .86em;
- line-height: 1.85;
+ line-height: 1.8;
+}
+@container flow (width < 24em) {
+ .chat-a2ui-node:not(:only-child) { flex-direction: column; gap: .25em; padding: .4em; }
+}
+/* Keep the source-by-source reading order available to assistive technology.
+   Use it visually when there is too little room for the parallel tracks. */
+.chat-a2ui-paths {
+ position: var(--paths-position, static);
+ clip-path: var(--paths-clip, none);
+ overflow: hidden;
+ max-height: var(--paths-height, none);
+}
+@container flow (width >= 5em) {
+ .chat-a2ui-flow-body[data-lanes="1"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
+}
+@container flow (width >= 10em) {
+ .chat-a2ui-flow-body[data-lanes="2"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
+}
+@container flow (width >= 15em) {
+ .chat-a2ui-flow-body[data-lanes="3"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
+}
+@container flow (width >= 16em) {
+ .chat-a2ui-flow-body[data-lanes="4"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
+}
+@container flow (width >= 19em) {
+ .chat-a2ui-flow-body[data-lanes="5"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
+}
+@container flow (width >= 30em) {
+ .chat-a2ui-flow-body[data-lanes="6"] { --diagram: block; --paths-position: absolute; --paths-clip: inset(50%); --paths-height: 1px; }
 }
 .markdown-body .chat-a2ui-timeline ol {
  list-style: none;

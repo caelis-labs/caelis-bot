@@ -1,0 +1,1 @@
+root = FlowChart(title="报销怎么走：三条路径一眼看懂",nodes=["提交报销","查票据","退回补齐后重交","主管审批","总监复审","财务打款","不通过退回"],edges=[{from:1,to:2},{from:2,to:3,label:"缺票"},{from:2,to:4,label:"票据齐全"},{from:4,to:5,label:"通过且＞2000元"},{from:4,to:6,label:"通过且≤2000元"},{from:4,to:7,label:"不通过"},{from:5,to:6,label:"通过"},{from:5,to:7,label:"不通过"}])
