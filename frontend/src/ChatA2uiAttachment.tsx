@@ -1,6 +1,5 @@
 import {useEffect, useState} from 'react';
 import type {Artifact} from './backend/contract';
-import {ArtifactLink} from './ArtifactLink';
 import {ChatA2uiContent, ChatA2uiSlot} from './ChatA2uiBlock';
 import {recoverRead} from './read-recovery';
 import {desktop} from './desktop';
@@ -15,8 +14,8 @@ function RequestPreview({request}: {request: (value: boolean) => void}) {
  return null;
 }
 
-export function ChatA2uiAttachment({file, replyKey, report}: {
- file: Artifact; replyKey?: string; report: (message: string) => void;
+export function ChatA2uiAttachment({file, replyKey}: {
+ file: Artifact; replyKey?: string;
 }) {
  const [requested, request] = useState(false);
  const [preview, setPreview] = useState<ArtifactPreview | null>();
@@ -34,7 +33,6 @@ export function ChatA2uiAttachment({file, replyKey, report}: {
  if (!file.id || preview === null) return null;
  return <ChatA2uiSlot file key={file.id}>
   {preview ? <ChatA2uiContent source={preview.text} body={preview.text} receiving={false}
-   header={<ArtifactLink file={file} report={report}/>}
    replyKey={replyKey && JSON.stringify([replyKey, 'file', file.id])}/> :
    <RequestPreview request={request}/>}
  </ChatA2uiSlot>;

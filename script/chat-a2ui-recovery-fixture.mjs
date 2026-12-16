@@ -76,6 +76,9 @@ export async function exerciseRecovery({source, fragment}, surface) {
    verify('图表前合计七人图表后');
   }
  } finally {HTMLDivElement.prototype.getBoundingClientRect = stage;}
+ show('打开原文件：'+link,'explicit');
+ await wait('explicit file link',()=>query('.artifact-inline [role=link]')?.textContent==='资料库');
+ if (query('.chat-a2ui-slot')) throw Error('Explicit file link became a card');
  const report = ['资料已整理好，可以切换条目查看详情。',link,
   '复核进度',wrap('root = Column([Text("三份资料中，一份待复核。"),missing])'),
   wrap('root = ???'),wrap('$/price = "words"\nroot = Text(formatNumber($/price,2))'),
@@ -87,6 +90,11 @@ export async function exerciseRecovery({source, fragment}, surface) {
   await wait('checked version',()=>query('.chat-a2ui-file .chat-a2ui-surface') && count('.chat-a2ui-slot')===1 && query('.chat-a2ui-static'));
   if (reads-prior!==attempt || !/整理好[\s\S]*欢迎手册[\s\S]*复核进度[\s\S]*三份资料[\s\S]*下一步[\s\S]*发布清单/.test(row().textContent) ||
       /unfinished|root =|formatNumber/.test(row().textContent) || query('.chat-a2ui-failure,.chat-a2ui-source')) throw Error('Replay or order changed');
+  const file = query('.chat-a2ui-file');
+  if (file.querySelector('.artifact-item') || file.textContent.includes('library.a2ui') ||
+      getComputedStyle(file.querySelector('.chat-a2ui-slot')).marginTop !== '0px' ||
+      Math.abs(file.getBoundingClientRect().top - file.querySelector('.chat-a2ui-surface').getBoundingClientRect().top) > 1)
+   throw Error('Embedded card kept its file heading or reserved space');
   const choice = [...row().querySelectorAll('.chat-a2ui-button')].find(el=>el.textContent==='发布清单');
   if (!row().textContent.includes('从日常对话开始')) throw Error('Replay retained local edits');
   choice.click();

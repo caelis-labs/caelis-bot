@@ -64,7 +64,7 @@ class BlockBoundary extends Component<{fallback: ReactNode; children: ReactNode}
  render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-type ContentProps = {source: string; body: string; receiving: boolean; replyKey?: string; authoring?: boolean; header?: ReactNode};
+type ContentProps = {source: string; body: string; receiving: boolean; replyKey?: string; authoring?: boolean};
 
 export function ChatA2uiBlock({closed, permitted, ...props}: ContentProps & {closed: boolean; permitted: boolean}) {
  if (!permitted || !closed && props.receiving) return null;

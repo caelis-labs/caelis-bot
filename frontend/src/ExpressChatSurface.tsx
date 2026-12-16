@@ -16,20 +16,20 @@ const catalog = chatCatalog.withEntries<ReactCatalogComponent>(
  [...chatCatalog.functions.values()],
 );
 
-export default function ExpressChatSurface({body, source, header, fallback, replyKey, receiving, authoring}: {
- body: string; source: string; authoring?: boolean; header?: ReactNode; fallback: ReactNode; replyKey?: string; receiving: boolean;
+export default function ExpressChatSurface({body, source, fallback, replyKey, receiving, authoring}: {
+ body: string; source: string; authoring?: boolean; fallback: ReactNode; replyKey?: string; receiving: boolean;
 }) {
  const {message, diagnostic} = useMemo(() => inspectChatSurface(body), [body]);
  if (!message) return authoring ? <A2uiFailure source={source} diagnostic={diagnostic} authoring/> : fallback;
  const components = message.createSurface.components ?? [];
  const submitForm = components.some(component => component.component === 'Form');
  const hasActions = components.some(component => component.component === 'Button');
- return <ResolvedSurface header={header} message={message} fallback={fallback} replyKey={replyKey} receiving={receiving} submitForm={submitForm}
+ return <ResolvedSurface message={message} fallback={fallback} replyKey={replyKey} receiving={receiving} submitForm={submitForm}
   localForm={!hasActions && !submitForm && components.some(component => formComponents.includes(component.component))}/>;
 }
 
-function ResolvedSurface({header, message, fallback, replyKey, receiving, submitForm, localForm}: {
- header?: ReactNode; message: NonNullable<ReturnType<typeof inspectChatSurface>['message']>; fallback: ReactNode; replyKey?: string;
+function ResolvedSurface({message, fallback, replyKey, receiving, submitForm, localForm}: {
+ message: NonNullable<ReturnType<typeof inspectChatSurface>['message']>; fallback: ReactNode; replyKey?: string;
  receiving: boolean; submitForm: boolean; localForm: boolean;
 }) {
  const {t} = useI18n();
@@ -66,12 +66,12 @@ function ResolvedSurface({header, message, fallback, replyKey, receiving, submit
  }, [message, id, draft, submitForm]);
  if (view === undefined) return null;
  if (!view) return fallback;
- return <>{header}<div className="chat-a2ui-surface" hidden={!visible}>
+ return <div className="chat-a2ui-surface" hidden={!visible}>
   {localForm && <p className="chat-a2ui-local">{t('chat.a2uiLocalDraft')}</p>}
   <ChatA2uiFormOrigin.Provider value={{replyKey, receiving}}>
    <ChatA2uiActions view={view} replyKey={replyKey} receiving={receiving} visible={visible}>
     <A2uiSurface surface={view}/>
    </ChatA2uiActions>
   </ChatA2uiFormOrigin.Provider>
- </div></>;
+ </div>;
 }

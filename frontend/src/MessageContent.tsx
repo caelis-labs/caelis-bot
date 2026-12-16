@@ -109,14 +109,14 @@ function MarkdownLink({href, label, image=false}:{href: string|undefined; label:
 }
 
 function MarkdownParagraph({node,children}: React.ComponentProps<'p'> & ExtraProps) {
- const {a2ui, replyKey, report, links} = useContext(MarkdownChunkContext);
+ const {a2ui, replyKey, links} = useContext(MarkdownChunkContext);
  const child = node?.children.length === 1 ? node.children[0] : undefined;
  const target = child?.type === 'element' && child.tagName === 'a' ? linkTargetOf(child.properties.href, links) : undefined;
  if (a2ui && child?.type === 'element' && child.properties.href === unavailableCard) return null;
  if (a2ui && child?.type === 'text' && /^\[[^\]\n]*\]\([^\n)]*\.a2ui(?:#[^\n)]*)?$/i.test(child.value)) return null;
  if (a2ui && target?.file.a2ui) {
   if (a2ui !== 'final') return null;
-  return <ChatA2uiAttachment key={target.file.id} file={target.file} replyKey={replyKey} report={report}/>;
+  return <ChatA2uiAttachment key={target.file.id} file={target.file} replyKey={replyKey}/>;
  }
  return <p>{children}</p>;
 }
