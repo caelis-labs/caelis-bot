@@ -86,8 +86,11 @@ func TestArtifactPreviewWindowUsesOwnedFileAndSafeName(t *testing.T) {
 	if err := os.WriteFile(path, []byte("png"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ShowArtifactPreview("owned"); err == nil || shown != "sample.md" {
-		t.Fatal("nontext preview replaced the owned selection")
+	if err := s.ShowArtifactPreview("owned"); err != nil || shown != "image.png" {
+		t.Fatal("image selection", err)
+	}
+	if _, err := s.PreviewArtifact("owned"); err == nil {
+		t.Fatal("invalid image returned as a valid preview")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

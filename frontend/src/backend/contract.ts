@@ -735,6 +735,11 @@ export interface WorkerPlanEntry {
   text: string;
   status: string;
 }
+export interface WorkerReadFile {
+  id: string;
+  name: string;
+  path: string;
+}
 export interface WorkerSharing {
   issue?: string;
   requests: Array<WorkerPairingRequest>;
@@ -767,6 +772,7 @@ export interface WorkerTaskRow {
   revision: string;
 }
 export interface WorkerTool {
+  readFile?: WorkerReadFile | null;
   command?: string;
   commandTruncated?: boolean;
   caelis?: CaelisToolDisplay | null;

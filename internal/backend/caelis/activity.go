@@ -110,8 +110,17 @@ func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate, controller w
 		tool = *item.WorkerTool
 	}
 	tool.Caelis = workerToolDisplay(controller, call, tool.Caelis)
+	if call.Locations != nil {
+		item.WorkerReadLocation = ""
+		if len(call.Locations) == 1 && len(call.Locations[0].Path) <= 4096 {
+			item.WorkerReadLocation = call.Locations[0].Path
+		}
+	}
 	if call.Kind != nil {
 		tool.Kind = *call.Kind
+		if tool.Kind != "read" {
+			item.WorkerReadLocation = ""
+		}
 	}
 	if call.Title != nil {
 		tool.Title = api.BoundWorkerText(*call.Title, 512)

@@ -148,9 +148,10 @@ type PictureProps = {
 
 function Picture({src, alt, variant, style, accessibilityRef, pending}: PictureProps & {src?: string; pending?: boolean}) {
  const {t} = useI18n();
+ const {authoring} = useContext(ChatA2uiMediaScope);
  const [failed, setFailed] = useState(false);
  if (pending) return null;
- if (!src || failed) return <span ref={accessibilityRef} className="chat-a2ui-image-fallback" style={{flex:style.flex}}>
+ if (!src || failed) return !alt && !authoring ? null : <span ref={accessibilityRef} className="chat-a2ui-image-fallback" style={{flex:style.flex}}>
   {alt || t('chat.mediaUnavailable')}
  </span>;
  return <img ref={accessibilityRef} className="chat-a2ui-image" data-variant={variant} src={src} alt={alt}

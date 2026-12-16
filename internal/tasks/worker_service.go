@@ -142,6 +142,18 @@ func (m *Manager) ownsExecution(r *record, state api.WorkState) bool {
 		(r.Runtime == "" || r.Runtime == state.Runtime) && !retiredExecution(r, state)
 }
 
+// LocalWorkerWorkspace reads the owning ledger without refreshing all tasks
+// or treating a remote machine's absolute paths as local selections.
+func (m *Manager) LocalWorkerWorkspace(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.state.Records[id]
+	if !m.owns(r) || r.View.Machine != "" || r.View.ID != id {
+		return ""
+	}
+	return r.View.Workspace
+}
+
 func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservation, error) {
 	if err := m.owned(id); err != nil {
 		return api.WorkObservation{}, err

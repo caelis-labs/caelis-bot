@@ -19,12 +19,14 @@ import {getEffortName,modelUseLabel,selectionSummary} from './state';
 import {ConnectionWizard} from './ConnectionWizard';
 import {TeamSettings} from './TeamSettings';
 import {createRuntimeSettingsClient,ConfigurationError} from './client';
+import {modelSourceStatus} from './setup-status';
 import {residentModelAvailable} from './onboarding-models';
 import {refreshConnection,readSelections,encodeModel as encode,workerPickerValue,runtimeIDs,type RuntimeID,type RuntimeView} from './connections-loader';
 import {pickerModelNames,workerPickerModels} from './worker-picker-models';
 import type {ConnectionKind,ConnectChoice} from './types';
 
 type ID=RuntimeID;
+const sourceHints={caelis:'settings.connectionBuiltinHint',codex:'settings.connectionCodexHint',antigravity:'settings.connectionAntigravityHint'} as const;
 type Route={page:'home'}|{page:'runtime'|'providers'|'team';id:ID}|{page:'connect';id:ID;kind:ConnectionKind;choice:string}|{page:'provider';id:ID;group:string;kind:string};
 const providerName=(id:string,label:string)=>({codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama',custom:'Custom'}[id]||label||id);
 const decode=(value:string):[ID,string]=>JSON.parse(value);
@@ -52,7 +54,7 @@ function useSavedModelName(runtime:ID|undefined,model:string,refreshKey:number){
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,boolean>>>({});
- const name=(id:string)=>id==='caelis'?t('runtime.builtinOnboardingTitle'):id==='codex'?'Codex':views[id as ID]?.state.agentName?.trim()||(id==='antigravity'?'Antigravity':id);
+ const name=(id:string)=>id==='caelis'?'Caelis':id==='codex'?'Codex':views[id as ID]?.state.agentName?.trim()||(id==='antigravity'?'Antigravity':id);
  const [bot,setBot]=useState<WorkExecutionSettings>(emptyModel),[worker,setWorker]=useState<WorkExecutionSettings>(emptyModel),[botID,setBotID]=useState(''),[workerID,setWorkerID]=useState('');
  const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
 
@@ -237,6 +239,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   anchor.current=element;
   setDetailSource(source);setEditor({scope,id:++nextEditor.current});void refreshSource(source||pickerSource(scope));
  };
+ const sourceStatus=(runtime:ID)=>modelSourceStatus(views[runtime]?.state,!!failures[runtime]||refreshingIDs.includes(runtime));
  const summary=(scope:'conversation'|'work')=>{
   const required=scope==='conversation'?[0,1]:[2];
   const loaded=required.every(i=>selectionFields.includes(i)),failed=required.some(i=>selectionErrors.includes(i));
@@ -247,7 +250,8 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?savedName:worker.model)||t(runtime?'runtime.default':'runtime.selectModel');
   const source=runtime&&runtime!=='conversation'?runtime:'';
   const provider=source==='caelis'&&sourceModel.startsWith('acp:')?t('settings.acpViaCaelis'):source?name(source):'';
-  const status=views[runtime as ID]?.state.state==='ready'&&explicitModel&&!found?t('runtime.modelUnavailable'):views[runtime as ID]&&!['ready','catalog_pending'].includes(views[runtime as ID]!.state.state)?t('runtime.notConnected'):'';
+  const connection=sourceStatus(runtime as ID);
+  const status=connection==='runtime.connected'&&explicitModel&&!found?t('runtime.modelUnavailable'):connection==='runtime.notConnected'?t(connection):'';
   const loading=!failed&&(!loaded||scope==='conversation'&&savedName===undefined);
   const title=loading?t('common.loading'):runtime||loaded?label:t('settings.runtimeStatusFailed');
   const detail=[explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
@@ -286,8 +290,19 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  return <section ref={root} className="connections-page">
 
   {route.page==='home'?<>
-   <SettingGroup title={t('settings.connectionBasics')}><SettingRow label={t('settings.connectionBotModel')}>{summary('conversation')}</SettingRow><SettingRow label={t('settings.connectionWorkModel')}>{summary('work')}</SettingRow></SettingGroup>
-   <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=><button key={runtime} className="connection-navigation-row" onClick={()=>go({page:'runtime',id:runtime})}><span><strong>{name(runtime)}</strong><small>{t(runtime==='caelis'?'settings.connectionBuiltinHint':runtime==='antigravity'?'runtime.antigravitySetupHint':'settings.connectionCodexHint')}</small></span><SettingsChevron/></button>)}</SettingGroup>
+   <SettingGroup title={t('settings.connectionBasics')}>
+    <SettingRow label={t('settings.connectionBotModel')} description={t('settings.connectionBotHint')}>{summary('conversation')}</SettingRow>
+    <SettingRow label={t('settings.connectionWorkModel')} description={t('settings.connectionWorkHint')}>{summary('work')}</SettingRow>
+   </SettingGroup>
+   <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=>{
+    const status=sourceStatus(runtime);
+    return <button key={runtime} className="connection-navigation-row model-source-row" onClick={()=>go({page:'runtime',id:runtime})}>
+     <ModelSourceIcon source={runtime}/>
+     <span className="model-source-description"><strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong><small>{t(sourceHints[runtime])}</small></span>
+     <span className="model-source-status" data-connected={status==='runtime.connected'}>{t(status)}</span>
+     <SettingsChevron/>
+    </button>
+   })}</SettingGroup>
   </>:route.page==='connect'?<ConnectionWizard inline onBusyChange={value=>{action.current=value;setBusy(value)}} hideHeader={!!toolbar} initialKind={route.kind} initialChoice={route.choice} client={client} active={active} onClose={()=>{action.current=false;setBusy(false);go({page:'providers',id})}} onConnected={async()=>{invalidateSource(id);await refresh(true,[id])}}/>:route.page==='team'&&config?<TeamSettings inline hideHeader={!!toolbar} onBack={back} team={config.team} models={config.team.models} client={{...client,changeTeam:async(change,revision)=>{const r=await backend<import('../../backend/contract').RuntimeMutationResult>('ChangeProfileConfiguration',id,{...change,expectedRevision:revision});if(r.outcome!=='committed')throw new ConfigurationError(r)}}} onRefresh={async()=>{const next=await backend<RuntimeConfiguration>('ProfileConfiguration',id);setConfig(next);return next.team}}/>:<SettingsPage hideHeader={!!toolbar&&['runtime','team','providers','provider','connect'].includes(route.page)} title={route.page==='runtime'?name(id):t(route.page==='providers'?'runtime.modelConnections':route.page==='team'?'runtime.teamSettings':'settings.connectionModels')} busy={busy} onClose={back}>
    {topError}
    {refreshFailed&&id!=='antigravity'&&<p className="settings-note" role="status">{t('settings.runtimeStatusFailed')} <button disabled={refreshingIDs.includes(id)} onClick={()=>void refresh(true,[id])}>{t('settings.runtimeTryAgain')}</button></p>}

@@ -3,8 +3,12 @@ import Markdown from 'react-markdown';
 import {createComponentImplementation} from '@a2ui/react';
 import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
+import {chatQuiz, chatFlashcard, correct} from './chat-a2ui-study';
+import './chat-a2ui-prototype.css';
+import {chatToolbar, chatSetting, chatDisclosure, chatCodeBlock} from './chat-a2ui-catalog';
 import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatFlowChart, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText, chatTimeline} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
+import {ChatA2uiFlow} from './ChatA2uiFlow';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions';
 import {backend} from './desktop';
@@ -129,29 +133,7 @@ const timeline = createComponentImplementation(chatTimeline, ({props}) =>
   </li>)}</ol>
  </figure>);
 
-const flowChart = createComponentImplementation(chatFlowChart, ({props}) => {
- const {nodes, edges} = props;
- // Forward links put parallel paths side by side and joins below their inputs.
- const levels: number[] = [];
- const rows: ReactNode[][] = [];
- nodes.forEach((node, i) => {
-  const number = i + 1;
-  const incoming = edges?.filter(edge => edge.to === number);
-  const level = incoming ? Math.max(0, ...incoming.map(edge => levels[edge.from] + 1)) : i;
-  levels[number] = level;
-  (rows[level] ??= []).push(<div className="chat-a2ui-step" key={number}>
-   {level > 0 && <div className="chat-a2ui-links">
-    {incoming ? incoming.map(edge => <span key={edge.from}>{edge.label && `${edge.label} · `}{edge.from} → {number}</span>) : '↓'}
-   </div>}
-   <div className="chat-a2ui-node"><b>{number}</b><span>{node}</span></div>
-  </div>);
- });
- return <figure className="chat-a2ui-flow">
-  {props.title && <figcaption>{props.title}</figcaption>}
-  {rows.map((row, i) => <div className="chat-a2ui-level" key={i}>{row}</div>)}
- </figure>;
-});
-
+const flowChart = createComponentImplementation(chatFlowChart, ({props}) => <ChatA2uiFlow {...props}/>);
 const lineChart = createComponentImplementation(chatLineChart, ({props}) => <ChatLineChartView {...props}/>);
 const barChart = createComponentImplementation(chatBarChart, ({props}) => <ChatBarChartView {...props}/>);
 const pieChart = createComponentImplementation(chatPieChart, ({props}) => <ChatPieChartView {...props}/>);
@@ -167,6 +149,65 @@ function useControlValue<T extends string | number>(context: {componentModel: {i
   setValue(next);
  }] as const;
 }
+
+const flashcard = createComponentImplementation(chatFlashcard, ({props, context}) => {
+ const [back, flip] = useControlValue<number>(context, 0);
+ const {t} = useI18n();
+ return <button type="button" className="a2ui-flashcard" aria-pressed={!!back} onClick={() => flip(back ? 0 : 1)}>
+  <strong>{back ? props.back : props.front}</strong><small>{t('chat.a2uiFlip')}</small>
+ </button>;
+});
+
+type Attempt = {answers: string[][]; graded: boolean};
+const quiz = createComponentImplementation(chatQuiz, ({props: {questions}, context}) => {
+ const id = useId();
+ const {t} = useI18n();
+ const [saved, save] = useControlValue<string>(context, '');
+ const {answers, graded}: Attempt = saved ? JSON.parse(saved) : {answers:questions.map(() => []), graded:false};
+ const count = answers.filter(values => values.some(value => value.trim())).length;
+ const results = questions.map((q, i) => correct(q, answers[i]));
+ function update(index: number, values: string[]) {
+  save(JSON.stringify({answers:answers.map((old, i) => i === index ? values : old), graded:false}));
+ }
+ return <div className="a2ui-quiz">
+  <div role="status">{graded ? t('chat.a2uiScore') : t('chat.a2uiProgress')} {graded ? results.filter(Boolean).length : count} / {questions.length}</div>
+  {questions.map((q, i) => <fieldset key={i} disabled={graded}>
+   <legend id={id+i}>{i+1}. {q.prompt}</legend>
+   {q.options ? q.options.map(option => {
+    const selected = answers[i].includes(option);
+    return <label key={option}><input type={q.multiple ? 'checkbox' : 'radio'} name={id+i} checked={selected}
+     onChange={() => update(i, !q.multiple ? [option] : selected ? answers[i].filter(v => v !== option) : [...answers[i], option])}/>{option}</label>;
+   }) : <input className="chat-a2ui-input" aria-labelledby={id+i} maxLength={160} value={answers[i][0] ?? ''}
+    onChange={event => update(i, [event.currentTarget.value])}/>}
+   {graded && <div><strong>{results[i] ? '✓' : '✗'} {q.answer.join(' / ')}</strong> {q.explanation}</div>}
+  </fieldset>)}
+  <button type="button" className="chat-a2ui-button" disabled={count !== questions.length}
+   onClick={() => save(graded ? '' : JSON.stringify({answers, graded:true}))}>
+   {graded ? t('chat.a2uiRetryQuiz') : t('chat.a2uiGrade')}
+  </button>
+ </div>;
+});
+
+const toolbar = createComponentImplementation(chatToolbar, ({props, buildChild}) =>
+ <div className="a2ui-toolbar"><strong>{props.title}</strong>{buildChild(props.child)}</div>);
+
+const setting = createComponentImplementation(chatSetting, ({props, buildChild}) =>
+ <div className="a2ui-setting">
+  <div>{props.label}{props.description && <small>{props.description}</small>}</div>
+  {buildChild(props.child)}
+ </div>);
+
+const disclosure = createComponentImplementation(chatDisclosure, ({props, context, buildChild}) => {
+ const [open, setOpen] = useControlValue<number>(context, props.open ? 1 : 0);
+ const id = useId();
+ return <div className="a2ui-disclosure">
+  <button type="button" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(open ? 0 : 1)}>{props.title}</button>
+  <div hidden={!open} id={id}>{buildChild(props.child)}</div>
+ </div>;
+});
+
+const codeBlock = createComponentImplementation(chatCodeBlock, ({props}) =>
+ <pre className="a2ui-code"><code>{props.code}</code></pre>);
 
 const tabs = createComponentImplementation(TabsApi, ({props, buildChild, context}) => {
  const id = useId();
@@ -293,4 +334,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];
+export const chatControls = [quiz, flashcard, toolbar, setting, disclosure, codeBlock, chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];

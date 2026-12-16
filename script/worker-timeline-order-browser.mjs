@@ -134,7 +134,7 @@ async page=>{
   await page.reload();
   await verifyTimeline(false);
   await checkSegments(2,true);
-  await page.locator('.worker-turn[data-turn-state="running"] .worker-tool-group').waitFor();
+  await page.locator('.worker-turn[data-turn-state="running"] .worker-command').waitFor();
   await page.screenshot({path:out+'/'+surface+'-steer.png'});
   const bell=page.locator('.interaction-trigger');
   const drawer=page.locator('.approval-dock-panel');

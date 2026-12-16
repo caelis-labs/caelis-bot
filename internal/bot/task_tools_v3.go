@@ -518,7 +518,21 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			if err != nil {
 				return compactError("native_file_unavailable", err)
 			}
+			if stage, _ := q["notebook"].(bool); stage {
+				inv, ok := api.ToolInvocationFromContext(ctx)
+				if !ok || inv.Provider != r.provider || r.notebook == nil {
+					return compactError("unavailable", errors.New("Notebook delivery unavailable"))
+				}
+				path, err := r.notebook.StageWorkerFile(toolSubmissionID(inv), v, r.now())
+				if err != nil {
+					return compactError("unavailable", errors.New("Check the original Notebook delivery before continuing"))
+				}
+				return compactValue(map[string]any{"ok": true, "data": map[string]any{"localPath": path, "sha256": v.SHA256, "bytes": v.Bytes, "cached": v.Cached, "fetchedAt": v.FetchedAt}}, false)
+			}
 			return compactValue(map[string]any{"ok": true, "data": map[string]any{"artifact": api.Artifact{ID: v.ID, Name: v.Name}, "localPath": v.Path, "sha256": v.SHA256, "bytes": v.Bytes, "mediaType": v.MediaType, "cached": v.Cached, "fetchedAt": v.FetchedAt, "usage": "Read this checked A-local copy with native file/image tools. Cached bytes are the last retrieved version, not proof of the remote latest content."}}, false)
+		}
+		if stage, _ := q["notebook"].(bool); stage {
+			return compactError("unavailable", errors.New("Notebook delivery unavailable"))
 		}
 		p, ok := provider.(api.TaskFileReader)
 		if !ok {

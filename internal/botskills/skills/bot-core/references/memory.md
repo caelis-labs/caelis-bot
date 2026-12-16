@@ -39,7 +39,9 @@ progress, unanswered questions, authorization limits and next action. Record a
 cancellation or changed decision where the old plan would otherwise mislead you.
 Check current task, interaction and arrangement records before acting on a note.
 
-Link to durable artifacts rather than copying builds or checkouts into Notebook.
+Keep deliverables in `artifacts/YYYY/MM/DD/` and card files in `cards/YYYY/MM/DD/`.
+Link only to durable paths. Follow [Resources](resources.md) to protect a staged
+original before linking to it. Keep builds and checkouts outside Notebook.
 For retained temporary resources, record path, reason, cleanup owner and next step;
 follow [Resources](resources.md) when their dependency ends. When attention must
 return later, use [Follow-ups](follow-ups.md); a note alone cannot wake you.

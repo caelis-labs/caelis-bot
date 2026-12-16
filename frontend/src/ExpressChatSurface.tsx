@@ -20,7 +20,7 @@ export default function ExpressChatSurface({body, source, fallback, replyKey, re
  body: string; source: string; authoring?: boolean; fallback: ReactNode; replyKey?: string; receiving: boolean;
 }) {
  const {message, diagnostic} = useMemo(() => inspectChatSurface(body), [body]);
- if (!message) return <A2uiFailure source={source} diagnostic={diagnostic} authoring={authoring}/>;
+ if (!message) return authoring ? <A2uiFailure source={source} diagnostic={diagnostic} authoring/> : fallback;
  const components = message.createSurface.components ?? [];
  const submitForm = components.some(component => component.component === 'Form');
  const hasActions = components.some(component => component.component === 'Button');

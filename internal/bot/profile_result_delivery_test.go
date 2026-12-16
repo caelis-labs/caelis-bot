@@ -97,3 +97,59 @@ func TestPrivateBridgeExposesWorkerProfilesToTextClients(t *testing.T) {
 	}
 	t.Fatal("MCP tools/call response not found")
 }
+
+type scopedProfileFixture struct{ profileResultFixture }
+
+func (f scopedProfileFixture) QueryWorkerModelProfiles(_ context.Context, machine string, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	if q.Source != "codex" {
+		return api.ModelProfileListing{}, fmt.Errorf("unexpected source %q", q.Source)
+	}
+	source := api.ModelProfileSource{Source: q.Source, Count: len(f.profiles), Status: "ready"}
+	if machine == "" {
+		source.DelegateDefault = &api.DelegateDefault{Status: "resolved", Profile: f.profiles[0].ID, Model: f.profiles[0].Model.Model, Effort: "xhigh"}
+	}
+	return api.ModelProfileListing{Profiles: f.profiles, Sources: []api.ModelProfileSource{source}}, nil
+}
+
+func TestModelsListDelegateDefaultAcrossPagesAndEnvironments(t *testing.T) {
+	r, _, _ := fixture(t)
+	const model = "gpt-6.3-astra"
+	id := api.WorkerProfileID("codex", model)
+	profile := api.ModelProfile{ID: id, Harness: "codex", Model: api.ModelOption{Model: model, DefaultEffort: "medium", Description: strings.Repeat("x", 13000)}}
+	profiles := []api.ModelProfile{profile}
+	if err := r.ConfigureTasks(&scopedProfileFixture{profileResultFixture{profiles: profiles}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"local", "remote"} {
+		q := map[string]any{"type": "list", "source": "codex", "environment": env}
+		var joined strings.Builder
+		for page := 0; page < 5; page++ {
+			out := r.callModels(t.Context(), q)
+			if out.IsError {
+				t.Fatal(out.Content)
+			}
+			var result struct {
+				Sources []api.ModelProfileSource
+				Data    struct {
+					JSON, NextCursor string
+					Complete         bool
+				}
+			}
+			if err := json.Unmarshal([]byte(out.Content[0]["text"]), &result); err != nil {
+				t.Fatal(err)
+			}
+			d := result.Sources[0].DelegateDefault
+			if env == "local" && (d == nil || d.Profile != id || d.Effort != "xhigh") || env == "remote" && d != nil {
+				t.Fatal(env, d)
+			}
+			joined.WriteString(result.Data.JSON)
+			if result.Data.Complete {
+				break
+			}
+			q["cursor"] = result.Data.NextCursor
+		}
+		if joined.String() != string(encoded(profiles)) {
+			t.Fatal("profile pages changed")
+		}
+	}
+}

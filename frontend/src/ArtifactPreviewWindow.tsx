@@ -1,10 +1,10 @@
 import {A2uiFailure, ChatA2uiBlock} from './ChatA2uiBlock';
-import type {ArtifactPreview as Preview} from './ChatA2uiAttachment';
+import {DocumentReader} from './DocumentReader';
+import {canOpenExternally,documentText,type DocumentPreview as Preview} from './document-format';
+import {isLocalChatFile} from './message-url';
 import {Recovery} from './SurfaceBoundary';
 import {recoverRead} from './read-recovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { backend, desktop } from './desktop';
 import { useI18n } from './i18n';
 
@@ -24,14 +24,19 @@ export function ArtifactPreviewWindow() {
   void recoverRead(()=>desktop<Selection>('CurrentArtifactPreview')).then(async value => {
    if(current!==generation.current)return;
    setSelection(value);
-   try {
-    const content=await recoverRead(()=>desktop<Preview>('PreviewArtifact',value.id));
-    if(current===generation.current)setPreview(content);
-   } catch (failure) {
-    if(current===generation.current)setError(failure instanceof Error?failure.message:t('chat.artifactUnavailable'));
+   if(isLocalChatFile(value.id)){
+    const local=await recoverRead(()=>desktop<Preview>('PreviewLocalDocument',value.id));
+    if(current===generation.current)setPreview(local);
+    return;
    }
-  }).catch(failure => {
-   if(current===generation.current)setError(failure instanceof Error?failure.message:t('chat.artifactUnavailable'));
+   try {
+    const content=await recoverRead(()=>desktop<Preview>(value.id.startsWith('worker-read:')?'PreviewWorkerRead':'PreviewArtifact',value.id));
+    if(current===generation.current)setPreview(content);
+   } catch {
+    if(current===generation.current)setError(t('chat.artifactUnavailable'));
+   }
+  }).catch(() => {
+   if(current===generation.current)setError(t('chat.artifactUnavailable'));
   });
  },[t]);
  useEffect(()=>{
@@ -42,42 +47,43 @@ export function ArtifactPreviewWindow() {
  useEffect(()=>{
   const action=(event:Event)=>{
    const detail=(event as CustomEvent<{action:string;id:string;name:string}>).detail;
-   if(!detail?.id)return;
+   if(!detail?.id||detail.id!==selection?.id)return;
+   const local=isLocalChatFile(detail.id);
    let result:Promise<unknown>;
    switch(detail.action){
-    case 'open': result=desktop('OpenArtifact',detail.id);break;
-    case 'save': result=desktop('SaveArtifactAs',detail.id,detail.name);break;
-    case 'path': result=desktop('CopyArtifactPath',detail.id);break;
-    case 'content': result=desktop('CopyArtifactContent',detail.id);break;
-    case 'reveal': result=backend('RevealArtifact',detail.id);break;
+    case 'open': result=desktop(local?'OpenLocalChatFile':'OpenArtifact',detail.id);break;
+    case 'save': result=local?desktop('SaveLocalChatFileAs',detail.id):desktop('SaveArtifactAs',detail.id,selection.name);break;
+    case 'path': result=desktop(local?'CopyLocalChatFilePath':'CopyArtifactPath',detail.id);break;
+    case 'content':
+     result=desktop(local?'CopyLocalDocumentContent':'CopyArtifactContent',detail.id);
+     break;
+    case 'reveal': result=local?desktop('RevealLocalChatFile',detail.id):backend('RevealArtifact',detail.id);break;
     default:return;
    }
    setActionError('');
-   void result.catch(failure=>setActionError(failure instanceof Error?failure.message:t('chat.artifactUnavailable')));
+   void result.catch(()=>setActionError(t('chat.artifactUnavailable')));
   };
   window.addEventListener('artifact-preview-toolbar-action',action);
   return()=>window.removeEventListener('artifact-preview-toolbar-action',action);
- },[t]);
- const isMarkdown=/\.(md|markdown)$/i.test(selection?.name??'');
+ },[t,selection]);
+ const hideAction=(action:string)=>!!selection&&(
+  action==='open'&&!canOpenExternally(selection.name)||
+  action==='content'&&!documentText(selection.name));
  const isA2ui=/\.a2ui$/i.test(selection?.name??'');
  return <main className="artifact-preview-window">
-  {webChrome&&<nav className="artifact-preview-web-toolbar" aria-label={t('chat.previewArtifact')}>
+  {webChrome&&!selection?.id.startsWith('worker-read:')&&<nav className="artifact-preview-web-toolbar" aria-label={t('chat.previewArtifact')}>
    {(['open','save','path','content','reveal'] as const).map(action=><button key={action} disabled={!selection} onClick={()=>{
     if(selection)window.dispatchEvent(new CustomEvent('artifact-preview-toolbar-action',{detail:{action,...selection}}));
-   }}>{t(({open:'chat.openArtifact',save:'chat.saveArtifactAs',path:'chat.copyArtifactPath',content:'chat.copyArtifactContent',reveal:'chat.revealFile'} as const)[action])}</button>)}
+   }} hidden={hideAction(action)}>{t(({open:'chat.openArtifact',save:'chat.saveArtifactAs',path:'chat.copyArtifactPath',content:'chat.copyArtifactContent',reveal:'chat.revealFile'} as const)[action])}</button>)}
   </nav>}
   {actionError&&!error&&<Recovery message={actionError}/>}
   <section className="artifact-preview-scroll" aria-label={selection?.name??t('chat.previewArtifact')}>
    {error?<Recovery message={error} onRetry={load}/>:preview?
-    <article className={isMarkdown||isA2ui?'artifact-preview-markdown markdown-body':'artifact-preview-plain'}>
-     {isA2ui ? preview.truncated ? <A2uiFailure attachment/> :
-      <ChatA2uiBlock key={selection?.id} source={preview.text} body={preview.text} permitted closed receiving={false}/>
-     : isMarkdown?<Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
-      a:({children})=><span>{children}</span>,
-      img:({alt})=><span>{alt??''}</span>,
-     }}>{preview.text}</Markdown>:<pre>{preview.text}</pre>}
-     {preview.truncated&&<p className="artifact-preview-truncated">{t('chat.artifactPreviewTruncated')}</p>}
-    </article>:<p className="artifact-preview-loading" role="status">{t('common.loading')}</p>}
+    isA2ui?<article className="artifact-preview-markdown markdown-body">
+     {preview.truncated?<A2uiFailure attachment/>:
+      <ChatA2uiBlock key={selection?.id} source={preview.text} body={preview.text} permitted closed receiving={false}/>}
+    </article>:<DocumentReader key={selection?.id} preview={preview} name={selection?.name??''}/>
+    :<p className="artifact-preview-loading" role="status">{t('common.loading')}</p>}
   </section>
  </main>;
 }

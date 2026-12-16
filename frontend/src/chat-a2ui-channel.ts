@@ -1,3 +1,4 @@
+import type {Question} from './chat-a2ui-study.ts';
 import {DataContext} from '@a2ui/web_core';
 import {inspectChatSurface} from './chat-a2ui-compile.ts';
 import type {FlowChart, Timeline} from './chat-a2ui-catalog.ts';
@@ -47,6 +48,13 @@ export function projectChannelCard(source: string, chinese: boolean): string {
      render(template.componentId, context.nested(`${template.path}/${index}`, index)));
    };
    switch (node.component) {
+    case 'Flashcard': return join([bold(display(node.front)), display(node.back)]);
+    case 'Quiz': return join((node.questions as Question[]).map(({prompt, options}, index) =>
+     join([String(index + 1) + '. ' + literal(prompt), ...(options ?? []).map(option => '- ' + literal(option))], '\n')));
+    case 'Setting': return join([bold(display(node.label)), display(node.description), render(node.child, context)], ' · ');
+    case 'Toolbar':
+    case 'Disclosure': return join([bold(display(node.title)), render(node.child, context)]);
+    case 'CodeBlock': return node.code.split('\n').map(literal).join('\n');
     case 'Text': {
      const value = display(node.text);
      return node.variant === 'heading' || node.variant === 'title' || /^h[1-6]$/.test(String(node.variant)) ? bold(value) : value;

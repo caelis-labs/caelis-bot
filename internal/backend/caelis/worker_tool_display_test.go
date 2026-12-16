@@ -25,6 +25,11 @@ func TestWorkerToolDisplayLiveAndReplay(t *testing.T) {
 		`{"sessionUpdate":"tool_call","toolCallId":"other","name":"Task","title":"Task wait","rawInput":{"action":"unrecognized"}}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"lookalike","title":"js_exec","kind":"execute","rawInput":{"code":"not-for-display"}}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"conflict","name":"Task","rawInput":{"action":"wait"},"rawOutput":{"action":"cancel"}}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"source","name":"Read","kind":"read","title":"Read data/metrics.json","locations":[{"path":"data/metrics.json"}],"status":"in_progress"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"source","status":"completed","content":[{"type":"content","content":{"type":"text","text":"{}"}}]}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"grep","name":"Grep","kind":"search","title":"Grep report.csv","status":"completed"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"save","name":"Patch","kind":"edit","title":"Patch report.csv","locations":[{"path":"report.csv"}],"status":"completed"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"run","name":"RunCommand","kind":"execute","title":"RunCommand cat metrics.json","rawInput":{"command":"not-for-display"},"status":"completed"}`,
 	} {
 		events = append(events, wire.Envelope{Kind: "session/update", TurnId: pointer("turn"), SessionId: pointer("work"), EventId: pointer(fmt.Sprint(i)), Update: pointer(json.RawMessage(raw))})
 	}
@@ -60,13 +65,22 @@ func TestWorkerToolDisplayLiveAndReplay(t *testing.T) {
 			}
 			for path, items := range map[string][]api.Item{"live": live.Items, "history": workerread.History(ctx).Items} {
 				actions := []string{"script", "wait", "write", "read", "cancel", "", "", ""}
-				if len(items) != len(actions) {
+				kinds := []string{"read", "search", "edit", "execute"}
+				if len(items) != len(actions)+len(kinds) {
 					t.Fatalf("%s: %d rows", path, len(items))
 				}
 				for i, item := range items {
-					want := actions[i]
-					if controller != wire.ControllerKindKernel {
-						want = ""
+					want := ""
+					if i >= len(actions) {
+						kind := kinds[i-len(actions)]
+						tool := item.WorkerTool
+						if item.Activity == nil || item.Activity.Kind != kind || tool == nil || tool.Kind != kind ||
+							tool.Title == "" || tool.Command != "" || tool.ExitCode != nil || item.Status != "completed" ||
+							kind == "read" && (tool.Output != "{}" || item.Activity.Target != "metrics.json" || item.WorkerReadLocation != "data/metrics.json") {
+							t.Fatalf("%s lost the %s invocation: %+v", path, kind, item)
+						}
+					} else if controller == wire.ControllerKindKernel {
+						want = actions[i]
 					}
 					display := item.WorkerTool.Caelis
 					if value(display).Action != want || want == "" && display != nil {

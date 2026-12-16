@@ -82,7 +82,7 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 		e.appendContent(s, t, id, "assistant", u.AgentMessageChunk.Content, false)
 	case u.ToolCall != nil:
 		call := u.ToolCall
-		e.updateTool(s, t, wire.SessionToolCallUpdate{ToolCallId: call.ToolCallId, Title: &call.Title, Kind: &call.Kind, Status: &call.Status, Content: call.Content})
+		e.updateTool(s, t, wire.SessionToolCallUpdate{ToolCallId: call.ToolCallId, Title: &call.Title, Kind: &call.Kind, Status: &call.Status, Locations: call.Locations, Content: call.Content})
 	case u.ToolCallUpdate != nil:
 		e.updateTool(s, t, *u.ToolCallUpdate)
 	case u.Plan != nil && s.Task.ID != "":

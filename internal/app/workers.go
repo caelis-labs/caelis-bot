@@ -21,6 +21,10 @@ import (
 // endpoint is unavailable. Product routes and profile IDs remain "codex".
 const codexDelegationOwner = "codex-delegation"
 
+type conversationExecutionReader interface {
+	ConversationExecution(context.Context) (api.WorkExecutionSettings, error)
+}
+
 type retainedWorker interface {
 	api.WorkRuntime
 	api.WorkTerminalProvider
@@ -509,9 +513,7 @@ func (w *localWorkers) StartWork(ctx context.Context, in api.WorkStart) (api.Tas
 		in.ExecutionOverride = &model
 	}
 	if follow {
-		source, ok := owner.(interface {
-			ConversationExecution(context.Context) (api.WorkExecutionSettings, error)
-		})
+		source, ok := owner.(conversationExecutionReader)
 		if !ok {
 			return rejectLocalStart("worker_model_unavailable", errors.New("conversation model unavailable"))
 		}

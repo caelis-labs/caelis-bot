@@ -165,6 +165,10 @@ func Run(assets fs.FS) error {
 				return
 			}
 			preview.SetTitle(selection.Name)
+			// Worker reads grant preview only, never export or app launch.
+			if strings.HasPrefix(selection.ID, workerReadPrefix) {
+				selection.ID = ""
+			}
 			macArtifactPreviewToolbarSelection(preview, selection)
 			preview.UnMinimise()
 			preview.Show()

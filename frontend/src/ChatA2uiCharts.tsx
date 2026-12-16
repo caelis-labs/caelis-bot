@@ -1,4 +1,5 @@
-import {useCallback, useId, useState, type CSSProperties, type PointerEvent} from 'react';
+import {useCallback, useContext, useId, useState, type CSSProperties, type PointerEvent} from 'react';
+import {ChatA2uiMediaScope} from './ChatA2uiMediaScope';
 import {useI18n} from './i18n';
 import {
  computeAxisScale,
@@ -22,12 +23,50 @@ function seriesColor(index: number, tone?: ChartTone): string {
  }
 }
 
-function estimateTextWidth(text: string, fontSize = 11.5): number {
+// Budget tabular digits separately from arbitrary unit glyphs. Keep this
+// deterministic across initial render, resize and pointer/keyboard highlights.
+function labelWidth(text: string, size = 11) {
  let width = 0;
- for (const ch of text) {
-  width += ch.charCodeAt(0) > 255 ? fontSize : fontSize * 0.6;
- }
- return width;
+ for (const ch of text) width += /[0-9. +-]/.test(ch) ? .7 : 1;
+ return Math.ceil(width * size);
+}
+
+function axisLabels(ticks: number[], unit: string | undefined, width: number) {
+ const budget = Math.max(0, width - 108); // plot, right inset and tick gap
+ const full = ticks.map(tick => formatChartValue(tick, unit));
+ const unitInCaption = !!unit && full.some(label => labelWidth(label) > budget);
+ const tickLabels = unitInCaption ? ticks.map(formatChartNumber) : full;
+ const padLeft = Math.max(36, ...tickLabels.map(label => labelWidth(label) + 12));
+ return {tickLabels, padLeft, unitInCaption};
+}
+
+function pointLabel(value: number, unit: string | undefined, space: number) {
+ const full = formatChartValue(value, unit);
+ if (labelWidth(full) + 4 <= space) return full;
+ const number = formatChartNumber(value);
+ return labelWidth(number) + 4 <= space ? number : undefined;
+}
+
+function chartNavigation(count: number, index: number | null, select: (index: number | null) => void) {
+ return {
+  tabIndex: 0,
+  onFocus: (event: React.FocusEvent<HTMLElement>) => {
+   if (event.currentTarget.matches(':focus-visible')) select(0);
+  },
+  onBlur: () => select(null),
+  onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+   switch (event.key) {
+    case 'Home': select(0); break;
+    case 'End': select(count - 1); break;
+    case 'ArrowRight': select(Math.min(count - 1, (index ?? -1) + 1)); break;
+    case 'ArrowLeft': select(Math.max(0, (index ?? count) - 1)); break;
+    case 'Escape': select(null); break;
+    default: return;
+   }
+   event.preventDefault();
+  },
+ };
 }
 
 function fitLabel(text: string, maxWidth: number, fontSize = 11.5): string {
@@ -80,6 +119,7 @@ function useChartWidth() {
 
 function ChartUnavailable({title, weight}: {title?: string; weight?: number}) {
  const {t} = useI18n();
+ if (!useContext(ChatA2uiMediaScope).authoring) return null;
  return <div className="chat-a2ui-failure" style={{flex: weight}}>
   {title && <strong>{title} · </strong>}{t('chat.a2uiChartUnavailable')}
  </div>;
@@ -136,7 +176,7 @@ export function ChatBarChartView(props: {
 }) {
  const {t} = useI18n();
  const titleId = useId();
- const {ref, width} = useChartWidth();
+ const {ref, width: availableWidth} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
  const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
  if (!normalized.data) return <ChartUnavailable title={props.title} weight={props.weight}/>;
@@ -144,14 +184,13 @@ export function ChatBarChartView(props: {
  const allValues = data.series.flatMap(s => s.values);
  const scale = computeAxisScale(allValues, {includeZero: true, yMin: data.yMin, yMax: data.yMax, tickCount: 5});
 
- const tickLabels = scale.ticks.map(t => formatChartValue(t, data.unit));
- const maxTickWidth = Math.max(...tickLabels.map(label => estimateTextWidth(label, 11)));
- const padLeft = Math.min(76, Math.max(36, Math.ceil(maxTickWidth) + 12));
+ const {tickLabels, padLeft, unitInCaption} = axisLabels(scale.ticks, data.unit, availableWidth);
  const padRight = 12;
+ const width = Math.max(availableWidth, padLeft + 80 + padRight);
  const padTop = props.showValues ? 22 : 12;
  const padBottom = props.showValues ? 40 : 30;
  const height = width < 340 ? 210 : width < 520 ? 232 : 254;
- const plotWidth = Math.max(80, width - padLeft - padRight);
+ const plotWidth = width - padLeft - padRight;
  const plotHeight = Math.max(80, height - padTop - padBottom);
  const range = scale.max - scale.min || 1;
  const yOf = (value: number) => padTop + ((scale.max - value) / range) * plotHeight;
@@ -167,9 +206,7 @@ export function ChatBarChartView(props: {
  const maxBarWidth = seriesCount === 1 ? 46 : seriesCount === 2 ? 32 : 22;
  const barWidth = Math.min(maxBarWidth, (groupInner - barGap * (seriesCount - 1)) / seriesCount);
  const groupActualWidth = barWidth * seriesCount + barGap * (seriesCount - 1);
- const barStep = barWidth + barGap;
- const showInlineValues = !!props.showValues && barStep >= 28;
- const showUnitOnValue = barStep >= 44;
+ const labelSpace = seriesCount === 1 ? groupSlot : barWidth + barGap;
 
  const legendSeries = data.series.map((s, i) => ({name: s.name, color: seriesColor(i, s.tone)}));
  const activeReadout = activeIndex !== null && activeIndex < count
@@ -180,8 +217,8 @@ export function ChatBarChartView(props: {
  const fallbackTitle = t('chat.a2uiBarChart');
  const summary = `${props.title || fallbackTitle}: ${data.categories.map((cat, idx) => `${cat} (${data.series.map(s => `${s.name} ${formatChartValue(s.values[idx], data.unit)}`).join(', ')})`).join('; ')}`;
 
- return <figure className="chat-a2ui-chart" data-chart="bar" style={{flex: props.weight}} aria-labelledby={titleId}>
-  <ChartHeader id={titleId} title={props.title} fallbackTitle={fallbackTitle} unit={data.unit} readout={activeReadout} series={seriesCount > 1 || (seriesCount === 1 && data.series[0].name !== props.title) ? legendSeries : undefined} legendKind="bar"/>
+ return <figure className="chat-a2ui-chart" data-chart="bar" {...chartNavigation(count, activeIndex, setActiveIndex)} style={{flex: props.weight}} aria-labelledby={titleId}>
+  <ChartHeader id={titleId} title={props.title || (unitInCaption ? fallbackTitle : undefined)} fallbackTitle={fallbackTitle} unit={data.unit} readout={activeReadout} series={seriesCount > 1 || (seriesCount === 1 && data.series[0].name !== props.title) ? legendSeries : undefined} legendKind="bar"/>
   <div className="chat-a2ui-chart-stage" ref={ref} onMouseLeave={() => setActiveIndex(null)}>
    <svg className="chat-a2ui-chart-svg" role="img" aria-label={summary} viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
     <title>{summary}</title>
@@ -211,10 +248,10 @@ export function ChatBarChartView(props: {
        const barHeight = atBaseline ? 0 : Math.max(2.5, rawHeight);
        const y = positive ? Math.max(padTop, yZero - barHeight) : Math.min(padTop + plotHeight - barHeight, yZero);
        const fill = seriesColor(sIndex, s.tone);
-       const valueText = showUnitOnValue ? formatChartValue(value, data.unit) : formatChartNumber(value);
+       const valueText = props.showValues && pointLabel(value, data.unit, labelSpace);
        return <g key={sIndex}>
         {barHeight > 0 && <rect x={x} y={y} width={barWidth} height={barHeight} rx={Math.min(3, barWidth / 3)} fill={fill} className="chat-a2ui-chart-bar"/>}
-        {showInlineValues && <text x={x + barWidth / 2} y={positive ? Math.max(12, y - 5) : y + barHeight + 11} textAnchor="middle" className="chat-a2ui-chart-value">{valueText}</text>}
+        {valueText && <text x={x + barWidth / 2} y={positive ? Math.max(12, y - 5) : y + barHeight + 11} textAnchor="middle" className="chat-a2ui-chart-value">{valueText}</text>}
        </g>;
       })}
       {xLabel && <text x={xOf(catIndex)} y={height - 10} textAnchor="middle" className="chat-a2ui-chart-label">{xLabel}</text>}
@@ -240,7 +277,7 @@ export function ChatLineChartView(props: {
  const {t} = useI18n();
  const titleId = useId();
  const areaId = useId();
- const {ref, width} = useChartWidth();
+ const {ref, width: availableWidth} = useChartWidth();
  const [activeIndex, setActiveIndex] = useState<number | null>(null);
  const normalized = normalizeCartesianChart(props, t('chat.a2uiValue'));
  if (!normalized.data) return <ChartUnavailable title={props.title} weight={props.weight}/>;
@@ -249,14 +286,13 @@ export function ChatLineChartView(props: {
  const hasNegative = allValues.some(v => v < 0);
  const scale = computeAxisScale(allValues, {includeZero: !hasNegative && Math.min(...allValues) >= 0 && Math.min(...allValues) < Math.max(...allValues) * 0.35, yMin: data.yMin, yMax: data.yMax, tickCount: 5});
 
- const tickLabels = scale.ticks.map(t => formatChartValue(t, data.unit));
- const maxTickWidth = Math.max(...tickLabels.map(label => estimateTextWidth(label, 11)));
- const padLeft = Math.min(76, Math.max(36, Math.ceil(maxTickWidth) + 12));
+ const {tickLabels, padLeft, unitInCaption} = axisLabels(scale.ticks, data.unit, availableWidth);
  const padRight = 16;
+ const width = Math.max(availableWidth, padLeft + 80 + padRight);
  const padTop = props.showValues ? 22 : 14;
  const padBottom = 30;
  const height = width < 340 ? 206 : width < 520 ? 228 : 250;
- const plotWidth = Math.max(80, width - padLeft - padRight);
+ const plotWidth = width - padLeft - padRight;
  const plotHeight = Math.max(80, height - padTop - padBottom);
  const range = scale.max - scale.min || 1;
  const yOf = (value: number) => padTop + ((scale.max - value) / range) * plotHeight;
@@ -266,8 +302,6 @@ export function ChatLineChartView(props: {
  const xOf = (index: number) => count === 1 ? padLeft + plotWidth / 2 : padLeft + xPad + (index / (count - 1)) * innerSpan;
  const slotWidth = count === 1 ? plotWidth : innerSpan / Math.max(1, count - 1);
  const xLabels = categoryTicks(data.categories, xOf, width);
- const showInlineValues = !!props.showValues && slotWidth >= 42;
- const showUnitOnValue = slotWidth >= 62;
 
  const seriesCount = data.series.length;
  const legendSeries = data.series.map((s, i) => ({name: s.name, color: seriesColor(i, s.tone)}));
@@ -277,8 +311,8 @@ export function ChatLineChartView(props: {
  const fallbackTitle = t('chat.a2uiLineChart');
  const summary = `${props.title || fallbackTitle}: ${data.categories.map((cat, idx) => `${cat} (${data.series.map(s => `${s.name} ${formatChartValue(s.values[idx], data.unit)}`).join(', ')})`).join('; ')}`;
 
- return <figure className="chat-a2ui-chart" data-chart="line" style={{flex: props.weight}} aria-labelledby={titleId}>
-  <ChartHeader id={titleId} title={props.title} fallbackTitle={fallbackTitle} unit={data.unit} readout={activeReadout} series={seriesCount > 1 || (seriesCount === 1 && data.series[0].name !== props.title) ? legendSeries : undefined} legendKind="line"/>
+ return <figure className="chat-a2ui-chart" data-chart="line" {...chartNavigation(count, activeIndex, setActiveIndex)} style={{flex: props.weight}} aria-labelledby={titleId}>
+  <ChartHeader id={titleId} title={props.title || (unitInCaption ? fallbackTitle : undefined)} fallbackTitle={fallbackTitle} unit={data.unit} readout={activeReadout} series={seriesCount > 1 || (seriesCount === 1 && data.series[0].name !== props.title) ? legendSeries : undefined} legendKind="line"/>
   <div className="chat-a2ui-chart-stage" ref={ref} onMouseLeave={() => setActiveIndex(null)}>
    <svg className="chat-a2ui-chart-svg" role="img" aria-label={summary} viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
     <title>{summary}</title>
@@ -311,11 +345,14 @@ export function ChatLineChartView(props: {
       {points.length >= 2 && <path d={linePath} fill="none" stroke={color} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"/>}
       {points.map((p, pIndex) => {
        const isHovered = activeIndex === pIndex;
-       const collidesAbove = showInlineValues && data.series.some((other, oIndex) => oIndex < sIndex && Math.abs(yOf(other.values[pIndex]) - p.y) < 16);
-       const valueText = showUnitOnValue ? formatChartValue(p.value, data.unit) : formatChartNumber(p.value);
+       // A label sits above its point. Leave room for adjacent columns,
+       // other series at this category, and the highlighted point radius.
+       const space = Math.min(slotWidth, 2 * (p.x - padLeft), 2 * (width - p.x));
+       const crowded = data.series.some((other, i) => i !== sIndex && Math.abs(yOf(other.values[pIndex]) - p.y) < 26);
+       const valueText = props.showValues && !crowded && pointLabel(p.value, data.unit, space);
        return <g key={pIndex}>
         <circle cx={p.x} cy={p.y} r={isHovered ? 4.8 : Math.min(3.5, slotWidth * .35)} fill={color} className="chat-a2ui-chart-point"/>
-        {showInlineValues && <text x={p.x} y={collidesAbove ? Math.min(padTop + plotHeight - 4, p.y + 15) : Math.max(12, p.y - 8)} textAnchor="middle" className="chat-a2ui-chart-value">{valueText}</text>}
+        {valueText && <text x={p.x} y={Math.max(12, p.y - 9)} textAnchor="middle" className="chat-a2ui-chart-value">{valueText}</text>}
        </g>;
       })}
      </g>;
@@ -385,6 +422,8 @@ export function ChatPieChartView(props: {
  });
 
  const totalLabel = t('chat.a2uiChartTotal');
+ const total = formatChartValue(data.total, data.unit);
+ const totalFits = labelWidth(total, 15) <= 84;
  const activeSlice = activeIndex !== null ? data.slices[activeIndex] : undefined;
  const activeReadout = activeSlice
   ? `${activeSlice.label} · ${formatChartValue(activeSlice.value, data.unit)}${showPercent ? ` (${formatChartPercent(activeSlice.share)})` : ''}`
@@ -398,7 +437,7 @@ export function ChatPieChartView(props: {
   onClick: () => setActiveIndex(current => current === index ? null : index),
  });
 
- return <figure className="chat-a2ui-chart" data-chart="pie" style={{flex: props.weight}} aria-labelledby={titleId}>
+ return <figure className="chat-a2ui-chart" data-chart="pie" {...chartNavigation(data.slices.length, activeIndex, setActiveIndex)} style={{flex: props.weight}} aria-labelledby={titleId}>
   <ChartHeader id={titleId} title={props.title} fallbackTitle={fallbackTitle} unit={data.unit} readout={activeReadout}/>
   <div className="chat-a2ui-pie-body" onPointerLeave={event => {
    if (event.pointerType === 'mouse') setActiveIndex(null);
@@ -420,15 +459,16 @@ export function ChatPieChartView(props: {
       }
       return <path key={arc.index} d={arc.path} fill={arc.color} {...sliceProps}/>;
      })}
-     {props.donut && <g className="chat-a2ui-pie-center" aria-hidden="true">
+     {props.donut && (activeSlice || totalFits) && <g className="chat-a2ui-pie-center" aria-hidden="true">
       <text x={cx} y={cy - 3} textAnchor="middle" className="chat-a2ui-pie-total">
-       {activeSlice ? formatChartPercent(activeSlice.share) : formatChartValue(data.total, data.unit)}
+       {activeSlice ? formatChartPercent(activeSlice.share) : total}
       </text>
       <text x={cx} y={cy + 14} textAnchor="middle" className="chat-a2ui-pie-sublabel">
        {fitLabel(activeSlice ? activeSlice.label : totalLabel, 84, 11)}
       </text>
      </g>}
     </svg>
+    {props.donut && !totalFits && <span>{totalLabel} · {total}</span>}
    </div>
    <ul className="chat-a2ui-pie-legend" role="list">
     {data.slices.map((slice, index) => <li key={index} className="chat-a2ui-pie-legend-row"

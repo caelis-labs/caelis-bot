@@ -478,6 +478,9 @@ func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []ap
 			}
 		}
 		items[i] = projectWorkerItemMedia(s, items[i])
+		if item.WorkerTool != nil && item.WorkerTool.Kind == "read" {
+			item.WorkerReadLocation = s.WorkerReadLocations[item.ID]
+		}
 	}
 	return items
 }

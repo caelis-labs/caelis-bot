@@ -513,6 +513,32 @@ and is not automatically migrated or claimed as Notebook search coverage. Worker
 independent directories/instructions; these scopes do not isolate processes of the same
 OS user or full-access execution.
 
+The Notebook index skips `artifacts/`, `cards/` and `ChatHistory/`. An explicit
+`tasks` file read with `notebook: true` stages a new, standalone Worker result
+inside a fresh `artifacts/YYYY/MM/DD/` or `cards/YYYY/MM/DD/` subdirectory.
+A private receipt outside the Notebook binds its original invocation, Worker
+file reference, physical file, size, modification time and SHA-256. Plain
+file writes, earlier files and failed reservations never acquire this status.
+Codex and Caelis link staged files to private verified copies. Cards retain
+their existing per-message source snapshots. Other links keep their normal
+path semantics.
+
+After connection and on hourly ticks the app attempts one idle pass per
+local date. Keep the creation and delivery dates, today and at least 30 full
+intervening calendar days. Only a committed completed assistant link with
+a resolvable independent copy permits retirement. Unsettled work, original
+path references, changed identity or contents, links, extra files (including
+`.keep` and `.in-use`) and uncertain evidence prevent removal. Before unlinking, scan
+regular files in the visible Notebook tree regardless of extension, except
+generated history and navigation. Match the unique delivery directory ID
+in absolute and relative paths, including percent escapes. Reuse one 64 KiB
+buffer with overlapping reads through each file’s initial size. A read error
+or detected change defers retirement for the pass. The app consumes
+the private claim before unlinking just that file. An interruption may leave
+a copy behind. The private chat bytes and receipt remain for history and
+replay. Task scratch cleanup follows the Resources manual under the creating
+agent's ownership. The app never sweeps the system temporary directory.
+
 Private SQLite IM stores visible user/assistant messages, control receipts and completed
 Artifact-bearing tool labels with stable request/item IDs. Channel ingress can precede Runtime submission. The original native receipt and
 streaming updates patch the same item. A transport receipt alone does not count

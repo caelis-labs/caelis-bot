@@ -18,6 +18,10 @@ const (
 )
 
 type ArtifactPreview struct {
+	Kind string `json:"kind,omitempty"`
+	Data string `json:"data,omitempty"`
+	Size int64  `json:"size,omitempty"`
+
 	Text      string `json:"text"`
 	Truncated bool   `json:"truncated"`
 }
@@ -42,7 +46,7 @@ func (s *Service) ShowArtifactPreview(id string) error {
 	s.artifactPreviewRequest++
 	request := s.artifactPreviewRequest
 	s.mu.Unlock()
-	copy, err := s.artifactPreviewCopy(id)
+	copy, err := s.previewSelection(id)
 	s.mu.Lock()
 	stale := request != s.artifactPreviewRequest
 	s.mu.Unlock()
@@ -52,8 +56,8 @@ func (s *Service) ShowArtifactPreview(id string) error {
 	if err != nil {
 		return err
 	}
-	if !textArtifact(copy.Path) {
-		return errors.New("此文件类型不支持文本预览")
+	if documentKind(copy.Path) == "" {
+		return errors.New("此文件类型不支持预览")
 	}
 	selection := ArtifactPreviewSelection{ID: id, Name: artifactDisplayName(copy.Name)}
 	s.mu.Lock()
@@ -74,6 +78,14 @@ func (s *Service) ShowArtifactPreview(id string) error {
 }
 
 func (s *Service) artifactPreviewCopy(id string) (api.TaskFileCopy, error) {
+	if strings.HasPrefix(id, workerReadPrefix) {
+		file, err := s.openWorkerRead(id)
+		if err != nil {
+			return api.TaskFileCopy{}, err
+		}
+		defer file.Close()
+		return api.TaskFileCopy{Path: file.Name(), Name: filepath.Base(file.Name())}, nil
+	}
 	if s.resolveArtifactCopy == nil {
 		path, err := s.artifactPath(id)
 		return api.TaskFileCopy{Path: path, Name: filepath.Base(path)}, err
@@ -103,8 +115,12 @@ func (s *Service) CurrentArtifactPreview() (ArtifactPreviewSelection, error) {
 }
 
 func textArtifact(path string) bool {
+	switch strings.ToLower(filepath.Base(path)) {
+	case "makefile", "dockerfile", "license", "readme", "gemfile", "procfile", "justfile":
+		return true
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".a2ui", ".txt", ".md", ".markdown", ".json", ".jsonl", ".sql", ".log", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".toml", ".ini", ".sh", ".py", ".go", ".swift", ".js", ".ts", ".tsx", ".css", ".html":
+	case ".a2ui", ".txt", ".md", ".markdown", ".json", ".jsonl", ".sql", ".log", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".toml", ".ini", ".sh", ".py", ".go", ".swift", ".js", ".ts", ".tsx", ".css", ".html", ".htm", ".mdx", ".rst", ".conf", ".cfg", ".properties", ".env", ".lock", ".rs", ".c", ".cpp", ".h", ".hpp", ".m", ".mm", ".java", ".kt", ".rb", ".php", ".cs", ".lua", ".r", ".vue", ".svelte", ".jsx", ".mjs", ".cjs", ".scss", ".less", ".zsh", ".bash", ".bat", ".ps1", ".jsonc", ".json5", ".mod", ".sum", ".graphql", ".proto", ".gradle", ".dockerfile", ".gitignore", ".editorconfig":
 		return true
 	}
 	return false
@@ -134,9 +150,26 @@ func readArtifactText(path string, limit int64, partial bool) (ArtifactPreview, 
 		return ArtifactPreview{}, errors.New("文件已不可用")
 	}
 	defer f.Close()
+	return readArtifactFile(f, limit, partial)
+}
+
+func readArtifactFile(f *os.File, limit int64, partial bool) (ArtifactPreview, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return ArtifactPreview{}, errors.New("文件已不可用")
+	}
+	if partial && limit == artifactPreviewLimit {
+		switch kind := documentKind(f.Name()); kind {
+		case "html":
+			if info.Size() > documentLimit {
+				return ArtifactPreview{Kind: kind, Size: info.Size(), Truncated: true}, nil
+			}
+			limit = documentLimit
+		case "image", "pdf":
+			return previewMedia(f, kind, info.Size())
+		case "docx", "xlsx", "pptx":
+			return previewOffice(f, info.Size(), kind)
+		}
 	}
 	if !partial && info.Size() > limit {
 		return ArtifactPreview{}, errors.New("文件过大，无法复制全文")
@@ -147,6 +180,12 @@ func readArtifactText(path string, limit int64, partial bool) (ArtifactPreview, 
 	}
 	truncated := int64(len(data)) > limit
 	if truncated {
+		if !partial {
+			return ArtifactPreview{}, errors.New("文件过大，无法复制全文")
+		}
+		if limit == documentLimit {
+			return ArtifactPreview{Kind: "html", Size: info.Size(), Truncated: true}, nil
+		}
 		data = data[:limit]
 	}
 	// Only an incomplete code point at the read boundary may be discarded.
@@ -165,10 +204,13 @@ func readArtifactText(path string, limit int64, partial bool) (ArtifactPreview, 
 	if strings.ContainsRune(string(data), 0) {
 		return ArtifactPreview{}, errors.New("此文件不是可预览的 UTF-8 文本")
 	}
-	return ArtifactPreview{Text: string(data), Truncated: truncated}, nil
+	return ArtifactPreview{Kind: documentKind(f.Name()), Size: info.Size(), Text: string(data), Truncated: truncated}, nil
 }
 
 func (s *Service) PreviewArtifact(id string) (ArtifactPreview, error) {
+	if strings.HasPrefix(id, localChatFilePrefix) {
+		return ArtifactPreview{}, errLocalChatFile
+	}
 	path, err := s.artifactPath(id)
 	if err != nil {
 		return ArtifactPreview{}, err
@@ -177,7 +219,15 @@ func (s *Service) PreviewArtifact(id string) (ArtifactPreview, error) {
 	if strings.EqualFold(filepath.Ext(path), ".a2ui") {
 		limit = api.MaxA2UISourceBytes
 	}
-	return readArtifactText(path, limit, true)
+	if documentKind(path) == "" {
+		return ArtifactPreview{}, errLocalChatFile
+	}
+	f, err := openLocalRegularFile(path)
+	if err != nil {
+		return ArtifactPreview{}, errLocalChatFile
+	}
+	defer f.Close()
+	return readArtifactFile(f, limit, true)
 }
 
 func (s *Service) OpenArtifact(id string) error {
@@ -185,7 +235,7 @@ func (s *Service) OpenArtifact(id string) error {
 	if err != nil {
 		return err
 	}
-	if s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
+	if !ordinaryDocument(path) || s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
 		return errors.New("无法用默认应用打开文件")
 	}
 	return nil

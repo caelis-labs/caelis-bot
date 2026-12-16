@@ -31,7 +31,7 @@ window.fixtureA2ui = async () => {
  const finalText = before + first + between + second + '\n\n' + invalid + literal + '\n\n' + truncated;
  const row = () => document.querySelector('[data-message-id="'+id+'"] .markdown-body');
  const cards = () => [...(row()?.querySelectorAll('.chat-a2ui-surface') ?? [])];
- const fallbacks = () => [...(row()?.querySelectorAll('.chat-a2ui-source') ?? [])];
+ const fallbacks = () => [...(row()?.querySelectorAll('.chat-a2ui-source, .chat-a2ui-failure, .chat-a2ui-static') ?? [])];
  const deep = (node, selector) => Array.from(node?.querySelectorAll('*') ?? []).flatMap(el => [
   ...(el.matches(selector) ? [el] : []), ...deep(el.shadowRoot, selector),
  ]);
@@ -72,19 +72,15 @@ window.fixtureA2ui = async () => {
   const original = cards()[0];
   checks.push('closed block rendered before turn completion');
   write(finalText, 'completed');
-  await wait('complete message and fallbacks', () => cards().length === 2 && fallbacks().length === 2);
+  await wait('complete message without failed slots', () => cards().length === 2 &&
+   row().querySelectorAll('.chat-a2ui-slot').length === 2 && row().querySelector('.code-block'));
   if (original !== cards()[0]) throw Error('completed update replaced an existing card');
-  if (fallbacks()[0].textContent !== invalid || fallbacks()[1].textContent !== truncated) throw Error('fallback source lost');
-  const disclosure = fallbacks()[0].closest('details');
-  if (!disclosure || disclosure.open) throw Error('diagnostic was not collapsed');
-  disclosure.open = true;
-  if (row().scrollWidth > row().clientWidth+1 || fallbacks()[0].scrollWidth > fallbacks()[0].clientWidth+1) throw Error('long fallback widened the panel');
-  disclosure.open = false;
+  if (fallbacks().length || /long-invalid-source|unfinished/.test(row().textContent)) throw Error('failed card leaked');
   if (row().querySelectorAll('.code-block').length !== 1 || !row().querySelector('p code')?.textContent.includes('<a2ui>')) throw Error('literal code was interpreted');
   if (!row().textContent.match(/Review update\.[\s\S]+Review summary[\s\S]+Feedback is still due[\s\S]+Pending · Architecture/)) throw Error('incorrect reply order');
   if (document.querySelector('[data-message-id="a2ui-user-literal"] .chat-a2ui-surface')) throw Error('user source was interpreted');
   if (row().querySelector('.chat-a2ui-surface button, .chat-a2ui-surface a, img[src*="example.test"]')) throw Error('A2UI produced an interactive or remote element');
-  checks.push('ordered cards, exact fallbacks, literal code and user boundary');
+  checks.push('ordered cards, silent failures, literal code and user boundary');
   const expected = row().innerHTML;
   snapshot.items = [];
   revision++;
@@ -108,8 +104,8 @@ window.fixtureA2ui = async () => {
   const scene = 'The quiet studio is cheaper. Notebooks cost 12.50 and pens cost 8.00. The mock form stays local.';
   const interactive = [scene, ...Object.values(samples), samples.draft, badReference, badExpression, noEvent, noUpdate, noRemoteCall].join('\n\n');
   write(interactive, 'completed');
-  await wait('interactive surfaces and rejected event/update/call', () => cards().length === 4 && fallbacks().length === 5);
-  if (JSON.stringify(fallbacks().map(el => el.textContent)) !== JSON.stringify([badReference,badExpression,noEvent,noUpdate,noRemoteCall])) throw Error('unsupported sources were lost');
+  await wait('interactive surfaces and rejected event/update/call', () => cards().length === 4 && slots().length === 4);
+  if (fallbacks().length || /deliver|surface chat|no-connection|formatNumber/.test(row().textContent)) throw Error('unsupported sources leaked');
   const tab = () => deep(cards()[0], '[role=tab]').find(el => el.textContent.includes('Fast workshop'));
   await wait('initial comparison panel', () => tab() && cards()[0].textContent.includes('20 minutes away'));
   tab().click();

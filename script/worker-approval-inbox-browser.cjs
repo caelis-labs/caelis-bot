@@ -19,7 +19,7 @@ async page=>{
  const cleanTimeline=async()=>{
   check(await page.locator('.interaction-history,[data-message-id="fixture-command-notice"],[data-worker-message="fixture-worker-approval-row"]').count()===0,'legacy approval left a timeline row');
   check(await worker.locator('.worker-message').count()===1,'approval occupied a Worker message slot');
-  await worker.locator('.worker-tool-group').waitFor();
+  await worker.locator('.worker-command').waitFor();
  };
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
@@ -32,25 +32,26 @@ async page=>{
  await page.reload();
  await count(4);
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:fixture-drawer-worker'}})));
- await worker.getByText('等待审批',{exact:true}).waitFor();
+ await worker.getByText('已核对演练分支，准备检查推送计划。',{exact:true}).waitFor();
+ await trigger.getByText('4 项待处理',{exact:true}).waitFor();
  await page.getByText('请核对这次发布演练。',{exact:true}).waitFor();
  await cleanTimeline();
  check(await page.locator('.history-surface > footer .interaction-trigger').count()===1,'wide split lost shared composer entry');
  await trigger.click();
  check((await active.textContent()).includes('Neon 独立验收'),'Worker source title absent');
- check((await active.locator('pre code').textContent()).includes('git push --dry-run fixture HEAD'),'original command absent');
+ check((await active.locator('pre code:visible').textContent()).includes('git push --dry-run fixture HEAD'),'original command absent');
  await page.screenshot({path:out+'/split-pending.png'});
 
  await page.setViewportSize({width:430,height:760});
  await page.reload();
- await worker.getByText('等待审批',{exact:true}).waitFor();
+ await worker.locator('.interaction-trigger').getByText('2 项待处理',{exact:true}).waitFor();
  await count(2);
  check(!await page.locator('.desktop-chat-pane').isVisible(),'single column did not switch to the Worker');
  check(await worker.locator('.worker-controls .interaction-trigger').count()===1,'active Worker composer lost its scoped entry');
  check(await page.locator('.desktop-window-tools .interaction-trigger').count()===0,'old toolbar entry remains');
  await trigger.focus();
  await page.keyboard.press('Enter');
- await page.keyboard.press('Tab');
+ await page.keyboard.press(page.context().browser().browserType().name()==='webkit'?'Alt+Tab':'Tab');
  check(await panel.evaluate(node=>node.contains(document.activeElement)),'keyboard could not reach the drawer');
  check(await panel.evaluate(node=>{
   const box=node.getBoundingClientRect(),composer=document.querySelector('.worker-compose').getBoundingClientRect();
@@ -67,7 +68,7 @@ async page=>{
  check((await active.textContent()).includes('访问令牌'),'collapse lost current page');
  await decide('fixture-drawer-form','取消','cancel');
  await count(1);
- await decide('fixture-drawer-command','拒绝','fixture-deny');
+ await decide('fixture-drawer-command','拒绝 · 一次','fixture-deny');
  await count(0);
  await page.setViewportSize({width:1240,height:760});
  await count(2);
@@ -75,7 +76,7 @@ async page=>{
  check((await active.textContent()).includes('主对话')||(await active.textContent()).includes('当前对话'),'resident source label missing');
  await next();
  check((await active.textContent()).includes('其他任务'),'approval for unselected Worker absent');
- await decide('fixture-drawer-other-approval','拒绝','fixture-deny');
+ await decide('fixture-drawer-other-approval','拒绝 · 一次','fixture-deny');
  await count(1);
  await decide('fixture-drawer-url','取消','cancel');
  await count(0);
@@ -83,7 +84,7 @@ async page=>{
  await count(0);
  await worker.getByText('已核对演练分支，准备检查推送计划。',{exact:true}).waitFor();
  await cleanTimeline();
- check(!await worker.getByText('等待审批',{exact:true}).count(),'Worker retained stale waiting status');
+ check(!await worker.locator('[data-interaction-drawer]').count(),'Worker retained stale pending requests');
  await page.screenshot({path:out+'/split-settled-reopened.png'});
  check(errors.length===0,errors.join('\n'));
  console.log('PASS split and single column; four original approvals counted once; decisions, reload and clean timelines');

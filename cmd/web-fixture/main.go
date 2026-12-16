@@ -30,6 +30,7 @@ type engine struct {
 	state  api.Snapshot
 	root   string
 	drawer bool
+	reader bool
 }
 
 func (e *engine) Snapshot() api.Snapshot {
@@ -134,6 +135,12 @@ func (e *engine) Decide(_ context.Context, d api.Decision) error {
 	return errors.New("stale decision")
 }
 func (e *engine) Artifact(id string) (string, error) {
+	if e.reader {
+		switch id {
+		case "REPORT.html", "pages.pdf", "rows.csv", "trend.png":
+			return filepath.Join(e.root, id), nil
+		}
+	}
 	if id != "fixture-result" {
 		return "", errors.New("not owned")
 	}
@@ -227,6 +234,7 @@ func seedReceiptFixture(e *engine) {
 }
 
 func main() {
+	reader := flag.Bool("reader", false, "fixed synthetic document reader samples in the fixture profile")
 	chatFusion := flag.Bool("chat-fusion", false, "ordered multi-session chat acceptance")
 	interactions := flag.Bool("interactions", false, "controlled Runtime receipt acceptance")
 	drawer := flag.Bool("drawer", false, "share seeded task approvals with the Worker pane")
@@ -259,6 +267,14 @@ func main() {
 		} else if *drawer {
 			seedDrawerFixture(e)
 		}
+	}
+	if *reader {
+		e.reader = true
+		message := api.Item{ID: "reader", TurnKey: "reader", Kind: "assistant", Status: "completed", Text: "Quarterly report"}
+		for _, name := range []string{"REPORT.html", "rows.csv", "pages.pdf", "trend.png"} {
+			message.Artifacts = append(message.Artifacts, api.Artifact{ID: name, Name: name})
+		}
+		e.state.Items = []api.Item{message}
 	}
 	_ = os.WriteFile(filepath.Join(*root, "result.txt"), []byte("CaelisBot Linux Web fixture result\n"), 0600)
 	var runtime api.Engine = e

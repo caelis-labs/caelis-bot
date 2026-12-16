@@ -12,7 +12,7 @@ export type WorkerMessage = {
  interactionNotice?:Item;
  text:string;
  status?:string;
- windowStart?:boolean;
+ groupStart?:boolean;
  incomplete?:boolean;
  artifacts:Artifact[];
  links?:ChatLink[];
@@ -69,7 +69,8 @@ function projectItem(item:Item,stored?:WorkerMessage):WorkerMessage|undefined {
  const base={id,turnKey:item.turnKey||stored?.turnKey,phase:item.workerPhase||stored?.phase,status:item.status||stored?.status,artifacts,...(links?.length?{links}:{})};
  if((item.kind==='activity'||item.kind==='tool')&&(item.workerTool||item.activity||item.text||item.details||artifacts.length)){
   const earlier=stored?.tool;
-  const workerTool=item.workerTool&&earlier?.workerTool?{...earlier.workerTool,...item.workerTool}:item.workerTool??earlier?.workerTool;
+  // Only the current projection may grant a local reader selection.
+  const workerTool=earlier?.workerTool?{...earlier.workerTool,...item.workerTool,readFile:item.workerTool?.readFile}:item.workerTool;
   const tool=earlier?{...item,activity:item.activity??earlier.activity,workerTool,text:item.text||earlier.text,details:item.details||earlier.details}:item;
   return {...base,role:'tool',text:'',tool};
  }
@@ -165,14 +166,28 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  if(rows[0]?.tool)rows[0]={...rows[0],incomplete:true};
  const windowIndex=windowStartsAt&&!history.has(windowStartsAt)?rows.findIndex(row=>row.id===windowStartsAt):-1;
  if(windowIndex>=0){
-  rows[windowIndex]={...rows[windowIndex],windowStart:true,incomplete:!!rows[windowIndex].tool};
+  rows[windowIndex]={...rows[windowIndex],groupStart:true,incomplete:!!rows[windowIndex].tool};
   if(rows[windowIndex-1]?.tool)rows[windowIndex-1]={...rows[windowIndex-1],incomplete:true};
  }
+ // Approvals live in the decision drawer. Respect their timeline anchors
+ // without rendering a duplicate decision or treating it as a question.
+ const notices=new Map<string,Item>();
+ const boundaries=new Set<string>();
+ for(const source of [conversation?.history?.items??[],items]){
+  let previous:string|undefined;
+  for(const item of source){
+   if(item.kind!=='approvalNotice'){previous=workerItemIdentity(item);continue;}
+   notices.set(item.id,item);
+   const after=item.interactionAfter||previous;
+   if(after)boundaries.add(after);
+  }
+ }
+ if(!notices.size)return rows;
  const byID=new Map(rows.map(row=>[row.id,row]));
  const positions=new Map<string,WorkerMessage[]>();
  const start:WorkerMessage[]=[];
- for(const item of items){
-  if(item.kind!=='approvalNotice'||item.text!=='question')continue;
+ for(const item of notices.values()){
+  if(item.text!=='question')continue;
   const anchor=byID.get(item.interactionAfter??'');
   if(item.interactionAfter&&!anchor)continue;
   const entry:WorkerMessage={id:item.id,role:'assistant',text:'',artifacts:[],turnKey:anchor?.turnKey||item.turnKey,interactionNotice:item};
@@ -180,7 +195,10 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
   const at=positions.get(anchor.id);
   if(at)at.push(entry);else positions.set(anchor.id,[entry]);
  }
- return [...start,...rows.flatMap(row=>[row,...(positions.get(row.id)??[])])];
+ return [...start,...rows.flatMap((row,index)=>{
+  const cut=row.tool&&index>0&&boundaries.has(rows[index-1].id);
+  return [cut?{...row,groupStart:true}:row,...(positions.get(row.id)??[])];
+ })];
 }
 
 export const workerItemActive=(status?:string)=>status==='working'||status==='running'||status==='inProgress'||status==='in_progress'||status==='pending';
@@ -233,21 +251,37 @@ export function workerLiveReplies(previous:readonly WorkerMessage[]|undefined,ne
 }
 
 
-// Adjacent invocations share a disclosure without moving them past prose or a
-// turn boundary. The first item's original key keeps expansion stable on deltas.
-export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
- const groups:WorkerMessage[][]=[];
- for(const row of rows){
-  const previous=groups.at(-1);
-  const turn=row.turnKey||row.tool?.turnKey;
-  if(row.tool&&!row.windowStart&&turn&&previous?.[0].tool&&(previous[0].turnKey||previous[0].tool.turnKey)===turn&&isWorkerInvocation(row)&&isWorkerInvocation(previous[0]))previous.push(row);
-  else groups.push([row]);
+// A read can carry a registered link to the same image. Keep other artifacts,
+// output and unresolved operations in their original tool row.
+export function workerInvocationKind(row:WorkerMessage) {
+ const item=row.tool;
+ if(!item)return;
+ const data=item.workerTool;
+ const kind=(data?.kind||item.activity?.kind)?.trim().toLowerCase();
+ if(kind==='plan'||kind==='think'||kind==='compact')return;
+ if(kind==='image'&&row.status==='completed'&&!item.text&&!item.details&&
+    row.artifacts.every(file=>file.name===item.activity?.target)&&
+    !data?.output&&!data?.diffs?.length&&!data?.plan?.length&&data?.exitCode==null)return 'image';
+ // A generic execute title may describe an ACP tool or a Caelis script.
+ // Keep those mixed activity groups intact unless there is a command payload.
+ if(!data?.caelis&&!data?.diffs?.length&&!data?.plan?.length){
+  if(kind==='execute'&&data?.command||kind==='terminal'||kind==='command'||kind==='shell')return 'command';
  }
- return groups;
+ return 'tool';
 }
 
-export function isWorkerInvocation(row:WorkerMessage):boolean {
- const kind=row.tool?.workerTool?.kind||row.tool?.activity?.kind;
- // Each native command already owns its summary and expandable payload.
- return kind!=='plan'&&kind!=='compact'&&!(kind==='execute'&&row.tool?.workerTool?.command);
+// Group adjacent like invocations only. A window cut, prose, input or request
+// ends a run, even if the next command has the same native turn key.
+export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
+ const groups:WorkerMessage[][]=[];
+ let previousKind:ReturnType<typeof workerInvocationKind>,previousTurn:string|undefined;
+ for(const row of rows){
+  const kind=workerInvocationKind(row);
+  const turn=row.turnKey||row.tool?.turnKey;
+  if(kind&&kind===previousKind&&turn&&turn===previousTurn&&!row.groupStart)groups.at(-1)!.push(row);
+  else groups.push([row]);
+  previousKind=kind;
+  previousTurn=turn;
+ }
+ return groups;
 }

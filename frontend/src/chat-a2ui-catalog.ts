@@ -1,3 +1,4 @@
+import {chatQuiz, chatFlashcard} from './chat-a2ui-study.ts';
 import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ListApi, OpenUrlApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
 import {createFunctionImplementation} from '@a2ui/web_core';
 import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
@@ -87,6 +88,25 @@ export const chatCell = {
   span: z.number().int().min(1).max(maxChatInstances).describe('Number of grid columns to span.'),
  }).strict(),
 };
+const protoLabel = z.string().trim().min(1).max(240);
+const child = ChildSchema.describe('REF:#/$defs/Child');
+export const chatToolbar = {
+ name: 'Toolbar',
+ schema: z.object({title: protoLabel, child}).strict(),
+};
+export const chatSetting = {
+ name: 'Setting',
+ schema: z.object({label: protoLabel, child, description: protoLabel.optional()}).strict(),
+};
+export const chatDisclosure = {
+ name: 'Disclosure',
+ schema: z.object({title: protoLabel, child, open: z.boolean().optional()}).strict(),
+};
+export const chatCodeBlock = {
+ name: 'CodeBlock',
+ schema: z.object({code: z.string().min(1).max(8192)}).strict(),
+};
+
 export const chatShow = {
  name: 'Show',
  schema: z.object({
@@ -158,6 +178,6 @@ const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefin
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
+ components: [chatQuiz, chatFlashcard, chatToolbar, chatSetting, chatDisclosure, chatCodeBlock, chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });

@@ -499,3 +499,24 @@ func (m *Manager) RunningCount() int {
 	defer m.mu.Unlock()
 	return m.activeLocked()
 }
+
+// NotebookIdle is a conservative local check, including hidden tasks,
+// unconfirmed operations and other resident providers. Never poll a Worker
+// or refresh a ledger as a side effect of Notebook maintenance.
+func (m *Manager) NotebookIdle() bool {
+	if m == nil || !m.op.TryLock() {
+		return false
+	}
+	defer m.op.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.paused || m.refreshDirty || len(m.quarantined) > 0 || len(m.inflight) > 0 {
+		return false
+	}
+	for _, r := range m.state.Records {
+		if r == nil || r.Activity == "active" || !terminal(r.View.Status) || r.View.InputPending || r.ReportState == "dispatching" {
+			return false
+		}
+	}
+	return true
+}

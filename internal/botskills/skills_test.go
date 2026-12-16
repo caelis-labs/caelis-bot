@@ -103,6 +103,7 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 			"events.md":       {"New external event callbacks are retired", "letter:<id>", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
 			"follow-ups.md":   {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
 			"reminders.md":    {"legacy callback letters"},
+			"resources.md":    {"artifacts/YYYY/MM/DD/", "cards/YYYY/MM/DD/", `"notebook":true`, "30 full local calendar days", ".keep", ".in-use", "system temporary", "cancellation", "AGENTS.md", "INDEX.md", "ChatHistory/", ".attachments/"},
 			"recovery.md":     {"one-shot timed wake", "letter:<id>"},
 		} {
 			body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", file))
@@ -349,7 +350,8 @@ func TestInstalledA2uiReference(t *testing.T) {
 	for _, required := range []string{
 		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
 		"• FlowChart(", "• Timeline(", "Desktop and Web display cards as the user scrolls", "12 cards including files", "60", "values=", "edges=", "events=",
-		"plain text", "original Session", "Web cannot submit", "static Markdown",
+		"a2ui-check.mjs", "After it passes", "in its own paragraph", "trip.a2ui#sha256=", "frontend prototype",
+		"from < to", "Correct and resubmit", "plain text", "original Session", "Web cannot submit", "static Markdown",
 		"cannot grant permission", "original receipt", "Keep secrets out",
 	} {
 		if !strings.Contains(text, required) {

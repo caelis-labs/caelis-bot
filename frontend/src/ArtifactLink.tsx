@@ -1,6 +1,7 @@
 import {isWebSurface} from './transport';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
+import {canPreview,canOpenExternally} from './document-format';
 import { isLocalChatFile } from './message-url';
 import { backend, desktop } from './desktop';
 import type { Artifact,TaskFileCopy } from './backend/contract';
@@ -25,6 +26,8 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
  const name = fileLabel(file.name);
  const inline = label !== undefined;
  const isText = !local && textFile(name);
+ const readable=canPreview(name)&&!(local&&/\.a2ui$/i.test(name));
+ const external=canOpenExternally(name);
  const [excerpt,setExcerpt]=useState('');
  useEffect(()=>{
   if(!attachment||!isText||!file.id||!trigger.current)return;
@@ -74,7 +77,7 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
   <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
    aria-describedby={failed?feedbackId:undefined}
    title={inline?name:undefined} aria-label={attachment?name:undefined} aria-description={attachment&&excerpt?excerpt:undefined}
-   onClick={isText?preview:open} {...menuTrigger}>
+   onClick={readable?preview:external&&!web?open:save} {...menuTrigger}>
    {inline?label:attachment?attachmentLabel:<><span aria-hidden="true">↗</span>{name}</>}
   </button>
   {failed?<span className="artifact-feedback">
@@ -82,7 +85,7 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
    <button type="button" className="text-action" aria-label={t('common.close')} onClick={dismiss}><XIcon size={14} aria-hidden="true"/></button>
   </span>:copyInfo&&<small className="settings-note" role="status">{t(copyInfo.cached?'chat.workerFileCached':'chat.workerFileFetched',{time:new Date(copyInfo.fetchedAt).toLocaleString()})}</small>}
   {anchor&&<ChatActionMenu anchor={anchor} label={t('chat.moreArtifactActions')} close={close} actions={[
-   {label:t('chat.openArtifact'),run:open},
+   ...(!web&&external?[{label:t('chat.openArtifact'),run:open}]:[]),
    ...(!web?[{label:t(navigator.platform.startsWith('Mac')?'chat.revealInFinder':'chat.revealFile'),run:reveal},
     {label:t('chat.copyArtifactPath'),run:()=>action(local?'CopyLocalChatFilePath':'CopyArtifactPath')}]:[]),
    {label:t('chat.saveArtifactAs'),run:save},

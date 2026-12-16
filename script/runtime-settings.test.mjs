@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const server = await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
 after(()=>server.close());
 const {createRuntimeSettingsClient} = await server.ssrLoadModule('/src/settings/runtime/client.ts');
-const {setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
+const {modelSourceStatus,setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
 const {connectModels}=await server.ssrLoadModule('/src/settings/runtime/connect-models.ts');
 const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,defaultModel, selectionSummary, changeModelParameters, advertisedSpeedTiers, advertisedSpeedValue, tierName, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
 const {createPreviewClient} = await server.ssrLoadModule('/src/settings/runtime/preview/client.ts');
@@ -291,4 +291,16 @@ test('custom ACP starts with a command while custom model services still require
  assert.equal(customConnectionReady('agent',agent,'   ','131072','8192'),false);
  assert.equal(customConnectionReady('api-key',provider,'','',''),false);
  assert.equal(customConnectionReady('api-key',provider,'','131072','8192'),true);
+});
+
+test('model sources show only confirmed connection states',()=>{
+ for(const state of [undefined,'service','catalog_pending','models','incompatible','unavailable','future']){
+  assert.equal(modelSourceStatus(state?{state}:undefined,false),'settings.connectionUnknown');
+ }
+ for(const flag of ['catalogStale','catalogRefreshing','loginPending']){
+  assert.equal(modelSourceStatus({state:'ready',[flag]:true},false),'settings.connectionUnknown');
+ }
+ assert.equal(modelSourceStatus({state:'ready'},true),'settings.connectionUnknown');
+ assert.equal(modelSourceStatus({state:'ready'},false),'runtime.connected');
+ for(const state of ['login','missing'])assert.equal(modelSourceStatus({state},false),'runtime.notConnected');
 });

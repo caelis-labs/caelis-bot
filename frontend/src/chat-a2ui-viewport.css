@@ -10,4 +10,11 @@
  max-width: 100%;
 }
 .markdown-body .chat-a2ui-slot > .chat-a2ui-surface { margin-block: 0; }
-.chat-a2ui-file > .chat-a2ui-slot { margin-block: 6px 0; }
+.chat-a2ui-file > .chat-a2ui-slot { margin-block: 0; }
+/* A reply containing only discarded cards has no bubble or avatar. An
+   unmounted viewport slot is still an element and stays measurable. */
+.message-row.assistant:has(> .message > .markdown-body):not(:has(> .message > :not(.markdown-body, .artifacts), > .message > :is(.markdown-body, .artifacts) > *)) {
+ display: none;
+}
+.artifacts:empty { display: none; }
+p.chat-a2ui-static, .markdown-body p.chat-a2ui-static { white-space: pre-wrap; overflow-wrap: anywhere; }

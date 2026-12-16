@@ -1,0 +1,11 @@
+$/sound = true
+$/preview = false
+$/digest = true
+root = Card(Column([header,plans]))
+header = Toolbar("通知设置",reset)
+reset = Button(Text("恢复默认"),variant="borderless",action=Event("set",{"/sound":true,"/preview":false,"/digest":true}))
+plans = Tabs([{title:"方案 A · 实时",child:live},{title:"方案 B · 摘要",child:daily}])
+live = Column([sound,preview],gap="tight")
+sound = Setting("提示音",CheckBox("播放声音",$/sound),"收到新消息时")
+preview = Setting("锁屏预览",CheckBox("显示正文",$/preview),"关闭时只显示发件人")
+daily = Column([Setting("每日摘要",CheckBox("启用摘要",$/digest),"每天 18:00 汇总未读消息"),Text(choose($/digest,"已启用","已暂停"),"caption")])

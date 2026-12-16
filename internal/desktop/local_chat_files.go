@@ -173,6 +173,10 @@ func (s *Service) openLocalChatFile(id string) (*os.File, []byte, error) {
 	if !found {
 		return nil, nil, errLocalChatFile
 	}
+	return openVerifiedLocalFile(file)
+}
+
+func openVerifiedLocalFile(file localChatFile) (*os.File, []byte, error) {
 	real, err := filepath.EvalSymlinks(file.path)
 	if err != nil || real != file.path {
 		return nil, nil, errLocalChatFile
@@ -236,7 +240,7 @@ func (s *Service) OpenLocalChatFile(id string) error {
 	if err != nil {
 		return err
 	}
-	if s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
+	if !ordinaryDocument(path) || s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
 		return errLocalChatFile
 	}
 	return nil

@@ -178,8 +178,8 @@ const Message=memo(function Message({ item, steerTimedOut, turnImages, workerSta
     {item.questionReply ? <><p className="interaction-reply-context">{item.questionReply.title}</p>
      <UserMessageText text={item.questionReply.answer} onToggle={onToggleUserText}/>
      {!questionAnswered(item.questionReply.outcome)&&<small className="interaction-reply-status" role="status">{t(item.questionReply.outcome==='rejected'?'chat.replyRejected':item.questionReply.outcome==='sending'?'chat.decisionSubmitting':'chat.questionUnknown')}</small>}</> : item.task?.id ? <TaskMessageAction task={item.task} text={item.text} state={workerStatus} report={report}/> : item.kind==='user'&&item.screen ? <ScreenMessage value={item.screen} note={item.text} report={report} onToggleUserText={onToggleUserText}/> : item.kind==='user'&&item.media ? <div className="media-message">{item.media.caption&&<UserMessageText text={item.media.caption} onToggle={onToggleUserText}/>}<SentAttachments files={item.artifacts} media={item.media} report={report}/></div> : item.kind==='tool'&&item.media ? <MediaMessage value={item.media} note={item.text} report={report}/> : item.kind === 'activity' ? <details><summary>{item.text}<span>{statusLabel}</span></summary>{item.details && <pre>{item.details}</pre>}</details> : item.questionCards?.length || item.kind==='approvalNotice' ? <InteractionHistory item={item}/> : asyncCard ? <p className="question-card-text">{item.text}</p> : item.kind === 'assistant' ? <MessageContent key={item.id} text={item.text} links={item.links} report={report} animate={reveal&&receiving} a2ui={receiving?'receiving':'final'}/> : item.text && (item.kind==='user'?<UserMessageText text={item.text} onToggle={onToggleUserText}/>:<p>{item.text}</p>)}
-    {item.artifacts?.length?(item.kind==='user'?(!item.media&&<SentAttachments files={item.artifacts} report={report}/>):<div className="artifacts">{item.artifacts.map((file,index)=>file.a2ui && item.status === 'completed' && (item.kind === 'tool' || item.kind === 'assistant')
-     ? <ChatA2uiAttachment file={file} report={report} replyKey={item.id} key={file.id||index}/>
+    {item.artifacts?.length?(item.kind==='user'?(!item.media&&<SentAttachments files={item.artifacts} report={report}/>):<div className="artifacts">{item.artifacts.map((file,index)=>file.a2ui && (item.kind === 'tool' || item.kind === 'assistant')
+     ? item.status === 'completed' && <ChatA2uiAttachment file={file} replyKey={item.id} key={file.id||index}/>
      : <ArtifactLink file={file} report={report} key={file.id||index}/>)}</div>):null}
     {incomplete&&<small className="assistant-status" role="status">{t('chat.statusIncomplete')}</small>}
     {delivery&&<small className="message-delivery pending" data-status={delivery.status} role="status">{t(delivery.label)}</small>}
@@ -753,6 +753,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const needsConnection=loaded&&!!(hasText||files.length)&&snapshot?.connection!=='ready'&&!snapshot?.canSteer;
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
+ const hasContext=!!quoted||files.length>0||!!unstagedPaste;
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||selectionFiles.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onMouseDown={e=>{
@@ -770,7 +771,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    <span>{t('chat.unsentAttachments')}</span>
    <ul className="attachments">{unsent.map(f=>attachment(f,true))}</ul>
   </div>}
-  {(!!quoted||!!files.length||!!unstagedPaste)&&<div className="composer-context">
+  {hasContext&&<div className="composer-context">
   {quoted&&<div className="composer-quote">{quoted.imageId&&<QuotedImage id={quoted.imageId} label={t('chat.quotedImage')}/>}<p>{quoted.text}</p><button type="button" aria-label={t('chat.removeQuote')} disabled={busy} onClick={()=>{save(draft.current,refs,null);input.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button></div>}
   {(files.length>0||unstagedPaste)&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
    {files.map(f=>attachment(f))}
@@ -786,8 +787,9 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    <button type="button" className="text-action" onClick={()=>void stageText(unstagedPaste)}>{t('chat.retryPastedText')}</button>
   </div>}
   </div>}
-   <ComposerPlaceholder active={active} empty={editorEmpty} focused={editorFocused} composing={editorComposing}
-    rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering&&!files.length&&!quoted&&!unstagedPaste}
+   <ComposerPlaceholder active={active} focused={editorFocused}
+    visible={editorEmpty&&!editorComposing&&(steering||!hasContext)}
+    rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering}
     fallback={placeholder} task={ambientTask}/>
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
     onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
