@@ -291,11 +291,11 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
-  text-underline-offset: 3px;
+  /* WebKit may clip text decoration inside an ellipsized button. */
+  border-bottom: 1px dotted color-mix(in srgb, currentColor 55%, transparent);
   cursor: pointer;
 }
-.worker-read-link:is(:hover,:focus-visible) { color: var(--text); text-decoration-style: solid; }
+.worker-read-link:is(:hover,:focus-visible) { color: var(--text); border-bottom-style: solid; }
 
 .worker-tool-title[data-code] {
   font-family: var(--font-mono, ui-monospace, monospace);

@@ -137,8 +137,15 @@ async page=>{
   check(await row.locator('button,a,[tabindex]').count()===(linked?1:0),'unexpected focus target '+id);
   if(!linked)return;
   const link=row.getByRole('button',{name:readFile.name});
+  await page.mouse.move(1,1);
+  const underlined=style=>link.evaluate((el,style)=>{
+   const css=getComputedStyle(el);
+   return css.borderBottomStyle===style&&css.borderBottomWidth==='1px'&&
+    css.borderBottomColor!=='rgba(0, 0, 0, 0)'&&el.getBoundingClientRect().height>1;
+  },style);
+  check(await underlined('dotted'),'missing resting underline');
   await link.hover();
-  check(await link.getAttribute('title')===readFile.path&&await link.evaluate(el=>getComputedStyle(el).textDecorationLine)==='underline','missing path or underline');
+  check(await link.getAttribute('title')===readFile.path&&await underlined('solid'),'missing path or hover underline');
   await page.evaluate(()=>window.selectedFiles=[]);
   await link.click();
   await link.press('Enter');
@@ -260,6 +267,8 @@ async page=>{
   await line(at('verify').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates','execute');
   await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollTop=0);
   await capture(size+'-tools');
+  await at('native-read').getByRole('button').hover();
+  await pane.screenshot({path:out+'/'+size+'-hover.png',animations:'disabled'});
   await toolDetail('verify','命令输出',output);
   check(await at('verify').locator('.worker-command-result').textContent()==='运行失败','lost execute result');
  }
