@@ -47,6 +47,7 @@ type binding struct {
 	TrustWriteUnknown  bool              `json:"trustWriteUnknown,omitempty"`
 
 	Context          contextseed.State            `json:"context,omitempty"`
+	UploadCaptions   map[string]string            `json:"uploadCaptions,omitempty"`
 	ContextInputs    map[string]int               `json:"contextInputs,omitempty"`
 	Dreams           map[string]dreamRecord       `json:"dreams,omitempty"`
 	PastThreads      []string                     `json:"pastThreads,omitempty"`
@@ -1261,7 +1262,13 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	// quote length each time before the private context seed is added.
 	prefix := in.ModelQuotePrefix()
 	if len(in.AttachmentOffsets) != 0 && in.ModelInputOverride != "" {
-		prefix = "" // Ordered uploads place the host metadata after the last file.
+		// A private suffix may share the final block with visible text.
+		// Project the original caption even when the native echo is regrouped.
+		if s.binding.UploadCaptions == nil {
+			s.binding.UploadCaptions = make(map[string]string)
+		}
+		s.binding.UploadCaptions[in.ID] = in.Text
+		prefix = ""
 	}
 	s.binding.ContextInputs[in.ID] = len(prefix)
 	input, err = s.prepareContextLocked(ctx, in.ID, input)

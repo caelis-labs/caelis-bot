@@ -111,6 +111,12 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			image = block.Image
 		}
 	}
+	if strings.HasSuffix(text, "fixture-resident-input memory-refuse") {
+		return v2.PromptResponse{}, wire.NewInvalidParams(nil)
+	}
+	if strings.HasSuffix(text, "fixture-resident-input memory-disconnect") {
+		os.Exit(0)
+	}
 	if _, name, ok := strings.Cut(text, "worker-bridge:"); ok {
 		return a.bridgePrompt(ctx, in, name)
 	}
