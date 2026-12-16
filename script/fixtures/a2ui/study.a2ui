@@ -1,0 +1,5 @@
+$/d = ""
+root = Card(Column([Text("概率基础 · 随堂练习","title"),Text("前三题本地自测，简答题可交给 Bot 批改。","caption"),quiz,q4,send]))
+quiz = Quiz([{prompt:"抛一枚均匀硬币两次，恰好一次正面的概率是？",options:["1/4","1/2","3/4"],answer:["1/2"],explanation:"一正一反有两种顺序，占四种结果的一半。"},{prompt:"掷一枚普通六面骰子，有几个偶数点面？",answer:["3"],explanation:"偶数点面是 2、4、6，共 3 个。"},{prompt:"连续五次正面，下次反面更可能出现。",options:["对","错"],answer:["错"],explanation:"每次独立，反面的概率仍为一半。"}])
+q4 = TextField("4. 为什么连续出现正面不会改变下一次的概率？",$/d,placeholder="假设每次抛掷相互独立")
+send = Button(Text("发送简答给 Bot 批改"),enabled=present($/d),action=Event("submit",{answer:$/d},userMessage="请批改概率简答题：独立抛掷均匀硬币时，连续正面为什么不影响下一次的概率？我的回答是：{answer}"))
