@@ -9,10 +9,11 @@ import (
 // A report can start a new Turn without a visible user message. Keep its native
 // receipt binding even when recovery returns only an assistant summary.
 type hostReportTurn struct {
-	SystemSource api.SystemSource `json:"systemSource,omitempty"`
-	Thread       string           `json:"thread"`
-	Turn         string           `json:"turn"`
-	Phase        string           `json:"phase"`
+	SystemFingerprint string           `json:"systemFingerprint,omitempty"`
+	SystemSource      api.SystemSource `json:"systemSource,omitempty"`
+	Thread            string           `json:"thread"`
+	Turn              string           `json:"turn"`
+	Phase             string           `json:"phase"`
 }
 
 func (s *Session) rememberHostReportTurn(id, turn, phase string) {
@@ -26,9 +27,10 @@ func (s *Session) rememberHostReportTurn(id, turn, phase string) {
 	if terminal(old.Phase) && !terminal(phase) {
 		phase = old.Phase
 	}
-	next := hostReportTurn{Thread: s.binding.ThreadID, Turn: turn, Phase: phase, SystemSource: old.SystemSource}
+	next := hostReportTurn{Thread: s.binding.ThreadID, Turn: turn, Phase: phase, SystemSource: old.SystemSource, SystemFingerprint: old.SystemFingerprint}
 	if p := s.binding.Pending; p != nil && p.ID == id && !exists {
 		next.SystemSource = p.SystemSource
+		next.SystemFingerprint = p.SystemFingerprint
 	}
 	if old == next {
 		return
@@ -49,6 +51,9 @@ func (s *Session) rememberHostReportTurn(id, turn, phase string) {
 func (s *Session) reportSources() []api.ReportSource {
 	var out []api.ReportSource
 	for id, source := range s.binding.HostReportTurns {
+		if source.SystemSource != "" && source.SystemSource != api.SystemWorkerResult {
+			continue
+		}
 		if source.Thread != "" && source.Thread == s.binding.ThreadID && s.binding.HostReports[id] {
 			out = append(out, api.ReportSource{RuntimeOwner: opaque("codex", source.Thread), TurnKey: opaque(source.Turn), ReportID: id, Phase: source.Phase})
 		}

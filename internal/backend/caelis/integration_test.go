@@ -804,7 +804,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		model.set("CASE_NATIVE_EVENT_FIRE", modelStep{Reply: api.SilentReminder})
 		before := s.Snapshot().CurrentTurn
 		delivery := eventplan.Delivery{Ready: func() bool { return s.Snapshot().CanSend }, Receipt: func(id string) string { return deliveryResident.SystemReceipt(id).Outcome }, Revoke: func(id string) error { return s.RevokeBackground(ctx, id) }, Submit: func(ctx context.Context, wake eventplan.Wake) (string, error) {
-			receipt, err := deliveryResident.SubmitSystem(ctx, api.SystemMessage{Source: api.SystemCallback, ID: wake.ID, Text: wake.Text, Grants: []string{"schedule:" + wake.Plan}})
+			receipt, err := deliveryResident.SubmitSystem(ctx, api.SystemMessage{Source: api.SystemCallback, ID: wake.ID, Clock: &wake.Clock, Grants: []string{"schedule:" + wake.Plan}})
 			return receipt.Outcome, err
 		}}
 		err = nativeEngine.Tick(ctx, now, delivery)

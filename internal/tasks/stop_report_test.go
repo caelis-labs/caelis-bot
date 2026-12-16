@@ -148,7 +148,7 @@ func TestFailureReportFreezesOriginalTextBeforeDispatch(t *testing.T) {
 	if err := m.DeliverTaskReport(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if f.lastReport.ID != original.ID || f.lastReport.Text != original.Text {
+	if f.lastReport.ID != original.ID || f.lastReport.Text != original.Text || f.lastReport.SystemFingerprint != original.SystemFingerprint {
 		t.Fatal("same report identity changed bytes")
 	}
 	if err := m.DeliverTaskReport(t.Context()); err != nil || f.reports != 2 {

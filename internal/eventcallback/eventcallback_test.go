@@ -235,7 +235,7 @@ func TestBurstCoalescingFixedWindowRateLimitAndActualUnreadCount(t *testing.T) {
 	}
 	// Reminder text must be strictly English, show actual unread count only, and
 	// never leak labels, IDs, or bodies.
-	text := wakes[0].Text
+	text := wakes[0].Message().Body()
 	if !strings.Contains(text, "You have 4 unread local event callbacks.") {
 		t.Fatalf("unexpected reminder text: %q", text)
 	}
@@ -278,7 +278,7 @@ func TestBurstCoalescingFixedWindowRateLimitAndActualUnreadCount(t *testing.T) {
 	if err := store.Tick(t.Context(), "codex", now, delivery); err != nil {
 		t.Fatal(err)
 	}
-	if len(wakes) != 2 || wakes[1].UnreadCount != 3 || !strings.Contains(wakes[1].Text, "You have 3 unread local event callbacks.") {
+	if len(wakes) != 2 || wakes[1].UnreadCount != 3 || !strings.Contains(wakes[1].Message().Body(), "You have 3 unread local event callbacks.") {
 		t.Fatalf("expected second wake with actual unread=3, got %+v", wakes)
 	}
 
@@ -375,7 +375,7 @@ func TestPaginationInterruptionRestartRecoveryAndUTF8Budget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(restartedWakes) != 1 || restartedWakes[0].UnreadCount != 1 || !strings.Contains(restartedWakes[0].Text, "You have 1 unread local event callback.") {
+	if len(restartedWakes) != 1 || restartedWakes[0].UnreadCount != 1 || !strings.Contains(restartedWakes[0].Message().Body(), "You have 1 unread local event callback.") {
 		t.Fatalf("expected restart wake with unread=1, got %+v", restartedWakes)
 	}
 

@@ -86,9 +86,10 @@ type toolRenewalRecord struct {
 	Attempted                       bool
 }
 type pendingSubmission struct {
-	SystemSource api.SystemSource `json:"systemSource,omitempty"`
-	ID           string           `json:"id"`
-	TurnID       string           `json:"turnId"`
+	SystemFingerprint string           `json:"systemFingerprint,omitempty"`
+	SystemSource      api.SystemSource `json:"systemSource,omitempty"`
+	ID                string           `json:"id"`
+	TurnID            string           `json:"turnId"`
 }
 type lostOwnerRecord struct {
 	Endpoint       string                `json:"endpoint"`
@@ -1171,7 +1172,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	if report {
 		r.Deferred = true
 	}
-	if !in.Scheduled && legacyWakeID.MatchString(in.ID) || len(in.ID) < 8 || len(in.ID) > 128 || len(in.ModelInputText()) > 128*1024 || (strings.TrimSpace(in.Text) == "" && len(files) == 0) {
+	if !in.Scheduled && legacyWakeID.MatchString(in.ID) || len(in.ID) < 8 || len(in.ID) > 128 || len(in.ModelInputText()) > api.MaxCodexInputBytes || (strings.TrimSpace(in.Text) == "" && len(files) == 0) {
 		r.Message = "请输入消息，或添加文件"
 		return r, nil
 	}
@@ -1185,6 +1186,15 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 		return api.Receipt{}, api.ErrRecoveryPending
 	}
 	if report {
+		record := s.binding.HostReportTurns[in.ID]
+		fp, source := record.SystemFingerprint, record.SystemSource
+		if p := s.binding.Pending; p != nil && p.ID == in.ID {
+			fp, source = p.SystemFingerprint, p.SystemSource
+		}
+		if (fp != "" && fp != in.SystemFingerprint) || (source != "" && source != in.SystemSource) {
+			s.mu.Unlock()
+			return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "同一标识不能用于不同消息"}, nil
+		}
 		original := s.systemReceiptLocked(in.ID)
 		pending := s.binding.Pending != nil && s.binding.Pending.ID == in.ID
 		if original.Outcome != "unknown" || pending {
@@ -1265,7 +1275,7 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	_, wasScheduled := s.binding.Scheduled[in.ID]
 	priorOrigins := s.binding.ScheduledOrigins[in.ID]
 	s.binding.Unsubmitted = false
-	s.binding.Pending = &pendingSubmission{ID: in.ID, TurnID: run, SystemSource: in.SystemSource}
+	s.binding.Pending = &pendingSubmission{ID: in.ID, TurnID: run, SystemSource: in.SystemSource, SystemFingerprint: in.SystemFingerprint}
 	if report {
 		if s.binding.HostReports == nil {
 			s.binding.HostReports = map[string]bool{}

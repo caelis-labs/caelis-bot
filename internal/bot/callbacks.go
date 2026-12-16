@@ -244,13 +244,7 @@ func (r *Runtime) tickCallbacks(ctx context.Context) error {
 	return svc.Tick(ctx, r.provider, r.now(), eventcallback.WakeDelivery{
 		Ready: func() bool { return r.engine.Snapshot().CanSend },
 		Submit: func(ctx context.Context, wake eventcallback.Wake) (string, error) {
-			receipt, err := r.submitSystemLocked(ctx, api.SystemMessage{
-				ID:             wake.ID,
-				Text:           wake.Text,
-				Source:         api.SystemCallback,
-				OriginRequests: wake.OriginRequests,
-				Grants:         []string{"callback-inbox"},
-			})
+			receipt, err := r.submitSystemLocked(ctx, wake.Message())
 			if receipt.ID != wake.ID {
 				return "unknown", errors.New("callback wake receipt identity mismatch")
 			}

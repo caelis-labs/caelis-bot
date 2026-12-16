@@ -196,7 +196,7 @@ function responses(mode, readState) {
     const user = input.findLastIndex(item => item.role === 'user');
     const latest = (input[user]?.content ?? []).map(item => item.text ?? '').join('\n');
     const report = latest.match(/Bot system event: worker_result.*?Task (task-[a-f0-9]+) is completed\./s);
-    const recovery = latest.match(/Bot system event: callback.*?Occurrence: (occurrence:[A-Z0-9]+)\./s);
+    const recovery = latest.match(/Bot system event: callback.*?(occurrence:[A-Z0-9]+)\b/s);
     const role = raw.includes('risk_level') && raw.includes('user_authorization') ? 'guardian'
       : report ? 'report'
       : recovery ? 'recovery'

@@ -340,7 +340,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 
 	before := s.Snapshot().CurrentTurn
 	err = nativeEngine.Tick(ctx, now, eventplan.Delivery{Ready: func() bool { return s.Snapshot().CanSend }, Receipt: func(id string) string { return s.SystemReceipt(id).Outcome }, Submit: func(ctx context.Context, wake eventplan.Wake) (string, error) {
-		receipt, err := s.Submit(ctx, api.Submission{ID: wake.ID, Text: wake.Text, Scheduled: true}, nil)
+		receipt, err := s.SubmitSystem(ctx, api.SystemMessage{ID: wake.ID, Clock: &wake.Clock, Source: api.SystemCallback, Grants: []string{wake.Grant}})
 		return receipt.Outcome, err
 	}})
 	if err != nil {

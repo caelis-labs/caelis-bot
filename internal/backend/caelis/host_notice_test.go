@@ -235,3 +235,45 @@ func TestSystemNoticeCannotEnterReplacementConversation(t *testing.T) {
 		t.Fatal("unattempted input gained a native receipt")
 	}
 }
+
+func TestStructuredInboxGrantScopeAndReload(t *testing.T) {
+	var posts atomic.Int32
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		var req wire.PromptRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || value(req.SourceKind) != "external_material" || req.GrantId != nil || strings.Contains(value(req.Input), "private-receipt") {
+			t.Error("inbox acquired a grant or exposed private IDs")
+		}
+		writeFixture(w, wire.CommandResult{OperationId: value(req.OperationId), Outcome: "accepted"})
+	})
+	s.state.Grants = map[string]grantRecord{
+		"other":   {Grant: wire.SessionBackgroundGrant{SessionId: "other", Id: "elsewhere"}},
+		"revoked": {Grant: wire.SessionBackgroundGrant{SessionId: "main", Id: "revoked", Revoked: true}},
+	}
+	msg := api.SystemMessage{Source: api.SystemCallback, Inbox: &api.InboxEvent{Receipts: []string{"private-receipt"}}}
+	for _, id := range []string{"other", "revoked", "callback-inbox"} {
+		msg.ID = "notice-" + id
+		msg.Grants = []string{id}
+		r, err := s.SubmitSystem(t.Context(), msg)
+		if id != "callback-inbox" {
+			if r.Outcome != "rejected" || posts.Load() != 0 {
+				t.Fatal("invalid grant used", id, r)
+			}
+		} else if r.Outcome != "accepted" || err != nil {
+			t.Fatal(r, err)
+		}
+	}
+	restored, err := loadBinding(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.state = restored
+	msg.Text = "different headline"
+	if r, err := s.SubmitSystem(t.Context(), msg); err != nil || r.Outcome != "accepted" {
+		t.Fatal(r, err)
+	}
+	msg.Inbox.Receipts[0] = "different private receipt, identical count"
+	if r, _ := s.SubmitSystem(t.Context(), msg); r.Outcome != "rejected" || posts.Load() != 1 {
+		t.Fatal("same-size inbox conflict", r, posts.Load())
+	}
+}

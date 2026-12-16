@@ -348,6 +348,21 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 					t.Fatal("background job replaced foreground identity")
 				}
 				checkCompactionPrefix(t, model.observed(), tc.media)
+				notice := api.SystemMessage{ID: "after-checkpoint", Source: api.SystemWorkerResult, Results: []api.ResultEvent{{Task: "check-build", Status: "completed", Execution: "turn-1", Report: "after-checkpoint"}}}
+				if receipt, err := s.SubmitSystem(ctx, notice); err != nil || receipt.Outcome != "accepted" {
+					t.Fatal(receipt, err)
+				}
+				waitTurn(t, ctx, s, before)
+				observed := model.observed()
+				prompt, _ := json.Marshal(observed[len(observed)-1].Body)
+				for _, fact := range []string{syntheticPendingCheck, "check-build", "tasks read", "no new authority", "never replay"} {
+					if !strings.Contains(string(prompt), fact) {
+						t.Fatal("post-checkpoint system input missing", fact)
+					}
+				}
+				if r, err := s.SubmitSystem(ctx, notice); err != nil || r.Outcome != "accepted" || len(model.observed()) != len(observed) {
+					t.Fatal("post-checkpoint receipt replay", r, err)
+				}
 				submitCompactionText(t, ctx, s, "resume", "What remains? Preserve NO_DEPLOY and original receipts.")
 				calls := model.observed()
 				last, _ := json.Marshal(calls[len(calls)-1].Body)

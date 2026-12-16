@@ -172,3 +172,20 @@ func TestImportedHostProvenanceIsNotDeliveryIntent(t *testing.T) {
 		t.Fatal("legacy pending notice was starved by its presentation marker", receipt, err)
 	}
 }
+
+func TestInboxIdentityPersistsWithoutReportProjection(t *testing.T) {
+	s, _ := sessionPair(t, "hold")
+	m := api.SystemMessage{ID: "callback-inbox", Source: api.SystemCallback, Inbox: &api.InboxEvent{Receipts: []string{"first"}}}
+	if r, err := s.SubmitSystem(testContext(t), m); err != nil || r.Outcome != "accepted" {
+		t.Fatal(r, err)
+	}
+	restored := NewSession(s.opts)
+	m.Text = "changed title"
+	if r, err := restored.SubmitSystem(testContext(t), m); err != nil || r.Outcome != "accepted" {
+		t.Fatal(r, err)
+	}
+	m.Inbox.Receipts[0] = "second"
+	if r, _ := restored.SubmitSystem(testContext(t), m); r.Outcome != "rejected" || r.Deferred || len(restored.Snapshot().ReportSources) != 0 {
+		t.Fatal("wrong receipt or route after reload", r)
+	}
+}

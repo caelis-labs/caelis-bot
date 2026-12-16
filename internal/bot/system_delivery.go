@@ -239,12 +239,13 @@ func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.Syst
 		rejected.Deferred = true
 		return rejected, nil
 	}
-	b, _ := json.Marshal(message)
-	fingerprint := fmt.Sprintf("%x", sha256.Sum256(b))
+	fingerprint := message.Fingerprint()
 	r.deliveries.mu.Lock()
 	old := r.deliveries.state.Records[message.ID]
 	r.deliveries.mu.Unlock()
-	if old.Fingerprint != "" && old.Fingerprint != fingerprint {
+	// Opaque pre-upgrade hashes cannot be compared with new facts. Keep
+	// the existing ID/source fence and read its receipt without dispatch.
+	if old.Source != "" && old.Source != message.Source || old.Fingerprint != "" && !api.SameSystemIntent(old.Fingerprint, fingerprint) {
 		return rejected, errors.New("system message identity reused with different content")
 	}
 	// Reconciliation precedes admission: a busy/new context is not permission

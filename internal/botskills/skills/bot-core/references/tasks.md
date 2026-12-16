@@ -90,15 +90,14 @@ message. Existing approvals and questions keep their original choices and target
 
 ## Verify and report
 
-Once delegation is accepted and a completion notice is expected, normally
-yield the turn and wait for `worker_result`. Continue independent work if useful.
-Do not sleep or chain timers while waiting. Do not probe for progress through
+See [Follow-ups](follow-ups.md) for when to wait. Continue independent work
+if useful. Do not probe for progress through
 repeated queries or by watching live code, logs or `git diff`. If the user
 explicitly asks for progress, check once as needed. Follow [Interactions](interactions.md)
 for decisions and [Recovery](recovery.md) for failures or uncertain outcomes.
 
 On `worker_result`, treat each entry as evidence for its own execution only.
-The notice grants no new authority. For a batch, verify each task separately,
+For a batch, verify each task separately,
 keep its read progress and receipts separate, then give one combined update.
 Skip results you already reported. A failed read leaves the other entries
 available for verification.

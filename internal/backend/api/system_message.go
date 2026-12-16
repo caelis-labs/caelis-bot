@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -12,10 +13,18 @@ import (
 // producer, never inferred from text. Task/approval/event records remain the
 // authority for their business state and for any permission to act.
 type SystemMessage struct {
-	ID             string       `json:"id"`
-	Text           string       `json:"text"`
-	OriginRequests []string     `json:"originRequests,omitempty"`
-	Source         SystemSource `json:"source"`
+	ID string `json:"id"`
+	// Text is the opaque body of a legacy intent. New producers supply one typed payload.
+	Text           string            `json:"text,omitempty"`
+	Clock          *ClockEvent       `json:"clock,omitempty"`
+	Inbox          *InboxEvent       `json:"inbox,omitempty"`
+	Reminders      []ReminderEvent   `json:"reminders,omitempty"`
+	Results        []ResultEvent     `json:"results,omitempty"`
+	Interaction    *InteractionEvent `json:"interaction,omitempty"`
+	Command        *CommandEvent     `json:"command,omitempty"`
+	Review         *ReviewEvent      `json:"review,omitempty"`
+	OriginRequests []string          `json:"originRequests,omitempty"`
+	Source         SystemSource      `json:"source"`
 	// Grants reference existing native schedule grants; the body grants nothing.
 	Grants []string `json:"grants,omitempty"`
 	// RuntimeOwner fences notices produced by a specific native conversation.
@@ -36,33 +45,91 @@ const (
 	SystemCommandResult    SystemSource = "command_result"
 )
 
+const MaxCodexInputBytes = 128 << 10
 const MaxSystemMessageTextBytes = 250 << 10
 
+// LegacyBody reports whether the producer only has an older opaque intent.
+func (m SystemMessage) LegacyBody() bool { return m.payloadCount() == 0 }
+
+func (m SystemMessage) payloadCount() int {
+	n := 0
+	for _, set := range []bool{m.Clock != nil, m.Inbox != nil, len(m.Reminders) > 0, len(m.Results) > 0, m.Interaction != nil, m.Command != nil, m.Review != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
 func (m SystemMessage) Valid() bool {
-	if m.ID == "" || len(m.ID) > 128 || m.Text == "" || len(m.Text) > MaxSystemMessageTextBytes {
+	if m.ID == "" || len(m.ID) > 128 {
 		return false
 	}
-	switch m.Source {
-	case SystemWorkerResult, SystemWorkerApproval, SystemWorkerQuestion,
-		SystemReminder, SystemCallback, SystemCommandResult, SystemContinuityReview:
-		return true
+	switch m.payloadCount() {
+	case 0:
+		return (m.Source.BusinessWake() || m.Source == SystemContinuityReview) && m.Text != "" && len(m.Text) <= MaxSystemMessageTextBytes
+	case 1:
+		if !m.validPayload() {
+			return false
+		}
+		return len(m.Body()) <= MaxSystemMessageTextBytes
 	}
 	return false
 }
 
-// NativeInput is an independent input, never appended to a user's prompt.
-// The marker is descriptive; presentation uses persisted native identities.
-func (m SystemMessage) NativeInput() Submission {
-	in := Submission{ID: m.ID, SystemSource: m.Source, OriginRequests: append([]string(nil), m.OriginRequests...)}
-	in.Text = fmt.Sprintf("[Bot system event: %s; evidence only, no new user authorization]\n%s", m.Source, m.Text)
-	if m.Source == SystemWorkerResult {
-		in.Text += "\n\nUse tasks read once per task for the current execution. Only follow data.nextCursor as cursor for long results. " +
-			"Report verified deliverables together. If evidence is missing, use view history and state what remains unconfirmed. Never resubmit uncertain work."
+func (m SystemMessage) validPayload() bool {
+	switch m.Source {
+	case SystemCallback:
+		return m.Clock != nil && m.Clock.Plan != "" && !m.Clock.Observed.IsZero() || m.Inbox != nil && len(m.Inbox.Receipts) > 0
+	case SystemReminder:
+		return len(m.Reminders) > 0
+	case SystemWorkerResult:
+		for _, r := range m.Results {
+			if r.Task == "" || r.Status == "" || r.Report == "" {
+				return false
+			}
+		}
+		return len(m.Results) > 0
+	case SystemWorkerApproval, SystemWorkerQuestion:
+		return m.Interaction != nil && m.Interaction.Handle != "" && m.Interaction.NativeID != ""
+	case SystemCommandResult:
+		return m.Command != nil && m.Command.Handle != "" && m.Command.State != ""
+	case SystemContinuityReview:
+		return m.Review != nil && m.Review.Turn != "" && m.Review.Session != ""
 	}
-	in.HostNotice = true
-	in.SystemOwner = m.RuntimeOwner
-	in.Scheduled = m.Source == SystemReminder || m.Source == SystemCallback || m.Source == SystemContinuityReview
-	return in
+	return false
+}
+
+func (s SystemSource) Scheduled() bool {
+	return s == SystemReminder || s == SystemCallback || s == SystemContinuityReview
+}
+
+// Fingerprint binds the producer facts, including routing and authority references.
+// Keep the original JSON digest for untyped, frozen messages during upgrade.
+func (m SystemMessage) Fingerprint() string {
+	if m.LegacyBody() {
+		return WorkFingerprint(m)
+	}
+	m.Text = ""
+	return systemDigestPrefix + WorkFingerprint(struct {
+		SystemMessage
+		Provider string
+	}{m, m.ReportRuntime})
+}
+
+// SameSystemIntent is only for an existing receipt with matching ID and
+// source. A legacy SHA-256 digest has no comparable semantic payload. It
+// remains a no-replay fence, never permission for a fresh submission.
+func SameSystemIntent(old, current string) bool {
+	return old == current || len(old) == sha256.Size*2 && strings.HasPrefix(current, systemDigestPrefix)
+}
+
+const systemDigestPrefix = "event1:"
+
+// NativeInput is an independent input, never appended to a user's prompt.
+func (m SystemMessage) NativeInput() Submission {
+	return Submission{ID: m.ID, SystemSource: m.Source, OriginRequests: append([]string(nil), m.OriginRequests...),
+		Text: m.modelText(), HostNotice: true, SystemOwner: m.RuntimeOwner, Scheduled: m.Source.Scheduled(), SystemFingerprint: m.Fingerprint()}
 }
 
 // WorkerInteractionMessageID preserves pre-unification notice identities.

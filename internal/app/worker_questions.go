@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -36,8 +35,14 @@ func (a *Application) observeWorkerQuestions(ctx context.Context) {
 		for _, item := range state.AsyncQuestions {
 			for _, q := range a.textControl.AsyncButtonQuestions(item.ID) {
 				if q.State == "" {
-					text := fmt.Sprintf("Worker question %s is pending. Read it with interactions. To request the original card without answering, use answer with question and present=true only.", q.ShortID)
-					a.deliverWorkerInteraction(ctx, "question", item.ID+":"+q.Fingerprint, text, nil)
+					a.deliverWorkerInteraction(ctx, "question", api.InteractionEvent{Handle: q.ShortID, NativeID: item.ID + ":" + q.Fingerprint, Task: state.Task.ID, Turn: item.TurnKey}, func() bool {
+						for _, current := range a.textControl.AsyncButtonQuestions(item.ID) {
+							if current.ShortID == q.ShortID && current.Fingerprint == q.Fingerprint && current.State == "" && (current.ExpiresAt == 0 || current.ExpiresAt > time.Now().Unix()) {
+								return true
+							}
+						}
+						return false
+					})
 					break
 				}
 			}

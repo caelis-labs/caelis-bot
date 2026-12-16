@@ -211,10 +211,14 @@ func (r *Runtime) prunePendingLocked(now time.Time) {
 	next := *w
 	next.ScheduleIDs = nil
 	next.Messages = nil
+	next.Reminders = nil
 	for i, id := range w.ScheduleIDs {
 		for _, s := range r.state.Schedules {
 			if s.ID == id && s.Runtime == r.provider && scheduleAllowed(s, now) {
 				next.ScheduleIDs = append(next.ScheduleIDs, id)
+				if i < len(w.Reminders) {
+					next.Reminders = append(next.Reminders, w.Reminders[i])
+				}
 				if i < len(w.Messages) {
 					next.Messages = append(next.Messages, w.Messages[i])
 				}
@@ -227,7 +231,7 @@ func (r *Runtime) prunePendingLocked(now time.Time) {
 		return
 	}
 	if len(next.ScheduleIDs) != len(w.ScheduleIDs) {
-		next.Prompt = wakePrompt(next.Messages)
+		next.rebuildLegacyPrompt()
 		r.state.Wake = &next
 	}
 }

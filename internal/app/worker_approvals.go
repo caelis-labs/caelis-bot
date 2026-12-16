@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -146,14 +145,26 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 		if !canNotifyWorkerApproval(approval) {
 			continue
 		}
-		text := fmt.Sprintf("Worker approval %s is pending. Read it with interactions. To request the original card without deciding, use decide with approval and present=true only.", approval.ID)
-		a.deliverWorkerInteraction(ctx, "approval", approval.ID, text, func() bool {
+		a.deliverWorkerInteraction(ctx, "approval", approvalEvent(approval), func() bool {
 			return slices.ContainsFunc(a.allApprovalSnapshot().Approvals, func(current api.Approval) bool {
 				return current.ID == approval.ID && current.TaskID == approval.TaskID &&
-					current.TurnKey == approval.TurnKey && canNotifyWorkerApproval(current)
+					canNotifyWorkerApproval(current) && approvalEvent(current) == approvalEvent(approval)
 			})
 		})
 	}
+}
+
+// Bind the original action and choices, excluding volatile availability,
+// observation timestamps and localized card presentation. The private
+// details remain on the original card and never enter the notice.
+func approvalEvent(a api.Approval) api.InteractionEvent {
+	digest := api.WorkFingerprint(struct {
+		Owner, NativeID, Action, Target, Details, URL string
+		Command                                       *api.ApprovalCommand
+		Choices                                       []api.Choice
+		Questions                                     []api.Question
+	}{a.Owner, a.NativeID, a.Action, a.Target, a.Details, a.URL, a.Command, a.Choices, a.Questions})
+	return api.InteractionEvent{Handle: a.ID, NativeID: a.ID, Task: a.TaskID, Turn: a.TurnKey, RequestDigest: digest}
 }
 
 func canNotifyWorkerApproval(approval api.Approval) bool {
@@ -161,7 +172,7 @@ func canNotifyWorkerApproval(approval api.Approval) bool {
 		(approval.Available == nil || *approval.Available) && approval.GuardianEligible()
 }
 
-func (a *Application) deliverWorkerInteraction(ctx context.Context, kind, nativeID, text string, pending func() bool) {
+func (a *Application) deliverWorkerInteraction(ctx context.Context, kind string, event api.InteractionEvent, pending func() bool) {
 	a.mu.Lock()
 	resident := a.companion
 	a.mu.Unlock()
@@ -172,7 +183,7 @@ func (a *Application) deliverWorkerInteraction(ctx context.Context, kind, native
 	if kind == "question" {
 		source = api.SystemWorkerQuestion
 	}
-	_, err := resident.SubmitSystemWhen(ctx, api.SystemMessage{ID: api.WorkerInteractionMessageID(kind, nativeID), Source: source, Text: text}, pending)
+	_, err := resident.SubmitSystemWhen(ctx, api.SystemMessage{ID: api.WorkerInteractionMessageID(kind, event.NativeID), Source: source, Interaction: &event}, pending)
 	if err != nil && a.host.ReportError != nil {
 		a.host.ReportError(err)
 	}

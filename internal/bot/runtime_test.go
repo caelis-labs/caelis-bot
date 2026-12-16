@@ -207,7 +207,7 @@ func TestIdenticalSaveDoesNotMoveReminderAndRemovePreservesOtherQueuedWork(t *te
 		t.Fatal(e)
 	}
 	w := r.State().Wake
-	if w == nil || len(w.ScheduleIDs) != 1 || w.ScheduleIDs[0] != "break" || strings.Contains(w.Prompt, "water") {
+	if w == nil || len(w.ScheduleIDs) != 1 || w.ScheduleIDs[0] != "break" || len(w.Reminders) != 1 || strings.Contains(w.Reminders[0].Label+w.Reminders[0].Purpose, "water") {
 		t.Fatal("removed unrelated queued reminder")
 	}
 }

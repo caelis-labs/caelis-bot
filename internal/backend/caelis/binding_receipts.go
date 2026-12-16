@@ -19,7 +19,7 @@ type receiptKey struct {
 
 func (j journal) receiptKey() (receiptKey, bool) {
 	if (j.Outcome != "committed" && j.Outcome != "accepted") ||
-		j.ManualMCP != nil || j.SystemSource != "" || j.StopTarget != nil || j.Work != nil ||
+		j.ManualMCP != nil || j.SystemSource != "" || j.SystemFingerprint != "" || j.StopTarget != nil || j.Work != nil ||
 		j.OriginRequests != nil || j.OriginOwner != "" || j.ReceiptID != "" || j.Dream ||
 		j.HostNotice || j.PendingInput != nil || j.Scheduled || j.Body != nil ||
 		j.Resource != "" || j.Source.AuthorizedSource != nil || j.Source.GrantId != nil || j.RenewalDeferred {

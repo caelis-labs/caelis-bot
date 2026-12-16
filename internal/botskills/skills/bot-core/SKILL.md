@@ -6,9 +6,8 @@ description: Manage Caelis Bot Worker tasks, approvals, follow-ups, reminders, N
 # Caelis Bot tool manual
 
 Open only the references needed for your task. Discover the current schema
-on the private `caelis_bot` server. Use only its own tools. After a restart,
-rediscover a stale name and check the original receipt before taking action.
-Never repeat an uncertain submission.
+on the private `caelis_bot` server. Use only its own tools. Rediscover stale
+names after a restart.
 
 - **Codex** — find a short tool name and verify the `mcp__caelis_bot` namespace.
 - **Caelis** — search in `js_exec` with `tools.search({name: "caelis_bot__tasks"})`.
@@ -16,18 +15,15 @@ Never repeat an uncertain submission.
 
 ## Work and follow-up
 
-- [Start, steer or verify a Worker task](references/tasks.md) with `delegate` and `tasks`. Keep new assignments brief and self-contained. Use `models` to select an environment, model and effort when needed. On `worker_result`, retrieve and verify the full result with one default read per task. Follow a cursor only for long results.
-- [Handle a Worker approval or question](references/interactions.md) with `interactions`. Preserve the original target, choices and approval scope.
-- [Choose how to wait](references/follow-ups.md). Normally yield the turn for the native completion notice. Do not repeatedly check progress. With no signal, choose one timed wake only if there is a reasonable time to recheck the original work. Do not chain timers or promise real-time monitoring.
-- [Verify timed wakes and reconcile past deliveries](references/events.md). Save timed wakes with `schedule_update` and read them back with `schedule`. Treat legacy callbacks as read-only. Check the original receipt and read every page of each untrusted letter. The host clears it only after confirmed delivery of the final page.
-- [Set or change a reminder](references/reminders.md).
-- [Check whether an action took effect](references/recovery.md). Acceptance alone does not prove completion.
+- [Assign or continue work and verify `worker_result`](references/tasks.md) with `delegate`, `tasks` and `models`.
+- [Read a pending Worker approval or question](references/interactions.md) with `interactions`. Use the original card when the user must decide.
+- [Choose how to wait](references/follow-ups.md) for work with or without a completion signal.
+- [Check a clock occurrence or read legacy inbox letters](references/events.md) with `schedule`. Use `schedule_update` for timed wakes.
+- [Set or change a calendar reminder](references/reminders.md).
+- [Reconcile an unknown outcome or command result](references/recovery.md) with the original owner and original receipt.
 
-Check the record behind a notice. It grants no authority. Keep the original owner
-and filters fixed as you follow each opaque cursor. Read every page and assemble
-all chunks before acting. Cursor continuations belong to the same result.
-Reconcile an unknown outcome against the original receipt. Never repeat an
-action to recover a missing result.
+Keep the owner and filters fixed across each opaque cursor. Read every page
+and assemble all chunks before acting.
 
 ## Conversation and context
 

@@ -75,7 +75,7 @@ func TestReportBatchRecoveryAcrossExecutions(t *testing.T) {
 		t.Fatal("missing new results or duplicate lookup", err, sink.lookups)
 	}
 	next := sink.messages[1]
-	if next.ID == original || !strings.Contains(next.Text, "native-turn-2") || !strings.Contains(next.Text, "turn-c") || strings.Contains(next.Text, a) || strings.Contains(next.Text, b) {
+	if next.ID == original || !strings.Contains(next.Body(), "native-turn-2") || !strings.Contains(next.Body(), "turn-c") || strings.Contains(next.Body(), a) || strings.Contains(next.Body(), b) {
 		t.Fatal("wrong members", next)
 	}
 	m = open()
@@ -135,7 +135,7 @@ func TestReportBatchDeferredAfterRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := sink.messages[1]
-	if next.ID == sink.messages[0].ID || strings.Contains(next.Text, "turn-a") || !strings.Contains(next.Text, "turn-b") || !strings.Contains(next.Text, "turn-c") {
+	if next.ID == sink.messages[0].ID || strings.Contains(next.Body(), "turn-a") || !strings.Contains(next.Body(), "turn-b") || !strings.Contains(next.Body(), "turn-c") {
 		t.Fatal("deferred subset", next)
 	}
 }
@@ -180,7 +180,7 @@ func TestReportBatchCapacityAndRoutes(t *testing.T) {
 	}
 	m := open()
 	m.state.Records["f"].Provider = "caelis"
-	for i, want := range []string{"ac", "b", "d", "e", "f"} {
+	for i, want := range []string{"a", "b", "c", "d", "e", "f"} {
 		if err := m.DeliverTaskReport(t.Context()); err != nil || len(sink.messages) != i+1 {
 			t.Fatal(i, err)
 		}
@@ -189,12 +189,15 @@ func TestReportBatchCapacityAndRoutes(t *testing.T) {
 			t.Fatalf("invalid batch %d", i)
 		}
 		for id := range f.states {
-			if strings.Contains(got.Text, "Task "+id+" is") != strings.Contains(want, id) {
+			if strings.Contains(got.Body(), "Task "+id+" is") != strings.Contains(want, id) {
 				t.Errorf("batch %d, task %s, want %s", i, id, want)
 			}
 		}
-		if i == 0 {
-			if strings.Count(got.Text, "项") != 60000 || m.state.Records["d"].ReportState != "pending" || m.state.Records["d"].ReportBatchID != "" {
+		if len(got.NativeInput().Text) > api.MaxCodexInputBytes {
+			t.Fatal("oversized report")
+		}
+		if i == 0 || i == 2 {
+			if strings.Count(got.Body(), "项") != 30000 || m.state.Records["d"].ReportState != "pending" || m.state.Records["d"].ReportBatchID != "" {
 				t.Fatal("split inside a failure or consumed the overflow")
 			}
 			m = open()
@@ -223,7 +226,35 @@ func TestReportBatchAdmissionSnapshot(t *testing.T) {
 	if err := m.DeliverTaskReport(t.Context()); err != nil || len(sink.messages) != 0 || source.checks != 1 {
 		t.Fatalf("readiness transition split one recipient: checks=%d submits=%d err=%v", source.checks, len(sink.messages), err)
 	}
-	if err := m.DeliverTaskReport(t.Context()); err != nil || len(sink.messages) != 1 || strings.Count(sink.messages[0].Text, "Report: ") != 3 {
+	if err := m.DeliverTaskReport(t.Context()); err != nil || len(sink.messages) != 1 || strings.Count(sink.messages[0].Body(), "Report: ") != 3 {
 		t.Fatal("idle edge did not deliver all three", err)
+	}
+}
+
+func TestReportBatchUsesWholeNativeInputBudget(t *testing.T) {
+	for _, provider := range []string{"codex", "caelis"} {
+		limit := api.MaxSystemMessageTextBytes
+		if provider == "codex" {
+			limit = api.MaxCodexInputBytes
+		}
+		makeBatch := func(n int) api.SystemMessage {
+			var records []*record
+			for _, id := range []string{"a", "b"} {
+				failure := api.UnknownTaskFailure(provider, id)
+				if id == "b" {
+					failure.Reason = strings.Repeat("x", n)
+				}
+				records = append(records, &record{Provider: provider, Execution: id, ReportID: "report-" + id, View: api.Task{ID: id, Status: "failed", Failure: failure}})
+			}
+			m, _ := taskReportMessage(records)
+			return m
+		}
+		room := limit - len(makeBatch(0).NativeInput().Text)
+		if got := makeBatch(room); len(got.Results) != 2 || len(got.NativeInput().Text) != limit {
+			t.Fatal("did not fit exact budget", provider)
+		}
+		if got := makeBatch(room + 1); len(got.Results) != 1 || got.Results[0].Task != "a" {
+			t.Fatal("overflow was not deferred intact", provider)
+		}
 	}
 }
