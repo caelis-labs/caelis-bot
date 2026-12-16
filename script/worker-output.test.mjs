@@ -778,7 +778,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
   tool('rr4',{kind:'terminal',title:'npm run build'}),
  ];
  assert.deepEqual(workerToolGroupActionKinds(readAndRun),['read','execute']);
- assert.equal(workerToolGroupSummary(readAndRun,zh),'已读取文件并运行命令');
+ assert.equal(workerToolGroupSummary(readAndRun,zh),'已读取文件并运行了命令');
  assert.equal(workerToolGroupSummary(readAndRun,en),'Read files and ran commands');
  assert.ok(!/go test|npm|package\.json|4/.test(workerToolGroupSummary(readAndRun,zh)));
 
@@ -787,7 +787,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
   tool('m2',{kind:'edit',title:'a.go'}),
   tool('m3',{kind:'execute',title:'go test ./...'}),
  ];
- assert.equal(workerToolGroupSummary(multi,zh),'已读取文件、编辑文件并运行命令');
+ assert.equal(workerToolGroupSummary(multi,zh),'已读取文件、编辑文件并运行了命令');
  assert.equal(workerToolGroupSummary(multi,en),'Read files, edited files, and ran commands');
 
  const unknown=[
@@ -800,6 +800,24 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
 
  const webRefined=[tool('w1',{kind:'other',title:'WebSearch'},{kind:'web',target:''})];
  assert.equal(workerToolGroupSummary(webRefined,zh),'已搜索网络');
+
+ const search=tool('search',{kind:'execute',command:'rg month report.csv'},{kind:'search'});
+ const complex=tool('exec',{kind:'execute',command:'cat x | rg key && ./verify'},{kind:'execute'});
+ const mixed=[...reads,search,complex,search];
+ assert.equal(workerToolGroupSummary(mixed,zh),'已读取文件、搜索内容并运行了命令');
+ assert.equal(workerToolGroupSummary(mixed,en),'Read files, searched content, and ran commands');
+ assert.equal(workerToolGroupSummary([complex,complex],zh),'已运行命令');
+ assert.equal(workerToolGroupSummary([complex,complex],en),'Ran commands');
+ assert.equal(workerToolGroupSummary([search,search],zh),'已搜索内容');
+ assert.equal(workerToolGroupSummary([search,search],en),'Searched content');
+ const searching={...search,status:'in_progress'};
+ assert.equal(workerToolGroupSummary([...reads,search,searching],zh),'已读取文件 · 正在搜索内容');
+ assert.equal(workerToolGroupSummary([searching,...reads,search],en),'Read files · Searching content');
+ assert.equal(workerToolGroupSummary([search,searching],en),'Searching content');
+ assert.equal(workerToolGroupSummary([{...reads[0],status:'pending'}],zh),'读取文件');
+ assert.equal(workerToolGroupSummary([{...edits[0],status:'failed'}],en),'File edit');
+ assert.equal(workerToolGroupSummary([tool('web',{kind:'search'},{kind:'web'})],zh),'已搜索网络');
+ assert.equal(workerToolGroupSummary([tool('write',{kind:'write'}),...edits],zh),'已编辑文件');
 
  // A terminal stays separate from adjacent file reads.
  const rawItems=[

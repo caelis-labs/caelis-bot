@@ -264,8 +264,7 @@ export function workerInvocationKind(row:WorkerMessage) {
  // A generic execute title may describe an ACP tool or a Caelis script.
  // Keep those mixed activity groups intact unless there is a command payload.
  if(!data?.caelis&&!data?.diffs?.length&&!data?.plan?.length){
-  if(kind==='execute'&&!data?.command)return 'execution';
-  if(kind==='execute'||kind==='terminal'||kind==='command'||kind==='shell')return 'command';
+  if(kind==='execute'&&data?.command||kind==='terminal'||kind==='command'||kind==='shell')return 'command';
  }
  return 'tool';
 }
@@ -276,8 +275,7 @@ export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
  const groups:WorkerMessage[][]=[];
  let previousKind:ReturnType<typeof workerInvocationKind>,previousTurn:string|undefined;
  for(const row of rows){
-  const invocation=workerInvocationKind(row);
-  const kind=invocation==='execution'?'tool':invocation;
+  const kind=workerInvocationKind(row);
   const turn=row.turnKey||row.tool?.turnKey;
   if(kind&&kind===previousKind&&turn&&turn===previousTurn&&!row.groupStart)groups.at(-1)!.push(row);
   else groups.push([row]);

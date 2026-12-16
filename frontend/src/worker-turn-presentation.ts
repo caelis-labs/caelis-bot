@@ -2,6 +2,7 @@ import type {TaskFailure} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
 import type {Parameters} from './i18n/core';
 import {workerItemActive,type WorkerMessage,type WorkerTurn} from './worker-messages.ts';
+import {commandState} from './worker-command.ts';
 import {workerTerminal} from './worker-output-read.ts';
 
 export type WorkerTranslator = (key: MessageKey, parameters?: Parameters) => string;
@@ -48,6 +49,29 @@ const actionLabelKeys: Record<WorkerToolActionKind, MessageKey> = {
  compact: 'chat.workbenchActionCompact',
  other: 'chat.workbenchActionTool',
 };
+
+const ongoingKeys: Record<WorkerToolActionKind, MessageKey> = {
+ read:'chat.activityRead', edit:'chat.activityEdit', execute:'chat.workbenchRunningCommands',
+ search:'chat.workbenchSearching', list:'chat.activityList', web:'chat.activityWeb',
+ fetch:'chat.activityFetch', delegate:'chat.activityDelegate', image:'chat.activityImage',
+ plan:'chat.activityPlan', script:'chat.workbenchRunningScript', task:'chat.workbenchRunningTask',
+ compact:'chat.activityCompact', other:'chat.activityTool',
+};
+
+// The title of an ACP tool is display text. Only a structured kind or
+// the adapter's public activity can select a file operation.
+export const targetedActions = {
+ read: {heading:'chat.workbenchFileRead', done:'chat.workbenchReadDone', live:'chat.workbenchReadLive'},
+ edit: {heading:'chat.workbenchFileEdit', done:'chat.workbenchEditDone', live:'chat.workbenchEditLive'},
+ search: {heading:'chat.workbenchContentSearch', done:'chat.workbenchSearchDone', live:'chat.workbenchSearchLive'},
+ list: {heading:'chat.workbenchDirectory', done:'chat.workbenchListDone', live:'chat.workbenchListLive'},
+ web: {heading:'chat.workbenchWebSearch', done:'chat.workbenchSearchDone', live:'chat.workbenchSearchLive'},
+ fetch: {heading:'chat.workbenchWebFetch', done:'chat.workbenchReadDone', live:'chat.workbenchReadLive'},
+} as const;
+
+export function isTargetedAction(kind: WorkerToolActionKind): kind is keyof typeof targetedActions {
+ return Object.hasOwn(targetedActions, kind);
+}
 
 const failureReasonKeys: Record<string, MessageKey> = {
  serverOverloaded: 'chat.workbenchFailureServerOverloaded',
@@ -102,41 +126,53 @@ export function workerToolActionKind(row: Pick<WorkerMessage, 'tool'>, runtime?:
  const item = row.tool;
  const toolKind = normalizeWorkerToolKind(item?.workerTool?.kind);
  const activityKind = normalizeWorkerToolKind(item?.activity?.kind);
+ if (activityKind === 'web' || activityKind === 'fetch' || activityKind === 'delegate') return activityKind;
  if (toolKind === 'execute' && activityKind !== 'other') return activityKind;
  if (toolKind !== 'other') return toolKind;
- return activityKind;
+ return activityKind === 'other' && item?.workerTool?.command ? 'execute' : activityKind;
 }
 
-export function workerToolGroupActionKinds(rows: readonly Pick<WorkerMessage, 'tool'>[], runtime?: string): WorkerToolActionKind[] {
- const seen = new Set<WorkerToolActionKind>();
- const ordered: WorkerToolActionKind[] = [];
- for (const row of rows) {
-  const kind = workerToolActionKind(row,runtime);
-  if (!seen.has(kind)) {
-   seen.add(kind);
-   ordered.push(kind);
-  }
- }
- return ordered;
+type ToolRow = Pick<WorkerMessage, 'tool' | 'status'>;
+
+export function workerActionState(row:ToolRow,kind:WorkerToolActionKind) {
+ const {phase}=commandState(row.status??row.tool?.status,row.tool?.workerTool?.exitCode);
+ if(phase==='live')return 'live';
+ // A failed command ran, but a failed edit is not evidence the file changed.
+ if(phase==='success'||phase==='ended'&&kind==='execute')return 'done';
+ return 'neutral';
 }
 
-function capitalizeLeading(text: string): string {
- return text ? text[0].toUpperCase() + text.slice(1) : text;
+function completedActions(kinds:WorkerToolActionKind[],t:WorkerTranslator) {
+ const actions=kinds.map((kind,index)=>t(kind==='execute'&&index>0&&index===kinds.length-1
+  ?'chat.workbenchActionExecuteLast':actionLabelKeys[kind]));
+ const last=actions.at(-1)!;
+ const text=actions.length===1?t('chat.workbenchActionSummaryOne',{action:last})
+  :actions.length===2?t('chat.workbenchActionSummaryTwo',{first:actions[0],second:last})
+  :t('chat.workbenchActionSummaryMany',{leading:actions.slice(0,-1).join(t('chat.workbenchActionSeparator')),last});
+ return text.charAt(0).toUpperCase()+text.slice(1);
 }
 
-export function workerToolGroupSummary(rows: readonly Pick<WorkerMessage, 'tool'>[], t: WorkerTranslator, runtime?: string): string {
- const actions = workerToolGroupActionKinds(rows,runtime).map(kind => t(actionLabelKeys[kind]));
- if (actions.length === 0) {
-  return capitalizeLeading(t('chat.workbenchActionSummaryOne', {action: t('chat.workbenchActionTool')}));
+export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:string) {
+ return [...new Set(rows.map(row=>workerToolActionKind(row,runtime)))];
+}
+
+export function workerToolGroupSummary(rows:readonly ToolRow[],t:WorkerTranslator,runtime?:string) {
+ // Preserve first occurrence, giving an active call priority over earlier
+ // calls of the same kind. Don't describe unfinished work in the past tense.
+ const states=new Map<WorkerToolActionKind,ReturnType<typeof workerActionState>>();
+ for(const row of rows){
+  const kind=workerToolActionKind(row,runtime);
+  const state=workerActionState(row,kind);
+  if(!states.has(kind)||state==='live'||states.get(kind)==='done')states.set(kind,state);
  }
- if (actions.length === 1) {
-  return capitalizeLeading(t('chat.workbenchActionSummaryOne', {action: actions[0]}));
+ const done=[...states.keys()].filter(kind=>states.get(kind)==='done');
+ const phrases=done.length?[completedActions(done,t)]:[];
+ for(const [kind,state] of states){
+  if(state==='live')phrases.push(t(ongoingKeys[kind]));
+  if(state==='neutral')phrases.push(t(isTargetedAction(kind)?targetedActions[kind].heading
+   :kind==='execute'?'chat.workbenchShellCommand':'chat.workbenchTool'));
  }
- if (actions.length === 2) {
-  return capitalizeLeading(t('chat.workbenchActionSummaryTwo', {first: actions[0], second: actions[1]}));
- }
- const leading = actions.slice(0, -1).join(t('chat.workbenchActionSeparator'));
- return capitalizeLeading(t('chat.workbenchActionSummaryMany', {leading, last: actions.at(-1)!}));
+ return phrases.join(' · ');
 }
 
 export function formatWorkerTurnDuration(ms: number | undefined, t: WorkerTranslator): string | undefined {

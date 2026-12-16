@@ -51,21 +51,26 @@ export function workerCommandText(row:WorkerMessage,runtime?:string) {
     !data.title.endsWith('…'))return data.title;
 }
 
-export function commandState(status?:string,exitCode?:number|null):{label?:MessageKey;result:MessageKey;failed?:boolean}{
+type CommandState = {
+ phase:'live'|'success'|'ended'|'unconfirmed';
+ label?:MessageKey;result:MessageKey;failed?:boolean;
+};
+
+export function commandState(status?:string,exitCode?:number|null):CommandState{
  switch(status){
   case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':
-   return {label:'chat.workbenchCommandRan',result:'chat.statusInterrupted'};
+   return {phase:'ended',label:'chat.workbenchCommandRan',result:'chat.statusInterrupted'};
   case 'declined':case 'rejected':
-   return {result:'chat.workbenchCommandDeclined'};
+   return {phase:'unconfirmed',result:'chat.workbenchCommandDeclined'};
  }
  if(status==='failed'||exitCode!=null&&exitCode!==0)
-  return {label:'chat.workbenchCommandRan',result:'chat.workbenchCommandFailed',failed:true};
+  return {phase:'ended',label:'chat.workbenchCommandRan',result:'chat.workbenchCommandFailed',failed:true};
  switch(status){
   case 'completed':case 'success':case 'succeeded':
-   return {label:'chat.workbenchCommandRan',result:'chat.workbenchCommandSuccess'};
+   return {phase:'success',label:'chat.workbenchCommandRan',result:'chat.workbenchCommandSuccess'};
   case 'inProgress':case 'in_progress':case 'running':case 'working':
-   return {label:'chat.workbenchCommandRunning',result:'chat.workbenchCommandRunning'};
-  case 'pending':return {result:'chat.workbenchCommandPending'};
-  default:return {result:'chat.statusUnknown'};
+   return {phase:'live',label:'chat.workbenchCommandRunning',result:'chat.workbenchCommandRunning'};
+  case 'pending':return {phase:'unconfirmed',result:'chat.workbenchCommandPending'};
+  default:return {phase:'unconfirmed',result:'chat.statusUnknown'};
  }
 }

@@ -2,7 +2,7 @@
 async page=>{
  const origin=new URL(page.url()).origin;
  const engine=page.context().browser().browserType().name();
- const out='output/playwright/worker-split-results/'+engine;
+ const out='output/playwright/worker-split-activities/'+engine;
  const check=(ok,reason)=>{if(!ok)throw Error(reason)};
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
@@ -18,8 +18,8 @@ async page=>{
  const row=(id,kind,text,extra={})=>({id,historyId:id,kind,text,status:'completed',turnKey:'report',...extra});
  const reply=(id,text)=>row(id,'assistant',text,{workerPhase:'commentary'});
  const picture=target=>row(target,'activity','',{activity:{kind:'image',target}});
- const command=(id,command,output,exitCode,activity)=>row(id,'activity','',{
-  workerTool:{kind:'execute',command,output,exitCode},activity,status:exitCode?'failed':'completed'});
+ const command=(id,command,output,exitCode,activity)=>row(id,'activity',output,{
+  workerTool:{kind:'execute',title:command,command,exitCode},activity,status:exitCode?'failed':'completed'});
  const raw="/bin/zsh -lc 'export LANG=C; node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates'";
  const output='July     128 / 128\nAugust   142 / 142\nSeptember 96 / 97\nDuplicate row found in September';
  const rows=[
@@ -33,9 +33,28 @@ async page=>{
   command('check','node scripts/totals.mjs --quarter Q3','128 + 142 + 96 = 366',0),
  ];
  const final=row('answer','assistant','三个月共 **366 条**。7 月 128 条，8 月 142 条，9 月去重后 96 条。桌面和移动版的数字都与导出表一致。',{workerPhase:'final_answer'});
- const stages=[rows.slice(0,3),[...rows,{...final,status:'inProgress',text:'正在汇总三个月的结果…'}],[...rows,final]].map((items,index)=>{
+ const complex='cat metrics.json | rg month && node scripts/compare.mjs';
+ const extra=[
+  rows[0],...rows.slice(2,6),command('file','cat totals.json','{}',0,{kind:'read',target:'totals.json'}),
+  command('files','cat *.json','{}',0,{kind:'read'}),reply('next','Checking directories'),
+  command('list','ls data','totals.json',0,{kind:'list',target:'data'}),reply('verify','Verifying totals'),
+  command('pipeline',complex,'366',0,{kind:'execute'}),reply('lookup','Looking for remaining duplicates'),
+  {...command('query','rg duplicate data','',undefined,{kind:'search'}),status:'inProgress'},
+ ];
+ const native=[
+  rows[0],row('native-read','tool','',{workerTool:{kind:'read',title:'metrics.json',output:'{}'}}),
+  row('update','tool','',{workerTool:{kind:'edit',title:'Fix totals',diffs:[{path:'data/metrics.json',before:'97',after:'96'}]}}),
+  row('native-search','tool','',{status:'in_progress',workerTool:{kind:'search',title:'month',output:'month,count'}}),
+ ];
+ const caelis=[
+  rows[0],row('source','activity','',{activity:{kind:'read',target:'metrics.json'},
+   workerTool:{kind:'read',title:'Read file in reports',output:'{}'}}),
+  row('save','activity','',{activity:{kind:'edit',target:'report.csv'},
+   workerTool:{kind:'edit',title:'Update totals',output:'96'}}),
+ ];
+ const stages=[rows.slice(0,3),[...rows,{...final,status:'inProgress',text:'正在汇总三个月的结果…'}],[...rows,final],extra,native,caelis].map((items,index)=>{
   const done=index===2,revision=String(index);
-  const current={...task,status:done?'completed':'running'};
+  const current={...task,runtime:items===native?'antigravity':items===caelis?'caelis':'codex',status:done?'completed':'running'};
   const observation={task:current,items,revision,activeTurnKey:done?undefined:'report',canContinue:done};
   return {
    WorkerTasks:[current],
@@ -46,7 +65,10 @@ async page=>{
  });
  const source=await(await page.request.get(origin+'/wails/runtime.js')).text();
  const runtime=source.replace('switch(method){',`switch(method){
-  case 'LanguagePreferences':return {preference:'zh-CN',locale:'zh-CN',revision:1};
+  case 'LanguagePreferences':{
+   const locale=sessionStorage.getItem('fixture-language')||'zh-CN';
+   return {preference:locale,locale,revision:1};
+  }
   case 'CopyText':window.copied=args[0];return;
   case 'OpenArtifact':window.openedImage=args[0];return;
   case 'WorkerTerminalAvailable':return false;
@@ -68,11 +90,34 @@ async page=>{
   await button.click();
   await page.waitForFunction(value=>window.copied===value,expected);
  };
+ // Check the regular Phosphor SVG that actually painted, independently
+ // of CSS classes, tooltips, or the label a component says it rendered.
+ const icons={read:'M213.66,82.34',search:'M229.66,218.34',edit:'M227.31,73.37',
+  list:'M245,110.64',execute:'M128,128a8,8',mixed:'M226.76,69'};
+ const line=async(button,expected,icon)=>{
+  const text=(await button.innerText()).replace(/\s+/g,' ').trim();
+  check(text===expected,'expected '+expected+', saw '+JSON.stringify(text));
+  const svg=button.locator(':scope > svg').first();
+  const path=await svg.locator('path').first().getAttribute('d');
+  check(await svg.isVisible()&&path.startsWith(icons[icon]),expected+' has wrong icon '+path.slice(0,18));
+ };
+ const detail=async(id,heading,original,output)=>{
+  const item=at(id);
+  await item.locator('> button').click();
+  const header=item.locator('.worker-command-heading');
+  check(await header.locator(':scope > span').first().innerText()===heading,'incorrect detail heading '+id);
+  check(await item.locator('.worker-command-original').textContent()===original,'lost underlying command '+id);
+  check(await item.locator('.worker-tool-output').textContent()===output,'lost output '+id);
+  await copy(item.locator('.copy-text'),original);
+  await item.locator('.copy-text').blur();
+ };
+ const mixed='已读取文件、搜索内容并运行了命令';
  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
  await page.setViewportSize({width:1640,height:920});
  await page.evaluate(task=>localStorage.setItem('caelis.chat.split',JSON.stringify({open:true,task,ratio:.4})),task.id);
  await step(0);
  await page.goto(origin+'/index.html?surface=context');
+ await line(at('schema').locator('> button'),'已读取 metrics.json','read');
  await at('schema').locator('> button').click();
  await step(1);
  await group.waitFor();
@@ -92,7 +137,7 @@ async page=>{
   await page.locator('.desktop-chat-panels[data-split]').waitFor();
   check(await process.getAttribute('aria-expanded')==='true','live process hidden');
   check(await group.getAttribute('aria-expanded')==='false'&&await at('schema').count()===0,'command group not folded');
-  check((await group.innerText()).includes('3 条命令')&&(await group.innerText()).includes('搜索'),'structured activity missing');
+  await line(group,mixed,'mixed');
   const images=pane.locator('.worker-images');
   await images.hover();
   const label=await images.locator('.worker-group-label').innerText(),names=await images.getAttribute('title');
@@ -132,12 +177,19 @@ async page=>{
   await preview.click();
   await process.click();
   await group.click();
-  check(await at('schema').locator('.worker-tool-title').innerText()==='读取 metrics.json','ignored public activity');
+  await line(group,mixed,'mixed');
+  await line(at('schema').locator('> button'),'已读取 metrics.json','read');
+  await line(at('search').locator('> button'),'已搜索 month','search');
+  await line(at('compare').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates','execute');
+  await detail('schema','读取文件','cat metrics.json','{}');
+  await detail('search','搜索内容','rg month report.csv','month,count');
+  await group.evaluate(el=>el.scrollIntoView({block:'start'}));
+  await capture(size+'-activities');
+  await at('search').locator('> button').click();
+  await at('schema').locator('> button').click();
   const compare=at('compare');
   check(!(await compare.locator('> button').innerText()).includes('失败'),'command failed in summary');
-  await compare.locator('> button').click();
-  check(await compare.locator('.worker-tool-output').textContent()===output,'changed output');
-  await copy(compare.locator('.copy-text'),raw);
+  await detail('compare','Shell',raw,output);
   check(await compare.evaluate(node=>{
    const rect=s=>node.querySelector(s).getBoundingClientRect();
    const button=rect('.copy-text'),cmd=rect('.worker-command-original'),header=rect('.worker-command-heading');
@@ -147,10 +199,56 @@ async page=>{
     !node.querySelector('.worker-exit-code');
   }),'command layout changed');
   await compare.locator('.copy-text').blur();
+  await group.evaluate(el=>el.scrollIntoView({block:'center'}));
   await capture(size+'-details');
   await process.click();
   check(!await compare.count()&&await at('answer').count()===1,'manual refold failed');
  }
+ await page.evaluate(()=>sessionStorage.setItem('fixture-language','en'));
+ await step(3);
+ await page.reload();
+ const groups=pane.locator('.worker-command-group > button');
+ await line(groups.first(),'Read files, searched content, and ran commands','mixed');
+ await groups.first().click();
+ await line(at('schema').locator('> button'),'Read metrics.json','read');
+ await line(at('search').locator('> button'),'Searched month','search');
+ await detail('search','Content search','rg month report.csv','month,count');
+ await line(groups.last(),'Read files','read');
+ await groups.last().click();
+ await line(at('files').locator('> button'),'Read files','read');
+ await line(at('list').locator('> button'),'Listed data','list');
+ await detail('list','Directory listing','ls data','totals.json');
+ await line(at('pipeline').locator('> button'),'Ran '+complex,'execute');
+ await detail('pipeline','Shell',complex,'366');
+ await line(at('query').locator('> button'),'Searching content','search');
+ for(const zh of [false,true]){
+  await page.evaluate(zh=>sessionStorage.setItem('fixture-language',zh?'zh-CN':'en'),zh);
+  await step(4);
+  await page.reload();
+  await line(group,zh?'已读取文件并编辑文件 · 正在搜索内容':'Read files and edited files · Searching content','mixed');
+  await group.click();
+  await line(at('native-read').locator('> button'),zh?'已读取 metrics.json':'Read metrics.json','read');
+  await line(at('native-search').locator('> button'),zh?'正在搜索 month':'Searching month','search');
+  await line(at('update').locator('.worker-tool-details > button'),zh?'已编辑 metrics.json':'Edited metrics.json','edit');
+  await at('update').locator('.worker-tool-details > button').click();
+  const diff=at('update').locator('.worker-diff');
+  check(await diff.locator('[data-change=remove]').textContent()==='− 97'&&
+   await diff.locator('[data-change=add]').textContent()==='+ 96','lost native edit diff');
+  await at('native-read').locator('> button').click();
+  check(await at('native-read').locator('.worker-tool-output').textContent()==='{}'&&
+   !await at('native-read').locator('.copy-text,.worker-command-original').count(),'treated native title as a command');
+  await capture(zh?'native-zh':'native-en');
+ }
+ await step(5);
+ await page.reload();
+ await line(group,'已读取文件并编辑文件','mixed');
+ await group.click();
+ await line(at('source').locator('> button'),'已读取 metrics.json','read');
+ await line(at('save').locator('> button'),'已编辑 report.csv','edit');
+ await at('save').locator('> button').click();
+ check(await at('save').locator('.worker-command-heading > span').first().innerText()==='编辑文件'&&
+  await at('save').locator('.worker-tool-output').innerText()==='96'&&
+  !await at('save').locator('.copy-text,.worker-command-original').count(),'Caelis edit lost output or invented a command');
  check(!errors.length,errors.join(', '));
  return {metrics,copy:true,errors};
 }

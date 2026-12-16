@@ -17,7 +17,7 @@ import {CopyText} from './MessageContent';
 import {commandState,commandSummary,workerCommandText} from './worker-command';
 import {ArtifactLink} from './ArtifactLink';
 import {workerInvocationKind,workerItemActive,type WorkerMessage} from './worker-messages';
-import {workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
+import {targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
 export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,description,lazy=false,itemId,state}:{
  label:ReactNode;afterCaret?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
@@ -126,9 +126,10 @@ function ToolPayload({row,isCode,observing,report,children,command=false}:{comma
 
 type ToolRowProps={row:WorkerMessage;observing:boolean;report:(value:string)=>void;onInteract:()=>void};
 
-function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&ToolRowProps){
+function EditFiles({row,diffs,observing,report,onInteract,open,onToggle}:{diffs:WorkerDiff[]}&ToolRowProps&DisclosureState){
  const {t,number}=useI18n();
- const action=t('chat.workbenchEdit');
+ const state=workerActionState(row,'edit');
+ const action=t(state==='neutral'?'chat.workbenchEdit':targetedActions.edit[state]);
  const item=row.tool!,data=item.workerTool!;
  const singleFile=diffs.length===1;
  const hasOperationDetails=!!(data.output||item.details||item.text||data.plan?.length||data.exitCode||row.artifacts.length);
@@ -146,6 +147,7 @@ function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&
    const preview=<DiffPreview diff={diff} showPath={false}/>;
    return <WorkerDisclosure key={JSON.stringify([path,occurrence])} title={diff.path||action}
     description={diff.path===filename?undefined:diff.path} className="worker-tool-details"
+    open={singleFile?open:undefined} onToggle={singleFile?onToggle:undefined}
     lazy onInteract={onInteract} afterCaret={stats} label={<>
      <PencilSimpleIcon size={15} aria-hidden="true"/>
      <span className="worker-tool-action">{action}</span>
@@ -161,85 +163,75 @@ function EditFiles({row,diffs,observing,report,onInteract}:{diffs:WorkerDiff[]}&
  </div>;
 }
 
-function CommandRow({row,observing,report,onInteract,open,onToggle}:ToolRowProps&{open?:boolean;onToggle?:(next:boolean)=>void}){
+type DisclosureState={open?:boolean;onToggle?:(next:boolean)=>void};
+
+function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle}:ToolRowProps&DisclosureState&{
+ kind: keyof typeof targetedActions|'execute';command?:string;
+}){
  const {t}=useI18n();
- const runtime=useContext(WorkerToolRuntime);
  const item=row.tool!,data=item.workerTool;
- const command=workerCommandText(row,runtime);
- const state=commandState(row.status,data?.exitCode);
- const kind=workerToolActionKind(row,runtime);
- const target=item.activity?.target;
- const summary=target&&(kind==='read'||kind==='search'||kind==='list')
-  ?t('chat.workbenchActionTarget',{action:t(actionMeta[kind].label),target})
-  :command?(data?.commandTruncated?command:commandSummary(command)):data?.title||target||t(actionMeta[kind].label);
- return <WorkerDisclosure className="worker-tool-details worker-command" itemId={row.id} title={command?undefined:summary}
-  open={open} onToggle={onToggle} lazy onInteract={onInteract} label={<>
-   <TerminalWindowIcon size={15} aria-hidden="true"/>
-   {state.label&&<span className="worker-tool-action">{t(state.label)}</span>}
-   <span className="worker-tool-title">{summary}</span>
-   {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}
-  </>}>
-  <ToolPayload row={row} observing={observing} isCode report={report} command>
+ const state=commandState(row.status??item.status,data?.exitCode);
+ const {Icon,label}=actionMeta[kind];
+ const action=kind!=='execute'?targetedActions[kind]:undefined;
+ const phase=workerActionState(row,kind);
+ // Codex may supply only a kind for a multi-action command. Do not use
+ // its raw command (also present in the legacy title) as a file or query.
+ const target=item.activity?.target||(!command&&data?.kind!=='execute'?data?.title:undefined);
+ const verb=action?(phase==='neutral'?label:action[phase]):state.label;
+ const summary=action?target:command
+  ?data?.commandTruncated?command:commandSummary(command)
+  :data?.title||target||t(label);
+ const result=action&&state.failed?'chat.workbenchActionFailed'
+  :action&&phase==='live'?'chat.statusInProgress':state.result;
+ const description=<>
+  <Icon size={15} aria-hidden="true"/>
+  {summary&&verb&&<span className="worker-tool-action">{t(verb)}</span>}
+  <span className="worker-tool-title">{summary||workerToolGroupSummary([row],t)}</span>
+  {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}
+ </>;
+ const title=command?target:data?.title||target;
+ const originalTitle=action&&!command&&data?.title!==target?data?.title:undefined;
+ if(action&&!originalTitle&&!command&&!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&
+    !data?.plan?.length&&!row.artifacts.length&&data?.exitCode==null&&phase!=='neutral')
+  return <div className="worker-tool-summary" title={title} data-worker-message={row.id}>{description}</div>;
+ return <WorkerDisclosure className="worker-tool-details worker-command" itemId={row.id} title={title}
+  open={open} onToggle={onToggle} lazy onInteract={onInteract} label={description}>
+  <ToolPayload row={row} observing={observing} isCode={!action} report={report} command>
    <div className="worker-command-heading">
-    {command?'Shell':t('chat.workbenchTerminal')}
+    <span>{action?t(action.heading):command?'Shell':t('chat.workbenchTerminal')}</span>
     <span className="worker-command-result" data-failed={state.failed}>
-     <span>{t(state.result)}</span>
+     <span>{t(result)}</span>
      {data?.exitCode!=null&&<span>{t('chat.workbenchExitCode',{code:data.exitCode})}</span>}
     </span>
    </div>
+   {originalTitle&&<div className="worker-diff-note">{originalTitle}</div>}
    {command&&<div className="worker-command-line">
     <pre className="worker-command-original" tabIndex={0}>{command}</pre>
     {!data?.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
    </div>}
+   {data?.diffs?.map((diff,index)=><DiffPreview diff={diff} key={index}/>)}
   </ToolPayload>
  </WorkerDisclosure>;
 }
 
-type ToolGroupProps=Omit<ToolRowProps,'row'>&{rows:WorkerMessage[]};
-
-function CommandGroup({rows,...props}:ToolGroupProps){
- const {t}=useI18n();
- // Keep an inspected single command open when another command streams in.
- const [firstOpen,setFirstOpen]=useState(false);
- const [groupOpen,setGroupOpen]=useState(false);
- const first=<CommandRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={next=>{
-  setFirstOpen(next);
-  if(rows.length===1)setGroupOpen(next);
- }}/>;
- if(rows.length===1)return first;
- const labels=rows.map(row=>commandState(row.status,row.tool?.workerTool?.exitCode).label);
- const running=labels.includes('chat.workbenchCommandRunning');
- const label=running?'chat.workbenchCommandRunning':labels.every(Boolean)?'chat.workbenchCommandRan':undefined;
- const kinds=workerToolGroupActionKinds(rows).filter(kind=>kind!=='execute');
- const actions=kinds.map(kind=>t(actionMeta[kind].label)).join(t('chat.workbenchActionSeparator'));
- return <WorkerDisclosure className="worker-tool-group worker-command-group" open={groupOpen} onToggle={setGroupOpen} lazy onInteract={props.onInteract}
-  label={<><TerminalWindowIcon size={15} aria-hidden="true"/>
-   {label&&<span className="worker-tool-action">{t(label)}</span>}
-   <span className="worker-group-label">{t('chat.workbenchCommands',{count:rows.length})}{actions&&' · '+actions}</span>
-   {props.observing&&running&&<WorkerSpinner/>}</>}>
-  <div className="worker-tool-rows">
-   {first}
-   {rows.slice(1).map(row=><CommandRow key={row.id} row={row} {...props}/>)}
-  </div>
- </WorkerDisclosure>;
-}
-
-function ToolRow({row,observing,report,onInteract}:ToolRowProps){
+function ToolRow(props:ToolRowProps&DisclosureState){
+ const {row,observing,report,onInteract}=props;
  const {t}=useI18n();
  const item=row.tool!,data=item.workerTool;
  const runtime=useContext(WorkerToolRuntime);
  const kind=workerToolActionKind(row,runtime);
- if(workerInvocationKind(row)==='execution')return <CommandRow row={row} observing={observing} report={report} onInteract={onInteract}/>;
- if(kind==='edit'&&data?.diffs?.length)
-  return <EditFiles row={row} observing={observing} diffs={data.diffs} report={report} onInteract={onInteract}/>;
+ const command=workerCommandText(row,runtime);
+ if(kind==='edit'&&data?.diffs?.length&&!command)
+  return <EditFiles {...props} diffs={data.diffs}/>;
+ if(kind==='execute'||isTargetedAction(kind))
+  return <ActivityRow {...props} kind={kind} command={command}/>;
  const script=kind==='script'?data?.caelis:undefined;
- const isCode=!!script||kind==='execute'||(data?.kind||item.activity?.kind)==='terminal';
+ const isCode=!!script;
  const target=item.activity?.target;
- const preferTarget=kind==='read'||kind==='edit'||kind==='image'||kind==='list'||kind==='search';
- let title=(preferTarget?target:undefined)||data?.title||target;
+ let title=(kind==='image'?target:undefined)||data?.title||target;
  if(kind==='task'&&data?.caelis)title=t(taskActions[data.caelis.action]);
  if(script)title=script.file||script.code?.trim().split('\n',1)[0];
- const showAction=!!script&&!!title||!!target&&(kind==='read'||kind==='image'||kind==='edit');
+ const showAction=!!script&&!!title||!!target&&kind==='image';
  const {label,Icon}=actionMeta[kind];
  const action=t(label);
  const description=<><Icon size={15} aria-hidden="true"/>
@@ -263,7 +255,9 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
  const running=rows.some(row=>workerItemActive(row.status));
  const runtime=useContext(WorkerToolRuntime);
  const group=workerInvocationKind(rows[0]);
- if(group==='command'||group==='execution'&&rows.every(row=>workerInvocationKind(row)==='execution'))return <CommandGroup rows={rows} observing={observing} report={report} onInteract={onInteract}/>;
+ // Preserve an inspected first activity when a second one streams in.
+ const [firstOpen,setFirstOpen]=useState(false);
+ const [groupOpen,setGroupOpen]=useState(false);
  if(group==='image'){
   const names=rows.map(row=>row.tool?.activity?.target||row.tool?.workerTool?.title).filter(Boolean).join('\n');
   const files=rows.flatMap(row=>row.artifacts.map(file=>
@@ -275,6 +269,13 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
   </div>;
  }
  const actionKinds=workerToolGroupActionKinds(rows,runtime);
+ const props={report,onInteract,observing};
+ const first=<ToolRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={next=>{
+  setFirstOpen(next);
+  if(rows.length===1)setGroupOpen(next);
+ }}/>;
+ const activity=actionKinds.every(kind=>kind==='execute'||isTargetedAction(kind));
+ if(rows.length===1&&activity&&(rows[0].tool?.workerTool?.diffs?.length??0)<=1)return first;
  const heading=workerToolGroupSummary(rows,t,runtime);
  const GroupIcon=actionKinds.length===1?actionMeta[actionKinds[0]].Icon:WrenchIcon;
  if(rows.length===1&&actionKinds[0]==='compact'){
@@ -284,9 +285,13 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
    <ToolStatus status={row.status} observing={observing}/>
   </div>;
  }
- return <WorkerDisclosure className="worker-tool-group" defaultOpen={false} lazy onInteract={onInteract}
+ return <WorkerDisclosure className={activity?'worker-tool-group worker-command-group':'worker-tool-group'}
+  open={groupOpen} onToggle={setGroupOpen} lazy onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
   {observing&&running&&<WorkerSpinner/>}</>}>
-  <div className="worker-tool-rows">{rows.map(row=><ToolRow key={row.id} row={row} observing={observing} report={report} onInteract={onInteract}/>)}</div>
+  <div className="worker-tool-rows">
+   {first}
+   {rows.slice(1).map(row=><ToolRow key={row.id} row={row} {...props}/>)}
+  </div>
  </WorkerDisclosure>;
 }

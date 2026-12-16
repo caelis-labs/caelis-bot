@@ -16,8 +16,8 @@ async page=>{
  const clone=latestGroups.nth(0),go=latestGroups.nth(1);
  const callIDs=(prefix,count)=>Array.from({length:count},(_,i)=>'fixture-turn/tool/'+prefix+'-'+String(i).padStart(3,'0'));
  const cloneIDs=callIDs('clone',110),testIDs=callIDs('go',34);
- const cloneSummary='已运行命令、读取文件、搜索文件并编辑文件';
- const goSummary=count=>count+' 条命令';
+ const cloneSummary='已运行命令、读取文件、搜索内容并编辑文件';
+ const running='正在运行命令',ran='已运行命令';
  const rows=group=>group.locator('.worker-tool-rows > [data-worker-message]');
  const ensureExpanded=async trigger=>{
   if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
@@ -42,10 +42,10 @@ async page=>{
   check(actual.join()===ids.join(),label+' has incorrect expanded order or membership');
   if(collapseAfter&&!wasExpanded)await trigger.click();
  };
- const assertBoundary=async (label,count)=>{
+ const assertBoundary=async (label,summary)=>{
   const first=await latestProcessBody.evaluate(el=>[...el.children].map(element=>
    element.dataset.workerMessage??element.querySelector('.worker-group-label')?.textContent?.trim()));
-  const expected=['fixture-turn/assistant/clone',cloneSummary,'fixture-turn/assistant/test',goSummary(count)];
+  const expected=['fixture-turn/assistant/clone',cloneSummary,'fixture-turn/assistant/test',summary];
   check(await latestTurn.locator(':scope > [data-worker-message="fixture-input"]').isVisible(),label+' hid the original input');
   check(JSON.stringify(first.slice(0,expected.length))===JSON.stringify(expected),
    label+' tool groups crossed the original message boundaries: '+first.join('|'));
@@ -60,9 +60,9 @@ async page=>{
 
  await stage(2);
  await go.locator(':scope > button .worker-spinner').waitFor({state:'attached'});
- await assertBoundary('running stage 2',34);
+ await assertBoundary('running stage 2',running);
  await assertGroup(clone,cloneSummary,cloneIDs,'closed clone group',{collapseAfter:true});
- await assertGroup(go,goSummary(34),testIDs,'test group');
+ await assertGroup(go,running,testIDs,'test group');
  await page.screenshot({path:out+'/detailed-summaries.png'});
 
  // Expand clone group and inspect the first native call detail + output.
@@ -76,10 +76,10 @@ async page=>{
  await stage(3);
  await page.waitForFunction(()=>window.fixtureToolReplayReads.includes('status-and-output-updates'));
  await assertGroup(clone,cloneSummary,cloneIDs,'closed group after cache pressure');
- await assertGroup(go,goSummary(34),testIDs,'existing calls after outputs grew',{collapseAfter:true});
+ await assertGroup(go,ran,testIDs,'existing calls after outputs grew',{collapseAfter:true});
  await go.locator(':scope > button .worker-spinner').waitFor({state:'detached'});
  check(await clone.locator(':scope > button').getAttribute('aria-expanded')==='true','history recovery replaced the original disclosure');
- await assertBoundary('running stage 3',34);
+ await assertBoundary('running stage 3',ran);
  await clone.locator(':scope > button').click();
 
  // This older ACP output has no recorded turn outcome or final phase.
@@ -105,9 +105,9 @@ async page=>{
  const latestProcessTrigger=latestProcess.locator(':scope > button');
  await latestProcessTrigger.waitFor();
  check(await latestProcessTrigger.getAttribute('aria-expanded')==='true','completion hid manually opened tool details');
- await assertBoundary('completed expanded stage 4',35);
+ await assertBoundary('completed expanded stage 4',ran);
  await assertGroup(clone,cloneSummary,cloneIDs,'closed group during append',{collapseAfter:true});
- await assertGroup(go,goSummary(35),callIDs('go',35),'test group after one new invocation',{collapseAfter:true});
+ await assertGroup(go,ran,callIDs('go',35),'test group after one new invocation',{collapseAfter:true});
 
  // Bounded cold window while history is held: completed turn stays collapsed with no counts,
  // and expanding reveals the bounded subset before persisted history restores all 110 + 35 rows.
@@ -130,8 +130,8 @@ async page=>{
  });
  check(await latestProcessTrigger.getAttribute('aria-expanded')==='true','history release collapsed manually expanded turn');
  await assertGroup(clone,cloneSummary,cloneIDs,'reopened clone group from persisted session',{collapseAfter:true});
- await assertGroup(go,goSummary(35),callIDs('go',35),'reopened test group from persisted session',{collapseAfter:true});
- await assertBoundary('reopened persisted stage 4',35);
+ await assertGroup(go,ran,callIDs('go',35),'reopened test group from persisted session',{collapseAfter:true});
+ await assertBoundary('reopened persisted stage 4',ran);
  await page.screenshot({path:out+'/reopened-after-append.png'});
  check(!errors.length,errors.join('\n'));
  console.log('PASS action summaries and expanded details: 70, 110/34, 110/34 after updates, 110/35 after completion and reopen');

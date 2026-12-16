@@ -75,7 +75,7 @@ async page=>{
   const button=i=>all.nth(i).locator(':scope > button');
   const group=pane.locator('.worker-command-group > button');
   await group.waitFor();
-  check((await group.innerText()).includes(zh?'6 条命令':'6 commands')&&await all.count()===0,'command group not lazy');
+  check((await group.innerText()).trim()===(zh?'正在运行命令':'Running commands')&&await all.count()===0,'command group not lazy');
   await capture('commands-group');
   await group.click();
   await button(5).waitFor();

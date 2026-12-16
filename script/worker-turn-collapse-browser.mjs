@@ -274,11 +274,11 @@ async page=>{
  ));
  check(JSON.stringify(turn2Order)===JSON.stringify([
   't2-progress-1',
-  '已读取文件并运行命令',
+  '已读取文件并运行了命令',
   't2-progress-2',
   '已编辑文件',
   't2-progress-3',
-  '已调用工具',
+  '正在使用工具',
  ]),'running turn 2 order or tool summaries mismatch: '+JSON.stringify(turn2Order));
  check(await page.locator('.worker-group-count').count()===0,'tool group count should be omitted');
  const groupTexts=await turn2El.locator('.worker-group-label').allTextContents();

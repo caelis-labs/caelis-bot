@@ -435,6 +435,11 @@
   background: var(--caelis-hover);
 }
 
+/* Keep the return button above the collapsed request bar and its gap. */
+.worker-workbench:has(> .worker-controls .interaction-trigger:not([hidden])) .worker-chat-latest {
+  bottom: calc(8px + 32px + 8px);
+}
+
 .worker-workbench .worker-chat-scroll:focus-visible {
   outline: 2px solid var(--caelis-focus);
   outline-offset: -2px;
