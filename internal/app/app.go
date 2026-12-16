@@ -678,10 +678,25 @@ func (a *Application) startRuntime() error {
 			}
 		}
 	}()
+	vault := a.notebook
 	go func() {
 		defer a.workers.Done()
 		if err := a.Backend.Connect(ctx); err == nil {
 			a.queuePluginReconcile()
+		}
+		if vault != nil {
+			a.Backend.RunNotebookMaintenance(ctx, vault.Path(), func() bool {
+				if ctx.Err() != nil || !manager.NotebookIdle() || a.guardConversationChange() != nil || a.currentEngine().Snapshot().Connection != "ready" {
+					return false
+				}
+				for _, e := range a.residentEngines() {
+					v := e.Snapshot()
+					if v.CanInterrupt || v.Phase == "working" || v.Phase == "starting" || v.Phase == "sending" || v.Phase == "unknown" || v.LastReceipt.Outcome == "unknown" {
+						return false
+					}
+				}
+				return true
+			})
 		}
 	}()
 	a.runtimeCtx = ctx

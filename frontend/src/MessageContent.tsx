@@ -132,6 +132,8 @@ function MarkdownImage({src,alt}:React.ComponentProps<'img'>) {
 }
 
 const MessageMath = lazy<React.FC<{source: string}>>(() => import('./MessageMath').catch(() => ({default: ({source}) => source})));
+const Diagram = lazy(() => import('./MermaidDiagram').then(m=>({default:m.MermaidDiagram}))
+ .catch(()=>({default:({fallback}:{fallback:ReactNode})=><>{fallback}</>})));
 const MessageCode = lazy<React.FC<{language: string; text: string}>>(() => import('./message-code').catch(() => ({default: ({text}) => text})));
 
 function MarkdownMath({node}: ExtraProps) {
@@ -151,9 +153,10 @@ function MarkdownPre({node,children}:React.ComponentProps<'pre'> & ExtraProps) {
  const className = isValidElement<{className?: string}>(children) ? children.props.className : undefined;
  const language = className?.match(/^language-([\w+#.-]+)$/)?.[1].toLowerCase();
  // Keep the copy path independent of token spans. Defer work on a growing fence.
- const highlight = language && closed && text.length <= 32768;
- return <div className="code-block">
-  <CopyText text={text} label={label} report={report}/>
+ const highlight = language && language !== 'mermaid' && closed && text.length <= 32768;
+ const copy = <CopyText text={text} label={label} report={report}/>;
+ const block = <div className="code-block">
+  {copy}
   <pre tabIndex={0} {...trigger}>{highlight ? <code className={className}>
    <Suspense fallback={text}><MessageCode language={language} text={text}/></Suspense>
   </code> : children}</pre>
@@ -161,6 +164,8 @@ function MarkdownPre({node,children}:React.ComponentProps<'pre'> & ExtraProps) {
    {label,run:()=>void desktop('CopyText',text).catch(()=>report(t('chat.copyFailed')))},
   ]}/>}
  </div>;
+ if (!closed || language !== 'mermaid') return block;
+ return <Suspense fallback={block}><Diagram source={text} fallback={block} copy={copy}/></Suspense>;
 }
 
 function MarkdownTable({children}:React.ComponentProps<'table'>) {

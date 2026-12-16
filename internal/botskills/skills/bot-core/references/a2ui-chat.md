@@ -28,6 +28,17 @@ In Caelis and Codex, put the link in its own paragraph. Replace
 The pin allows recovery of that version if the snapshot is missing. Desktop-only
 absolute paths outside Notebook require a pin and the unchanged file.
 
+## Local practice
+
+Use Quiz([{prompt:"Prime numbers?",options:["2","3","4"],multiple:true,answer:["2","3"],explanation:"4 is divisible by 2."}]).
+Give 1–12 questions. Omit multiple for single choice, including true/false.
+Use exact option labels. Omit options for a typed answer, listing accepted
+spellings in answer (trimmed, case sensitive). Keys are visible in source.
+Use Flashcard("Front","Back") for recall. For free responses pair a separate
+TextField with an explicit submit Button asking for feedback on that question.
+Never submit local scores or imply grading has happened. In text channels
+include the question in prose when asking for a reply.
+
 ## Compact prototypes
 
 Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
@@ -203,6 +214,7 @@ for an HTTP(S) link the user can open on click.
 • Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
 • Disclosure(title (static), child (static), open? (static))
 • Divider(axis? (static), weight? (static))
+• Flashcard(front (static), back (static))
 • FlowChart(nodes (static), edges? (static), title? (static))
 • Grid(children, columns (static), gap? (static), maxWidth? (static), accent? (static))
 • Icon(name, weight? (static), label?, variant? (static), tone? (static))
@@ -210,6 +222,7 @@ for an HTTP(S) link the user can open on click.
 • LineChart(title? (static), categories, series?, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static), values?)
 • List(children, direction? (static), align? (static), weight? (static), gap? (static))
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
+• Quiz(questions (static))
 • Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
 • Setting(label (static), child (static), description? (static))
 • Show(when, child (static))

@@ -1,3 +1,4 @@
+import {questionIssue, type Question} from './chat-a2ui-study.ts';
 import {ExpressParser} from '@a2ui/agent';
 import {DataContext, getComponentReferences, MessageProcessor, STRICT_VALIDATION, type SurfaceModel} from '@a2ui/web_core';
 import {MAX_GLOBAL_DEPTH, validateRecursionAndPaths} from '@a2ui/web_core/validation';
@@ -323,6 +324,13 @@ export function inspectChatSurface(body: string, visit?: (message: CreateSurface
      ? `${reason}. Chat compare takes op first or by name. For equality use compare("eq",$/selected,"tickets").`
      : reason};
    return {diagnostic: component ? componentIssue(body, component, issue) : issue};
+  }
+  for (const component of components) {
+   if (component.component !== 'Quiz') continue;
+   for (const [index, question] of (component.questions as Question[]).entries()) {
+    const reason = questionIssue(question);
+    if (reason) return {diagnostic: componentIssue(body, component, {code:'quiz-answer', property:'questions.'+index, reason})};
+   }
   }
   const grid = gridIssue(body, components);
   if (grid) return {diagnostic: grid};

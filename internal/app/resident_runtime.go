@@ -39,6 +39,7 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 		}
 		return false
 	})
+	resident.ConfigureNotebook(a.notebook)
 	resident.ConfigureReplyRoutes(a.replyRoutes)
 	resident.BindEngine(engine)
 

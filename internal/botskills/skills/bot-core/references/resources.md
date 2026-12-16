@@ -3,12 +3,63 @@
 Prepare, reuse and reclaim resources used by you and your Workers: workspaces,
 worktrees, test profiles, intermediate artifacts, caches and downloads.
 
+## Organize the private Notebook
+
+Use the current local date from `schedule` context. Paths start at the Notebook
+root. Keep lasting preferences and agreements in `MEMORY.md` and the day's
+decisions, evidence and next steps in `YYYY/MM/DD/<topic>.md`. Follow
+[Memory](memory.md) before editing. Keep reusable procedures in Skills.
+
+Save finished files under `artifacts/YYYY/MM/DD/` and standalone card sources
+under `cards/YYYY/MM/DD/`. Give each result a fresh name or directory. Keep
+dependencies together, including images, data, styles and scripts. Preserve
+the user's chosen destination and existing organization. Never reorganize old
+files automatically, overwrite an existing result or follow a link into another
+location. Keep user edits, deletions, custom rules and private skills intact.
+
+Leave the managed block in `AGENTS.md`, generated `INDEX.md`, read-only
+`ChatHistory/`, uploads and `.attachments/`, runtime configuration and bundled
+skills alone. Use the specific setup workflow for an authorized settings
+change. Never use these areas as scratch space or cleanup targets.
+
+## Stage a standalone Worker result
+
+For a new self-contained Worker output that only needs a chat copy, use
+`tasks` with `{"request":{"type":"read","task":"…","file":"…","notebook":true}}`
+when available. Use the original task and file handles. Verify the returned
+`localPath`, size, SHA-256 and freshness, then link that exact file. For a
+card, check the source and pin the checked digest before linking. Staging
+does not prove delivery. Reconcile any uncertain result before proceeding.
+
+The app registers only the fresh copy it creates. It can retire that copy
+after at least 30 full local calendar days following delivery when chat has
+an independent verified copy. Never promise deletion on a particular day.
+Do not register a path that must remain stable, a multi-file result or a
+user-maintained original. Keep those files together in a durable location.
+Files you write directly are outside automatic reclamation.
+
+To keep a staged original, create an empty `.keep` beside it before relying on
+its path or promising retention. For temporary reuse put `.in-use` beside it
+before starting, then remove only your own marker after every reader finishes.
+If another owner is using it, preserve their marker. Keep the original when
+delivery, ownership or dependencies are uncertain. Never remove the app's
+records or clean dated directories by age yourself.
+
 ## Prepare and reuse
 
 Inspect existing resources first. Reuse compatible caches, dependencies and tools
 within their access and isolation rules; avoid full cache copies per worktree.
 Check free space before a large build/download when space may be tight. Keep
 bulky working data outside Notebook.
+
+Create a fresh private directory in the system temporary area for each task
+(e.g. Python `tempfile.TemporaryDirectory()`). Scope intermediates, downloads
+and test profiles to it. Use a context manager or an exit and cancellation
+handler. Ask Workers to follow the same practice. On completion or cancellation,
+stop your own helpers, wait for readers, move any unique results to durable
+storage and remove only your own disposable files. Never sweep shared temp
+directories. If interrupted, check ownership and active dependencies again
+before resuming cleanup.
 
 Prefer the actual project workspace for nonparallel work. Only when that workspace
 may be occupied or conflict with other work, plan and prepare a separate branch

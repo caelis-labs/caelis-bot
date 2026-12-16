@@ -1,0 +1,3 @@
+root = Column([practice,recall])
+practice = Quiz([{prompt:"选出所有质数",options:["2","3","4"],multiple:true,answer:["2","3"],explanation:"4 可以被 2 整除。"}])
+recall = Flashcard("最小的质数？","2 是唯一的偶质数。")

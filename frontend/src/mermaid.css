@@ -1,0 +1,15 @@
+.mermaid-diagram { min-width: 0; max-width: 100%; }
+.mermaid-diagram > .code-block { background: var(--caelis-content); }
+.mermaid-diagram header, .mermaid-diagram summary {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.mermaid-diagram header { display: flex; align-items: center; gap: 12px; padding-right: 48px; }
+.mermaid-diagram header button { color: var(--accent); background: transparent; border: none; font: inherit; cursor: pointer; }
+.mermaid-diagram .code-block > .copy-text { opacity: 1; pointer-events: auto; }
+.mermaid-diagram summary { cursor: pointer; border-top: 1px solid var(--line); }
+.mermaid-diagram details .code-block { margin: 0; border: none; }
+.mermaid-scroll { overflow: auto; max-height: min(65vh, 640px); padding: 8px; }
+.mermaid-scroll img { display: block; margin: auto; max-width: 100%; max-height: min(60vh, 600px); object-fit: contain; }
+.mermaid-scroll[data-actual=true] img { max-width: none; max-height: none; }

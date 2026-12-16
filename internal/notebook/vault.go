@@ -22,7 +22,8 @@ const (
 	HistoryDirectory = "ChatHistory"
 )
 
-// Vault owns only generated navigation, never the user's editable note bodies.
+// Vault manages generated navigation and explicitly staged deliveries.
+// The user owns editable note bodies.
 type Vault struct {
 	mu   sync.Mutex
 	root *os.Root
@@ -97,7 +98,7 @@ func (v *Vault) Refresh(ctx context.Context, now time.Time) error {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if path != "." && strings.HasPrefix(entry.Name(), ".") {
+		if path == "artifacts" || path == "cards" || path == HistoryDirectory || path != "." && strings.HasPrefix(entry.Name(), ".") {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

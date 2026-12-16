@@ -39,6 +39,29 @@ try {
   await page.getByText('已启用').waitFor();
   await click('方案 A · 实时');
   await shot('settings');
+  await open('study');
+  await click('1/2');
+  await card.locator('fieldset input:not([type=radio])').fill(' 3 ');
+  await click('对');
+  await click('Check answers');
+  await page.getByText('Correct 2 / 3').waitFor();
+  await page.getByText('每次独立', {exact:false}).waitFor();
+  await shot('study');
+  const response = page.getByPlaceholder('假设每次抛掷相互独立');
+  await response.fill('下一次抛掷独立。');
+  assert.ok(await page.getByRole('button',{name:'发送简答给 Bot 批改'}).isDisabled());
+  await click('Try again');
+  assert.equal(await response.inputValue(), '下一次抛掷独立。');
+  await page.getByText('Answered 0 / 3').waitFor();
+  assert.ok(await page.getByText('Check answers').isDisabled());
+  await open('memory');
+  await click('3');
+  await click('2');
+  await click('Check answers');
+  await page.getByText('Correct 1 / 1').waitFor();
+  await click('最小的质数？');
+  await page.getByText('2 是唯一的偶质数。').waitFor();
+  await shot('memory');
   await page.close();
  }
 } finally {

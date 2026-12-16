@@ -428,6 +428,19 @@ test('the desktop feature gate checks the primitives required by the pinned WebV
 
 const calculatorFile = name => new URL(`./fixtures/a2ui/${name}.a2ui`, import.meta.url);
 
+test('study cards project prompts without local grading or answer keys', () => {
+ const source = readFileSync(calculatorFile('study'), 'utf8');
+ const projected = projectChannelCard(source, true);
+ assert.match(projected, /均匀硬币[\s\S]*发送简答给 Bot 批改/);
+ assert.doesNotMatch(projected, /每次独立，反面|偶数点面是 2/);
+ assert.match(projectChannelCard(readFileSync(calculatorFile('memory'), 'utf8'), false), /唯一的偶质数/);
+ for (const fields of [
+  'answer:[]', 'options:["a","b"],answer:["c"]', 'options:["a","a"],answer:["a"]',
+  'options:["a","b"],answer:["a","b"]', 'answer:["a"],multiple:true',
+  'answer:["a"],style:"red"', 'answer:["a","a"]', 'answer:[" "]',
+ ]) assert.ok(!compileChatSurface('root = Quiz([{prompt:"Q",'+fields+'}])'),fields);
+});
+
 test('prototype fixtures project details and preserve static code as data', () => {
  for (const [file, pattern] of [['workbench', /metrics\.json[\s\S]*month,count/], ['settings', /锁屏预览[\s\S]*每日摘要/]]) {
   const source = readFileSync(calculatorFile(file), 'utf8');

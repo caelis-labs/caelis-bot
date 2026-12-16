@@ -55,3 +55,28 @@
  overflow-wrap: anywhere;
 }
 .markdown-body pre.a2ui-code code { white-space: inherit; background: transparent; padding: 0; }
+.a2ui-quiz fieldset {
+ min-width: 0;
+ border: none;
+ border-top: 1px solid var(--line);
+ padding: 8px 0;
+ margin: 12px 0;
+}
+.a2ui-quiz legend { font-weight: 600; max-width: 100%; padding: 0 8px 0 0; }
+.a2ui-quiz fieldset label { display: flex; gap: 8px; margin: 0; padding: 5px; align-items: center; }
+.a2ui-quiz input { accent-color: var(--accent); }
+.a2ui-quiz fieldset div { margin-top: 6px; padding: 8px; background: var(--wash); border-radius: 6px; }
+.a2ui-flashcard {
+ display: grid;
+ gap: 10px;
+ padding: 24px 12px;
+ width: 100%;
+ font: inherit;
+ color: var(--ink);
+ background: var(--wash);
+ border: 1px solid var(--line);
+ border-radius: 10px;
+ cursor: pointer;
+ overflow-wrap: anywhere;
+}
+.a2ui-flashcard small, .a2ui-quiz [role=status] { color: var(--muted); }
