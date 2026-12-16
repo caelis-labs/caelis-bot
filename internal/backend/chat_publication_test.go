@@ -19,6 +19,7 @@ func TestChatPublishesInputBeforeRetiringOutgoing(t *testing.T) {
 			s := NewService(e, nil, nil, nil, nil)
 			s.ConfigureChat(filepath.Join(t.TempDir(), "chat.sqlite"))
 			defer s.chat.Close()
+			defer s.workerInteractionLog.Close()
 			in := api.Submission{ID: "original-request", Text: "retained input"}
 			s.stageOutgoing(in, nil)
 			if got := s.Snapshot(); len(got.Items) != 1 {
