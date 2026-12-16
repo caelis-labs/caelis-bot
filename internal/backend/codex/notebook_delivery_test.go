@@ -21,7 +21,12 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := time.Date(2026, 2, 20, 23, 59, 0, 0, zone)
-	for _, scenario := range []string{"expire", "card", "undelivered", "busy", "cancelled", "edit", "replacement", "hold", "lease", "companion", "note", "report.py", "files.csv", "extensionless relative", "path citation", "lost snapshot", "link", "directory link", "hardlink", "delayed", "unknown receipt", "history only", "no owner", "commentary"} {
+	for _, scenario := range []string{
+		"expire", "card", "undelivered", "busy", "cancelled", "edit", "replacement",
+		"hold", "lease", "companion", "note", "report.py", "files.csv", "extensionless relative",
+		"unreadable", "large unrelated", "path citation", "lost snapshot", "link", "directory link",
+		"hardlink", "delayed", "unknown receipt", "history only", "no owner", "commentary",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
@@ -100,6 +105,21 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 				write(filepath.Join(vault.Path(), scenario), "source,path\nreport,"+path+"\n")
 			case "extensionless relative":
 				write(filepath.Join(vault.Path(), "manifest"), "./"+destination+"\n")
+			case "unreadable":
+				manifest := filepath.Join(vault.Path(), "inventory")
+				write(manifest, path)
+				if err := os.Chmod(manifest, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.ReadFile(manifest); !errors.Is(err, os.ErrPermission) {
+					t.Skip("host does not enforce read permissions")
+				}
+			case "large unrelated":
+				manifest := filepath.Join(vault.Path(), "large.txt")
+				write(manifest, "no references")
+				if err := os.Truncate(manifest, api.MaxWorkFileBytes+1); err != nil {
+					t.Fatal(err)
+				}
 			case "path citation":
 				other := item
 				other.ID = "path-only"
@@ -165,10 +185,18 @@ func TestNotebookDeliveryLifecycle(t *testing.T) {
 			if calls != before {
 				t.Fatal("repeat scan on same day")
 			}
+			if scenario == "unreadable" {
+				check(true)
+				manifest := filepath.Join(vault.Path(), "inventory")
+				if err := os.Chmod(manifest, 0600); err != nil {
+					t.Fatal(err)
+				}
+				write(manifest, "reference removed")
+			}
 			// A fresh application can re-enter the same day's sweep.
 			restarted := notebook.Maintenance{Messages: m.Messages, Resolve: m.Resolve, Idle: m.Idle}
 			restarted.Sweep(ctx, vault.Path(), due)
-			expire := scenario == "expire" || scenario == "card"
+			expire := scenario == "expire" || scenario == "card" || scenario == "large unrelated" || scenario == "unreadable"
 			check(!expire)
 			if data, err := os.ReadFile(src); err != nil || string(data) != body {
 				t.Fatal("Worker source affected")

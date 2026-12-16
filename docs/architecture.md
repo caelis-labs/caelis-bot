@@ -528,7 +528,12 @@ local date. Keep the creation and delivery dates, today and at least 30 full
 intervening calendar days. Only a committed completed assistant link with
 a resolvable independent copy permits retirement. Unsettled work, original
 path references, changed identity or contents, links, extra files (including
-`.keep` and `.in-use`) and uncertain evidence prevent removal. The app consumes
+`.keep` and `.in-use`) and uncertain evidence prevent removal. Before unlinking, scan
+regular files in the visible Notebook tree regardless of extension, except
+generated history and navigation. Match the unique delivery directory ID
+in absolute and relative paths, including percent escapes. Reuse one 64 KiB
+buffer with overlapping reads through each file’s initial size. A read error
+or detected change defers retirement for the pass. The app consumes
 the private claim before unlinking just that file. An interruption may leave
 a copy behind. The private chat bytes and receipt remain for history and
 replay. Task scratch cleanup follows the Resources manual under the creating
