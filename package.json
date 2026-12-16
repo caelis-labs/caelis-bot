@@ -26,6 +26,7 @@
     "highlight.js": "11.11.1",
     "katex": "0.19.1",
     "lowlight": "3.3.0",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",

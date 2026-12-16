@@ -7,6 +7,8 @@ import {BotSetup} from './BotSetup';
 import {SetupLoading} from './SetupLoading';
 import {SettingsDialog} from './settings/runtime/SettingsDialog';
 import {A2uiFailure, ChatA2uiBlock} from './ChatA2uiBlock';
+import {DocumentReader} from './DocumentReader';
+import type {DocumentPreview} from './document-format';
 import {desktop} from './desktop';
 import {settingsHasModal} from './context-navigation';
 import type {WebClient,WebNavigation} from './web-transport';
@@ -29,7 +31,8 @@ export function WebApp({client}:{client:WebClient}){
   void action().catch(()=>{if(attempt===navigationAttempt.current)setRetryNavigation(()=>()=>attemptNavigation(action));});
  };
  const navigate=(next:WebNavigation)=>attemptNavigation(()=>client.navigation(next));
- const [preview,setPreview]=useState<{id:string;name?:string;text:string;truncated:boolean}|null>(null),[notice,setNotice]=useState('');
+ const previewVersion=useRef(0);
+ const [preview,setPreview]=useState<{id:string;name?:string;file?:DocumentPreview;failed?:boolean}|null>(null);
  const content=useRef<HTMLDivElement>(null),workspace=useRef<HTMLDivElement>(null),settingsPanel=useRef<HTMLDivElement>(null);
  const settingsOpen=nav?.view==='settings'&&!onboarding;
  const [editorGeneration,setEditorGeneration]=useState(0);const editorActive=useRef(false);
@@ -38,14 +41,21 @@ export function WebApp({client}:{client:WebClient}){
   const navigate=(event:Event)=>{navigationAttempt.current++;setRetryNavigation(null);setNav((event as CustomEvent<WebNavigation>).detail);};
   const navigationFailure=()=>setRetryNavigation(()=>()=>void client.restoreNavigation());
   const editorLost=()=>updateEditor(false);
-  const showPreview=(event:Event)=>{const {id,name}=(event as CustomEvent<{id:string;name?:string}>).detail;void desktop<{text:string;truncated:boolean}>('PreviewArtifact',id).then(v=>setPreview({id,name,...v})).catch(()=>setNotice('此文件暂时无法预览。'));};
+  const showPreview=(event:Event)=>{
+   const {id,name}=(event as CustomEvent<{id:string;name?:string}>).detail;
+   const current=++previewVersion.current;
+   setPreview({id,name});
+   void desktop<DocumentPreview>('PreviewArtifact',id).then(v=>{
+    if(current===previewVersion.current)setPreview({id,name,file:v});
+   }).catch(()=>{if(current===previewVersion.current)setPreview({id,name,failed:true});});
+  };
   window.addEventListener('web-navigation',navigate);window.addEventListener('web-preview',showPreview);
   window.addEventListener('web-navigation-failed',navigationFailure);
   window.addEventListener('web-editor-lost',editorLost);
   let active=true;const renew=()=>void client.claim().then(value=>{if(active)updateEditor(value)}).catch(()=>{if(active)setEditing(false)});
   renew();const timer=setInterval(renew,10000);
   void client.restoreNavigation();
-  return()=>{active=false;clearInterval(timer);window.removeEventListener('web-navigation',navigate);window.removeEventListener('web-preview',showPreview);window.removeEventListener('web-navigation-failed',navigationFailure);window.removeEventListener('web-editor-lost',editorLost);};
+  return()=>{previewVersion.current++;active=false;clearInterval(timer);window.removeEventListener('web-navigation',navigate);window.removeEventListener('web-preview',showPreview);window.removeEventListener('web-navigation-failed',navigationFailure);window.removeEventListener('web-editor-lost',editorLost);};
  },[client]);
  useEffect(()=>{
   if(!nav)return;
@@ -98,7 +108,12 @@ export function WebApp({client}:{client:WebClient}){
     </div>
    </>}
   </div>
-  {preview&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title={preview.name||'文件预览'} onClose={()=>setPreview(null)}>{/\.a2ui$/i.test(preview.name??'')?<div className="markdown-body web-a2ui-preview">{preview.truncated?<A2uiFailure attachment/>:<ChatA2uiBlock key={preview.id} source={preview.text} body={preview.text} permitted closed receiving={false}/>}</div>:<pre className="web-preview">{preview.text}</pre>}{preview.truncated&&<p>仅显示开头部分，可下载完整文件。</p>}<button onClick={()=>void desktop('SaveArtifactAs',preview.id,preview.name??'')}>下载文件</button></SettingsDialog>}
-  {notice&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title="文件" onClose={()=>setNotice('')}><p>{notice}</p></SettingsDialog>}
+  {preview&&<SettingsDialog surfaceClassName="settings-window" portalTarget={document.body} title={preview.name||'文件预览'}
+   onClose={()=>{previewVersion.current++;setPreview(null);}}>
+   {!preview.file?<p role="status">{preview.failed?'此文件暂时无法预览。':'正在加载…'}</p>:
+    /\.a2ui$/i.test(preview.name??'')?<div className="markdown-body web-a2ui-preview">{preview.file.truncated?<A2uiFailure attachment/>:<ChatA2uiBlock key={preview.id} source={preview.file.text} body={preview.file.text} permitted closed receiving={false}/>}</div>:
+    <DocumentReader key={preview.id} name={preview.name??''} preview={preview.file}/>}
+   <button onClick={()=>void desktop('SaveArtifactAs',preview.id,preview.name??'')}>下载文件</button>
+  </SettingsDialog>}
  </div></SurfaceBoundary></I18nProvider>;
 }

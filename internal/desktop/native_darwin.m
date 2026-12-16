@@ -419,7 +419,7 @@ static char BotPreviewToolbarKey;
     if ([identifier isEqualToString:BotPreviewOpenItem]) {
         NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
         item.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
-        item.target = self; item.action = @selector(open:); item.enabled = self.artifactID.length > 0;
+        item.autovalidates = NO; item.target = self; item.action = @selector(open:); item.enabled = self.artifactID.length > 0;
         self.openItem = item; [self refreshLabels]; return item;
     }
     if ([identifier isEqualToString:BotPreviewMoreItem]) {
@@ -427,6 +427,7 @@ static char BotPreviewToolbarKey;
         item.image = [NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:nil];
         item.showsIndicator = NO; item.enabled = self.artifactID.length > 0;
         NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+        menu.autoenablesItems = NO;
         for (NSInteger action = 1; action <= 4; action++) {
             NSMenuItem *entry = [menu addItemWithTitle:@"" action:@selector(moreAction:) keyEquivalent:@""];
             entry.target = self; entry.tag = action;
@@ -480,11 +481,12 @@ void bot_artifact_preview_toolbar_install(void *pointer) {
     }
     if (@available(macOS 11.0, *)) window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
 }
-void bot_artifact_preview_toolbar_selection(void *pointer, const char *identifier, const char *filename) {
+void bot_artifact_preview_toolbar_selection(void *pointer, const char *identifier, const char *filename, int canOpen, int canCopy) {
     BotArtifactPreviewToolbar *bridge = botPreviewToolbar((__bridge NSWindow *)pointer);
     bridge.artifactID = identifier ? [NSString stringWithUTF8String:identifier] : @"";
     bridge.filename = filename ? [NSString stringWithUTF8String:filename] : @"";
-    bridge.openItem.enabled = bridge.artifactID.length > 0;
+    bridge.openItem.enabled = bridge.artifactID.length > 0 && canOpen;
+    [bridge.moreItem.menu itemWithTag:3].enabled = canCopy;
     bridge.moreItem.enabled = bridge.artifactID.length > 0;
 }
 void bot_artifact_preview_toolbar_language(void *pointer, const char *open, const char *more, const char *save, const char *path, const char *content, const char *reveal) {

@@ -236,7 +236,7 @@ func (s *Service) OpenLocalChatFile(id string) error {
 	if err != nil {
 		return err
 	}
-	if s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
+	if !ordinaryDocument(path) || s.openArtifactFile == nil || s.openArtifactFile(path) != nil {
 		return errLocalChatFile
 	}
 	return nil

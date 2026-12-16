@@ -379,7 +379,14 @@ func macArtifactPreviewToolbarSelection(window *application.WebviewWindow, selec
 	id, name := C.CString(selection.ID), C.CString(selection.Name)
 	defer C.free(unsafe.Pointer(id))
 	defer C.free(unsafe.Pointer(name))
-	application.InvokeSync(func() { C.bot_artifact_preview_toolbar_selection(window.NativeWindow(), id, name) })
+	var canOpen, canCopy C.int
+	if ordinaryName(selection.Name) {
+		canOpen = 1
+	}
+	if textArtifact(selection.Name) {
+		canCopy = 1
+	}
+	application.InvokeSync(func() { C.bot_artifact_preview_toolbar_selection(window.NativeWindow(), id, name, canOpen, canCopy) })
 }
 
 func macArtifactPreviewToolbarLanguage(window *application.WebviewWindow, locale i18n.Locale) {
