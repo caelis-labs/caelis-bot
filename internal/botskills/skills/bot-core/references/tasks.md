@@ -45,6 +45,11 @@ needed for the work.
 For a requested reasoning level, read the selected environment's profile and pass
 an exact value from `model.efforts` as `effort` on the new task. An empty list
 offers no verified choice. `model.defaultEffort` describes the catalog default.
+When omitting both `profile` and `effort`, read `sources[].delegateDefault` on
+the target environment. Use the resolved model and effort to explain the default.
+A missing effort or `runtime` status leaves the choice to the runtime. If the
+marker is absent or unavailable, do not infer it from catalog defaults or local
+settings. Query without a source filter to include the selected source.
 Omit `effort` to preserve normal target settings, including saved preferences.
 If a requested level is unavailable, refresh that source and report the limitation.
 Never silently substitute a different level or retry without the requested effort.
