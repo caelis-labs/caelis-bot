@@ -5,6 +5,7 @@ import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
 import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatFlowChart, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText, chatTimeline} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
+import {ChatA2uiFlow} from './ChatA2uiFlow';
 import {ChatA2uiSubmitEnabled} from './ChatA2uiActions';
 import {chatEvent, openUrlAction} from './chat-a2ui-actions';
 import {backend} from './desktop';
@@ -129,29 +130,7 @@ const timeline = createComponentImplementation(chatTimeline, ({props}) =>
   </li>)}</ol>
  </figure>);
 
-const flowChart = createComponentImplementation(chatFlowChart, ({props}) => {
- const {nodes, edges} = props;
- // Forward links put parallel paths side by side and joins below their inputs.
- const levels: number[] = [];
- const rows: ReactNode[][] = [];
- nodes.forEach((node, i) => {
-  const number = i + 1;
-  const incoming = edges?.filter(edge => edge.to === number);
-  const level = incoming ? Math.max(0, ...incoming.map(edge => levels[edge.from] + 1)) : i;
-  levels[number] = level;
-  (rows[level] ??= []).push(<div className="chat-a2ui-step" key={number}>
-   {level > 0 && <div className="chat-a2ui-links">
-    {incoming ? incoming.map(edge => <span key={edge.from}>{edge.label && `${edge.label} · `}{edge.from} → {number}</span>) : '↓'}
-   </div>}
-   <div className="chat-a2ui-node"><b>{number}</b><span>{node}</span></div>
-  </div>);
- });
- return <figure className="chat-a2ui-flow">
-  {props.title && <figcaption>{props.title}</figcaption>}
-  {rows.map((row, i) => <div className="chat-a2ui-level" key={i}>{row}</div>)}
- </figure>;
-});
-
+const flowChart = createComponentImplementation(chatFlowChart, ({props}) => <ChatA2uiFlow {...props}/>);
 const lineChart = createComponentImplementation(chatLineChart, ({props}) => <ChatLineChartView {...props}/>);
 const barChart = createComponentImplementation(chatBarChart, ({props}) => <ChatBarChartView {...props}/>);
 const pieChart = createComponentImplementation(chatPieChart, ({props}) => <ChatPieChartView {...props}/>);
