@@ -122,24 +122,28 @@ export function workerToolActionKind(row: Pick<WorkerMessage, 'tool'>, runtime?:
    case 'script': return 'script';
    case 'wait': case 'read': case 'write': case 'cancel': return 'task';
   }
+  // The kernel also publishes Spawn as an execute-kind delegation.
+  if(row.tool?.activity?.kind==='delegate'&&!row.tool.workerTool?.command)return 'delegate';
  }
  const item = row.tool;
  const toolKind = normalizeWorkerToolKind(item?.workerTool?.kind);
  const activityKind = normalizeWorkerToolKind(item?.activity?.kind);
- if (activityKind === 'web' || activityKind === 'fetch' || activityKind === 'delegate') return activityKind;
- if (toolKind === 'execute' && activityKind !== 'other') return activityKind;
- if (toolKind !== 'other') return toolKind;
- return activityKind === 'other' && item?.workerTool?.command ? 'execute' : activityKind;
+ // Codex commandActions describe what a command may do. The Worker
+ // invocation stays execute, including on updates with no command text.
+ if (toolKind === 'execute' || toolKind === 'other' && item?.workerTool?.command) return 'execute';
+ if (toolKind === 'search' && (activityKind === 'web' || activityKind === 'fetch')) return activityKind;
+ return toolKind === 'other' ? activityKind : toolKind;
 }
 
 type ToolRow = Pick<WorkerMessage, 'tool' | 'status'>;
 
 export function workerActionState(row:ToolRow,kind:WorkerToolActionKind) {
- const {phase}=commandState(row.status??row.tool?.status,row.tool?.workerTool?.exitCode);
- if(phase==='live')return 'live';
+ const exitCode=kind==='execute'?row.tool?.workerTool?.exitCode:undefined;
+ const state=commandState(row.status??row.tool?.status,exitCode);
  // A failed command ran, but a failed edit is not evidence the file changed.
- if(phase==='success'||phase==='ended'&&kind==='execute')return 'done';
- return 'neutral';
+ const done=state.phase==='success'||state.phase==='ended'&&kind==='execute';
+ const tense=state.phase==='live'?'live':done?'done':'neutral';
+ return {...state,exitCode,tense} as const;
 }
 
 function completedActions(kinds:WorkerToolActionKind[],t:WorkerTranslator) {
@@ -159,10 +163,10 @@ export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:stri
 export function workerToolGroupSummary(rows:readonly ToolRow[],t:WorkerTranslator,runtime?:string) {
  // Preserve first occurrence, giving an active call priority over earlier
  // calls of the same kind. Don't describe unfinished work in the past tense.
- const states=new Map<WorkerToolActionKind,ReturnType<typeof workerActionState>>();
+ const states=new Map<WorkerToolActionKind,ReturnType<typeof workerActionState>['tense']>();
  for(const row of rows){
   const kind=workerToolActionKind(row,runtime);
-  const state=workerActionState(row,kind);
+  const {tense:state}=workerActionState(row,kind);
   if(!states.has(kind)||state==='live'||states.get(kind)==='done')states.set(kind,state);
  }
  const done=[...states.keys()].filter(kind=>states.get(kind)==='done');

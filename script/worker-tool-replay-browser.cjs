@@ -19,6 +19,20 @@ async page=>{
  const cloneSummary='已运行命令、读取文件、搜索内容并编辑文件';
  const running='正在运行命令',ran='已运行命令';
  const rows=group=>group.locator('.worker-tool-rows > [data-worker-message]');
+ const checkCalls=async()=>{
+  const labels=['已运行 git clone fixture worktree','已读取 internal/worker/history.go','已搜索 worker transcript','已编辑 internal/worker/history.go'];
+  const headings=['命令输出','读取文件','搜索内容','编辑文件'];
+  for(const [i,label] of labels.entries()){
+   const row=rows(clone).nth(i),button=row.locator(':scope > button');
+   check((await button.innerText()).replace(/\s+/g,' ').trim()===label,'wrong ACP row '+i);
+   await ensureExpanded(button);
+   await row.locator('.worker-tool-output').waitFor();
+   check(await row.locator('.worker-command-heading > span').first().innerText()===headings[i],'wrong ACP detail '+i);
+   check(!await row.locator('.worker-command-line,.copy-text').count()&&
+    !(await row.locator('.worker-command-result').innerText()).includes('退出码'),'invented shell data from ACP title '+i);
+   await button.click();
+  }
+ };
  const ensureExpanded=async trigger=>{
   if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
  };
@@ -68,7 +82,7 @@ async page=>{
  // Expand clone group and inspect the first native call detail + output.
  await ensureExpanded(clone.locator(':scope > button'));
  await rows(clone).first().waitFor();
- check((await rows(clone).first().textContent()).includes('git clone fixture worktree'),'expanded clone detail lost command title');
+ await checkCalls();
  await rows(clone).first().locator(':scope > button').click();
  await rows(clone).first().locator('.worker-tool-output').waitFor();
  await page.screenshot({path:out+'/expanded-native-call.png'});
@@ -133,6 +147,8 @@ async page=>{
  await assertGroup(go,ran,callIDs('go',35),'reopened test group from persisted session',{collapseAfter:true});
  await assertBoundary('reopened persisted stage 4',ran);
  await page.screenshot({path:out+'/reopened-after-append.png'});
+ await ensureExpanded(clone.locator(':scope > button'));
+ await checkCalls();
  check(!errors.length,errors.join('\n'));
  console.log('PASS action summaries and expanded details: 70, 110/34, 110/34 after updates, 110/35 after completion and reopen');
  return {passed:true,cloneRows:110,goRows:35,earlierReadRows:4,partialCount,errors:errors.length};

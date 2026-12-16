@@ -362,8 +362,7 @@
   margin: 0 0 8px;
 }
 
-.worker-diff figcaption,
-.worker-exit-code {
+.worker-diff figcaption {
   margin: 0;
   padding: 6px 9px;
   color: var(--muted);

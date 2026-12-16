@@ -706,6 +706,9 @@ test('native Worker tool labels require both Caelis runtime and known projected 
  }
  for(const action of ['wait','read','write','cancel'])assert.equal(workerToolActionKind(row(action),'caelis'),'task');
  assert.equal(workerToolActionKind(row('script'),'caelis'),'script');
+ const spawn={tool:{activity:{kind:'delegate'},workerTool:{kind:'execute',title:'Spawn'}}};
+ assert.equal(workerToolActionKind(spawn,'caelis'),'delegate');
+ assert.equal(workerToolActionKind(spawn,'antigravity'),'execute');
  for(const action of ['unknown',undefined,'toString'])assert.equal(workerToolActionKind(row(action),'caelis'),'other');
 });
 
@@ -756,7 +759,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  const reads=[
   tool('r1',{kind:'read',title:'go.mod'},{kind:'read',target:'go.mod'}),
   tool('r2',{kind:'read',title:'README.md'},{kind:'read',target:'README.md'}),
-  tool('r3',{kind:'execute',title:'sed -n 1,20p main.go'},{kind:'read',target:'main.go'}),
+  tool('r3',{kind:'Read',title:'Read src/main.go'},{kind:'read',target:'main.go'}),
  ];
  assert.deepEqual(workerToolGroupActionKinds(reads),['read']);
  assert.equal(workerToolGroupSummary(reads,zh),'已读取文件');
@@ -801,7 +804,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  const webRefined=[tool('w1',{kind:'other',title:'WebSearch'},{kind:'web',target:''})];
  assert.equal(workerToolGroupSummary(webRefined,zh),'已搜索网络');
 
- const search=tool('search',{kind:'execute',command:'rg month report.csv'},{kind:'search'});
+ const search=tool('search',{kind:'search',title:'Grep report.csv'},{kind:'search'});
  const complex=tool('exec',{kind:'execute',command:'cat x | rg key && ./verify'},{kind:'execute'});
  const mixed=[...reads,search,complex,search];
  assert.equal(workerToolGroupSummary(mixed,zh),'已读取文件、搜索内容并运行了命令');
@@ -810,6 +813,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  assert.equal(workerToolGroupSummary([complex,complex],en),'Ran commands');
  assert.equal(workerToolGroupSummary([search,search],zh),'已搜索内容');
  assert.equal(workerToolGroupSummary([search,search],en),'Searched content');
+ assert.deepEqual(workerToolGroupActionKinds([search,tool('grep',{kind:'Grep'}),tool('named',{kind:'Search'})]),['search']);
  const searching={...search,status:'in_progress'};
  assert.equal(workerToolGroupSummary([...reads,search,searching],zh),'已读取文件 · 正在搜索内容');
  assert.equal(workerToolGroupSummary([searching,...reads,search],en),'Read files · Searching content');
@@ -831,6 +835,34 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件');
  assert.equal(workerToolGroupSummary(groups[1],zh),'已运行命令');
  assert.equal(workerToolGroupSummary(groups[3],zh),'已编辑文件');
+});
+
+test('execution keeps its invocation type across activity hints, updates and replay',async()=>{
+ const {workerToolActionKind,workerToolGroupSummary}=await import('../frontend/src/worker-turn-presentation.ts');
+ const {translator}=await import('../frontend/src/i18n/core.ts');
+ const zh=translator('zh-CN').t,en=translator('en').t;
+ const items=[
+  ['cat metrics.json','read','metrics.json'],['rg month report.csv','search','report.csv'],
+  ['ls data','list','data'],['cat a b','read',''],['cat x | rg key && ./verify','execute',''],
+ ].map(([command,kind,target],i)=>({id:'cmd'+i,historyId:'cmd'+i,turnKey:'turn',kind:'activity',
+  text:'output',status:'completed',activity:{kind,target},workerTool:{kind:'execute',title:command,command,exitCode:0}}));
+ const history={status:'completed',messages:[],history:{items}};
+ for(const rows of [workerMessages(undefined,items),workerMessages(history),workerMessages(history,items.map(item=>({...item,status:'inProgress'})))]){
+  assert.deepEqual(rows.map(row=>workerToolActionKind(row,'codex')),items.map(()=>'execute'));
+  assert.equal(workerToolGroupSummary(rows,zh,'codex'),'已运行命令');
+  assert.equal(workerToolGroupSummary(rows,en,'codex'),'Ran commands');
+ }
+ const row=workerTool=>({tool:{workerTool,activity:{kind:'read',target:'metrics.json'}},status:'inProgress'});
+ for(const runtime of ['codex','caelis','antigravity']){
+  for(const kind of ['execute','terminal','command','shell']){
+   const running=row({kind,title:'Read metrics.json'});
+   assert.equal(workerToolActionKind(running,runtime),'execute');
+   assert.equal(workerToolGroupSummary([running],zh,runtime),'正在运行命令');
+  }
+ }
+ assert.equal(workerToolActionKind(row({command:'cat metrics.json'})),'execute');
+ assert.equal(workerToolActionKind({tool:{workerTool:{title:'Grep report.csv'}}}),'other');
+ assert.equal(workerToolGroupSummary([{...row({kind:'Edit',exitCode:1}),status:'completed'}],zh),'已编辑文件');
 });
 
 test('Worker turns partition running process and settled replies and preserve failed or cancelled reasons',async()=>{

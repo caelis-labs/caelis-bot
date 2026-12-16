@@ -158,6 +158,18 @@ func TestWorkerLongToolTimelineReplay(t *testing.T) {
 	e = fixtureEngine(t, options, true)
 	capture("append-and-reopen", false)
 
+	for _, frame := range replay.Frames[1:] {
+		for i, kind := range kinds {
+			id := fmt.Sprintf("fixture-turn/tool/clone-%03d", i)
+			if !slices.ContainsFunc(frame.Conversation.History.Items, func(item api.Item) bool {
+				tool := item.WorkerTool
+				return item.HistoryID == id && tool != nil && tool.Kind == kind && tool.Command == "" && tool.ExitCode == nil
+			}) {
+				t.Fatalf("%s lost typed ACP %s or invented shell data for %s", frame.Name, kind, id)
+			}
+		}
+	}
+
 	items := slices.DeleteFunc(slices.Clone(replay.Frames[3].Conversation.History.Items), func(item api.Item) bool {
 		return item.TurnKey != current.id
 	})
