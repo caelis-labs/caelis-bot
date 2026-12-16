@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.36.0](https://github.com/caelis-labs/caelis-bot/compare/v0.35.2...v0.36.0) (2026-12-16)
+
+
+### Features
+
+* **chat:** render fenced Mermaid diagrams on demand ([#586](https://github.com/caelis-labs/caelis-bot/issues/586)) ([53b22a5](https://github.com/caelis-labs/caelis-bot/commit/53b22a5dc9807f7bd840047ad807fc401664a1e4))
+* clarify model preferences and expose target delegation defaults ([#582](https://github.com/caelis-labs/caelis-bot/issues/582)) ([cf461b4](https://github.com/caelis-labs/caelis-bot/commit/cf461b42436a85e194aa57c7f8dfb882489f31fc))
+* **notebook:** 登记独立交付制品并按本地自然日安全回收 ([#578](https://github.com/caelis-labs/caelis-bot/issues/578)) ([342b975](https://github.com/caelis-labs/caelis-bot/commit/342b975726beb526e6aedcb559a02aa2fc845f72))
+* **workbench:** focus completed Worker turns on results and group commands ([#580](https://github.com/caelis-labs/caelis-bot/issues/580)) ([862a761](https://github.com/caelis-labs/caelis-bot/commit/862a7615b8aa930fe75808fdedfff53efc188fb3))
+
+
+### Bug Fixes
+
+* assemble quoted uploads once and trim resident context ([#589](https://github.com/caelis-labs/caelis-bot/issues/589)) ([dc567ab](https://github.com/caelis-labs/caelis-bot/commit/dc567ab828dfb5e5be01618bfbe3518c37c67840))
+* **chat:** hide ordinary placeholders with attachments or a quote ([#579](https://github.com/caelis-labs/caelis-bot/issues/579)) ([a88fb6e](https://github.com/caelis-labs/caelis-bot/commit/a88fb6e84bc93192b55cc76352dae3785559b247))
+* **chat:** recover readable A2UI content and omit failed cards ([#577](https://github.com/caelis-labs/caelis-bot/issues/577)) ([a7d3eb9](https://github.com/caelis-labs/caelis-bot/commit/a7d3eb999bfd4e85f63ec2850f839ff46037e645))
+
 ## [0.35.2](https://github.com/caelis-labs/caelis-bot/compare/v0.35.1...v0.35.2) (2026-12-15)
 
 
