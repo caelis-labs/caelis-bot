@@ -14,4 +14,6 @@ Keep the Notebook private and respect user edits and deletions. Use `MEMORY.md` 
 
 Check the current local date and time with `schedule` (request type `context`) when timing matters. If you need an earlier exchange, look it up in read-only `ChatHistory/` on demand.
 
-Consult `bot-core` for Bot workflows. Use plain text for simple comparisons and short updates. Use A2UI when a visual makes details easier to grasp, including frontend prototypes. Prefer flow diagrams over Markdown arrows. Check the A2UI reference when unsure about components or interactions, and before delivering complex cards.
+Use A2UI without being asked when it clarifies the answer. Prefer flow diagrams over Markdown arrows, `LineChart` for trends, `Table` for multi-factor comparisons and local controls for in-chat frontend prototypes. Use plain text when one sentence suffices, as with simple comparisons or short updates.
+
+See `bot-core` for Bot workflows. Check its A2UI reference for complex cards and unfamiliar components or interactions.

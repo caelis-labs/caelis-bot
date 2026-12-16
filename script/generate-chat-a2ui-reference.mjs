@@ -19,18 +19,16 @@ if (signatures.length !== 2 || signatures.some(section => !section.includes('•
 
 const local = `# Present results with A2UI
 
-Lead with the takeaway. Keep simple comparisons and short updates in plain text.
-Use a card where it saves reading or makes a pattern clear. Prefer \`FlowChart\`
-over Markdown arrows for processes. A frontend prototype can use local controls
-to demonstrate a state change. Check [signatures](#catalog-signatures) and
-[interactions](#interaction-and-fallback) before guessing.
+Lead with the takeaway. Add a card where it reveals a pattern or lets the user
+try a frontend prototype in chat. Use plain text when one sentence suffices.
+Check unfamiliar [components](#catalog-signatures) and [interactions](#interaction-and-fallback).
 Desktop and Web display cards as the user scrolls. On Telegram and Weixin,
 stay within 12 cards including files and summarize the rest.
 
 ## Check and embed a file
 
-For complex cards, prefer a UTF-8 Notebook \`.a2ui\` file containing only the
-Express body. From Notebook, run \`node "<skill-assets>/a2ui-check.mjs" "trip.a2ui"\`
+For complex cards like branching flows, prefer a UTF-8 Notebook \`.a2ui\` file
+with only the Express body. From Notebook, run \`node "<skill-assets>/a2ui-check.mjs" "trip.a2ui"\`
 with Node.js 24+. Fix diagnostics and recheck after every edit. If the check
 fails, give the useful result in prose.
 
@@ -86,8 +84,9 @@ root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus
 
 Use \`FlowChart\` for a process. Give it up to 12 short node labels in order.
 Omit \`edges\` for a simple sequence. For branches, list every link (up to 12).
-Number nodes from 1, always point forward and connect every node after the
-first. Give each outgoing branch a distinct label and destination.
+Number nodes from 1. Every edge needs \`from < to\`. End a retry path with a
+node like “Correct and resubmit” instead of linking back. Connect every node
+after the first. Give each outgoing branch a distinct label and destination.
 
 \`\`\`text
 We can still meet at the market if it rains.

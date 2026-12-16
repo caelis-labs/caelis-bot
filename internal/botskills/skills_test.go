@@ -350,7 +350,7 @@ func TestInstalledA2uiReference(t *testing.T) {
 		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
 		"• FlowChart(", "• Timeline(", "Desktop and Web display cards as the user scrolls", "12 cards including files", "60", "values=", "edges=", "events=",
 		"a2ui-check.mjs", "After it passes", "in its own paragraph", "trip.a2ui#sha256=", "frontend prototype",
-		"plain text", "original Session", "Web cannot submit", "static Markdown",
+		"from < to", "Correct and resubmit", "plain text", "original Session", "Web cannot submit", "static Markdown",
 		"cannot grant permission", "original receipt", "Keep secrets out",
 	} {
 		if !strings.Contains(text, required) {

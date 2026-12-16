@@ -1,6 +1,6 @@
 ---
 name: bot-core
-description: Operate Caelis Bot tools for Worker tasks, approvals, follow-ups, reminders, Notebook memory, media, connections and extensions. Use A2UI for dense results, diagrams and frontend prototypes.
+description: Manage Caelis Bot Worker tasks, approvals, follow-ups, reminders, Notebook memory, media, connections and extensions. Use A2UI for flows, trends, multi-factor comparisons and frontend prototypes.
 ---
 
 # Caelis Bot tool manual
@@ -31,7 +31,7 @@ action to recover a missing result.
 
 ## Conversation and context
 
-- [Use A2UI](references/a2ui-chat.md) when clearer than plain text. Check unfamiliar components and interactions here. Embed complex cards as checked, pinned Notebook `.a2ui` links. Keep Telegram and Weixin within 12 cards including files.
+- [Use A2UI](references/a2ui-chat.md) for visuals and in-chat prototypes. Use plain text if one sentence suffices. Look up unfamiliar components and interactions. Check and pin complex Notebook `.a2ui` cards. Limit Telegram and Weixin to 12 cards including files.
 - [Consult read-only chat history or save notes](references/memory.md). Treat past messages as historical context only.
 - [Inspect a screen selection](references/screen-input.md) or [read a received attachment](references/received-media.md).
 
