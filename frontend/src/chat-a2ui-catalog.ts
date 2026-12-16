@@ -1,3 +1,4 @@
+import {chatQuiz, chatFlashcard} from './chat-a2ui-study.ts';
 import {basicCatalog, ButtonApi, CardApi, ColumnApi, IconApi, ListApi, OpenUrlApi, RowApi, TextApi} from '@a2ui/web_core/catalogs/basic/v1';
 import {createFunctionImplementation} from '@a2ui/web_core';
 import {ChildSchema, DynamicBooleanSchema, DynamicStringSchema, DynamicValueSchema} from '@a2ui/web_core/v1_0';
@@ -177,6 +178,6 @@ const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefin
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatToolbar, chatSetting, chatDisclosure, chatCodeBlock, chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
+ components: [chatQuiz, chatFlashcard, chatToolbar, chatSetting, chatDisclosure, chatCodeBlock, chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });
