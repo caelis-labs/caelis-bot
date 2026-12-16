@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 func TestDocumentReader(t *testing.T) {
@@ -90,6 +92,20 @@ func TestDocumentReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("worker read retains the entire report and stays native", func(t *testing.T) {
+		task := api.Task{ID: "review", Workspace: filepath.Dir(real)}
+		host := &Service{workerTasks: func() []api.Task { return []api.Task{task} }, openArtifactPreview: func() {}}
+		file := host.registerWorkerRead(task, api.Item{ID: "read", TurnKey: "report", WorkerReadLocation: "REPORT.html"})
+		if file == nil || host.ShowArtifactPreview(file.ID) != nil || host.artifactPreview.ID != file.ID {
+			t.Fatal("worker selection lost")
+		}
+		if p, err := host.PreviewWorkerRead(file.ID); err != nil || p.Kind != "html" || p.Truncated || p.Text != report {
+			t.Fatal("incomplete worker report", err)
+		}
+		if _, err := host.PreviewArtifact(file.ID); err == nil {
+			t.Fatal("worker read exposed as a shared artifact")
+		}
+	})
 	ref, ok := resolveLocalChatFile(real)
 	if !ok {
 		t.Fatal("location missing")

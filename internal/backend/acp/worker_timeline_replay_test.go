@@ -61,7 +61,11 @@ func TestWorkerLongToolTimelineReplay(t *testing.T) {
 		notify(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": id, "content": text(value)})
 	}
 	startTool := func(id, kind, title string) {
-		notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind, "title": title, "status": "in_progress"})
+		event := map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind, "title": title, "status": "in_progress"}
+		if kind == "read" {
+			event["locations"] = []any{map[string]string{"path": filepath.Join(options.Directory, title)}}
+		}
+		notify(event)
 	}
 	updateTool := func(id, status string, bytes int) {
 		update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}
@@ -157,6 +161,18 @@ func TestWorkerLongToolTimelineReplay(t *testing.T) {
 	}
 	e = fixtureEngine(t, options, true)
 	capture("append-and-reopen", false)
+
+	for _, frame := range replay.Frames[1:] {
+		for i, kind := range kinds {
+			id := fmt.Sprintf("fixture-turn/tool/clone-%03d", i)
+			if !slices.ContainsFunc(frame.Conversation.History.Items, func(item api.Item) bool {
+				tool := item.WorkerTool
+				return item.HistoryID == id && tool != nil && tool.Kind == kind && (kind != "read" || item.WorkerReadLocation == filepath.Join(options.Directory, tool.Title)) && tool.Command == "" && tool.ExitCode == nil
+			}) {
+				t.Fatalf("%s lost typed ACP %s or invented shell data for %s", frame.Name, kind, id)
+			}
+		}
+	}
 
 	items := slices.DeleteFunc(slices.Clone(replay.Frames[3].Conversation.History.Items), func(item api.Item) bool {
 		return item.TurnKey != current.id

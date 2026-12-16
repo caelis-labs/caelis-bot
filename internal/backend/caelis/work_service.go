@@ -110,6 +110,7 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 			item.Text = workSnapshotTail(item.Text, 128<<10)
 			item.Details = workSnapshotTail(item.Details, 64<<10)
 			copy := clone(item)
+			copy.WorkerReadLocation = item.WorkerReadLocation
 			copy.AsyncCallID = item.AsyncCallID
 			copy.AsyncQuestions = clone(item.AsyncQuestions)
 			projected = append(projected, copy)

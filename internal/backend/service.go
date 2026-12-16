@@ -36,6 +36,7 @@ type Service struct {
 	workerSharing               api.WorkerSharingController
 	workerInteractions          any
 	workerFiles                 api.TaskFileReader
+	registerRead                func(api.Task, api.Item) *api.WorkerReadFile
 	workerView                  api.WorkerTaskViewer // Guarded by mu.
 	workerQuestions             func(string) []api.QuestionCard
 	workerPendingInputs         func() map[string]bool

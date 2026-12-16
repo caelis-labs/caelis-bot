@@ -30,7 +30,7 @@ export function ArtifactPreviewWindow() {
     return;
    }
    try {
-    const content=await recoverRead(()=>desktop<Preview>('PreviewArtifact',value.id));
+    const content=await recoverRead(()=>desktop<Preview>(value.id.startsWith('worker-read:')?'PreviewWorkerRead':'PreviewArtifact',value.id));
     if(current===generation.current)setPreview(content);
    } catch {
     if(current===generation.current)setError(t('chat.artifactUnavailable'));
@@ -71,7 +71,7 @@ export function ArtifactPreviewWindow() {
   action==='content'&&!documentText(selection.name));
  const isA2ui=/\.a2ui$/i.test(selection?.name??'');
  return <main className="artifact-preview-window">
-  {webChrome&&<nav className="artifact-preview-web-toolbar" aria-label={t('chat.previewArtifact')}>
+  {webChrome&&!selection?.id.startsWith('worker-read:')&&<nav className="artifact-preview-web-toolbar" aria-label={t('chat.previewArtifact')}>
    {(['open','save','path','content','reveal'] as const).map(action=><button key={action} disabled={!selection} onClick={()=>{
     if(selection)window.dispatchEvent(new CustomEvent('artifact-preview-toolbar-action',{detail:{action,...selection}}));
    }} hidden={hideAction(action)}>{t(({open:'chat.openArtifact',save:'chat.saveArtifactAs',path:'chat.copyArtifactPath',content:'chat.copyArtifactContent',reveal:'chat.revealFile'} as const)[action])}</button>)}

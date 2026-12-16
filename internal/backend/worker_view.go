@@ -76,7 +76,7 @@ func (s *Service) WorkerTaskConversation(ctx context.Context, id string) (api.Ta
 	}
 	conversation, err := view.ReadTaskConversation(workerread.WithHistory(ctx), id)
 	if err == nil {
-		presentWorkerConversation(&conversation)
+		s.presentWorkerConversation(ctx, view, id, &conversation)
 	}
 	return conversation, err
 }
@@ -90,12 +90,47 @@ func (s *Service) WorkerTaskHistory(ctx context.Context, id, before string) (api
 	}
 	conversation, err := view.ReadTaskConversation(workerread.WithPage(ctx, before), id)
 	if err == nil {
-		presentWorkerConversation(&conversation)
+		s.presentWorkerConversation(ctx, view, id, &conversation)
 	}
 	return conversation, err
 }
 
-func presentWorkerConversation(conversation *api.TaskConversation) {
+// ConfigureWorkerReads is wired only to the native desktop.
+func ConfigureWorkerReads(s *Service, register func(api.Task, api.Item) *api.WorkerReadFile) {
+	s.registerRead = register
+}
+
+func (s *Service) presentReads(ctx context.Context, view api.WorkerTaskViewer, id string, items []api.Item) {
+	var task api.Task
+	for i, item := range items {
+		if item.WorkerTool == nil {
+			continue
+		}
+		if item.WorkerReadLocation == "" && item.WorkerTool.ReadFile == nil {
+			continue
+		}
+		// Never accept a reference supplied by a peer, or infer a location from
+		// a title, a basename, a shell action or generated prose.
+		tool := *item.WorkerTool
+		tool.ReadFile = nil
+		items[i].WorkerTool = &tool
+		if s.registerRead == nil || api.SetupAccess(ctx) != "native" || item.WorkerReadLocation == "" ||
+			tool.Kind != "read" || item.Status != "completed" || item.ID == "" || item.TurnKey == "" {
+			continue
+		}
+		if task.ID == "" {
+			task.ID = id
+			if owner, ok := view.(interface{ LocalWorkerWorkspace(string) string }); ok {
+				task.Workspace = owner.LocalWorkerWorkspace(id)
+			}
+		}
+		if task.Workspace != "" {
+			tool.ReadFile = s.registerRead(task, item)
+		}
+	}
+}
+
+func (s *Service) presentWorkerConversation(ctx context.Context, view api.WorkerTaskViewer, id string, conversation *api.TaskConversation) {
 	if conversation == nil || conversation.History == nil || len(conversation.History.Items) == 0 {
 		return
 	}
@@ -103,6 +138,7 @@ func presentWorkerConversation(conversation *api.TaskConversation) {
 	for i := range items {
 		items[i] = presentInlineChatLinks(items[i])
 	}
+	s.presentReads(ctx, view, id, items)
 	conversation.History.Items = items
 }
 
@@ -143,10 +179,11 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	// Remote approval IDs have already been scoped by the machine route.
 	out.Approvals = v.Approvals
-	out.Items = s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions)
+	out.Items = slices.Clone(s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions))
 	for i := range out.Items {
 		out.Items[i] = presentInlineChatLinks(out.Items[i])
 	}
+	s.presentReads(ctx, view, id, out.Items)
 	if v.State.Activity == "active" {
 		out.ActiveTurnKey = v.State.TurnKey
 	}

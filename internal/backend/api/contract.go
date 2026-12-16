@@ -105,6 +105,9 @@ type Review struct {
 	Rationale string `json:"rationale"`
 }
 type Item struct {
+	// Only an adapter's structured location can nominate a local Worker read.
+	// It is never an artifact, a peer-supplied path or a renderer argument.
+	WorkerReadLocation string `json:"-"`
 	// ChatOwner is opaque provenance from the native adapter. Only the host's
 	// ChatHistoryOnly marks recovered native output without publishable freshness.
 	ChatHistoryOnly bool `json:"-"`

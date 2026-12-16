@@ -27,7 +27,27 @@ func (e *Engine) updateWorkerTool(s *session, t *turn, call wire.SessionToolCall
 		value := string(*call.Status)
 		status = &value
 	}
+	if call.Locations != nil {
+		path := ""
+		if len(call.Locations) == 1 {
+			path = call.Locations[0].Path
+		}
+		s.workerLocation(t.id+"/tool/"+string(call.ToolCallId), path)
+	}
 	e.workerTool(s, t, string(call.ToolCallId), call.Title, kind, status, workerToolContent(call.Content), call.Content != nil, false)
+}
+
+// Persist separately from public tool payloads so location hints never
+// cross the peer wire. Sparse updates retain the original exact location.
+func (s *session) workerLocation(id, path string) {
+	if path == "" || len(path) > 4096 {
+		delete(s.WorkerReadLocations, id)
+		return
+	}
+	if s.WorkerReadLocations == nil {
+		s.WorkerReadLocations = map[string]string{}
+	}
+	s.WorkerReadLocations[id] = path
 }
 
 // A call ID is unique within an ACP session. After the original turn has
@@ -73,6 +93,9 @@ func (e *Engine) workerTool(s *session, t *turn, nativeID string, title, kind, s
 		tool.Title = api.BoundWorkerText(*title, 512)
 	}
 	if kind != nil {
+		if *kind != "read" {
+			delete(s.WorkerReadLocations, id)
+		}
 		tool.Kind = *kind
 	}
 	if status != nil {
