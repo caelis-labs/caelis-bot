@@ -1,4 +1,4 @@
-import {Component, createContext, lazy, Suspense, useContext, type ReactNode} from 'react';
+import {Component, createContext, lazy, Suspense, useContext, useLayoutEffect, useState, type ReactNode} from 'react';
 
 import type {ChatA2uiDiagnostic} from './chat-a2ui-compile';
 import {useI18n} from './i18n';
@@ -9,6 +9,10 @@ import {CardSlot} from './ChatA2uiViewport';
 export const ChatA2uiMount = createContext(true);
 
 const ExpressSurface = lazy(() => import('./ExpressChatSurface'));
+const Recover = lazy(async () => {
+ const {recoverChatText} = await import('./chat-a2ui-recovery');
+ return {default: ({body}: {body: string}) => <StaticCard text={recoverChatText(body)}/>};
+});
 
 export function A2uiSource({source}: {source: string}) {
  return <pre className="chat-a2ui-source"><code>{source}</code></pre>;
@@ -36,23 +40,47 @@ export function A2uiFailure({source, diagnostic, authoring, attachment, notice}:
  </div>;
 }
 
+// Replace the entire source-keyed slot on failure. Leaving an empty slot
+// would reserve space and retry the failed renderer on every scroll.
+const ReplaceCard = createContext<((text: string) => void) | null>(null);
+
+function StaticCard({text = ''}: {text?: string}) {
+ const replace = useContext(ReplaceCard);
+ useLayoutEffect(() => replace?.(text), [replace, text]);
+ return null;
+}
+
+export function ChatA2uiSlot({children, file}: {children: ReactNode; file?: boolean}) {
+ const visible = useContext(ChatA2uiMount);
+ const [text, replace] = useState<string>();
+ if (text !== undefined) return text ? <p className="chat-a2ui-static">{text}</p> : null;
+ const slot = <CardSlot active={visible}><ReplaceCard.Provider value={replace}>{children}</ReplaceCard.Provider></CardSlot>;
+ return file ? <div className="chat-a2ui-file markdown-body">{slot}</div> : slot;
+}
+
 class BlockBoundary extends Component<{fallback: ReactNode; children: ReactNode}, {failed: boolean}> {
  state = {failed: false};
  static getDerivedStateFromError() { return {failed: true}; }
  render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-export function ChatA2uiBlock({source, body, closed, receiving, permitted, replyKey, authoring}: {
- source: string; body: string; closed: boolean; receiving: boolean; permitted: boolean; replyKey?: string; authoring?: boolean;
-}) {
+type ContentProps = {source: string; body: string; receiving: boolean; replyKey?: string; authoring?: boolean};
+
+export function ChatA2uiBlock({closed, permitted, ...props}: ContentProps & {closed: boolean; permitted: boolean}) {
+ if (!permitted || !closed && props.receiving) return null;
+ if (!closed) return props.authoring ? <A2uiFailure authoring source={props.source}/> : null;
+ return <ChatA2uiSlot key={props.source}><ChatA2uiContent {...props}/></ChatA2uiSlot>;
+}
+
+export function ChatA2uiContent(props: ContentProps) {
  const {t} = useI18n();
- const visible = useContext(ChatA2uiMount);
- if (!permitted || !closed && receiving) return null;
- const notice = !closed || !body ? t('chat.a2uiIncomplete') : !canRenderChatA2ui(globalThis) ? t('chat.a2uiUnsupported') : undefined;
- const fallback = <A2uiFailure source={source}/>;
- return <CardSlot key={source} active={visible}>
-  {notice ? <A2uiFailure source={source} notice={notice}/> : <BlockBoundary fallback={fallback}>
-   <Suspense fallback={null}><ExpressSurface body={body} source={source} authoring={authoring} fallback={fallback} replyKey={replyKey} receiving={receiving}/></Suspense>
-  </BlockBoundary>}
- </CardSlot>;
+ const notice = !props.body ? t('chat.a2uiIncomplete') : !canRenderChatA2ui(globalThis) ? t('chat.a2uiUnsupported') : undefined;
+ const fallback = props.authoring ? <A2uiFailure authoring source={props.source} notice={notice}/> :
+  <BlockBoundary fallback={<StaticCard/>}>
+   <Suspense fallback={null}><Recover body={props.body}/></Suspense>
+  </BlockBoundary>;
+ if (notice) return fallback;
+ return <BlockBoundary fallback={fallback}>
+  <Suspense fallback={null}><ExpressSurface {...props} fallback={fallback}/></Suspense>
+ </BlockBoundary>;
 }

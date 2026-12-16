@@ -168,8 +168,10 @@ the original message's Session. An unavailable original shows refusal in its
 own interaction. Local control updates and reading history make no deliveries.
 The composer draft remains independent. The card stays editable after sending, and reopening history renders its initial values
 without sending anything. Saved root `Form` replies continue to work. The pet bubble
-shows the prose. On desktop, unavailable cards offer expandable source and validation
-details. Text channels display a short unavailable-card label.
+shows the prose. Desktop and Web chat replace failed cards with bounded
+literal text or table rows from unconditional layouts. Otherwise they drop the
+slot. Only the authoring preview exposes source and validation diagnostics.
+Text channels display a short unavailable-card label.
 
 The desktop chat fusion browser fixture uses the built React frontend and an
 isolated loopback transport to the Go chat service. Build with
@@ -199,9 +201,16 @@ run `BOT_PREVIEW_FIXTURE=worker-tabs BOT_PREVIEW_SURFACE=context BOT_PREVIEW_WID
 
 For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
 
+The checker uses the same pinned Express parser and strict v1.0 processor as chat.
+The Bot catalog defines `compare` (required `op`, optional operands) and
+`FlowChart` (forward links only). These constraints belong to this catalog.
+On success, optional `notes` identify a Row or Column that places a Button's
+Text child beside the Button. Shared references remain valid. The checker
+does not run actions or guarantee that dynamic values will render.
+
 Open [media sources](../script/fixtures/a2ui/media-sources.a2ui) and choose its [companion image](../script/fixtures/a2ui/companion-landscape.svg) to try data binding and remote fallback offline. The example's reserved remote URL is replaced with synthetic media by the fixtures. Run the native chat fixture above with `BOT_PREVIEW_A2UI_CASE=media`, or run `A2UI_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node script/chat-a2ui-author-preview-browser.mjs` after building the frontend for hosted and offline file preview coverage.
 
-In Caelis and Codex, put a standalone Markdown link such as `[Summary](card.a2ui)` in the assistant reply. Bot retains the Notebook file at that paragraph. Append the checker's `#sha256=…` fragment to require the exact checked bytes. The retained definition survives later draft edits and history reload. Restoring a missing definition requires a matching pin. Desktop also renders a pinned absolute link outside Notebook through a local handle while the original file remains available. Unpinned links outside Notebook remain ordinary files. Web and remote Workers cannot use that handle. Current button, input and tab state is temporary. The SDK limits structural depth to 50. Bot chat limits expressions to five nested calls per branch. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
+In Caelis and Codex, put a standalone Markdown link such as `[Summary](card.a2ui)` in the assistant reply. Bot retains the Notebook file and displays just the card at that paragraph. Include the link within a sentence to offer an ordinary file link. Append the checker's `#sha256=…` fragment to require the exact checked bytes. The retained definition survives later draft edits and history reload. Restoring a missing definition requires a matching pin. Desktop also renders a pinned absolute link outside Notebook through a local handle while the original file remains available. Unpinned links outside Notebook remain ordinary files. Web and remote Workers cannot use that handle. Current button, input and tab state is temporary. The SDK limits structural depth to 50. Bot chat limits expressions to five nested calls per branch. Component references use SDK topology validation, with a separate Bot render budget for expanded instances.
 
 Desktop and Web render cards as the reader scrolls, including cards after the
 first 12 in a reply. Telegram and Weixin project at most 12 cards per reply,
@@ -211,6 +220,11 @@ is the seventh card in the multi-card regression. [Flow and timeline](../script/
 exercises a branching flow, dated events and a 30-day trend. Line and bar charts
 accept up to 60 inline labels and points per series. Bound arrays, ordinary
 lists and pie slices keep the 12-entry limit.
+
+After the frontend build, run `node script/chat-a2ui-scroll-browser.mjs --recovery`
+for synthetic desktop and Web checks of pinned file placement, streaming,
+failed reads, renderer exceptions, static recovery, omission and replay.
+Screenshots are under `.cache/a2ui-scroll/`.
 
 Run `npm run build` and `node script/chat-a2ui-scroll-browser.mjs` with Node 24
 and local Chrome (`CHROME_PATH` overrides detection). The test serves the built
