@@ -187,6 +187,9 @@ the returned `localPath`; the response also gives SHA-256, name, size, `cached`
 and `fetchedAt`. Cached files remain readable offline. State when verification
 uses cached bytes that may not be the latest remote version.
 
+For a standalone Notebook delivery, follow [Resources](resources.md) and
+use the optional `notebook: true` on that file read.
+
 To show a local Worker deliverable in desktop chat, link to its confirmed
 absolute local path and preserve the user's label. See [Resources](resources.md).
 For a remote Worker, first obtain a checked local copy via `tasks` `read` with `file`

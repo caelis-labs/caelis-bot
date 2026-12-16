@@ -14,6 +14,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 	"github.com/caelis-labs/caelis-bot/internal/messageimage"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -140,6 +141,20 @@ func (s Projector) chatLink(messageID, destination, name string) (api.ChatLink, 
 		return s.chatA2uiLink(messageID, destination, path, digest)
 	}
 	link := api.ChatLink{Destination: destination, File: api.Artifact{Name: filepath.Base(path)}}
+	if snapshot, ok := notebook.RetainSnapshot(s.Notebook, path, s.History); ok {
+		id := notebook.SnapshotPrefix + s.opaque(messageID, path)
+		if s.Register(id, snapshot) {
+			link.File.ID = id
+			if markdownfile.IsImageExt(path) {
+				if s.History {
+					link.Image = &api.MediaImage{Name: filepath.Base(path), ID: messageimage.ResultImageID(id)}
+				} else {
+					link.Source = ImageSource(filepath.Dir(snapshot), snapshot)
+				}
+			}
+		}
+		return link, true
+	}
 	if s.History && notebookRelative(s.Notebook, scope) && markdownfile.IsImageExt(scope) {
 		link.Image = s.historicalImage(messageID, path)
 		return link, true
@@ -175,6 +190,10 @@ func (s Projector) RestoreImages(item *api.Item) {
 	for i := range item.Links {
 		link := &item.Links[i]
 		if link.Source != nil || link.Image != nil || link.File.ID == "" || link.File.A2UI {
+			continue
+		}
+		if strings.HasPrefix(link.File.ID, notebook.SnapshotPrefix) && markdownfile.IsImageExt(s.Artifacts[link.File.ID]) {
+			link.Image = &api.MediaImage{Name: link.File.Name, ID: messageimage.ResultImageID(link.File.ID)}
 			continue
 		}
 		path := s.Artifacts[CitationPrefix+link.File.ID]

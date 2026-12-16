@@ -97,7 +97,7 @@ func (v *Vault) Refresh(ctx context.Context, now time.Time) error {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if path != "." && strings.HasPrefix(entry.Name(), ".") {
+		if path == "artifacts" || path == "cards" || path == HistoryDirectory || path != "." && strings.HasPrefix(entry.Name(), ".") {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

@@ -16,6 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 func projectPublishedArtifact(v *view, turn string, raw json.RawMessage) {
@@ -121,6 +122,11 @@ func (s *Session) Artifact(id string) (string, error) {
 
 func (s *Session) ArtifactWithHistory(id string, find func(context.Context, string) (api.Item, error)) (string, error) {
 	s.mu.Lock()
+	if strings.HasPrefix(id, notebook.SnapshotPrefix) {
+		retained := s.state.ChatFiles[id]
+		s.mu.Unlock()
+		return notebook.VerifiedSnapshot(retained)
+	}
 	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
 		path := s.state.ChatFiles[id]
 		s.mu.Unlock()

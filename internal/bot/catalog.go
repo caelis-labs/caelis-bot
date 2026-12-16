@@ -19,7 +19,7 @@ func taskDefinitions() []api.ToolDefinition {
 			tc.Branch("read", tc.Schema{"task": text(256), "view": tc.Enum("status")}, "task", "view"),
 			tc.Branch("read", tc.Schema{"task": text(256), "view": tc.Enum("history", "preview"), "offset": tc.Integer(0, 1000000), "limit": tc.Integer(1, workerread.MessageLimit), "messageId": text(512), "cursor": tc.String("Opaque nextCursor for this history page")}, "task", "view"),
 			tc.Branch("read", tc.Schema{"task": text(256), "requestId": requestID()}, "task", "requestId"),
-			tc.Branch("read", tc.Schema{"task": text(256), "file": text(2048)}, "task", "file"),
+			tc.Branch("read", tc.Schema{"task": text(256), "file": text(2048), "notebook": tc.Schema{"type": "boolean", "description": "Stage a standalone result for delivery in Notebook. See bot-core resources."}}, "task", "file"),
 			tc.Branch("stop", tc.Schema{"task": text(256)}, "task"))),
 		tc.Definition("models", "List delegatable Worker models on an environment (local by default), or list environments. Use the exact profile ID and model.efforts for new work. An empty effort list offers no verified choice. Refresh only one source. Remote selection requires user direction.", tc.Request(
 			tc.Branch("list", tc.Schema{"environment": text(256), "source": tc.String("Optional exact runtime source. Reads only this source and can load an undiscovered ACP catalog."), "refresh": tc.Schema{"type": "boolean", "description": "Refresh the specified source only"}, "cursor": tc.String("Opaque nextCursor for the original model profile catalog")}), tc.Branch("environments", tc.Schema{"cursor": tc.String("Opaque nextCursor for original JSON")}))),

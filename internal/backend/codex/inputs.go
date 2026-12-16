@@ -16,6 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
 type nativeReference struct {
@@ -162,6 +163,11 @@ func (s *Session) Artifact(id string) (string, error) {
 	s.mu.Lock()
 	path, ok := s.artifacts[id]
 	directory := s.opts.Directory
+	if strings.HasPrefix(id, notebook.SnapshotPrefix) {
+		retained := s.artifacts[id]
+		s.mu.Unlock()
+		return notebook.VerifiedSnapshot(retained)
+	}
 	if strings.HasPrefix(id, chatfile.A2UIPrefix) {
 		s.mu.Unlock()
 		return chatfile.VerifiedA2UI(path)

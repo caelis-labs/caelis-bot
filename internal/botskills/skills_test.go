@@ -103,6 +103,7 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 			"events.md":       {"New external event callbacks are retired", "letter:<id>", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
 			"follow-ups.md":   {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},
 			"reminders.md":    {"legacy callback letters"},
+			"resources.md":    {"artifacts/YYYY/MM/DD/", "cards/YYYY/MM/DD/", `"notebook":true`, "30 full local calendar days", ".keep", ".in-use", "system temporary", "cancellation", "AGENTS.md", "INDEX.md", "ChatHistory/", ".attachments/"},
 			"recovery.md":     {"one-shot timed wake", "letter:<id>"},
 		} {
 			body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", file))

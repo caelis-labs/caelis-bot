@@ -22,6 +22,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/eventcallback"
 	"github.com/caelis-labs/caelis-bot/internal/eventplan"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
@@ -92,6 +93,7 @@ type Runtime struct {
 	eventsErr        error
 	callbacks        *eventcallback.Service
 	callbackUnreg    func()
+	notebook         *notebook.Vault
 	dream            *dreamController  // guarded by step
 	idle             *idleConversation // configured before Start
 	handoff          *handoffStore     // application-private context seed
@@ -118,6 +120,9 @@ type Runtime struct {
 
 	continuity sync.Mutex // human ingress and final binding adoption; no native reads
 }
+
+// ConfigureNotebook binds the resident's workspace before tool admission.
+func (r *Runtime) ConfigureNotebook(v *notebook.Vault) { r.notebook = v }
 
 func (r *Runtime) ConfigureWorkerInteractions(port api.WorkerInteractionPort) {
 	r.mu.Lock()

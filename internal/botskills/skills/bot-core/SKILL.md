@@ -39,4 +39,4 @@ action to recover a missing result.
 
 - [Configure a private Skill, MCP server, plugin or computer interaction](references/plugins.md).
 - Connect a [remote Worker](references/remote-connections.md), [Telegram](references/telegram-setup.md) or [Weixin](references/weixin-setup.md).
-- [Reuse or clean up workspaces, artifacts, caches or downloads](references/resources.md).
+- [Manage Notebook files, deliverables, card sources, temporary work and cleanup](references/resources.md).

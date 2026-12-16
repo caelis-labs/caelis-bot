@@ -14,6 +14,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/notebook"
 	"github.com/caelis-labs/caelis-bot/internal/testutil"
 )
 
@@ -280,5 +281,50 @@ func TestResidentFileLinksRejectUnownedAndInvalidSources(t *testing.T) {
 		if len(s.state.ChatFiles) != 0 {
 			t.Fatal("non-final assistant content registered a file")
 		}
+	}
+}
+
+func TestNotebookSnapshotSurvivesResidentRestart(t *testing.T) {
+	root := t.TempDir()
+	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	source := filepath.Join(root, "source")
+	bytes := []byte("report")
+	if err := os.WriteFile(source, bytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	original, err := vault.StageWorkerFile("copy", api.TaskFileCopy{ID: "owned", Name: "result.csv", Bytes: int64(len(bytes)), Path: source, SHA256: digest(bytes)}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(vault.Path(), original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		historyFrames(w, wire.SessionFeedDelivery{Kind: "sync", Source: "exact"}, wire.SessionFeedDelivery{Kind: "append_page", Source: "exact", NextCursor: pointer("live"), Events: []wire.Envelope{historyMessage("answer", "turn", "[report]("+filepath.ToSlash(rel)+")")}})
+	})
+	s.tools = &api.ToolConnection{NotebookDirectory: vault.Path()}
+	if err := s.watch(t.Context(), s.client, "main", "instance"); err != io.EOF {
+		t.Fatal(err)
+	}
+	items := s.Snapshot().Items
+	if len(items) != 1 || len(items[0].Links) != 1 {
+		t.Fatal("no delivery")
+	}
+	id := items[0].Links[0].File.ID
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(Options{Directory: filepath.Dir(s.path)})
+	copy, err := restored.Artifact(id)
+	if err != nil || copy == original {
+		t.Fatal("no durable copy", err)
+	}
+	if got, err := os.ReadFile(copy); err != nil || string(got) != string(bytes) {
+		t.Fatal("wrong bytes", err)
 	}
 }

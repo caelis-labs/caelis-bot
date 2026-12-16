@@ -474,3 +474,22 @@ func TestManualWatchOrderPersistsWithoutReorderingHistory(t *testing.T) {
 		t.Fatal("failed move changed order", got)
 	}
 }
+
+func TestNotebookIdleIncludesUnconfirmedAndHiddenWork(t *testing.T) {
+	r := &record{View: api.Task{Status: "completed"}}
+	m := &Manager{state: state{Records: map[string]*record{"hidden": r}}}
+	if !m.NotebookIdle() {
+		t.Fatal("completed work")
+	}
+	for _, status := range []string{"unknown", "pending", "working", "awaiting_approval"} {
+		r.View.Status = status
+		if m.NotebookIdle() {
+			t.Fatal("ignored", status)
+		}
+	}
+	r.View.Status = "completed"
+	m.markInflight("hidden", true)
+	if m.NotebookIdle() {
+		t.Fatal("admission pending")
+	}
+}
