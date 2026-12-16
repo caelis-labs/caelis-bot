@@ -68,7 +68,7 @@ async page=>{
   }
   const first=page.locator('.worker-turn').first();
   await first.locator('.worker-turn-process > button').click();
-  await first.locator('.worker-tool-group > button').click();
+  check(await first.locator('.worker-tool-group').count()===0,surface+' nested a single command');
   await first.locator('.worker-tool-details > button').click();
   check(await first.getByText('合成工具输出 1',{exact:true}).isVisible(),surface+' lost the historical tool output');
   check(await first.getByText('本轮结果 1',{exact:true}).isVisible(),surface+' hid the final answer inside the tool process');

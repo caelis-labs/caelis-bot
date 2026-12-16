@@ -321,3 +321,53 @@ func TestWorkerReceiptReadIssuesPreserveUnknownDelivery(t *testing.T) {
 		check("unavailable")
 	}
 }
+
+type readFixture struct{ workerViewFixture }
+
+func (f readFixture) LocalWorkerWorkspace(id string) string {
+	if id == "local" {
+		return "/workspace"
+	}
+	return ""
+}
+func (f readFixture) ReadTaskConversation(context.Context, string) (api.TaskConversation, error) {
+	return api.TaskConversation{History: &api.WorkerHistory{Items: f.observation.Items}}, nil
+}
+func TestWorkerReadNativeHistoryAndObservation(t *testing.T) {
+	s := NewService(nil, nil, nil, nil, nil)
+	tool := &api.WorkerTool{Kind: "read", Title: "example.ts", ReadFile: &api.WorkerReadFile{ID: "forged"}}
+	row := api.Item{TurnKey: "turn", ID: "read", Status: "completed", Kind: "tool", WorkerTool: tool, WorkerReadLocation: "data/example.ts"}
+	f := readFixture{workerViewFixture{observation: api.WorkObservation{Items: []api.Item{row}}}}
+	s.ConfigureWorkerTaskView(f)
+	ConfigureWorkerReads(s, func(task api.Task, item api.Item) *api.WorkerReadFile {
+		if task.ID != "local" || task.Workspace != "/workspace" || item.WorkerReadLocation != "data/example.ts" {
+			t.Fatal("wrong owner or path")
+		}
+		return &api.WorkerReadFile{ID: "verified"}
+	})
+	check := func(ctx context.Context, id string, allowed bool) {
+		t.Helper()
+		h, e := s.WorkerTaskHistory(ctx, id, "")
+		v, err := s.WorkerTaskObservation(ctx, id)
+		if err != nil || e != nil {
+			t.Fatal(err, e)
+		}
+		for _, item := range []api.Item{v.Items[0], h.History.Items[0]} {
+			ref := item.WorkerTool.ReadFile
+			if (ref != nil) != allowed || ref != nil && ref.ID != "verified" {
+				t.Fatal("invalid reference", ref)
+			}
+			if b, _ := json.Marshal(item); strings.Contains(string(b), "data/example.ts") {
+				t.Fatal("private hint in JSON")
+			}
+		}
+	}
+	check(t.Context(), "local", true)
+	check(t.Context(), "remote", false)
+	check(api.WithSetupAccess(t.Context(), "web:owner"), "local", false)
+	tool.Kind = "execute"
+	check(t.Context(), "local", false)
+	tool.Kind = "read"
+	f.observation.Items[0].WorkerReadLocation = ""
+	check(t.Context(), "local", false)
+}

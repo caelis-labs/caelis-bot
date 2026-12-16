@@ -259,7 +259,7 @@ async page=>{
  }),'full-message copy must sit below the user disclosure');
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','completed turn 1 should default to collapsed');
  check((await turn1El.locator(':scope > .worker-turn-process > button').textContent()).trim()==='用时 1m 3s','turn 1 collapsed trigger label mismatch');
- check(await turn1El.locator('[data-worker-message="t1-progress-1"]').isVisible(),'collapsed turn 1 lost its opening reply');
+ check(await turn1El.locator('[data-worker-message="t1-progress-1"]').count()===0,'collapsed turn 1 leaked its opening plan');
  check(await turn1El.locator('[data-worker-message="t1-progress-2"]').count()===0,'collapsed turn 1 leaked intermediate progress outside');
  check(await turn1El.locator('[data-worker-message="t1-final"]').count()===1,'turn 1 final reply missing or duplicated');
  check(await turn1El.locator('button[role="link"][title="https://example.com/release-notes"]').count()===1,'turn 1 final reply lost link');
@@ -274,11 +274,11 @@ async page=>{
  ));
  check(JSON.stringify(turn2Order)===JSON.stringify([
   't2-progress-1',
-  '已读取文件并运行命令',
+  '已读取文件并运行了命令',
   't2-progress-2',
   '已编辑文件',
   't2-progress-3',
-  '已调用工具',
+  '正在使用工具',
  ]),'running turn 2 order or tool summaries mismatch: '+JSON.stringify(turn2Order));
  check(await page.locator('.worker-group-count').count()===0,'tool group count should be omitted');
  const groupTexts=await turn2El.locator('.worker-group-label').allTextContents();
@@ -309,7 +309,7 @@ async page=>{
   't1-progress-1',
   '已读取文件并编辑文件',
   't1-progress-2',
-  '已运行命令',
+  't1-exec-1',
  ]),'expanded turn 1 process order mismatch: '+JSON.stringify(t1ProcessOrder));
  check(await turn1El.locator('[data-worker-message="t1-final"]').count()===1,'expanding turn 1 duplicated final reply');
  await page.mouse.move(0,0);
@@ -354,7 +354,7 @@ async page=>{
  await turn2El.locator('[data-worker-message="t2-final"]').waitFor();
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','reopened turn 1 did not default to collapsed');
  check(await turn2El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','reopened turn 2 did not default to collapsed');
- check(await page.locator('.worker-chat [data-worker-message]').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage)).then(ids=>JSON.stringify(ids)===JSON.stringify(['t1-input','t1-progress-1','t1-final','t2-input','t2-progress-1','t2-final'])),'reopened collapsed view should show inputs, opening and final replies outside');
+ check(await page.locator('.worker-chat [data-worker-message]').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage)).then(ids=>JSON.stringify(ids)===JSON.stringify(['t1-input','t1-final','t2-input','t2-final'])),'reopened collapsed view should show only inputs and final replies');
  await page.screenshot({path:`${out}/04-completed-collapsed-dark.png`});
 
  // Light mode completed collapsed screenshot.

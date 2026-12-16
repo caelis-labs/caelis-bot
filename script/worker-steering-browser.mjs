@@ -42,8 +42,8 @@ async page=>{
  check(await button.getAttribute('aria-expanded')==='true','prepend lost explicit expansion');
  const verify=async open=>{
   check(await button.textContent()==='用时 43m 10s','missing or repeated turn duration');
-  const rows=await page.locator('.worker-turn article,.worker-tool-group').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage??'tool'));
-  const expected=open?[...first,...last].map(item=>item.workerTool?'tool':item.id):['input','lead','steer','counts','again','suggest','final'];
+  const rows=await page.locator('.worker-turn article,.worker-tool-group,.worker-turn-process-body > .worker-command').evaluateAll(nodes=>nodes.map(n=>n.matches('article')?n.dataset.workerMessage:'tool'));
+  const expected=open?[...first,...last].map(item=>item.workerTool?'tool':item.id):['input','steer','again','final'];
   check(rows.join()===expected.join(),'unexpected message sequence '+rows);
   check(await page.locator('.worker-turn').evaluate(node=>{
    const label=node.querySelector('.worker-turn-process-label');

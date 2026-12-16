@@ -3,6 +3,10 @@
   --worker-measure: 800px;
 }
 
+.desktop-worker-detail .worker-workbench {
+  --worker-measure: 100%;
+}
+
 .worker-workbench .worker-chat-heading {
   padding: 14px max(var(--worker-gutter), calc((100% - var(--worker-measure)) / 2 + var(--worker-gutter)));
   min-height: 68px;
@@ -91,16 +95,19 @@
   white-space: nowrap;
 }
 
-.worker-turn-process-body {
-  margin: 4px 0 8px;
+.worker-turn-process-body:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block-start: 4px;
 }
 
-.worker-turn-process-body .worker-message {
-  margin-bottom: 10px;
+.worker-turn-process-body > :is(.worker-message, .worker-tool-group) {
+  margin-block: 0;
 }
 
-.worker-turn-process-body > :last-child {
-  margin-bottom: 0;
+.worker-turn-process-body > .worker-message:not(:first-child),
+.worker-turn-process-body > .worker-message + * {
+  margin-block-start: 6px;
 }
 
 .worker-turn-terminal {
@@ -218,6 +225,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.worker-images .worker-group-label { flex: none; }
+.worker-image-files {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .worker-images:not(:hover, :focus-within) .worker-image-files:not(:has([role="status"])) {
+    opacity: 0;
+  }
+}
+
 .worker-caret {
   color: var(--muted);
 }
@@ -227,7 +248,7 @@
 }
 
 .worker-tool-rows {
-  margin: 1px 0 4px 13px;
+  margin: 1px 0 0 13px;
   padding-inline-start: 7px;
   border-inline-start: 1px solid var(--caelis-border-subtle);
 }
@@ -263,6 +284,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.worker-read-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  /* WebKit may clip text decoration inside an ellipsized button. */
+  border-bottom: 1px dotted color-mix(in srgb, currentColor 55%, transparent);
+  cursor: pointer;
+}
+.worker-read-link:is(:hover,:focus-visible) { color: var(--text); border-bottom-style: solid; }
 
 .worker-tool-title[data-code] {
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -341,8 +374,7 @@
   margin: 0 0 8px;
 }
 
-.worker-diff figcaption,
-.worker-exit-code {
+.worker-diff figcaption {
   margin: 0;
   padding: 6px 9px;
   color: var(--muted);
@@ -412,6 +444,11 @@
 
 .worker-workbench .worker-chat-latest:hover {
   background: var(--caelis-hover);
+}
+
+/* Keep the return button above the collapsed request bar and its gap. */
+.worker-workbench:has(> .worker-controls .interaction-trigger:not([hidden])) .worker-chat-latest {
+  bottom: calc(8px + 32px + 8px);
 }
 
 .worker-workbench .worker-chat-scroll:focus-visible {
@@ -611,7 +648,7 @@
 .worker-command > .worker-disclosure { gap: 6px; }
 .worker-command > .worker-disclosure .worker-tool-title { unicode-bidi: isolate; }
 .worker-command > div:not([hidden]) {
-  margin: 3px 6px 9px;
+  margin: 3px 6px 4px;
   border-radius: 10px;
   border: 1px solid var(--caelis-border-subtle);
   background: var(--wash);
@@ -622,12 +659,19 @@
 .worker-command-heading,
 .worker-command-result {
   display: flex;
-  align-items: center;
-  padding: 5px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
 }
-.worker-command-heading { justify-content: space-between; min-height: 30px; }
-.worker-command-result { justify-content: end; }
-.worker-command[data-state="failed"] :is(.worker-command-result,.worker-tool-action) { color: var(--error); }
+.worker-command-heading { padding: 8px 10px 4px; }
+.worker-command-result { justify-content: end; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.worker-command-result[data-failed] > :first-child { color: var(--error); }
+.worker-command-line {
+  display: flex;
+  align-items: flex-start;
+  padding-inline-end: 4px;
+}
+.worker-command-line .copy-text { flex: none; }
 .worker-command .worker-command-original,
 .worker-command .worker-log-frame,
 .worker-command .worker-tool-output {
@@ -637,6 +681,9 @@
   border-radius: 0;
 }
 .worker-command .worker-command-original {
+  flex: 1;
+  min-width: 0;
+  padding-block: 5px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;

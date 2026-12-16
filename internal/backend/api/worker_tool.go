@@ -5,9 +5,17 @@ import (
 	"unicode/utf8"
 )
 
+// WorkerReadFile is a desktop-only, session-scoped reader selection.
+type WorkerReadFile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 // WorkerTool carries typed display data without granting access to a path,
 // terminal, tool invocation, or native request.
 type WorkerTool struct {
+	ReadFile *WorkerReadFile `json:"readFile,omitempty"`
 	// Command is the native display string. It must never be used for execution or approval.
 	Command          string             `json:"command,omitempty"`
 	CommandTruncated bool               `json:"commandTruncated,omitempty"`

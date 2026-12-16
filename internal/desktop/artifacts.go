@@ -74,6 +74,14 @@ func (s *Service) ShowArtifactPreview(id string) error {
 }
 
 func (s *Service) artifactPreviewCopy(id string) (api.TaskFileCopy, error) {
+	if strings.HasPrefix(id, workerReadPrefix) {
+		file, err := s.openWorkerRead(id)
+		if err != nil {
+			return api.TaskFileCopy{}, err
+		}
+		defer file.Close()
+		return api.TaskFileCopy{Path: file.Name(), Name: filepath.Base(file.Name())}, nil
+	}
 	if s.resolveArtifactCopy == nil {
 		path, err := s.artifactPath(id)
 		return api.TaskFileCopy{Path: path, Name: filepath.Base(path)}, err
@@ -134,6 +142,10 @@ func readArtifactText(path string, limit int64, partial bool) (ArtifactPreview, 
 		return ArtifactPreview{}, errors.New("文件已不可用")
 	}
 	defer f.Close()
+	return readArtifactFile(f, limit, partial)
+}
+
+func readArtifactFile(f *os.File, limit int64, partial bool) (ArtifactPreview, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return ArtifactPreview{}, errors.New("文件已不可用")
