@@ -39,7 +39,7 @@ const checkFeedback=async()=>{
  await wait(()=>row('new')&&row('old')?.querySelector('.artifact-link'),'history');
  const [first,second]=row('old').querySelectorAll('.artifact-link');
  const [notes,website]=row('old').querySelectorAll('.message-link');
- const open=()=>click(first,'OpenArtifact',file.id);
+ const open=()=>click(first,'ShowArtifactPreview',file.id);
  website.click();
  const panel=await wait(()=>document.querySelector('.chat-feedback'),'unrelated panel feedback');
  const panelText=panel.textContent;
@@ -50,7 +50,7 @@ const checkFeedback=async()=>{
  await wait(()=>feedback(first),'failure at original file');
  check(first.isConnected&&document.getElementById(first.getAttribute('aria-describedby'))===feedback(first).querySelector('[role=status]'),'file association');
  await (await open())(false);
- await (await click(second,'OpenArtifact','other-file'))(false);
+ await (await click(second,'ShowArtifactPreview','other-file'))(false);
  await (await click(notes,'ShowArtifactPreview','notes'))(false);
  check(row('old').querySelectorAll('.artifact-feedback').length===3&&feedback(second)&&feedback(notes),'duplicate or misplaced feedback');
  check(!row('new').querySelector('.artifact-feedback')&&!row('latest').querySelector('.artifact-feedback'),'feedback escaped to later reply');

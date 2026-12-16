@@ -8,7 +8,8 @@ import {FileVideoIcon} from '@phosphor-icons/react/dist/csr/FileVideo';
 import {isPreviewImageName} from './message-url';
 import {useI18n} from './i18n';
 
-export const textFile=(name:string)=>/\.(a2ui|txt|md|markdown|json|jsonl|sql|log|csv|tsv|ya?ml|xml|toml|ini|sh|py|go|swift|js|ts|tsx|css|html)$/i.test(name);
+import {documentText as textFile} from './document-format';
+export {textFile};
 
 export function AttachmentPreview({name,summary,image=false}:{name:string;summary?:string;image?:boolean}){
  const {t}=useI18n();

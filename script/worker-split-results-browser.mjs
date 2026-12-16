@@ -196,7 +196,9 @@ async page=>{
   const file=images.getByRole('link',{name:'desktop-report.png'});
   check(await file.evaluate(link=>getComputedStyle(link.closest('.worker-image-files')).opacity==='1'),'hover hid the registered image');
   await file.click();
-  await page.waitForFunction(()=>window.openedImage==='report-preview');
+  await page.waitForFunction(()=>window.selectedFiles?.length===1);
+  check(await page.evaluate(()=>window.selectedFiles[0].length===1&&window.selectedFiles[0][0]==='report-preview'&&window.openedImage===undefined),
+   'registered image did not open exclusively in the reader');
   check(await images.getByRole('link').count()===1,'invented a link to an unregistered file');
   await file.blur();
   check(await at('check').locator('> button').count()===1,'single command hidden');
