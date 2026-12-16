@@ -70,6 +70,9 @@ func (a *fixtureAgent) Initialize(_ context.Context, _ wire.InitializeRequest) (
 		version += 2
 	}
 	response := wire.InitializeResponse{ProtocolVersion: version, AgentCapabilities: wire.AgentCapabilities{LoadSession: a.mode != "no-load"}}
+	if a.mode == "upload-input" {
+		response.AgentCapabilities.PromptCapabilities.Image = true
+	}
 	if a.mode == "bridge" || a.mode == "renamed-agent" {
 		title := " Fixture Agent v1 "
 		if a.mode == "renamed-agent" {
@@ -156,6 +159,13 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			text += block.Text.Text
 		}
 	}
+	if a.mode == "upload-input" {
+		data, err := json.Marshal(in.Prompt)
+		if err != nil {
+			return wire.PromptResponse{}, err
+		}
+		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, string(data))
+	}
 	if a.mode == "resident-input" {
 		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, text)
 	}
@@ -208,6 +218,10 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			case <-tick.C:
 			}
 		}
+	}
+	if a.mode == "memory-input" {
+		// Echo this request only, even after an accepted turn or session/load.
+		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, a.update(ctx, in.SessionId, text)
 	}
 	if strings.Contains(text, "rpc-refusal") {
 		return wire.PromptResponse{}, wire.NewInvalidParams(nil)

@@ -17,10 +17,9 @@ func (s Submission) AttachmentText(fileCount int) ([]string, error) {
 		return nil, invalid
 	}
 	model := s.ModelInputText()
-	prefix := s.ModelQuotePrefix()
-	if s.ModelInputOverride != "" {
-		prefix = "" // The remote upload path appends metadata to the original text.
-	}
+	// Offsets refer only to the visible body. Retention appends metadata
+	// to the complete quoted input. Never search for body text inside a quote.
+	prefix := s.quotePrefix()
 	suffix, ok := strings.CutPrefix(model, prefix+s.Text)
 	if !ok {
 		return nil, invalid

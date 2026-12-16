@@ -61,13 +61,7 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 	if in.ID == "" || in.Text == "" && len(files) == 0 {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, errors.New("ACP input requires a request ID and content.")
 	}
-	text := in.Text
-	if in.ModelInputOverride != "" {
-		text = in.ModelInputOverride
-	}
-	if in.Quoted != nil {
-		text = in.ModelQuotePrefix() + text
-	}
+	text := in.ModelInputText()
 	chunks, err := in.AttachmentText(len(files))
 	if err != nil {
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
