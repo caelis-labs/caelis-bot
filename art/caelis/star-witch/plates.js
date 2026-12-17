@@ -19,7 +19,10 @@ export function rearHairSwitch(root){
  for(let i=0;i<position.count;i++)if(position.getY(i)<1.115)long.add(find(i));
  const retained=Array.from(index.array).filter(i=>!long.has(find(i)));
  if(!long.size||!retained.length)throw Error('Unexpected hair topology');
- return hide=>hair.setIndex(hide?retained:index);
+ hair.setIndex(retained);
+ const short=hair.index;
+ hair.setIndex(index);
+ return hide=>hair.setIndex(hide?short:index);
 }
 
 const board=(width,height)=>{

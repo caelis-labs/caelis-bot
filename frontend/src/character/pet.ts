@@ -50,16 +50,21 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  function draw(now=performance.now(),forceMask=false) {
   if(!canDraw())return;
   current!.motion.view();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);
-  // At most 15 mask readbacks per second; coalesce IPC while a request is pending.
-  if(forceMask||now-lastMask>=1000/15){lastMask=now;updateMask();}
+  // With only gentle breathing, the two-pixel hit tolerance covers the
+  // intervening frame. Keep full precision on interaction and pose changes.
+  const maskInterval=rest.sleeping?180:1000/15;
+  if(forceMask||now-lastMask>=maskInterval){lastMask=now;updateMask();}
  }
  function tick(now:number) {
   frame=0;if(!animates())return;
   const dt=Math.min((now-lastFrame)/1000,.1);lastFrame=now;
   const {character,motion}=current!;
   const eligible=!!character.presentation.rig&&activity==='idle'&&!character.player.oneShot&&!interactionBusy(context)&&!context?.pointer.hovering;
+  const asleep=rest.sleeping;
   const depth=rest.update(now,new Date().getHours(),eligible,reduced.matches);
-  motion.update(dt,now,activity,context,depth);draw(now);schedule();
+  motion.update(dt,now,activity,context,depth);
+  // The still pose may be the last frame for hours. Always publish its mask.
+  draw(now,asleep!==rest.sleeping);schedule();
  }
  function schedule() {
   // A reduced-motion nap is one still frame. The next local minute or

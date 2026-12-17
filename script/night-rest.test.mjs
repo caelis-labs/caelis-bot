@@ -10,7 +10,7 @@ after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
 const {characterSource,defaultCharacterKey:sage,localTimeKey:auto,starWitchKey:witch}=await load('assets');
 const {outfitAt}=await load('local-time');
-const {exchangeCostume}=await load('costume');
+const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
 const {FacialAnimation}=await load('face');
 const {CharacterMotion}=await load('character-motion');
@@ -59,6 +59,40 @@ test('visible quiet time gates drowsiness, waking resets it, reduced motion goes
  assert.ok(nap.depth>0);
  assert.equal(tick(3700),0,'a suspended window does not age into sleep');
  assert.equal(tick(1),0);
+});
+
+test('the raised-arm fit affects only the original cotton underarms and never accumulates',async()=>{
+ for(const key of [sage,witch]){
+  const actor=await model(key);
+  try{
+   const surfaces=[];
+   actor.root.traverse(mesh=>{
+    if(mesh.isSkinnedMesh){
+     const p=mesh.geometry.attributes.position;
+     surfaces.push({material:mesh.material.name,p,stock:p.array.slice()});
+    }
+   });
+   fitSageSleeves(actor.root);
+   let shifts=0;
+   for(const {material,p,stock} of surfaces){
+    if(Buffer.from(p.array.buffer,p.array.byteOffset,p.array.byteLength).equals(Buffer.from(stock.buffer)))continue;
+    assert.equal(key,sage);
+    assert.equal(material,'Caelis / garden cream cotton');
+    for(let i=0;i<p.count;i++){
+     const [x,y,z]=stock.subarray(3*i,3*i+3);
+     const delta=Math.hypot(x-p.getX(i),y-p.getY(i),z-p.getZ(i));
+     if(!delta)continue;
+     assert.ok(delta<=.012001);
+     assert.ok(Math.abs(Math.abs(x)-.162)<.11&&Math.abs(y-.905)<.115&&Math.abs(z+.016)<.155);
+     shifts++;
+    }
+    const once=p.array.slice();
+    fitSageSleeves(actor.root);
+    assert.deepEqual(p.array,once);
+   }
+   assert.equal(shifts>0,key===sage);
+  }finally{actor.dispose();}
+ }
 });
 
 test('the finished GLB keeps the face, hair, body, joints, morphs and original clips',async()=>{

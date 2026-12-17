@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 // Isolated browser checks with actual GLBs, the web CSP and an in-memory bridge.
 const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const [mode,dest,engine='chrome']=process.argv.slice(2);
-if(!['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles'].includes(mode)||!dest||!['chrome','webkit'].includes(engine))
+const measured=mode==='realtime'||mode==='realtime-quiet';
+const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
+const travel=mode==='travel'&&engine==='chrome';
+if((!measured&&!travel&&!deterministic.includes(mode))||!dest||!['chrome','webkit'].includes(engine))
  throw Error('Pass a case, output folder and chrome or webkit. See art/caelis/star-witch/README.md.');
 mkdirSync(dest,{recursive:true});
 const bundle=await build({configFile:false,publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{
@@ -12,7 +15,10 @@ const bundle=await build({configFile:false,publicDir:false,logLevel:'error',defi
 }});
 const script=bundle[0].output.find(f=>f.isEntry).code,css=bundle[0].output.find(f=>f.fileName.endsWith('.css')).source;
 const browser=engine==='chrome'?await chromium.launch({channel:process.env.CHROME_CHANNEL,headless:true}):await webkit.launch({headless:true});
-const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:'Asia/Shanghai',reducedMotion:mode==='quiet'?'reduce':'no-preference'});
+// Exercise actual requestAnimationFrame and timers without setting the host clock.
+const delta=23-new Date().getUTCHours();
+const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
+const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:travel?undefined:measured?zone:'Asia/Shanghai',reducedMotion:mode.endsWith('quiet')?'reduce':'no-preference'});
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
 const day='builtin:caelis',night=day+'/star-witch',auto=day+'/local-time';
@@ -67,9 +73,50 @@ await page.route('**/*',async route=>{
 });
 try{
  const starting=mode==='settings'?day:auto;
+ const session=travel?await page.context().newCDPSession(page):null;
+ if(session)await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
  if(mode==='cold')fail=true;
- await page.goto('https://fixture.invalid/?key='+encodeURIComponent(starting)+(mode==='settings'?'&settings=1&hour=21':['quiet','cold','rest'].includes(mode)?'&hour=23':''));
- if(mode==='settings'){
+ await page.goto('https://fixture.invalid/?key='+encodeURIComponent(starting)+(measured?'&measured':mode==='settings'?'&settings=1&hour=21':['quiet','cold','rest','masks','masks-quiet'].includes(mode)?'&hour=23':''));
+ if(measured){
+  await see(night);
+  await page.waitForFunction(()=>window.info.depth===1,null,{polling:500,timeout:235000});
+  await shot('settled');
+  const before=await stats('settled');
+  // A defined measurement period after the sleep signal. Do not count
+  // transition frames, or treat a timeout as evidence of reaching sleep.
+  const timing=await page.evaluate(async()=>{
+   const start=performance.now();
+   await new Promise(resolve=>setTimeout(resolve,12000));
+   return {start,end:performance.now(),samples:window.timing};
+  });
+  const after=await stats('12s asleep');
+  const {samples,start,end}=timing;
+  const onset=samples.find(r=>r.depth>0).at-samples[0].at;
+  const settled=samples.find(r=>r.depth===1).at-samples[0].at;
+  function metric(t0,t1){
+   const list=samples.filter(row=>row.at>=t0&&row.at<t1);
+   const costs=list.map(row=>row.cost).sort((a,b)=>a-b);
+   const seconds=(t1-t0)/1000;
+   return {seconds,frames:list.length,fps:list.length/seconds,msPerSecond:costs.reduce((n,v)=>n+v,0)/seconds,
+    p95ms:costs[Math.floor(.95*costs.length)],reads:list.length?list.at(-1).reads-list[0].reads:0};
+  }
+  const active=metric(samples[0].at+5000,samples[0].at+175000),sleep=metric(start,end);
+  const result={zone,active,sleep,onset,settled,readbacks:after.readbacks-before.readbacks,uploads:after.masks-before.masks};
+  console.log(JSON.stringify(result));
+  writeFileSync(dest+'/timing.json',JSON.stringify(result,null,2));
+  assert.ok(settled>=195000&&settled<197000);
+  assert.ok(active.frames>0&&sleep.fps<active.fps);
+  if(mode.endsWith('quiet')){
+   assert.equal(sleep.frames,0);assert.equal(result.readbacks,0);
+  }else{
+   assert.ok(onset>=180000&&onset<182000);
+   assert.ok(sleep.frames>0&&sleep.fps<11);
+   assert.ok(sleep.reads>0&&sleep.reads/sleep.seconds<=1000/180);
+  }
+  await emit('pet-activity','working');
+  await page.waitForFunction(()=>window.info.depth===0&&window.info.activity==='working',null,{timeout:2000});
+  await stats('work resumes');await page.evaluate(()=>window.retire());
+ }else if(mode==='settings'){
   const label=page.locator('#appearance-character');
   const select=async pattern=>{
    await label.click();
@@ -101,12 +148,45 @@ try{
   await select(/鼠尾草裙/);
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
   assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,3);
+  const sage=await canvas.elementHandle(),baseline=latest();
+  fail=true;await label.click();await page.getByRole('menuitemradio',{name:/星空小魔女/}).click();
+  await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
+  assert.equal(latest()-baseline,3);
+  assert.ok(await sage.evaluate(el=>el.isConnected&&el.clientHeight>0));
+  assert.equal(await canvas.count(),1);
+  await shot('settings-unavailable');
+  fail=false;
+  await select(/鼠尾草裙/);await select(/星空小魔女/);
+  assert.equal(await sage.evaluate(el=>el.isConnected),false);
+  assert.equal(await canvas.count(),1);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,6);
  }else{
-  const expected=['quiet','rest'].includes(mode)?night:day;
+  const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');
   assert.equal(initial.maskBytes,5400);
   if(mode!=='cold')await forward(34,2);await shot('initial');
-  if(mode==='clock'){
+  if(session){
+   // The epoch stays fixed. Only the page's actual time zone changes.
+   const stamp=await page.evaluate(()=>Date.now());
+   for(const [timezoneId,hour,key,event] of [
+    ['Pacific/Auckland',0,night,'pet-visibility'],
+    ['America/New_York',6,day,'focus'],
+    ['Pacific/Honolulu',1,night,'pageshow'],
+   ]){
+    await session.send('Emulation.setTimezoneOverride',{timezoneId});
+    const clock=await page.evaluate(()=>[Date.now(),new Date().getHours(),new Intl.DateTimeFormat().resolvedOptions().timeZone]);
+    assert.deepEqual(clock,[stamp,hour,timezoneId]);
+    await emit(event,true);await see(key);
+    const snapshot=await stats(timezoneId);
+    assert.equal(snapshot.revision,initial.revision);assert.equal(snapshot.presentation,key);
+   }
+   // A visible application may have received no wake or focus event.
+   await session.send('Emulation.setTimezoneOverride',{timezoneId:'Europe/Paris'});
+   await forward(1000,2);await see(day);
+   const result=await stats('Paris at minute boundary');
+   assert.deepEqual(result.changes,[day,night,day,night,day]);
+   await session.detach();
+  }else if(mode==='clock'){
    await forward(1000,2);
    await see(night);await forward(34,2);await shot('night');
    const dressed=await stats('20:00');
@@ -166,6 +246,46 @@ try{
    await choose(day);await see(day);await choose(night);await see(night);
    assert.equal(latest(),4);
    assert.deepEqual((await stats('manual recovery')).changes,[day,night]);
+  }else if(mode.startsWith('masks')){
+   const quiet=mode.endsWith('quiet');
+   await wall(23,10);
+   await emit('pet-activity','idle');
+   await forward(1000,194);
+   // Enter the quiet pose only 50 ms after an awake mask. A skipped
+   // transition could leave the entire night using the previous silhouette.
+   await forward(50,37);await forward(100);
+   const prior=await stats('before sleep');assert.ok(prior.depth<1);
+   await forward(50);
+   assert.equal((await stats('asleep')).depth,1);
+   for(const key of [night,day]){
+    await choose(key);await see(key);
+    const {samples,misses,covered,back,frames}=await page.evaluate(()=>{
+     // Compare actual visible pixels from the Retina canvas against the
+     // last published mask, including frames with no render target read.
+     const c=document.createElement('canvas'),w=c.width=180,h=c.height=240;
+     const ctx=c.getContext('2d',{willReadFrequently:true}),canvas=document.querySelector('#pet');
+     const {frames:start,readbacks:reads}=window.info;
+     let samples=0,misses=0,covered=0;
+     for(let i=0;i<=120;i++){
+      if(i)window.step(100);
+      ctx.clearRect(0,0,w,h);ctx.drawImage(canvas,0,0,w,h);
+      const pixels=ctx.getImageData(0,0,w,h).data,bits=atob(window.info.mask);
+      samples++;
+      for(let j=0;j<w*h;j++){
+       if(pixels[4*j+3]<=16)continue;
+       const index=(h-1-Math.floor(j/w))*w+j%w;
+       if(!(bits.charCodeAt(index>>3)&1<<(index&7)))misses++;
+       covered++;
+      }
+     }
+     return {samples,misses,covered,frames:window.info.frames-start,back:window.info.readbacks-reads};
+    });
+    events.push({label:'visible coverage',key,samples,misses,covered,back,frames});
+    console.log(key,{samples,misses,covered,back,frames});
+    assert.equal(samples,121);assert.ok(covered>samples*8000);
+    assert.equal(misses,0);assert.equal(frames,quiet?0:120);
+    assert.equal(back,quiet?0:60);
+   }
   }else if(mode==='rest'||mode==='quiet'){
    await wall(23,15,'pageshow');
    await forward(1000,181);
@@ -179,7 +299,7 @@ try{
    await forward(1000/60,120);
    const after=await stats('2s asleep');
    assert.equal(after.frames-asleep.frames,mode==='rest'?20:0);
-   assert.equal(after.readbacks-asleep.readbacks,mode==='rest'?20:0);
+   assert.equal(after.readbacks-asleep.readbacks,mode==='rest'?10:0);
    assert.equal(after.calls.length,asleep.calls.length);
    assert.ok(!after.calls.includes('LaunchPlane'));
    await emit('pet-activity','waiting');await forward(50,20);

@@ -44,9 +44,13 @@ installTransport(async(service,method,args)=>{
   default:throw Error('Unexpected '+method);
  }
 });
-// Drive civil and visible time separately.
+// Real-time samples use a late-night browser time zone. Deterministic
+// boundary cases drive civil and monotonic clocks separately.
+const measured=config.has('measured');
+let civil;
+if(!measured){
  const DateClass=Date;
- let civil=new DateClass(2026,11,17,Number(config.get('hour')||19),59,58).getTime();
+ civil=new DateClass(2026,11,17,Number(config.get('hour')||19),59,58).getTime();
  window.Date=class extends DateClass{
   constructor(...args){super(...(args.length?args:[civil]));}
   static now(){return civil;}
@@ -55,26 +59,38 @@ installTransport(async(service,method,args)=>{
   civil=new DateClass(2026,11,17,hour,minute).getTime();
   if(event)emit(event);
  };
+}
 if(config.has('settings')){
  createRoot(document.getElementById('settings')).render(<I18nProvider><div style={{display:'flex',justifyContent:'flex-end'}}><BotAvatar /></div><AppearanceSettings/></I18nProvider>);
 }else{
- const callbacks=new Map(),frames=new Map();
- let id=0;
- window.setTimeout=(fn,delay=0,...args)=>{callbacks.set(++id,[info.now+Number(delay),()=>fn(...args)]);return id;};
- window.clearTimeout=k=>callbacks.delete(k);
- window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
- window.cancelAnimationFrame=k=>frames.delete(k);
- performance.now=()=>info.now;
- window.step=(ms,count=1)=>{
-  for(let i=0;i<count;i++){
-   info.now+=ms;civil+=ms;
-   for(const [id,[until,fn]] of [...callbacks]){
-    if(until<=info.now&&callbacks.delete(id))fn();
+ if(measured){
+  const raf=window.requestAnimationFrame.bind(window);
+  const calls=[];
+  window.requestAnimationFrame=fn=>raf(now=>{
+   const started=performance.now();
+   fn(now);
+   calls.push({at:now,cost:performance.now()-started,depth:info.depth,reads:info.readbacks,uploads:info.masks});
+  });
+  window.timing=calls;
+ }else{
+  const callbacks=new Map(),frames=new Map();
+  let id=0;
+  window.setTimeout=(fn,delay=0,...args)=>{callbacks.set(++id,[info.now+Number(delay),()=>fn(...args)]);return id;};
+  window.clearTimeout=k=>callbacks.delete(k);
+  window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
+  window.cancelAnimationFrame=k=>frames.delete(k);
+  performance.now=()=>info.now;
+  window.step=(ms,count=1)=>{
+   for(let i=0;i<count;i++){
+    info.now+=ms;civil+=ms;
+    for(const [id,[until,fn]] of [...callbacks]){
+     if(until<=info.now&&callbacks.delete(id))fn();
+    }
+    for(const [id,fn] of [...frames]){if(frames.delete(id))fn(info.now);}
    }
-   for(const [id,fn] of [...frames]){if(frames.delete(id))fn(info.now);}
-  }
-  info.next=[...callbacks.values()].map(([when])=>when-info.now);
- };
+   info.next=[...callbacks.values()].map(([when])=>when-info.now);
+  };
+ }
  const key=character=>character.root.userData.desktopPetSoftOutfit?.longBell?starWitchKey:defaultCharacterKey;
  const load=GLTFLoader.prototype.loadAsync;
  GLTFLoader.prototype.loadAsync=async function(url,...args){
@@ -93,7 +109,7 @@ if(config.has('settings')){
   oldUpdate.apply(this,args);info.frames++;info.depth=args[4];info.activity=args[2];
  };
  const canvas=document.querySelector('#pet');
- const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true});
+ const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:!measured});
  // Count outstanding GPU objects across repeated swaps. Never infer
  // durations or hardware resource use from the synthetic clock.
  for(const kind of ['Texture','Buffer']){

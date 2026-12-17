@@ -12,6 +12,25 @@ The production hair stays intact.
 
 ![Idle, drowsy, sleeping, waking and working](review/night.png)
 
+## View the model offline
+
+From the repository root with the project Node version and locked dependencies,
+build a self-contained HTML viewer. It checks the three embedded GLBs against
+the manifest and includes their license notices.
+
+```sh
+source script/env.sh
+mkdir -p .cache/art/witch
+node art/caelis/star-witch/viewer/build.mjs .cache/art/witch/Star-Witch.html
+```
+
+Open the file in a browser with WebGL 2. The viewer needs no server or
+network. Drag to orbit or use the arrow keys and Home on the stage. The
+illustration controls can hide the lower hair, zoom in, pause or switch
+outfits on the same pose. Its 32-second demonstration uses the live rig
+and a simulated clock. It skips the three-minute idle wait, plays the
+15-second onset at normal speed and never changes the desktop preference.
+
 ## Construction
 
 The [sage dress scene](../shipped-sage-dress.blend) supplies the fitted body,
@@ -76,10 +95,17 @@ for variant in witch sage; do
   blender -b --factory-startup --disable-autoexec "$file" --python-exit-code 1 \
     --python "$d/measure-fit.py" -- "$out/$variant/frames.json" "$out/$variant/contact.json"
 done
+node "$d/render.mjs" sleeves "$out/sage" --sage --cuff-control
 for engine in chrome webkit; do
-  for caseName in clock settings cycles rest quiet stale failure corrupt cold; do
+  for caseName in clock settings cycles rest quiet masks masks-quiet stale failure corrupt cold; do
     node script/night-rest-browser.mjs "$caseName" "$out/$engine-$caseName" "$engine"
   done
+done
+node script/night-rest-browser.mjs travel "$out/chrome-travel" chrome
+# Optional wall-time samples, about 207 seconds each.
+for mode in realtime realtime-quiet; do
+  node script/night-rest-browser.mjs "$mode" "$out/chrome-$mode" chrome
+  node script/night-rest-browser.mjs "$mode" "$out/webkit-$mode" webkit
 done
 ```
 
@@ -95,19 +121,31 @@ Atlas encoding and type on review sheets can vary by browser and platform.
   skinning probe applies these matrices to Blender vertices and checks
   mesh pairs, including the lower hair, cuffs and sock frills. Both outfits
   need clearance in the downturned glance, the relaxed hand and the trailing
-  leg. These corrections live in the shared pose code. The sage GLB is unchanged.
+  leg. These corrections live in the shared pose code. The sage GLB and
+  still previews are unchanged. For animation only, the original blouse
+  receives up to 0.012 units of normal offset at the underarm seams. The
+  motion run records the actual adjusted vertices for the fit check.
 - A bent elbow can touch the inside of the sleeve. The separate visibility
   check marks arm skin in bind coordinates, verifies a positive control
   with clothing hidden, then checks six views at 315 × 420 every sixth frame
   plus the selected poses and endpoints. It requires zero exposed arm pixels
-  for Star Witch. The same strict test will flag visible wrists through the
-  original open sage cuffs. Use its optional `--sage` output for comparison.
-  Sampling does not prove clearance under every possible combination of poses.
+  for Star Witch. On the original dress, `--sage` alone will report visible
+  wrist skin through the open cuffs. The optional `--cuff-control` test
+  temporarily covers exactly those openings with the rim coordinates
+  exported by the Blender fit check. It uses the same skin marker and
+  requires zero exposed pixels. Those disks are never added to the product.
+  Sampling cannot prove clearance under every possible combination of poses.
 - Eight 128 px portrait atlases cover 960 frames. Each frame checks every
   posed accessory vertex against the circular chat mask. The tightest v1
   margin is about 1.85 px on the waiting clip.
 - The browser cases isolate local wall time, visible time, network responses
   and native events. They keep the actual renderer, WebGL, textures, CSS,
-  settings selector and hit masks. The 12-cycle test counts live texture and
-  buffer handles. These counts and synthetic frame rates do not measure
-  power, memory in bytes or native runtime performance.
+  settings selector and hit masks. The travel case changes only the Chrome
+  page's time zone at a fixed instant. The 12-cycle test counts live texture
+  and buffer handles. The mask tests check visible pixels against the last
+  published mask so a still or intervening breath frame stays interactive.
+- Real-time cases set a late-night time zone on a fresh browser page and
+  leave system preferences, time and native browser scheduling alone.
+  They observe the 180-second wait, 15-second onset and 12 seconds asleep.
+  Callback duration includes WebGL waits. These measurements do not give
+  power consumption, memory in bytes or native application performance.

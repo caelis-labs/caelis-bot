@@ -13,6 +13,9 @@ const bundle=await build({configFile:false,publicDir:false,logLevel:'error',buil
 }});
 const sage=options.includes('--sage'),preview=options.includes('--preview');
 if(sage&&mode!=='motion'&&mode!=='sleeves')throw Error('Sage is the motion reference');
+const capped=options.includes('--cuff-control');
+if(capped&&(!sage||mode!=='sleeves'))throw Error('The control applies only to the original open sleeves');
+const rings=capped?JSON.parse(readFileSync(join(output,'cuff-rims.json'),'utf8')):undefined;
 const glb=readFileSync('frontend/public/models/'+(sage?'caelis-garden-outfit-v3':'caelis-star-witch-v1')+'.glb');
 const plane=readFileSync('frontend/public/models/xiaoai-paper-plane.glb');
 mkdirSync(output,{recursive:true});
@@ -37,7 +40,9 @@ try{
   writeFileSync(join(output,name),name.endsWith('.json')?value:Buffer.from(value.split(',')[1],'base64'));
  });
  await page.addScriptTag({content:bundle[0].output.find(file=>file.isEntry).code});
- const result=await page.evaluate(([bytes,preview,mode,sage])=>Proof.render(Uint8Array.fromBase64(bytes).buffer,preview,mode,sage),[glb.toString('base64'),preview,mode,sage]);
+ const result=await page.evaluate(([bytes,preview,mode,sage,rings])=>
+  Proof.render(Uint8Array.fromBase64(bytes).buffer,preview,mode,sage,rings),
+ [glb.toString('base64'),preview,mode,sage,rings]);
  if(mode==='portraits'){
   console.log('Minimum margin inside circular crop in 128px frame',result);
   if(Math.min(...Object.values(result))<1)throw Error('Accessory too near portrait edge');

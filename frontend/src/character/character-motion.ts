@@ -1,7 +1,7 @@
 import type { Group, OrthographicCamera, Scene } from 'three';
 import type { Activity, Feedback } from './animation';
 import { characterAssets } from './assets';
-import { exchangeCostume } from './costume';
+import { exchangeCostume, fitSageSleeves } from './costume';
 import { Spring } from './behavior';
 import { interactionBusy, type DesktopContext } from './context';
 import { DesktopPerformance, type PreviewKind } from './desktop-performance';
@@ -45,11 +45,15 @@ export class CharacterMotion {
  }
  attach(scene:Scene,camera:OrthographicCamera){
   const {root,presentation}=this.character;
-  if(presentation.rig){this.rig=new DesktopPerformance(root,scene,camera,this.plane);this.plane=undefined;}
+  if(presentation.rig){
+   fitSageSleeves(root);
+   this.rig=new DesktopPerformance(root,scene,camera,this.plane);this.plane=undefined;
+  }
   if(presentation.turn&&presentation.pointer)this.pointer=PointerPose.bind(root,presentation.pointer,presentation.turn);
  }
  changeOutfit(next:LoadedCharacter){
   if(!this.rig||!next.presentation.rig)throw new Error('Incompatible costume rig');
+  fitSageSleeves(next.root);
   exchangeCostume(this.character.root,next.root);
  }
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}

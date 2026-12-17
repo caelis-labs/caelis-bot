@@ -2,6 +2,7 @@
 import json
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -11,6 +12,19 @@ from mathutils.bvhtree import BVHTree
 sc = bpy.context.scene
 motion = json.load(open(sys.argv[-2]))
 bones = motion.pop('bones')
+seams = motion.pop('seams', [])
+if seams:
+    # The application slightly eases the stock cotton only when animated.
+    # Match by original bind coordinates. Blender and glTF split seams differently.
+    fitted = {tuple(row[:3]): row[3:] for row in seams}
+    rings = {}
+    for side in ('L', 'R'):
+        cuff = sc.objects['Caelis / wrist binding ' + side]
+        rim = cuff.data.vertices[160:192]
+        assert all(len(v.groups) == 1 and cuff.vertex_groups[v.groups[0].group].name == 'forearm.' + side for v in rim)
+        rings['forearm' + side] = [[x, z, -y] for x, y, z in (cuff.matrix_world @ v.co for v in rim)]
+    Path(sys.argv[-1]).with_name('cuff-rims.json').write_text(json.dumps(rings))
+
 parts = {
     'body':['continuous fitted body'],
     'sleeves':['connected blouse and sleeves','Bishop sleeves'],
@@ -36,6 +50,9 @@ class Block:
             offset = len(points)
             for v in obj.data.vertices:
                 x,y,z = obj.matrix_world @ v.co
+                if seams and 'connected blouse and sleeves' in obj.name:
+                    x,z,forward = fitted.pop((x,z,-y),(x,z,-y))
+                    y = -forward
                 points.append([x,z,-y,1])
                 weights.append({bones.index(obj.vertex_groups[g.group].name.replace('.','')):g.weight for g in v.groups})
             for f in obj.data.polygons:
@@ -65,6 +82,8 @@ class Block:
 
 
 blocks = {k:Block(k,v) for k,v in parts.items()}
+if seams:
+    assert not fitted, f'{len(fitted)} unmatched underarm coordinates'
 pairs = [('body','skirt'),('body','cuffs'),('body','boots'),('sleeves','skirt'),
          ('cuffs','skirt'),('hair','skirt'),('hair','boots'),('hair','sleeves'),
          ('hair','cuffs'),('skirt','boots'),('skirt','sock'),('body','sleeves')]

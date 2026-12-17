@@ -6,12 +6,13 @@ import {characterSource} from './character/assets';
 import {loadCharacter,type LoadedCharacter} from './character/load';
 import {characterProfile} from './character/profile';
 import {useI18n} from './i18n';
+import {recoverRead} from './read-recovery';
 
 // A still preview: no desktop events, hit-mask uploads or perpetual animation loop.
 export function CharacterPreview({appearance}:{appearance:Appearance}) {
  const {t}=useI18n(),surface=useRef<HTMLDivElement>(null);
  const {key,model}=appearance;
- const [status,setStatus]=useState<'loading'|'ready'|'failed'>('loading');
+ const [status,setStatus]=useState<'loading'|'ready'|'failed'|'previous'>('loading');
  // Keep the last complete frame visible until the new asset has drawn.
  const displayed=useRef<(()=>void)|undefined>(undefined);
  useEffect(()=>()=>{displayed.current?.();displayed.current=undefined;},[]);
@@ -19,9 +20,10 @@ export function CharacterPreview({appearance}:{appearance:Appearance}) {
   let disposed=false,character:LoadedCharacter|undefined,profile:ReturnType<typeof characterProfile>|undefined;
   // A lost WebGL context cannot be reused, even by a new renderer. Each effect
   // owns its canvas as well as its renderer, including StrictMode effect replay.
+  const unavailable=()=>setStatus(displayed.current?'previous':'failed');
   const canvas=document.createElement('canvas');
   let renderer:WebGLRenderer;
-  try{renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});}catch{canvas.remove();setStatus('failed');return;}
+  try{renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});}catch{canvas.remove();unavailable();return;}
   const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.1,50);
   renderer.setClearColor(0,0);setStatus('loading');
   const draw=()=>{
@@ -39,7 +41,11 @@ export function CharacterPreview({appearance}:{appearance:Appearance}) {
    disposed=true;stopSizing?.();profile?.dispose();character?.dispose();
    renderer.dispose();renderer.forceContextLoss();canvas.remove();
   };
-  void loadCharacter(characterSource(key,model)).then(loaded=>{
+  // Retry safe reads while this selection is current. A late successful
+  // load still needs to release its GL resources, even after unmount.
+  const source=characterSource(key,model);
+  void recoverRead(()=>disposed?Promise.resolve(null):loadCharacter(source)).then(loaded=>{
+   if(!loaded)return;
    if(disposed){loaded.dispose();return;}
    character=loaded;
    const root=loaded.root,size=new Box3().setFromObject(root).getSize(new Vector3());
@@ -52,9 +58,13 @@ export function CharacterPreview({appearance}:{appearance:Appearance}) {
    setStatus('ready');
   }).catch(()=>{
    if(disposed)return;
-   release();setStatus('failed');
+   release();unavailable();
   });
   return()=>{if(!disposed&&displayed.current!==release)release();};
  },[key,model]);
- return <figure className="character-preview"><div ref={surface} className="character-preview-surface" role="img" aria-label={t('settings.characterPreview')} hidden={status==='failed'}/>{status!=='ready'&&<figcaption role="status">{t(status==='failed'?'settings.previewFailed':'common.loading')}</figcaption>}</figure>;
+ const caption=status==='previous'?'settings.previewPrevious':status==='failed'?'settings.previewFailed':'common.loading';
+ return <figure className="character-preview">
+  <div ref={surface} className="character-preview-surface" role="img" aria-label={t('settings.characterPreview')} hidden={status==='failed'}/>
+  {status!=='ready'&&<figcaption role="status">{t(caption)}</figcaption>}
+ </figure>;
 }

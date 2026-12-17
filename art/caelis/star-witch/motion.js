@@ -1,6 +1,9 @@
 // Exercise the finished model with the same actor, projection, procedural
 // layers and prop as the desktop. Export joint matrices for measure-fit.py.
-import {Box3,DoubleSide,MeshBasicMaterial,OrthographicCamera,Scene,WebGLRenderer} from 'three';
+import {
+ Box3,BufferGeometry,DoubleSide,Float32BufferAttribute,MeshBasicMaterial,
+ OrthographicCamera,Scene,SkinnedMesh,Uint16BufferAttribute,WebGLRenderer,
+} from 'three';
 import {installTransport} from '../../../frontend/src/transport';
 import {characterProfile} from '../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../frontend/src/character/character-motion';
@@ -37,7 +40,27 @@ function contextAt(name,frame){
  }
 }
 const angleList=[0,46,-46,130,-130,180];
-function sleeveTest(root,renderer,scene,camera){
+// Optional diagnostic for the original open cuffs. A disk covers exactly
+// the authored rim, so the same skin marker distinguishes seeing through
+// a sleeve opening from seeing through an underarm seam.
+function capOpenCuffs(root,material,rings){
+ const {skeleton,bindMatrix}=root.getObjectByName('Caelis_hair');
+ for(const name of ['forearmL','forearmR']){
+  const rim=rings[name],joint=skeleton.bones.findIndex(b=>b.name===name);
+  if(joint<0||rim.length!==32)throw Error('Invalid cuff control');
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute(rim.flat(),3));
+  geometry.setAttribute('skinIndex',new Uint16BufferAttribute(rim.flatMap(()=>[joint,0,0,0]),4));
+  geometry.setAttribute('skinWeight',new Float32BufferAttribute(rim.flatMap(()=>[1,0,0,0]),4));
+  const indices=[];
+  for(let i=2;i<rim.length;i++)indices.push(0,i-1,i);
+  geometry.setIndex(indices);
+  const cap=new SkinnedMesh(geometry,material);
+  cap.bind(skeleton,bindMatrix);cap.frustumCulled=false;
+  root.add(cap);
+ }
+}
+function sleeveTest(root,renderer,scene,camera,rings){
  // The original body uses one material. Mark its arm (bind space excluding
  // hands) red. The dark occluders still participate in normal depth tests.
  const blocked=new MeshBasicMaterial({color:0x111111,side:DoubleSide});
@@ -47,6 +70,7 @@ function sleeveTest(root,renderer,scene,camera){
   shader.fragmentShader='varying vec3 bindPos;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
    '#include <opaque_fragment>\n float x=abs(bindPos.x); gl_FragColor=vec4(bindPos.y>.66 && bindPos.y<.985 && x>.092&&x<.398 ? vec3(1.,0.,0.):vec3(0.,.2,.35),1.);');
  };
+ if(rings)capOpenCuffs(root,blocked,rings);
  const previous=new Map();
  root.traverse(o=>{
   if(!o.isMesh)return;
@@ -91,7 +115,7 @@ function sleeveTest(root,renderer,scene,camera){
  };
 }
 
-export async function render(data,preview,mode,sage){
+export async function render(data,preview,mode,sage,rings){
  installTransport(async(_service,method)=>{if(method==='LaunchPlane')return false;throw Error('Unexpected call '+method);});
  const sleeves=mode==='sleeves',url=URL.createObjectURL(new Blob([data]));
  const source={...characterSource(sage?defaultCharacterKey:starWitchKey,''),url};
@@ -114,7 +138,21 @@ export async function render(data,preview,mode,sage){
   const character=await loadCharacter(source);
   const {root}=character,scene=new Scene();scene.add(root);
   const motion=await CharacterMotion.load(character);
+  // Reproduce the actual in-memory underarm fit in the Blender BVH test.
+  let cotton;
+  if(!index&&sage&&!sleeves)root.traverse(o=>{
+   if(o.material?.name==='Caelis / garden cream cotton')cotton=o.geometry.attributes.position.array;
+  });
+  const original=cotton?.slice();
   motion.attach(scene,camera);motion.rest(name==='reduced'||name==='still');
+  if(cotton){
+   samples.seams=[];
+   for(let i=0;i<cotton.length;i+=3){
+    const xyz=original.slice(i,i+3);
+    if(xyz.some((v,j)=>v!==cotton[i+j]))samples.seams.push([...xyz,...cotton.slice(i,i+3)]);
+   }
+   if(!samples.seams.length)throw Error('No sleeve fit');
+  }
   if(scene.children.length!==2)throw Error('Missing prop');
   const activity=['working','waiting','dreaming'].includes(name)?name:'idle';
   motion.setActivity(activity,true);
@@ -123,7 +161,7 @@ export async function render(data,preview,mode,sage){
   if(['stretch','weight_shift','plane_care','plane_play','observe'].includes(name))motion.preview('idle',name,activity);
   if(name.startsWith('far-'))motion.preview('idle','observe',activity);
   const lights=sleeves?undefined:characterProfile(renderer,scene,root,true);
-  const test=sleeves?sleeveTest(root,renderer,scene,camera):undefined;
+  const test=sleeves?sleeveTest(root,renderer,scene,camera,rings):undefined;
   const frames=Math.round(duration*30),peakFrame=Math.round(peak*30);
   const box=new Box3(),episode=new Box3(),series=samples[name]=[];
   let skin;root.traverse(o=>{if(o.isSkinnedMesh)skin=o.skeleton;});
@@ -172,7 +210,7 @@ export async function render(data,preview,mode,sage){
   motion.dispose();test?.dispose();lights?.dispose();character.dispose();
  }
  if(sleeves){
-  await window.save('sleeves.json',JSON.stringify(report));
+  await window.save(rings?'sleeves-capped.json':'sleeves.json',JSON.stringify(report));
   if(Object.values(report).flat().some(r=>r.exposed))throw Error('Inspect exposed arm pixels');
  }else{
   await window.save('frames.json',JSON.stringify(samples));
