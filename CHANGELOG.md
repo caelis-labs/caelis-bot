@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.1](https://github.com/caelis-labs/caelis-bot/compare/v0.37.0...v0.37.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** bundle Caelis v0.96.1 ([#601](https://github.com/caelis-labs/caelis-bot/issues/601)) ([9293b70](https://github.com/caelis-labs/caelis-bot/commit/9293b708182c55c2bf6b5d7910aa0120326bfc9b))
+
 ## [0.37.0](https://github.com/caelis-labs/caelis-bot/compare/v0.36.0...v0.37.0) (2026-12-17)
 
 
