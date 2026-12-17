@@ -66,7 +66,7 @@ type inbound struct {
 
 func (in inbound) hasMedia() bool { return len(in.Media) != 0 || in.MediaIssue != "" }
 func (in inbound) isControl() bool {
-	return in.Secret || !in.hasMedia() && textchannel.IsCommand(in.Text)
+	return in.Secret || !in.hasMedia() && RecognizedCommand(in.Text)
 }
 
 type outbound struct {

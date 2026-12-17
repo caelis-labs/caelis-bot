@@ -35,7 +35,7 @@ func (b *Bridge) recordInput(owner string, in inbound, status string) {
 	}
 	b.host.RecordInput(textchannel.Inbound{
 		Channel: "weixin", Conversation: owner + "\x00" + in.ContextToken, ID: in.ID, Text: body, InputStatus: status,
-		ControlCommand: in.Secret || !in.hasMedia() && RecognizedCommand(in.Text),
+		ControlCommand: in.isControl(),
 	}, in.Secret)
 }
 

@@ -105,8 +105,8 @@ func (e *idleActivityEngine) Submit(_ context.Context, in api.Submission, files 
 }
 
 func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
-	for _, name := range []string{"first", "first-attachment", "after-status"} {
-		controlFirst := name == "after-status"
+	for _, name := range []string{"first", "first-attachment", "after-control", "path"} {
+		controlFirst := name == "after-control"
 		owner, want := "replacement", 1
 		if controlFirst {
 			owner, want = "original", 0
@@ -135,7 +135,7 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 					t.Fatal("history not ready", activity, err)
 				}
 				if controlFirst {
-					control := api.Submission{ID: "desktop-status", Text: "/status"}
+					control := api.Submission{ID: "desktop-dismiss", Text: "/dismiss Q999"}
 					for range 2 {
 						if receipt, err := a.Backend.Submit(ctx, control); err != nil || receipt.Outcome != "accepted" {
 							t.Fatalf("desktop command was not handled: %v %v", receipt, err)
@@ -154,6 +154,9 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 				engine.unsynced = false
 				engine.activityMu.Unlock()
 				in := api.Submission{ID: channel + ":ordinary", Text: "continue with my question"}
+				if name == "path" {
+					in.Text = "/usr/local/bin contains what?"
+				}
 				if len(files) > 0 {
 					in.FileIDs = []string{"selected"}
 				}

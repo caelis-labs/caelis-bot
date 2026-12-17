@@ -24,6 +24,11 @@ func TestConfirmedCardReferenceUsesExactNativeChoiceAndSurvivesRestart(t *testin
 	s, _ = Open(root, decide)
 	snap := api.Snapshot{Approvals: []api.Approval{a}}
 	in := Inbound{Channel: "telegram", Conversation: "chat", ID: "m1", Text: "2", Reference: &Reference{Conversation: "chat", MessageID: "77"}}
+	slash := in
+	slash.ID, slash.Text = "path", "/usr/local/bin"
+	if _, handled := s.HandleReference(t.Context(), slash, snap); handled || len(sent) != 0 {
+		t.Fatal("slash input became a card decision")
+	}
 	if feedback, handled := s.HandleReference(t.Context(), in, snap); !handled || !strings.Contains(feedback, "已提交") {
 		t.Fatalf("reply: %q %v", feedback, handled)
 	}
