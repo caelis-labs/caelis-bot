@@ -71,6 +71,7 @@ window.fixtureTaskData=tasks=>{snapshot.items=tasks.map(task=>({id:'task-start:'
 const native=action=>window.webkit?.messageHandlers.navigation.postMessage(action);
 export const Call={ByName:async(name,...args)=>{
  const method=name.split('.').at(-1);calls.push(method);
+ if(window.fixtureProfileMethods?.[method])return window.fixtureProfileMethods[method](...args);
  switch(method){
  case 'SettingsSection':return section;
  case 'SettingsVisible':return true;

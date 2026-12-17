@@ -44,6 +44,8 @@ type RuntimeConnectionGroup struct {
 	Models []RuntimeConnectionModel `json:"models"`
 }
 type RuntimeConnectionModel struct {
+	Profile     string   `json:"profile,omitempty"`
+	Remote      string   `json:"remote,omitempty"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Uses        []string `json:"uses"`
@@ -53,6 +55,7 @@ type RuntimeConnectionModel struct {
 // RuntimeConfigurationChange names a semantic operation, never a URL or command.
 // ExpectedRevision is the revision displayed when the user began editing.
 type RuntimeConfigurationChange struct {
+	Profiles         []string              `json:"profiles,omitempty"`
 	Action           string                `json:"action"`
 	ID               string                `json:"id"`
 	Name             string                `json:"name"`

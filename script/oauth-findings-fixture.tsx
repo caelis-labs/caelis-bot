@@ -20,8 +20,10 @@ const invoke:any=async(method:string,...args:any[])=>{
  case 'SetupOverview':return {active:'caelis',hasRuntimeChoice:true,pending:'',onboarding:false};
  case 'SetupProfile':return {...profile,runtime:args[0]};
  case 'RuntimeSettings':return profile;
+ case 'InspectSavedSetup':case 'RefreshSavedSetup':return invoke('InspectSetup',{...profile,runtime:args[0]});
+ case 'SetupModels':return base.models;
  case 'InspectSetup':return structuredClone(args[0].runtime==='codex'?native:{...base.setup,installation:{...base.setup.installation,version:'fixture'},state:'ready'});
- case 'ExecutionSettings':return base.conversation;
+ case 'SavedExecutionSettings':case 'ExecutionSettings':return base.conversation;
  case 'LocalWorkerSelection':return {runtime:'conversation',work:{model:'',effort:'',serviceTier:''}};
  case 'ExecutionOptions':case 'Models':return base.models;
  case 'ProfileConfiguration':return {...base,oauthAvailable:true};

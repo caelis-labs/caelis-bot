@@ -21,16 +21,19 @@ function revealRow(viewport:HTMLDivElement, option:Element) {
  if(row.bottom>bounds.bottom)viewport.scrollTop+=row.bottom-bounds.bottom;
 }
 
-export function ModelRows({models, value, disabled, pending, emptyMessage, onSelect, recovery}:{
- models:Pick<ModelOption,'model'|'name'>[]; value:string; disabled?:boolean; pending?:boolean; emptyMessage?:string; onSelect:(id:string)=>void; recovery?:ReactNode;
+export function ModelRows({models, selected, unavailable=[], value, disabled, pending, emptyMessage, onSelect, recovery}:{
+ selected?:string[]; unavailable?:string[]; models:Pick<ModelOption,'model'|'name'>[]; value:string; disabled?:boolean; pending?:boolean; emptyMessage?:string; onSelect:(id:string)=>void; recovery?:ReactNode;
 }) {
  const {t}=useI18n();
  const viewport=useRef<HTMLDivElement>(null), options=useRef<HTMLDivElement>(null);
  const drag=useRef<{id:number; offset:number}|null>(null);
  const [scroll,setScroll]=useState({max:0, position:0, ratio:1});
  const [focused,setFocused]=useState<string|null>(null);
- const active=focused!==null&&models.some(model=>model.model===focused)?focused
-  :models.some(model=>model.model===value)?value:models[0]?.model;
+ const locked=new Set(unavailable);
+ const checkedIDs=new Set([...unavailable,...(selected??[value])]);
+ const enabled=models.filter(m=>!locked.has(m.model));
+ const active=focused!==null&&enabled.some(model=>model.model===focused)?focused
+  :enabled.some(model=>model.model===value)?value:enabled[0]?.model;
 
  const measure=()=>{
   const list=viewport.current;
@@ -49,7 +52,7 @@ export function ModelRows({models, value, disabled, pending, emptyMessage, onSel
  },[]);
  useLayoutEffect(()=>{
   const list=viewport.current!;
-  const checked=options.current?.querySelector('[aria-pressed="true"]');
+  const checked=options.current?.querySelector('[aria-pressed="true"]:not(:disabled)');
   if(checked)revealRow(list,checked);
  },[value,models.length]);
 
@@ -66,10 +69,10 @@ export function ModelRows({models, value, disabled, pending, emptyMessage, onSel
    <div ref={options} className="model-picker-options" role="group" aria-label={t('runtime.model')} aria-busy={pending}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(null)}}
     onKeyDown={event=>moveChoiceFocus(event,'button[aria-pressed]:not(:disabled)','ArrowUp','ArrowDown',viewport.current)}>
-    {models.map(model=><button type="button" key={model.model} aria-pressed={model.model===value}
+    {models.map(model=><button type="button" key={model.model} aria-pressed={checkedIDs.has(model.model)}
      tabIndex={model.model===active?0:-1} onFocus={()=>setFocused(model.model)}
-     title={model.name||model.model} disabled={disabled} onClick={()=>onSelect(model.model)}>
-     <span>{model.name||model.model}</span>{model.model===value&&<CheckIcon size={17} aria-hidden="true"/>}
+     title={model.name||model.model} disabled={disabled||locked.has(model.model)} onClick={()=>onSelect(model.model)}>
+     <span>{model.name||model.model}</span>{(checkedIDs.has(model.model))&&<CheckIcon size={17} aria-hidden="true"/>}
     </button>)}
     {!models.length&&<div className="model-picker-empty">
      <p className="settings-note" role="status">{pending?t('common.loading'):emptyMessage||t('runtime.noModelsFound')}</p>

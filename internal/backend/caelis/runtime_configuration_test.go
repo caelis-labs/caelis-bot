@@ -126,6 +126,9 @@ func TestRuntimeModelRouteDescriptionsKeepSelectorAndProfileIdentities(t *testin
 		{Value: "magpie@local/deepseek/deepseek-flash", Display: pointer("deepseek/deepseek-flash"), Detail: pointer("magpie"), ModelConfigId: pointer("gateway-id")},
 	}
 	view := projectRuntimeConfiguration(status, candidates, wire.DisconnectCandidatesSnapshot{}, wire.StatusSnapshot{})
+	if len(view.Connections) != 2 || view.Connections[0].Models[0].Profile != "direct-profile" || view.Connections[1].Models[0].Profile != "gateway-profile" || view.Connections[1].ID != "magpie@local" {
+		t.Fatalf("different endpoints merged: %+v", view.Connections)
+	}
 	if len(view.Models) != 2 || view.Models[1].Model != candidates[1].Value || view.Models[1].Description != "magpie" {
 		t.Fatalf("main model identity or route changed: %#v", view.Models)
 	}
@@ -134,5 +137,39 @@ func TestRuntimeModelRouteDescriptionsKeepSelectorAndProfileIdentities(t *testin
 	}
 	if view.Team.Models[0].Name != view.Team.Models[1].Name {
 		t.Fatal("route annotation changed the primary model name")
+	}
+}
+
+func TestInstalledOptionsAndAtomicProfileRemoval(t *testing.T) {
+	var posts atomic.Int32
+	settings := setupFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if runtimeFixtureHandshake(w, r) {
+			return
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+		case "/completion/slash-arguments":
+			var q wire.CompletionRequest
+			if json.NewDecoder(r.Body).Decode(&q) != nil || value(q.Command) != "connect-options" {
+				t.Error("not a presence query")
+			}
+			writeFixture(w, []wire.SlashArgCandidate{{Value: "codex"}, {Value: "acp:codex:hosted"}, {Value: "acp:gemini:installed"}, {Value: "acp:custom:command"}, {Value: "acp:test:npx"}})
+		case "/configuration/delete-models":
+			posts.Add(1)
+			var q wire.DeleteModelsRequest
+			if json.NewDecoder(r.Body).Decode(&q) != nil || strings.Join(q.ProfileIds, ",") != "provider:a,acp:b" || r.Header.Get("If-Match") != `"9007199254740993"` || value(q.OperationId) == "" || r.Header.Get("Idempotency-Key") != value(q.OperationId) {
+				t.Error("lost fenced profile selection")
+			}
+			writeFixture(w, wire.CommandResult{Outcome: "committed", OperationId: value(q.OperationId)})
+		default:
+			t.Errorf("unexpected operation %s", r.URL.Path)
+		}
+	})
+	c, err := ConnectionCatalog(t.Context(), settings, "installed-agent")
+	if err != nil || len(c.Choices) != 2 || c.Choices[0].ID != "codex" || c.Choices[1].ID != "gemini" {
+		t.Fatalf("%v %+v", err, c)
+	}
+	result, err := ChangeRuntimeConfiguration(t.Context(), settings, api.RuntimeConfigurationChange{Action: "remove-profiles", Profiles: []string{"provider:a", "acp:b"}, ExpectedRevision: "9007199254740993"})
+	if err != nil || result.Outcome != "committed" || posts.Load() != 1 {
+		t.Fatalf("%v %+v", err, result)
 	}
 }

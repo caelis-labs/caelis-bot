@@ -6,6 +6,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
 const {CodexRuntimePanel}=await server.ssrLoadModule('/src/settings/runtime/CodexRuntimePanel.tsx');
 const {BuiltinRuntimePanel}=await server.ssrLoadModule('/src/settings/runtime/BuiltinRuntimePanel.tsx');
+const {ProfileList}=await server.ssrLoadModule('/src/settings/runtime/ProfileList.tsx');
 const {TeamSettings}=await server.ssrLoadModule('/src/settings/runtime/TeamSettings.tsx');
 const {ConnectionsPage}=await server.ssrLoadModule('/src/settings/runtime/ConnectionsPage.tsx');
 const {Recovery}=await server.ssrLoadModule('/src/SurfaceBoundary.tsx');
@@ -73,13 +74,21 @@ test('Codex offers installation only when absent, login only after handshake, an
 });
 
 test('built-in separates installation, connection, and optional Team without exposing extra agents',()=>{
- const panel=state=>renderToStaticMarkup(React.createElement(BuiltinRuntimePanel,{state,busy:false,checking:false,onAction:()=>{},onConnect:()=>{},onTeam:()=>{},onDetect:()=>{}}));
- assert.doesNotMatch(panel({...base,installation:{installed:false}}),/Team|Model connections/);
- const installed=panel({...base,state:'models'});assert.match(installed,/Connect a model/);assert.match(installed,/Check for updates/);assert.ok(installed.indexOf('Agent Team')<installed.indexOf('Current version'));
+ const panel=state=>renderToStaticMarkup(React.createElement(BuiltinRuntimePanel,{state,busy:false,checking:false,onAction:()=>{},onDetect:()=>{}},
+  React.createElement(ProfileList,{config:{connections:[]},fresh:[],busy:false})));
+ assert.doesNotMatch(panel({...base,state:'missing',installation:{installed:false}}),/Connected models|Add connection/);
+ for(const state of ['models','ready']){
+  const installed=panel({...base,state});
+  assert.match(installed,/Connected models/);
+  assert.match(installed,/Add connection/);
+  assert.match(installed,/Check for updates/);
+  assert.doesNotMatch(installed,/codex-runtime-status|Model connections/);
+  assert.ok(installed.indexOf('Connected models')<installed.indexOf('Current version'));
+ }
  const role=id=>({id,selection:{model:id==='guardian-screen'?'classifier':id==='guardian'?'review-model':''},modelIds:[],inherited:true});
  const html=renderToStaticMarkup(React.createElement(TeamSettings,{inline:true,team:{available:true,roles:['self','breeze','orbit','zenith','tool-search','guardian','guardian-screen','reviewer','custom'].map(role)},models:[{model:'classifier',name:'Jev classifier'},{model:'review-model',name:'Luna reviewer'}],client:{},onRefresh:async()=>{}}));
- assert.equal((html.match(/class="team-agent-card"/g)||[]).length,4);assert.doesNotMatch(html,/tool-search/);
- assert.match(html,/Jev classifier/);assert.match(html,/Luna reviewer/);assert.match(html,/Classifier \(optional\)/);assert.doesNotMatch(html,/>guardian-screen<|>self<|>reviewer<|>custom</);
+ assert.equal((html.match(/class="runtime-model-summary"/g)||[]).length,5);assert.doesNotMatch(html,/tool-search/);
+ assert.match(html,/Jev classifier/);assert.match(html,/Luna reviewer/);assert.match(html,/Risk screening/);assert.doesNotMatch(html,/>guardian-screen<|>self<|>reviewer<|>custom</);
 });
 
 test('existing Caelis models can continue without a new provider connection',async()=>{

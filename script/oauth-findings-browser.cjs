@@ -3,18 +3,18 @@ async(page)=>{
  const url=new URL('/acceptance-connections',page.url()).href,out='output/playwright/ui-findings/oauth',errors=[],results=[];
  const check=(value,message)=>{if(!value)throw Error(message)};
  page.on('pageerror',e=>errors.push(e.message));
- const fresh=async()=>{await page.goto(url);await page.getByRole('button',{name:/Codex 使用 Codex 账号/}).waitFor()};
+ const fresh=async()=>{await page.goto(url);await page.getByRole('button',{name:/Codex 使用 ChatGPT 账号/}).waitFor()};
  const account=async()=>{
-  await fresh();await page.getByRole('button',{name:/默认 连接模型服务/}).click();
-  await page.getByRole('button',{name:/模型连接/}).click();
-  await page.getByRole('button',{name:'Codex',exact:true}).click();
+  await fresh();await page.getByRole('button',{name:/^Caelis/}).click();
+  await page.getByRole('button',{name:/新增连接/}).click();
+  await page.getByRole('button',{name:/ChatGPT/}).click();
   await page.getByRole('button',{name:'继续登录',exact:true}).click();
   await page.getByRole('button',{name:'连接模型',exact:true}).waitFor();
  };
  const auth=async()=>{await page.getByRole('button',{name:'连接模型',exact:true}).click();await page.getByRole('button',{name:'复制验证码',exact:true}).waitFor()};
- const layout=()=>page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,code:document.querySelector('.runtime-device-code')?.getBoundingClientRect().toJSON(),list:document.querySelector('.provider-model-scroll')&&{scroll:document.querySelector('.provider-model-scroll').scrollHeight,client:document.querySelector('.provider-model-scroll').clientHeight},namesSeparate:[...document.querySelectorAll('.provider-model-scroll label>span')].every(n=>{const a=n.querySelector('strong')?.getBoundingClientRect(),b=n.querySelector('small')?.getBoundingClientRect();return a&&b&&n.querySelector('small').textContent.trim().length>0&&b.top>=a.bottom})}));
+ const layout=()=>page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,code:document.querySelector('.runtime-device-code')?.getBoundingClientRect().toJSON(),rows:[...document.querySelectorAll('.provider-connection .model-picker-options button')].map(b=>({name:b.innerText,full:b.title,width:b.clientWidth,scroll:b.scrollWidth}))}));
  // Native Codex runtime entry shares the same App/Web component.
- await fresh();await page.getByRole('button',{name:/Codex 使用 Codex 账号/}).click();
+ await fresh();await page.getByRole('button',{name:/Codex 使用 ChatGPT 账号/}).click();
  for(const [width,height] of [[1440,1000],[900,800],[390,700]]){
   await page.setViewportSize({width,height});
   const aligned=await page.evaluate(()=>{const panel=document.querySelector('.codex-runtime-panel'),login=panel.querySelector('.codex-login'),card=panel.querySelector('.setting-section'),status=panel.querySelector('.codex-runtime-status');return Math.abs(login.getBoundingClientRect().left-status.getBoundingClientRect().left)<1&&(!card||Math.abs(card.getBoundingClientRect().left-login.getBoundingClientRect().left)<1)});
@@ -31,9 +31,9 @@ async(page)=>{
  await account();
  for(const [width,height] of [[1440,1000],[900,800],[390,700]]){
   await page.setViewportSize({width,height});const measured=await layout();
-  check(!measured.overflow&&measured.namesSeparate,'model names/capabilities run together');
-  check(measured.list.scroll===measured.list.client,'unnecessary nested model scroller');
-  check((await page.locator('.settings-breadcrumbs').innerText()).replace(/\s/g,'')==='设置/连接与模型/默认/模型连接/Codex','incomplete breadcrumb');
+  check(!measured.overflow&&measured.rows.length>=7,'missing models or page overflow');
+  check(measured.rows.every(row=>row.full&&row.name&&row.width>=row.scroll),'model clipped without accessible name');
+  check((await page.locator('.settings-breadcrumbs').innerText()).replace(/\s/g,'')==='设置/连接与模型/Caelis/新增连接','incomplete breadcrumb');
   await page.screenshot({path:`${out}/models-${width}.png`});results.push({width,models:measured});
  }
  await auth();await page.evaluate(()=>window.originalCode=document.querySelector('.runtime-device-code code'));
@@ -61,7 +61,7 @@ async(page)=>{
   check(buttons[1].left>=buttons[0].right+8||buttons[1].top>=buttons[0].bottom,'auth actions overlap');
   await page.screenshot({path:`${out}/authorization-${width}.png`});
  }
- await page.evaluate(()=>window.oauthFixture.terminal('complete'));await page.getByRole('button',{name:'完成',exact:true}).waitFor();
+ await page.evaluate(()=>window.oauthFixture.terminal('complete'));await page.getByRole('button',{name:'新增连接',exact:true}).waitFor();
  check(await page.locator('.runtime-device-code').count()===0,'completed code retained');
  const state=await page.evaluate(()=>window.oauthFixture.snapshot());
  check(state.starts===1&&state.calls.filter(c=>c.method==='AdvanceRuntimeConnection').length===1,'refresh replayed authentication');
@@ -77,7 +77,7 @@ async(page)=>{
  check(await page.locator('.runtime-device-code').count()===0,'expired code still usable');
  await page.screenshot({path:out+'/expired.png'});
  await account();await auth();await page.getByRole('button',{name:'取消连接',exact:true}).click();
- await page.getByRole('button',{name:'Codex',exact:true}).waitFor();
+ await page.getByRole('button',{name:/ChatGPT/}).waitFor();
  const canceled=await page.evaluate(()=>window.oauthFixture.snapshot());
  check(canceled.calls.filter(c=>c.method==='CancelRuntimeConnection').length===1&&canceled.starts===1,'cancel duplicated operation');
  check(errors.length===0,'renderer errors '+errors.join(','));

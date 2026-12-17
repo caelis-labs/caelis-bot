@@ -189,7 +189,7 @@ func (s *runtimeSetup) ProfileConfiguration(ctx context.Context, id string) (api
 func (s *runtimeSetup) ChangeProfileConfiguration(ctx context.Context, id string, v api.RuntimeConfigurationChange) (api.RuntimeMutationResult, error) {
 	// Only Team actions are available through the profile-scoped surface.
 	switch v.Action {
-	case "bind", "reset", "delete-role", "create-role", "save-set", "apply-set", "delete-set", "remove-model", "disconnect-agent":
+	case "bind", "reset", "delete-role", "create-role", "save-set", "apply-set", "delete-set", "remove-model", "remove-profiles", "disconnect-agent":
 	default:
 		return api.RuntimeMutationResult{}, errors.New("unsupported profile change")
 	}

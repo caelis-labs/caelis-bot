@@ -1,3 +1,4 @@
+import {ProviderLogo} from './OnboardingProviders';
 import caelisIcon from './provider-icons/caelis.svg';
 import codexIcon from './provider-icons/codex.png';
 import antigravityIcon from './provider-icons/antigravity.svg';
@@ -8,4 +9,8 @@ export function ModelSourceIcon({source}:{source:string}) {
  const icon=providerIcons[source];
  if(source==='caelis')return <span className="model-picker-source-icon" aria-hidden="true" style={{maskImage:`url("${caelisIcon}")`}}/>;
  return icon?<img className="model-picker-source-icon" src={icon} alt=""/>:null;
+}
+
+export function ProfileIcon({id}:{id:string}){
+ return ['codex','antigravity','caelis'].includes(id)?<ModelSourceIcon source={id}/>:<ProviderLogo id={id}/>;
 }
