@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.37.0](https://github.com/caelis-labs/caelis-bot/compare/v0.36.0...v0.37.0) (2026-12-17)
+
+
+### Features
+
+* **character:** add Caelis Star Witch and local nighttime rest ([#599](https://github.com/caelis-labs/caelis-bot/issues/599)) ([ac3f2dd](https://github.com/caelis-labs/caelis-bot/commit/ac3f2dd4b09f62198a836c490906a0fc8fa4f7f6))
+
+
+### Bug Fixes
+
+* **deps:** bundle Caelis v0.96.0 and update acp-go-sdk to v1.13.0 ([#598](https://github.com/caelis-labs/caelis-bot/issues/598)) ([39ecb6d](https://github.com/caelis-labs/caelis-bot/commit/39ecb6df100acf282048bc20271161f7211c6aae))
+* **reader:** render interactive offline HTML in the built-in reader ([#597](https://github.com/caelis-labs/caelis-bot/issues/597)) ([c371e60](https://github.com/caelis-labs/caelis-bot/commit/c371e60439822cf1d5a2482b9ef0ce8badf48afa))
+* **telegram:** keep pending Worker approvals actionable after resident notice ([#600](https://github.com/caelis-labs/caelis-bot/issues/600)) ([9145ebd](https://github.com/caelis-labs/caelis-bot/commit/9145ebdf2090e0027d8ab788531a3715413db77f))
+* **workers:** allow caption-free delegation and honor Codex dispatch deadlines ([#593](https://github.com/caelis-labs/caelis-bot/issues/593)) ([513518d](https://github.com/caelis-labs/caelis-bot/commit/513518d2b6e006e00376d2d157261810afb311f9))
+
 ## [0.36.0](https://github.com/caelis-labs/caelis-bot/compare/v0.35.2...v0.36.0) (2026-12-16)
 
 
