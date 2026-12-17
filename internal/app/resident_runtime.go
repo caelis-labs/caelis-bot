@@ -253,10 +253,11 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			}
 			a.observePluginReadiness(snapshot.Connection, &priorConnection, &priorPluginRecoveryPending)
 			snapshot.Approvals = append(snapshot.Approvals, a.retainedWorkerApprovals()...)
-			snapshot = a.approvalsForNotifications(snapshot)
+			// Notification suppression cannot retire a live native reference.
 			if err := a.textControl.Reconcile(snapshot); err != nil && a.host.ReportError != nil {
 				a.host.ReportError(err)
 			}
+			snapshot = a.approvalsForNotifications(snapshot)
 			observer.Observe(snapshot)
 			if a.host.Observe != nil {
 				a.host.Observe(snapshot)

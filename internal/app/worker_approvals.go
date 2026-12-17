@@ -122,17 +122,19 @@ func (a *Application) channelSnapshot() api.Snapshot {
 // Phone and OS notifications suppress requests already delivered to the Bot.
 // The desktop inbox keeps the original card available while it is pending.
 func (a *Application) approvalsForNotifications(snapshot api.Snapshot) api.Snapshot {
+	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), a.suppressApprovalNotification)
+	return snapshot
+}
+
+func (a *Application) suppressApprovalNotification(card api.Approval) bool {
+	if !card.GuardianEligible() || card.Action == "permission" && card.Target == "" {
+		return false
+	}
 	a.mu.Lock()
 	resident := a.companion
 	a.mu.Unlock()
-	if resident == nil {
-		return snapshot
-	}
-	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), func(card api.Approval) bool {
-		return card.GuardianEligible() && !(card.Action == "permission" && card.Target == "") &&
-			resident.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome == "accepted" && !a.textControl.PresentedApproval(card)
-	})
-	return snapshot
+	return resident != nil && resident.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome == "accepted" &&
+		!a.textControl.PresentedApproval(card)
 }
 
 // A host report wakes the resident Bot once per original pending Worker
