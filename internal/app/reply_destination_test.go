@@ -225,13 +225,14 @@ func waitReplyFixture(t *testing.T, message string, done func() bool) {
 	}
 }
 
-func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
+func pairedPhoneFixture(t *testing.T) (*replyPhoneFixture, string) {
+	t.Helper()
 	phone := new(replyPhoneFixture)
 	server := httptest.NewTLSServer(http.HandlerFunc(phone.serve))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	original := http.DefaultTransport
 	transport := original.(*http.Transport).Clone()
-	defer transport.CloseIdleConnections()
+	t.Cleanup(transport.CloseIdleConnections)
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: server.Certificate().DNSNames[0], MinVersion: tls.VersionTLS12}
@@ -243,7 +244,7 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 	// Both production clients retain their real URLs, request parsing and
 	// receipts. Every dial is confined to the isolated TLS fixture.
 	http.DefaultTransport = transport
-	defer func() { http.DefaultTransport = original }()
+	t.Cleanup(func() { http.DefaultTransport = original })
 
 	root := t.TempDir()
 	for name, data := range map[string]any{
@@ -261,6 +262,11 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return phone, root
+}
+
+func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
+	phone, root := pairedPhoneFixture(t)
 	open := func(engine *replyEngineFixture) *Application {
 		t.Helper()
 		a, err := newApplication(root, Host{

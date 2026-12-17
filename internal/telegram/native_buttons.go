@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,14 +48,33 @@ func nativeKeyboard(a api.Approval, buttons []textchannel.NativeButton) (*tg.Inl
 	return keys, compact
 }
 
-// BindCard runs only after every part and the final keyboard are confirmed.
+// A numbered command or reply may refer to a prompt issued by a different
+// channel. A suppressed request needs its own confirmed Telegram binding.
+func (b *Bridge) controlSnapshot() api.Snapshot {
+	s := b.host.Snapshot()
+	if b.host.SuppressApproval != nil {
+		s.Approvals = slices.DeleteFunc(slices.Clone(s.Approvals), func(a api.Approval) bool {
+			return b.host.SuppressApproval(a) && !b.confirmedApproval(a)
+		})
+	}
+	return s
+}
+
 func (b *Bridge) FileReviewDelivered(a api.Approval, _ string) bool {
+	return b.confirmedApproval(a)
+}
+
+// BindCard runs only after every part and the final keyboard are confirmed.
+func (b *Bridge) confirmedApproval(a api.Approval) bool {
 	b.mu.Lock()
 	card := b.state.Messages["approval:"+a.ID]
 	chat := b.state.ChatID
-	bound := !b.closed && !b.updating && !card.Skip && !card.Closed && len(card.IDs) > 0 && card.ApprovalPair == b.endpointLocked().Binding
+	var messageID int
+	if !b.closed && !b.updating && !card.Skip && !card.Closed && len(card.IDs) > 0 && card.ApprovalPair == b.endpointLocked().Binding {
+		messageID = card.IDs[len(card.IDs)-1]
+	}
 	b.mu.Unlock()
-	return bound && b.host.TextControl.ConfirmedCard("telegram", fmt.Sprint(chat), fmt.Sprint(card.IDs[len(card.IDs)-1]), a)
+	return messageID > 0 && b.host.TextControl != nil && b.host.TextControl.ConfirmedCard("telegram", fmt.Sprint(chat), fmt.Sprint(messageID), a)
 }
 
 func (b *Bridge) nativeCallback(ctx context.Context, c client, q *tg.CallbackQuery, m *tg.Message, s api.Snapshot) bool {

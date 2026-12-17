@@ -47,6 +47,10 @@ type Host struct {
 	Chinese     func() bool
 	TextControl *textchannel.Store
 	RecordInput func(textchannel.Inbound, bool)
+
+	// Keep native lifecycle evidence independent of new notification policy.
+	ApprovalSnapshot func() api.Snapshot
+	SuppressApproval func(api.Approval) bool
 }
 type Status struct {
 	RemovalTarget  string `json:"removalTarget,omitempty"`
@@ -102,6 +106,7 @@ type document struct {
 type Bridge struct {
 	menu                modelMenu
 	configMu            sync.Mutex
+	approvalRefresh     chan struct{}
 	asyncEdits          map[string]bool // confirmed message markup edits in this pairing
 	mu                  sync.Mutex
 	path, root, account string
@@ -134,7 +139,8 @@ type Bridge struct {
 
 func Open(root string, host Host) (*Bridge, error) {
 	b := &Bridge{path: filepath.Join(root, "telegram.json"), root: filepath.Join(root, "Telegram"), account: digest(root), host: host, newClient: newClient, recoveryNonce: rand.Text(), secretIngress: map[int]string{},
-		secrets: &secretstore.FileStore{Root: filepath.Join(root, "Credentials"), Namespace: "telegram", Legacy: secretstore.Functions{LoadFunc: loadSecret, DeleteFunc: deleteSecret}}}
+		approvalRefresh: make(chan struct{}, 1),
+		secrets:         &secretstore.FileStore{Root: filepath.Join(root, "Credentials"), Namespace: "telegram", Legacy: secretstore.Functions{LoadFunc: loadSecret, DeleteFunc: deleteSecret}}}
 	b.state = document{Version: 1, Inputs: map[string]string{}, Messages: map[string]delivery{}}
 	f, e := os.Open(b.path)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
@@ -1095,10 +1101,10 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 			return true, false
 		}
 		if controlIn.ControlCommand && b.host.TextControl != nil {
-			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
+			_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
 			b.mirrorNotices(ctx, c)
 		} else if referenced {
-			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.host.Snapshot())
+			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.controlSnapshot())
 			b.mirrorNotices(ctx, c)
 		}
 		return true, false
@@ -1182,7 +1188,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 	case "/approve", "/answer":
 		if b.host.TextControl != nil {
-			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
+			_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
 			b.mirrorNotices(ctx, c)
 		} else {
 			b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
@@ -1190,13 +1196,13 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 
 	default:
 		if referenced {
-			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.host.Snapshot())
+			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.controlSnapshot())
 			b.mirrorNotices(ctx, c)
 			break
 		}
 		if controlIn.ControlCommand {
 			if b.host.TextControl != nil {
-				_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
+				_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
 				b.mirrorNotices(ctx, c)
 			} else {
 				b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
@@ -1866,11 +1872,29 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		}
 	}
 
+	b.mirrorApprovals(ctx, c, chat, s)
+}
+
+func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s api.Snapshot) {
+	// Polling and callback feedback can overlap. Read the current owners
+	// after waiting for prior edits, including the original send and binding.
+	select {
+	case b.approvalRefresh <- struct{}{}:
+		defer func() { <-b.approvalRefresh }()
+	case <-ctx.Done():
+		return
+	}
+	if b.host.ApprovalSnapshot != nil {
+		s = b.host.ApprovalSnapshot()
+		if !ready(s) {
+			return
+		}
+	}
 	unavailable := false
 	visible := make(map[string]bool, len(s.Approvals))
 	for _, a := range s.Approvals {
 		visible[a.ID] = true
-		if a.Status == "resolved" || a.HistoryOnly {
+		if a.Terminal() || a.HistoryOnly {
 			b.closeApproval(ctx, c, chat, a, textchannel.ButtonCard(a, ""))
 			continue
 		}
@@ -1878,6 +1902,13 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 		card := b.state.Messages["approval:"+a.ID]
 		decision := b.state.Inputs["approval-decision:"+a.ID]
 		b.mu.Unlock()
+		// A private Worker notice can suppress a new prompt, never remove
+		// an existing request from the native presence/terminal sweep.
+		if b.host.SuppressApproval != nil && b.host.SuppressApproval(a) {
+			if !card.hasConfirmedMessage() || a.Status == "pending" && !b.confirmedApproval(a) {
+				continue
+			}
+		}
 		if b.host.TextControl != nil && decision == "" {
 			decision = b.host.TextControl.DecisionState(a.ID)
 		}

@@ -312,7 +312,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	}
 	if app.Telegram == nil {
 		remote, remoteErr := telegram.Open(app.root, telegram.Host{
-			Snapshot:    app.channelSnapshot,
+			Snapshot:    app.Backend.Snapshot,
 			ReplyRoutes: app.replyRoutes,
 			Resident:    app.channelControls(),
 			Cards:       textchannel.NewCardProjector(app.host.ProductAssets),
@@ -328,6 +328,9 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 			Chinese:     func() bool { return app.locale() == i18n.Chinese },
 			TextControl: app.textControl,
 			RecordInput: recordInput,
+
+			ApprovalSnapshot: app.allApprovalSnapshot,
+			SuppressApproval: app.suppressApprovalNotification,
 		})
 		if remoteErr != nil {
 			if app.host.ReportError != nil {
