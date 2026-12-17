@@ -6,7 +6,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {CharacterPreview} from '../CharacterPreview';
 import type {Appearance} from '../appearance';
-import {defaultCharacterKey,fallbackCharacter} from './assets';
+import {defaultCharacterKey,fallbackCharacter,starWitchKey} from './assets';
 import '../theme/caelis.css';
 import '../styles/base.css';
 import '../styles/settings-shell.css';
@@ -21,6 +21,7 @@ HTMLCanvasElement.prototype.getContext=function(this:HTMLCanvasElement,id:string
 } as typeof getContext;
 const previews=[
  {name:'Caelis',key:defaultCharacterKey,model:''},
+ {name:'Star Witch',key:starWitchKey,model:''},
  {name:'Stick',key:'fixture:stick',model:fallbackCharacter.url},
  {name:'Whale Girl',key:'builtin:whale-girl/maid',model:''},
 ];
@@ -63,9 +64,8 @@ function Regression(){
      if(frames.length>1){const previous=frames.at(-2)!;assert(contexts.get(previous.canvas)!.isContextLost(),'Previous preview context was not released');}
      setSteps(old=>[...old,`${strictMode?'StrictMode':'Normal'} / ${model.name}: ${rendered.visible} visible pixels, hash ${rendered.hash}`]);
     }
-    assert(frames[0].hash!==frames[1].hash,'Changing the model did not change the rendered pixels');
-    assert(frames[0].hash!==frames[2].hash,'Whale Girl should render its own model');
-    assert(frames[0].hash===frames[3].hash,'Returning to Caelis did not restore the rendered frame');
+    assert(new Set(frames.slice(0,-1).map(frame=>frame.hash)).size===previews.length,'Each selected model should render its own pixels');
+    assert(frames[0].hash===frames.at(-1)!.hash,'Returning to Caelis did not restore the rendered frame');
     flushSync(()=>setMounted(false));await frame();
     assert([...contexts.values()].every(gl=>gl.isContextLost()),'Unmount left a live preview context');
     setSteps(old=>[...old,`${strictMode?'StrictMode':'Normal'} / unmount: all contexts released`]);
@@ -74,6 +74,6 @@ function Regression(){
   }catch(error){setResult(`FAIL: ${String(error)}`);}finally{setBusy(false);}
  };
  const preview=mounted?<CharacterPreview appearance={appearance(model)}/>:null;
- return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
+ return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Star Witch → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
 }
 createRoot(document.getElementById('root')!).render(<Regression/>);

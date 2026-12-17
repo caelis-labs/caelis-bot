@@ -1,0 +1,126 @@
+// Imported only by night-rest-browser.mjs. Use the shipped actor and a
+// controlled native bridge. No system clock or user profile is modified.
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createRoot} from 'react-dom/client';
+import {installTransport} from '../frontend/src/transport';
+import {mountPet} from '../frontend/src/character/pet';
+import {CharacterMotion} from '../frontend/src/character/character-motion';
+import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
+import {I18nProvider} from '../frontend/src/i18n';
+import {BotAvatar} from '../frontend/src/BotAvatar';
+import {defaultCharacterKey,starWitchKey,localTimeKey,characterSource} from '../frontend/src/character/assets';
+import {observeAppearance} from '../frontend/src/appearance';
+import '../frontend/src/application.css';
+
+const config=new URL(location.href).searchParams;
+const raw=key=>({key,model:key===starWitchKey?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
+let choice=raw(config.get('key')||localTimeKey);
+const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,localTimeKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'Whale Girl':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
+const info=window.info={masks:0,frames:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
+const emit=window.send=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail}));
+const choose=window.choose=(key,revision=choice.revision+1)=>{
+ choice={...raw(key),revision};
+ emit('appearance-changed',choice);
+};
+installTransport(async(service,method,args)=>{
+ if(method==='SetPackedHitMask'){
+  info.masks++;info.mask=args[0];return;
+ }
+ info.calls.push(method);
+ switch(method){
+  case 'LanguagePreferences':return {revision:1,locale:'zh-CN',preference:'zh-CN'};
+  case 'Appearance':return choice;
+  case 'ContentState':return state();
+  case 'Placement':return {visible:true};
+  case 'CharacterActivity':return 'idle';
+  case 'DesktopContext':return null;
+  case 'SelectAppearance':
+   if(window.loseReply){
+    window.loseReply=false;choice={...raw(args[0]),revision:choice.revision+1};
+    throw Error('fixture-lost-reply');
+   }
+   choose(args[0]);return state();
+  case 'LaunchPlane':return false;
+  default:throw Error('Unexpected '+method);
+ }
+});
+// Real-time samples use a late-night browser time zone. Deterministic
+// boundary cases drive civil and monotonic clocks separately.
+const measured=config.has('measured');
+let civil;
+if(!measured){
+ const DateClass=Date;
+ civil=new DateClass(2026,11,17,Number(config.get('hour')||19),59,58).getTime();
+ window.Date=class extends DateClass{
+  constructor(...args){super(...(args.length?args:[civil]));}
+  static now(){return civil;}
+ };
+ window.wall=(hour,minute=0,event='focus')=>{
+  civil=new DateClass(2026,11,17,hour,minute).getTime();
+  if(event)emit(event);
+ };
+}
+if(config.has('settings')){
+ createRoot(document.getElementById('settings')).render(<I18nProvider><div style={{display:'flex',justifyContent:'flex-end'}}><BotAvatar /></div><AppearanceSettings/></I18nProvider>);
+}else{
+ if(measured){
+  const raf=window.requestAnimationFrame.bind(window);
+  const calls=[];
+  window.requestAnimationFrame=fn=>raf(now=>{
+   const started=performance.now();
+   fn(now);
+   calls.push({at:now,cost:performance.now()-started,depth:info.depth,reads:info.readbacks,uploads:info.masks});
+  });
+  window.timing=calls;
+ }else{
+  const callbacks=new Map(),frames=new Map();
+  let id=0;
+  window.setTimeout=(fn,delay=0,...args)=>{callbacks.set(++id,[info.now+Number(delay),()=>fn(...args)]);return id;};
+  window.clearTimeout=k=>callbacks.delete(k);
+  window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
+  window.cancelAnimationFrame=k=>frames.delete(k);
+  performance.now=()=>info.now;
+  window.step=(ms,count=1)=>{
+   for(let i=0;i<count;i++){
+    info.now+=ms;civil+=ms;
+    for(const [id,[until,fn]] of [...callbacks]){
+     if(until<=info.now&&callbacks.delete(id))fn();
+    }
+    for(const [id,fn] of [...frames]){if(frames.delete(id))fn(info.now);}
+   }
+   info.next=[...callbacks.values()].map(([when])=>when-info.now);
+  };
+ }
+ const key=character=>character.root.userData.desktopPetSoftOutfit?.longBell?starWitchKey:defaultCharacterKey;
+ const load=GLTFLoader.prototype.loadAsync;
+ GLTFLoader.prototype.loadAsync=async function(url,...args){
+  try{return await load.call(this,url,...args);}
+  finally{if(url.endsWith('star-witch-v1.glb'))info.settled++;}
+ };
+ const oldUpdate=CharacterMotion.prototype.update;
+ for(const method of ['attach','changeOutfit']){
+  const perform=CharacterMotion.prototype[method];
+  CharacterMotion.prototype[method]=function(...args){
+   perform.apply(this,args);
+   info.active=key(this.character);info.changes.push(info.active);
+  };
+ }
+ CharacterMotion.prototype.update=function(...args){
+  oldUpdate.apply(this,args);info.frames++;info.depth=args[4];info.activity=args[2];
+ };
+ const canvas=document.querySelector('#pet');
+ const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:!measured});
+ // Count outstanding GPU objects across repeated swaps. Never infer
+ // durations or hardware resource use from the synthetic clock.
+ for(const kind of ['Texture','Buffer']){
+  const create=gl['create'+kind],release=gl['delete'+kind],live=new Set();
+  gl['create'+kind]=function(...args){const item=create.apply(this,args);live.add(item);info[kind]=live.size;return item;};
+  gl['delete'+kind]=function(item){live.delete(item);info[kind]=live.size;return release.call(this,item);};
+ }
+ const read=gl.readPixels;
+ info.readbacks=0;
+ gl.readPixels=function(...args){info.readbacks++;return read.apply(this,args);};
+ const stop=mountPet(canvas,()=>{info.errors++;});
+ const watch=observeAppearance(value=>{info.presentation=value.key;info.revision=value.revision;info.snapshots.push(value.key);});
+ window.retire=()=>{stop();watch();};
+}

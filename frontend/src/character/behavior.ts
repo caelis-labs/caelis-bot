@@ -30,7 +30,12 @@ export class BehaviorDirector {
  private select(name:Behavior,duration:number){this.behavior=name;this.elapsed=0;this.duration=duration;this.launched=false;}
  preview(name:IdleBehavior){this.select(name,name==='plane_play'?10:8);}
  reset(){this.select(this.work==='working'?'focus':this.work==='waiting'?'waiting':this.work==='dreaming'?'dreaming':'breathe',10);this.hover=false;this.hoverResponse=0;}
- update(dt:number,work:Activity,context?:DesktopContext,oneShot=false):boolean {
+ update(dt:number,work:Activity,context?:DesktopContext,oneShot=false,resting=false):boolean {
+  if(resting&&work==='idle'){
+   if(this.behavior!=='breathe')this.select('breathe',10);
+   this.elapsed=0;
+   return false;
+  }
   this.clock+=dt;this.elapsed+=dt;this.hoverResponse=Math.max(0,this.hoverResponse-dt);
   const hover=!!context?.pointer.hovering;
   if(hover&&!this.hover)this.hoverResponse=.8;
@@ -89,7 +94,7 @@ export class PoseLayer {
  capture(){for(const b of this.bones.values()){b.base.copy(b.node.quaternion);b.position.copy(b.node.position);}this.hands.capture();}
  restore(){for(const {node,base,position}of this.bones.values()){node.quaternion.copy(base);node.position.copy(position);}this.hands.restore();this.root.rotation.y=0;}
  private rotate(name:string,x=0,y=0,z=0){const b=this.bones.get(name);if(b)b.node.quaternion.multiply(this.delta.setFromEuler(this.euler.set(x,y,z)));}
- apply(dt:number,director:BehaviorDirector,context?:DesktopContext,oneShot=false,follow?:{x:number;y:number},performance?:PerformanceFrame){
+ apply(dt:number,director:BehaviorDirector,context?:DesktopContext,oneShot=false,follow?:{x:number;y:number},performance?:PerformanceFrame,localSleep=0){
   this.capture();
   this.time+=dt;const t=this.time,b=director.behavior,envelope=director.envelope;
   const quiet=interactionBusy(context),hover=!!context?.pointer.hovering;
@@ -101,16 +106,23 @@ export class PoseLayer {
    targetYaw=Math.max(-.5,Math.min(.5,(x-context.actor.x-context.actor.width/2)/380));
    targetPitch=Math.max(-.15,Math.min(.18,(context.actor.y+context.actor.height*.7-y)/320));
   }else if(b==='observe'){targetYaw=Math.sin(t*.38)*.32;}
-  const strength=oneShot||quiet?0:1;
-  const yaw=this.yaw.step(targetYaw*strength,dt,hover?.3:1.2),pitch=this.pitch.step(targetPitch*strength,dt,hover?.3:1.2);
+  const strength=oneShot||quiet?0:1-localSleep;
+  const bell=this.root.userData.desktopPetSoftOutfit?.version===1;
+  // The hand comes up beside the temple. Let the torso lead the turn
+  // during a greeting so the near curl does not swing through the cuff.
+  const gaze=bell&&performance?.gesture==='wave'?1-.88*performance.amount:1;
+  // In a downward glance the rear hair fan descends beside the sleeve.
+  // Let the body complete wide turns instead of twisting through the cuff.
+  const headYaw=bell?Math.max(-.28,Math.min(.28,targetYaw)):targetYaw;
+  const yaw=this.yaw.step(headYaw*strength*gaze,dt,hover?.3:1.2),pitch=this.pitch.step(targetPitch*strength*gaze,dt,hover?.3:1.2);
   const body=this.body.step(targetYaw*.45*strength,dt,.55);
   const care=this.care.step((b==='plane_care'||b==='plane_play')&&!quiet&&!oneShot?envelope:0,dt,.38);
   const toss=this.toss.step(b==='plane_play'&&!quiet&&!oneShot?ease((director.elapsed-1.35)/.6)*(1-ease((director.elapsed-2.4)/.8)):0,dt,.3);
   const stretch=this.stretch.step(b==='stretch'&&!quiet&&!oneShot?Math.sin(Math.PI*director.phase)*envelope:0,dt,.45);
   const lean=this.lean.step(b==='weight_shift'&&!quiet&&!oneShot?.075*envelope*Math.sin(director.phase*Math.PI*2):0,dt,.45);
-  const sleep=this.sleep.step(b==='dreaming'&&!quiet&&!oneShot?1:0,dt,.8);
-  this.rotate('head',sleep*.12,0,sleep*-.1);
-  this.rotate('chest',sleep*(.018+.008*Math.sin(t*1.2)));
+  const sleep=this.sleep.step(quiet||oneShot?0:b==='dreaming'?1:localSleep,dt,.8);
+  let tilt=-sleep*.1;
+  this.sleepPose(sleep,Math.sin(t*1.2));
   this.root.rotation.y=body;
   this.rotate('head',pitch+care*.13, yaw-body*.35, strength*(.012*Math.sin(t*1.1)+director.touch*.035));
   this.rotate('chest',care*.025-stretch*.07-toss*.025,body*.14,lean);
@@ -124,8 +136,7 @@ export class PoseLayer {
   this.rotate('hair.back',strength*.012*Math.sin(t*.85-.8));
   // A performance owns the whole posture. Props and one-shot clips keep their
   // own ownership, and direct interaction fades the standing pose away.
-  const fittedStretch=this.root.userData.desktopPetSoftOutfit?.version===1;
-  const nearEnabled=b!=='dreaming'&&!oneShot&&b!=='plane_care'&&b!=='plane_play'&&(b!=='stretch'||fittedStretch);
+  const nearEnabled=b!=='dreaming'&&!oneShot&&b!=='plane_care'&&b!=='plane_play'&&(b!=='stretch'||bell);
   const present=!quiet&&nearEnabled&&b!=='stretch'&&!!performance?.gesture;
   if(present)this.lastPerformance=performance;
   const blend=this.gestureBlend.step(present?performance!.amount:0,dt,.36);
@@ -134,12 +145,20 @@ export class PoseLayer {
    const score=gestureScore({...this.lastPerformance,amount:blend});
    groundedPose(this.root,score.shift,score.drop,score.roll,score.pitch);
    this.rotate('chest',...score.chest);this.rotate('head',...score.head);
+   tilt+=score.head[2]+score.chest[2];
    this.rotate('hair.back',-score.pitch*.35,0,-score.roll*.3);
   }else if(anatomical&&nearEnabled&&Math.abs(lean)>.00001){
    groundedPose(this.root,-lean*.32,Math.abs(lean)*.12,-lean*.4,0);
    this.rotate('head',0,0,-lean*.9);
   }
-  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,fittedStretch?stretch:0,care);
+  if(bell){
+   // Let gravity keep the ends of the long locks out of the widened skirt.
+   const turn=yaw-body*.35;
+   this.rotate('hair.back',Math.max(0,-pitch)*.92);
+   this.rotate('hair.L',.04+Math.max(0,-turn)*.77,0,tilt*.7-.048);
+   this.rotate('hair.R',.04+Math.max(0,turn)*.77,0,tilt*.7+.048);
+  }
+  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,bell?stretch:0,care);
   const gestureWeight=quiet?0:performance?.amount??0;
   if(!anatomical){
    if(performance?.gesture==='think')this.rotate('head',gestureWeight*.065,0,gestureWeight*-.035);
@@ -148,6 +167,11 @@ export class PoseLayer {
   }
   this.hands.apply(dt,{performance:quiet||!nearEnabled?undefined:performance,dragging:context?.interaction.dragging,holding:director.holdsPlane&&!quiet&&!hover&&!oneShot});
  }
+ private sleepPose(depth:number,breath:number){
+  this.rotate('head',depth*.12,0,-depth*.1);
+  this.rotate('chest',depth*(.018+.008*breath));
+ }
+ stillSleep(){this.sleepPose(1,0);}
  settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);}
  rest(){this.near.reset();this.restore();this.hands.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
 }

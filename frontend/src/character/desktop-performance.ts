@@ -86,16 +86,20 @@ export class DesktopPerformance {
   if(kind==='near'&&['wave','think','ask'].includes(name))this.performance.preview(name as NearGesture);
   if(kind==='idle'&&activity==='idle'&&idleBehaviors.includes(name as IdleBehavior))this.director.preview(name as IdleBehavior);
  }
- update(dt:number,now:number,activity:Activity,context:DesktopContext|undefined,player:CharacterAnimation,quiet:boolean,drag:DragMotion){
+ update(dt:number,now:number,activity:Activity,context:DesktopContext|undefined,player:CharacterAnimation,quiet:boolean,drag:DragMotion,localSleep=0){
   const state={activity,feedback:player.feedback,progress:player.progress,director:this.director,context};
-  if(quiet){this.face.update(dt,state);return;}
-  const launch=this.director.update(dt,activity,context,player.oneShot);
+  if(quiet){
+   if(localSleep){this.pose.stillSleep();this.face.stillSleep();}
+   else this.face.update(dt,state);
+   return;
+  }
+  const launch=this.director.update(dt,activity,context,player.oneShot,localSleep>0);
   const flight=this.flight?.follow,point=flight&&flightPoint(flight,Math.min(1,(now-flight.started)/7500));
   const follow=point&&flight?{x:point.x+flight.originX,y:point.y+flight.originY}:undefined;
   const expression=this.performance.update(dt,state);
-  this.pose.apply(dt,this.director,context,player.oneShot,follow,expression);
+  this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
   this.running.apply(dt,drag);
-  this.face.update(dt,state,expression);
+  this.face.update(dt,state,expression,localSleep);
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
     &&!interactionBusy(context)&&!context?.pointer.hovering&&!this.flight&&this.director.holdsPlane;

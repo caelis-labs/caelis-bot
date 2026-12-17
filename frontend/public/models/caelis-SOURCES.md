@@ -1,6 +1,6 @@
 # Character distribution notes
 
-Current character: Caelis, sage dress. Model, avatar and brand icons use the
+Caelis wears the sage dress by default. Both Caelis models, their portraits and the brand icons use the
 Caelis Character Asset License (`ASSET-LICENSE.md`), separately from the app code.
 The stick fallback and generic paper-plane mesh are Apache-2.0.
 
@@ -26,3 +26,12 @@ sage-dress GLB identified by `portrait.sourceSHA256` in the official pack manife
 Eight local expression/pose recipes produce 120 frames at 20fps per clip; all use
 the same neutral loop boundary. Static alpha WebP atlases and the neutral PNG
 retain the model's design lineage and Caelis Character Asset License.
+
+Star Witch v1 is a complete costume variant of the same Caelis model. Its
+silhouette and palette follow the first outfit in a user-provided design.
+The reverse, fastening, fitted sleeves and repeating star chart were developed
+for this variant. The editable source, original vector prints, generated concept
+studies and authoring scripts are in `art/caelis/star-witch`. The concept studies
+are separate from the runtime meshes and textures. The `caelis-star-witch-v1`
+portraits use the eight-clip format above and were rendered directly from the
+corresponding GLB. The same lineage and license limitations apply.

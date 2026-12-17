@@ -136,8 +136,13 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 | v6 | 可选的原地跑步或悬挂、停留问候、局部关节与追视响应参数 |
 | v7 | 可选的间歇待机和工作动作，支持按片段指定安静时长 |
 
-首次启动默认使用 Caelis。可在「设置 → 外观 → 角色」选择鲸鱼娘 1.35，头像会随角色切换。
-模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
+首次启动和原有 `builtin:caelis` 选择都使用鼠尾草裙。在「设置 → 外观 → 角色与服装」
+可以固定选择[星空小魔女](../art/caelis/star-witch/README.md)，也可选「日夜自动换装」。
+仅当两套内置服装同时可用时，原生目录才提供 `builtin:caelis/local-time` 这一偏好。
+各界面按本地时间投影为鼠尾草裙或 `builtin:caelis/star-witch`，跟随角色的头像也使用对应图集。
+它不增加模型变体或社区包权限，不覆盖手动选择，也不在切换时写入配置。
+
+鲸鱼娘的模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。
 请求隐藏角色或读取包含该角色的旧选择时，桌宠和头像一起回退默认形象。旧选择文件在启动时
 保留原样。开发时可运行 `make dev`，
 打开 `/character-preview-test.html` 检查内置角色和静态回退模型的实际 WebGL 预览与释放。

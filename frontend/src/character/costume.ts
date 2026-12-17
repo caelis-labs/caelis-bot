@@ -1,0 +1,67 @@
+import { SkinnedMesh, type BufferGeometry, type Object3D } from 'three';
+
+// Only the animated, original blouse needs extra room for the shared
+// raised-arm pose. The authored source, static previews and body stay
+// untouched. An offline viewer can put the same garment back on repeatedly.
+const fitted=new WeakSet<BufferGeometry>();
+export function fitSageSleeves(root:Object3D){
+ const outfit=root.userData.desktopPetSoftOutfit;
+ if(outfit?.version!==1||outfit.longBell)return;
+ root.getObjectByName('Caelis_clothing')?.traverse(mesh=>{
+  if(!(mesh instanceof SkinnedMesh)||Array.isArray(mesh.material)||mesh.material.name!=='Caelis / garden cream cotton')return;
+  const {geometry}=mesh;
+  if(fitted.has(geometry))return;
+  const p=geometry.getAttribute('position'),normal=geometry.getAttribute('normal');
+  // Bell-shaped falloff around the two underarm seams in bind space.
+  // Maximum displacement is about one point on the 180 × 240 canvas.
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+   const r2=((Math.abs(x)-.162)/.049)**2+((y-.905)/.052)**2+((z+.016)/.07)**2;
+   if(r2>4.6)continue;
+   const d=.012*Math.exp(-r2);
+   p.setXYZ(i,x+normal.getX(i)*d,y+normal.getY(i)*d,z+normal.getZ(i)*d);
+  }
+  p.needsUpdate=true;
+  fitted.add(geometry);
+ });
+}
+
+// Both bundled Caelis GLBs share one verified body. A costume owns only
+// these two top-level layers, with no expression or camera morphs.
+function wardrobe(root:Object3D){
+ const hair=root.getObjectByName('Caelis_hair');
+ if(!(hair instanceof SkinnedMesh))throw new Error('Missing costume rig');
+ const {skeleton}=hair;
+ const layers=['Caelis_clothing','Caelis_accessories'].map(name=>{
+  const layer=root.getObjectByName(name);
+  if(layer?.parent!==root)throw new Error('Missing garment layer');
+  const meshes:SkinnedMesh[]=[];
+  layer.traverse(mesh=>{
+   if(!(mesh instanceof SkinnedMesh))return;
+   if(mesh.skeleton!==skeleton||mesh.morphTargetInfluences?.length)throw new Error('Incompatible garment');
+   meshes.push(mesh);
+  });
+  if(!meshes.length)throw new Error('Empty garment');
+  return {layer,meshes};
+ });
+ return {root,skeleton,layers};
+}
+
+// Complete both checks before changing the live scene. Returning the retired
+// meshes to the spare GLB also gives its disposer the correct ownership.
+export function exchangeCostume(live:Object3D,spare:Object3D){
+ const a=wardrobe(live),b=wardrobe(spare);
+ if(a.skeleton.bones.length!==b.skeleton.bones.length||a.skeleton.bones.some((bone,i)=>
+  bone.name!==b.skeleton.bones[i].name||!a.skeleton.boneInverses[i].equals(b.skeleton.boneInverses[i])
+ ))throw new Error('Incompatible bind pose');
+ for(const [from,to] of [[a,b],[b,a]]){
+  for(const {layer,meshes} of from.layers){
+   to.root.add(layer);
+   // Passing the original bind matrix prevents Three from treating a
+   // mid-stride leg or waving arm as the new rest pose.
+   for(const mesh of meshes)mesh.bind(to.skeleton,mesh.bindMatrix);
+  }
+ }
+ const old=live.userData;
+ live.userData=spare.userData;spare.userData=old;
+}

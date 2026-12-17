@@ -1,0 +1,119 @@
+:root {
+ color-scheme:dark;
+ --sky:#211e33;
+ --halo:#383048;
+ --ink:#fff8ef;
+ --muted:#c0b9d0;
+ --accent:#f8d590;
+ --line:#e9dbff30;
+ --back:#272139;
+}
+:root.light {
+ color-scheme:light;
+ --sky:#f5f1eb;
+ --halo:#fbf8f3;
+ --ink:#33273e;
+ --muted:#6f6375;
+ --accent:#815324;
+ --line:#5d426636;
+ --back:#fffcf7;
+}
+*{box-sizing:border-box}
+body{
+ margin:0;color:var(--ink);background:radial-gradient(ellipse 49% 63% at 65% 47%,var(--halo),transparent),var(--sky);
+ font:15px/1.45 system-ui,-apple-system,sans-serif;
+ display:flex;flex-direction:column;min-height:100svh;
+}
+header,main{width:min(100% - 10vw,1480px);margin:0 auto}
+header,nav,.wordmark,form,.playback{display:flex;align-items:center}
+header,form{justify-content:space-between}
+header{height:clamp(70px,10vh,102px)}
+nav{gap:26px}
+.wordmark{gap:11px;font:normal 31px Georgia,serif;letter-spacing:-.8px}
+.wordmark svg{width:32px;color:var(--accent)}
+button,summary{cursor:pointer;user-select:none}
+button{
+ font:inherit;font-weight:500;font-size:15px;line-height:1.3;color:var(--muted);padding:9px 0;
+ border:0;background:transparent;white-space:nowrap;transition:color .16s ease,background-color .16s ease;
+}
+button[aria-pressed=true],button:hover,summary:hover,nav button:hover{color:var(--accent)}
+button[aria-pressed=true]{font-weight:600}
+:is(button,canvas,summary):focus-visible{outline:2px solid var(--accent);outline-offset:5px}
+nav button{font-size:14px}
+button:disabled{cursor:default;opacity:.45}
+main{
+ flex:auto;display:grid;align-items:center;
+ grid-template-columns:clamp(306px,30vw,408px) minmax(0,1fr);
+ gap:clamp(10px,2vw,40px);
+ padding:0 0 5svh;
+}
+#space{
+ grid-column:2;grid-row:1;position:relative;align-self:stretch;
+ min-height:540px;overflow:hidden;isolation:isolate;
+}
+.orbit,#stage,#status,#space::after{position:absolute;inset:0;margin:auto}
+.orbit{width:97%;height:97%;color:var(--accent);opacity:.24;overflow:visible;pointer-events:none;z-index:-2}
+#space::after{
+ content:'';top:84%;width:36%;height:6%;
+ background:radial-gradient(ellipse, #180d2663,transparent 71%);z-index:-1;
+}
+#space[data-close]::after{display:none}
+#stage{
+ width:100%;height:100%;display:block;touch-action:none;
+ cursor:grab;opacity:0;transition:opacity .42s ease;outline-offset:-5px;
+}
+#stage[data-ready]{opacity:1}
+#stage:active{cursor:grabbing}
+#status{max-width:86%;height:fit-content;text-align:center;font-size:15px}
+.actions{grid-column:1;grid-row:1;padding-left:min(2vw,38px)}
+#edition{color:var(--accent);font:500 14px Georgia,serif;letter-spacing:.29em;margin:0 0 8px}
+h1{font:500 clamp(40px,4.6vw,62px)/1.27 'Songti SC','STSong',Georgia,serif;letter-spacing:.05em;margin:0}
+h2{font-size:13px;font-weight:500;margin:0 0 5px;letter-spacing:.17em;color:var(--muted)}
+[role=group]{display:flex;flex-wrap:wrap;column-gap:clamp(16px,1.9vw,31px)}
+.buttons{margin:12px 0 clamp(16px,3.3vh,34px);gap:25px}
+.buttons button{display:flex;align-items:center;gap:10px}
+.buttons i{width:18px;height:18px;border-radius:50%;background:#574368;border:1px solid #bea2cb}
+.buttons [aria-pressed=true] i{outline:1px solid var(--accent);outline-offset:3px}
+.buttons button+button i{background:#94aa98;border-color:#a4c0a6}
+.row{padding:clamp(12px,2vh,22px) 0 10px;border-top:1px solid var(--line)}
+.row [role=group][aria-label="动作"]{
+ display:grid;grid-template-columns:repeat(4,1fr);column-gap:0;
+}
+.row [aria-label="动作"] button{text-align:left}
+.row button[aria-pressed=true]{text-decoration:underline;text-underline-offset:7px;text-decoration-thickness:1px}
+.playback{gap:25px;margin:clamp(15px,3vh,36px) 0 16px}
+#demo{
+ display:flex;gap:10px;align-items:center;padding:14px 25px;background:var(--accent);color:var(--sky);
+ font-weight:600;border-radius:7px;
+}
+#demo:hover{filter:brightness(1.1)}
+#explain{font-size:13px;line-height:1.65;color:var(--muted);min-height:3.3em}
+dialog{width:min(550px,90vw);max-height:80svh;padding:22px 28px 30px;color:var(--ink);background:var(--back);border:1px solid var(--line);border-radius:14px}
+dialog::backdrop{background:#0c0a1b99}
+dialog p{color:var(--muted);line-height:1.8}
+pre{font:13px/1.5 system-ui;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:810px),(max-aspect-ratio:1/1){
+ body{background:radial-gradient(ellipse 76% 50% at 50% 28%,var(--halo),transparent),var(--sky)}
+ header{height:58px}
+ nav{gap:15px}
+ .wordmark{font-size:25px;gap:8px}
+ .wordmark svg{width:25px}
+ main{display:flex;flex-direction:column;align-items:stretch;gap:15px;padding-bottom:22px}
+ #space{height:clamp(268px,42svh,630px);min-height:0;width:100%}
+ .actions{width:min(100%,520px);margin:0 auto;padding:0}
+ .title{display:flex;align-items:baseline;gap:15px}
+ h1{font-size:30px;order:-1}
+ #edition{font-size:12px;letter-spacing:.18em;margin:0}
+ .buttons{margin:7px 0 9px}
+ .row{display:grid;grid-template-columns:52px 1fr;align-items:baseline;padding:5px 0}
+ h2{margin:0}
+ [role=group]{column-gap:18px}
+ .playback{margin:12px 0 8px}
+ #demo{padding:13px 20px}
+}
+@media(max-width:393px){
+ .row{grid-template-columns:40px 1fr}
+ [role=group]{column-gap:14px}
+ .row button{font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}

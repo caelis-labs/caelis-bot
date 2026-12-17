@@ -1,4 +1,4 @@
-"""Blender 5.2.1: open the source blend, then pass -- OUTPUT.glb [--caelis-base]."""
+"""Blender 5.2.1: open the source blend, then pass -- OUTPUT.glb [--caelis-base] [--costume-uv]."""
 import json
 import sys
 from pathlib import Path
@@ -71,6 +71,11 @@ for layer, objects in layers.items():
     joined = bpy.context.object
     joined.name = "Caelis_" + layer if enhanced else layer
     joined["caelisLayer"] = layer
+    # UV seams can split otherwise identical face vertices and inflate
+    # sparse morph buffers. Only the printed costume needs coordinates.
+    if "--costume-uv" in args and layer not in {"clothing", "accessories"}:
+        for uv in list(joined.data.uv_layers):
+            joined.data.uv_layers.remove(uv)
     slots = list(joined.data.materials)
     materials = list(dict.fromkeys(slots))
     indices = [materials.index(slots[p.material_index]) for p in joined.data.polygons]
@@ -106,4 +111,4 @@ bpy.ops.export_scene.gltf(
     export_merge_animation="NLA_TRACK" if acting else "ACTION",
     export_force_sampling=True, export_frame_range=False, export_anim_slide_to_zero=True,
     **({"export_try_sparse_sk":False, "export_morph_normal":False} if acting else {}),
-    export_skins=True, export_materials="EXPORT", export_extras=enhanced, export_texcoords=False)
+    export_skins=True, export_materials="EXPORT", export_extras=enhanced, export_texcoords="--costume-uv" in args)

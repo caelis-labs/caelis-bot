@@ -993,10 +993,25 @@ Y up; saved scale is independent of pixels/DPI. Three.js owns model/mixer/local 
 and GPU disposal; chat portraits use finished sprite atlases. Character contracts and
 provenance live in [content packs](content-packs.md), independently of conversation/task
 identity. The shared pet passes activity, touch, gestures and pointer context to the
-selected presentation. Each model owns its mixer and pose layers. On replacement,
-the old layers release props and animation state. Context records source/freshness/unknown fields; foreground is not task binding.
+selected presentation. Each model owns its mixer and pose layers. Changing
+characters releases the existing props and animation state. The two bundled
+Caelis outfits share a verified skeleton and a fitted pose. After decoding
+both fabric maps and checking bind matrices, the renderer swaps only clothing
+and accessories. The running mixer, body, facial weights and any prop receipt
+stay on the original actor. Failed or superseded loads keep that actor visible.
+Context records source, freshness and unknown fields. Foreground is not task binding.
 Local idle/attention and independent bounded pass-through props use no idle model.
 User input and pending decisions preempt decoration; hide/Space/disposal reclaims props.
+
+The native appearance registry saves an explicit costume or the optional
+local-time choice. Each active surface derives its outfit and follow portrait
+at local minute boundaries and on resume. Clock changes never write preferences.
+The renderer measures visible quiet time with a monotonic clock. Only a late-night
+idle Caelis pose can drift off. The host combines resident activity with confirmed
+Worker activity from the existing watchlist, even for unpinned work. New message
+identities stay native. The pet receives only an activity edge. Sleep reduces
+the frame budget and holds a single frame under reduced motion. Dream remains
+a separate backend fact and the renderer schedules no work.
 
 Chat/settings retain independent windows and drafts; closing a native sheet/window grants
 no action. Capture owns immutable bytes, opaque handles and independent receipts; only

@@ -119,6 +119,9 @@ type Service struct {
 	settingsVisible         func() bool
 	settingsSection         string
 	characterActivity       string
+	characterMessage        string
+	residentActivity        string
+	workerActive            bool
 	openReleasePage         func() error
 	updatePreferences       func() UpdatePreferences
 	setAutomaticUpdates     func(bool) error

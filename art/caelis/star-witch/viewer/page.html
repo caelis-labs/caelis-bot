@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Caelis · 星空小魔女</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<header>
+ <div class="wordmark"><svg viewBox="0 0 42 38" width="43" height="39" aria-hidden="true">
+  <path fill="currentColor" d="M21 2A17.6 17.6 0 1 0 38 24 15.6 15.6 0 0 1 21 2Z"/>
+  <path fill="currentColor" d="M30 2Q31 11 40 12Q31 13 30 22Q29 13 20 12Q29 11 30 2"/>
+ </svg>Caelis</div>
+ <nav aria-label="页面"><button id="light">浅色背景</button><button id="credits">作品信息</button></nav>
+</header>
+<main>
+ <section id="space" aria-label="模型视图">
+  <svg class="orbit" viewBox="0 0 700 700" aria-hidden="true">
+   <defs><path id="spark" d="M0 -9Q1 -1 7 0Q1 1 0 9Q-1 1 -7 0Q-1 -1 0 -9" fill="currentColor"/></defs>
+   <g fill="none" stroke="currentColor"><circle cx="350" cy="350" r="303"/><circle cx="350" cy="350" r="318" stroke-dasharray="1 13"/>
+    <ellipse cx="350" cy="350" rx="390" ry="151" transform="rotate(-32 350 350)" opacity=".55"/>
+   </g>
+   <use href="#spark" x="107" y="169"/><use href="#spark" x="626" y="225"/><use href="#spark" x="62" y="444"/>
+   <use href="#spark" x="562" y="566"/><circle cx="118" cy="568" r="3" fill="currentColor"/>
+  </svg>
+  <canvas id="stage" tabindex="0" aria-label="Caelis 实模，拖动或按左右方向键旋转"></canvas>
+  <p id="status" role="status">正在打开模型…</p>
+ </section>
+ <section class="actions" aria-labelledby="name">
+  <div class="title"><p id="edition">STAR WITCH</p><h1 id="name">星空小魔女</h1></div>
+  <div class="buttons" role="group" aria-label="服装">
+   <button data-outfit="star-witch" aria-pressed="true"><i></i>魔女装</button>
+   <button data-outfit="sage-dress" aria-pressed="false"><i></i>鼠尾草裙</button>
+  </div>
+  <div class="row">
+   <h2>视角</h2>
+   <div class="angles" role="group" aria-label="视角">
+    <button data-angle="0" aria-pressed="true">正面</button>
+    <button data-angle="90">左侧</button>
+    <button data-angle="180">背面</button>
+    <button data-angle="-90">右侧</button>
+    <button data-angle="back">隐去后发</button>
+   </div>
+  </div>
+  <div class="row">
+   <h2>细节</h2>
+   <div role="group" aria-label="细节">
+    <button data-focus="full" aria-pressed="true">全身</button>
+    <button data-focus="head">头饰</button>
+    <button data-focus="chest">领口</button>
+    <button data-focus="skirt">裙摆</button>
+    <button data-focus="feet">鞋袜</button>
+   </div>
+  </div>
+  <div class="row">
+   <h2>动作</h2>
+   <div role="group" aria-label="动作">
+    <button data-pose="idle" aria-pressed="true">空闲</button>
+    <button data-pose="wave">挥手</button>
+    <button data-pose="waiting">提问</button>
+    <button data-pose="working">工作</button>
+    <button data-pose="celebrate">庆祝</button>
+    <button data-pose="drowsy">渐困</button>
+    <button data-pose="sleep">浅睡</button>
+    <button data-pose="wake">唤醒</button>
+   </div>
+  </div>
+  <div class="playback">
+   <button id="demo"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8L3 15Z" fill="currentColor"/></svg><span>演示日夜变化</span></button>
+   <button id="play">暂停</button>
+  </div>
+  <div id="explain" role="status" aria-live="polite">拖动旋转模型，双击恢复正面全身。</div>
+ </section>
+</main>
+<dialog id="license">
+ <form method="dialog"><strong>Caelis · 作品信息</strong><button>关闭</button></form>
+ <p>此页使用 Caelis Bot 自带的两套 3D 模型和桌宠动作。演示压缩了等待时间，不连接服务，不更改外观设置。</p>
+ <p>服装原案取自用户提供的第一套设定。背面、扣合、内衬及星图为建模时补充的设计。角色资产的商业用途须事先取得授权。</p>
+ <details><summary>查看许可与署名</summary><pre>NOTICES</pre></details>
+</dialog>
+<script type="application/json" id="assets">PAYLOAD</script>
+<script>/* SCRIPT */</script>
+</body>
+</html>

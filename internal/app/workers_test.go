@@ -298,3 +298,38 @@ func TestWorkbenchHumanContinuationUsesOriginalWorkerPort(t *testing.T) {
 		t.Fatalf("human continuation missed its exact Worker port: %+v %v", got, err)
 	}
 }
+
+func TestPetWorkerActivitySurvivesUnpinAndEndsOnCompletion(t *testing.T) {
+	root := t.TempDir()
+	owner := &workerFixture{runtime: "codex", states: map[string]api.WorkState{}}
+	m, err := tasks.Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", owner, owner, func() api.Snapshot { return api.Snapshot{CanSend: true} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previews []api.TaskPreview
+	var busy bool
+	a := &Application{host: Host{ObserveTasks: func(tasks []api.TaskPreview, working bool) { previews, busy = tasks, working }}}
+	a.watchTaskPresentation(m)
+	task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "character-observer", Prompt: "fixture", Workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != 1 || !busy {
+		t.Fatal(previews, busy)
+	}
+	if _, err = m.PinTask(task.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != 0 || !busy {
+		t.Fatal(previews, busy)
+	}
+	state := owner.states[task.ID]
+	state.Task.Status, state.Activity = "completed", "idle"
+	owner.states[task.ID] = state
+	if err = m.RefreshWatchlist(); err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != 0 || busy {
+		t.Fatal(previews, busy)
+	}
+}

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="384">
+  <title>Star Witch · sleeve repeat from shoulder to gathered wrist</title>
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#423754"/>
+      <stop offset=".42" stop-color="#393457"/>
+      <stop offset=".77" stop-color="#594f80"/>
+      <stop offset="1" stop-color="#332d50"/>
+    </linearGradient>
+    <pattern id="repeat" width="256" height="384" patternUnits="userSpaceOnUse">
+      <g fill="#ffdf90">
+        <path d="M63 219L67 233L81 237L67 241L63 255L59 241L45 237L59 233Z"/>
+        <path d="M132 247L139 265L158 272L139 278L132 297L125 278L106 272L125 265Z"/>
+        <path d="M194 225L197 236L208 239L197 243L194 254L191 243L180 239L191 236Z"/>
+        <path d="M26 289L29 298L38 301L29 304L26 313L23 304L14 301L23 298Z"/>
+        <circle cx="105" cy="198" r="4"/><circle cx="180" cy="293" r="4"/>
+        <circle cx="222" cy="194" r="3"/><circle cx="68" cy="276" r="3"/>
+      </g>
+    </pattern>
+  </defs>
+  <path fill="url(#night)" d="M0 0H512V384H0Z"/>
+  <path fill="url(#repeat)" d="M0 0H512V384H0Z"/>
+</svg>
