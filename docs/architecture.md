@@ -730,7 +730,13 @@ Desktop task pills form a column in the retained task order and overlap when
 the work area limits its height. Fixed row centers drive hover independently
 of the paint order. Clicking the visible pill recalls the shared chat with
 the original task ID.
-The dock renders task status and title from the ledger without terminal capture. The renderer remembers the split and selected task. Observation,
+The dock renders task status and title from the ledger without terminal capture.
+When an owner confirms that an uncertain initial dispatch has no bound session,
+the Manager removes it from the dock, notifications and workbench list used for
+tab restoration. Live work and open decisions retain visibility. A missing turn
+or failed read alone cannot establish this condition. The original receipt,
+Bot history, execution reservation and reconciliation path remain intact.
+The renderer remembers the split and selected task. Observation,
 follow-up, stop and decisions continue through the original Manager and Runtime route.
 Closing the pane stops only observation. The terminal button checks the original local
 attach target and discovers available terminal apps on demand. The system default

@@ -53,7 +53,7 @@ func (m *Manager) ClaimUnknownNotices() ([]string, error) {
 	var claimed []string
 	previous := map[string]string{}
 	for id, r := range m.state.Records {
-		if !m.owns(r) || r.View.Status != "unknown" || r.UnknownSince == 0 || m.now().Sub(time.UnixMilli(r.UnknownSince)) < 30*time.Second {
+		if !m.owns(r) || r.PinBeforeUnbound != nil || r.View.Status != "unknown" || r.UnknownSince == 0 || m.now().Sub(time.UnixMilli(r.UnknownSince)) < 30*time.Second {
 			continue
 		}
 		key := unknownNoticeKey(r, id)
@@ -110,7 +110,7 @@ func summary(r *record) api.TaskSummary {
 }
 
 // Failure is a searchable result, not a default dock card. Uncertain receipts
-// remain visible: a failed-looking transport response is not native rejection.
+// with a session remain visible: a failed-looking transport response is not native rejection.
 func watchFailure(status, outcome string) bool {
 	return (status == "failed" || status == "rejected") && outcome != "unknown" && outcome != "unconfirmed"
 }
@@ -128,7 +128,7 @@ func stoppedStatus(status string) bool {
 
 // A live input and an unconfirmed historical receipt have different
 // lifetimes. Only the former can keep a stopped execution on the desktop.
-func (m *Manager) stoppedNeedsAttention(r *record, v *api.WorkState) bool {
+func (m *Manager) needsDockAttention(r *record, v *api.WorkState) bool {
 	id := r.View.ID
 	if m.dockInteractions[id] || m.inflight[id] {
 		return true
@@ -167,17 +167,35 @@ func (m *Manager) rememberDockInteractions(inputs *chatWorkerInputs) {
 	}
 }
 
+// Hide only an unresolved initial dispatch. Never infer the lack of a
+// session from a missing turn or a failed history read.
+func (m *Manager) hideUnboundStart(r *record, v *api.WorkState) bool {
+	if v != nil && (!v.UnboundStart || v.Task.Status != "unknown" || v.Task.Outcome != "unknown" ||
+		v.ExecutionKey != "" || v.TurnKey != "" || v.StopRequested) {
+		return false
+	}
+	if r.Execution != "" || r.ReportID != "" || len(r.Requests) > 1 || m.needsDockAttention(r, v) {
+		return false
+	}
+	if len(r.Requests) == 1 {
+		id := r.Requests[0]
+		if settledRequestOutcome(r.RequestOutcomes[id]) || r.Operations[id].Kind == "send" {
+			return false
+		}
+	}
+	// A temporary loss of the owner cannot undo earlier binding evidence.
+	return v != nil || r.PinBeforeUnbound != nil
+}
+
 // Legacy records acquire stable pagination order once. Only old unfinished work
 // is migrated into the watchlist; historical records remain searchable.
 func (m *Manager) metadataLocked(states []api.WorkState, inputs *chatWorkerInputs) bool {
 	if inputs != nil {
 		m.rememberDockInteractions(inputs)
 	}
-	stopped := map[string]*api.WorkState{}
+	observed := make(map[string]*api.WorkState, len(states))
 	for i := range states {
-		if stoppedStatus(states[i].Task.Status) {
-			stopped[states[i].Task.ID] = &states[i]
-		}
+		observed[states[i].Task.ID] = &states[i]
 	}
 
 	var ids []string
@@ -208,6 +226,20 @@ func (m *Manager) metadataLocked(states []api.WorkState, inputs *chatWorkerInput
 		if !m.owns(r) {
 			continue
 		}
+		v := observed[r.View.ID]
+		if m.hideUnboundStart(r, v) {
+			if r.PinBeforeUnbound == nil {
+				r.PinBeforeUnbound = r.Pinned
+				r.Pinned = new(false)
+				changed = true
+			}
+			continue
+		}
+		if r.PinBeforeUnbound != nil {
+			r.Pinned = r.PinBeforeUnbound
+			r.PinBeforeUnbound = nil
+			changed = true
+		}
 		if *r.Pinned && watchFailure(r.View.Status, r.View.Outcome) && !r.Locked && !r.ExplicitPin {
 			r.Pinned = new(false)
 			changed = true
@@ -215,8 +247,7 @@ func (m *Manager) metadataLocked(states []api.WorkState, inputs *chatWorkerInput
 		settled := watchSettled(r.View.Status, r.View.Outcome)
 		since := now.UnixMilli()
 		if stoppedStatus(r.View.Status) {
-			v := stopped[r.View.ID]
-			waiting := m.stoppedNeedsAttention(r, v)
+			waiting := m.needsDockAttention(r, v)
 			// A decision can be restored after the first owner snapshot on
 			// restart. Revive only automatic expiry, never a manual dismissal.
 			if waiting && r.StoppedExpired {
@@ -333,7 +364,7 @@ func (m *Manager) PinTask(id string, pinned bool) (api.TaskSummary, error) {
 	}
 	m.mu.Lock()
 	r := m.state.Records[id]
-	if *r.Pinned == pinned && r.ExplicitPin == pinned && !r.StoppedExpired {
+	if r.PinBeforeUnbound != nil || *r.Pinned == pinned && r.ExplicitPin == pinned && !r.StoppedExpired {
 		out := summary(r)
 		m.mu.Unlock()
 		return out, nil
@@ -381,6 +412,11 @@ func (m *Manager) LockTask(id string, locked bool) (api.TaskSummary, error) {
 	}
 	m.mu.Lock()
 	r := m.state.Records[id]
+	if r.PinBeforeUnbound != nil {
+		out := summary(r)
+		m.mu.Unlock()
+		return out, nil
+	}
 	previous := *r
 	r.Locked = locked
 	if locked {

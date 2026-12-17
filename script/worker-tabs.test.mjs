@@ -59,3 +59,10 @@ test('Worker cards omit seconds from compact time and retain local month and day
   assert.equal(workerActivityTime(night.getTime(),locale,new Date(2026,2,9,23,59)).short,locale==='en'?'Yesterday 00:01':'昨天 00:01');
  }
 });
+
+test('a saved unbound start cannot reopen a conversation after upgrade',()=>{
+ const saved={order:['unbound'],index:0};
+ const restored=restoreWorkerTabs(saved,[],1);
+ assert.deepEqual(restored.tabs.map(tab=>tab.task),[undefined]);
+ assert.equal(restored.active,restored.tabs[0]);
+});
