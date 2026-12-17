@@ -123,10 +123,11 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	}
 	// Keep the native input and its original owner, aging only the human activity.
 	now := time.Now()
+	aged := now.AddDate(0, 0, -4).UnixMicro()
 	prior.Items = slices.Clone(prior.Items)
 	for i := range prior.Items {
 		if prior.Items[i].Kind == "user" {
-			prior.Items[i].SeenAt = now.AddDate(0, 0, -4).UnixMicro()
+			prior.Items[i].SeenAt = aged
 		} else {
 			prior.Items[i].SeenAt = now.UnixMicro()
 		}
@@ -150,14 +151,25 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	service.ObserveChat(api.Snapshot{Items: []api.Item{
 		{ID: "control-input:desktop-status", RequestID: "desktop-status", Kind: "user", Text: "/status", Status: "accepted"},
 	}})
-	submit := service.Submit
-	if channel == "telegram" {
-		submit = func(ctx context.Context, in api.Submission) (api.Receipt, error) {
+	admissions := 0
+	submit := func(ctx context.Context, in api.Submission) (api.Receipt, error) {
+		if channel == "telegram" {
 			service.ObserveChat(api.Snapshot{Items: []api.Item{
 				{ID: "channel-input:" + in.ID, RequestID: in.ID, Kind: "user", Text: in.Text, Status: "received"},
 			}})
+		}
+		if admissions == 0 {
+			// ObserveChat queues writes. Commit the fixture receipts before the
+			// bounded foreground read and prove neither counts as human activity.
+			a, err := service.BotConversationActivity(ctx, in.ID, original.ChatOwner, time.Time{})
+			if err != nil || a.Duplicate || a.First.UnixMicro() != aged || a.LastUser.UnixMicro() != aged {
+				t.Fatal("fixture receipts did not preserve the original four-day inactivity window")
+			}
+		}
+		if channel == "telegram" {
 			return backend.SubmitRemote(ctx, service, in, nil)
 		}
+		return service.Submit(ctx, in)
 	}
 	args, _ := json.Marshal(map[string]string{"path": history})
 	model.set("CASE_IDLE_NEW", modelStep{Name: "js_exec", Args: map[string]any{
@@ -167,7 +179,6 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	input := api.Submission{ID: requestID, Text: "CASE_IDLE_NEW"}
 	// The original seed bypassed Service. Only the replacement input should
 	// reach its admission observer, even though Read needs another model call.
-	admissions := 0
 	backend.ObserveSubmissions(service, func(in api.Submission, _ []api.InputFile, receipt api.Receipt) {
 		if in.ID != requestID || receipt.ID != requestID {
 			t.Error("unexpected foreground admission")
@@ -185,8 +196,10 @@ func testNativeIdleResidentRenewal(t *testing.T, channel string) {
 	wakePath := s.state.Operations[wake.ID].Path
 	newPath := s.state.Operations[requestID].Path
 	s.mu.Unlock()
-	if next.Session == original.Session || next.ChatOwner == "" || next.ChatOwner == original.ChatOwner ||
-		replacement.ChatOwner != next.ChatOwner || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
+	if next.Session == original.Session || next.ChatOwner == "" || next.ChatOwner == original.ChatOwner {
+		t.Fatal("foreground input did not renew the original session and owner")
+	}
+	if replacement.ChatOwner != next.ChatOwner || newPath != "/sessions/"+idPath(next.Session)+"/prompt" ||
 		oldPath != "/sessions/"+idPath(original.Session)+"/prompt" || wakePath != oldPath {
 		t.Fatal("native receipts did not preserve distinct owners after renewal")
 	}
