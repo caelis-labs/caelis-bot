@@ -156,8 +156,8 @@ returns a compatibility error. Older Hosts continue to support their existing
 native and Worker choices.
 
 Antigravity launches the official `agy acp` over stdio. The adapter uses the
-published Go SDK v1.12.0 to offer draft wire v2 (`schema-v2.0.0-beta.6`) and
-accept stable wire v1 (`schema-v1.37.0`). Each protocol uses its typed
+published Go SDK v1.13.0 to offer draft wire v2 (`schema-v2.0.0-beta.8`) and
+accept stable wire v1 (`schema-v1.39.0`). Each protocol uses its typed
 session, configuration, prompt, cancellation and reverse-request payloads.
 V1 resolves the turn from its prompt response. V2 records the insertion
 receipt and waits for the matching user message and terminal foreground state.
@@ -311,7 +311,7 @@ format. Codex projects direct grants for `tasks`, `interactions` and
 
 ### Caelis resident source consent
 
-The [Core v0.95.1 contract](https://github.com/caelis-labs/caelis/blob/3fa6c14ed303a0497f3a182b0dac805187795e14/docs/session-profiles.md#pinned-mcp-source-consent)
+The [Core v0.96.0 contract](https://github.com/caelis-labs/caelis/blob/0b39115e63733cdbb047f83f60471c207f194ba1/docs/session-profiles.md#pinned-mcp-source-consent)
 requires `session-mcp-source-consent-v1` and a native auto-review resident.
 Older hosts, manual profiles, Workers and
 external ACP drivers receive no new grants. Switching the resident to ACP
