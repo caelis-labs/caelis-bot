@@ -86,14 +86,8 @@ func (w *WorkOwner) ConnectedForStop() bool {
 	return w.engine.client != nil && w.engine.state.Connection == "ready"
 }
 
-type workOwnerKey struct{}
-
-func (w *WorkOwner) ownedContext(ctx context.Context) context.Context {
-	return context.WithValue(ctx, workOwnerKey{}, w.engine)
-}
-
 func (w *WorkOwner) WorkAdmission(ctx context.Context) error {
-	return w.engine.WorkAdmission(w.ownedContext(ctx))
+	return w.engine.WorkAdmission(ctx)
 }
 
 // OwnsTask checks the durable Worker binding even when its native server is offline.
@@ -105,7 +99,7 @@ func (w *WorkOwner) OwnsTask(id string) bool {
 
 func (w *WorkOwner) WorkStates() []api.WorkState { return w.engine.WorkStates() }
 func (w *WorkOwner) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
-	return w.engine.StartWork(w.ownedContext(ctx), in)
+	return w.engine.StartWork(ctx, in)
 }
 func (w *WorkOwner) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	return w.engine.ReadWork(ctx, id)
@@ -114,10 +108,10 @@ func (w *WorkOwner) ReadWorkConversation(ctx context.Context, id string) ([]api.
 	return w.engine.ReadWorkConversation(ctx, id)
 }
 func (w *WorkOwner) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	return w.engine.SendWork(w.ownedContext(ctx), in)
+	return w.engine.SendWork(ctx, in)
 }
 func (w *WorkOwner) StopWork(ctx context.Context, id string) (api.Task, error) {
-	return w.engine.StopWork(w.ownedContext(ctx), id)
+	return w.engine.StopWork(ctx, id)
 }
 func (w *WorkOwner) WorkTerminal(ctx context.Context, id string) (api.TerminalTarget, error) {
 	return w.engine.WorkTerminal(ctx, id)

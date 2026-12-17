@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -42,7 +43,6 @@ type taskRecord struct {
 	// these across reconnects: an old terminal event is not the new result.
 	SupersededRuns []string               `json:"supersededRuns,omitempty"`
 	Fingerprint    string                 `json:"fingerprint"`
-	Source         string                 `json:"source"`
 	Requests       map[string]taskReceipt `json:"requests"`
 	Pending        string                 `json:"pending,omitempty"`
 	ReportID       string                 `json:"reportId,omitempty"`
@@ -354,10 +354,13 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	if !taskRequestValid(in.RequestID, in.Prompt) || strings.TrimSpace(in.Title) == "" || len(in.Title) > 160 {
 		return api.Task{}, errors.New("任务需要稳定请求标识、简短标题和明确要求")
 	}
-	s.op.Lock()
-	defer s.op.Unlock()
-	ctx, cancel := s.operation(ctx, 8*time.Second)
+	ctx, cancel := s.dispatchContext(ctx, in.Files)
 	defer cancel()
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		// A duplicate may still be in flight under this lock.
+		return api.Task{}, err
+	}
+	defer s.op.Unlock()
 	digests, err := api.WorkInputDigests(in.Files)
 	if err != nil {
 		return api.Task{}, err
@@ -412,7 +415,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return workerSubscriptionRefusal()
 	}
 	workspace := in.Workspace
-	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Source: s.binding.DelegationText, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
+	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
 	if in.Effort != "" && t.View.Profile == "" {
 		// Pin a resolved default too, so resume checks the original effort.
 		t.View.Profile = api.WorkerProfileID("codex", execution.Model)
@@ -438,7 +441,12 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	}
 	params := s.workerParams(workspace, in.Instructions, t)
 	var response threadExecutionResponse
+	started := time.Now()
 	err = callDecode(ctx, c, "thread/start", params, &response)
+	if err == nil && (response.Thread.ID == "" || response.Model == "") {
+		err = ErrProtocol
+	}
+	s.recordDispatch(in.RequestID, "thread/start", started, err)
 	var modelSelector string
 	var endpointOverride bool
 	if err == nil && response.Thread.ID != "" && (execution.Model == "" || sameWorkSelection(execution, *response.execution())) {
@@ -554,7 +562,7 @@ func validateWorkWorkspace(root, path string, selected bool) error {
 	return nil
 }
 
-// WorkAdmission validates native activation, not the application's task policy.
+// The Bot chooses when to delegate. Native readiness is independent of resident input.
 func (s *Session) WorkAdmission(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -592,14 +600,41 @@ func definiteTaskRejection(err error) bool {
 	return errors.As(err, &native) || (errors.As(err, &request) && !request.OutcomeUnknown)
 }
 func (s *Session) taskAdmission(ctx context.Context) error {
-	owner, _ := ctx.Value(workOwnerKey{}).(*Session)
-	if (s.workerOnly || owner == s) && !s.closed && !s.closing && s.client != nil && s.client.Err() == nil && s.state.Connection == "ready" {
-		return nil
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if s.closed || s.closing || s.client == nil || s.state.Connection != "ready" || s.run == "" || s.binding.DelegationText == "" {
-		return errors.New("只能在用户请求或已授权提醒激活的 Bot 回合中安排工作")
+	if s.closed || s.closing || s.client == nil || s.client.Err() != nil || s.state.Connection != "ready" {
+		return api.ErrRecoveryPending
 	}
 	return nil
+}
+
+// Bound direct host calls too. A shorter caller deadline always wins.
+func (s *Session) dispatchContext(ctx context.Context, files []api.InputFile) (context.Context, context.CancelFunc) {
+	budget := api.WorkerAdmissionTimeout
+	if len(files) > 0 {
+		budget = api.WorkerAttachmentTimeout
+	}
+	return s.operation(ctx, budget)
+}
+
+func (s *Session) recordDispatch(request, method string, started time.Time, err error) {
+	reason := "ok"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "deadline"
+	case errors.Is(err, context.Canceled):
+		reason = "cancelled"
+	case definiteTaskRejection(err):
+		reason = "rejected"
+	case err != nil:
+		reason = "unconfirmed"
+	}
+	s.opts.Diagnostics.Write(diagnosticlog.Record{
+		Component: "codex", Level: "info", Code: "worker_dispatch",
+		Phase: method, ProcessingMS: time.Since(started).Milliseconds(),
+		Reason: reason, Fingerprint: diagnosticlog.Fingerprint([]byte(request)),
+	})
 }
 func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, error) {
 	digests, err := api.WorkInputDigests(in.Files)
@@ -613,10 +648,13 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 	if !taskRequestValid(in.RequestID, in.Prompt) {
 		return api.Task{}, &api.WorkMessageRejection{Cause: errors.New("需要稳定请求标识和任务要求")}
 	}
-	s.op.Lock()
-	defer s.op.Unlock()
-	ctx, cancel := s.operation(ctx, 8*time.Second)
+	ctx, cancel := s.dispatchContext(ctx, in.Files)
 	defer cancel()
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		// A duplicate may still be in flight under this lock.
+		return api.Task{}, err
+	}
+	defer s.op.Unlock()
 	s.mu.Lock()
 	t := s.binding.Tasks[in.ID]
 	if t == nil {
@@ -637,8 +675,7 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 		s.mu.Unlock()
 		return v, &api.WorkMessageRejection{Cause: errors.New("原 owner 已关闭，不能向新连接重发或续接旧任务")}
 	}
-	// Answering a validated original question is an interaction, independent
-	// of resident activation. Ordinary continuation keeps native admission.
+	// A question reply must still match the original interaction.
 	if callID := api.WorkerQuestionAnswer(ctx); callID != "" {
 		found := false
 		for _, q := range t.AsyncQuestions {
@@ -650,13 +687,10 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 			s.mu.Unlock()
 			return api.Task{}, &api.WorkMessageRejection{Code: "original_question_unavailable", Cause: errors.New("original Worker question unavailable")}
 		}
-		if s.closed || s.closing || s.client == nil || s.client.Err() != nil || s.state.Connection != "ready" {
-			s.mu.Unlock()
-			return api.Task{}, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: api.ErrRecoveryPending}
-		}
-	} else if err := s.taskAdmission(ctx); err != nil {
+	}
+	if err := s.taskAdmission(ctx); err != nil {
 		s.mu.Unlock()
-		return api.Task{}, &api.WorkMessageRejection{Code: "activation_required", Cause: err}
+		return api.Task{}, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: err}
 	}
 	if t.Thread == "" || t.Pending != "" || s.taskView(t).Status == "unknown" || s.taskView(t).Status == "pending" {
 		v := t.View
@@ -735,11 +769,14 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 		p["threadId"] = t.Thread
 		p["excludeTurns"] = true
 		var response threadExecutionResponse
-		if err := callDecode(ctx, c, "thread/resume", p, &response); err != nil || response.Thread.ID != t.Thread || response.Model == "" {
-			if err == nil {
-				err = ErrProtocol
-			}
-			return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "turn/start", OutcomeUnknown: false, Cause: err})
+		started := time.Now()
+		resumeErr := callDecode(ctx, c, "thread/resume", p, &response)
+		if resumeErr == nil && (response.Thread.ID != t.Thread || response.Model == "") {
+			resumeErr = ErrProtocol
+		}
+		s.recordDispatch(in.RequestID, "thread/resume", started, resumeErr)
+		if resumeErr != nil {
+			return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "turn/start", OutcomeUnknown: false, Cause: resumeErr})
 		}
 		s.mu.Lock()
 		s.childWatching[t.Thread] = true
@@ -785,6 +822,7 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 		Turn   nativeTurn `json:"turn"`
 		TurnID string     `json:"turnId"`
 	}
+	started := time.Now()
 	err := s.startWithCapacityRetry(ctx, c, method, params, &response, t.Thread, in.RequestID)
 	if wasActive {
 		if err == nil && response.TurnID != run {
@@ -795,6 +833,7 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 	if err == nil && response.Turn.ID == "" {
 		err = ErrProtocol
 	}
+	s.recordDispatch(in.RequestID, method, started, err)
 	return s.taskSendResult(t, in.RequestID, response.Turn, err)
 }
 func (s *Session) taskSendResult(t *taskRecord, request string, turn nativeTurn, err error) (api.Task, error) {
@@ -855,7 +894,11 @@ func (s *Session) taskSendResult(t *taskRecord, request string, turn nativeTurn,
 	t.Requests[request] = r
 	t.View.Outcome = r.Outcome
 	// Reconcile an uncertain receipt once; normal progress is subscription-driven.
-	if t.Thread != "" && err != nil && !s.childWatching[t.Thread] {
+	if t.Thread != "" && err != nil && r.Outcome == "unknown" && t.Pending == request {
+		// A subscription need not deliver the lost reply. Read the bound thread
+		// once, even when subscribed. Never repeat a create, start or steer.
+		go func(id string) { _, _ = s.readWork(s.life, id, request) }(t.View.ID)
+	} else if t.Thread != "" && err != nil && !s.childWatching[t.Thread] {
 		s.childWatching[t.Thread] = true
 		go s.recoverChild(s.client, s.epoch, t.Thread)
 	}
@@ -1049,6 +1092,10 @@ func boundedText(text string, limit int) string {
 }
 
 func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
+	return s.readWork(ctx, id, "")
+}
+
+func (s *Session) readWork(ctx context.Context, id, expectedPending string) (api.Task, error) {
 	ctx, cancel := s.operation(ctx, 8*time.Second)
 	defer cancel()
 	if err := lockwait.Lock(ctx, &s.op); err != nil {
@@ -1060,6 +1107,10 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 	if t == nil {
 		s.mu.Unlock()
 		return api.Task{}, errors.New("只能读取 Bot 创建的任务")
+	}
+	if expectedPending != "" && (t.Pending != expectedPending || s.binding.LostOwnerTasks[id]) {
+		s.mu.Unlock()
+		return api.Task{}, nil
 	}
 	if t.Thread == "" || c == nil || s.state.Connection != "ready" {
 		v := s.taskView(t)

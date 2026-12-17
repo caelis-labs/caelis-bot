@@ -131,9 +131,6 @@ func finishTask(s *Session, f *sessionFixture, id string, status string) {
 }
 func TestTaskDelegationOwnsWorkspaceAndPreservesNativePolicy(t *testing.T) {
 	s, f, d, m := taskPair(t)
-	if _, err := m.StartTask(testContext(t), api.TaskStart{RequestID: "no-active-user", Title: "X", Prompt: "X"}); err == nil {
-		t.Fatal("idle model can create tasks")
-	}
 	sendSynthetic(t, s, "task-parent-user")
 	v := newTask(t, m, "task-create-one")
 	if v.Status != "working" || v.Outcome != "accepted" {
@@ -221,12 +218,6 @@ func TestTaskOwnershipApprovalsAndCompletionReport(t *testing.T) {
 	f.mu.Unlock()
 	if count != 2 || workSends != 1 {
 		t.Fatal("completion should activate only secretary", count, workSends)
-	}
-	s.mu.Lock()
-	source := s.binding.DelegationText
-	s.mu.Unlock()
-	if source != "synthetic" {
-		t.Fatal("completion became authorization", source)
 	}
 	finishRoot(f)
 	awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend })

@@ -657,6 +657,18 @@ grant and revocation checks.
 
 ## Workers, peers and files
 
+The Bot decides when to delegate within the user's instructions. A resident
+caption, input kind or reminder category does not confer Worker authority.
+The bridge still authenticates the invocation. Runtime connectivity, execution
+ownership, native approvals and original request receipts remain independent.
+
+Codex Worker creation and continuation share the caller's bounded dispatch
+budget, including lock acquisition. Diagnostics correlate native phases using
+a request fingerprint. A missing create receipt without a bound thread stays
+unknown. After a lost turn reply, Bot can read the bound thread once and
+match the original client message ID, even with an active subscription.
+Neither case permits replay.
+
 The desktop and Web workbenches join retained messages with the bounded observation
 from the original Worker. The adapters project typed tool rows, diff and
 command output when available. Tool expansion and reading position are

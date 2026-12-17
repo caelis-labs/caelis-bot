@@ -61,7 +61,6 @@ func TestWorkerPromptAndAnswerDoNotDependOnResidentTurnOrClosedQuestions(t *test
 			}
 			// A valid Worker answer can arrive while the resident Bot is idle.
 			s.run = ""
-			s.binding.DelegationText = ""
 			s.mu.Unlock()
 			if !active {
 				finishTask(s, f, v.ID, "completed")
