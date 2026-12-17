@@ -75,9 +75,6 @@ func TestWorkerPromptAndAnswerDoNotDependOnResidentTurnOrClosedQuestions(t *test
 			if after != before {
 				t.Fatal("closure sent model input")
 			}
-			if _, err = m.SendTask(t.Context(), api.TaskMessage{ID: v.ID, RequestID: "idle-ordinary-continue", Prompt: "Continue"}); err == nil {
-				t.Fatal("ordinary continuation bypassed activation")
-			}
 			if _, err = m.SendTask(api.WithWorkerQuestionAnswer(t.Context(), "foreign-call"), api.TaskMessage{ID: v.ID, RequestID: "foreign-answer-denied", Prompt: "Answer"}); err == nil {
 				t.Fatal("foreign question bypassed binding")
 			}
@@ -101,8 +98,11 @@ func TestWorkerPromptAndAnswerDoNotDependOnResidentTurnOrClosedQuestions(t *test
 			if err != nil || after != before+1 {
 				t.Fatal("original receipt replayed", err)
 			}
-			if _, err = m.StartTask(t.Context(), api.TaskStart{RequestID: "idle-new-work-denied", Title: "X", Prompt: "X"}); err == nil {
-				t.Fatal("new work bypassed activation")
+			if got, err := m.SendTask(t.Context(), api.TaskMessage{ID: v.ID, RequestID: "idle-ordinary-continue", Prompt: "Continue"}); err != nil || got.Outcome != "accepted" {
+				t.Fatal("owned continuation depends on resident activation", got, err)
+			}
+			if got := newTask(t, m, "idle-new-work"); got.Outcome != "accepted" {
+				t.Fatal("creation depends on resident activation", got)
 			}
 		})
 	}
