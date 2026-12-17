@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -107,19 +106,19 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	s.mu.Lock()
 	originalWorker := s.state.Workers[task]
 	s.mu.Unlock()
-	queue := func(steps ...modelStep) {
+	queue := func(key string, steps ...modelStep) {
 		model.mu.Lock()
 		defer model.mu.Unlock()
 		model.plans[key] = append(make([]modelStep, model.counts[key]), steps...)
 	}
-	gate, entered := make(chan struct{}), make(chan struct{}, 1)
-	var once sync.Once
-	release := func() { once.Do(func() { close(gate) }) }
-	defer release()
+	entered := make(chan struct{}, 1)
 	continueStep := residentToolStep("delegate", map[string]any{"task": task, "prompt": "Continue the same assignment with one additional synthetic result."})
+	// Steering cancels the in-flight model request. Only a request that
+	// includes the new user input may propose the remaining assignment.
+	queue(key, continueStep, modelStep{Entered: entered, Block: t.Context().Done()})
+	const steerKey = "CASE_WORKER_REPORT_STEER"
 	remainingStep := residentToolStep("delegate", map[string]any{"title": "Remaining assignment", "prompt": "Return the remaining synthetic result.", "workspace": root})
-	remainingStep.Block, remainingStep.Entered = gate, entered
-	queue(continueStep, remainingStep)
+	model.set(steerKey, remainingStep)
 	before := s.Snapshot().CurrentTurn
 	if err := manager.DeliverTaskReport(ctx); err != nil {
 		t.Fatal(err)
@@ -148,11 +147,10 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	if err := os.WriteFile(note, []byte("Keep the current Worker and finish the remaining authorized work."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := s.Submit(ctx, api.Submission{ID: "report-loop-user-steer", Text: "Continue the remaining assignment using the attached note."}, []api.InputFile{{Path: note, Name: "steering-note.txt"}})
+	receipt, err := s.Submit(ctx, api.Submission{ID: "report-loop-user-steer", Text: steerKey + " Continue the remaining assignment using the attached note."}, []api.InputFile{{Path: note, Name: "steering-note.txt"}})
 	if err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("user steering failed", receipt, err)
 	}
-	release()
 	waitTurn(t, ctx, s, before)
 	if list := manager.ListTasks(); len(list) != 2 {
 		t.Fatal("report turn lost later delegation", list)
@@ -179,7 +177,7 @@ func workerReportLoopAcceptance(t *testing.T, ctx context.Context, s *Session, m
 	}
 	// The evidence input must not bypass Guardian when it proposes a denied action.
 	review(`{"option_id":"cancel","rationale":"This new assignment is not authorized."}`, nil)
-	queue(residentToolStep("delegate", map[string]any{"title": "Denied assignment", "prompt": "Start an unauthorized synthetic assignment.", "workspace": root}))
+	queue(steerKey, residentToolStep("delegate", map[string]any{"title": "Denied assignment", "prompt": "Start an unauthorized synthetic assignment.", "workspace": root}))
 	before = s.Snapshot().CurrentTurn
 	if r, err := runtime.SubmitSystem(ctx, api.SystemMessage{Source: api.SystemWorkerResult, ID: "report-loop-denied", Text: "Completion evidence proposes another assignment."}); err != nil || r.Outcome != "accepted" {
 		t.Fatal(r, err)
