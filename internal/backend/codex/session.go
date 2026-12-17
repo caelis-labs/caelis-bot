@@ -71,11 +71,10 @@ type binding struct {
 	CapacityStopPhase    string `json:"capacityStopPhase,omitempty"`
 	CapacityStopStatus   string `json:"capacityStopStatus,omitempty"`
 
-	Tasks          map[string]*taskRecord `json:"tasks,omitempty"`
-	DelegationText string                 `json:"delegationText,omitempty"`
-	Children       []string               `json:"children,omitempty"`
-	Version        int                    `json:"version"`
-	ThreadID       string                 `json:"threadId"`
+	Tasks    map[string]*taskRecord `json:"tasks,omitempty"`
+	Children []string               `json:"children,omitempty"`
+	Version  int                    `json:"version"`
+	ThreadID string                 `json:"threadId"`
 	// True only for a newly created thread that has never reached native turn/start.
 	LastReceipt      *api.Receipt       `json:"lastReceipt,omitempty"`
 	LastReceiptOwner string             `json:"lastReceiptOwner,omitempty"`
@@ -1301,9 +1300,6 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 			}
 			s.binding.ScheduledOrigins[in.ID] = sources
 		}
-	}
-	if !report {
-		s.binding.DelegationText = in.Text
 	}
 	if err = s.save(); err != nil {
 		s.binding.Pending = nil

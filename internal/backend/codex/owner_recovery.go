@@ -105,7 +105,6 @@ func (s *Session) archiveOwnerLocked(replacement string, newWork bool) error {
 	staged.Children, staged.PastThreads, staged.PendingApprovalIDs = nil, nil, nil
 	staged.ToolRenewal = nil
 	staged.Unsubmitted = false
-	staged.DelegationText = ""
 	s.binding = staged
 	if err := s.save(); err != nil {
 		s.binding = old

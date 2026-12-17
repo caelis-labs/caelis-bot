@@ -237,7 +237,7 @@ func TestManagerCapacityContinueStopAndDuplicateReceipt(t *testing.T) {
 func TestManagerCapacityExhaustionAndUnknownDoNotReplay(t *testing.T) {
 	for _, scenario := range []string{"exhausted", "unknown"} {
 		t.Run(scenario, func(t *testing.T) {
-			s, f, d, m := taskPair(t)
+			s, f, _, m := taskPair(t)
 			sendSynthetic(t, s, "manager-"+scenario+"-parent")
 			s.capacityBackoff = func(int) time.Duration { return time.Millisecond }
 			request := "manager-capacity-" + scenario
@@ -257,15 +257,14 @@ func TestManagerCapacityExhaustionAndUnknownDoNotReplay(t *testing.T) {
 					if scenario == "exhausted" {
 						return capacityRejection(), true
 					}
+					// A malformed reply with no client message in native history.
+					// The fixture normally records acceptance before losing the
+					// reply, which now lets the automatic read prove delivery.
+					return map[string]any{}, true
 				}
 				return original(msg)
 			}
 			f.mu.Unlock()
-			if scenario == "unknown" {
-				f.mu.Lock()
-				d.uncertain = true
-				f.mu.Unlock()
-			}
 			start := api.TaskStart{RequestID: request, Title: "Capacity result", Prompt: "Synthetic task"}
 			view, err := m.StartTask(testContext(t), start)
 			if err == nil || view.ID == "" {
