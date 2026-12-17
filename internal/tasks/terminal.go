@@ -32,7 +32,7 @@ func (m *Manager) TaskPreviews() []api.TaskPreview {
 			(r.Runtime == "" || state.Runtime == "" || r.Runtime == state.Runtime) &&
 			(state.ExecutionKey == r.Execution || state.ExecutionKey != "" && !slices.Contains(r.RetiredExecutions, state.ExecutionKey))
 		newRun := current && ((r.Execution != "" && state.ExecutionKey != "" && state.ExecutionKey != r.Execution) || (terminal(r.View.Status) && !terminal(state.Task.Status)))
-		if !m.owns(r) || (!newRun && (r.Pinned == nil || !*r.Pinned)) {
+		if !m.owns(r) || r.PinBeforeUnbound != nil || current && m.hideUnboundStart(r, &state) || (!newRun && (r.Pinned == nil || !*r.Pinned)) {
 			continue
 		}
 		prompt := r.OriginalPrompt

@@ -86,6 +86,9 @@ const WorkActivityOwnerUnavailable = "owner_unavailable"
 // WorkState projects authoritative execution facts. ExecutionKey is an opaque
 // native generation, never a product-generated inference from assistant prose.
 type WorkState struct {
+	// UnboundStart is affirmative owner evidence. A missing observation or
+	// an unreadable session with no current turn cannot establish this.
+	UnboundStart bool `json:",omitempty"`
 	// SteerToken binds a single active execution. This is independent of
 	// session-wide permission to insert prompts while a Worker is busy.
 	SteerToken string `json:",omitempty"`

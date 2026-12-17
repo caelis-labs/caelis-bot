@@ -50,6 +50,7 @@ type record struct {
 	LastActivityAt      int64                              `json:"lastActivityAt,omitempty"`
 	ActiveAt            int64                              `json:"activeAt,omitempty"`
 	Pinned              *bool                              `json:"pinned,omitempty"`
+	PinBeforeUnbound    *bool                              `json:"pinBeforeUnbound,omitempty"`
 	StoppedExpired      bool                               `json:"stoppedExpired,omitempty"`
 	ExplicitPin         bool                               `json:"explicitPin,omitempty"`
 	OriginalPrompt      string                             `json:"originalPrompt,omitempty"`
@@ -589,6 +590,20 @@ func (m *Manager) TaskForReportID(reportID string) string {
 	}
 	return ""
 }
+
+// Runtime changes must account for uncertain starts even without a UI card.
+func (m *Manager) HasUnfinishedTasks() bool {
+	_, _ = m.refreshTasks(nil, nil, false)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.state.Records {
+		if m.owns(r) && !terminal(r.View.Status) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) ListTasks() []api.Task {
 	// Projection is current even if persistence temporarily fails. Mutations and
 	// report dispatch retry persistence and never use this read as admission.
@@ -602,7 +617,7 @@ func (m *Manager) ListTasks() []api.Task {
 	}
 	listed := make([]listedTask, 0, len(m.state.Records))
 	for _, r := range m.state.Records {
-		if m.owns(r) {
+		if m.owns(r) && r.PinBeforeUnbound == nil {
 			v := r.View
 			current, observed := currentStatuses[v.ID]
 			v.StatusCurrent = observed && v.Status == current.Task.Status && r.Activity == current.Activity &&
@@ -618,7 +633,7 @@ func (m *Manager) ListTasks() []api.Task {
 				!m.inflight[v.ID] && r.unsettledFollowup() != ""
 			if stoppedStatus(v.Status) {
 				expired := r.StoppedExpired || r.CompletedAt > 0 && r.CompletedAt <= m.now().Add(-CompletedRetention).UnixMilli()
-				v.AwaitingInput = v.AwaitingInput && !expired || m.stoppedNeedsAttention(r, &current)
+				v.AwaitingInput = v.AwaitingInput && !expired || m.needsDockAttention(r, &current)
 			}
 			// Old CompletedAt/ActiveAt describe dock aging and promotion.
 			// Only native activity and recorded creation can date this list.
@@ -921,7 +936,15 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return v, &api.WorkMessageRejection{Code: "workspace_preparation_failed", Cause: errors.Join(e, saveErr)}
 	}
 	m.markInflight(id, true)
-	defer m.markInflight(id, false)
+	defer func() {
+		m.markInflight(id, false)
+		if task.Status == "unknown" && task.Outcome == "unknown" {
+			_, refreshErr := m.refreshTasks(nil, nil, false)
+			if refreshErr != nil {
+				err = errors.Join(err, refreshErr)
+			}
+		}
+	}()
 	v, e := workerIO(m, in.Machine, func() (api.Task, error) { return m.work.StartWork(ctx, nativeStart) })
 	logPreDispatchRejection = startRefusalWithoutBinding(v, e)
 	var result api.Task

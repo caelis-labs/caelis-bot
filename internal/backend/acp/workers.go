@@ -303,6 +303,7 @@ func (e *Engine) workerState(s *session) api.WorkState {
 		activity = api.WorkActivityOwnerUnavailable
 	}
 	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.workerStopKey(), Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
+	v.UnboundStart = s.Session == "" && s.StartRequest != ""
 	v.Task.CanPromptWhileActive = canPromptWhileActive
 	for _, p := range s.approvals {
 		card := p.card

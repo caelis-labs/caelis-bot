@@ -227,7 +227,8 @@ func (s *Session) workerStateLocked(t *taskRecord) api.WorkState {
 		resolution = t.StopPendingStatus
 	}
 	state := api.WorkState{
-		Task: v, LastActivityAt: t.LastActivityAt, Activity: activity,
+		UnboundStart: t.Thread == "" && t.Run == "",
+		Task:         v, LastActivityAt: t.LastActivityAt, Activity: activity,
 		OriginalPrompt: t.OriginalPrompt, StartFingerprint: t.Fingerprint,
 		StopExecutionKey: s.workExecutionKeyLocked(t), StopRequested: t.SuppressReport || originalStopCurrent,
 		StopAcknowledged: s.workerStopAcknowledged(t), StopPending: originalStopCurrent && resolution == "",

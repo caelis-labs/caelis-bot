@@ -24,14 +24,8 @@ func (a *Application) guardRuntimeChange() error {
 	a.mu.Lock()
 	tasks := a.tasks
 	a.mu.Unlock()
-	if tasks != nil {
-		for _, t := range tasks.ListTasks() {
-			switch t.Status {
-			case "completed", "failed", "cancelled", "interrupted":
-			default:
-				return errors.New(a.text("activeWorkRemaining", nil))
-			}
-		}
+	if tasks != nil && tasks.HasUnfinishedTasks() {
+		return errors.New(a.text("activeWorkRemaining", nil))
 	}
 	return a.guardReminderChange()
 }

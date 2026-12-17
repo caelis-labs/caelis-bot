@@ -127,7 +127,8 @@ func (s *Session) WorkStates() []api.WorkState {
 			activity = ""
 		}
 		out = append(out, api.WorkState{
-			Task: v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key,
+			UnboundStart: w.Binding.SessionId == "" && w.Start != nil,
+			Task:         v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key,
 			SteerToken:       s.workerSteerTokenLocked(w, v),
 			StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey),
 			StartFingerprint: w.Fingerprint, InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
