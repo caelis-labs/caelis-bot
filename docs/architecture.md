@@ -880,6 +880,9 @@ and results over progress. Explicit excerpts cannot acknowledge full bodies; `/r
 only eligible unattempted content from bounded current IM. Native options stay complete.
 Channel failures/budgets cannot alter other output or execution authority.
 
+Only recognized controls bypass ordinary chat admission. A leading slash alone
+(for example, in an absolute path) does not identify a command. Replies to bound
+approval cards retain their own decision and privacy checks.
 The channel host handles controls without submitting a turn. `/status` uses
 the resident execution readback and the owned active Worker count. Only the
 active Codex ChatGPT adapter can supply subscription percentages. It reads

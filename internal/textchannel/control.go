@@ -840,10 +840,12 @@ func label(c api.Choice) string {
 	}
 	return "Runtime 选项 " + c.ID
 }
-func IsCommand(text string) bool { return strings.HasPrefix(strings.TrimSpace(text), "/") }
 
-// RecognizedCommand identifies shared controls without changing the handling of
-// unknown slash input. Recognized commands can still return validation feedback.
+// A slash-prefixed reply to a bound card must never become a bare decision.
+// Ordinary chat routing uses the channel's recognized commands instead.
+func slashReply(text string) bool { return strings.HasPrefix(strings.TrimSpace(text), "/") }
+
+// RecognizedCommand identifies shared controls even when arguments need correction.
 func RecognizedCommand(text string) bool {
 	return sharedCommand(strings.Fields(text)) != ""
 }
@@ -971,7 +973,7 @@ func (s *Store) privateAnswer(in Inbound) (string, bool) {
 			return parts[1], false
 		}
 	}
-	if IsCommand(in.Text) {
+	if slashReply(in.Text) {
 		return "", false
 	}
 	b, _, ok := s.referencedPrompt(in)
@@ -987,7 +989,7 @@ func (s *Store) privateAnswer(in Inbound) (string, bool) {
 // HandleReference handles only replies to a confirmed Bot card. Unknown
 // references are ordinary chat input; ambiguous cards return text guidance.
 func (s *Store) HandleReference(ctx context.Context, in Inbound, snapshot api.Snapshot) (string, bool) {
-	if IsCommand(in.Text) {
+	if slashReply(in.Text) {
 		return "", false
 	}
 	b, p, ok := s.referencedPrompt(in)

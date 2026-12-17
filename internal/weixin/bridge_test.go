@@ -124,7 +124,7 @@ func TestRecoveryBlockedOrdinaryInputDoesNotBlockLaterControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.state.OwnerID = "owner"
-	b.state.Inbox = []inbound{{ID: "ordinary", Text: "hello", ContextToken: "ctx"}, {ID: "control", Text: "/approve A1 1", ContextToken: "ctx"}}
+	b.state.Inbox = []inbound{{ID: "ordinary", Text: "/usr/local/bin", ContextToken: "ctx"}, {ID: "control", Text: "/approve A1 1", ContextToken: "ctx"}}
 	b.dispatch(t.Context())
 	if len(b.state.Inbox) != 1 || b.state.Inbox[0].ID != "ordinary" || submits != 0 || b.state.Inputs["control"] != "handled" {
 		t.Fatalf("control stalled behind recovery: inbox=%+v inputs=%+v submits=%d", b.state.Inbox, b.state.Inputs, submits)

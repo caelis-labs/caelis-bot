@@ -261,7 +261,7 @@ func newApplication(root string, host Host, resolve factoryResolver) (*Applicati
 	service.SetChatQuestions(app.textControl.ActiveChatQuestions)
 	service.SetQuestionReceiptReader(app.textControl.ReadQuestionReceipt)
 	service.SetCommandHandler(func(ctx context.Context, input api.Submission) (api.Receipt, bool, error) {
-		if !textchannel.IsCommand(input.Text) {
+		if !textchannel.RecognizedCommand(input.Text) {
 			return api.Receipt{}, false, nil
 		}
 		feedback := app.textControl.Handle(ctx, textchannel.Inbound{Channel: "desktop", Conversation: "local", ID: input.ID, Text: input.Text}, service.Snapshot())

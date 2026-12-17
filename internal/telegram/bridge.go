@@ -1062,7 +1062,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		return true, false
 	}
 	var ingressFence string
-	if !localCommand(command) && !textchannel.IsCommand(m.Text) && !referenced {
+	if !controlIn.ControlCommand && !referenced {
 		state := b.recoveryState()
 		connecting := b.host.Snapshot != nil && b.host.Snapshot().Connection == "connecting"
 		if state.Automatic || state.InProgress || connecting {
@@ -1094,7 +1094,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		if localCommand(command) {
 			return true, false
 		}
-		if textchannel.IsCommand(m.Text) && b.host.TextControl != nil {
+		if controlIn.ControlCommand && b.host.TextControl != nil {
 			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 			b.mirrorNotices(ctx, c)
 		} else if referenced {
@@ -1194,12 +1194,12 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 			b.mirrorNotices(ctx, c)
 			break
 		}
-		if textchannel.IsCommand(m.Text) {
+		if controlIn.ControlCommand {
 			if b.host.TextControl != nil {
 				_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 				b.mirrorNotices(ctx, c)
 			} else {
-				b.sendInputFeedback(ctx, c, chat, request, "未知命令。请复制当前请求中的完整 /approve 或 /answer 命令。")
+				b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
 			}
 			break
 		}

@@ -1981,7 +1981,7 @@ func TestTelegramChatClassificationUsesOriginalTextAndKeepsStatusFeedback(t *tes
 	if len(recorded) != 3 || !recorded[0].ControlCommand || recorded[1].ControlCommand || recorded[2].ControlCommand || recorded[2].Text != "/status" {
 		t.Fatalf("chat classification used the caption or generic slash routing: %+v", recorded)
 	}
-	if len(submitted) != 1 || submitted[0].ID != recorded[2].ID || len(f.texts) == 0 || !strings.Contains(f.texts[0], "online") {
+	if len(submitted) != 2 || submitted[0].ID != recorded[1].ID || submitted[0].Text != "/usr/local/bin" || submitted[1].ID != recorded[2].ID || len(f.texts) == 0 || !strings.Contains(f.texts[0], "online") {
 		t.Fatalf("original status feedback or caption submission was lost: %+v / %v", submitted, f.texts)
 	}
 }
